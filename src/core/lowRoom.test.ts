@@ -46,12 +46,19 @@ function step(m: Walker, vx: number, vz: number, jumping = false): number {
   m.k++;
   return Math.hypot(b.pos.x - x, b.pos.z - z);
 }
+/** Are his feet on or over the ground (the solids left out)? */
+function footed(w: PhysicsWorld, b: Body): boolean {
+  const { x, y, z } = b.pos, r = b.radius * 0.9;
+  return y + 0.002 >= Math.max(w.terrainHeight(x, z), w.terrainHeight(x - r, z - r), w.terrainHeight(x + r, z - r), w.terrainHeight(x - r, z + r), w.terrainHeight(x + r, z + r));
+}
 /** What is wrong after a step, or '' (plain comparisons: an `expect` in each of 400,000 steps would cost more than the physics). */
-function wrong(m: Walker, went: number, speed: number, slack: number): string {
+function wrong(m: Walker, went: number, speed: number, slack: number, sink = 0): string {
   const { x, y, z } = m.b.pos;
   const at = `step ${m.k - 1} at (${x.toFixed(4)}, ${y.toFixed(4)}, ${z.toFixed(4)})`;
   if (!(went <= speed * DT + slack)) return `${at}: went ${went.toFixed(3)} m in one step`;
-  if (!m.w.isFree(bodyBox(m.b))) return `${at}: ${m.w.querySolids(bodyBox(m.b)).length ? 'overlaps the solid' : 'is below the ground'}`;
+  // (`sink`: how deep his feet may be in the slope while he walks out from under an edge; in a solid he may never be)
+  const up = { ...m.b, pos: { x, y: y + sink, z } };
+  if (m.w.querySolids(bodyBox(m.b)).length || (sink ? !footed(m.w, up) : !m.w.isFree(bodyBox(m.b)))) return `${at}: ${m.w.querySolids(bodyBox(m.b)).length ? 'overlaps the solid' : 'is below the ground'}`;
   return '';
 }
 
@@ -69,12 +76,17 @@ function climb(deg: number, [name, depth, thick]: (typeof OVER)[number], headroo
           let fault = '';
           for (let k = 0; k < 150; k++) {
             const went = step(m, speed * Math.sin(heading * RAD), speed * Math.cos(heading * RAD), jumping);
-            fault ||= wrong(m, went, speed, 0.05);
+            // (no farther than his own width from its edge he may walk out with his feet in the slope: `slipOut`; farther in never)
+            const { x, z } = m.b.pos, out = Math.min(z + radius - NEAR, NEAR + depth - z + radius, x + radius + 8, 20 - x + radius);
+            fault ||= wrong(m, went, speed, 0.05, out <= 2 * radius ? 0.15 : 0);
           }
           if (fault) faults.push(`${label}: ${fault}`);
           if (!back) continue;
           const z = m.b.pos.z;
-          for (let k = 0; k < 60; k++) step(m, 0, -speed);
+          for (let k = 0; k < 60; k++) {
+            const f = wrong(m, step(m, 0, -speed), speed, 0.05, 0.15);
+            if (f) { faults.push(`${label}, on the way back: ${f}`); break; }
+          }
           if (!(m.b.pos.z <= z - 1)) trapped.push(`${label}: from z ${z.toFixed(3)} back down only to ${m.b.pos.z.toFixed(3)}`);
         }
   }
@@ -645,5 +657,66 @@ describe('the step taken back leaves nothing of the first try behind (reader A, 
       const under = b.pos.x + 0.35 > 0.402 && b.pos.x - 0.35 < 1.598;
       if (under) expect(b.pos.y + 1.7, `step ${k} at x ${b.pos.x.toFixed(2)}`).toBeLessThan(1.752);
     }
+  });
+});
+
+// THE FIRST BRIDGE'S RAIL (seed 1, traced on a3f5e355): 0.3 m past the deck with nothing under it. He stood under it with 1 cm to spare, the deck at his back,
+// and could not even walk straight away from the bridge, because the ground rises there too.
+describe('low room: out from under a low edge', () => {
+  /** the deck behind him, its rail over him, `spare` over his head, the ground rising the way he wants to go */
+  const underRail = (deg: number, spare: number): Walker => {
+    const y = walker(world(deg, []), 0, 0.351).b.pos.y;
+    return walker(world(deg, [S(1, -20, y + 1.7 + spare, 0, 30, y + 2.6 + spare, 0.3), S(2, -20, -30, -4, 30, y + 1.35, 0)]), 0, 0.351);
+  };
+  for (const deg of [3, 6, 10, 15, 20, 25])
+    it(`${deg}°: walks out, uphill and slantwise, his head never in the rail, his feet at most 15 cm in the slope`, () => {
+      const bad: string[] = [];
+      for (const spare of [0.002, 0.01, 0.05])
+        for (const heading of [0, 50, -50])
+          for (const speed of [3, 6, 9]) {
+            const m = underRail(deg, spare), label = `${spare} m spare, heading ${heading}°, ${speed} m/s`;
+            let fault = '';
+            for (let k = 0; k < 40; k++) fault ||= wrong(m, step(m, speed * Math.sin(heading * RAD), speed * Math.cos(heading * RAD)), speed, 0.05, 0.15);
+            if (fault) bad.push(`${label}: ${fault}`);
+            if (!(m.b.pos.z > 0.66)) bad.push(`${label}: held at z ${m.b.pos.z.toFixed(3)}`);
+            else if (!m.w.isFree(bodyBox(m.b)) || !m.grounded) bad.push(`${label}: out, but not standing on the ground`);
+          }
+      expect(bad).toEqual([]);
+    });
+  it('stops half way out: stays where he is, on his feet, and walks on from there', () => {
+    const m = underRail(15, 0.01);
+    step(m, 0, 6);
+    step(m, 0, 6);
+    const { x, y, z } = m.b.pos;
+    expect(z).toBeGreaterThan(0.5);
+    expect(footed(m.w, m.b), 'his feet are in the slope there').toBe(false);
+    for (let k = 0; k < 60; k++) step(m, 0, 0);
+    expect(Math.hypot(m.b.pos.x - x, m.b.pos.y - y, m.b.pos.z - z)).toBeLessThan(0.002);
+    expect(m.grounded).toBe(true);
+    for (let k = 0; k < 20; k++) step(m, 0, 6);
+    expect(m.b.pos.z).toBeGreaterThan(0.66);
+    expect(m.w.isFree(bodyBox(m.b))).toBe(true);
+  });
+  it('turns round half way out: walks back in under the rail, his feet out of the slope again', () => {
+    const m = underRail(15, 0.01);
+    step(m, 0, 6);
+    step(m, 0, 6);
+    expect(footed(m.w, m.b), 'his feet are in the slope there').toBe(false);
+    let fault = '';
+    for (let k = 0; k < 20; k++) fault ||= wrong(m, step(m, 0, -6), 6, 0.05, 0.15);
+    expect(fault).toBe('');
+    expect(m.b.pos.z).toBeLessThan(0.36);
+    expect(m.w.isFree(bodyBox(m.b))).toBe(true);
+  });
+  it('CONTROL: along the rail, where it brings him no nearer to its edge, he is held as before', () => {
+    // (the ground rises along the rail: the slope's +Z is the rail's length here)
+    const w0 = world(15, []), y = walker(w0, 0.351, 0).b.pos.y;
+    const m = walker(world(15, [S(1, 0, y + 1.71, -20, 0.3, y + 2.6, 30), S(2, -4, -30, -20, 0, y + 1.35, 30)]), 0.351, 0);
+    let fault = '';
+    for (let k = 0; k < 60; k++) fault ||= wrong(m, step(m, 0, 6), 6, 0.05);
+    expect(fault).toBe('');
+    expect(m.b.pos.z).toBeLessThan(0.1);
+    for (let k = 0; k < 20; k++) step(m, 6, 0);
+    expect(m.b.pos.x, 'and sideways he walks out').toBeGreaterThan(0.66);
   });
 });

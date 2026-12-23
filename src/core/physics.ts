@@ -274,6 +274,9 @@ const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** Half-baseline (m) of the terrain-gradient probe that blocks sustained steep climbs (smooths small facets). */
 const SLOPE_BASE = 0.35;
 
+/** How deep a body's feet may be in a slope while it walks out from under a low edge (`slipOut`), in metres. */
+const SINK = 0.15;
+
 /** Where one step of `moveAndCollide` began: what `lowRoom` goes back to. `w0` / `wx`: how many contacts there were before it / after its x move. */
 interface StepStart {
   x: number; y: number; z: number; vx: number; vy: number; vz: number; dx: number; sy: number; dz: number; stepH: number; w0: number; wx: number;
@@ -674,6 +677,44 @@ export class PhysicsWorld {
     return !!g && g.solid === null && g.y > body.pos.y + 1e-9; // (not EPS: standing is EPS OVER the ground, and the head has no more than that to spare)
   }
 
+  /** How far a body is under a solid, seen from above: the shortest straight way out from under it (0 and less: it is not under it). */
+  private wayUnder(x: number, z: number, r: number, s: Solid): number {
+    const b = s.box;
+    return Math.min(x + r - b.min.x, b.max.x - x + r, z + r - b.min.z, b.max.z - z + r);
+  }
+
+  /**
+   * OUT FROM UNDER A LOW EDGE, where the ground rises that way too (the rail of the first bridge: he was held even walking straight away from it).
+   * A step that brings it nearer to the edge of EVERYTHING its head would be lifted into is made at the OLD height: the head is never in
+   * anything, the feet are in the slope, by `SINK` at most, and the ground lifts it as soon as it is clear. Only where the way out is no longer
+   * than its own width: farther in under a roof it stays held, so nobody creeps under something he does not fit under.
+   * And a body whose feet are in the slope already may always go where they are NO DEEPER, back or along the edge: else it could not turn round
+   * half way out. It counts as standing, whatever the last step said (after a jump that hit the edge it did not).
+   */
+  private slipOut(body: Body, o: StepStart): boolean {
+    if (o.sy > 0) return false;
+    const deep = body.pos.y - o.y;
+    const { x, z } = body.pos;
+    body.pos.x = o.x;
+    body.pos.z = o.z;
+    const g = this.groundUnder(body, o.y + EPS);
+    const was0 = g && g.solid === null ? g.y + EPS - o.y : 0;
+    const inSlope = was0 > EPS + 1e-9 && this.groundNormal(body, null).y >= WALK_NORMAL_Y;
+    body.pos.x = x;
+    body.pos.z = z;
+    const less = inSlope && deep <= was0 + 1e-9;
+    if (!(o.stood || inSlope) || (!less && deep > SINK)) return false;
+    const q = this.qProbe;
+    let any = false;
+    for (let i = 0, n = this.queryInto(fillBodyBox(this.bFree, body, body.pos.y), q); i < n; i++) {
+      if (q[i].box.min.y < o.y + body.height - 2 * EPS) return false;
+      const was = this.wayUnder(o.x, o.z, body.radius, q[i]);
+      if (!less && (was > 2 * body.radius || this.wayUnder(x, z, body.radius, q[i]) >= was - 1e-9)) return false;
+      any = true;
+    }
+    return any && !this.anyOverlap(fillBodyBox(this.bFree, body, o.y)); // (solids only: in the ground its feet may be)
+  }
+
   /**
    * THE GROUND NEVER LIFTS A BODY INTO WHAT IS ABOVE IT: up a slope under a beam, a bridge, a roof, the place where its head would no
    * longer fit stops it like a wall. (It was lifted in, and the next step along the beam put it out at the beam's END, metres away.)
@@ -681,6 +722,11 @@ export class PhysicsWorld {
    * went the first time was only clear beside the other axis' move, which is taken back (Sol: it kept a z that lay inside a side wall).
    */
   private lowRoom(body: Body, c: Contacts, o: StepStart): void {
+    if (this.slipOut(body, o)) {
+      body.pos.y = o.y;
+      c.grounded = true;
+      return;
+    }
     const x1 = body.pos.x;
     const z1 = body.pos.z;
     const first = { vx: body.vel.x, vz: body.vel.z, ix: c.impact.x, iz: c.impact.z, xs: c.walls.slice(o.w0, o.wx), zs: c.walls.slice(o.wx) };
@@ -706,7 +752,10 @@ export class PhysicsWorld {
       c.impact.y = o.iy;
       // (rising too: the head may be free where it goes now, though the first try hit a ceiling. Sol: the jump lost its speed)
       this.stepY(body, o.sy, c);
-      if (this.overhead(body, o.y) || (o.sy > 0 && c.ceiling && this.sunk(body))) {
+      if (this.overhead(body, o.y) && this.slipOut(body, o)) {
+        body.pos.y = o.y;
+        c.grounded = true;
+      } else if (this.overhead(body, o.y) || (o.sy > 0 && c.ceiling && this.sunk(body))) {
         if (keep) continue;
         // (its feet were below the ground: no room to lift it out here. It stays as it was)
         body.pos.y = o.y;
