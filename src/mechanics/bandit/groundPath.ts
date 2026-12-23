@@ -67,6 +67,8 @@ interface Cell {
   ok: boolean;
   /** Its floor is a SOLID's top (a deck, a platform, a step), not the terrain: a rise onto or off it is a riser. */
   top?: boolean;
+  /** He has room here only from where his feet really stand (`footing`). */
+  foot?: boolean;
 }
 /** Offsets (m) tried inside a cell whose centre does not hold the body, nearest first: a 2 m corridor for a 1.6 m body
  *  leaves a 0.4 m band of centres, so the 0.375 m spacing always finds one (measured: every offset routes). */
@@ -86,7 +88,7 @@ class Store {
   readonly y: Float32Array;
   /** index into OFFSETS of the cell's point */
   readonly off: Uint8Array;
-  /** 0 not sampled, 1 no way, 2 the body stands */
+  /** 0 not sampled, 1 no way, 2 the body stands, 3 it stands only from where its feet really are (`footing`) */
   readonly state: Uint8Array;
   /** 1: the floor is a solid's top */
   readonly top: Uint8Array;
@@ -300,7 +302,7 @@ export class GroundPlanner {
     if (n < 0) return { x: i * GRID.cell, z: j * GRID.cell, y: this.phys.terrainHeight(i * GRID.cell, j * GRID.cell), ok: false };
     if (S.state[n] !== 0) {
       const [ox, oz] = OFFSETS[S.off[n]];
-      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y: S.y[n], ok: S.state[n] === 2, top: S.top[n] === 1 };
+      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y: S.y[n], ok: S.state[n] >= 2, top: S.top[n] === 1, foot: S.state[n] === 3 };
     }
     let c: Cell | null = null;
     let off = 0;
@@ -362,14 +364,14 @@ export class GroundPlanner {
       // (the water over the ground under his middle, and the cell's height too: as for every other cell, so that two neighbours compare alike)
       if ((w ? w.surfaceY - t : 0) > this.maxWade || hazardFor(this.phys, { x, y: up, z }, r, this.height)) continue;
       if (!this.phys.isFree(bodyBox({ pos: { x, y: up + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }))) continue;
-      c = { x, z, y: t, ok: true, top: false };
+      c = { x, z, y: t, ok: true, top: false, foot: true };
       off = o;
       break;
     }
     const out = c ?? { x: cx, z: cz, y: this.phys.terrainHeight(cx, cz), ok: false };
     S.y[n] = out.y;
     S.off[n] = out.ok ? off : 0;
-    S.state[n] = out.ok ? 2 : 1;
+    S.state[n] = out.ok ? (out.foot ? 3 : 2) : 1;
     S.top[n] = out.top ? 1 : 0;
     S.sampled++;
     return out;
@@ -429,7 +431,8 @@ export class GroundPlanner {
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
     if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
-    return dy <= GRID.maxRise && -dy <= this.maxDrop;
+    // (onto and off a place he only has by his real footing: nothing he could not climb again, or it would be a way of no return)
+    return dy <= GRID.maxRise && -dy <= (a.foot || b.foot ? Math.min(this.maxDrop, GRID.maxRise) : this.maxDrop);
   }
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
    *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). */
