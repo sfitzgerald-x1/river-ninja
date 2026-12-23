@@ -26,6 +26,10 @@ const WALL_ID = 316;
 const AUDIT = { x: -36.75, y: 33, z: 238 };
 /** The opposite case (the Lead): here the two western plinths cover her post, he sees her only when she moves. */
 const COVERED_Z = 225;
+/** s from bossEngaged until door and ward are solid (the Lead: her gate's own rules take about 1.85 s here; what is guarded is that he cannot hold it open). */
+const SHUT = 2.5;
+/** With refills the top may take no more from her than the floor's best place does, within a tenth; ONE hand of seven at most 15 % (the Lead). */
+const AS_FLOOR = 1.1;
 const NAMED = { x: -40.25, z: 244.25 };
 const HAND = 7; // shurikens: a full hand, with every find
 const BODY = { radius: RETURN_POSE.radius, height: RETURN_POSE.height };
@@ -359,7 +363,7 @@ describe("the top of her court's west wall", () => {
     expect(unwarned, 'hits of hers without their full warning').toEqual([]);
   });
 
-  it("rows 2 and 3, a minute of throwing: no better than the floor's best place, at most 15 % of her health; no 10 s unanswered", { timeout: 900_000 }, () => {
+  it("rows 2 and 3, a minute of throwing: no better than the floor's best place within a tenth, one hand at most 15 % of her health; no 10 s unanswered", { timeout: 900_000 }, () => {
     if (!places.length) {
       say(`row 2: ${NO_LINE}`);
       return say(`row 3: ${NO_LINE}`);
@@ -367,7 +371,7 @@ describe("the top of her court's west wall", () => {
     const max = court({ level: level() }).empress.health.max;
     /** 60 s at `p`: he throws whenever he can and is put back once he has come to rest off it (kinder to him than the way
      *  back up would be, and the same on the floor, so the two compare). */
-    const minute = (label: string, p: Vec3, top: boolean) => {
+    const minute = (label: string, p: Vec3, top: boolean, hand = Infinity) => {
       const w = stand(p);
       const E = herOf(w);
       const T = track(w);
@@ -387,7 +391,7 @@ describe("the top of her court's west wall", () => {
           returns++;
           off = 0;
         }
-        w.step(keys(off === 0));
+        w.step(keys(off === 0 && T.throws.length < hand));
         T.after();
         healed(w);
         if (top && E.engaged && onTop(w)) {
@@ -405,6 +409,7 @@ describe("the top of her court's west wall", () => {
       return { label, lost, hits: T.hits.length };
     };
     const tops = places.map((s) => minute(`top z ${n2(s.pos.z)}`, s.pos, true));
+    const oneHand = places.slice(0, 2).map((s) => minute(`ONE HAND of ${HAND}, top z ${n2(s.pos.z)}`, s.pos, true, HAND));
 
     // 12 places on the floor: 8 along the walls (1 m in from the walls' outer faces) and one behind each of the 4 plinths
     const phys = court({ level: level(), gates: 'swing' }).sim.physics;
@@ -458,13 +463,13 @@ describe("the top of her court's west wall", () => {
     expect(floors.length, 'places tried on the floor').toBe(12);
     // (soft: one run shows every bar that fails)
     for (const t of tops) {
-      expect.soft(t.lost, `${t.label}: no more than from the floor's best`).toBeLessThanOrEqual(best.lost);
-      expect.soft(t.lost / max, `${t.label}: at most 15 % of her health in a minute`).toBeLessThanOrEqual(0.15);
+      expect.soft(t.lost, `${t.label}: no more than from the floor's best, within a tenth`).toBeLessThanOrEqual(best.lost * AS_FLOOR);
     }
+    for (const t of oneHand) expect.soft(t.lost / max, `${t.label}: at most 15 % of her health`).toBeLessThanOrEqual(0.15);
     expect.soft(between, 'stretches of 10 s or more without an answer').toEqual([]);
   });
 
-  it('row 4, he cannot hold her door open from the wall: door and ward solid within 2 s of bossEngaged', { timeout: 900_000 }, () => {
+  it('row 4, he cannot hold her door open from the wall: door and ward solid within 2.5 s of bossEngaged', { timeout: 900_000 }, () => {
     expect(wall, 'her west wall found').not.toBeNull();
     const b = wall!.box;
     const seal = fort.sealInside ?? fort.courtyard;
@@ -518,7 +523,7 @@ describe("the top of her court's west wall", () => {
       const inAir = !w.real.motor.grounded;
       const roadside = q.x < b.min.x;
       const where = `${at(q)} ${onTop(w) ? 'on the top' : inAir ? 'in the air' : inside ? 'on her floor' : 'on the ground outside'}, ${inside ? 'inside' : 'OUTSIDE'}`;
-      const ok = door >= 0 && ward >= 0 && door <= 2 + 1e-6 && ward <= 2 + 1e-6 && inside && other === 0 && !(inAir && roadside);
+      const ok = door >= 0 && ward >= 0 && door <= SHUT + 1e-6 && ward <= SHUT + 1e-6 && inside && other === 0 && !(inAir && roadside);
       say(
         `row 4: ${how}, x ${x}, z ${n2(z)}, fight ${i + 1}: door ${door < 0 ? 'NEVER' : `${n2(door)} s`}, ward ${ward < 0 ? 'NEVER' : `${n2(ward)} s`}; ended ${where}; nudged on ${nudges} steps, ${n2(moved)} m; ` +
           `resets ${T.resets.length}; hits of hers ${T.hits.length}; other health lost ${other}`,
@@ -532,7 +537,7 @@ describe("the top of her court's west wall", () => {
       const least = GATE_NUDGE_HOLD_S + Math.max(0, b.min.x + BODY.radius - x) / GATE_NUDGE_SPEED + swing;
       say(
         `row 4: ${how}, x ${x}: ${r.filter((q) => q.ok).length} of ${n} meet the bar; shut in ${shut.length} of ${n}${shut.length ? `, ${n2(Math.min(...shut))} to ${n2(Math.max(...shut))} s` : ''}; ` +
-          `gates.ts needs at least ${n2(least)} s (hold ${GATE_NUDGE_HOLD_S}, swing ${swing})${least > 2 ? ': THE BAR OF 2 s IS LESS THAN ITS OWN RULES ALLOW' : ''}`,
+          `gates.ts needs at least ${n2(least)} s (hold ${GATE_NUDGE_HOLD_S}, swing ${swing})${least > SHUT ? ': THE BAR OF 2.5 s IS LESS THAN ITS OWN RULES ALLOW' : ''}`,
       );
       return r;
     };
@@ -542,7 +547,7 @@ describe("the top of her court's west wall", () => {
     set(-36.8, 10, 'no keys');
     set(-36.8, 20, 'walking outward');
 
-    expect.soft(bar.filter((r) => r.door >= 0 && r.door <= 2 + 1e-6 && r.ward >= 0 && r.ward <= 2 + 1e-6).length, 'door and ward solid within 2 s').toBe(20);
+    expect.soft(bar.filter((r) => r.door >= 0 && r.door <= SHUT + 1e-6 && r.ward >= 0 && r.ward <= SHUT + 1e-6).length, 'door and ward solid within 2.5 s').toBe(20);
     expect.soft(bar.filter((r) => r.inside).length, 'he ends inside').toBe(20);
     expect.soft(bar.filter((r) => r.other > 0).length, 'health lost to the door or the ward').toBe(0);
     expect.soft(bar.filter((r) => r.hung).length, "left in the air over the road's side").toBe(0);
