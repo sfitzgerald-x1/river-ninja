@@ -16,7 +16,9 @@ export const SAKURA_HIDDEN = {
   /** the two trees behind the fire, as the user photographed them: they stand on every seed, their crowns over the way in */
   gate: [[45.9, -70.3], [46.1, -66.8]] as P2[],
   /** two that close the wedge between the clearing and the camp's fence, where the wood's own spacing finds no room: without them he who slips along the inside of the fence sees in */
-  fence: [[43.7, -79.6], [46.3, -78.1]] as P2[],
+  fence: [[43.7, -79.6, 1.2], [46.3, -78.1, 1.2], [41.9, -81.6, 1.05, true], [40.4, -83.3, 1.2], [38.5, -85, 1.25], [43.75, -77.1, 1.3]] as readonly (readonly [number, number, number, boolean?])[],
+  /** standing stones that shut the slits between those trunks, x, z, radius: the crowns begin 1.4 m up, and tall shrubs are not drawn so near the maze's path. Each touches its neighbours */
+  stones: { at: [[43.1, -80.27, 0.42], [42.76, -80.64, 0.42], [42.43, -81.01, 0.42], [39.75, -83.88, 0.42], [39.32, -84.27, 0.42], [38.92, -84.63, 0.45], [37.75, -85.2, 0.45]] as readonly (readonly [number, number, number])[], high: 2.6 },
   /** (no farther north: on seeds 5 and 11 the rock's foot lies at z -67.8) */
   way: [[48.6, -69], [46.8, -68.5], [45.2, -68.5], [43.2, -68.8], [40.8, -69.1], [38.4, -69.2], [36.5, -70], [35.6, -71.4], [35.5, -72.4]] as P2[],
   /** the runner's way on from the path's mouth, round the fire and the cart to just before the camp's opening, from there inward: the white leads him along it (the Mechanics Lead cfbbd7fd). It has no
@@ -112,7 +114,11 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
     stand.push([x, z, r]);
   };
   for (const [x, z] of H.gate) cherry(x, z, 1.22, true);
-  H.fence.forEach(([x, z], k) => cherry(x, z, 1.2, false, g.seed * 31 + 71 + k));
+  H.fence.forEach(([x, z, scale, slim = false], k) => cherry(x, z, scale, slim, g.seed * 31 + 71 + k));
+  for (const [x, z, r] of H.stones.at) {
+    Object.assign(P.solid(box3(x - r, h(x, z) - 0.6, z - r, x + r, h(x, z) + H.stones.high, z + r), 'rock', { tag: 'rock', shape: 'cylinder' }), { climbable: false, slideTop: true });
+    stand.push([x, z, r]);
+  }
   /** room for a trunk: on gentle ground at the valley's floor, and no gap beside it that would hold a body (a metre and more, or none) */
   const steep = (x: number, z: number, m: number) => Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6).some((a) => g.slope(x + Math.cos(a) * m, z + Math.sin(a) * m) > 50);
   const fits = (x: number, z: number, r: number) => x > W.x0 && x < W.x1 && z > W.z0 && z < W.z1 && h(x, z) < W.foot && g.slope(x, z) < W.slope && !steep(x, z, r + 0.6) && !steep(x, z, r + W.bark)
