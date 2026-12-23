@@ -60,6 +60,8 @@ export const END_FAILSAFE = 0.25;
 export class FireTell {
   /** A sorcerer's fire: his colours (the Empress's and the Shogun's without). */
   private flameTint?: Flame; private hue = WARM;
+  /** A sorcerer's fire warns with its small flames alone: nothing is laid on the ground before it burns (the user wants no painted ground). */
+  private unlit = false;
   owner = -1;
   remaining = 0;
   private duration = 0;
@@ -443,6 +445,7 @@ export class FireTell {
     }
     if (this.endSeen) { this.endDone = true; this.struck = time; } // (its end's own frame is drawn; the next is not)
     // Before it can hurt: the warning ("about to burn here"), brightening toward the moment it can.
+    this.unlit = !!this.flameTint && (warnLeft > 0 || !this.armed);
     const warning = warnLeft > 0, warnK = warning && this.warnFor > 0 ? T.MathUtils.clamp(1 - warnLeft / this.warnFor, 0, 1) : 1;
     // One fraction for both the geometry and the wall cutoff: a ring whose every ray reaches
     // exactly `radius` is live on its first frame (3.2 · 1.6 / 1.6 is not 3.2 in floats).
@@ -532,7 +535,7 @@ export class FireTell {
   private bound(nx: number, nz: number, dist: number) { const k = nx * this.right.x + nz * this.right.z, d = Math.max(0, dist); if (k > 1e-3) this.roomR = Math.min(this.roomR, d / k); else if (k < -1e-3) this.roomL = Math.min(this.roomL, d / -k); }
   /** It ends on a circle of `R` m; the spot lies `dx, dz` from its middle. */
   private round(dx: number, dz: number, R: number) { if (R > 1e6) return; const b = dx * this.right.x + dz * this.right.z, c = b * b - dx * dx - dz * dz + R * R, s = c > 0 ? Math.sqrt(c) : 0; this.roomR = Math.min(this.roomR, Math.max(0, s - b)); this.roomL = Math.min(this.roomL, Math.max(0, s + b)); }
-  private stand(x: number, z: number, seed: number, w: number, h: number, lean: number) { if (this.roomL + this.roomR > 0.1) this.low?.add(x, this.fy + 0.05, z, seed, w, h, lean, this.roomL, this.roomR, false, this.flameTint); }
+  private stand(x: number, z: number, seed: number, w: number, h: number, lean: number) { if (this.roomL + this.roomR > 0.1) this.low?.add(x, this.fy + 0.05, z, seed, w, h, lean, this.roomL, this.roomR, this.flameTint); }
   /** A lane's room to its two sides (as far as a wall leaves it open there), or round its end. */
   private beside(x: number, z: number) {
     const dx = x - this.endA.x, dz = z - this.endA.z, d = this.lineDir, u = dx * d.x + dz * d.z, v = dz * d.x - dx * d.z, n = this.edges;
@@ -599,6 +602,7 @@ export class FireTell {
    *  centre where it ignites; brightening just before. Camera-facing beads just above the ground. */
   /** One soft patch of warm light on the ground at `p` (its normal in `normal`), `w` m across, flickering on its own. */
   private patch(stamps: Batch, time: number, s: number, w: number, alpha: number) {
+    if (this.unlit) return;
     const live = 0.7 + 0.3 * Math.sin(time * (6 + 5 * hash(s + 40)) + s * 1.9) * Math.sin(time * 2.7 + s * 0.7), turn = 6.2832 * hash(s + 41);
     this.across.set(Math.cos(turn), 0, Math.sin(turn)).projectOnPlane(this.normal).normalize(); this.along.crossVectors(this.normal, this.across);
     this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(w, w * (0.65 + 0.3 * hash(s + 42)), 1)).setPosition(this.p);
@@ -692,7 +696,7 @@ export class FireTell {
       const gone = elapsed - 0.08 - row * 0.25; if (gone <= 0) continue;
       const front = this.radius - this.diameter / 2 - speed * gone; if (front < 0.4) continue;
       // The light under a row, and the trail of it behind her fire's front, thinning out toward where it came from.
-      const every = Math.max(1, Math.round(4 / this.radius)); // (a small ring: fewer of its short edges)
+      const every = this.flameTint ? Math.max(1, Math.round(4 / this.radius)) : 1; // (a sorcerer's small ring: fewer of its short edges. Hers is as it was approved)
       for (let i = row % every; i < this.edges; i += every) for (let k = 0; k < 3; k++) {
         const s = i * 11 + k * 5 + row * 173 + 1900, back = k ? 1.5 * hash(s) : 0.25 * hash(s), reach = Math.min(this.radius, front + back); if (!this.edgeRuns[i] || hash(s + 1) < 0.12) continue;
         this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
@@ -734,7 +738,7 @@ export class FireTell {
   /** The warning in the air over edge `i` (its middle in `base`, `along` and `across` its axes): a ring's over the whole width of its
    *  band, drifting the way it will close; a lane's from its edge in to its middle. Nothing past a wall's reach (`room`). */
   private rising(stamps: Batch, camera: T.PerspectiveCamera, time: number, i: number, len: number, warnK: number, hb: number, room: number) {
-    const ring = this.diameter > 0, ox = this.out.x, oz = this.out.z, ax = this.along.x, az = this.along.z, outer = ring ? Math.min(hb, room) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, dense = ring ? 1.6 * Math.min(1, (outer - inner) / 2.2) : 2, n = Math.max(1, Math.round(len * EMBERS[1] * dense)), some = (EMBERS[0] + (EMBERS[1] - EMBERS[0]) * warnK) / EMBERS[1];
+    const ring = this.diameter > 0, ox = this.out.x, oz = this.out.z, ax = this.along.x, az = this.along.z, outer = ring ? Math.min(hb, room) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, dense = ring ? (this.flameTint ? 1.6 * Math.min(1, (outer - inner) / 2.2) : 1.6) : 2, n = Math.max(1, Math.round(len * EMBERS[1] * dense)), some = (EMBERS[0] + (EMBERS[1] - EMBERS[0]) * warnK) / EMBERS[1];
     if (outer <= inner + 0.05) return;
     // A breath of heat over it.
     for (let k = 0; k < Math.max(1, Math.round(len / (ring ? 0.6 : 1.1))); k++) {

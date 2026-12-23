@@ -15,7 +15,7 @@ import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, type FarSign, flashes, paintSign, signHeight, swell } from './farSign';
-import { crookOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
+import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
@@ -417,7 +417,7 @@ export class InkVfx implements VfxSystem {
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
-    this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface;
+    this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
   dispose() {
@@ -442,6 +442,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.farSigns.length = this.charges.length = this.glints = 0;
     this.gateDust.clear(); this.gateHeal.clear();
     this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
@@ -1160,6 +1161,8 @@ export class InkVfx implements VfxSystem {
   /** `gap`: how far beside its place it stands (a part of the picture's height). */
   private farSigns: (FarSign & { gap?: number })[] = [];
   private charges: ChargeLight[] = [];
+  /** (their records, used again from frame to frame) */
+  private readonly chargePool: ChargeLight[] = []; private readonly glintPool: (FarSign & { gap?: number })[] = []; private glints = 0;
   /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
    *  no spell; and a staff that reaches into a wall beside him hides nothing.) */
   private inSight(at: T.Vector3, v: CharacterView) {
@@ -1184,12 +1187,13 @@ export class InkVfx implements VfxSystem {
     }
     this.billboard(at, Stamp.Bead, core * 1.7, core * 1.7, 0, f.edge, 1); this.billboard(at, Stamp.Bead, core, core, 0, f.heart, 1);
     // From afar the ink line that the finished picture gets round the crook hides it: there it burns on the layer over the picture too (paintCharge).
-    const over = Math.min(1, Math.max(0, (d - 4) / 3)); if (over > 0 && this.inSight(at, v)) this.charges.push({ x: crook.x, y: crook.y, z: crook.z, size: over * chargeSize(glow, d) * beat, full: glow, edge: `#${f.edge.getHexString()}`, glow: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}` });
+    const over = Math.min(1, Math.max(0, (d - 4) / 3)), seen = over > 0 && this.inSight(at, v), hue = seen ? cssOf(f) : undefined;
+    if (hue) { const q = this.chargePool[this.charges.length] ??= { x: 0, y: 0, z: 0, size: 0, full: 0, edge: '', glow: '', heart: '' }; q.x = crook.x; q.y = crook.y; q.z = crook.z; q.size = over * chargeSize(glow, d) * beat; q.full = glow; q.edge = hue.edge; q.glow = hue.spark; q.heart = hue.heart; this.charges.push(q); }
     if (!now) return;
     const star = (1 - over) * near * (0.42 + 0.2 * glow) * beat;
     if (star > 0) { this.billboard(at, Stamp.Star, star * 1.22, star * 1.22, 0, ink, 0.85); this.billboard(at, Stamp.Star, star, star, 0, f.edge, 1); this.billboard(at, Stamp.Star, star * 0.62, star * 0.62, 0, f.heart, 1); }
     // The spell is coming: the glint stands beside the ball, wherever that burns (its `gap`: past the ball's edge), and tells the last part of his charge from the rest of it.
-    if (over > 0 && this.inSight(at, v)) this.farSigns.push({ x: crook.x, y: crook.y, z: crook.z, gap: 0.42 * chargeSize(glow, d) / 720, share: over * swell(glow) * (1 + 0.08 * Math.sin(time * 26)), color: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}`, flash: over * flashes(glow) });
+    if (hue) { const q = this.glintPool[this.glints++] ??= { x: 0, y: 0, z: 0, share: 0, color: '', heart: '' }; q.x = crook.x; q.y = crook.y; q.z = crook.z; q.gap = 0.42 * chargeSize(glow, d) / 720; q.share = over * swell(glow) * (1 + 0.08 * Math.sin(time * 26)); q.color = hue.spark; q.heart = hue.heart; q.flash = over * flashes(glow); this.farSigns.push(q); }
   }
   private drawSorcerer(v: CharacterView, time: number) {
     if (!v.grounded) this.aloft.add(v.id); else if (this.aloft.delete(v.id) && v.presence !== 0) {
@@ -2776,7 +2780,7 @@ export class InkVfx implements VfxSystem {
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
-    this.encounters!.begin(time); this.farSigns.length = this.charges.length = 0;
+    this.encounters!.begin(time); this.farSigns.length = this.charges.length = this.glints = 0;
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
@@ -2821,7 +2825,7 @@ export class InkVfx implements VfxSystem {
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
-    for (const v of this.views) if (isSorcerer(v)) this.drawSorcerer(v, time);
+    if (!this.ended) for (const v of this.views) if (isSorcerer(v)) this.drawSorcerer(v, time); // (the run is over: he stands frozen under its results)
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {

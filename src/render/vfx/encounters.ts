@@ -102,7 +102,7 @@ export class Encounters {
    *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
   private zones = Array.from({ length: 24 }, () => Encounters.zone());
   private static zone() {
-    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, tint: undefined as Flame | undefined, spots: new Float32Array(4 * SPOTS), count: 0 };
+    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, tint: undefined as Flame | undefined, laid: 0, spots: new Float32Array(4 * SPOTS), count: 0 };
   }
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
 
@@ -176,6 +176,7 @@ export class Encounters {
       }
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
     }
+    const now = this.solids?.() ?? 0; for (const z of this.zones) if (z.remaining > 0 && z.laid !== now) this.lay(z, sample); for (const d of this.discs) if (d.remaining > 0 && d.laid !== now) this.lay(d, sample);
     this.landings(dt); let active = 0;
     for (const zone of this.zones) { if (zone.remaining > 0) active++; zone.cold = zone.catching - (zone.fresh ? 0 : dt) > LIT_EPS || (!!held && zone.owner !== undefined && held(zone.owner) > LIT_EPS); }
     for (const zone of this.zones) {
@@ -336,11 +337,13 @@ export class Encounters {
    *  the effects; without them nothing shelters and all is dry. */
   clearTo?: (from: Vec3, to: Vec3) => number;
   water?: (x: number, z: number) => number;
+  /** Changes whenever a gate, a seal or a ward opens or shuts: his fire asks its cover on every step, so its places are found anew then. */
+  solids?: () => number;
   /** Where an enemy's patch burns, found once as it is lit: a row of places along its rim and a field of them within, each on its own ground.
    *  None beyond a wall as seen from its middle, none on water, none where the ground lies out of its reach.
    *  Its small flames stand there first, then its fire: no flame, no harm. */
   private lay(zone: (typeof this.zones)[number], sample?: GroundSampler) {
-    zone.count = 0; if (zone.friendly) return;
+    zone.count = 0; zone.laid = this.solids?.() ?? 0; if (zone.friendly) return;
     const c = zone.pos, r = zone.radius, seed = c.x * 3.1 + c.z * 7.7, rim = Math.ceil(tau * r * 3.4), field = Math.ceil(Math.PI * r * r * 4.2), rays = this.rays, n = rays.length;
     // (cover as his fire asks it, from its middle to his feet, 0.5 m over both: for one who stands there and for one as high over it as it still
     // burns, in a jump or on something low; and level up there, for close behind a low wall he is seen over it the steeper)
@@ -377,17 +380,18 @@ export class Encounters {
       }
       const h = 1.08 * tall * (edge ? 0.48 + 0.52 * fixed(s + 3) ** 1.2 : 0.32 + 0.36 * fixed(s + 3));
       const rx = px - c.x, rz = pz - c.z, far = Math.hypot(rx, rz) || 1, side = (rx * this.right.x + rz * this.right.z) / far, room = Math.max(0, zone.radius - far) / Math.max(1e-3, Math.abs(side)); // (nothing of it drawn past the patch)
-      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * 0.6 * (fixed(s + 5) - 0.5), side < 0 ? room : 99, side > 0 ? room : 99, true, zone.tint);
+      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * 0.6 * (fixed(s + 5) - 0.5), side < 0 ? room : 99, side > 0 ? room : 99, zone.tint);
     }
   }
   /** An enemy's patch about to burn (`left`: s until it does): small flames break out all over it, wherever it will burn, and light the stone
    *  unevenly; nothing is drawn round it. */
   private kindling(zone: (typeof this.zones)[number], left: number, fade = 1) {
     const n = this.axis.copy(zone.normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize(), b = this.cross.crossVectors(n, a), t = this.t, near = 1 - Math.min(1, left / 0.5), r = zone.radius, seed = zone.pos.x * 3.7 + zone.pos.z * 5.3;
-    for (let i = 0; i < 5 && zone.count; i++) {
+    // The light of what is about to burn, on the stone: hers and the Shogun's, as approved. Under a sorcerer's there is none, the small flames warn alone.
+    for (let i = 0; i < 5 && zone.count && !zone.tint; i++) {
       const o = 4 * Math.floor(zone.count * fixed(seed + i)), w = r * (0.8 + 0.35 * fixed(seed + i + 3)), live = 0.72 + 0.28 * Math.sin(t * (7 + 4 * fixed(i + seed)) + i * 2), pull = Math.max(0, 1 - 0.45 * w / r);
       this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.05, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
-      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 && !zone.tint ? orange : zone.tint?.edge ?? vermilion, (0.5 + 0.35 * near) * live * fade * (zone.tint ? 0.45 : 1), Stamp.Mist);
+      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 ? orange : vermilion, (0.5 + 0.35 * near) * live * fade, Stamp.Mist);
     }
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, edge = zone.spots[o + 3] >= 0; if (edge && k % 2) continue;

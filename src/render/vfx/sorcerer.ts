@@ -55,6 +55,9 @@ export function staffLight(v: CharacterView): { glow: number; now: boolean } | n
   return { glow: Math.min(1, Math.max(0, v.castT ?? 0)), now: v.telegraph === 'fire' };
 }
 
+const css = new WeakMap<Flame, { edge: string; spark: string; heart: string }>();
+/** A robe's colours for the layer over the picture, written out once. */
+export const cssOf = (f: Flame) => { let c = css.get(f); if (!c) css.set(f, c = { edge: `#${f.edge.getHexString()}`, spark: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}` }); return c; };
 /** His charge as seen from afar, on the layer over the picture: where in the world, how large (px of a picture 720 high) and its colours. */
 export interface ChargeLight { x: number; y: number; z: number; size: number; full: number; edge: string; glow: string; heart: string }
 /** Its size, px across: a spark as he begins, half again as wide as his staff's crook (0.45 m) when it is full, and at any distance at least so

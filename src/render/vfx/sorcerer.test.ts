@@ -28,7 +28,7 @@ function rig(palette?: string) {
   /** What burns on the ground (lowFire.ts): how many flames, how many of them his, and the colours his are drawn in. */
   const low = () => { const m = scene.getObjectByName('Low fire') as T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>, n = m.visible ? m.geometry.instanceCount : 0, a = m.geometry.getAttribute('aShape'), f = m.geometry.getAttribute('aFoot'); return { n, his: Array.from({ length: n }, (_, i) => a.getW(i)).filter(Boolean).length, at: Array.from({ length: n }, (_, i) => ({ x: f.getX(i), z: f.getZ(i) })), u: m.material.uniforms }; };
   /** The small flames standing on the ground this frame, in one colour. */
-  const small = (color: T.Color, x = 0, z = 0, R = 99) => { const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, tile = m.geometry.getAttribute('params'), q = new T.Matrix4(), out: { x: number; z: number }[] = []; for (let i = 0; i < m.count; i++) { if (tile.getY(i) !== Stamp.Bead || Math.abs(m.instanceColor!.getX(i) - color.r) + Math.abs(m.instanceColor!.getY(i) - color.g) + Math.abs(m.instanceColor!.getZ(i) - color.b) > 1e-4) continue; m.getMatrixAt(i, q); const [px, py, pz] = [q.elements[12], q.elements[13], q.elements[14]]; if (py < 1 && Math.hypot(px - x, pz - z) < R) out.push({ x: px, z: pz }); } return out; };
+  const small = (color: T.Color, x = 0, z = 0, R = 99) => { const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, tile = m.geometry.getAttribute('params'), q = new T.Matrix4(), out: { x: number; y: number; z: number }[] = []; for (let i = 0; i < m.count; i++) { if (tile.getY(i) !== Stamp.Bead || Math.abs(m.instanceColor!.getX(i) - color.r) + Math.abs(m.instanceColor!.getY(i) - color.g) + Math.abs(m.instanceColor!.getZ(i) - color.b) > 1e-4) continue; m.getMatrixAt(i, q); const [px, py, pz] = [q.elements[12], q.elements[13], q.elements[14]]; if (py < 1 && Math.hypot(px - x, pz - z) < R) out.push({ x: px, y: py, z: pz }); } return out; };
   return { bus, vfx, scene, count, frame, low, small };
 }
 const ring = (ownerId: number, x: number, z = -6) => ({ ownerId, kind: 'fireRing', a: v3(x, 0, z), radius: 2.2, halfWidth: 0.7, duration: 1.7, dangerStart: 1.2, tellId: 1, litEvent: true, hurtHeight: 0.6 }) as GameEvents['groundTell'];
@@ -143,5 +143,45 @@ describe('the sorcerer\'s fire', () => {
     bus.emit('fireZone', { id: 71, ownerId: 6, faction: 'enemy', pos: v3(1, 0, -4), radius: 0.75, duration: 2.5 } as GameEvents['fireZone']);
     frame([red], [{ id: 91, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 1, -4), vel: v3(0, 0, 14) } as unknown as ProjectileView], [{ id: 71, pos: v3(1, 0, -4), radius: 0.75, duration: 2.5, age: 0.2, faction: 'enemy' } as FireZoneView]);
     expect(count(FLAMES.plum.body)).toBe(0); expect(count(HER_ORANGE)).toBeGreaterThan(0); expect(low().n).toBeGreaterThan(8); expect(low().his).toBe(0);
+  });
+});
+
+/** Her rings on a28513b2, which the user approved: after 0.5, 1 and 1.5 s, how many pictures and how far they lie from the middle of the world, summed. */
+const APPROVED = [[1906, 15486, 1749, 14501, 48, 308], [550, 3385, 340, 2116, 48, 289], [1212, 10946, 1096, 10168, 36, 254]];
+describe('his fire says where it will burn, and nothing else does (Sol on caea3f9d)', () => {
+  /** What lies flat on the ground this frame: decals, and stamps laid on the stone. */
+  const laid = (scene: T.Scene) => { const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, q = new T.Matrix4(); let n = (scene.getObjectByName('Ink decals') as T.InstancedMesh).count; for (let i = 0; i < m.count; i++) { m.getMatrixAt(i, q); const e = q.elements; if (Math.abs(e[9]) > 0.8 * Math.hypot(e[8], e[9], e[10])) n++; } return n; };
+  const floor = () => ({ y: 0, normal: v3(0, 1, 0) }), all = (scene: T.Scene) => (scene.getObjectByName('Ink stamps') as T.InstancedMesh).count;
+  it('nothing is laid on the ground while a bolt, its patch or his ring only warns: the small flames alone', () => {
+    const f = FLAMES.ochre, { bus, vfx, scene, frame, small } = rig(); vfx.setGroundSampler(floor); frame([him()]);
+    bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(1, 0, -4), radius: 0.75, duration: 0.7, dangerStart: 0.7, tellId: 3, litEvent: true } as GameEvents['groundTell']); let seen = 0;
+    for (let i = 0; i < 40; i++) { frame([him()]); expect(laid(scene), `bolt, frame ${i}`).toBe(0); seen += small(f.small).length; } expect(seen).toBeGreaterThan(200);
+    bus.emit('groundTellLit', { ownerId: 5, tellId: 3 } as GameEvents['groundTellLit']); bus.emit('fireZone', { id: 70, ownerId: 5, faction: 'enemy', pos: v3(1, 0, -4), radius: 0.75, duration: 2.5, dangerStart: 0.5 } as GameEvents['fireZone']);
+    for (let i = 0; i < 25; i++) { frame([him()], [], [{ id: 70, pos: v3(1, 0, -4), radius: 0.75, duration: 2.5, age: i / 60, dangerStart: 0.5, faction: 'enemy' } as FireZoneView]); expect(laid(scene), `its grace, frame ${i}`).toBe(0); }
+    const other = rig(); other.vfx.setGroundSampler(floor); other.frame([him()]); other.bus.emit('groundTell', ring(5, 0)); seen = 0;
+    for (let i = 0; i < 60; i++) { other.frame([him()]); expect(laid(other.scene), `ring, frame ${i}`).toBe(0); seen += other.small(f.small).length; } expect(seen).toBeGreaterThan(500);
+  });
+  it('the run is over: he stands frozen in his charge, and neither his staff nor his palm burns under the results', () => {
+    const f = FLAMES.ochre, { bus, vfx, scene, count, frame } = rig(), tips = new Map([[5, new T.Vector3(0.9, 3.4, -14)]]), over = () => { const x = vfx as unknown as { charges: unknown[]; farSigns: unknown[] }; return x.charges.length + x.farSigns.length; }, v = him({ pos: v3(0, 1.5, -14), castPhase: 'charge', castT: 1, telegraph: 'fire' });
+    for (const staff of [true, false]) { scene.userData.sorcererTips = staff ? tips : new Map(); bus.emit('runStart', {} as GameEvents['runStart']); frame([v]); expect(count(f.edge) + over()).toBeGreaterThan(0); if (staff) expect(over()).toBe(2); bus.emit('runEnd', {} as GameEvents['runEnd']); expect(over()).toBe(0); for (let i = 0; i < 5; i++) { frame([v]); expect(count(f.edge) + count(f.body) + over()).toBe(0); } }
+  });
+  it('a gate opens beside his burning ground, or beside where a bolt will come down: flames stand behind it on that frame, and none when it has shut', () => {
+    const { bus, vfx, frame, low, small } = rig(); vfx.setGroundSampler(floor); let shut = true, version = 1; const at = 1.2;
+    vfx.setPhysics({ raycast: (a: { x: number }, b: { x: number }) => (shut && (a.x - at) * (b.x - at) < 0 ? { t: (at - a.x) / (b.x - a.x) } : null), waterAt: () => null, lineOfSight: () => true, dynamicVersion: () => version, dynamicSolids: () => [] } as unknown as Parameters<InkVfx['setPhysics']>[0]);
+    bus.emit('fireZone', { id: 70, ownerId: 5, faction: 'enemy', pos: v3(1, 0, -4), radius: 0.75, duration: 9 } as GameEvents['fireZone']); let age = 0;
+    const behind = () => { frame([him()], [], [{ id: 70, pos: v3(1, 0, -4), radius: 0.75, duration: 9, age: age += 1 / 60, faction: 'enemy' } as FireZoneView]); return low().at.filter(q => q.x > at + 0.1).length; };
+    for (let i = 0; i < 20; i++) expect(behind()).toBe(0); shut = false; version++; expect(behind()).toBeGreaterThan(3); shut = true; version++; expect(behind()).toBe(0);
+    bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(1, 0, -9), radius: 0.75, duration: 2, dangerStart: 2, tellId: 3, litEvent: true } as GameEvents['groundTell']); const warns = () => { let n = 0; for (let i = 0; i < 20; i++) { frame([him()]); n += small(FLAMES.ochre.small, 1, -9, 0.9).filter(q => q.x > at + 0.1).length; } return n; };
+    expect(warns()).toBe(0); shut = false; version++; expect(warns()).toBeGreaterThan(10);
+  });
+  it('the Empress\'s narrow ring, and one that a wall cuts short, warn and close exactly as approved', () => {
+    const sum = (halfWidth: number, radius: number, reach?: number[]) => { const { bus, vfx, scene, frame } = rig(), q = new T.Matrix4(), out: number[] = []; vfx.setGroundSampler(floor); frame(); bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', a: v3(0, 0, -6), radius, halfWidth, duration: 1.7, dangerStart: 1.2, tellId: 1, hurtHeight: 0.6, reach } as GameEvents['groundTell']);
+      for (let i = 1; i <= 90; i++) { frame(); if (i % 30) continue; const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh; let at = 0; for (let k = 0; k < m.count; k++) { m.getMatrixAt(k, q); at += Math.hypot(q.elements[12], q.elements[13], q.elements[14]); } out.push(all(scene), Math.round(at)); } return out; };
+    const cut = Array.from({ length: 96 }, (_, i) => (i < 24 ? 3 : 8));
+    expect([sum(0.4, 8), sum(0.7, 2.2), sum(1.1, 8, cut)]).toEqual(APPROVED);
+  });
+  it('from frame to frame his light uses its own records again, and is asked for in sight once', () => {
+    const { vfx, scene, frame } = rig(); scene.userData.sorcererTips = new Map([[5, new T.Vector3(0.9, 3.4, -30)]]); let asked = 0; vfx.setPhysics({ raycast: () => null, waterAt: () => null, lineOfSight: () => { asked++; return true; }, dynamicVersion: () => 0, dynamicSolids: () => [] } as unknown as Parameters<InkVfx['setPhysics']>[0]);
+    const v = him({ pos: v3(0, 1.5, -30), castPhase: 'charge', castT: 1, telegraph: 'fire' }), x = vfx as unknown as { charges: object[]; farSigns: object[] }; frame([v]); const [a, b] = [x.charges[0], x.farSigns[0]]; expect(a && b).toBeTruthy(); asked = 0; frame([v]); expect(x.charges[0]).toBe(a); expect(x.farSigns[0]).toBe(b); expect(asked).toBe(1);
   });
 });

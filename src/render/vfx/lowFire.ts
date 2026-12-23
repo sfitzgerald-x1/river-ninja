@@ -54,38 +54,38 @@ const fragmentShader = /* glsl */ `
 
 export class LowFire {
   readonly mesh: T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
-  private readonly foot: Float32Array; private readonly shape: Float32Array;
-  private readonly feet: T.InstancedBufferAttribute; private readonly shapes: T.InstancedBufferAttribute;
-  private readonly room: Float32Array; private readonly rooms: T.InstancedBufferAttribute; private readonly yields: Uint8Array; private readonly buffers: [T.InstancedBufferAttribute, Float32Array, number][];
-  private readonly depth: Float32Array; private readonly order: number[] = []; private readonly byDepth = (a: number, b: number) => this.depth[a] - this.depth[b]; // (the camera looks down -z: the farthest first)
+  private foot!: Float32Array; private shape!: Float32Array; private room!: Float32Array; private depth!: Float32Array;
+  private buffers!: [T.InstancedBufferAttribute, Float32Array, number][];
+  private readonly order: number[] = []; private readonly byDepth = (a: number, b: number) => this.depth[a] - this.depth[b]; // (the camera looks down -z: the farthest first)
   private readonly eye = new T.Vector3();
   count = 0;
-  /** `most` flames are drawn; if there are more, those of burning ground give way, thinned evenly: never a ring's or a line's, which strike. */
-  constructor(private scene: T.Scene, readonly most = 1500, private readonly capacity = 2 * most) {
+  /** `places`: how many flames there is room for at first. It grows with what burns: every one that is given is drawn, for no flame has to mean no harm. */
+  constructor(private scene: T.Scene, private places = 3000) {
     const plane = new T.PlaneGeometry(), g = new T.InstancedBufferGeometry(); g.index = plane.index; g.setAttribute('position', plane.getAttribute('position'));
-    this.foot = new Float32Array(capacity * 4); this.shape = new Float32Array(capacity * 4); this.depth = new Float32Array(capacity); this.room = new Float32Array(capacity * 2); this.yields = new Uint8Array(capacity);
-    g.setAttribute('aFoot', this.feet = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage) as T.InstancedBufferAttribute);
-    g.setAttribute('aShape', this.shapes = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage) as T.InstancedBufferAttribute);
-    g.setAttribute('aRoom', this.rooms = new T.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(T.DynamicDrawUsage) as T.InstancedBufferAttribute);
-    this.buffers = [[this.feet, this.foot, 4], [this.shapes, this.shape, 4], [this.rooms, this.room, 2]];
+    this.make(g);
     g.instanceCount = 0;
     this.mesh = new T.Mesh(g, new T.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { uTime: { value: 0 }, uEdge: { value: new T.Color() }, uBody: { value: new T.Color() }, uHeart: { value: new T.Color() } }, transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true }));
     this.mesh.name = 'Low fire'; this.mesh.frustumCulled = false; this.mesh.renderOrder = 2; this.mesh.visible = false; scene.add(this.mesh);
   }
+  /** Buffers for `places` flames, with what was already given this frame in them. */
+  private make(g: T.InstancedBufferGeometry) {
+    const n = this.places, wide = (was: Float32Array | undefined, size: number) => { const a = new Float32Array(n * size); if (was) a.set(was); return a; }, attribute = (name: string, size: number) => { const a = new T.InstancedBufferAttribute(new Float32Array(n * size), size).setUsage(T.DynamicDrawUsage) as T.InstancedBufferAttribute; g.setAttribute(name, a); return a; };
+    this.foot = wide(this.foot, 4); this.shape = wide(this.shape, 4); this.room = wide(this.room, 2); this.depth = new Float32Array(n);
+    this.buffers = [[attribute('aFoot', 4), this.foot, 4], [attribute('aShape', 4), this.shape, 4], [attribute('aRoom', 2), this.room, 2]];
+  }
   /** One flame standing at `x, y, z` this frame. `lean`: how far its tip drifts to the camera's right (m). `left`, `right`: how far to each side
-   *  of its foot it may be drawn at all (m). `yields`: ground that burns on, which gives way first when there are too many. `his`: a sorcerer's
+   *  of its foot it may be drawn at all (m). `his`: a sorcerer's
    *  colours (one robe's at a time). */
-  add(x: number, y: number, z: number, seed: number, width: number, height: number, lean = 0, left = 99, right = 99, yields = false, his?: Flame) {
-    if (this.count >= this.capacity || !(height > 0.02)) return;
+  add(x: number, y: number, z: number, seed: number, width: number, height: number, lean = 0, left = 99, right = 99, his?: Flame) {
+    if (!(height > 0.02)) return;
+    if (this.count >= this.places) { this.places *= 2; this.mesh.geometry.dispose(); this.make(this.mesh.geometry); }
     const i = 4 * this.count; this.foot[i] = x; this.foot[i + 1] = y; this.foot[i + 2] = z; this.foot[i + 3] = seed % 61;
-    this.shape[i] = width; this.shape[i + 1] = height; this.shape[i + 2] = lean; this.shape[i + 3] = his ? 1 : 0; this.room[i / 2] = left; this.room[i / 2 + 1] = right; this.yields[this.count] = yields ? 1 : 0; this.count++;
+    this.shape[i] = width; this.shape[i + 1] = height; this.shape[i + 2] = lean; this.shape[i + 3] = his ? 1 : 0; this.room[i / 2] = left; this.room[i / 2 + 1] = right; this.count++;
     if (his) { const u = this.mesh.material.uniforms; u.uEdge.value.copy(his.edge); u.uBody.value.copy(his.body); u.uHeart.value.copy(his.heart); }
   }
   /** Draw what was added since the last flush, far to near. */
   flush(camera: T.Camera, time: number) {
-    const all = this.count, order = this.order, depth = this.depth; this.count = 0; let yielding = 0; for (let i = 0; i < all; i++) yielding += this.yields[i];
-    const keep = all > this.most ? Math.max(0, this.most - (all - yielding)) : yielding; let n = 0, seen = 0; order.length = all;
-    for (let i = 0; i < all; i++) { if (this.yields[i]) { const k = seen++; if (Math.floor((k + 1) * keep / yielding) === Math.floor(k * keep / yielding)) continue; } order[n++] = i; }
+    const n = this.count, order = this.order, depth = this.depth; this.count = 0; for (let i = 0; i < n; i++) order[i] = i;
     order.length = n; this.mesh.visible = n > 0; this.mesh.geometry.instanceCount = n; if (!n) return;
     const e = this.eye.set(0, 0, 1).applyQuaternion(camera.quaternion);
     for (let k = 0; k < n; k++) { const i = order[k]; depth[i] = e.x * this.foot[4 * i] + e.y * this.foot[4 * i + 1] + e.z * this.foot[4 * i + 2]; }
