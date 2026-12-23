@@ -30,6 +30,7 @@ export const STEER = {
   gapStepDeg: 5, // NOTREE: the gap search round a tree trunk, in steps of this many degrees…
   gapMaxDeg: 60, // …to this far either side of the goal (beyond it: the ordinary wall-follow)
   gapReach: 0.75, // m: how far each gap probe looks (row by row through a grove)
+  lowMaxDeg: 175, // a walker who never jumps: his search round a low obstacle goes on to this far either side (lowGap)
 } as const;
 
 /** Highest obstacle a ninja jumps: the fixed-step apex of NINJA.jumpSpeed (≈ 1.97 m) minus a margin (≈ 1.82 m). */
@@ -54,7 +55,7 @@ export interface SteerBody {
 /**
  * WHO WALKS, for a class that is not built like a ninja (the blue knight stood for good against gravestones 0.7 m high: the feeler took his
  * way for free, being narrower than he is, and the stone for something he would jump). A given body is felt at nearly its full width;
- * `jumps: false`: whatever he would have to jump is a wall, and he goes round it. Not given: the ninja's, exactly as ever.
+ * `jumps: false`: whatever he would have to jump is a wall, and he goes round it (lowGap). Not given: the ninja's, exactly as ever.
  */
 export interface Walker {
   readonly radius: number;
@@ -262,7 +263,8 @@ interface Probe {
   readonly ok: boolean;
   /** A solid obstacle within JUMP_CLEARANCE sits at the near probe: jump now. */
   readonly jump: boolean;
-  /** Refused by a tree trunk low enough that it would once have been jumped (NOTREE: find the gap round it). */
+  /** Refused by a tree trunk low enough that it would once have been jumped (NOTREE: find the gap round it); for a walker who never
+   *  jumps: by anything that low (lowGap). */
   readonly trunk?: boolean;
 }
 /** Every probe outcome is one of these frozen constants (a probe's answer is a value, never mutated): no allocation. */
@@ -364,15 +366,27 @@ export class Steering {
       const step = rise > MOVE.stepHeight;
       if (step && !gSolid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return probeResult(false, jump); // steep terrain = wall
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
-      if (obstacle && !this.jumps) return probeResult(false, jump, tTrunk);
+      if (obstacle && !this.jumps) return probeResult(false, jump, this.lowAt(phys, x, pos.y, z));
       const feetY = Math.max(step ? gy + 0.02 : Math.max(gy, pos.y) + MOVE.stepHeight + 0.02, carry);
-      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, step ? this.feelTop : this.feelH))) return probeResult(false, jump, tTrunk);
+      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, step ? this.feelTop : this.feelH))) return probeResult(false, jump, this.jumps ? tTrunk : this.lowAt(phys, x, pos.y, z));
       if (obstacle) {
         carry = gy + 0.02;
         if (d <= STEER.probeNear) jump = true;
       }
     }
     return probeResult(true, jump);
+  }
+
+  /** What blocks a walker who never jumps at x/z, feet at `y`: is it low (nothing of it between jump height and the top of his head)? Taller
+   *  things are a wall to everyone, and the ordinary wall-follow's. */
+  private lowAt(phys: PhysicsWorld, x: number, y: number, z: number): boolean {
+    return phys.isFree(bodyBoxAt(x, y + JUMP_CLEARANCE, z, this.feelR, Math.max(0.05, this.feelTop - JUMP_CLEARANCE)));
+  }
+
+  /** Pressed against something low that faces `dir` (`pressed`, for solids a ninja would jump)? */
+  private pressedLow(dir: Vec3, y: number): boolean {
+    for (const w of this.walls) if (w.solid && w.solid.box.max.y - y <= JUMP_CLEARANCE && w.normal.x * dir.x + w.normal.z * dir.z < -0.7) return true;
+    return false;
   }
 
   /** Pressed against a tree TRUNK facing `dir`? */
@@ -401,6 +415,27 @@ export class Steering {
           return { dir: d, jump: pr.jump };
         }
       }
+    return null;
+  }
+
+  /**
+   * The way round something LOW for a walker who never jumps: between gravestones his way is free over some 15 degrees only, which the
+   * wall-follow's 25 to 50 degree steps miss. Fine steps, a short look, the free direction nearest the goal's. Past gapMaxDeg it is a
+   * wall-follow: that keeps its side, and takes the other as soon as its own has nothing free (between stones nobody waits for a stall).
+   */
+  private lowGap(phys: PhysicsWorld, body: SteerBody, goalYaw: number): { dir: Vec3; jump: boolean } | null {
+    const near = this.side, far = -this.side as 1 | -1;
+    const rounds: readonly (readonly (1 | -1)[])[] = this.following ? [[near], [far]] : [[near, far]];
+    for (const sides of rounds)
+      for (let deg = STEER.gapStepDeg; deg <= STEER.lowMaxDeg; deg += STEER.gapStepDeg)
+        for (const s of sides) {
+          const d = forwardFromYaw(goalYaw + s * ((deg * Math.PI) / 180));
+          const pr = this.probe(phys, body.pos, d, STEER.gapReach);
+          if (!pr.ok || (body.grounded && this.pressed(d))) continue;
+          this.side = s;
+          if (deg > STEER.gapMaxDeg) this.following = true;
+          return { dir: d, jump: pr.jump };
+        }
     return null;
   }
 
@@ -440,14 +475,15 @@ export class Steering {
     let dir: Vec3 | null = null;
     let jump = false;
     const direct = this.probe(phys, body.pos, goalDir, capDirect ? dist : Infinity);
-    const trunkGap = (!direct.ok && direct.trunk) || (direct.ok && body.grounded && this.pressedTrunk(goalDir)) ? this.trunkGap(phys, body, goalYaw) : null;
+    const pressedOn = direct.ok && body.grounded && (this.jumps ? this.pressedTrunk(goalDir) : this.pressedLow(goalDir, body.pos.y));
+    const trunkGap = (!direct.ok && direct.trunk) || pressedOn ? (this.jumps ? this.trunkGap(phys, body, goalYaw) : this.lowGap(phys, body, goalYaw)) : null;
     if (direct.ok && !(body.grounded && this.pressed(goalDir))) {
       this.following = false;
       dir = goalDir;
       jump = direct.jump;
     } else if (trunkGap) {
       // NOTREE: a tree trunk in the way (one that would once have been jumped) — through the nearest gap beside it
-      // (a wall-follow under way stays engaged: its side is kept, see trunkGap)
+      // (a wall-follow under way stays engaged: its side is kept, see trunkGap); for a walker who never jumps, round anything low (lowGap)
       dir = trunkGap.dir;
       jump = trunkGap.jump;
     } else {
