@@ -1,5 +1,5 @@
 // The pause screen's line of the live count ("12 ninjas ascending"): its element, its words, and where they sit.
-// main.ts says when it shows and what the count is; ascending.ts has the words and the arithmetic. Owned by the captain.
+// main.ts says when it shows and what the count is; ascending.ts has the words and the arithmetic.
 //
 // On a touch screen the line stands to the left of the round resume button. Words beside a round shape are read by
 // their letters' bodies, so those are set level with the button's centre by measure (the row's real baseline, and the
@@ -54,20 +54,27 @@ export function ascendingLine(doc: Document): AscendingLine {
     const spacing = Number.parseFloat(style.letterSpacing) || 0;
     return word.getBoundingClientRect().left + p.measureText(text).actualBoundingBoxRight / MEASURE_AT + spacing * (text.length - 1);
   };
+  const plain = () => { words.style.top = words.style.left = first.style.left = last.style.left = ''; };
   const level = () => {
-    words.style.top = words.style.left = first.style.left = last.style.left = '';
+    plain();
     const view = doc.defaultView;
     if (!view || el.hidden || !el.classList.contains('touch')) return;
-    const box = el.getBoundingClientRect();
-    if (!box.height) return;
-    const style = view.getComputedStyle(first), rows = style.display === 'block', dpr = view.devicePixelRatio;
-    const tall = rise((rows ? first.textContent : words.textContent) ?? '', style);
-    const down = bodyShift(baseline(first) - tall, baseline(last), (box.top + box.bottom) / 2, dpr);
-    if (down) words.style.top = `${down}px`;
-    // each row's ink ends on the line's right edge (one row: the whole line moves by its last word)
-    for (const row of rows ? [first, last] : [last]) {
-      const right = inkShift(inkEnd(row, style), box.right, dpr);
-      if (right) (rows ? row : words).style.left = `${right}px`;
+    // A browser that refuses a measure (a canvas blocked by an extension throws) keeps the plain centring: the line
+    // is a courtesy, and setting it must never throw into the game's loop.
+    try {
+      const box = el.getBoundingClientRect();
+      if (!box.height) return;
+      const style = view.getComputedStyle(first), rows = style.display === 'block', dpr = view.devicePixelRatio;
+      const tall = rise((rows ? first.textContent : words.textContent) ?? '', style);
+      const down = bodyShift(baseline(first) - tall, baseline(last), (box.top + box.bottom) / 2, dpr);
+      if (down) words.style.top = `${down}px`;
+      // each row's ink ends on the line's right edge (one row: the whole line moves by its last word)
+      for (const row of rows ? [first, last] : [last]) {
+        const right = inkShift(inkEnd(row, style), box.right, dpr);
+        if (right) (rows ? row : words).style.left = `${right}px`;
+      }
+    } catch {
+      plain();
     }
   };
 

@@ -1,5 +1,5 @@
 // The live count on the pause screen: "12 ninjas ascending". How many pages have the game open and in view right now,
-// this one included. Owned by the captain.
+// this one included.
 //
 // The game names no server. A build may be told where a counter is with VITE_ASCENDING_URL: an address RELATIVE to the
 // page (e.g. "./ascending") at which the host serving the page accepts a WebSocket and sends the count, as digits,
