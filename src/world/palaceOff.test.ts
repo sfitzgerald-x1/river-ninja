@@ -35,6 +35,7 @@ import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { WOOD_BRIDGE_ON } from './journey/woodBridge';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
@@ -77,6 +78,7 @@ const LATER: Record<string, { on: boolean }> = {
   POND_CROSSING_ON,
   RING_GROUND_ON,
   WAYSTATION_SHRINE_GONE,
+  WOOD_BRIDGE_ON,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */
 const LATER_PLAYED = Object.values(LATER).map((q) => ({ q, played: q.on }));

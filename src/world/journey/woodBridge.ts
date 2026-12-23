@@ -1,0 +1,149 @@
+// THE WOODEN BRIDGES: one builder for every plank bridge that gets an arch, railings and corner posts (the captain; the woods artist's concept).
+// A bridge is one `WoodBridgeSpec`. The solids only: World Art draws them, and finds every piece in `level.solids` by `group` and `tag`, so a
+// level read back from a file is drawn like a built one (nothing is kept beside the level).
+// The flat deck the leg built is found by `match`: its box gives the ends, the width and the height on each seed. It keeps its id and its place in the
+// list and is sunk under the bed, out of everybody's way. Railings and posts stand OUTSIDE the walked width, which stays what it was, and nobody can
+// stand on one or hold on to it (`Solid.slideTop`).
+// The new pieces' ids are their own, below 0, and they lie beside the old deck in the list, not at its end: no other id moves, and the palace's coping
+// stays the level's last solid (as for the pond's slabs, ./pondCrossing.ts).
+import type { LegId, Level, Solid } from '../../core/contract';
+import { box3, type Box3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
+import type { PostStretchJob } from '../ascent/journey';
+import type { StretchRecord } from '../stretch';
+
+export const WOOD_BRIDGE_ON = { on: true };
+export const WOOD_BRIDGE_TAGS = { deck: 'wood-bridge-deck', rail: 'wood-bridge-rail', post: 'wood-bridge-post', lamp: 'wood-bridge-lamp' } as const;
+/** how many ids below `firstId` belong to one bridge, its first included */
+export const WOOD_BRIDGE_IDS = 100;
+
+/** a corner: the end at the lower ('lo') or higher ('hi') coordinate along the bridge, on the side of the lower (-) or higher (+) one across it */
+export type WoodBridgeCorner = 'lo-' | 'lo+' | 'hi-' | 'hi+';
+export interface WoodBridgeSpec {
+  name: string;
+  leg: LegId;
+  /** its pieces' own group: no other solid may have it */
+  group: number;
+  /** the first piece's id, below 0; the others count down from it, `WOOD_BRIDGE_IDS` at most */
+  firstId: number;
+  /** the way it is walked */
+  axis: 'z' | 'x';
+  /** finds the flat deck the leg built: exactly one solid */
+  match: (s: Solid) => boolean;
+  /** m: the crown over the ends. 0: level, one flat deck as thick as the old one */
+  rise: number;
+  /** m: about how long a tread is (the span is divided evenly) */
+  tread: number;
+  /** m: `height` over the tread beside it */
+  rail: { width: number; height: number } | null;
+  /** m: square, `side` wide; the heights are over the deck's end */
+  posts: { side: number; lampHeight: number; capHeight: number; lampCorners: readonly WoodBridgeCorner[] } | null;
+}
+
+/** the hamlet's bridge over the mill brook, on the lane (leg2.ts, 'brook-bridge') */
+export const HAMLET_BROOK_BRIDGE: WoodBridgeSpec = {
+  name: 'the hamlet brook bridge',
+  leg: 2,
+  group: 2601,
+  firstId: -2600,
+  axis: 'z',
+  match: (s) => {
+    const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
+    return s.leg === 2 && s.tag === 'bridge' && x >= 30 && x <= 42 && z >= 114 && z <= 128;
+  },
+  rise: 0.38,
+  tread: 0.35,
+  rail: { width: 0.3, height: 0.64 },
+  // (the low post at the south end's -x corner: a stone lantern stands there already)
+  posts: { side: 0.34, lampHeight: 1.55, capHeight: 1.1, lampCorners: ['lo+', 'hi-'] },
+};
+export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE];
+
+/** m: a piece that stands in the ground goes this far under the lowest ground below it, so no foot shows and nobody gets in under it */
+const FOOT = 0.4;
+/** m: the old deck's top, under the lowest ground below it: deeper than any new foot there, so that no two faces share a plane */
+const SUNK = 0.6;
+/** m between the ground's samples (its cells are 2 m) */
+const SAMPLE = 0.1;
+const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+
+/** `n` even parts of a … b, the ends exact */
+const parts = (a: number, b: number, n: number): [number, number][] => {
+  const at = (i: number) => (i === 0 ? a : i === n ? b : r3(a + ((b - a) * i) / n));
+  return Array.from({ length: n }, (_, i) => [at(i), at(i + 1)]);
+};
+
+/** the new pieces of one bridge, in the order of their ids: the deck, the railings, the posts; and where the old deck goes */
+function design(spec: WoodBridgeSpec, old: Box3, hf: Heightfield): { pieces: { box: Box3; tag: string }[]; sunk: Box3 } {
+  // (u runs along the bridge, v across it)
+  const alongX = spec.axis === 'x';
+  const [u0, u1, v0, v1] = alongX ? [old.min.x, old.max.x, old.min.z, old.max.z] : [old.min.z, old.max.z, old.min.x, old.max.x];
+  const end = old.max.y;
+  const make = (ua: number, ub: number, va: number, vb: number, y0: number, y1: number): Box3 => (alongX ? box3(ua, y0, va, ub, y1, vb) : box3(va, y0, ua, vb, y1, ub));
+  const lowest = (ua: number, ub: number, va: number, vb: number): number => {
+    const [n, m] = [Math.ceil((ub - ua) / SAMPLE), Math.ceil((vb - va) / SAMPLE)];
+    let low = Infinity;
+    for (let i = 0; i <= n; i++)
+      for (let k = 0; k <= m; k++) {
+        const [u, v] = [ua + ((ub - ua) * i) / n, va + ((vb - va) * k) / m];
+        low = Math.min(low, alongX ? hf.height(u, v) : hf.height(v, u));
+      }
+    return low;
+  };
+  const foot = (ua: number, ub: number, va: number, vb: number): number => r3(lowest(ua, ub, va, vb) - FOOT);
+
+  // THE DECK. The first and the last tread lie exactly at the old deck's height, so stepping on is what it was; a sine keeps every step under
+  // rise * pi / (treads - 1). An arch is closed down to the bed: the room under it is too low for a body and would only catch one
+  const arched = spec.rise > 0;
+  const n = arched ? Math.max(3, Math.round((u1 - u0) / spec.tread)) : 1;
+  const treads = parts(u0, u1, n).map(([a, b], i) => ({ a, b, top: arched ? r3(end + spec.rise * Math.sin((Math.PI * i) / (n - 1))) : end }));
+  const pieces = treads.map(({ a, b, top }) => ({ box: make(a, b, v0, v1, arched ? foot(a, b, v0, v1) : old.min.y, top), tag: WOOD_BRIDGE_TAGS.deck as string }));
+
+  // (outside the deck's edges, their inner faces in line with them: he slides past the joint of post and railing)
+  const outside = (side: '-' | '+', width: number): [number, number] => (side === '-' ? [v0 - width, v0] : [v1, v1 + width]);
+  const { rail, posts } = spec;
+  if (rail) {
+    // (from post to post; a piece stands over the highest tread beside it)
+    const from = u0 + (posts?.side ?? 0), to = u1 - (posts?.side ?? 0);
+    if (to <= from) throw new Error(`${spec.name}: no room for a railing between its posts`);
+    for (const side of ['-', '+'] as const) {
+      const [va, vb] = outside(side, rail.width);
+      for (const [a, b] of parts(from, to, arched ? Math.max(1, Math.round((to - from) / spec.tread)) : 1)) {
+        const beside = Math.max(...treads.filter((t) => t.b > a + 1e-6 && t.a < b - 1e-6).map((t) => t.top));
+        pieces.push({ box: make(a, b, va, vb, arched ? foot(a, b, va, vb) : old.min.y, r3(beside + rail.height)), tag: WOOD_BRIDGE_TAGS.rail });
+      }
+    }
+  }
+  if (posts)
+    for (const corner of ['lo-', 'lo+', 'hi-', 'hi+'] as const) {
+      const [a, b] = corner.startsWith('lo') ? [u0, u0 + posts.side] : [u1 - posts.side, u1];
+      const [va, vb] = outside(corner.endsWith('-') ? '-' : '+', posts.side);
+      const lamp = posts.lampCorners.includes(corner);
+      pieces.push({ box: make(a, b, va, vb, foot(a, b, va, vb), r3(end + (lamp ? posts.lampHeight : posts.capHeight))), tag: lamp ? WOOD_BRIDGE_TAGS.lamp : WOOD_BRIDGE_TAGS.post });
+    }
+
+  const top = r3(lowest(u0, u1, v0, v1) - SUNK);
+  return { pieces, sunk: make(u0, u1, v0, v1, r3(top - (old.max.y - old.min.y)), top) };
+}
+
+export const woodBridgesAfterStretch: PostStretchJob = (level, _parts, stretch) => {
+  // (without the stretch, as the pond's crossing does: the game always builds with it, and that level is the one the recorded checksums are of)
+  if (!WOOD_BRIDGE_ON.on || !stretch) return;
+  const hf = new Heightfield(level.terrain);
+  for (const spec of WOOD_BRIDGES) layBridge(level, spec, hf, (stretch.replaced ??= []));
+};
+
+function layBridge(level: Level, spec: WoodBridgeSpec, hf: Heightfield, replaced: NonNullable<StretchRecord['replaced']>): void {
+  const found = level.solids.filter(spec.match);
+  if (found.length !== 1) throw new Error(`${spec.name}: ${found.length} flat decks match, not 1`);
+  if (level.solids.some((s) => s.group === spec.group)) throw new Error(`${spec.name}: solid group ${spec.group} is taken`);
+  const old = found[0];
+  const { pieces, sunk } = design(spec, old.box, hf);
+  if (pieces.length > WOOD_BRIDGE_IDS) throw new Error(`${spec.name}: ${pieces.length} pieces, more than its ${WOOD_BRIDGE_IDS} ids`);
+  const taken = new Set(level.solids.map((s) => s.id));
+  const laid = pieces.map(({ box, tag }, i): Solid => ({ id: spec.firstId - i, leg: spec.leg, box, material: 'wood', tag, group: spec.group, ...(tag === WOOD_BRIDGE_TAGS.deck ? {} : { slideTop: true }) }));
+  for (const s of laid) if (taken.has(s.id)) throw new Error(`${spec.name}: solid id ${s.id} is taken`);
+  // (a new record with a new box: the leg's own checks hold the old box and go on describing the crossing as it was laid out)
+  level.solids.splice(level.solids.indexOf(old), 1, { ...old, box: sunk }, ...laid);
+  replaced.push({ kind: 'solid', id: old.id, by: spec.name }, ...laid.map((s) => ({ kind: 'solid' as const, id: s.id, by: spec.name, added: true })));
+}
