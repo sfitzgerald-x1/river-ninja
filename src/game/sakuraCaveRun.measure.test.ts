@@ -1,6 +1,7 @@
 // PAST THE LIVING WATCHTOWER CAMP TO THE HIDDEN SHURIKEN IN THE CAVE, AND OUT AGAIN (the Mechanics Lead's bar): a decent player with 4 hearts and
 // 3 shurikens gets out alive every time and loses at most 2 hearts at the median, the archer's hits counted. One line a run, `CAVE RUN …`, and one a set.
-// The cave without the living camp's own noticing: sakuraNiche.test.ts. MEASURE=1 (RUNS=20) npx vitest run <this file>
+// HOLD=5: he looks round in there for 5 s first (the Mechanics Lead: a hidden find, the first time; the same bar).
+// The cave without the living camp's own noticing: sakuraNiche.test.ts. MEASURE=1 (RUNS=20) (HOLD=5) npx vitest run <this file>
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -34,7 +35,7 @@ const ROW = {
   /** m from the camp's opening, as the crow flies: where he starts (12 or more, with 1.2 m of scatter), and where he is out */
   start: 14, out: 12,
   /** s: a run's length, and in reach of the find */
-  limit: 120, hold: 0.5,
+  limit: 120, hold: Number(env.HOLD ?? 0.5),
   /** s from seeing a tell to acting on it, and ± (sakuraRows' `past`) */
   react: 0.25, jitter: 0.04,
   /** m: an arrow that will pass this near to his chest is one to dodge */
@@ -257,7 +258,7 @@ describe.runIf(env.MEASURE === '1')('the hidden shuriken behind the living watch
       r = Array.from({ length: RUNS }, (_, n) => play(set, 801 + n));
     } finally { kit.shurikenMax = had; }
     const failed = r.filter((q) => q.end), median = med(r.map((q) => q.lost)), noticed = r.filter((q) => q.noticed).length;
-    console.log(`CAVE RUN ${set}, all | out ${RUNS - failed.length} of ${RUNS} | took the find in ${r.filter((q) => q.took).length} | hearts lost each time ${r.map((q) => q.lost).join(' ')}, median ${median} (to the archer ${r.map((q) => q.byArcher).join(' ')}, median ${med(r.map((q) => q.byArcher))}) | a bandit noticed him in ${noticed} | a bandit came into the cave in ${r.filter((q) => q.inside).length} | the nearest to the find ${Math.min(...r.map((q) => q.near)).toFixed(1)} m`);
+    console.log(`CAVE RUN ${set}, all, ${ROW.hold} s at the find | out ${RUNS - failed.length} of ${RUNS} | took the find in ${r.filter((q) => q.took).length} | hearts lost each time ${r.map((q) => q.lost).join(' ')}, median ${median} (to the archer ${r.map((q) => q.byArcher).join(' ')}, median ${med(r.map((q) => q.byArcher))}) | a bandit noticed him in ${noticed} | a bandit came into the cave in ${r.filter((q) => q.inside).length} | the nearest to the find ${Math.min(...r.map((q) => q.near)).toFixed(1)} m`);
     expect(r.filter((q) => q.hp0 !== ROW.hearts || q.ammo0 !== ROW.shurikens).map((q) => `seed ${q.seed}: began with ${q.hp0} hearts, ${q.ammo0} shurikens`)).toEqual([]);
     // (all of the bar in one list, so that one failure does not hide the next)
     const bad = failed.map((q) => `seed ${q.seed}: ${q.end}`);
