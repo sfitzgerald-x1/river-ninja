@@ -344,6 +344,52 @@ describe('the guard box', () => {
     expect(out).toBeLessThanOrEqual(1e-3);
   });
 
+  it('7b. in the corner while he strikes her (the captain): she goes on attacking, struck by a shuriken every 2.6 s from 3 m, or by a cut every 1.6 s', T, () => {
+    const small = box3(-4, 0, -4, 4, 3, 4);
+    const rows: { name: string; attacks: number; longest: number; struck: number }[] = [];
+    for (const [name, d, every, press] of [['shurikens from 3 m', 3, 2.6, 'throw'], ['cuts', 1.3, 1.6, 'attack']] as const)
+      for (let k = 0; k < 6; k++) {
+        const s = { x: k & 1 ? D45 : -D45, z: k & 2 ? D45 : -D45 };
+        const id = 750 + k;
+        // (she begins in the corner opposite to him)
+        const w = arena([archerSpawn(id, at(-s.x * 5.4, 0, -s.z * 5.4), yawToward(at(0, 0, 0), at(s.x, 0, s.z)), { guardBox: small })], at(s.x * (d - 5.4), 0, s.z * (d - 5.4)), { level: flatLevel() });
+        const a = w.archers[0];
+        const keep = follow(w, s, () => d);
+        w.run(0.1);
+        w.alertAll();
+        let next = 1;
+        let up = false;
+        let gap = 0;
+        let longest = 0;
+        let seen = 0;
+        w.run(30, (t) => {
+          const i = keep(t);
+          if (up) {
+            up = false;
+            return w.input([], [], [press]);
+          }
+          if (t < next) return i;
+          next = t + every;
+          up = true;
+          w.setCamera(yawToward(w.player.pos, a.pos));
+          return w.input([], [press]);
+        }, () => {
+          heal(w);
+          (a as unknown as { health: { heal(n: number): void } }).health.heal(99);
+          const n = w.events('enemyTelegraph', (p) => p.enemyId === id).length;
+          gap = n > seen ? 0 : gap + FIXED_DT;
+          seen = n;
+          longest = Math.max(longest, gap);
+        });
+        rows.push({ name: `${name}, corner ${k}`, attacks: seen, longest, struck: w.events('hit', (p) => p.targetId === id && (p.damage as number) > 0).length });
+      }
+    for (const r of rows) console.log(`[cornered] 7b. ${r.name}: struck ${r.struck} times in 30 s; she begins ${r.attacks} draws and jabs; longest without one ${r.longest.toFixed(1)} s`);
+    for (const r of rows) {
+      expect.soft(r.struck, `${r.name}: he does strike her`).toBeGreaterThan(5);
+      expect.soft(r.longest, `${r.name}: she never just stands there`).toBeLessThanOrEqual(6);
+    }
+  });
+
   it('8. pushed 3 m out of it, alert, then him gone: she comes back in, never farther out, and stands at her post again', T, () => {
     const rows: { name: string; most: number; inAt: number; postAt: number }[] = [];
     const sides = [['west', at(BOX.min.x, 0, POST.z), -1, 0], ['east', at(BOX.max.x, 0, POST.z), 1, 0], ['south', at(POST.x, 0, BOX.min.z), 0, -1], ['north', at(POST.x, 0, BOX.max.z), 0, 1]] as const;
