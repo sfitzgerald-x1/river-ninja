@@ -40,6 +40,43 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+describe('sorcerer fire cage', () => {
+  const key = { ownerId: 8, tellId: 3 };
+  const tell: GameEvents['groundTell'] = { ...key, kind: 'fireCage', a: v3(), radius: 5.5, halfWidth: .4, hurtHeight: 2.8, dangerStart: 1.2, duration: 5.7, litEvent: true };
+  const rings = (scene: T.Scene) => scene.children.filter(m => m.name === 'Fire cage' && m.visible) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[];
+  it('moves the low rim over terrain without re-seeding, lights only on the event, and freezes there until end', () => {
+    const { bus, scene, vfx } = harness();
+    vfx.setGroundSampler(x => ({ y: x * .1, normal: v3(0, 1, 0) }));
+    bus.emit('groundTell', tell); vfx.update(.01, [], .01);
+    const [ring] = rings(scene), u = ring.material.uniforms, p = ring.geometry.getAttribute('position');
+    expect(u.height.value).toBeLessThan(.6);
+    const start = p.getX(0);
+    bus.emit('groundTellMove', { ...key, a: v3(2, 0, 1) }); vfx.update(.1, [], .11);
+    expect(p.getX(0) - start).toBeCloseTo(2);
+    let min = Infinity, max = 0, err = 0;
+    for (let i = 0; i < p.count; i++) {
+      const r = Math.hypot(p.getX(i) - 2, p.getZ(i) - 1);
+      min = Math.min(min, r); max = Math.max(max, r); err = Math.max(err, Math.abs(p.getY(i) - .1 * p.getX(i)));
+    }
+    expect(min).toBeGreaterThanOrEqual(5.1); expect(max).toBeLessThanOrEqual(5.9); expect(err).toBeLessThan(.00001);
+    vfx.update(2, [], 2.11); expect(u.lit.value).toBe(0);
+    bus.emit('groundTellLit', key); bus.emit('groundTellMove', { ...key, a: v3(9, 0, 0) }); vfx.update(.01, [], 2.12);
+    expect(u.lit.value).toBe(1); expect(u.height.value).toBe(2.8); expect(p.getX(0)).toBeCloseTo(2);
+    bus.emit('groundTellEnd', key); expect(rings(scene)).toHaveLength(0);
+  });
+  it('isolates owners with equal tell ids and clears on cancel, death and reset', () => {
+    const { bus, scene, vfx } = harness();
+    bus.emit('groundTell', tell); bus.emit('groundTell', { ...tell, ownerId: 9 }); vfx.update(.01, [], .01);
+    expect(rings(scene)).toHaveLength(2);
+    bus.emit('groundTellCancel', key); bus.emit('groundTellLit', { ...key, ownerId: 9 }); vfx.update(.01, [], .02);
+    expect(rings(scene)).toHaveLength(1); expect(rings(scene)[0].material.uniforms.lit.value).toBe(1);
+    bus.emit('hit', { targetId: 9, attackerId: 1, killed: true, damage: 5, kind: 'swipe', heavy: false, pos: v3(), dir: v3(1, 0, 0) });
+    expect(rings(scene)).toHaveLength(0);
+    bus.emit('groundTell', tell); vfx.update(.01, [], .03); expect(rings(scene)).toHaveLength(1);
+    bus.emit('runStart', { at: 0 }); expect(rings(scene)).toHaveLength(0);
+  });
+});
+
 describe('combat variety', () => {
   it('falls with the level snow line at the player’s height, and costs nothing below it', () => {
     const { vfx, scene } = harness(), flakes = () => (scene.getObjectByName('Ink snow') as T.Mesh<T.InstancedBufferGeometry>);
@@ -2047,7 +2084,8 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(8); // four ink batches, the cut-mark batch, snow, pollen and the low fire
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(9); // four ink batches, cut marks, snow, pollen, low fire and the cage
+    expect(scene.getObjectByName('Fire cage')?.visible).toBe(false);
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -2254,7 +2292,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(8);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(9);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
