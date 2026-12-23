@@ -234,7 +234,7 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Act
  * Returns the (possibly extended) result so the attacker can react (pogo, combo, perfect-dodge whiff).
  */
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
-  if (hitCrossesEdge(ctx, target, hit.attackerId)) {
+  if (hitCrossesEdge(ctx, target, hit.attackerId, hit.thrownFrom)) {
     // (it sparks as on a guard; he never learns of it. NOT `deflected` for the player: no recoil, a swing at empty air)
     const d = norm3(hit.knockback);
     ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind });

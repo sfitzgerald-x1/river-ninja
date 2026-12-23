@@ -72,9 +72,11 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z));
 }
-/** A hit of the player's across it: where he stands as it LANDS counts, for a blade, a shuriken in the air and ground he left burning alike. */
-export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number): boolean =>
-  !!ctx.level.battles && attackerId === ctx.player?.id && target.faction === 'enemy' && edgeBetween(ctx, target, ctx.player);
+/** A hit of the player's across it. A THROW belongs to the place he let it go from (`from`: the hit's `thrownFrom`; the Lead, 427046ef, as in the
+ *  Shogun's hall): thrown on the ground it counts although he has stepped out, thrown from outside it is turned although he has stepped in.
+ *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
+export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
+  !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy' && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player);
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));

@@ -7,6 +7,7 @@ import { setBattleAsleep } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { LAUNCH } from '../shared/tuning';
+import { aimedAt } from '../ronin/bots';
 import { isWisp, WispCoven } from '../wisp';
 import { Battles, BATTLE } from './battle';
 import { forgetSquad, squadFor } from './squad';
@@ -49,6 +50,30 @@ describe('one fight on one ground', () => {
       expect(w.events('hit').length).toBe(0);
       Object.assign(w.player.pos, { z: 0.5 });
       expect(blow(w, kind).applied, `${kind} from inside`).toBe(true);
+    }
+  });
+  it('a throw belongs to the place he let it go from: a real shuriken let go inside lands though he has stepped out, one from outside is turned though he has stepped in', () => {
+    for (const [from, to, counts] of [[0.6, -1.5, true], [-1, 1.5, false]] as const) for (let k = 0; k < 5; k++) {
+      const w = build(from), n = w.ninjas[0], mine = () => w.events('throw', (e) => e.ownerId === w.player.id).length;
+      w.run(0.1);
+      let hp = n.hp(), left = -1;
+      for (let i = 0; i < 120 && left < 0; i++) {
+        Object.assign(n.pos, { x: k - 2, y: 0, z: 9 }); // (held in the line)
+        Object.assign(w.player.pos, { x: 0, y: 0, z: from });
+        hp = n.hp();
+        w.step(aimedAt(w.player, n, [], i === 5 ? ['throw'] : []));
+        if (mine()) left = i;
+      }
+      expect(left, 'he threw').toBeGreaterThan(0);
+      expect(n.hp(), 'it is still in the air').toBe(hp);
+      for (let i = 0; i < 60; i++) {
+        Object.assign(n.pos, { x: k - 2, y: 0, z: 9 });
+        Object.assign(w.player.pos, { x: 0, y: 0, z: to });
+        w.step(emptyInput());
+      }
+      expect(n.hp() < hp, `let go at ${from}, he at ${to} as it lands`).toBe(counts);
+      expect(w.events('deflect', (e) => e.targetId === n.id).length, 'turned: it sparks').toBe(counts ? 0 : 1);
+      expect(deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'fire', damage: 1, knockback: 0 }), thrownFrom: at(0, 1, from) } as never).applied, 'the same for whatever else says where it was thrown from').toBe(counts);
     }
   });
   it('ground he left burning under a member: from outside it neither hurts nor sparks; he steps in, it burns', () => {
