@@ -2,6 +2,7 @@
 // another group's ground, unless he has hit her with something thrown; that lapses when she loses him. Inside 30 m, and on open ground, nothing
 // changes; another group's ambush ground stays closed at any distance.
 import { describe, expect, it } from 'vitest';
+import { makeBanditKing } from '../bandit';
 import type { Actor, EnemySpawn, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
@@ -115,6 +116,124 @@ describe("another group's ground, beyond 30 m", () => {
   });
 });
 
+describe("he runs onto another group's ground, far off", () => {
+  const ground = bladeSpawn(70, at(14, 0, 0), 0, { groupId: 7 }); // (10 m round it: he stands 4 m outside at x 0, inside at x 6)
+  type P = { shot: string; aborts: Record<string, number>; pressureFacts(): { eligibleSince: number; eligibleAt: number } };
+  /** An archer `d` m off, and a living man of group 7 kept at x 14, alert, with no ground of his own in the level: he stands at x -1.2, 15.2 m from him.
+   *  (From there he is moved 5.7 m at once: more than 6, and she takes it for a man who has vanished.) */
+  const beside = (d: number, x = -1.2) => {
+    const w = arena([archerSpawn(10, at(0, 0, d), PI, { watch: [at(0, 1.2, 0)] }), bladeSpawn(80, at(14, 0, 0), 0, { groupId: 7 })], at(x, 0, 0), { level: flatLevel(), player: 'stub' });
+    const foe = w.enemies.find((q) => q.id === 80)!;
+    const me = { x }; // (where he is kept: every hit pushes him, and moved from there he would go more than 6 m)
+    const step = (s: number, until?: () => boolean) =>
+      w.run(s, undefined, () => {
+        hold(w, d);
+        Object.assign(w.player.pos, { x: me.x, z: 0 });
+        Object.assign(foe.pos, { x: 14, z: 0 });
+        (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
+        w.alertAll();
+        return until?.();
+      });
+    w.run(0.05);
+    return { w, step, me };
+  };
+  it('in the middle of her draw from 36 m he runs up to a living, alert man of theirs: called off, nothing loosed; from 28 m, once he has hit her, or on their bare ground, she looses', T, () => {
+    const loosed = (k: { w: Arena; me?: { x: number }; step: (s: number, until?: () => boolean) => void }, hits = false) => {
+      const a = k.w.archers[0] as unknown as P;
+      if (hits) throwAt(k.w, k.w.archers[0], k.w.player.pos);
+      k.step(8, () => a.shot === 'draw');
+      expect(a.shot, 'she draws at him in the open').toBe('draw');
+      const n = k.w.releases(10).length;
+      k.w.player.pos.x = 4.5;
+      if (k.me) k.me.x = 4.5;
+      k.step(ARCHER.drawTelegraph + 0.3);
+      return { loosed: k.w.releases(10).length - n, off: a.aborts.zone ?? 0 };
+    };
+    const bare = over(36, [ground]);
+    const row = { far: loosed(beside(36)), near: loosed(beside(28)), answered: loosed(beside(36), true), ground: loosed({ w: bare, step: (s, until) => bare.run(s, undefined, () => { hold(bare, 36); bare.alertAll(); return until?.(); }) }) };
+    console.log(`[other-ground] mid-draw he runs up to their man: at 36 m ${row.far.loosed} loosed, ${row.far.off} called off; at 28 m ${row.near.loosed} loosed; after his hit, at 36 m ${row.answered.loosed} loosed; onto their bare ground, at 36 m ${row.ground.loosed} loosed`);
+    expect(row.far).toEqual({ loosed: 0, off: 1 });
+    expect(row.near).toEqual({ loosed: 1, off: 0 });
+    expect(row.answered).toEqual({ loosed: 1, off: 0 });
+    expect(row.ground).toEqual({ loosed: 1, off: 0 });
+  });
+  it('20 of each: with one of theirs at him the draw is broken off; on the ground of a group that is dead it finishes, and a roll dodges that arrow like any other', { timeout: 300_000 }, () => {
+    let off = 0, done = 0, dodged = 0;
+    for (let i = 0; i < 20; i++) {
+      const k = beside(36);
+      const a = k.w.archers[0] as unknown as P;
+      k.step(0.2 + i * 0.17);
+      k.step(8, () => a.shot === 'draw');
+      expect(a.shot, `run ${i}: she draws at him in the open`).toBe('draw');
+      const n = k.w.releases(10).length;
+      k.me.x = k.w.player.pos.x = 4.5;
+      k.step(ARCHER.drawTelegraph + 0.3);
+      if (k.w.releases(10).length === n && a.aborts.zone === 1) off++;
+      // the same place, its man killed before she begins: the ground is still theirs in the level
+      for (const rolls of [false, true]) {
+        const L = flatLevel();
+        L.spawns.enemies = [ground];
+        const w = arena([archerSpawn(10, at(0, 0, 36), PI, { watch: [at(0, 1.2, 0)] }), ground], at(0, 0, 0), { level: L, player: 'real' });
+        w.run(0.05);
+        const foe = w.enemies.find((q) => q.id === 70)!;
+        deliverHit(w.ctx(), foe, makeHit(w.player, foe, { kind: 'swipe', damage: 999, knockback: 0 }));
+        expect(foe.hp(), 'dead').toBeLessThanOrEqual(0);
+        const b = w.archers[0] as unknown as P;
+        const each = () => {
+          hold(w, 36);
+          w.alertAll();
+        };
+        w.run(0.2 + i * 0.17, undefined, each);
+        w.run(8, undefined, () => {
+          each();
+          return b.shot === 'draw';
+        });
+        expect(b.shot, 'she draws at him in the open').toBe('draw');
+        w.player.pos.x = 5; // (9 m from his post: 1 m inside)
+        const t0 = w.sim.time, m = w.releases(10).length;
+        let pressed = false;
+        w.run(ARCHER.drawTelegraph + ARCHER.arrowLife, (t) => {
+          if (rolls && !pressed && t >= t0 + ARCHER.drawTelegraph - 0.15) {
+            pressed = true;
+            return w.input([i % 2 ? 'left' : 'right'], ['dodge']);
+          }
+          return w.input([]);
+        }, () => hold(w, 36)); // (nobody calls her any more: one arrow)
+        const loosed = w.releases(10)[m];
+        if (!rolls && loosed) done++;
+        if (rolls && loosed && !w.events('projectileImpact', (q) => q.projectileId === loosed.p.projectileId && q.onEntity === true).length) dodged++;
+      }
+    }
+    console.log(`[other-ground] 20 of each: broken off with one of theirs at him ${off}; finished on a dead group's ground ${done}; that arrow dodged by a roll ${dodged}`);
+    expect(off).toBe(20);
+    expect(done).toBe(20);
+    expect(dodged).toBeGreaterThanOrEqual(19);
+  });
+  it('an arrow already loosed flies on and lands', T, () => {
+    const { w, step, me } = beside(36);
+    step(8, () => w.releases(10).length > 0);
+    expect(w.releases(10)).toHaveLength(1);
+    me.x = w.player.pos.x = -0.9; // (0.3 m, to within 15 m of their man: the arrow is still at his body)
+    step(ARCHER.arrowLife);
+    expect(w.events('projectileImpact', (p) => p.projectileId === w.releases(10)[0].p.projectileId && p.onEntity === true)).toHaveLength(1);
+  });
+  it('she holds no place in the queue for a turn while the rule refuses her, and her waiting age starts fresh when he is off it', T, () => {
+    const w = over(36, [ground], { player: at(6, 0, 0) });
+    const a = w.archers[0] as unknown as P;
+    watched(w, 36, 3);
+    expect(w.sim.time - a.pressureFacts().eligibleAt, 'not eligible while he is on it').toBeGreaterThan(1);
+    w.player.pos.x = -2;
+    const out = w.sim.time;
+    w.run(3, undefined, () => {
+      hold(w, 36);
+      w.alertAll();
+      return a.pressureFacts().eligibleAt >= out;
+    });
+    expect(a.pressureFacts().eligibleAt, 'eligible once he is off it').toBeGreaterThanOrEqual(out);
+    expect(a.pressureFacts().eligibleSince).toBeGreaterThanOrEqual(out - 1e-9);
+  });
+});
+
 describe('a fight lasts a moment longer than its last step within 15 m', () => {
   it('his man is at 12 m, then at 20 m: no draw at 36 m for 3 s more, then she shoots; is that man killed as they part, she shoots at once', T, () => {
     const first = (dies: boolean, phase = 0) => {
@@ -149,7 +268,117 @@ describe('a fight lasts a moment longer than its last step within 15 m', () => {
   });
 });
 
+describe("on the journey: the King's own fort archers in his fight", () => {
+  it('113, 114 and 115 begin no draw at him from beyond 30 m while the King is at him; inside 30 m they draw', { timeout: 600_000 }, () => {
+    const L = buildJourney(1);
+    const boss = L.spawns.enemies.find((e) => e.kind === 'shogun' && e.boss === 'banditKing')!;
+    for (const id of [113, 114, 115]) {
+      const her = L.spawns.enemies.find((e) => e.id === id)!;
+      expect(her.groupId, 'a group of their own').not.toBe(boss.groupId);
+      const probe = arena([her], boss.pos, { level: L, player: 'stub' });
+      const bow = { x: her.pos.x, y: her.pos.y + 1.35, z: her.pos.z };
+      const far: Vec3[] = [], near: Vec3[] = [];
+      for (let dx = -13; dx <= 13; dx += 1)
+        for (let dz = -13; dz <= 13; dz += 1) {
+          const p = { x: boss.pos.x + dx, y: 0, z: boss.pos.z + dz };
+          p.y = probe.sim.physics.groundHeight(p.x, p.z, boss.pos.y + 0.6).y;
+          const chest = { x: p.x, y: p.y + 1.02, z: p.z };
+          const d = Math.hypot(chest.x - bow.x, chest.y - bow.y, chest.z - bow.z);
+          if (Math.abs(p.y - boss.pos.y) > 0.6 || !probe.sim.physics.lineOfSight(bow, chest)) continue;
+          if (d > 31.5 && d < ARCHER.maxRange - 1.5) far.push(p);
+          else if (d > 14 && d < 28.5) near.push(p);
+        }
+      const drew = (p: Vec3) => {
+        const w = arena([her], p, { level: L, player: 'stub' });
+        const king = makeBanditKing(structuredClone(boss), L, { shuriken: w.kit.shuriken }, { henchmen: false });
+        w.sim.add(king);
+        // (he is kept 12 m from the player, on the side away from her: outside his duel's 8 m and out of her line)
+        const l = Math.hypot(p.x - her.pos.x, p.z - her.pos.z);
+        const there = { x: p.x + ((p.x - her.pos.x) / l) * 12, y: p.y, z: p.z + ((p.z - her.pos.z) / l) * 12 };
+        w.run(0.05);
+        w.run(10, undefined, () => {
+          Object.assign(king.pos, there);
+          Object.assign(king.vel, at(0, 0, 0));
+          Object.assign(w.player.pos, p);
+          (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(99);
+          king.notice(w.ctx(), w.player.pos, 'boss');
+          w.alertAll();
+        });
+        return w.events('enemyTelegraph', (t) => t.kind === 'shoot' && t.enemyId === id).length;
+      };
+      const pick = (l: Vec3[]) => l.filter((_, i) => i % Math.max(1, Math.floor(l.length / 4)) === 0).slice(0, 4);
+      const f = pick(far).map(drew), n = pick(near).map(drew);
+      console.log(`[other-ground] the King's fight, archer ${id}: ${far.length} places in her line beyond 30 m, draws at ${f.length} of them ${f.join(' ')}; ${near.length} inside, draws at ${n.length} of them ${n.join(' ')}`);
+      expect(far.length + near.length, `${id} sees his court at all`).toBeGreaterThan(0);
+      expect(f.every((k) => k === 0), `${id} from beyond 30 m`).toBe(true);
+      if (n.length) expect(n.some((k) => k > 0), `${id} inside 30 m`).toBe(true);
+    }
+  });
+});
+
 describe('on the journey: archer 2101 and group 233 (the pair that gains most)', () => {
+  it('stepping onto their ground to break her draw is no free switch: she breaks it off only when one of them is alert and at him; else she looses', { timeout: 600_000 }, () => {
+    const L = buildJourney(1);
+    const her = L.spawns.enemies.find((e) => e.id === 2101)!;
+    const foes = L.spawns.enemies.filter((e) => e.groupId === 233);
+    const quiet = otherGrounds(L, her.groupId);
+    const probe = arena([her], foes[0].pos, { level: L, player: 'stub' });
+    const bow = { x: her.pos.x, y: her.pos.y + 1.35, z: her.pos.z };
+    const stand = (x: number, z: number): Vec3 | null => {
+      const p = { x, y: probe.sim.physics.groundHeight(x, z, foes[0].pos.y + 4).y, z };
+      const c = { x, y: p.y + 1.02, z };
+      const d = Math.hypot(c.x - bow.x, c.y - bow.y, c.z - bow.z);
+      const shut = (probe.archers[0] as unknown as { inNoDrawZone(c: unknown, p: Vec3): boolean }).inNoDrawZone(probe.ctx(), p); // (group 232's ambush ground is beside it)
+      return d > 31 && d < ARCHER.maxRange - 0.7 && !shut && probe.sim.physics.lineOfSight(bow, c) ? p : null;
+    };
+    const post = foes[0].pos;
+    const pairs: [Vec3, Vec3][] = [];
+    for (let k = 0; k < 120; k++) {
+      const a = (k / 120) * 2 * PI;
+      for (const out of [10.6, 11.5, 12.5]) {
+        const from = stand(post.x + Math.sin(a) * out, post.z + Math.cos(a) * out);
+        const to = stand(post.x + Math.sin(a) * 9, post.z + Math.cos(a) * 9);
+        if (from && to && !onGround(quiet, from) && onGround(quiet, to)) pairs.push([from, to]);
+      }
+    }
+    expect(pairs.length, 'places at the edge in her view').toBeGreaterThan(0);
+    let began = 0, broken = 0, free = 0, loosed = 0, first = 0;
+    for (let run = 0; run < 20; run++) {
+      const [from, to] = pairs[Math.floor((run * pairs.length) / 20)];
+      const w = arena([her, ...foes], from, { level: L, player: 'stub' });
+      const a = w.archers.find((q) => q.id === 2101)!;
+      const them = w.enemies.filter((e) => e.id !== 2101) as unknown as { awareness(): string; pos: Vec3 }[];
+      w.run(0.05 + run * 0.13);
+      const drawing = () => a.debug().shot === 'draw';
+      w.run(8, undefined, () => {
+        a.notice(w.ctx(), { ...w.player.pos }, 'group'); // (only she is told of him)
+        return drawing();
+      });
+      if (!drawing()) { // (233 was at him before she could begin: then she begins none)
+        if (them.some((e) => e.awareness() === 'alert')) first++;
+        continue;
+      }
+      began++;
+      const shots = w.releases(2101).length;
+      Object.assign(w.player.pos, to);
+      let near = false;
+      w.run(ARCHER.drawTelegraph + 0.3, undefined, () => {
+        near ||= them.some((e) => e.awareness() === 'alert' && Math.hypot(e.pos.x - w.player.pos.x, e.pos.z - w.player.pos.z) <= G.fight);
+        return w.releases(2101).length > shots;
+      });
+      if (w.releases(2101).length > shots) loosed++;
+      else {
+        broken++;
+        if (!near) free++;
+      }
+    }
+    console.log(`[other-ground] onto 233's ground in the middle of 2101's draw (${pairs.length} places): she began ${began} of 20 (in ${first} the group was on him first), loosed ${loosed}, broke off ${broken}, of these with nobody of 233 alert at him ${free}`);
+    expect(began + first).toBe(20);
+    expect(began).toBeGreaterThanOrEqual(10);
+    expect(loosed, 'on their bare ground, nobody at him, she finishes').toBeGreaterThan(0);
+    expect(free).toBe(0);
+  });
+
   it('20 fights of a minute on its ground: no draw at him from beyond 30 m; one throw at her, and she answers', { timeout: 1_200_000 }, () => {
     const L = buildJourney(1);
     const her = L.spawns.enemies.find((e) => e.id === 2101)!;

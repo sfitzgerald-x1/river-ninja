@@ -1372,6 +1372,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     } else if (this.shot === 'draw' && this.fortDrawDisowned(ctx)) this.abortShot('volley'); // (no longer the fort's: before the hold)
     else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
     else if (this.shot === 'draw' && !this.drawIsAnswer && ctx.player && this.inNoDrawZone(ctx, ctx.player.pos)) this.abortShot('zone'); // he stepped into a no-draw zone: called off, never loosed late
+    else if (this.shot === 'draw' && ctx.player && this.farFight(ctx, dist3(this.bowAt(this.pos, this.yaw), this.chestAt(ctx.player.pos)))) this.abortShot('zone'); // he ran into another group's fight, far off: the same (their bare ground does not do it: a free switch)
     else if (this.shot === 'draw' && this.inBossDuel(ctx)) this.abortShot('duel');
     else if (this.shot !== 'none') this.runShot(ctx);
     else if (this.standT > 0) {
@@ -1937,14 +1938,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
     // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
     // state, not theirs): an archer otherwise ready keeps its waiting age through it
-    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
+    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
     if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
       // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
       // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
       // it a moment does not cost it its place)
       // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
-        if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false)) {
+        if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) {
           // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
           // sighting — resets it); the squad's shot book refusing it below does not touch it
           stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
@@ -2075,10 +2076,20 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     return on;
   }
-  /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on its ground, without having hit her. */
-  private notHerFight(ctx: SimContext, range: number): boolean {
+  /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on its ground, without having hit her.
+   *  BY NAME (the lead's word): the King's own fort archers 113, 114 and 115 are a group apart from his (2 and 91), and so they too stay silent in
+   *  his fight from beyond 30 m: it is played as it was accepted, with their reach as it was. A decision, not an accident of group numbers. */
+  private closedFight(ctx: SimContext, range: number): boolean {
     if (range <= ARCHER_AI.otherGround.beyond || this.thrownAt || !ctx.player) return false;
-    if (!this.othersFight(ctx, ctx.player) && !onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos)) return false;
+    return this.farFight(ctx, range) || onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos);
+  }
+  /** …and somebody of that group is really at him: this alone calls off a draw already under way. */
+  private farFight(ctx: SimContext, range: number): boolean {
+    return range > ARCHER_AI.otherGround.beyond && !this.thrownAt && !!ctx.player && this.othersFight(ctx, ctx.player);
+  }
+  /** closedFight, asked for a draw she would begin now (counted). */
+  private notHerFight(ctx: SimContext, range: number): boolean {
+    if (!this.closedFight(ctx, range)) return false;
     if (ctx.time - this.otherGroundAt > 1) this.otherGroundRefused++;
     this.otherGroundAt = ctx.time;
     return true;

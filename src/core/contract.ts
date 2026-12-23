@@ -963,7 +963,7 @@ export interface Checkpoint {
    *  drawing applies; it is no plain checkpoint either: coming near it does nothing, and it is never a hazard-return anchor.
    *  Level rules: inside its own boss's arena or past its seal, never in another boss's arena, and listed among the
    *  checkpoints where it comes on the route; a valid place to stand, clear of every door's swing; nobody who can still be
-   *  alive then within 24 m with a clear line to it (44 m for one who sees farther than 16 m), and in no ambush's trigger.
+   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m, 44 m for an archer), and in no ambush's trigger.
    *  At most one per fort, never the Shogun's. */
   bossExit?: number;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
