@@ -20,7 +20,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { armourMul } from '../shared/damage';
 import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox, type Body } from '../../core/physics';
+import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -33,10 +33,20 @@ import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledge
 import { yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
+import { waterAtNear } from '../bandit/common';
 import { isAmbushHit } from './ambush';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 
 export const R = HEAVY.radius;
+/**
+ * WATER HE DOES NOT WALK INTO (the Mechanics Lead's ruling; he used to cross a river along its bottom): is the river's surface more than WADE m
+ * over his feet, if they stood at (x, y, z)? By the height of his feet, so a bridge is dry. He stays on the bank; knocked in, he walks out.
+ */
+export const WADE = 0.9;
+const tooDeep = (phys: PhysicsWorld, x: number, y: number, z: number): boolean => {
+  const w = waterAtNear(phys, x, z);
+  return w !== null && w.surfaceY - y > WADE;
+};
 export const H = HEAVY.height;
 /** Chest (strike origin) and waist (sweep band centre) heights above the feet. */
 export const CHEST = H * 0.62;
@@ -437,8 +447,8 @@ export class HeavyActor implements EnemyActor {
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rng = new Rng((Math.imul(spawn.id, 3266489917) ^ 0x51a3) >>> 0);
-    // (his own body, and he never jumps: a low stone in his way is a wall to go round)
-    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1, { radius: HEAVY.radius, height: HEAVY.height, jumps: false });
+    // (his own body, and he never jumps: a low stone in his way is a wall to go round; water too deep for him likewise)
+    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1, { radius: HEAVY.radius, height: HEAVY.height, jumps: false, tooDeep });
     this.variance = classVariance(spawn.id);
     this.wait = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius, after: spawn.ambush.armAfter ?? [] } : null;
     this.waiting = !!this.wait;
@@ -2028,7 +2038,7 @@ export class HeavyActor implements EnemyActor {
     const g = ctx.physics.groundHeight(q.x, q.z, this.pos.y + MOVE.stepHeight + 0.05);
     if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > MOVE.stepHeight + 0.05) return false;
     const at = { x: q.x, y: g.y, z: q.z };
-    if (hazardAt(ctx.physics, at) || this.burnsPlayerSide(ctx, at)) return false;
+    if (hazardAt(ctx.physics, at) || tooDeep(ctx.physics, at.x, at.y, at.z) || this.burnsPlayerSide(ctx, at)) return false;
     if (inLeash && distXZ(at, this.post) > HEAVY.guardLeash) return false;
     return ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.05, z: at.z }, radius: R, height: H - 0.1 }));
   }
@@ -2413,6 +2423,7 @@ export class HeavyActor implements EnemyActor {
     if (!Number.isFinite(g.y)) return false;
     if (from.y - g.y > STEP_DOWN && !this.downSlope(ctx, from, x, z, g.y)) return false;
     if (hazardAt(ctx.physics, { x, y: g.y, z })) return false;
+    if (tooDeep(ctx.physics, x, g.y, z) && !tooDeep(ctx.physics, from.x, from.y, from.z)) return false; // (one who is in it already may walk out)
     if (onCapAt(ctx.physics, x, g.y, z, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     // its FOOTPRINT, not only its centre: never into a hazard zone its body was not already in
     const next = bodyBox({ pos: { x, y: g.y, z }, radius: R, height: H });
