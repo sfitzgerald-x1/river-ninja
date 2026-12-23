@@ -142,11 +142,19 @@ function changedInMerge() {
 }
 
 /** Shared by the CI planner, the actual sharded worker and the historical replay. */
-export function makePrPlan(entries, changed, { previous = [], runtimeContract = true } = {}) {
+export function makePrPlan(entries, changed, { previous, runtimeContract = true } = {}) {
   validateRequiredWatches(entries, changed);
   const byFile = new Map(entries.map((entry) => [entry.test, entry]));
   const keep = new Map();
-  for (const old of previous) {
+  // Adding a required proof must run it even if the PR only moves it out of fast CI or promotes it from nightly.
+  // A standalone watch query without a baseline is not a roster migration.
+  if (previous) {
+    const previouslyRequired = new Set(previous.filter(({ tier }) => tier !== 'nightly').map(({ test }) => test));
+    for (const { test, tier } of entries) {
+      if (tier !== 'nightly' && !previouslyRequired.has(test)) keep.set(test, tier);
+    }
+  }
+  for (const old of previous ?? []) {
     if (old.tier === 'nightly') continue;
     const current = byFile.get(old.test);
     if (!current) throw new Error(`required proof ${old.test} was removed; keep it in the roster so this PR can prove the change`);

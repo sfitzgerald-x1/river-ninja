@@ -108,17 +108,25 @@ test('every shrine sight source independently selects the full palace shrine-res
   }
 });
 
-test('fire-wall uses the courts watches, requires all nine cases, and stays optional on unrelated PRs', () => {
+test('fire-wall also watches live VFX wiring and boss casts without selecting the courts proof', () => {
   const file = 'src/poc/vfx/fireWall.test.ts';
   const courts = roster.find(({ test }) => test === 'src/poc/vfx/courts.test.ts');
   const walls = roster.find(({ test }) => test === file);
   assert.equal(walls.tier, 'pr');
   assert.equal(walls.mechanic, 'fire-flames');
-  assert.deepEqual(walls.guards, courts.guards);
+  const livePaths = ['src/render/vfx/index.ts', 'src/mechanics/empress/empress.ts', 'src/mechanics/boss/master/master.ts'];
+  assert.deepEqual(walls.guards.toSorted(), [...courts.guards, ...livePaths].toSorted());
+  for (const source of livePaths) {
+    const required = tests(makePrPlan(roster, [source]));
+    assert.ok(required.includes(file), source);
+    assert.ok(!required.includes(courts.test), source);
+  }
   for (const source of [file, ...courts.guards]) {
     assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
   }
-  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  for (const source of ['src/game/menuWiring.ts', 'src/mechanics/shared/tuning.ts']) {
+    assert.ok(makePrPlan(roster, [source]).notSelected.includes(file), source);
+  }
   const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
   assert.equal(fileCasePolicies(contract)[file].required.length, 9);
 });
@@ -144,10 +152,26 @@ test('the short sets retain the four boss proofs and the palace gates', () => {
   assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
 });
 
+test('new and promoted required rows run on the roster-only PR that makes them required', () => {
+  const file = 'src/poc/vfx/fireWall.test.ts';
+  const walls = roster.find(({ test }) => test === file);
+  const changed = ['scripts/slow-tests.tsv'];
+  for (const previous of [[], [{ ...walls, tier: 'nightly' }]]) {
+    const plan = makePrPlan([walls], changed, { previous });
+    assert.deepEqual(tests(plan), [file]);
+    assert.deepEqual(plan.shards.flatMap(({ tests }) => tests), [file]);
+    assert.ok(!plan.notSelected.includes(file));
+  }
+  const long = makePrPlan([{ ...walls, tier: 'pr-long' }], changed, { previous: [] });
+  assert.deepEqual(long.long.map(({ test }) => test), [file]);
+  assert.deepEqual(tests(makePrPlan([{ ...walls, tier: 'nightly' }], changed, { previous: [] })), []);
+  assert.deepEqual(tests(makePrPlan([walls], changed, { previous: [walls] })), []);
+});
+
 test('a watch change or demotion exercises the old critical proof on this PR; deletion fails by name', () => {
   const original = roster.find(({ test }) => test === 'src/world/roninLedge.test.ts');
   const other = roster.filter(({ test }) => test !== original.test);
-  const opts = { previous: [original] };
+  const opts = { previous: roster };
   assert.throws(() => makePrPlan(other, [], opts), /required proof src\/world\/roninLedge\.test\.ts was removed/);
   for (const changed of [[], ['scripts/slow-tests.tsv'], ['src/world/journey/bossExits.ts']]) {
     const fewer = { ...original, tier: 'nightly', guards: original.guards.filter((path) => path !== 'src/world/journey/bossExits.ts') };
