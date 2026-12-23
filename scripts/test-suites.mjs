@@ -113,7 +113,7 @@ function checkGuards(manifest) {
   }
   validateRequiredWatches(manifest, Object.keys(requiredWatches));
   const contract = readCases();
-  const policies = fileCasePolicies(contract);
+  const policies = fileCasePolicies(contract, { nightlySeedRepeats: true });
   const caseName = (name) => typeof name === 'string' && name.trim() && !/[\r\n]/.test(name);
   for (const path of new Set([...ALWAYS_ACTIVE, ...Object.values(requiredWatches).flat(), ...Object.keys(policies)])) {
     const names = policies[path]?.required;
@@ -438,7 +438,8 @@ async function main() {
   const repeats = seedRepeatPolicies(contract);
   const prSeedRepeats = command === 'pr' || command === 'pr-long' || (fast && process.env.GITHUB_EVENT_NAME === 'pull_request');
   // Fast repeat files still run as fast files on every PR. Include their full forms in the existing Nightly shards.
-  if (command === 'slow' && process.env.RN_NIGHTLY_SEED_REPEATS === '1') {
+  const nightlySeedRepeats = command === 'slow' && process.env.RN_NIGHTLY_SEED_REPEATS === '1';
+  if (nightlySeedRepeats) {
     roster = nightlyRoster(roster, contract);
   }
   const sentinelCases = sentinel ? contract.sentinels[only[0]] : undefined;
@@ -484,7 +485,7 @@ async function main() {
       const longSearch = !fast && process.env.PALACE_GATE_SEARCH === '1';
       const casePolicy = sentinel ? Object.fromEntries(Object.entries(sentinelCases).map(([file, policy]) => [
         file, { ...policy, filtered: true },
-      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics, prSeedRepeats });
+      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics, prSeedRepeats, nightlySeedRepeats });
       const picked = tests.flatMap((test) => specs.get(test));
       if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
       if (prSeedRepeats) {

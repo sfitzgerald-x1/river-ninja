@@ -111,7 +111,7 @@ function main() {
   let results;
   try {
     // Default shards check the whole slow roster. The separate long invocation only runs src/world/journey.
-    const longCases = fullLong ? Object.fromEntries(Object.entries(fileCasePolicies(contract, { longSearch: true }))
+    const longCases = fullLong ? Object.fromEntries(Object.entries(fileCasePolicies(contract, { longSearch: true, nightlySeedRepeats: true }))
       .filter(([file]) => file.startsWith('src/world/journey/'))) : undefined;
     results = summarizeShards({ inputs: SHARD_REPORTS, shardCount: 4, long: fullLong, sha: GITHUB_SHA, roster, jobResult: JOB_RESULT, longCases });
   } catch (error) {

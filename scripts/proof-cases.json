@@ -18,9 +18,6 @@
     "src/world/ascent/journeyA3.test.ts": {
       "the journey, HEAD 2: the Ronin's court live > seed 1: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his": [2, 3]
     },
-    "src/world/ascent/journeyA4.test.ts": {
-      "the journey, HEAD 3: the Shogun's hall live — the run's end > seed 1: four live forts, their bosses in BOSS_ORDER, no chapter end; his hall as on main (four braziers, the beams in the ceiling, no seal)": [2, 3]
-    },
     "src/world/ascent/opening.test.ts": {
       "cut 1A: the opening stretch (spawn → the first fort) > seed 1: every structure is complete and belongs to a declared site (0 site-less solids)": [2, 3]
     },

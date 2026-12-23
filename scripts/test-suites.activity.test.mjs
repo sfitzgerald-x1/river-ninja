@@ -180,6 +180,8 @@ test('PRs defer only named seed repeats; Nightly runs them even for normally fas
     assert.equal(night.status, 1, night.log);
     assert.match(night.log, /Nightly sees the bad second seed/);
   }
+  const manual = fixture(t, { repeat: 'missing-repeat' })(['slow', partial], '', { RN_NIGHTLY_SEED_REPEATS: '0' });
+  assert.equal(manual.status, 0, manual.log);
   for (const [repeat, problem] of [
     ['skip-primary', 'required case skipped: inventories'],
     ['missing-repeat', 'optional case missing: inventories'],

@@ -147,7 +147,7 @@ export function nightlyRoster(roster, contract) {
   return [...roster, ...fromFast.map((test) => ({ test, seconds: 30, tier: 'nightly', mechanic: 'seed-diversity', watches: [test] }))];
 }
 
-export function fileCasePolicies(contract, { longSearch = false, shogunDiagnostics = false, prSeedRepeats = false } = {}) {
+export function fileCasePolicies(contract, { longSearch = false, shogunDiagnostics = false, prSeedRepeats = false, nightlySeedRepeats = false } = {}) {
   for (const [file, optional] of Object.entries(contract.optional ?? {})) {
     const names = contract.required[file];
     if (!Array.isArray(names) || !optional || typeof optional !== 'object' || Array.isArray(optional)
@@ -167,6 +167,7 @@ export function fileCasePolicies(contract, { longSearch = false, shogunDiagnosti
     const baseline = policies[file];
     policies[file] = { required: [...baseline.required, ...Object.keys(baseline.optional)], optional: {} };
   }
+  if (!prSeedRepeats && !nightlySeedRepeats) return policies;
   for (const [file, { keep, defer }] of Object.entries(seedRepeatPolicies(contract))) {
     const { required = [], optional = {} } = policies[file] ?? {};
     for (const name of [...keep, ...defer]) if (Object.hasOwn(optional, name)) {
