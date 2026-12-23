@@ -105,7 +105,7 @@ function drawn(level: Level, hunters: Level['spawns']['enemies']) {
       { name: 'entry to the north-west', from: node('S0'), to: node('J13'), long: false },
       { name: 'entry to the crossing\'s side', from: node('S0'), to: node('J17'), long: false },
       { name: 'up the west side', from: node('J2'), to: node('J13'), long: true },
-      { name: 'up the east side', from: node('D2'), to: node('J18'), long: true },
+      { name: 'up the east side', from: node('J4'), to: node('J18'), long: true },
     ],
     /** the ends of the random sprints: the west bank's places in the hunt's south and in its north */
     south: west.filter((n) => n.z < 600),

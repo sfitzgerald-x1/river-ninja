@@ -3,7 +3,7 @@
 // three corner hunters). NEW (post-stretch) coordinates, metres. Data only: `forestHunt.ts` builds it on the level.
 //
 // THE BIGGER VALLEY (the user's map `new-valley-draft3.png`, 2026-12-22): the lit way as he plays it now from the stair to J17,
-// then east over the river (B1W → B1E), up the broad slope cut into the cliff on the east bank (E1 → E2), and back over the second bridge (B2E → B2W) to the village (X1). STEP 1: this way alone, no side trail and no hunter.
+// then east over the river (B1W → B1E), up the broad slope cut into the cliff on the east bank (E1 → E2), and back over the second bridge (B2E → B2W) to the village (X1). The side trails, the short way and the hunters came after it.
 // Never a height here: `forestHunt.ts` takes each from the finished ground (the high ground is lifted first).
 import { GRAVEYARD } from './mournersOn';
 /** `graves`: only with the Mourners' graveyard (true), only without it (false); absent: always */
@@ -12,7 +12,8 @@ export type ForestNodeKind = 'entry' | 'junction' | 'deadEnd' | 'glade' | 'exit'
 /** (no clump of canes at any node's centre — the contract's `island`: the user: "I dont like the bamboo in the way of the path") */
 export type ForestNode = { id: string; kind: ForestNodeKind; x: number; z: number; r: number } & WithGraves;
 export type ForestTrail = WithGraves & { a: string; b: string; lit: boolean; bridge?: boolean; /** over the gorge: the path keeps its two ends, nothing is laid between */ gap?: boolean; pts: [number, number][] };
-export type ForestPost = { x: number; z: number; kind: 'lone' | 'nest'; group: number };
+/** `id`, `group`: his own for good, as the save knows him. Never change, swap or give one again: a new post takes the next free number, a post that goes takes his with him */
+export type ForestPost = { id: number; group: number; x: number; z: number; kind: 'lone' | 'nest' };
 const DRAWN = {
   /** the trail graph's nodes: each a clearing of radius `r` (the glade 8 m, the camps' places 7 m: room for a red squad, or a blue heavy's blade) */
   nodes: [
@@ -64,7 +65,7 @@ const DRAWN = {
     // lies beside his way, not across it)
     { id: 'D10', kind: 'deadEnd' as ForestNodeKind, x: 105.5, z: 578.0, r: 3.0, graves: true },
   ] as readonly ForestNode[],
-  /** the camps' places below the cliff, open ground until the camps are built (the fourth's is above it) */
+  /** the camps' places below the cliff, open ground until the camps are built (none above it: the walk up there is the gatekeepers') */
   camps: ['J3', 'K2', 'C3'],
   /** open ground besides the nodes' clearings, no canes: THE CLIMB, in plain view from the first crossing (the user's wish) —
    *  the line of sight from the bridge's east end (B1E) to the opening's mouth, and the slope between its rock walls */
@@ -169,8 +170,48 @@ const DRAWN = {
   secondWay: ['S0', 'J4', 'J5', 'J6', 'J20', 'J22', 'J21'],
   /** a walk between two places with no trail drawn (GS → GN, the old run gap): none in step 1 */
   gap: null as { a: string; b: string } | null,
-  /** the hunters' posts (group = the design's group: one per lone hunter, one for a nest): none in step 1 */
-  posts: [] as readonly ForestPost[],
+  /** the white hunters: all below the cliff, each alone, none in a camp's clearing, within 26 m of the lookout's crag or by the crossing;
+   *  none within 24 m of the hidden cave behind D5 or of its way in, (-40.4, 652) to (-52, 648); none where the old run gap is filled in after they are placed (forestRunGap.ts: x -44 … -30, z 570 … 610) */
+  posts: [
+    { id: 2400, group: 400, x: 69, z: 562, kind: 'lone' },
+    { id: 2401, group: 401, x: 38, z: 607, kind: 'lone' },
+    { id: 2402, group: 402, x: 42, z: 568, kind: 'lone' },
+    { id: 2403, group: 403, x: -27, z: 575, kind: 'lone' },
+    { id: 2404, group: 404, x: 3, z: 570, kind: 'lone' },
+    { id: 2405, group: 405, x: 29, z: 614, kind: 'lone' },
+    { id: 2406, group: 406, x: 24, z: 595, kind: 'lone' },
+    { id: 2407, group: 407, x: -29, z: 564, kind: 'lone' },
+    { id: 2408, group: 408, x: -9, z: 564, kind: 'lone' },
+    { id: 2409, group: 409, x: 15, z: 582, kind: 'lone' },
+    { id: 2410, group: 410, x: 42, z: 583, kind: 'lone' },
+    { id: 2411, group: 411, x: 17, z: 604, kind: 'lone' },
+    { id: 2412, group: 412, x: 29, z: 585, kind: 'lone' },
+    { id: 2413, group: 413, x: -5, z: 589, kind: 'lone' },
+    { id: 2414, group: 414, x: 53, z: 585, kind: 'lone' },
+    { id: 2415, group: 415, x: 69, z: 582, kind: 'lone' },
+    { id: 2416, group: 416, x: 67, z: 595, kind: 'lone' },
+    { id: 2417, group: 417, x: 17, z: 615, kind: 'lone' },
+    { id: 2418, group: 418, x: -41, z: 567, kind: 'lone' },
+    { id: 2419, group: 419, x: 67, z: 606, kind: 'lone' },
+    { id: 2420, group: 420, x: -2, z: 602, kind: 'lone' },
+    { id: 2421, group: 421, x: 55, z: 600, kind: 'lone' },
+    { id: 2422, group: 422, x: -2, z: 650, kind: 'lone' },
+    { id: 2423, group: 423, x: 36, z: 595, kind: 'lone' },
+    { id: 2424, group: 424, x: -29, z: 613, kind: 'lone' },
+    { id: 2425, group: 425, x: -10, z: 621, kind: 'lone' },
+    { id: 2426, group: 426, x: 7, z: 629, kind: 'lone' },
+    { id: 2427, group: 427, x: 1, z: 613, kind: 'lone' },
+    { id: 2428, group: 428, x: -5, z: 632, kind: 'lone' },
+    { id: 2429, group: 429, x: 37, z: 628, kind: 'lone' },
+    { id: 2430, group: 430, x: -30, z: 629, kind: 'lone' },
+    { id: 2431, group: 431, x: 46, z: 615, kind: 'lone' },
+    { id: 2432, group: 432, x: 100, z: 631, kind: 'lone' },
+    { id: 2433, group: 433, x: -19, z: 631, kind: 'lone' },
+    { id: 2434, group: 434, x: 108, z: 642, kind: 'lone' },
+    { id: 2435, group: 435, x: 92, z: 646, kind: 'lone' },
+    { id: 2436, group: 436, x: -16, z: 649, kind: 'lone' },
+    { id: 2437, group: 437, x: 17, z: 655, kind: 'lone' },
+  ] as readonly ForestPost[],
   /** lanterns: lit along the way — at its true exits, round the glade, at both bridges' heads, up the climb, at the village */
   lanterns: [
     { x: 6.2, z: 579.07, lit: true },
