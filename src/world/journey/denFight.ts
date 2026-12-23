@@ -14,6 +14,11 @@
 // STILL MISSING before it can be switched on:
 //  - the sorcerer's and the berserker's own part in battles (`BATTLE_READY` in mechanics/shared/battle.ts); the ronin has his;
 //  - outside this file: `battles` in `LEVEL_FIELDS` (../stretch.test.ts names every field of a level).
+//  - the owed rows below;
+//  - the clearing's steep faces declared to the level's validator, with a row over the whole map: 8 to 13 a seed are not (World Terrain, ../empressDen.ts);
+//  - the Empress's woods take the clearing's old ground (`EMPRESS_DEN_LAST.moved`) by the ground's own grid, not by matching its heights (empressWoods.ts);
+//  - denDrops.test.ts once more on main as it is then, in its long form too, and lateEdits.test.ts in the long form;
+//  - an edition of the map, proven with old saves; and the three switches in ONE change: `DEN_ON`, `EMPRESS_DEN_ON` (../empressDen.ts), `DEN_FIGHT_ON`.
 // OWED ROWS, about the fighting, which can't be written before that: the ronin draws when one of the others falls, and at once at any blow
 // that reaches him; the player who drops in from the cliff under the thousand gates; the wait outside, and the battle as it was after it.
 // FROM THE CLIFF'S FENCE, (75, 266.4) and (73.2, 269.4), about 12 m over them, he looks down on all three (the far bank coder; the path round his

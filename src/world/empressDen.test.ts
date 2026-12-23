@@ -1,4 +1,4 @@
-// THE DEN's CLEARING beside the Empress's castle (`empressDen.ts`), on the built journey, twelve seeds (long form; seed 1 else): off, the level as it was;
+// THE DEN's CLEARING beside the Empress's castle (`empressDen.ts`), on the built journey, twelve seeds (long form; 1 and 2 else): off, the level as it was;
 // on, only its own circle; level at 29.9 inside 13 m; the river's bank, the cliff's foot and every id as they were; nothing under water raised over it;
 // and NO WAY UP: no place to stand over 31.5 m within 28 m of its middle that was not one before (the ground beyond the Empress lies at 41.5).
 import { describe, expect, it } from 'vitest';
@@ -9,7 +9,8 @@ import { buildJourney } from './ascent/journey';
 import { EMPRESS_DEN as D, EMPRESS_DEN_LAST as LAST, EMPRESS_DEN_ON } from './empressDen';
 import { longForm } from './journey/mode';
 
-const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
+// (seed 2 in the short form as well: there the woods had found room for three more trees on the lowered ground, and 187 later ids moved)
+const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2];
 const build = (seed: number, on: boolean): Level => {
   const was = EMPRESS_DEN_ON.on;
   EMPRESS_DEN_ON.on = on;
@@ -84,6 +85,10 @@ describe("the den's clearing", () => {
     const other = was.filter((s) => has.has(s.id) && has.get(s.id)!.tag !== s.tag);
     for (const s of gone) if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) bad.push(`${s.tag} #${s.id} is gone`);
     for (const { id, tag, box: { min: p, max: q } } of gone) if (Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > D.out + t.cellSize * Math.SQRT2) bad.push(`${tag ?? 'rock'} #${id} is gone, off the clearing`);
+    // (every piece off the clearing is the same one under the same number, whole: also the palace's, which are numbered after the woods')
+    const offIts = ({ box: { min: p, max: q } }: Solid) => Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > D.out + t.cellSize * Math.SQRT2;
+    const changed = was.filter((s) => offIts(s) && has.has(s.id) && JSON.stringify(has.get(s.id)) !== JSON.stringify(s));
+    if (changed.length) bad.push(`${changed.length} pieces off the clearing have changed, the first ${changed[0].tag ?? changed[0].material} #${changed[0].id}`);
     if (added.length || other.length) bad.push(`ids moved: ${added.length} new, ${other.length} mean another piece`);
     if (LAST.cleared?.structures.length) bad.push(`built pieces on it: ${LAST.cleared.structures.join(', ')}`);
     for (const e of on.spawns.enemies) if (Math.hypot(e.pos.x - D.x, e.pos.z - D.z) < 22 && Math.abs(e.pos.y - b.height(e.pos.x, e.pos.z)) > 0.6) bad.push(`an enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)}) is not on the ground`);
