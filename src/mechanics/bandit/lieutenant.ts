@@ -207,6 +207,19 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.guardUp = false;
     this.guardAgain = ctx.time + LIEUTENANT.guard.again;
   }
+  /** LETS GO: where the player threw at him from, up out of his reach. As long as he stays there he is not left alone: each throw would call him back, and
+   *  send his men to and fro. One who sits up there and does nothing he leaves. */
+  private thrownFromUp: Vec3 | null = null;
+  protected override keepAfter(ctx: SimContext): void {
+    super.keepAfter(ctx);
+    const p = ctx.player;
+    if (p && p.pos.y - this.pos.y > BANDIT_AI.overhead) this.thrownFromUp = { ...p.pos };
+  }
+  protected override heldHere(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (this.thrownFromUp && (!p || !p.alive() || distXZ(p.pos, this.thrownFromUp) > LIEUTENANT.perch.stepKeep || p.pos.y - this.pos.y <= BANDIT_AI.overhead)) this.thrownFromUp = null;
+    return this.thrownFromUp !== null;
+  }
   /** SquadLeader: he is after the player now. */
   fights(): boolean {
     return this.alive() && this.awareness() === 'alert';
@@ -486,7 +499,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.aware !== 'alert' || this.dead) this.siege = null;
     if (this.aware === 'unaware') {
       // (the fight is over, by the player's death too: nothing of it is remembered)
-      this.stepSpot = null;
+      this.stepSpot = this.thrownFromUp = null;
       this.leftBelow();
     }
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);

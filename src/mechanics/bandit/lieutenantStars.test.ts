@@ -160,8 +160,8 @@ describe('stars from afar', () => {
     expect(flags().slice(5), 'an ordinary guard again').toEqual([false]);
   });
 
-  it('one who runs ahead of him at 8 m for 60 s, a star as often as they come back: it costs him 32 at most', () => {
-    const s = stage(at(0, 0, 8), 0, { post: 20, gap: 8 });
+  it.each([8, 6])('one who runs ahead of him at his gap, %s m, for 60 s, a star as often as they come back: it costs him 32 at most', (gap) => {
+    const s = stage(at(0, 0, gap), 0, { post: 20, gap });
     const hp = s.he.hp();
     let turns = 0, was = false, landed = 0, glanced = 0;
     for (let i = 0; i < 60 * 60 && s.he.alive(); i++) {
@@ -169,12 +169,12 @@ describe('stars from afar', () => {
       if (home && !was) turns++;
       was = home;
       if (i % 150 === 0) s.star().applied ? landed++ : glanced++;
-      // (round a circle of 25 m, always 7.6 to 8.4 m before him)
-      const r = 8 + 0.4 * Math.sin((2 * Math.PI * i) / 180), a = Math.atan2(s.he.pos.x, s.he.pos.z + 25) + 0.3;
+      // (round a circle of 25 m, 0.4 m to either side of the gap before him)
+      const r = gap + 0.4 * Math.sin((2 * Math.PI * i) / 180), a = Math.atan2(s.he.pos.x, s.he.pos.z + 25) + 0.3;
       const to = { x: 25 * Math.sin(a) - s.he.pos.x, z: 25 * Math.cos(a) - 25 - s.he.pos.z }, l = Math.hypot(to.x, to.z) || 1;
       s.step(at(s.he.pos.x + (to.x / l) * r, 0, s.he.pos.z + (to.z / l) * r));
     }
-    console.log(`[line] 60 s at 7.6 to 8.4 m: he turns round ${turns} times; ${landed} stars landed, ${glanced} glanced off, ${hp - s.he.hp()} health lost, ${s.w.events('enemyTelegraph').length} attacks begun`);
+    console.log(`[line] 60 s at ${gap - 0.4} to ${gap + 0.4} m: he turns round ${turns} times; ${landed} stars landed, ${glanced} glanced off, ${hp - s.he.hp()} health lost, ${s.w.events('enemyTelegraph').length} attacks begun`);
     expect(s.he.alive()).toBe(true);
     expect(hp - s.he.hp()).toBeLessThanOrEqual(32);
     expect(landed + glanced).toBeGreaterThan(20);
