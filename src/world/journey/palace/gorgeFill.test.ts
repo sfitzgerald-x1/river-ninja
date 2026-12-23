@@ -309,11 +309,11 @@ for (const seed of SEEDS)
 
     it('and with Phase: no step up to the rim either, counted only where he really took a step', () => {
       const RIM = 94.7; // (the lead: his feet stay under it)
-      const run = (l: Level) => {
+      const run = (l: Level, apart = longForm() ? 2 : 3) => {
         let n = 0, stepped = 0, steps = 0, pressed = 0, top = -Infinity, over = 0, feet = -Infinity, at = '';
         const sim = new Sim(alone(l));
         sim.events.on('abilityUsed', (e) => { if (e.id === 'phase' && e.to) steps++; });
-        for (const [side, R, , d] of SIDES) for (let z = R.min.z + 1; z < R.max.z; z += longForm() ? 2 : 4) for (const a of [-45, 0, 45]) for (const c of CHAINS) for (const at2 of [[12, 40], [32, 78]]) {
+        for (const [side, R, , d] of SIDES) for (let z = R.min.z + 1; z < R.max.z; z += apart) for (const a of [-45, 0, 45]) for (const c of CHAINS) for (const at2 of [[12, 40], [32, 78]]) {
           // (a new player for every try: his Phase is full)
           const p = createPlayer({ spawn: { x: (R.min.x + R.max.x) / 2, y: R.max.y + 0.02, z }, yaw: 0, combat: phaseKit() });
           sim.actors = [];
@@ -338,8 +338,15 @@ for (const seed of SEEDS)
         return { n, stepped, pressed, top, over, feet, at };
       };
       const [on, flat] = [run(L), run(built(seed, true, 0))];
+      // (CONTROL: a plain ledge 2.5 m over the rocks, along both of them: the same tries have to find it)
+      const ledge = SIDES.map(([, R, , d], i) => ({
+        id: 990001 + i, material: 'rock', climbable: true,
+        box: { min: { x: d < 0 ? R.min.x - 4.2 : R.max.x + 0.2, y: R.max.y - 1, z: R.min.z }, max: { x: d < 0 ? R.min.x - 0.2 : R.max.x + 4.2, y: R.max.y + 2.5, z: R.max.z } },
+      })) as Level['solids'];
+      const stair = run({ ...L, solids: [...L.solids, ...ledge] }, 12);
       const line = (r: ReturnType<typeof run>) => `${r.n} tries with ${r.stepped} steps really taken (${r.pressed} presses); he stands at ${r.top.toFixed(2)} at the highest (${r.at}), ${r.over} more than 1 m over the rock, his feet never over ${r.feet.toFixed(2)}`;
-      console.log(`GORGE seed ${seed}, up to the rim with Phase: ${line(on)}; with the fill level: ${line(flat)}`);
+      console.log(`GORGE seed ${seed}, up to the rim with Phase: ${line(on)}; with the fill level: ${line(flat)}; the control, a ledge 2.5 m over the rocks: ${line(stair)}`);
+      expect(stair.over, 'the control: a ledge he can reach is found').toBeGreaterThan(0);
       expect(on.stepped).toBeGreaterThan(500);
       expect(on.top).toBeLessThanOrEqual(flat.top + 0.1);
       expect(on.over).toBeLessThanOrEqual(flat.over);
