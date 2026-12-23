@@ -35,6 +35,14 @@ const LEG3_ROSTER: Record<number, string> = {
   2105: 'blade g232 (40.0, 430.5)',
   2106: 'blade g232 (48.0, 430.5)',
   2107: 'phantom g233 (-3.0, 401.5)',
+  // (the far bank and the gates' entry, farBank.ts; 2109 is kept for the ronin)
+  2108: 'blade g234 (87.0, 312.0)',
+  2110: 'blade g236 (95.5, 386.0)',
+  2111: 'blade g236 (98.5, 386.5)',
+  2112: 'blade g237 (100.0, 418.5)',
+  2113: 'blade g238 (1.7, 267.8)',
+  2114: 'blade g238 (8.2, 279.9)',
+  2115: 'blade g238 (15.0, 281.0)',
 };
 /** LEG 2's ROSTER, by spawn id: J1 (group 201) is the guard 2002 and one hidden blade 2003 — its second ambusher 2004 is
  *  RETIRED (the lead's ruling); J2 keeps 2005… (its first member's id explicit), J3 2009 / 2010. */
