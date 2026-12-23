@@ -829,13 +829,11 @@ export class PhysicsWorld {
 
   /**
    * A push out of a round stem, from where the step began to where the body stands now: is the WHOLE way clear? (Sol: from deep inside a thick
-   * trunk it came out beyond a thin ward it never touched.) Up to its own width the place it ends at says so by itself: nothing fits between
-   * two free places nearer than that. Farther, nothing but the stem and what it was in already may stand in the box round the whole way, and
-   * it crosses no such solid's middle.
+   * trunk it came out beyond a thin ward it never touched.) It never crosses the middle of a box it was in already, however short the push.
+   * What it was not in can only be passed by a push longer than its own width: then nothing else may stand in the box round the whole way.
    */
   private clearRound(body: Body, x0: number, z0: number, stem: Solid): boolean {
     const { x, z } = body.pos;
-    if (hypot2(x - x0, z - z0) <= 2 * body.radius) return true;
     body.pos.x = x0;
     body.pos.z = z0;
     const inside = this.around(body);
@@ -844,6 +842,7 @@ export class PhysicsWorld {
     body.pos.x = x;
     body.pos.z = z;
     if (over) return false;
+    if (hypot2(x - x0, z - z0) <= 2 * body.radius) return true;
     r.min.x = Math.min(x0, x) - body.radius + EPS;
     r.max.x = Math.max(x0, x) + body.radius - EPS;
     r.min.z = Math.min(z0, z) - body.radius + EPS;

@@ -386,6 +386,30 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
       if (!ward) expect(b.pos.x).toBeGreaterThan(1.5);
     }
   });
+  it('in a round trunk and in a thin ward at once: no push, however short, takes him to the far side of the ward', () => {
+    let tried = 0;
+    const over: string[] = [];
+    for (let R = 0.3; R <= 1.21; R += 0.15)
+      for (let at = -R; at <= R + 0.3; at += 0.1)
+        for (let x = at - 0.36; x <= at + 0.4; x += 0.06)
+          for (const z of [0, 0.25, -0.5])
+            for (const [vx, vz] of [[3, 0], [-3, 0], [0, 3], [6, -6]]) {
+              const mid = at + 0.03;
+              if (Math.abs(x - mid) < 0.01 || Math.hypot(x, z) > R + 0.3) continue;
+              const w = world(0, [{ ...S(1, -R, -1, -R, R, 4, R), shape: 'cylinder' }]);
+              w.setDynamicSolids([{ ...S(2, at, -1, -6, at + 0.06, 4, 6), tag: 'ward' }]);
+              const b = body(x, z);
+              tried++;
+              for (let k = 0; k < 6; k++) {
+                Object.assign(b.vel, { x: vx, y: -1, z: vz });
+                w.moveAndCollide(b, DT, { wasGrounded: true });
+                if ((b.pos.x - mid) * (x - mid) < 0) { over.push(`trunk ${R.toFixed(2)}, ward at ${at.toFixed(2)}, from ${x.toFixed(2)}, ${z}, keys ${vx}, ${vz}: step ${k} at ${b.pos.x.toFixed(3)}`); break; }
+              }
+            }
+    console.log(`TRUNK AND WARD: ${tried} tried, ${over.length} to the far side${over.length ? ` | ${over.slice(0, 4).join(' | ')}` : ''}`);
+    expect(tried).toBeGreaterThan(1000);
+    expect(over).toEqual([]);
+  });
   it('a thin ward he never touched, just past the near face of the gate he is in: not pushed through it (Sol)', () => {
     const w = world(0, []);
     w.setDynamicSolids([{ ...S(1, -2, -1, -3, 1, 4, 3), tag: 'gate' }, { ...S(2, 0.41, -1, -4, 0.51, 4, 4), tag: 'ward' }]);
