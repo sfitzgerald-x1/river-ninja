@@ -6,7 +6,8 @@ import type { EnemySpawn, Level } from '../../core/contract';
 import { setBattleAsleep } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
-import { isWisp } from '../wisp';
+import { LAUNCH } from '../shared/tuning';
+import { isWisp, WispCoven } from '../wisp';
 import { Battles, BATTLE } from './battle';
 import { forgetSquad, squadFor } from './squad';
 import { at, flatLevel, setupReal, spawn, type World } from './testkit';
@@ -302,5 +303,69 @@ describe('one fight on one ground', () => {
     const w = build(-1), b = new Battles(w.sim.level);
     expect(b.step({ ...w.ctx(), actors: [w.player] } as never)).toEqual({ reset: [], won: [] });
     expect(b.reports()[0].state).toBe('waiting');
+  });
+  it('struck toward the edge from inside, by his hardest blows and into the air: he never leaves the ground, is hit, and answers, 20 of 20', () => {
+    for (let k = 0; k < 20; k++) {
+      const w = build(4), n = w.ninjas[0], blows = [{ knockback: 9 }, { knockback: 22, heavy: true }, { knockback: 9, heavy: true, launch: LAUNCH.vy }, { knockback: 30, heavy: true }];
+      Object.assign(n.pos, { x: (k % 5) * 2 - 4, y: 0, z: 0.3 + (k % 3) * 0.4 });
+      stand(w, 4, 0.5);
+      const told = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length;
+      for (let hits = 0; hits < 3; hits++) {
+        n.health.hp = n.health.max;
+        expect(deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 }), ...blows[(k + hits) % 4], ...{ knockback: { x: 0, y: 0, z: -(blows[(k + hits) % 4].knockback) } } } as never).applied).toBe(true);
+        stand(w, 4, 1, () => expect(n.pos.z, `run ${k}, blow ${hits}`).toBeGreaterThanOrEqual(-1e-9));
+      }
+      stand(w, 4, 8);
+      expect(w.events('enemyTelegraph', (e) => e.enemyId === n.id).length, `run ${k}: he fights on`).toBeGreaterThan(told);
+    }
+  });
+  it('an outsider struck toward an unwon ground does not come to rest on it either', () => {
+    const l = level(), w = world([spawn(7801, at(0, 0, 10), 0, { groupId: 78 }), spawn(7901, at(0, 0, -0.5), PI, { groupId: 79 })], at(0, 0, -4), l), out = w.ninjas[1];
+    stand(w, -4, 0.2);
+    expect(deliverHit(w.ctx(), out, { ...makeHit(w.player, out, { kind: 'swipe', damage: 1, knockback: 0, heavy: true }), knockback: { x: 0, y: 0, z: 22 } } as never).applied).toBe(true);
+    stand(w, -4, 2, () => expect(out.pos.z).toBeLessThan(1e-9));
+  });
+  it('a member who is outside all the same (set there by hand) is hit, sees him, and is back on the ground within 3 s or strikes from where he is', () => {
+    for (const x of [-6, -2, 2, 6]) {
+      const w = build(3), n = w.ninjas[0];
+      stand(w, 3, 1.5);
+      Object.assign(n.pos, { x, y: 0, z: -2 });
+      const told = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length;
+      expect(blow(w, 'shuriken').applied).toBe(true);
+      let back = false;
+      stand(w, 3, 3, () => { back ||= n.pos.z >= 0; });
+      expect(n.awareness()).toBe('alert');
+      expect(back || w.events('enemyTelegraph', (e) => e.enemyId === n.id).length > told, `from x ${x}`).toBe(true);
+    }
+  });
+  it('a ground too small for a wisp to rise 3 m from him: after 5 s it rises all the same, and the battle can be won', () => {
+    const l = level();
+    Object.assign(l.battles![0], { ground: [box3(-1, 0, 5, 1, 0, 7)], wisps: { from: at(0, 0, 6) } });
+    const w = world([spawn(7801, at(0, 0, 6.5), PI, { groupId: 78 })], at(0, 0, 5.5), l), b = new Battles(l), won: number[] = [];
+    const wisps = () => w.sim.actors.filter(isWisp).filter((q) => q.active());
+    const run = (s: number) => stand(w, 5.5, s, () => won.push(...b.step(w.ctx()).won));
+    w.run(0.1);
+    w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+    run(0.1);
+    deliverHit(w.ctx(), w.ninjas[0], makeHit(w.player, w.ninjas[0], { kind: 'swipe', damage: 999, knockback: 0 }));
+    run(4);
+    expect(wisps().length, 'no room yet').toBe(0);
+    for (let i = 0; i < 40 && !won.length; i++) {
+      run(1);
+      for (const q of wisps()) deliverHit(w.ctx(), q, makeHit(w.player, q, { kind: 'swipe', damage: 1, knockback: 0 }));
+    }
+    expect(won).toEqual([78]);
+  });
+  it('no valid place anywhere: the wisp is struck off after 5 s, and nothing waits for it', () => {
+    const w = build(3), host = { id: 1, battleGroup: 78, alive: () => true, wispQuiet: () => false, plannedCuts: () => [], wispInCourt: () => false, wispSquad: () => null };
+    const coven = new WispCoven(host as never, at(0, 0, 6)), dead = [{ id: 7801, pos: at(0, 0, 6), isDead: () => true }];
+    w.run(0.1);
+    coven.arm(w.sim.time);
+    const run = (s: number) => stand(w, 3, s, () => coven.update(w.ctx(), dead as never, true));
+    run(4);
+    expect(coven.pending(dead as never)).toBe(true);
+    run(12);
+    expect(coven.pending(dead as never)).toBe(false);
+    expect(w.sim.actors.some(isWisp)).toBe(false);
   });
 });
