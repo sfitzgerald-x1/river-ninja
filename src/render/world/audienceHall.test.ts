@@ -53,7 +53,7 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
   // Through a hoop and bare paper on each wall, the front facet must
   // stand clear of the next layer rather than flicker down the middle.
   for (const side of [-1, 1]) for (const y of [73.05, 73.22]) {
-    const origin = new T.Vector3((side < 0 ? roof.min.x : roof.max.x) - side, y, 838.69);
+    const origin = new T.Vector3((side < 0 ? roof.min.x : roof.max.x) - side, y + dy, 838.69);
     const hits = new T.Raycaster(origin, new T.Vector3(side, 0, 0)).intersectObject(mesh);
     expect(hits[0].distance).toBeCloseTo(1 - .203 - (y === 73.05 ? .045 : .033), 2);
     expect(hits[1].distance - hits[0].distance).toBeGreaterThan(.01);
