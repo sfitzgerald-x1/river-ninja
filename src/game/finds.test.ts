@@ -194,6 +194,14 @@ describe('never through a wall or a floor', () => {
     expect([takes(deck, low, v(0.5, 0, 1.2)), takes(deck, low, v(0.5, 0), CROUCH_HEIGHT)]).toEqual([true, false]);
   });
 
+  it('on a stone close under a thin deck: his from beside the stone, not from on the deck', () => {
+    const under = v(0, 0, 1), deck = box3(-3, 1.2, -3, 3, 1.24, 3), stone = box3(-0.2, 0, -0.2, 0.2, 1, 0.2);
+    const level = makeLevel([find(1, under)], { solids: [solid(deck), { ...solid(stone), id: 2 }] });
+    expect(findProblems(level)).toEqual([]);
+    const takes = (feet: Vec3, height?: number) => Finds.of(level, null, 1).step(stand(feet, true, height), new Sim(level).physics, quiet);
+    expect([takes(v(0.5, 0, 1.24)), takes(v(0, 0, 1.24)), takes(v(0.6, 0), CROUCH_HEIGHT)]).toEqual([false, false, true]);
+  });
+
   it('on a stone: his from the ground beside it, also where only his head is over it', () => {
     const stone = (top: number) => box3(-0.2, 0, -0.2, 0.2, top, 0.2);
     expect(takes(stone(0.4), v(0, 0, 0.4), v(0.6, 0))).toBe(true);
@@ -218,7 +226,7 @@ describe('never through a wall or a floor', () => {
     finds.step(stand(HOME), sight, quiet);
     expect(asked).toBe(0);
     for (let i = 0; i < 3; i++) finds.step(stand(PLACES[1]), sight, quiet);
-    expect(asked).toBe(1);
+    expect(asked).toBe(2); // (the room over it, and his line to it; once, as then he has it)
   });
 });
 
