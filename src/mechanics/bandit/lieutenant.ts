@@ -385,7 +385,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     return 'lieutenant';
   }
   /** (his guard against the sword, already up, answers a star itself, as ever) */
-  override starBusy(ctx: SimContext): boolean {
+  override starBusy(ctx: SimContext): boolean | 'star' | 'rise' {
     return super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
   }
   override evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {

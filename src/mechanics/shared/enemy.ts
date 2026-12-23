@@ -26,8 +26,9 @@ export interface EnemyActor extends Actor {
   launchable?(): boolean;
   /** Optional, all three together: this class has taken the rule 'struck by a star, he moves' (starGuard.ts says how). The rule's state… */
   readonly starGuard?: StarGuard;
-  /** …is he busy now, so that a star lands on him… */
-  starBusy?(ctx: SimContext): boolean;
+  /** …is he busy now, so that a star lands on him ('star': in a stagger or a fall a star caused, no further one lands;
+   *  'rise': in the rise a star woke him into, one more does)… */
+  starBusy?(ctx: SimContext): boolean | 'star' | 'rise';
   /** …and a star has struck him (`star.landed`: he moves within STAR.react s, the answer is null) or is evaded now (his way of it, begun). */
   evadeStar?(ctx: SimContext, star: StarThrow): StarEvasion | null;
 }

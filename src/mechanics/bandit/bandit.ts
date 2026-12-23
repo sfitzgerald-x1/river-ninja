@@ -526,6 +526,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   readonly starGuard: StarGuard | undefined = makeStarGuard(this.starClass());
   /** The flinch he is in came from a star of the player's: he evades the next one out of it. */
   private starFlinch = false;
+  /** Is it a star of the player's that has woken him from his ambush? */
+  private starRise = false;
   /** The way he slips a near star (unit); null: no room, he does it on the spot. */
   private slip: { x: number; z: number } | null = null;
 
@@ -757,7 +759,10 @@ export class BanditActor implements EnemyActor, HoldMember {
     // no spring, no alert, no reaction
     const playerDead = !ctx.player || !ctx.player.alive();
     // struck in its hiding place (a silent assassination is not a strike): the whole group springs
+    const star = hit.kind === 'shuriken' && !!ctx.player && hit.attackerId === ctx.player.id;
+    if (!star) this.starFlinch = this.starRise = false; // (what a star has done to him ends with any other hit)
     if (this.lurking && hit.kind !== 'assassination' && !playerDead) {
+      this.starRise = star;
       this.found = false;
       this.springGroup(ctx, this);
       // its group already sprang (it was found and stayed passive): it springs on its own — no second `ambush` event,
@@ -809,7 +814,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.abortSwing(true);
     this.flourish = 0;
     this.setAction(hit.heavy ? 'stagger' : 'hurt', hit.heavy ? NINJA.staggerTime : NINJA.hurtTime);
-    this.starFlinch = fromPlayer && hit.kind === 'shuriken';
+    this.starFlinch = star;
     this.vel = { x: hit.knockback.x, y: Math.max(this.vel.y, Math.min(hit.knockback.y, 4)), z: hit.knockback.z };
     this.shove(!isThrownHit(hit) && (hit.kind === 'rush' || hit.kind === 'heavy' || (!!hit.heavy && MELEE_THROWS.has(hit.kind))));
     this.pushedAt = ctx.time;
@@ -849,9 +854,13 @@ export class BanditActor implements EnemyActor, HoldMember {
   protected starClass(): string {
     return 'bandit';
   }
-  starBusy(_ctx: SimContext): boolean {
+  starBusy(_ctx: SimContext): boolean | 'star' | 'rise' {
+    // (rising out of his hiding place: a warning like any other, unless a star has woken him)
+    if (this.riseFrames > 0) return this.starRise ? 'rise' : true;
     if (this.action === 'hurt') return !this.starFlinch; // (asked first: the star's own knock lifts him off his feet for a moment)
-    return this.action !== 'none' || !this.grounded;
+    if (this.action !== 'none' && this.action !== 'stagger') return true;
+    if (this.action === 'none' && this.grounded) return false;
+    return this.starFlinch ? 'star' : true; // (staggered, or in the air: was it a star that did it?)
   }
   evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
     // (one that lands has told him already, learnFromHit; one he evades tells him the same: where it was thrown from, a place to go to and not to
@@ -1488,6 +1497,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.flourish = Math.max(0, this.flourish - dt);
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
+    if (this.action === 'none' && this.grounded) this.starFlinch = false; // (he stands again)
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.lurking || this.riseFrames > 0) {
       this.lurk(ctx);
@@ -1623,6 +1633,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.flourish = Math.max(0, this.flourish - dt);
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
+    if (this.action === 'none' && this.grounded) this.starFlinch = false; // (he stands again)
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.seen = false; // UNSEEN THROW: true only from THIS step's own perception (none while it flees, lies in wait or vaults)
     if (this.fleeTo) {

@@ -418,6 +418,79 @@ describe('the bandit and the stars of the player', () => {
     expect(turned + own).toBe(IDS.length);
   });
 
+  // THE LEAD's RULING (bfa3ad3d): in a stagger or a fall a star caused no further star lands, in the rise a star woke him into one more does
+  const every = (w: W, b: BanditActor, p: Vec3, n: number, s: number) =>
+    Array.from({ length: n }, () => {
+      hold(w, p, steps(s));
+      return star(w, b).applied;
+    });
+  const cut = (w: W, b: BanditActor) => deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'swipe', damage: 1, knockback: 0 }));
+
+  it('n. lying in wait: the star that wakes him and one more land, no third while he rises; woken by something else he is open to all', () => {
+    const p = at(0, 0, 10);
+    const lurker = (id: number) => {
+      const w = setup([spawn(id, at(0, 0, 0), 0, { ambush: { at: at(0, 0, -40), radius: 3 } })], p);
+      hold(w, p, 3);
+      const b = w.bandits()[0];
+      expect((b as unknown as { lurking: boolean }).lurking).toBe(true);
+      return { w, b };
+    };
+    for (const id of IDS) {
+      const { w, b } = lurker(id);
+      expect(star(w, b).applied).toBe(true);
+      expect(every(w, b, p, 3, 0.15), 'at 0.15, 0.30 and 0.45 s, still rising').toEqual([true, false, false]);
+      expect(b.starGuard!.n, 'sparks, no evasions').toBe(0);
+      hold(w, p, steps(BANDIT_AI.ambushRise));
+      expect(star(w, b).applied, 'on his feet he evades').toBe(false);
+      expect(b.starGuard!.n).toBe(1);
+      // (cut in the rise: open again)
+      const c = lurker(id);
+      star(c.w, c.b);
+      expect(every(c.w, c.b, p, 2, 0.1)).toEqual([true, false]);
+      cut(c.w, c.b);
+      expect(every(c.w, c.b, p, 2, 0.1)).toEqual([true, true]);
+      // (woken by the circle: his warning)
+      const o = lurker(id);
+      o.b.springGroup(o.w.ctx());
+      expect(every(o.w, o.b, p, 3, 0.15)).toEqual([true, true, true]);
+    }
+  });
+
+  it('o. staggered or in the air by a star: no further one lands; by the sword: every one', () => {
+    const p = at(0, 0, 10);
+    const heavy = (w: W, b: BanditActor) => {
+      b.health.hp = b.health.max;
+      const hit: MechanicsHitInfo = makeHit(w.player, b, { kind: 'shuriken', damage: 12, knockback: 2.5, heavy: true });
+      hit.thrownFrom = { x: p.x, y: p.y + 1.1, z: p.z };
+      return deliverHit(w.ctx(), b, hit);
+    };
+    for (const id of IDS) {
+      const { w, b } = foe(id, p);
+      expect(heavy(w, b).applied).toBe(true);
+      expect(b.debug().action).toBe('stagger');
+      expect(every(w, b, p, 3, 0.15)).toEqual([false, false, false]);
+      expect(b.starGuard!.n).toBe(0);
+      cut(w, b);
+      expect(every(w, b, p, 1, 0.05)).toEqual([true]);
+      // (knocked off something high: put into the air in his flinch)
+      for (const by of ['star', 'sword'] as const) {
+        const f = foe(id, p);
+        star(f.w, f.b);
+        f.b.pos.y += 14;
+        hold(f.w, p, steps(0.3));
+        if (by === 'sword') {
+          cut(f.w, f.b);
+          hold(f.w, p, steps(0.3));
+        }
+        expect(f.b.debug().action, by).toBe('none');
+        expect(f.b.pos.y, by).toBeGreaterThan(2);
+        const n = f.b.starGuard!.n;
+        expect(star(f.w, f.b).applied, by).toBe(by === 'sword');
+        expect(f.b.starGuard!.n).toBe(n);
+      }
+    }
+  });
+
   it('j. the view: `n` rises with every star, duck from afar, step from near by, and nothing 0.6 s later', () => {
     const p = at(0, 0, 14);
     const { w, b } = foe(301, p);
