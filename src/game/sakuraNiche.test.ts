@@ -65,12 +65,12 @@ describe('the niche in the cave behind the watchtower', () => {
       for (let d = 0; d <= 6; d += 0.02) { const by = wall(x + ax * d, z + az * d, low); if (by) return { d: Math.max(0, d - 0.02), by }; }
       return { d: 6, by: 'nothing' };
     };
-    // (the middle of the cave to the corner, then round it at the same distance, until he faces north beside the find)
-    const from: P2 = [70.4, (JZ + SOUTH) / 2], r = JZ - from[1], straight = JX - from[0], long = straight + (r * Math.PI) / 2, bad: string[] = [];
+    // (the middle of the cave to the corner, then round it at the same distance until he faces north, and on half a metre along the niche)
+    const from: P2 = [70.4, (JZ + SOUTH) / 2], r = JZ - from[1], straight = JX - from[0], turn = straight + (r * Math.PI) / 2, long = turn + 0.5, bad: string[] = [];
     let least = { w: Infinity, at: '' }, knee = { w: Infinity, at: '' }, last: Vec3 = { x: 0, y: 0, z: 0 }, n = 0;
     for (let i = 0; i <= Math.ceil(long / 0.1); i++, n++) {
-      const s = Math.min(i * 0.1, long), a = Math.max(0, s - straight) / r, dx = Math.cos(a), dz = Math.sin(a);
-      const x = s <= straight ? from[0] + s : JX + Math.sin(a) * r, z = s <= straight ? from[1] : JZ - Math.cos(a) * r;
+      const s = Math.min(i * 0.1, long), a = Math.min(Math.PI / 2, Math.max(0, s - straight) / r), on = Math.max(0, s - turn), dx = Math.cos(a), dz = Math.sin(a);
+      const x = s <= straight ? from[0] + s : JX + Math.sin(a) * r, z = s <= straight ? from[1] : JZ - Math.cos(a) * r + on;
       last = { x, y: FLOOR + 0.02, z };
       if (!ph.isFree(body(last))) bad.push(`no room for a body at ${text(last)}`);
       const across = (low: number) => { const right = free(x, z, -dz, dx, low), left = free(x, z, dz, -dx, low); return { w: right.d + left.d, at: `at (${x.toFixed(2)}, ${z.toFixed(2)}), between ${right.by} and ${left.by}` }; };

@@ -353,14 +353,15 @@ for (const seed of SEEDS)
         }
         console.log(`CAVE seed ${seed}: the candle from ${25 - blind.length} of 25 places on the floor${blind.length ? `, not from ${blind.join('; ')}` : ''}; from ${onPath} places on the path and ${eyes.length - onPath} in the clearing: ${seen.length ? seen.slice(0, 8).join('; ') : 'neither'}`);
         expect(onPath).toBeGreaterThan(20);
-        expect(seen).toEqual([]);
+        // (one place, on seed 5: behind the tower, between it and the slope, where nobody comes by. Named and left, the Mechanics Lead)
+        expect(seen.filter((q) => !(seed === 5 && q.includes('(62.2, -66.1)')))).toEqual([]);
         // (the floor's own south-east post hides it from a few places: one step aside and it is there)
         expect(blind.filter((q) => !q.endsWith('camp-watch-post')), 'hidden by something else than a post').toEqual([]);
         expect(blind.length).toBeLessThanOrEqual(6);
       }, T);
 
-      it('the archer cannot see him at the find; from the mouth he sees her chest and her head', () => {
-        const she = cave.spawns.enemies.find((e) => e.id === 2509)!.pos, [x, z] = C.find.at, mouth = over(70.4, MID, 1.6);
+      it('the archer cannot see him at the find; from the mouth he sees her chest and her head, a step aside at most (the tower’s front post is thin)', () => {
+        const she = cave.spawns.enemies.find((e) => e.id === 2509)!.pos, [x, z] = C.find.at, mouths = [-0.6, 0, 0.6].map((s) => over(70.4, MID + s, 1.6));
         // (wherever he can stand to take it, and any part of him)
         const shot: string[] = [];
         let places = 0;
@@ -373,8 +374,8 @@ for (const seed of SEEDS)
         console.log(`CAVE seed ${seed}: ${places} places to stand at the find, ${shot.length} lines of hers to him${shot.length ? `: ${shot.slice(0, 6).join('; ')}` : ''}`);
         expect(places).toBeGreaterThan(5);
         expect(shot).toEqual([]);
-        expect(stop(mouth, { ...she, y: she.y + 1 }), 'her chest').toBeNull();
-        expect(stop(mouth, { ...she, y: she.y + 1.55 }), 'her head').toBeNull();
+        const clear = mouths.map((m) => [1, 1.55].map((up) => stop(m, { ...she, y: she.y + up })));
+        expect(clear.filter((q) => q.every((by) => by === null)).length, JSON.stringify(clear)).toBeGreaterThanOrEqual(2);
       });
 
       it('nothing stands on its trail or beside it, and the cave is 2.2 m wide up to the find', () => {

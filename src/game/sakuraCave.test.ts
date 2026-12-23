@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Action, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
-import { Rng, type Box3, type Vec3 } from '../core/math';
+import { Rng, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { inp } from '../mechanics/player/testkit';
 import { buildJourney } from '../world/ascent/journey';
@@ -22,7 +22,7 @@ describe('the cave behind the watchtower', () => {
   [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on] = was;
   const C = S.cave, { physics } = new Sim(level), h = (x: number, z: number) => physics.terrainHeight(x, z);
   const boxes = (tag: string) => level.solids.filter((s) => s.tag === `cave-${tag}`).map((s) => s.box);
-  const roof = boxes('roof'), sides = boxes('side'), boulders = boxes('boulder'), stone = boxes('stone')[0];
+  const roof = boxes('roof'), boulders = boxes('boulder'), stone = boxes('stone')[0];
   const find = (level as Level & { finds?: { id: number; kind: string; pos: Vec3 }[] }).finds!.find((f) => f.id === C.find.id)!;
   const secs = (s: number) => Math.round(s / FIXED_DT), text = (q: Vec3) => `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
   /** within a body's reach of the find: the ink caches' own touch */
@@ -30,10 +30,10 @@ describe('the cave behind the watchtower', () => {
 
   it('in and out: from 40 places on its floor he walks out to the tower’s back and in again to the find, never held for a second', () => {
     // (round the north end of the long boulder: through the mouth, along its back, and out)
-    const out = [[69, -70], [68.8, -66.6], [65, -66.5]] as const, back = [[68.8, -66.6], [69, -69.9], [70.6, -70], C.find.at] as const, bad: string[] = [];
+    const out = [[71.9, -70.5], [69, -70.5], [68.8, -66.6], [65, -66.5]] as const, back = [[68.8, -66.6], [69, -70.4], [71.9, -70.5], C.find.at] as const, bad: string[] = [];
     let longest = 0;
     for (let n = 0; n < 40; n++) {
-      const x = 70.4 + (n % 8) * 0.2, z = -70.8 + Math.floor(n / 8) * 0.4, sim = new Sim(level), { p } = realPlayer(sim, { x, y: h(x, z) + 0.02, z });
+      const x = 70.4 + (n % 8) * 0.2, z = -71.2 + Math.floor(n / 8) * 0.35, sim = new Sim(level), { p } = realPlayer(sim, { x, y: h(x, z) + 0.02, z });
       let mark = { ...p.pos }, still = 0, held = '';
       /** along the line at a walk (the stick half way) until `done`; false: held, or not there in 20 s */
       const walk = (line: readonly (readonly [number, number])[], done: () => boolean) => {
@@ -58,12 +58,13 @@ describe('the cave behind the watchtower', () => {
   }, 300_000);
 
   it('he rests on none of its stones and none holds him, wherever he comes down on them (`capDrops`)', () => {
-    const all = [...roof, ...sides, ...boulders, stone], sim = new Sim(level);
+    // (what is open to the sky. The sides and the find's stone stand under the roof: sakuraNiche.test.ts has them from below. They cannot be named as
+    // `covered` here: the kit goes by the ground plan alone and would excuse the roof over them)
+    const all = [...roof, ...boulders], sim = new Sim(level);
     // (his feet on a stone's top; the slope beside it, at the same height, is ground and no stone)
     const held = (q: { x: number; y: number; z: number }) => all.some((b) => q.x > b.min.x - 0.36 && q.x < b.max.x + 0.36 && q.z > b.min.z - 0.36 && q.z < b.max.z + 0.36 && q.y > b.max.y - 0.05) && q.y > h(q.x, q.z) + 0.35;
-    const under = (b: Box3) => ({ at: { x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 }, why: 'it stands under the roof' });
     // (no `back`: a drop that ends with the game putting him back is one that held him)
-    const r = capDrops(sim, realPlayer(sim).p, all, 4, held, { grid: 0.35, covered: [...sides, stone].map(under) });
+    const r = capDrops(sim, realPlayer(sim).p, all, 4, held, { grid: 0.35 });
     console.log(`CAVE drops: ${r.drops} (${r.touched} touched a stone, ${r.unplaced} without a clear start), ${r.moves} air moves, put back ${r.rescued} times${r.rescued ? `: ${[...r.backAt].map(([k, n]) => `${k} ×${n}`).join(', ')}` : ''}; highest rest ${text(r.rest)}; covered: ${r.covered.join('; ')}${r.elsewhere.length ? `; stuck elsewhere: ${r.elsewhere.slice(0, 4).join('; ')}` : ''}; faults ${r.faults.length}`);
     expect(r.faults.slice(0, 20)).toEqual([]);
   }, 1_800_000);
