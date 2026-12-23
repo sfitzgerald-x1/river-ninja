@@ -1,6 +1,7 @@
-// THE ENTRANCE SHRINE (23) BEHIND THE LANE's CLOSED WALL. It stands 10.1 m from archer 3013 and 13.6 m from red 3011, whom the lead lets off his 16 m by number:
-// through a closed wall the line and the way decide. So: no line, nobody notices, no way round, and nobody arms it from their side.
-// The court's own eight, on his side of the wall, do not notice him there either. Seed 1, both switches on.
+// THE ENTRANCE SHRINE (23) IS A PLACE TO REST. It stands in the open garden, beside the mouth of gate 3's passage: on the other side of the south wall runs the lane, whose
+// gallery's archer 3013 stands 13.5 m off, let off the lead's 16 m by number: through a closed wall the line and the way decide. So: no line, nobody notices, no
+// way round, and nobody arms it from their side. The garden's own six, the nearest archer 28 m off on the balcony, do not notice him there either. Seed 1, both
+// switches on. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -10,61 +11,72 @@ import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
 import { previousShrinePos, resolveResumePose, resumePlayer, resumePoint, SHRINE_RADIUS, shrineInReach, validReturnPose } from '../../../game/resume';
+import { shutGates } from '../../../game/shrineBarriers';
 import type { Player } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
-import { fortGraph } from './graph';
+import { ARROW_WALK } from './arrowWalk';
+import { GARDEN_PLAN as P } from './gardenPlan';
+import { fortGraph, palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
-import { COURT_WAY } from './palace';
 import { COURT_POSTS, ENTRANCE_SHRINE, TEMPLE_COURT_ON } from './templeCourt';
 
-const T = 3_600_000, RUNS = 20, STAND = 10;
-const LANE = [503, 504], COURTS = [...new Set(COURT_POSTS.map((p) => p.group))], BEHIND = [3011, 3012, 3013];
+const T = 3_600_000, RUNS = 20;
+/** s he stands there: after a death, and for a rest */
+const STAND = 10, REST = 30;
+const LANE = [503, 504], GARDEN = [...new Set(COURT_POSTS.map((p) => p.group))];
+/** who must be there, alive, for a run to count */
+const BEHIND = [3011, 3012, 3013], SIX = COURT_POSTS.map((p) => p.id);
 type Foe = Actor & { groupId?: number };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
-for (const hall of [false, true]) describe(`shrine 23 in the covered way, the lane alive behind its wall, ${hall ? 'the hall before the lane' : 'the hall where it was'}`, () => {
-  let L: Level, ph: PhysicsWorld;
+for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, the lane alive behind its wall, ${hall ? 'the hall before the lane' : 'the hall where it was'}`, () => {
+  /** `ph`: every gate open; `shut`: every gate shut, as they are while anybody of the lane's floor lives */
+  let L: Level, ph: PhysicsWorld, shut: PhysicsWorld, UP: number, S: Vec3;
   beforeAll(() => {
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
     TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
     HALL_FIRST_ON.on = hall;
     try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
     ph = new PhysicsWorld(L);
+    shut = new PhysicsWorld(L);
+    shut.setDynamicSolids(shutGates(L));
+    UP = palaceLift(L);
+    S = { x: ENTRANCE_SHRINE.x, y: ENTRANCE_SHRINE.y + UP, z: ENTRANCE_SHRINE.z };
   }, T);
-  const S = ENTRANCE_SHRINE;
-  /** the places he can stand at on his side of the wall, within `r` of the shrine */
+  /** the places he can stand at in the garden, within `r` of the shrine; the passage behind the gatehouse's face is not the garden */
   const places = (r: number): Vec3[] => {
-    const out: Vec3[] = [];
-    for (let x = S.x - r; x <= S.x + r; x += 0.5) for (let z = Math.max(833.3, S.z - r); z <= S.z + r; z += 0.5) {
-      if (Math.hypot(x - S.x, z - S.z) > r) continue;
+    const out: Vec3[] = [], G = ARROW_WALK.g3;
+    for (let x = S.x - r; x <= S.x + r; x += 0.5) for (let z = Math.max(P.bounds.z0 + 0.3, S.z - r); z <= S.z + r; z += 0.5) {
+      if (Math.hypot(x - S.x, z - S.z) > r || (z < G.z1 && x > G.x0 && x < G.x1)) continue;
       const g = ph.groundHeight(x, z, S.y + 0.6);
-      if (g.solid?.slideTop || g.y < 67.5 || !ph.isFree(box3(x - 0.35, g.y + 0.05, z - 0.35, x + 0.35, g.y + 1.75, z + 0.35))) continue;
+      if (g.solid?.slideTop || g.y < S.y - 0.5 || !ph.isFree(box3(x - 0.35, g.y + 0.05, z - 0.35, x + 0.35, g.y + 1.75, z + 0.35))) continue;
       out.push({ x, y: g.y, z });
     }
     return out;
   };
-  /** eyes 1.55 m up everywhere on the lane's floor and on the gallery */
-  const eyes = (): Vec3[] => {
+  /** eyes 1.55 m up everywhere in one of the lane's two spaces */
+  const eyes = (space: 'K3' | 'W3'): Vec3[] => {
     const out: Vec3[] = [];
-    for (const s of fortGraph(L).spaces) if (s.id === 'K3' || s.id === 'W3') for (const b of s.parts ?? [s.box])
+    for (const s of fortGraph(L).spaces) if (s.id === space) for (const b of s.parts ?? [s.box])
       for (let x = b.min.x + 0.5; x < b.max.x; x += 1.5) for (let z = b.min.z + 0.5; z < b.max.z; z += 1) {
         const g = ph.groundHeight(x, z, b.max.y - 0.2);
         if (g.y >= b.min.y - 0.1 && z < 832 && ph.isFree(box3(x - 0.35, g.y + 0.05, z - 0.35, x + 0.35, g.y + 1.75, z + 0.35))) out.push({ x, y: g.y + 1.55, z });
       }
     return out;
   };
-  const sees = (e: Vec3, p: Vec3) => [0.4, 1, 1.6].some((u) => ph.lineOfSight(e, { x: p.x, y: p.y + u, z: p.z }));
+  const sees = (w: PhysicsWorld, e: Vec3, p: Vec3) => [0.4, 1, 1.6].some((u) => w.lineOfSight(e, { x: p.x, y: p.y + u, z: p.z }));
 
+  // (the gallery's archers don't hold gate 3, so they may live with it open: for them it is; whoever lives on the lane's floor holds it shut)
   it('no line from anywhere in the lane or on its gallery to any place within 5 m of it', () => {
-    const E = eyes(), Q = places(5), bad: string[] = [];
-    expect([E.length > 250, Q.length > 60], `${E.length} eyes, ${Q.length} places`).toEqual([true, true]);
-    for (const e of E) for (const q of Q) if (sees(e, q)) bad.push(`${show(e)} sees ${show(q)}`);
-    console.log(`SHRINE 23: ${E.length} eyes, ${Q.length} places, ${bad.length} lines`);
+    const floor = eyes('K3'), gallery = eyes('W3'), Q = places(5), bad: string[] = [];
+    expect([floor.length > 100, gallery.length > 40, floor.length + gallery.length > 250, Q.length > 60], `${floor.length} and ${gallery.length} eyes, ${Q.length} places`).toEqual([true, true, true, true]);
+    for (const [E, w] of [[floor, shut], [gallery, ph]] as const) for (const e of E) for (const q of Q) if (sees(w, e, q)) bad.push(`${show(e)} sees ${show(q)}`);
+    console.log(`SHRINE 23: ${floor.length} and ${gallery.length} eyes, ${Q.length} places, ${bad.length} lines`);
     expect(bad.slice(0, 5)).toEqual([]);
     // THE CONTROL: the same eyes see somebody at the red's own post in the lane
-    expect(E.filter((e) => sees(e, { x: 12, y: 68, z: 826 })).length).toBeGreaterThan(150);
+    expect([...floor, ...gallery].filter((e) => sees(shut, e, { x: 12, y: P.floor + UP, z: 826 })).length).toBeGreaterThan(150);
   }, T);
 
   it('while the red behind the wall lives, gate 3 waits for him: there is no way round to it', () => {
@@ -72,17 +84,18 @@ for (const hall of [false, true]) describe(`shrine 23 in the covered way, the la
     expect([red.groupId, gate.groups.includes(red.groupId)]).toEqual([503, true]);
   });
 
-  it('a run saved at the Terrace shrine, which goes with the court, starts here', () => {
-    expect(L.retiredShrines).toContainEqual({ id: 24, to: S.id });
+  it('a run saved at the Terrace shrine, which goes with the garden, starts here', () => {
+    expect(L.retiredShrines).toContainEqual({ id: 24, to: ENTRANCE_SHRINE.id });
     expect(L.checkpoints.filter((q) => q.id === 24)).toEqual([]);
-    expect(L.checkpoints.filter((q) => q.id === S.id && q.shrine).length).toBe(1);
+    expect(L.checkpoints.filter((q) => q.id === ENTRANCE_SHRINE.id && q.shrine).length).toBe(1);
   });
 
   it('nobody arms it from the lane or the gallery', () => {
-    const c = L.checkpoints.find((q) => q.id === S.id)!, theirs = fortGraph(L).spaces.filter((s) => s.id === 'K3' || s.id === 'W3'), bad: string[] = [];
+    const c = L.checkpoints.find((q) => q.id === ENTRANCE_SHRINE.id)!, theirs = fortGraph(L).spaces.filter((s) => s.id === 'K3' || s.id === 'W3'), bad: string[] = [];
+    const zoned = (p: Vec3) => (c.activateZones ?? []).some((b) => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z);
     let own = 0;
     for (let x = S.x - SHRINE_RADIUS - 1; x <= S.x + SHRINE_RADIUS + 1; x += 0.25) for (let z = S.z - SHRINE_RADIUS - 6; z <= S.z + SHRINE_RADIUS + 1; z += 0.25) for (const y of [ph.terrainHeight(x, z), ...L.solids.filter((s) => x >= s.box.min.x && x <= s.box.max.x && z >= s.box.min.z && z <= s.box.max.z).map((s) => s.box.max.y)]) {
-      if (!validReturnPose(ph, { x, y, z }) || !shrineInReach({ x, y, z }, c, ph)) continue;
+      if (!validReturnPose(ph, { x, y, z }) || !(shrineInReach({ x, y, z }, c, ph) || zoned({ x, y, z }))) continue;
       if (z < 832 || theirs.some((s) => (s.parts ?? [s.box]).some((b) => x >= b.min.x && x <= b.max.x && y >= b.min.y && y <= b.max.y && z >= b.min.z && z <= b.max.z))) bad.push(`(${x}, ${y.toFixed(1)}, ${z})`);
       else own++;
     }
@@ -90,15 +103,16 @@ for (const hall of [false, true]) describe(`shrine 23 in the covered way, the la
     expect(bad.slice(0, 5)).toEqual([]);
   }, T);
 
-  /** `groups` (the lane's people, unless told otherwise) at their rounds; put back at `at` (else where the game puts him), `STAND` s standing, then along `way`: whatever anyone did about it */
-  const run = (n: number, way: readonly { x: number; z: number }[], sprint: boolean, at?: Vec3, groups: readonly number[] = LANE): string => {
+  interface Run { groups: readonly number[]; /** who must be alive */ there: readonly number[]; /** s he stands */ stand: number; /** put down here; else where the game puts him after a death */ at?: Vec3; way?: readonly { x: number; z: number }[]; sprint?: boolean }
+  /** `groups` at their rounds, every gate shut; he is put back, stands, then goes along `way`: whatever anyone did about it */
+  const run = (n: number, { groups, there, stand, at, way = [], sprint = false }: Run): string => {
     const M = structuredClone(L);
     const sim = new Sim(M, { activation: true }), player = components.createPlayer(sim, M) as unknown as Player, log: string[] = [];
+    sim.physics.setDynamicSolids(shutGates(M));
     components.spawnSome(sim, M, M.spawns.enemies.filter((e: EnemySpawn) => groups.includes(e.groupId)));
     const foes = () => (sim.actors as Foe[]).filter((a) => a.groupId !== undefined && groups.includes(a.groupId));
-    const there = groups === LANE ? BEHIND : COURT_POSTS.map((p) => p.id);
     expect(there.every((id) => foes().some((a) => a.id === id && a.hp() > 0)), 'all of them alive').toBe(true);
-    const c = M.checkpoints.find((q) => q.id === S.id)!, pt = resumePoint(M, c.id, { pos: c.pos, yaw: 0 });
+    const c = M.checkpoints.find((q) => q.id === ENTRANCE_SHRINE.id)!, pt = resumePoint(M, c.id, { pos: c.pos, yaw: 0 });
     const still = () => { const i = emptyInput(); i.cameraYaw = player.view().yaw; return i; };
     for (let k = Math.round((0.5 + n * 0.45) / FIXED_DT); k > 0; k--) sim.step(still(), FIXED_DT);
     resumePlayer(player, at ?? resolveResumePose(sim.physics, pt, null, c.pos, previousShrinePos(M, pt.shrineId)).pos, sim.context(emptyInput(), FIXED_DT));
@@ -106,7 +120,8 @@ for (const hall of [false, true]) describe(`shrine 23 in the covered way, the la
     sim.events.on('enemyTelegraph', (e) => note(`warning by ${e.enemyId}`));
     sim.events.on('playerDamaged', () => note('hurt'));
     const look = () => { for (const a of foes()) if (a.awareness() !== 'unaware') note(`${a.id} ${a.awareness()} at ${show(a.pos)}, he at ${show(player.pos)}`); return log.length > 0; };
-    for (let k = Math.round(STAND / FIXED_DT); k > 0 && !look(); k--) sim.step(still(), FIXED_DT);
+    for (let k = Math.round(stand / FIXED_DT); k > 0 && !look(); k--) sim.step(still(), FIXED_DT);
+    if (!log.length && !at) { const off = Math.hypot(player.pos.x - S.x, player.pos.z - S.z); if (off > 0.6) note(`he stands ${off.toFixed(2)} m from the shrine`); }
     if (!log.length && way.length) {
       const raw = sim.step.bind(sim);
       if (sprint) sim.step = (given, dt) => { const i = given ?? emptyInput(); return raw({ ...i, down: { ...i.down, sprint: true }, held: { ...i.held, sprint: 1 } }, dt); };
@@ -115,22 +130,30 @@ for (const hall of [false, true]) describe(`shrine 23 in the covered way, the la
     }
     return log.slice(0, 2).join('; ');
   };
-  for (const sprint of [false, true]) it(`put back there ${RUNS} times, ${STAND} s standing, then ${sprint ? 'a sprint' : 'a run'} into the court: nobody behind the wall notices`, () => {
-    const from = COURT_WAY.findIndex(([x, z]) => x < S.x - 0.5 && z > 833), way = COURT_WAY.slice(from).filter(([, z]) => z < 862).map(([x, z]) => ({ x, z })), bad: string[] = [];
+  for (const sprint of [false, true]) it(`after a death he wakes there ${RUNS} times, stands ${STAND} s, then ${sprint ? 'sprints' : 'runs'} into the garden: nobody behind the wall notices`, () => {
+    // (the plan's path, from past the shrine to before the bridge)
+    const way = P.path.filter(([, z]) => z > ENTRANCE_SHRINE.z && z < P.bridge.z0).map(([x, z]) => ({ x, z })), bad: string[] = [];
     expect(way.length).toBeGreaterThan(2);
-    for (let n = 0; n < RUNS; n++) { const what = run(n, way, sprint); if (what) bad.push(`run ${n}: ${what}`); }
+    for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: LANE, there: BEHIND, stand: STAND, way, sprint }); if (what) bad.push(`run ${n}: ${what}`); }
     console.log(`SHRINE 23 ${sprint ? 'sprint' : 'run'}: ${RUNS - bad.length} of ${RUNS} quiet${bad.length ? ` | ${bad.slice(0, 3).join(' | ')}` : ''}`);
     expect(bad).toEqual([]);
   }, T);
-  // (standing only: once he walks on into the court they are meant to see him)
-  it(`put back there ${RUNS} times, ${STAND} s standing: none of the court's own eight notices`, () => {
+  // (standing only: once he walks on into the garden they are meant to see him. In the build that goes live, the hall before the lane, to keep this file short)
+  if (hall) it(`he rests there ${REST} s, everybody at his post, the garden's six and the lane's: ${RUNS} of ${RUNS} nobody notices`, () => {
+    // WHO HAS A CLEAR LINE to him there, and from where: told, not forbidden, as long as nobody notices
+    for (const p of COURT_POSTS) {
+      const e = L.spawns.enemies.find((q) => q.id === p.id)!, eye = { x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z };
+      console.log(`SHRINE 23: ${p.id}, ${p.class}, at ${show(e.pos)}, ${Math.hypot(e.pos.x - S.x, e.pos.z - S.z).toFixed(1)} m off, ${sees(ph, eye, S) ? 'HAS A CLEAR LINE to him' : 'has no line to him'}`);
+    }
     const bad: string[] = [];
-    for (let n = 0; n < RUNS; n++) { const what = run(n, [], false, undefined, COURTS); if (what) bad.push(`run ${n}: ${what}`); }
+    for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: [...LANE, ...GARDEN], there: [...BEHIND, ...SIX], stand: REST }); if (what) bad.push(`run ${n}: ${what}`); }
+    console.log(`SHRINE 23 rest: ${RUNS - bad.length} of ${RUNS} quiet for ${REST} s${bad.length ? ` | ${bad.join(' | ')}` : ''}`);
     expect(bad).toEqual([]);
-    // THE CONTROL: put down on the ice, 6.7 m before the ronin's face, he is noticed
-    expect(run(3, [], false, { x: -8.3, y: 67.75, z: 867.9 }, COURTS)).not.toBe('');
+    // THE CONTROL: put down on the bridge, 6 m before the ronin's face, he is noticed
+    const ronin = L.spawns.enemies.find((e) => e.id === 3080)!.pos, z = ronin.z - 6;
+    expect(run(3, { groups: GARDEN, there: SIX, stand: STAND, at: { x: ronin.x, y: ph.groundHeight(ronin.x, z, ronin.y + 0.5).y + 0.05, z } })).not.toBe('');
   }, T);
   it('THE CONTROL: put down in the lane in front of the red, he is noticed', () => {
-    expect(run(3, [], false, { x: 16, y: 68.05, z: 826 })).not.toBe('');
+    expect(run(3, { groups: LANE, there: BEHIND, stand: STAND, at: { x: 16, y: P.floor + UP + 0.05, z: 826 } })).not.toBe('');
   }, T);
 });

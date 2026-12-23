@@ -1,97 +1,102 @@
-// THE PEOPLE OF THE TEMPLE's COURT, ITS GATE AND ITS TWO SHRINES: lists only, no solids. `garrison.ts`, `gates.ts`, `graph.ts` and `shrines.ts` read them through
-// templeCourt.ts. This file imports nothing of templeCourt.ts (that one passes these lists on), so its places are written out here.
+// THE PEOPLE OF THE TEMPLE's GARDEN, ITS GATE AND ITS TWO SHRINES: lists only, no solids. `garrison.ts`, `gates.ts`, `graph.ts` and `shrines.ts` read them through
+// templeCourt.ts. Every place comes from `gardenPlan.ts`, or is measured from the pagoda's middle there: a thing that moves takes its people along. This file
+// imports nothing of templeCourt.ts (that one passes these lists on). Heights are the ones the palace is built at.
 import type { BarredGate } from '../../../core/contract';
 import { box3, yawOf, type Box3 } from '../../../core/math';
+import { GARDEN_PLAN as P } from './gardenPlan';
 import type { GarrisonPost } from './garrison';
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const FLOOR: number = P.floor;
+/** the floor of the pagoda's balcony, and how high the space over it counts: whoever hovers a metre over it is inside too */
+const BALCONY = 72.765, OVER = 77.3;
+/** a box measured from the pagoda's middle */
+const byPagoda = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Box3 =>
+  box3(r3(P.pagoda[0] + x0), y0, r3(P.pagoda[1] + z0), r3(P.pagoda[0] + x1), y1, r3(P.pagoda[1] + z1));
 
-/** The court's space: up to 77.3, so that whoever is on the pagoda's balcony (72.765) is inside it, the sorceress a metre over it too. */
-export const COURT_SPACE = { x0: -28, z0: 842, x1: 42, z1: 895, y0: 67.2, y1: 77.3 };
+/** The garden's space: the ground inside its walls. It begins half a metre under the floor, as every court does: the gates' code reads the floor from it. */
+export const COURT_SPACE: Readonly<Record<'x0' | 'z0' | 'x1' | 'z1' | 'y0' | 'y1', number>> = { x0: P.bounds.x0, z0: P.bounds.z0, x1: P.bounds.x1, z1: P.bounds.z1, y0: FLOOR - 0.5, y1: OVER };
 
-/** THE COURT's GATE, for `placeGates` later. Number 4 is still the drawbridge's (`PALACE_GATES`, G5): that record goes when this one comes, or
- *  `gateStands` throws. */
+/** the grille's bar stands this far inside the gatehouse's face, and is this thick */
+const BAR = { z0: r3(P.gate.z + 0.2), z1: r3(P.gate.z + 0.7) };
+/** THE GARDEN's GATE. Number 4 is still the drawbridge's in `PALACE_GATES` (G5): with the court built, the grille takes that record's place. */
 export const COURT_GATE: BarredGate = {
   id: 4,
   look: 'portcullis',
-  bar: [box3(-5, 68, 895.2, 5, 76.5, 895.7)],
-  court: box3(COURT_SPACE.x0, COURT_SPACE.y0, COURT_SPACE.z0, COURT_SPACE.x1, COURT_SPACE.y1, COURT_SPACE.z1),
-  groups: [530, 531, 532],
-  // (THE THREE KEEPERS by name: the ronin, the berserker, the Sorceress; their people need not fall)
+  bar: [box3(P.gate.x0, FLOOR, BAR.z0, P.gate.x1, 76.5, BAR.z1)],
+  // (the garden's bounds, ended at the bar: whoever stands behind the shut grille is not in the garden)
+  court: box3(COURT_SPACE.x0, COURT_SPACE.y0, COURT_SPACE.z0, COURT_SPACE.x1, COURT_SPACE.y1, BAR.z0),
+  groups: [530],
+  // (THE THREE KEEPERS by name: the ronin, the berserker, the sorceress; her archers need not fall)
   keepers: true,
   only: [3080, 3081, 3084],
 };
 
-/** they face the foot of the entrance stair, where he comes in (the brief gives no facings) */
-const FOOT = { x: 0, z: 849 };
-const facing = (x: number, z: number) => r3(yawOf({ x: FOOT.x - x, y: 0, z: FOOT.z - z }));
-const post = (id: number, group: number, cls: GarrisonPost['class'], x: number, y: number, z: number, walk?: true): GarrisonPost => ({ id, space: 'K5', group, class: cls, at: [x, y, z], yaw: facing(x, z), ...(walk ? { walk } : {}) });
+/** they all face the way in */
+const facing = (x: number, z: number) => r3(yawOf({ x: P.wayIn[0] - x, y: 0, z: P.wayIn[1] - z }));
+const post = (id: number, cls: GarrisonPost['class'], x: number, y: number, z: number, walk?: true): GarrisonPost => ({ id, space: 'K5', group: 530, class: cls, at: [r3(x), r3(y), r3(z)], yaw: facing(x, z), ...(walk ? { walk } : {}) });
+const onBalcony = (id: number, cls: GarrisonPost['class'], dx: number, dz: number) => post(id, cls, P.pagoda[0] + dx, BALCONY, P.pagoda[1] + dz, true);
 
 /** THE SORCERESS's CLASS: the Mechanics Lead's stand-in until the class `sorceress` is on main. Then this one word changes. */
 const SORCERESS: GarrisonPost['class'] = 'sorcerer';
-/** the floor of the pagoda's balcony, where she and her archers stand */
-const BALCONY = 72.765;
+/** how far before his gate the berserker stands: outside its doors' swing, and room for a body behind him */
+const BEFORE_HIS_GATE = 2.5;
 
-/** THE COURT's EIGHT (ids 3080 … 3087 and groups 530 … 532 are used nowhere else in `src`): three keepers in three places, so that he moves through the
- *  whole court. */
+/** THE GARDEN's SIX, one group (ids 3080, 3081, 3084 … 3087 and group 530 are used nowhere else in `src`): three keepers in three places, so that he moves
+ *  through the whole garden. */
 export const COURT_POSTS: readonly GarrisonPost[] = [
-  // 530 — the ronin, alone on the pond's ice
-  post(3080, 530, 'wanderer', -11, 67.7, 874),
-  // 531 — the berserker in the yard before the barracks, a red either side
-  post(3081, 531, 'berserker', 25, 68, 867),
-  post(3082, 531, 'blade', 20, 68, 863),
-  post(3083, 531, 'blade', 30, 68, 863),
-  // 532 — the sorceress on the balcony's north-east corner, over the way, and her three archers
-  post(3084, 532, SORCERESS, -7.8, BALCONY, 857, true),
-  post(3085, 532, 'archer', -7.8, BALCONY, 852.3, true),
-  post(3086, 532, 'archer', -12.5, BALCONY, 857.3, true),
-  post(3087, 532, 'archer', -16, BALCONY, 857.3, true),
+  // the ronin on the bridge's crown, its middle to the whole metre
+  post(3080, 'wanderer', (P.bridge.x0 + P.bridge.x1) / 2, P.floor + P.bridge.crown, Math.round((P.bridge.z0 + P.bridge.z1) / 2)),
+  // the berserker before his gate in the east wall
+  post(3081, 'berserker', P.berserkerGate.x - BEFORE_HIS_GATE, P.floor, P.berserkerGate.z),
+  // the sorceress on the balcony's north-east corner, and her three archers
+  onBalcony(3084, SORCERESS, 8.7, 7.3),
+  onBalcony(3085, 'archer', 8.7, 0),
+  onBalcony(3086, 'archer', 8.7, 4),
+  onBalcony(3087, 'archer', 5, 7.3),
 ];
 
-/** THE POND's ICE as the ronin's ground: ten strips of 2 m along x, each only as wide as the circle at its narrower edge, so that no corner lies off the ice */
-const ICE = { x: -15.5, z: 871.5, r: 12, z0: 861.5, strips: 10, deep: 2 };
-const iceStrips = (): Box3[] =>
-  Array.from({ length: ICE.strips }, (_, k) => {
-    const z0 = ICE.z0 + k * ICE.deep, z1 = z0 + ICE.deep, off = Math.max(Math.abs(z0 - ICE.z), Math.abs(z1 - ICE.z)), half = Math.sqrt(ICE.r * ICE.r - off * off);
-    return box3(r3(ICE.x - half), 67.2, z0, r3(ICE.x + half), 71.5, z1);
-  });
+/** nobody fights this near to the entrance shrine */
+const SHRINE_CLEAR = 15;
+/** how deep the strips along the shrine's circle are: at half a metre they leave out at most 0.4 m of ground beyond it */
+const STRIP = 0.5;
+/** THE GROUND THEY ALL FIGHT HIM ON: the whole garden, its water, bridge and balcony too, but for the circle round the entrance shrine. Beside the circle it lies in
+ *  strips along x, each cut where the circle is widest in it, so that no corner reaches in. The boxes touch and never overlap. */
+export const GARDEN_GROUND: readonly Box3[] = (() => {
+  const B = P.bounds, [sx, sz] = P.shrines.entrance, end = sz + SHRINE_CLEAR, out: Box3[] = [];
+  const piece = (x0: number, z0: number, x1: number, z1: number) => { if (x1 > x0 && z1 > z0) out.push(box3(x0, r3(P.lake.bed - 0.5), z0, x1, OVER, z1)); };
+  for (let z0: number = B.z0; z0 < end; z0 += STRIP) {
+    const z1 = Math.min(z0 + STRIP, end), off = Math.max(z0 - sz, sz - z1, 0), half = off < SHRINE_CLEAR ? Math.sqrt(SHRINE_CLEAR * SHRINE_CLEAR - off * off) : 0;
+    piece(B.x0, z0, r3(sx - half), z1);
+    piece(r3(sx + half), z0, B.x1, z1);
+  }
+  piece(B.x0, end, B.x1, B.z1);
+  return out;
+})();
+/** The same, in the form `courtBattle.ts` reads: all six are one company on one ground. */
+export const COURT_GROUNDS: readonly { ids: number[]; ground: readonly Box3[] }[] = [{ ids: COURT_POSTS.map((p) => p.id), ground: GARDEN_GROUND }];
 
-/** One company of the court: its keeper, everyone in it (the keeper first), and the ground they fight him on. */
-export interface CourtCompany { keeper: number; ids: number[]; ground: Box3[] }
-/** THE THREE GROUNDS, one to a company, apart from each other, so that he can fight one without the next. NOTHING READS THIS YET: it is the list for a battle
- *  with three companies, which is not on main, in the form the enemies coder asked for. The level has no battle here until then. */
-export const COURT_GROUNDS: readonly CourtCompany[] = [
-  { keeper: 3080, ids: [3080], ground: iceStrips() },
-  { keeper: 3081, ids: [3081, 3082, 3083], ground: [box3(15.5, 67.5, 857.5, 41, 71.5, 876)] },
-  {
-    keeper: 3084,
-    ids: [3084, 3085, 3086, 3087],
-    ground: [
-      box3(-25.9, 67.5, 842, -7.1, 77.3, 858), // the pagoda, inside and out
-      box3(-7.1, 67.5, 849, 13.5, 71.5, 860), // the floor before it
-      box3(-2.5, 67.5, 860, 13.5, 71.5, 866.5), // her duel's northern part
-      box3(-0.5, 67.5, 866.5, 13.5, 71.5, 894), // the way to the gate
-    ],
-  },
-];
-
-/** Here the sorceress fights once she has come down: 15 m from the entrance shrine, clear of the ice and of the berserker's yard. Read by nothing yet. */
-export const SORCERESS_DUEL: Box3 = box3(-2.5, 67.5, 853.5, 13.5, 71.5, 866.5);
-/** THE DOORSTEP THAT CALLS HER DOWN (the Mechanics Lead, 2026-12-23): he comes into the pagoda over it. If a sprinter by the stair still meets her on the
- *  balcony, it gets deeper; her two seconds stay. So it reaches 5 m out from the door: from the door itself
+/** Here the sorceress fights once she has come down. Read by `courtBattle.ts`. */
+export const SORCERESS_DUEL: Box3 = box3(P.duel.x0, FLOOR - 0.5, P.duel.z0, P.duel.x1, FLOOR + 3.5, P.duel.z1);
+/** THE DOORSTEP THAT CALLS HER DOWN (the Mechanics Lead, 2026-12-23): he comes into the pagoda over it. It reaches 5 m out from the door: from the door itself
  *  he is up there in 1.63 s at the soonest, and she needs two. FROM HER DUEL SHE LOOKS THROUGH THE OPEN DOOR UP THE STAIR: no wall helps there, only her rule that she
- *  casts at nobody inside the pagoda. Read by nothing yet. */
-export const SORCERESS_CALLED: Box3 = box3(-10.6, 68, 851.4, -5.6, 71, 853.94);
-/** Where on the balcony her archers may stand (the middle of their feet): its north side, and its east side north of the upper door. From its south side
- *  they would see the entrance shrine. Read by nothing yet. */
-export const ARCHERS_KEEP_TO: readonly Box3[] = [
-  box3(-25.5, 72.5, 854.6, -7.5, 77.3, 857.6),
-  box3(-10.9, 72.5, 851, -7.5, 77.3, 857.6),
-];
+ *  casts at nobody inside the pagoda. Read by nothing in the game yet. */
+export const SORCERESS_CALLED: Box3 = byPagoda(5.9, FLOOR, 1.4, 10.9, FLOOR + 3, 3.94);
+/** Where on the balcony her archers may stand (the middle of their feet): all of it, as a ring of four strips between the railing and the upper room. Read by
+ *  nothing in the game yet. */
+export const ARCHERS_KEEP_TO: readonly Box3[] = (() => {
+  const out = { x: 9, z: 7.6 }, room = { x: 5.6, z: 4.6 }, y0 = 72.5;
+  return [
+    byPagoda(-out.x, y0, room.z, out.x, OVER, out.z),
+    byPagoda(-out.x, y0, -out.z, out.x, OVER, -room.z),
+    byPagoda(room.x, y0, -room.z, out.x, OVER, room.z),
+    byPagoda(-out.x, y0, -room.z, -room.x, OVER, room.z),
+  ];
+})();
 
-/** The resume point in the covered way, past the head of its stair, facing west along it to the platform. Its number is the GARDEN GATE shrine's (`shrines.ts`): it takes
- *  that one's place. */
-export const ENTRANCE_SHRINE = { id: 23, x: 17, y: 73, z: 838.6, yaw: r3(yawOf({ x: -1, y: 0, z: 0 })) };
+/** The resume point at the entrance, on the floor beside the way in. Its number is the GARDEN GATE shrine's (`shrines.ts`): it takes that one's place.
+ *  `toward`: the way on, which he faces when he wakes there. */
+export const ENTRANCE_SHRINE = { id: 23, x: P.shrines.entrance[0] as number, y: FLOOR, z: P.shrines.entrance[1] as number, toward: [P.path[2][0], P.path[2][1]] as [number, number] };
 
-/** THE FORECOURT SHRINE's place with the court built (its number stays): on the landing at the great stair's head, before the screens' opening. Nobody walks past it. */
-export const COURT_HEAD_SHRINE = { id: 25, x: 0, y: 78, z: 913 };
+/** THE FORECOURT SHRINE's place with the garden built (its number stays): on the landing at the great stair's head, before the screens' opening. Nobody walks past it. */
+export const COURT_HEAD_SHRINE = { id: 25, x: P.shrines.behindTheGate[0] as number, y: 78, z: P.shrines.behindTheGate[1] as number };

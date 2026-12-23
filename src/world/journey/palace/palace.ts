@@ -12,6 +12,7 @@ import type { LegStructures } from '../types';
 import { PALACE_BY, PalaceBuilder } from './kit';
 import { pagodaRoofs } from '../../slideTop';
 import { buildArrowWalk } from './arrowWalk';
+import { GARDEN_PLAN } from './gardenPlan';
 import { buildDrillYard, closeW1Bowl } from './drillYard';
 import { buildGarden, landMoatStair, levelHallEdge } from './garden';
 import { buildWestWing, partitionStair } from './westWing';
@@ -79,8 +80,8 @@ export const mainWay = (level: Level): readonly [number, number][] => (hallIsFir
 export const ISLAND_LOOP: [number, number][] = [[32, 839], [14, 874], [5, 874], [1, 874], [-7, 874], [-15, 874], [-21, 874], [-21, 856], [-29, 856]];
 export const WEST_WAY: [number, number][] = [...ISLAND_LOOP.slice(1), [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 892], [-37.5, 892], [-37.5, 912], [-55, 912], [-55, 916.8], [-36, 916.8], [-33, 916.8], [-30, 917], [-30, 919.5], [-30, 923.5], [-29, 926], [-25, 926], [-25, 923.5], [-25, 919.5], [-25, 912], [-21.5, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
 
-/** ... WITH THE TEMPLE's COURT: up the covered way, over the platform, straight through the court, up the great stair and through the broken torii */
-export const COURT_WAY: [number, number][] = [[19, 838.7], [13, 835.2], [0, 835.2], [0, 850], [0, 893], [0, 913.5], [0, 920]];
+/** ... WITH THE TEMPLE's GARDEN: along its stone path, over the arched bridge to the grille, up the great stair and through the broken torii */
+export const COURT_WAY: [number, number][] = [...GARDEN_PLAN.path.slice(1).map(([x, z]): [number, number] => [x, z]), [0, 913.5], [0, 920]];
 
 const near = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z) < 0.6;
 /** replace the span strictly between the sanmon (28, 788) and (47, 837) with the main way (y: `y(x, z)`) */

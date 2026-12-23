@@ -63,15 +63,14 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
   },
 ];
 
-/** The shrines of this level. WITH THE TEMPLE's COURT BUILT there are three: number 23 stands under the covered way, on the same point of his way as
- *  before, and number 24 (the Terrace) is not placed and never given to another. The Forecourt shrine stands in
+/** The shrines of this level. WITH THE TEMPLE's GARDEN BUILT there are three: number 23 stands on the floor beside the way in, and number 24 (the Terrace) is not placed and never given to another. The Forecourt shrine stands in
  *  his way at the head of the great stair, before the broken torii (`COURT_HEAD_SHRINE`): the way is no wider there than its reach, so nobody walks
  *  past it, and it needs no zone (the lead's ruling: one kind of shrine). */
 export function shrinesOf(level: Level): readonly PalaceShrine[] {
   if (!courtStands(level)) return PALACE_SHRINES;
   const E = ENTRANCE_SHRINE;
   return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
-    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: [E.x - 10, E.z], lantern: [0.9, 1.2], zones: [over(E.x - 1.5, 833.2, E.x + 1.5, 840.7, E.y)] };
+    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [over(G3.passage[0], 833.2, G3.passage[1], 840, E.y)] }; // (his way out of gate 3: who hugs its west jamb misses the shrine by a hair)
     if (s.key === 'FORECOURT') return { ...s, x: COURT_HEAD_SHRINE.x, z: COURT_HEAD_SHRINE.z, toward: [0, 930], lantern: [-1.3, -0.4], zones: [] };
     return s;
   });

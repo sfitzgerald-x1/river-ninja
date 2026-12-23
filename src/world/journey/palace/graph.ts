@@ -215,7 +215,7 @@ export function fortGraph(level: Level): FortGraph {
 /** WITH THE TEMPLE's COURT BUILT (`templeCourt.ts`; read from the level itself): K5 is the court, its grille leads straight into his court, and what
  *  the court shuts off is no space any more: nobody gets in there, so nothing may look for a way in. The audience hall stays where it comes
  *  before the lane; the room before the stair, S3 and the alleys come back when their doorway from the court is opened. */
-const SHUT_BY_COURT = ['STAIRHALL', 'S3', 'TERRACE', 'K6', 'NW', 'K7', 'K9'];
+const SHUT_BY_COURT = ['STAIRHALL', 'S3', 'TERRACE', 'K6', 'NW', 'K7', 'K9', 'W4'];
 function withCourt(g: FortGraph, hallFirst: boolean): FortGraph {
   const C = COURT_SPACE, bar = COURT_GATE.bar[0], shut = new Set(hallFirst ? SHUT_BY_COURT : [...SHUT_BY_COURT, 'HALL', 'W5']);
   const court: FortSpace = { id: 'K5', name: "the temple's court", kind: 'court', box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1) };
