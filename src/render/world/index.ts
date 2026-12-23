@@ -21,6 +21,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
+import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
@@ -47,6 +48,7 @@ import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
+import { isShoot, youngCane, mixedDrifts } from './youngCane';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
@@ -265,10 +267,14 @@ export class InkWorldRenderer implements WorldRenderer {
     const gates = gateLayout(level, terrain);
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
-    const rampart = kingWall(walls, terrain);
+    const rampart = kingWall(walls, terrain), pondPart=pondBridge(level);
     if (rampart) this.root.add(rampart.mesh);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       if(s.tag==='find-stone') continue;
+      if(pondPart?.(s)) {
+        batch(s.box.min,f=>f.litter(pondStone(s)));
+        continue;
+      }
       if (rampart?.parts.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       if(s.tag==='forest-palisade') {
@@ -332,7 +338,14 @@ export class InkWorldRenderer implements WorldRenderer {
     },true);
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
-    const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
+    // The young shoots are decor, not adult spring canes. Keep their narrow
+    // silhouettes and leaf drifts in the existing near-ground batches.
+    const shoots=level.decor.filter(isShoot);
+    for(const d of shoots) batch(d.pos,f=>f.litter(youngCane(d,terrain),true),true);
+    if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
+      batch(drift.pos,f=>f.litter(drift.geometry,true),true);
+    const planted=court||shoots.length?{...level,decor:level.decor.filter(d=>
+      !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
     // The three dedicated trees already include their exact trunk columns.
     const forest=memorials?{...planted,solids:planted.solids.filter(s=>!memorials.has(s))}:planted;
     // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
@@ -470,7 +483,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(mesh);
     }
     if (this.grove.stems.length) {
-      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset,this.sight);
+      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
       for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
         mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
       }

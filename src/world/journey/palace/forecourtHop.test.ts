@@ -8,6 +8,7 @@
 //   (3) he dies in the garden: he comes back at the shrine he last took, not at one he skipped.
 // (That no standing place in the garden, his landing at z 901.3 among them, takes the Forecourt shrine is `shrines.test.ts`: "no palace
 // shrine is within 5 m of the far side of a wall ... and no standing place of the last stairwell or the garden takes the Forecourt shrine".)
+import { ownGates } from './flood.testkit';
 import { describe, expect, it } from 'vitest';
 import { BarredGates, LIFT_CLEAR_S } from '../../../core/barredGates';
 import type { Actor, EnemySpawn, InputState } from '../../../core/contract';
@@ -25,7 +26,7 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 
 const T = { timeout: 1_800_000 };
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 type Foe = Actor & { groupId?: number; notice(ctx: unknown, at: Vec3, why: string): void; maxHp?(): number };
 const RUNS = 20;
 const WALL_Z = 906;

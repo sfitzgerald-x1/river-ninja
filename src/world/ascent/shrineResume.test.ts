@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { shrineSpotProblem } from '../shrines';
+import { SAKURA_MAZE, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import { ascentMainLine, buildAscent } from './build';
 import { buildJourney } from './journey';
 import { shrineResumeProblems } from './validate';
@@ -18,7 +19,8 @@ describe('resume shrines', () => {
         const l = (build as (s: number) => ReturnType<typeof buildAscent>)(seed);
         const cp = l.checkpoints.find((c) => c.shrine && c.name === 'Fort shrine')!;
         expect(cp).toBeTruthy();
-        expect([cp.pos.x, cp.pos.z]).toEqual([35, -145]);
+        // (with the sakura maze it stands behind the toll gate, beside the deck)
+        expect([cp.pos.x, cp.pos.z]).toEqual(name === 'the journey' && SAKURA_MAZE_ON.on ? [...SAKURA_MAZE.shrines.fort] : [35, -145]);
         expect(cp.yaw).toBeCloseTo(-Math.PI / 2, 2);
         expect((cp.activateZones ?? []).map((b) => [b.min.x, b.min.z, b.max.x, b.max.z])).toEqual([[18.5, -147.5, 31, -142.5]]);
         const f1 = l.forts.find((f) => f.id === 1)!;

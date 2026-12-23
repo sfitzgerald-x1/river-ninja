@@ -823,7 +823,7 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   }
   const inZone = (x: number, z: number) => zones.some((zz) => x >= zz.box.min.x && x <= zz.box.max.x && z >= zz.box.min.z && z <= zz.box.max.z);
   // (the slide band's slope forest and the road verge's young canes are not grove canes: they hide nothing)
-  for (const g of bambooGroves(level.decor.filter((d) => !d.tag?.startsWith('slope') && d.tag !== 'young'))) {
+  for (const g of bambooGroves(level.decor.filter((d) => !d.tag?.startsWith('slope') && d.tag !== 'young' && d.tag !== 'young-cane'))) {
     if (!isThicketGrove(g)) continue;
     const at = `bamboo grove at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m`;
     const covered = g.canes.filter((c) => inZone(c.x, c.z)).length;

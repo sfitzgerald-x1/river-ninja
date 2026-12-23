@@ -1,9 +1,30 @@
 import { expect, it, vi } from 'vitest';
 import * as T from 'three';
+import { box3 } from '../../core/math';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { buildJourney } from '../../world';
 import { stubForestAssets } from './forestTestKit';
 import { Grove } from './grove';
 import { readForest } from './nature';
+import { groundLimit, WallGrid } from './treeFit';
+
+it('matches heightfield extrema at clipped patch edges and interior grid corners', () => {
+  const field = new Heightfield(terrainFromFn(-3, -3, 1.5, 5, 5, (x,z) => Math.sin(3*x-z) + x*z));
+  for (const [x0,x1,z0,z1] of [[-.9,-.1,.1,.7], [-2.8,2.1,-2.2,1.7], [1.5,4,-5,0], [3,3,3,3]]) {
+    const points = (a:number,b:number) => [a,b,...[-3,-1.5,0,1.5,3].filter(v=>v>a && v<b)];
+    const samples = points(x0,x1).flatMap(x=>points(z0,z1).map(z=>field.height(x,z)));
+    expect(groundLimit(field,x0,x1,z0,z1,true)).toBeCloseTo(Math.max(...samples),10);
+    expect(groundLimit(field,x0,x1,z0,z1,false)).toBeCloseTo(Math.min(...samples),10);
+  }
+});
+
+it('finds the end of a long wall across cell boundaries exactly once', () => {
+  const wall = { id: 1, material: 'wood' as const, box: box3(-90, 0, -18, -1, 7, -15) };
+  const grid = new WallGrid([wall, { ...wall, id: 2, box: box3(-4, 0, -17, 2, 1, -14) }]);
+  expect(grid.near(-10, 0, -16, 1)).toEqual([wall]);
+  expect(grid.near(9, 0, -16, 1)).toEqual([]);
+  expect(grid.near(9, 0, -16, 1.5)).toEqual([wall]);
+});
 
 it('keeps a full crown from every viewing direction on the built Journey', async () => {
   const level = buildJourney(1);
@@ -36,8 +57,13 @@ it('keeps a full crown from every viewing direction on the built Journey', async
     }
   }
   const failures: string[] = [];
+  let drawn = 0, omitted = 0;
   for (const [stem, a] of trees) {
-    if (!stem.active && !stem.collidable) continue;
+    if (!stem.active && !stem.collidable) {
+      omitted++;
+      continue;
+    }
+    if (stem.active && Number.isFinite(a.high)) drawn++;
     const [x, y, z] = a.tree.matrix.elements.slice(12, 15);
     const width = Math.min(...a.highSide.map((q, j) => q - a.low[j]));
     const ratio = width / (a.high - y);
@@ -48,6 +74,9 @@ it('keeps a full crown from every viewing direction on the built Journey', async
   }
   for (const mesh of meshes) mesh.dispose();
   kit.dispose();
-  expect(trees.size).toBeGreaterThan(500);
+  // Seed 1 has 1,344 visible kit trees and 91 unbacked cliff placements
+  // without room for a whole crown. Don't let pruning hide a regression.
+  expect(drawn).toBeGreaterThanOrEqual(1344);
+  expect(omitted).toBeLessThanOrEqual(91);
   expect(failures).toEqual([]);
 });

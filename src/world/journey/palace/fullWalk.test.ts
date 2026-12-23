@@ -20,10 +20,12 @@ import { resumePoint, ShrineTracker, shrinesOf } from '../../../game/resume';
 import { applySaveToLevel } from '../../../game/runSave';
 import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
+import { classOf } from '../../../mechanics/shared/enemy';
 import { PHANTOM } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { reachClosure } from '../../ascent/closure';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
 import { searchWell, SKIP_ROUTES, skipRun, WELL_STARTS, wellWall, type WellResult } from './fullWalk.testkit';
@@ -69,7 +71,7 @@ const SHRINES: { name: string; x: number; z: number; next: number }[] = [
 ];
 
 // ——— the level, built once, and which pieces stand on it ———
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 const copy = (): Level => structuredClone(BUILT);
 const palaceSpawns = (L: Level): EnemySpawn[] => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
 const gateOf = (L: Level, id: number): BarredGate => {
@@ -174,6 +176,9 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
   run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m) });
   const spawns = o.spawns ?? palaceSpawns(L), onLevel = new Set(L.spawns.enemies.map((e) => e.id));
   components.spawnSome(sim, L, spawns);
+  const unexpected = spawns.filter((s) => s.kind !== 'ninja' || !['blade', 'phantom', 'heavy', 'archer'].includes(classOf(s)));
+  expect(unexpected.map((s) => `${s.id} (group ${s.groupId}): ${s.kind}/${s.boss ?? classOf(s)}`),
+    'Full Walk spawned an unwatched enemy class; widen the slow-test watch list for its mechanics folder').toEqual([]);
   if (o.opened) run.gates.restore();
   // (the save's dead are those `applySaveToLevel` took off the level)
   run.world = worldRewind({ sim, level: L, player, gates: run.gates, spawns, runSpawn: { pos: at, yaw }, killed: BUILT.spawns.enemies.filter((e) => !onLevel.has(e.id)).map((e) => e.id) });

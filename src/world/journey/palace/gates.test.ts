@@ -22,8 +22,9 @@ import { ozDeep } from '../stretch.testkit';
 import { buildForecourt, FORECOURT } from './forecourt';
 import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
-import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
+import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, ownGates, R, show, STEP, Z0 } from './flood.testkit';
 import { fortGraph } from './graph';
+import { DRILL_YARD } from './drillYard';
 import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -83,7 +84,7 @@ const BEFORE: Record<string, number[][]> = {
 };
 
 beforeAll(() => {
-  L = buildJourney(1);
+  L = ownGates(buildJourney(1));
   placeGates(L);
   gates = L.barredGates!;
   POSTS = L.spawns.enemies.filter((s) => s.groupId >= 500 && s.groupId <= 522).map((s) => ({ id: s.id, group: s.groupId, kind: s.class ?? 'blade', x: s.pos.x, y: s.pos.y, z: s.pos.z }));
@@ -339,6 +340,8 @@ describe('the barred gates (I-2)', () => {
     for (const q of gates) {
       for (const s of L.solids) {
         if (s.tag !== 'walk-deck' && !(s.tag === 'pagoda' && s.material === 'roof')) continue;
+        // (the landing before W1's door, 1.6 m under the walks, is no walk: it belongs to the first court, `courtBox`. This one deck only)
+        if (s.tag === 'walk-deck' && s.box.max.y === DRILL_YARD.w1Door.landing && s.box.max.x === DRILL_YARD.w1Door.x1) continue;
         const top = s.box.max.y;
         if (top >= q.court.min.y && top <= q.court.max.y && crosses({ min: { ...s.box.min, y: 0 }, max: { ...s.box.max, y: 1 } }, { min: { ...q.court.min, y: 0 }, max: { ...q.court.max, y: 1 } })) out.push(`${nameOf(q.id)}: #${s.id} ${s.tag} top ${top} inside its court`);
       }
@@ -378,7 +381,7 @@ describe('the barred gates (I-2)', () => {
     const without = (stage: 'gates' | 'forecourt'): Level => {
       const was = PALACE_STAGES[stage];
       PALACE_STAGES[stage] = false;
-      try { return buildJourney(1); } finally { PALACE_STAGES[stage] = was; }
+      try { return ownGates(buildJourney(1)); } finally { PALACE_STAGES[stage] = was; }
     };
     const foreign = (id: number): BarredGate => ({ id, bar: [box3(10, 0, 20, 14, 4, 20.5)], court: box3(0, 0, 0, 30, 3, 20), groups: [77], look: 'doors' });
     const idsOf = (q: Level) => (q.barredGates ?? []).map((g) => g.id).sort((a, b) => a - b);
@@ -570,5 +573,14 @@ describe('the barred gates (I-2)', () => {
 
   it('the groups are the pin’s', () => {
     expect(COURT_GROUPS).toEqual({ K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] });
+  });
+
+  it('every gate names its court, and the gates of one court the same one', () => {
+    const names = gates.map((g) => [g.id, g.courtName] as const).sort((a, b) => a[0] - b[0]);
+    expect(names).toEqual([
+      [1, 'the outer court'], [2, 'the drill yard'], [3, 'the lane'], [4, 'the garden'], [5, 'the audience hall'], [6, 'the alleys'], [8, 'the forecourt'],
+      [11, 'the outer court'], [12, 'the outer court'], [13, 'the drill yard'], [14, 'the garden'], [15, 'the alleys'],
+    ]);
+    for (const a of gates) for (const b of gates) if (a.groups.join() === b.groups.join()) expect(a.courtName, `gates ${a.id} and ${b.id}`).toBe(b.courtName);
   });
 });

@@ -1518,7 +1518,12 @@ const KEEPER_ARCHER_CLEAR = 34 + 5;
  * from every other group's spawn and patrol points and from arena 1's gate, with ≥ 30 m of road between him and that
  * gate (the King's chase does not start on top of him); ≥ an archer's alert vision + 5 m from every archer post (today's
  * and the ruin plan's); VISIBLE from the road 20 m back (eye 1.55 → his chest 1.2, unobstructed) and facing it (± 45°).
+ * WITH THE SAKURA MAZE (read from the level: its trail) he stands where he always did, in a yard of his own that the trail now winds through, and is the
+ * first of the gate's keepers, so nobody gets round him (the lead's ruling bb27654d): up to 5 m off the trail's line, clear of solids as far as his yard
+ * is open, 4.6 m, and BEFORE the other keepers on the way (a first heavy met after a berserker teaches nothing). Everything else is the same.
  */
+/** With the sakura maze: each keeper's id, his place along the way (m) and how far off its line he stands, as the rule reads them (for the test's log) */
+export const TEACHING_WAY = new WeakMap<Level, readonly (readonly [number, number, number])[]>();
 export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[] {
   const leg1 = LEGS[0];
   const a1 = level.forts[0];
@@ -1563,8 +1568,17 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
     for (let k = 1; k < chain.length; k++) if (chain[k].s >= s) { const t = (s - chain[k - 1].s) / (chain[k].s - chain[k - 1].s || 1); return { x: chain[k - 1].x + (chain[k].x - chain[k - 1].x) * t, z: chain[k - 1].z + (chain[k].z - chain[k - 1].z) * t }; }
     return chain[chain.length - 1];
   };
-  const me = proj(h.pos);
-  if (me.d > width / 2 + 0.2) say(`${me.d.toFixed(2)} m off leg 1's road (≤ ${(width / 2 + 0.2).toFixed(2)})`);
+  const me = proj(h.pos), maze = (level.paths ?? []).some((q) => q.id === 'sakura-maze'), off = maze ? 5 : width / 2 + 0.2, clear = maze ? 4.6 : 8;
+  if (me.d > off) say(`${me.d.toFixed(2)} m off leg 1's road (≤ ${off.toFixed(2)})`);
+  if (maze) {
+    const mates = (level.barredGates ?? []).filter((g) => g.keepers && (g.only ?? []).includes(h.id!)).flatMap((g) => g.only!).filter((id) => id !== h.id);
+    if (!mates.length) say('no keeper of the maze\'s gate, or its only one');
+    TEACHING_WAY.set(level, [[h.id!, me.s, me.d], ...mates.flatMap((id) => { const e = level.spawns.enemies.find((q) => q.id === id), q = e && proj(e.pos); return q ? [[id, q.s, q.d] as const] : []; })]);
+    for (const id of mates) {
+      const e = level.spawns.enemies.find((q) => q.id === id), s = e ? proj(e.pos).s : -1;
+      if (s <= me.s) say(e ? `met ${(me.s - s).toFixed(0)} m of road after keeper ${id} (he comes first)` : `keeper ${id} has no post`);
+    }
+  }
   // flat, dry and clear for 8 m
   const y0 = phys.terrainHeight(h.pos.x, h.pos.z);
   let worst = 0, solid: number | null = null, wet = false;
@@ -1574,7 +1588,13 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
       worst = Math.max(worst, (Math.atan(Math.abs(phys.terrainHeight(x, z) - y0) / r) * 180) / Math.PI);
       if (phys.waterAt(x, z)) wet = true;
       const sd = level.solids.find((q) => x >= q.box.min.x && x <= q.box.max.x && z >= q.box.min.z && z <= q.box.max.z && q.box.max.y > y0 + 0.3 && q.box.min.y < y0 + 2);
-      if (sd && solid === null) solid = sd.id;
+      if (sd && solid === null && !maze) solid = sd.id;
+    }
+  // (with the maze every solid is measured, not sampled: at 4.6 m two of the 32 directions are 0.9 m apart, and a thin trunk stands between them, World Construction)
+  if (maze)
+    for (const q of level.solids) {
+      const d = Math.hypot(Math.max(q.box.min.x - h.pos.x, 0, h.pos.x - q.box.max.x), Math.max(q.box.min.z - h.pos.z, 0, h.pos.z - q.box.max.z));
+      if (d < clear && q.box.max.y > y0 + 0.3 && q.box.min.y < y0 + 2) say(`${q.tag ?? 'solid'} ${q.id} ${d.toFixed(2)} m from him (≥ ${clear})`);
     }
   if (worst > 6) say(`the ground within 8 m rises ${worst.toFixed(1)}° from his feet (≤ 6°)`);
   if (solid !== null) say(`solid ${solid} inside his 8 m circle`);

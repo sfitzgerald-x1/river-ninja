@@ -40,6 +40,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     news: 'The autumn woods across the river have grown thick, and more ninjas wait at the thousand gates.',
     changed: { groups: [234, 236, 237, 238] },
   },
+  {
+    edition: 4,
+    news: 'The sakura wood is a maze now, with three gatekeepers before its gate. A run saved at the Fort shrine goes on at its entrance.',
+    // the ford's three, the lieutenant's camp, the berserker, the watchtower's camp, the white in the hidden clearing; and the heavy in the yard, a keeper now
+    changed: { groups: [340, 341, 342, 343, 344], ids: [[112, 112]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

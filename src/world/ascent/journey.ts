@@ -9,10 +9,12 @@ import { copeRoninRoof } from './roninRoof';
 import type { Level } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
+import { removeLesson } from '../journey/lesson';
 import { fortressStructure, splitInnerGate2 } from './fortressKit';
 import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
+import { clearCrowns } from '../journey/sakuraBlend';
 import { finishSakuraMaze, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import type { JourneyCtx, LegStructures } from '../journey/types';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
@@ -180,6 +182,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
+  if (P) removeLesson(level, P.legs); // (leg 3's lesson taken off after them, its dip filled: no other record moves, its ids stay unused. South of every cut)
   // (the sakura maze's last step: the old road, the Fort shrine and the toll bridge's gate, before the stretch: it is built with everything else)
   if (SAKURA_MAZE_ON.on) finishSakuraMaze(level);
   // THE STRETCH (the user's + 100 m; the terrain coder's `stretch.ts`): the finished level, moved north of three cuts
@@ -194,6 +197,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
+  clearCrowns(level); // (no cane inside a cherry's crown: after the post-stretch jobs, which plant too)
   return level;
 }
 

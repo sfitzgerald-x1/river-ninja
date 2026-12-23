@@ -31,6 +31,7 @@ import type { PostStretchJob } from '../ascent/journey';
 import { bossExitsAfterStretch } from './bossExits';
 import { addPostStretch } from './postStretch';
 import { palaceAfterStretch } from './palace/palace';
+import { pondCrossingAfterStretch } from './pondCrossing';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -655,6 +656,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered after the leg's other post-stretch jobs
   addPostStretch(P.out, palaceAfterStretch);
+  // THE POND'S STONE BRIDGE (pondCrossing.ts), after the palace; its pieces bring ids of their own, so no other id moves
+  addPostStretch(P.out, pondCrossingAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);

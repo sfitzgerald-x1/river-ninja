@@ -30,13 +30,14 @@ import { bodyNearby } from '../shared/rest';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { denseDepth } from '../shared/growth';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop, onCapAt } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, nearShrine, arrivalRank, arrivalStays, groundTier, NOTICED_WITHIN, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, nearShrine, arrivalRank, arrivalStays, groundTier, NOTICED_WITHIN, restedAt, searchAhead, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 import { HUNT, HUNT_AIM, huntOfSpawn, inQuiet, isHuntMember } from './hunt';
@@ -215,6 +216,8 @@ export const PHANTOM_AI = {
   areaRunPast: 4, // m he must be past it for that, straight or along the path (round a bend he is near and yet gone): nearer, he could still use the opening
   areaPathNear: 4, // m from the path within which he follows it: half a path's width and a roll; farther off he runs straight on
   areaCrossDeg: 80, // a runner this square to the path crosses it and does not follow it (the bend of a path turns him by less)
+  areaSolidClear: 1.2, // m from where a runner will be as its body turns solid: two bodies, and what he may turn aside until then
+  areaOpen: 0.9, // m inside open ground at every place it arrives at: the sakura maze's path is open to 1.9 m from its line, its lowest sprays hang from about 1.1
   areaBesideDeg: 70, // a place this far off his way, seen from the led point, is taken first: from straight ahead it lands 1.1 m before him, and he is past it 0.1 s later
   perchPhaseOut: 2.0, // s with no valid strike of any kind against a visible, engaged player before it phases out and holds
   fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
@@ -543,6 +546,13 @@ export class PhantomActor implements EnemyActor, Hunter {
   // ---- A PURSUIT TIED TO AN AREA (`ambush.pursueArea`; the Mechanics Lead) — all inert for a group without one
   /** its group's boxes, or null (set each step, and before a hit is judged) */
   private area: readonly Box3[] | null = null;
+  /** the step's context, for its search filters (`openGround`) */
+  private areaCtx: SimContext | null = null;
+  /** … its answers on this step */
+  private readonly openSeen = new Map<string, boolean>();
+  private openAt = NaN;
+  private openOf: Level | null = null;
+  private openLevel: Level | null = null;
   /** his hit from outside the area sent it away: gone, untargetable. A fighter until he is inside again; one that waited (unaware) lies
    *  at its post again as soon as he is inside */
   private areaAway = false;
@@ -1195,6 +1205,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const slot = sq ? PURSUE_SLOT.get(ctx.physics) : undefined;
     this.pursuitOn = !!slot && slot.sq === sq && sq!.ambushAt !== null;
     this.area = this.areaCfg(ctx);
+    this.areaCtx = ctx;
   }
   // ---------------------------------------------------------------- a pursuit tied to an area (`ambush.pursueArea`)
   /** The group's boxes, judged once from the level's AUTHORED spawns, as `pursuitCfg`: null unless it is a valid pursuing group and the
@@ -1225,11 +1236,33 @@ export class PhantomActor implements EnemyActor, Hunter {
   private placeFilter(him: Vec3): AppearFilter {
     const base = this.appearFilter(), area = this.area;
     if (!area) return base;
+    // (never where he is himself as its body turns solid: that strike is called off, a flash and nothing after it)
+    const p = this.areaCtx?.player, solid = PHANTOM.appearTell * PHANTOM.hittablePresence;
+    // (both ways he may go: straight on, and round the bend with the path)
+    const then = p ? [{ x: p.pos.x + p.vel.x * solid, y: p.pos.y, z: p.pos.z + p.vel.z * solid }] : [];
+    const round = p && this.barsWay(this.areaCtx!) ? this.barPoint(this.areaCtx!, p, solid) : null;
+    if (round) then.push(round);
     return (q) => {
-      if (!base(q)) return false;
+      if (then.some((t) => distXZ(q, t) <= PHANTOM_AI.areaSolidClear) || !base(q)) return false;
       const d = distXZ(q, him), f = d > APPEAR.landGap ? APPEAR.landGap / d : 1;
-      return lineLeaves(area, q, { x: him.x + (q.x - him.x) * f, y: him.y, z: him.z + (q.z - him.z) * f }) === null;
+      return lineLeaves(area, q, { x: him.x + (q.x - him.x) * f, y: him.y, z: him.z + (q.z - him.z) * f }) === null && this.openGround(q); // (the dear question last)
     };
+  }
+  /** (`pursueArea`; the Mechanics Lead) IN THE OPEN: at least areaOpen m inside the ground the level keeps free of growth (its trails and
+   *  clearings: shared/growth). Among the leaves only the flash of its strike was seen, not itself. The drawing's foliage hangs over that
+   *  edge and is unknown here, so it keeps off the edge. A level without growth: everywhere. */
+  private openGround(q: Vec3): boolean {
+    const { physics, time, level } = this.areaCtx!; // (set beside `area` itself: whoever has one has this)
+    // (a level has hundreds of dense zones and every question walks them all: only those near this area can answer here)
+    if (this.openOf !== level) (this.openOf = level), (this.openLevel = { ...level, zones: level.zones.filter((z) => z.dense && this.area!.some((b) => z.box.min.x <= b.max.x + 5 && z.box.max.x >= b.min.x - 5 && z.box.min.z <= b.max.z + 5 && z.box.max.z >= b.min.z - 5)) });
+    const ctx = { level: this.openLevel!, physics };
+    if (this.openAt !== time) (this.openAt = time), this.openSeen.clear(); // (a step's searches ask for the same places again)
+    const key = `${q.x},${q.y},${q.z}`, known = this.openSeen.get(key);
+    if (known !== undefined) return known;
+    const e = PHANTOM_AI.areaOpen, d = e * Math.SQRT1_2;
+    const open = [[0, 0], [e, 0], [-e, 0], [0, e], [0, -e], [d, d], [d, -d], [-d, d], [-d, -d]].every(([x, z]) => denseDepth(ctx, { x: q.x + x, y: q.y, z: q.z + z }) === 0);
+    this.openSeen.set(key, open);
+    return open;
   }
   /** Is this hit of his made from outside its area? A throw by where it was let go, where the hit says so; else by where he stands. */
   private hitFromOutside(hit: HitInfo, him: Actor): boolean {
@@ -1385,12 +1418,12 @@ export class PhantomActor implements EnemyActor, Hunter {
   private barSearch(ctx: SimContext, p: Actor, to: Vec3): AppearSearch | null {
     const free = this.placeFilter(to), v = p.vel, sp = Math.hypot(v.x, v.z) || 1;
     const along = (a: Vec3, b: Vec3) => ((b.x - a.x) * v.x + (b.z - a.z) * v.z) / sp;
-    const ahead = (q: Vec3) => along(p.pos, q) > 0 && free(q);
+    const before = (x: number, z: number) => (x - p.pos.x) * v.x + (z - p.pos.z) * v.z > 0;
     let s: AppearSearch | null;
     if (this.arrivesInView) {
       const cos = Math.cos(deg(PHANTOM_AI.areaBesideDeg));
-      s = searchInFrame(ctx, this, p, to, (q) => along(to, q) <= cos * distXZ(to, q) && ahead(q) && arrivalStays(ctx, p, q)) ?? searchInFrame(ctx, this, p, to, ahead);
-    } else s = searchAppearPoint(ctx, this, p, to, this.id * 1000 + this.searchCount++, ahead);
+      s = searchAhead(ctx, this, p, to, before, (q) => along(to, q) <= cos * distXZ(to, q), free);
+    } else s = searchAppearPoint(ctx, this, p, to, this.id * 1000 + this.searchCount++, (q) => before(q.x, q.z) && free(q));
     if (!s?.chosen) return null;
     this.placedBlind = arrivalRank(ctx, p, s.chosen.pos) === null;
     return s;
@@ -1676,6 +1709,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // (Sol r4: a hit before its first update — for a member of a group authored to PURSUE only; an unmarked ambush as before)
     if (this.ambush?.pursue && !silent && !this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.area = this.areaCfg(ctx);
+    this.areaCtx = ctx;
     // (`pursueArea`) his hit from outside it counts once and wakes nobody
     const fromOutside = !!this.area && !!ctx.player && hit.attackerId === ctx.player.id && this.hitFromOutside(hit, ctx.player);
     if (fromOutside && this.areaDue) return NO_HIT; // (it has had its one hit, and goes when its leap is over)

@@ -710,6 +710,46 @@ export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor
   return chosen ? { perceived: { ...perceived }, view, candidates, chosen, checks: count.n } : null;
 }
 
+/** `searchInFrame` for one that bars a runner's way: of the places that stay in his picture and lie `beside` the led point the best; none
+ *  such: the best of all. The very places two searches one after the other would choose, in one pass and with the dear questions last:
+ *  `quick` (in plan) drops a place before anything is asked of the ground, and what cannot beat the best so far is not looked at.
+ *  Perf's limit is 3 ms a step: two passes took up to 9. */
+export function searchAhead(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, quick: (x: number, z: number) => boolean, beside: (q: Vec3) => boolean, accept: AppearFilter): AppearSearch | null {
+  const view = playerView(player), count = { n: 0 }, candidates: AppearCandidate[] = [], v = player.vel, soon = { x: v.x * STAY_S, y: 0, z: v.z * STAY_S };
+  let chosen: AppearCandidate | null = null, best = Infinity;
+  for (let i = 0; i < 2 * APPEAR.bearings; i++) {
+    const f = forwardFromYaw(view.yaw + (i * Math.PI) / APPEAR.bearings);
+    for (const r of APPEAR.radii) {
+      const x = perceived.x + f.x * r, z = perceived.z + f.z * r;
+      if (!quick(x, z)) continue;
+      let last = NaN;
+      for (const g of [groundTop(ctx.physics, x, z, perceived.y + APPEAR.topReach), groundTop(ctx.physics, x, z, perceived.y + 1.5)]) {
+        if (!Number.isFinite(g.y) || g.y === last) continue;
+        last = g.y;
+        const pos = restedAt(ctx, { x, y: g.y + 0.001, z }), o = frameOffset(ctx, player, { x, y: pos.y + CHEST, z });
+        if (o === null) continue;
+        // (its cost is at least this, whatever its rank: 100 a rank, 10 a tier, an offset of at most √2; SECOND for every place of the second kind)
+        const near = beside(pos), least = (near ? 0 : SECOND) + 10 * groundTier(ctx, x, z) + o;
+        if (least >= best) continue;
+        const rank = arrivalRank(ctx, player, pos);
+        if (rank === null || least + 100 * rank >= best) continue;
+        const stays = rank === 0 && arrivalRank(ctx, player, pos, soon) === 0; // (arrivalStays, its first half known)
+        const cost = near && !stays ? least + 100 * rank + SECOND + 1000 : least + 100 * rank + (stays ? 0 : 1000);
+        if (cost >= best) continue;
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, { allowView: true });
+        const c: AppearCandidate = { pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) };
+        candidates.push(c);
+        if (c.ok) {
+          best = cost;
+          chosen = c;
+        }
+      }
+    }
+  }
+  return chosen ? { perceived: { ...perceived }, view, candidates, chosen, checks: count.n } : null;
+}
+const SECOND = 2000;
+
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */
 export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): number {
   const bearing = Math.atan2(p.x - perceived.x, p.z - perceived.z);

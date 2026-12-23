@@ -45,7 +45,7 @@ describe('which runs are asked', () => {
     expect(unseenEditions(save({ edition: 3 }), EDITIONS)).toEqual([]);
     expect(unseenEditions(null, EDITIONS)).toEqual([]); // no run, a practice start, after a victory: the store loads none
     expect(unseenEditions(save(), MAP_EDITIONS.slice(0, 1))).toEqual([]); // (a map with one edition asks nobody)
-    expect(unseenEditions(save(), MAP_EDITIONS).map((e) => e.edition)).toEqual([2, 3]); // the palace, the autumn woods
+    expect(unseenEditions(save(), MAP_EDITIONS).map((e) => e.edition)).toEqual([2, 3, 4]); // the palace, the autumn woods, the sakura maze
   });
   it('an older page that saves a newer run leaves its edition as it is, so nobody is asked twice', () => {
     const older = EDITIONS.slice(0, 2); // (a page from before edition 3, still open)

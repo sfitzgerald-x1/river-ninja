@@ -3,6 +3,7 @@
 // All the bars are shut; the Shogun's own doors behind gate 8 stand open, as they do until his fight begins. No enemies.
 // 96 tries a gate = 2 sides × 2 edges × 6 moves × with / without Phase, each twice (GATE_TRIES=1000 for the long form).
 // The control: the same tries at a bar 0.8 m narrower than its opening (his body is 0.7 m wide) must get him through, at every gate.
+import { ownGates } from './flood.testkit';
 import { describe, expect, it } from 'vitest';
 import type { Action, BarredGate, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -22,7 +23,7 @@ const MOVES = ['run', 'dash', 'wall-run', 'wall-kick', 'air attack', 'top edge']
 type Axis = 'x' | 'z';
 const f1 = (v: number) => v.toFixed(2), at = (p: Vec3) => `(${f1(p.x)}, ${f1(p.y)}, ${f1(p.z)})`;
 
-const LEVEL = (() => { const l = buildJourney(1); l.spawns.enemies = []; return l; })();
+const LEVEL = (() => { const l = ownGates(buildJourney(1)); l.spawns.enemies = []; return l; })();
 
 /** One opening: `n` the axis through it, `w` the one along it; `o` the shut bar's own box, whatever stands in it. */
 function opening(g: BarredGate) {
@@ -122,9 +123,9 @@ describe('every barred gate holds the real player', () => {
 
   for (const g of gates) {
     const { o, w, lap } = opening(g);
-    it(`gate ${g.id}, ${f1(o.max[w] - o.min[w])} m wide: ${TRIES} tries from both sides, none beyond it, none in it, none held`, { timeout: 60_000 + TRIES * 600 }, () => {
+    it(`gate ${g.id}: tries from both sides, none beyond it, none in it, none held`, { timeout: 60_000 + TRIES * 600 }, () => {
       const t = press(LEVEL, g, TRIES);
-      console.log(`GATE ${g.id}${lap[0] + lap[1] > 0 ? ` (its ends ${f1(lap[0])} and ${f1(lap[1])} m into the sides)` : ''}: ${t.starts[0]} + ${t.starts[1]} starts; beyond ${t.beyond.length}, in the bar ${t.inside.length}, held ${t.held.length}`);
+      console.log(`GATE ${g.id}: ${f1(o.max[w] - o.min[w])} m wide, ${TRIES} tries${lap[0] + lap[1] > 0 ? ` (its ends ${f1(lap[0])} and ${f1(lap[1])} m into the sides)` : ''}: ${t.starts[0]} + ${t.starts[1]} starts; beyond ${t.beyond.length}, in the bar ${t.inside.length}, held ${t.held.length}`);
       expect(Math.min(...t.starts), 'starts on its two sides: he can stand on both').toBeGreaterThanOrEqual(Math.floor(TRIES / 2));
       expect(t.beyond, 'beyond the bar').toEqual([]);
       expect(t.inside, 'inside the bar').toEqual([]);

@@ -6,6 +6,7 @@
 import type { BarredGate, Growth, Level } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { plantBlend, SAKURA_BLEND_ON } from './sakuraBlend';
 import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { Parts } from './kit';
 import { smoothWay } from './smoothWay';
@@ -18,7 +19,7 @@ const mm = (v: number) => Math.round(v * 1000) / 1000;
 /** the maze on or off */
 export const SAKURA_MAZE_ON = { on: true };
 /** the second flight, from the archer's floor to the tower's roof, on or off: off until the bandits who climb it strike from its steps (the Mechanics Lead 3c422530) */
-export const SAKURA_STEPS_ON = { on: false };
+export const SAKURA_STEPS_ON = { on: true };
 
 export const SAKURA_MAZE = {
   /** the old bamboo road is left here, on the ford's far bank */
@@ -124,7 +125,8 @@ export const SAKURA_MAZE = {
   growth: {
     trailHalf: 1.9,
     bounds: [[58, -203.5], [80, -207], [80, -190], [72, -180], [78, -168], [108, -166], [112, -150], [104, -132], [84, -118], [76, -104], [74, -84], [72, -64], [25.5, -64], [25.5, -82], [29.5, -86], [29.5, -102], [33.5, -106], [33.5, -157], [39, -157], [39, -171], [34.8, -176.5], [37.5, -181], [46, -189.5], [50.5, -194.5], [55, -199]] as P2[],
-    clear: [[48.2, -150.6, 1.6], [45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [55.5, -70.8, 9.4], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
+    // (the watchtower's, 8.85: as far as its plants stand off, so they all stand in the growth, and the screen of the hidden path stays tall)
+    clear: [[48.2, -150.6, 1.6], [45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [55.5, -70.8, 8.85], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
   },
   /** ground kept open whatever the wood does: room for the chase camera east of the berserker's court, the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
   open: [[47, -145.5, 7], [45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
@@ -399,9 +401,15 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   for (const { box, tag, slide: off } of watch.pieces) {
     const s = P.solid(box, 'wood', { tag, group: S.group });
     if (off) Object.assign(s, { climbable: false, slideTop: true });
-    standing.push(s.box);
+    // (the roof, and the place to turn beside it, one riser under it: a heavy blow or a rush carries a bandit over the rim, the Mechanics Lead b7914a6f)
+    const W = S.watch, turn = watch.floor + (W.roof.top * (W.steps.risers - 1)) / W.steps.risers;
+    if (tag === 'camp-watch-roof' || (tag === 'camp-watch-steps' && box.max.y > turn - 0.01)) s.throwOff = true;
+    if (tag !== 'camp-watch-steps') standing.push(s.box);
   }
-  const offWatch = (x: number, z: number, m: number) => watch.pieces.every((q) => boxD(q.box, x, z) > m);
+  // (the second flight does not count while the wood is planted: every tree draws from the same dice, so one tree refused beside it would move every tree after it, in the whole maze, and the
+  // user likes the wood as it is. What stands too near to it goes afterwards)
+  const flight = watch.pieces.filter((q) => q.tag === 'camp-watch-steps'), camp = watch.pieces.filter((q) => q.tag !== 'camp-watch-steps');
+  const offWatch = (x: number, z: number, m: number) => camp.every((q) => boxD(q.box, x, z) > m);
   const tower = towerMiddle();
   /** no trunk here: it would crowd the camp's solids, or its crown would hide the tower from the path */
   const spoilsWatch = (x: number, z: number) => !offWatch(x, z, S.watch.trunk) || S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view);
@@ -517,11 +525,21 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     cherry(x, z, rng.range(S.cherry.scale[0], S.cherry.scale[1]), e < S.cherry.first);
   }
   // --- the undergrowth: dark and thick beside the path
+  /** ground without growth: `finishSakuraMaze` enters it so */
+  const onOpen = (x: number, z: number) => S.growth.clear.some(([a, b, r]) => Math.hypot(a - x, b - z) <= r) || lineD(trail, x, z) <= S.growth.trailHalf || sides.some((l) => lineD(l, x, z) <= S.growth.trailHalf);
   for (const [x, z] of points(S.under.step)) {
     const e = edge(x, z);
     if (z < S.from || e < S.under.near || e > S.under.far || !plantable(x, z) || wet(x, z, 0.4) || !clearOf(x, z, 0.4) || !offWatch(x, z, S.watch.free)) continue;
-    const shrub = rng.chance(0.55);
-    P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
+    // (what would hide a man stands in the growth, never on ground the level calls open: there a fern, by the same dice, or the hidden path's white strikes out of the leaves, the Mechanics Lead 103724ee)
+    const tall = rng.chance(0.55), size = tall ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), low = tall && onOpen(x, z);
+    P.decor('grass', x, z, { scale: low ? 0.9 + (size - 1.5) / 2 : size, seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: tall && !low ? 'shrub' : 'fern' });
+  }
+  if (flight.length) {
+    const near = (x: number, z: number, m: number) => flight.some((q) => boxD(q.box, x, z) <= m), tree = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
+    const gone = new Set(P.out.decor.filter(({ tag, pos: { x, z } }) => (tree(tag) ? near(x, z, Math.max(S.watch.trunk, S.cherry.clear)) : (tag === 'shrub' || tag === 'fern') && near(x, z, S.watch.free))));
+    const bare = [...gone].filter((d) => tree(d.tag));
+    P.out.decor = P.out.decor.filter((d) => !gone.has(d));
+    P.out.solids = P.out.solids.filter((s) => s.tag !== 'trunk' || !bare.some((d) => Math.hypot((s.box.min.x + s.box.max.x) / 2 - d.pos.x, (s.box.min.z + s.box.max.z) / 2 - d.pos.z) < 0.02));
   }
   // --- the edge stones and the lanterns that lead round the bends
   for (let i = 2; i < trail.length - 2; i += 2)
@@ -559,6 +577,8 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     rock: (x, z) => rocks.reduce((m, { shape, box: b }) => Math.min(m, shape === 'cylinder' ? Math.hypot((b.min.x + b.max.x) / 2 - x, (b.min.z + b.max.z) / 2 - z) - (b.max.x - b.min.x) / 2 : boxD(b, x, z)), Infinity),
     hidesTower: (x, z) => S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view),
   });
+  // (and where the bamboo gives way to the cherries, in the same manner: sakuraBlend.ts)
+  if (SAKURA_BLEND_ON.on) plantBlend(P, { ctx, slope, wet, edge, trunk: trunkRadius, plantable, inView, crowdsBend, byFace, faces, waiting, cherry: S.cherry });
 
   P.out.checks.road = trail.map(at);
   P.out.checks.roadWidth = S.width;
@@ -613,4 +633,8 @@ export function finishSakuraMaze(level: Level): void {
   };
   level.growths = [...(level.growths ?? []), growth];
   if (SAKURA_HIDDEN_ON.on) finishHidden(level, growth);
+  // (the valley's own shrubs too: none that would hide a man on ground the growth leaves open)
+  const lines = growth.trails.map((id) => level.paths!.find((p) => p.id === id)!.points.map((q): P2 => [q.x, q.z]));
+  const open = (x: number, z: number) => lines.some((l) => lineD(l, x, z) <= S.growth.trailHalf) || growth.clearings!.some((q) => Math.hypot(q.pos.x - x, q.pos.z - z) <= q.radius);
+  level.decor = level.decor.filter(({ kind, tag, scale, pos: { x, z } }) => !(kind === 'grass' && tag === 'shrub' && scale >= 1.45 && x > 24 && x < 116 && z > S.from && z < -60 && open(x, z)));
 }
