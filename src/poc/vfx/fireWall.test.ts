@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIXED_DT, type GroundSampler } from '../../core/contract';
+import { FIXED_DT, type GroundSampler, type Solid } from '../../core/contract';
 import { box3, Rng, type Vec3 } from '../../core/math';
 import { EMPRESS } from '../../mechanics/shared/tuning';
 import { court } from '../../mechanics/empress/testkit';
@@ -46,7 +46,7 @@ describe('her line and a wall that shuts while it warns', () => {
 });
 
 // His line and low cover: his damage looks past it 0.5 m over the floor (`lightLine` in master.ts), and so must the drawing (LOW_COVER in
-// fireTell.ts). One wall just over that height, one just under it: if either side ever changes its height alone, one of these two fails.
+// fireTell.ts). One wall just over that height, one just under it, one to the ceiling.
 describe('the Shogun\'s real line past low cover, the player right behind it', () => {
   const past = (height: number) => {
     const ctx2d = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) });
@@ -61,7 +61,9 @@ describe('the Shogun\'s real line past low cover, the player right behind it', (
     const { mesh } = (vfx as unknown as { lowFire: { mesh: T.Mesh<T.InstancedBufferGeometry> } }).lowFire, foot = mesh.geometry.getAttribute('aFoot'), all = Array.from({ length: mesh.visible ? mesh.geometry.instanceCount : 0 }, (_, i) => ({ x: foot.getX(i), z: foot.getZ(i) }));
     return { all: all.length, behind: all.filter(f => f.x > 0.95 && f.z > -0.6 && f.z < 2.6).length, hits: w.events('hit', q => q.targetId === w.player.id && q.kind === 'enemyFire').length };
   };
-  it('0.55 m high it shelters: no hit, and no flame behind it', () => { const v = past(0.55); expect(v.all).toBeGreaterThan(60); expect(v.hits).toBe(0); expect(v.behind).toBe(0); });
+  it('0.55 m high it spares him while he stands, but not in a jump (courts.test.ts): so it burns behind it; to the ceiling it shelters, and nothing burns there', () => {
+    const low = past(0.55); expect(low.hits).toBe(0); expect(low.behind).toBeGreaterThan(3); const high = past(8); expect(high.all).toBeGreaterThan(60); expect(high.hits).toBe(0); expect(high.behind).toBe(0);
+  });
   it('0.45 m high it does not: he is hit, and it burns where he stands', () => { const v = past(0.45); expect(v.hits).toBe(1); expect(v.behind).toBeGreaterThan(3); });
 });
 
@@ -103,7 +105,7 @@ describe('her ring among posts and walls at random', () => {
     const { sim } = court({ heavies: false }), physics = sim.physics, rand = new Rng(seed), R = EMPRESS.ring.outer, HURT = EMPRESS.ring.thickness / 2 + 0.3, camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 400); camera.position.set(0, 6, -14); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
     const clearTo = (a: Vec3, b: Vec3) => physics.raycast(a, b)?.t ?? 1, ground = () => ({ y: 0, normal: { x: 0, y: 1, z: 0 } }), paper = { add: () => 0, addClipped: () => 0 } as unknown as Batch; let hits = 0, cases = 0, worst = 0, near = 0; const bad: string[] = [];
     for (let n = 0; n < 600; n++) {
-      const solids = [], put = (x: number, z: number, w: number, d: number) => { if (Math.hypot(Math.max(0, Math.abs(x) - w / 2), Math.max(0, Math.abs(z) - d / 2)) > 0.6) solids.push({ id: 9900 + solids.length, box: box3(x - w / 2, 0, z - d / 2, x + w / 2, 4, z + d / 2), material: 'stone' as const }); };
+      const solids: Solid[] = [], put = (x: number, z: number, w: number, d: number) => { if (Math.hypot(Math.max(0, Math.abs(x) - w / 2), Math.max(0, Math.abs(z) - d / 2)) > 0.6) solids.push({ id: 9900 + solids.length, box: box3(x - w / 2, 0, z - d / 2, x + w / 2, 4, z + d / 2), material: 'stone' as const }); };
       const posts = rand.int(0, 5), long = rand.int(posts ? 0 : 1, 3); for (let i = 0; i < posts; i++) { const a = rand.range(0, 6.283), r = rand.range(0.8, 7), w = rand.range(0.06, 0.5); put(r * Math.cos(a), r * Math.sin(a), w, w); }
       for (let i = 0; i < long; i++) { const a = rand.range(0, 6.283), r = rand.range(1.2, 7), l = rand.range(0.8, 6), t = rand.range(0.1, 0.5), x = r * Math.cos(a), z = r * Math.sin(a), slit = rand.next() < 0.3 ? rand.range(0.08, 0.6) : 0, along = rand.next() < 0.5; for (const s of slit ? [-1, 1] : [0]) { const q = s * (l + slit) / (s ? 4 : 1) + (s ? s * slit / 4 : 0), w = s ? l / 2 : l; if (along) put(x + q, z, w, t); else put(x, z + q, t, w); } }
       physics.setDynamicSolids([]); const tell = new FireTell(), reach = Array.from({ length: 96 }, () => R), flames: { x: number; z: number }[] = []; tell.low = { add: (x: number, _y: number, z: number) => { flames.push({ x, z }); } } as unknown as LowFire;

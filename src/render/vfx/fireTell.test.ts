@@ -89,10 +89,10 @@ describe('about to burn: small flames wherever it will, and nowhere else', () =>
     expect(lights(a => a > 14.5 && a < 30.5 && !near(22.33, 0.05)(a), [22.1, 22.9])).toBeGreaterThan(0); // (a slit in a broad wall)
     expect(lights(a => a > 14.5 && a < 30.5, [15.3, 29.7])).toBe(0); expect(lights(a => a > 14.5 && a < 30.5, [13.5, 14.5])).toBeGreaterThan(0); // (the wall whole: dark behind it, lit up to its edges)
   });
-  it('a low wall (0.75 m) beside the Shogun\'s line shelters, as his fire looks past cover at 0.5 m; the Empress\'s, at 1 m, burns on behind it', () => {
-    const clearTo = (from: { x: number; y: number; z: number }, to: { x: number; y: number }) => { if (!(to.x > 0.7) || from.z < 10 || from.z > 16) return 1; const t = 0.7 / to.x; return from.y + (to.y - from.y) * t < 0.75 ? t : 1; };
-    const beyond = (flat: boolean) => { const t = begin(lane(), undefined, flat, clearTo); let n = 0; for (const time of [0.2, 0.4, 0.51, 0.55]) { const v = look(t, time); n += [...v.small, ...v.burn].filter(f => f.x > 0.75 && f.z > 11.5 && f.z < 14.5).length; } return n; };
-    expect(beyond(true)).toBe(0); expect(beyond(false)).toBeGreaterThan(10);
+  it('a low wall (0.75 m) beside a line, his or hers, shelters nobody for certain: in a jump he is hit over it, so it burns on behind it; one to the ceiling does', () => {
+    const beside = (height: number) => (from: { x: number; y: number; z: number }, to: { x: number; y: number }) => { if (!(to.x > 0.7) || from.z < 10 || from.z > 16) return 1; const t = 0.7 / to.x; return from.y + (to.y - from.y) * t < height ? t : 1; };
+    const beyond = (flat: boolean, height: number) => { const t = begin(lane(), undefined, flat, beside(height)); let n = 0; for (const time of [0.2, 0.4, 0.51, 0.55]) { const v = look(t, time); n += [...v.small, ...v.burn].filter(f => f.x > 0.75 && f.z > 11.5 && f.z < 14.5).length; } return n; };
+    for (const flat of [true, false]) { expect(beyond(flat, 0.75)).toBeGreaterThan(10); expect(beyond(flat, 8)).toBe(0); }
   });
   it('a wall alongside her line shelters what is behind it: no small flame there, and no fire', () => {
     const clearTo = (from: { z: number }, to: { x: number }) => (to.x > 0 && from.z > 10 && from.z < 16 ? 0.4 : 1); // (a wall 0.68 m from its middle, on one side)
