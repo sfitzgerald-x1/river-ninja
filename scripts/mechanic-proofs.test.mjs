@@ -69,6 +69,60 @@ test('a sim-only change cannot pass without the short movement and door proofs',
   }
 });
 
+test('growth-only changes run the short no-sprint proof but not the full dense-growth file', () => {
+  const growth = 'src/mechanics/shared/growth.ts';
+  const file = 'src/mechanics/player/denseGrowth.test.ts';
+  const plan = makePrPlan(roster, [growth]);
+  assert.deepEqual(plan.sentinels, ['movement']);
+  assert.ok(plan.partial.includes(file));
+  assert.ok(!tests(plan).includes(file));
+  const { sentinels } = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.deepEqual(sentinels.movement[file]?.required, [
+    'dense growth slows him > a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more',
+  ]);
+});
+
+test('changing the live player factory selects the movement sentinel', () => {
+  assert.deepEqual(makePrPlan(roster, ['src/mechanics/player/index.ts']).sentinels, ['movement']);
+});
+
+test('new TypeScript under player fixtures still needs classification', () => {
+  const path = 'src/mechanics/player/fixtures/standing.ts';
+  assert.throws(() => makePrPlan(roster, [path]), {
+    message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.`,
+  });
+});
+
+test('an unclassified player source fails selection, but declared models, tests and fixtures do not trigger movement', () => {
+  for (const path of ['src/mechanics/player/standing.ts', 'src/mechanics/player/runtime/newClock.ts']) {
+    assert.throws(() => makePrPlan(roster, [path]), { message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.` });
+  }
+  const plan = makePrPlan(roster, ['src/mechanics/player/reach.ts', 'src/mechanics/player/testkit.ts',
+    'src/mechanics/player/player.test.ts', 'src/mechanics/player/debug.spec.ts', 'src/mechanics/player/fixtures/valleyCliffBand.ts']);
+  assert.deepEqual(plan.sentinels, []);
+});
+
+test('every shrine sight source independently selects the full palace shrine-rest proof', () => {
+  for (const source of ['src/mechanics/archer/archer.ts', 'src/mechanics/heavy/heavy.ts', 'src/mechanics/shared/perception.ts']) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes('src/world/journey/palace/shrineRest.test.ts'), source);
+  }
+});
+
+test('fire-wall uses the courts watches, requires all nine cases, and stays optional on unrelated PRs', () => {
+  const file = 'src/poc/vfx/fireWall.test.ts';
+  const courts = roster.find(({ test }) => test === 'src/poc/vfx/courts.test.ts');
+  const walls = roster.find(({ test }) => test === file);
+  assert.equal(walls.tier, 'pr');
+  assert.equal(walls.mechanic, 'fire-flames');
+  assert.deepEqual(walls.guards, courts.guards);
+  for (const source of [file, ...courts.guards]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+  }
+  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(fileCasePolicies(contract)[file].required.length, 9);
+});
+
 test('edits to the case policy and to a sentinel test force the corresponding real short proofs', () => {
   assert.deepEqual(makePrPlan(roster, ['scripts/proof-cases.json']).sentinels, ['movement', 'world-geometry']);
   const caseFile = 'src/world/ascent/reachTable.test.ts';

@@ -18,7 +18,7 @@ import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, writ
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, unlistedCaseSummary, validateRequiredWatches } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
 import { mechanicOf, writeReport } from './slow-report.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -104,6 +104,7 @@ function priorityOf({ test, guards }, changed) {
 
 /** Mechanical invariants, not an import-closure check: importing a fixture does not make it the mechanic under test. */
 function checkGuards(manifest) {
+  validatePlayerMovementCoverage(git('ls-files', '-z', '--', 'src/mechanics/player/').split('\0'));
   for (const source of new Set([...movement, ...Object.keys(requiredWatches)])) {
     if (!stat(source)?.isFile()) throw new Error(`required proof trigger does not exist: ${source}`);
   }
