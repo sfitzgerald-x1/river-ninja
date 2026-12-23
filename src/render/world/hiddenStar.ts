@@ -35,8 +35,9 @@ class FindForms extends Forms {
 
   // Folded ends lie flat on the support, not suspended from the metal.
   cloth() {
-    this.box('#9b1920',-.035,.027,0,.12,.042,.083,-.16);
-    this.box('#ff4527',-.046,.033,0,.043,.058,.092,.18);
+    // Keep the low corners of both tilted folds above the beam.
+    this.box('#9b1920',-.035,.032,0,.12,.042,.083,-.16);
+    this.box('#ff4527',-.046,.038,0,.043,.058,.092,.18);
     this.yaw=-.36;
     this.box('#d42118',-.116,.012,0,.158,.019,.064);
     this.yaw=.64;
