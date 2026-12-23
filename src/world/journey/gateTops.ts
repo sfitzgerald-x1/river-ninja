@@ -1,13 +1,14 @@
 // THE RUN ON THE GATE TOPS (leg 3's late structure; the user, 2026-12-22: a hidden shuriken "somewhere else up the mountain"; on the run
 // from gate to gate along the tops of the thousand gates: "Yes, build it ... yeah thats a dope idea").
 //
-// Up by two crates just before the waystation's square, then back toward the red bridge from beam to beam; the find lies on the last one, which
+// Up by the guard tower beside the last gate (gateTower.ts; with it switched off, by crates just before the waystation's square), then back toward the red bridge from beam to beam; the find lies on the last one, which
 // every player has walked under. The tunnel goes on for three gates after its last five, and on this stretch alone the TOP
 // beams are solid, across their whole width and no deeper than they are drawn (everywhere else a gate's beams are only drawn).
 // Running, he needs one jump: a gate is left out near the start. A miss drops him on the road, unhurt.
 import { box3 } from '../../core/math';
 import type { PostStretchJob } from '../ascent/journey';
 import { TORII } from '../ascent/kit';
+import { GATE_TOWER_ON } from './gateTower';
 import { Parts } from './kit';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -24,7 +25,7 @@ export const GATE_TOPS = {
   /** its collision: round pieces as deep as the drawn beam (0.69 m), this far apart, out to `v` m from the middle. No axis-aligned box can
    *  follow a turned beam; round ones leave its edge straight to 6 cm. The tag is what the camera looks past (the movement coder) */
   piece: { r: 0.345, every: 0.4, v: 3.4, thick: 0.2, tag: 'torii-top' },
-  /** the way up, at the last gate by the waystation, on the side away from the well: [off the road's line, along it, size, on the one before] */
+  /** the way up when the guard tower is switched off, at the last gate by the waystation, on the side away from the well: [off the road's line, along it, size, on the one before] */
   crates: [[3.2, -0.3, 1.25, false], [3.15, -0.35, 1, true], [3.9, 0.55, 1.1, false]] as [number, number, number, boolean][],
   /** THE HIDDEN SHURIKEN, in the middle of the last beam. Its id is fixed for good (a save keeps it); the marker is what World Art lays its
    *  cloth by, and stays when he has taken it */
@@ -67,7 +68,8 @@ export function journeyGateTops(ctx: JourneyCtx): LegStructures {
   });
   const end = row[row.length - 1];
   P.decor('routeMarker', end.x, end.z, { y: th(end.x, end.z) + G.beam.top, yaw: end.yaw, tag: G.find.marker });
-  // the crates
+  // the crates, only while the guard tower (the way up instead) is switched off
+  if (GATE_TOWER_ON.on) return P.out;
   const g = row[0];
   let under = 0;
   for (const [off, on, size, stacked] of G.crates) {

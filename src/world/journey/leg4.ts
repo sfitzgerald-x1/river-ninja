@@ -21,6 +21,7 @@ import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { GATE_TOPS_ON, gateTopsFindAfterStretch, journeyGateTops } from './gateTops';
+import { GATE_TOWER_ON, gateTowerArcherAfterStretch, journeyGateTower } from './gateTower';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
@@ -661,6 +662,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (GATES_FORK_ON.on && FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesFork(ctx), ninja: 0, group: 0 }];
   // THE RUN ON THE GATE TOPS between the red bridge and the waystation (gateTops.ts)
   if (GATE_TOPS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTops(ctx), ninja: 0, group: 0 }];
+  // THE GUARD TOWER beside its first gate, the way up to it (gateTower.ts)
+  if (GATE_TOWER_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTower(ctx), ninja: 0, group: 0 }];
   // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];
@@ -678,6 +681,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, palaceAfterStretch);
   // (the hidden shuriken on the last of the gate tops)
   if (GATE_TOPS_ON.on) addPostStretch(P.out, gateTopsFindAfterStretch);
+  // (the archer on the guard tower beside them)
+  if (GATE_TOWER_ON.on) addPostStretch(P.out, gateTowerArcherAfterStretch);
   // THE HUNTERS' FOREST (the user's "build it as drawn"; the lead's fd85add8): replaces the old loop on the forest's floor, after
   // the stretch, in new coordinates — after leg 4's earlier post-stretch jobs (F5's and the brook's run first)
   // (THE NEW VALLEY first — bridges, the higher ground, the climb: its order is `newValley.ts`, the terrain coder's)
