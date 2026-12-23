@@ -375,8 +375,10 @@ for (const seed of [1, 2, 3])
 
     it('coming up from the gorge he sees all four and the lock before any of them notices him, running and sprinting', () => {
       // the trail from the bridge's landing, then the road into the yard, as they lie on the level
-      const line = (id: string) => on.paths!.find((p) => p.id === id)!.points;
+      // (leg 2's village has a road of the same name)
+      const line = (id: string) => on.paths!.find((p) => p.id === id && p.leg === 4)!.points;
       const way = [...line('forest-trail-L0-X1').filter((_, i) => i % 4 === 0), ...line('village-road').filter((p) => p.z > 680 && p.z < 706)];
+      expect(way.slice(-3).map((p) => [p.x, p.z]), 'up the road into the yard').toEqual([[0, 685], [8, 694], [20, 704]]);
       const [a] = on.barredGates!.find((g) => g.id === G.gate.id)!.bar;
       const lock = { x: a.max.x, y: a.min.y + G.gate.lock.up * (a.max.y - a.min.y), z: a.min.z - G.gate.lock.off };
       const bad: string[] = [];
