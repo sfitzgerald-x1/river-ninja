@@ -9,9 +9,10 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterView, EnemySpawn, GameEvents } from '../../core/contract';
+import type { CharacterView, EnemySpawn, GameEvents, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
+import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../../mechanics/combat';
 import { createPlayer } from '../../mechanics/player';
 import { buildHudView } from '../../mechanics/shared/enemy';
@@ -20,28 +21,46 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 import { emptyInput, Input } from '../../core/input';
 import { Loop } from '../../core/loop';
-import type { Vec3 } from '../../core/math';
-import { forwardFromYaw, lerp } from '../../core/math';
+import { box3, forwardFromYaw, lerp, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { buildAscent } from '../../world';
 import { createStage } from '../../core/three';
 import { createNinja, isNinja, NinjaActor, prepareNav, squadsOf } from '../../mechanics/enemies';
+import { WallWave, type DescentPoint } from '../../mechanics/enemies/wallWave';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { parseSpot, renderableViews } from './views';
 
 const params = new URLSearchParams(location.search);
 const stage = createStage();
-const ascent = params.get('level') === 'ascent';
-const level = ascent ? buildAscent(1) : makeTestLevel();
+const waveMode = params.get('mode') === 'wave';
+const waveBack = params.get('back') === '1';
+const ascent = !waveMode && params.get('level') === 'ascent';
+function makeWaveLevel(): Level {
+  return {
+    name: 'Garden Wall Wave POC',
+    bounds: box3(-40, -5, -40, 40, 30, 40),
+    terrain: terrainFromFn(-40, -40, 40, 40, 2, () => 0),
+    solids: [{ id: 1, box: box3(-20, 0, 20, 19, 8, 21), material: 'stone' }],
+    zones: [],
+    rivers: [],
+    decor: [],
+    forts: [],
+    checkpoints: [],
+    backdrop: makeTestLevel().backdrop,
+    battles: [{ groupId: 90, gap: 0.4 }],
+    spawns: { player: { x: 0, y: 0, z: 0 }, playerYaw: waveBack ? Math.PI : 0, enemies: [] },
+  };
+}
+const level = waveMode ? makeWaveLevel() : ascent ? buildAscent(1) : makeTestLevel();
 // extra 4-ninja squad near the spawn (group 10): two guards with their backs to the start, a patroller, a sentry
-const extra: EnemySpawn[] = ascent ? [] : [
+const extra: EnemySpawn[] = ascent || waveMode ? [] : [
   { id: 960, kind: 'ninja', pos: { x: -12, y: 0, z: 12 }, yaw: 0, groupId: 10 },
   { id: 961, kind: 'ninja', pos: { x: -15.5, y: 0, z: 13 }, yaw: 0.5, groupId: 10 },
   { id: 962, kind: 'ninja', pos: { x: -18, y: 0, z: 17 }, yaw: Math.PI / 2, groupId: 10, patrol: [{ x: -18, y: 0, z: 17 }, { x: -10, y: 0, z: 17 }] },
   { id: 963, kind: 'ninja', pos: { x: -13, y: 0, z: 19 }, yaw: -Math.PI / 2, groupId: 10 },
 ];
-if (!ascent) {
+if (!ascent && !waveMode) {
   // a pair at the foot of the 12 m cliff (group 11): climb up after a player on the plateau
   extra.push(
     { id: 970, kind: 'ninja', pos: { x: 10, y: 0, z: 73 }, yaw: 0, groupId: 11 },
@@ -75,7 +94,10 @@ const RANGE_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'Right behind a gate guard (sneak: C, then E)', pos: { x: -2, y: 0, z: 146.3 }, yaw: Math.PI },
   { name: 'Crate stack top (3 m + 2 m: they hop, grab and follow)', pos: { x: 10.55, y: 5, z: 28.55 }, yaw: Math.PI },
 ];
-const SPOTS = ascent ? ascentSpots() : RANGE_SPOTS;
+const WAVE_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
+  { name: waveBack ? 'Wall Wave (back to wall — turn around to trigger)' : 'Wall Wave (facing 8 m wall)', pos: { x: 0, y: 0, z: 0 }, yaw: waveBack ? Math.PI : 0 },
+];
+const SPOTS = waveMode ? WAVE_SPOTS : ascent ? ascentSpots() : RANGE_SPOTS;
 
 const sim = new Sim(level);
 prepareNav(sim.physics); // the pursuit nav graph is built at load, not in the first chase (S50)
@@ -84,7 +106,19 @@ const startSpot = SPOTS[parseSpot(params.get('spot'), SPOTS.length)];
 const player = createPlayer({ spawn: startSpot.pos, yaw: startSpot.yaw, combat: kit.combat });
 sim.add(player); // player first: enemies see this step's player state
 spawnEnemies(level, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
-const ninjas = sim.actors.filter(isNinja);
+const ninjas: NinjaActor[] = sim.actors.filter(isNinja);
+const wavePoints: DescentPoint[] = [-12.5, -7.5, -2.5, 2.5, 7.5, 12.5].map((x) => ({
+  top: { x, y: 8, z: 20.5 },
+  floor: { x, y: 0, z: 17.5 },
+  yaw: Math.PI,
+}));
+const wallWave = waveMode
+  ? new WallWave({ groupId: 90, ids: [6001, 6002, 6003, 6004, 6005, 6006], points: wavePoints }, (s) => {
+      const n = new NinjaActor(s, { shuriken: kit.shuriken }, level);
+      ninjas.push(n);
+      return n;
+    })
+  : null;
 
 const cam = new ThirdPersonCamera();
 if (params.get('view') === 'high') {
@@ -368,7 +402,9 @@ pocOverlay('Enemy Ninjas & Stealth', [
   'Sneak: C (toggle) or Ctrl (hold) — sneaking inside the green grass volume hides you (seen only within 2.5 m)',
   'Left click: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · E: shuriken · abilities X / R / F (Berserk / Fire / Phase, once unlocked)',
   'Left click assassinates when the prompt shows (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
-  ascent
+  waveMode
+    ? 'Wall wave POC: ?mode=wave (facing 8 m wall) · ?mode=wave&back=1 (back to wall — turn around to see the 2 s sign before descent)'
+    : ascent
     ? 'G ghost (enemies ignore you) · T teleport: the ascent start → beside its first squads · B ink / greybox characters · ?level=ascent (drop it for the test range)'
     : 'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → behind a guard → crate stack · B ink / greybox · ?level=ascent: the game\'s level',
   'F1 debug: vision cones tinted by the detection meter, your noise ring, awareness / role labels, ring slots, token lines (red = melee, orange = thrower, blue = pursuer), last-known (red X) and noise (yellow X) markers, pursuit routes (link kinds: hop / ledge / climb / kickUp / drop)',
@@ -389,6 +425,7 @@ const loop = new Loop({
       scale = slowScale;
     }
     for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
+    wallWave?.step(sim.context(i, FIXED_DT));
     sim.step(i, FIXED_DT * scale);
     if (alertAt !== null) {
       const g = Number(alertAt);
