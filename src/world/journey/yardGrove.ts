@@ -31,8 +31,8 @@ export const YARD_GROVE_ON = { on: true };
 export const YARD_GROVE_BY = 'the yard grove';
 
 export const YARD_GROVE = {
-  /** its outline, [x, z] */
-  area: [[-14, 682], [-14, 745], [-37, 745], [-37, 711], [-45, 709], [-46.5, 690], [-43.5, 685], [-47, 681], [-47, 673.5], [-24, 673.5], [-24, 682]] as [number, number][],
+  /** its outline, [x, z]. (South of z 682 nothing east of x -22: from the user's spot the paddock and the fortress wall stay in view) */
+  area: [[-14, 684], [-14, 745], [-37, 745], [-37, 711], [-45, 709], [-46.5, 690], [-43.5, 685], [-47, 681], [-47.5, 659], [-22, 659], [-22, 682]] as [number, number][],
   /** KEPT FREE of every piece (m) */
   free: {
     /** round the paddock's rails */
@@ -45,6 +45,8 @@ export const YARD_GROVE = {
     shrine: 12,
     /** from a path's edge (its centre line plus half its width) */
     path: 4,
+    /** from the cliff's edge: from any ground more than `drop` below, so that he sees where it ends */
+    cliff: { off: 4, drop: 5 },
     /** from the water's edge */
     water: 0.5,
     /** from a solid standing more than `over` above the ground */
@@ -59,12 +61,16 @@ export const YARD_GROVE = {
     cell: 0.9,
     /** m between stems toward the yard, and at the cliff's foot */
     edge: 2.1,
-    deep: 1.2,
+    deep: 1.3,
     /** from edge to deep: beginning `lead` m in from the yard's side, over `across` m, or sooner by `up` m of rise over the yard's floor
-     *  (the two are added). Measured on seed 1's ground: 517 canes, 65 % of the lines at eye height toward the four's floor stay open */
+     *  (the two are added). Measured on seeds 1-3: 494 to 512 canes, 65 % of the lines at eye height toward the four's floor stay open, and 16 % and more from every place after a step */
     blend: { lead: 4, across: 22, up: 10 },
     /** the clumps and gaps: noise of these wavelengths; under `gap` nothing grows, from `full` on `gain` times the field */
     clumps: { waves: [5, 12] as [number, number], gap: -0.7, full: 0.35, gain: 1.7 },
+    /** THE SOUTHERN EDGE, no line but bays and tongues (the user stood before it, at (-21.5, 662)): it lies about z `at`, `sway` m to and fro over
+     *  these wavelengths; from it the wood closes over `ease` m. South of it only single stems and small clumps, `stray` of the edge's density,
+     *  thinning out toward z `last` */
+    south: { at: 677, sway: [[6, 13], [3, 3]] as [number, number][], ease: 15, stray: 0.9, last: 660, wave: 3.3 },
     /** the least distance between two stems */
     apart: 0.55,
     /** NO ROWS: in no `window` x `window` m do more than `most` stems stand in a straight strip `strip` m wide (0.3 m, and what the search
@@ -168,6 +174,7 @@ function openGround(level: Level, hf: Heightfield): (x: number, z: number) => bo
     if (lines.some(([ax, az, bx, bz, m]) => toLine(x, z, ax, az, bx, bz) < m)) return false;
     // (its height over the ground where it stands nearest)
     if (solids.some((s) => toRect(x, z, s) < F.solid.off && s.top - ground(Math.max(s.x0, Math.min(s.x1, x)), Math.max(s.z0, Math.min(s.z1, z))) > F.solid.over)) return false;
+    for (let k = 0; k < 24; k++) for (let d = 1; d <= F.cliff.off; d++) if (ground(x + d * Math.cos((k * Math.PI) / 12), z + d * Math.sin((k * Math.PI) / 12)) < ground(x, z) - F.cliff.drop) return false;
     return [[0, 0], [F.water, 0], [-F.water, 0], [0, F.water], [0, -F.water]].every(([dx, dz]) => !water.waterAt(x + dx, z + dz));
   };
 }
@@ -229,6 +236,13 @@ export function addYardGrove(level: Level, stretch?: StretchRecord): YardGroveRe
     const east = Math.max(...crossings(area, z));
     return smooth(0, 1, Math.max(0, east - x - C.blend.lead) / C.blend.across + Math.max(0, ground(x, z) - yardY) / C.blend.up);
   };
+  /** the southern edge: how far a place lies inside it (0 ... 1), and the share of the field that grows there */
+  const S = C.south;
+  const south = (x: number, z: number): { deep: number; share: number } => {
+    const edge = S.sway.reduce((sum, [wave, m], i) => sum + m * valueNoise(x / wave, 0.5, seed + 307 * (i + 1)), S.at);
+    if (z >= edge) return { deep: smooth(0, S.ease, z - edge), share: 1 };
+    return { deep: 0, share: S.stray * smooth(S.last, edge, z) * smooth(-0.1, 0.5, valueNoise(x / S.wave, z / S.wave, seed + 911)) };
+  };
   const clumps = (x: number, z: number) => {
     const n = C.clumps.waves.reduce((sum, w, i) => sum + valueNoise(x / w, z / w, seed + 101 * (i + 1)), 0) / C.clumps.waves.length;
     return C.clumps.gain * smooth(C.clumps.gap, C.clumps.full, n);
@@ -252,8 +266,8 @@ export function addYardGrove(level: Level, stretch?: StretchRecord): YardGroveRe
   const wanted: Plant[] = [];
   for (const { x, z, rng } of cells(C.cell, 1)) {
     const [chance, turn, keep, vary, yaw, own] = [rng.next(), rng.next(), rng.next(), rng.range(-1, 1), rng.range(0, Math.PI * 2), rng.int(1, 1 << 30)];
-    const t = depth(x, z);
-    if (chance >= (C.cell / mix(C.edge, C.deep, t)) ** 2 * clumps(x, z) || !open(x, z)) continue;
+    const side = south(x, z), t = depth(x, z) * side.deep;
+    if (chance >= (C.cell / mix(C.edge, C.deep, t)) ** 2 * clumps(x, z) * side.share || !open(x, z)) continue;
     // (so tall that its leaves hang clear of the ground uphill; under a bank too high for the tallest crown no cane stands)
     const crown = ((C.leaves + riseUnderCrown(ground, x, z)) * D.crown) / D.lowest;
     if (crown > D.max) {
@@ -280,7 +294,7 @@ export function addYardGrove(level: Level, stretch?: StretchRecord): YardGroveRe
   const low: Plant[] = [];
   for (const { x, z, rng } of cells(U.cell, 2)) {
     const [chance, keep, what, size, yaw, own] = [rng.next(), rng.next(), rng.next(), rng.next(), rng.range(0, Math.PI * 2), rng.int(1, 1 << 30)];
-    if (chance >= U.cell ** 2 * mix(1 / U.edge, 1 / U.deep, depth(x, z)) || !open(x, z)) continue;
+    if (chance >= U.cell ** 2 * mix(1 / U.edge, 1 / U.deep, depth(x, z) * south(x, z).deep) || !open(x, z)) continue;
     const rock = what < U.rocks;
     low.push({ leg: 4, kind: rock ? 'rock' : 'grass', pos: { x, y: mm(ground(x, z)), z }, yaw: mm(yaw), scale: mm(mix(...(rock ? U.rock : U.sasa), size)), seed: own, tag: rock ? 'moss' : 'sasa', turn: 0, keep });
   }
