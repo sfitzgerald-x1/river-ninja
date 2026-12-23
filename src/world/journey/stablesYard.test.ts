@@ -1,6 +1,6 @@
 // THE ARCHER ON THE HAY BARN, the Mechanics Lead's four conditions (2026-12-22: a player MAY reach him with Phase from the ground):
 //   1. the board is no perch: no enemy within 24 m of it in a clear line (he could be thrown at and not get up);
-//   2. the barn leads nowhere: with Phase and the air dash its board and roofs reach no wall top and no top of the rock face;
+//   2. the barn leads nowhere: ./gatekeepers.test.ts holds it for the yard as it stands, whatever this archer's switch says;
 //   3. his distance to the gorge's landing (that he never notices the crossing: ./stablesArcher.test.ts);
 //   4. 20 crossings of the yard at a run with ordinary dodging: at most 1 heart lost at the median; at most two archers able to
 //      shoot into the yard at once, and no heavy in the same fight.
@@ -10,7 +10,6 @@ import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { Rng, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { Heightfield } from '../../core/terrain';
 import { Sim } from '../../core/sim';
 import { factory } from '../../mechanics/archer/testkit';
 import { createCombatKit } from '../../mechanics/combat/kit';
@@ -18,8 +17,6 @@ import { createPlayer } from '../../mechanics/player';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { buildJourney } from '../ascent/journey';
-import { VALLEY_ROCK_OF } from '../valleyRock';
-import { KIT_PHASE } from '../relief';
 import { longForm } from './mode';
 import { groundAt, STABLES, STABLES_ARCHER } from './stables';
 
@@ -77,79 +74,6 @@ for (const seed of SEEDS)
       console.log(`STABLES YARD seed ${seed}: the nearest other enemy stands ${nearest.toFixed(1)} m from the board; the landing's edge (58, 691) is ${Math.hypot(58 - post.x, 691 - post.z).toFixed(1)} m away, its first 10 m ${Math.hypot(48 - post.x, 691 - post.z).toFixed(1)} m`);
       expect(seen).toEqual([]);
     }, T);
-
-    it('2. the barn leads nowhere: no wall top and no top of the rock face within Phase of it', () => {
-      const barn = L.solids.find((s) => s.tag === 'stable-barn')!;
-      const from = L.solids.filter((s) => s.tag === 'stable-lookout' || (s.leg === 4 && s.group === barn.group && s.tag === 'village-roof'));
-      expect(from.length).toBeGreaterThan(5);
-      const walls = L.solids.filter((s) => s.tag === 'curtain' || s.tag === 'curtain-tower');
-      expect(VALLEY_ROCK_OF.get(L)).toBeTruthy();
-      let wall = Infinity;
-      let rock = Infinity;
-      // THE ROCK FACE is ground. What he must not reach: its crest — the highest ground across it, all along (south face
-      // (58, 703) → (12, 684), then the gorge's rim to the fortress wall) — and any LEDGE on its flank, a place he could stop
-      // (51°: just past the steepest ground he stands on) more than 4 m over the yard. The flank itself throws him off
-      const hf = new Heightfield(L.terrain);
-      const rockTops: { x: number; y: number; z: number }[] = [];
-      for (let x = 16; x <= 56; x += 1) {
-        const z0 = 684 + ((x - 12) * 19) / 46;
-        let best = { x, y: -Infinity, z: 0 };
-        for (let z = z0 - 8; z <= z0 + 8; z += 0.5) if (h(x, z) > best.y) best = { x, y: h(x, z), z };
-        rockTops.push(best);
-      }
-      for (let z = 706; z <= 744; z += 1) {
-        let best = { x: 0, y: -Infinity, z };
-        for (let x = 46; x <= 58; x += 0.5) if (h(x, z) > best.y) best = { x, y: h(x, z), z };
-        rockTops.push(best);
-      }
-      // (under one of the rock's slide-off cap stones there is no place to stop, however level the ground: they lie along the crest and
-      // fill the hollows where its two faces meet)
-      const caps = L.solids.filter((q) => q.slideTop && q.tag === 'rock-face-cap');
-      expect(caps.length).toBeGreaterThan(0);
-      const capped = (x: number, y: number, z: number) => caps.some((q) => x > q.box.min.x && x < q.box.max.x && z > q.box.min.z && z < q.box.max.z && q.box.min.y <= y && q.box.max.y > y + 0.1);
-      const ledges: { x: number; y: number; z: number }[] = [];
-      for (let x = 10; x <= 58; x += 0.5) for (let z = 678; z <= 746; z += 0.5) if (h(x, z) > 79 && hf.slopeDeg(x, z) <= 51 && !capped(x, h(x, z), z) && !rockTops.some((q) => Math.hypot(q.x - x, q.z - z) < 1.5)) ledges.push({ x, y: h(x, z), z });
-      const reached: [number, number][] = [];
-      const crest = Math.min(...rockTops.map((q) => q.y));
-      for (const s of from) {
-        const b = s.box;
-        for (const w of walls) {
-          const d = Math.hypot(Math.max(0, w.box.min.x - b.max.x, b.min.x - w.box.max.x), Math.max(0, w.box.min.z - b.max.z, b.min.z - w.box.max.z));
-          wall = Math.min(wall, w.box.max.y - b.max.y - Math.max(0, KIT_PHASE.lip(d)));
-        }
-        for (const q of rockTops) {
-          const d = Math.hypot(Math.max(0, b.min.x - q.x, q.x - b.max.x), Math.max(0, b.min.z - q.z, q.z - b.max.z));
-          rock = Math.min(rock, q.y - b.max.y - Math.max(0, KIT_PHASE.lip(d)));
-        }
-        for (const q of ledges) {
-          const d = Math.hypot(Math.max(0, b.min.x - q.x, q.x - b.max.x), Math.max(0, b.min.z - q.z, q.z - b.max.z));
-          if (q.y - b.max.y - Math.max(0, KIT_PHASE.lip(d)) < 0.8 && !reached.some(([x, z]) => x === q.x && z === q.z)) reached.push([q.x, q.z]);
-        }
-      }
-      console.log(`STABLES YARD seed ${seed}: beyond his highest reach from the barn: the wall's top by ${wall.toFixed(2)} m, the rock's crest by ${rock.toFixed(2)} m (the crest ${crest.toFixed(1)} m at its lowest, at ${rockTops.filter((q) => q.y === crest).map((q) => `(${q.x}, ${q.z.toFixed(0)})`)[0]}; ${ledges.length} places to stop on its flank)`);
-      // (a level half metre in the flank is not yet a place to stop: the real player is set down on each one within reach, still,
-      // and it counts only if he is still there, on his feet, three seconds later)
-      const holds: string[] = [];
-      for (const [x, z] of reached) {
-        const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] } });
-        const p = createPlayer({ spawn: { x, y: h(x, z) + 0.1, z }, yaw: 0, autoRespawn: false });
-        sim.add(p);
-        for (let k = 0; k < 180; k++) sim.step(emptyInput(), FIXED_DT);
-        const moved = Math.hypot(p.pos.x - x, p.pos.z - z);
-        console.log(`STABLES YARD seed ${seed}: set down at (${x}, ${h(x, z).toFixed(1)}, ${z}): 3 s later at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${p.motor.mode}`);
-        if (moved < 1 && p.pos.y > h(x, z) - 0.6) holds.push(`(${x}, ${h(x, z).toFixed(1)}, ${z})`);
-      }
-      expect(holds, 'ledges on the rock within his reach that hold him').toEqual([]);
-      expect(Math.min(wall, rock)).toBeGreaterThan(0.8);
-    }, T);
-
-    it('2b. the crest stands 9.5 m over every place he can stand in the stables (the lead\'s reach rules, 09:50)', () => {
-      const tops = L.solids.filter((s) => s.leg === 4 && !s.slideTop && s.box.min.x > -14 && s.box.max.x < 48 && s.box.min.z > 690 && s.box.max.z < 745 && (/^stable/.test(s.tag ?? '') || s.tag === 'village-roof'));
-      expect(tops.length).toBeGreaterThan(15);
-      const best = tops.reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m));
-      console.log(`STABLES YARD seed ${seed}: the highest standing place is ${best.tag} #${best.id} at y ${best.box.max.y.toFixed(2)}`);
-      expect(89.3 - best.box.max.y).toBeGreaterThanOrEqual(9.5);
-    });
 
     it('5. the archer can be reached without Phase: up the eave from the yard and over the roof\'s steps to his board', () => {
       // the real player with no power: a run at the eave, one jump, the ledge, then on up the courses
