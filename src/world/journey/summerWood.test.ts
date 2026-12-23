@@ -160,6 +160,9 @@ for (const seed of [1, 8])
       console.log(`SUMMER WOOD seed ${seed}, the fires: ${says.join('; ')}`);
       expect(fires.length).toBeGreaterThanOrEqual(5);
       expect(wrong, 'fires that are no camp').toEqual([]);
+      // (and where the three reds sleep, nothing grows under their cloth, before it or at the rack: the captain, 2026-12-23; the trees stay)
+      const under = l.decor.filter((d) => d.kind === 'grass' && d.pos.x > -69.8 && d.pos.x < -64 && d.pos.z > 122.3 && d.pos.z < 127.5);
+      expect(under.map((d) => `${d.tag ?? 'grass'} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`), "bushes at the reds' shelter").toEqual([]);
 
       // the camps: nobody within 16 m of a shrine, on open level ground, off the slow growth, and no camp in another's sight
       const foes = l.spawns.enemies.filter((e) => e.id >= 2040 && e.id <= 2049);

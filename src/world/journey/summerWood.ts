@@ -113,6 +113,9 @@ export const SUMMER_WOOD = {
    *  round every fire of the maze no trunk nearer than `trunk` m, no bush, and no slow growth within `slow`; and by its tag it is drawn with what its men need
    *  (a log, blankets, a pot; `camp-ninja`: cloth on poles, a weapon rack). `yaw`: toward the road, that side stays open */
   camp: { trunk: 4.2, slow: 3.5 },
+  /** ... and where the three reds sleep, behind their fire: no bush or fern under the cloth, before it or at the weapon rack (`leaves`: a bush's own width).
+   *  Trees stay: the cloth hangs between them */
+  sleep: { x: [-69.8, -64], z: [122.3, 127.5], leaves: 0.9 },
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [
@@ -375,6 +378,8 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     bare.push({ box: [px0, pz0, px1, pz1], gap: W.tree.gap });
     P.clear(px0 - 0.6, pz0 - 0.6, px1 + 0.6, pz1 + 0.6, { trees: true, undergrowth: true, zones: false, rocks: true });
   }
+  const bed = { x0: W.sleep.x[0] - W.sleep.leaves, x1: W.sleep.x[1] + W.sleep.leaves, z0: W.sleep.z[0] - W.sleep.leaves, z1: W.sleep.z[1] + W.sleep.leaves };
+  P.clear(bed.x0, bed.z0, bed.x1, bed.z1, { trees: false, undergrowth: true, zones: false });
   // (round every fire: see `camp`)
   for (const { fire: [cx, cz] } of W.camps) {
     const c = W.camp.trunk;
@@ -456,6 +461,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
       const d = off(x, z);
       if (!grows(x, z) || d < W.under.road || segD(x, z, glint) < 1.1 || slope(x, z) > 45 || wet(x, z, 0.5) || isBare(x, z, 0)) continue;
       if (solids.some((s) => x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4)) continue;
+      if (x > bed.x0 && x < bed.x1 && z > bed.z0 && z < bed.z1) continue;
       const k = d < W.under.low ? 1 : q.next();
       P.decor('grass', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(k < 0.5 ? q.range(0.8, 1.25) : q.range(0.7, 1.1)), tag: k < 0.5 ? 'bush' : 'fern' });
     }
