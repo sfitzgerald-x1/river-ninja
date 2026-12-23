@@ -22,7 +22,7 @@ import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
-import { slashReach, swipeReach, TACTICS } from './tactics';
+import { openTo, slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTopY, hazardAt, hazardAtXYZ, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
@@ -2818,7 +2818,7 @@ export class NinjaActor implements EnemyActor {
       for (const sgn of k === 0 ? [1] : [1, -1]) {
         const f = forwardFromYaw(leadBearing + Math.PI + sgn * (k / 8) * span);
         const cand = { x: target.x + f.x * hold, y: this.pos.y, z: target.z + f.z * hold };
-        if (this.spotOnSurface(ctx, cand)) {
+        if (openTo(ctx.physics, target, cand) && this.spotOnSurface(ctx, cand)) {
           spot = cand;
           break;
         }

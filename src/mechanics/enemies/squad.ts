@@ -13,7 +13,7 @@ import { memberAtRest } from '../shared/rest';
 import { COMBAT, NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
 import { hazardAtXYZ, innerSupport, STEER } from './steer';
-import { ringRadius, TACTICS } from './tactics';
+import { openTo, ringRadius, TACTICS } from './tactics';
 
 /** What a squad needs to know about a member. */
 export interface SquadMember {
@@ -624,7 +624,8 @@ export class Squad {
    */
   private ringEmpty(phys: PhysicsWorld, radius: number): boolean {
     const c = this.center!;
-    const key = `${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)}`;
+    // (a clear line depends on gates and seals too: what was found with others standing says nothing)
+    const key = `${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)}${TACTICS.openPlaces ? `,${phys.dynamicVersion()}` : ''}`;
     const hit = this.emptyMemo.get(key);
     if (hit !== undefined) return hit;
     let empty = true;
@@ -661,6 +662,8 @@ export class Squad {
     return this.holds.has(id);
   }
 
+  /** `valid` refused a standable point on this bearing for want of a clear line from the player (openTo). */
+  private hidden = false;
   /** Static part of `valid` (support, solids, hazards) memoised per x/z/centre height: slots repeat every step. */
   private readonly standMemo = new Map<string, Vec3 | null>();
   /** A standable destination at `q`: support within 1 m of the centre height, body clear of solids and hazards. */
@@ -676,6 +679,10 @@ export class Squad {
       this.standMemo.set(key, memo);
     }
     if (!memo) return null;
+    if (!openTo(phys, this.center, { x: q.x, y: memo.y, z: q.z })) {
+      this.hidden = true;
+      return null; // (asked anew each time: the memo knows nothing of where he stands)
+    }
     // the memo keeps the support height; the destination is the queried point itself (bearings stay exact)
     const feet: Vec3 = { x: q.x, y: memo.y, z: q.z };
     if (placed.some((o) => Math.hypot(o.x - feet.x, o.z - feet.z) < TACTICS.slotMinDist && Math.abs(o.y - feet.y) < H)) return null;
@@ -699,10 +706,13 @@ export class Squad {
    */
   private feasible(phys: PhysicsWorld | null, p: Vec3, placed: Vec3[]): Vec3 | null {
     const c = this.center!;
+    this.hidden = false;
     const d = Math.hypot(p.x - c.x, p.z - c.z);
     const inner = Math.min(1, 1.2 / Math.max(d, 1e-6));
     for (let k = 0; k <= 16; k++) {
       const f = 1 - (k / 16) * (1 - inner);
+      // a place hidden from him is not moved up to the front of what hides it, into his sword's reach: another bearing instead
+      if (this.hidden && d * f < ringRadius() - TACTICS.exposureMargin) return null;
       const q = this.valid(phys, { x: c.x + (p.x - c.x) * f, y: c.y, z: c.z + (p.z - c.z) * f }, placed);
       if (q) return q;
     }
