@@ -28,7 +28,9 @@ export const POND_CROSSING = {
   z1: -16,
   bankY: 21,
   /** m: sine crown rise at mid-span (z = -24 → apex y = 22.38) */
-  crown: 1.38,
+  crown: 1.32,
+  /** m: level south threshold (2 treads at bankY) so downhill sprinting off the island settles on flat stone before the first rising step */
+  southFlat: 0.8,
   /** number of deck treads (0.40 m each → max step 0.1083 m ≤ 0.11 m) */
   treads: 40,
   /** parabolic vault opening: soffit(z) = archBase + archRise * (1 - ((z - zMid) / archHalf)^2) for |z - zMid| < archHalf */
@@ -55,7 +57,9 @@ const r3 = (v: number): number => Math.round(v * 1000) / 1000;
 /** deck walking height at z ∈ [z0, z1] */
 export function pondDeckY(z: number): number {
   const C = POND_CROSSING;
-  const u = Math.max(0, Math.min(1, (z - C.z0) / (C.z1 - C.z0)));
+  const zStart = C.z0 + C.southFlat;
+  if (z <= zStart) return C.bankY;
+  const u = Math.max(0, Math.min(1, (z - zStart) / (C.z1 - zStart)));
   return r3(C.bankY + C.crown * Math.sin(Math.PI * u));
 }
 

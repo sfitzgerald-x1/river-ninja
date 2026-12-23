@@ -153,7 +153,7 @@ for (const seed of SEEDS)
       expect(deck[0].box.min.y).toBeLessThan(19.2);
       expect(deck[deck.length - 1].box.min.y).toBeLessThan(19.2);
       expect(pondSoffitY(-24)).toBeCloseTo(21.81, 2);
-      expect(pondDeckY(-24)).toBeCloseTo(22.38, 2);
+      expect(pondDeckY(-23.6)).toBeCloseTo(22.32, 2);
       const near = on.solids.filter((s) => s.box.max.x > x0 - 8 && s.box.min.x < x0 + 8 && s.box.max.z > south - 5 && s.box.min.z < north + 8);
       const ids = new Set([...mine.map((s) => s.id), landing.id]);
       for (const q of coplanarFaces({ ...on, solids: near })) if (ids.has(q.a) || ids.has(q.b)) bad.push(`#${q.a} and #${q.b} share a plane, ${q.axis} ${q.at}`);
