@@ -2,6 +2,7 @@
 // growth, out of reach of the right path; the stones and the footbridge are quiet; and the white ninja never strikes a man on the stones.
 import type { BenchEvent } from '../../mechanics/combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf, type EyeView } from '../../mechanics/combat/fighter';
+import { PHANTOM_AI } from '../../mechanics/phantom/phantom';
 import { lagFrames } from '../../mechanics/phantom/standardPlayers.copy.testkit';
 import { stretchPlayerV2 } from '../../mechanics/phantom/stretchPlayersV2.testkit';
 import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
@@ -483,6 +484,16 @@ function sneaker(L0: Level, covers: readonly (readonly [number, number] | null)[
 
 for (const seed of [1, 8])
   describe(`the left path's four, seed ${seed}`, () => {
+    it("the white one's post lies far from every shrine and boss's exit: at such a place he notices nobody, and could be walked up to", () => {
+      const l = build(seed);
+      const him = l.spawns.enemies.find((e) => e.id === Q.white.id)!;
+      const rest = l.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
+      expect(rest.length).toBeGreaterThan(5);
+      const beyond = rest.map((c) => ({ name: c.name, d: Math.hypot(c.pos.x - him.pos.x, c.pos.z - him.pos.z) - (c.shrine ? PHANTOM_AI.noticeShrine : PHANTOM_AI.noticeBossExit) })).sort((a, b) => a.d - b.d);
+      console.log(`QUIET seed ${seed}, the white one's post: ${beyond[0].d.toFixed(1)} m beyond the ground of "${beyond[0].name}", the nearest of ${rest.length}`);
+      expect(beyond[0].d).toBeGreaterThan(PHANTOM_AI.ambushFound + 0.5);
+    }, 300_000);
+
     it('where they stand', () => {
       const l = build(seed);
       const ph = new PhysicsWorld(l);
@@ -689,7 +700,8 @@ for (const seed of [1, 8])
       const east = LEFT_PATH.filter(([x, z]) => x > -30 && z > 48).slice().reverse();
       const him = l.spawns.enemies.find((e) => e.id === Q.white.id)!.pos;
       const bad: string[] = [];
-      for (const pace of ['run', 'sprint'] as const) {
+      // (hopping too, the way a player runs who wants not to be heard: a hop out of a run is as loud as the run, the boss coder's dc550706)
+      for (const pace of ['run', 'sprint'] as const) for (const hops of [false, true]) {
         const ahead: number[] = [];
         const said: string[] = [];
         let late = 0;
@@ -701,7 +713,9 @@ for (const seed of [1, 8])
           for (let n = 0; i < east.length && st.player.alive() && n < 60 * 40; n++) {
             const [x, z] = east[i];
             if (Math.hypot(x - st.player.pos.x, z - st.player.pos.z) < 1.6) { i++; continue; }
-            st.step(toward(st.player, x, z, pace, n * FIXED_DT));
+            const inp = toward(st.player, x, z, pace, n * FIXED_DT);
+            if (hops && (n + k * 7) % 45 === 20) inp.pressed.jump = inp.down.jump = true;
+            st.step(inp);
             if (white.awareness() !== 'unaware') {
               seen = true;
               // (past him: farther along the way than the point of it that is nearest to his post)
@@ -718,8 +732,8 @@ for (const seed of [1, 8])
           if (!seen || !before) late++;
           if (st.struck.some((q) => q.includes('STONES'))) bad.push(`${pace} #${k}: he strikes at him on the stones`);
         }
-        console.log(`QUIET seed ${seed}, back from the stones at a ${pace}: the white one notices him in ${ahead.length} of 20, ${ahead.length ? `${median(ahead).toFixed(1)} m of way before he is level with him at the median, ${Math.min(...ahead).toFixed(1)} at the least` : 'never'}; past him or unnoticed in ${late}; at ${said.slice(0, 4).join(' ')}`);
-        if (late) bad.push(`at a ${pace}: ${late} of 20 got past him`);
+        console.log(`QUIET seed ${seed}, back from the stones at a ${pace}${hops ? ', hopping' : ''}: the white one notices him in ${ahead.length} of 20, ${ahead.length ? `${median(ahead).toFixed(1)} m of way before he is level with him at the median, ${Math.min(...ahead).toFixed(1)} at the least` : 'never'}; past him or unnoticed in ${late}; at ${said.slice(0, 4).join(' ')}`);
+        if (late) bad.push(`at a ${pace}${hops ? ', hopping' : ''}: ${late} of 20 got past him`);
       }
       expect(bad).toEqual([]);
     }, 1_200_000);
