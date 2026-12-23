@@ -7,7 +7,7 @@ import { scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { battleProblems, standsBy, wrongSide } from '../shared/battle';
+import { battleProblems, setBattleAsleep, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { SharedTurn } from '../shared/turn';
@@ -224,6 +224,48 @@ describe('the sorcerer and the shared turn', () => {
       expect(next - gone).toBeLessThan(GAP + 0.1);
       expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
     }
+  });
+});
+
+describe('his battle falls asleep in a boss\'s fight (callOff)', () => {
+  const sleep = (f: Fight) => {
+    setBattleAsleep(f.w.sim.physics, G, true);
+    f.s[0].callOff(f.w.ctx());
+  };
+  const tells = (f: Fight, type: 'groundTell' | 'groundTellCancel') => f.w.events(type, (e) => e.ownerId === 7801).length;
+  it.each([['a fan', at(0, 0, 9)], ['the ring', at(0, 0, 3)]] as const)('while he charges %s the warning is over and the turn free in that step, and nothing of it comes', (_, he) => {
+    const f = build([one(7801, 0, 0)], {}, he);
+    const s = f.s[0];
+    expect(f.run(40, () => (f.whole(), s.debug().act === 'charge' && s.debug().actT > 0.5))).toBe(true);
+    const open = tells(f, 'groundTell') - tells(f, 'groundTellCancel') - f.w.events('groundTellLit', (e) => e.ownerId === 7801).length;
+    const [casts, hits] = [f.casts(), f.w.events('hit', (e) => e.targetId === f.w.player.id).length];
+    sleep(f);
+    expect(f.turn().current()).toBeNull();
+    expect(!!s.view().telegraph).toBe(false);
+    if (open > 0) expect(f.w.events('groundTellCancel', (e) => e.ownerId === 7801).length).toBeGreaterThan(0);
+    f.run(6);
+    expect(f.casts()).toBe(casts);
+    expect(f.w.events('hit', (e) => e.targetId === f.w.player.id).length).toBe(hits);
+    expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+  it('bolts in the air still land, with their marks, and the turn is his to the last of them; then he begins nothing more', () => {
+    const f = build([one(7801, 0, 0)], {}, at(0, 0, 10));
+    const s = f.s[0];
+    const flying = () => f.w.sim.projectiles.filter((q) => q.alive() && !q.view().stuck).length;
+    expect(f.run(40, () => (f.whole(), flying() === 3))).toBe(true);
+    const [cancelled, hits, casts] = [tells(f, 'groundTellCancel'), f.w.events('hit', (e) => e.targetId === f.w.player.id).length, f.casts()];
+    sleep(f);
+    expect(flying()).toBe(3);
+    expect(tells(f, 'groundTellCancel')).toBe(cancelled);
+    f.run(4, () => {
+      if ((s as unknown as { fire: { inAir(): boolean } }).fire.inAir()) expect(f.turn().current()).toBe(7801);
+      return f.turn().current() === null;
+    });
+    expect(f.turn().current()).toBeNull();
+    expect(f.w.events('hit', (e) => e.targetId === f.w.player.id).length).toBeGreaterThan(hits);
+    f.run(8);
+    expect(f.casts()).toBe(casts);
+    expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
   });
 });
 

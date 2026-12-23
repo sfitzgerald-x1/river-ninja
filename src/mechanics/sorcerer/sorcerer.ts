@@ -809,6 +809,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (t && t.current() === this.id && this.act !== 'charge' && !this.fire.inAir()) t.end(this.id, ctx.time);
   }
 
+  /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning, the staff's and the ring's on the ground, is over at once, and the turn
+   *  free. Bolts in the air and a ring that is closing still land, their flames stand until then, and the turn is his to the last of them. */
+  callOff(ctx: SimContext): void {
+    this.breakOff(ctx);
+    this.settleTurn(ctx);
+  }
   private step(ctx: SimContext): void {
     this.lastCtx = ctx;
     const dt = ctx.dt;
