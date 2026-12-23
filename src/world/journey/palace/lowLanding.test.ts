@@ -2,7 +2,7 @@
 // THE RULE: every footing of his before a wall that closes something shut lies 10.7 m or more under its top: 7.2 m for his best flight, two bounces off a
 // launched enemy in it, and 3.5 to spare. The drill yard's south wall ends at 79.7 under its copings, so nothing he can stand on before it is higher than
 // 69.0. The last 1.6 m up to the walk W1 are climbed BEHIND the bar, on five treads that go round the door on three sides, a bowl in its deck.
-//  - THE RULE holds on paper, over every solid and all the ground before the wall, but for five places let off by name (`ROCKS`, `EARTH`); with both changes
+//  - THE RULE holds on paper, over every solid and all the ground before the wall, but for the places let off by name (`ROCKS`, `EARTH`); with both changes
 //    off it does not, nor with the landing at 69.5, where it lay for a while (the controls);
 //  - THE BAR reaches the new sill; ON FOOT he gets in and out by the open door, along the walk past the bowl, 20 of 20, and along the wall through it;
 //  - NOBODY IS HELD in the doorway, on the treads or anywhere in the bowl; an enemy finds the same ways on foot (`courtFloor`).
@@ -59,11 +59,7 @@ const ROCKS: Named[] = [
   { x0: 93.3, x1: 94.7, z0: 781.3, z1: 782.7, most: 69.66 },
 ];
 const EARTH: Named[] = [
-  // (the patch in the water yard and the bank on both sides of the low wall, on outside the east wall: World Terrain is lowering them to 68.9. Until then two
-  //  bounces off a launched enemy leave 2.8 m under the east wall's top, measured, not 3.5. When that is on main these three names go)
-  { x0: 60, x1: 61, z0: 776, z1: 784, most: 69.22 },
-  { x0: 63, x1: 70, z0: 774, z1: 787, most: 69.73 },
-  { x0: 64, x1: 71, z0: 788, z1: 825, most: 69.73 },
+  // (the patch in the water yard and the bank outside the east wall were three names here: they lie at 68.9 now, `palaceBank.ts`)
   // (beyond the brook, 20 m from the east wall)
   { x0: 83, x1: 92, z0: 774, z1: 787, most: 69.73 },
   { x0: 83, x1: 91, z0: 788, z1: 825, most: 69.7 },

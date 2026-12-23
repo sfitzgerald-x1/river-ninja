@@ -299,6 +299,8 @@ export class RunStore {
   private settle!: (role: StoreRole) => void;
   /** Resolves once with the role the lock gave this page; with 'pending' if there was no answer LOCK_WAIT_MS after it was asked for. */
   readonly settled = new Promise<StoreRole>((done) => (this.settle = done));
+  /** `keep` had the lock and the storage refused the write (full): the player has to be told that his answer is not stored. */
+  refused = false;
   /** This page became read-only (once): another tab is the writer, or this browser cannot guarantee one writer. */
   onReader: ((reason: ReaderReason) => void) | null = null;
   readerReason: ReaderReason | null = null;
@@ -543,7 +545,10 @@ export class RunStore {
    *  as this page is the writer. Resolves when that is done (true), or when it is known that it will not be (false: another tab's run, no
    *  answer about the lock, a refused write). Never written later than that: by then the run itself saves. */
   async keep(s: RunSave): Promise<boolean> {
-    return (await this.settled) === 'writer' && this.write(s);
+    if ((await this.settled) !== 'writer') return false;
+    const kept = this.write(s);
+    this.refused = !kept && this.active;
+    return kept;
   }
 
   /** New run / ?newrun: an unconditional fresh start in the writer (asked before the lock: done once it is granted; a

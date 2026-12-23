@@ -9,6 +9,9 @@
 // fly on through (it never comes back for that body). Solids / terrain catch it: it sticks (view.stuck) for
 // COMBAT.shurikenStuckTime.
 //
+// The end of its life in the air: it is gone — or, with the spec's `drops` flag (the PLAYER's throw), it is SPENT: it can
+// hit nobody any more, loses its speed, drops and sticks where it lands, so the player sees where his throw ended.
+//
 // Stuck view: a stuck shuriken reports vel {0,0,0}; a stuck ARROW reports its flight direction scaled to
 // STUCK_DIR_SPEED (1 mm/s) so the renderer can leave it standing in the wall at the angle it hit
 // (normalise `vel` when `stuck`; nothing moves at 1 mm/s).
@@ -33,6 +36,11 @@ export const STUCK_DIR_SPEED = 1e-3;
 export const LAUNCH_CLEAR_M = 0.6;
 /** A9: rays of a Fire burst's clipped reach (projectileImpact.reach). */
 export const BURST_RAYS = 32;
+/** A SPENT shuriken (`drops`): the drag on its horizontal speed (1/s), its fall (m/s²), and the longest it falls (s) before
+ *  it is removed anyway (a safety net: over a bottomless drop). */
+const SPENT_DRAG = 10;
+const SPENT_GRAVITY = 40;
+const SPENT_FALL_MAX = 1.6;
 /** Life comparisons tolerate float accumulation (a 1.6 s arrow flies exactly 96 steps, never a 97th). */
 const LIFE_EPS = 1e-9;
 
@@ -87,6 +95,10 @@ export class Shuriken implements Cuttable {
   /** A9: a Fire bolt's level (1–3) and burst radius, from its spec (ProjectileView.level; the burst's impact fields). */
   private readonly level?: number;
   private readonly burstRadius?: number;
+  /** At the end of its life it drops to the ground instead of vanishing (see the header). */
+  private readonly drops: boolean;
+  /** Seconds a SPENT projectile may still fall; null while it can hit. */
+  private spentLeft: number | null = null;
 
   constructor(
     id: number,
@@ -107,9 +119,10 @@ export class Shuriken implements Cuttable {
     this.radius = spec.radius ?? COMBAT.shurikenRadius;
     // (typed through ProjectileView: shared's ShurikenSpec.kind may widen to every contract kind without touching this)
     this.kind = ((spec as { kind?: ProjectileView['kind'] }).kind ?? 'shuriken') as ProjectileView['kind'];
-    const x = spec as { level?: number; burstRadius?: number };
+    const x = spec as { level?: number; burstRadius?: number; drops?: boolean };
     this.level = x.level;
     this.burstRadius = x.burstRadius;
+    this.drops = x.drops ?? false;
   }
 
   /**
@@ -143,9 +156,18 @@ export class Shuriken implements Cuttable {
   /**
    * The coming step's flight, without mutating anything: the step length (clipped to the remaining life), the velocity
    * after this step's gravity and the position delta. Null when its life is spent. Shared by update() and the sword's
-   * cut preview so the two can never diverge.
+   * cut preview so the two can never diverge. Note: playerCombat.ts `flightReaches` mirrors these steps, and
+   * shurikenrange.test.ts's `hit === !lockOutOfReach` row holds both together if flight rules ever change.
    */
   flightStep(stepDt: number): { dt: number; vel: Vec3; d: Vec3 } | null {
+    if (this.spentLeft !== null) {
+      // (integrated exactly, so the drop is the same at any step length)
+      const dt = Math.min(stepDt, this.spentLeft);
+      const keep = Math.exp(-SPENT_DRAG * dt);
+      const run = (1 - keep) / SPENT_DRAG;
+      const vel = { x: this.vel.x * keep, y: this.vel.y - SPENT_GRAVITY * dt, z: this.vel.z * keep };
+      return { dt, vel, d: { x: this.vel.x * run, y: this.vel.y * dt - 0.5 * SPENT_GRAVITY * dt * dt, z: this.vel.z * run } };
+    }
     const dt = Math.min(stepDt, Math.max(0, this.life - this.age));
     if (dt <= LIFE_EPS) return null;
     // gravity only over the part of the step past flatTime (onset inside a step: hit-stop / fractional dt); semi-implicit
@@ -185,7 +207,9 @@ export class Shuriken implements Cuttable {
     }
     const dt = f.dt;
     this.age += dt;
+    this.vel.x = f.vel.x;
     this.vel.y = f.vel.y;
+    this.vel.z = f.vel.z;
     const d = f.d;
     const next = { x: this.pos.x + d.x, y: this.pos.y + d.y, z: this.pos.z + d.z };
     const wall = ctx.physics.raycast(this.pos, next);
@@ -211,6 +235,13 @@ export class Shuriken implements Cuttable {
           const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
           ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { x: -this.vel.x / sp, y: -this.vel.y / sp, z: -this.vel.z / sp }, onEntity: true, ...this.burstFields(ctx, at) } as never);
         }
+        return;
+      }
+      if (this.spec.harms && !this.spec.harms(target)) {
+        const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
+        Object.assign(this.pos, at);
+        this.live = false;
+        ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { x: -this.vel.x / sp, y: -this.vel.y / sp, z: -this.vel.z / sp }, onEntity: true, harmless: true });
         return;
       }
       const sneak = this.spec.faction === 'player' && target.awareness() === 'unaware' ? COMBAT.shurikenSneakMul : 1;
@@ -268,7 +299,17 @@ export class Shuriken implements Cuttable {
     this.pos.y = next.y;
     this.pos.z = next.z;
     if (SPINNING.has(this.kind)) this.spin += SPIN_RATE * dt;
+    if (this.spentLeft !== null) {
+      this.spentLeft -= dt;
+      if (this.spentLeft <= LIFE_EPS) this.live = false;
+      return;
+    }
     if (this.age >= this.life - LIFE_EPS) {
+      if (this.drops) {
+        // (thrown high it still rises for a moment: that time is not falling, else a 45° throw would vanish in the air)
+        this.spentLeft = SPENT_FALL_MAX + Math.max(0, this.vel.y) / SPENT_GRAVITY;
+        return;
+      }
       this.live = false;
       if (this.burst) {
         // at the end of its range: an AIR burst — the same presentation as every other burst (one projectileImpact,
@@ -283,6 +324,7 @@ export class Shuriken implements Cuttable {
 
   /** Earliest hostile body contact on this step's segment `d` before `limit` (the solid's t), or null. */
   private earliestBody(ctx: SimContext, d: Vec3, limit: number): { target: Actor; t: number } | null {
+    if (this.spentLeft !== null) return null; // spent: it hits nobody
     let bestT = limit;
     let target: Actor | null = null;
     for (const a of ctx.actors) {
@@ -320,7 +362,7 @@ export class Shuriken implements Cuttable {
     const v = { id: this.id, kind: this.kind, owner: this.spec.faction, pos: { ...this.pos }, vel, spin: this.spin, stuck: this.stuck, ...(this.level !== undefined ? { level: this.level } : {}) } as ProjectileView;
     // ProjectileView.lifeLeft: the seconds until it expires if it hits nothing (its launch's own life minus the time it has
     // flown; 0 at expiry) — renderers limit landing tells to speed × lifeLeft. Absent once it is stuck.
-    if (!this.stuck) v.lifeLeft = Math.max(0, this.life - this.age);
+    if (!this.stuck) v.lifeLeft = this.spentLeft !== null ? 0 : Math.max(0, this.life - this.age);
     return v;
   }
 }

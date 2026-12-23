@@ -62,6 +62,7 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
     .filter(b => b.max.x >= -42 && b.min.x <= -28 && b.max.z >= 832 && b.min.z <= 871)
     .map(b => new T.Box3(new T.Vector3().copy(b.min), new T.Vector3().copy(b.max)));
   const p = new T.Vector3(), { position, uv } = g.attributes;
+  const edge = level.solids.find(s => s.tag === 'hall-edge')!.box;
   let reach = 0, error = 0, boards = 0, ash = 0;
   for (let i = 0; i < position.count; ++i) {
     p.fromBufferAttribute(position, i);
@@ -69,7 +70,8 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
     // The two floor rectangles in the atlas: cedar inside and ash outside.
     const cedar = uv.getX(i) < .5 && uv.getY(i) > .235;
     if (cedar || (uv.getX(i) > .5 && uv.getY(i) > .31 && uv.getY(i) < .59)) {
-      error = Math.max(error, Math.abs(p.y - ground - .012));
+      const support = cedar && p.x > edge.min.x && p.z >= Math.floor(edge.min.z) ? 68 : ground;
+      error = Math.max(error, Math.abs(p.y - support - .012));
       if (cedar) ++boards; else ++ash;
     }
     let gap = Math.abs(p.y - ground);
@@ -80,6 +82,18 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
   expect(ash).toBeGreaterThan(0);
   expect(error).toBeLessThan(1e-4);
   expect(reach).toBeLessThanOrEqual(.25);
+
+  // One continuous cedar surface through the join, including the first half quad.
+  // The drawbridge approach outside must still show the snowy strip.
+  const floor = new T.Raycaster(undefined, new T.Vector3(0, -1, 0), 0, .3);
+  for (const x of [-30.01, -29.99, -29.5, -29.01]) {
+    for (const z of [836.51, 844, cover.max.z - .26]) {
+      floor.ray.origin.set(x, 68.1, z);
+      expect(floor.intersectObject(mesh)[0]?.point.y).toBeCloseTo(68.012, 4);
+    }
+  }
+  floor.ray.origin.set(-29.5, 68.1, 855);
+  expect(floor.intersectObject(mesh)).toHaveLength(0);
 
   // Shoot down just behind the nose of each stair, not under the next
   // (overlapping) solid. Cover both the cedar flight and the burnt steps.

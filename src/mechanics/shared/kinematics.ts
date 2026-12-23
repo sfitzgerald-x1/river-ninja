@@ -284,8 +284,9 @@ export interface TopExitOptions {
   memo?: TopExitMemo;
   /** Ground it may not step onto from where it is (Steering.closed: the edge of a heart battle's ground): a way off across it, up to where
    *  the body is clear of the top, counts as walled.
-   *  Else such a body was shoved over the edge and put back by it on every step, and stayed up there. With it, `home` holds on EVERY top nobody may
-   *  stand on, not only on a flagged one: walls on the other sides must not keep him up there either. Absent: exactly as before. */
+   *  Else such a body was shoved over the edge and put back by it on every step, and stayed up there. Where it has refused a way, `home`
+   *  holds on EVERY top nobody may stand on, not only on a flagged one: walls on the other sides must not keep him up there either. Absent, or as long as it
+   *  refuses nothing: exactly as before. */
   shut?: (from: Vec3, x: number, z: number) => boolean;
   /** HOME (#470: "if every exit is blocked, use the actor's validated safe-return pose"): the class's validated standing
    *  place (its spawn / post). When no exit off the top has been collision-free and hazard-free for UNSTANDABLE_HOME_AFTER s
@@ -514,15 +515,19 @@ export function offTrunkTop(
   }
   // EVERY EXIT BLOCKED (#470): no candidate both collision-free and hazard-free; after UNSTANDABLE_HOME_AFTER s of it, the
   // class's home, once per episode (an episode ends when the body has been off every top for a step). ONLY on a FLAGGED
-  // cap (`slideTop`), or with `shut`: else on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
-  const home = (s as { slideTop?: boolean }).slideTop === true || opts?.shut ? opts?.home : undefined;
+  // cap (`slideTop`), or where `shut` has refused a way in this very call: else on a trunk's or a ward's top this helper behaves exactly as before,
+  // home or no home. (Not for a mere `shut`: every level with a battle, a far or a won one too, hands one in. The Lead, 9ee0602c)
+  // The COUNT is kept on every such top as soon as a `shut` is handed in: a usable way off ends it, a step off every top ends the episode. But only a step on which
+  // the edge refused a way (`refused`) adds to it or sends him home; one on which walls alone block him leaves it as it is (Sol on f68f36d1 and dfba454a)
+  const flagged = (s as { slideTop?: boolean }).slideTop === true, refused = flagged || EXIT_WAY.shut;
+  const home = flagged || opts?.shut ? opts?.home : undefined;
   if (home) {
     let st = HOME_STATE.get(home);
     const t = now ?? 0;
     if (!st || (now !== undefined && t - st.seen > 2.5 * FIXED_DT)) HOME_STATE.set(home, (st = { blocked: 0, seen: t, returned: false }));
     st.seen = t;
     if (best < EXIT_WALLED) st.blocked = 0;
-    else if (!st.returned) {
+    else if (refused && !st.returned) {
       st.blocked += FIXED_DT;
       if (st.blocked >= UNSTANDABLE_HOME_AFTER - 1e-9) {
         const to = placeOnGround(phys, { ...home }, body.radius);

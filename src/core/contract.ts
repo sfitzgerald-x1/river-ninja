@@ -218,8 +218,10 @@ export interface Solid {
   /** Renderer / gameplay tag, e.g. 'cliff', 'fort-wall', 'roof', 'bridge', 'house', 'rock', 'tower', 'gate', 'beam', 'pillar'. */
   tag?: string;
   /** The great tree in the middle of a duel's clearing (the maple by the Empress's castle, the snowy tree in the bamboo valley): the
-   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'. */
-  cameraTag?: 'duel-tree';
+   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'.
+   *  'fades': a free-standing piece one can walk round (a post, a pillar, a piece of cover; at most 1.5 m, a box from corner to corner): the camera looks past it, and the
+   *  renderer fades it while it stands between the lens and the player. Never on a wall, a floor or a roof: he would see through the building. */
+  cameraTag?: 'duel-tree' | 'fades';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
   /**
@@ -442,6 +444,14 @@ export interface EnemySpawn {
    *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
    *  Absent = today's rules exactly. */
   guardBox?: Box3;
+  /** LETS GO of a player who runs away (ordinary bandits and the bandit lieutenant read it; the Mechanics Lead's rule): once he has been more than `post` m
+   *  from his own post AND the player more than `gap` m from him, both for a second, he goes home. Within `gap` he fights
+   *  wherever he is; a hit keeps him after the player for a few seconds (not a throw from beyond his sight that is turned, tuning.ts UNSEEN_THROW).
+   *  EACH MAN BY HIS OWN SPAWN: set it on every member of a lieutenant's group. When the lieutenant lets go, those of his men who have it go home with
+   *  him; as long as he lives, he and they are whole again once they are home and have looked round there for a while. Absent: he follows until he loses him from sight, and keeps his wounds.
+   *  FOR NOW IT ALSO DECIDES two rules that are to become every bandit's: only one who has it wades as slowly as the player and is protected against throws from
+   *  beyond his sight (not a Bandit King's man). */
+  letGo?: { post: number; gap: number };
   /** A RESERVE ('blade' only; other classes ignore it; every blade of the group carries the same value). When the first of the
    *  group goes alert, the `hold` living members farthest from the player at that step hold back: each stands at his post,
    *  facing the player, and starts no attack, cut or throw. At least two always attack: of N living members at most N − 2 hold
@@ -461,6 +471,12 @@ export interface EnemySpawn {
    *  - Discovery: a player whose feet come within 2 m (XZ, same rule vertically) of a still-hidden ambusher has FOUND it:
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
+   *  - A WHITE NINJA ('phantom') is not blind: waiting, it looks and listens, and noticing the player springs its group like the
+   *    trigger. A run or louder is heard at once within its noise's radius (a hop out of a run is as loud as the run); in view its
+   *    meter fills as on patrol, twice as fast for a runner. One it has noticed has not FOUND it. Sneaking out of its view, dense
+   *    growth and a held Phase get by. While another waiting group is awake on the player it stands by: it faces him, begins
+   *    nothing and cannot be assassinated but by a phased player. It notices nobody within 15 m of a shrine or 25 m of a boss's
+   *    exit; its trigger and a hit still wake it there. As above, blind: groups with `leash` or `unseen`, of a hunt, a barred gate or a boss.
    *  - A HEAVY ('heavy') with this field is not hidden: he waits at his post in plain sight, deaf to noise and to other groups'
    *    alarms. He alone rises (there is no cue and no spring) when the player comes within 6 m of him (3 m of height), when he
    *    is hit, when his barred gate's watchdog calls him, or when the player is inside the circle and no group in `armAfter`
@@ -912,6 +928,10 @@ export interface Fort {
    *  shuts the gate (so never raises the wards) while any body is inside a ward box. Level validators must keep them
    *  clear of every spawn and standing spot, and butt-join them at corners rather than overlapping. Absent = none. */
   wards?: Box3[];
+  /** The archers posted at this fort (EnemySpawn.fortId) keep the bow from before the 40 m one, at all times and whoever has
+   *  thrown at them: they shoot up to 30 m and see 34 m when alarmed. For a fort whose posts would otherwise shoot at each
+   *  other's attackers across its court. Absent = the ordinary reach (and still the 30 m while the fort's own boss fights). */
+  shortBows?: true;
 }
 
 /** A CROSSING THAT NEEDS A POWER (the user: "we should find a way to hint at using phaze though so players dont get
@@ -982,7 +1002,7 @@ export interface Checkpoint {
    *  drawing applies; it is no plain checkpoint either: coming near it does nothing, and it is never a hazard-return anchor.
    *  Level rules: inside its own boss's arena or past its seal, never in another boss's arena, and listed among the
    *  checkpoints where it comes on the route; a valid place to stand, clear of every door's swing; nobody who can still be
-   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m), and in no ambush's trigger.
+   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m, 44 m for an archer), and in no ambush's trigger.
    *  At most one per fort, never the Shogun's. */
   bossExit?: number;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
@@ -1393,6 +1413,10 @@ export interface CharacterView {
    *  Draw the warning even at `presence` 0; `untargetable` does not gate it. Unrelated to `aim` (throw/bow
    *  direction). View only: gameplay must not read this field. */
   strikeAim?: { pos: Vec3; yaw: number };
+  /** A shuriken he has just evaded (docs/mechanics/star-guard.md). Set anew by each evaded star: the drawing restarts its reaction whenever `n`
+   *  changes. `kind`: his class's way; `fromYaw`: the direction the star came from (world yaw); `t`: 0..1 through the reaction (0.5 s at most).
+   *  Absent = no reaction is running. It says nothing about the 3 s of guard, which are the rule's alone. */
+  starEvade?: { n: number; kind: 'roll' | 'step' | 'duck' | 'parry' | 'guard' | 'vanish' | 'drift'; fromYaw: number; t: number };
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
@@ -1600,6 +1624,9 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** The lock-on target is farther than a thrown shuriken (E) can hit: the throw still flies at it and drops short.
+   *  The HUD draws the lock's mark differently (dimmer or broken). Absent/false = within reach, or no lock. */
+  lockOutOfReach?: boolean;
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
@@ -1861,7 +1888,10 @@ export interface GameEvents {
     /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
-    kind?: HitKind };
+    kind?: HitKind;
+    /** How a thrown weapon was turned away at the moment of contact: by his own move ('roll', 'step', 'duck', 'vanish', 'drift', 'parry') or by his guard.
+     *  Absent = armour or an edge. The renderer picks the spark by this, never by his pose at the end of the frame. */
+    by?: 'roll' | 'step' | 'duck' | 'vanish' | 'drift' | 'parry' | 'guard' };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };
@@ -1874,7 +1904,10 @@ export interface GameEvents {
   throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3; kind?: ProjectileView['kind'] };
   /** level / radius / reach: an Ink Fire BURST only — the bolt's level, the burst radius (m) and its reach per sector (m,
    *  clipped by cover from the burst point; VFX draws the flame to it). */
-  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[] };
+  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[];
+    /** With `onEntity`: it met a body and did it NO harm, and is gone (a sorcerer's bolt that meets a player where no mark on the ground told him of
+     *  it: in a jump, over an edge, on a wall). There is no `hit` and no `deflect`. Draw it going out on him, so that it does not look like a hit. */
+    harmless?: true };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
@@ -1929,9 +1962,10 @@ export interface GameEvents {
    *  on the retirement tick, after any damage checks and application on that tick, including if stopped early.
    *  Never cancel a lit lane. Light only on `groundTellLit` and draw it lit through the frame carrying
    *  `groundTellEnd`, then drop it. Gameplay never reads the tell.
-   *  'fireDisc' is a spot that WILL burn: the landing point of a thrown fire (a caster's fire bolts). Publish it on the
+   *  'fireDisc' is the landing point of a thrown fire (a caster's fire bolts): a spot that WILL burn, or, with
+   *  `burns: false`, one where it comes down and hits but sets nothing alight (see there). Publish it on the
    *  tick its point is fixed, at the latest on the tick of the throw, one per bolt: `a` = the centre of the burning
-   *  ground on its floor, `radius` = exactly the radius it will burn with, `dangerStart` = `duration` = seconds from cast
+   *  ground on its floor, `radius` = exactly the radius it will burn with (`burns: false`: as far as it hits who stands there), `dangerStart` = `duration` = seconds from cast
    *  to the scheduled landing, `startTime`, a `tellId` of its own and `litEvent: true`; `hurtHeight` and `reach` (as for
    *  'fireRing') only where the burning ground itself has them. On the tick the ground there is lit, emit
    *  `groundTellLit`, then `fireZone`, then `groundTellEnd`: from there on the burning patch is drawn, not the tell. If
@@ -1940,7 +1974,11 @@ export interface GameEvents {
    *  FIRE FOOTPRINTS (fireLine / fireRing / fireDisc / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
-   *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
+   *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. For a 'fireDisc' this
+   *  is the FIRE on the ground. The thrown fire itself is a projectile and meets a body: it may harm one whose feet are
+   *  up to 0.25 m from one of the published `places` (his body still stands in its flame), once they have been shown for
+   *  0.5 s, with no wall between by then. Anybody else it
+   *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -2000,6 +2038,21 @@ export interface GameEvents {
      *  draw the legacy uncapped burn. The impact is separate: it reaches up to 2 m above the footprint and is not capped
      *  by `hurtHeight`. */
     hurtHeight?: number;
+    /** 'fireDisc' only. false: the thrown fire comes down and hits here, but sets nothing alight (water, a wooden or stone floor,
+     *  beside a shrine, right under the caster). Marked like any other; on water `a` lies on the surface. On the tick it lands emit
+     *  `groundTellLit`, then `groundTellEnd`, and no `fireZone`. Absent = the ground burns afterwards, as before.
+     *  THE LANDING AND THE FIRST HIT ARE TWO THINGS: it may meet somebody on its way, before that tick. Spent on him, nothing comes down here any more:
+     *  emit `groundTellCancel` on that very tick (one that burns still lights its place when it is due).
+     *
+     *  THE STREAK (`b` and `halfWidth` on a 'fireDisc'): A thrown fire comes in at a slant and hits who stands under its last metres before it is
+     *  down: from `b`, on the ground (or the surface) under the place from which on it can touch a standing body, to `a`, `halfWidth`
+     *  metres to each side. Shown with the disc, by the same small flames, from the throw on, and gone when the tell is settled: only the disc
+     *  itself burns afterwards, if `burns` allows it. Both absent = it comes down steeply enough for the disc to cover it. */
+    burns?: false;
+    /** 'fireDisc' only: x, y, z of every place on its mark where it harms who stands there, one after the other, on a grid of at most 0.2 m (`y` = what he
+     *  stands on: ground, water's surface, stair, deck, ledge). Worked out once, by the rule that decides the hit. It harms nobody who is not beside one of
+     *  them; the renderer sets its small flames on these places and nowhere else. Absent = the whole mark, on the ground. */
+    places?: readonly number[];
     /** ANNOUNCED lighting. Set `litEvent: true` only on a tell that includes both `tellId` and `dangerStart`. The owner
      *  must emit exactly one settlement event for the same (`ownerId`, `tellId`): on the simulation tick it admits the
      *  attack and the shape can first hurt, it marks the tell settled and emits `groundTellLit` BEFORE applying any
@@ -2026,6 +2079,9 @@ export interface GameEvents {
    *  matching tell as a harmless warning with no further lit or flash rendering of it, even if a clock-driven renderer
    *  had already started lighting it. `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
+  /** The places of an announced 'fireDisc' (`groundTell.places`) have become fewer while it stands: a gate has shut. The whole list as it is now, never
+   *  with a place that was not in the first one; empty = none is left. The renderer's small flames go from every other place at once. */
+  groundTellPlaces: { ownerId: number; tellId: number; places: readonly number[] };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
