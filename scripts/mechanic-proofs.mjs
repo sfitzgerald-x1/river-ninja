@@ -7,20 +7,51 @@ export const contractPath = 'src/core/contract.ts';
 export const contractRuntimeChanged = (before, after) =>
   stripTypeScriptTypes(before, { mode: 'transform' }) !== stripTypeScriptTypes(after, { mode: 'transform' });
 
+const playerDirectory = 'src/mechanics/player/';
+const playerSources = (names) => names.map((name) => `${playerDirectory}${name}.ts`);
+
 export const movement = new Set([
   // Sim advances actors and gate time; Loop picks live fixed-step cadence; EventBus delivers gate/boss state changes.
   ...['contract', 'events', 'gates', 'loop', 'math', 'physics', 'sim', 'terrain'].map((name) => `src/core/${name}.ts`),
-  ...['kinematics', 'player', 'separation', 'tuning'].map((name) => `src/mechanics/shared/${name}.ts`),
+  ...['growth', 'kinematics', 'player', 'separation', 'tuning'].map((name) => `src/mechanics/shared/${name}.ts`),
   ...['abilities', 'playerCombat'].map((name) => `src/mechanics/combat/${name}.ts`),
-  ...['enclosure', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit'].map((name) => `src/mechanics/player/${name}.ts`),
+  // index.ts supplies the live player factory used by the game registry.
+  ...playerSources(['enclosure', 'index', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit']),
   'src/poc/world/fixtures/a3SealJumps.json',
 ]);
+
+// Reach models have their own proofs. Only named test helpers/fixtures are exempt, not a directory.
+const playerModelOrTestKit = new Set(playerSources([
+  'airReach', 'airReachTable', 'ceilingReach', 'crossing', 'dir8', 'dir8b', 'flowline', 'reach', 'reachTable',
+  'slotReach', 'wallReach', 'wallReachTable', 'waterRuns', 'testkit', 'stairFootFixture.data',
+  'fixtures/ascentPondSeam',
+  'fixtures/valleyBankEast',
+  'fixtures/valleyBankFar',
+  'fixtures/valleyBankNorth',
+  'fixtures/valleyBankSouth',
+  'fixtures/valleyBankWest',
+  'fixtures/valleyCliffBand',
+  'fixtures/valleyFalls',
+  'fixtures/valleyHeron',
+  'fixtures/valleyKeep',
+  'fixtures/valleyKeepRear',
+]));
+
+export function validatePlayerMovementCoverage(paths) {
+  for (const path of paths) {
+    if (path.startsWith(playerDirectory) && path.endsWith('.ts') && !/\.(?:test|spec)\.ts$/.test(path)
+      && !movement.has(path) && !playerModelOrTestKit.has(path)) {
+      throw new Error(`${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.`);
+    }
+  }
+}
 const sentinelInfrastructure = new Set([
   '.github/workflows/ci.yml', 'scripts/mechanic-proofs.mjs', 'scripts/test-suites.mjs', 'scripts/proof-cases.json',
 ]);
 export const worldGeometry = (path) => path.startsWith('src/world/') && path.endsWith('.ts') && !/\.(?:test|spec)\.ts$/.test(path);
 
 export function selectSentinels(changed, cases) {
+  validatePlayerMovementCoverage(changed);
   const updatesRunner = changed.some((file) => sentinelInfrastructure.has(file));
   return [
     ...(updatesRunner || changed.some((file) => movement.has(file) || Object.hasOwn(cases.movement, file)) ? ['movement'] : []),

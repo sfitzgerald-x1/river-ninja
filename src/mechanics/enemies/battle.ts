@@ -98,11 +98,15 @@ export class Battles {
     for (const run of this.runs) {
       const { spec, report, coven } = run;
       if (!spec.ground || report.state === 'won' || asleep === (report.state === 'asleep')) continue;
+      // (it does not wake under somebody from outside who fights on its ground: he followed the player there while it slept, and from that step on he would
+      // stand beside him blind and not to be hurt, until he goes home. The ronin coder, f7e88f27)
+      if (!asleep && this.visited(ctx, run)) continue;
       if (this.over(ctx, run)) continue; // (the last one fell in this very step: it is won below, not put to sleep)
-      if (report.state === 'fighting') {
-        coven?.end(ctx, true);
-        out.reset.push(spec.groupId);
-      }
+      // (also one not begun yet of which somebody has fallen or is hurt in this step: restart() forgets who has fallen, and nobody would bring
+      // him back. The battle would then miss him as one who left alive; the game shell's reader, bb528631)
+      const touched = report.state === 'fighting' || ctx.actors.some((a) => run.ids.has(a.id) && ((m: Member) => (m.hp ? m.hp() <= 0 || (!!m.maxHp && m.hp() < m.maxHp()) : !m.alive()))(a as Member));
+      if (report.state === 'fighting') coven?.end(ctx, true);
+      if (touched) out.reset.push(spec.groupId);
       this.restart(spec.groupId);
       if (asleep) report.state = 'asleep';
       setBattleAsleep(ctx.physics, spec.groupId, asleep);
@@ -144,9 +148,16 @@ export class Battles {
       }
       if (report.state === 'waiting') {
         const fell = spec.ground ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
-        if (!fell && !left.some((a) => a.awareness?.() === 'alert' || (a.hp && a.maxHp && a.hp() < a.maxHp()))) continue;
+        const struck = fell || left.some((a) => a.hp && a.maxHp && a.hp() < a.maxHp());
+        if (!struck && !left.some((a) => a.awareness?.() === 'alert')) continue;
         report.state = 'fighting';
         coven?.arm(ctx.time);
+        // HIS FIRST BLOW BEGINS IT FOR ALL OF THEM, in this very step (the Lead, ccbc86c6): else he takes them from behind one after another, as long as each
+        // looks away. They know of him, also of one who threw and has stepped out; nobody warns for a moment. (Without a ground they may stand far apart.)
+        if (struck && spec.ground && ctx.player) for (const a of left) {
+          squadFor(ctx.physics, spec.groupId).turn?.hold(a.id, ctx.time + BATTLE.joinAfter);
+          if (a.awareness?.() !== 'alert') a.notice?.(ctx, { ...ctx.player.pos }, 'group');
+        }
         this.begin(ctx, run, left);
       }
       for (const e of escorts) e.dead = run.fallen.has(e.id);
@@ -177,6 +188,11 @@ export class Battles {
       out.reset.push(spec.groupId);
     }
     return out;
+  }
+  /** Is one who is no member, and not at rest, on its ground? */
+  private visited(ctx: SimContext, run: Run): boolean {
+    return ctx.actors.some((a) => a !== ctx.player && a.faction === 'enemy' && a.alive() && !run.ids.has(a.id) && ((a as Member).awareness?.() ?? 'unaware') !== 'unaware'
+      && onGround(run.spec.ground!, a.pos.x, a.pos.z));
   }
   /** Is it won with this step: he lives, all of them have fallen in this attempt, and no wisp is here or still to rise for one of them? */
   private over(ctx: SimContext, run: Run): boolean {

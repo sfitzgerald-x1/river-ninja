@@ -306,7 +306,30 @@ describe('one fight on one ground', () => {
     stand(w, 5, 6, () => { near = Math.min(near, ...out.map((n) => Math.abs(n.pos.z - 5) + Math.abs(n.pos.x))); });
     expect(near).toBeLessThan(3);
   });
+  it('it does not wake under one from outside who fights on its ground: he sees, strikes and is hit there; when he is down or gone, it wakes', () => {
+    // GUARDS battle.ts step(): `this.visited(...)` (the ronin coder, f7e88f27)
+    for (const end of ['down', 'gone home'] as const) {
+      const { w, out } = outsiders(-5), b = new Battles(w.sim.level), boss = { on: true }, king = kingOf(w, boss);
+      const run = (z: number, s: number) => stand(w, z, s, () => void b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never));
+      const here = () => out.filter((n) => n.alive() && n.awareness() === 'alert' && n.pos.z >= 0 && Math.abs(n.pos.x) <= 10);
+      run(-5, 1);
+      run(5, 5);
+      expect(here().length, `${end}: they came after him`).toBeGreaterThan(0);
+      boss.on = false;
+      const tells = w.events('enemyTelegraph', (e) => Number(e.enemyId) > 7900).length;
+      run(5, BATTLE.wakeAfter + 4);
+      expect(here().length, end).toBeGreaterThan(0);
+      expect(b.reports()[0].state, `${end}: under them it sleeps on`).toBe('asleep');
+      expect(w.events('enemyTelegraph', (e) => Number(e.enemyId) > 7900).length, `${end}: they strike at him`).toBeGreaterThan(tells);
+      expect(deliverHit(w.ctx(), here()[0], makeHit(w.player, here()[0], { kind: 'swipe', damage: 1, knockback: 0 })).applied, `${end}: and he hits them`).toBe(true);
+      if (end === 'down') for (const n of out) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      else for (const n of out) Object.assign(n.pos, at(n.id === 7901 ? -3 : 3, 0, -9));
+      run(5, 1 / 60);
+      expect(b.reports()[0].state, `${end}: awake`).not.toBe('asleep');
+    }
+  });
   it('a boss engaged and the player on the ground: the boss strikes him and his men see him, 20 of 20; his fight over, nothing of the battle acts for 3 s', () => {
+    let under = 0;
     for (let k = 0; k < 20; k++) {
       const { w, out } = outsiders(-5), b = new Battles(w.sim.level), boss = { on: true }, king = kingOf(w, boss), z = 1 + (k % 8);
       const turn = () => { b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never); };
@@ -320,9 +343,16 @@ describe('one fight on one ground', () => {
       const n = w.ninjas.find((q) => q.id === 7801)!, before = w.events('enemyTelegraph', (e) => e.enemyId === 7801).length;
       stand(w, z, 2.9, () => { turn(); expect(n.awareness()).toBe('unaware'); });
       expect(w.events('enemyTelegraph', (e) => e.enemyId === 7801).length).toBe(before);
+      // (1 m inside the edge they may all be a step outside for a moment: then it may wake)
+      let always = true;
+      stand(w, z, 4, () => { turn(); if (!out.some((m) => m.pos.z >= 0 && Math.abs(m.pos.x) <= 10)) always = false; });
+      if (always) under++;
+      if (always) expect(b.reports()[0].state, `run ${k}: under the boss's men, who fight on there, it sleeps on`).toBe('asleep');
+      for (const m of out) deliverHit(w.ctx(), m, makeHit(w.player, m, { kind: 'swipe', damage: 999, knockback: 0 }));
       stand(w, z, 4, turn);
       expect(n.awareness(), `run ${k}: then it wakes by its ordinary rules`).toBe('alert');
     }
+    expect(under, 'runs with one of them on it all the time').toBeGreaterThanOrEqual(12);
   });
   it('a loaded run: the list is right before the first step', () => {
     const l = level();
@@ -424,7 +454,62 @@ describe('one fight on one ground', () => {
       deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: 999, knockback: 0 }));
       boss.on = true;
       const r = step();
-      expect([r.won, r.reset, b.reports()[0].state], wisps ? 'a wisp to come' : 'nobody left').toEqual(wisps ? [[], [], 'asleep'] : [[78], [], 'won']);
+      expect([r.won, r.reset, b.reports()[0].state], wisps ? 'a wisp to come' : 'nobody left').toEqual(wisps ? [[], [78], 'asleep'] : [[78], [], 'won']);
+    }
+  });
+  it('his first blow begins it for all: three who look away from one another, one assassinated: the others are awake in that step, and he takes no second, 20 of 20', () => {
+    // GUARDS battle.ts step(): `if (struck && spec.ground ...)` (the Lead, ccbc86c6)
+    for (let k = 0; k < 20; k++) {
+      const a = (k / 20) * 2 * PI, spots = [0, 1, 2].map((i) => ({ x: Math.sin(a + (i * 2 * PI) / 3) * 5, z: 6 + Math.cos(a + (i * 2 * PI) / 3) * 5, yaw: a + (i * 2 * PI) / 3 }));
+      const w = world(spots.map((q, i) => spawn(7801 + i, at(q.x, 0, q.z), q.yaw, { groupId: 78 })), at(0, 0, 6), level()), b = new Battles(w.sim.level), victim = w.ninjas[k % 3], others = w.ninjas.filter((n) => n !== victim);
+      const step = () => { w.player.health.hp = w.player.health.max; Object.assign(w.player.pos, at(0, 0, 6)); w.step(emptyInput()); b.step(w.ctx()); };
+      step();
+      expect(others.every((n) => n.awareness() !== 'alert'), `run ${k}: not yet`).toBe(true);
+      expect(deliverHit(w.ctx(), victim, makeHit(w.player, victim, { kind: 'assassination', damage: 999, knockback: 0 })).killed).toBe(true);
+      const t0 = w.sim.time;
+      b.step(w.ctx());
+      expect(b.reports()[0].state).toBe('fighting');
+      expect(others.map((n) => n.awareness()), `run ${k}: awake at once`).toEqual(['alert', 'alert']);
+      expect(others.some((n) => n.canBeAssassinatedBy(w.player)), `run ${k}`).toBe(false);
+      // (he turns at his ordinary speed, and then may walk off to one side of him)
+      const off = (n: (typeof others)[number]) => { const d = n.yaw - Math.atan2(-n.pos.x, 6 - n.pos.z); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); }, least = others.map(() => Infinity);
+      for (let i = 0; i < 0.5 * 60 - 1; i++) {
+        step();
+        others.forEach((n, m) => { least[m] = Math.min(least[m], off(n)); });
+      }
+      expect(w.events('enemyTelegraph').length, `run ${k}: nobody warns for 0.5 s`).toBe(0);
+      expect(Math.max(...least), `run ${k}: turned to him within that time`).toBeLessThan(0.2);
+      for (let i = 0; i < 6 * 60 && !w.events('enemyTelegraph').length; i++) step();
+      expect(w.events('enemyTelegraph').length, `run ${k}: then they fight`).toBeGreaterThan(0);
+      expect(w.sim.time - t0).toBeGreaterThanOrEqual(0.5 - 1e-6);
+    }
+  });
+  it('somebody falls or is hurt in the very step a boss begins: it starts over once, and nobody is missed; while it sleeps nobody can be hurt', () => {
+    // GUARDS battle.ts step(): `touched` (the game shell's reader, bb528631: he was forgotten, and after 3 s called one who left alive)
+    for (const [name, when, damage] of [['felled as the boss begins', 0, 999], ['hurt as the boss begins', 0, 5], ['struck while it sleeps', 1, 999], ['untouched', -1, 0]] as const) {
+      const sp = [spawn(7801, at(0, 0, 11), 0, { groupId: 78 }), spawn(7802, at(3, 0, 11), 0, { groupId: 78 })];
+      const w = world(sp, at(0, 0, 1), level()), b = new Battles(w.sim.level), boss = { on: false }, king = kingOf(w, boss), resets: number[] = [];
+      let men = w.ninjas;
+      const run = (s: number) => stand(w, 1, s, () => {
+        const r = b.step({ ...w.ctx(), actors: [w.player, ...men, king] } as never);
+        resets.push(...r.reset);
+        if (r.reset.length) men = world(sp, at(0, 0, 1), level()).ninjas; // (as the game does: all of them fresh)
+      });
+      const hit = () => void deliverHit(w.ctx(), men[0], makeHit(w.player, men[0], { kind: 'shuriken', damage, knockback: 0 }));
+      run(0.1);
+      expect(b.reports()[0].state, name).toBe('waiting');
+      if (when === 0) hit();
+      boss.on = true;
+      run(1);
+      expect([b.reports()[0].state, resets], name).toEqual(['asleep', when === 0 ? [78] : []]);
+      if (when === 1) hit();
+      expect(men[0].hp(), `${name}: whole`).toBe(men[0].maxHp());
+      boss.on = false;
+      run(BATTLE.wakeAfter + 0.5);
+      expect(b.reports()[0].state, `${name}: awake`).not.toBe('asleep');
+      run(BATTLE.missing + 1);
+      expect(resets, name).toEqual(when === 0 ? [78] : []);
+      expect(b.missing(), name).toEqual([{ groupId: 78, now: 0, ever: 0 }]);
     }
   });
   it('a boss begins in the very step the last one falls: won; with one still alive, or a wisp still to come, it sleeps and starts over', () => {
@@ -465,6 +550,64 @@ describe('one fight on one ground', () => {
       expect(n.pos.y, `${why}: down from it`).toBeLessThan(0.1);
       expect(n.pos.z, `${why}: on his ground`).toBeGreaterThanOrEqual(-1e-6);
       expect(up / 60, `${why}: s up there`).toBeLessThan(1.5);
+    }
+  });
+  it('many tops, long and narrow ones too, at every edge of a small court: he always comes down on his own ground', () => {
+    // GUARDS shared/kinematics.ts exitBadness(): `!off` (Sol on bf08b5d8: a wall 20 m long was looked along for 20 m, across the court's far edge)
+    const court = { x0: -12, x1: 12, z0: 0, z1: 3.5 }, bad: string[] = [];
+    let asked = 0;
+    // (`along`: the top's side along the edge, `deep`: across it, `out`: how much of that lies beyond the edge)
+    const sizes: [number, number][] = [[0.6, 0.6], [1.2, 1.2], [3, 0.4], [3, 1.2], [20, 0.4], [20, 1.2], [1.2, 3], [2, 2]];
+    for (const edge of ['z0', 'z1', 'x0', 'x1'] as const) for (const [long, deep] of sizes) for (const out of [0, 0.3, deep / 2]) for (const kind of ['cap', 'trunk'] as const) {
+      const onZ = edge[0] === 'z', along = onZ ? long : Math.min(long, 3), mid = onZ ? 0 : 1.75, low = edge[1] === '0', e = court[edge];
+      const a = low ? e - out : e + out - deep, b = a + deep;
+      const box = onZ ? box3(mid - along / 2, 0, a, mid + along / 2, 1.8, b) : box3(a, 0, mid - along / 2, b, 1.8, mid + along / 2);
+      const post = onZ ? at(11, 0, 1.75) : at(0, 0, 1.75);
+      for (const f of [0, 0.45, -0.45]) for (const g of [0.05, 0.5, 0.95]) {
+        const u = mid + along * f, lo = Math.max(a, onZ ? court.z0 : court.x0) + 0.02, hi = Math.min(b, onZ ? court.z1 : court.x1) - 0.02, v = lo + (hi - lo) * g;
+        const from = onZ ? at(u, 1.81, v) : at(v, 1.81, u);
+        const l: Level = { ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ground: [box3(court.x0, 0, court.z0, court.x1, 0, court.z1)] }] };
+        l.solids = [kind === 'cap' ? { ...solid(box), slideTop: true } : { ...solid(box, 'wood'), tag: 'trunk' }];
+        const w = world([spawn(7801, post, PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0];
+        w.run(0.1);
+        Object.assign(n.pos, from);
+        let down = -1;
+        for (let i = 0; i < 3 * 60 && down < 0; i++) {
+          w.step(emptyInput());
+          if (n.pos.y < 0.1) down = i / 60;
+        }
+        asked++;
+        const inside = n.pos.x >= court.x0 - 1e-6 && n.pos.x <= court.x1 + 1e-6 && n.pos.z >= court.z0 - 1e-6 && n.pos.z <= court.z1 + 1e-6;
+        if (down < 0 || !inside) bad.push(`${kind} ${along} x ${deep} at ${edge}, ${out} beyond it, from ${from.x.toFixed(2)} ${from.z.toFixed(2)}: ${down < 0 ? 'STAYS UP' : 'outside'} at ${n.pos.x.toFixed(2)} ${n.pos.y.toFixed(2)} ${n.pos.z.toFixed(2)}`);
+      }
+    }
+    console.log(`TOPS at an edge: ${asked} asked, ${bad.length} bad`);
+    for (const b of bad.slice(0, 25)) console.log(`TOPS ${b}`);
+    expect(bad.length).toBe(0);
+  }, 120_000);
+  it('a wall 20 m long at the edge of a narrow court, as Sol staged it: he lands within it', () => {
+    const l: Level = { ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ground: [box3(-12, 0, 0, 12, 0, 3.5)] }] };
+    l.solids = [{ ...solid(box3(-10, 0, -0.5, 10, 1.8, 0.7)), slideTop: true }];
+    const w = world([spawn(7801, at(8, 0, 2.5), PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0];
+    w.run(0.1);
+    Object.assign(n.pos, at(0, 1.81, 0.05));
+    w.run(1);
+    expect(n.pos.y).toBeLessThan(0.1);
+    expect(n.pos.z).toBeGreaterThan(0.7);
+    expect(n.pos.z).toBeLessThan(3.5);
+  });
+  it('a top as wide as his piece of ground, every way off across the edge: he is at his post within 1 s', () => {
+    // GUARDS shared/kinematics.ts offTrunkTop(): no shove when the edge blocks every way (`best >= EXIT_WALLED && EXIT_WAY.shut`)
+    for (const kind of ['cap', 'trunk'] as const) for (const x of [-1.5, 0, 0.7]) for (const z of [0.05, 0.4, 0.75]) for (const v of [0, 4]) {
+      const l: Level = { ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ground: [box3(-2, 0, 0, 2, 0, 0.8), box3(6, 0, -3, 12, 0, 3)] }] }, box = box3(-2.5, 0, -0.5, 2.5, 1.8, 1.3);
+      l.solids = [kind === 'cap' ? { ...solid(box), slideTop: true } : { ...solid(box, 'wood'), tag: 'trunk' }];
+      const w = world([spawn(7801, at(9, 0, 0), PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0];
+      w.run(0.1);
+      Object.assign(n.pos, at(x, 1.81, z));
+      Object.assign(n.vel, { x: 0, y: 0, z: -v });
+      w.run(1);
+      expect(Math.hypot(n.pos.x - 9, n.pos.z), `${kind}, from ${x} ${z}, ${v} m/s: m from his post`).toBeLessThan(1);
+      expect(n.pos.y).toBeLessThan(0.1);
     }
   });
   it('on a tree trunk at the edge with walls on the three other sides: no way off at all, and he is at his post within 3 s', () => {
