@@ -10,8 +10,8 @@ import { Heightfield } from '../../core/terrain';
 import type { StretchRecord } from '../stretch';
 
 /** THE FOUR AND THEIR GATE are on the level, and with them the yard's ink cache (stables.ts).
- *  OFF until the ronin, the sorcerer and the return of all four after a death are on main: then this switch turns, and nothing else */
-export const GATEKEEPERS_ON = { on: false };
+ *  ON since the ronin, the sorcerer and the return of all four after a death are on main (map edition 4) */
+export const GATEKEEPERS_ON = { on: true };
 const BY = 'the gatekeepers';
 
 export const GATEKEEPERS = {
