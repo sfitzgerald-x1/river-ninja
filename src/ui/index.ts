@@ -441,7 +441,7 @@ export class InkHud implements Hud {
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
     if (v.dead && !v.run) return defeated(c, width, height, this.run.touch);
-    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch);
+    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch, v.secrets);
     c.save();
     this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {

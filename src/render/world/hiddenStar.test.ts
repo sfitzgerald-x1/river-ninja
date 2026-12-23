@@ -51,6 +51,13 @@ describe('hidden blades',()=>{
     expect(index).toEqual(after);
   });
 
+  it('has nothing to do per frame once the last find is taken, or where there is none',()=>{
+    const {events,art}=build(finds);
+    expect(art.any).toBe(true);
+    for(const f of finds) events.emit('findTaken',f);
+    expect([art.any,build([]).art.any]).toEqual([false,false]);
+  });
+
   it('enlarges only the summer glint from 15 to 35 m without extending its flash duration',()=>{
     const {root,art}=build(finds), camera=new T.PerspectiveCamera();
     for(const [i,{id}] of finds.entries()) {

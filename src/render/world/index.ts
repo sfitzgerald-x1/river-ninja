@@ -426,7 +426,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const fort of level.forts) if (fort.gate) {
       forms.gateOpenings.push(fort.gate);
-      const door = new SwingGate(fort.gate, fort, formMaterial!);
+      const door = new SwingGate(fort.gate, fort, formMaterial!, this.sight);
       this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
     }
@@ -519,7 +519,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.bars?.update(time);
-    this.finds?.update(camera,time);
+    if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
