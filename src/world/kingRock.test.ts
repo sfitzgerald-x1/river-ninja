@@ -178,6 +178,29 @@ describe('the rock north of the Bandit King’s road', () => {
         });
         return out;
       };
+      // (what grows on the raised edge goes up with it: every plant, tree and loose rock there is still there, as far from the ground under it as before)
+      const h0 = new Heightfield(off.terrain), lifted = (x: number, z: number) => onRim(x, z) && hf.height(x, z) - h0.height(x, z) > 0.3 && [0, 1].every((a) => [0, 1].every((b) => {
+        const i = (Math.floor((z - t.originZ) / t.cellSize) + b) * t.cols + Math.floor((x - t.originX) / t.cellSize) + a;
+        return t.heights[i] >= off.terrain.heights[i] - 1e-9; // (no corner of its cell is dug)
+      }));
+      let grown = 0;
+      const plants = new Map(on.decor.map((d) => [d.id, d]));
+      for (const d of off.decor) {
+        if (!lifted(d.pos.x, d.pos.z)) continue;
+        grown++;
+        const n = plants.get(d.id);
+        if (!n || n.pos.x !== d.pos.x || n.pos.z !== d.pos.z) note(`${d.kind} ${d.id} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) is gone from the raised edge`);
+        else if (Math.abs(n.pos.y - hf.height(d.pos.x, d.pos.z) - (d.pos.y - h0.height(d.pos.x, d.pos.z))) > 0.05) note(`${d.kind} ${d.id} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) did not go up with the edge`);
+      }
+      const stands = new Map(on.solids.map((q) => [q.id, q]));
+      for (const q of off.solids) {
+        const [x, z] = [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
+        if (q.tag !== 'trunk' || !lifted(x, z)) continue;
+        grown++;
+        const n = stands.get(q.id);
+        if (!n || Math.abs(n.box.min.y - q.box.min.y - (hf.height(x, z) - h0.height(x, z))) > 0.05) note(`the trunk ${q.id} at (${x.toFixed(1)}, ${z.toFixed(1)}) did not go up with the edge`);
+      }
+      if (seed === 1 && !grown) note('nothing grows on the raised edge: the check looks at nothing');
       for (const q of thin(on)) note(`the rock's edge is too low over the ground beside it: ${q}`);
       if (thin(off).length < 3) note('the control: the old edge is nowhere too low');
       // THE RIDGE IS NO BLADE (relief.journey.test.ts asks it of the whole ground, but at night only). The control: the heights of #615, three blades
@@ -218,7 +241,7 @@ describe('the rock north of the Bandit King’s road', () => {
       // (a start the search drops without a word proves nothing)
       for (const [x, z] of cutStarts(hf)) if (!reached.some((n) => !n.solid && Math.hypot(n.x - x, n.z - z) < 1.5)) note(`the search has no place at its start (${x}, ${z}) on the cut`);
       for (const n of [...there, ...behind, ...onRidge].slice(0, 5)) note(`the search gets to ${show(n)}`);
-      console.log(`KING ROCK seed ${seed}: ${cut} points cut, the nearest place to stand ${nearest.toFixed(1)} m from the parapet, ${limit} samples of the cut within 3° of the walk limit; the seal shut: ${reached.length} places, ${onRidge.length} on the ridge (its points ${crest.map((g) => g.y.toFixed(1)).join(', ')}), ${there.length} on the rock (${rock.length} places), ${behind.length} past the seal`);
+      console.log(`KING ROCK seed ${seed}: ${cut} points moved, ${grown} plants and trunks lifted with the edge, the nearest place to stand ${nearest.toFixed(1)} m from the parapet, ${limit} samples of the cut within 3° of the walk limit; the seal shut: ${reached.length} places, ${onRidge.length} on the ridge (its points ${crest.map((g) => g.y.toFixed(1)).join(', ')}), ${there.length} on the rock (${rock.length} places), ${behind.length} past the seal`);
       expect(bad).toEqual([]);
     }, 1_200_000);
 

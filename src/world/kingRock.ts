@@ -28,7 +28,7 @@ export const KING_ROCK = {
    *  bandit, who only stands there, the player's feet come 6.8 m up, off one he can launch 7.3; 3.6 m is the least beside a way past a living boss (the Mechanics
    *  Lead, 2026-12-23).
    *  `low`: what counts as low ground. The box ends before the pillar and the stairs in the west. Only ever higher */
-  rim: { x0: -30, x1: -6, z0: -106, z1: -70, over: 10.9, low: 10.5 },
+  rim: { x0: -30, x1: -6, z0: -106, z1: -70, over: 10.4, low: 10.5 },
   /** higher than this is rock */
   rock: 12,
   /** the new ground: the road's (6.0) and a little more, rising towards the new face */
@@ -44,6 +44,32 @@ const rough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.71 + z * 0.37
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>) => { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] };
 /** The last build's edit (for the tests). */
 export const KING_ROCK_LAST: { cells: number; points: number[]; cleared: ReturnType<ClearEdited> | null } = { cells: 0, points: [], cleared: null };
+
+/** The rim, after the cut has cleared its own cells: the rock's edge goes up, and what grows on it goes up with it, or it would stand bare. */
+function raiseRim(b: LevelBuilder, points: number[]): void {
+  const { rim, rock } = KING_ROCK, t = b.terrain, cs = t.cellSize, up = new Map<number, number>();
+  for (let z = rim.z0; z <= rim.z1; z += cs)
+    for (let x = rim.x0; x <= rim.x1; x += cs) {
+      const i = Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs), want = kingRockRim(t, i);
+      if (t.heights[i] <= rock || want <= t.heights[i] + 0.05) continue;
+      up.set(i, want - t.heights[i]);
+      t.heights[i] = want;
+      if (!points.includes(i)) points.push(i);
+    }
+  // (by how much the ground rose at a place)
+  const rose = (x: number, z: number) => {
+    const u = (x - t.originX) / cs, v = (z - t.originZ) / cs, c = Math.floor(u), r = Math.floor(v), [fx, fz] = [u - c, v - r];
+    const at = (dc: number, dr: number) => up.get((r + dr) * t.cols + c + dc) ?? 0;
+    return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fz) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fz;
+  };
+  for (const d of b.decor) d.pos.y += rose(d.pos.x, d.pos.z);
+  for (const s of b.solids) {
+    if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) continue;
+    const dy = rose((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2);
+    s.box.min.y += dy;
+    s.box.max.y += dy;
+  }
+}
 
 /** How high the rock at a vertex has to stand over the low ground beside it (the eight around it); -Infinity where there is none. */
 export function kingRockRim(t: { cols: number; heights: ArrayLike<number> }, i: number): number {
@@ -86,18 +112,9 @@ export function applyKingRock(b: LevelBuilder, king: boolean, clear: ClearEdited
     changed[i] = 1;
     points.push(i);
   }
-  const { rim } = KING_ROCK;
-  for (let z = rim.z0; z <= rim.z1; z += cs)
-    for (let x = rim.x0; x <= rim.x1; x += cs) {
-      const i = at(x, z);
-      if (t.heights[i] <= rock) continue;
-      const want = kingRockRim(t, i);
-      if (want <= t.heights[i] + 0.05) continue;
-      t.heights[i] = want;
-      changed[i] = 1;
-      if (!points.includes(i)) points.push(i);
-    }
-  Object.assign(KING_ROCK_LAST, { cells: points.length, points, cleared: clear(b, changed, before) });
+  const cleared = clear(b, changed, before);
+  raiseRim(b, points);
+  Object.assign(KING_ROCK_LAST, { cells: points.length, points, cleared });
   return points.length;
 }
 
