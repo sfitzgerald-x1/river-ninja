@@ -391,7 +391,7 @@ for (const [name, level, o, answers] of [
   ['swimming, in water 1 m deep', WATER(1), { him: at(0, 0, 42), me: at(0, -0.2, 28), holds: 0.4 }, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
   ['on a floor of planks', FLOOR, {}, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
   ['on steps of stone', STEPS, {}, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
-  ['right under him', () => flat(), { under: true, holds: 0.47 }, ['stands', 'rolls aside', 'rolls back']],
+  ['right under him', () => flat(), { under: true, holds: 0.47 }, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
 ] as [string, () => Level, Parameters<typeof faces>[3], Answer[]][])
   it(`${name}: every bolt is marked where it comes down, nothing burns where the mark says so, and a clean dodge is never hit`, () => {
     for (const answer of answers) {
@@ -409,17 +409,20 @@ for (const [name, level, o, answers] of [
 /** m outside its own mark, disc and streak, that he stood when that bolt hit him; Infinity: it had none. */
 const outside = (t: Logged | null, p: Vec3): number => {
   if (!t) return Infinity;
-  const [a, b] = [centre(t), t.p.b as Vec3 | undefined];
-  const disc = distXZ(a, p) - (t.p.radius as number);
+  const [q, b] = [centre(t), t.p.b as Vec3 | undefined];
+  const disc = distXZ(q, p) - (t.p.radius as number);
   if (!b) return disc;
-  const [dx, dz] = [a.x - b.x, a.z - b.z];
-  const k = Math.min(1, Math.max(0, ((p.x - b.x) * dx + (p.z - b.z) * dz) / (dx * dx + dz * dz)));
-  return Math.min(disc, Math.hypot(p.x - b.x - k * dx, p.z - b.z - k * dz) - (t.p.halfWidth as number));
+  // (the streak has square ends: before its beginning there are no flames)
+  const l = distXZ(q, b);
+  const [ux, uz] = [(q.x - b.x) / l, (q.z - b.z) / l];
+  const along = (p.x - b.x) * ux + (p.z - b.z) * uz;
+  const [ahead, aside] = [Math.max(-along, along - l), Math.abs((p.x - b.x) * uz - (p.z - b.z) * ux) - (t.p.halfWidth as number)];
+  return Math.min(disc, ahead <= 0 && aside <= 0 ? Math.max(ahead, aside) : Math.hypot(Math.max(0, ahead), Math.max(0, aside)));
 };
 /** A wall 6 m high, 5 m behind him (nearer, it pushes his camera in, and he who is not whole in the picture casts no fan); and a terrace whose edge is 2 m behind him, 4 m over the ground below, a wall 5 m beyond it. */
 const BEFORE_A_WALL = (): Level => flat({ solids: [solid(box3(-40, 0, -18, 40, 6, -16))] });
 const ON_A_TERRACE = (): Level => flat({ height: (_x, z) => (z < -13 ? -4 : 0), solids: [solid(box3(-40, -4, -20, 40, 8, -18))] });
-it('no bolt goes without a mark, and each that hits him hits him inside its disc or its streak: on open ground, before a wall, on a terrace', () => {
+it('no bolt that can touch who stands goes without a mark, and each that hits him hits him inside its disc or its streak: on open ground, before a wall, on a terrace', () => {
   for (const [name, level] of [['open ground', () => flat()], ['a wall behind him', BEFORE_A_WALL], ['a terrace, a wall beyond it', ON_A_TERRACE]] as [string, () => Level][])
     for (const way of ['stands', 'goes round him', 'runs straight away'] as const) {
       let [fans, thrown, bare, hits, disc, streak, longest] = [0, 0, 0, 0, 0, 0, 0];
@@ -453,7 +456,8 @@ it('no bolt goes without a mark, and each that hits him hits him inside its disc
       }
       console.log(`[slant] ${name}, ${way}: ${fans} fans, ${thrown} bolts, ${bare} without a mark; ${hits} hits, ${disc} of them outside the disc, ${streak} outside disc and streak; the longest streak ${longest.toFixed(1)} m`);
       expect(fans).toBeGreaterThanOrEqual(20);
-      expect(bare).toBe(0);
+      // (past the terrace's edge a bolt may end high on the wall and touch nobody who stands: it has no mark, and `streak` counts it if it hits)
+      if (!name.startsWith('a terrace')) expect(bare).toBe(0);
       expect(streak).toBe(0);
       // (a runner is behind the wall's foot or over the edge before a bolt is there; everywhere else the row must have seen hits)
       if (way !== 'runs straight away' || name === 'open ground') expect(hits).toBeGreaterThan(0.6 * fans);

@@ -9,7 +9,8 @@ import { FIXED_DT } from '../../core/contract';
 import type { Action, Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { SORCERER } from '../../mechanics/sorcerer/spells';
-import { box3, type Vec3 } from '../../core/math';
+import { box3, distXZ, Rng, type Vec3 } from '../../core/math';
+import { bodyBox } from '../../core/physics';
 import { arena, at, flat, solid, spawn } from '../../mechanics/sorcerer/testkit';
 import { fireField } from '../../mechanics/shared/fire';
 import { InkVfx } from '../../render/vfx';
@@ -61,6 +62,20 @@ function effects() {
         if (p.z < 1 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1) n++;
       }
       return n;
+    },
+    /** where each small flame stands now */
+    beads(): Vec3[] {
+      const stamps = scene.getObjectByName('Ink stamps') as T.InstancedMesh;
+      const tile = stamps.geometry.getAttribute('params');
+      const c = stamps.instanceColor!;
+      const out: Vec3[] = [];
+      for (let i = 0; i < stamps.count; i++) {
+        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => Math.abs(c.getX(i) - f.r) + Math.abs(c.getY(i) - f.g) + Math.abs(c.getZ(i) - f.b) < 1e-4)) continue;
+        stamps.getMatrixAt(i, m);
+        const p = new T.Vector3().setFromMatrixPosition(m);
+        out.push({ x: p.x, y: p.y, z: p.z });
+      }
+      return out;
     },
     /** the flames of burning ground there */
     burning(x: number, z: number, r: number): number {
@@ -265,4 +280,133 @@ it('who is hit had seen the mark of that bolt for half a second: on open ground,
       expect(seen.length).toBeGreaterThan(0.6 * thrown);
       expect(ts.filter((t) => t < 0.5)).toHaveLength(0);
     }
+});
+
+// FLAME AND HIT ARE ONE (the user: "no flame means it is safe", both ways round; the lead: one rule for what is drawn and what harms). The drawing and
+// the mechanics each ask it with their own code, so they are held against each other here, on every kind of ground.
+type Mark = { a: Vec3; radius: number; b?: Vec3; halfWidth?: number };
+/** m from `p` to the edge of what is drawn of this mark, its disc or its streak with square ends (below 0: within it). */
+const outside = (t: Mark, p: Vec3): number => {
+  const disc = distXZ(t.a, p) - t.radius;
+  if (!t.b) return disc;
+  const l = distXZ(t.a, t.b);
+  const [ux, uz] = [(t.a.x - t.b.x) / l, (t.a.z - t.b.z) / l];
+  const along = (p.x - t.b.x) * ux + (p.z - t.b.z) * uz;
+  const [ahead, aside] = [Math.max(-along, along - l), Math.abs((p.x - t.b.x) * uz - (p.z - t.b.z) * ux) - t.halfWidth!];
+  return Math.min(disc, ahead <= 0 && aside <= 0 ? Math.max(ahead, aside) : Math.hypot(Math.max(0, ahead), Math.max(0, aside)));
+};
+const WOOD = { material: 'wood' } as const;
+const GROUNDS: [string, () => Level][] = [
+  ['open ground', () => flat()],
+  ['a slope of 1 in 4', () => flat({ height: (_x, z) => Math.min(0, z + 4) * -0.25 })],
+  ['a stair up', () => flat({ solids: Array.from({ length: 8 }, (_, k) => solid(box3(-40, 0, k === 7 ? -40 : -7 - k, 40, 0.3 * (k + 1), -6 - k))) })],
+  ['a deck of 1.2 m beside it', () => flat({ solids: [solid(box3(0.4, 0, -20, 12, 1.2, -2), WOOD)] })],
+  ['a deck of 2.5 m beside it', () => flat({ solids: [solid(box3(0.4, 0, -20, 12, 2.5, -2), WOOD)] })],
+  ['a thin wall beside it', () => flat({ solids: [solid(box3(0.4, 0, -20, 0.5, 4, -2))] })],
+  ['a wall behind him', () => flat({ solids: [solid(box3(-40, 0, -14.5, 40, 8, -13.5))] })],
+  ['a drop of 1.35 m', () => flat({ height: (_x, z) => (z < -10 ? -1.35 : 0) })],
+  ['a drop of 4 m', () => flat({ height: (_x, z) => (z < -10 ? -4 : 0) })],
+  ['a river bank', () => flat({ height: (_x, z) => (z < -10 ? -0.8 : 0), extra: { rivers: [{ points: [{ x: -80, y: -20 }, { x: 80, y: -20 }], widths: [20, 20], surfaceY: [-0.2, -0.2], flow: 0 }] as never } })],
+];
+it('where a small flame stands who stands there is harmed, and who is hit has a small flame at his feet, on every kind of ground', { timeout: 900_000 }, () => {
+  const all = Number((globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.MARKS_TRIES ?? 24);
+  for (const [name, level] of GROUNDS) {
+    const rng = new Rng(83);
+    let [stood, moved, hits, out, far] = [0, 0, 0, 0, -Infinity];
+    const gaps: number[] = [];
+    const spared: string[] = [];
+    const bare: string[] = [];
+    for (let k = 0; stood + moved < 2 * all && k < 6 * all; k++) {
+      const w = arena([spawn(301, at(0, 0, 0), Math.PI)], at((k % 5) * 0.3 - 1.2, 0, -8 - (k % 5)), { level: level(), yaw: 0, maxHp: 500 });
+      const ph = w.sim.physics;
+      const ground = (x: number, z: number, y: number) => Math.max(ph.groundHeight(x, z, y).y, ph.waterAt(x, z)?.surfaceY ?? -Infinity);
+      w.player.pos.y = ground(w.player.pos.x, w.player.pos.z, 10);
+      const s = w.sorcerers[0];
+      const fx = effects();
+      fx.vfx.attach(w.sim.events);
+      fx.vfx.init(fx.scene, fx.camera);
+      fx.vfx.setLevel(w.level);
+      fx.vfx.setPhysics(ph);
+      fx.vfx.setGroundSampler(((x: number, z: number, y: number) => ({ y: ph.groundHeight(x, z, y + 0.5).y, normal: { x: 0, y: 1, z: 0 } })) as never);
+      const draw = () => {
+        const [c, f] = [w.rig.position, w.rig.forward()];
+        fx.camera.position.set(c.x, c.y, c.z);
+        fx.camera.lookAt(c.x + f.x, c.y + f.y, c.z + f.z);
+        fx.camera.updateMatrixWorld(true);
+        fx.vfx.update(FIXED_DT, w.sim.actors.map((q) => q.view()), w.sim.time, w.sim.projectiles.map((p) => p.view()), fireField(ph).views());
+      };
+      const yaw = () => Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z);
+      const mine = new Set<number>();
+      const marks = () => w.events('groundTell', (e) => e.ownerId === 301 && e.kind === 'fireDisc').map((e) => e.p as unknown as Mark);
+      let beads: Vec3[] = [];
+      let [harmed, fresh] = [false, true];
+      w.sim.events.on('throw', (e) => void (e.kind === 'fireBolt' && mine.add(e.projectileId)));
+      w.sim.events.on('hit', (e) => void (e.targetId === w.player.id && e.attackerId === 301 && (harmed = true)));
+      const stands = k % 2 === 0;
+      w.sim.events.on('projectileImpact', (e) => {
+        if (stands || !e.onEntity || !mine.has(e.projectileId)) return;
+        if (e.harmless) return void out++;
+        hits++;
+        const p = w.player.pos;
+        const y = ground(p.x, p.z, p.y + 0.1);
+        // (to the edge of what is drawn; and a flame does stand there, on his own ground: they are strewn, not laid side by side)
+        const near = Math.min(...beads.filter((b) => Math.abs(b.y - y) < 0.6).map((b) => distXZ(b, p)));
+        const edge = Math.min(...marks().map((q) => outside(q, p)));
+        far = Math.max(far, edge);
+        if (edge > 0.251 || near > 1) bare.push(`${edge.toFixed(2)} m outside, the nearest flame ${near.toFixed(2)} m off, he at ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`);
+      });
+      w.step();
+      w.alertAll();
+      if (!w.run(20, () => scriptedInput([], [], [], yaw()), () => ((s.debug().act === 'charge' || s.stats.casts.fan > 0) && draw(), s.stats.casts.fan === 1))) continue;
+      const left = w.sim.time;
+      w.run(0.05, () => scriptedInput([], [], [], yaw()), () => (draw(), false));
+      beads = fx.beads();
+      if (!beads.length) continue;
+      // how far from the next flame can he be within a streak? (on open ground, where all of it is drawn)
+      if (name === 'open ground') for (const q of marks()) if (q.b) for (let i = 0; i < 40; i++) {
+        const l = distXZ(q.a, q.b);
+        const [u, v] = [rng.next(), (rng.next() * 2 - 1) * q.halfWidth!];
+        const c = { x: q.b.x + (q.a.x - q.b.x) * u + ((q.a.z - q.b.z) / l) * v, y: 0, z: q.b.z + (q.a.z - q.b.z) * u - ((q.a.x - q.b.x) / l) * v };
+        gaps.push(Math.min(...beads.map((b) => distXZ(b, c))));
+      }
+      const mid = beads[Math.floor(rng.next() * beads.length)];
+      const free = (q: Vec3) => ph.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.4, z: q.z }, radius: 0.35, height: 1.3 }));
+      let q: Vec3 | null = null;
+      for (let i = 0; i < 20 && !q; i++) {
+        const [a, d] = [rng.next() * Math.PI * 2, stands ? 0 : (k % 4 === 1 ? 3 : 1.1) * Math.sqrt(rng.next())];
+        const [x, z] = [mid.x + Math.sin(a) * d, mid.z + Math.cos(a) * d];
+        const c = { x, y: ph.groundHeight(x, z, stands ? mid.y + 0.3 : 6).y, z };
+        if (free(c)) q = c;
+        if (stands) break;
+      }
+      if (!q) continue; // (a flame so near a wall that nobody fits there)
+      Object.assign(w.player.pos, q);
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      harmed = false;
+      if (stands) {
+        stood++;
+        w.run(2.6, () => scriptedInput([], [], [], yaw()), () => harmed);
+        if (!harmed) spared.push(`${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)}`);
+        continue;
+      }
+      moved++;
+      // (one in three stands still there, near a flame or on something beside it)
+      const [way, runs, jumpAt] = [rng.next() * Math.PI * 2, rng.chance(0.5), rng.chance(1 / 3) ? Infinity : left + 0.1 + rng.next()];
+      w.run(2, () => {
+        const go = fresh && w.sim.time >= jumpAt;
+        if (go) fresh = false;
+        return scriptedInput([...(runs && jumpAt < Infinity ? (['forward'] as Action[]) : []), ...(fresh ? [] : (['jump'] as Action[]))], go ? ['jump'] : [], [], way);
+      }, () => (draw(), (beads = ((n) => (n.length ? n : beads))(fx.beads())), false));
+    }
+    console.log(`[both] ${name}: ${stood} stood at a flame, spared ${spared.length}${spared.length ? ' (' + spared.slice(0, 6).join('; ') + ')' : ''}; ${moved} moved about and jumped, ${hits} hits, his feet at most ${far.toFixed(2)} m outside the edge of what is drawn${bare.length ? ', BARE ' + bare.slice(0, 5).join('; ') : ''}; ${out} bolts went out on him`);
+    // (on a stair a bolt may meet the edge of a step a hand's breadth before him: at most one in fifty, the lead's bar)
+    expect.soft(spared.length).toBeLessThanOrEqual(name === 'a stair up' ? Math.ceil(0.02 * stood) : 0);
+    expect.soft(bare).toEqual([]);
+    if (gaps.length) {
+      gaps.sort((x, y) => x - y);
+      console.log(`[gaps] within a streak the next small flame is ${gaps[gaps.length >> 1].toFixed(2)} m away at the median, ${gaps[Math.floor(gaps.length * 0.95)].toFixed(2)} m for one place in twenty, ${gaps[gaps.length - 1].toFixed(2)} m at most (${gaps.length} places)`);
+    }
+    expect.soft(stood).toBeGreaterThan(0.6 * all);
+    expect.soft(moved).toBeGreaterThan(0.6 * all);
+  }
 });

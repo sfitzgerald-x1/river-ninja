@@ -1906,9 +1906,10 @@ export interface GameEvents {
    *  on the retirement tick, after any damage checks and application on that tick, including if stopped early.
    *  Never cancel a lit lane. Light only on `groundTellLit` and draw it lit through the frame carrying
    *  `groundTellEnd`, then drop it. Gameplay never reads the tell.
-   *  'fireDisc' is a spot that WILL burn: the landing point of a thrown fire (a caster's fire bolts). Publish it on the
+   *  'fireDisc' is the landing point of a thrown fire (a caster's fire bolts): a spot that WILL burn, or, with
+   *  `burns: false`, one where it comes down and hits but sets nothing alight (see there). Publish it on the
    *  tick its point is fixed, at the latest on the tick of the throw, one per bolt: `a` = the centre of the burning
-   *  ground on its floor, `radius` = exactly the radius it will burn with, `dangerStart` = `duration` = seconds from cast
+   *  ground on its floor, `radius` = exactly the radius it will burn with (`burns: false`: as far as it hits who stands there), `dangerStart` = `duration` = seconds from cast
    *  to the scheduled landing, `startTime`, a `tellId` of its own and `litEvent: true`; `hurtHeight` and `reach` (as for
    *  'fireRing') only where the burning ground itself has them. On the tick the ground there is lit, emit
    *  `groundTellLit`, then `fireZone`, then `groundTellEnd`: from there on the burning patch is drawn, not the tell. If
@@ -1917,7 +1918,11 @@ export interface GameEvents {
    *  FIRE FOOTPRINTS (fireLine / fireRing / fireDisc / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
-   *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
+   *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. For a 'fireDisc' this
+   *  is the FIRE on the ground. The thrown fire itself is a projectile and meets a body: it may harm one whose feet are
+   *  up to 0.25 m outside the published disc and streak (his body still stands in the flames), once they have been shown for
+   *  0.5 s, where it flies low enough to touch who stands on the ground under him, with no wall between. Anybody else it
+   *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -1979,12 +1984,13 @@ export interface GameEvents {
     hurtHeight?: number;
     /** 'fireDisc' only. false: the thrown fire comes down and hits here, but sets nothing alight (water, a wooden or stone floor,
      *  beside a shrine, right under the caster). Marked like any other; on water `a` lies on the surface. On the tick it lands emit
-     *  `groundTellLit`, then `groundTellEnd`, and no `fireZone`. Absent = the ground burns afterwards, as before. */
-    burns?: false;
-    /** 'fireDisc' with `b` and `halfWidth`: THE STREAK. A thrown fire comes in at a slant and hits who stands under its last metres before it is
-     *  down: from `b`, on the ground (or the surface) under the place from which on it flies no higher than a standing body, to `a`, `halfWidth`
+     *  `groundTellLit`, then `groundTellEnd`, and no `fireZone`. Absent = the ground burns afterwards, as before.
+     *
+     *  THE STREAK (`b` and `halfWidth` on a 'fireDisc'): A thrown fire comes in at a slant and hits who stands under its last metres before it is
+     *  down: from `b`, on the ground (or the surface) under the place from which on it can touch a standing body, to `a`, `halfWidth`
      *  metres to each side. Shown with the disc, by the same small flames, from the throw on, and gone when the tell is settled: only the disc
      *  itself burns afterwards, if `burns` allows it. Both absent = it comes down steeply enough for the disc to cover it. */
+    burns?: false;
     /** ANNOUNCED lighting. Set `litEvent: true` only on a tell that includes both `tellId` and `dangerStart`. The owner
      *  must emit exactly one settlement event for the same (`ownerId`, `tellId`): on the simulation tick it admits the
      *  attack and the shape can first hurt, it marks the tell settled and emits `groundTellLit` BEFORE applying any

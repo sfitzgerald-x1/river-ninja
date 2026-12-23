@@ -6,6 +6,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, distXZ, Rng } from '../../core/math';
+import { SORCERER } from './spells';
 import { arena, at, flat, solid, spawn, type Arena, type Logged } from './testkit';
 
 const HIM = 301;
@@ -22,9 +23,12 @@ const outside = (t: Logged | null, p: Vec3): number => {
   const [a, b] = [centre(t), t.p.b as Vec3 | undefined];
   const disc = distXZ(a, p) - (t.p.radius as number);
   if (!b) return disc;
-  const [dx, dz] = [a.x - b.x, a.z - b.z];
-  const k = Math.min(1, Math.max(0, ((p.x - b.x) * dx + (p.z - b.z) * dz) / (dx * dx + dz * dz)));
-  return Math.min(disc, Math.hypot(p.x - b.x - k * dx, p.z - b.z - k * dz) - (t.p.halfWidth as number));
+  // (the streak has square ends: before its beginning there are no flames)
+  const l = distXZ(a, b);
+  const [ux, uz] = [(a.x - b.x) / l, (a.z - b.z) / l];
+  const along = (p.x - b.x) * ux + (p.z - b.z) * uz;
+  const [ahead, aside] = [Math.max(-along, along - l), Math.abs((p.x - b.x) * uz - (p.z - b.z) * ux) - (t.p.halfWidth as number)];
+  return Math.min(disc, ahead <= 0 && aside <= 0 ? Math.max(ahead, aside) : Math.hypot(Math.max(0, ahead), Math.max(0, aside)));
 };
 
 const clear = (tells: Logged[], p: Vec3) => Math.min(...tells.map((t) => outside(t, p)));
@@ -95,18 +99,20 @@ it('who jumps outside every mark while a fan is in the air is not hit, right und
   expect(flares).toBeGreaterThan(0.1 * TRIES); // (and bolts do meet him there)
 });
 
+const WALL = (): Level => flat({ solids: [solid(box3(-40, 0, -14, 40, 8, -13))] });
 const PLANKS = (): Level => flat({ height: () => -0.25, solids: [solid(box3(-60, -0.25, -60, 60, 0, 60), { material: 'wood' })] });
 it('who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there', { timeout: 300_000 }, () => {
-  for (const [floor, level] of [['ground that burns', () => flat()], ['planks', PLANKS]] as [string, () => Level][]) {
+  for (const [floor, level] of [['ground that burns', () => flat()], ['planks', PLANKS], ['a wall behind him', WALL], ['crouching', () => flat()], ['rolling', () => flat()]] as [string, () => Level][]) {
     const r = { n: 0, rim: 0, spared: [] as string[] };
     const rng = new Rng(78);
-    for (let k = 0; r.n < 2 * TRIES && k < 6 * TRIES; k++) {
+    for (let k = 0; r.n < 2 * TRIES && k < 12 * TRIES; k++) {
       const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at(((k % 5) - 2) * 1.5, 0, -8 - (k % 5)), { level: level(), yaw: 0, maxHp: 500 });
       w.step();
       w.alertAll();
       const s = w.sorcerers[0];
-      if (!w.run(20, () => facing(w), () => discs(w).length === 3 && s.stats.casts.fan === 1)) continue;
+      if (!w.run(20, () => facing(w), () => s.stats.casts.fan === 1)) continue;
       const t = discs(w)[k % 3];
+      if (!t) continue; // (that bolt has no mark)
       const [a, b] = [centre(t), (t.p.b as Vec3 | undefined) ?? centre(t)];
       const l = distXZ(a, b) || 1;
       const [ux, uz] = [(a.x - b.x) / l, (a.z - b.z) / l];
@@ -114,18 +120,91 @@ it('who stands anywhere in a flame, on ground that burns or on planks, is hit by
       const inDisc = k % 2 === 0 || !t.p.b;
       const [turn, d] = [rng.next() * Math.PI * 2, (t.p.radius as number) * Math.sqrt(rng.next())];
       const [along, off] = inDisc ? [l + Math.cos(turn) * d, Math.sin(turn) * d] : [rng.next() * l, (rng.next() * 2 - 1) * (t.p.halfWidth as number)];
-      Object.assign(w.player.pos, { x: b.x + ux * along - uz * off, y: a.y, z: b.z + uz * along + ux * off });
+      const q = { x: b.x + ux * along - uz * off, y: a.y, z: b.z + uz * along + ux * off };
+      if (level === WALL && q.z < -12.6) continue; // (he does not fit in there)
+      q.y = w.sim.physics.groundHeight(q.x, q.z, q.y + 3).y;
+      Object.assign(w.player.pos, q);
       Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
       let harmed = false;
       w.sim.events.on('hit', (e) => void (e.targetId === w.player.id && e.attackerId === HIM && (harmed = true)));
       const until = t.time + (t.p.dangerStart as number) + 0.55;
-      w.run(3, () => facing(w), () => harmed || w.sim.time > until);
+      // (crouching or rolling as it comes he may be passed over, or not be touched: a dodge, only printed)
+      const rollAt = t.time + (t.p.dangerStart as number) - 0.1 - 0.3 * rng.next();
+      let rolled = false;
+      w.run(3, () => {
+        const yaw = Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z);
+        if (floor === 'crouching') return scriptedInput(['sneak'], [], [], yaw);
+        if (floor !== 'rolling' || rolled || w.sim.time < rollAt) return facing(w);
+        rolled = true;
+        return scriptedInput(['left'], ['dodge'], [], yaw);
+      }, () => harmed || w.sim.time > until);
       r.n++;
       if (inDisc && d > 0.45) r.rim++;
       if (!harmed) r.spared.push(`${(along - l).toFixed(2)} past the place, ${off.toFixed(2)} aside${inDisc ? ' (disc)' : ''}`);
     }
     console.log(`[in] ${floor}: ${r.n} stood in a flame, ${r.rim} of them in a disc's rim; spared ${r.spared.length}${r.spared.length ? ': ' + r.spared.slice(0, 12).join('; ') : ''}`);
     expect(r.n).toBeGreaterThan(1.8 * TRIES);
-    expect(r.spared.length).toBeLessThanOrEqual(0.02 * r.n);
+    // (the lead's bar: 49 of 50; at the very edge of a streak's beginning a bolt may miss him by a hand)
+    if (floor !== 'crouching' && floor !== 'rolling') expect(r.spared.length).toBeLessThanOrEqual(0.02 * r.n);
   }
+});
+
+/** One fan thrown by him 0 to 3 m from over the player, who jumps at him up to 0.4 s after it left, or stands; on the ground, or on a block of `floor` m
+ *  beside which he hangs. How long had the flames stood when a bolt hit him? */
+function under(jumps: boolean, floor: number, tries: number) {
+  const r = { n: 0, hits: 0, flares: 0, ages: [] as number[] };
+  const rng = new Rng(79);
+  for (let k = 0; r.n < tries && k < tries * 3; k++) {
+    const level = flat(floor ? { solids: [solid(box3(-3, 0, -14, 3, floor, -7))] } : {});
+    const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at((k % 5) - 2, floor, -8 - (k % 5)), { level, yaw: 0, maxHp: 500 });
+    w.step();
+    w.alertAll();
+    const s = w.sorcerers[0];
+    const [turn, d] = [rng.next() * Math.PI * 2, 3 * rng.next()];
+    // (from 0.12 s before it leaves on: over his head, or beside the block, so that the fan is thrown from there)
+    const over = floor ? { x: (rng.chance(0.5) ? 1 : -1) * (3.4 + rng.next()), z: w.player.pos.z } : { x: w.player.pos.x + Math.sin(turn) * d, z: w.player.pos.z + Math.cos(turn) * d };
+    if (!w.run(20, () => facing(w), () => {
+      const q = s.debug();
+      if (q.act === 'charge' && q.spell === 'fan' && q.actT > SORCERER.charge - 0.12) {
+        if (floor) Object.assign(w.player.pos, { x: Math.sign(over.x) * 2.5, y: floor });
+        Object.assign(s.pos, over);
+      }
+      return s.stats.casts.fan === 1;
+    })) continue;
+    const left = discs(w)[0]?.time ?? NaN; // (the step in which the flames appear)
+    const jumpAt = left + rng.next() * 0.4;
+    let hit = NaN;
+    const known = his(w);
+    w.sim.events.on('projectileImpact', (e) => {
+      if (!e.onEntity || !known.has(e.projectileId)) return;
+      if (e.harmless) r.flares++;
+      else if (Number.isNaN(hit)) hit = w.sim.time - left;
+    });
+    let was = false;
+    w.run(2, () => {
+      const go = jumps && !was && w.sim.time >= jumpAt;
+      was ||= go;
+      return was ? scriptedInput(['jump'], go ? ['jump'] : [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z)) : facing(w);
+    }, () => flying(w).length === 0);
+    r.n++;
+    if (!Number.isNaN(hit)) r.hits++, r.ages.push(hit);
+  }
+  r.ages.sort((x, y) => x - y);
+  return r;
+}
+it('nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit', { timeout: 300_000 }, () => {
+  const P = SORCERER.patch as { stood: number };
+  const kept: number = P.stood;
+  for (const stood of env.MARKS_TRIES ? [0, 0.5, 0.6, 0.7] : [kept]) {
+    P.stood = stood;
+    for (const [how, jumps, floor] of [['jumps', true, 0], ['stands', false, 0], ['stands on a block of 1.8 m', false, 1.8]] as [string, boolean, number][]) {
+      const r = under(jumps, floor, TRIES);
+      console.log(`[early] flames must stand ${stood} s; 0 to 3 m from under him, ${how}: hit ${r.hits} of ${r.n}, the earliest ${r.ages[0]?.toFixed(2)} s after they appeared, one in ten before ${r.ages[Math.floor(r.ages.length / 10)]?.toFixed(2)} s; ${r.flares} bolts went out on him`);
+      if (stood !== kept) continue;
+      expect(r.n).toBeGreaterThan(0.6 * TRIES);
+      expect(r.ages.filter((x) => x < 0.5 - 1e-6)).toEqual([]);
+      if (!jumps && !floor) expect(r.hits).toBeGreaterThan(0.9 * r.n);
+    }
+  }
+  P.stood = kept;
 });
