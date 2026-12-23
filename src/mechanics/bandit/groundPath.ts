@@ -16,7 +16,7 @@
 // shares GRID.stepWork units of work per sim step (a new cell 1 — ≈ 25 µs on a hard one — a new passage probe
 // GRID.edgeWork, an expansion GRID.expandWork); a query that runs out returns PENDING and keeps its search, and the same
 // query next step (the same goal cell, a start within 3 m) resumes it — no route costs a frame more than the budget.
-import type { Level, Solid } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
@@ -40,6 +40,7 @@ export const GRID = {
   maxExcluded: 8, // route legs one planner keeps excluded at once (the oldest dropped)
   staleAfter: 1, // s: an open search or a waiting request nobody asked for this long is dropped
   stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld
+  footWork: 40, // …and for a second look at his real footing (`footing`), apart from them
   // …and the new cells a step that the GENTLE planners (the camp bandits' questions) may open, all of a world together. A new cell
   // costs ≈ 0.12 ms among a camp's solids (GitHub's machine, six awake at the sakura watchtower), so ≈ 1.8 ms: stepWork alone
   // never bound them (45 cells and 5 ms in one step)
@@ -67,6 +68,8 @@ interface Cell {
   ok: boolean;
   /** Its floor is a SOLID's top (a deck, a platform, a step), not the terrain: a rise onto or off it is a riser. */
   top?: boolean;
+  /** He has room here only from where his feet really stand (`footing`). */
+  foot?: boolean;
 }
 /** Offsets (m) tried inside a cell whose centre does not hold the body, nearest first: a 2 m corridor for a 1.6 m body
  *  leaves a 0.4 m band of centres, so the 0.375 m spacing always finds one (measured: every offset routes). */
@@ -86,7 +89,7 @@ class Store {
   readonly y: Float32Array;
   /** index into OFFSETS of the cell's point */
   readonly off: Uint8Array;
-  /** 0 not sampled, 1 no way, 2 the body stands */
+  /** 0 not sampled, 1 no way, 2 the body stands, 3 it stands only from where its feet really are (`footing`) */
   readonly state: Uint8Array;
   /** 1: the floor is a solid's top */
   readonly top: Uint8Array;
@@ -126,11 +129,13 @@ class Store {
 }
 const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
 /** The shared per-step sampling budget of a PhysicsWorld: time of the step, units spent, new cells opened by gentle planners. */
-const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number; asked: number }>();
+const budgets = new WeakMap<object, { t: number; spent: number; asked: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
 /** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
  *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
 const BODY_STEP_EPS = 0.001;
+/** Rise per metre of the steepest ground a body walks (MAX_WALK_SLOPE_DEG). */
+const STEEPEST = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** Neighbour directions (di, dj) and the opposite of each. */
 const DIRS: [number, number][] = [
   [1, 0],
@@ -176,6 +181,10 @@ export class GroundPlanner {
     this.waiting.clear();
     return true;
   }
+  /** Is any leg excluded at `now`? (Then a "no way" of a query that honours them proves nothing.) */
+  excluding(now: number): boolean {
+    return this.excluded.some((e) => e.until > now);
+  }
   /** Every excluded leg is open again (a reset fight). */
   clearExcluded(): void {
     if (!this.excluded.length) return;
@@ -204,10 +213,16 @@ export class GroundPlanner {
     private readonly maxWade: number = Infinity,
     /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
     private readonly deck: number = GRID.deckAbove,
+    /** ONLY ADDS PLACES: where he has no room from the ground under his middle, look again from where the physics puts his feet (`groundUnder`), on the highest ground
+     *  under his footprint. On ground that falls away to one side a wide body stands well over its middle's ground, and walks there.
+     *  ON FOR THE BANDIT KING ONLY, and only where he has found no way without it (king.ts, findWay). Census on the journey, seed 1 (places a body could stand that are refused for a corner alone): the King 22,474 of 144,216; a red or
+     *  a bandit 1,821 of 143,507, in 634 patches, 62 of them within 25 m of a post of theirs; wanderer 3,672, berserker 4,560, who have no post there. A red or a bandit seen
+     *  standing still beside ground he could walk: check that place against this first (every patch: zzFooting.test.ts, CENSUS, at 23ce08eb). */
+    private readonly footing: boolean = false,
   ) {
     let byShape = stores.get(phys);
     if (!byShape) stores.set(phys, (byShape = new Map()));
-    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}`;
+    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}:${footing}`;
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys)));
     this.store = st;
@@ -270,14 +285,15 @@ export class GroundPlanner {
   /** Spend `units` of this step's shared sampling budget; false = none left (the query returns PENDING). */
   private spend(units: number, cell = false): boolean {
     if (this.now === null) return true;
-    let b = budgets.get(this.phys);
-    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0, asked: 0 }));
+    const whose = this.footing ? this : this.phys; // (the second look pays from its own purse: nobody else's search waits for it)
+    let b = budgets.get(whose);
+    if (!b) budgets.set(whose, (b = { t: this.now, spent: 0, asked: 0 }));
     if (b.t !== this.now) {
       b.t = this.now;
       b.spent = 0;
       b.asked = 0;
     }
-    if (b.spent >= GRID.stepWork || (cell && this.gentle && b.asked >= GRID.askCells)) return false;
+    if (b.spent >= (this.footing ? GRID.footWork : GRID.stepWork) || (cell && this.gentle && b.asked >= GRID.askCells)) return false;
     if (cell && this.gentle) b.asked++;
     b.spent += units;
     return true;
@@ -295,7 +311,7 @@ export class GroundPlanner {
     if (n < 0) return { x: i * GRID.cell, z: j * GRID.cell, y: this.phys.terrainHeight(i * GRID.cell, j * GRID.cell), ok: false };
     if (S.state[n] !== 0) {
       const [ox, oz] = OFFSETS[S.off[n]];
-      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y: S.y[n], ok: S.state[n] === 2, top: S.top[n] === 1 };
+      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y: S.y[n], ok: S.state[n] >= 2, top: S.top[n] === 1, foot: S.state[n] === 3 };
     }
     let c: Cell | null = null;
     let off = 0;
@@ -343,10 +359,28 @@ export class GroundPlanner {
         }
         if (ox === 0 && oz === 0 && this.phys.isFree(box)) break; // a hazard / deep water there, not a solid: no offset helps
       }
+    if (this.footing && !c?.ok) for (let o = 0; o < OFFSETS.length; o++) {
+      const x = cx + OFFSETS[o][0];
+      const z = cz + OFFSETS[o][1];
+      const t = this.phys.terrainHeight(x, z);
+      const h = this.radius * 0.9;
+      const up = Math.max(t, this.phys.terrainHeight(x - h, z - h), this.phys.terrainHeight(x + h, z - h), this.phys.terrainHeight(x - h, z + h), this.phys.terrainHeight(x + h, z + h));
+      // (ground too steep to walk, under his middle or up to a corner: a cliff is a wall beside him, he does not stand on it)
+      if (this.phys.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG || up - t > h * Math.SQRT2 * STEEPEST) continue;
+      const g = this.phys.groundHeight(x, z, up + MOVE.stepHeight + 0.05);
+      if (g.solid && g.y > t + 0.05) continue; // (solids are the test above)
+      const w = waterAtNear(this.phys, x, z, near);
+      // (the water over the ground under his middle, and the cell's height too: as for every other cell, so that two neighbours compare alike)
+      if ((w ? w.surfaceY - t : 0) > this.maxWade || hazardFor(this.phys, { x, y: up, z }, r, this.height)) continue;
+      if (!this.phys.isFree(bodyBox({ pos: { x, y: up + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }))) continue;
+      c = { x, z, y: t, ok: true, top: false, foot: true };
+      off = o;
+      break;
+    }
     const out = c ?? { x: cx, z: cz, y: this.phys.terrainHeight(cx, cz), ok: false };
     S.y[n] = out.y;
     S.off[n] = out.ok ? off : 0;
-    S.state[n] = out.ok ? 2 : 1;
+    S.state[n] = out.ok ? (out.foot ? 3 : 2) : 1;
     S.top[n] = out.top ? 1 : 0;
     S.sampled++;
     return out;
@@ -406,6 +440,9 @@ export class GroundPlanner {
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
     if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
+    // (onto and off a place he only has by his real footing: nothing he could not climb again, or it would be a way of no return; and as steep as
+    // maxRise over one cell, however long the step: a place may stand aside of its cell's middle, and a diagonal is longer)
+    if (a.foot || b.foot) return Math.abs(dy) <= GRID.maxRise * Math.max(1, Math.hypot(b.x - a.x, b.z - a.z) / GRID.cell);
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
   }
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
@@ -506,6 +543,13 @@ export class GroundPlanner {
         if (c.ok && Math.abs(c.y - to.y) <= goalDy) return false;
       }
     return true;
+  }
+  /** The ground under his middle, when it is a slope that carries him higher by his footprint's corners; else where his feet are (on a solid, in the air). */
+  private underMiddle(at: Vec3): number {
+    const t = this.phys.terrainHeight(at.x, at.z);
+    if (at.y < t || at.y - t > this.radius * 0.9 * Math.SQRT2 * STEEPEST + 0.05) return at.y;
+    const g = this.phys.groundHeight(at.x, at.z, at.y + 0.05);
+    return g.solid && g.y > t + 0.05 ? at.y : t;
   }
   /** Searches that ran out of their step's budget, kept to resume (same goal cell and goalDy, a start within 3 m) — at
    *  most GRID.openSlots at once; a further request WAITS its turn in a FIFO (answered PENDING, no work done) — never
@@ -627,6 +671,9 @@ export class GroundPlanner {
       // floor — wading, settling — must not probe its first steps from up there, into a bridge deck it stands under)
       const sc = k === start ? self : null;
       const here = sc ? { x: from.x, z: from.z, y: sc.ok && Math.abs(sc.y - from.y) <= MOVE.stepHeight ? sc.y : from.y, ok: true } : self;
+      // …and onto or off a place he only has by his real footing, from the ground under his middle, as every cell's height is measured: on a slope his
+      // feet stand well over it
+      const low = sc && this.footing ? { ...here, y: this.underMiddle(from), foot: sc.foot } : null;
       for (let di = -1; di <= 1; di++)
         for (let dj = -1; dj <= 1; dj++) {
           if (!di && !dj) continue;
@@ -641,12 +688,13 @@ export class GroundPlanner {
           if (closed.has(nk)) continue;
           const nc = this.paidCell(ni, nj);
           if (!nc) return suspend(k, f);
-          if (!this.step(here, nc)) continue;
+          const at = low && (low.foot || nc.foot) ? low : here;
+          if (!this.step(at, nc)) continue;
           const d = dirOf(di, dj);
           // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
           if (this.isExcluded(i, j, d)) continue;
           if (!this.edgeKnown(k === start ? null : i, j, d) && !this.spend(GRID.edgeWork)) return suspend(k, f);
-          if (!this.passable(here, nc, k === start ? null : i, j, d)) continue;
+          if (!this.passable(at, nc, k === start ? null : i, j, d)) continue;
           // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
           if (di && dj) {
             const a1 = this.paidCell(i + di, j);
@@ -654,7 +702,7 @@ export class GroundPlanner {
             if (!a1 || !a2) return suspend(k, f);
             if (!a1.ok || !a2.ok) continue;
           }
-          const g = gScore.get(k)! + (di && dj ? Math.SQRT2 : 1) + Math.abs(nc.y - here.y) * 0.5;
+          const g = gScore.get(k)! + (di && dj ? Math.SQRT2 : 1) + Math.abs(nc.y - at.y) * 0.5;
           if (g < (gScore.get(nk) ?? Infinity)) {
             gScore.set(nk, g);
             came.set(nk, k);
