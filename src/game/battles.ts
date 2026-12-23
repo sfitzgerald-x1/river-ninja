@@ -102,12 +102,15 @@ export class HeartBattles {
       console.error(`[battle ${groupId}] a member left the game without falling; the battle starts over`);
     }
     for (const groupId of reset) this.putBack(groupId, ctx);
+    let news = false;
     for (const groupId of won) {
+      if (!this.held.groups.has(groupId)) continue; // (no ground: nothing to keep, its dead are saved as anybody's)
+      news = true;
       this.won.add(groupId);
       const well = this.wells.find((w) => w.groupId === groupId);
       if (well) this.host.sim.events.emit('wellOpened', { groupId, pos: { ...well.pos } });
     }
-    return won.length > 0;
+    return news;
   }
 
   /** It starts over while he lives (10 s outside, a boss's fight begun nearby, a member gone from the game): all of it goes, its wisps
@@ -138,7 +141,7 @@ export class HeartBattles {
    *  (`restart` does nothing to one that is won.) */
   rewind(): void {
     this.sip = null;
-    for (const groupId of this.held.groups.keys()) this.runner?.restart(groupId);
+    for (const { groupId } of this.level.battles ?? []) this.runner?.restart(groupId);
   }
 
   // ---------------------------------------------------------------- the well

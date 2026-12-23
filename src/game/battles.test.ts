@@ -210,6 +210,21 @@ describe('won', () => {
     expect([q.living(), q.state(), q.said('wellOpened')]).toEqual([[201], 'won', []]);
   });
 
+  it('one of them dies by a kill zone, not by his hand: won all the same, and after a death and in a loaded save none of them is back', { timeout: 60_000 }, () => {
+    const p = page();
+    p.go(IN);
+    p.kill(781, 783);
+    const last = p.enemy(782)!;
+    last.receiveHit({ attackerId: 0, kind: 'hazard', damage: 9999, knockback: v(0, 0), pos: { ...last.pos }, heavy: false }, p.ctx());
+    expect(last.hp()).toBe(0);
+    p.step();
+    expect([p.state(), p.disk().battles]).toEqual(['won', [G]]);
+    p.die();
+    expect(p.living()).toEqual([201]);
+    const q = page(p.snapshot());
+    expect([q.living(), q.state()], 'the battle is there after the load, and won').toEqual([[201], 'won']);
+  });
+
   it('a battle without a well: won and saved, and nothing said of one', { timeout: 60_000 }, () => {
     const p = page(null, makeLevel({ well: undefined }));
     winIt(p);
@@ -330,6 +345,25 @@ describe('not won', () => {
     for (let i = 0; i < 20 && p.state() === 'asleep'; i++) { p.battles.rewind(); p.step(); } // (a rewind before each step until it wakes)
     expect(p.state()).toBe('waiting');
     winIt(p); // (its ground is awake too: his blows land)
+  });
+
+  it('a battle without a ground: its members only take turns; who is dead at a save point stays dead after a death and a load, and nothing starts over', { timeout: 120_000 }, () => {
+    const make = () => makeLevel({ ground: undefined, well: undefined });
+    const p = page(null, make());
+    p.go(IN);
+    p.kill(781);
+    p.go(SHRINE);
+    expect([p.disk().killed, p.disk().battles]).toEqual([[781], undefined]);
+    p.kill(782);
+    p.die();
+    p.wait(5);
+    expect(p.living(), 'he who fell after the save point stands again').toEqual([201, 782, 783]);
+    const q = page(p.snapshot(), make());
+    q.wait(5);
+    expect([q.living(), q.state(), q.said('battleReset'), p.said('battleReset')]).toEqual([[201, 782, 783], 'waiting', [], []]);
+    q.kill(782, 783);
+    q.step();
+    expect([q.battles.saved(), q.battles.any]).toEqual([{}, true]);
   });
 
   it('its wisps go with the members, are never saved, and the next attempt has its own', { timeout: 60_000 }, () => {

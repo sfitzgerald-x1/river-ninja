@@ -600,7 +600,8 @@ export function fortGroups(level: Pick<Level, 'forts' | 'spawns' | 'battles'>, s
 }
 
 /** The heart battles of a level, as `standing` and `persistableKilled` ask about them: like a fort, a battle that is won has its whole
- *  group dead, and one that is not has none of it dead. */
+ *  group dead, and one that is not has none of it dead. Only those with a `ground`: without one the members merely take turns, and their
+ *  dead are kept as anybody's. */
 export interface HeldBattles {
   /** Each battle's members (spawn ids) by its groupId. */
   groups: ReadonlyMap<number, ReadonlySet<number>>;
@@ -609,7 +610,7 @@ export interface HeldBattles {
 }
 export const NO_BATTLES: HeldBattles = { groups: new Map(), won: new Set() };
 export const heldBattles = (level: Pick<Level, 'battles' | 'spawns'>, won: ReadonlySet<number>): HeldBattles => ({
-  groups: new Map((level.battles ?? []).map((b) => [b.groupId, new Set(level.spawns.enemies.filter((e) => e.groupId === b.groupId).map((e) => e.id))])),
+  groups: new Map((level.battles ?? []).filter((b) => b.ground).map((b) => [b.groupId, new Set(level.spawns.enemies.filter((e) => e.groupId === b.groupId).map((e) => e.id))])),
   won,
 });
 /** The battles a save has won: one whose well is drunk counts as won too. */
