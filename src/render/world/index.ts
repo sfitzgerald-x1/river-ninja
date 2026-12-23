@@ -388,6 +388,11 @@ export class InkWorldRenderer implements WorldRenderer {
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const yard = drillYard(level.solids, terrain);
     if (yard) {
+      if (yard.lamps) for (const material of [wash, formMaterial]) {
+        if (!material) continue;
+        material.defines.YARD_LAMPS = 1;
+        material.uniforms.yardLamps = { value: yard.lamps };
+      }
       this.root.add(yard.mesh);
       this.rubble.push(yard.mesh);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
