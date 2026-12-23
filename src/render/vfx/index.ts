@@ -419,7 +419,7 @@ export class InkVfx implements VfxSystem {
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
-    this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
+    scene.userData.pressed = this.encounters.pressed; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
   dispose() {
@@ -789,6 +789,22 @@ export class InkVfx implements VfxSystem {
   private glowing(at: Vec3, dir: Vec3, n: number, speed: number, size: number, edge: T.Color, scale = 1) {
     const from = this.head; this.scatter(at, dir, n, speed, size, edge, Stamp.Spark);
     for (let i = 0; i < n; i++) { const f = this.flecks[(from + i) % this.flecks.length]; f.glow = true; f.stretch = scale; }
+  }
+  /** A bolt that met him where no mark had told him of it: it does no harm, and goes out on him like a candle blown out. We see him from behind, and
+   *  what goes out before his chest is hidden by himself: so its flame parts round him. A small pale flare on the side of him that we see, a few
+   *  sparks that rise to his left and his right, a breath of smoke. Nothing is thrown off him, no splash, no red, no shake: it must not look like a
+   *  hit, nor like a bolt that goes through him (the captain). */
+  private boltOut(pos: Vec3) {
+    const f = flameOf(this.scene), at = new T.Vector3(pos.x, pos.y, pos.z), out = new T.Vector3(1, 0, 0), he = this.player, eye = this.camera?.position;
+    if (he && eye && Math.hypot(pos.x - he.pos.x, pos.z - he.pos.z) < 1.5) {
+      const near = new T.Vector3(eye.x - he.pos.x, 0, eye.z - he.pos.z); if (near.lengthSq() > 1e-6) near.normalize(); out.set(near.z, 0, -near.x);
+      at.set(he.pos.x, clamp(pos.y, he.pos.y + 0.55 * he.height, he.pos.y + 0.9 * he.height), he.pos.z).addScaledVector(near, 0.5);
+    }
+    const s = this.stroke('flash', at, 0.26); s.color = f.small; s.radius = 0.8;
+    for (const side of [-1, 1]) {
+      const p = at.clone().addScaledVector(out, 0.42 * side), from = this.head; this.glowing(p, up, 5, 0.7, 0.075, f.edge, 0.7); this.scatter(p, up, 1, 0.45, 0.5, mist, Stamp.Mist, true);
+      for (let i = 0; i < 6; i++) { const q = this.flecks[(from + i) % this.flecks.length]; q.vel.y = Math.abs(q.vel.y) + 0.5; q.gravity = -0.8; } // (they drift up)
+    }
   }
   private sparks(pos: Vec3, dir: Vec3) {
     const s = this.stroke('flash', pos, 0.23); s.color = gold; s.radius = 1.4;
@@ -1320,7 +1336,7 @@ export class InkVfx implements VfxSystem {
           return;
         }
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
-        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined); return; }
+        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined, e.burns !== false, e.b, e.halfWidth, e.places); return; }
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
@@ -1334,6 +1350,7 @@ export class InkVfx implements VfxSystem {
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
+      bus.on('groundTellPlaces', e => this.encounters?.narrow(e.ownerId, e.tellId, e.places, this.sample)),
       bus.on('groundTellCancel', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         // Authoritative whenever it arrives (#409): never inferred from the tell's age.
@@ -1590,6 +1607,7 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(e.vel); s.power = Number(arrow);
       }),
       bus.on('projectileImpact', e => {
+        if (e.harmless) { this.fireBolts.delete(e.projectileId); this.endTrail(e.projectileId); this.boltOut(e.pos); return; }
         const fire = this.fireBolts.get(e.projectileId);
         if (fire !== undefined) {
           this.fireBolts.delete(e.projectileId);
@@ -2800,8 +2818,8 @@ export class InkVfx implements VfxSystem {
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
     this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke); this.tellsAfter.run(dropStroke);
-    // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
-    if (this.ended) projectiles = undefined;
+    // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again, and no ground burns there again (Sol on 082f6d16).
+    if (this.ended) projectiles = fireZones = undefined;
     this.views = views; this.projectiles = projectiles;
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
@@ -2911,7 +2929,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf);
+    this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf); if (this.ended) this.encounters!.pressed.count = 0; else this.encounters!.press(this.player?.pos);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;

@@ -148,10 +148,11 @@ describe('stars from afar', () => {
       hold(60);
       expect(s.star().applied).toBe(false);
     }
-    expect(flags(), 'an ordinary guard').toEqual([false, false, false, false]);
+    // (after the fourth the limit is reached: from then on it says so, though the guard of 3 s is up as well)
+    expect(flags(), 'an ordinary guard, and the limit').toEqual([false, false, false, true]);
     hold(192);
     expect(s.star().applied).toBe(false);
-    expect(flags(), 'the limit').toEqual([false, false, false, false, true]);
+    expect(flags(), 'the limit').toEqual([false, false, false, true, true]);
     Object.assign(s.p.pos, at(0, 0, -1.4));
     expect(deliverHit(s.w.ctx(), s.he, makeHit(s.w.player, s.he, { kind: 'swipe', damage: 6, knockback: 0 })).applied).toBe(true);
     hold(192);
@@ -161,6 +162,45 @@ describe('stars from afar', () => {
     expect(flags().slice(5), 'an ordinary guard again').toEqual([false]);
     // (the same stroke for all of them: the renderer picks it by `by`)
     expect(sparks().map((p) => p.by)).toEqual(Array(6).fill('guard'));
+  });
+
+  it('the player never cuts and throws every 2.5 s, in the fight or always 8 m ahead of him: the first star the limit turns says so, within 10 s of the limit at the latest', () => {
+    const gaps: number[] = [];
+    for (let k = 0; k < 6; k++) {
+      // (even runs: he stands 5 m off and is fought, into the lieutenant's own blows a star lands. Odd ones: he never lets him near, and throws one every 3.2 s, just after
+      //  his guard of 3 s, until the limit is reached, then as fast as they come back: that guard never comes down any more)
+      const q = at(k - 3, 0, 5), s = stage(q, k % 3), ahead = () => {
+        const a = Math.atan2(s.he.pos.x, s.he.pos.z + 25) + 0.3, x = 25 * Math.sin(a) - s.he.pos.x, z = 25 * Math.cos(a) - 25 - s.he.pos.z, l = Math.hypot(x, z) || 1;
+        return at(s.he.pos.x + (x / l) * 8, 0, s.he.pos.z + (z / l) * 8);
+      };
+      let taken = 0, spentAt = Infinity, toldAt = Infinity, next = k % 2 ? 60 : 20 * k;
+      for (let i = 0; i < 180 * 60 && toldAt === Infinity; i++) {
+        if (i === next) {
+          taken += s.star().damage;
+          next += k % 2 && taken < LIEUTENANT.stars.most ? 192 : 150;
+        }
+        if (taken >= LIEUTENANT.stars.most && spentAt === Infinity) spentAt = i / 60;
+        if (s.w.events('deflect', (e) => e.targetId === s.he.id && e.swordOnly === true).length) toldAt = i / 60;
+        s.step(k % 2 ? ahead() : q);
+      }
+      expect(spentAt, `run ${k}: the limit is reached`).toBeLessThan(170);
+      gaps.push(toldAt - spentAt);
+    }
+    console.log(`[hint] a star every 2.5 s, no cut: told ${gaps.map((g) => g.toFixed(1)).join(' ')} s after the limit was reached`);
+    for (const g of gaps) expect(g).toBeLessThanOrEqual(10);
+  });
+
+  it('only a hit of the player\'s sword that hurts him frees the next 32: not one without damage, not fire, not a thrown one', () => {
+    for (const [name, extra, frees] of [['a swipe of 6', { kind: 'swipe', damage: 6 }, true], ['a swipe of 0', { kind: 'swipe', damage: 0 }, false], ['fire', { kind: 'fire', damage: 6 }, false], ['a thrown swipe', { kind: 'swipe', damage: 6, thrown: true }, false]] as const) {
+      const s = stage(at(0, 0, 14), 0);
+      const hold = (n: number) => { for (let i = 0; i < n; i++) { Object.assign(s.he.pos, at(0, 0, 0)); s.step(); } };
+      for (let k = 0; k < 4; k++) { hold(192); expect(s.star().applied).toBe(true); }
+      hold(192);
+      Object.assign(s.p.pos, at(0, 0, -1.4));
+      deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'swipe', damage: 6, knockback: 0 }), ...extra } as never);
+      hold(192);
+      expect(s.star().applied, name).toBe(frees);
+    }
   });
 
   it.each([8, 6])('one who runs ahead of him at his gap, %s m, for 60 s, a star as often as they come back: it costs him 32 at most', (gap) => {

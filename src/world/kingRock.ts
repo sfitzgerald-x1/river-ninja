@@ -3,8 +3,8 @@
 // from the fort's parapet (y 13), and the real player came to 1.38 m under it: nobody got up, but 3 m is the least beside a way past a living boss.
 //
 // ITS FRONT CORNER GOES, down to the road's level: the nearest place to stand is then 22 m and more from the parapet, on every seed. Not raised instead:
-// a higher front would stand before the red sun in the view from inside the fort. The pillar of rock beside the stairs, x -34 to -30, stays whole, and so
-// do the road and the bandits' posts on it. The rock's edge wanders from seed to seed, so what goes is whatever stands over `rock` inside the box.
+// a higher front would stand before the red sun in the view from inside the fort. The pillar of rock beside the stairs, x -34 to -30, stays but for one corner
+// (`trim`), and so do the road and the bandits' posts on it. The rock's edge wanders from seed to seed, so what goes is whatever stands over `rock` inside the box.
 // WHAT IS LEFT HAS TO READ AS GROWN ROCK from the road (the pictures of 0c4d4a6b did not: a ruled back wall, a notch down to a low place nobody saw
 // before, and bare rock paint beside the old moss): `back` and `corner` dig three vertices more, so the wall steps in and out; `crest` closes the notch with a
 // ridge that falls from the pillar; and the faces keep the paint the old cliff had. Nothing of it brings rock nearer to the fort.
@@ -20,7 +20,10 @@ export const KING_ROCK = {
   /** ... and this one at the rock's east end, only where nothing stands east of it: between two rocks it would be a cleft to hang in */
   corner: [-16, -96] as [number, number],
   /** the ridge beside the pillar, raised to at least this [x, z, y], where there is rock */
-  crest: [[-30, -96, 20.6], [-28, -96, 20.2], [-26, -96, 19.8], [-28, -94, 18.6]] as [number, number, number][],
+  crest: [[-30, -96, 19.8], [-28, -96, 19.6], [-26, -96, 19.4], [-28, -94, 18.6]] as [number, number, number][],
+  /** ... and the pillar's corner over it, lowered to at most this [x, z, y]: with the ridge at 20.6 and the corner at 23.3 three vertices were blades, one
+   *  cell thick and falling away on both sides (`terrainRibs`, relief.journey.test.ts) */
+  trim: [[-30, -98, 21.4]] as [number, number, number][],
   /** higher than this is rock */
   rock: 12,
   /** the new ground: the road's (6.0) and a little more, rising towards the new face */
@@ -60,6 +63,13 @@ export function applyKingRock(b: LevelBuilder, king: boolean, clear: ClearEdited
   for (const [x, z, y] of KING_ROCK.crest) {
     const i = at(x, z);
     if (before[i] <= rock || before[i] >= y) continue;
+    t.heights[i] = y;
+    changed[i] = 1;
+    points.push(i);
+  }
+  for (const [x, z, y] of KING_ROCK.trim) {
+    const i = at(x, z);
+    if (before[i] <= y) continue;
     t.heights[i] = y;
     changed[i] = 1;
     points.push(i);

@@ -801,7 +801,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       return { applied: true, damage: r.damage, killed: true };
     }
     if (playerDead) return { applied: true, damage: r.damage, killed: false };
-    if (fromPlayer && r.damage > 0) this.keepAfter(ctx); // LETS GO
+    if (fromPlayer && r.damage > 0) this.keepAfter(ctx, (hit as MechanicsHitInfo).thrownFrom); // LETS GO
     this.learnFromHit(ctx, hit);
     this.seated = false;
     // DOWN (knocked down / getting up): damage only — hits never restart or extend it
@@ -883,7 +883,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (woken) this.flourish = 0; // (as after a hit: it would root him)
     }
     if (star.landed) return null; // (receiveHit has woken him: he comes on as ever)
-    this.keepAfter(ctx); // LETS GO: a star he evades keeps him as one that lands does
+    this.keepAfter(ctx, star.from); // LETS GO: a star he evades keeps him as one that lands does
     if (!star.near) return { kind: 'duck', time: BANDIT_AI.duckTime };
     this.slip = this.slipWay(ctx, star.fromYaw);
     return { kind: 'step', time: BANDIT_AI.slipTime };
@@ -3034,8 +3034,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   private freeToGo(ctx: SimContext): boolean {
     return this.action === 'none' && ctx.time >= this.letGoKept - 1e-9 && !this.heldHere(ctx);
   }
-  /** A hit from the player: he stays after him for a while, however far he is. */
-  protected keepAfter(ctx: SimContext): void {
+  /** A hit from the player: he stays after him for a while, however far he is. (`_from`: where it was thrown from, if it was; the lieutenant's.) */
+  protected keepAfter(ctx: SimContext, _from?: Readonly<Vec3>): void {
     if (!this.letGo) return;
     this.letGoKept = ctx.time + BANDIT_AI.letGoHit;
     this.letGoT = 0;

@@ -453,8 +453,9 @@ describe('the star rule', () => {
 });
 
 describe('without the field', () => {
-  // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws)
-  const MAIN: Record<string, string> = { 'bandit, water': '8c69ac55', 'bandit, far throws': 'c609a479', 'bandit, runaway': '12035fcb', 'lieutenant, water': '5d68bc25', 'lieutenant, far throws': 'ab207f5c', 'lieutenant, runaway': 'efa1668e' };
+  // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws;
+  //  numbers to a millimetre: the raw ones differ in the last digits between a Mac and GitHub's machines, for main's own files as well)
+  const MAIN: Record<string, string> = { 'bandit, water': 'd8fecb5a', 'bandit, far throws': 'bb0cf140', 'bandit, runaway': '440a2df3', 'lieutenant, water': '8d902c38', 'lieutenant, far throws': 'a13f29f9', 'lieutenant, runaway': '081e5727' };
   // (the lieutenant: but for his guard against stars and his run-in, both switched off here. The ordinary bandit has not taken the star rule)
   it.each(['bandit', 'lieutenant'] as const)('a %s without it is step for step as on main: in water, under throws from 27 m, after a player who runs away', (kind) => {
     if (kind === 'lieutenant') {
@@ -470,7 +471,8 @@ describe('without the field', () => {
         step(w, player(i * DT, b));
         each(i, w, b);
         const v = b.view();
-        const s = JSON.stringify([b.pos, b.vel, b.yaw, b.hp(), b.awareness(), v.anim, v.guard ?? null, b.debug().lastKnown]);
+        // (to a millimetre: the last digits differ from machine to machine)
+        const s = JSON.stringify([b.pos, b.vel, b.yaw, b.hp(), b.awareness(), v.anim, v.guard ?? null, b.debug().lastKnown], (_k, n) => (typeof n === 'number' ? Math.round(n * 1e3) / 1e3 : n));
         for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619) >>> 0;
       }
       got[`${kind}, ${name}`] = h.toString(16).padStart(8, '0');
@@ -867,6 +869,25 @@ describe('the lieutenant and his men turn round together', () => {
       expect(l.home).toBeLessThan(60);
       expect(l.whole).toBe(true);
     }
+  });
+
+  it.each(['gone before it strikes', 'gone and back within the 4 s'] as const)('a throw from up there, the player %s: it holds nobody, all go home', (how) => {
+    const s = three(at(0, 0, 60), 0, [solid(box3(-0.75, 0, 33.25, 12, 2.5, 34.75))], { letGo: { post: 20, gap: 6 } });
+    Object.assign(s.he.pos, at(0, 0, 26.2));
+    Object.assign(s.men[0].pos, at(-1.5, 0, 24.5));
+    Object.assign(s.men[1].pos, at(1.5, 0, 24.5));
+    const top = at(0, 2.5, 34), away = at(4.2, 2.5, 34);
+    const gone = how === 'gone before it strikes';
+    step(s.w, gone ? away : top);
+    for (const a of s.all) alertOn(s.w, a);
+    deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'shuriken', damage: COMBAT.shurikenDamage, knockback: 0 }), thrownFrom: at(0, 3.6, 34) } as never);
+    let left = Infinity;
+    for (let i = 0; i < 9 * 60 && left === Infinity; i++) {
+      step(s.w, gone || (i > 30 && i < 90) ? away : top);
+      if (going(s.he)) left = i * DT;
+    }
+    console.log(`[perch] thrown from up there, ${how}: he turns for home after ${left.toFixed(1)} s`);
+    expect(left).toBeLessThan(BANDIT_AI.letGoHit + 2.5);
   });
 
   it('gap 6 m, followed home 7 m behind: never unaware with the player in sight, he sees him; 20 of 20', () => {
