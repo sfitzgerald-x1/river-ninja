@@ -411,12 +411,13 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
 export const CUE_SCAN_RANGE = Math.max(COMBAT.lockRange, 25, ...Object.values(TELEGRAPH_REACH));
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
-/** A dive that hangs this long (game s: four steps at full speed) with no surface or head to land on just ends: by its rim on a cliff, or on a
- *  slide-off top's edge, where the aim pulls him back as fast as the top sheds him… */
-const DIVE_STALL_TIME = 4 / 60;
+/** A dive that hangs this long (game s) with no surface or head to land on just ends: by its rim on a cliff, or on a slide-off top's edge, where
+ *  the aim pulls him back as fast as the top sheds him. Not sooner: a top may still shed him in time, and the dive goes on and hits (0.16 s in
+ *  the Movement Audit's dives)… */
+const DIVE_STALL_TIME = 0.25;
 /** …if his feet have stayed within this (m) all the while. The falling speed does not tell: a contact zeroes it also while the aim carries him
- *  along an edge, and a slide-off top leaves it running while he hangs. */
-const DIVE_STALL_MOVE = 0.02;
+ *  along an edge, and a slide-off top leaves it running while he hangs. (Caught on an eave he still drifts toward his aim, less at every step.) */
+const DIVE_STALL_MOVE = 0.05;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
 const DIVE_TRACK = 0.5;
 /** Horizontal gap between two bodies' surfaces (m), as stepTowardTarget measures it. */
