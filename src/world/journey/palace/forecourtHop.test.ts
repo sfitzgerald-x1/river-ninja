@@ -24,9 +24,10 @@ import { AMBUSH, REWARD } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { palaceLift } from './graph';
+import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 /** the valley's lift: the heights below are the ones the palace is built at */
 const UP = palaceLift(BUILT);
 type Foe = Actor & { groupId?: number; notice(ctx: unknown, at: Vec3, why: string): void; maxHp?(): number };

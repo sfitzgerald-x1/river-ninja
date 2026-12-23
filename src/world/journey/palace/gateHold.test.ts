@@ -16,11 +16,12 @@ import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const LONG = env.HOLD_LONG === '1';
 const T = { timeout: 3_600_000 };
-const L: Level = buildJourney(1);
+const L: Level = ownGates(buildJourney(1));
 /** a place at the height the palace is built at, on this level (the new valley lifts the whole of it) */
 const UP = palaceLift(L), up = (p: Vec3): Vec3 => ({ ...p, y: p.y + UP });
 const ph = new PhysicsWorld(L);

@@ -16,11 +16,12 @@ import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { palaceLift } from './graph';
+import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
 const RUNS = 20, REST = 60;
 const REDS = 513, WHITES = 514, STAIR = 512;
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 type Foe = Actor & { groupId?: number };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 

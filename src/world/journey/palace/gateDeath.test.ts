@@ -16,9 +16,10 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { worldRewind } from './rewind.testkit';
 import { PALACE_SHRINES } from './shrines';
+import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 type Foe = Actor & { groupId?: number; inAmbush?(): boolean };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 

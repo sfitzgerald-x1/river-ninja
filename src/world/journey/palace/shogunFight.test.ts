@@ -27,11 +27,12 @@ vi.mock('../../../mechanics/boss/master/testkit', async (orig) => {
   return { ...real, setupReal: (...a: B[]) => (hook.world as B) ?? real.setupReal(...a), engage: (w: B) => (w.prepared ? undefined : real.engage(w)) };
 });
 import { masterFight } from '../../../mechanics/boss/master/bots';
+import { ownGates } from './flood.testkit';
 
 const ENV = ((globalThis as B).process?.env ?? {}) as Record<string, string | undefined>;
 const ROWS = ENV.SHOGUN_ROWS === '1';
 const ALL = { berserk: true, fire: true, phase: true }, NONE = { berserk: false, fire: false, phase: false };
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 /** the valley's lift: the heights below are the ones the palace is built at */
 const UP = palaceLift(BUILT);
 const GUARDS_SRC = Object.values(import.meta.glob(['../../../mechanics/enemies/*.ts', '../../../mechanics/heavy/*.ts', '../../../mechanics/shared/*.ts', '!../../../**/*.test.ts'], { query: '?raw', import: 'default', eager: true })).map(String);

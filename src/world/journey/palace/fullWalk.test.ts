@@ -32,6 +32,7 @@ import { fortGraph, palaceLift } from './graph';
 import { LADDER } from './kit';
 import { MAIN_WAY, WEST_WAY } from './palace';
 import { worldRewind, type WorldRewind } from './rewind.testkit';
+import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
 const SEARCH = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env.PALACE_GATE_SEARCH === '1';
@@ -70,7 +71,7 @@ const SHRINES: { name: string; x: number; z: number; next: number }[] = [
 ];
 
 // ——— the level, built once, and which pieces stand on it ———
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 /** the new valley's lift: the heights below are the ones the palace is built at */
 const UP = palaceLift(BUILT);
 const copy = (): Level => structuredClone(BUILT);

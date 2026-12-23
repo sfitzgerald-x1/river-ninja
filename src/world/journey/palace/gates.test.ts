@@ -23,7 +23,7 @@ import { buildForecourt, FORECOURT } from './forecourt';
 import { LOW_WALL } from './copings';
 import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
-import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
+import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0, ownGates } from './flood.testkit';
 import { fortGraph, palaceLift } from './graph';
 import { DRILL_YARD } from './drillYard';
 import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
@@ -90,7 +90,7 @@ const BEFORE: Record<string, number[][]> = {
 };
 
 beforeAll(() => {
-  L = buildJourney(1);
+  L = ownGates(buildJourney(1));
   placeGates(L);
   gates = L.barredGates!;
   UP = palaceLift(L);
@@ -388,7 +388,7 @@ describe('the barred gates (I-2)', () => {
     const without = (stage: 'gates' | 'forecourt'): Level => {
       const was = PALACE_STAGES[stage];
       PALACE_STAGES[stage] = false;
-      try { return buildJourney(1); } finally { PALACE_STAGES[stage] = was; }
+      try { return ownGates(buildJourney(1)); } finally { PALACE_STAGES[stage] = was; }
     };
     const foreign = (id: number): BarredGate => ({ id, bar: [box3(10, 0, 20, 14, 4, 20.5)], court: box3(0, 0, 0, 30, 3, 20), groups: [77], look: 'doors' });
     const idsOf = (q: Level) => (q.barredGates ?? []).map((g) => g.id).sort((a, b) => a - b);
