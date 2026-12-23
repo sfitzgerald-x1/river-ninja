@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { OffscreenTells } from './offscreen';
+import { bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
+import { elsewhere, OffscreenTells } from './offscreen';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
@@ -11,6 +12,7 @@ import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
+import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
@@ -20,7 +22,7 @@ import { GateDust, GatePuff } from './barredGate';
 import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
-import { PhysicsWorld, riverSampleInto } from '../../core/physics';
+import { PhysicsWorld } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
 import { EnemySwipes, enemyCutLife } from './enemySwipes';
 
@@ -225,6 +227,7 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  private lowFire?: LowFire;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -236,7 +239,6 @@ export class InkVfx implements VfxSystem {
   private pollenOverride?: number;
   private scene?: T.Scene;
   private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
-  private riverHit = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
   private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
@@ -351,6 +353,10 @@ export class InkVfx implements VfxSystem {
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
   /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
+  /** How far from `from` to `to` nothing solid stands in the way (0..1): what fire is sheltered from. */
+  private readonly clearTo = (from: Vec3, to: Vec3) => (this.physics ?? this.levelPhysics())?.raycast(from, to)?.t ?? 1;
+  /** Seconds until this enemy's own fire can hurt again (her openings; 0: it can now). */
+  private readonly fireHeld = (id: number) => this.actor(id)?.fireHeldFor ?? 0;
   private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
@@ -397,28 +403,21 @@ export class InkVfx implements VfxSystem {
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
     this.lines.init();
-    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
+    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + 1500, 'stamps'); // (1500: the embers and the glow of a fire about to break out; only strokes in use reach the GPU)
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
-    // The top support surface for ground marks: the game's ground sampler, or a river's surface
-    // where water covers it (a depth-writing water mesh would hide a mark on the bed).
-    this.encounters.support = (x, z, nearY, out) => {
-      const g = this.sample?.(x, z, nearY);
-      out.y = g?.y ?? nearY; out.nx = g?.normal.x ?? 0; out.ny = g?.normal.y ?? 1; out.nz = g?.normal.z ?? 0;
-      for (const river of this.level?.rivers ?? []) {
-        const s = riverSampleInto(river, x, z, this.riverHit);
-        if (s && s.dist <= s.halfWidth && s.surfaceY > out.y && s.surfaceY <= nearY + 0.5) { out.y = s.surfaceY; out.nx = 0; out.ny = 1; out.nz = 0; }
-      }
-    };
+    this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface;
+    this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
+    this.lowFire?.dispose(); this.lowFire = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
@@ -426,7 +425,7 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id);
+    o.hidden = id => this.portals.multiple(id); o.unseen = id => this.noSign.has(id);
     return o;
   })();
   private frameDt = 0;
@@ -1234,7 +1233,7 @@ export class InkVfx implements VfxSystem {
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
-        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface, this.clearTo);
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
@@ -1263,7 +1262,7 @@ export class InkVfx implements VfxSystem {
       // An announced tell (`litEvent`) lights on its owner's event, the tick its danger starts, never on a clock.
       bus.on('groundTellLit', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
-        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t, e.a, e.b, (this.actor(e.ownerId)?.boss ?? (e.ownerId === this.bossActor ? this.boss : undefined)) === 'dragonEmpress'); // (a line's ends as it really lights; her ring alone asks for live cover)
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
         this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t);
         const ring = this.landing(e.ownerId, e.tellId);
@@ -1274,7 +1273,7 @@ export class InkVfx implements VfxSystem {
         }
       }),
       bus.on('fireZone', e => {
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, e.ownerId);
         // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
         if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
@@ -1582,6 +1581,41 @@ export class InkVfx implements VfxSystem {
   private glint(p: T.Vector3, size: number, color: T.Color) {
     this.billboard(p, Stamp.Star, size, size, 0, color, 1);
     this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
+  }
+  /** This frame's signs of attackers far off (farSign.ts), painted by `drawScreen`. */
+  private farSigns: FarSign[] = [];
+  /** Archers who draw and show him nothing of it this frame: the mark of the picture's edge hangs at their place instead (offscreen.ts). */
+  private readonly noSign = new Set<number>();
+  /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
+   *  no spell; and a staff that reaches into a wall beside him hides nothing.)
+   *  EITHER of the two is enough, and that is meant (the captain, on Sol's note): where a beam or a corner stands before the camera alone, he himself is
+   *  still in her line, and whoever can be hit is warned. So the sign may lie over that beam. Only where both views are blocked is there none: then the mark stands in for it (`noSign`). */
+  private inSight(at: T.Vector3, v: CharacterView) {
+    const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
+    const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
+    return this.cameraSees(at, v);
+  }
+  /** Whether the camera sees the attacker or the weapon past everything solid; `framed`: and that part of him is in the picture. */
+  private cameraSees(at: T.Vector3, v: CharacterView, framed = false) {
+    const physics = this.physics ?? this.levelPhysics(); if (!physics) return true;
+    const from = this.losFrom, to = this.losTo, cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if ((!framed || this.framed(to)) && physics.lineOfSight(from, to)) return true;
+    to.x = at.x; to.y = at.y; to.z = at.z; return (!framed || this.framed(to)) && physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
+  }
+  private framed(p: Vec3) { const e = this.seen.set(p.x, p.y, p.z).project(this.camera!); return e.z < 1 && Math.abs(e.x) < 0.98 && Math.abs(e.y) < 0.98; }
+  private readonly seen = new T.Vector3();
+  /** A drawn bow at a distance (see farSign.ts). */
+  private bowSigns(views: readonly CharacterView[], time: number) {
+    for (const v of views) {
+      if (!drawsBow(v) || elsewhere(v, this.player?.id)) continue;
+      // For every shot drawn at him there is a warning he can see (the captain, on Sol's beam): out here the glint; near by, where that is not
+      // there yet, she herself, if the camera sees her; and where neither can be seen, the mark.
+      const at = bowOf(v, this.p), k = farness(this.depth(at)), glint = k > 0 && this.inSight(at, v);
+      if (!(k > 0.5 ? glint && this.framed(at) : this.cameraSees(at, v, true))) this.noSign.add(v.id);
+      if (!glint) continue;
+      this.farSigns.push({ x: at.x, y: at.y, z: at.z, share: k * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)), color: P.enemyRed, heart: P.eyeWhite, flash: k * flashes(v.animProgress) });
+    }
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
               lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir, wet = false) {
@@ -2168,8 +2202,9 @@ export class InkVfx implements VfxSystem {
         const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
         const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
-        this.glint(s.pos, Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
-        if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
+        const near = draw ? 1 - farness(this.depth(s.pos)) : 1; if (near <= 0) break; // (at a distance: `bowSigns`)
+        this.glint(s.pos, near * Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
+        if (draw) this.billboard(s.pos, Stamp.Brush, near * size * (0.5 + t), 0.054, -0.19, paper, 0.92);
         break;
       }
       case 'siphon': {
@@ -2698,6 +2733,7 @@ export class InkVfx implements VfxSystem {
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time);
+    this.farSigns.length = 0; this.noSign.clear(); if (!this.ended) this.bowSigns(views, time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
@@ -2765,7 +2801,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.encounters!.hazards(simDt, fireZones, this.sample);
+    this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
@@ -2906,7 +2942,7 @@ export class InkVfx implements VfxSystem {
         this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
       }
     }
-    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
+    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush(); this.lowFire?.flush(this.camera, time);
     this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
   }
 
@@ -2919,6 +2955,7 @@ export class InkVfx implements VfxSystem {
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
+    for (const q of this.farSigns) { const p = project(q); if (p.visible) paintSign(c, p.x, p.y, q.share * signHeight(w, h), q.color, q.heart, q.flash); }
     // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
     this.cutMarks.drawScreen(c, this.previousTime ?? 0, project, this.chipSeen);
     if (this.camera) {
