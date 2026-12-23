@@ -15,7 +15,7 @@
 import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, GameEvents, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, norm3, sub3, yawOf } from '../../core/math';
 import { attackBegan } from '../shared/arrival';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
@@ -510,6 +510,86 @@ function segT(o: Vec3, d: Vec3, b: Box3): number {
   }
   return tmin;
 }
+/** How far gravity has pulled a player's shuriken down `t` seconds after it left: the closed form of the semi-implicit
+ *  whole steps of Shuriken.flightStep (½·g·tg·(tg + dt) at every step's end). */
+function shurikenDropAt(t: number): number {
+  const tg = Math.max(0, t - COMBAT.shurikenFlatTime);
+  return 0.5 * COMBAT.shurikenGravity * tg * (tg + FIXED_DT);
+}
+/** How far above its goal, `d` m away, a LOCKED shuriken is aimed (m): nothing within throwAutoRange, beyond it the drop
+ *  gained since that range (so there is no jump there). Past the end of its life it is raised no further. */
+function lockedRaise(d: number): number {
+  if (d <= COMBAT.throwAutoRange) return 0;
+  const t = Math.min(d / COMBAT.shurikenSpeed, COMBAT.throwLife);
+  return Math.max(0, shurikenDropAt(t) - shurikenDropAt(COMBAT.throwAutoRange / COMBAT.shurikenSpeed));
+}
+/** The unit direction of a LOCKED shuriken from `origin` at `goal` (the lock's led chest): straight at it within
+ *  throwAutoRange, raised against the drop beyond. */
+function lockedShurikenDir(origin: Vec3, goal: Vec3): Vec3 {
+  const to = sub3(goal, origin);
+  to.y += lockedRaise(dist3(origin, goal));
+  return norm3(to);
+}
+/** Margin (m) on the "out of reach" side before HudView.lockOutOfReach flips back to in-reach (stops edge flicker).
+ *  Always errs on the out-of-reach side — never move this margin to the in-reach side, or the mark could say "within
+ *  reach" when a throw falls short. */
+const LOCK_REACH_MARGIN = 0.5;
+/** Would `weapon`, launched from `origin` along the unit `dir`, meet the moving body `real` (velocity `vx`, `vz`) before
+ *  its life ends (shortened by `marginM` m for hysteresis) or it meets the terrain? Mirrors Shuriken.flightStep at whole
+ *  steps (if Shuriken.flightStep ever changes, shurikenrange.test.ts's `hit === !lockOutOfReach` row holds them together).
+ *  Solids are not looked at: cover on the way does not put a target out of reach. */
+function flightReaches(ctx: SimContext, origin: Vec3, dir: Vec3, weapon: 'shuriken' | 'fire', real: Box3, vx = 0, vz = 0, marginM = 0): boolean {
+  const bolt = weapon === 'fire';
+  const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
+  const radius = bolt ? ABILITY.fire.boltRadius : COMBAT.shurikenRadius;
+  const life = Math.max(0, (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.throwLife) - marginM / sp);
+  if (life <= EPS) return false;
+  const box = PV_BOX;
+  const d = PV_D;
+  if (bolt && vx === 0 && vz === 0) {
+    box.min.x = real.min.x - radius;
+    box.min.y = real.min.y - radius;
+    box.min.z = real.min.z - radius;
+    box.max.x = real.max.x + radius;
+    box.max.y = real.max.y + radius;
+    box.max.z = real.max.z + radius;
+    const dist = sp * life;
+    d.x = dir.x * dist;
+    d.y = dir.y * dist;
+    d.z = dir.z * dist;
+    return segT(origin, d, box) >= 0;
+  }
+  const dt = FIXED_DT;
+  const p = PV_P;
+  p.x = origin.x;
+  p.y = origin.y;
+  p.z = origin.z;
+  let vy = dir.y * sp;
+  for (let t = 0; life - t > EPS; t += dt) {
+    const stepDt = Math.min(dt, life - t);
+    if (!bolt && t >= COMBAT.shurikenFlatTime - EPS) vy -= COMBAT.shurikenGravity * stepDt;
+    d.x = dir.x * sp * stepDt;
+    d.y = vy * stepDt;
+    d.z = dir.z * sp * stepDt;
+    const k = t + stepDt;
+    const ox = vx * k;
+    const oz = vz * k;
+    box.min.x = real.min.x - radius + ox;
+    box.min.y = real.min.y - radius;
+    box.min.z = real.min.z - radius + oz;
+    box.max.x = real.max.x + radius + ox;
+    box.max.y = real.max.y + radius;
+    box.max.z = real.max.z + radius + oz;
+    const ht = segT(p, d, box);
+    // (entered below the terrain: the ground caught it first)
+    if (ht >= 0) return bolt || p.y + d.y * ht >= ctx.physics.terrainHeight(p.x + d.x * ht, p.z + d.z * ht);
+    p.x += d.x;
+    p.y += d.y;
+    p.z += d.z;
+    if (!bolt && p.y < ctx.physics.terrainHeight(p.x, p.z)) return false;
+  }
+  return false;
+}
 /** T1.1: `bodyless` without the allocating view(): the actor's `noBodyContact` flag, and its `presence` FIELD when it
  *  keeps one (the Hollow Ronin, the phantom and the Bandit King do; an actor without one always has its body). */
 export function cheapBodyless(a: Actor): boolean {
@@ -680,6 +760,11 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The lock target's chest when last seen, and whether it is unseen now (see update()). */
   private lockSeen: Vec3 | null = null;
   private lockUnseen = false;
+  /** HudView.lockOutOfReach: would E (while R charges: the Fire bolt) fall short of the lock now — see updateLockReach. */
+  private lockOutOfReachNow = false;
+  /** Target id + weapon of the last lockOutOfReachNow reading (so 0.5 m hysteresis applies only to the same lock & weapon). */
+  private lockReachId: number | null = null;
+  private lockReachWeapon: 'shuriken' | 'fire' = 'shuriken';
   /** Where combat aims at the lock target: its live feet / chest, or the frozen last-seen chest while it is unseen. */
   private lockAimPos(lt: Actor): Vec3 {
     return this.lockUnseen && this.lockSeen ? this.lockSeen : lt.pos;
@@ -714,13 +799,17 @@ export class PlayerCombat implements PlayerCombatModule {
   /** Chest of who a throw would hit now (lock in sight → auto pick), null when none or no throw is possible. */
   private throwTargetNow: Vec3 | null = null;
   hud(): CombatHud & { affordances: ControlCue[]; fireTarget?: Vec3 | null } {
+    const lockOn = this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null;
     return {
       affordances: this.cues,
       shuriken: this.ammo,
       shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
       prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
-      lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
+      lockOn,
+      // (a shuriken flies at the lock all the same and drops short: it never goes at somebody he did not lock; a Fire
+      // release is refused — see handleCast)
+      ...(lockOn && this.lockOutOfReachNow ? { lockOutOfReach: true } : {}),
       throwTarget: this.throwTargetNow,
       ...(this.fireTargetNow ? { fireTarget: this.fireTargetNow } : {}), // (T1.5: HudView.fireTarget, #210 — absent unless Fire is ready and its target differs)
       abilities: this.ab.views(),
@@ -810,6 +899,8 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwing = null;
     if (reason === 'dead' || reason === 'respawn') {
       this.lock.drop();
+      this.lockOutOfReachNow = false;
+      this.lockReachId = null;
       this.airSwipes = 0;
       if (reason === 'respawn') this.lastHp = NaN; // (A10: the respawn's HP reset is not damage; the death ended the streak)
       if (reason === 'respawn') {
@@ -1036,6 +1127,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     this.handleThrow(ctx, self, motor);
     this.handleCast(ctx, self, motor);
+    this.updateLockReach(ctx); // (after the cast's start and release: the flag is about the weapon in hand on this very step)
     // PHASE (still) ends on ANY attack (swipe, release, throw, fire, drop, sprint / slide attack, assassination): that
     // attack strikes from the shadows
     // attack strikes from the shadows — bound to THAT accepted attack (a cast, a throw or a sword action; an
@@ -1867,7 +1959,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
     const radius = bolt ? ABILITY.fire.boltRadius : COMBAT.shurikenRadius;
     // (one step short of the projectile's life: a contact on its very last step is not promised)
-    const life = (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.shurikenLife) - FIXED_DT;
+    const life = (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.throwLife) - FIXED_DT;
     // the body updates between this step's press and the release: the throw releases when its clock (0 on the press
     // step, + dt per step after) reaches throwStartup; the cast's clock already counts the press step
     // (A9 Berserk: the attack clocks run attackRate × faster)
@@ -1898,7 +1990,13 @@ export class PlayerCombat implements PlayerCombatModule {
         L.x = cx + b.vx * cap * ft;
         L.z = cz + b.vz * cap * ft;
       }
-      const l = Math.hypot(L.x - o.x, L.y - o.y, L.z - o.z) || 1;
+      let l = Math.hypot(L.x - o.x, L.y - o.y, L.z - o.z) || 1;
+      // (the lock's own throw is raised against the drop beyond throwAutoRange: throwDir's rule, for the same target)
+      const raise = !bolt && aimed === this.throwLock(ctx) ? lockedRaise(l) : 0;
+      if (raise > 0) {
+        L.y += raise;
+        l = Math.hypot(L.x - o.x, L.y - o.y, L.z - o.z) || 1;
+      }
       dir.x = (L.x - o.x) / l;
       dir.y = (L.y - o.y) / l;
       dir.z = (L.z - o.z) / l;
@@ -2096,6 +2194,61 @@ export class PlayerCombat implements PlayerCombatModule {
   private throwLock(ctx: SimContext): Actor | null {
     const lt = this.lockLive(ctx);
     return lt && !this.lockUnseen && !bodyless(lt) && this.lockOccludedT <= LOCK_THROW_YIELD + EPS ? lt : null;
+  }
+
+  /**
+   * Would a `weapon` thrown now at the locked `target` get to him (HudView.lockOutOfReach, and Fire's release)? Uses the
+   * exact aim and velocity lead the throw would take if released now, tested against the target's moving body.
+   * Predicts horizontal velocity only on purpose: a fall lasts a moment, and a mark that jumps to and fro for vertical
+   * motion would be worse than letting a shuriken pass over a falling target.
+   */
+  private lockedTargetReachable(ctx: SimContext, motor: MotorView, target: Actor, weapon: 'shuriken' | 'fire', marginM = 0): boolean {
+    const origin = motor.center();
+    const sp = weapon === 'fire' ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
+    const goal = leadPoint(origin, target, sp);
+    const dir = weapon === 'fire' ? norm3(sub3(goal, origin)) : lockedShurikenDir(origin, goal);
+    const v = (target as { vel?: Vec3 }).vel;
+    return flightReaches(ctx, origin, dir, weapon, target.bounds(), v?.x ?? 0, v?.z ?? 0, marginM);
+  }
+
+  /** One shared reach question for BOTH the HUD mark (`updateLockReach`) and Ink Fire's release (`handleCast`), with
+   *  no line-of-sight gate: covers both visible and temporarily occluded/unseen locks. */
+  private lockTargetOutOfReach(ctx: SimContext, weapon: 'shuriken' | 'fire', marginM = 0): boolean {
+    const lt = this.lock.target;
+    const motor = this.motorNow;
+    if (!lt || !motor) return false;
+    if (!this.lockUnseen || !this.lockSeen) return !this.lockedTargetReachable(ctx, motor, lt, weapon, marginM);
+    // unseen: his body where it was last seen (lockSeen is its chest, 60 % up), and throwDir's straight line at it
+    const seen = this.lockSeen;
+    const b = lt.bounds();
+    const rx = (b.max.x - b.min.x) / 2;
+    const rz = (b.max.z - b.min.z) / 2;
+    const h = b.max.y - b.min.y;
+    const box = PV_REAL;
+    box.min.x = seen.x - rx;
+    box.min.y = seen.y - h * 0.6;
+    box.min.z = seen.z - rz;
+    box.max.x = seen.x + rx;
+    box.max.y = seen.y + h * 0.4;
+    box.max.z = seen.z + rz;
+    const origin = motor.center();
+    return !flightReaches(ctx, origin, norm3(sub3(seen, origin)), weapon, box, 0, 0, marginM);
+  }
+
+  /** Once per step (update / tickClocks): is the lock beyond the reach of the shuriken — while R charges, of Fire? */
+  private updateLockReach(ctx: SimContext): void {
+    const lt = this.lock.target;
+    if (!lt || !this.motorNow) {
+      this.lockOutOfReachNow = false;
+      this.lockReachId = null;
+      return;
+    }
+    const weapon = this.casting ? 'fire' : 'shuriken';
+    const same = this.lockReachId === lt.id && this.lockReachWeapon === weapon;
+    const margin = same && this.lockOutOfReachNow ? LOCK_REACH_MARGIN : 0;
+    this.lockOutOfReachNow = this.lockTargetOutOfReach(ctx, weapon, margin);
+    this.lockReachId = lt.id;
+    this.lockReachWeapon = weapon;
   }
 
   private startSwipe(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, air: boolean, rhythm: SwipeRhythm = 'normal'): void {
@@ -2880,9 +3033,12 @@ export class PlayerCombat implements PlayerCombatModule {
       const l = Math.hypot(dx, dy, dz) || 1;
       return { x: dx / l, y: dy / l, z: dz / l };
     }
+    // the lock's led chest, raised against the shuriken's drop beyond throwAutoRange
+    const lt = this.throwLock(ctx);
+    if (lt && lt.alive()) return lockedShurikenDir(origin, leadPoint(origin, lt, COMBAT.shurikenSpeed));
     const keep = this.autoAim.target;
     this.autoAim.target = auto;
-    const d = this.autoAim.direction(ctx, origin, input, this.throwLock(ctx));
+    const d = this.autoAim.direction(ctx, origin, input, null);
     this.autoAim.target = keep;
     return d;
   }
@@ -2934,6 +3090,8 @@ export class PlayerCombat implements PlayerCombatModule {
       damage: COMBAT.shurikenDamage * (th.shadow ? ABILITY.phase.strikeDamageMul : 1),
       hitKind: 'shuriken',
       poiseDamage: COMBAT.shurikenPoise,
+      life: COMBAT.throwLife,
+      drops: true, // (its end is seen: it falls and sticks in the ground)
       ...(th.shadow && ABILITY.phase.strikeHeavy ? { heavy: true } : {}),
     } as never);
   }
@@ -3042,7 +3200,8 @@ export class PlayerCombat implements PlayerCombatModule {
    * one `abilityDenied { ability, reason }` — nothing is spent and nothing else changes (the HUD flicks the icon). A
    * locked power's press emits `abilityLocked` instead (lockedPresses); a press that acts emits nothing.
    * THE MAPPING: Berserk — running already 'state', its cooldown 'cooldown', pressed while hurt / staggered / dead
-   * 'state'. Fire — no charge or the gap between casts 'cooldown', a cast under way 'state', busy (a swing, a throw, a
+   * 'state'. Fire — no charge or the gap between casts 'cooldown', a cast under way 'state', released at a locked enemy
+   * in sight beyond the bolt's range 'state' (refused at the release: nothing spent), busy (a swing, a throw, a
    * dodge, a landing, a mode that cannot cast) until its 0.15 s buffer ran out 'state' (or 'cooldown' if it was the
    * charge it waited for), hurt / dead 'state'. Phase — the step's 0.5 s lockout, no step charge, no air step left
    * 'cooldown'; the vanish's charge spent 'cooldown'; the still Phase running 'state'; busy until its buffer ran out
@@ -3125,6 +3284,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.deniedWhileDown(ctx);
     this.cues = [];
     this.throwTargetNow = null;
+    this.updateLockReach(ctx);
   }
   /**
    * LOCKED POWERS (user: show powers not yet obtained "so someone doesnt try them and get confused"): a press of a power
@@ -3190,6 +3350,15 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (c.holding || c.t < F.startup - EPS) return;
     this.casting = null;
+    const lt = this.lockLive(ctx);
+    // Same question as the mark (no line-of-sight gate): if the live lock is out of Fire's reach — even behind cover
+    // before the lock drops — refuse the release without spending charges.
+    const fireMargin = lt && this.lockReachId === lt.id && this.lockReachWeapon === 'fire' && this.lockOutOfReachNow ? LOCK_REACH_MARGIN : 0;
+    if (lt && this.lockTargetOutOfReach(ctx, 'fire', fireMargin)) {
+      this.deny(ctx, 'fire', 'state');
+      return;
+    }
+    const lockInSight = !!lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt));
     if (this.ab.stillLeft > 0) {
       this.ab.endStill();
       c.shadow = true;
@@ -3200,8 +3369,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // a TAP keeps the press's target and aim (A2 / A4: the marked enemy at the press is the one hit); a CHARGED release
     // aims where the mark is at the release (the hold may have turned the camera); and — one rule with the shuriken — a
     // LOCK that changed during the cast owns the release (the new lock, in sight)
-    const lt = this.lockLive(ctx);
-    if (lt && lt !== c.target && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt))) c.target = lt;
+    if (lockInSight && lt !== c.target) c.target = lt;
     else if (c.held >= F.levelTimes[0] - EPS) {
       const o = motor.center();
       c.target = this.fireTargetAt(ctx, self, o, ctx.input);
