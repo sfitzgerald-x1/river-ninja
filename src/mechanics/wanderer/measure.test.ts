@@ -1,7 +1,9 @@
 // THE RONIN's measured fights. A short check always runs; the tables run with RONIN_BENCH=1 (N fights a row).
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AbilityId } from '../../core/contract';
-import { fight, summary, type FightOptions, fury, furySummary } from './bench';
+import { box3 } from '../../core/math';
+import { BERSERK_RESPECT } from '../shared/berserkRespect';
+import { fight, type FightRow, summary, type FightOptions, fury, furySummary, setWord, WORD } from './bench';
 import { WANDERER, WANDERER_ROW } from './index';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
@@ -175,8 +177,81 @@ describe('measured fights', () => {
   }, 3_600_000);
 });
 
-/** One Berserk (the lead's cap): RONIN_FURY=<fights a row>. */
+/** BERSERK, THE SHARED RULE (shared/berserkRespect.ts). The count: RONIN_BERSERK_COUNT=1, 20 fights a row, seeds 1 to 20. */
+describe('one Berserk and his half (the shared rule)', () => {
+  const mid = (x: number[]) => [...x].sort((a, b) => a - b)[Math.floor(x.length / 2)];
+  const run = (n: number, more: Partial<FightOptions>) => {
+    try {
+      return rows({ scene: 'alone', hearts: 6, who: 'reader', hp: restore.hp, slash: restore.drawDamage, powers: ['berserk'], berserk: 'ready', ...more }, n);
+    } finally {
+      Object.assign(WANDERER_ROW, restore);
+    }
+  };
+  /** the FIRST Berserk of each fight that had one (it is pressed as he comes within 5 m: he is whole then, and the row says how often) */
+  const read = (r: FightRow[]) => {
+    const first = r.flatMap((x) => x.rages.slice(0, 1));
+    const costs = first.map((x) => x.cost);
+    return {
+      n: r.length,
+      berserks: first.length,
+      full: first.filter((x) => x.full).length,
+      kills: first.filter((x) => x.full && x.killed).length,
+      cost: costs.length ? mid(costs) : NaN,
+      costs,
+      won: r.filter((x) => x.won).length,
+      died: r.filter((x) => x.died).length,
+      lost: mid(r.map((x) => x.lost)),
+      time: mid(r.map((x) => x.time)),
+      unseen: Math.max(...r.map((x) => x.unseen)),
+      off: r.reduce((a, x) => a + x.offGround, 0),
+      early: r.reduce((a, x) => a + x.early, 0),
+    };
+  };
+  const pc = (x: number) => (100 * x).toFixed(0);
+  const say = (name: string, q: ReturnType<typeof read>) =>
+    `${name.padEnd(52)} killed from full health by one Berserk ${q.kills} of ${q.n} (it found him whole in ${q.full} of ${q.berserks}) · it cost him ${pc(q.cost)} % at the median (${q.costs.length ? `${pc(Math.min(...q.costs))}-${pc(Math.max(...q.costs))}` : '-'}) · won ${q.won}, died ${q.died} · hearts lost ${q.lost} · ${q.time.toFixed(1)} s · unseen ${q.unseen.toFixed(2)} s at most · off his ground ${q.off} steps · began too early ${q.early}`;
+
+  it('the bench sees it: a Berserk runs, he begins nothing in it nor for 0.5 s after, and stays on his ground', () => {
+    const q = read(run(2, { word: true, seconds: 20 }));
+    console.log(say('check', q));
+    expect(q.berserks).toBe(2);
+    expect(q.early).toBe(0);
+    expect(q.off).toBe(0);
+  }, 60_000);
+
+  it.runIf(env.RONIN_BERSERK_COUNT === '1')('THE COUNT: him alone, the decent player with Berserk and sword, before and after', () => {
+    const n = 20;
+    // (his clearing's own trunks as the edge of his ground, as a level would draw it)
+    const drawn = [box3(-6, -1, -8.2, 6, 4, 8.2)];
+    const before = read(run(n, { word: false }));
+    const after = read(run(n, { word: true }));
+    const without = read(run(n, { word: true, berserk: undefined }));
+    console.log([
+      say('BEFORE  decent, heavy at his guard', before),
+      say('AFTER   decent, heavy at his guard   <- the bars', after),
+      say('AFTER   the same player, Berserk never pressed', without),
+      `hearts lost at the median: ${after.lost} with Berserk, ${without.lost} without`,
+      say('(info) before, light swings only', read(run(n, { word: false, who: 'lights' }))),
+      say('(info) after, light swings only', read(run(n, { word: true, who: 'lights' }))),
+      say('(info) before, his ground drawn round the clearing', read(run(n, { word: false, ground: drawn }))),
+      say('(info) after, his ground drawn round the clearing', read(run(n, { word: true, ground: drawn }))),
+    ].join('\n'));
+    expect.soft(after.berserks, 'fights with a Berserk').toBe(n);
+    expect.soft(after.full, 'it found him whole').toBe(n);
+    expect.soft(after.kills, 'killed from full health by one Berserk').toBe(0);
+    expect.soft(after.cost, 'bar 6: cost at the median no more than without the rule').toBeLessThanOrEqual(before.cost + 1e-6);
+    expect.soft(after.cost, 'cost at the median').toBeLessThanOrEqual(0.65);
+    expect.soft(after.won, 'the decent player wins').toBeGreaterThanOrEqual(16);
+    expect.soft(after.unseen, 's out of the picture').toBeLessThanOrEqual(BERSERK_RESPECT.unseen + 1e-6);
+    expect.soft(after.off, 'steps off his ground').toBe(0);
+    expect.soft(after.early, 'attacks in Berserk or within 0.5 s after').toBe(0);
+  }, 3_600_000);
+});
+
+/** One Berserk (the lead's cap): RONIN_FURY=<fights a row>. THE RULE BEFORE the shared one (W.fury): only without his word on the list. */
 describe.runIf(!!env.RONIN_FURY)('the player is berserk', () => {
+  beforeEach(() => setWord(false));
+  afterEach(() => setWord(WORD));
   it('one Berserk costs him at most 40 health, 25 at the median', () => {
     const n = Number(env.RONIN_FURY);
     const over: string[] = [];
