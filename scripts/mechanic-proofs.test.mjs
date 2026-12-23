@@ -216,6 +216,22 @@ test('new and promoted required rows run on the roster-only PR that makes them r
   assert.deepEqual(tests(makePrPlan([walls], changed, { previous: [walls] })), []);
 });
 
+test('a saturated eight-shard plan still queues both standalone Ronin parts first', () => {
+  const file = 'src/world/roninLedge.test.ts';
+  const watch = 'scripts/ronin-pr-parts.mjs';
+  const ronin = roster.find(({ test }) => test === file);
+  const regular = Array.from({ length: 8 }, (_, i) => ({
+    test: `src/fixture${i}.test.ts`, seconds: 1000, guards: [watch], tier: 'pr', mechanic: 'fixture',
+  }));
+  const plan = makePrPlan([ronin, ...regular], [watch]);
+  assert.deepEqual(plan.jobs.slice(0, 2), [1, 2].map((longPart) => ({
+    shard: 8 + longPart, normal: 0, extended: true, seconds: 0, longPart,
+  })));
+  assert.equal(plan.jobs.length, 10);
+  assert.deepEqual(plan.shards.flatMap(({ tests }) => tests), regular.map(({ test }) => test));
+  assert.deepEqual(makePrPlan([ronin], ['README.md']).jobs, []);
+});
+
 test('a watch change or demotion exercises the old critical proof on this PR; deletion fails by name', () => {
   const original = roster.find(({ test }) => test === 'src/world/roninLedge.test.ts');
   const other = roster.filter(({ test }) => test !== original.test);

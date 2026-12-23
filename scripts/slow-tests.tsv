@@ -4,7 +4,7 @@
 # Baseline: CI run 51185164967 (a50aae1e9ea228b93c2dcd4eb4983d98fc5f1e07). Initial headroom: move files observed at 20s or more.
 # First split run 51200964331: added walkgate (40.510 s), footFirstK3 (36.214 s), doorline.battery (42.872 s), and sol440d (at least 26.002 s).
 # Source paths are space-separated. A trailing slash watches a directory; otherwise the match is exact. The test watches itself.
-# pr-long: the Ronin ledge no-bypass proof is too slow for 15 minutes; run it separately for narrowly watched PRs until it is shrunk.
+# pr-long: the Ronin ledge proof runs as two case groups on matching PRs and remains one full file at night.
 # Fast game save/map-edition/roster/boss-exit unit proofs stay in fast; the live mapShrines journey proof is selected below.
 # The live companion is optional on PRs and always runs in scheduled integration.
 # The forest loop hit its 30 s per-test timeout on #560; 30 is a lower bound, not an uncensored finishing time.
@@ -308,7 +308,7 @@ src/world/relief.legs.test.ts	47	src/world/journey/compose.ts src/world/landform
 src/world/relief.test.ts	71	src/world/bench.ts src/world/builder.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/sites.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/relief1a.test.ts	36	src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/riverValley.test.ts	34	src/world/relief.ts src/world/riverValley.ts src/world/route.ts src/world/terrain.ts src/world/validate.ts src/world/water.ts	pr	river-valley-build
-src/world/roninLedge.test.ts	1240	src/mechanics/player/player.ts src/render/world/crestRock.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/reachPins.testkit.ts src/world/ascent/roninRoof.ts src/world/journey/bossExits.ts src/world/newValley.ts src/world/realTries.testkit.ts src/world/roninLedge.ts src/world/slideTop.ts src/world/stretch.ts src/world/valleyGorge.ts src/world/wallReach.ts	pr-long	ronin-ridge
+src/world/roninLedge.test.ts	1240	scripts/ronin-pr-parts.mjs src/mechanics/player/player.ts src/render/world/crestRock.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/reachPins.testkit.ts src/world/ascent/roninRoof.ts src/world/journey/bossExits.ts src/world/newValley.ts src/world/realTries.testkit.ts src/world/roninLedge.ts src/world/slideTop.ts src/world/stretch.ts src/world/valleyGorge.ts src/world/wallReach.ts	pr-long	ronin-ridge
 src/world/runGapCrease.test.ts	25	src/mechanics/player/enclosure.ts src/world/bodySurvey.ts	nightly
 src/world/slideTop.test.ts	27	src/world/journey/heartWell.ts src/world/journey/palace/copings.ts src/world/slideTop.ts src/world/validate.ts	nightly
 src/world/spawnValley.test.ts	47	src/world/relief.ts	nightly
