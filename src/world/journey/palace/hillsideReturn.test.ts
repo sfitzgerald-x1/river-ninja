@@ -23,6 +23,10 @@ describe('the closed strip outside the west walls', () => {
       expect(Z.length).toBe(HILLSIDE.strips.length);
       expect(RETURN_ZONE_TAGS).toContain(HILLSIDE.tag); // (so a fall into it counts as a way off a slide-off top)
       for (const z of Z) expect((STRETCH_OF.get(L)!.replaced ?? []).some((r) => r.kind === 'zone' && r.id === z.id && r.added)).toBe(true);
+      // NOTHING ELSE CARRIES THE MARK, and every marked zone is deep water: whoever looks ahead passes over a marked zone of any kind (`PhysicsWorld.inZone`),
+      // so a killing zone marked by mistake would be walked into (Sol on #572)
+      const marked = L.zones.filter((z) => z.returnOnly);
+      expect(marked.map((z) => `${z.id} ${z.kind}`).sort()).toEqual(Z.map((z) => `${z.id} deepWater`).sort());
       const kept: string[] = [], bare: string[] = [];
       let n = 0;
       // (the first court with only gate 1 open; the garden with gates 1 to 3 open)

@@ -2,7 +2,7 @@
 // the white assassins' road trigger is dead while any authored member of the listed groups lives, and the group is tied to
 // its court's rectangle instead of to distances from its trigger and its posts.
 import { afterEach, describe, expect, it } from 'vitest';
-import { BarredGates, LIFT_CLEAR_S, OUT_S, REALERT_S, STALL_ALERT_S } from '../../core/barredGates';
+import { AWAY_S, BarredGates, LIFT_CLEAR_S, OUT_S, REALERT_S, STALL_ALERT_S } from '../../core/barredGates';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
@@ -458,10 +458,12 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     expect(t).toBeLessThan(OUT_S + 0.1);
   });
 
-  it('THE GATE: a red knocked over the wall alive — the whites rise within a second; the gate waits for them, and for him up to 30 s (AWAY_S: he is out of the court), then opens', () => {
+  // (a yard walled in on every side: he can not walk back, and is given up; open ground: he can walk round the wall, and holds the gate)
+  it.each([['into a walled yard, with no way back: for him 30 s (AWAY_S), then it opens', true], ['onto open ground, from where he can walk back: for him as long as he stays', false]] as const)('THE GATE: a red knocked over the wall alive — the whites rise within a second; the gate waits for them; %s', (_where, yard) => {
     const s = [...trio(both), red(131, 20, 8)];
     const wall = solid(box3(-41, 0, 10, 41, 3, 10.5));
-    const l = court(s, s, { solids: [wall], barredGates: [{ id: 3, bar: [box3(-41, 0, -10.5, -39, 4, -10)], court: box3(-40, -0.5, -10, 40, 3, 10), groups: [REDS, WHITES] }] });
+    const walls = yard ? [box3(12, 0, 10.5, 13, 6, 24), box3(27, 0, 10.5, 28, 6, 24), box3(12, 0, 23, 28, 6, 24)].map((q) => solid(q)) : [];
+    const l = court(s, s, { solids: [wall, ...walls], barredGates: [{ id: 3, bar: [box3(-41, 0, -10.5, -39, 4, -10)], court: box3(-40, -0.5, -10, 40, 3, 10), groups: [REDS, WHITES] }] });
     const w = setup(s, at(0, 0, -5), l);
     const gates = new BarredGates(w.sim, { warn: () => undefined });
     const each = () => (fill(w), put(w, 0, -5), gates.step());
@@ -478,7 +480,7 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
       each();
       if (cues(w)) rose = w.sim.time - t0;
     }
-    console.log(`[court] knocked over the wall: they rose after ${rose.toFixed(2)} s`);
+    console.log(`[court] knocked over the wall, ${yard ? 'into the yard' : 'onto open ground'}: they rose after ${rose.toFixed(2)} s`);
     expect(rose).toBeGreaterThan(0);
     expect(rose).toBeLessThanOrEqual(LIFT_CLEAR_S + 2 * FIXED_DT + 1e-9); // (the gate's own wait: he must be out for a full second)
     w.run(3, undefined, each);
@@ -494,9 +496,9 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     }
     expect(gates.isOpen(3)).toBe(false);
     // (kept out there, more than 3 m past the footprint: nearer he counts as inside)
-    w.run(31.5, undefined, () => (Object.assign(r.pos, at(20, 0.001, 14)), each()));
+    w.run(AWAY_S + 1.5, undefined, () => (Object.assign(r.pos, at(20, 0.001, 14)), each()));
     expect(r.alive()).toBe(true);
-    expect(gates.isOpen(3)).toBe(true);
+    expect(gates.isOpen(3)).toBe(yard);
   });
 
   // ---- a barred gate waiting for the whites too: its full court box, floor band and all, is the test (Sol's gallery)

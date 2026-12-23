@@ -12,6 +12,9 @@
 //            again adds nothing. A beaten boss stays beaten, with his whole group.
 //   roster   record this edition's enemies: `MAP_ROSTER=1 npx vitest run src/game/mapRoster.test.ts` writes
 //            mapRosters/edition<N>.json. That test then fails if a later map gives an old id to another enemy.
+//   TOGETHER the entry, its recorded roster and the switch that puts it into the built map reach main in ONE merge. An entry alone
+//            asks players about a map that is not there; a map alone leaves the dead of older saves lying in its new parts.
+//            mapRoster.test.ts compares the newest roster with the map as built, both ways.
 import type { Level } from '../core/contract';
 import { earned, reachedToday, resumeAt, resumePointsOf, type RouteFacts } from './resume';
 import type { RunSave } from './runSave';
@@ -34,6 +37,11 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     news: "The Shogun's fortress is now a whole palace, with locked courtyards to fight through.",
     // the palace's garrison, and the old forecourt's squad (264) it replaced
     changed: { groups: [264, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 516, 517, 518, 519, 520, 521, 522] },
+  },
+  {
+    edition: 3,
+    news: 'The autumn woods across the river have grown thick, and more ninjas wait at the thousand gates.',
+    changed: { groups: [234, 236, 237, 238] },
   },
 ];
 
