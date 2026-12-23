@@ -214,8 +214,18 @@ export function inkCaches(root: T.Group, level: Pick<Level,'pickups'|'routes'>, 
     }
     flasks.set(id,flask);
   }
-  return events?.on('pickup', ({id})=>{
+  if(!events) return;
+  const spend=events.on('pickup', ({id})=>{
     const flask=flasks.get(id);
     if (flask) flask.visible=false;
   });
+  // A death rolls back only pickups spent since the last save point.
+  // A loaded level already omits the ones that stayed spent.
+  const restore=events.on('worldReset', ({refilled})=>{
+    for(const id of refilled) {
+      const flask=flasks.get(id);
+      if(flask) flask.visible=true;
+    }
+  });
+  return ()=>{ spend(); restore(); };
 }

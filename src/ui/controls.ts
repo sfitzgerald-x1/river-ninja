@@ -111,22 +111,20 @@ const movement: Label[] = [
   [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Dragon’s Breath · blast foes back'],
   [powers.phase[0], 'Phase · move: phase jump · still: vanish'],
 ];
-/** Both movement lists end with the powers in ABILITY_ORDER so locked hints align on either input. */
-const touchMovement: Label[] = [
-  ['Drag left side', 'Move relative to the camera'], ['Push to rim', 'Sprint on land or across water'],
-  ['Jump', 'Tap again in the air to double jump'], ['Jump', 'Leap at a wall or tree to climb'],
-  ['Stick', 'Climb or swim · jump to leap away'], ['Jump', 'Kick off a wall or pull up from a ledge'],
-  ['Dodge', 'Roll or dash'], ['Sneak', 'Toggle sneak · slide while running'],
+/** A touch screen's buttons name themselves, so its sheet lists no movement: only the powers, in ABILITY_ORDER like
+ *  the end of the list above, so locked hints align on either input. */
+const touchPowers: Label[] = [
   ['Tap seal', 'Berserk · invincible for 5 s'], ['Tap seal', 'Dragon’s Breath · blast foes back'],
   ['Tap seal', 'Phase · move: phase jump · still: vanish'],
 ];
-const touchCombat: Label[] = [
-  ['Drag right side', 'Look around and aim'], ['Tap right side', 'Strike · time it to cut an arrow'],
-  ['Tap', 'Strike on a gold glint to chain attacks'], ['Hold', 'Release to spin'],
-  ['Heavy', 'Pierce armour and guard'], ['Tap, tap, heavy', 'Launch a light foe'],
-  ['Shuriken', 'Throw · auto-aims'], ['Lock on', 'Track a foe · tap again to release'],
-  ['Tap', 'Assassinate from behind or plunge from above'], ['Beat a mini-boss', 'Win a power and full hearts'],
+/** What the sword's buttons do not say for themselves. Looking, locking on and the assassination are cued in play. */
+const touchTips: Label[] = [
+  ['Tap right side', 'Strike · time it to cut an arrow'], ['Tap', 'Strike on a gold glint to chain attacks'],
+  ['Hold', 'Release to spin'], ['Heavy', 'Pierce armour and guard'],
+  ['Tap, tap, heavy', 'Launch a light foe'], ['Shuriken', 'Throw · auto-aims'],
 ];
+/** Under the powers on either sheet: what a boss gives is news, not a control. */
+const BOSS_NOTE = 'Beat a mini-boss to win his power and full hearts';
 const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
 const combat: Label[] = [
   [labels.attack[0], 'Strike · time it to cut an arrow'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
@@ -135,7 +133,6 @@ const combat: Label[] = [
   labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
-  ['Beat a mini-boss', 'Win a power and full hearts'],
   ['Esc', 'Menu · frees the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 
@@ -171,41 +168,101 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number, span
   }
   c.restore();
 }
+function note(c: Ctx, text: string, x: number, y: number) {
+  c.save(); c.font = `italic 16px ${serif}`; c.fillStyle = P.washDeep; c.textAlign = 'left'; c.fillText(text, x, y, 402); c.restore();
+}
+
+// The touch sheet under its title: New run, the powers, the combat tips, the secrets. Sheet units, from the lists' top.
+const POWERS = 206; // a heading, three rows 50 apart, and the line about bosses
+const TIP_STEP = 47, TIPS = 20 + 34 + TIP_STEP * (touchTips.length - 1) + 14; // a heading and its rows
+const SECTION = 48; // between the powers and the tips where one follows the other
+const CLEAR = 22; // CSS px kept clear between New run and the list beside it
+const RESUME_FOOT = 54, APART = 32; // the touch layer's resume button ends 54 px down (touch.css); New run keeps 32 px off it
+/** The touch sheet's lists. With no movement rows they are few, so they get a scale of their own (`k`), as large as
+ *  the room allows, and start below the title's ink circle; the title, and so the room beside it, keep the sheet's
+ *  scale. Upright: New run first, under the title's row where it is seen at once, then the lists in one column.
+ *  On its side: the powers on the left with New run under them, the tips on the right. The secrets' band (`band`
+ *  units, 0 without one) follows the lists, across the page. Whatever the screen, everything is on it: the lists shrink
+ *  before anything leaves the page. CSS px, except `k`. */
+function touchLists(w: number, h: number, tall: boolean, scale: number, top: number, footer: number, band: number) {
+  // .rn-newrun in style.css: its type is clamp(15px, min(1.5625vw, 2.083333vh), 30px), its height 2.6 of that, 44 at least
+  const pill = Math.max(44, 2.6 * clamp(Math.min(w / 64, h / 48), 15, 30));
+  const from = Math.max(h / 2 + scale * (top + 76), 60) + 8, to = h / 2 + scale * (footer - 52);
+  if (tall) {
+    const pillTop = Math.max(from, RESUME_FOOT + APART), under = pillTop + pill + CLEAR;
+    const room = to - under, lists = POWERS + SECTION + TIPS, units = lists + (band ? 28 + band : 0);
+    const k = Math.max(0.2, Math.min(w / 480, 1.55, room / units));
+    const y = under + Math.max(0, room - k * units) * 0.15; // room to spare: the lists stay near New run, most of it at the foot
+    return { k, y, x: -211, tipsX: -211, tipsY: y + k * (POWERS + SECTION + 20), secretsY: y + k * (lists + 28),
+      newRunX: w / 2, newRunY: pillTop + pill / 2 };
+  }
+  const room = to - from, extra = CLEAR + pill; // New run's strip under the powers
+  const k = Math.max(0.2, Math.min(w / 960, 1.55, room / (TIPS + band), (room - extra) / (POWERS + band)));
+  const columns = Math.max(k * TIPS, k * POWERS + extra);
+  const y = from + Math.max(0, room - columns - k * band) * 0.4; // room to spare: a little above the middle
+  return { k, y, x: -445, tipsX: 18, tipsY: y + k * 22, secretsY: y + columns,
+    newRunX: w / 2 + k * (-445 + 201), newRunY: y + k * POWERS + CLEAR + pill / 2 };
+}
+
 /** The pause sheet's geometry, shared with the New run pill (game/main.ts). Sheet units from the screen centre, except
- *  `centerY` and `newRunY` in CSS px: the sheet's centre, and the pill's, midway between the last key and the footer
- *  (wide) or second title (tall). If the pill plus a row of clearance either side can't fit there, the sheet shrinks to
- *  leave it a strip along the bottom. Secrets, if any, open a band of their own at `secretsY`, between the last key and
- *  the pill: one line (`inline`) on short landscape screens. */
+ *  `centerY`, `newRunX` and `newRunY` in CSS px: the sheet's centre, and the pill's. With keys the pill sits midway
+ *  between the last key and the footer (wide) or second title (tall); if the pill plus a row of clearance either side
+ *  can't fit there, the sheet shrinks to leave it a strip along the bottom. Secrets, if any, open a band of their own
+ *  at `secretsY`, between the last key and the pill: one line (`inline`) on short landscape screens. On touch the
+ *  lists are laid out by touchLists, and the band follows them. */
 export function pauseLayout(w: number, h: number, touch: boolean, secrets?: HudView['secrets']) {
   const tall = w / h < 0.97, inline = !tall && h < 540, band = secretsBand(secrets, inline);
-  const fit = (height: number) => Math.min(w / (tall ? 480 : 960), height / ((tall ? 1270 : 750) + band), 1.55);
-  const top = (tall ? -575 : -317) - band / 2, title = top + 65, second = tall ? top + 649 + band : title, footer = 20 - top;
-  // The height of a column's rows: tighter on small phones, to leave New run its gap.
-  const size = fit(h), tight = band ? 0.66 : 0.58;
-  const span = touch ? (band && size < 0.5 ? 355 : size < tight ? 375 : 405) : tall ? 430 : 440;
-  const first = (touch ? touchMovement : movement).length, other = (touch ? touchCombat : combat).length;
-  const rows = tall ? first : Math.max(first, other);
-  const secretsY = title + 34 + span * (1 - 1 / rows) + 14, above = secretsY + band;
+  if (touch) {
+    const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1270 : 750), 1.55), top = tall ? -575 : -317, footer = 20 - top;
+    const lists = touchLists(w, h, tall, scale, top, footer, band);
+    return { tall, scale, top, title: top + 65, second: top + 65, footer, span: 0, centerY: h / 2, noteY: 0,
+      newRunX: lists.newRunX, newRunY: lists.newRunY, secretsY: 0, band, inline };
+  }
+  // Before a band of secrets the line about bosses takes a row of its own under the first list.
+  const more = band && band + 27;
+  const fit = (height: number) => Math.min(w / (tall ? 480 : 960), height / ((tall ? 1270 : 750) + more), 1.55);
+  const top = (tall ? -575 : -317) - more / 2, title = top + 65, second = tall ? top + 649 + more : title, footer = 20 - top;
+  const size = fit(h), span = tall ? 430 : 440; // the height of a column's rows
+  const rows = tall ? movement.length : Math.max(movement.length, combat.length);
+  const end = title + 34 + span * (1 - 1 / rows), noteY = end + 33; // the last key, and the line about bosses under it
+  const secretsY = band ? noteY + 8 : end + 14, above = secretsY + band;
   const below = tall ? second - 21 : footer - 15;
   // The pill's smallest height in CSS px (.rn-newrun in style.css); where its type grows, the gap has room to spare.
-  const pill = touch ? 44 : 39;
+  const pill = 39;
   const squeezed = size * (below - above - 2 * span / rows) < pill + 2; // 2px for rounding
   const strip = squeezed ? Math.min(60, h / 2) : 0; // at most half, so the scale stays positive
   const scale = fit(h - strip), centerY = (h - strip) / 2;
-  const newRunY = squeezed ? h - strip / 2 : centerY + scale * (above + below) / 2;
-  return { tall, scale, top, title, second, footer, span, centerY, newRunY, secretsY, band, inline };
+  // (In one column, with no band, that line lies in the pill's gap: the pill is centred in what is left under it.)
+  const newRunY = squeezed ? h - strip / 2 : centerY + scale * ((tall && !band ? noteY + 5 : above) + below) / 2;
+  return { tall, scale, top, title, second, footer, span, centerY, noteY, newRunX: w / 2, newRunY, secretsY, band, inline };
 }
 export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abilities?: readonly AbilityView[], touch = false,
   secrets?: HudView['secrets']) {
   c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
-  const { tall, scale, top, title, second, footer, span, centerY, secretsY, inline } = pauseLayout(w, h, touch, secrets);
+  const { tall, scale, top, title, second, footer, span, centerY, noteY, secretsY, band, inline } = pauseLayout(w, h, touch, secrets);
   c.translate(w / 2, centerY); c.scale(scale, scale);
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
   c.fillText('Paused', 0, top + 16);
-  column(c, 'Movement & powers', touch ? touchMovement : movement, tall ? -211 : -445, title, span, abilities);
-  column(c, 'Sword & camera', touch ? touchCombat : combat, tall ? -211 : 18, second, span);
-  drawSecrets(c, secrets, secretsY, inline);
+  if (touch) {
+    const lists = touchLists(w, h, tall, scale, top, footer, band);
+    c.save(); c.scale(1 / scale, 1 / scale); c.translate(0, -centerY); // CSS px from the page's top, x from its middle
+    c.save(); c.translate(0, lists.y); c.scale(lists.k, lists.k);
+    column(c, 'Powers', touchPowers, lists.x, 22, 150, abilities);
+    note(c, BOSS_NOTE, lists.x, 200);
+    c.restore();
+    c.save(); c.translate(0, lists.tipsY); c.scale(lists.k, lists.k);
+    column(c, 'Combat tips', touchTips, lists.tipsX, 0, TIP_STEP * touchTips.length);
+    c.restore();
+    c.translate(0, lists.secretsY); c.scale(lists.k, lists.k);
+    drawSecrets(c, secrets, 0, inline);
+    c.restore();
+  } else {
+    column(c, 'Movement & powers', movement, tall ? -211 : -445, title, span, abilities);
+    column(c, 'Sword & camera', combat, tall ? -211 : 18, second, span * combat.length / movement.length); // row for row with the first list
+    note(c, BOSS_NOTE, tall ? -211 : -445, noteY);
+    drawSecrets(c, secrets, secretsY, inline);
+  }
   c.translate(0, footer); c.font = `italic bold 19px ${serif}`;
   if (touch) {
     c.fillStyle = P.ink; c.fillText('Tap the play button at top right to resume', 0, 0, 424);

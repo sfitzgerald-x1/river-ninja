@@ -5,6 +5,8 @@
 // (the fort as benched: the courtyard ±14.4, three henchmen, the post archers off — the quiet starts re-searched),
 // and `solids` / `forts` (A3's entrance gatehouse and wards, the journey coder's 41f34cf): ids and build order ignored, numbers to 1 µm. Code may move between modules and take the layout as a parameter; the
 // built level may not change. A deliberate change re-pins here with the reason in the commit.
+// `enemies` re-pinned, 2026-12-22 (#549; the captain): the stair-foot watch, group 13, belongs to the King's fort (`fortId` 1 on 119 and 120), so that
+// it falls with him: he returns beside it. With that field taken off those two, all five old values come out; the last row keeps seed 1's.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildAscent } from './build';
@@ -70,11 +72,11 @@ export function levelHash(l: Level): Record<string, string> {
 // (`decor` re-pinned on purpose, the user's request: the Fort shrine's stone lantern moved off the toll road's bend to its
 // outer side — ONE decor record, its id kept; `SHRINE_MARKER_AT` in shrines.ts)
 const PINNED: Record<number, Record<string, string>> = {
-  1: {"solids": "7f4262517b805498", "zones": "83b6d381fb8887cc", "decor": "ec68664ce2e9c41d", "enemies": "2d0c87a5a64f748e", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "af0221792952ebaa"},
-  2: {"solids": "91dac6467f301bbf", "zones": "8e01def8c6364aa1", "decor": "ee40b395fa944074", "enemies": "6b712f1c0e004757", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "065064e261d780fb"},
-  3: {"solids": "034fa6cf58cf92fc", "zones": "81980d3f727c19f8", "decor": "c128c062aa60806b", "enemies": "97d04c6038fd3901", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "54b567c6c0d14963"},
-  7: {"solids": "980805152dfeb32c", "zones": "6ca16124cfe86025", "decor": "8b3a2ab2bbd4c8fb", "enemies": "7fbe049870875ef9", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "53379cea16650591"},
-  42: {"solids": "30928d43cf19073e", "zones": "fdafbb18bd097583", "decor": "8ce8937d457a2e04", "enemies": "ce212e43c62b1b24", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "aa34350581b4abfc"},
+  1: {"solids": "7f4262517b805498", "zones": "83b6d381fb8887cc", "decor": "ec68664ce2e9c41d", "enemies": "dc2e08c1ca564f1e", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "af0221792952ebaa"},
+  2: {"solids": "91dac6467f301bbf", "zones": "8e01def8c6364aa1", "decor": "ee40b395fa944074", "enemies": "91028178655add87", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "065064e261d780fb"},
+  3: {"solids": "034fa6cf58cf92fc", "zones": "81980d3f727c19f8", "decor": "c128c062aa60806b", "enemies": "aae9c11ced270b71", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "54b567c6c0d14963"},
+  7: {"solids": "980805152dfeb32c", "zones": "6ca16124cfe86025", "decor": "8b3a2ab2bbd4c8fb", "enemies": "67e0ca143f2546c9", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "53379cea16650591"},
+  42: {"solids": "30928d43cf19073e", "zones": "fdafbb18bd097583", "decor": "8ce8937d457a2e04", "enemies": "5a48a2e7df9f0404", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "aa34350581b4abfc"},
 };
 
 describe('the ascent: the layout-driven assembly builds today\'s level identically', () => {
@@ -87,4 +89,16 @@ describe('the ascent: the layout-driven assembly builds today\'s level identical
       }
       expect(h).toEqual(PINNED[seed]);
     }, 300_000);
+
+  it("seed 1: the stair-foot watch's tie to the King's fort is all that set `enemies` apart from the pin before it", () => {
+    const l = buildAscent(1);
+    const enemies = l.spawns.enemies.map((e) => {
+      if (e.groupId !== 13) return e;
+      const { fortId, ...rest } = e;
+      expect(fortId).toBe(1);
+      return rest;
+    });
+    expect(enemies.filter((e) => e.groupId === 13).length).toBe(2);
+    expect(levelHash({ ...l, spawns: { ...l.spawns, enemies } })).toEqual({ ...PINNED[1], enemies: '2d0c87a5a64f748e' });
+  }, 300_000);
 });

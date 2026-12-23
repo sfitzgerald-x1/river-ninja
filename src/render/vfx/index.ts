@@ -2,7 +2,7 @@ import * as T from 'three';
 import { OffscreenTells } from './offscreen';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
+import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
@@ -70,7 +70,7 @@ const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
 /** Bare armour: the dull grey of a blow that lands through plate. */
 const steel = new T.Color('#8a96a3'); const paleSteel = new T.Color('#c8d0d8');
 /** Spirit ink: the Hollow Ronin's cold blue-grey cuts and his phantoms' blinks. */
-const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
+const jade = new T.Color('#1c8f86'), frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 /** Marks a Hollow Ronin portal stroke (slate spirit ink), as `spectral` marks the Shogun's. */
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
@@ -457,6 +457,7 @@ export class InkVfx implements VfxSystem {
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
     for (const s of this.strokes) s.life = 0;
+    this.held.length = 0; this.parried.clear();
     this.chargers.clear();
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
     if (this.ribbons && this.stamps && this.decals && this.drops) {
@@ -688,6 +689,33 @@ export class InkVfx implements VfxSystem {
     }
     return false;
   }
+  /** Blows on the ronin's guard this frame, until his view says whether he parried them; his last parry (by actor), and how far its sparks are. */
+  private held: { e: GameEvents['deflect']; thrown?: 'shuriken' | 'fire' }[] = [];
+  private parried = new Map<number, { seq: number; at: number; n: number }>();
+  /** A parry (`CharacterView.parry`): sparks off the outer third of his blade, thrown to the side he turns the blow to, for as long
+   *  as the steel slides (0.08 s). Nothing else: the flash along the edge and the ink stroke are the characters'. A blow he only
+   *  held on his guard knocks as on anyone's. */
+  private parries(views: readonly CharacterView[], time: number) {
+    for (const v of views) {
+      if (v.ninjaClass !== 'wanderer') continue;
+      let was = this.parried.get(v.id);
+      if (!v.parry || v.hp <= 0) { if (was) this.parried.delete(v.id); continue; }
+      if (was?.seq !== v.parry.seq) {
+        this.parried.set(v.id, was = { seq: v.parry.seq, at: time, n: 0 });
+        for (let i = this.held.length; i--;) if (this.held[i].e.targetId === v.id) this.held.splice(i, 1);
+      }
+      for (; was.n < 3 && time - was.at >= was.n * 0.04 - 1e-6; was.n++) this.parrySparks(v, was.n > 0);
+    }
+    for (const h of this.held) this.guard(h.e, h.thrown);
+    this.held.length = 0;
+  }
+  private parrySparks(v: CharacterView, more: boolean) {
+    const blade = (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3 }> | undefined)?.get(v.id), side = v.parry!.side;
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), k = side === 'high' ? 0 : side === 'right' ? 1.7 : -1.7, out = rightFromYaw(v.yaw);
+    const at = blade ? new T.Vector3().lerpVectors(blade.grip, blade.tip, 0.72) : new T.Vector3(v.pos.x + fx * 0.6, v.pos.y + v.height * 0.72, v.pos.z + fz * 0.6);
+    const dir = new T.Vector3(out.x * k + fx * 0.45, side === 'high' ? 1.9 : 0.5, out.z * k + fz * 0.45);
+    this.glowing(at, dir, more ? 9 : 26, 5.2, 0.075, jade, 2 / 3); // (finer than the cleavers')
+  }
   /** Whoever winds up to charge with two cleavers (the berserker, the Bandit King), by actor: the last pose seen, and sparks owed. */
   private chargers = new Map<number, { anim: string; owed: number; dirt: number }>();
   /** Their steel says it, not paint on the ground. The berserker drags his tips over it as he winds up: sparks off whichever tip
@@ -724,9 +752,9 @@ export class InkVfx implements VfxSystem {
     }
   }
   /** Bright sparks: white streaks edged in `edge`, drawn flat (the ink pass outlines solid flecks, and black swallows thin bright ones). */
-  private glowing(at: Vec3, dir: Vec3, n: number, speed: number, size: number, edge: T.Color) {
+  private glowing(at: Vec3, dir: Vec3, n: number, speed: number, size: number, edge: T.Color, scale = 1) {
     const from = this.head; this.scatter(at, dir, n, speed, size, edge, Stamp.Spark);
-    for (let i = 0; i < n; i++) this.flecks[(from + i) % this.flecks.length].glow = true;
+    for (let i = 0; i < n; i++) { const f = this.flecks[(from + i) % this.flecks.length]; f.glow = true; f.stretch = scale; }
   }
   private sparks(pos: Vec3, dir: Vec3) {
     const s = this.stroke('flash', pos, 0.23); s.color = gold; s.radius = 1.4;
@@ -1381,7 +1409,10 @@ export class InkVfx implements VfxSystem {
           // Fire ricochets, anything else (a sword, or no kind) only clangs. No trail is touched here: the projectile's
           // own projectileImpact retires its trail.
           const kind = (e as { kind?: HitKind }).kind;
-          this.guard(e, kind === 'shuriken' || kind === 'fire' ? kind : undefined);
+          const thrown = kind === 'shuriken' || kind === 'fire' ? kind : undefined;
+          // The straw-hat ronin turns blows aside with his blade: whether this was a parry stands in this frame's view (`parries`).
+          if (this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
+          else this.guard(e, thrown);
           return;
         }
         const arrow = this.endTrail(e.targetId);
@@ -2100,6 +2131,9 @@ export class InkVfx implements VfxSystem {
         if (s.id === this.bossActor && this.feintOpen) break;
         const kind = tell?.ninjaClass;
         const tk = tell?.telegraph ?? s.tellKind; // (while it strikes, the view no longer telegraphs: its own kind)
+        // The straw-hat ronin's slash: his blade alone tells, no glint and nothing on the ground (the user: "make his telegraph on
+        // the sword unique"). His thrown shuriken is told as anyone's.
+        if (tk === 'rush' && (kind as string | undefined) === 'wanderer') break;
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           // (The two with cleavers show it in their steel, see `cleavers`: a glint beside that would outshine it.)
@@ -2650,6 +2684,7 @@ export class InkVfx implements VfxSystem {
     this.towardEye.copy(front).applyQuaternion(this.camera.quaternion);
     const projection = this.camera.projectionMatrix.elements;
     this.portalZoom = Math.max(projection[0], projection[5]);
+    if (this.ended) this.held.length = 0; else this.parries(views, time);
     if (!this.ended) this.cleavers(views, simDt, time);
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
@@ -2853,7 +2888,7 @@ export class InkVfx implements VfxSystem {
       this.v.copy(f.vel).normalize();
       if (f.glow) {
         // A spark: a white streak along its flight, its own colour round it, so it stands on snow and before dark canes alike.
-        const len = (0.24 + 3.6 * f.size) * (0.45 + 0.55 * fade), wide = (0.03 + 0.48 * f.size) * (0.4 + 0.6 * fade);
+        const len = (0.24 + 3.6 * f.size) * (0.45 + 0.55 * fade) * f.stretch, wide = (0.03 + 0.48 * f.size) * (0.4 + 0.6 * fade) * f.stretch;
         this.tangent.subVectors(this.camera.position, f.pos).cross(this.v).normalize();
         for (let k = 0; k < 2; k++) {
           this.m.makeBasis(this.v, this.tangent, this.towardEye).scale(this.scale.set(len * (k ? 1 : 1.25), wide * (k ? 1 : 2.4), 1)).setPosition(f.pos);
