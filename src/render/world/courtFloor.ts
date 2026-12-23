@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
+import { fortressSnow } from './fortressSnow';
 
 /** One roof projection for both the terrain finish and indoor prop weathering.
  * The combat floor remains the original terrain: no second depth surface to
@@ -8,6 +9,7 @@ export function courtFloor(level: Level, terrain: T.ShaderMaterial, forms: T.Sha
   const slab = level.solids.find(s => s.tag === 'temple-hall');
   if (!slab) return;
   const { min, max } = slab.box;
+  fortressSnow(level, min.z, terrain, forms);
   const half = new T.Vector2((max.x - min.x) / 2, (max.z - min.z) / 2);
   const ceiling = new T.Vector3(min.x + half.x, min.y, min.z + half.y);
   // Opposite fascias are symmetric about the slab. Each pair overlaps the
