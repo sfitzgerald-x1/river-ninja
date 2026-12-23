@@ -35,7 +35,8 @@
 //     The clocks pause while he is dead or outside the court, and restart when he respawns. The last one also pauses while a
 //     counted member is WITHDRAWN for want of a place to reach him: resting where they can't come never opens a gate.
 //     Nor does it open while one outside can walk in, or one inside can walk to him. One BEYOND THE SEARCHED GROUND, of whom
-//     nobody knows it, holds off AWAY but not this: the alert calls him, and who can come is back on known ground in time.
+//     nobody knows it, holds off AWAY but not this: the alert calls him, and who can come is back on known ground in time. One who
+//     is not, STALL_OPEN_S after his call, is let go, whatever he has hit meanwhile.
 //
 // WHO CAN WALK IN: the ground WALK_M around the courts (with keepers: around each one's post, for him alone) is searched ONCE, at
 // the load, with every bar down (`WalkAreas`). In play
@@ -180,6 +181,8 @@ interface Gate {
   lost: Map<number, { why: string; since: number; at: Vec3 }>;
   /** Per living member: since when it has been outside the footprint with the player inside, hits or not. */
   away: Map<number, number>;
+  /** Per member called while he was beyond the searched ground: when that was. Gone once he is back on it. */
+  calledAt: Map<number, number>;
   /** A keepers' gate: each keeper's post, and how long he has been on one spot off it (see `stranded`). */
   posts: Map<number, Vec3>;
   still: Map<number, { at: Vec3; fought: number; since: number; lost: boolean }>;
@@ -466,6 +469,7 @@ export class BarredGates {
       lowHp: Infinity,
       lost: new Map(),
       away: new Map(),
+      calledAt: new Map(),
       posts: new Map(def.keepers ? sim.level.spawns.enemies.map((e) => [e.id, { ...e.pos }] as const) : []),
       still: new Map(),
       back: new Map(),
@@ -568,7 +572,7 @@ export class BarredGates {
       g.outsiders = NOBODY;
       g.stall = g.idle = g.called = g.sinceAlert = g.sinceKill = 0;
       g.lowHp = g.living = Infinity;
-      for (const m of [g.lost, g.away, g.still, g.back, g.released]) m.clear();
+      for (const m of [g.lost, g.away, g.calledAt, g.still, g.back, g.released]) m.clear();
     }
     this.struck.clear();
     this.attacked.clear();
@@ -724,7 +728,11 @@ export class BarredGates {
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
     const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && inXZ(him.pos, g.def.court);
     // asked on every step: time in which he had a way back is no time without one (on unknown ground only the watchdog gives him up)
-    const cutOff = away && this.wayIn(g, a) === false;
+    const way = away ? this.wayIn(g, a) : false;
+    const cutOff = away && way === false;
+    // called while nobody knew a way for him: no hit gives him more time than this, only known ground (or the player gone out) does
+    if (way !== null) g.calledAt.delete(a.id);
+    else if (now - (g.calledAt.get(a.id) ?? Infinity) >= STALL_OPEN_S - EPS) return `beyond the searched ground, and not back ${STALL_OPEN_S} s after the call`;
     if (!cutOff) g.away.delete(a.id);
     else if (!g.away.has(a.id)) g.away.set(a.id, now);
     else if (now - g.away.get(a.id)! >= AWAY_MAX_S - EPS) return `outside the court for ${AWAY_MAX_S} s`;
@@ -880,7 +888,10 @@ export class BarredGates {
     if (g.sinceAlert >= REALERT_S - EPS) {
       g.sinceAlert = 0;
       const ctx = this.sim.context(emptyInput(), FIXED_DT);
-      for (const a of holders) (a as Alertable).notice?.(ctx, { ...p.pos }, 'group');
+      for (const a of holders) {
+        (a as Alertable).notice?.(ctx, { ...p.pos }, 'group');
+        if (!this.inCourt(g, a) && !g.calledAt.has(a.id) && this.wayIn(g, a) === null) g.calledAt.set(a.id, this.sim.time);
+      }
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
     // (up on a prop: wait until he is back on the floor)

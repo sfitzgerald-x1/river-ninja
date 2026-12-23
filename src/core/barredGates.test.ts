@@ -1234,15 +1234,24 @@ describe('whoever is alive and can walk back into the court holds its gate', () 
   });
 
   /** One of whom nobody knows a way back holds the gate until the watchdog has called him and he has not come. */
-  const untilTheWatchdog = (r: ReturnType<typeof alone>) => {
-    r.run(STALL_ALERT_S + STALL_OPEN_S - 0.5);
+  const untilTheWatchdog = (r: ReturnType<typeof alone>, each?: (t: number) => void) => {
+    r.run(STALL_ALERT_S + STALL_OPEN_S - 0.5, each);
     expect([r.shut(), r.warnings]).toEqual([true, []]);
-    r.run(LIFT_CLEAR_S + 1);
+    r.run(LIFT_CLEAR_S + 1, each);
     expect(r.shut()).toBe(false);
   };
 
   it('beyond the searched ground, standing still with walls between: he does not hold it for ever', () => {
     untilTheWatchdog(alone(walled(), { x: 10 + WALK_M + 20, y: 0, z: 0 }));
+  });
+
+  it('the same with a hit every 5 s, dealt or taken: they give him no more time', () => {
+    const r = alone(walled(), { x: 10 + WALK_M + 20, y: 0, z: 0 });
+    let n = 0;
+    untilTheWatchdog(r, (t) => {
+      if (t % 5 < FIXED_DT) r.sim.events.emit('hit', { ...(n++ % 2 ? { attackerId: 1, targetId: 102 } : { attackerId: 102, targetId: 1 }), damage: 0, killed: false } as GameEvents['hit']);
+    });
+    expect(n).toBeGreaterThan(25);
   });
 
   it('beyond it, and back on known ground when he is called: he holds it for good', () => {
