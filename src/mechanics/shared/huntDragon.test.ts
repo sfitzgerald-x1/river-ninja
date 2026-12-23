@@ -944,6 +944,24 @@ describe('rows', () => {
     report(`b. one roll (${b.trigger} m, ${b.deg}°), then runs`, duels({}, rollThenRun(b)));
   });
 
+  // (b's roller answers the head as it arrives, 1.4 m away: caught, accepted by the lead, since inside 5 m the head turns with him. One who rolls
+  //  during the warning and then runs is only a late starter, and the late runner's bar is his)
+  it('b2: rolls during the warning, then runs: at most 2 of 20', T, () => {
+    const over: string[] = [];
+    for (const [way, off] of [['away', 0], ['to the side', Math.PI / 2]] as const)
+      for (const t of [0.1, 0.4, 0.8]) {
+        const ds = duels({}, () => (m) => {
+          const at0 = stepsOf(t) + m.react;
+          if (m.k < at0) return idle();
+          return m.k === at0 ? go(m.w, m.away + off * side(m.seed), ['dodge']) : go(m.w, m.away);
+        });
+        const label = `b2. rolls ${way} ${t} s into the warning, then runs`;
+        report(label, ds);
+        if (hitsOf(ds) > 2) over.push(`${label}: ${hitsOf(ds)}`);
+      }
+    expect(over).toEqual([]);
+  });
+
   it('c: runs in a circle of 3 m', T, () => {
     const ds = duels({}, circler);
     report('c. runs in a circle of 3 m', ds, `nearest it came ${Math.min(...ds.map((d) => d.near)).toFixed(2)} m · each: ${ds.map((d) => `${d.end} ${d.near.toFixed(2)}`).join(', ')}`);
