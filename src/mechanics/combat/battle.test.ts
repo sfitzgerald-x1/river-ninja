@@ -536,6 +536,25 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     expect(hits(w)).toEqual([]);
   });
 
+  it('26 m manual-lock wind-up crossing into a battle ground drops the lock and throws straight along the look (not the old locked direction)', () => {
+    const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
+    // outsider at 26 m (beyond 24 m throwAutoRange, inside 28 m lockRange), 15° off-centre
+    const w = build([{ deg: 15, r: 26, member: false }], battle([AHEAD]));
+    idle(w, 2);
+    press(w, 'lock', 0.05);
+    expect(lockId(w), 'manual Q lock succeeds at 26 m outside AHEAD').toBe(50);
+    w.clear();
+    // press E while locked at 26 m, then step into AHEAD on tick 2 during wind-up (clearing the lock by battle edge)
+    w.step(look(w, w.input([], ['throw'])));
+    w.p.pos.z = 1.0;
+    idle(w, stepAt(0.25));
+    expect(lockId(w), 'battle edge cleared the lock').toBeNull();
+    const p = w.sim.projectiles[0];
+    expect(p).toBeDefined();
+    expect(Math.abs(p.view().vel.x), 'must throw straight along +z, not keep old 15° locked direction').toBeLessThan(0.5);
+    expect(hits(w)).toEqual([]);
+  });
+
   it('mid-dive crossing into a battle ground stops tracking the protected outsider and goes down where it was heading', () => {
     const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
     // start 8 m up outside AHEAD (z = 0), non-member outsider at (HOME.x, 0, 1.5)
