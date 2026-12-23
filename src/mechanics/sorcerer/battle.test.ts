@@ -426,3 +426,28 @@ it('a player who stands still: bolts alone while a mate of his is alive (a ring 
   f.run(30, () => f.whole());
   expect(f.s[0].stats.casts.ring).toBeGreaterThan(2);
 });
+
+it('put into deep water behind a steep bank outside his battle ground, he flies back onto dry ground inside within 3 s, 20 of 20, and casts again', () => {
+  const river = { points: [{ x: -16, y: -30 }, { x: -16, y: 30 }], widths: [8, 8], surfaceY: [-0.2, -0.2], flow: 0 };
+  const f = build([one(7801, 0, 0)], { ground: GROUND }, at(0, 0, 8), { rivers: [river] });
+  // (steep bank at x = -12..-14: terrain drops from 0 to -2)
+  const origH = f.w.sim.physics.terrainHeight.bind(f.w.sim.physics);
+  (f.w.sim.physics as { terrainHeight: typeof origH }).terrainHeight = (x, z) => (x < -14 ? -2 : x < -12 ? -(x + 12) : origH(x, z));
+  const s = f.s[0];
+  let worst = 0;
+  for (let k = 0; k < 20; k++) {
+    Object.assign(s.pos, at(-16 + 0.25 * Math.sin(k * 2.4), 3, 2 * Math.cos(k * 2.4)));
+    Object.assign(s.vel, { x: 0, y: 0, z: 0 });
+    const t0 = f.w.sim.time;
+    const back = f.run(4, () => {
+      f.whole();
+      return s.pos.x >= -12 && s.pos.x <= 12 && s.pos.z >= -14 && s.pos.z <= 14 && (f.w.sim.physics.waterAt(s.pos.x, s.pos.z)?.depth ?? 0) <= 0.05 && s.awareness() === 'alert';
+    });
+    expect(back, `run ${k}: back on dry ground inside`).toBe(true);
+    worst = Math.max(worst, f.w.sim.time - t0);
+  }
+  const before = f.casts();
+  expect(f.run(15, () => (f.whole(), f.casts() > before)), 'casts again').toBe(true);
+  expect(worst).toBeLessThanOrEqual(3);
+  console.log(`[battle] put into deep water outside his battle ground (20 tries): back on dry ground inside in ${worst.toFixed(2)} s at worst, and casts again`);
+});

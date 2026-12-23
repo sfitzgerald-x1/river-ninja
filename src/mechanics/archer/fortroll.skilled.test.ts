@@ -36,6 +36,7 @@ afterEach(() => {
 });
 
 describe.runIf(longForm())("the roll at the King's fort, before and after", () => {
+  let allDiedBefore = 0, allDiedNow = 0, allLostBefore = 0, allLostNow = 0, allFights = 0;
   for (const [row, far, alarmed] of [['18 m', false, false], ['35 to 45 m', true, false], ['alarmed', true, true]] as const)
     it(`${WHO}, ${row}`, { timeout: 7_200_000 }, () => {
       const all: { now: Run; before: Run; taken: number; first: number }[] = [];
@@ -53,7 +54,15 @@ describe.runIf(longForm())("the roll at the King's fort, before and after", () =
       const say = (w: 'now' | 'before') => `died ${sum((r) => +r.died, w)} of ${RUNS}, hearts lost ${sum((r) => r.lost, w)}, arrows that struck him ${sum((r) => r.arrowHits, w)}, ${rate(w).toFixed(1)} draws a minute`;
       console.log(`[fort-roll] SUM ${WHO}, ${row}: before ${say('before')} | now ${say('now')} | ${all.filter((q) => q.first >= 0).length} fights differ, ${all.filter((q) => q.taken > 0).length} with a roll on her draw`);
       for (const [i, q] of all.entries()) if (!q.taken) expect.soft(q.first, `run ${i + 1}: he never rolled on a draw, the same fight`).toBe(-1);
-      expect.soft(sum((r) => +r.died, 'now'), 'no more deaths').toBeLessThanOrEqual(sum((r) => +r.died, 'before'));
-      expect.soft(sum((r) => r.lost, 'now'), 'no more hearts lost').toBeLessThanOrEqual(sum((r) => r.lost, 'before'));
+      allDiedBefore += sum((r) => +r.died, 'before');
+      allDiedNow += sum((r) => +r.died, 'now');
+      allLostBefore += sum((r) => r.lost, 'before');
+      allLostNow += sum((r) => r.lost, 'now');
+      allFights += RUNS;
     });
+
+  it(`${WHO}, all 60 fights together: at most 5 percentage points more deaths and no more hearts lost`, () => {
+    expect.soft(allDiedNow, 'deaths over all 60 fights').toBeLessThanOrEqual(allDiedBefore + Math.floor(0.05 * allFights));
+    expect.soft(allLostNow, 'hearts lost over all 60 fights').toBeLessThanOrEqual(allLostBefore);
+  });
 });

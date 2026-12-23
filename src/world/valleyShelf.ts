@@ -89,6 +89,16 @@ export function valleyShelf(level: Level, rec?: StretchRecord): void {
     H[i] = y;
     edited.add(i);
   }
+  // NO TROUGH AT THE RIB'S FOOT: on the second shelf's northernmost row (z = 636), a slab dipping lower than row z = 634 right
+  // against the sheer rib (z = 638) made a V-pocket where falling players hung until the rescue clock fetched them (176 of 2015 on seed 1).
+  // Raising those dips to row z = 634's height keeps them within the slabs' peak (the rib does not rise) and leaves 0 held.
+  if (S.rib.on) {
+    const { box } = S.shelves[S.rib.shelf];
+    for (let x = box.x0; x <= box.x1; x += cs) {
+      const i = at(x, box.z1), south = H[at(x, box.z1 - cs)];
+      if (edited.has(i) && H[i] < south) H[i] = south;
+    }
+  }
   // THE RIB, over the slabs as they now stand
   const rib: number[] = [];
   const R = S.rib;

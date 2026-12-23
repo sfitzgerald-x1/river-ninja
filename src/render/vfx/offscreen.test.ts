@@ -472,3 +472,26 @@ describe('an archer\'s arrow from outside the picture: its mark stays until it h
     const s = shot(v3(0, 0, 40)); s.loose(); for (let i = 0; i < 50; i++) s.see(); const b = enemy(6, v3(-30, 0, 0), 'shoot'); s.bus.emit('enemyTelegraph', { enemyId: 6, pos: b.pos, kind: 'shoot', duration: 0.9 }); s.tells.update(1 / 60, [player, s.a, b], [s.arrow]); s.tells.layout(W, H, chase(), player); expect(s.tells.shown).toBe(2); expect(Math.sin(s.tells.marks[0].angle)).toBeGreaterThan(0.9);
   });
 });
+
+describe('hidden Ronin warning (signHidden)', () => {
+  const stage = (at = v3(0, 0, -7), kind: 'rush' | 'slash' = 'rush') => { const { tells, tell, bus } = setup(), a = enemy(5, at, kind), cam = chase(); tell(5, at, kind, 0.9); return { tells, bus, a, cam, see: (hid: boolean) => { a.signHidden = hid; tells.update(1 / 60, [player, a]); tells.layout(W, H, cam, player); return tells.shown; } }; };
+  it('uses the full pulse immediately and clears when the field is omitted', () => {
+    const s = stage();
+    expect(s.see(true)).toBe(1);
+    expect(s.tells.marks[0].alpha).toBe(1);
+    delete s.a.signHidden;
+    s.tells.update(1 / 60, [player, s.a]);
+    s.tells.layout(W, H, s.cam, player);
+    expect(s.tells.shown).toBe(0);
+  });
+  it('follows repeated cover changes without a second grace period', () => {
+    for (const kind of ['rush', 'slash'] as const) { const s = stage(undefined, kind); for (let i = 0; i < 48; i++) { const hid = Math.floor(i / 6) % 2 === 1; expect(s.see(hid), `${kind}, frame ${i}`).toBe(hid ? 1 : 0); if (hid) { const m = s.tells.marks[0]; expect(m.over).toBe(true); expect(m.quiet).toBe(false); expect(Math.sin(m.angle)).toBeCloseTo(1, 5); } } }
+  });
+  it('through his lunge too, when his tell is over; and gone at once when it ends, when he falls, and for one who only stands there', () => {
+    const s = stage(); for (let i = 0; i < 54; i++) expect(s.see(true)).toBe(1); s.a.telegraph = undefined; s.a.anim = 'rush'; for (let i = 0; i < 30; i++) { expect(s.see(true), `lunge, frame ${i}`).toBe(1); expect(s.tells.marks[0].alpha).toBe(1); } s.a.anim = 'idle'; for (let i = 0; i < 20; i++) expect(s.see(false), `after it, frame ${i}`).toBe(0);
+    const t = stage(); for (let i = 0; i < 20; i++) t.see(true); t.a.hp = 0; expect(t.see(true)).toBe(0); const idle = setup(), b = enemy(6, v3(0, 0, -7), undefined); b.signHidden = true; for (let i = 0; i < 10; i++) { idle.tells.update(1 / 60, [player, b]); idle.tells.layout(W, H, chase(), player); expect(idle.tells.shown, 'no warning was ever given').toBe(0); }
+  });
+  it('from the picture\'s edge into the picture, hidden: one mark on every frame, never none and never two', () => {
+    const s = stage(v3(-26, 0, -3)); let edge = 0, over = 0; for (let i = 0; i < 50; i++) { s.a.pos.x += 0.55; const { x, y, z } = new T.Vector3(s.a.pos.x, 1.2, s.a.pos.z).project(s.cam), inside = z < 1 && Math.abs(x) <= 1 && Math.abs(y) <= 1; expect(s.see(inside), `frame ${i}`).toBe(1); if (s.tells.marks[0].over) over++; else edge++; } expect(edge).toBeGreaterThan(5); expect(over).toBeGreaterThan(5);
+  });
+});
