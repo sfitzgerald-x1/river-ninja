@@ -411,6 +411,13 @@ export interface EnemySpawn {
    *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
    *  Absent = today's rules exactly. */
   guardBox?: Box3;
+  /** A red who answers a player he cannot reach ('blade' only; other classes ignore it). "Cannot reach": his planner has no way
+   *  to him, neither on foot nor by a climb or a jump he can really make, or he has made no headway on one for 2 s. Hurt or
+   *  thrown at by such a player, he does not run at him: within his own throw's range and with a clear line he throws back, one
+   *  warning at a time; otherwise he gets out of that player's line within about a second, and comes out again when the player
+   *  can be reached. While he can do neither, he loses at most 24 health since his last answer; further hits are turned.
+   *  Set it where a post can be hit from ground its red cannot get to. Absent = today's rules exactly. */
+  answersUnreachable?: true;
   /** A RESERVE ('blade' only; other classes ignore it; every blade of the group carries the same value). When the first of the
    *  group goes alert, the `hold` living members farthest from the player at that step hold back: each stands at his post,
    *  facing the player, and starts no attack, cut or throw. At least two always attack: of N living members at most N − 2 hold
