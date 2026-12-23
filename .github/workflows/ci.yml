@@ -29,6 +29,8 @@ jobs:
       slow-plan: ${{ steps.plan.outputs.slow-plan }}
       sentinels: ${{ steps.plan.outputs.sentinels }}
       optional: ${{ steps.plan.outputs.optional }}
+      not-selected: ${{ steps.plan.outputs.not-selected }}
+      partial: ${{ steps.plan.outputs.partial }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +45,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          result='{"jobs":[],"sentinels":[],"optional":[]}' # main runs the whole roster on integration schedules
+          result='{"jobs":[],"sentinels":[],"optional":[],"notSelected":[],"partial":[]}' # main runs the whole roster on integration schedules
           if [ "$EVENT" = pull_request ]; then result=$(node scripts/test-suites.mjs plan-ci); fi
           plan=$(jq -ce '.jobs' <<< "$result")
           sentinels=$(jq -ce '.sentinels | if . == [] or . == ["movement"] or . == ["world-geometry"] or . == ["movement","world-geometry"] then . else error("invalid sentinel matrix") end' <<< "$result")
@@ -62,8 +64,10 @@ jobs:
           ' <<< "$plan" > /dev/null || { echo "missing or malformed slow plan"; exit 1; }
           echo "slow-plan=$plan" >> "$GITHUB_OUTPUT"
           echo "sentinels=$sentinels" >> "$GITHUB_OUTPUT"
-          optional=$(jq -ce '.optional | arrays | if all(.[]; type == "string" and test("^src/[A-Za-z0-9_./-]+\\.test\\.ts$")) then . else error("invalid optional test names") end' <<< "$result")
-          echo "optional=$optional" >> "$GITHUB_OUTPUT"
+          for fields in optional:optional notSelected:not-selected partial:partial; do
+            names=$(jq -ce --arg key "${fields%:*}" '.[$key] | arrays | if all(.[]; type == "string" and test("^src/[A-Za-z0-9_./-]+\\.test\\.ts$")) then . else error("invalid test names") end' <<< "$result")
+            echo "${fields#*:}=$names" >> "$GITHUB_OUTPUT"
+          done
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vite build
@@ -165,6 +169,8 @@ jobs:
           PLAN: ${{ needs.types-build.outputs.slow-plan }}
           SENTINELS: ${{ needs.types-build.outputs.sentinels }}
           OPTIONAL: ${{ needs.types-build.outputs.optional }}
+          NOT_SELECTED: ${{ needs.types-build.outputs.not-selected }}
+          PARTIAL: ${{ needs.types-build.outputs.partial }}
           EVENT: ${{ github.event_name }}
           APPROVED: ${{ github.event.action == 'labeled' && github.event.label.name == 'ready' }}
         run: |
@@ -175,6 +181,21 @@ jobs:
               echo 'These matched the change. Run them via Tests on demand using the exact paths below (or see the next scheduled integration run).'
               jq -r '.[] | "- `\(.)`"' <<< "$OPTIONAL"
             } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -n "$PARTIAL" && "$PARTIAL" != '[]' ]]; then
+            {
+              echo '### Short proof files (selected cases only)'
+              echo "Short set result: $SENTINEL. These are not full-file runs unless separately selected in the slow plan."
+              jq -r '.[] | "- `\(.)`"' <<< "$PARTIAL"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -n "$NOT_SELECTED" && "$NOT_SELECTED" != '[]' ]]; then
+            {
+              echo '<details><summary>All slow files not selected in full</summary>'
+              echo
+              jq -r '.[] | "- `\(.)`"' <<< "$NOT_SELECTED"
+              echo '</details>'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "$BUILD" != success ] || [ "$FAST" != success ]; then
             echo "typecheck, build or fast tests did not pass"

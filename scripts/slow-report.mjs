@@ -1,6 +1,6 @@
 // A single versioned artifact for the merge watcher; a missing result is an unknown failure, never a pass.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { caseProblems, palaceCasePolicies } from './mechanic-proofs.mjs';
@@ -30,6 +30,8 @@ function rawLongFailures(report, roster, longCases) {
     }
     if (module.status === 'failed' || cases.length) {
       failures.push({ suite: 'journey-long', file, mechanic: mechanicOf(file, roster), cases, reason: module.message || 'assertion failed' });
+    } else if (!module.assertionResults.some(({ status }) => status === 'passed')) {
+      failures.push({ suite: 'journey-long', file, mechanic: mechanicOf(file, roster), reason: 'no test ran in a selected long file' });
     }
   }
   if (!report.success && !failures.length) failures.push({ suite: 'journey-long', reason: 'failed without a test-level result' });
@@ -74,7 +76,8 @@ export function summarizeShards({ inputs, shardCount, long, sha, roster, jobResu
 }
 
 function main() {
-  const { SHARD_REPORTS, FULL_LONG, GITHUB_SHA, LAST_GREEN, JOB_RESULT, GITHUB_STEP_SUMMARY } = process.env;
+  const { SHARD_REPORTS, FULL_LONG, GITHUB_SHA, LAST_GREEN, LAST_LONG, JOB_RESULT, GITHUB_STEP_SUMMARY } = process.env;
+  const fullLong = FULL_LONG === 'true';
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 << 20 }).trimEnd();
   const roster = readFileSync('scripts/slow-tests.tsv', 'utf8').split(/\r?\n/)
     .filter((line) => line && !line.startsWith('#')).map((line) => {
@@ -93,9 +96,9 @@ function main() {
   }
   let results;
   try {
-    const longCases = FULL_LONG === 'true'
+    const longCases = fullLong
       ? palaceCasePolicies(JSON.parse(readFileSync('scripts/proof-cases.json', 'utf8')), { longSearch: true }) : undefined;
-    results = summarizeShards({ inputs: SHARD_REPORTS, shardCount: 4, long: FULL_LONG === 'true', sha: GITHUB_SHA, roster, jobResult: JOB_RESULT, longCases });
+    results = summarizeShards({ inputs: SHARD_REPORTS, shardCount: 4, long: fullLong, sha: GITHUB_SHA, roster, jobResult: JOB_RESULT, longCases });
   } catch (error) {
     results = { files: [], failures: [{ suite: 'workflow', reason: String(error.message ?? error) }] };
   }
@@ -113,7 +116,8 @@ function main() {
   const blockedMechanics = [...new Set(failures.flatMap(({ mechanic }) => mechanic ? [mechanic] : []))].sort();
   const unattributedFailure = failures.some(({ mechanic }) => !mechanic);
   writeReport('slow-verdict.json', {
-    version: 1, sha: GITHUB_SHA, lastGreen: LAST_GREEN || null, outcome, blockedMechanics, unattributedFailure, changes, ...results,
+    version: 1, sha: GITHUB_SHA, lastGreen: LAST_GREEN || null, outcome, fullLong,
+    lastLong: LAST_LONG ? JSON.parse(LAST_LONG) : null, blockedMechanics, unattributedFailure, changes, ...results,
   });
   const summary = [
     `### Slow proofs: ${outcome} at ${GITHUB_SHA}`, '',
@@ -132,4 +136,5 @@ function main() {
   if (failures.length) process.exitCode = 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+const entry = process.argv[1];
+if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)) main();

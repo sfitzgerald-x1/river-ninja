@@ -1,16 +1,29 @@
+import { stripTypeScriptTypes } from 'node:module';
+
 // The only directory trigger for required PR proofs. A new geometry module can move the map without touching an existing watch.
 // Everything else here is an exact file watch. Additional keeper classes must be added to the keeper rows in slow-tests.tsv
 // in the same PR that gives them a gate to hold.
-const movement = new Set([
-  'src/core/gates.ts', 'src/core/physics.ts', 'src/mechanics/shared/kinematics.ts',
-  ...['jumpkit', 'kickkit', 'motor', 'player', 'slidekit'].map((name) => `src/mechanics/player/${name}.ts`),
+export const contractPath = 'src/core/contract.ts';
+export const contractRuntimeChanged = (before, after) =>
+  stripTypeScriptTypes(before, { mode: 'transform' }) !== stripTypeScriptTypes(after, { mode: 'transform' });
+
+export const movement = new Set([
+  ...['contract', 'gates', 'math', 'physics', 'terrain'].map((name) => `src/core/${name}.ts`),
+  ...['kinematics', 'player', 'separation', 'tuning'].map((name) => `src/mechanics/shared/${name}.ts`),
+  ...['abilities', 'playerCombat'].map((name) => `src/mechanics/combat/${name}.ts`),
+  ...['enclosure', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit'].map((name) => `src/mechanics/player/${name}.ts`),
+  'src/poc/world/fixtures/a3SealJumps.json',
+]);
+const sentinelInfrastructure = new Set([
+  '.github/workflows/ci.yml', 'scripts/mechanic-proofs.mjs', 'scripts/test-suites.mjs', 'scripts/proof-cases.json',
 ]);
 export const worldGeometry = (path) => path.startsWith('src/world/') && path.endsWith('.ts') && !/\.(?:test|spec)\.ts$/.test(path);
 
-export function selectSentinels(changed) {
+export function selectSentinels(changed, cases) {
+  const updatesRunner = changed.some((file) => sentinelInfrastructure.has(file));
   return [
-    ...(changed.some((path) => movement.has(path)) ? ['movement'] : []),
-    ...(changed.some(worldGeometry) ? ['world-geometry'] : []),
+    ...(updatesRunner || changed.some((file) => movement.has(file) || Object.hasOwn(cases.movement, file)) ? ['movement'] : []),
+    ...(updatesRunner || changed.some((file) => worldGeometry(file) || Object.hasOwn(cases['world-geometry'], file)) ? ['world-geometry'] : []),
   ];
 }
 
@@ -22,21 +35,33 @@ export const requiredWatches = {
   'src/game/worldReset.ts': ['src/game/worldReset.test.ts', 'src/game/bossCourt.test.ts'],
   'src/game/resume.ts': ['src/game/worldReset.test.ts', 'src/game/bossCourt.test.ts'],
   'src/game/gateKeepers.ts': ['src/game/gateKeepers.test.ts', 'src/game/worldReset.test.ts'],
-  'src/core/gates.ts': ['src/mechanics/player/doorline.test.ts', 'src/mechanics/player/doorline.battery.test.ts'],
+  'src/core/gates.ts': ['src/mechanics/player/doorline.test.ts', 'src/mechanics/player/doorline.battery.test.ts', 'src/mechanics/phantom/doorline.test.ts'],
   'src/core/barredGates.ts': [
     'src/core/barredGates.test.ts', 'src/world/journey/palace/fullWalk.test.ts',
     'src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts',
   ],
   'src/core/walkAreas.ts': ['src/world/journey/palace/gateProof.test.ts', 'src/game/gateKeepers.test.ts'],
-  'src/mechanics/phantom/phantom.ts': ['src/world/journey/palace/gateHold.test.ts'],
+  'src/mechanics/phantom/phantom.ts': ['src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts'],
+  'src/mechanics/enemies/ninja.ts': ['src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts'],
+  ...Object.fromEntries(['nav', 'steer', 'squad', 'climb'].map((name) => [
+    `src/mechanics/enemies/${name}.ts`, ['src/world/journey/palace/gateProof.test.ts'],
+  ])),
+  'src/mechanics/heavy/heavy.ts': ['src/world/journey/palace/gateProof.test.ts'],
+  'src/mechanics/heavy/ambush.ts': ['src/world/journey/palace/forecourtHop.test.ts'],
   'src/mechanics/bandit/king.ts': ['src/mechanics/player/doorline.test.ts'],
   'src/mechanics/empress/empress.ts': ['src/world/ascent/journeyA2.test.ts'],
   'src/mechanics/ronin/ronin.ts': ['src/world/ascent/journeyA3.test.ts'],
   'src/mechanics/boss/master/master.ts': ['src/world/ascent/journeyA4.test.ts'],
-  'src/world/ascent/arena1.ts': ['src/mechanics/player/doorline.test.ts'],
-  'src/world/ascent/arena2.ts': ['src/mechanics/player/doorline.battery.test.ts', 'src/world/ascent/journeyA2.test.ts'],
-  'src/world/ascent/arena3.ts': ['src/mechanics/player/doorline.test.ts', 'src/world/ascent/journeyA3.test.ts'],
-  'src/world/ascent/arena4.ts': ['src/mechanics/player/doorline.test.ts', 'src/world/ascent/journeyA4.test.ts'],
+  'src/world/ascent/arena1.ts': ['src/mechanics/player/doorline.test.ts', 'src/poc/world/kingSeal.movement.test.ts'],
+  'src/world/ascent/arena2.ts': ['src/mechanics/player/doorline.battery.test.ts', 'src/world/ascent/arena2.test.ts', 'src/world/ascent/journeyA2.test.ts'],
+  'src/world/ascent/arena3.ts': ['src/mechanics/player/doorline.test.ts', 'src/world/ascent/arena3.test.ts', 'src/world/ascent/journeyA3.test.ts'],
+  'src/world/ascent/arena4.ts': ['src/mechanics/player/doorline.test.ts', 'src/world/ascent/arena4.test.ts', 'src/world/ascent/hallSealed.test.ts', 'src/world/ascent/journeyA4.test.ts'],
+  'src/world/ascent/arenaKit.ts': [
+    'src/world/ascent/arena2.test.ts', 'src/world/ascent/arena3.test.ts', 'src/world/ascent/arena4.test.ts',
+    'src/mechanics/player/doorline.test.ts', 'src/mechanics/player/doorline.battery.test.ts',
+  ],
+  'src/world/palaceGround.ts': ['src/world/journey/palace/gates.test.ts'],
+  'src/world/relief.ts': ['src/world/journey/palace/gates.test.ts'],
   'src/world/journey/palace/gates.ts': [
     'src/world/journey/palace/gates.test.ts', 'src/world/journey/palace/gatePress.test.ts', 'src/world/journey/palace/gateHold.test.ts',
   ],

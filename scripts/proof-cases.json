@@ -134,7 +134,6 @@
     "movement": {
       "src/mechanics/player/doorline.battery.test.ts": {
         "required": [
-          "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress gatehouse lintel — no body fits on it (#1969 top 42 (z 215.6…216.5); covered by #330 palace-crown y 42…46 z 216…216.5): the reviewer's case does not exist at her gate",
           "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress lip — stand [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
           "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress W wall: a hang, then the narrow ledge on the line [A: sealed within 4.0 s, no loop back]"
         ]
@@ -153,7 +152,7 @@
       },
       "src/world/journey/palace/gatePress.test.ts": {
         "required": [
-          "every barred gate holds the real player > gate 1, 6.34 m wide: 96 tries from both sides, none beyond it, none in it, none held",
+          "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
           "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
         ]
       },
@@ -185,6 +184,12 @@
       "src/world/journey/bossExits.test.ts": {
         "required": [
           "the bosses' exits > seed 1: one after each mini-boss, sound, in route order; no other checkpoint, solid or enemy moves"
+        ]
+      },
+      "src/world/journey/palace/gates.test.ts": {
+        "required": [
+          "the barred gates (I-2) > (1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side",
+          "the barred gates (I-2) > (2) no trap: every approach, every shrine and every place he can stand leads to a court still to clear, crossing no bar"
         ]
       }
     }

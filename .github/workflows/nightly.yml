@@ -1,7 +1,7 @@
 name: Nightly
 # Every three hours, test the full slow roster if main differs from its last green. Nightly and manual runs also keep
 # the existing JOURNEY_LONG suite, even at an unchanged SHA. The merge watcher consumes slow-verdict.json.
-run-name: "slow integration ${{ github.sha }}"
+run-name: "slow integration ${{ (github.event_name == 'workflow_dispatch' || github.event.schedule == '17 9 * * *') && 'long' || 'short' }} ${{ github.sha }}"
 on:
   schedule:
     - cron: '17 0,3,6,12,15,18,21 * * *'
@@ -21,6 +21,7 @@ jobs:
       last-green: ${{ steps.admission.outputs.last-green }}
       run: ${{ steps.admission.outputs.run }}
       long: ${{ steps.admission.outputs.long }}
+      last-long: ${{ steps.admission.outputs.last-long }}
     steps:
       - id: admission
         env:
@@ -29,11 +30,24 @@ jobs:
         run: |
           set -euo pipefail
           response=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs" \
-            -f branch=main -f status=success -f per_page=1)
-          last=$(jq -er 'if (.workflow_runs | type) == "array" then (.workflow_runs[0].head_sha // "") else error("invalid run list") end' <<< "$response")
+            -f branch=main -f status=completed -f per_page=100)
+          last=$(jq -er --arg scope "$LONG" '
+            .workflow_runs | if type != "array" then error("invalid run list") else . end
+            | map(select(.conclusion == "success"
+              and ($scope != "true" or (.display_title | startswith("slow integration long ")))))
+            | .[0].head_sha // ""
+          ' <<< "$response")
+          last_long=$(jq -ce '
+            [.workflow_runs[] | select(.display_title | startswith("slow integration long "))][0]
+            | if . == null then null else {sha: .head_sha, outcome: .conclusion} end
+          ' <<< "$response")
           if [[ -n "$last" && ! "$last" =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi
           echo "last-green=$last" >> "$GITHUB_OUTPUT"
           echo "long=$LONG" >> "$GITHUB_OUTPUT"
+          echo "last-long=$last_long" >> "$GITHUB_OUTPUT"
+          if [[ "$LONG" != true ]]; then
+            echo "Latest completed long run (not cleared by this short run): \`$last_long\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [[ "$LONG" == true || "$GITHUB_SHA" != "$last" ]]; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           else
@@ -103,6 +117,7 @@ jobs:
           SHARD_REPORTS: proof-artifacts
           FULL_LONG: ${{ needs.admission.outputs.long }}
           LAST_GREEN: ${{ needs.admission.outputs.last-green }}
+          LAST_LONG: ${{ needs.admission.outputs.last-long }}
           JOB_RESULT: ${{ needs.tests.result }}
       - uses: actions/upload-artifact@v4
         if: always()

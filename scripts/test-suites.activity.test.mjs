@@ -11,6 +11,9 @@ const runtimeSkip = 'src/runtime-skip.test.ts';
 const declaredSkip = 'src/declared-skip.test.ts';
 const partial = 'src/partial.test.ts';
 const measurement = 'src/mechanics/bandit/lieutenant.measure.test.ts';
+const gatePress = 'src/world/journey/palace/gatePress.test.ts';
+const runSave = 'src/game/runSave.test.ts';
+const fastSibling = 'src/a.test.ts';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
@@ -22,16 +25,20 @@ function fixture(t) {
   };
   const row = (path, tier) => `${path}\t1\t${path}\t${tier}\tfixture\n`;
   put('scripts/slow-tests.tsv', row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
-    + row(partial, 'pr') + row(measurement, 'nightly'));
+    + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly'));
   put('vite.config.mjs', 'export default { test: { include: ["src/**/*.test.ts"] } };\n');
   put(runtimeSkip, 'import { it } from "vitest"; it("skips during execution", (ctx) => ctx.skip());\n');
   put(declaredSkip, 'import { it } from "vitest"; it.skip("skipped at declaration", () => {});\n');
   put(partial, 'import { it, expect } from "vitest"; it.skip("optional", () => {}); it("passes", () => expect(true).toBe(true));\n');
   put(measurement, 'import { it } from "vitest"; it.runIf(process.env.MEASURE === "1")("rows", () => { throw Error("measurement failed"); });\n');
+  put(gatePress, 'import { it } from "vitest"; it("has 12 gates", () => {}); for (let i = 0; i < 13; i++) it.skip(`gate ${i}`, () => {});');
+  put(runSave, 'import { it } from "vitest"; it.skip("saves", () => {});');
+  put(fastSibling, 'import { it } from "vitest"; it("passes", () => {});');
   // Supply only the merge-parent and changed-path facts used by the planner. Tests execute in real Vitest.
   put('bin/git', `#!${process.execPath}\nconst args = process.argv.slice(2).join(' ');
 if (args === 'rev-list --parents -n 1 HEAD') console.log('merge base head');
 else if (args === 'diff --name-only --no-renames -z HEAD^1 HEAD') process.stdout.write(${JSON.stringify([runtimeSkip, declaredSkip, partial].join('\0') + '\0')});
+else if (args === 'show HEAD^1:scripts/slow-tests.tsv') process.stdout.write(${JSON.stringify(row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long') + row(partial, 'pr') + row(measurement, 'nightly'))});
 else process.exit(2);
 `, { mode: 0o755 });
   symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
@@ -44,9 +51,12 @@ else process.exit(2);
     movement: { [sentinel]: { required: ['fort > holds'] } },
     'world-geometry': { [sentinel]: { required: ['fort > wrong gate'] } },
   } }));
+  // Exercise an aliased script path on every platform (e.g. macOS's /tmp versus /private/tmp).
+  const viaAlias = join(root, 'script-alias');
+  symlinkSync(join(root, 'scripts'), viaAlias, 'dir');
   return (args, measure = '') => {
     const { status, stdout, stderr, error } = spawnSync(process.execPath,
-      [join(root, 'scripts/test-suites.mjs'), ...args, '--maxWorkers=1'], {
+      [join(viaAlias, 'test-suites.mjs'), ...args, '--maxWorkers=1'], {
         cwd: root, encoding: 'utf8', timeout: 30_000,
         env: { ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`, MEASURE: measure,
           GITHUB_STEP_SUMMARY: '', FORCE_COLOR: '0' },
@@ -76,6 +86,12 @@ test('every selected slow file must run a test, not just every shard', (t) => {
   const failing = run(['slow', measurement], '1');
   assert.equal(failing.status, 1, failing.log);
   assert.ok(failing.log.includes('measurement failed'), failing.log);
+  const gate = run(['slow', gatePress]);
+  assert.equal(gate.status, 1, gate.log);
+  assert.match(gate.log, /full gate proof must run all 12 gate cases/);
+  const save = run(['fast', '--shard=2/2', fastSibling, runSave]);
+  assert.equal(save.status, 1, save.log);
+  assert.match(save.log, /no test ran in a required save proof/);
 });
 
 test('sentinel executes only the exact named case and fails for a different gate case', (t) => {

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { caseProblems, palaceCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
+import { fileURLToPath } from 'node:url';
+import { caseProblems, contractPath, contractRuntimeChanged, palaceCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
 import { summarizeShards, writeReport } from './slow-report.mjs';
 import { loadManifest, makePrPlan } from './test-suites.mjs';
 
@@ -47,6 +48,52 @@ test('the sakura maze case uses only the world sentinel by folder, save and moti
   assert.deepEqual(makePrPlan(roster, [source, 'src/core/gates.ts']).sentinels, ['movement', 'world-geometry']);
 });
 
+test('shared movement dependencies trigger the short set, but type-only contract changes do not', () => {
+  for (const source of ['src/mechanics/shared/tuning.ts', 'src/core/terrain.ts', 'src/mechanics/player/enclosure.ts',
+    'src/mechanics/combat/abilities.ts', 'src/mechanics/combat/playerCombat.ts']) {
+    assert.deepEqual(makePrPlan(roster, [source]).sentinels, ['movement']);
+  }
+  const before = 'export interface Pose { x: number }; export const gravity: number = 32;';
+  const after = 'export interface Pose { x: number; y: number }; export const gravity: 32 = 32;';
+  assert.equal(contractRuntimeChanged(before, after), false);
+  assert.deepEqual(makePrPlan(roster, [contractPath], { runtimeContract: false }).sentinels, []);
+  assert.equal(contractRuntimeChanged(before, after.replace('32 = 32', '34 = 34')), true);
+  assert.deepEqual(makePrPlan(roster, [contractPath]).sentinels, ['movement']);
+});
+
+test('edits to the case policy and to a sentinel test force the corresponding real short proofs', () => {
+  assert.deepEqual(makePrPlan(roster, ['scripts/proof-cases.json']).sentinels, ['movement', 'world-geometry']);
+  const caseFile = 'src/world/ascent/reachTable.test.ts';
+  const plan = makePrPlan(roster, [caseFile]);
+  assert.deepEqual(plan.sentinels, ['movement']);
+  assert.ok(plan.partial.includes(caseFile));
+  assert.ok(plan.notSelected.includes('src/world/journey/palace/fullWalk.test.ts'));
+});
+
+test('the short sets retain the four boss proofs and the palace gates', () => {
+  const { sentinels } = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  for (const [file, proof] of [
+    ['src/poc/world/kingSeal.movement.test.ts', /cannot cross its closed seal/],
+    ['src/mechanics/player/doorline.battery.test.ts', /Empress W wall.*sealed/],
+    ['src/poc/world/sealJumps.test.ts', /seed 1.*neither on the line nor beyond it/],
+    ['src/world/ascent/arena4.test.ts', /shut doors.*never outside the hall/],
+    ['src/world/journey/palace/gatePress.test.ts', /gate 1:.*none beyond it/],
+  ]) assert.ok(sentinels.movement[file]?.required.some((name) => proof.test(name)), file);
+  assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
+});
+
+test('a watch change or demotion exercises the old critical proof on this PR; deletion fails by name', () => {
+  const original = roster.find(({ test }) => test === 'src/world/roninLedge.test.ts');
+  const other = roster.filter(({ test }) => test !== original.test);
+  const opts = { previous: [original] };
+  assert.throws(() => makePrPlan(other, [], opts), /required proof src\/world\/roninLedge\.test\.ts was removed/);
+  for (const changed of [[], ['scripts/slow-tests.tsv'], ['src/world/journey/bossExits.ts']]) {
+    const fewer = { ...original, tier: 'nightly', guards: original.guards.filter((path) => path !== 'src/world/journey/bossExits.ts') };
+    assert.deepEqual(makePrPlan([...other, fewer], changed, opts).long.map(({ test }) => test), [original.test]);
+    assert.deepEqual(makePrPlan([...other, { ...fewer, tier: 'pr-long' }], changed, opts).long.map(({ test }) => test), [original.test]);
+  }
+});
+
 test('#513 names farBank as optional rather than assigning it to a required job', () => {
   const farBank = 'src/world/journey/farBank.test.ts';
   const plan = makePrPlan(roster, ['src/world/journey/farBank.ts', farBank]);
@@ -78,6 +125,10 @@ test('the real closing shell names optional omissions but never accepts a cancel
   assert.match(slow.stdout, /waiting for `ready`/);
   assert.equal(run({ PLAN: '[{"shard":1}]', APPROVED: 'true', SLOW: 'cancelled' }).status, 1);
   assert.equal(run({ PLAN: '[{"shard":1}]', APPROVED: 'true', SLOW: 'success' }).status, 0);
+  const asPartial = run({ SENTINELS: '["movement"]', SENTINEL: 'success', PARTIAL: '["src/world/journey/palace/gatePress.test.ts"]',
+    NOT_SELECTED: '["src/world/journey/palace/fullWalk.test.ts"]' });
+  assert.equal(asPartial.status, 0, asPartial.stderr);
+  assert.match(readFileSync(summary, 'utf8'), /selected cases only[\s\S]+gatePress\.test\.ts[\s\S]+not selected in full[\s\S]+fullWalk\.test\.ts/);
 });
 
 test('exact case contracts reject missing, additional, duplicate and wrongly active cases', () => {
@@ -130,4 +181,63 @@ test('scheduled verdict attributes failures to mechanic and refuses partial/othe
   assert.deepEqual(summarizeShards(long).failures, []);
   writeLong('pending');
   assert.deepEqual(summarizeShards(long).failures[0].cases, ['required case skipped: gate > search']);
+  assert.equal(summarizeShards({ ...long, longCases: {} }).failures[0].reason, 'no test ran in a selected long file');
+});
+
+test('Nightly admission uses an earlier long green, not a more recent short green, for long attribution', (t) => {
+  const workflow = readFileSync(new URL('../.github/workflows/nightly.yml', import.meta.url), 'utf8');
+  const admission = workflow.match(/\n  admission:\n[\s\S]+?\n        run: \|\n([\s\S]+?)\n  tests:/)?.[1];
+  assert.ok(admission);
+  const dir = mkdtempSync(join(tmpdir(), 'slow-admission-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const longRed = 'a'.repeat(40), shortGreen = 'b'.repeat(40), oldLongGreen = 'c'.repeat(40);
+  const run = (scope, sha) => {
+    const out = join(dir, `outputs-${scope}-${sha}`);
+    const summary = join(dir, `summary-${scope}-${sha}`);
+    const result = spawnSync('bash', ['-c', admission], { encoding: 'utf8', env: {
+      ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, LONG: String(scope), GITHUB_REPOSITORY: 'test/repo',
+      GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, GITHUB_SHA: sha,
+    } });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(out, 'utf8');
+  };
+  const source = (scope, sha, conclusion) => ({ display_title: `slow integration ${scope} ${sha}`, head_sha: sha, conclusion });
+  const list = [source('short', shortGreen, 'success'), source('long', longRed, 'failure'), source('long', oldLongGreen, 'success')];
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ workflow_runs: list })}'\n`, { mode: 0o755 });
+  const short = run(false, shortGreen);
+  assert.match(short, /run=false/);
+  assert.match(short, new RegExp(`last-green=${shortGreen}`));
+  assert.match(short, new RegExp(`last-long=\\{"sha":"${longRed}","outcome":"failure"\\}`));
+  assert.match(run(true, shortGreen), new RegExp(`last-green=${oldLongGreen}[\\s\\S]+run=true`));
+});
+
+test('the verdict CLI reports its scope: a short green cannot clear a long-only red', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'slow-verdict-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = 'a'.repeat(40);
+  const roster = Array.from({ length: 4 }, (_, i) => `src/gate-${i + 1}.test.ts`);
+  mkdirSync(join(dir, 'scripts'));
+  writeFileSync(join(dir, 'scripts/slow-tests.tsv'), roster.map((file) => `${file}\t1\t${file}\tpr\tgate`).join('\n'));
+  writeFileSync(join(dir, 'scripts/proof-cases.json'), JSON.stringify({ default: {}, longSearch: {} }));
+  for (const [i, file] of roster.entries()) {
+    writeReport(join(dir, `proof-artifacts/slow-shard-${i + 1}/slow.json`), {
+      version: 1, sha, shard: `${i + 1}/4`, files: [{ file }], failures: [],
+    });
+  }
+  const entry = join(dir, 'report.mjs');
+  symlinkSync(fileURLToPath(new URL('./slow-report.mjs', import.meta.url)), entry);
+  const run = (fullLong) => {
+    const result = spawnSync(process.execPath, [entry], { cwd: dir, encoding: 'utf8', env: {
+      ...process.env, SHARD_REPORTS: 'proof-artifacts', FULL_LONG: String(fullLong), GITHUB_SHA: sha,
+      LAST_GREEN: '', JOB_RESULT: 'success', GITHUB_STEP_SUMMARY: '',
+    } });
+    assert.equal(result.status, fullLong ? 1 : 0, result.stdout + result.stderr);
+    const report = JSON.parse(readFileSync(join(dir, 'slow-verdict.json'), 'utf8'));
+    assert.equal(report.sha, sha);
+    assert.equal(report.fullLong, fullLong);
+    assert.equal(report.outcome, fullLong ? 'failure' : 'success');
+    assert.equal(report.unattributedFailure, fullLong);
+  };
+  run(false);
+  run(true);
 });
