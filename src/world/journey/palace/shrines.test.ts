@@ -70,7 +70,8 @@ describe("the palace's shrines", () => {
   for (const seed of SEEDS) {
     it(`seed ${seed}: ids and order — every built id kept, the four 22 to 25, in route order before the Temple walk shrine`, T, () => {
       const L = journey(seed);
-      const built = L.checkpoints.filter((c) => !NEW.includes(c.name ?? ''));
+      // (the exits, `Checkpoint.bossExit`, have fixed ids of their own: journey/bossExits.ts)
+      const built = L.checkpoints.filter((c) => c.bossExit === undefined && !NEW.includes(c.name ?? ''));
       expect(built.map((c) => c.id)).toEqual(built.map((_, i) => i + 1));
       expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [3, 'Fort shrine'], [8, 'Hamlet shrine'], [10, 'Spur shrine'], [13, 'Waystation shrine'], [15, 'Gorge shrine'], [18, village(L)], [21, 'Temple walk shrine']]);
       expect(NEW.map((n) => at(L, n).id)).toEqual([22, 23, 24, 25]);
