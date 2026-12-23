@@ -411,18 +411,13 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** (his guard against the sword, already up, answers a star itself, as ever) */
   override starBusy(ctx: SimContext): boolean | 'star' | 'rise' {
     // (his limit is reached: receiveHit answers, not the guard of 3 s, or one who throws all the time would never be told that only the sword helps now)
-    // (and so with the star that makes LIEUTENANT.stars.useless in a row)
-    return this.starsSpent() || this.lastUseless(ctx) || this.ownBusy(ctx);
-  }
-  /** Without this rule and the limit: in his own blow, or his guard against the sword up. */
-  private ownBusy(ctx: SimContext): boolean | 'star' | 'rise' {
-    return super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
+    return this.starsSpent() || super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
   }
   /** Stars in a row that did nothing to him. */
   private useless = 0;
-  /** The next star he evades is one too many: it would do nothing anyway (one that would land does). */
-  private lastUseless(ctx: SimContext): boolean {
-    return this.useless >= LIEUTENANT.stars.useless - 1 && onStarGuard(this.starGuard!, ctx.time) && !this.ownBusy(ctx);
+  /** (told by deliverHit after each of them, whatever turned it: it changes nothing but the hint) */
+  starWasted(): boolean {
+    return ++this.useless >= LIEUTENANT.stars.useless;
   }
   private starsSpent(): boolean {
     return this.starsTaken >= LIEUTENANT.stars.most - 1e-9 && this.health.hp < this.health.max;
@@ -431,7 +426,6 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     super.evadeStar(ctx, star); // (it tells him where the thrower is, and keeps him after one who throws at him)
     this.starFrom = { ...star.from };
     this.starFar = !star.near;
-    if (!star.landed) this.useless++;
     return star.landed ? null : { kind: 'guard', time: STAR.evade };
   }
   /** NOBODY IS KILLED BY SHURIKENS ALONE (the user; the Mechanics Lead's limit, in the captain's strict form): one who backs away and throws just as his
@@ -446,12 +440,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
     if (this.health.hp >= this.health.max) this.starsTaken = 0; // (whole again: a new fight)
     const left = LIEUTENANT.stars.most - this.starsTaken;
-    if ((left <= 1e-9 || this.lastUseless(ctx)) && this.alive()) return this.overLimit(hit, ctx, p);
+    if (left <= 1e-9 && this.alive()) return this.overLimit(hit, ctx, p);
     const r = this.takeHit(hit.damage > left ? { ...hit, damage: left } : hit, ctx);
     if (r.applied) {
       this.starsTaken += r.damage;
       this.useless = 0;
-    } else if (r.deflected && ++this.useless >= LIEUTENANT.stars.useless) return { ...r, swordOnly: true }; // (off his guard against the sword)
+    }
     return r;
   }
   /** A star over his limit: it glances off his guard, which is up toward the thrower from now on as after any other. */
