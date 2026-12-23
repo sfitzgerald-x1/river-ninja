@@ -98,6 +98,7 @@ export const SORCERER = {
   turnTail: 2.0, // s after a cast that he still holds his archer's turn
   screenEdge: 0.96, // the fan starts only while his whole figure is inside this part of the player's screen …
   figure: { top: 2.1, half: 0.8 }, // … m: to the tip of his hat, and to each side as far as his charging hand and its flame
+  warp: { on: true as boolean, openingBlows: 2 as number, thrownMost: 0 as number, bladeOnly: 0 as number }, // the user: warps on 1st hit (2nd in his 1.9 s opening); thrownMost/bladeOnly off for him (6 shurikens fell him)
   shrineClear: 3, // m from a shrine to the edge of his burning ground
   passWidth: 1.5, // m of open ground that must stay beside a patch
 } as const;
