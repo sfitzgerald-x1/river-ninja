@@ -2,13 +2,15 @@ import * as T from 'three';
 import type { LevelPath } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { trail } from './paths';
+import { forestWay } from './furrow';
 
 /** A signed pressure plate for the old footprints. One byte per texel,
  * shared by every ground tile. Mips average the lips back into the bed;
  * no decal faces, depth bias or stamps hovering over the slopes. */
 export function trodden(paths: readonly LevelPath[], trails: readonly string[], bounds: T.Box2) {
   const size = bounds.getSize(new T.Vector2());
-  const density = Math.min(28, 4096 / Math.max(1, size.x, size.y));
+  // The valley plate now measures churn rather than individual boot soles.
+  const density = Math.min(trails.some(forestWay) ? 9.5 : 28, 4096 / Math.max(1, size.x, size.y));
   const width = Math.max(1, Math.ceil(size.x * density)), height = Math.max(1, Math.ceil(size.y * density));
   const ink = new Uint8Array(width * height).fill(128);
   const r = new Rng(9021);
@@ -38,6 +40,7 @@ export function trodden(paths: readonly LevelPath[], trails: readonly string[], 
   const ids = new Set(trails);
   for (const path of paths) {
     if (!ids.has(path.id) || (path.surface !== 'earth' && path.surface !== 'boards')) continue;
+    if (path.surface==='earth' && forestWay(path.id)) continue;
     const points = trail({ ...path, surface: 'earth' });
     // Independent passes meander, cross over and sometimes disappear
     // under fresh powder. Alternate travel direction, not just left/right.

@@ -286,7 +286,7 @@ export class WalkingPaths {
   /** Bake only the stroke bounds, once. Max-union is independent of order
    * and of point density. Separate channels survive mip filtering at joins.
    * No terrain decal, additional draw or per-frame segment search. */
-  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = [], roots?:Float32Array) {
+  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = [], roots?:Float32Array, furrow?: (id:string)=>boolean) {
     const w=(data.cols-1)*data.cellSize, h=(data.rows-1)*data.cellSize;
     const width=Math.min(2048,Math.ceil(w*6)), height=Math.min(2048,Math.ceil(h*6));
     const sx=width/w, sz=height/h;
@@ -307,6 +307,9 @@ export class WalkingPaths {
       const channel=surface==='earth'?(trails.has(s.path.id)?2:0):1;
       // Keep one pressure scale through the snow, including side branches.
       const worn=main || channel===2;
+      // Blue snow already masks earth. Mirror its coverage in the otherwise
+      // unused earth channel where the new pressure replaces the old wash.
+      const pressed=channel===2 && furrow?.(s.path.id);
       const feather=Math.min(.34,s.radius*.24);
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
         const x=data.originX+(i+.5)/sx, z=data.originZ+(j+.5)/sz;
@@ -324,7 +327,9 @@ export class WalkingPaths {
         const edge=T.MathUtils.smoothstep(inset,-feather,feather);
         const wear=T.MathUtils.smoothstep(inset/s.radius,.35,.93);
         const k=channels*(i+j*width)+channel;
-        bytes[k]=Math.max(bytes[k],Math.round(edge*((worn?186:133)+wear*69)));
+        const amount=Math.round(edge*((worn?186:133)+wear*69));
+        bytes[k]=Math.max(bytes[k],amount);
+        if(pressed) bytes[k-2]=Math.max(bytes[k-2],amount);
       }
     }
     // At a fork the max-union leaves a hard V between two branches. Wear it
@@ -336,6 +341,7 @@ export class WalkingPaths {
         const list=near.get(s.path.id);
         if(list) list.push(s); else near.set(s.path.id,[s]);
       }
+      const pressed=furrow && [...near.keys()].some(furrow);
       const z0=Math.max(0,Math.floor((f.z-reach-data.originZ)*sz)), z1=Math.min(height,Math.ceil((f.z+reach-data.originZ)*sz));
       const x0=Math.max(0,Math.floor((f.x-reach-data.originX)*sx)), x1=Math.min(width,Math.ceil((f.x+reach-data.originX)*sx));
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
@@ -355,6 +361,7 @@ export class WalkingPaths {
         const edge=T.MathUtils.smoothstep(inset,-feather,feather), wear=T.MathUtils.smoothstep(inset/radius,.35,.93);
         const k=channels*(i+j*width)+2;
         bytes[k]=Math.max(bytes[k],Math.round(edge*(186+wear*69)));
+        if (pressed) bytes[k-2]=Math.max(bytes[k-2],bytes[k]);
       }
     }
     // World’s steps can be wider than the walked band, and authored deck
