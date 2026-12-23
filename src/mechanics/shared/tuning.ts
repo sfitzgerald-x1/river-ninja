@@ -1156,8 +1156,9 @@ export const STROKES = {
 } as const;
 
 /**
- * LAUNCHED light enemies (blade, archer, phantom outside its leap, bandit): thrown up by a `launch` hit while
- * grounded. In the air they cannot act and release tokens / reservations (as for a knockdown); every further hit
+ * LAUNCHED light enemies (blade, archer, phantom outside its leap): thrown up by a `launch` hit while grounded. A bandit,
+ * the bandit lieutenant and a heavy take a `launch` hit as an ordinary heavy hit. In the air the launched cannot act and
+ * release tokens / reservations (as for a knockdown); every further hit
  * juggles them a little less; they land into `getUp`. Launch and knockdown share one immunity clock
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */
