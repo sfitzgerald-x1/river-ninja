@@ -493,10 +493,11 @@ export function groupActorIds(actors: readonly { id: number; faction: string; gr
  * Put the player back at a resume pose: `respawn` (places him, emits playerRespawn with the pose, and resets every
  * hazard-return anchor — shore, last safe ground, checkpoint — to it, PlayerActor contract), then `restore` (full HP +
  * refill). Typed through PlayerActor: no private field is touched, so a rename upstream fails to compile instead of
- * silently skipping the reset.
+ * silently skipping the reset. `shrine`: where water or a pit sends him if no safe ground lies near `pos` (the last shrine; without it, the
+ * level's start).
  */
-export function resumePlayer(p: Pick<PlayerActor, 'respawn' | 'restore'>, pos: Vec3, ctx: SimContext): void {
-  p.respawn(pos, ctx);
+export function resumePlayer(p: Pick<PlayerActor, 'respawn' | 'restore'>, pos: Vec3, ctx: SimContext, shrine?: Vec3): void {
+  p.respawn(pos, ctx, shrine);
   p.restore?.(ctx);
 }
 

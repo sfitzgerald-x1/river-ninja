@@ -626,7 +626,7 @@ function resumeAfterDeath(si: SimContext['input']): void {
   // respawn() emits `playerRespawn` with the resume pose on sim.events (enemies stand down on it; our handler above
   // starts the ink-swipe spawn facing spawnYaw); restore() refills HP, shurikens and ability charges; the hazard-return
   // anchors (shore, last safe ground, checkpoint) move to the resume pose
-  resumePlayer(player, pose.pos, ctx);
+  resumePlayer(player, pose.pos, ctx, pt.pos);
   cam.snap(player.pos, pt.yaw);
   if (pt.name) toast(pt.name);
   saveDue = true;
