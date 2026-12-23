@@ -97,7 +97,7 @@ export const SAKURA_MAZE = {
     /** drawn only (an artist's, by its tag), `up` over the floor */
     candle: { at: [70.7, -70.8] as P2, up: 1.1 },
     /** (its bends are tight: between boulder and cave there are 2.4 m, and it keeps to their middle) */
-    way: [[60.6, -71.2], [63.6, -69.9], [64.8, -67.7], [66.4, -66], [68.2, -66.2], [68.8, -67.6], [68.8, -69.2], [69.6, -70], [71.2, -70]] as P2[],
+    way: [[60.6, -71.5], [63.7, -70.5], [64.8, -67.9], [66.4, -66], [68.2, -66.2], [68.7, -67.6], [68.6, -69.3], [69.4, -70], [71.2, -70]] as P2[],
     bend: 0.8,
     wayWidth: 1.1,
     /** kept free round the stones and the trail: of plants, and of a trunk's bark (`trunk`: the thickest one's radius) */
