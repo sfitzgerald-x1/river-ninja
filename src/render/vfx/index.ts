@@ -355,7 +355,7 @@ export class InkVfx implements VfxSystem {
   /** How far from `from` to `to` nothing solid stands in the way (0..1): what fire is sheltered from. */
   private readonly clearTo = (from: Vec3, to: Vec3) => (this.physics ?? this.levelPhysics())?.raycast(from, to)?.t ?? 1;
   /** Seconds until this enemy's own fire can hurt again (her openings; 0: it can now). */
-  private readonly fireHeld = (id: number) => (this.actor(id) as (CharacterView & { fireHeldFor?: number }) | undefined)?.fireHeldFor ?? 0;
+  private readonly fireHeld = (id: number) => this.actor(id)?.fireHeldFor ?? 0;
   private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
