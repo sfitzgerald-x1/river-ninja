@@ -421,7 +421,7 @@ export class InkVfx implements VfxSystem {
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
-    scene.userData.pressed = this.encounters.pressed; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
+    scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
   dispose() {
@@ -1718,6 +1718,8 @@ export class InkVfx implements VfxSystem {
     to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
     return this.cameraSees(at, v);
   }
+  /** Whether the camera sees a point past everything solid. No physics: always. */
+  private readonly cameraClear = (at: Vec3) => { const physics = this.physics ?? this.levelPhysics(), cam = this.camera; if (!physics || !cam) return true; const from = this.losFrom; from.x = cam.position.x; from.y = cam.position.y; from.z = cam.position.z; return physics.lineOfSight(from, at); };
   /** Whether the camera sees the attacker or the weapon past everything solid; `framed`: and that part of him is in the picture. */
   private cameraSees(at: T.Vector3, v: CharacterView, framed = false) {
     const physics = this.physics ?? this.levelPhysics(); if (!physics) return true;
@@ -2944,7 +2946,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf); if (this.ended) this.encounters!.pressed.count = 0; else this.encounters!.press(this.player?.pos);
+    this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf); if (this.ended) this.encounters!.pressed.count = 0; else this.encounters!.press(this.player?.pos); this.encounters!.conceal(this.ended ? undefined : this.player?.pos, this.cameraClear);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
