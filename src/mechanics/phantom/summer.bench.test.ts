@@ -29,7 +29,7 @@ const BESIDE = 60;
 /** a keeper this near to his post is at it, m (the gate's controller: POST_M) */
 const AT_POST = 5;
 /** hurt, he goes this far aside for the ink cache, m: it lies 6.8 m from where the paths meet, and the road passes it out of reach */
-const ASIDE = 8;
+const ASIDE = env.SUMMER_ASIDE === '0' ? 0 : 8; // (0: he stays on his road; the Lead wants to see once what the cache is worth)
 
 const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 const xz = ([x, z]: XZ) => ({ x, z });
@@ -154,7 +154,7 @@ if (env.SUMMER === '1') {
   const report = (runs: readonly Try[], from: number): void => {
     const n = runs.length, say = (m: string) => console.log(`[summer] ${m}`);
     const used = (r: Try) => r.spent.includes(K.cacheAt.id);
-    say(`ORDER ${order}, ${order === 'A' ? 'right first: the lieutenant, then the knight' : 'left first: the knight, then the lieutenant'} | ${K.cache ? `WITH the ink cache (hurt and unfought, he goes up to ${ASIDE} m aside for it): used in ${runs.filter(used).length} of ${n}` : 'WITHOUT the ink cache'}`);
+    say(`ORDER ${order}, ${order === 'A' ? 'right first: the lieutenant, then the knight' : 'left first: the knight, then the lieutenant'} | ${K.cache ? `WITH the ink cache (${ASIDE ? `hurt and unfought, he goes up to ${ASIDE} m aside for it` : 'he does NOT step aside for it'}): used in ${runs.filter(used).length} of ${n}` : 'WITHOUT the ink cache'}`);
     const lost = (r: Try, groups: string[]) => groups.reduce((a, g) => a + (r.by[g] ?? 0), 0);
     const line = (name: string, groups: string[]) => {
       const f = runs.filter((r) => groups.some((g) => r.fights[g])), l = f.map((r) => lost(r, groups)), every = runs.map((r) => lost(r, groups));
