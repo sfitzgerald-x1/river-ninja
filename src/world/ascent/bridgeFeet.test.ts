@@ -1,5 +1,5 @@
 // The first bridge from below (bridgeFeet.ts): Sol's 490 approaches from the stream on both sides, crouched, standing and sliding: the game never puts him back, and he can still get
-// through under the middle. The control: the level without the feet.
+// through under the middle. (Standing he does not fit under it at all; wading he cannot slide: read `under` in the lines before a zero is taken for a proof.) The control: the level without the feet.
 import { describe, expect, it } from 'vitest';
 import { CROUCH_HEIGHT, FIXED_DT, type Level } from '../../core/contract';
 import { Sim } from '../../core/sim';
@@ -14,17 +14,21 @@ type Way = 'crouched' | 'standing' | 'sliding';
 function run(map: Level, way: Way, only?: [number, number, number]) {
   const sim = new Sim(map), { p } = realPlayer(sim), c = { tries: 0, back: 0, under: 0, through: 0 };
   const starts = only ? [only] : [-1, 1].flatMap((side) => Array.from({ length: 49 }, (_, i) => D.min.z + 1 + i * 0.25).flatMap((z) => [-0.5, -0.25, 0, 0.25, 0.5].map((t) => [side < 0 ? 54.37 : 62.47, z, (-side * Math.PI) / 2 + t] as [number, number, number])));
-  for (const [x, z, yaw] of starts) {
+  for (const [x0, z, yaw] of starts) {
+    // (a slide needs a run-up: 2.5 m further out, and it starts 1.4 m before the rail)
+    const x = x0 + (way !== 'sliding' ? 0 : x0 < D.min.x ? -2.5 : 2.5);
     const y = sim.physics.groundHeight(x, z, D.max.y + 3).y + 0.007, side = x < D.min.x ? -1 : 1, n = p.unstuckReturns + p.hazardReturns;
     if (y + CROUCH_HEIGHT > D.min.y + 0.25) continue;
     p.respawn({ x, y, z }, sim.context(inp({ yaw }), FIXED_DT));
     for (let k = 0; k < 14; k++) sim.step(inp({ yaw, down: way === 'crouched' ? ['sneak'] : [] }), FIXED_DT);
     if (!p.body.grounded || Math.hypot(p.pos.x - x, p.pos.z - z) > 0.07) continue;
     c.tries++;
-    let under = false;
-    for (let k = 0; k < 270 && p.unstuckReturns + p.hazardReturns === n; k++) {
-      const slide = way === 'sliding' && k >= 20;
-      sim.step(inp({ yaw, down: ['forward', ...(way === 'crouched' || slide ? ['sneak' as const] : []), ...(way === 'sliding' ? ['sprint' as const] : [])], pressed: slide && k === 20 ? ['sneak'] : [], held: way === 'sliding' ? { sprint: k * FIXED_DT } : {} }), FIXED_DT);
+    let under = false, slid = -1;
+    // (10 s: through the middle he wades, 1.3 m a second, and the way is 7 m)
+    for (let k = 0; k < 600 && p.unstuckReturns + p.hazardReturns === n; k++) {
+      if (way === 'sliding' && slid < 0 && (side < 0 ? p.pos.x > D.min.x - 1.7 : p.pos.x < D.max.x + 1.7)) slid = k;
+      const slide = slid >= 0;
+      sim.step(inp({ yaw, down: ['forward', ...(way === 'crouched' || slide ? ['sneak' as const] : []), ...(way === 'sliding' ? ['sprint' as const] : [])], pressed: k === slid ? ['sneak'] : [], held: way === 'sliding' ? { sprint: k * FIXED_DT } : {} }), FIXED_DT);
       const q = p.pos;
       if (q.y < D.min.y && q.x > D.min.x && q.x < D.max.x && q.z > D.min.z && q.z < D.max.z) under = true;
       if (under && q.y < D.min.y && (side < 0 ? q.x > D.max.x + 0.65 : q.x < D.min.x - 0.65)) { c.through++; break; }
