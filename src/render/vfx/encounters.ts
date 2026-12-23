@@ -4,6 +4,7 @@ import type { Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
 import type { BurstMask, CoverReach } from './cover';
+import type { Flame } from './sorcerer';
 
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
@@ -61,8 +62,13 @@ export const catchingLeft = (patch: Pick<FireZoneView, 'dangerStart' | 'age' | '
 
 /** An enemy's patch burns in at most this many places (a 2.2 m one has 97). */
 const SPOTS = 160;
+/** Room that is kept for the small flames where fire will land or lies (the greater fires, drawn before them, leave it free): what will hurt must be seen. */
+export const SMALL_FLAMES = 1200;
 /** An enemy's fire that cannot hurt for now flares up again this long before it can (s; the Lead's rule). */
 const REKINDLE = 0.5;
+/** A thrown fire that will not burn after all: its small flames go out within this (s). Without word of its landing they do so this long
+ *  after it was due. */
+const PUT_OUT = 0.2, LOST = 0.25;
 
 export class Encounters {
   private eye = new T.Vector3(); private right = new T.Vector3(); private up = new T.Vector3();
@@ -98,7 +104,7 @@ export class Encounters {
    *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
   private zones = Array.from({ length: 24 }, () => Encounters.zone());
   private static zone() {
-    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, spots: new Float32Array(4 * SPOTS), count: 0 };
+    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, tint: undefined as Flame | undefined, laid: 0, spots: new Float32Array(4 * SPOTS), count: 0 };
   }
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
 
@@ -108,7 +114,7 @@ export class Encounters {
     this.right.copy(x).applyQuaternion(this.camera.quaternion);
     this.up.copy(y).applyQuaternion(this.camera.quaternion);
   }
-  clear() { for (const zone of this.zones) zone.remaining = zone.cool = 0; }
+  clear() { for (const zone of this.zones) zone.remaining = zone.cool = 0; for (const d of this.discs) d.remaining = d.cool = 0; }
   extinguish(id: number) {
     for (const zone of this.zones) if (zone.id === id && zone.remaining > 0) this.burnOut(zone);
   }
@@ -116,7 +122,7 @@ export class Encounters {
   private burnOut(zone: (typeof this.zones)[number]) {
     zone.remaining = 0; zone.cool = zone.friendly ? 0 : AFTERGLOW;
   }
-  ignite(id: number, pos: Vec3, radius: number, duration: number, friendly: boolean, sample?: GroundSampler, dangerStart = 0, hurtHeight?: number, owner?: number) {
+  ignite(id: number, pos: Vec3, radius: number, duration: number, friendly: boolean, sample?: GroundSampler, dangerStart = 0, hurtHeight?: number, owner?: number, tint?: Flame) {
     // Its own slot if live; else a free one (a burnt-out scorch only when nothing is free); else the pool GROWS: a live
     // patch is never overwritten (every patch that can hurt is painted). It only grows, so it allocates rarely.
     type Zone = (typeof this.zones)[number];
@@ -130,10 +136,26 @@ export class Encounters {
     const ground = sample?.(pos.x, pos.z, pos.y);
     slot.id = id; slot.remaining = duration; slot.radius = radius; slot.friendly = friendly;
     slot.pos.copy(pos); slot.normal.copy(ground?.normal ?? y); slot.fresh = true;
-    slot.catching = Math.max(0, dangerStart); slot.hurt = hurtHeight !== undefined && hurtHeight > 0 ? hurtHeight : Infinity; slot.cool = 0; slot.owner = owner; this.lay(slot, sample);
+    slot.catching = Math.max(0, dangerStart); slot.hurt = hurtHeight !== undefined && hurtHeight > 0 ? hurtHeight : Infinity; slot.cool = 0; slot.owner = owner; slot.tint = tint; this.lay(slot, sample);
   }
-  /** `held`: the seconds until an owner's fire can hurt again (0: it can now). */
-  hazards(dt: number, snapshots?: readonly FireZoneView[], sample?: GroundSampler, held?: (owner: number) => number) {
+  /** Where a thrown fire will land and burn (`fireDisc`), each in its own slot until it does: the patch it leaves burns in the same places. */
+  private discs: (typeof this.zones)[number][] = [];
+  announce(owner: number, tellId: number, pos: Vec3, radius: number, left: number, sample?: GroundSampler, tint?: Flame) {
+    if (!(radius > 0) || !(left > 0)) return;
+    let d = this.discs.find(q => q.remaining <= 0 && q.cool <= 0); if (!d) this.discs.push(d = Encounters.zone());
+    d.id = tellId; d.owner = owner; d.pos.copy(pos); d.normal.copy(sample?.(pos.x, pos.z, pos.y)?.normal ?? y); d.radius = radius; d.catching = left; d.remaining = left + LOST; d.cool = 0; d.friendly = false; d.tint = tint; this.lay(d, sample);
+  }
+  /** It has landed (its patch goes on from here), or it will not burn (`off`: its flames go out). */
+  settle(owner: number, tellId: number, off = false) { for (const d of this.discs) if (d.remaining > 0 && d.owner === owner && d.id === tellId) { d.remaining = 0; if (off) d.cool = PUT_OUT; } }
+  private landings(dt: number) {
+    for (const d of this.discs) {
+      if (d.remaining > 0) { d.remaining -= dt; d.catching = Math.max(1e-3, d.catching - dt); if (d.remaining > 0) this.kindling(d, d.catching); else d.cool = PUT_OUT; }
+      else if (d.cool > 0 && (d.cool -= dt) > 0) this.kindling(d, d.catching, d.cool / PUT_OUT);
+    }
+  }
+  /** `held`: the seconds until an owner's fire can hurt again (0: it can now). `tintOf`: whose fire a patch is, for one first met in a
+   *  snapshot (its event names its owner; the view does not). */
+  hazards(dt: number, snapshots?: readonly FireZoneView[], sample?: GroundSampler, held?: (owner: number) => number, tintOf?: (id: number) => Flame | undefined) {
     // A complete snapshot wins over elapsed-time estimates and missing events.
     // Keep sampled normals for stationary patches rather than raycasting per frame.
     if (snapshots) {
@@ -151,12 +173,14 @@ export class Encounters {
         }
         if (!cached) {
           this.ignite(patch.id, patch.pos, patch.radius, patch.duration - patch.age, patch.faction === 'player', sample,
-            catchingLeft(patch), patch.hurtHeight);
+            catchingLeft(patch), patch.hurtHeight, undefined, tintOf?.(patch.id));
         }
       }
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
     }
-    let active = 0;
+    const now = this.solids?.() ?? 0; for (const z of this.zones) if (z.remaining > 0 && z.laid !== now) this.lay(z, sample); for (const d of this.discs) if (d.remaining > 0 && d.laid !== now) this.lay(d, sample);
+    let small = 0; for (const z of this.zones) if (z.remaining > 0 && !z.friendly) small += z.count; for (const d of this.discs) if (d.remaining > 0 || d.cool > 0) small += d.count; this.thin = Math.min(1, SMALL_FLAMES / Math.max(1, small));
+    this.landings(dt); let active = 0;
     for (const zone of this.zones) { if (zone.remaining > 0) active++; zone.cold = zone.catching - (zone.fresh ? 0 : dt) > LIT_EPS || (!!held && zone.owner !== undefined && held(zone.owner) > LIT_EPS); }
     for (const zone of this.zones) {
       if (zone.remaining <= 0) {
@@ -240,6 +264,70 @@ export class Encounters {
       this.brush(p, Stamp.Brush, 0.048 + phase * 0.15, 0.052, 1.2 + 0.28 * Math.sin(i), i % 2 ? ember : ink, 1 - phase);
     }
   }
+  /** The flame over his open palm (his picture): a round white-hearted belly and a tail that snakes up off it. `power`
+   *  0..1 is its size: a pilot light, to a head-high plume at the end of his charge. */
+  palmFlame(at: Vec3, power: number, f: Flame) {
+    if (power <= 0) return;
+    const t = this.t, s = 0.2 + 0.42 * power, root = this.center.copy(at);
+    for (let i = 3; i >= 1; i--) { // (the tail first, the belly over it)
+      const k = i / 3, sway = Math.sin(t * 5.5 - i * 1.5) * 0.34 * s * k;
+      this.p.copy(root).addScaledVector(this.right, sway); this.p.y += s * (0.3 + 1.15 * i * (0.45 + 0.3 * power));
+      const h = s * (1.25 - 0.27 * i);
+      this.brush(this.p, Stamp.Rise, h * 0.74, h * 1.35, -sway * 1.6, fireInk, 0.8);
+      this.brush(this.p, Stamp.Rise, h * 0.64, h * 1.24, -sway * 1.6, f.edge, 1); // (the rim round every tongue: black fire must show in shade)
+      if (i < 3) this.brush(this.p, Stamp.Rise, h * 0.36, h * 0.84, -sway * 1.6, f.body, 1);
+    }
+    const breathe = 1 + 0.07 * Math.sin(t * 13);
+    this.p.copy(root); this.p.y += s * 0.28;
+    this.brush(this.p, Stamp.Bead, s * 1.42 * breathe, s * 1.5, 0, fireInk, 0.9);
+    this.brush(this.p, Stamp.Bead, s * 1.24 * breathe, s * 1.32, 0, f.edge, 1);
+    this.brush(this.p, Stamp.Bead, s * 0.92 * breathe, s * 1.0, 0, f.body, 1);
+    this.p.y -= s * 0.12;
+    this.brush(this.p, Stamp.Bead, s * 0.6, s * 0.64, 0, f.heart, 1);
+  }
+  /** His bolt: a small ball of his fire, white at its heart, a short tail of it curling behind. */
+  sorcererBolt(pos: Vec3, vel: Vec3, f: Flame) {
+    const dir = this.axis.copy(vel); if (dir.lengthSq() < 1e-8) dir.copy(this.right); dir.normalize();
+    const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
+    for (let i = 5; i >= 1; i--) {
+      const p = this.p.copy(pos).addScaledVector(dir, -i * 0.19), s = Math.sin(15 * this.t + i * 1.2); p.addScaledVector(this.up, s * i * 0.018);
+      this.brush(p, Stamp.Rise, 0.7 - i * 0.075, 0.95 - i * 0.08, angle + Math.PI + 0.3 * s, f.edge, 1 - i * 0.1);
+      if (i < 4) this.brush(p, Stamp.Rise, 0.38 - i * 0.06, 0.6 - i * 0.08, angle + Math.PI - 0.2 * s, f.body, 1);
+    }
+    this.p.copy(pos);
+    this.brush(this.p, Stamp.Bead, 0.76, 0.76, 0, fireInk, 1);
+    this.brush(this.p, Stamp.Bead, 0.68, 0.68, 0, f.edge, 1);
+    this.brush(this.p, Stamp.Bead, 0.5, 0.5, 0, f.body, 1);
+    this.brush(this.p, Stamp.Bead, 0.3, 0.3, 0, f.heart, 1);
+  }
+  /** Held up by nothing: a few dry strokes of ink turning slowly under his feet while he hovers. No ring on the ground: a
+   *  ring there would read as a place that hurts. */
+  hoverWisps(pos: Vec3, f: Flame) {
+    for (let i = 0; i < 5; i++) {
+      const a = i * tau / 5 + this.t * 1.7, r = 0.34 + 0.05 * Math.sin(this.t * 3 + i);
+      this.p.set(pos.x + r * Math.cos(a), pos.y - 0.1 - 0.05 * (i % 3), pos.z + r * Math.sin(a));
+      this.brush(this.p, Stamp.Brush, 0.5, 0.075, 0.25 * Math.sin(a), i % 2 ? ink : f.edge, 0.75);
+    }
+  }
+  /** Struck out of his cast and whirled about in the air (`k` 0..1 through it): loops of ink and his fire's rim thrown round
+   *  him, opening and thinning as he steadies, and shreds of the broken flame spinning off. The player earned this moment. */
+  tumble(pos: Vec3, height: number, k: number, f: Flame) {
+    const mid = this.center.copy(pos); mid.y += height * 0.5;
+    const open = 0.55 + 0.75 * unit(k * 1.4), fade = unit(2.4 * (1 - k)), spin = this.t * 15;
+    for (let i = 0; i < 3; i++) {
+      // Three loops, each on its own tilted plane through him.
+      const a = 0.9 * (i - 1) + spin * 0.08, n = this.axis.copy(this.eye).addScaledVector(this.up, 1.1 * Math.cos(a)).addScaledVector(this.right, 0.9 * Math.sin(a)).normalize();
+      const along = this.side.copy(this.right).projectOnPlane(n).normalize(), r = height * open * (0.5 + 0.13 * i);
+      this.ring(mid, r, n, along, spin + i * 2.1, 3.9 - 1.6 * k, 0.24, ink, fade);
+      this.ring(mid, r * 1.03, n, along, spin + 0.2 + i * 2.1, 3.3 - 1.6 * k, 0.09, f.edge, fade);
+    }
+    for (let i = 0; i < 7; i++) {
+      const a = i * 2.4 + spin * 0.5, r = height * (0.35 + 0.9 * k) * (0.8 + 0.2 * Math.sin(i * 5));
+      this.p.copy(mid).addScaledVector(this.right, r * Math.cos(a)).addScaledVector(this.up, r * 0.8 * Math.sin(a) - 0.6 * k * k);
+      this.brush(this.p, Stamp.Rise, 0.26, 0.42, a, f.edge, fade);
+      this.brush(this.p, Stamp.Rise, 0.15, 0.28, a, f.body, fade);
+    }
+  }
   /** Whether this spot lies well inside another patch of an enemy's: no edge is shown there. `hot`: only one that burns now counts, not one
    *  that is catching or held (a fire's rim is not hidden by a fire that is not there). */
   private within(x: number, z: number, self: Vec3, inset = -1, hot = false) {
@@ -252,11 +340,14 @@ export class Encounters {
    *  the effects; without them nothing shelters and all is dry. */
   clearTo?: (from: Vec3, to: Vec3) => number;
   water?: (x: number, z: number) => number;
+  private thin = 1;
+  /** Changes whenever a gate, a seal or a ward opens or shuts: his fire asks its cover on every step, so its places are found anew then. */
+  solids?: () => number;
   /** Where an enemy's patch burns, found once as it is lit: a row of places along its rim and a field of them within, each on its own ground.
    *  None beyond a wall as seen from its middle, none on water, none where the ground lies out of its reach.
    *  Its small flames stand there first, then its fire: no flame, no harm. */
   private lay(zone: (typeof this.zones)[number], sample?: GroundSampler) {
-    zone.count = 0; if (zone.friendly) return;
+    zone.count = 0; zone.laid = this.solids?.() ?? 0; if (zone.friendly) return;
     const c = zone.pos, r = zone.radius, seed = c.x * 3.1 + c.z * 7.7, rim = Math.ceil(tau * r * 3.4), field = Math.ceil(Math.PI * r * r * 4.2), rays = this.rays, n = rays.length;
     // (cover as his fire asks it, from its middle to his feet, 0.5 m over both: for one who stands there and for one as high over it as it still
     // burns, in a jump or on something low; and level up there, for close behind a low wall he is seen over it the steeper)
@@ -276,7 +367,7 @@ export class Encounters {
   /** The stone under an enemy's patch: scorched, and `hot` (0..1) with what burns on it. */
   private scorched(zone: (typeof this.zones)[number], hot: number) {
     const n = this.axis.copy(zone.normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize(), b = this.cross.crossVectors(n, a), r = zone.radius, center = this.center.copy(zone.pos).addScaledVector(n, 0.067);
-    if (hot > 0) { this.m.makeBasis(a, b, n).scale(this.scale.set(2 * r, 2 * r, 1)).setPosition(center); this.decals.add(this.m, scarlet, 0.72 * hot, Stamp.Mist); }
+    if (hot > 0) { this.m.makeBasis(a, b, n).scale(this.scale.set(2 * r, 2 * r, 1)).setPosition(center); this.decals.add(this.m, zone.tint?.edge ?? scarlet, 0.72 * hot, Stamp.Mist); }
     this.m.makeBasis(b, a, n).scale(this.scale.set(1.9 * r, 1.9 * r, 1)).setPosition(center); this.decals.add(this.m, smoke, 0.7, Stamp.Spill);
   }
   /** An enemy's burning patch: a field of flames (lowFire.ts), the higher ones along its rim — where patches overlap, along the rim of them
@@ -293,24 +384,26 @@ export class Encounters {
       }
       const h = 1.08 * tall * (edge ? 0.48 + 0.52 * fixed(s + 3) ** 1.2 : 0.32 + 0.36 * fixed(s + 3));
       const rx = px - c.x, rz = pz - c.z, far = Math.hypot(rx, rz) || 1, side = (rx * this.right.x + rz * this.right.z) / far, room = Math.max(0, zone.radius - far) / Math.max(1e-3, Math.abs(side)); // (nothing of it drawn past the patch)
-      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * 0.6 * (fixed(s + 5) - 0.5), side < 0 ? room : 99, side > 0 ? room : 99, true);
+      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * 0.6 * (fixed(s + 5) - 0.5), side < 0 ? room : 99, side > 0 ? room : 99, zone.tint);
     }
   }
   /** An enemy's patch about to burn (`left`: s until it does): small flames break out all over it, wherever it will burn, and light the stone
    *  unevenly; nothing is drawn round it. */
-  private kindling(zone: (typeof this.zones)[number], left: number) {
+  private kindling(zone: (typeof this.zones)[number], left: number, fade = 1) {
     const n = this.axis.copy(zone.normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize(), b = this.cross.crossVectors(n, a), t = this.t, near = 1 - Math.min(1, left / 0.5), r = zone.radius, seed = zone.pos.x * 3.7 + zone.pos.z * 5.3;
-    for (let i = 0; i < 5 && zone.count; i++) {
+    // The light of what is about to burn, on the stone: hers and the Shogun's, as approved. Under a sorcerer's there is none, the small flames warn alone.
+    for (let i = 0; i < 5 && zone.count && !zone.tint; i++) {
       const o = 4 * Math.floor(zone.count * fixed(seed + i)), w = r * (0.8 + 0.35 * fixed(seed + i + 3)), live = 0.72 + 0.28 * Math.sin(t * (7 + 4 * fixed(i + seed)) + i * 2), pull = Math.max(0, 1 - 0.45 * w / r);
       this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.05, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
-      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 ? orange : vermilion, (0.5 + 0.35 * near) * live, Stamp.Mist);
+      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 ? orange : vermilion, (0.5 + 0.35 * near) * live * fade, Stamp.Mist);
     }
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, edge = zone.spots[o + 3] >= 0; if (edge && k % 2) continue;
-      const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
+      if (this.thin < 1 && k % 12 && Math.floor((k + 1) * this.thin) === Math.floor(k * this.thin)) continue; // (more at once than there is room for: each keeps some, all over it)
+      const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (zone.tint ? 1.35 : 1) * (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
       const p = this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.06 + 0.3 * u ** 1.5, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
       if (edge && this.within(p.x, p.z, zone.pos)) continue; // (only along the rim of them all)
-      this.brush(p, Stamp.Bead, size * 1.5, size * (1.7 + 2 * u), 0, u < 0.45 ? ember : orange, Math.min(1, u * 14) * (1 - u) ** 0.8);
+      this.brush(p, Stamp.Bead, size * 1.5, size * (1.7 + 2 * u), 0, u < 0.45 ? zone.tint?.small ?? ember : zone.tint?.spark ?? orange, Math.min(1, u * 14) * (1 - u) ** 0.8 * fade);
     }
   }
   /** It has burnt and will again, but nothing here hurts for now (its owner's opening): embers winking in the soot, and smoke. No flame. */
@@ -318,7 +411,7 @@ export class Encounters {
     this.scorched(zone, 0); const t = this.t;
     for (let k = 0; k < zone.count; k += 3) {
       const o = 4 * k, s = k * 7 + zone.pos.x * 3.7, u = (t * 0.35 + fixed(s)) % 1, wink = 0.35 + 0.35 * Math.sin(t * (2 + 3 * fixed(s + 1)) + s);
-      this.p.set(zone.spots[o], zone.spots[o + 1] + 0.05, zone.spots[o + 2]); this.brush(this.p, Stamp.Bead, 0.06, 0.045, 0, catchRed, wink);
+      this.p.set(zone.spots[o], zone.spots[o + 1] + 0.05, zone.spots[o + 2]); this.brush(this.p, Stamp.Bead, 0.06, 0.045, 0, zone.tint?.edge ?? catchRed, wink);
       if (k % 9 === 0) { this.p.y += 0.2 + 0.9 * u; this.brush(this.p, Stamp.Mist, 0.4 + 0.5 * u, 0.5 + 0.5 * u, 0, smoke, 0.28 * Math.sin(Math.PI * u)); }
     }
   }

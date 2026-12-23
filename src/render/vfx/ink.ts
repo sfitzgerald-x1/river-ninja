@@ -344,8 +344,10 @@ export class Batch {
     scene.add(this.mesh);
   }
 
+  /** Places kept free for something that is drawn later in the frame and must not be left out. */
+  held = 0;
   add(m: T.Matrix4, color: T.Color, alpha: number, a: number, b = 0, c = 0) {
-    if (this.mesh.count >= this.capacity || alpha <= 0) return -1;
+    if (this.mesh.count >= this.capacity - this.held || alpha <= 0) return -1;
     const i = this.mesh.count++;
     this.mesh.setMatrixAt(i, m); this.mesh.setColorAt(i, color);
     this.params.setXYZW(i, alpha, a, b, c);

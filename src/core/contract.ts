@@ -41,13 +41,17 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant' | 'sorcerer';
 // 'wanderer' — the ronin (user, 2026-12-22): a lone duelist in a straw hat, an ordinary enemy (the BOSS is 'hollowRonin').
 //              A draw slash from a distance that cuts as he slides past, a frontal guard (CharacterView.guard) that stops
 //              light blows unless he is staggered, and a shuriken for a player who runs away.
 // 'lieutenant' — the bandits' leader, first gatekeeper of the sakura maze, met with two bandits. One warned wide swing to
 //                read, and between attacks a RAISED GUARD (view().guard) that light swings bounce off and one heavy
 //                stroke breaks: he teaches the key the ronin after him requires.
+// 'sorcerer' — a robed fire caster (user, 2026-12-22 and 23): takes off when he notices the player, hangs 3 m up at one height for the
+//              whole fight, 8 to 12 m away, where an ordinary jump brings the sword to him. After every spell he hangs still and charges
+//              his staff for the next: a fan of three bolts, or a closing ring for a player who does not see him. A light blow or a
+//              shuriken sets the charge back a little; only a blow with weight (a drop attack, Ink Fire) breaks it. Six shurikens fell him.
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
@@ -424,6 +428,10 @@ export interface EnemySpawn {
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
   rest?: 'sit';
+  /** Class 'sorcerer' only, ignored by every other class: the middle of the ground he FIGHTS over, when he waits somewhere
+   *  else (above a roof across a brook). His leash, his own bank and his no-cast rules are measured from here; `pos` stays the
+   *  place where he waits and returns to, and may then hang in the air. Absent = `pos`, exactly as before. */
+  fightAt?: Vec3;
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
@@ -1419,8 +1427,10 @@ export interface CharacterView {
    *  present. Absent = not enraged. */
   enragedT?: number;
   /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
-   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
-  castPattern?: 'bolts' | 'line' | 'fan';
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
+   *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
+   *  the warning itself is `telegraph`, the last 1.2 s of it. */
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
@@ -1919,11 +1929,19 @@ export interface GameEvents {
    *  on the retirement tick, after any damage checks and application on that tick, including if stopped early.
    *  Never cancel a lit lane. Light only on `groundTellLit` and draw it lit through the frame carrying
    *  `groundTellEnd`, then drop it. Gameplay never reads the tell.
-   *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
+   *  'fireDisc' is a spot that WILL burn: the landing point of a thrown fire (a caster's fire bolts). Publish it on the
+   *  tick its point is fixed, at the latest on the tick of the throw, one per bolt: `a` = the centre of the burning
+   *  ground on its floor, `radius` = exactly the radius it will burn with, `dangerStart` = `duration` = seconds from cast
+   *  to the scheduled landing, `startTime`, a `tellId` of its own and `litEvent: true`; `hurtHeight` and `reach` (as for
+   *  'fireRing') only where the burning ground itself has them. On the tick the ground there is lit, emit
+   *  `groundTellLit`, then `fireZone`, then `groundTellEnd`: from there on the burning patch is drawn, not the tell. If
+   *  it will not burn there (the bolt cut, the cast called off, the fire refused as it lands), emit only
+   *  `groundTellCancel`. Thrown fire burns nowhere it was not announced. The tell itself never hurts.
+   *  FIRE FOOTPRINTS (fireLine / fireRing / fireDisc / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */

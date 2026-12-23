@@ -437,7 +437,7 @@ describe('combat variety', () => {
     vfx.update(0, [], 0); expect(within(2, 43)).toHaveLength(0); expect(within(50, 360).length).toBeGreaterThan(100);
     vfx.update(0.8, [], 0.8); expect(within(2, 43)).toHaveLength(0); vfx.update(0.4, [], 1.2); expect(within(2, 43).length).toBeGreaterThan(3); // (4 m: still behind it; 2 m: inside)
   });
-  it('her ring, her line and 24 patches at once: not one flame of the ring or the line is missing, nor one small flame of a warning; the patches give way', () => {
+  it('her ring, her line and 24 patches at once: not one flame is missing, of the ring, the line or any patch, nor one small flame of a warning', () => {
     const frame = (patches: number, warning: boolean) => {
       const { vfx, bus, stamps } = harness(), start = warning ? { dangerStart: 1, startTime: 0 } : { dangerStart: 0, startTime: 0 }, m = new T.Matrix4(), params = stamps.geometry.getAttribute('params'); vfx.update(0, [], 0);
       for (let i = 0; i < patches; i++) bus.emit('fireZone', { id: 50 + i, ownerId: 2, faction: 'enemy', pos: v3(-12 + 3.5 * (i % 8), 0, -30 + 3.5 * Math.floor(i / 8)), radius: 1.7, duration: 9, dangerStart: 0, hurtHeight: 0.6 });
@@ -445,7 +445,8 @@ describe('combat variety', () => {
       vfx.update(0.05, [], 0.05); const small: string[] = []; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Bead) { stamps.getMatrixAt(i, m); small.push([12, 13, 14].map(k => m.elements[k].toFixed(3)).join()); }
       return { flames: flamesOf(vfx).map(f => [f.x, f.y, f.z].map(n => n.toFixed(3)).join()), small };
     };
-    const alone = frame(0, false).flames, all = frame(24, false).flames, there = new Set(all); expect(alone.length).toBeGreaterThan(600); expect(all).toHaveLength(1500); expect(alone.filter(f => !there.has(f))).toHaveLength(0);
+    const alone = frame(0, false).flames, all = frame(24, false).flames, there = new Set(all); expect(alone.length).toBeGreaterThan(600); expect(all.length).toBeGreaterThan(1500); expect(alone.filter(f => !there.has(f))).toHaveLength(0);
+    for (let i = 0; i < 24; i++) { const x = -12 + 3.5 * (i % 8), z = -30 + 3.5 * Math.floor(i / 8); expect(all.filter(f => { const [a, , b] = f.split(',').map(Number); return Math.hypot(a - x, b - z) < 1.75; }).length, `patch ${i}`).toBeGreaterThan(30); }
     const warned = frame(0, true).small, beads = new Set(frame(24, true).small); expect(warned.length).toBeGreaterThan(300); expect(warned.filter(f => !beads.has(f))).toHaveLength(0);
   });
   describe('fire ring reach', () => {
