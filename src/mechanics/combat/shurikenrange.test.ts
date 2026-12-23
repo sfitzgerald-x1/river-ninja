@@ -10,7 +10,7 @@ import { buildHudView, throwShuriken, type ShurikenFactory, type ShurikenSpec } 
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import type { DummyOptions } from '../shared/testing/stubs';
-import { COMBAT, NINJA } from '../shared/tuning';
+import { COMBAT, NINJA, STEALTH } from '../shared/tuning';
 import { createShuriken, type Cuttable } from './shuriken';
 import { AT, dummy, makeArena, wall } from './testing';
 
@@ -216,7 +216,7 @@ describe('any step length', () => {
   });
 });
 
-describe('a locked enemy and reach', () => {
+describe('a locked enemy beyond the reach (lock 40 m, break 46 m)', () => {
   const hud = (w: Arena) => buildHudView(w.sim.actors, w.p);
   /** Locked at 20 m (a lock is taken within lockRange), then he stands `d` m away; `others` stand where they are put. */
   const locked = (d: number, others: DummyOptions[] = []): Arena => {
@@ -229,9 +229,41 @@ describe('a locked enemy and reach', () => {
     return w;
   };
 
-  it('the HUD reports lockOutOfReach false within reach (25 m, 35 m) and without a lock', () => {
-    for (const d of [25, 35] as const) expect(!!hud(locked(d)).lockOutOfReach, `${d} m`).toBe(false);
-    const free = arena(0, [dummy(50, AT(-20, 35))]);
+  it('an enemy at 39 m can be locked directly, and at 47 m the lock breaks', () => {
+    const w = arena(0, [dummy(50, AT(-20, 39))]);
+    w.step(look(w, 0, ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.ds[0].pos.z = 47;
+    w.step(look(w, 0), 2);
+    expect(w.kit.combat.lock.target).toBeNull();
+  });
+
+  it('E at a locked enemy at 44 m flies at him and drops short in sight, with nobody else about', () => {
+    const w = locked(44);
+    const { end } = follow(w, release(w, 0), 0);
+    const say = `ended at ${xyz(end.pos)}`;
+    expect(end.stuck, say).toBe(true);
+    expect(end.pos.y, say).toBeLessThan(0.1);
+    expect(Math.abs(end.pos.x + 20), say).toBeLessThan(0.5);
+    expect(end.pos.z, say).toBeGreaterThan(38);
+    expect(end.pos.z, say).toBeLessThan(44 - 0.35);
+    expect(w.ds[0].log, say).toHaveLength(0);
+  });
+
+  it('…and never at another one, unaware, 15 m away in view: he is not hit, and it lands out of his hearing', () => {
+    const near = AT(-14, 13.7);
+    const w = locked(44, [dummy(51, near, { awareness: 'unaware' })]);
+    const { end } = follow(w, release(w, 0), 0);
+    const say = `ended at ${xyz(end.pos)}, ${gap(end.pos, near).toFixed(1)} m from him`;
+    expect(w.ds[1].log, say).toHaveLength(0);
+    expect(w.ds[1].awareness(), say).toBe('unaware');
+    expect(Math.abs(end.pos.x + 20), say).toBeLessThan(0.5);
+    expect(gap(end.pos, near), say).toBeGreaterThan(STEALTH.noiseImpact);
+  });
+
+  it('the HUD knows: lockOutOfReach false at 25 m and 35 m, true at 41 m and 44 m, and false without a lock', () => {
+    for (const [d, out] of [[25, false], [35, false], [41, true], [44, true]] as const) expect(!!hud(locked(d)).lockOutOfReach, `${d} m`).toBe(out);
+    const free = arena(0, [dummy(50, AT(-20, 44))]);
     free.step(look(free, 0), 2);
     expect(hud(free).lockOn).toBeNull();
     expect(!!hud(free).lockOutOfReach).toBe(false);
