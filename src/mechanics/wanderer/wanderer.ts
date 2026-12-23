@@ -7,8 +7,8 @@
 // draw can hurt (2.4 m wide, through the player) may reach it. The band before that is no hindrance to him.
 // NO POST within 36 m in clear line of a resume shrine, and no place within reach of his ground that he can neither reach nor
 // throw at (he throws at nobody within 15 m of a shrine, nor in a hunt's lantern glade): there he can only take cover.
-//   DRAW SLASH  'rush' tell (the settle; his SWORD is the only warning, nothing on the ground; begun only while the player has
-//               his whole figure on screen, and struck only once enough of the warning was his to see: watchTell) → the line is
+//   DRAW SLASH  'rush' tell (the settle; his SWORD is the only warning, nothing on the ground; begun while the player has his
+//               whole figure on screen, or has looked away from him for view.unseen s (mayDrawUnseen), and struck only once enough of the warning was his to see: watchTell) → the line is
 //               fixed (`commitAt`, `telegraphCommitted`) → a straight lunge that cuts as he passes → 'recover', his back to the
 //               player and the guard down: the opening
 //   CUT         'slash' tell → one swing → recovery (anim 'attack', attackPhase 'recovery') → perhaps a step back
@@ -191,6 +191,11 @@ export class WandererActor implements EnemyActor {
   /** The strike under way has drawn blood: no opening worth the name follows. */
   private struck = false;
   private leavingFor = 0;
+  /** His whole figure is on the player's screen on this step, and for how long it has not been (s, while alert; see `trackUnseen`). */
+  private inView = false;
+  private unseenFor = 0;
+  /** The draw's warning under way began unseen: the arrow carries it from its first step, and a runner is let go. */
+  private unseenDraw = false;
   private throwReady = 0;
   private aim: Vec3 | null = null;
   private readonly thrown: ProjectileLike[] = [];
@@ -240,8 +245,8 @@ export class WandererActor implements EnemyActor {
   private animTime = 0;
   private animStep = NaN;
   private footT = 0;
-  /** Bench counters: attacks started, blocks, guard breaks, and the length of each opening (s). */
-  readonly stats = { draws: 0, chases: 0, cuts: 0, throws: 0, blocks: 0, breaks: 0, openings: [] as number[] };
+  /** Bench counters: attacks started (`unseenDraws`: those of the draws that began unseen), blocks, guard breaks, and the length of each opening (s). */
+  readonly stats = { draws: 0, unseenDraws: 0, chases: 0, cuts: 0, throws: 0, blocks: 0, breaks: 0, openings: [] as number[] };
   private openT = 0;
 
   constructor(
@@ -422,7 +427,7 @@ export class WandererActor implements EnemyActor {
     this.prog = null;
     this.perch = null;
     this.escapeThrows = 0;
-    this.unreachable = this.leavingFor = 0;
+    this.unreachable = this.leavingFor = this.unseenFor = 0; // (another fight, or none: the looking away is counted anew)
     this.standing = this.challenged = this.wary = false;
     this.bolt = this.spot = null;
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
@@ -845,6 +850,14 @@ export class WandererActor implements EnemyActor {
     this.perceive(ctx);
     this.watchFury(ctx);
     this.trackLeaving(ctx);
+    this.trackUnseen(ctx);
+    // (a runner is caught, not cut: a warning begun unseen is taken back, up to the step on which the lunge would begin. No free opening
+    // either, as with every attack he takes back: braced and wary until he strikes again; no leap, he may have to set off after him)
+    if (this.unseenDraw && this.running()) {
+      this.dropAttack();
+      this.wary = true;
+      this.braced = W.guard.bracedMax;
+    }
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     this.dodgeBolt(ctx);
     if (this.action !== 'none' || this.fury || this.hop) this.path = null;
@@ -1066,7 +1079,7 @@ export class WandererActor implements EnemyActor {
     const C = W.chase;
     const p = ctx.player!;
     if (!this.chase) {
-      if (!C.on || !this.seen || this.leavingFor < W.flee.after - 1e-9 || d <= C.from || this.offGround(ctx, this.toward(at, C.worth)) || this.onShrine(ctx, at) || !this.grounded || this.topExit) return false;
+      if (!C.on || !this.seen || !this.running() || d <= C.from || this.offGround(ctx, this.toward(at, C.worth)) || this.onShrine(ctx, at) || !this.grounded || this.topExit) return false;
       const f = Math.hypot(p.vel.x, p.vel.z);
       const lat = f > 1e-3 ? ((this.pos.x - at.x) * p.vel.z - (this.pos.z - at.z) * p.vel.x) / f : 1;
       this.chase = { side: lat >= 0 ? 1 : -1, blind: 0 };
@@ -1450,6 +1463,18 @@ export class WandererActor implements EnemyActor {
     }
     return true;
   }
+  /** How long the player has not had him wholly in view. Asked here, before he moves; `choose` and the draw's tell use the same answer. */
+  private trackUnseen(ctx: SimContext): void {
+    const alert = this.aware === 'alert';
+    this.inView = alert && this.wholeInView(ctx);
+    this.unseenFor = alert && !this.inView ? this.unseenFor + ctx.dt : 0;
+  }
+  /** LOOKING AWAY IS NO SHELTER (the lead's cure): at a player who has not had him in view for view.unseen s he may begin the draw from
+   *  outside the picture, where the arrow at the edge of the screen is certain and warns of all of it. Hidden inside the picture there
+   *  is no arrow, and he begins nothing. Nor at a runner: that one is caught. */
+  private mayDrawUnseen(ctx: SimContext): boolean {
+    return this.unseenFor >= W.view.unseen - 1e-9 && !this.chase && !this.running() && this.offPicture(ctx) && this.markSure(ctx);
+  }
   /** Ground he may use, room for his body and no thick growth, `far` m along `v`. */
   private freeStep(ctx: SimContext, v: { x: number; z: number }, far: number): boolean {
     const x = this.pos.x + v.x * far;
@@ -1635,12 +1660,13 @@ export class WandererActor implements EnemyActor {
   }
   private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[]): 'draw' | 'cut' | null {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return null;
-    // NO ATTACK BEGINS UNSEEN (the captain's rule, the user: his sword is the warning), the close cut included
+    // NO ATTACK BEGINS UNSEEN (the captain's rule, the user: his sword is the warning), the close cut included.
+    // The one exception is the draw at a player who keeps looking away: the arrow carries its warning (mayDrawUnseen)
     // (nor a cut at a player beyond his ground, which could only miss and leave him open)
     if (d <= W.cut.start) return !this.beyond(ctx, at) && this.wholeInView(ctx, false) ? 'cut' : null;
     if (this.answer || !this.seen || d < W.draw.minRange || d > W.draw.maxRange || this.drawsInARow >= 3) return null;
     const lane = this.laneTo(ctx, at);
-    if (!lane || !this.wholeInView(ctx)) return null;
+    if (!lane || !(this.inView || this.mayDrawUnseen(ctx))) return null;
     // no mate (his partner included) in the lane
     const f = forwardFromYaw(lane.yaw);
     for (const o of [...partners, ...ctx.actors]) {
@@ -1741,6 +1767,11 @@ export class WandererActor implements EnemyActor {
     this.leavingFor = this.awaySpeed(p, d) >= W.flee.speedFrac * run - 1e-6 && !this.facesMe(p) ? this.leavingFor + ctx.dt : 0;
     if (d < W.flee.endWithin || (this.facesMe(p) && d <= W.draw.maxRange)) this.escapeThrows = 0;
   }
+  /** A RUNNER: the sprint, the shuriken and the unseen draw all ask this one question, so that a player who looks away is always either
+   *  chased and thrown at, or drawn at, never neither. */
+  private running(): boolean {
+    return this.leavingFor >= W.flee.after - 1e-9;
+  }
   private awaySpeed(p: Actor, d: number): number {
     return d > 1e-3 ? (p.vel.x * (p.pos.x - this.pos.x) + p.vel.z * (p.pos.z - this.pos.z)) / d : 0;
   }
@@ -1758,7 +1789,7 @@ export class WandererActor implements EnemyActor {
     const p = ctx.player!;
     const d = distXZ(this.pos, at);
     const perched = this.unreachable >= F.perchAfter - 1e-9;
-    const fleeing = this.leavingFor >= F.after - 1e-9 && d >= F.minRange && this.escapeThrows < F.perEscape;
+    const fleeing = this.running() && d >= F.minRange && this.escapeThrows < F.perEscape;
     if (this.throwReady > 0 || !this.seen || d > F.maxRange || !(perched || fleeing) || this.sheltered(ctx, at)) return false;
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || a.faction !== this.faction || distXZ(a.pos, p.pos) > F.clearOf) continue;
@@ -1830,6 +1861,8 @@ export class WandererActor implements EnemyActor {
     this.stats[a === 'draw' ? 'draws' : 'cuts']++;
     this.stepped = false;
     this.setAction(a === 'draw' ? 'drawTell' : 'cutTell', tell);
+    this.unseenDraw = a === 'draw' && !this.inView; // (after setAction, which clears it)
+    if (this.unseenDraw) this.stats.unseenDraws++;
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: a === 'draw' ? 'rush' : 'slash', duration: tell });
     return true;
   }
@@ -1838,11 +1871,11 @@ export class WandererActor implements EnemyActor {
     return a === 'cut' ? [t0] : [t0 + 0.2, t0 + 0.4];
   }
   /** One step of a tell. It counts if the warning is SEEN (his figure and his sword). It counts too if he is OUT OF THE PICTURE with
-   *  his arrow up, for a player who saw it begin: that one is his to watch or not. HIDDEN (in the picture, but covered or cut
+   *  his arrow up, for a player who saw it begin or a draw begun unseen: that one is his to watch or not. HIDDEN (in the picture, but covered or cut
    *  off by its edge) it does not count: there is no arrow then. */
   private watchTell(ctx: SimContext, a: 'draw' | 'cut'): void {
     // (without his feet for the close cut, see wholeInView)
-    const seen = (this.wholeInView(ctx, a === 'draw', a === 'draw') && this.cueInView(ctx, a)) || this.struckAt(ctx);
+    const seen = ((a === 'draw' ? this.inView : this.wholeInView(ctx, false, false)) && this.cueInView(ctx, a)) || this.struckAt(ctx);
     if (!seen && this.actionT <= W.view.start + 1e-9) this.startSeen = false;
     if (seen || this.carried(ctx)) this.viewed += ctx.dt;
   }
@@ -1853,10 +1886,10 @@ export class WandererActor implements EnemyActor {
     const v = ctx.player?.alive() ? ctx.player.view() : null;
     return !!v?.attackPhase && (this.strokeAtMe || v.targetId === this.id);
   }
-  /** The arrow at the edge carries a warning whose start was seen; while he is WARY every one from its first step (they all begin in
-   *  view): who has just looked away from one knows what the next one is. */
+  /** The arrow at the edge carries a warning whose start was seen; while he is WARY every one from its first step: who has
+   *  just looked away from one knows what the next one is. A draw begun unseen too: only the arrow could tell of it from the start. */
   private carried(ctx: SimContext): boolean {
-    return (this.startSeen || this.wary) && this.offPicture(ctx) && this.markSure(ctx);
+    return (this.startSeen || this.wary || this.unseenDraw) && this.offPicture(ctx) && this.markSure(ctx);
   }
   /** THE WHOLE WARNING MUST HAVE BEEN SEEN: has the player had enough of this tell? */
   private signSeen(a: 'draw' | 'cut'): boolean {
@@ -2033,6 +2066,7 @@ export class WandererActor implements EnemyActor {
   private setAction(a: WandererAction, len: number): void {
     if (a !== 'none') this.chase = null;
     this.openBlows = 0;
+    this.unseenDraw = false; // (every way a warning can end comes through here)
     this.action = a;
     this.actionT = 0;
     this.actionLen = len;

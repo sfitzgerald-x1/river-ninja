@@ -41,6 +41,10 @@ export const WANDERER = {
     // that arrow is certain only while at most this many OTHER enemies can have one: the HUD paints four at most (MAX_MARKS,
     // render/vfx/offscreen.ts; its eight slots are then never full either)
     marks: 3,
+    // LOOKING AWAY IS NO SHELTER (the lead's cure): s the player has not had him wholly in view before he may begin the draw (never the
+    // cut) outside the picture, warned of by that arrow alone. Without it one who backs away at a walk with the camera turned is never
+    // touched (20 fights of 90 s); with it he dies 20 of 20 at 0.5, 1, 1.5 and 2 s: the longest, so that a glance away costs nothing
+    unseen: 2,
     // THE WARNING IS HIS SWORD: the points of it that must be seen, m [ahead, to his right, up] from his feet by his yaw, `t` s into the
     // tell; between two times straight from one to the other. Measured on Characters' rig (wandererBlade, after IK, 2026-12-22):
     // a changed pose needs new numbers. The draw: hilt, middle and end of the scabbard, along which the light runs and where it

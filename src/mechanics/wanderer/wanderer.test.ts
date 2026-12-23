@@ -44,7 +44,13 @@ const until = (w: World, ok: () => boolean, max = 12, input?: () => ReturnType<W
 };
 /** The throw by itself: a player who runs is chased first (THE CHASE has its own rows). Back on after every test. */
 const chaseOff = () => void ((W.chase as { on: boolean }).on = false);
-afterEach(() => void ((W.chase as { on: boolean }).on = true));
+/** After how many s of looking away he may draw unseen (view.unseen); Infinity: never. Back to its own value after every test. */
+const UNSEEN: number = W.view.unseen;
+const setUnseen = (s: number) => void ((W.view as { unseen: number }).unseen = s);
+afterEach(() => {
+  (W.chase as { on: boolean }).on = true;
+  setUnseen(UNSEEN);
+});
 const manyHearts = (w: World) => {
   const h = (w.player as unknown as { health: { hp: number; max: number } }).health;
   h.hp = h.max = 99;
@@ -1072,10 +1078,12 @@ describe('the basics', () => {
     console.log(`run at him: reached within ${slowest.toFixed(1)} s`);
     expect(slowest).toBeLessThan(4);
   });
-  it('THE SWORD IS SEEN: he begins a draw only with his whole figure on the player\'s screen; out of it he works round into it', () => {
-    // the player looks away from him and never turns; on a wide screen, and on a phone held upright
-    for (const aspect of [16 / 9, 9 / 19.5]) for (const yaw of [Math.PI / 2, Math.PI, -Math.PI / 2]) {
+  it('THE SWORD IS SEEN: he begins a draw only with his whole figure on the player\'s screen, or once the player has looked away for view.unseen s; out of it he works round into it', () => {
+    // the player looks away from him and never turns; on a wide screen, and on a phone held upright. First with the unseen draw off: then
+    // every one begins on the screen, and he does come round to it
+    for (const unseen of [Infinity, UNSEEN]) for (const aspect of [16 / 9, 9 / 19.5]) for (const yaw of [Math.PI / 2, Math.PI, -Math.PI / 2]) {
       const edge = Math.ceil((Math.atan(Math.tan(Math.PI / 6) * aspect) * 180) / Math.PI); // 46 degrees, 15 on the phone
+      setUnseen(unseen);
       const w = mk([ronin(50, P(0, 7))], P(0, 0), undefined, false);
       manyHearts(w);
       const r = w.r[0];
@@ -1083,14 +1091,17 @@ describe('the basics', () => {
       w.alertAll();
       let was = false;
       let begun = 0;
+      let out = 0; // s since he was last on the screen with both shoulders, well inside its edges
       w.run(25, () => Object.assign(w.input(), { aspect, aimDir: { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) } }), () => {
         const now = act(r) === 'drawTell';
+        const off = (Math.abs(angleDiff(yaw, yawToward(w.player.pos, r.pos))) * 180) / Math.PI;
         if (now && !was) {
           begun++;
-          const off = Math.abs(angleDiff(yaw, yawToward(w.player.pos, r.pos)));
-          expect((off * 180) / Math.PI, 'off the middle of the screen').toBeLessThan(edge);
+          if (off >= edge) expect(out, `begun ${off.toFixed(0)} degrees off the middle of the screen: s out of it before`).toBeGreaterThanOrEqual(unseen - 0.05);
         }
         was = now;
+        const d = Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z);
+        out = d > 3 && off < edge - 2 - (Math.atan(W.radius / d) * 180) / Math.PI ? 0 : out + 1 / 60;
       });
       expect(begun, `looking ${((yaw * 180) / Math.PI).toFixed(0)} degrees away, aspect ${aspect.toFixed(2)}: he comes round`).toBeGreaterThan(0);
     }
@@ -1494,7 +1505,8 @@ describe('the basics', () => {
      *  the time in view (for the cut without his feet, as his own rule has it), else the unbroken stretch before the strike. With the
      *  camera swung away it is the time his figure AND his sword were in view, plus the time he was out of the picture if the sword was
      *  in view for the whole first view.start s. `early`: the camera swings within the first 0.1 s of the tell, so the start is
-     *  never seen; `anyStart`: he does not ask whether it was. */
+     *  never seen; `anyStart`: he does not ask whether it was. A draw BEGUN UNSEEN (view.unseen: he has stopped and still looks ahead)
+     *  is told by the arrow from its first step: there the sign is always that sum. */
     const CASES = ['turns at any time', 'turns when he is level', 'turns as he brakes', 'stops, turns 1.5 s later'] as const;
     const NEED = { enemyRush: 0.75, enemySlash: 0.45 } as const;
     type Blow = keyof typeof NEED;
@@ -1529,6 +1541,8 @@ describe('the basics', () => {
         let ran = 0;
         let told = 0;
         let startSeen = true;
+        let arrow = false; // this tell began unseen
+        let unseenDraws = 0;
         const broken = (w: World, r: WandererActor) => {
           const a = act(r);
           if (!o.breaks || (a !== 'drawTell' && a !== 'cutTell')) return false;
@@ -1581,13 +1595,15 @@ describe('the basics', () => {
               const seenNow = (was === 'drawTell' ? s.whole : s.upper) && cueShows(w, i, was === 'drawTell' ? 'draw' : 'cut', stand, faced, ran + 1 / 60);
               ran += 1 / 60;
               if (!seenNow && ran <= W.view.start + 1e-6) startSeen = false;
-              if (seenNow || (startSeen && offScreen(w, stand, i))) told += 1 / 60;
+              if (seenNow || ((startSeen || arrow) && offScreen(w, stand, i))) told += 1 / 60;
             }
             if (a === 'drawTell' || a === 'cutTell') {
               const yaw = Math.atan2(i.aimDir.x, i.aimDir.z);
               if (a !== was) {
                 sign = upper = ran = told = 0;
                 startSeen = true;
+                arrow = r.stats.unseenDraws > unseenDraws;
+                unseenDraws = r.stats.unseenDraws;
                 tellAt = w.sim.time;
                 began = side(w, r, yaw);
               }
@@ -1600,7 +1616,7 @@ describe('the basics', () => {
             for (const e of w.log.slice(seen)) {
               if (e.type !== 'hit' || e.p.targetId !== w.player.id || e.p.attackerId !== r.id) continue;
               const kind = e.p.kind as HitKind;
-              if (kind === 'enemyRush' || kind === 'enemySlash') landed.push({ kind, sign: o.breaks === 'camera' ? told : o.breaks && kind === 'enemySlash' ? upper : sign, upper, line: `run ${n} (${how}) ${kind}: ${o.breaks === 'camera' ? `the player had ${told.toFixed(2)} s of it${startSeen ? '' : ', its start not seen'}; ` : ''}whole in view ${sign.toFixed(2)} s before the strike, chest and head ${upper.toFixed(2)} s; tell begun ${began}, struck from ${struckFrom}` });
+              if (kind === 'enemyRush' || kind === 'enemySlash') landed.push({ kind, sign: o.breaks === 'camera' || arrow ? told : o.breaks && kind === 'enemySlash' ? upper : sign, upper, line: `run ${n} (${how}) ${kind}: ${o.breaks === 'camera' || arrow ? `the player had ${told.toFixed(2)} s of it${arrow ? ', begun unseen' : startSeen ? '' : ', its start not seen'}; ` : ''}whole in view ${sign.toFixed(2)} s before the strike, chest and head ${upper.toFixed(2)} s; tell begun ${began}, struck from ${struckFrom}` });
               else shurikens++;
             }
             seen = w.log.length;
@@ -2035,6 +2051,169 @@ describe('the basics', () => {
       const b = run(true);
       expect(a.strikes, 'they did fight').toBeGreaterThan(5);
       expect(a.out.findIndex((x, k) => x !== b.out[k])).toBe(-1);
+    });
+    /** 20 fights at 4 hearts, 90 s each at most, against a player who strikes on every 14th step within 2.6 m. Where he LOOKS: at the
+     *  ronin, always straight away from him, or one way all the fight. What he does: comes at him; backs off from him at a walk; or does so
+     *  and runs from every draw begun unseen until it is taken back. */
+    const lookAway = (name: string, o: { eyes: 'on him' | 'away' | 'fixed'; stroke: 'heavy' | 'attack'; does?: 'backs off' | 'runs' }) => {
+      const rows: { won: number; died: number; time: number; lost: number; draws: number; unseen: number; cuts: number; tricks: number }[] = [];
+      for (let n = 0; n < 20; n++) {
+        const w = mk([ronin(100 + n * 7, P(0, 7), Math.PI, { ground: [box3(-79, -1, -79, 79, 5, 79)] })], P(0, 0), undefined, false);
+        const h = (w.player as unknown as { health: { hp: number; max: number } }).health;
+        h.hp = h.max = 4;
+        const r = w.r[0];
+        const eye = new GameEye(w.sim.physics, w.player, 0);
+        w.alertAll();
+        let told = 0;
+        let tricks = 0;
+        let off = false; // running from a warning
+        let k = 0;
+        for (; k < 5400 && r.alive() && w.player.alive(); k++) {
+          const p = w.player.pos;
+          const to = yawToward(p, r.pos);
+          if (o.does === 'runs' && r.stats.unseenDraws > told) {
+            told = r.stats.unseenDraws;
+            tricks++;
+            off = true;
+          }
+          if (act(r) !== 'drawTell') off = false;
+          let go = to;
+          if (o.does) {
+            go = to + Math.PI;
+            // (toward the end of the ground he turns along it)
+            const out = yawToward(P(0, 0), p);
+            if (Math.hypot(p.x, p.z) > 45 && Math.abs(angleDiff(out, go)) < 1.9) go = out + (angleDiff(out, go) >= 0 ? 1.9 : -1.9);
+          }
+          const look = o.eyes === 'on him' ? to : o.eyes === 'away' ? to + Math.PI : Math.PI + n * 0.3 - 3;
+          w.setCamera(look);
+          const i = w.input([], !off && k % 14 === 0 && gapOf(w, r) <= 2.6 ? [o.stroke] : []);
+          const pace = o.does && !off ? 0.45 : 1; // (a stick less than half way over is a walk: 3.5 m/s of 8.5)
+          i.move = { x: -Math.sin(go - look) * pace, y: Math.cos(go - look) * pace };
+          w.step(eye.see(i));
+        }
+        rows.push({ won: +!r.alive(), died: +!w.player.alive(), time: k / 60, lost: 4 - Math.max(0, w.player.hp()), draws: r.stats.draws, unseen: r.stats.unseenDraws, cuts: r.stats.cuts, tricks });
+      }
+      const sum = (f: (q: (typeof rows)[number]) => number) => rows.reduce((a, q) => a + f(q), 0);
+      const mid = (f: (q: (typeof rows)[number]) => number, digits = 0) => {
+        const s = rows.map(f).sort((a, b) => a - b);
+        return `${s[Math.floor(s.length / 2)].toFixed(digits)} (${s[0].toFixed(digits)} to ${s[s.length - 1].toFixed(digits)})`;
+      };
+      const all = { won: sum((q) => q.won), died: sum((q) => q.died), lost: sum((q) => q.lost) / rows.length, tricks: sum((q) => q.tricks), struck: rows.filter((q) => q.lost > 0).length };
+      console.log(`${name}: ronin dead ${all.won}, player dead ${all.died} of 20; ${mid((q) => q.time, 1)} s; hearts lost ${mid((q) => q.lost)}, ${all.lost.toFixed(2)} on average; draws begun ${mid((q) => q.draws)}, unseen ${mid((q) => q.unseen)}; cuts begun ${mid((q) => q.cuts)}${o.does === 'runs' ? `; struck in ${all.struck}, ran from ${all.tricks} warnings` : ''}`);
+      return all;
+    };
+    it('NOT LOOKING AT HIM IS NO SHELTER: heavy strokes with the camera away cost as many hearts as with it on him, the attack button alone loses: 20 fights a row', () => {
+      const seen = lookAway('heavies, the camera on him', { eyes: 'on him', stroke: 'heavy' });
+      for (const eyes of ['away', 'fixed'] as const) {
+        expect.soft(lookAway(`heavies, the camera ${eyes}`, { eyes, stroke: 'heavy' }).lost, `heavies, ${eyes}: hearts lost on average`).toBeGreaterThanOrEqual(seen.lost - 0.5);
+        expect.soft(lookAway(`attack button, the camera ${eyes}`, { eyes, stroke: 'attack' }).died, `attack button, ${eyes}: fights lost`).toBe(20);
+      }
+    }, 240_000);
+    it('A RUNNER IS NOT CUT FROM BEHIND: who runs away with the camera ahead for 8 s meets no draw: 20 runs', () => {
+      // (on the wide ground he is overtaken, and the draw comes from in front of him, in his sight, as ever: only told here)
+      for (const wide of [false, true]) {
+        const sum = { draws: 0, unseen: 0, hits: 0 };
+        for (let n = 0; n < 20; n++) {
+          const { w, r } = flee(100 + n * 7, 6.5 + ((n * 1.7) % 9), ['forward'], { heading: (n / 20) * Math.PI * 2, seconds: 8, game: true, wide });
+          expect.soft(r.stats.chases, `run ${n}: he set off after him`).toBeGreaterThan(0);
+          sum.draws += r.stats.draws;
+          sum.unseen += r.stats.unseenDraws;
+          sum.hits += hurts(w).filter((e) => e.p.kind === 'enemyRush').length;
+        }
+        console.log(`runs away for 8 s${wide ? ' on open ground' : ''}: ${sum.draws} draws begun in 20 runs, ${sum.unseen} of them unseen, ${sum.hits} hit him`);
+        if (!wide) expect.soft(sum).toEqual({ draws: 0, unseen: 0, hits: 0 });
+      }
+    }, 120_000);
+    it('BACKING AWAY at a walk with the camera turned away, heavies as he arrives: that is no runner, and he loses 18 of 20; without the unseen draw he is never touched', () => {
+      setUnseen(Infinity);
+      expect(lookAway('backs off at a walk, the camera away, no unseen draw', { eyes: 'away', stroke: 'heavy', does: 'backs off' }).lost, 'what it is for').toBeLessThan(0.5);
+      setUnseen(UNSEEN);
+      expect(lookAway('backs off at a walk, the camera away', { eyes: 'away', stroke: 'heavy', does: 'backs off' }).died).toBeGreaterThanOrEqual(18);
+    }, 120_000);
+    it('RUNNING AS A TRICK: he backs away, and runs from every warning begun unseen until it is taken back: no free ride, he is struck in 18 of 20 fights at least', () => {
+      const s = lookAway('runs from each unseen warning, the camera away', { eyes: 'away', stroke: 'heavy', does: 'runs' });
+      expect.soft(s.tricks, 'the trick was played').toBeGreaterThan(20);
+      expect.soft(s.struck, 'fights in which he was struck').toBeGreaterThanOrEqual(18); // (the lead's bar; he never leaves the ground)
+    }, 120_000);
+    it('A SHORT GLANCE AWAY changes nothing: 0.4 s in every 3 s, the same duel step for step with the unseen draw and without it', () => {
+      const run = (unseen: number) => {
+        setUnseen(unseen);
+        const out: string[] = [];
+        let strikes = 0;
+        let longest = 0;
+        for (const id of [50, 57, 64]) {
+          const w = mk([ronin(id, P(0, 6))], P(0, 0), undefined, false);
+          manyHearts(w);
+          const r = w.r[0];
+          const eye = new GameEye(w.sim.physics, w.player, 0);
+          w.alertAll();
+          for (let k = 1; k <= 1800; k++) {
+            const glance = k % 180 >= 120 && k % 180 < 144;
+            w.setCamera(yawToward(w.player.pos, r.pos) + (glance ? 2.6 : 0));
+            w.step(eye.see(k % 90 < 15 ? w.input(['forward']) : k % 40 === 1 ? w.input([], ['attack']) : w.input()));
+            longest = Math.max(longest, (r as unknown as { unseenFor: number }).unseenFor);
+            out.push(`${r.pos.x} ${r.pos.z} ${r.yaw} ${act(r)} ${r.guard()} ${r.hp()}`);
+          }
+          strikes += r.stats.draws + r.stats.cuts;
+        }
+        return { out, strikes, longest };
+      };
+      const a = run(UNSEEN);
+      const b = run(Infinity);
+      expect(a.strikes, 'they did fight').toBeGreaterThan(5);
+      expect(a.longest, 'the glances were counted').toBeGreaterThan(0.3);
+      expect(a.longest).toBeLessThan(UNSEEN);
+      expect(a.out.findIndex((x, k) => x !== b.out[k])).toBe(-1);
+    });
+    it('HIDDEN INSIDE THE PICTURE he begins nothing, however long he has been unseen (a block before the camera, 10 s); the camera turned away, he draws', () => {
+      for (const id of [50, 57, 64]) {
+        const w = mk([ronin(id, P(0, 6.5))], P(0, 0), undefined, false);
+        manyHearts(w);
+        const r = w.r[0];
+        const his = r as unknown as { unseenFor: number; decideIn: number; laneTo: (c: unknown, at: Vec3) => unknown };
+        w.alertAll();
+        let last = w.input();
+        // the camera 8 m behind the player, the block 2 m before it: far enough behind him to be out of the lane
+        const look = (away: boolean) => {
+          const p = w.player.pos;
+          const a = yawToward(p, r.pos);
+          const back = (m: number, y = 0) => P(p.x - Math.sin(a) * m, p.z - Math.cos(a) * m, y);
+          const b = back(6);
+          w.sim.physics.setDynamicSolids([solid(box3(b.x - 0.8, 0, b.z - 0.8, b.x + 0.8, 6, b.z + 0.8))]);
+          w.setCamera(away ? a + Math.PI : a);
+          last = w.input();
+          last.cameraPos = back(8, 1.6);
+          return last;
+        };
+        let ready = 0; // steps on which nothing but the view kept him from it
+        w.run(10, () => look(false), () => {
+          const d = gapOf(w, r);
+          expect(offScreen(w, r.pos, last), 'his chest is inside the picture').toBe(false);
+          if (act(r) === 'none' && his.decideIn <= 0 && his.unseenFor >= UNSEEN && d >= W.draw.minRange && d <= W.draw.maxRange && his.laneTo(w.ctx(), w.player.pos)) ready++;
+        });
+        expect(ready, 'steps on which he would have drawn').toBeGreaterThan(60);
+        expect(r.stats.draws + r.stats.cuts).toBe(0);
+        expect(until(w, () => act(r) === 'drawTell', 4, () => look(true)), 'the camera turned away: he draws').toBe(true);
+        expect(r.stats.unseenDraws).toBe(1);
+      }
+    });
+    it('begins no draw unseen while a 4th other enemy is alert (his arrow is not certain); with three he does', () => {
+      for (const others of [3, 4]) {
+        const far = [P(-70, -70), P(70, -70), P(-60, -70), P(60, -70)].map((at, k): EnemySpawn => ({ id: 90 + k, kind: 'ninja', class: 'blade', pos: at, yaw: 0, groupId: 77 + k }));
+        const w = mk([ronin(50, P(0, 7)), ...far], P(0, 0), undefined, false);
+        // (they stay as they are, where they are)
+        for (const e of w.enemies.slice(1)) (e as unknown as { update: () => void }).update = () => {};
+        manyHearts(w);
+        for (const e of w.enemies.slice(0, 1 + others)) e.notice(w.ctx(), { ...w.player.pos }, 'group');
+        expect(w.enemies.slice(1).filter((e) => e.view().awareness === 'alert')).toHaveLength(others);
+        const r = w.r[0];
+        w.run(8, () => {
+          w.setCamera(yawToward(w.player.pos, r.pos) + Math.PI);
+          return w.input();
+        });
+        if (others === 3) expect(r.stats.unseenDraws, '3 others').toBeGreaterThan(0);
+        else expect(r.stats.draws, '4 others').toBe(0);
+      }
     });
     it('goes home with his eyes on a player who waits beyond the edge', () => {
       const { w, r } = flee(57, 8, ['forward', 'sprint'], { seconds: 4 });

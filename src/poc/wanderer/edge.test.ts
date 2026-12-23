@@ -92,4 +92,71 @@ describe('the arrow that carries a warning the player looks away from', () => {
       expect(cuts).toBeGreaterThanOrEqual(begun.cutTell * 0.8);
       expect(missing).toEqual([]);
     }, 120_000);
+  // THE DRAW BEGUN UNSEEN (tuning.ts, view.unseen): nothing but the arrow ever told of it
+  for (const [name, W, H] of [['a 16:9 screen', 1280, 720], ['a phone held upright', 390, 844]] as const)
+    it(`is painted on every step out of the picture of a draw BEGUN UNSEEN, and for 0.75 s at least before the hit, ${CROWD} other warnings up at once (${name})`, () => {
+      let begun = 0;
+      let away = 0;
+      const told: number[] = []; // s of arrow before each hit
+      const missing: string[] = [];
+      for (let n = 0; n < 12; n++) {
+        const w = arena([{ id: 50 + n * 7, kind: 'ninja', class: 'wanderer', pos: { x: 0, y: 0, z: 6 + (n % 3) }, yaw: Math.PI, groupId: 9 } as EnemySpawn], { x: 0, y: 0.01, z: 0 });
+        const r = w.enemies[0] as WandererActor;
+        const hud = new OffscreenTells();
+        hud.attach(w.sim.events as never);
+        const eye = new GameEye(w.sim.physics, w.player, Math.PI);
+        const lens = new T.PerspectiveCamera(60, W / H, 0.1, 500);
+        w.alertAll();
+        let mine = false; // the draw under way began unseen
+        let tellAt = NaN;
+        let painted = 0;
+        let log = w.log.length;
+        for (let k = 0; k < 1800; k++) {
+          const p = w.player.pos;
+          (w.player as unknown as { health: { hp: number } }).health.hp = 4;
+          // (he stands, and never once looks at him)
+          const i = eye.see(scriptedInput([], [], [], yawToward(p, r.pos) + Math.PI));
+          i.fovY = Math.PI / 3;
+          i.aspect = W / H;
+          if (k % 24 === 0) for (let o = 0; o < CROWD; o++) w.sim.events.emit('enemyTelegraph', { enemyId: 901 + o, pos: { x: p.x + Math.sin(0.6 + (o * 6.28) / CROWD) * 9, y: 0, z: p.z + Math.cos(0.6 + (o * 6.28) / CROWD) * 9 }, kind: 'slash', duration: 0.45 });
+          const before = r.stats.unseenDraws;
+          w.sim.step(i, FIXED_DT);
+          const now = r.debug().action;
+          if (r.stats.unseenDraws > before) {
+            begun++;
+            mine = true;
+            tellAt = w.sim.time;
+            painted = 0;
+          }
+          for (const e of w.log.slice(log)) if (mine && e.type === 'hit' && e.p.targetId === w.player.id && e.p.kind === 'enemyRush') told.push(painted);
+          log = w.log.length;
+          if (now !== 'drawTell' && now !== 'lunge') mine = false;
+          // the frame the player sees after this step
+          hud.update(FIXED_DT, w.sim.actors.map((a) => a.view()));
+          lens.position.set(i.cameraPos.x, i.cameraPos.y, i.cameraPos.z);
+          lens.lookAt(i.cameraPos.x + i.aimDir.x, i.cameraPos.y + i.aimDir.y, i.cameraPos.z + i.aimDir.z);
+          lens.updateMatrixWorld();
+          hud.layout(W, H, lens, w.player.view());
+          if (!mine) continue;
+          const at = new T.Vector3(r.pos.x, r.pos.y + 1.2, r.pos.z);
+          const ahead = at.clone().applyMatrix4(lens.matrixWorldInverse).z < 0;
+          at.project(lens);
+          if (ahead && Math.abs(at.x) <= 1.03 && Math.abs(at.y) <= 1.03) continue; // (in his lunge he runs into the picture)
+          away++;
+          const to = angleDiff(Math.atan2(i.aimDir.x, i.aimDir.z), yawToward(w.player.pos, r.pos));
+          const angle = Math.atan2(-Math.cos(to), -Math.sin(to));
+          const his = hud.marks.slice(0, hud.shown).filter((m) => Math.abs(angleDiff(m.angle, angle)) <= MERGE_ANGLE + 1e-6);
+          const since = w.sim.time - tellAt;
+          if (his.some((m) => m.alpha > 0.5)) painted += FIXED_DT;
+          // (it fades in over its first 0.08 s: there from the first step, in full strength soon after)
+          if (!his.some((m) => m.alpha > (since < 0.05 ? 0 : 0.5))) missing.push(`fight ${n}, ${now}, ${since.toFixed(2)} s: ${hud.shown} marks at ${hud.marks.slice(0, hud.shown).map((m) => m.angle.toFixed(2)).join(' ')}, his would be at ${angle.toFixed(2)}`);
+        }
+      }
+      console.log(`${name}: ${begun} draws begun unseen, ${away} steps of them out of the picture, ${missing.length} without his arrow; ${told.length} hit him, the arrow up for ${Math.min(...told, 9).toFixed(2)} s before at the least`);
+      if (missing.length) console.log(missing.slice(0, 8).join('\n'));
+      expect(begun).toBeGreaterThanOrEqual(20);
+      expect(told.length, 'they do hit one who stands there').toBeGreaterThan(0);
+      for (const t of told) expect(t).toBeGreaterThanOrEqual(0.75 - 1e-6);
+      expect(missing).toEqual([]);
+    }, 120_000);
 });
