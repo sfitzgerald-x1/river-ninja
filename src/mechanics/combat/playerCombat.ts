@@ -548,7 +548,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * The current throw, from its press: released (spawned) at COMBAT.throwStartup, its upper-body anim override lasts
    * COMBAT.throwAnimTime. `dir` = the aim captured at the press (camera ray); `released` once the shuriken left the hand.
    */
-  private throwing: { t: number; dir: Vec3; released: boolean; target?: Actor | null; shadow?: boolean } | null = null;
+  private throwing: { t: number; dir: Vec3; released: boolean; target?: Actor | null; lockTarget?: Actor | null; shadow?: boolean } | null = null;
   // assassination prompt
   private assassin: AssassinationTarget | null = null;
   private chargeNow = 0;
@@ -2926,11 +2926,12 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
       // (T1.4: aimed BEFORE the shuriken is spent — the correction sees it ready)
+      const pressLock = this.throwLock(ctx) ?? (this.lockUnseen ? this.lock.target : null);
       const aim = DEPTH.throwAuto && !this.throwLock(ctx) ? this.resolveAim(ctx, self, motor, 'shuriken') : this.autoAim.target;
       this.ammo--;
       attackBegan(ctx.events, self.id); // (he is under way from here on, even if a blow stops the throw: shared/arrival.ts)
       this.throwCd = COMBAT.throwCooldown;
-      th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, motor.center(), input, aim), released: false, target: aim };
+      th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, motor.center(), input, aim), released: false, target: aim, lockTarget: pressLock };
       this.pressPredicted.shuriken = DEPTH.throwAuto && !this.throwLock(ctx) ? this.wAim.shuriken.mark : null;
       this.lastAttackAt = this.clock;
     }
@@ -2948,8 +2949,8 @@ export class PlayerCombat implements PlayerCombatModule {
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
     // Only a still-bodied, present, unprotected auto pick is re-led. If a battle edge now protects the pressed auto
-    // target, stop following it and throw straight where the player looks (never keeping the bent press line).
-    const edgeBlocked = !!th.target && hitCrossesEdge(ctx, th.target, self.id);
+    // target (or the lock that gave th.dir at press), stop following it and throw straight where the player looks.
+    const edgeBlocked = (!!th.target && hitCrossesEdge(ctx, th.target, self.id)) || (!!th.lockTarget && hitCrossesEdge(ctx, th.lockTarget, self.id));
     const auto = !edgeBlocked && th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
     const lockOwns = !!lt && (this.lockUnseen || !!this.throwLock(ctx));
     let dir = lockOwns || auto || edgeBlocked ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
