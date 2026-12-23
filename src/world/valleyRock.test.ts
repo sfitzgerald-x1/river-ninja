@@ -17,7 +17,7 @@ import { buildJourney } from './ascent/journey';
 import { realStandable } from './forestGround';
 import { longForm } from './journey/mode';
 import { NORTH_LIFT } from './northLift';
-import { VALLEY_GORGE } from './valleyGorge';
+import { VALLEY_GORGE, VALLEY_GORGE_OF } from './valleyGorge';
 import { rockRow, VALLEY_ROCK, VALLEY_ROCK_OF } from './valleyRock';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
@@ -25,6 +25,11 @@ const T = 2_400_000;
 const R = VALLEY_ROCK;
 const FLOOR = 9.5;
 const CREST = 88;
+/** THE ROCK's SOUTHERN CORNER, where its two runs meet, 43 m and more from the fortress wall (the lead's yes by name, 2026-12-22): from no place before the
+ *  rock does he get up there (the row on his feet under the crest), but a body let fall onto it can be held between two slide-off stones and the
+ *  ground, not on its feet, until the game frees it within 2 s, unhurt, back on the landing it came from. Named here and in `valleyRockTop.test.ts`;
+ *  held anywhere else, or put back anywhere else, is a fault */
+const corner = (q: { x: number; y: number; z: number }) => q.x > 48 && q.x < 57 && q.z > 700.5 && q.z < 707 && q.y > 84 && q.y < 88;
 
 describe('the rock face by the landing', () => {
   for (const seed of SEEDS)
@@ -99,8 +104,16 @@ describe('the rock face by the landing', () => {
       for (const h of dropsHeld(bareRock, spots, R.cap.y1 + 1.5, high + 1.2, [rim - 3, 690])) note(h);
       // (and on every stone with a real touch, then his double jump and dash: `capDrops`, the lead's rule for such drops)
       const onto = new Sim(bareRock);
-      const stones = capDrops(onto, realPlayer(onto).p, caps, 3, (q) => q.y > high + 1.2 && (capped(q.x, q.z) || caps.some((c) => q.x > c.min.x - 5 && q.x < c.max.x + 5 && q.z > c.min.z - 5 && q.z < c.max.z + 5 && hf.height(q.x, q.z) > high + 1.2)));
+      const stones = capDrops(onto, realPlayer(onto).p, caps, 3, (q) => q.y > high + 1.2 && (capped(q.x, q.z) || caps.some((c) => q.x > c.min.x - 5 && q.x < c.max.x + 5 && q.z > c.min.z - 5 && q.z < c.max.z + 5 && hf.height(q.x, q.z) > high + 1.2)), {
+        // (back on the landing's side in every case: out of the gorge's water, as everybody who falls in there, or out of the named corner)
+        back: {
+          from: { x: rim - 3, y: hf.height(rim - 3, 690), z: 690 },
+          ok: (q, stuck) => q.z < 700 && q.y < high + 1.2 && (corner(stuck) || stuck.y < VALLEY_GORGE_OF.get(level)!.water + 1.5),
+          wide: "the rock's southern corner, named by the lead: a small stone there may give back more than one drop in ten",
+        },
+      });
       for (const f of stones.faults) note(f);
+      console.log(`ROCK STONES seed ${seed}: put back ${stones.rescued} times, to ${[...stones.backAt].map(([k, n]) => `${k} ×${n}`).join(' ') || 'nowhere'}; at most ${Math.max(...stones.pieces.map((q) => q.returns / Math.max(1, q.drops))).toFixed(3)} of one stone's drops`);
       console.log(`ROCK STONES seed ${seed}: ${stones.drops} drops, ${stones.touched} touched, ${stones.moves} moves after it; highest ${stones.highest.toFixed(1)}; the highest place he came to rest (${stones.rest.x.toFixed(1)}, ${stones.rest.y.toFixed(1)}, ${stones.rest.z.toFixed(1)}); ${stones.faults.length} faults`);
 
       // HOW HIGH HE GETS AT IT, with Phase, from every place in front of it: the landing, the snow bank, the lookout's ledge. HOW THICK THE ROCK IS IS NOT

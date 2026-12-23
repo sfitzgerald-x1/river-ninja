@@ -22,9 +22,11 @@ import { Heightfield } from '../core/terrain';
 import { farGround } from '../render/world/ground';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
-import { FOREST_GROUND_ON } from './forestGround';
+import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { PALACE_GROUND_ON } from './palaceGround';
 import { dzOf, JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { NORTH_LIFT } from './northLift';
+import { FOREST_HUNT_ON } from './journey/forestHunt';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const T = 2_400_000;
@@ -32,6 +34,8 @@ const T = 2_400_000;
 FOREST_GROUND_ON.on = false;
 // (the stretch alone: the palace fortress's ground — the post-stretch edit — is off here; `palaceGround.test.ts` checks it)
 PALACE_GROUND_ON.on = false;
+// (nor the new valley, which lifts the far fields north of its cliff by 12 m on purpose: `northLift.test.ts` holds that; here the stretch by itself)
+NEW_VALLEY.on = NORTH_LIFT.on = FOREST_HUNT_ON.on = false;
 const E = 1e-6;
 /** the + 70 block's drawn surface between its rows, m off main's: the most over the 12 seeds (seed 9, east (208, 756)) */
 const OFF_ROW = 1.675;

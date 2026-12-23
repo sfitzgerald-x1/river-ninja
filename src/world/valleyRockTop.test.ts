@@ -44,9 +44,9 @@ const slices = (L: Level): Box3[] =>
 
 /** the landing south of the rock, where he comes from */
 const homeOf = (hf: Heightfield) => ({ x: VALLEY_GORGE.west - 3, y: hf.height(VALLEY_GORGE.west - 3, 690), z: 690 });
-/** THE ROCK's SOUTHERN CORNER, z 702 ... 706, 43 m and more from the wall: two slide-off stones and the ground hold a body between them there, not on its
- *  feet, until the game frees it after 2 s, back to the landing. No step toward the wall; named here */
-const corner = (q: { x: number; z: number }) => q.x > 49 && q.x < 57 && q.z > 702 && q.z < 707;
+/** THE ROCK's SOUTHERN CORNER, 43 m and more from the wall (the lead's yes by name, 2026-12-22): two slide-off stones and the ground can hold a falling body
+ *  between them there, not on its feet, until the game frees it within 2 s, back to the landing. No step toward the wall; named here and in `valleyRock.test.ts` */
+const corner = (q: { x: number; y: number; z: number }) => q.x > 48 && q.x < 57 && q.z > 700.5 && q.z < 707 && q.y > 84 && q.y < 88;
 /** the real player let fall every `step` m over everything in the area that is higher than the limit */
 function grid(L: Level, step: number) {
   const hf = new Heightfield(L.terrain);
@@ -59,7 +59,7 @@ function grid(L: Level, step: number) {
     for (const { box: b, tag } of near) if (x > b.min.x - R && x < b.max.x + R && z > b.min.z - R && z < b.max.z + R) (y = Math.max(y, b.max.y)), (fort ||= FORT(tag));
     return { y, fort };
   };
-  const out = { places: 0, falls: 0, unclear: 0, onWall: 0, returned: 0, stuck: new Map<string, number>(), highest: -Infinity, faults: [] as string[] };
+  const out = { places: 0, falls: 0, unclear: 0, onWall: 0, returned: 0, stuck: new Map<string, number>(), inCorner: 0, backTo: new Map<string, number>(), highest: -Infinity, faults: [] as string[] };
   let back = false;
   sim.events.on('playerReturned', (e) => void (back = e.reason === 'unstuck'));
   for (let x = AREA.x0; x <= AREA.x1; x += step)
@@ -104,7 +104,10 @@ function grid(L: Level, step: number) {
               const at0 = `(${was.x.toFixed(1)}, ${was.y.toFixed(1)}, ${was.z.toFixed(1)})`;
               out.returned++;
               out.stuck.set(at0, (out.stuck.get(at0) ?? 0) + 1);
-              if (q.y > LIMIT || q.z > AREA.z1 || !corner(was)) bad = `stuck at ${at0}, put back to (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
+              if (corner(was)) out.inCorner++;
+              const to = `(${q.x.toFixed(0)}, ${q.y.toFixed(0)}, ${q.z.toFixed(0)})`;
+              out.backTo.set(to, (out.backTo.get(to) ?? 0) + 1);
+              if (Math.hypot(q.x - home.x, q.z - home.z) > 3 || Math.abs(q.y - home.y) > 1.5 || !corner(was)) bad = `stuck at ${at0}, put back to (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
               break;
             }
             out.highest = Math.max(out.highest, q.y);
@@ -164,11 +167,12 @@ describe("the rock beside the stables' fortress wall", () => {
       const g = grid(L, 0.5);
       console.log(`ROCK TOP BARE seed ${seed}: ${g.places} places every 0.5 m, ${g.falls} falls (${g.unclear} with no clear start), put back ${g.returned} times, ${g.onWall} came onto the wall's own top; highest ${g.highest.toFixed(1)}; ${g.faults.length} faults`);
       console.log(`ROCK TOP STUCK seed ${seed}: ${[...g.stuck].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([k, n]) => `${k} ×${n}`).join(' ')}`);
+      console.log(`ROCK TOP HELD seed ${seed}: ${g.inCorner} of ${g.returned} in the named corner; put back to ${[...g.backTo].map(([q, n]) => `${q} ×${n}`).join(' ') || 'nowhere'}`);
       expect(g.falls).toBeGreaterThan(1000);
       // (one that slid all the way to the southern corner is not free again within the 7 s a drop is watched: printed, no fault)
       const late = on.faults.filter((f) => {
         const q = /still not at rest after 7 s: \(([-\d.]+), ([-\d.]+), ([-\d.]+)\), (\w+)/.exec(f);
-        return !!q && (corner({ x: +q[1], z: +q[3] }) || (q[4] === 'ground' && +q[2] < LIMIT));
+        return !!q && (corner({ x: +q[1], y: +q[2], z: +q[3] }) || (q[4] === 'ground' && +q[2] < LIMIT));
       });
       for (const f of late) console.log(`ROCK TOP LATE seed ${seed}: ${f}`);
       expect(late.length).toBeLessThan(10);
