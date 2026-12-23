@@ -68,6 +68,8 @@ export const RETURN_SWIPE = 0.45;
 /** The owner a safety return's stroke and flecks carry (no actor id is negative), so a death can end exactly them. */
 const RETURN_OWNER = -7;
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
+/** The last smoke of a bolt that went out on him. */
+const wisp = new T.Color('#d9d0ec');
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
@@ -100,7 +102,7 @@ const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and what will hurt must be seen. The rings and lanes have
  *  `GREAT_FIRES` between them (two rings of 8 m whole; more are thinned evenly, each keeping its part), the places where fire lands their own. */
 const GREAT_FIRES = 3800, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
-type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
@@ -791,19 +793,20 @@ export class InkVfx implements VfxSystem {
     for (let i = 0; i < n; i++) { const f = this.flecks[(from + i) % this.flecks.length]; f.glow = true; f.stretch = scale; }
   }
   /** A bolt that met him where no mark had told him of it: it does no harm, and goes out on him like a candle blown out. We see him from behind, and
-   *  what goes out before his chest is hidden by himself: so its flame parts round him. A small pale flare on the side of him that we see, a few
-   *  sparks that rise to his left and his right, a breath of smoke. Nothing is thrown off him, no splash, no red, no shake: it must not look like a
+   *  what goes out before his chest is hidden by himself: so its flame parts round him. To his left and his right a small flame of it flickers, shrinks
+   *  and is a pale wisp of smoke, with a thin line of ink round it (else it is lost on snow), and a few sparks rise. Nothing is thrown off him, no splash, no red, no shake: it must not look like a
    *  hit, nor like a bolt that goes through him (the captain). */
+  private readonly head3 = new T.Vector3();
   private boltOut(pos: Vec3) {
     const f = flameOf(this.scene), at = new T.Vector3(pos.x, pos.y, pos.z), out = new T.Vector3(1, 0, 0), he = this.player, eye = this.camera?.position;
     if (he && eye && Math.hypot(pos.x - he.pos.x, pos.z - he.pos.z) < 1.5) {
       const near = new T.Vector3(eye.x - he.pos.x, 0, eye.z - he.pos.z); if (near.lengthSq() > 1e-6) near.normalize(); out.set(near.z, 0, -near.x);
       at.set(he.pos.x, clamp(pos.y, he.pos.y + 0.55 * he.height, he.pos.y + 0.9 * he.height), he.pos.z).addScaledVector(near, 0.5);
     }
-    const s = this.stroke('flash', at, 0.26); s.color = f.small; s.radius = 0.8;
+    const s = this.stroke('gutter', at, 0.6, he?.id ?? -1); s.dir.copy(out);
     for (const side of [-1, 1]) {
-      const p = at.clone().addScaledVector(out, 0.42 * side), from = this.head; this.glowing(p, up, 5, 0.7, 0.075, f.edge, 0.7); this.scatter(p, up, 1, 0.45, 0.5, mist, Stamp.Mist, true);
-      for (let i = 0; i < 6; i++) { const q = this.flecks[(from + i) % this.flecks.length]; q.vel.y = Math.abs(q.vel.y) + 0.5; q.gravity = -0.8; } // (they drift up)
+      const p = at.clone().addScaledVector(out, 0.42 * side), from = this.head; this.glowing(p, up, 4, 0.7, 0.075, f.edge, 0.7);
+      for (let i = 0; i < 4; i++) { const q = this.flecks[(from + i) % this.flecks.length]; q.vel.y = Math.abs(q.vel.y) + 0.5; q.gravity = -0.8; } // (they drift up)
     }
   }
   private sparks(pos: Vec3, dir: Vec3) {
@@ -2356,6 +2359,18 @@ export class InkVfx implements VfxSystem {
         this.billboard(this.p, Stamp.Brush, 1.3 * (1 - 0.35 * t), 0.13 * fade, angle, ink, fade);
         this.billboard(this.p, Stamp.Brush, 1.15 * (1 - 0.35 * t), 0.06 * fade, angle, cobalt, fade);
         this.billboard(this.p, Stamp.Brush, 0.9 * (1 - 0.35 * t), 0.022 * fade, angle, paper, fade);
+        break;
+      }
+      case 'gutter': {
+        const f = flameOf(this.scene), k = Math.max(0, 1 - t / 0.5) ** 0.7 * (0.86 + 0.14 * Math.sin(41 * t)), r = clamp((t - 0.12) / 0.88, 0, 1), gone = Math.min(1, 2.2 * (1 - r));
+        for (const side of [-1, 1]) {
+          const at = this.head3.copy(s.pos).addScaledVector(s.dir, side * (0.5 + 0.1 * t));
+          for (let i = 0; i < 4 && r > 0; i++) {
+            const sway = Math.sin(7 * t + 1.4 * i + side) * 0.05 * (i + 1), w = (0.3 - 0.035 * i) * (0.7 + 0.6 * r), a = gone * (1 - 0.12 * i); this.p.copy(at).addScaledVector(s.dir, sway); this.p.y += 0.06 + (0.12 + 0.75 * r) * (0.35 + 0.42 * i);
+            this.billboard(this.p, Stamp.Rise, w * 1.3, w * 2.2, -3 * sway, ink, 0.85 * a); this.billboard(this.p, Stamp.Rise, w * 0.96, w * 1.75, -3 * sway, wisp, a);
+          }
+          if (k > 0.05) { const w = 0.34 * (0.35 + 0.65 * k), h = 0.7 * k; this.p.copy(at); this.billboard(this.p, Stamp.Bead, w * 1.16, h * 1.12, 0, ink, 1); this.billboard(this.p, Stamp.Bead, w * 0.92, h * 0.92, 0, f.edge, 1); this.p.y -= 0.14 * h; this.billboard(this.p, Stamp.Bead, w * 0.45, h * 0.45, 0, f.heart, 1); }
+        }
         break;
       }
       case 'flash':
