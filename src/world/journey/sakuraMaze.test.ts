@@ -2,7 +2,9 @@
 // its own rules. How it stands in the valley, wall and keepers, is proved in sakuraMaze.built.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
+import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
+import { teachingHeavyProblems } from '../ascent/validate';
 import { expectCaught, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
 import { SAKURA_HIDDEN_ON } from './sakuraHidden';
@@ -61,6 +63,21 @@ describe('the sakura maze', () => {
     const gate = on.barredGates!.find((g) => g.groups.includes(S.camps.berserker.group))!;
     expect([...gate.groups].sort()).toEqual([18, 340, 342]);
     expect((gate as { only?: number[] }).only).toEqual([112, 2500, 2506]);
+  });
+
+  it('the blue heavy is still the one who teaches, and comes first: the rule knows his yard, and still finds what is wrong with it', () => {
+    const say = (change?: (l: Level, h: Level['spawns']['enemies'][number]) => void) => {
+      const l = structuredClone({ ...on, solids: on.solids, spawns: on.spawns }) as Level, h = l.spawns.enemies.find((e) => e.id === S.heavy.id)!;
+      change?.(l, h);
+      return teachingHeavyProblems(l, new PhysicsWorld(l)).join('; ');
+    };
+    const { x, z } = on.spawns.enemies.find((e) => e.id === S.heavy.id)!.pos, trail = sakuraTrail();
+    const near = trail.reduce((p, q) => (d2(q, [x, z]) < d2(p, [x, z]) ? q : p)), out = (m: number) => [near[0] + ((x - near[0]) * m) / d2(near, [x, z]), near[1] + ((z - near[1]) * m) / d2(near, [x, z])] as const;
+    expect(say()).toBe('');
+    // (World Construction's two, and the lead's strict one)
+    expect(say((_, h) => { [h.pos.x, h.pos.z] = out(5.7); })).toMatch(/m off leg 1's road \(≤ 5\.00\)/);
+    expect(say((l, h) => { l.solids.push({ id: 990_001, tag: 'trunk', material: 'wood', shape: 'cylinder', box: { min: { x: h.pos.x - 4.9, y: h.pos.y - 1, z: h.pos.z - 0.4 }, max: { x: h.pos.x - 4.1, y: h.pos.y + 1.8, z: h.pos.z + 0.4 } } }); })).toMatch(/solid 990001 inside his 4\.6 m circle/);
+    expect(say((l) => { const b = l.spawns.enemies.find((e) => e.id === S.camps.berserker.ids[0])!; [b.pos.x, b.pos.z] = [trail[2][0], trail[2][1]]; })).toMatch(/after keeper 2506 \(he comes first\)/);
   });
 
   it('keeps every trunk off the trail', () => {
