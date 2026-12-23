@@ -270,7 +270,8 @@ const OSC_AT = new Set(['Ronin nook', 'Ronin gate', 'Shogun door', 'Empress lip'
 const SHORT = new Set(['Ronin nook|osc 0.6/10', 'Ronin gate|osc 1.5/40', 'Ronin gate|osc 1/6', 'Shogun door|osc 1/10', 'Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand', 'Empress gatehouse lintel|stand']);
 const herBox = !!journeyLevel(1).forts.find((f) => f.id === 2)?.sealInside;
 describe('the door-line battery, journey seed 1 (outcomes A / B / C / D, measured)', () => {
-  if (!LINTEL.spot) it(`Empress gatehouse lintel — no body fits on it (${LINTEL.solid}; covered by ${LINTEL.blockedBy || 'nothing'}): the reviewer's case does not exist at her gate`, () => {
+  if (!LINTEL.spot) it(`Empress gatehouse lintel — no body fits on it: the reviewer's case does not exist at her gate`, () => {
+    console.log(`Empress lintel ${LINTEL.solid}; covered by ${LINTEL.blockedBy || 'nothing'}`);
     expect(LINTEL.solid, 'her lintel is found by tag over her gate').not.toBe('none found');
     expect(LINTEL.blockedBy, 'something covers it').not.toBe('');
   });
