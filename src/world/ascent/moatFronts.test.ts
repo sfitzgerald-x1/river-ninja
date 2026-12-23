@@ -14,7 +14,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { inp, type InputSpec } from '../../mechanics/player/testkit';
-import { BANDIT_MOAT, BANDIT_MOAT_ON, hasBanditMoat } from '../banditMoat';
+import { BANDIT_MOAT, BANDIT_MOAT_LAST, BANDIT_MOAT_ON, hasBanditMoat } from '../banditMoat';
 import { type Closure, CLOSURE_OPTS, reachClosure } from './closure';
 import { buildJourney } from './journey';
 import { addMoatFronts, MOAT_FRONTS, moatFrontWall } from './moatFronts';
@@ -55,12 +55,15 @@ interface Made {
   water: string;
   /** the build had the fronts already (`buildJourney` calls `addMoatFronts`) */
   built: boolean;
+  /** ids of the solids the digging took away (`applyBanditMoat`) */
+  cleared: number[];
 }
 const cache = new Map<number, Made>();
 function made(seed: number): Made {
   const had = cache.get(seed);
   if (had) return had;
   const level = journey(seed, true);
+  const cleared = (BANDIT_MOAT_LAST.cleared?.solids ?? []).map((s) => s.id);
   const built = level.solids.some(isFront);
   let rivers = level.rivers;
   let water = "the level's own water";
@@ -75,7 +78,7 @@ function made(seed: number): Made {
   const base: Level = { ...level, rivers, spawns: { ...level.spawns, enemies: [] } };
   const L: Level = { ...base, solids: [...level.solids] };
   if (!built) addMoatFronts(L);
-  const out: Made = { L, bare: { ...base, solids: level.solids.filter((s) => !isFront(s)) }, water, built };
+  const out: Made = { L, bare: { ...base, solids: level.solids.filter((s) => !isFront(s)) }, water, built, cleared };
   cache.set(seed, out);
   return out;
 }
@@ -308,8 +311,13 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         expect(off.solids.length).toBe(n);
         expect(off.solids.filter(isFront)).toEqual([]);
 
-        const { L, bare, built } = made(seed);
+        const { L, bare, built, cleared } = made(seed);
         expect(hasBanditMoat(L.terrain)).toBe(true);
+        // THE MOAT MOVES NO NUMBER: every solid of the level without it stands in the level with it, the same to the last field, but those the digging took away
+        const there = new Set(L.solids.map((s) => JSON.stringify(s)));
+        const other = off.solids.filter((s) => !there.has(JSON.stringify(s)) && !cleared.includes(s.id)).map((s) => `${s.tag ?? s.material} ${s.id}`);
+        say('a', seed, `the level without the moat: ${off.solids.length} solids, ${cleared.length} taken away by the digging, ${other.length} others changed or renumbered${other.length ? `: ${other.slice(0, 12).join(', ')}` : ''}`);
+        expect(other.slice(0, 12)).toEqual([]);
         const before = structuredClone(bare.solids);
         // (called on a copy without them too, so that this row is the function's own also once `buildJourney` calls it)
         const again: Level = { ...bare, solids: [...bare.solids] };
