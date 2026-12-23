@@ -167,6 +167,7 @@ src/world/ascent/ascent.seeds.test.ts	111	src/world/ascent/knownGaps.testkit.ts 
 src/world/ascent/ascent.seeds2.test.ts	107	src/world/ascent/knownGaps.testkit.ts src/world/ascent/route.ts src/world/ascent/validate.ts	nightly
 src/world/ascent/ascent.squads.test.ts	125	src/world/ascent/validate.ts	nightly
 src/world/ascent/ascent.test.ts	35	src/world/airReach.ts src/world/ascent/build.ts src/world/ascent/closure.ts src/world/ascent/route.ts src/world/ascent/validate.ts src/world/slideTop.ts src/world/wallReach.ts	pr	ascent-assembly
+src/world/ascent/bossGates.test.ts	49	src/core/gates.ts src/world/ascent/build.ts	pr	boss-gate-heights
 src/world/ascent/buildOrder.test.ts	26	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/landforms.ts	nightly
 src/world/ascent/coplanar.test.ts	50	src/world/ascent/validate.ts	nightly
 src/world/ascent/curtain.test.ts	38	src/world/ascent/validate.ts src/world/water.ts	nightly
