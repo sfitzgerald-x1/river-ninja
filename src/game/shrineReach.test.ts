@@ -38,7 +38,6 @@ const ROAD_RUNS: Record<string, { reach: string[]; zone: string[] }> = {
   'Fort shrine': { reach: ['toll-road as drawn', 'toll-road reversed'], zone: [] },
   'Hamlet shrine': { reach: ['forest-flight-2 as drawn', 'forest-flight-2 reversed', 'village-road as drawn', 'village-road reversed'], zone: [] },
   'Spur shrine': { reach: ['spur-top as drawn', 'spur-top reversed'], zone: [] },
-  'Waystation shrine': { reach: ['waystation-road as drawn', 'waystation-road reversed'], zone: [] },
   'Gorge shrine': { reach: ['far-deck reversed'], zone: [] },
   // (the bamboo valley: the Stables shrine stands on the village's road now, with the village's number)
   'Stables shrine': { reach: [], zone: ['village-road as drawn', 'village-road reversed'] },
