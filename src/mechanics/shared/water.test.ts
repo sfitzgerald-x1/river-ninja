@@ -1,6 +1,6 @@
 // DEEP WATER for any enemy on foot (water.ts): is a place too deep, and the nearest dry one he can walk to.
 import { describe, expect, it } from 'vitest';
-import type { Level, Solid } from '../../core/contract';
+import type { Level, Solid, Zone } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
@@ -13,11 +13,11 @@ const GRADE = Math.tan((27 * Math.PI) / 180);
 /** The bed of a river along x, 1.8 m deep, its banks (y 0) `half` m from its middle, 27 degrees. */
 const bed = (z: number, half = 6) => -Math.min(1.8, Math.max(0, (half - Math.abs(z)) * GRADE));
 /** A river along x with this bed, its surface at y 0. */
-const river = (h: (x: number, z: number) => number, solids: Solid[] = []): PhysicsWorld => {
+const river = (h: (x: number, z: number) => number, solids: Solid[] = [], zones: Zone[] = [], wide = 200): PhysicsWorld => {
   const level: Level = {
-    ...flatLevel(solids),
+    ...flatLevel(solids, zones),
     terrain: terrainFromFn(-30, -30, 0.25, 241, 241, h),
-    rivers: [{ points: [{ x: -90, y: 0 }, { x: 90, y: 0 }], widths: [200, 200], surfaceY: [0, 0], flow: 0 }],
+    rivers: [{ points: [{ x: -90, y: 0 }, { x: 90, y: 0 }], widths: [wide, wide], surfaceY: [0, 0], flow: 0 }],
   };
   return new PhysicsWorld(level);
 };
@@ -111,6 +111,31 @@ describe('what the search may not do', () => {
     expect(nearestDry(plain, FROM, BODY, WADES, () => true)).not.toBeNull();
     // (a ring that takes in the shallows: there he stops, inside it)
     expect(Math.abs(nearestDry(plain, FROM, BODY, WADES, (_x, z) => Math.abs(z) < 5)!.z)).toBeLessThan(5);
+  });
+  it('one who stands outside comes in once: not in, out over barred ground, and in again', () => {
+    const z0 = (z: number) => Math.abs(z);
+    expect(nearestDry(plain, FROM, BODY, WADES, (_x, z) => (z0(z) > 2 && z0(z) < 2.6) || z0(z) > 4.1)).toBeNull();
+    expect(nearestDry(plain, FROM, BODY, WADES, (_x, z) => z0(z) > 2)).not.toBeNull();
+  });
+  it('the asker gets the whole leg: a barred strip 12 cm wide is not stepped over', () => {
+    const strip = (_x: number, z: number, _fromX: number, fromZ: number) => !(Math.min(Math.abs(z), Math.abs(fromZ)) < 3.42 && Math.max(Math.abs(z), Math.abs(fromZ)) > 3.3);
+    expect(nearestDry(plain, FROM, BODY, WADES, strip as never)).toBeNull();
+  });
+  it('not through a hazard at the height of his feet', () => {
+    const low = [-1, 1].map((s) => zone('killVolume', box3(-30, -1.8, s > 0 ? 3 : -3.2, 30, -1.45, s > 0 ? 3.2 : -3)));
+    expect(nearestDry(river((_x, z) => bed(z), [], low), FROM, BODY)).toBeNull();
+  });
+  it('not down a cliff: 5 m is none, 1 m is a way', () => {
+    const edge = (drop: number) => river((_x, z) => (Math.abs(z) < 2.99 ? -1.8 : -1.8 - drop), [], [], 5.5);
+    expect(nearestDry(edge(5), FROM, BODY)).toBeNull();
+    expect(nearestDry(edge(1), FROM, BODY)).not.toBeNull();
+  });
+  it('deeper water beside his middle counts too, as wide as he is', () => {
+    // (a lane 1.2 m wide between walls, closed behind him; 1.2 m deep, with a hole 1.85 m deep under his one shoulder)
+    const walls = [solid(box3(0.6, -3, -2, 0.8, 2, 12)), solid(box3(-0.8, -3, -2, -0.6, 2, 12)), solid(box3(-0.8, -3, -1.2, 0.8, 2, -1))];
+    const lane = (hole: boolean) => river((x, z) => (hole && x > 0.2 && z > 2 && z < 3 ? -1.85 : Math.min(0.2, -1.2 + Math.max(0, z - 4) * 0.5)), walls);
+    expect(nearestDry(lane(true), at(0, -1.2, 0), BODY)).toBeNull();
+    expect(nearestDry(lane(false), at(0, -1.2, 0), BODY)).not.toBeNull();
   });
   it('no more work than it says, also when there is none', () => {
     const phys = river(() => -1.8);
