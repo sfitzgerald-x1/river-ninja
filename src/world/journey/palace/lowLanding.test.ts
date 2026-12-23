@@ -24,6 +24,8 @@ import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 3_600_000;
+/** as the game ships: read before any `built` switches a stage */
+const SHIPPED = [PALACE_STAGES.lowLanding, PALACE_STAGES.barbicanWall];
 /** `on` false: the landing at the deck's height and the barbican's walls without their copings, as before */
 function built(seed: number, on: boolean): Level {
   Object.assign(PALACE_STAGES, { lowLanding: on, barbicanWall: on });
@@ -40,19 +42,20 @@ const open = (L: Level): Level => ({ ...L, barredGates: [], checkpoints: [], spa
 
 /** the rule: nothing to stand on between these two heights before the wall (79 and over are the walls themselves) */
 const MOST = 69.8, WALLS = 79;
-/** before the wall: from 60 m south of it up to its face, as wide as the yard */
-const BEFORE = { x0: -40, x1: 62, z0: 727.8, z1: 787.8 };
-const BARRIERS = new Set(['court-wall', 'yard-wall', 'lintel', 'gatehouse', 'temple-gate-post']);
+/** before the wall: from 60 m south of it up to its face, as wide as the yard and a flight's length more in the east, where the ground is open */
+const BEFORE = { x0: -40, x1: 100, z0: 727.8, z1: 787.8 };
 const DOOR = DRILL_YARD.w1Door, DECK = LADDER.deck, R = 0.35;
 /** holding on, no jump */
 const ON_FOOT: Chain = [999, null, null, false, null];
 const show = (p: { x: number; y: number; z: number }) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const breaks = (y: number) => y > MOST + 1e-6 && y < WALLS;
 
-/** the solids before the wall that the rule is about; tree trunks and wards among them, whose tops shed everybody (`isUnstandableTop`), are only counted */
+/** the solids that reach into that ground: all of them, whatever their tag. A top is no footing only if it sheds everybody (`isUnstandableTop`: trunks
+ *  and wards too) or a slide-off coping covers the whole of it */
 function before(L: Level): { looked: number; tops: Solid[] } {
-  const B = BEFORE, all = L.solids.filter((s) => !s.slideTop && !BARRIERS.has(s.tag ?? '') && s.box.max.z > B.z0 && s.box.min.z < B.z1 && s.box.min.x >= B.x0 && s.box.max.x <= B.x1);
-  return { looked: all.length, tops: all.filter((s) => !isUnstandableTop(s)) };
+  const B = BEFORE, E = 1e-6, all = L.solids.filter((s) => s.box.max.z > B.z0 && s.box.min.z < B.z1 && s.box.max.x > B.x0 && s.box.min.x < B.x1), caps = L.solids.filter((s) => s.slideTop);
+  const covered = ({ box: b }: Solid) => caps.some(({ box: c }) => Math.abs(c.min.y - b.max.y) < E && c.min.x <= b.min.x + E && c.max.x >= b.max.x - E && c.min.z <= b.min.z + E && c.max.z >= b.max.z - E);
+  return { looked: all.length, tops: all.filter((s) => !isUnstandableTop(s) && !covered(s)) };
 }
 
 type Way = [name: string, points: { x: number; z: number }[]];
@@ -82,32 +85,35 @@ for (const seed of SEEDS)
     const L = built(seed, true), bar = (L.barredGates ?? []).find((g) => g.id === 11)!.bar[0];
 
     it('the rule, on paper: before the drill yard\'s south wall nothing to stand on is higher than 69.8 (or it is a wall of 79 and more); with both changes off there is', () => {
+      expect(SHIPPED, 'both changes are on as the game ships').toEqual([true, true]);
       const { looked, tops } = before(L), high = tops.filter((s) => breaks(s.box.max.y));
       const say = (s: Solid) => `${s.tag ?? s.material} #${s.id} ${s.box.max.y.toFixed(2)}`;
       const five = tops.filter((s) => s.box.max.y < WALLS).sort((a, b) => b.box.max.y - a.box.max.y).slice(0, 5);
       // (the ground: where he can stand on it; the rock at the west rim, too steep for that, climbs past every height)
       const ph = new PhysicsWorld(L), ground: string[] = [];
-      let stands = 0, steep = 0, top = { x: 0, y: -Infinity, z: 0 };
+      let stands = 0, steep = 0, full = 0, top = { x: 0, y: -Infinity, z: 0 };
       for (let x = BEFORE.x0; x <= BEFORE.x1; x++) for (let z = Math.ceil(BEFORE.z0); z < BEFORE.z1; z++) {
-        const at = { x, y: ph.terrainHeight(x, z), z };
+        // (his feet rest on the highest ground under his whole footprint: on a slope that is not the ground at its middle)
+        const at = { x, y: Math.max(...[[0, 0], [R, R], [R, -R], [-R, R], [-R, -R]].map(([a, b]) => ph.terrainHeight(x + a, z + b))), z };
         if (ph.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) { if (breaks(at.y)) steep++; continue; }
-        // (nor under or inside a solid; 0.12 m up, for the slope under his feet)
-        if (!ph.isFree(box3(x - R, at.y + 0.12, z - R, x + R, at.y + 1.8, z + R))) continue;
+        // (nor under or inside a solid: counted, for these places are told apart from the ones he stands at)
+        if (!ph.isFree(box3(x - R, at.y + 0.02, z - R, x + R, at.y + 1.72, z + R))) { full++; continue; }
         stands++;
         if (at.y < WALLS && at.y > top.y) top = at;
         if (breaks(at.y)) ground.push(show(at));
       }
-      console.log(`LOW LANDING seed ${seed}: ${looked} solids before the wall (${tops.length} with a top to stand on), the highest under ${WALLS}: ${five.map(say).join(', ')}; ground at ${stands} places, the highest ${show(top)}; ${steep} more at these heights are too steep to stand on`);
+      console.log(`LOW LANDING seed ${seed}: ${looked} solids before the wall (${tops.length} with a top to stand on), the highest under ${WALLS}: ${five.map(say).join(', ')}; ground at ${stands} places, the highest ${show(top)}; ${steep} over the limit are too steep to stand on, ${full} places hold no body`);
       expect(looked).toBeGreaterThan(100);
       expect(high.map(say)).toEqual([]);
-      expect(stands).toBeGreaterThan(1000);
+      expect(stands).toBeGreaterThan(3000);
       expect(ground.slice(0, 12)).toEqual([]);
       const landing = tops.filter((s) => s.tag === 'walk-deck' && s.box.max.x === DOOR.x1);
       expect(landing.map((s) => s.box.max.y)).toEqual([69.5]);
       // THE CONTROL: the landing, the last step of its stair and the four walls as they were
       const was = before(built(seed, false)).tops.filter((s) => breaks(s.box.max.y));
       console.log(`LOW LANDING seed ${seed}: with both changes off ${was.length} break the rule: ${was.slice(0, 8).map(say).join(', ')}`);
-      expect(was.length).toBeGreaterThanOrEqual(5);
+      expect(was.filter((s) => s.tag === 'walk-deck').map((s) => s.box.max.y)).toEqual([DECK]);
+      expect(was.filter((s) => s.tag === 'barbican-wall').map((s) => s.box.max.y)).toEqual([70, 70, 70, 70]);
     }, T);
 
     it('the bar reaches the new sill, 69.5 to 73.5, jamb to jamb; before it nothing to stand on is higher than the landing', () => {
@@ -177,7 +183,7 @@ for (const seed of SEEDS)
         const sim = new Sim(l), { p } = realPlayer(sim), ph = sim.physics, bad: string[] = [];
         let places = 0, skipped = 0, walls = 0, freed = 0, least = Infinity;
         sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
-        for (let x = 15.4; x <= 16.6 + 1e-6; x += 0.25) for (let z = 786.2; z <= 791 + 1e-6; z += 0.25) {
+        for (let x = 15.4; x <= 16.6 + 1e-6; x += 0.3) for (let z = 786.2; z <= 791 + 1e-6; z += 0.25) {
           // (0.6 m over the highest thing under his whole footprint)
           const y = Math.max(...[[0, 0], [R, R], [R, -R], [-R, R], [-R, -R]].map(([a, b]) => ph.groundHeight(x + a, z + b, DOOR.head - 0.5).y)) + 0.6;
           if (!ph.isFree(box3(x - R, y, z - R, x + R, y + 1.7, z + R))) { skipped++; continue; }
@@ -199,7 +205,9 @@ for (const seed of SEEDS)
           if (crossed) bad.push(`${name}: past the shut bar, ${show(p.pos)}`);
         }
         console.log(`LOW LANDING seed ${seed}: gate ${state}: set down at ${places} places (${skipped} skipped: he does not fit), ${walls} stand at the battlements, the shortest way of the others in 1 s ${least.toFixed(2)} m; faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
+        // (with the bar down he fits nowhere in it; with the gate open he fits everywhere)
         expect(places, state).toBeGreaterThan(60);
+        if (state === 'open') expect(skipped, 'the doorway is looked at too').toBe(0);
         expect(bad, state).toEqual([]);
       }
     }, T);
