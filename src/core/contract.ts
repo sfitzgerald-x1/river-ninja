@@ -433,6 +433,11 @@ export interface EnemySpawn {
    *  hold back. When the others have let the player go, those holding back go home with them, and the next alarm chooses
    *  afresh. Unaware, every member is an ordinary guard. Absent = today's rules exactly. */
   reserve?: { hold: number; joinAfter: number };
+  /** CALLED BY A GATE ('blade' only; other classes ignore it). The first step on which the player's feet are inside one of `gates` while he is
+   *  neither sneaking nor in Phase calls every living member of the group to that spot, as a mate's shout does, with the usual sign on them.
+   *  They run there before they begin to search. Once; armed again after a death. Until then they are ordinary, visible guards. Every spawn
+   *  of the group carries the same field. Absent = today's rules exactly. */
+  alarm?: { gates: Box3[] };
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
