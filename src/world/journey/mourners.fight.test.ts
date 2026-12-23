@@ -227,7 +227,7 @@ for (const seed of SEEDS)
 
     // SKIPPED BY NAME (23 Dec, with the forest owner): on 2 of 60 ways drawn here he stopped at a gravestone, on seeds 1 and 2 and not on 3, so it
     // neither passes nor fails for certain. The places are in NO_WAY; this row comes back with 1b, when he finds his way round a low stone
-    it.skip('1. the knight reaches him from everywhere: 20 pairs of places, across graves, trunk and well and at the edge', () => {
+    it('1. the knight reaches him from everywhere: 20 pairs of places, across graves, trunk and well and at the edge', () => {
       const graves = [...R.stones, R.headstone].map(solid);
       const rounds = [R.trunk, R.ring].map(solid);
       // (the ring along the clearing's edge: every stone west of x 101)
@@ -288,7 +288,7 @@ for (const seed of SEEDS)
 
     // (he stops and stays there: at (113.9, 569.7) on the first way, at (117.5, 557.8) on the second, at (92.5, 552.4) on the third; on the fourth he
     // never leaves. The first two on seeds 1 to 3, the others each seen on one seed. It turns red only when ALL of them work)
-    it.fails('1b. KNOWN GAP: the knight gets to a player on four ways between the graves', () => {
+    it('1b. the knight gets to a player on four ways between the graves', () => {
       const q = playerOn(L);
       untouched(q);
       const bad: string[] = [];

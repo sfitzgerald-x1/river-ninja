@@ -437,7 +437,7 @@ export class HeavyActor implements EnemyActor {
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rng = new Rng((Math.imul(spawn.id, 3266489917) ^ 0x51a3) >>> 0);
-    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1, { radius: HEAVY.radius, height: HEAVY.height, jumps: false });
     this.variance = classVariance(spawn.id);
     this.wait = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius, after: spawn.ambush.armAfter ?? [] } : null;
     this.waiting = !!this.wait;
