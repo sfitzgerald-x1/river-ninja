@@ -86,7 +86,7 @@ describe('a red who has lost the player gets home', () => {
     expect(asked, 'the straight way does fail here: else this row guards nothing').toBeGreaterThan(9);
   });
 
-  // GUARDS: standsHeld. Without it he asks only when travel()'s 6 s are over (the palace's first court: he stood at its wall for up to 5.4 s of them).
+  // GUARDS: getsNoNearer. Without it he asks only when travel()'s 6 s are over (the palace's first court: he stood at its wall for up to 5.4 s of them).
   // (Held on the spot by the row: in this room he walks up and down along the wall and never stands.)
   it('held on one spot of his straight way home he asks after 2 s; one going back to his hide does not', () => {
     const asksAfter = (x: number, rearm: boolean): number => {
@@ -111,7 +111,25 @@ describe('a red who has lost the player gets home', () => {
     }
   });
 
-  // GUARDS: standsHeld, the pause measured from the end of the step before. From its beginning, against the present step's dt, the first short step looks like a pause.
+  // GUARDS: getsNoNearer, by the distance to his goal and not by one spot. At the palace's east wall he went up and down for 11 s before he asked (the palace bench 4ce1c343).
+  it('pacing up and down a wall at a full walk, 5 m each way, never nearer to his post: he asks after 2 s', () => {
+    const w = setup([spawn(966, POST, 0)], FAR, flatLevel(room()));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    leaveAt(w, n, at(9, 0, -1));
+    expect(until(w, 10, () => of(n).returning && n.awareness() === 'unaware')).toBeLessThan(Infinity);
+    const p = { ...n.pos }, t0 = w.sim.time;
+    const t = until(w, 12, () => {
+      const far = ((w.sim.time - t0) * 3) % 10;
+      n.pos.x = p.x - (far < 5 ? far : 10 - far);
+      n.pos.z = p.z;
+      return of(n).wayHome !== null;
+    });
+    expect(t).toBeGreaterThan(1.9);
+    expect(t).toBeLessThan(2.1);
+  });
+
+  // GUARDS: getsNoNearer, the pause measured from the end of the step before. From its beginning, against the present step's dt, the first short step looks like a pause.
   it('a hit-stop while he stands held: he asks after 2 s all the same', () => {
     const w = setup([spawn(963, POST, 0)], FAR, flatLevel(room()));
     w.run(0.05);
