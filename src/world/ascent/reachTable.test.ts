@@ -161,7 +161,11 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
  *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
 /** (since the woods round the Empress's castle: their trunks stand on some of these places; `journey/empressWoods.reach.test.ts` proves it
  *  cell by cell, nothing new is reached and nothing is cut off) */
-const WOOD_PINS: Record<number, string> = { 1: '1ee7952fce820645:14940', 2: 'e30574ae2a720b00:14995', 3: '7d6aaf4cedf83d8a:15001' };
+// (leg 3's FAR BANK, farBank.ts, on top of it — the Mechanics Lead's yes, 2026-12-22: 15062 / 15113 / 15104 with the
+// far bank alone → 14894 / 14951 / 14950 with both woods on
+// seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
+// THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
+const WOOD_PINS: Record<number, string> = { 1: 'e1e519a08558b936:14894', 2: '8a5b9c6a159d3338:14951', 3: '6d763e99c48c5ef7:14950' };
 /** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
  *  river bed before the Hollow Ronin's seal. The same standing and crouched. */
 const RONIN_PINS: Record<number, string> = { 1: '713755be67a0a48c:9422', 2: 'a19c3850519824ce:9417', 3: 'd172ec8295dda0b0:9446' };

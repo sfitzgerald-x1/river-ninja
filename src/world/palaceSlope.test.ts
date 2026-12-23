@@ -7,8 +7,8 @@
 //  - THE REAL PLAYER, let fall on it every 2 m from 1.5 m over whatever is highest under him: his feet come down nowhere over the rule.
 //  - THE GATES (the lead): in each of three states (gate 1 open; 1 and 2; 1 to 3) the reach model, started all over the hillside, gets into no
 //    court, yard or wall-walk;
-//  - NOBODY IS TRAPPED: on foot there is no way off the strip, so the palace's own late build lays a return over it (`STRIP`, `deepWater`: no
-//    harm). Tried here in the test's own copy of the level: from every place he is back where he came from within 2 s.
+//  - NOBODY IS TRAPPED: on foot there is no way off the strip, so the palace's own late build lays a return over it: `hillsideReturn.test.ts`
+//    tries those zones from every place (back in the court he came from, unhurt). Here they are taken out.
 // Seeds 1 – 3; JOURNEY_LONG=1: 1 – 12.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, MAX_WALK_SLOPE_DEG } from '../core/contract';
@@ -49,17 +49,39 @@ const built = (seed: number, on: boolean): Level => {
 const face = (z: number) => (z >= 869 ? -58 : z >= 833 ? -42 : z >= 823.5 ? -41 : -40.5);
 const outside = (x: number, z: number) => x < face(z) && !S.walls.some((w) => x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1);
 
-/** THE RETURN over the strip, from the walls' outer faces to the rock: the boxes the palace owner lays (y 60 … 76: over the highest ground he can
- *  walk to out there, under every coping) */
-const STRIP: [string, [number, number, number, number], [number, number, number]][] = [
-  ['beside the drill yard', [-90, 788.6, -40.5, 822], [-36, 68, 806]],
-  ['beside the lane', [-90, 822, -41, 833], [-36, 68, 827]],
-  ['beside the hall', [-90, 833, -42, 869], [-36, 68, 850]],
-  ['beside the alleys and the north-west yard', [-90, 869, -58, 935], [-52, 72.5, 890]],
-];
+/** the level without the zones that give him back out there */
+const withoutReturn = (level: Level): Level => {
+  const zones = level.zones.filter((z) => z.tag !== HILLSIDE.tag);
+  expect(zones.length, 'the return zones are in the level').toBe(level.zones.length - HILLSIDE.strips.length);
+  return { ...level, zones };
+};
 describe("the strip outside the palace's west walls", () => {
+  // THE CONTROL (seed 1): the same search, with the west walls taken out of the level. From the hillside it must get into the courts, and from the courts out
+  // onto the hillside, or the rows below would hold nothing
+  it('the control, seed 1: without the west walls the search does get in and out', () => {
+    const on = built(1, true);
+    const hf = new Heightfield(on.terrain);
+    const inWall = (b: Level['solids'][number]['box']) => S.walls.some((w) => (b.min.x + b.max.x) / 2 > w.x0 - 0.3 && (b.min.x + b.max.x) / 2 < w.x1 + 0.3 && (b.min.z + b.max.z) / 2 > w.z0 - 0.3 && (b.min.z + b.max.z) / 2 < w.z1 + 0.3);
+    const dry = withoutReturn(on);
+    const open: Level = { ...dry, solids: dry.solids.filter((q) => !inWall(q.box)) };
+    const hill = (q: { x: number; y: number; z: number }) => q.x < face(q.z) - 2 && q.z > 790 && q.z < 934 && q.y < 77;
+    const court = (q: { x: number; y: number; z: number }) => q.y > 60 && q.z > 790 && q.z < 934 && q.x > face(q.z) + 2;
+    const at: { x: number; y: number; z: number }[] = [];
+    for (let z = 792; z <= 932; z += 4) for (let x = -88; x <= -44; x += 4) if (outside(x, z) && hf.height(x, z) <= 76 && stands(hf, x, z)) at.push({ x, y: hf.height(x, z), z });
+    CLOSURE_OPTS.phase = 'never';
+    try {
+      const got = (L: Level, from: typeof at, to: typeof hill) => { const c = reachClosure(L, { x0: -100, z0: 770, x1: 40, z1: 960 }, from, []); return { places: c.reached.filter(Boolean).length, there: c.nodes.filter((n, i) => c.reached[i] && to(n)).length }; };
+      const home = [{ x: -36, y: 68, z: 806 }, { x: -36, y: 68, z: 850 }, { x: -52, y: 72.5, z: 890 }];
+      const [inn, out, zoned] = [got(open, at, court), got(open, home, hill), got(on, at, court)];
+      console.log(`SLOPE CONTROL seed 1: ${dry.solids.length - open.solids.length} pieces of the west walls out: from ${at.length} starts on the hillside ${inn.there} places in the courts of ${inn.places}; from the courts ${out.there} on the hillside of ${out.places}; with the return zones left in, the walls standing, the search gets to ${zoned.places} places`);
+      expect(inn.there, 'into the courts').toBeGreaterThan(100);
+      expect(out.there, 'onto the hillside').toBeGreaterThan(100);
+    } finally {
+      CLOSURE_OPTS.phase = 'auto';
+    }
+  }, 1_200_000);
   for (const seed of SEEDS)
-    it(`seed ${seed}: shut gates stay shut, and he is brought back`, () => {
+    it(`seed ${seed}: shut gates stay shut`, () => {
       const on = built(seed, true);
       const hf = new Heightfield(on.terrain);
       const bad: string[] = [];
@@ -79,6 +101,9 @@ describe("the strip outside the palace's west walls", () => {
       // (345 to 382 on seeds 1 to 12: with none the search below looks at nothing and is green, as it was on the raised valley)
       if (starts.length < 300) note(`only ${starts.length} places to start from on the hillside: this row has looked at too little`);
       // (1) THE GATES (he comes here with Phase, from the Ronin: with it and without it are both his own kit)
+      // WITHOUT THE RETURN ZONES: the model makes no place inside one, so with them in the level every start out here is gone and the search looks at
+      // nothing (the test budget coder's find, 2026-12-23: green for nothing since the zones came in with #487). The walls and the ground have to hold alone
+      const dry = withoutReturn(on);
       const G = on.barredGates!;
       // (behind gate 1: the first court's south wall stands at z 787.8 – 788.6; before it is the way in)
       const inCourt = (q: { x: number; y: number; z: number }) => q.y > 60 && q.z > 788.6 && q.z < 936 && q.x > face(q.z);
@@ -87,23 +112,34 @@ describe("the strip outside the palace's west walls", () => {
       // to nothing beyond them)
       const beyond = (q: { x: number; y: number; z: number }) => q.x < -90 || q.z < 786 || q.z > 936;
       let out = 0;
+      let taken = Infinity;
+      // (345 to 382 on seeds 1 to 12. With none, 0 places from 0 starts would pass the check in the loop: the palace owner found that on the raised valley)
+      if (starts.length < 300) note(`only ${starts.length} places to start from on the hillside: this row has looked at too little`);
       for (const open of [[1], [1, 2], [1, 2, 3]]) {
         const bars = G.filter((g) => !open.includes(g.id)).flatMap((g) => g.bar);
         for (const phase of ['never', 'always'] as const) {
           CLOSURE_OPTS.phase = phase;
           try {
-            const c = reachClosure(on, { x0: -100, z0: 770, x1: 40, z1: 960 }, starts, bars);
+            const c = reachClosure(dry, { x0: -100, z0: 770, x1: 40, z1: 960 }, starts, bars);
+            const places = c.reached.filter(Boolean).length;
+            if (places < starts.length) note(`gates ${open.join(', ')} open${phase === 'always' ? ', with Phase' : ''}: the search got to ${places} places from ${starts.length} starts: it has looked at nothing`);
+            // (the search takes for a start whatever place it has in that metre, or none, without a word: counted are the places it began at that are
+            // the hillside's own ground, each once, in the metre of a start of ours: its point there lies up to 1.2 m off, on ground of 50° at most)
+            const began = c.nodes.filter((n, i) => c.reached[i] && c.parent[i] < 0);
+            const real = began.filter((n) => !n.solid && outside(n.x, n.z) && Math.abs(n.y - hf.height(n.x, n.z)) <= 0.3 && starts.some((q) => Math.hypot(q.x - n.x, q.z - n.z) <= 1.25 && Math.abs(q.y - n.y) <= 1.6));
+            taken = Math.min(taken, real.length);
             const stray = c.nodes.filter((n, i) => c.reached[i] && c.parent[i] < 0 && n.y > 77);
             if (stray.length) note(`${stray.length} starts not on the ground: (${stray[0].x}, ${stray[0].y}, ${stray[0].z})`);
             const inside = c.nodes.filter((n, i) => c.reached[i] && inCourt(n));
             out = Math.max(out, c.nodes.filter((n, i) => c.reached[i] && beyond(n)).length);
-            got.push(`${open.join('+')}${phase === 'always' ? ' with Phase' : ''}: ${inside.length}`);
+            got.push(`${open.join('+')}${phase === 'always' ? ' with Phase' : ''}: ${inside.length} of ${places} places from ${starts.length} starts`);
             for (const n of inside.slice(0, 3)) note(`gates ${open.join(', ')} open${phase === 'always' ? ', with Phase' : ''}: from the hillside the model gets to (${n.x}, ${n.y.toFixed(1)}, ${n.z}) ${n.solid ? `#${n.solid.id} ${n.solid.tag}` : ''}`);
           } finally {
             CLOSURE_OPTS.phase = 'auto';
           }
         }
       }
+      if (taken < 300) note(`the search began at only ${taken} places on the hillside, of ${starts.length} asked for`);
       if (out) note(`the model leaves the strip: ${out} places beyond its sides`);
       // (and the other way: from everywhere before gate 1, all gates shut, nothing on the strip or on the rock round it)
       const before = [...on.checkpoints.map((c) => c.pos)].filter((q) => q.z > 690 && q.z < 786 && q.x > -100 && q.x < 100);
@@ -111,39 +147,17 @@ describe("the strip outside the palace's west walls", () => {
       for (const phase of ['never', 'always'] as const) {
       CLOSURE_OPTS.phase = phase;
       try {
-        const c = reachClosure(on, { x0: -110, z0: 690, x1: 100, z1: 960 }, before.map((q) => ({ x: q.x, y: q.y, z: q.z })), G.flatMap((g) => g.bar));
+        const c = reachClosure(dry, { x0: -110, z0: 690, x1: 100, z1: 960 }, before.map((q) => ({ x: q.x, y: q.y, z: q.z })), G.flatMap((g) => g.bar));
+        const places = c.reached.filter(Boolean).length;
+        if (places < 5000) note(`from before gate 1${phase === 'always' ? ' with Phase' : ''}: the search got to ${places} places only`); // (19,900 on 2026-12-22)
         const onto = c.nodes.filter((n, i) => c.reached[i] && n.x < -40.5 && n.z > 770 && n.z < 940);
-        got.push(`from before gate 1${phase === 'always' ? ' with Phase' : ''} (${before.length} starts, ${c.reached.filter(Boolean).length} places) onto the hillside: ${onto.length}`);
+        got.push(`from before gate 1${phase === 'always' ? ' with Phase' : ''} (${before.length} starts, ${places} places) onto the hillside: ${onto.length}`);
         for (const n of onto.slice(0, 3)) note(`from before gate 1${phase === 'always' ? ' with Phase' : ''} the model gets onto the hillside: (${n.x}, ${n.y.toFixed(1)}, ${n.z})`);
       } finally {
         CLOSURE_OPTS.phase = 'auto';
       }
       }
-      // (2) THE RETURN
-      const id = Math.max(...on.zones.map((q) => q.id));
-      const zones = [...on.zones, ...STRIP.map(([, [x0, z0, x1, z1]], i) => ({ id: id + 1 + i, kind: 'deepWater', tag: 'test-strip', box: { min: { x: x0, y: 60, z: z0 }, max: { x: x1, y: 76, z: z1 } } }) as Level['zones'][number])];
-      const sim = new Sim({ ...on, zones, spawns: { ...on.spawns, enemies: [] } });
-      const { p } = realPlayer(sim);
-      let slowest = 0;
-      let tried = 0;
-      for (const q of starts) {
-        const [name, , home] = STRIP.find(([, [x0, z0, x1, z1]]) => q.x >= x0 && q.x <= x1 && q.z >= z0 && q.z <= z1) ?? STRIP[3];
-        const from = { x: home[0], y: sim.physics.groundHeight(home[0], home[2], home[1] + 1).y + 0.02, z: home[2] };
-        p.respawn(from, sim.context(emptyInput(), FIXED_DT));
-        for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
-        const hp = p.health.hp;
-        // (he comes over the wall: put into the air over the strip, his last safe ground is where he stood)
-        Object.assign(p.pos, { x: q.x, y: q.y + 6, z: q.z });
-        Object.assign(p.body.vel, { x: 0, y: -4, z: 0 });
-        tried++;
-        let k = 0;
-        for (; k < 240 && Math.hypot(p.pos.x - from.x, p.pos.z - from.z) > 3; k++) sim.step(emptyInput(), FIXED_DT);
-        // (from the touch: the 6 m he falls first take about 0.8 s)
-        slowest = Math.max(slowest, k);
-        if (k >= 170) note(`${name}: from (${q.x}, ${q.y.toFixed(1)}, ${q.z}) he is not back after ${(k / 60).toFixed(1)} s: (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
-        if (p.health.hp < hp) note(`${name}: the return from (${q.x}, ${q.z}) cost him health`);
-      }
-      console.log(`SLOPE STRIP seed ${seed}: ${starts.length} places to stand out there, the highest ${top.toFixed(1)}; courts reached with gates open ${got.join('; ')}; ${tried} brought back, the slowest ${(slowest / 60).toFixed(2)} s with the fall`);
+      console.log(`SLOPE STRIP seed ${seed}: ${starts.length} places to stand out there, the highest ${top.toFixed(1)}; courts reached with gates open ${got.join('; ')}; the search began at ${taken} of them at least`);
       expect(bad).toEqual([]);
     }, 1_200_000);
 });
@@ -157,8 +171,7 @@ describe('the two flights over the west walls', () => {
     it(`seed ${seed}`, () => {
       const whole = built(seed, true);
       // (the zone that gives him back out there is the second lock, `hillsideReturn.test.ts`: here the walls have to hold without it)
-      const on = { ...whole, zones: whole.zones.filter((z) => z.tag !== HILLSIDE.tag) };
-      expect(on.zones.length).toBeLessThan(whole.zones.length);
+      const on = withoutReturn(whole);
       const hf = new Heightfield(on.terrain);
       const P: { x: number; y: number; z: number }[] = [];
       for (let z = 790; z <= 934; z += 1) for (let x = -80; x <= -41.5; x += 0.5) if (outside(x + BODY + 0.05, z) && hf.height(x, z) <= 76 && stands(hf, x, z) && !S.walls.some((w) => x > w.x0 - 0.5 && x < w.x1 + 0.5 && z > w.z0 - 0.5 && z < w.z1 + 0.5)) P.push({ x, y: hf.height(x, z), z });
@@ -171,14 +184,21 @@ describe('the two flights over the west walls', () => {
         for (const q of [...P].sort((a, b) => coping - a.y + 0.35 * Math.hypot(a.x - tx, a.z - tz) - (coping - b.y + 0.35 * Math.hypot(b.x - tx, b.z - tz)))) if (from.length < 40 && from.every((o) => Math.hypot(o.x - q.x, o.z - q.z) >= 2)) from.push(q);
         let highest = -Infinity;
         let into = 0;
+        let [stood, left] = [0, 0];
+        expect(from.length, `${name}: places to leap from`).toBe(40);
         for (let n = 0; n < 5000; n++) {
           const q = from[n % from.length];
           const [, ...rest] = CHAINS[Math.floor(n / from.length) % CHAINS.length];
           const yaw = Math.atan2(tx - q.x, tz - q.z) + (((n * 7) % 17) - 8) * 0.04;
           p.respawn({ x: q.x, y: q.y + 0.05, z: q.z }, sim.context(emptyInput(), FIXED_DT));
           Object.assign(p.body.vel, { x: Math.sin(yaw) * 12.5, y: 0, z: Math.cos(yaw) * 12.5 });
+          const run = 1 + ((n * 5) % 20);
+          let [on0, off0] = [false, false];
           for (let k = 0; k < 300; k++) {
-            chainStep(sim, p, yaw, k, [1 + ((n * 5) % 20), ...rest]);
+            chainStep(sim, p, yaw, k, [run, ...rest]);
+            // (on the hillside's own ground when he starts to run, and off it with his jump)
+            if (k < run && p.body.grounded && Math.hypot(p.pos.x - q.x, p.pos.z - q.z) < 0.5 && Math.abs(p.pos.y - q.y) < 0.6) on0 = true;
+            if (on0 && !off0 && k >= run && k <= run + 3 && !p.body.grounded && p.body.vel.y > 3) off0 = true;
             if (!outside(p.pos.x, p.pos.z)) {
               if (p.body.grounded || p.pos.y < coping - 4) {
                 into++;
@@ -188,7 +208,11 @@ describe('the two flights over the west walls', () => {
             } else if (p.pos.x > -50) highest = Math.max(highest, p.pos.y);
             if (k > 60 && p.body.grounded) break;
           }
+          if (on0) stood++;
+          if (off0) left++;
         }
+        console.log(`SLOPE FLIGHTS STARTS seed ${seed}: ${name}: on his feet at the start ${stood} of 5000, really off with a jump ${left}`);
+        if (left < 2500) bad.push(`${name}: he really took off in ${left} of 5000 leaps only (on his feet in ${stood})`);
         console.log(`SLOPE FLIGHTS seed ${seed}: ${name}: 5000 leaps from ${from.length} places (the highest ${Math.max(...from.map((q) => q.y)).toFixed(1)}), ${into} get in; before the wall his feet get to ${highest.toFixed(1)}, its coping ${coping}; ${airSpins()} spins in the air`);
       }
       expect(bad).toEqual([]);
@@ -273,12 +297,14 @@ describe("the hillside outside the palace's west walls", () => {
         for (let x = min.x; x <= Math.min(max.x, -38) + 1e-6; x += 0.5) for (let z = min.z; z <= max.z + 1e-6; z += 0.5) least = Math.min(least, hf.height(x, z) - min.y);
       }
       if (least < 0.2) note(`a wall's foundation shows: the ground ${least.toFixed(2)} m over it`);
-      // (4) THE REAL PLAYER
-      const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } });
+      // (4) THE REAL PLAYER, without the return zones: with them in the level each fall is given back in the air, and since #487 not one had come down (his feet's
+      // highest was -Infinity): this row, too, was green for nothing
+      const sim = new Sim({ ...withoutReturn(on), spawns: { ...on.spawns, enemies: [] } });
       const { p } = realPlayer(sim);
       let falls = 0;
       let moved = 0;
       let highest = -Infinity;
+      let landed = 0;
       for (let z = S.z0 - 4; z <= S.z1 + 6; z += seed === 1 ? 1 : 2)
         for (let x = -84; x <= -42.5; x += seed === 1 ? 1 : 2) {
           if (!outside(x, z)) continue;
@@ -292,9 +318,11 @@ describe("the hillside outside the palace's west walls", () => {
             continue;
           }
           falls++;
+          let down = false;
           for (let k = 0; k < 420; k++) {
             sim.step(emptyInput(), FIXED_DT);
             if (p.body.grounded && outside(p.pos.x, p.pos.z)) {
+              if (!down) (down = true), landed++;
               const L = slopeLimit(p.pos.x, p.pos.z);
               highest = Math.max(highest, p.pos.y);
               // (1 – 2 ticks on the way down the face are a touch; he may not be able to jump from there all the same)
@@ -306,7 +334,9 @@ describe("the hillside outside the palace's west walls", () => {
             }
           }
         }
-      console.log(`SLOPE seed ${seed}: ${cells} vertices, down by ${(-deepest).toFixed(1)} m at most; too high before ${before} (every 0.5 m), after ${after} (every 12 cm); floor back to x ${Math.min(...rec.floor.map((q) => q[1]))} … ${Math.max(...rec.floor.map((q) => q[1]))}; ${rec.seated} plants set down, ${rec.removed.decor} gone, rocks and trees gone ${rec.removed.solids.length}; walls ${least.toFixed(2)} m in the ground at least; ${falls} falls (${moved} moved by the game, not counted), highest on his feet ${highest.toFixed(1)}`);
+      console.log(`SLOPE seed ${seed}: ${cells} vertices, down by ${(-deepest).toFixed(1)} m at most; too high before ${before} (every 0.5 m), after ${after} (every 12 cm); floor back to x ${Math.min(...rec.floor.map((q) => q[1]))} … ${Math.max(...rec.floor.map((q) => q[1]))}; ${rec.seated} plants set down, ${rec.removed.decor} gone, rocks and trees gone ${rec.removed.solids.length}; walls ${least.toFixed(2)} m in the ground at least; ${falls} falls (${moved} moved by the game, not counted), ${landed} came down on the hillside, highest on his feet ${highest.toFixed(1)}`);
+      if (!falls) note('the real player was let fall nowhere: the row has tested nothing');
+      if (landed < falls / 2) note(`only ${landed} of ${falls} falls came down on the hillside: the row has tested nothing`);
       console.log(`SLOPE WALLS seed ${seed}: ${grown.join('; ') || 'none changed'}`);
       if (!falls) note('the real player was let fall nowhere: this row has looked at nothing');
       expect(bad).toEqual([]);
