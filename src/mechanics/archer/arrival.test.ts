@@ -165,22 +165,48 @@ describe('JUST APPEARED: no draw begins at him', () => {
 });
 
 describe('JUST APPEARED on the journey (seed 1)', () => {
-  // The one real place where the rule decides: archer 124 sees the ground beside the Bandit King's exit, 1.2 m from where he appears and 27.6 m
-  // from her. DO NOT ADD THE OTHER PLACES BACK: at the Hamlet, Waystation, Sanmon, Garden gate and Terrace shrines and on the exit's own spot
+  // The one real place where the rule decides: archers 124 and, with the 40 m bow, 125 see some of the ground within 3 m of where he appears at the
+  // Bandit King's exit. DO NOT ADD THE OTHER PLACES BACK: at the Hamlet, Waystation, Sanmon, Garden gate and Terrace shrines and on the exit's own spot
   // no archer saw him on a single step, and at a shrine none may draw at him anyway (ARCHER_AI.noDraw): 20 arrivals there prove nothing.
-  it('the Bandit King’s exit: he takes a step into archer 124’s view and stands there: 20 arrivals, no draw; the same with a stroke of his: she draws', () => {
+  for (const id of [124, 125])
+  it(`the Bandit King’s exit: he takes a step into archer ${id}’s view and stands there: 20 arrivals, no draw; the same with a stroke of his: she draws, with her full warning`, () => {
     const L = buildJourney(1);
     const c = L.checkpoints.find((k) => k.bossExit !== undefined && Math.hypot(k.pos.x + 42, k.pos.z + 115) < 3)!;
-    const her = L.spawns.enemies.find((e) => e.id === 124)!;
+    const her = L.spawns.enemies.find((e) => e.id === id)!;
+    // From every foothold of her post (she steps about on it: 125 sees none of it from the middle, and half of it from its front edge) the places in
+    // her line within 3 m of the spot. Played from the foothold that sees most, with him at the place in its line nearest to the spot.
+    const probe = arena([her], { ...c.pos }, { level: L, player: 'stub' }).sim.physics;
+    const y0 = probe.groundHeight(her.pos.x, her.pos.z, her.pos.y + 0.5).y;
+    type P = { x: number; y: number; z: number };
+    let foot: P = { ...her.pos }, found: P | null = null, most = 0, of = 0, best = Infinity, feet = 0, seeing = 0;
+    for (let ax = -2; ax <= 2; ax += 0.5)
+      for (let az = -2; az <= 2; az += 0.5) {
+        const at0 = { x: her.pos.x + ax, y: probe.groundHeight(her.pos.x + ax, her.pos.z + az, y0 + 0.45).y, z: her.pos.z + az };
+        if (Math.hypot(ax, az) > 2.1 || Math.abs(at0.y - y0) > 0.2) continue;
+        feet++;
+        let n = 0, near: P | null = null, m0 = Infinity;
+        of = 0;
+        for (let dx = -3; dx <= 3; dx += 0.2)
+          for (let dz = -3; dz <= 3; dz += 0.2) {
+            const p = { x: c.pos.x + dx, y: probe.groundHeight(c.pos.x + dx, c.pos.z + dz, c.pos.y + 0.6).y, z: c.pos.z + dz }, m = Math.hypot(dx, p.y - c.pos.y, dz);
+            if (m >= ARRIVAL_MOVE - 0.05) continue;
+            of++;
+            if (!probe.lineOfSight({ x: at0.x, y: at0.y + 1.35, z: at0.z }, { x: p.x, y: p.y + 1.02, z: p.z })) continue;
+            n++;
+            if (m < m0) [m0, near] = [m, p];
+          }
+        if (n) seeing++;
+        if (n > most) [most, foot, found, best] = [n, at0, near, m0];
+      }
+    console.log(`[arrival] ${c.name}, archer ${id}: ${seeing} of ${feet} footholds of her post see some of the ground within 3 m, at most ${most} of ${of} places; from there the nearest is ${best.toFixed(1)} m from the spot, ${found ? Math.hypot(found.x - foot.x, found.y + 1.02 - foot.y - 1.35, found.z - foot.z).toFixed(1) : '-'} m from her bow`);
+    expect(found, `${id} sees some of it`).not.toBeNull();
+    const place = found!;
     const run = (strikes: boolean) => {
       let seen = 0, steps = 0, drew = 0;
       for (let i = 0; i < 20; i++) {
-        const w = arena([her], { ...c.pos }, { level: L, player: 'real' });
+        const w = arena([{ ...her, pos: foot }], { ...c.pos }, { level: L, player: 'real' });
         w.run(0.05 + i * 0.21);
         w.player.respawn({ ...c.pos }, w.ctx());
-        const x = -40.8, z = -114.7;
-        const place = { x, y: w.sim.physics.groundHeight(x, z, c.pos.y + 0.6).y, z };
-        expect(Math.hypot(place.x - c.pos.x, place.y - c.pos.y, place.z - c.pos.z)).toBeLessThan(ARRIVAL_MOVE - 0.5);
         const stand = () => {
           Object.assign(w.player.pos, place);
           Object.assign(w.player.vel, at(0, 0, 0));
@@ -196,12 +222,13 @@ describe('JUST APPEARED on the journey (seed 1)', () => {
         }
         w.run(6, emptyInput(), stand);
         if (draws(w)) drew++;
+        for (const e of w.events('enemyTelegraph', (q) => q.kind === 'shoot')) expect(e.p.duration, 'her full warning').toBe(ARCHER.drawTelegraph);
       }
       return { drew, view: seen / steps };
     };
     const still = run(false), struck = run(true);
     const say = (r: { drew: number; view: number }) => `she drew in ${r.drew} of 20, he in her view ${(100 * r.view).toFixed(0)} % of the time`;
-    console.log(`[arrival] ${c.name}: he stands in 124's view: ${say(still)}; he strikes first: ${say(struck)}`);
+    console.log(`[arrival] ${c.name}: he stands in ${id}'s view: ${say(still)}; he strikes first: ${say(struck)}`);
     expect(still.view).toBeGreaterThan(0.8);
     expect(still.drew).toBe(0);
     expect(struck.drew).toBe(20);

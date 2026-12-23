@@ -3187,6 +3187,7 @@ describe('the heavy’s armour', () => {
       t.bus.emit('throw', { ownerId: 3, projectileId: 900, pos: v3(0, 1.2, -7), vel: v3(0, 0, -22), kind: 'shuriken' });
       t.vfx.update(1 / 60, [heavyView], 1 / 60);
       t.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind } as GameEvents['deflect']);
+      t.vfx.update(0, [heavyView], 1 / 60); // (the frame says whether a shuriken was evaded)
       expect(strokes(t.vfx, 'trail'), `kind ${kind}`).toBe(1);
       // A kind-less or sword clang has no ricochet blade.
       expect(live(t.vfx).some(blade), `kind ${kind}`).toBe(kind === 'shuriken');
@@ -3198,7 +3199,7 @@ describe('the heavy’s armour', () => {
     const guarded = (kind?: string) => {
       const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
       bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind } as GameEvents['deflect']);
-      return live(vfx);
+      vfx.update(0, [heavyView], 0); return live(vfx);
     };
     const embers = (f: ReturnType<typeof guarded>) => f.filter(p => p.color.getHexString() === 'ff8121').length;
     expect(embers(guarded('fire'))).toBe(14);

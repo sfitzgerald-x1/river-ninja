@@ -12,8 +12,11 @@ export class WeaponTip {
   weapon = 0; // Per-actor trail key: 0 main hand, 1 offhand.
   readonly grip = new T.Vector3();
   readonly tip = new T.Vector3();
+  contact?: T.Vector3;
+  private starPoint?: T.Vector3;
 
   sample(v: CharacterView, rig: Rig, root: T.Group, time: number, empressCut?: number) {
+    this.contact = undefined;
     if (!root.visible || v.hidden || v.anim === 'dead') return false;
     const { sword, offhand, arrow, handR } = rig.parts;
     const { grip, tip } = this;
@@ -54,6 +57,11 @@ export class WeaponTip {
       this.weapon = blade === offhand ? 1 : 0;
       grip.setFromMatrixPosition((v.boss === 'hollowRonin' ? arrow : blade).matrixWorld);
       tip.applyMatrix4(blade.matrixWorld);
+    }
+    if (rig.starCatch !== undefined) {
+      // Cutting edge a little past mid-blade, on the same curve as model.sword.
+      this.contact = (this.starPoint ??= new T.Vector3()).set(0, 0.055, 0.62)
+        .applyMatrix4(sword.matrixWorld).applyQuaternion(root.quaternion).add(root.position);
     }
     grip.applyQuaternion(root.quaternion).add(root.position);
     tip.applyQuaternion(root.quaternion).add(root.position);
