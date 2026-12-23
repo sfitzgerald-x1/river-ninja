@@ -364,6 +364,9 @@ const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
   return v;
 };
 
+/** PROOF ONLY: a goal asked for is kept until it is answered; off = as before; and when that mattered. */
+export const ROUTE_KEPT = { on: true, caught: [] as string[] };
+
 export class BanditActor implements EnemyActor, HoldMember {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -3177,8 +3180,9 @@ export class BanditActor implements EnemyActor, HoldMember {
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
-      const asked = this.routeAsk && ctx.time - this.routeAsk.at <= GRID.staleAfter ? this.routeAsk : { goal: { ...goal }, at: 0 };
+      const asked = ROUTE_KEPT.on && this.routeAsk && ctx.time - this.routeAsk.at <= GRID.staleAfter ? this.routeAsk : { goal: { ...goal }, at: 0 };
       asked.at = ctx.time;
+      if (distXZ(asked.goal, goal) > 0.01 && ROUTE_KEPT.caught.length < 3) ROUTE_KEPT.caught.push(`${ctx.time.toFixed(1)} s man ${this.id} (${this.pos.x.toFixed(1)}, ${this.pos.z.toFixed(1)})`);
       const r = this.planner.path(this.pos, asked.goal, Infinity, ctx.time);
       this.routeAsk = r === PENDING ? asked : null;
       // PENDING (the step's sampling budget ran out): keep the old route, ask the same again next step
