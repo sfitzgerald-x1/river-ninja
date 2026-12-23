@@ -486,8 +486,8 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
   useDepth(ALL_ON);
 
   it('shuriken auto-aim and HUD mark never aim across an unwon battle edge (both passes); works once won', () => {
-    // Sol repro: player inside battle ground, non-member outsider 5 m away, 18° to the side
-    const w = build([{ deg: 18, r: 5.0, member: false }], battle());
+    // Sol repro: player inside battle ground (HERE), non-member outsider 5 m away, 18° to the side
+    const w = build([{ deg: 18, r: 5.0, member: false }], battle([HERE]));
     idle(w, 2);
     expect(turned(w)).toBe(true);
     expect(w.kit.combat.hud().throwTarget, 'no HUD throw mark on outsider across edge').toBeNull();
@@ -499,7 +499,7 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     expect(Math.abs(p.view().vel.x)).toBeLessThan(0.5);
     expect(hits(w)).toEqual([]);
     // pass 2 (first-contact promotion): outsider across edge standing in front of an active battle member is never promoted
-    const w2 = build([{ deg: 0, r: 4.0, member: false }, { deg: 0, r: 8.0, member: true }], battle());
+    const w2 = build([{ deg: 0, r: 4.0, member: false }, { deg: 0, r: 8.0, member: true }], battle([HERE]));
     idle(w2, 2);
     expect(w2.kit.combat.hud().throwTarget, 'pass 2 must not promote outsider across edge').toBeNull();
     // once battle is won, outsider is marked and E steers to him
@@ -509,6 +509,43 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     w.clear();
     press(w, 'throw', 0.35);
     expect(hits(w)).toContain(50);
+  });
+
+  it('mid-wind-up throw crossing into a battle ground stops bending toward the outsider and flies straight along the look', () => {
+    const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
+    // starts outside AHEAD (z = 0), outsider at 18°, 5 m: picked and marked at press
+    const w = build([{ deg: 18, r: 5.0, member: false }], battle([AHEAD]));
+    idle(w, 2);
+    expect(turned(w)).toBe(false);
+    expect(w.kit.combat.hud().throwTarget).not.toBeNull();
+    w.clear();
+    // press E, then step into AHEAD on tick 2 during throwStartup (before release at 0.1 s)
+    w.step(look(w, w.input([], ['throw'])));
+    w.p.pos.z = 1.0;
+    expect(turned(w)).toBe(true);
+    idle(w, stepAt(0.25));
+    const p = w.sim.projectiles[0];
+    expect(p).toBeDefined();
+    expect(Math.abs(p.view().vel.x), 'must throw straight along +z, not bend toward protected outsider').toBeLessThan(0.5);
+    expect(hits(w)).toEqual([]);
+  });
+
+  it('mid-dive crossing into a battle ground stops tracking the protected outsider and goes down where it was heading', () => {
+    const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
+    // start 8 m up outside AHEAD (z = 0), non-member outsider at (HOME.x, 0, 1.5)
+    const w = build([{ deg: 0, r: 1.5, member: false }], battle([AHEAD]), 8);
+    expect(turned(w)).toBe(false);
+    // start drop attack (acquires outsider as dive target)
+    w.step(look(w, w.input([], ['heavy'])));
+    expect(w.kit.combat.phase()).toBe('drop');
+    // let hang finish into dive, then cross into AHEAD (outsider is now across edge) and move outsider 2 m right
+    idle(w, stepAt(0.2));
+    w.p.pos.z = 1.0;
+    expect(turned(w)).toBe(true);
+    w.ds[0].pos.x = HOME.x + 2.0;
+    idle(w, stepAt(0.8));
+    // player must NOT be pulled 0.48 m right toward the moved protected outsider
+    expect(Math.abs(w.p.pos.x - HOME.x), 'dive must stop tracking protected outsider').toBeLessThan(0.1);
   });
 
   it('with AUTO off, the old soft cone picks an active enemy over a waiting (standsBy) one; falls back when alone', () => {
@@ -527,24 +564,26 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     expect(alone.events('swipe')[0].dir.x, 'AUTO off: alone, picks the waiting ronin').toBeGreaterThan(0.25);
   });
 
-  it('dodge riposte prefers an active enemy over a nearer waiting ronin, and uses the waiter fallback when alone', () => {
+  it('dodge riposte (AUTO off so only riposteTarget decides) prefers an active enemy over a nearer waiting ronin, and uses the waiter fallback when alone', () => {
+    AUTO.on = false;
     const riposteIn = (specs: { deg: number; r: number; member?: boolean }[], waiterIndex: number) => {
       // measure exact roll landing point first on an empty battle arena
-      const probe = build([], battle());
+      const probe = build([], battle([HERE]));
       const attacker = { id: 999, pos: AT(-20, 12) };
       probe.step(look(probe, probe.input(['forward'], ['dodge'])));
       idle(probe, 3);
       deliverHit(probe.sim.context(look(probe, probe.input()), 1 / 60), probe.p, makeHit(attacker, probe.p, { kind: 'enemySlash', damage: 1, knockback: 1 }));
       idle(probe, 2);
       probe.clear();
-      press(probe, 'attack', 0.05);
+      press(probe, 'attack', 0.35);
+      expect(probe.events('swipe').length).toBeGreaterThan(0);
       const from = probe.events('swipe')[0].pos;
       // real battle with enemies placed relative to the exact roll landing spot
       const w = makeArena(real, HOME, 0, specs.map((s, i) => {
         const rad = (s.deg * Math.PI) / 180;
         const pos = { x: from.x + Math.sin(rad) * s.r, y: 0, z: from.z + Math.cos(rad) * s.r };
-        return dummy(50 + i, pos, { hp: 999, awareness: 'alert', ...(s.member === false ? {} : { battleGroup: G }) });
-      }), battle());
+        return dummy(50 + i, pos, { hp: 999, awareness: 'alert', groupId: s.member === false ? 0 : G });
+      }), battle([HERE]));
       for (const d of w.ds) d.update = () => {};
       w.settle();
       setStandsBy(w.sim.physics, 50 + waiterIndex, true);
@@ -554,7 +593,7 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
       expect(w.events('perfectDodge')).toHaveLength(1);
       idle(w, 2);
       w.clear();
-      press(w, 'attack', 0.25);
+      press(w, 'attack', 0.35);
       const swipe = w.events('swipe')[0] as unknown as { dir: Vec3; rhythm?: string };
       expect(swipe.rhythm).toBe('riposte');
       return swipe.dir;

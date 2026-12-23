@@ -260,6 +260,8 @@ interface PlungeAction {
   yaw: number;
   /** The motor has left the ground since the plunge began (stepping off a ledge takes a few steps). */
   airborne: boolean;
+  /** Target became protected mid-plunge (standsBy / battle edge): stop horizontal homing and fall straight down. */
+  untracked?: boolean;
   /** Estimated fall time to the target's head (anim progress 0 → STRIKE_PROGRESS over it, clamped until contact). */
   est: number;
   /** A2: started while PHASED — the prompt's rule (a phased player may assassinate an alerted light enemy) holds at the
@@ -1397,6 +1399,7 @@ export class PlayerCombat implements PlayerCombatModule {
           this.action = null; // gone / dead / too long: abort (no event, no hit, invulnerability ends this step)
           return false;
         }
+        if (hitCrossesEdge(ctx, t, self.id) || standsBy(ctx.physics, t)) a.untracked = true;
         const gap = motor.pos.y - t.bounds().max.y;
         if (motor.pos.y < t.pos.y - PLUNGE_BELOW) {
           this.action = null; // fell past it (or it was lifted away): no strike from below
@@ -1433,6 +1436,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The drop's phases: hang → dive (until the ground, water or the target's head) → landing recovery. */
   private advanceDrop(ctx: SimContext, self: PlayerActor, motor: MotorView, a: DropAction): void {
     a.phaseT += ctx.dt;
+    // As soon as the dive's target is protected by an unwon battle's edge, stop tracking it and keep heading down to a.to.
+    if (a.target && hitCrossesEdge(ctx, a.target, self.id)) a.target = null;
     if (a.phase === 'hang') {
       if (a.phaseT >= DROP.startup - EPS) {
         a.phase = 'dive';
@@ -2942,13 +2947,15 @@ export class PlayerCombat implements PlayerCombatModule {
     const chest = motor.center();
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
-    // Only a still-bodied, present auto pick is re-led. The unseen explicit lock keeps its frozen last-seen line.
-    const auto = th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
+    // Only a still-bodied, present, unprotected auto pick is re-led. If a battle edge now protects the pressed auto
+    // target, stop following it and throw straight where the player looks (never keeping the bent press line).
+    const edgeBlocked = !!th.target && hitCrossesEdge(ctx, th.target, self.id);
+    const auto = !edgeBlocked && th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
     const lockOwns = !!lt && (this.lockUnseen || !!this.throwLock(ctx));
-    let dir = lockOwns || auto ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
+    let dir = lockOwns || auto || edgeBlocked ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
     // T1.5 rule 3: an auto target is met by the re-led vector or the committed one, else counted; T1.5.1: a pressed
     // auto target lost at the release keeps the press's line (as before) and is counted too
-    if (!lockOwns && th.target && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
+    if (!lockOwns && th.target && !edgeBlocked && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -3233,11 +3240,12 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     const chest = motor.center();
     const t0 = c.target;
-    const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
-    let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
+    const edgeBlocked = !!t0 && hitCrossesEdge(ctx, t0, self.id);
+    const seen = !edgeBlocked && !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
+    let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : edgeBlocked ? this.boltDir(ctx, chest, ctx.input, null) : c.dir;
     // T1.5 rule 3: the pressed target is met by the re-led vector or the committed one, else counted (never the lock's)
     // (T1.5.1: a pressed target lost at the release — vanished, dead, or out of sight — keeps the press's line, counted)
-    if (t0 && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, seen ? dir : null, c.dir);
+    if (t0 && !edgeBlocked && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, seen ? dir : null, c.dir);
     const spec = {
       ownerId: self.id,
       faction: self.faction,
@@ -3766,8 +3774,8 @@ export class PlayerCombat implements PlayerCombatModule {
         const t = a.target;
         const head = t.bounds().max.y;
         const remain = Math.max(MIN_IMPACT_TIME, (motor.pos.y - head) / COMBAT.assassinPlungeSpeed);
-        let vx = (t.pos.x - motor.pos.x) / remain;
-        let vz = (t.pos.z - motor.pos.z) / remain;
+        let vx = a.untracked ? 0 : (t.pos.x - motor.pos.x) / remain;
+        let vz = a.untracked ? 0 : (t.pos.z - motor.pos.z) / remain;
         const sp = Math.hypot(vx, vz);
         if (sp > PLUNGE_MAX_XZ) {
           vx *= PLUNGE_MAX_XZ / sp;
