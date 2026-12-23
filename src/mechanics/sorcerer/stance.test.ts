@@ -536,3 +536,38 @@ it('a player who sprints a wide circle round his post and throws: how often does
     console.log(`[circle] sprints round his post ${radius} m from it and throws, 4 fights of 40 s at most: ${spells} spells in ${secs.toFixed(0)} s, struck by ${hits} shurikens, he fell in ${fell}, ${hearts} hearts lost`);
   }
 });
+
+// (a print, not a bar: the lead asks whether a swimmer reaches him)
+it('(measured) over deep water: does a jump out of it bring the sword to him, and does he cast at the swimmer?', () => {
+  const wet = (z: number) => Math.abs(z) < 20;
+  const level = () => flat({ height: (_x, z) => (wet(z) ? -3 : 0), extra: { rivers: [{ points: [{ x: -80, y: 0 }, { x: 80, y: 0 }], widths: [40, 40], surfaceY: [-0.2, -0.2], flow: 0 }] as never } });
+  let [spells, hearts, swords, jumps, near, shurikens, n, swam] = [0, 0, 0, 0, 0, 0, 0, 0];
+  for (let k = 0; k < 6; k++) {
+    const w = arena([spawn(301 + k, at(0, 0, 22), Math.PI)], at(k - 3, -0.2, 8), { level: level(), yaw: 0, maxHp: 500 });
+    w.step();
+    w.alertAll();
+    const s = w.sorcerers[0];
+    let [jumped, swung, thrown] = [-9, -9, -9];
+    w.run(40, (t) => {
+      const d = gap(w);
+      const press: Action[] = [];
+      if (d < 4 && t - jumped > 0.9) (jumped = t), jumps++, press.push('jump');
+      else if (d < 2.6 && t - swung > 0.25) (swung = t), press.push('attack');
+      else if (d > 6 && t - thrown > 1) (thrown = t), press.push('throw');
+      return facing(w, d > 1 ? ['forward', 'jump'] : ['jump'], press);
+    }, () => {
+      s.health.hp = s.health.max;
+      n++;
+      if (gap(w) < 3) near++;
+      if (wet(w.player.pos.z)) swam++;
+      return false;
+    });
+    spells += casts(w);
+    hearts += w.events('playerDamaged').length;
+    const hits = w.events('hit', (e) => e.targetId === s.id);
+    swords += hits.filter((e) => SWORD.has(e.p.kind as string)).length;
+    shurikens += hits.filter((e) => e.p.kind === 'shuriken').length;
+  }
+  console.log(`[water] a player in water 3 m deep, 6 x 40 s, in it or over it ${pct(swam, n)} of the time, within 3 m of him ${pct(near, n)}: ${jumps} jumps, the sword met him ${swords} times, shurikens ${shurikens}; ${spells} spells, ${hearts} hearts lost`);
+  expect(swam / n).toBeGreaterThan(0.5);
+});

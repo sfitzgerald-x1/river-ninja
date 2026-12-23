@@ -10,7 +10,9 @@
 //     dashes out from under a player who stays near him → THE WARNING, 1.2 s, backing off from who comes on → the spell leaves him → …
 //     (The user: "sorcerors now stay at too far of a distance to attack, that needs to change". SORCERER.close = false is the way he
 //     moved before: 15–18 m away, backing off faster than the player runs, darting away whenever he gets near, no opening)
-//   A LIGHT blow or a shuriken sets the charge back a little, together by 1.2 s at most, so that a spell always comes; a blow WITH WEIGHT
+//   A LIGHT blow or a shuriken sets the charge back a little, together by 1.2 s at most: light blows alone never stop a warning that runs.
+//     (Between his opening and his warning, hits less than 0.55 s apart do keep the warning from beginning: with a hand of 7 he falls
+//     without a spell in 3 fights of 40; the lead leaves it so.) A blow WITH WEIGHT
 //     (a drop attack, Ink Fire) breaks it: he is thrown about, dashes away and begins from nothing. He never lands until he is killed: then
 //     he falls out of the sky.
 //   With EnemySpawn.fightAt he WAITS in one place (it may hang in the air, above a roof) and FIGHTS over another: roused he glides
@@ -81,6 +83,7 @@ export const SORCERER_AI = {
   crumb: 1.5, // m between the points of the way he came, kept so that he can always fly home
   answerFor: 3, // s: a player who struck him from a shrine may be answered once
   risen: 0.1, // m short of his height: near enough to be up again after an opening
+  waits: 0.6, // s at most by which a spell that was set back waits for a mate's blow promised for the same moment
   settled: 0.5, // s: the last of a charge, in which his height over the ground is kept: the place a spell comes from must not shift
 } as const;
 
@@ -160,6 +163,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private stillLeft = 0;
   /** s this charge has been set back by light blows and shurikens */
   private setBack = 0;
+  /** when the spell he charges is booked to land, with his mates */
+  private booked: { from: number; to: number } | null = null;
   /** what `restLeft` began at: the staff's charge is what is gone of it, and then the warning */
   private restFrom = 0;
   private trail: Vec3[] = [];
@@ -428,6 +433,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.squad?.release(this.id);
   }
   private releaseLanding(): void {
+    this.booked = null;
     if (!this.squad) return;
     this.squad.releaseInterval(`sorcerer:${this.id}`);
     this.squad.releaseInterval(`sorcerer:${this.id}:late`);
@@ -659,15 +665,34 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (this.actT > left) return;
       this.setBack += this.actT;
       this.fire.dropRing(ctx);
-      this.fire.warnRing(ctx, ring.centre, SORCERER.charge);
-      this.actT = 0;
+      this.actT = -this.rebook(ctx, this.actT);
+      this.fire.warnRing(ctx, ring.centre, SORCERER.charge - this.actT);
       this.warnAgain(ctx);
       return;
     }
     const back = Math.min(by, left, this.actT);
+    if (back <= 0) return;
     this.setBack += back;
-    this.actT -= back;
-    if (back > 0) this.warnAgain(ctx);
+    this.actT -= back + this.rebook(ctx, back);
+    this.warnAgain(ctx);
+  }
+  /** His spell comes `by` s later: the time booked for it with his mates goes along (they struck at the moment his ring closed). If one of them
+   *  has a blow promised for then, his waits for it: returns by how much more (s). */
+  private rebook(ctx: SimContext, by: number): number {
+    const b = this.booked;
+    const sq = this.squad;
+    if (!b || !sq) return 0;
+    const free = (x: number): boolean => {
+      for (let t = b.from + by + x; t < b.to + by + x + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, b.to + by + x), ctx.time)) return false;
+      return true;
+    };
+    let more = 0;
+    while (more < SORCERER_AI.waits && !free(more)) more += 0.1;
+    if (!free(more)) more = 0;
+    this.booked = { from: b.from + by + more, to: b.to + by + more };
+    shotBookFor(sq).reserve(this.id, this.booked.from, this.booked.to);
+    sq.reserveInterval(`sorcerer:${this.id}`, this.id, this.booked.from, this.booked.to, ctx.time);
+    return more;
   }
   /** The warning lasts until the spell leaves him, set back or not: told anew with what is left of it (its sign went out up to 1.2 s early, and
    *  who rolled at it rolled too soon). */
@@ -847,6 +872,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private release(ctx: SimContext): void {
     const p = ctx.player;
     const spell = this.spell;
+    this.booked = null; // (it leaves him: from here on nothing moves it)
     if (spell === 'ring' && this.fire.ring) {
       this.fire.light(ctx);
       this.stats.casts.ring++;
@@ -932,6 +958,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.slotTo = p.id;
     book.reserve(this.id, win.from, win.to);
     sq.reserveInterval(`sorcerer:${this.id}`, this.id, win.from, win.to, ctx.time);
+    this.booked = { ...win };
     this.spell = pick.spell;
     this.castAt = { ...(pick.ground ?? P) };
     this.act = 'charge';

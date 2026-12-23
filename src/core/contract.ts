@@ -45,9 +45,10 @@ export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | '
 // 'lieutenant' — the bandits' leader, first gatekeeper of the sakura maze, met with two bandits. One warned wide swing to
 //                read, and between attacks a RAISED GUARD (view().guard) that light swings bounce off and one heavy
 //                stroke breaks: he teaches the key the ronin after him requires.
-// 'sorcerer' — a robed fire caster (user, 2026-12-22): takes off when he notices the player, flies for the whole fight, keeps
-//              his distance and casts a small fan or ring of fire. Light, no melee, out of the sword's reach: beaten with
-//              thrown weapons, which break his casts. Placed only after the Bandit King.
+// 'sorcerer' — a robed fire caster (user, 2026-12-22 and 23): takes off when he notices the player, hangs 3 m up at one height for the
+//              whole fight, 8 to 12 m away, where an ordinary jump brings the sword to him. After every spell he hangs still and charges
+//              his staff for the next: a fan of three bolts, or a closing ring for a player who does not see him. A light blow or a
+//              shuriken sets the charge back a little; only a blow with weight (a drop attack, Ink Fire) breaks it. Six shurikens fell him.
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
@@ -1281,7 +1282,9 @@ export interface CharacterView {
    *  present. Absent = not enraged. */
   enragedT?: number;
   /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
-   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
+   *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
+   *  the warning itself is `telegraph`, the last 1.2 s of it. */
   castPattern?: 'bolts' | 'line' | 'fan' | 'ring';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */

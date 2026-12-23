@@ -74,7 +74,7 @@ export const CLOSE = {
   // THE STAFF. The user: "He shouldnt sink down, he should charge his staff". From one spell to the next he charges it, SORCERER.rest and
   // then SORCERER.charge (the warning) long, at one height. still: s after a spell that he hangs still, whatever comes: the player's opening.
   // Then he may move, and what the staff holds stays. A light blow or a shuriken sets the charge back (s), together never more than `most`
-  // in one charge, so that a spell always comes; a heavy stroke or Ink Fire breaks it, and he begins from nothing
+  // in one charge, so that they alone never stop a warning that runs; a heavy stroke or Ink Fire breaks it, and he begins from nothing
   staff: { still: 1.9, light: 0.6, shuriken: 0.3, most: 1.2 },
   // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), free after each opening and else once in `every` s; when it is not free he sinks to him, as after a spell, instead of hanging over his head out of reach
   leave: { within: 4, after: 0.15, late: 0.5, reach: 9, speed: 18, every: 5 },

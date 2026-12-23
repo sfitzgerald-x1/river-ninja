@@ -299,3 +299,33 @@ it('a charge that is called off leaves nothing of what set it back: the next can
   q.breakOff(w.ctx());
   expect(q.setBack).toBe(0);
 });
+
+it('a ring or a fan set back by a light blow takes its booked time with his mates along: none of them may strike as it lands', () => {
+  const HER = 999;
+  type Sq = { canSlash(id: number, at: number, now?: number): boolean; reserveInterval(key: string, id: number, from: number, to: number, now?: number): void };
+  for (const spell of ['ring', 'fan'] as const) for (const promised of [false, true]) {
+    const w = meet(10, 0.7, 301);
+    const s = w.sorcerers[0];
+    const q = s as unknown as { squad: Sq; fire: { ring: { litAt: number | null } | null } };
+    // (the ring for a player who looks away from him)
+    const look = () => (spell === 'fan' ? facing(w) : scriptedInput([], [], [], Math.atan2(w.player.pos.x - s.pos.x, w.player.pos.z - s.pos.z)));
+    const got = w.run(30, look, () => s.debug().act === 'charge' && s.debug().spell === spell && s.debug().actT > 0.8);
+    expect(got).toBe(true);
+    const was = w.sim.time + SORCERER.charge - s.debug().actT;
+    const later = was + (spell === 'ring' ? s.debug().actT : CLOSE.staff.light);
+    const lands = (t: number) => (spell === 'ring' ? t + SORCERER.ring.closeTime / 2 : t + CLOSE.flight);
+    expect(q.squad.canSlash(HER, lands(was), w.sim.time)).toBe(false);
+    if (promised) q.squad.reserveInterval('hers', HER, lands(later), lands(later), w.sim.time);
+    s.receiveHit(makeHit(w.player, s, { kind: 'swipe', damage: 2, knockback: 0, heavy: false }), w.ctx());
+    const now = w.sim.time + SORCERER.charge - s.debug().actT;
+    console.log(`[staff] a ${spell} set back${promised ? ', a mate\'s blow promised for its new moment' : ''}: it comes ${(now - was).toFixed(2)} s later`);
+    if (promised) expect(now).toBeGreaterThan(later + 0.05);
+    else expect(Math.abs(now - later)).toBeLessThan(0.02);
+    expect(q.squad.canSlash(HER + 1, lands(now), w.sim.time)).toBe(false);
+    if (spell === 'fan') expect(q.squad.canSlash(HER + 1, lands(was) - 0.3, w.sim.time)).toBe(true);
+    const n = casts(w);
+    w.run(3, look, () => casts(w) > n);
+    expect(casts(w)).toBe(n + 1);
+    expect(Math.abs(w.sim.time - now)).toBeLessThan(0.05);
+  }
+});
