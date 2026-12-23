@@ -51,6 +51,9 @@ it('Sol’s approach on five shapes of the fill', { timeout: 7_200_000 }, () => 
     };
     const sol = CHAINS.map((_, c) => hang({ x: (E.min.x + E.max.x) / 2, y: top + 0.02, z: 915.4 }, Math.PI / 2 - 0.9, c));
     console.log(`SOL ${name}: Sol's start and yaw, ticks hanging by chain 1 … ${CHAINS.length}: ${sol.map((r) => r.most).join(' ')}; the longest at ${at(sol.reduce((a, b) => (b.most > a.most ? b : a)).where ?? { x: 0, y: 0, z: 0 })}`);
+    // (for movement: the ground under his middle and the four corners of his footprint, 0.315 m out, where Sol's chains hang longest)
+    const foot = (q) => [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([i, j]) => sim.physics.terrainHeight(q.x + i * 0.315, q.z + j * 0.315).toFixed(2)).join(' ');
+    for (const [c, r] of sol.entries()) if (r.most > 30) console.log(`SOL ${name}: chain ${c + 1} hangs ${r.most} ticks at (${r.where.x.toFixed(3)}, ${r.where.y.toFixed(3)}, ${r.where.z.toFixed(3)}); ground under middle, -x-z, +x-z, -x+z, +x+z: ${foot(r.where)}`);
     const all = [];
     let tries = 0;
     for (const [side, B] of [['west', W], ['east', E]]) for (let z = B.max.z - 8; z <= B.max.z - 0.1; z += 0.4) for (let c = 0; c < CHAINS.length; c++) for (let d = 0; d < 24; d++) {
