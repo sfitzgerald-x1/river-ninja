@@ -14,8 +14,9 @@ export function stemSurface(template: BufferGeometry, stem: Stem) {
       const z = stem.profile===1 ? straight.getY(i) : stem.profile===2 ? forks.getY(i) : forks.getW(i);
       let y = position.getY(i);
       if (y>0 && y<=1) {
-        const h = straight.getZ(i), shoulder = stem.soil+TRUNK_COLUMN_HEIGHT/height;
-        y = h>=0 ? stem.soil+h/height : shoulder-h*(1-shoulder);
+        const lift=stem.sightline ? .7 : 0;
+        const h = straight.getZ(i), shoulder = stem.soil+(TRUNK_COLUMN_HEIGHT+lift)/height;
+        y = h>=0 ? stem.soil+(h>=1.5 ? h+lift : h)/height : shoulder-h*(1-shoulder);
       }
       position.setXYZ(i,x,y,z);
     }

@@ -156,7 +156,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 local.xz=stroke;
                 if(position.y>0. && position.y<=1.) {
                   float soil=instanceColor.b, height=instanceMatrix[1].y;
-                  local.y=straight.z>=0. ? soil+straight.z/height : mix(soil+${TRUNK_COLUMN_HEIGHT.toFixed(3)}/height,1.,-straight.z);
+                  // Lift the full-width ring from 1.5 to 2.2 m on sightline
+                  // cherries only. Leave the root flare and fork pinned.
+                  float lift=soil<0. ? .7 : 0.;
+                  if(soil<0.) soil=-1.-soil;
+                  local.y=straight.z>=0. ? soil+(straight.z+step(1.5,straight.z)*lift)/height : mix(soil+(${TRUNK_COLUMN_HEIGHT.toFixed(3)}+lift)/height,1.,-straight.z);
                 }
               }
               if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
