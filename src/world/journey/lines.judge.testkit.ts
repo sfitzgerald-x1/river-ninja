@@ -252,3 +252,24 @@ export function chase(on: boolean): void {
     for (const id of [2108, 2110, 2111, 2112]) { const e = seen[id]; if (e.length) console.log(`${tag} ${id} notices him in ${e.length} walks: at ${med(e.map((v) => v.t)).toFixed(1)} s, he is at z ${med(e.map((v) => v.z)).toFixed(0)}, ${med(e.map((v) => v.d)).toFixed(0)} m away`); }
   }
 }
+
+/** THE WALKS THAT DO NOT ARRIVE: which, where he stays, what stands round him and who is near. It only prints. */
+export function lostWalks(name: string): void {
+  GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = true;
+  const L = buildJourney(1), l = linesOf(NEW_OUT).find((q) => q.name === name)!;
+  for (let k = 1; k <= 100; k++) {
+    const steps: string[] = [];
+    let [next, ax, az, still, since] = [0, 0, 0, 0, 0];
+    let round = '';
+    const q = run(L, l.pts, k, 6, (t, p, to, sim, leg) => {
+      if (Math.hypot(p.x - ax, p.z - az) > 3) [ax, az, since] = [p.x, p.z, t];
+      if (t - since > still) {
+        still = t - since;
+        round = `within 3 m of (${ax.toFixed(1)}, ${az.toFixed(1)}) from ${since.toFixed(1)} s for ${still.toFixed(1)} s, next point (${to[0].toFixed(1)}, ${to[1].toFixed(1)}); solids: ${sim.physics.querySolids({ min: { x: ax - 3, y: p.y + 0.3, z: az - 3 }, max: { x: ax + 3, y: p.y + 1.6, z: az + 3 } }).map((o) => `${o.tag ?? o.material} #${o.id} x ${o.box.min.x.toFixed(2)}..${o.box.max.x.toFixed(2)} z ${o.box.min.z.toFixed(2)}..${o.box.max.z.toFixed(2)}`).join(', ')}; actors within 4 m: ${sim.actors.filter((a) => Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < 4 && Math.hypot(a.pos.x - p.x, a.pos.z - p.z) > 0.01).map((a) => a.id).join(' ') || 'none'}`;
+      }
+      if (t >= next && steps.length < 90) { next = t + (still > 3 ? 0.25 : 2); steps.push(`${t.toFixed(1)}:(${p.x.toFixed(2)},${p.y.toFixed(1)},${p.z.toFixed(2)})${leg > 0 ? ' aside' : ''}`); }
+    });
+    if (still > 4 || (!q.arrived && !q.died)) console.log(`LOST ${name} walk ${k}: ${q.arrived ? 'arrived' : q.died ? 'died' : 'NOT THERE'} after ${q.secs.toFixed(1)} s, lost ${q.lost}, stepped aside ${q.asides} times; longest stay ${round}`);
+    if (!q.arrived && !q.died) console.log(`LOST ${name} walk ${k} STEPS: ${steps.join(' ')}`);
+  }
+}
