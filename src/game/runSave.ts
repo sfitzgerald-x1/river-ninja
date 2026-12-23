@@ -78,6 +78,8 @@ export interface RunSave {
   finds?: number[];
   /** The shurikens this run began with (finds.ts). Absent = an old run (OLD_RUN_SHURIKENS). */
   startShurikens?: number;
+  /** The hearts he had from kills: the least this run ever has (hearts.ts). Absent = by its counted kills. */
+  hearts?: number;
 }
 
 const shapes = new WeakMap<Level['terrain'], string>();
@@ -177,6 +179,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const crossed = nums(o.crossed); // optional: missing or damaged = none, never a reason to lose the run
   const finds = nums(o.finds); // optional: missing or damaged = none, never a reason to lose the run
   const start = fin(o.startShurikens) && Number.isInteger(o.startShurikens) && o.startShurikens > 0 ? o.startShurikens : null; // (else an old run)
+  const hearts = fin(o.hearts) && Number.isInteger(o.hearts) && o.hearts > 0 ? o.hearts : null; // (else by its counted kills)
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
@@ -215,6 +218,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     ...(fin(o.edition) ? { edition: o.edition } : {}),
     ...(finds ? { finds } : {}),
     ...(start !== null ? { startShurikens: start } : {}),
+    ...(hearts !== null ? { hearts } : {}),
   };
 }
 

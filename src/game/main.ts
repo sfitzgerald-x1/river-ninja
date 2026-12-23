@@ -229,11 +229,11 @@ function playAgain(newrun = '1'): void {
   location.assign(`${location.pathname}?${q}${location.hash}`);
 }
 document.body.appendChild(againBtn);
-// kill-earned heart pips (user: start 4, +1 at 10 / 25 / 60 unique kills, 7 at most): the count is the run's unique kills
-// (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
-// `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
-const hearts = new HeartTracker(PLAYER.hearts);
-// ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned, all of them full
+// his hearts (hearts.ts): four, and more from kills or from each mini-boss he has beaten, as its two switches say; a saved run keeps what
+// kills had given it. Kills are the run's unique ones (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor
+// never counts). The RunTracker's own `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
+const hearts = HeartTracker.of(PLAYER.hearts, saved, () => powers.count);
+// ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned (none with KILLS_GIVE_HEARTS off), full
 const priorKills = debugStart ? Math.max(0, Math.floor(Number(params.get('kills'))) || 0) : 0;
 sim.events.on('hit', (e) => {
   if (!e.killed || e.attackerId !== player.id) return;
@@ -504,6 +504,7 @@ function buildSave(): RunSave {
     killed: [...point.killed],
     counted: r.counted,
     spent: [...point.spent],
+    ...hearts.saved(),
     ...(barred ? { opened: [...point.opened] } : {}),
     ...(keepers.reachedIds().length ? { reached: keepers.reachedIds() } : {}),
     savedAt: 0,
@@ -859,7 +860,9 @@ const loop = new Loop({
       saveDue = true; // hidden shurikens: saved in this very step
       if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
     }
-    powers.step(player, () => sim.context(si, FIXED_DT * scale)); // a mini-boss fell this step: his ability + full hearts
+    const heart = hearts.grown(run.uniqueKills + priorKills); // a mini-boss fell this step: one heart more, if they give any, …
+    if (heart) sim.events.emit('maxHealthUp', heart);
+    powers.step(player, () => sim.context(si, FIXED_DT * scale)); // … then his ability + full hearts, the new one among them
     run.step(FIXED_DT * scale);
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();

@@ -927,3 +927,12 @@ describe('run save: level shape', () => {
     expect(parseSave(JSON.stringify({ ...base, shape: 42 }), { level: 'journey', seed: 1 })!.shape).toBeUndefined();
   });
 });
+
+describe('run save: the hearts from kills', () => {
+  const save = (o: object) => parseSave(JSON.stringify({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 5, kills: 2, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [7], spent: [], savedAt: 0, ...o }), { level: 'journey', seed: 1 })!;
+  it('survive a reload; missing or damaged = not said, and the run still loads', () => {
+    expect(parseSave(serializeSave(save({ hearts: 6 })), { level: 'journey', seed: 1 })!.hearts).toBe(6);
+    expect(save({})).not.toHaveProperty('hearts');
+    for (const hearts of [0, -1, 5.5, 'x', [6], null]) expect([save({ hearts }).hearts, save({ hearts }).counted]).toEqual([undefined, [7]]);
+  });
+});
