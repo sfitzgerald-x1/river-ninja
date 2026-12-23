@@ -4,7 +4,8 @@ import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { riverSegmentsBuffer, riverSegmentsNear, waterAtNear, type RiverSegments } from '../bandit/common';
+import { riverSegmentsBuffer, riverSegmentsNear } from '../bandit/common';
+import { waterAtNear, type RiverSegments } from '../shared/water';
 
 export const MARK = {
   /** m over a floor: a bolt that flies no higher touches who stands there (his height and its own radius) */
