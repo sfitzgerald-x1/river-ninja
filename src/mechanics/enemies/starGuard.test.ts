@@ -15,6 +15,7 @@ import { SharedTurn } from '../shared/turn';
 import { COMBAT, NINJA, STAR } from '../shared/tuning';
 import type { NinjaActor } from './index';
 import { squadFor } from './squad';
+import { starFree } from './starRed';
 import { playerReach, TACTICS } from './tactics';
 import { flatLevel as landLevel } from './testkit';
 
@@ -89,7 +90,10 @@ const starHits = (w: Arena, a: NinjaActor) => w.events('hit', (p) => p.targetId 
 const sparks = (w: Arena, a: NinjaActor) => w.events('deflect', (p) => p.targetId === a.id && p.kind === 'shuriken' && p.guard === true);
 /** A star given to him now, thrown from `from` (default: the player's chest). */
 function star(w: Arena, a: NinjaActor, from: Vec3 = w.player.motor.center()): HitResultEx {
-  return deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'shuriken', damage: ONE, knockback: 2.5, lift: 0.2, poiseDamage: COMBAT.shurikenPoise, from }), thrownFrom: { ...from } });
+  const before = action(a);
+  const r = deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'shuriken', damage: ONE, knockback: 2.5, lift: 0.2, poiseDamage: COMBAT.shurikenPoise, from }), thrownFrom: { ...from } });
+  if (warns(before) && evades(a)) TALLY.cancelled++; // (given between two steps: step() cannot see it)
+  return r;
 }
 const cut = (w: Arena, a: NinjaActor, damage = 1): HitResultEx => deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage, knockback: 3 }));
 /** On guard from now, as after a star. */
@@ -109,6 +113,8 @@ const across = (from: Vec3, p0: Vec3, p: Vec3): number => {
 };
 
 // ---------------------------------------------------------------- spam
+/** What rule 4 calls busy: his own attack, and what the sword did to him. */
+const OWN_DOING = new Set(['windup', 'strike', 'recover', 'throwWindup', 'throwRelease', 'stagger', 'down', 'getUp', 'launched']);
 /** `n` stars as fast as the game lets him, beginning at moment `k`. */
 function spam(n: number, d: number, k: number, unaware = false) {
   const w = arena([bladeSpawn(6000 + k, at(0, 0, d), unaware ? 0 : PI)], at(0, 0, 0)), a = w.blades[0];
@@ -119,7 +125,8 @@ function spam(n: number, d: number, k: number, unaware = false) {
   const free: boolean[] = [];
   const real = a.receiveHit.bind(a);
   a.receiveHit = (hit, ctx) => {
-    if (hit.kind === 'shuriken') free.push(!a.starBusy(ctx));
+    // (by the rule's own list, not by starBusy, which is what is tested here)
+    if (hit.kind === 'shuriken') free.push(!OWN_DOING.has(action(a)));
     return real(hit, ctx);
   };
   let seen = 0, unseen = 0;
@@ -145,7 +152,18 @@ function spam(n: number, d: number, k: number, unaware = false) {
 }
 
 describe('spam', () => {
-  // GUARDS: the class takes the rule at all (starGuard / starBusy / evadeStar), and his flinch is not busy (starRed.ts FREE without 'hurt': two land).
+  // GUARDS: his flinch is not busy (starRed.ts FREE without 'hurt'). The game's own throws are 0.3 s apart and hardly ever meet it, so it is asked here
+  it('a star in the flinch of the one before is evaded', T, () => {
+    for (const k of twenty) {
+      const { w, a } = alerted(6040 + k, 10);
+      pass(w, k * FIXED_DT);
+      expect(star(w, a).applied).toBe(true);
+      pass(w, 0.1);
+      expect(action(a), 'the premise').toBe('hurt');
+      expect(star(w, a), `red ${k}`).toMatchObject({ applied: false, deflected: true });
+    }
+  });
+  // GUARDS: the class takes the rule at all (starGuard / starBusy / evadeStar)
   for (const unaware of [false, true])
     it(`${unaware ? "from hiding: two stars' worth" : "alert: one star's worth"}, with 3 and with 7, at 10 and 20 m; each evaded star sparks and shows`, T, () => {
       const want = unaware ? ONE * COMBAT.shurikenSneakMul : ONE;
@@ -156,6 +174,7 @@ describe('spam', () => {
         // (the most it can be from hiding, on one rising from his ambush: the double and two more, 16 + 8 + 8 = 32 of his 40)
         expect(runs.filter((r) => r.lives).length, `${n} at ${d} m: he lives`).toBe(20);
         expect(right, `${n} at ${d} m`).toBeGreaterThanOrEqual(19);
+        expect(runs.reduce((s, r) => s + r.open, 0), 'none is booked as an opening of his: he waits the volley out').toBe(0);
         // GUARDS: the pose set in beginEvasion on the very step, view().starEvade, and the event
         expect(runs.reduce((s, r) => s + r.evaded, 0)).toBeGreaterThan(0);
         for (const r of runs) expect([r.sparks, r.unseen], 'sparks = evaded, none unseen').toEqual([r.evaded, 0]);
@@ -189,6 +208,19 @@ describe('busy, he is hit', () => {
       say(`into his ${what}: ${rows.filter((r) => r.applied).length} of 20 land`);
       for (const r of rows) expect(r).toEqual({ found: what, applied: true });
     });
+  // GUARDS: starRed.ts FREE holds these five and nothing else, and starBusy's line about the air
+  it('every other action of his is busy; thrown into the air or in the air by himself, a star lands', () => {
+    for (const s of ['none', 'hurt', 'backstep', 'starRoll', 'starParry']) expect(starFree(s), s).toBe(true);
+    for (const s of [...OWN_DOING, 'climbJump', 'climb', 'hang', 'mantle', 'hop', 'dropOut', 'fall', 'standUp']) expect(starFree(s), s).toBe(false);
+    for (const lift of [3, 0]) {
+      const { w, a } = alerted(6190 + lift, 10);
+      a.pos.y += 2.5;
+      Object.assign(a, { grounded: false });
+      a.vel.y = lift;
+      guard(w, a);
+      expect(star(w, a).applied, `2.5 m up, ${lift} m/s`).toBe(true);
+    }
+  });
   // GUARDS: that a cut reaches the shared part's clock (swordAt), and that nothing of the red's own answers in its stead
   it('0.1 to 0.5 s after a cut it lands, 20 of 20; after 0.7 s it is evaded', T, () => {
     const after = (steps: number, id: number): HitResultEx => {
@@ -233,6 +265,8 @@ describe('what pays', () => {
       star(w, a, { x: a.pos.x, y: 1, z: a.pos.z - d });
       expect(action(a)).toBe(d > STAR.near ? 'starRoll' : 'starParry');
       pass(w, 0.1);
+      // (he shrugs this cut off, no flinch and no hop-back: only receiveHit's own line ends the evasion)
+      Object.assign(a, { flinchImmunity: 0.5, backstepCd: 9 });
       expect(cut(w, a, 10)).toMatchObject({ applied: true, damage: 10 });
       expect(evades(a)).toBe(false);
       expect(a.view().starEvade).toBeUndefined();
@@ -342,12 +376,25 @@ describe('he moves', () => {
     expect(star(w, a, { x: 12, y: 1, z: a.pos.z })).toMatchObject({ applied: false, deflected: true });
     expect(a.hp()).toBe(hp);
     expect(sq.lastHurt, 'noteHurt').toBe(hurt);
-    expect((a as unknown as { guardHurtAt: number }).guardHurtAt).toBe(-Infinity);
-    expect(a.debug().lastKnown).not.toBeNull();
+    // (that he is told at all: he knew the player at x = 0, and now he looks toward the side it came from. A guard with a box: starVolley.test.ts)
+    expect(a.debug().lastKnown!.x, 'toward x = 12').toBeGreaterThan(1);
     w.sim.events.emit('playerRespawn', { pos: at(0, 0, 0) });
     step(w);
     expect(evades(a), 'his respawn ends it').toBe(false);
     expect(a.view().starEvade).toBeUndefined();
+    expect(star(w, a).applied, 'and the first star after it lands').toBe(true);
+  });
+  // GUARDS: clearStars in die() and retire()
+  it('his death and `retire` leave nothing of it', () => {
+    for (const end of ['death', 'retire'] as const) {
+      const { w, a } = alerted(6440, 20);
+      guard(w, a);
+      star(w, a);
+      expect(evades(a)).toBe(true);
+      if (end === 'death') cut(w, a, 999);
+      else a.retire(w.ctx());
+      expect([evades(a), a.starGuard.until, a.view().starEvade], end).toEqual([false, -Infinity, undefined]);
+    }
   });
 });
 
@@ -375,7 +422,8 @@ function allRound(w: Arena, home: Vec3, d: number, wrong: (a: NinjaActor, p0: Ve
       out.turned++; // (thrown across a battle's edge)
       continue;
     }
-    if (action(a) === 'starRoll') out.roll++;
+    const len = action(a) === 'starRoll' ? (a as unknown as { starRoll: { len: number } }).starRoll.len : 0;
+    if (len > 0) out.roll++;
     else out.parry++;
     for (let s = 0; s < 40 && evades(a); s++) {
       step(w);
@@ -383,6 +431,9 @@ function allRound(w: Arena, home: Vec3, d: number, wrong: (a: NinjaActor, p0: Ve
       if (bad) out.bad.push(name + bad);
       if (!w.sim.physics.isFree(bodyBox({ pos: { x: p.x, y: p.y + 0.1, z: p.z }, radius: R * 0.95, height: H - 0.2 }))) out.bad.push(`${name}in a solid`);
     }
+    // (a way that was judged free is gone to its end: he does not roll against a wall, an edge or a mate. Down a slope he may stop up to 0.15 m short: the
+    // way is judged from the middle of his footprint, the steps from its highest corner)
+    if (distXZ(a.pos, p0) < len - 0.15) out.bad.push(`star ${k}: ${distXZ(a.pos, p0).toFixed(2)} of ${len.toFixed(2)} m`);
   }
   return out;
 }
@@ -408,6 +459,8 @@ describe('where he may not go', () => {
   });
   // GUARDS: the water in starPlace
   // (his feet as they rest there, on the highest corner of his footprint: put any deeper he stands in the hill, and no way is free)
+  // (the other four lie along the fall line: steeper than about 11 degrees up or 15 down there is no room for 2 m, and he answers in place at any
+  // distance. The Lead's rule 6 as written, 43fe911d: no fault)
   it('on a hillside of 20 degrees he rolls as well', T, () => {
     const k = Math.tan((20 * PI) / 180), y = 0.9 * R * k + 0.005;
     const w = arena([bladeSpawn(6511, at(0, y, 0), 0)], at(0, 0, -40), { level: landLevel([], [], (_x, z) => z * k) });
@@ -495,14 +548,15 @@ describe('the others', () => {
     while (evades(a)) step(w);
     return { before, after: t.current() === a.id ? Infinity : t.waited(a.id, w.sim.time) };
   };
-  // GUARDS: the evasion's length against TURN.lapse (0.5 s)
+  // GUARDS: keep in the evasion, once it is longer than TURN.lapse (0.5 s); at today's lengths he would keep his place without it
   it('a star evaded does not cost him his place in the queue', T, () => {
+    expect(Math.max(TACTICS.starRollTime, TACTICS.starParryTime), 'no evasion is longer than the rule allows').toBeLessThanOrEqual(STAR.evade);
     const rows = [0, 1, 2, 3, 4, 5].map((s) => waits(s, false)).filter((r) => r !== null);
     say(`waited before and after an evaded star: ${rows.map((r) => `${r.before.toFixed(2)} ${r.after.toFixed(2)}`).join(', ')}`);
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(r.after).toBeGreaterThan(r.before);
   });
-  // GUARDS: SharedTurn.keep, in the flinch and in the evasion
+  // GUARDS: SharedTurn.keep, in the flinch and in the evasion together (either alone is enough)
   it('nor do a star that lands, its flinch and the evasion after it', T, () => {
     const rows = [0, 1, 2, 3, 4, 5].map((s) => waits(s, true)).filter((r) => r !== null);
     expect(rows.length).toBeGreaterThan(0);
@@ -535,7 +589,8 @@ describe('the others', () => {
     expect(sum(on)).toBeGreaterThanOrEqual(0.95 * sum(off));
   });
 
-  // GUARDS: every new line in ninja.ts stands behind a null or a state test
+  // GUARDS: that the shared hook does nothing without a star. (Both runs use this ninja.ts: that it moves no red who is not thrown at is shown by the 330
+  // ordinary fights, compared with main line by line.)
   it('nobody throws: three reds over 20 s, cuts among them, step for step the same with the rule on and off', T, () => {
     const fight = () => {
       const w = arena([0, 1, 2].map((i) => bladeSpawn(6700 + i, at((i - 1) * 3, 0, 9), PI)), at(0, 0, 0)), steps: string[] = [];

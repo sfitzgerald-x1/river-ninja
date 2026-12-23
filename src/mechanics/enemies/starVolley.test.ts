@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { box3, distXZ, type Vec3 } from '../../core/math';
+import { box3, distXZ, yawOf, type Vec3 } from '../../core/math';
 import { arena, at, bladeSpawn, flatLevel, solid, type Arena } from '../archer/testkit';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { COMBAT, NINJA, STAR } from '../shared/tuning';
@@ -153,12 +153,21 @@ describe('what a star did to him is no opening for the next (the Lead, 4437e42c)
       expect(star(w, a), `star ${k + 2}`).toMatchObject({ applied: false, deflected: true });
     }
     expect(action(a), 'and it runs on').toBe('stagger');
-    const b = alerted(6721, 10);
-    b.a.starGuard.until = b.w.sim.time + STAR.guard;
-    cut(b.w, b.a, true);
-    pass(b.w, STAR.afterSword + 0.03); // (past the 0.5 s in which every star lands)
-    expect(action(b.a)).toBe('stagger');
-    expect(star(b.w, b.a).applied).toBe(true);
+    // (the second one was reeling from a star when the sword struck him: from then on it is the sword's doing)
+    for (const before of [false, true]) {
+      const b = alerted(before ? 6723 : 6721, 10);
+      b.a.starGuard.until = b.w.sim.time + STAR.guard;
+      if (before) {
+        b.a.starGuard.until = -Infinity;
+        star(b.w, b.a, undefined, { heavy: true });
+        pass(b.w, 0.1);
+        expect(action(b.a)).toBe('stagger');
+      }
+      cut(b.w, b.a, true);
+      pass(b.w, STAR.afterSword + 0.03); // (past the 0.5 s in which every star lands)
+      expect(action(b.a), 'the premise').toBe('stagger');
+      expect(star(b.w, b.a).applied, before ? 'star, sword, star' : 'sword, star').toBe(true);
+    }
   });
   it('knocked off a wall by one, he takes no other on his way down', T, () => {
     const { w, a } = alerted(6722, 10);
@@ -183,6 +192,35 @@ describe('what a star did to him is no opening for the next (the Lead, 4437e42c)
       }
       expect(hp - a.hp(), `${n} stars, one every ${every} s`).toBe(ONE * COMBAT.shurikenSneakMul + ONE);
       expect(a.alive()).toBe(true);
+    }
+  });
+  it('the same with the real player and real throws, at his own pace and in Berserk, 20 of 20', T, () => {
+    for (const berserk of [false, true]) for (const n of [3, 7]) {
+      const lost = Array.from({ length: 20 }, (_, k) => {
+        const w = arena([bladeSpawn(6780 + k, at(0, 0, 5 + k * 0.25), 0, { ambush: { at: at(40, 0, 40), radius: 3 } })], at(0, 0, 0)), a = w.blades[0], hp = a.hp();
+        if (berserk) w.kit.combat.grantAbility!('berserk');
+        w.kit.combat.setShurikenMax(n, false);
+        pass(w, 0.1);
+        const thrown = (): number => w.events('throw', (p) => p.ownerId === w.player.id).length;
+        const look = (pressed: Parameters<Arena['input']>[1]) => {
+          const c = w.player.motor.center(), v = { x: a.pos.x - c.x, y: a.pos.y + 1 - c.y, z: a.pos.z - c.z }, l = Math.hypot(v.x, v.y, v.z) || 1;
+          w.setCamera(yawOf(v));
+          const i = w.input([], pressed);
+          i.cameraPos = { ...c };
+          i.aimDir = { x: v.x / l, y: v.y / l, z: v.z / l };
+          return i;
+        };
+        w.step(look(berserk ? ['ability1'] : []));
+        for (let s = 0; s < steps(6) && thrown() < n; s++) w.step(look(['throw']));
+        for (let s = 0; s < steps(1); s++) w.step(look([]));
+        expect(thrown(), 'all were thrown').toBe(n);
+        expect(w.events('abilityUsed').length, 'Berserk').toBe(berserk ? 1 : 0);
+        expect(a.alive(), `red ${k}, ${n} stars${berserk ? ' in Berserk' : ''}: he lives`).toBe(true);
+        return hp - a.hp();
+      });
+      console.log(`[star volley] ambusher, ${n} real stars${berserk ? ' in Berserk' : ''}: lost ${lost.join(' ')}`);
+      expect(Math.max(...lost)).toBeLessThanOrEqual(ONE * COMBAT.shurikenSneakMul + ONE);
+      expect(Math.min(...lost), 'the first one hit him').toBeGreaterThanOrEqual(ONE * COMBAT.shurikenSneakMul);
     }
   });
 });
