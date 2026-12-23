@@ -4,6 +4,8 @@
 //   THE RIGHT BANK, from z 50 to the wall at z 147: it becomes a floor at 22 – 24 m between the river and the hill (the trail
 //   winds there), dug back to x −64 … −68 where the hill
 //   stands further east, with a level landing at the stone bridge's foot;
+//     THE CAMP before the gate (the user, 2026-12-23: "make it a proper camp outside the gate, and make the path more smooth, carve into the valley side"):
+//     there the floor is level at the bridge's foot height, back to x −72, and the hill rises from it in one face;
 //   SOUTH OF THE SOUTH WALL, z 44 – 84 (the wall's own row: it stands on the finished ground), x 22 – 78: the same foot comes down to 24 m and under.
 //   INSIDE, by the back wall's end (36, 157), x 40 – 78, z 122 – 150: the village's floor ran up the same kind of foot to 30.5 m, too close
 //   under the end of the wall (34.8). What stands over 23.6 comes down to 25.2 and under; the hill behind it, from 31.5 m on, stays, 6 m
@@ -32,6 +34,9 @@ export const RING_GROUND = {
   bank: { z0: 50, z1: 146, ease: 4, x0: -48, southOf: 62, southX0: -40, dig: (z: number) => (z < 66 || z > 130 ? -60 : -66 + 2 * Math.round(Math.sin(z / 9))), limit: -84 },
   /** the bridge's foot: level, `half` m each way */
   landing: { x: -61, z: 137.5, half: 3.5, ease: 3, y: 22.5 },
+  /** THE CAMP OUTSIDE THE GATE and the path past it: level at `y`, `rough` of bumps on top, from the river side of the path to the hill's new face (its foot at x0),
+   *  up to the right bank's wall (z 147) and one row under it, so that no wedge of the old slope is left at the wall's foot. Only ever lower */
+  camp: { x0: -72, x1: -54, z0: 118, z1: 148, ease: 8, y: 22.5, rough: 0.1 },
   /** south of the south wall */
   south: { z0: 44, z1: 84, ease: 4, x0: 14, limit: 92 },
   /** beside the village road (it comes in at (13, 78)) what is low enough already stays as it is: the road lies on it */
@@ -115,6 +120,18 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
       const i = at(x, z);
       if (w > 0 && Math.abs(H[i] - L.y) > 0.02) (H[i] += (L.y - H[i]) * w), (changed[i] = 1);
     }
+  const C = G.camp;
+  for (let z = C.z0 - C.ease + cs; z <= C.z1; z += cs) {
+    const w = Math.min(1, (z - (C.z0 - C.ease)) / C.ease);
+    // (on some seeds the bank's floor runs one cell further back already: level there too, or a low step is left before the rock)
+    let x0 = C.x0;
+    while (x0 - cs >= B.limit && H[at(x0 - cs, z)] < C.y + G.wall - 1) x0 -= cs;
+    for (let x = x0; x <= C.x1; x += cs) {
+      const i = at(x, z);
+      const y = C.y + C.rough * (0.5 + 0.5 * Math.sin(x * 0.9 + z * 0.4) * Math.sin(z * 0.7 - x * 0.3));
+      if (H[i] - y > 0.02) (H[i] += (y - H[i]) * w), (changed[i] = 1);
+    }
+  }
   return { changed, open };
 }
 
