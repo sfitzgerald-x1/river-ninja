@@ -1,4 +1,4 @@
-// THE TEMPLE COURT's GROUND (`TEMPLE_COURT_GROUND`, palaceGround.ts): off by default, and off again it leaves nothing behind; on, exactly its own points at
+// THE TEMPLE COURT's GROUND (`TEMPLE_COURT_GROUND`, palaceGround.ts): switched off again it leaves nothing behind; on, exactly its own points at
 // exactly its heights, what must stay stays, and the rock closes the court in the east. Seed 1; the long form 1 to 3.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
@@ -7,14 +7,14 @@ import { longForm } from './journey/mode';
 import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON, templeCourtHeight } from './palaceGround';
 
 const G = TEMPLE_COURT_GROUND;
-afterEach(() => void (TEMPLE_COURT_GROUND_ON.on = false));
+const SHIPPED = TEMPLE_COURT_GROUND_ON.on;
+afterEach(() => void (TEMPLE_COURT_GROUND_ON.on = SHIPPED));
 const built = (seed: number, on: boolean): Level => {
   TEMPLE_COURT_GROUND_ON.on = on;
   return buildJourney(seed);
 };
 
 describe("the temple court's ground", () => {
-  it('is off by default', () => expect(TEMPLE_COURT_GROUND_ON.on).toBe(false));
   for (const seed of longForm() ? [1, 2, 3] : [1])
     it(`seed ${seed}: only its own points, at its heights; off again, the level as it was`, () => {
       const off = built(seed, false), was = JSON.stringify(off);

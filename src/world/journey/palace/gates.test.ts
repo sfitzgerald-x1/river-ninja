@@ -20,6 +20,7 @@ import { slotChain } from '../../../mechanics/player/jumpkit';
 import { LEG4_JOURNEY } from '../../relief';
 import { ozDeep } from '../stretch.testkit';
 import { buildForecourt, FORECOURT } from './forecourt';
+import { LOW_WALL } from './copings';
 import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
 import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
@@ -40,18 +41,21 @@ const SIZE: Record<string, { radius: number; height: number }> = { blade: BODY.n
 let POSTS: Post[] = [];
 
 const touches = (a: Box3, b: Box3) => a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y && a.min.z <= b.max.z && b.min.z <= a.max.z;
-/** the real player at `a`, jumping and holding forward (a climb attaches from the air): does he come to stand on one of `ok`? */
-function getsOut(a: Vec3, ok: Set<number>, shutBars: Box3[]): boolean {
+/** the real player at `a`, jumping and holding forward (a climb attaches from the air): does he come to stand on one of `ok`?
+ *  One jump, or with `again` a second one that many steps after the first; `level`: another level than the built one, for a control. */
+function getsOut(a: Vec3, ok: Set<number>, shutBars: Box3[], again?: number, level: Level = L): boolean {
   const tops = new Map<string, number[]>();
   for (const n of ok) { const q = F.at[n]; if (Math.hypot(q.x - a.x, q.z - a.z) > 30) continue; const k = cell(q.x, q.z), v = tops.get(k); if (v) v.push(q.y); else tops.set(k, [q.y]); }
   for (let d = 0; d < 16; d++) {
-    const yaw = (d * Math.PI) / 8, sim = new Sim(L);
+    const yaw = (d * Math.PI) / 8, sim = new Sim(level);
     sim.physics.setDynamicSolids(shutBars.map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true })));
     const p = createPlayer({ spawn: { x: a.x, y: a.y + 0.01, z: a.z }, yaw });
     sim.add(p);
     for (let i = 0; i < 6; i++) sim.step(emptyInput(), FIXED_DT);
     for (let i = 0; i < 300; i++) {
-      sim.step(inp(jumpOnto({ down: ['forward'], yaw })(i % 150)), FIXED_DT);
+      const k = i % 150, one = jumpOnto({ down: ['forward'], yaw })(k);
+      // (the second press: he lets go for one step before it)
+      sim.step(inp(k === again ? { down: ['forward', 'jump'], pressed: ['jump'], yaw } : again !== undefined && k === again - 1 ? { down: ['forward'], yaw } : one), FIXED_DT);
       if (p.motor.grounded && (tops.get(cell(p.pos.x, p.pos.z)) ?? []).some((y) => Math.abs(y - p.pos.y) < 0.3)) return true;
     }
   }
@@ -496,19 +500,24 @@ describe('the barred gates (I-2)', () => {
   });
 
   it("(11) over the water yard's wall into the east ward (a jump he can make): with every gate shut it leads no further, and he gets back", T, () => {
-    // (the wall stands at 71.5, 2.5 … 3.5 m over the floors either side; the ward's only way on is the barred postern)
+    // (the wall stands at 71.5, 2.6 m over the bank outside and 3.5 m over the water yard; the ward's only way on is the barred postern)
     const all = bars(gates), out: string[] = [];
     const ward = F.reach([F.start(64, 782), F.start(80, 800)], all), box = F.reach([F.start(28, 755)], all);
     for (const q of fortGraph(L).spaces.filter((x) => !['K0', 'K1', 'K2', 'EW'].includes(x.id))) {
       const got = [...ward].filter((n) => (q.parts ?? [q.box]).some((p) => holds(p, F.at[n])));
       if (got.length) out.push(`from the ward ${q.id}: ${got.length} places, first ${show(F.at[got[0]])}`);
     }
-    // back: every place of the ward walks to the wall's foot, and from there the real player goes over it into the water yard
+    // back: every place of the ward walks to the wall's foot, and from there the real player goes over it into the water yard, with a jump and a
+    // second one (the Mechanics Lead, 2026-12-23, when the bank went down to 68.9: the wall stays; `lowWall.test.ts` has every timing)
     const foot = new Set([...ward].filter((n) => F.at[n].x > 62.8 && F.at[n].x < 64 && F.at[n].z > 776 && F.at[n].z < 786));
     const ok = F.canReach(foot, ward, all), lost = [...ward].filter((n) => !ok.has(n) && !box.has(n));
-    const over = [...foot].filter((_, i) => i % 5 === 0), held = over.filter((n) => !getsOut(F.at[n], box, all));
+    const over = [...foot].filter((_, i) => i % 5 === 0), held = over.filter((n) => ![20, 14, 26].some((again) => getsOut(F.at[n], box, all, again)));
     console.log(`WARD, every gate shut: ${ward.size} places, ${lost.length} without a walk to the water yard's wall${lost.length ? ' (' + lost.slice(0, 5).map((n) => show(F.at[n])).join(' ') + ')' : ''}; ${over.length - held.length}/${over.length} tries over it from its foot`);
-    if (!foot.size || held.length === over.length) out.push('no way back over the wall');
+    if (!over.length || held.length) out.push(`no way back over the wall from ${held.length} of ${over.length} places at its foot${held.length ? ': ' + held.slice(0, 5).map((n) => show(F.at[n])).join(' ') : ''}`);
+    // THE CONTROL: the same wall as high as the yard's (80): from nowhere at its foot does he come over it
+    const high: Solid = { id: 999_003, box: box3(LOW_WALL.x0, LOW_WALL.top, LOW_WALL.z0, LOW_WALL.x1, 80, LOW_WALL.z1), material: 'stone', tag: 'test' };
+    const tall: Level = { ...L, solids: [...L.solids, high] };
+    expect(over.slice(0, 3).filter((n) => [20, 14, 26].some((again) => getsOut(F.at[n], box, all, again, tall))).map((n) => show(F.at[n])), 'over a wall 80 high').toEqual([]);
     for (const n of lost.slice(0, 10)) if (!getsOut(F.at[n], new Set([...ok, ...box]), all)) out.push(`held in the ward at ${show(F.at[n])}`);
     expect(out).toEqual([]);
   });
