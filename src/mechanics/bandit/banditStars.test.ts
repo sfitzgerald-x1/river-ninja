@@ -393,22 +393,29 @@ describe('the bandit and the stars of the player', () => {
     }
   });
 
-  it('i. the lieutenant has not taken the rule: a second star lands on him', () => {
-    const p = at(0, 0, 12);
-    let landed = 0;
+  it.each([12, 3])('i. the lieutenant from %s m: the second star glances off his guard, and he begins no blow meanwhile', (d) => {
+    const p = at(0, 0, d);
+    let turned = 0, own = 0;
     for (const id of IDS) {
       const w = setup([spawn(id, at(0, 0, 0), 0, {}, 'lieutenant')], p);
       hold(w, p, 3);
       const he = w.bandits()[0];
       alertOn(w, he);
-      expect(underStarRule(he)).toBeNull();
+      expect(underStarRule(he)).toBe(he);
       expect(star(w, he).applied).toBe(true);
-      hold(w, p, steps(0.6));
-      if (star(w, he).applied) landed++;
-      expect(he.view().starEvade).toBeUndefined();
+      hold(w, p, steps(0.25));
+      const r = star(w, he);
+      expect(r).toMatchObject({ applied: false, deflected: true });
+      const e = he.view().starEvade;
+      if (!e) { own++; continue; } // (his guard against the sword was up already: it has answered)
+      turned++;
+      expect(e.kind).toBe('guard');
+      const before = tells(w, he).length;
+      hold(w, p, steps(STAR.evade) - 1);
+      expect(tells(w, he).length).toBe(before);
     }
-    console.log(`[bstar] i. the lieutenant: ${landed} of ${IDS.length} second stars landed`);
-    expect(landed).toBe(IDS.length);
+    console.log(`[bstar] i. the lieutenant from ${d} m: ${turned} of ${IDS.length} second stars turned by the rule, ${own} by the guard he had up`);
+    expect(turned + own).toBe(IDS.length);
   });
 
   it('j. the view: `n` rises with every star, duck from afar, step from near by, and nothing 0.6 s later', () => {

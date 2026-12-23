@@ -514,7 +514,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The player's last hit keeps him after the player until then. */
   private letGoKept = -Infinity;
   /** STRUCK BY A STAR, HE MOVES (shared/starGuard.ts): undefined for a kind that has not taken the rule. */
-  readonly starGuard: StarGuard | undefined = this.takesStarRule() ? makeStarGuard('bandit') : undefined;
+  readonly starGuard: StarGuard | undefined = makeStarGuard(this.starClass());
   /** The flinch he is in came from a star of the player's: he evades the next one out of it. */
   private starFlinch = false;
   /** The way he slips a near star (unit); null: no room, he does it on the spot. */
@@ -805,8 +805,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   // ---------------------------------------------------------------- the player's stars (shared/starGuard.ts)
-  protected takesStarRule(): boolean {
-    return true;
+  /** The name of his class under the rule. */
+  protected starClass(): string {
+    return 'bandit';
   }
   starBusy(_ctx: SimContext): boolean {
     if (this.action === 'hurt') return !this.starFlinch; // (asked first: the star's own knock lifts him off his feet for a moment)
@@ -847,7 +848,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return true;
   }
   /** Is he evading a star now (for as long as the view says so)? */
-  private evading(): boolean {
+  protected evading(): boolean {
     return !!this.starGuard && starEvadeView(this.starGuard, this.now) !== undefined;
   }
   /** One step of slipping a near star, in place of combat(): none of its clocks (no headway, a detour) counts the time he stands. */
