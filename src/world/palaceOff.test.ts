@@ -39,7 +39,9 @@ import { PALACE_STAGES } from './journey/palace/palace';
 import { WAYSTATION_VILLAGE_ON } from './journey/waystationVillageOn';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
-import { POND_CROSSING_ON } from './journey/pondCrossing';
+import { DEN_ON } from './journey/den';
+import { EMPRESS_DEN_ON } from './empressDen';
+import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
@@ -75,6 +77,8 @@ const LATER: Record<string, { on: boolean }> = {
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
   CAMPFIRES_OPEN,
+  DEN_ON,
+  EMPRESS_DEN_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
@@ -83,6 +87,7 @@ const LATER: Record<string, { on: boolean }> = {
   KNIGHT_POSTS_ON,
   LESSON_GONE,
   POND_CROSSING_ON,
+  POND_SOUTH_ON,
   RING_GROUND_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
@@ -132,7 +137,8 @@ function set(stretch: boolean, palace: boolean, later = true): void {
   for (const { q, played } of LATER_PLAYED) q.on = later && played;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
-  POND_CROSSING_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
+  POND_CROSSING_ON.on = palace;
+  POND_SOUTH_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
   for (const k of Object.keys(stages)) stages[k] = palace;
 }
 
