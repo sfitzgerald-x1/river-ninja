@@ -1,7 +1,9 @@
 // THE 60 m BOW: she draws up to ARCHER.maxRange (60 m), and the arrow gets there; the named archers keep their shorter bows; a dead group's
 // ground is open to her; from beyond 40 m one archer at a time; and an outpost's archer who sees a man of her own group fight for a second is
 // alert too. Distances are feet to feet: her bow is 0.45 m in front of her. Whoever is under test is held on the spot.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+
+afterEach(() => ARCHER_AI.longBow.clear());
 import type { EnemySpawn, Fort, Level } from '../../core/contract';
 import { box3, dist3, distXZ, type Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
@@ -36,8 +38,9 @@ const keep = (w: Arena, places: Record<number, Vec3>, him: Vec3) => {
   (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
 };
 /** A posted lookout `d` m north of him, alert and held there. */
-function posted(d: number, o: { id?: number; extra?: Partial<EnemySpawn>; level?: Level } = {}) {
+function posted(d: number, o: { id?: number; extra?: Partial<EnemySpawn>; level?: Level; long?: boolean } = {}) {
   const id = o.id ?? 4500;
+  if (o.long !== false) ARCHER_AI.longBow.add(id);
   const her = at(0, 0, HIM.z + d);
   const w = arena([archerSpawn(id, her, PI, { watch: [at(HIM.x, 1.2, HIM.z)], ...o.extra })], HIM, { level: o.level, player: 'stub' });
   w.run(0.05);
@@ -76,8 +79,8 @@ describe('1. the arrow at 60 m', () => {
   });
 });
 
-describe('2. the shorter bows, by name', () => {
-  it('a fort with `shortBows`: 30 m; 2101, 3012, 3013 and 3014: 40 m; anybody else draws at 45 m', T, () => {
+describe('2. the shorter bows, and opt-in longBow by name', () => {
+  it('a fort with `shortBows`: 30 m; ordinary / 2101 / 3012–3014 (not in longBow): 40 m; named in longBow draws at 45 m', T, () => {
     const count = (d: number, o: Parameters<typeof posted>[1] = {}) => {
       const { w, run } = posted(d, o);
       run(6);
@@ -90,8 +93,8 @@ describe('2. the shorter bows, by name', () => {
       return { level, extra: { fortId: 7 } };
     };
     const fort = { near: count(29, short()), far: count(33, short()) };
-    const named = [2101, 3012, 3013, 3014].map((id) => ({ id, near: count(39, { id }), far: count(45, { id }) }));
-    const plain = count(45);
+    const named = [2101, 3012, 3013, 3014, 9999].map((id) => ({ id, near: count(39, { id, long: false }), far: count(45, { id, long: false }) }));
+    const plain = count(45, { id: 4500, long: true });
     console.log(`[reach60] caps, draws in 6 s: short bows 29 m ${fort.near}, 33 m ${fort.far} · ${named.map((r) => `${r.id} 39 m ${r.near}, 45 m ${r.far}`).join(' · ')} · another at 45 m ${plain}`);
     expect(fort.near).toBeGreaterThan(0);
     expect(fort.far).toBe(0);
@@ -108,6 +111,7 @@ describe("3. a dead group's ground", () => {
     const level = flatLevel();
     level.spawns.enemies = [bladeSpawn(70, at(HIM.x + 4, 0, HIM.z), 0, { groupId: 7 })]; // (their post: the ground)
     const her = at(0, 0, HIM.z + 45), away = at(70, 0, -70);
+    ARCHER_AI.longBow.add(4500);
     const w = arena([archerSpawn(4500, her, PI, { watch: [at(HIM.x, 1.2, HIM.z)] }), bladeSpawn(70, away, PI, { groupId: 7 })], HIM, { level, player: 'stub' });
     const foe = w.enemies.find((e) => e.id === 70)!;
     w.run(0.05);
@@ -135,6 +139,7 @@ describe('4. from beyond 40 m, one at a time', () => {
   const two = (d1: number, d2: number) => {
     const spot = (d: number, side: number) => at(HIM.x + Math.sin(side * 0.26) * d, 0, HIM.z + Math.cos(0.26) * d);
     const posts: Record<number, Vec3> = { 4501: spot(d1, 1), 4502: spot(d2, -1) };
+    ARCHER_AI.longBow.add(4501); ARCHER_AI.longBow.add(4502);
     const spawns = [4501, 4502].map((id, i) => archerSpawn(id, posts[id], yawToward(posts[id], HIM), { groupId: i + 1, watch: [at(HIM.x, 1.2, HIM.z)] }));
     const w = arena(spawns, HIM, { player: 'stub' });
     w.run(0.05);
@@ -175,6 +180,7 @@ describe("5. the outpost's alarm", () => {
   /** She stands unaware 50 m from a blade who faces the player. `dies`: s after his alert at which he is killed. */
   const outpost = (o: { group?: number; wall?: boolean; dies?: number; secs?: number } = {}) => {
     const level = flatLevel(o.wall ? [solid(box3(-12, 0, -0.5, 12, 8, 0.5))] : []);
+    ARCHER_AI.longBow.add(4500);
     const w = arena([archerSpawn(4500, her, PI), bladeSpawn(BLADE, man, PI / 2, { groupId: o.group ?? 1 })], him, { level, player: 'stub' });
     const foe = w.enemies.find((e) => e.id === BLADE)!;
     let killed = NaN;
@@ -219,6 +225,7 @@ describe('6. the journey, seed 1: the meadow north of the hamlet', () => {
   it("she is alerted by her man's fight 50 m off, draws from beyond 40 m with the whole warning, and never at a player in a shrine's quiet circle", { timeout: 600_000 }, () => {
     const L = buildJourney(1);
     const bare: Level = { ...L, checkpoints: [] }; // (the control: the same ground, no shrine on it)
+    ARCHER_AI.longBow.add(HER);
     const probe = arena([archerSpawn(HER, at(2.5, 23.9, 160), PI, { groupId: GROUP })], at(2.5, 24, 150), { level: L, player: 'stub' });
     const ph = probe.sim.physics;
     const ground = (x: number, z: number, near: number): Vec3 => at(x, ph.groundHeight(x, z, near + 6).y, z);

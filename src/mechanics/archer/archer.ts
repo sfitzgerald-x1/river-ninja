@@ -315,9 +315,10 @@ export const ARCHER_AI = {
    *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
   /** m: a fort's own archers while their boss is in his fight (reachNow, sightNow). */
   fortFight: { maxRange: 30, sight: 34 },
-  /** THE 40 m BOW, BY NAME (the lead's long-bow.md §5): the Waystation's 2101 and the palace's 3012, 3013 and 3014 keep the reach and the
-   *  alerted sight they had before the 60 m one (reachNow, sightNow). */
-  midBow: { ids: new Set([2101, 3012, 3013, 3014]) as ReadonlySet<number>, maxRange: 40, sight: 44 },
+  /** THE 60 m BOW, BY NAME (the lead's ruling 7336d487): empty on today's map until each post gets its marks and cover;
+   *  every other non-shortBows archer keeps the 40 m bow and 44 m alert sight (`ordinaryBow`). */
+  ordinaryBow: { maxRange: 40, sight: 44 },
+  longBow: new Set<number>(),
   /** THE OUTPOST's ALARM (outpostAlarm): a living, alert member of her OWN group in clear line within this (m, and never past her own bow)
    *  for `outpostCallDelay` s alerts her; killed or out of her line before that, he has told her nothing. */
   outpostAlertRange: 60,
@@ -2375,12 +2376,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   private sightNow(ctx: SimContext): number {
     if (this.shortBow(ctx) || this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.sight;
-    return this.midBow() ? Math.min(ARCHER_AI.midBow.sight, ARCHER.visionRangeAlert) : ARCHER.visionRangeAlert;
+    return this.longBow() ? ARCHER.visionRangeAlert : Math.min(ARCHER_AI.ordinaryBow.sight, ARCHER.visionRangeAlert);
   }
   /** How far her bow carries, wherever he stands (reachNow asks that too). */
   private bowReach(ctx: SimContext): number {
     if (this.shortBow(ctx) || this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.maxRange;
-    return this.midBow() ? Math.min(ARCHER_AI.midBow.maxRange, ARCHER.maxRange) : ARCHER.maxRange;
+    return this.longBow() ? ARCHER.maxRange : Math.min(ARCHER_AI.ordinaryBow.maxRange, ARCHER.maxRange);
   }
   /** SHORT BOWS (Fort.shortBows: the Bandit King's, until it has screens): with the 40 m bow its three posts shot across the court at whoever
    *  took another's post, and the ordinary player died in 17 of 20 fights instead of 10. Its archers are what they were before that bow, in
@@ -2388,9 +2389,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private shortBow(ctx: SimContext): boolean {
     return (this.short ??= this.fortId !== undefined && ctx.level.forts.some((f) => f.id === this.fortId && f.shortBows === true));
   }
-  /** THE 40 m BOW, by name (ARCHER_AI.midBow). */
-  private midBow(): boolean {
-    return ARCHER_AI.midBow.ids.has(this.id);
+  /** THE 60 m BOW, by name (ARCHER_AI.longBow). */
+  private longBow(): boolean {
+    return ARCHER_AI.longBow.has(this.id);
   }
 
   /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on the ground of one that still lives, without having hit her.
