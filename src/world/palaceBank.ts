@@ -16,7 +16,7 @@ import { RiverIndex } from './water';
 
 export const PALACE_BANK_ON = { on: true };
 export const PALACE_BROOK_ON = { on: true };
-export const PALACE_BANK = { x0: 60, x1: 70, z0: 774, z1: 840, y: 68.9, rock: 70 };
+export const PALACE_BANK = { x0: 60, x1: 70, z0: 774, z1: 840, y: 68.9, rock: 70, edge: { z: 772, x0: 64, more: 0.6 } };
 export const PALACE_BROOK = { x0: 72, x1: 82, z0: 778, z1: 840, deep: 0.75 };
 export interface PalaceBankRecord { bank: number[]; brook: number[]; removed: { solids: number[]; decor: number }; seated: number; structures: string[] }
 export const PALACE_BANK_OF = new WeakMap<Level, PalaceBankRecord>();
@@ -28,13 +28,18 @@ export function shapePalaceBank(level: Pick<Level, 'terrain' | 'rivers'>): { ban
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
   const bank: number[] = [], brook: number[] = [];
   const [B, W] = [PALACE_BANK, PALACE_BROOK];
+  const edge: [i: number, down: number][] = [];
   if (PALACE_BANK_ON.on)
     for (let z = B.z0; z <= B.z1; z += cs) for (let x = B.x0; x <= B.x1; x += cs) {
       const i = at(x, z);
       if (t.heights[i] <= B.y + 0.005 || t.heights[i] > B.rock) continue;
+      if (z === B.z0 && x >= B.edge.x0) edge.push([at(x, B.edge.z), t.heights[i] - B.y + B.edge.more]);
       t.heights[i] = B.y;
       bank.push(i);
     }
+  // (the south end, over the fall's pool: the points before it go down with it and a little more, so that it stays the sheer edge it was:
+  //  flatter, it is a strip he can walk down onto and not back up, gates.test.ts (1c). Not x 62: that one would tip the ground inside the water yard towards the low wall)
+  for (const [i, down] of edge) if (B.edge.more > 0) (t.heights[i] -= down), bank.push(i);
   if (PALACE_BROOK_ON.on) {
     const rivers = level.rivers.map((r) => new RiverIndex(r));
     for (let z = W.z0; z <= W.z1; z += cs) for (let x = W.x0; x <= W.x1; x += cs) {

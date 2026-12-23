@@ -631,6 +631,8 @@
     "src/world/palaceBank.test.ts": [
       "the bank outside the palace's east walls, and the brook beside it > seed 1",
       "the bank outside the palace's east walls, and the brook beside it > seed 2",
+      "the bank outside the palace's east walls, and the brook beside it > seed 1: the south edge: no walk leads onto ground without a walk back, and off the strip he walks out again",
+      "the bank outside the palace's east walls, and the brook beside it > seed 2: the south edge: no walk leads onto ground without a walk back, and off the strip he walks out again",
       "the bank outside the palace's east walls, and the brook beside it > each switch alone, seed 1: the bank without the brook, the brook without the bank"
     ]
   },

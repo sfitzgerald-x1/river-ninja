@@ -12,7 +12,9 @@ import { createPlayer } from '../mechanics/player';
 import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
+import { Flood } from './journey/palace/flood.testkit';
 import { PALACE_BANK as B, PALACE_BANK_OF, PALACE_BANK_ON, PALACE_BROOK as W, PALACE_BROOK_ON } from './palaceBank';
+import { realPlayer } from './realTries.testkit';
 import { reliefFeatures, sheerFaces } from './relief';
 
 const built = (seed: number, bank: boolean, brook: boolean): Level => {
@@ -35,14 +37,20 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       const [a, t] = [off.terrain, on.terrain];
       const X = (i: number) => t.originX + (i % t.cols) * t.cellSize, Z = (i: number) => t.originZ + Math.floor(i / t.cols) * t.cellSize;
       const [bank, brook] = [new Set(rec.bank), new Set(rec.brook)];
-      let [down, up] = [0, 0];
+      let [down, up, south] = [0, 0, 0];
       t.heights.forEach((h, i) => {
         const d = h - a.heights[i];
         if (d === 0) return;
-        if (bank.has(i)) { down = Math.max(down, -d); if (d > 0 || Math.abs(h - B.y) > 1e-6 || a.heights[i] > B.rock) note(`the bank at (${X(i)}, ${Z(i)}): ${a.heights[i].toFixed(2)} to ${h.toFixed(2)}`); }
+        if (bank.has(i) && Z(i) === B.edge.z) {
+          // (the points before its south end: down by what the bank behind each lost, and `more`)
+          south++;
+          const want = a.heights[i] - (a.heights[i + t.cols] - B.y + B.edge.more);
+          if (X(i) < B.edge.x0 || X(i) > B.x1 || !(d < 0) || Math.abs(h - want) > 1e-6) note(`the south edge at (${X(i)}, ${Z(i)}): ${a.heights[i].toFixed(2)} to ${h.toFixed(2)}, wanted ${want.toFixed(2)}`);
+        } else if (bank.has(i)) { down = Math.max(down, -d); if (d > 0 || Math.abs(h - B.y) > 1e-6 || a.heights[i] > B.rock) note(`the bank at (${X(i)}, ${Z(i)}): ${a.heights[i].toFixed(2)} to ${h.toFixed(2)}`); }
         else if (brook.has(i)) { up = Math.max(up, d); if (d < 0) note(`the brook's bed went down at (${X(i)}, ${Z(i)})`); }
         else note(`(${X(i)}, ${Z(i)}) changed by ${d.toFixed(2)}`);
       });
+      if (south !== 3) note(`${south} points before the south end went down, not 3`);
       const [h0, h1] = [new Heightfield(a), new Heightfield(t)];
       const W1 = new PhysicsWorld(on), W0 = new PhysicsWorld(off);
 
@@ -55,9 +63,10 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
         if (h1.slopeDeg(x, z) < 50.74) high = Math.max(high, y);
         if (Math.abs(y - h0.height(x, z)) <= 0.005) continue;
         // (no ground near the walk limit, 50.74: within 3 degrees of it he walks one step and slides the next. The cliff in the north and the south edge's
-        //  slope were there before; the cut may not make them steeper to speak of, nor leave more of such ground than there was)
+        //  slope were there before; the cut may not make them steeper to speak of, nor leave more of such ground than there was. But for the south edge
+        //  itself, half a metre deep: that one is made steeper on purpose, see its own row below)
         const [now, then] = [h1.slopeDeg(x, z), h0.slopeDeg(x, z)];
-        if (now > 45) steeper = Math.max(steeper, now - then);
+        if (now > 45 && z > B.z0 + 0.5) steeper = Math.max(steeper, now - then);
         if (Math.abs(now - 50.74) < 3) edge++;
         if (Math.abs(then - 50.74) < 3) edgeWas++;
       }
@@ -219,6 +228,90 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       expect(falls).toBeGreaterThan(500);
       expect([back, put], 'ended more than 8 m off, put back by the game').toEqual([0, 0]);
       expect(bad).toEqual([]);
+    }, 900_000);
+
+  // THE SOUTH EDGE, over the fall's pool (the lead, 2026-12-23): too steep to walk down, as it was before the bank; and whoever falls or jumps onto it is in no
+  // pocket. The strip x 69 to 76, z 772 to 773 was the one that could be walked down onto and not back up
+  for (const seed of [1, 2])
+    it(`seed ${seed}: the south edge: no walk leads onto ground without a walk back, and off the strip he walks out again`, () => {
+      const on = built(seed, true, true), off = built(seed, false, true);
+      const h1 = new Heightfield(on.terrain), h0 = new Heightfield(off.terrain), W1 = new PhysicsWorld(on);
+      // (what gates.test.ts (1c) asks of seed 1: from before gate 1, only the sanmon's bars lifted)
+      const gates = on.barredGates!, sanmon = gates.find((g) => g.id === 1)!, bars = gates.filter((g) => g.groups.join() !== sanmon.groups.join()).flatMap((g) => g.bar);
+      const F = new Flood(on), ward = F.reach([F.start(28, 755)], bars), back = F.canReach(new Set([F.start(58, 807)]), ward, bars);
+      const east = [...ward].filter((n) => F.at[n].x > 62.5), kept = east.filter((n) => !back.has(n)).map((n) => F.at[n]);
+      // (no pool: where the ground went down nothing is deeper than a red wades)
+      let deepest = 0;
+      for (let x = 62; x <= 70; x += 0.25) for (let z = 770; z <= 774; z += 0.25) if (h1.height(x, z) < h0.height(x, z) - 0.005) deepest = Math.max(deepest, (W1.waterAt(x, z)?.surfaceY ?? -Infinity) - h1.height(x, z));
+      const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } }), { p } = realPlayer(sim);
+      let [put, walked] = [0, 0];
+      sim.events.on('playerReturned', () => void put++);
+      const idle = (n: number) => { for (let k = 0; k < n; k++) sim.step(emptyInput(), FIXED_DT); };
+      // THE WAY OUT: he slides off the strip into the fall's pool, 6 to 7 m under the bank, too deep to jump back; it was so before the bank too. The validator's
+      // shortest walk from there to the bank's height, and the real player along it. He may be swimming beside the rock, where no place to stand is: then he
+      // makes for one within 1.5 m first
+      const from = (n: number) => (F as unknown as { from(n: number): number[] }).from(n), isUp = (q: { x: number; y: number; z: number }) => q.y > 68 && q.z > 773.5;
+      const ways = new Map<number, { x: number; z: number }[] | null>();
+      const wayFrom = (st: number) => {
+        if (ways.has(st)) return ways.get(st)!;
+        const prev = new Map([[st, -1]]);
+        let ring = [st], end = -1;
+        while (ring.length && end < 0) {
+          const next: number[] = [];
+          for (const n of ring) {
+            if (isUp(F.at[n])) { end = n; break; }
+            for (const m of from(n)) if (!prev.has(m) && ward.has(m)) { prev.set(m, n); next.push(m); }
+          }
+          ring = next;
+        }
+        const way: { x: number; z: number }[] = [];
+        for (let n = end; n >= 0; n = prev.get(n)!) way.unshift(F.at[n]);
+        ways.set(st, way.length ? way : null);
+        return ways.get(st)!;
+      };
+      const out = (q: { x: number; y: number; z: number }) => {
+        for (const [dx, dz] of [[0, 0], [0, -0.5], [0, -1], [0.5, -1], [-0.5, -1], [0, -1.5]]) {
+          try { const way = wayFrom(F.start(q.x + dx, q.z + dz, Math.min(q.y, h1.height(q.x + dx, q.z + dz) + 1))); if (way) return way; } catch { /* no place to stand there */ }
+        }
+        return null;
+      };
+      const rows: string[] = [], bad: string[] = [];
+      for (const x of [69.5, 71, 72.5, 74, 75.5]) for (const z of [772.3, 772.8]) {
+        let [rest, swim, slowest, least] = [0, 0, 0, Infinity], [at, why] = ['', ''];
+        for (let n = 0; n < 20; n++) {
+          const [a, b] = [x + 0.06 * ((n % 5) - 2), z + 0.06 * (Math.floor(n / 5) - 1.5)];
+          p.respawn({ x: a, y: h1.height(a, b) + 0.6, z: b }, sim.context(emptyInput(), FIXED_DT));
+          let still = 0;
+          for (let k = 0; k < 240 && still < 20; k++) { idle(1); still = p.body.grounded || p.body.mode === 'swim' ? still + 1 : 0; }
+          at = `(${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`;
+          if (still < 20 || p.pos.y > 64) { why = `he does not come to rest in the pool: ${at}`; continue; }
+          rest++;
+          if (p.body.mode === 'swim') swim++;
+          const way = out(p.pos);
+          if (!way) { why = `no walk from ${at}`; continue; }
+          let [i, k] = [0, 0];
+          for (; k < 15 * 60 && !(p.body.grounded && isUp(p.pos)); k++) {
+            while (i < way.length - 1 && Math.hypot(way[i].x - p.pos.x, way[i].z - p.pos.z) < 0.7) i++;
+            const input = emptyInput();
+            input.move = { x: 0, y: 1 };
+            input.cameraYaw = Math.atan2(way[i].x - p.pos.x, way[i].z - p.pos.z);
+            input.down = { ...input.down, forward: true };
+            sim.step(input, FIXED_DT);
+          }
+          if (!(p.body.grounded && isUp(p.pos))) { why = `after 15 s at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${i} of ${way.length} cells on`; continue; }
+          walked++;
+          [slowest, least] = [Math.max(slowest, k / 60), Math.min(least, k / 60)];
+        }
+        rows.push(`(${x}, ${z}): from ${at}${swim ? `, ${swim} swimming` : ''}, ${least.toFixed(1)} to ${slowest.toFixed(1)} s`);
+        if (why) bad.push(`(${x}, ${z}): ${why}`);
+      }
+      console.log(`PALACE BANK EDGE seed ${seed}: ${east.length} places in the ward, ${kept.length} without a walk back${kept.length ? `, e.g. (${kept[0].x.toFixed(1)}, ${kept[0].y.toFixed(1)}, ${kept[0].z.toFixed(1)})` : ''}; the water over what went down ${deepest.toFixed(2)} m at most; put back ${put} times; let fall on the strip he walks out of the pool ${walked} of 200 times: ${rows.join('; ')}`);
+      expect(east.length, 'places in the ward').toBeGreaterThan(1000);
+      expect(kept.length, 'places without a walk back').toBe(0);
+      expect(deepest, 'm of water').toBeLessThanOrEqual(0.8);
+      expect(put, 'put back by the game').toBe(0);
+      expect(bad).toEqual([]);
+      expect(walked, 'walks out of the pool').toBe(200);
     }, 900_000);
 
   it('each switch alone, seed 1: the bank without the brook, the brook without the bank', () => {
