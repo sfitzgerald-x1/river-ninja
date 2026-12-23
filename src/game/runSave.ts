@@ -9,7 +9,7 @@
 //   - a victory clears it, and so does "New run" (?newrun or the pause-screen button);
 //   - escorts of a boss that is NOT beaten are never persisted as dead (Mechanics Lead amendment): the whole group comes
 //     back fresh on every resume until the boss falls, then the whole group stays dead for good.
-import type { AbilityId, BossId, Level } from '../core/contract';
+import type { EnemySpawn, AbilityId, BossId, Level } from '../core/contract';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 
 export const SAVE_VERSION = 1;
@@ -50,6 +50,8 @@ export interface RunSave {
   /** Written for older builds, which read it. This one grants nothing from it: abilities follow from `beaten`
    *  (`provenWins`, BossPowers.resume). */
   abilities: AbilityId[];
+  // `killed`, `spent` and `opened` are the world as it stood at the LAST SAVE POINT (worldReset.ts), written only there:
+  // whoever fell since is alive again after a death and after a reload alike.
   /** Spawn ids that stay dead (ordinary enemies; never the escort of an unbeaten boss). */
   killed: number[];
   /** Spawn ids already counted as kills (each counts at most once, so a respawned escort adds nothing). */
@@ -583,6 +585,15 @@ export function persistableKilled(killed: Iterable<number>, groups: readonly For
   return out.sort((a, b) => a - b);
 }
 
+/** The spawns that stand in the world: all but the dead and the whole group of every beaten fort. A load and a death both ask
+ *  this, so they agree. An unbeaten fort's people always stand again, also those an older save lists as killed: they may have
+ *  joined the fort since. */
+export function standing(spawns: readonly EnemySpawn[], groups: readonly FortGroup[], beaten: ReadonlySet<number>, killed: Iterable<number>): EnemySpawn[] {
+  const dead = new Set(persistableKilled(killed, groups, beaten));
+  for (const g of groups) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
+  return spawns.filter((s) => !dead.has(s.id));
+}
+
 /**
  * Apply a save to the level BEFORE the player, enemies, GateController and renderers exist (like applyDebugStart): drop
  * the spawns that stay dead (killed ids, and the WHOLE group of every beaten fort), open beaten forts' exit seals, and
@@ -590,13 +601,10 @@ export function persistableKilled(killed: Iterable<number>, groups: readonly For
  */
 export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent'>): number[] {
   const beaten = new Set(save.beaten.map((b) => b.fortId));
-  // (an unbeaten fort's people always stand again, also those an older save lists as killed: they may have joined the fort since)
-  const groups = fortGroups(level);
-  const dead = new Set(persistableKilled(save.killed, groups, beaten));
-  for (const g of groups) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
+  const left = standing(level.spawns.enemies, fortGroups(level), beaten, save.killed);
   for (const f of level.forts) if (beaten.has(f.id)) f.seal = undefined;
-  const removed = level.spawns.enemies.filter((e) => dead.has(e.id)).map((e) => e.id);
-  level.spawns.enemies = level.spawns.enemies.filter((e) => !dead.has(e.id));
+  const removed = level.spawns.enemies.filter((e) => !left.includes(e)).map((e) => e.id);
+  level.spawns.enemies = left;
   if (level.pickups && save.spent.length) {
     const spent = new Set(save.spent);
     level.pickups = level.pickups.filter((p) => !spent.has(p.id));

@@ -156,8 +156,11 @@ it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hyb
   expect(draw(view)).not.toMatch(/click|hold to charge|\b[ER]\b/i);
   view.paused = true;
   expect(draw(view)).toContain('Phase · defeat the Hollow Ronin');
-  expect(text).toContain('Drag right side');
-  expect(text).toContain('Beat a mini-boss'); expect(text.join('|')).not.toMatch(/bell/i);
+  // A touch sheet lists no movement and no sword row that play cues by itself: the powers, then the combat tips.
+  expect(text).toContain('Powers'); expect(text).toContain('Combat tips'); expect(text).toContain('Tap right side');
+  expect(text.join('|')).not.toMatch(/Drag (left|right) side|Push to rim|Jump|Dodge|Sneak|Lock on|Assassinate|Movement|Sword & camera/);
+  expect(text).not.toContain('Beat a mini-boss'); expect(text).not.toContain('Win a power and full hearts'); expect(text).toContain('Beat a mini-boss to win his power and full hearts');
+  expect(text.join('|')).not.toMatch(/bell/i);
   expect(text).toContain('Tap the play button at top right to resume');
   expect(text.join('|')).not.toMatch(/click|mouse|space|shift|tab|\b[XRFEQZ]\b/i);
   // Results receive a fresh view without the now-disposed touch controls.
