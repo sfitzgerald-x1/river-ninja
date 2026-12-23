@@ -54,20 +54,32 @@ export function bearing(project: ScreenProjector, from: Vec3, to: Vec3): number 
 
 /** Touch: what its buttons take of the screen, as they really lie there (any phone, notch and all). The action buttons fill the
  *  corner right of `left` and below `top`; `bar` = the left edge of the menu buttons beside the clock. */
-interface Taken { left: number; top: number; bar: number }
+interface Taken { left: number; top: number; bar: number; /** every button, and the word under the pause button: left, top, right, bottom */ all: number[][] }
 function taken(): Taken {
-  const t: Taken = { left: Infinity, top: Infinity, bar: Infinity }; if (typeof document === 'undefined') return t;
-  for (const [what, menu] of [['.rn-touch button', false], ['.rn-touch-pause, .rn-touch-fullscreen', true]] as const) for (const el of document.querySelectorAll(what)) {
-    const b = el.getBoundingClientRect(); if (!b.width) continue;
+  const t: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] }; if (typeof document === 'undefined') return t;
+  for (const [what, menu] of [['.rn-touch button', false], ['.rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen', true]] as const) for (const el of document.querySelectorAll(what)) {
+    const b = el.getBoundingClientRect(); if (!b.width) continue; t.all.push([b.left - 4, b.top - 4, b.right + 4, b.bottom + 4]);
     if (!menu) { t.left = Math.min(t.left, b.left); t.top = Math.min(t.top, b.top); } else if (b.top < 40) t.bar = Math.min(t.bar, b.left);
   }
   return t;
 }
-const FREE: Taken = { left: Infinity, top: Infinity, bar: Infinity };
+const FREE: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] };
 /** How far along the way from the middle of the screen to (dx, dy) one can go before the corner right of `l` and below `t` (0..1). */
 function reach(dx: number, dy: number, l: number, t: number) {
   if ((l > 0 && dx <= 0) || (t > 0 && dy <= 0)) return 1; const k = Math.max(l > 0 ? l / dx : 0, t > 0 ? t / dy : 0);
   return k < 1 && dx * k >= l - 1e-6 && dy * k >= t - 1e-6 ? k : 1;
+}
+
+/** The line as it is laid out: its rows, the width of the longest and of the whole block, its scale and its place (`x` = its middle, `y` = that of
+ *  its first row). `up`: in the top row, between his health and the clock. */
+interface Block { rows: string[]; wide: number; all: number; fit: number; x: number; y: number; up: boolean }
+/** The letters never get smaller than this (of 23 px); what does not fit even so is not drawn. */
+const SMALLEST = 0.42;
+/** What is free of `rects` between the heights `t` and `b`: the widest stretch across the screen. */
+function gap(w: number, t: number, b: number, rects: readonly number[][]): [number, number] {
+  let best: [number, number] = [0, 0], from = 0;
+  for (const r of rects.filter(q => q[1] < b && q[3] > t).sort((p, q) => p[0] - q[0])) { if (r[0] - from > best[1] - best[0]) best = [from, r[0]]; from = Math.max(from, r[2]); }
+  return w - from > best[1] - best[0] ? [from, w] : best;
 }
 
 /** The gate line's way back up once the power card has gone (s). */
@@ -80,6 +92,46 @@ export class KeeperMarks {
   private last?: Keepers; private alpha = 0; private count = Infinity;
   /** 1 while the power card is drawn (the line stands under it), then back up to its own place in RISE s. */
   private low = 0;
+  /** Measured once: each text's width, and the layouts, until the line, the screen, the scale or the buttons change. */
+  private widths = new Map<string, number>(); private blocks = new Map<string, Block | null>(); private laid = '';
+  /** Where the line goes, whole: all of its rows on the screen, clear of the buttons (and under `foot`, the power card's, while that is there). If it
+   *  does not fit in letters as large as it has without the court's name, that name goes first; only then do the letters get smaller. */
+  private lay(c: Ctx, k: Keepers, w: number, h: number, top: number, foot?: number): Block | null {
+    const parts = gateLine(k), screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
+    if (screen !== this.laid || this.blocks.size > 12) { this.laid = screen; this.blocks.clear(); this.widths.clear(); }
+    const kept = this.blocks.get(id); if (kept !== undefined) return kept;
+    const measure = (t: string) => { let n = this.widths.get(t); if (n === undefined) this.widths.set(t, n = c.measureText(t)?.width ?? 11 * t.length); return n; };
+    const size = (rows: string[]) => { const wide = Math.max(...rows.map(measure)); return { rows, wide, all: wide + 38 }; };
+    // In the top row between his health and the clock (on touch, the menu buttons), if it need not shrink below `least` of its size for that.
+    const above = (t: string[], least: number): Block | null => {
+      const b = size([t.join(' ')]), from = 17 + 262 * top, to = Math.min(w - from, this.room.bar - 8), full = Math.min(top, (w - 24) / (b.all * 1.25)), strip = (to - from) / b.all;
+      return strip > full * least ? { ...b, fit: Math.min(full, strip), x: (from + to) / 2, y: 40 * top, up: true } : null;
+    };
+    // Else beneath them: the largest letters with which the whole block has room, as high up as it goes.
+    const start = Math.max(214 * top, foot === undefined ? 0 : foot + 30 * top);
+    const below = (rows: string[]): Block | null => {
+      const b = size(rows), more = rows.length - 1;
+      for (let fit = top; fit >= SMALLEST; fit *= 0.98) {
+        if (b.all * 1.25 * fit + 24 > w) continue;
+        for (const y of [start, ...this.room.all.map(r => r[3] + 18 * fit).filter(q => q > start).sort((p, q) => p - q)]) {
+          const t = y - 17 * fit, e = y + (24 + 27 * more) * fit; if (e > h - 4) break;
+          const [l, r] = gap(w, t, e, this.room.all); if (r - l >= b.all * fit + 12) return { ...b, fit, x: (l + r) / 2, y, up: false };
+        }
+      }
+      return null;
+    };
+    const plain = (t: string[]) => { const row = below([t.join(' ')]); if (t.length < 2 || (row && row.fit >= top * LEAST)) return row; const broken = below(t); return !row || (broken && broken.fit > row.fit) ? broken : row; };
+    let b: Block | null;
+    if (k.says?.kind === 'all' && parts.length > 2) {
+      b = above(parts, LEAST_NAMED);
+      if (!b) {
+        const bare = gateLine({ ...k, says: { kind: 'all', left: k.says.left } }), least = plain(bare)?.fit ?? Infinity;
+        for (const t of [[parts.join(' ')], [`${parts[0]} ${parts[1]}`, parts[2]], parts]) { const q = below(t); if (q && q.fit >= least - 1e-6) { b = q; break; } }
+        b ??= above(bare, LEAST) ?? plain(bare);
+      }
+    } else b = above(parts, parts.length > 1 ? LEAST : 1) ?? plain(parts);
+    this.blocks.set(id, b); return b;
+  }
   clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; this.low = 0; }
   notice(e: GameEvents['awareness']) { if (e.level === 'unaware') this.notices.delete(e.enemyId); else this.notices.set(e.enemyId, this.clock); }
   update(dt: number, k: Keepers | null | undefined) {
@@ -123,22 +175,12 @@ export class KeeperMarks {
     }
     if (card && card.there > 0) this.low = 1; // (for as long as any of it shows, however faint)
     const k = this.last; if (!k || this.alpha <= 0) return;
-    const parts = gateLine(k), long = parts.length > 1, size = 23; c.save(); c.font = `italic bold ${size}px ${type}`; c.textAlign = 'left';
-    const measure = (t: string) => c.measureText(t)?.width ?? 11 * t.length; let rows = [parts.join(' ')], wide = measure(rows[0]), all = wide + 38;
-    // At the top between his health and the clock (on touch, the menu buttons); if it does not fit there, on a row of its own
-    // beneath them, left of touch's action buttons. The longer lines shrink a little first; there, they may break.
-    const from = 17 + 262 * top, to = Math.min(w - from, room.bar - 8), full = Math.min(top, (w - 24) / (all * 1.25)), strip = (to - from) / all;
-    const first = strip > full * (parts.length > 2 ? LEAST_NAMED : long ? LEAST : 1), row = 214 * top, y = first ? 40 * top : row + Math.max(0, (card?.foot ?? 0) + 30 * top - row) * this.low * this.low * (3 - 2 * this.low);
-    const end = first || room.top > y + 30 * top ? w : Math.min(w, room.left - 6), fits = (n: number) => Math.min(top, (end - 24) / (n * 1.25));
-    if (long && !first) {
-      const size = (t: string[]) => fits(Math.max(...t.map(measure)) + 38), broken = (t: string[]) => (size([t.join(' ')]) < top * LEAST ? t : [t.join(' ')]);
-      // A court's name takes a row more rather than smaller letters than the same line has without it.
-      if (k.says?.kind === 'all' && parts.length > 2) { const least = size(broken(gateLine({ ...k, says: { kind: 'all', left: k.says.left } }))) - 1e-6; rows = [rows, [`${parts[0]} ${parts[1]}`, parts[2]], parts].find(t => size(t) >= least) ?? parts; }
-      else rows = broken(parts);
-      wide = Math.max(...rows.map(measure)); all = wide + 38;
-    }
-    const fit = first ? Math.min(full, strip) : fits(all), more = rows.length - 1;
-    c.translate(first ? (from + to) / 2 : end / 2, y - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
+    c.save(); c.font = `italic bold 23px ${type}`; c.textAlign = 'left';
+    // Under the power card for as long as any of it shows (not drawn if there is no room there), then it glides back to its own place.
+    const rest = this.lay(c, k, w, h, top), under = this.low > 0 && card && !rest?.up ? this.lay(c, k, w, h, top, card.foot) : null, there = !!card && card.there > 0 && !rest?.up, b = there ? under : rest; if (!b) { c.restore(); return; }
+    const g = !there && under && under.rows.join() === b.rows.join() ? this.low * this.low * (3 - 2 * this.low) : 0, to = (at: number, from?: number) => at + ((from ?? at) - at) * g;
+    const { rows, wide, all } = b, fit = to(b.fit, under?.fit), more = rows.length - 1;
+    c.translate(to(b.x, under?.x), to(b.y, under?.y) - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
     c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
     c.save(); c.translate(12, 13 * more); seal(c, 12, k.open); c.restore();
     c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
