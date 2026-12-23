@@ -212,11 +212,9 @@ export function supportOnCap(ph: CapProbe, x: number, y: number, z: number, radi
 export function isSlideTop(s: object | null | undefined): boolean {
   return (s as { slideTop?: boolean } | null | undefined)?.slideTop === true;
 }
-/** The nearest pose off any cap on rings 0.5–3 m round `pos` (on the ground there, within `reach` of its height) where the
- *  whole body fits, from that ground up to where it is now, or null (it is left on the cap, and shed). The height returned is
- *  the one tested: the highest ground under the footprint, as placeOnGround sets it. `ok`: a caller's further condition.
+/** The nearest pose off any cap on rings 0.5–3 m round `pos` (at the ground there, within `reach` of its height), or null.
  *  Used by every relocation (placeOnGround, Motor.reset). */
-export function nearestOffCap(physics: PhysicsWorld, pos: Vec3, radius: number, height: number, reach = 1.5, ok?: (q: Vec3) => boolean): Vec3 | null {
+export function nearestOffCap(physics: PhysicsWorld, pos: Vec3, radius: number, height: number, reach = 1.5): Vec3 | null {
   for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
     const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
     for (let i = 0; i < n; i++) {
@@ -225,16 +223,7 @@ export function nearestOffCap(physics: PhysicsWorld, pos: Vec3, radius: number, 
       if (capAtSettle(physics, qx, pos.y, qz, radius, reach, height)) continue;
       const g = physics.groundHeight(qx, qz, pos.y + reach);
       if (!Number.isFinite(g.y)) continue;
-      let y = g.y;
-      for (const sx of [-radius, radius]) for (const sz of [-radius, radius]) y = Math.max(y, physics.terrainHeight(qx + sx, qz + sz));
-      const body = { min: { x: qx - radius, y: y + 0.01, z: qz - radius }, max: { x: qx + radius, y: Math.max(y + 0.01, pos.y) + height, z: qz + radius } };
-      if (!physics.isFree(body)) continue;
-      // (never across a wall from the cap: e.g. an enemy boxed in on a slideTop stays on the cap so offTrunkTop sends him home)
-      const top = Math.max(y, pos.y);
-      if (![0.3, height * 0.7].every((h) => physics.lineOfSight({ x: pos.x, y: top + h, z: pos.z }, { x: qx, y: top + h, z: qz }))) continue;
-      const q = { x: qx, y, z: qz };
-      if (ok && !ok(q)) continue;
-      return q;
+      return { x: qx, y: g.y, z: qz };
     }
   }
   return null;
@@ -542,13 +531,12 @@ export function offTrunkTop(
       st.blocked += FIXED_DT;
       if (st.blocked >= UNSTANDABLE_HOME_AFTER - 1e-9) {
         const to = placeOnGround(phys, { ...home }, body.radius);
-        const badHome = (p: Vec3) => !phys.isFree(bodyBox({ pos: { x: p.x, y: p.y + 0.01, z: p.z }, radius: body.radius, height: body.height })) || (levelHasCaps(phys) && capAtSettle(phys, p.x, p.y, p.z, body.radius, 1.5, body.height));
-        if (badHome(to)) {
-          // (home blocked by a solid or still on a cap: the nearest free, cap-free ground on rings round it)
+        if (!phys.isFree(bodyBox({ pos: { x: to.x, y: to.y + 0.01, z: to.z }, radius: body.radius, height: body.height }))) {
+          // (home blocked by a solid: the nearest free, cap-free ground on rings round it)
           search: for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) for (let i = 0; i < 16; i++) {
             const a = (i / 16) * Math.PI * 2;
             const q = placeOnGround(phys, { x: home.x + Math.cos(a) * r, y: home.y, z: home.z + Math.sin(a) * r }, body.radius);
-            if (!badHome(q)) { to.x = q.x; to.y = q.y; to.z = q.z; break search; }
+            if (phys.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.01, z: q.z }, radius: body.radius, height: body.height }))) { to.x = q.x; to.y = q.y; to.z = q.z; break search; }
           }
         }
         body.pos.x = to.x;
