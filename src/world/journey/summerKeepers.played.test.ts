@@ -217,9 +217,13 @@ describe('the lieutenant over the river (printed only)', () => {
       p.y = ph.terrainHeight(p.x, p.z);
       if (far(p, post) <= 40 && standable(ph, p) && wet(p) && ph.lineOfSight({ ...p, y: p.y + 1.5 }, chest)) all.push(p);
     }
+    // (he sees over the bank's edge from places where his hand does not reach over it: a star starts at the chest and drops half a metre on the way)
+    const hand = (p: Vec3) => ph.lineOfSight({ ...p, y: p.y + 1.1 }, { ...post, y: post.y + 1 }) && ph.lineOfSight({ ...p, y: p.y + 1.1 }, { ...post, y: post.y + 0.4 });
+    const free = all.filter(hand);
+    console.log(`KEPT the far bank, within 40 m of the lieutenant: he sees him from ${all.length} places, and a level throw gets there from ${free.length}${free.length ? '' : ': the row throws in an arc instead, aiming up to 1.6 m over him'}`);
     // (up to three, the nearest first, 6 m apart)
     const spots: Vec3[] = [];
-    for (const p of all.sort((a, b) => far(a, post) - far(b, post))) if (spots.length < 3 && spots.every((q) => far(p, q) >= 6)) spots.push(p);
+    for (const p of (free.length ? free : all).sort((a, b) => far(a, post) - far(b, post))) if (spots.length < 3 && spots.every((q) => far(p, q) >= 6)) spots.push(p);
     if (!spots.length) console.log('KEPT the thrower: no place on the far bank with a clear line to the lieutenant within 40 m; the row is empty');
     for (const at of spots) {
       let [hit, answered] = [0, 0];
@@ -237,7 +241,8 @@ describe('the lieutenant over the river (printed only)', () => {
           const go = !!mark && s.t >= next && s.ammo > 0;
           if (go) next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
           const [n, up, near] = [w.log.length, one.view().guard === 'deflect', far(one.pos, w.player.pos) < 4];
-          w.step(eye.see(mark ? s.aim(s.chest(mark), [], go ? ['throw'] : []) : null));
+          const over = free.length ? 0 : rng.range(0, 1.6);
+          w.step(eye.see(mark ? s.aim({ ...s.chest(mark), y: s.chest(mark).y + over }, [], go ? ['throw'] : []) : null));
           for (const e of w.log.slice(n)) if (e.type === 'hit' && e.p.targetId === L && e.p.kind === 'shuriken' && (e.p.damage as number) > 0) {
             if (first < 0) first = w.sim.time;
             if (!up && !near) bare += e.p.damage as number; // (he was neither at him nor behind his guard)
@@ -523,6 +528,9 @@ describe('the three reds before the open gate, all three alive', () => {
     const from = TOWN_ROAD.findIndex(([, z]) => z > 104);
     const way: XZ[] = [...TOWN_ROAD.slice(from, gateAt + 1).filter((_, i) => i % 2 === 0), [-35, 137.5], [S.x, S.z]];
     let [there, woke, blows, stars, came, outside] = [0, 0, 0, 0, 0, 0];
+    // (the Lead: a star that left the hand while he was still outside the ring may land after he has run in; none may be thrown at him inside it)
+    let unfair = 0;
+    const fell: string[] = [];
     for (let seed = 1; seed <= N; seed++) {
       const w = open(onGround(PLAIN, way[0][0], way[0][1]), seed);
       let [up, close] = [false, false];
@@ -530,17 +538,26 @@ describe('the three reds before the open gate, all three alive', () => {
         up ||= REDS.some((id) => w.by(id).awareness() === 'alert');
         close ||= REDS.some((id) => far(w.by(id).pos, S) <= RING);
       };
-      if (run(w, way, true, 60, look).there) there++;
+      const path: { t: number; at: Vec3 }[] = [];
+      if (run(w, way, true, 60, () => { look(); path.push({ t: w.sim.time, at: { ...w.player.pos } }); }).there) there++;
       wait(w, 20, look);
       const r = inRing(w, 0);
+      // (where each star within the ring came down, and where he was when it left the hand)
+      for (const e of w.log) if (e.type === 'projectileImpact' && far(e.p.pos as Vec3, S) <= RING) {
+        const t = w.log.find((q) => q.type === 'throw' && q.p.projectileId === e.p.projectileId && REDS.includes(q.p.ownerId as number));
+        if (!t) continue;
+        const was = path.reduce((a, b) => (Math.abs(b.t - t.time) < Math.abs(a.t - t.time) ? b : a));
+        if (far(was.at, S) <= RING) unfair++;
+        fell.push(`#${seed} ${t.p.ownerId} from ${say(t.p.pos as Vec3)} at him at ${say(was.at)}, down at ${say(e.p.pos as Vec3)}, ${far(e.p.pos as Vec3, S).toFixed(1)} m from the shrine`);
+      }
       blows += r.blows; stars += r.stars;
       outside += w.log.filter((e) => e.type === 'hit' && e.p.targetId === w.player.id && (e.p.damage as number) > 0).length - r.blows;
       if (up) woke++;
       if (close) came++;
       await breathe();
     }
-    console.log(`KEPT past the three reds at a sprint, the gate open: there in ${there} of ${N}, they woke in ${woke}; within 15 m of the shrine ${blows} blows and ${stars} shurikens come down, a red in ${came} (asked: none); on the way before it he is struck ${outside} times in all`);
-    if (LONG) { expect(there).toBe(N); expect(woke, 'a run past sleeping men proves nothing').toBeGreaterThan(N / 2); expect([blows, stars, came]).toEqual([0, 0, 0]); }
+    console.log(`KEPT past the three reds at a sprint, the gate open: there in ${there} of ${N}, they woke in ${woke}; within 15 m of the shrine ${blows} blows, a red in ${came}, ${unfair} shurikens thrown at him there (asked: none), ${stars} came down there in all; on the way before it he is struck ${outside} times in all${fell.length ? `; ${fell.join('; ')}` : ''}`);
+    if (LONG) { expect(there).toBe(N); expect(woke, 'a run past sleeping men proves nothing').toBeGreaterThan(N / 2); expect([blows, unfair, came]).toEqual([0, 0, 0]); }
   }, T);
 
   it('he rests at the shrine for a minute, the three alert outside: not struck, none of them inside the gate', async () => {
@@ -562,7 +579,9 @@ describe('the three reds before the open gate, all three alive', () => {
     if (LONG) expect([struck, inside]).toEqual([0, 0]);
   }, T);
 
-  it('from inside the gate he throws at them for a minute: none dies without having thrown back', async () => {
+  // THIS ROW RESTS ON THE ARCH OF THE GATE's BRIDGE: it stands between them and hides them from nearly every place inside. Whoever lowers the bridge or
+  // moves the men runs it again
+  it('from inside the gate he throws at them for a minute: none dies without having thrown back (the arch of the bridge hides them)', async () => {
     const ph = new PhysicsWorld(PLAIN);
     const M = SUMMER_TOWN.main;
     const men = REDS.map((id) => PLAIN.spawns.enemies.find((e) => e.id === id)!.pos);
