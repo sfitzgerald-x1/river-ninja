@@ -14,9 +14,10 @@
 //   - FALLEN, for OUT_S: no ground under it (more than FALLEN_M beneath the terrain at its own spot, or no position at all).
 //     A member standing at the bottom of a moat or a pit has not fallen: whites follow him down there;
 //   - AWAY, for AWAY_S: outside the footprint (a deck or a doorway up to EDGE_M out, open to the court, still belongs), WITH NO
-//     WAY BACK IN (`canWalkIn`), while the player is alive inside it, at any height. WHOEVER IS ALIVE AND CAN WALK TO THE
+//     WAY BACK IN (`wayIn`), while the player is alive inside it, at any height. WHOEVER IS ALIVE AND CAN WALK TO THE
 //     COURT'S OWN FLOOR HOLDS ITS GATES, however far away he is, however still he stands and however long: luring them out and
-//     slipping back in wins nothing. The clock starts afresh when the player leaves. An attack it began, or a hit it took or
+//     slipping back in wins nothing. The clock starts afresh when the player leaves, and the moment there
+//     is a way back. An attack it began, or a hit it took or
 //     dealt, holds it back for FIGHT_S; after AWAY_MAX_S out there without a break it is let go, fighting or not (an archer
 //     nobody can reach would shoot at him for ever);
 //   - OUT OF REACH, for OUT_S: in the floor band but off the court's reachable floor (`courtFloor`, a flood fill of slopes,
@@ -33,12 +34,13 @@
 //     STALL_MAX_S after the first call the gate opens on those he can't walk to, whatever they have hit.
 //     The clocks pause while he is dead or outside the court, and restart when he respawns. The last one also pauses while a
 //     counted member is WITHDRAWN for want of a place to reach him: resting where they can't come never opens a gate.
-//     Nor does it open while one outside can walk in, or one inside can walk to him.
+//     Nor does it open while one outside can walk in, or one inside can walk to him. One BEYOND THE SEARCHED GROUND, of whom
+//     nobody knows it, holds off AWAY but not this: the alert calls him, and who can come is back on known ground in time.
 //
 // WHO CAN WALK IN: the ground WALK_M around the courts (with keepers: around each one's post, for him alone) is searched ONCE, at
 // the load, with every bar down (`WalkAreas`). In play
 // the areas on the two sides of each gate that is not barred just now are joined, whichever court it belongs to, and nothing is
-// searched. One in the air flies back; one stuck in a solid can't; one beyond the searched ground simply counts.
+// searched. One in the air flies back; one stuck in a solid can't; of one beyond the searched ground nothing is known.
 // (The doors and seals of the boss arenas, `gates.ts`, are left out on purpose: the joining knows nothing of them.)
 //
 // THE GATES OF ONE COURT (the same box and groups: `mates`) LIFT ON THE SAME STEP: as soon as one is due, all are.
@@ -721,18 +723,17 @@ export class BarredGates {
     const fighting = since(this.struck) < FIGHT_S - EPS || since(this.attacked) < FIGHT_S - EPS;
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
     const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && inXZ(him.pos, g.def.court);
-    if (!away) g.away.delete(a.id);
+    // asked on every step: time in which he had a way back is no time without one (on unknown ground only the watchdog gives him up)
+    const cutOff = away && this.wayIn(g, a) === false;
+    if (!cutOff) g.away.delete(a.id);
     else if (!g.away.has(a.id)) g.away.set(a.id, now);
-    else if (now - g.away.get(a.id)! >= AWAY_S - EPS && this.canWalkIn(g, a)) {
-      g.away.set(a.id, now); // (both clocks afresh)
-      g.lost.delete(a.id);
-    } else if (now - g.away.get(a.id)! >= AWAY_MAX_S - EPS) return `outside the court for ${AWAY_MAX_S} s`;
+    else if (now - g.away.get(a.id)! >= AWAY_MAX_S - EPS) return `outside the court for ${AWAY_MAX_S} s`;
     let why: string | null = null;
     let need = OUT_S;
     if (!Number.isFinite(x + y + z) || y < this.sim.physics.terrainHeight(x, z) - FALLEN_M) why = 'fallen out of the world';
     else if (withdrawn) why = null;
     else if (!inside) {
-      if (!fighting && away) why = 'outside the court';
+      if (!fighting && cutOff) why = 'outside the court';
       need = AWAY_S;
     } else if (!fighting && !this.sim.physics.isFree(midBody(a))) why = 'stuck inside a wall';
     else if (!fighting && inBox(a.pos, g.def.court) && !g.floor(a.pos).size && !this.ways(g)(a.pos).size) why = 'off the reachable floor';
@@ -883,7 +884,7 @@ export class BarredGates {
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
     // (up on a prop: wait until he is back on the floor)
-    return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a) || (this.inCourt(g, a) ? this.canWalkToHim(a, p) : this.canWalkIn(g, a)));
+    return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a) || (this.inCourt(g, a) ? this.canWalkToHim(a, p) : this.wayIn(g, a) === true));
   }
 
   /** Is there a way on foot between the player and this member: over the court's floor, down into its moat, up onto its walks,
@@ -908,10 +909,13 @@ export class BarredGates {
   }
 
   /** Can a member outside the court get back to its own floor, through the gates that are not barred now? One in the air flies;
-   *  beyond the ground searched for the courts nobody asks how (a keeper's post far off has its own, which needn't reach here). */
-  private canWalkIn(g: Gate, a: Actor): boolean {
+   *  null = nobody knows: he is beyond the ground searched for the courts (a keeper's post far off has its own, which needn't
+   *  reach here). */
+  private wayIn(g: Gate, a: Actor): boolean | null {
     if (!this.walks || !this.sim.physics.isFree(midBody(a))) return false; // (stuck in a wall)
-    return this.hovers(a) || !this.walks.covers(a.pos) || !this.grounds.some((b) => inXZ(a.pos, b)) || this.connected(this.walks.at(a.pos), g.home);
+    if (this.hovers(a)) return true;
+    if (!this.walks.covers(a.pos) || !this.grounds.some((b) => inXZ(a.pos, b))) return null;
+    return this.connected(this.walks.at(a.pos), g.home);
   }
 
   /** The same for a member inside: to the player. (Asked for the court's floor, a closed-off cell at floor height would do, and so
