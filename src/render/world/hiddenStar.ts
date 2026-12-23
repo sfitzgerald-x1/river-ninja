@@ -35,8 +35,9 @@ class FindForms extends Forms {
 
   // Folded ends lie flat on the support, not suspended from the metal.
   cloth() {
-    this.box('#9b1920',-.035,.027,0,.12,.042,.083,-.16);
-    this.box('#ff4527',-.046,.033,0,.043,.058,.092,.18);
+    // Keep the low corners of both tilted folds above the beam.
+    this.box('#9b1920',-.035,.032,0,.12,.042,.083,-.16);
+    this.box('#ff4527',-.046,.038,0,.043,.058,.092,.18);
     this.yaw=-.36;
     this.box('#d42118',-.116,.012,0,.158,.019,.064);
     this.yaw=.64;
@@ -210,10 +211,14 @@ export class FindStones {
   update(camera:T.Camera,time:number) {
     for(const [id,{glint}] of this.live) {
       const phase=(time+id*.37)%5.7, d2=camera.position.distanceToSquared(glint.position);
-      glint.visible=d2<38*38 && phase<.32;
+      // The summer fork is 35 m from the blade, but the chase camera can
+      // sit another 12 m behind the player. Other finds stay close-range.
+      const summer=id===702, range=summer?48:38;
+      glint.visible=d2<range*range && phase<.32;
       if(!glint.visible) continue;
-      const s=phase/.32;
-      glint.scale.setScalar((.104+.006*Math.sqrt(d2))*4*s*(1-s));
+      const s=phase/.32, distance=Math.sqrt(d2);
+      const reach=summer?1+T.MathUtils.smoothstep(distance,15,35):1;
+      glint.scale.setScalar((.104+.006*distance)*4*s*(1-s)*reach);
       glint.quaternion.copy(camera.quaternion);
     }
   }
