@@ -69,6 +69,12 @@ describe('about to burn: small flames wherever it will, and nowhere else', () =>
       expect(gap(v.small, disc(0, 7, (a, r) => r < Math.min(wallAt(w, a - 0.05), wallAt(w, a), wallAt(w, a + 0.05)) - 0.3)), `at ${time}`).toBeLessThan(1.1);
     }
   });
+  it('a wall that cuts into the ring\'s outer band: small flames right up to it, for all of that burns in its turn; none behind it', () => {
+    for (const [e, wall] of [[ring(), 7.7], [ring({ radius: 2, halfWidth: 0.7 }), 1.9]] as const) for (const time of [0.1, 0.35, 0.65]) {
+      const w = rays(k => (k > 20 && k < 60 ? wall : e.radius)), v = at({ ...e, reach: w }, time), inner = e.radius - e.halfWidth; expect(past(v.small, w), `at ${time}`).toBeLessThan(0.02);
+      expect(gap(v.small, disc(inner, wall - 0.1, a => { const k = (((a % tau) + tau) % tau) / (tau / 96); return k > 22 && k < 58; })), `wall at ${wall}, ${time} s`).toBeLessThan(0.75);
+    }
+  });
   it('a wall alongside her line shelters what is behind it: no small flame there, and no fire', () => {
     const clearTo = (from: { z: number }, to: { x: number }) => (to.x > 0 && from.z > 10 && from.z < 16 ? 0.4 : 1); // (a wall 0.68 m from its middle, on one side)
     for (const time of [0.2, 0.4, 0.52]) { const v = look(begin(lane(), undefined, false, clearTo), time), beside = [...v.small, ...v.burn].filter(f => f.z > 11.5 && f.z < 14.5); expect(beside.length).toBeGreaterThan(20); expect(Math.max(...beside.map(f => f.x))).toBeLessThan(0.7); expect(Math.min(...beside.map(f => f.x))).toBeLessThan(-1.3); }

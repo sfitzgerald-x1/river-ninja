@@ -428,12 +428,25 @@ export class FireTell {
   /** Small flames over the ground a ring will sweep as it closes: all of it burns in its turn. Densest towards the edge it starts from; none
    *  behind a wall, none over deep water. */
   private inside(stamps: Batch, camera: T.PerspectiveCamera, time: number, k: number) {
-    const R = this.radius - this.diameter / 2; if (R < 0.3) return;
+    this.behind(stamps, camera, time, k); const R = this.radius - this.diameter / 2; if (R < 0.3) return;
     const n = Math.round(Math.PI * R * R * 2.6), wedge = Math.PI * 2 / this.edges; this.clipStart = 0; this.clipSpan = 0;
     for (let q = 0; q < n; q++) {
       const s = q * 7 + 9100, far = R * ((q + 0.5) / n) ** 0.43, turn = (q * 2.39996 + 0.5 * hash(s)) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn / wedge));
       let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
       if (j < 0 || far > this.pieceLimit[j] - 0.05) continue;
+      this.p.x = this.centre.x + Math.cos(turn) * far; this.p.z = this.centre.z + Math.sin(turn) * far; if (!this.floor(this.p.x, this.p.z)) continue;
+      this.p.y = this.fy + 0.045; this.small(stamps, camera, time, s, k);
+    }
+  }
+  /** Where a wall cuts into the width of its outer band, the band's own small flames are dark that way until it has closed inside the wall. But
+   *  the ground up to that wall burns in its turn, so small flames stand there too (the sorcerer's reader). */
+  private behind(stamps: Batch, camera: T.PerspectiveCamera, time: number, k: number) {
+    const from = Math.max(0, this.radius - this.diameter / 2), wide = this.radius * this.radius - from * from, n = Math.round(Math.PI * wide * 5), wedge = Math.PI * 2 / this.edges; this.clipStart = 0; this.clipSpan = 0;
+    for (let q = 0; q < n; q++) {
+      const s = q * 7 + 14300, turn = (q * 2.39996 + 0.5 * hash(s)) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn / wedge));
+      let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
+      if (j < 0 || this.pieceLimit[j] >= this.radius) continue; const to = this.pieceLimit[j] - 0.05; if (to <= from) continue;
+      const far = Math.sqrt(from * from + (to * to - from * from) * ((q * 0.7548777) % 1)); // (spread evenly over what the wall leaves of it)
       this.p.x = this.centre.x + Math.cos(turn) * far; this.p.z = this.centre.z + Math.sin(turn) * far; if (!this.floor(this.p.x, this.p.z)) continue;
       this.p.y = this.fy + 0.045; this.small(stamps, camera, time, s, k);
     }
@@ -462,7 +475,14 @@ export class FireTell {
   private beside(x: number, z: number) {
     const dx = x - this.endA.x, dz = z - this.endA.z, d = this.lineDir, u = dx * d.x + dz * d.z, v = dz * d.x - dx * d.z, n = this.edges, f = T.MathUtils.clamp(u / this.lineLength, 0, 1) * this.laneSteps, lo = quarterCap + Math.floor(f), hi = Math.min(quarterCap + this.laneSteps, lo + 1);
     this.bound(-d.z, d.x, this.laneHalf * Math.min(this.open[lo], this.open[hi]) - v); this.bound(d.z, -d.x, this.laneHalf * Math.min(this.open[(n - lo) % n], this.open[(n - hi) % n]) + v);
-    if (!this.flatEnds && (u < 0 || u > this.lineLength)) { const e = u < 0 ? 0 : this.lineLength; this.round(dx - d.x * e, dz - d.z * e, this.laneHalf); }
+    if (this.flatEnds || (u >= 0 && u <= this.lineLength)) return;
+    // Round its end; where a wall cuts into that, along what the wall leaves of it (its corners as far out as each stays open).
+    const e = u < 0 ? 0 : this.lineLength, ex = this.endA.x + d.x * e, ez = this.endA.z + d.z * e, mid = u < 0 ? 0 : n / 2; this.round(x - ex, z - ez, this.laneHalf);
+    for (let k = -quarterCap; k < quarterCap; k++) {
+      const i = (mid + k + n) % n, j = (i + 1) % n, oi = this.open[i], oj = this.open[j]; if (oi >= 1 && oj >= 1) continue; const p = this.points[i], q = this.points[j];
+      const ax = (p.x - ex) * oi, az = (p.z - ez) * oi, bx = (q.x - ex) * oj, bz = (q.z - ez) * oj; let nx = bz - az, nz = ax - bx; const l = Math.hypot(nx, nz); if (l < 1e-6) continue; if (nx * (ax + bx) + nz * (az + bz) < 0) { nx = -nx; nz = -nz; }
+      this.bound(nx / l, nz / l, (nx * (ax + ex - x) + nz * (az + ez - z)) / l);
+    }
   }
   /** Whether a ring at `ringRadius` burns at this spot, by the walls round it (rays, `clip`); and its room up to the nearest of them. Starts a
    *  flame's room afresh. */
