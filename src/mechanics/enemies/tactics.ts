@@ -1,6 +1,8 @@
 // Squad tactics (v2.1, fight length): every behaviour is behind a switch so variants can be measured
 // (measure.test.ts). Values derive from the shared tuning where the brief says so (COMBAT reach, NINJA timings).
 import { BODY_SIZE } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import type { PhysicsWorld } from '../../core/physics';
 import { COMBAT, MOVE, NINJA } from '../shared/tuning';
 
 const R = BODY_SIZE.ninja.radius;
@@ -20,6 +22,8 @@ export const TACTICS = {
   exposureMargin: 0.5, // m beyond COMBAT.softRange (+ body radius)
   ringMinSepDeg: 60, // min angle between squad members around the player; extra ringers go to an outer ring
   outerRingStep: 2, // m
+  /** A place round the player counts only with a clear line from him to it (openTo): not beyond a wall, nor behind a pillar or a trunk. */
+  openPlaces: true,
   /** Candidate bearings for a ring repair, every this many degrees (S32 / S34). */
   ringBearingStepDeg: 5, // a repair moves a slot ≈ 0.4 m at the ring radius, not a jump
   /** A repair looks this far round from the slot's bearing (inner, then outer ring) before crossing the circle. */
@@ -87,6 +91,13 @@ export const TACTICS = {
 export const playerReach = (): number => COMBAT.softRange + R;
 /** Reach of a standing swipe (no step): the first swipe's wedge radius plus a ninja's radius. */
 export const swipeReach = (): number => COMBAT.swipes[0].radius + R;
+/**
+ * Does nothing solid (nor the ground) stand between the player at `him` and a place at `q`, chest-high (both are feet)? The ground, a zone or
+ * free space beyond a wall say nothing about a place round him: this is asked before any of them counts (the Lead, 99798a1a).
+ */
+export const openTo = (phys: PhysicsWorld, him: Vec3, q: Vec3): boolean =>
+  !TACTICS.openPlaces || phys.lineOfSight({ x: him.x, y: him.y + 1, z: him.z }, { x: q.x, y: q.y + 1, z: q.z });
+
 /** Ring radius: outside the player's reach (+ margin) with EXPOSURE, else NINJA.ringRadius. */
 export const ringRadius = (): number => (TACTICS.exposure ? Math.max(NINJA.ringRadius, playerReach() + TACTICS.exposureMargin) : NINJA.ringRadius);
 /** Farthest player distance (feet, x/z) from which a slash still connects: meleeRange + the lunge's travel. */
