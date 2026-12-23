@@ -1067,12 +1067,12 @@ A review walked over every 8 m arena wall by relaying deck → kick-pair top →
 
 User: "You should attack in the direction you are looking/clicking" (with the steering movement — W runs the way the
 body faces, A / D steer, S pivots — the body's facing no longer follows the camera).
-- COMBAT owns the rule, for every input scheme: with no lock held, an attack's BEARING is the camera's look yaw
-  (`input.cameraYaw`) at the press — light swipes, the heavy, the launcher, sprint and slide attacks, the charge spin's
-  facing and the drop attack's facing. The body snaps to that bearing on the attack's first frame (`faceYaw`), then
-  plants. The move input no longer picks the bearing.
-- Soft targeting stays as an assist around that bearing only: the best enemy within `softHalfAngle` (45°) and
-  `softRange` of the look direction; a live lock still owns the bearing.
+- With no lock held, a sword attack (light, heavy, launcher, dodge counter, sprint attack) goes at the CLOSEST enemy the
+  blow and its step can reach, all round him. Two about equally close: the stick decides, else the look. A running combo
+  stays on its target. Never an enemy with a wall or a shut gate in the line between them, and never a hidden white ninja
+  he has not found yet (within 2 m he counts as found).
+- Nobody in reach: the attack goes where the camera looks at the press. The slide cut follows the slide, and the charge
+  spin and the drop attack keep the camera's aim. A live lock always wins.
 - Directional lights (§11.10) read the STICK in the camera's frame at the press: W = forward = thrust, S = back =
   retreating slash, A / D = sideways = wide arc; no stick = the plain combo. With a lock, in the lock's frame.
 - Throws are unchanged (lock → auto-target around the camera heading → along the aim).

@@ -5949,6 +5949,107 @@ describe('3D character renderer', () => {
     expect(rig.silks!.lift + rig.silks!.arc + rig.silks!.sweep).toBe(0);
     rig.dispose();
   });
+  it.each(['stagger', 'dead', 'idle', 'walk', 'run', 'fall'] as const)('eases the interrupted King rush into %s on game time', (anim) => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, anim: 'windup', telegraph: 'rush' };
+    const head = () => new T.Vector3().setFromMatrixPosition(r.parts.hood.matrixWorld);
+    let time = 0;
+    for (let i = 0; i <= 18; i++) {
+      v.animProgress = i / 42;
+      v.animTime = i * FIXED_DT;
+      r.pose(v, FIXED_DT, FIXED_DT, time += FIXED_DT);
+    }
+    const low = head();
+    v.anim = anim;
+    v.telegraph = undefined;
+    v.grounded = anim !== 'fall';
+    v.vel.z = anim === 'walk' ? 1 : anim === 'run' ? 4 : 0;
+    if (anim === 'dead') v.hp = 0;
+    let last = low;
+    // Three redraws during hit-stop, then quarter speed and normal time.
+    for (let i = 0; i < 20; i++) {
+      const step = i < 3 ? 0 : i < 11 ? FIXED_DT / 4 : FIXED_DT;
+      v.animTime = i ? v.animTime + step : 0;
+      v.animProgress = v.animTime / 2;
+      v.pos.z += step * v.vel.z;
+      r.pose(v, FIXED_DT, FIXED_DT, time += step);
+      const now = head();
+      expect(now.distanceTo(last), `sample ${i}`).toBeLessThan(i < 3 ? 0.025 : i < 11 ? 0.08 : 0.21);
+      if (i === 10) expect(now.distanceTo(low)).toBeLessThan(0.4);
+      if (i === 16 && anim !== 'dead') expect(now.y).toBeGreaterThan(low.y + 0.38);
+      last = now;
+    }
+    r.dispose();
+  });
+  it('gives the enraged King white eyes only in stagger and rush recovery', async () => {
+    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, hp: 1, maxHp: 10 };
+    let t = 0;
+    const eyes = (anim: CharacterView['anim'], red: number) => {
+      v.anim = anim;
+      renderer.sync([v], FIXED_DT, t += FIXED_DT);
+      const coat = scene.getObjectByName('shogun')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+      expect(coat.material.uniforms.fury.value, anim).toBe(red);
+    };
+    try {
+      eyes('idle', 1);
+      eyes('rush', 1);
+      eyes('recover', 0);
+      eyes('recover', 0);
+      eyes('attack', 1);
+      eyes('recover', 1);
+      eyes('stagger', 0);
+      eyes('idle', 1);
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it.each([0, 13, 20])('loads the King’s rush by a quarter after %i running ticks', (steps) => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    const { hood, upperL, upperR, footL, footR, sword, offhand } = r.parts;
+    const at = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
+    const shoulders = () => at(upperL).lerp(at(upperR), 0.5);
+    for (let i = 0; i < 12; i++) r.pose(v, FIXED_DT);
+    const gaze = () => new T.Vector3().setFromMatrixColumn(hood.matrixWorld, 2).normalize();
+    const face = at(hood), shoulder = shoulders(), forward = gaze();
+    // Idle and both sides of a running stride, including a trailing lead boot.
+    v.anim = 'run';
+    v.vel.z = 4.2;
+    for (let i = 1; i <= steps; i++) {
+      v.pos.z += v.vel.z * FIXED_DT;
+      v.animTime = i * FIXED_DT;
+      r.pose(v, FIXED_DT);
+    }
+    let previous = at(hood);
+    v.vel.z = 0;
+    v.anim = 'windup';
+    v.telegraph = 'rush';
+    for (let i = 0; i <= 21; i++) {
+      v.animProgress = i / 42;
+      v.animTime = i * FIXED_DT;
+      r.pose(v, FIXED_DT);
+      const head = at(hood);
+      expect(head.distanceTo(previous)).toBeLessThan(0.19);
+      previous = head;
+      if (i < 11) continue; // first 60 Hz sample at or beyond 25% of 0.7 s
+      expect(head.y).toBeLessThan(face.y - 0.35);
+      expect(head.z).toBeGreaterThan(face.z + 0.27);
+      expect(gaze().dot(forward)).toBeGreaterThan(0.96); // brim stays up as he bows
+      expect(shoulders().y).toBeLessThan(shoulder.y - 0.25);
+      expect(shoulders().z).toBeGreaterThan(shoulder.z + 0.19);
+      expect(at(footL).z - at(footR).z).toBeGreaterThan(0.15);
+      for (const blade of [sword, offhand]) {
+        const tip = new T.Vector3(0, 0.259, 1.035).applyMatrix4(blade.matrixWorld);
+        expect(tip.y).toBeGreaterThan(0);
+        expect(tip.y).toBeLessThan(shoulders().y);
+        expect(tip.z).toBeLessThan(-0.6);
+      }
+    }
+    r.dispose();
+  });
   it('holds a wide King stance, alternates flurry hands and loads both blades for the chop', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
@@ -5982,6 +6083,7 @@ describe('3D character renderer', () => {
     expect(sword.matrixWorld.elements[9]).toBeGreaterThan(0.95);
     expect(offhand.matrixWorld.elements[9]).toBeGreaterThan(0.95);
     v.anim = 'rush';
+    v.animTime = 0.28; // trailing guard, after the opening clash
     v.grounded = true;
     r.pose(v, FIXED_DT);
     expect(sword.matrixWorld.elements[10]).toBeLessThan(-0.75);
