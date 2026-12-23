@@ -9,6 +9,8 @@ import type { LowFire } from './lowFire';
 // flame stands first; where none stands it is safe. And nothing is painted: no outline, no band, no fill.
 
 interface Spot { x: number; y: number; z: number; w: number; h: number }
+/** A burning flame as it is handed to the shader: its lean, and its room to the left and right. */
+interface Lit extends Spot { lean: number; left: number; right: number }
 const camera = new T.PerspectiveCamera(), tau = Math.PI * 2;
 const flatGround = () => ({ y: 0, normal: { x: 0, y: 1, z: 0 } });
 /** Whether the stamp shader keeps this point: inside the wedge [start, start + span) round (x, z); span 0: everything. */
@@ -18,17 +20,17 @@ const kept = (px: number, pz: number, x: number, z: number, start: number, span:
   return span <= Math.PI ? from >= 0 && to <= 0 : !(to > 0 && from < 0);
 };
 /** One frame of it: `small` flames (those bright enough to see), the flames that `burn`, the `light` and steam (mists), and every tile used. */
-function look(tell: FireTell, time: number, dt = 0) {
-  const small: Spot[] = [], burn: Spot[] = [], light: (Spot & { alpha: number })[] = [], tiles = new Set<number>(); let stamps = 0;
-  tell.low = { add: (x: number, y: number, z: number, _seed: number, w: number, h: number) => { burn.push({ x, y, z, w, h }); } } as unknown as LowFire;
-  tell.draw(time, dt, camera, { addClipped: (m: T.Matrix4, _c: T.Color, alpha: number, tile: number, x: number, z: number, start: number, span: number) => {
+function look(tell: FireTell, time: number, dt = 0, camera_: T.PerspectiveCamera = camera) {
+  const small: Spot[] = [], burn: Lit[] = [], light: (Spot & { alpha: number })[] = [], tiles = new Set<number>(); let stamps = 0;
+  tell.low = { add: (x: number, y: number, z: number, _seed: number, w: number, h: number, lean: number, left: number, right: number) => { burn.push({ x, y, z, w, h, lean, left, right }); } } as unknown as LowFire;
+  tell.draw(time, dt, camera_, { addClipped: (m: T.Matrix4, _c: T.Color, alpha: number, tile: number, x: number, z: number, start: number, span: number) => {
     const e = m.elements, at = { x: e[12], y: e[13], z: e[14], w: Math.hypot(e[0], e[1], e[2]), h: Math.hypot(e[4], e[5], e[6]) }; stamps++; tiles.add(tile);
     if (kept(at.x, at.z, x, z, start, span)) { if (tile === Stamp.Bead) { if (alpha > 0.1) small.push(at); } else light.push({ ...at, alpha }); } return 0;
   } } as unknown as Batch);
   return { small, burn, light, tiles, stamps };
 }
 type Tell = Parameters<FireTell['start']>[0];
-const begin = (e: object, water?: (x: number, z: number) => number, flat = false, clearTo?: Parameters<FireTell['start']>[4]) => { const t = new FireTell(); t.start(e as Tell, flatGround, flat, water, clearTo); return t; };
+const begin = (e: object, water?: (x: number, z: number) => number, flat = false, clearTo?: Parameters<FireTell['start']>[4], ground: (x: number, z: number) => number = () => 0) => { const t = new FireTell(); t.start(e as Tell, (x, z) => ({ ...flatGround(), y: ground(x, z) }), flat, water, clearTo); return t; };
 const at = (e: object, time: number) => look(begin(e), time);
 // The Empress's, as mechanics publishes them.
 const ring = (o: object = {}) => ({ ownerId: 7, kind: 'fireRing', radius: 8, halfWidth: 1.1, a: { x: 0, y: 0, z: 0 }, duration: 2.3, dangerStart: 0.7, hurtHeight: 0.6, startTime: 0, ...o });
@@ -148,6 +150,55 @@ describe('when it lights: with the mechanics, never before', () => {
     const lost = begin(ring({ litEvent: true, tellId: 9 })); look(lost, 1); lost.lit(1); expect(burns(lost, 2.6 + END_FAILSAFE - 0.01)).toBe(true); expect(burns(lost, 2.6 + END_FAILSAFE + 0.02)).toBe(false); // (that word never came)
   });
   it('her line once it has struck: its flames sink within 0.22 s', () => { const t = begin(lane(told)), tall = (v: ReturnType<typeof look>) => Math.max(0, ...v.burn.map(f => f.h)); look(t, 0.4); t.lit(0.5); t.ended(); const first = tall(look(t, 0.5)), later = tall(look(t, 0.65)); expect(first).toBeGreaterThan(0.4); expect(later).toBeGreaterThan(0); expect(later).toBeLessThan(0.7 * first); expect(look(t, 0.73).burn).toHaveLength(0); });
+});
+
+// Sol on ce785934: the flames kept the height of the edge they were placed from, the middle of a ring always counted as dry, a wall that shut
+// during the warning went unseen, and the guard only knew the old stamps.
+describe('every flame stands on the ground that burns, at that ground\'s own height', () => {
+  const slope = (x: number) => 0.5 * x, on = (f: Spot, low: number, high: number) => { const d = f.y - slope(f.x); expect(d, `at ${f.x.toFixed(2)}, ${f.z.toFixed(2)}`).toBeGreaterThanOrEqual(low); expect(d).toBeLessThanOrEqual(high); };
+  it('her line across a slope of 50 %: neither sunk nor floating, none on ground more than 0.6 m below its base, and no part of the rest bare', () => {
+    const wide = lane({ halfWidth: 1.7 }), burnt = strip.filter(([x]) => slope(x) > -0.6 + 0.08); expect(burnt.length).toBeLessThan(strip.length);
+    for (const time of [0.1, 0.4]) { const v = look(begin(wide, undefined, false, undefined, slope), time); for (const f of v.small) { on(f, 0, 1.15); expect(slope(f.x)).toBeGreaterThanOrEqual(-0.6 - 1e-6); } expect(gap(v.small, burnt), `at ${time}`).toBeLessThan(0.75); }
+    const v = look(begin(wide, undefined, false, undefined, slope), 0.52); expect(v.burn.length).toBeGreaterThan(150); for (const f of v.burn) { on(f, 0, 0.1); expect(slope(f.x)).toBeGreaterThanOrEqual(-0.6 - 1e-6); } expect(gap(v.burn, burnt)).toBeLessThan(1.05);
+  });
+  it('her ring on a slope, all the way in: on its ground, and only as far up and down as her fire reaches', () => {
+    for (const time of [0.3, 0.7, 1.2, 1.8, 2.2, 2.3]) { const v = look(begin(ring(), undefined, false, undefined, slope), time); for (const f of v.small) on(f, 0, 1.15); for (const f of v.burn) on(f, 0, 0.1); for (const f of [...v.small, ...v.burn]) { expect(slope(f.x)).toBeGreaterThanOrEqual(-0.61); expect(slope(f.x)).toBeLessThanOrEqual(1.81); } }
+  });
+  it('a pool 40 cm deep in the middle of her ring: not one flame over it, to the last tick; its banks burn', () => {
+    const pool = (x: number, z: number) => (Math.hypot(x, z) < 0.6 ? 0.4 : NaN); for (const time of [0.2, 0.6, 1.9, 2.2, 2.3]) { const v = look(begin(ring(), pool), time), all = [...v.small, ...v.burn]; expect(all.length).toBeGreaterThan(5); expect(Math.min(...all.map(f => Math.hypot(f.x, f.z))), `at ${time}`).toBeGreaterThanOrEqual(0.6); }
+    expect(gap(look(begin(ring(), pool), 2.3).burn, disc(0.65, 1.05))).toBeLessThan(0.65);
+  });
+  it('the ground is asked once: drawing it, on a slope, asks nothing more', () => {
+    for (const e of [lane(), ring()]) { let asked = 0; const t = new FireTell(); t.start(e as Tell, x => { asked++; return { ...flatGround(), y: 0.2 * x }; }); const once = asked; expect(once).toBeGreaterThan(100); for (let k = 0; k < 20; k++) look(t, k * 0.12); expect(asked).toBe(once); }
+  });
+});
+
+describe('a wall that shuts during the warning', () => {
+  const told = { litEvent: true, tellId: 3 };
+  it('across her line: it lights only on her side of it, on the very frame it lights', () => {
+    const t = begin(lane(told)); expect(look(t, 0.4).small.some(f => f.z > 20)).toBe(true); t.lit(0.5, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 10 }); t.ended();
+    for (const time of [0.5, 0.55, 0.65]) { const v = look(t, time), to = v.burn.map(f => f.z); expect(to.length).toBeGreaterThan(60); expect(Math.max(...to)).toBeLessThanOrEqual(10 + 1.7); expect(Math.max(...to)).toBeGreaterThan(10.5); expect(gap(v.burn, strip.filter(([, z]) => z < 10))).toBeLessThan(1.05); }
+  });
+  it('right in front of her: what is left of it burns round its start alone', () => { const t = begin(lane(told)); look(t, 0.4); t.lit(0.5, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }); const v = look(t, 0.5); expect(v.burn.length).toBeGreaterThan(5); for (const f of v.burn) expect(Math.hypot(f.x, f.z)).toBeLessThan(1.8); });
+  it('beside her line: what is behind it stays dark as it lights', () => {
+    let shut = false; const t = begin(lane(told), undefined, false, (_from, to) => (shut && to.x > 0 ? 0.4 : 1)); expect(Math.max(...look(t, 0.4).small.map(f => f.x))).toBeGreaterThan(1.3); shut = true; t.lit(0.5); const v = look(t, 0.5); expect(Math.max(...v.burn.map(f => f.x))).toBeLessThan(0.69); expect(Math.min(...v.burn.map(f => f.x))).toBeLessThan(-1.2);
+  });
+});
+
+describe('the drawn flame itself, as wide as the shader makes it and as far as it leans, never leaves what burns', () => {
+  // Its quad is 1.7 times its width; it leans in a straight line from foot to tip; and it is torn off at its room to either side (lowFire.ts).
+  const views = [0, 0.7, 1.5708, 2.4, 3.6, 5.1].map(yaw => { const c = new T.PerspectiveCamera(); c.rotation.set(-0.3, yaw, 0, 'YXZ'); c.updateMatrixWorld(true); return c; });
+  const drawn = (v: Lit[], cam: T.Camera) => { const r = new T.Vector3(1, 0, 0).applyQuaternion(cam.quaternion), out: [number, number][] = []; for (const f of v) for (const k of [0, 0.25, 0.5, 0.75, 1]) for (const e of [-0.85, -0.4, 0, 0.4, 0.85]) { const t = Math.min(f.right, Math.max(-f.left, f.lean * k + e * f.w)); out.push([f.x + r.x * t, f.z + r.z * t]); } return out; };
+  it('at a blocked sector of her ring: no part of any flame behind the wall, from any side', () => {
+    for (const cam of views) for (const w of Object.values(walls)) for (const time of [0.8, 1.5, 2.1, 2.3]) {
+      const v = look(begin(ring({ reach: w })), time, 0, cam); expect(v.burn.length).toBeGreaterThan(5);
+      for (const [x, z] of drawn(v.burn, cam)) { const a = Math.atan2(z, x), wall = Math.max(wallAt(w, a - 0.012), wallAt(w, a + 0.012)); if (wall < 8) expect(Math.hypot(x, z), `at ${time}`).toBeLessThanOrEqual(wall + 0.02); }
+    }
+  });
+  it('at the square ends of the Shogun\'s line, and along both its sides', () => {
+    for (const cam of views) for (const b of [{ x: 12, y: 0, z: 0 }, { x: 5, y: 0, z: 9 }]) { const L = Math.hypot(b.x, b.z), dx = b.x / L, dz = b.z / L, v = look(begin(lane({ b, halfWidth: 1.4 }), undefined, true), 0.52, 0, cam); expect(v.burn.length).toBeGreaterThan(80);
+      for (const [x, z] of drawn(v.burn, cam)) { const u = x * dx + z * dz; expect(u).toBeGreaterThanOrEqual(-0.001); expect(u).toBeLessThanOrEqual(L + 0.001); expect(Math.abs(x * dz - z * dx)).toBeLessThanOrEqual(1.4 + 0.001); } }
+  });
 });
 
 it('costs no more than the effects have room for, on any tick, whatever the walls', () => {

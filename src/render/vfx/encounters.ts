@@ -98,7 +98,7 @@ export class Encounters {
    *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
   private zones = Array.from({ length: 24 }, () => Encounters.zone());
   private static zone() {
-    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, spots: new Float32Array(4 * SPOTS), count: 0 };
+    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, spots: new Float32Array(4 * SPOTS), count: 0 };
   }
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
 
@@ -108,7 +108,7 @@ export class Encounters {
     this.right.copy(x).applyQuaternion(this.camera.quaternion);
     this.up.copy(y).applyQuaternion(this.camera.quaternion);
   }
-  clear() { for (const zone of this.zones) zone.remaining = 0; }
+  clear() { for (const zone of this.zones) zone.remaining = zone.cool = 0; }
   extinguish(id: number) {
     for (const zone of this.zones) if (zone.id === id && zone.remaining > 0) this.burnOut(zone);
   }
@@ -157,7 +157,7 @@ export class Encounters {
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
     }
     let active = 0;
-    for (const zone of this.zones) if (zone.remaining > 0) active++;
+    for (const zone of this.zones) { if (zone.remaining > 0) active++; zone.cold = zone.catching - (zone.fresh ? 0 : dt) > LIT_EPS || (!!held && zone.owner !== undefined && held(zone.owner) > LIT_EPS); }
     for (const zone of this.zones) {
       if (zone.remaining <= 0) {
         // Burnt out: its harmless grey scorch, fading.
@@ -240,9 +240,10 @@ export class Encounters {
       this.brush(p, Stamp.Brush, 0.048 + phase * 0.15, 0.052, 1.2 + 0.28 * Math.sin(i), i % 2 ? ember : ink, 1 - phase);
     }
   }
-  /** Whether this spot lies well inside another burning or catching patch of an enemy's: no edge is shown there. */
-  private within(x: number, z: number, self: Vec3, inset = -1) {
-    for (const q of this.zones) if (q.remaining > 0 && !q.friendly && (q.pos.x - self.x) ** 2 + (q.pos.z - self.z) ** 2 > 0.01 && (q.pos.x - x) ** 2 + (q.pos.z - z) ** 2 < (inset < 0 ? q.radius * 0.93 : Math.max(0, q.radius - inset)) ** 2) return true;
+  /** Whether this spot lies well inside another patch of an enemy's: no edge is shown there. `hot`: only one that burns now counts, not one
+   *  that is catching or held (a fire's rim is not hidden by a fire that is not there). */
+  private within(x: number, z: number, self: Vec3, inset = -1, hot = false) {
+    for (const q of this.zones) if (q.remaining > 0 && !q.friendly && !(hot && q.cold) && (q.pos.x - self.x) ** 2 + (q.pos.z - self.z) ** 2 > 0.01 && (q.pos.x - x) ** 2 + (q.pos.z - z) ** 2 < (inset < 0 ? q.radius * 0.93 : Math.max(0, q.radius - inset)) ** 2) return true;
     return false;
   }
   /** The low flames of the enemies' patches go here (set by the effects). */
@@ -283,10 +284,11 @@ export class Encounters {
       const w = 0.3 + 0.34 * fixed(s + 4); let px = zone.spots[o], pz = zone.spots[o + 2];
       if (edge) { // (in by as much of its own half width as reaches over the rim from here)
         const dx = (px - c.x) / zone.radius, dz = (pz - c.z) / zone.radius, d = Math.min(zone.radius, 0.04 + 0.47 * w * Math.abs(dx * this.right.x + dz * this.right.z) + 0.14 * fixed(s + 1)); px -= dx * d; pz -= dz * d;
-        if (this.within(px, pz, c, 0.3)) continue; // (another patch burns there: no rim)
+        if (this.within(px, pz, c, 0.3, true)) continue; // (another patch burns there: no rim)
       }
       const h = 1.08 * tall * (edge ? 0.48 + 0.52 * fixed(s + 3) ** 1.2 : 0.32 + 0.36 * fixed(s + 3));
-      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * 0.6 * (fixed(s + 5) - 0.5));
+      const rx = px - c.x, rz = pz - c.z, far = Math.hypot(rx, rz) || 1, side = (rx * this.right.x + rz * this.right.z) / far, room = Math.max(0, zone.radius - far) / Math.max(1e-3, Math.abs(side)); // (nothing of it drawn past the patch)
+      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * 0.6 * (fixed(s + 5) - 0.5), side < 0 ? room : 99, side > 0 ? room : 99, true);
     }
   }
   /** An enemy's patch about to burn (`left`: s until it does): small flames break out all over it, wherever it will burn, and light the stone
