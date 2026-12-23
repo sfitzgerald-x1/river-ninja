@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { OffscreenTells } from './offscreen';
+import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
 import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -15,7 +15,7 @@ import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
-import { across, type FarSign, flashes, paintSign, signHeight, swell } from './farSign';
+import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -435,7 +435,7 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id);
+    o.hidden = id => this.portals.multiple(id); o.unseen = id => this.noSign.has(id);
     return o;
   })();
   /** The lights of the battles' wells (wells.ts). */
@@ -1170,15 +1170,6 @@ export class InkVfx implements VfxSystem {
   private charges: ChargeLight[] = [];
   /** (their records, used again from frame to frame) */
   private readonly chargePool: ChargeLight[] = []; private readonly glintPool: (FarSign & { gap?: number })[] = []; private glints = 0;
-  /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
-   *  no spell; and a staff that reaches into a wall beside him hides nothing.) */
-  private inSight(at: T.Vector3, v: CharacterView) {
-    const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
-    const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
-    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
-    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; if (physics.lineOfSight(from, to)) return true;
-    to.x = at.x; to.y = at.y; to.z = at.z; return physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
-  }
   /** The light in his staff's crook: a violet glow that fills as he charges; as the spell is about to come, a pale star flashes in it. Near by it
    *  stays small, for he casts at a player at his feet too, and neither may be hidden; at a distance the star keeps its size on the screen (up
    *  to 60 m), so that it warns where he himself is a few pixels tall. */
@@ -1673,6 +1664,39 @@ export class InkVfx implements VfxSystem {
   private glint(p: T.Vector3, size: number, color: T.Color) {
     this.billboard(p, Stamp.Star, size, size, 0, color, 1);
     this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
+  }
+  /** Archers who draw and show him nothing of it this frame: the mark of the picture's edge hangs at their place instead (offscreen.ts). */
+  private readonly noSign = new Set<number>();
+  /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
+   *  no spell; and a staff that reaches into a wall beside him hides nothing.)
+   *  EITHER of the two is enough, and that is meant (the captain, on Sol's note): where a beam or a corner stands before the camera alone, he himself is
+   *  still in her line, and whoever can be hit is warned. So the sign may lie over that beam. Only where both views are blocked is there none: then the mark stands in for it (`noSign`). */
+  private inSight(at: T.Vector3, v: CharacterView) {
+    const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
+    const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
+    return this.cameraSees(at, v);
+  }
+  /** Whether the camera sees the attacker or the weapon past everything solid; `framed`: and that part of him is in the picture. */
+  private cameraSees(at: T.Vector3, v: CharacterView, framed = false) {
+    const physics = this.physics ?? this.levelPhysics(); if (!physics) return true;
+    const from = this.losFrom, to = this.losTo, cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if ((!framed || this.framed(to)) && physics.lineOfSight(from, to)) return true;
+    to.x = at.x; to.y = at.y; to.z = at.z; return (!framed || this.framed(to)) && physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
+  }
+  private framed(p: Vec3) { const e = this.seen.set(p.x, p.y, p.z).project(this.camera!); return e.z < 1 && Math.abs(e.x) < 0.98 && Math.abs(e.y) < 0.98; }
+  private readonly seen = new T.Vector3();
+  /** A drawn bow at a distance (see farSign.ts). */
+  private bowSigns(views: readonly CharacterView[], time: number) {
+    for (const v of views) {
+      if (!drawsBow(v) || elsewhere(v, this.player?.id)) continue;
+      // For every shot drawn at him there is a warning he can see (the captain, on Sol's beam): out here the glint; near by, where that is not
+      // there yet, she herself, if the camera sees her; and where neither can be seen, the mark.
+      const at = bowOf(v, this.p), k = farness(this.depth(at)), glint = k > 0 && this.inSight(at, v);
+      if (!(k > 0.5 ? glint && this.framed(at) : this.cameraSees(at, v, true))) this.noSign.add(v.id);
+      if (!glint) continue;
+      this.farSigns.push({ x: at.x, y: at.y, z: at.z, share: k * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)), color: P.enemyRed, heart: P.eyeWhite, flash: k * flashes(v.animProgress) });
+    }
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
               lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir, wet = false) {
@@ -2261,8 +2285,9 @@ export class InkVfx implements VfxSystem {
         const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
         const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
-        this.glint(s.pos, Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
-        if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
+        const near = draw ? 1 - farness(this.depth(s.pos)) : 1; if (near <= 0) break; // (at a distance: `bowSigns`)
+        this.glint(s.pos, near * Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
+        if (draw) this.billboard(s.pos, Stamp.Brush, near * size * (0.5 + t), 0.054, -0.19, paper, 0.92);
         break;
       }
       case 'siphon': {
@@ -2792,6 +2817,7 @@ export class InkVfx implements VfxSystem {
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time); this.farSigns.length = this.charges.length = this.glints = 0;
+    this.noSign.clear(); if (!this.ended) this.bowSigns(views, time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {

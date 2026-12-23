@@ -24,7 +24,11 @@
 //      (the reviewer's four-post row: 28 hits a minute against main's 25 over a full minute of throwing) — never more
 //      than two physical threats;
 //  (d) archers of DIFFERENT groups still miss a target reeling from another group's arrow, as on main (no squad shot
-//      book spaces arrivals across groups): the landing-book step.
+//      book spaces arrivals across groups): the landing-book step;
+//  (e) [the captain's stated limit 6, from Sol's read of #446] with THREE posts of one engaged fort and THREE field
+//      archers at one target, a post can wait LONGER than three of its fort's cycles: one post waited 15.8 s against the
+//      14.7 s bound (3 × (4.0 s gap + 0.9 s draw)) — the field archers' turns, which include their cooldowns, can still
+//      hold both turns as the fort's gap opens. Never more than two physical threats.
 // (An arrow's claim is read from the arrow records kept here: one per loosed arrow, dropped the moment it can no longer
 // hurt.)
 // The squad's own 0.8 s shot book (shots.ts) is unchanged. (A target-keyed landing book across groups is a later step.)
