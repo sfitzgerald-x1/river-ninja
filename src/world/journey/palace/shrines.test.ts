@@ -15,8 +15,9 @@ import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { fortGraph, palaceLift } from './graph';
+import { hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';
-import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
+import { mainWay, PALACE_STAGES, WEST_WAY } from './palace';
 import { PALACE_SHRINES, placeShrines } from './shrines';
 import { WEST } from './westWing';
 
@@ -118,7 +119,7 @@ describe("the palace's shrines", () => {
         expect(Math.hypot(dx, dz)).toBeLessThan(1.5);
         expect(dx * Math.sin(yaw) + dz * Math.cos(yaw), `${s.key} lantern ahead`).toBeLessThan(0.5);
         expect(Math.abs(l[0].pos.y - ph.groundHeight(l[0].pos.x, l[0].pos.z, c.pos.y + 1).y)).toBeLessThan(0.01);
-        const way = [...MAIN_WAY, ...WEST_WAY];
+        const way = [...mainWay(L), ...WEST_WAY];
         let off = Infinity;
         for (let i = 1; i < way.length; i++) for (let t = 0; t <= 1; t += 0.01) off = Math.min(off, Math.hypot(way[i - 1][0] + (way[i][0] - way[i - 1][0]) * t - l[0].pos.x, way[i - 1][1] + (way[i][1] - way[i - 1][1]) * t - l[0].pos.z));
         expect(off, `${s.key} lantern ${off.toFixed(2)} m from the way`).toBeGreaterThan(1);
@@ -128,7 +129,7 @@ describe("the palace's shrines", () => {
     it(`seed ${seed}: the real player on the main way arms all four, in order; so does one who hugs every corner; and W1's tower door arms its own`, T, () => {
       const L = journey(seed);
       const show = (w: ReturnType<typeof walk>) => w.armed.map((a) => `${a.name} at (${a.x.toFixed(1)}, ${a.z.toFixed(1)})`).join(' → ');
-      const main = walk(L, [[28, 786], ...MAIN_WAY, ...WEST_WAY]);
+      const main = walk(L, [[28, 786], ...mainWay(L), ...WEST_WAY]);
       console.log(`PALACE SHRINES seed ${seed} main way: ${show(main)}; failure ${main.failure ?? 'none'}`);
       expect(main.failure).toBeNull();
       expect(main.armed.map((a) => a.name)).toEqual(NEW);
@@ -180,7 +181,8 @@ describe("the palace's shrines", () => {
       const G = fortGraph(L);
       // the spaces open to him along the gated ways with that gate still shut, by the graph's own links (the two parkour climbs pass
       // the later gates by design: the terrace face to the TERRACE, the slot gorge to his court)
-      const LEADS: Record<string, string[]> = { SANMON: ['G-SANMON', 'W1-DOOR', 'POSTERN'], 'GARDEN GATE': ['G3'], TERRACE: ['G-H'], FORECOURT: ['G6'] };
+      // (with the hall before the lane the drawbridge leads to the stair, and so to the TERRACE)
+      const LEADS: Record<string, string[]> = { SANMON: ['G-SANMON', 'W1-DOOR', 'POSTERN'], 'GARDEN GATE': ['G3'], TERRACE: [hallIsFirst(L) ? 'G5' : 'G-H'], FORECOURT: ['G6'] };
       for (const s of PALACE_SHRINES) {
         /** where he can be with these gates shut */
         const before = (gates: string[]) => {

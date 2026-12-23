@@ -30,7 +30,7 @@ import { GARDEN } from './garden';
 import { searchWell, SKIP_ROUTES, skipRun, WELL_STARTS, wellWall, type WellResult } from './fullWalk.testkit';
 import { fortGraph, palaceLift } from './graph';
 import { LADDER } from './kit';
-import { MAIN_WAY, WEST_WAY } from './palace';
+import { mainWay, WEST_WAY } from './palace';
 import { worldRewind, type WorldRewind } from './rewind.testkit';
 import { ownGates } from './flood.testkit';
 
@@ -38,9 +38,6 @@ const T = { timeout: 1_800_000 };
 const SEARCH = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env.PALACE_GATE_SEARCH === '1';
 type XZ = [number, number];
 type Body = Actor & { groupId?: number };
-
-/** The whole way: up the gate box, the main way, the west wing, his door's approach, and 5 m inside his doors. */
-const WAY: XZ[] = [[26, 757], [26, 772], [28, 784], ...MAIN_WAY, ...WEST_WAY, [0, 940]];
 
 interface Court {
   id: number;
@@ -53,12 +50,14 @@ interface Court {
   /** squads that hold no gate, standing on the way to this gate: killed when he reaches them */
   onWay: number[];
 }
+/** in the order he meets them: the hall (gate 5) lies between the drill yard and the lane */
 const COURTS: Court[] = [
   { id: 1, name: 'G-SANMON (the gate box)', first: [500], second: [], over: [], onWay: [] },
   { id: 2, name: 'G-D (the drill yard)', first: [501], second: [502], over: [], onWay: [] },
+  // (its name from when it stood at the stair; it is the doors over the hall's landing now, and the test lists know it by this name)
+  { id: 5, name: 'G-H, the barricade (the hall)', first: [508, 521], second: [], over: [], onWay: [] },
   { id: 3, name: 'G3 (the Arrow Walk)', first: [503], second: [], over: [504], onWay: [] },
   { id: 4, name: 'G5, the drawbridge (the garden)', first: [506], second: [507], over: [505], onWay: [] },
-  { id: 5, name: 'G-H, the barricade (the hall)', first: [508, 521], second: [], over: [], onWay: [] },
   { id: 6, name: 'G6 (the alleys)', first: [510, 511], second: [], over: [], onWay: [509] },
   { id: 8, name: "the Shogun's doors (the forecourt)", first: [513], second: [514], over: [], onWay: [512, 522] },
 ];
@@ -72,6 +71,8 @@ const SHRINES: { name: string; x: number; z: number; next: number }[] = [
 
 // ——— the level, built once, and which pieces stand on it ———
 const BUILT = ownGates(buildJourney(1));
+/** The whole way: up the gate box, the main way, the west wing, his door's approach, and 5 m inside his doors. */
+const WAY: XZ[] = [[26, 757], [26, 772], [28, 784], ...mainWay(BUILT), ...WEST_WAY, [0, 940]];
 /** the new valley's lift: the heights below are the ones the palace is built at */
 const UP = palaceLift(BUILT);
 const copy = (): Level => structuredClone(BUILT);
@@ -673,6 +674,33 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       through(run, COURTS[i]);
     });
 
+  // A SAVE MADE BEFORE THE HALL (at the Sanmon shrine with the drill yard still to clear, or with gate 2 lifted): its two are alive and gate 5 is barred,
+  // it stays so while either lives, and opens when both have fallen; the lane's gate waits for its own squad
+  for (const [when, done] of [['at the Sanmon shrine', 1], ['right after gate 2', 2]] as const)
+    step(`a save from before the hall, ${when}: after the reload gate 5 is shut with 3020 and 3021 alive, and it opens once both have fallen`, [GARRISON, GATES, SHRINE], () => {
+      const L = copy(), before = COURTS.slice(0, done), dead = new Set(before.flatMap((c) => [...c.first, ...c.second])), hall = COURTS.find((c) => c.id === 5)!;
+      const opened = (L.barredGates ?? []).filter((g) => before.some((c) => [...c.first, ...c.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
+      const cp = shrineAt(L, SHRINES[0])!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
+      applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
+      const run = start(L, { ...cp.pos }, pt.yaw, { opened }), alive = () => members(run, hall.first).map((a) => a.id).sort();
+      run.tracker.restore(cp.id, [cp.id]);
+      wait(run, 2);
+      expect(run.gates.openedIds()).toEqual([...opened].sort((a, b) => a - b));
+      expect([run.gates.isOpen(2), run.gates.isOpen(5), alive()]).toEqual([done === 2, false, [3020, 3021]]);
+      if (done === 1) clearCourt(run, COURTS[1], nearWay(run));
+      // (in by the door, down on the hall's floor: he stands in its court when they fall)
+      const door = crossing(gateOf(L, 2))!.s1, [ix, iz] = [-37.5, 836];
+      walk(run, nearWay(run), door + 3, 'through G-D');
+      const r = driveRoute(run.sim, run.player, [{ x: run.player.pos.x, z: run.player.pos.z }, { x: -37.5, z: 828.5 }, { x: ix, z: iz }], { legTimeout: 15 });
+      expect(r.failure ?? null, `into the hall: he is at ${at(run.player.pos)}`).toBeNull();
+      slay(run, [508], 'the hall\'s red');
+      wait(run, LIFT_CLEAR_S + 0.5);
+      expect([alive(), run.gates.isOpen(5)], 'the red dead, the heavy alive').toEqual([[3020], false]);
+      slay(run, [521], 'the hall\'s heavy');
+      expect(wait(run, LIFT_CLEAR_S + 1, () => run.gates.isOpen(5)), 'both dead, and gate 5 is still shut').toBe(true);
+      expect([run.gates.isOpen(3), run.warnings]).toEqual([false, []]);
+    });
+
   // NOT THERE UNTIL THEY RISE (contract: `ambush.unseen`; 502, 507 and K9's 517): with one red left alive, he walks through every
   // white's post, stands on it, cuts, spins, throws and dashes there, and every kind of blow of his is delivered at it. None lands,
   // none wakes one, none moves one or shows one, and the gate stays shut. Then the last red falls, and they come with one cue.
@@ -1137,7 +1165,8 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         // (…and 4 m from every hidden white: one he stands beside is FOUND, and stays passive while he is there — the contract's rule)
         const whites = L.spawns.enemies.filter((e) => c.second.includes(e.groupId)), beside = (q: { x: number; z: number }) => whites.some((e) => Math.hypot(e.pos.x - q.x, e.pos.z - q.z) < 4);
         while (s > 0 && (!inXZ(pointAt(s), g.court, -3) || beside(pointAt(s)))) s -= 0.25;
-        const p = pointAt(s), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => all.includes(e.groupId)) });
+        // (the way only crosses the hall's landing, never 3 m in from the court's edges: there, the middle of its floor)
+        const p = s > 0 ? pointAt(s) : { x: (g.court.min.x + g.court.max.x) / 2, z: (g.court.min.z + g.court.max.z) / 2 }, run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => all.includes(e.groupId)) });
         comeTo(run, ground(L, p.x, p.z, g.court.min.y + 0.5));
         wait(run, 0.5);
         const lost = members(run, c.first)[0], fallen = how === 'fallen out of the world';
