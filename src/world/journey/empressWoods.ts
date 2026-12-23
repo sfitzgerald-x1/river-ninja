@@ -7,6 +7,7 @@
 // Planting only, as behind the bandit camp (campWoods.ts): no enemy, no ground change, nothing already there moved or cleared. A tree's
 // trunk is a round solid nobody can stand on or climb. Applied late, after the gates' and the camp's woods: no id on the legs moves.
 // Every plant draws from numbers of its own, so one more or fewer (a ground edit under it) never shifts the others.
+import type { Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { EMPRESS_DEN_LAST } from '../empressDen';
@@ -167,7 +168,8 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
   const moved = EMPRESS_DEN_LAST.moved.every((m) => Math.abs(T.heights[m.i] - m.now) < 0.002) ? EMPRESS_DEN_LAST.moved : [];
   const heights = moved.length ? Array.from(T.heights) : T.heights;
   for (const m of moved) heights[m.i] = mm(m.was);
-  const gone = EMPRESS_DEN_LAST.gone.map(({ box }): SolidSpec => ({ box, material: 'wood', tag: 'trunk' }));
+  // (only their boxes are asked: no piece of the level, so no id of it)
+  const gone = EMPRESS_DEN_LAST.gone.map(({ box }): Solid => ({ id: -1, box, material: 'wood', tag: 'trunk' }));
   const { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits } = empressGround(moved.length ? { ...ctx, terrain: { ...T, heights }, ground: { ...ctx.ground, solids: [...ctx.ground.solids, ...gone] } } : ctx, late);
   const rng = new Rng(ctx.seed * 7727 + 41);
   // (each with its own four numbers, 0 … 1)
