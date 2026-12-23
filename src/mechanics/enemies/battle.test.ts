@@ -671,6 +671,37 @@ describe('one fight on one ground', () => {
       expect(n.pos.y).toBeLessThan(0.1);
     }
   });
+  it('blocked for 14 steps, free for one, blocked again: the 0.25 s begin anew', () => {
+    // GUARDS shared/kinematics.ts offTrunkTop(): the count ends with a usable way off, whether or not the edge has refused one (Sol on f68f36d1: he was at
+    // his post, 9 m away, on the first blocked step)
+    for (const tag of ['trunk', 'ward'] as const) for (const pause of [false, true]) {
+      const l: Level = { ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ground: [box3(-2, 0, 0, 2, 0, 0.8), box3(6, 0, -3, 12, 0, 3)] }] };
+      l.solids = [{ ...solid(box3(-2.5, 0, -0.5, 2.5, 1.8, 1.3), 'wood'), tag } as Level['solids'][0]];
+      const w = world([spawn(7801, at(9, 0, 0), PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0], home = () => Math.hypot(n.pos.x - 9, n.pos.z) < 1;
+      w.run(0.1);
+      Object.assign(n.pos, at(0, 1.81, 0.4));
+      Object.assign(n.vel, { x: 0, y: 0, z: 0 });
+      const steps = (max: number): number => {
+        for (let i = 1; i <= max; i++) {
+          w.step(emptyInput());
+          if (home()) return i;
+        }
+        return Infinity;
+      };
+      expect(steps(14), `${tag}: blocked`).toBe(Infinity);
+      if (pause) {
+        setBattleAsleep(w.sim.physics, 78, true);
+        Object.assign(n.vel, { x: 3, y: 0, z: 0 });
+        expect(steps(1), `${tag}: free`).toBe(Infinity);
+        setBattleAsleep(w.sim.physics, 78, false);
+      }
+      const then = steps(40);
+      console.log(`TOPS ${tag}: at his post ${then} steps ${pause ? 'after the free one' : 'later, without a free one'}`);
+      if (pause) expect(then, `${tag}: a fresh 0.25 s`).toBeGreaterThanOrEqual(14);
+      else expect(then, `${tag}: the control`).toBeLessThanOrEqual(3);
+      expect(then).toBeLessThanOrEqual(18);
+    }
+  });
   it('on a tree trunk at the edge with walls on the three other sides: no way off at all, and he is at his post within 3 s', () => {
     // GUARDS shared/kinematics.ts offTrunkTop(): `|| EXIT_WAY.shut` (a trunk is no flagged top; the Lead, d6f6f086)
     const l = level(), wall = (b: ReturnType<typeof box3>) => solid(b);

@@ -518,6 +518,14 @@ export function offTrunkTop(
   // cap (`slideTop`), or where `shut` has refused a way in this very call: else on a trunk's or a ward's top this helper behaves exactly as before,
   // home or no home. (Not for a mere `shut`: every level with a battle, a far or a won one too, hands one in. The Lead, 9ee0602c)
   const home = (s as { slideTop?: boolean }).slideTop === true || EXIT_WAY.shut ? opts?.home : undefined;
+  // (a usable way off ends the count, also on a step on which the edge refused none: else he was put back on the first blocked step after it. Sol on f68f36d1)
+  if (!home && opts?.shut && opts.home && best < EXIT_WALLED) {
+    const st = HOME_STATE.get(opts.home);
+    if (st) {
+      st.blocked = 0;
+      st.seen = now ?? 0;
+    }
+  }
   if (home) {
     let st = HOME_STATE.get(home);
     const t = now ?? 0;
