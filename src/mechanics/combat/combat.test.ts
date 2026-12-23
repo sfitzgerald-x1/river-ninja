@@ -1,4 +1,5 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { AUTO } from './autoTarget';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -26,6 +27,8 @@ const lightStick = <T extends { move: { x: number; y: number } }>(i: T): T => {
   i.move = { x: i.move.x * 0.4, y: i.move.y * 0.4 };
   return i;
 };
+
+afterEach(() => { AUTO.on = true; });
 
 describe('shadow swipe', () => {
   it('a tap is one swipe; the hit lands only in active frames, once per target, through deliverHit', () => {
@@ -296,7 +299,7 @@ describe('shadow swipe', () => {
 });
 
 describe('circular charge attack', () => {
-  it('hold 1.0 s + release = spin at charge 1: 40 damage, heavy, full radius', () => {
+  it('hold 1.0 s + release = spin at charge 1: 30 damage (three light swings), heavy, full radius', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 2.6), { hp: 200 })]);
     w.settle();
     w.clear();
@@ -313,7 +316,7 @@ describe('circular charge attack', () => {
     expect(rel[0].radius).toBeCloseTo(COMBAT.spin.radiusMax, 5);
     const spin = w.events('hit').filter((h) => h.kind === 'spin');
     expect(spin).toHaveLength(1);
-    expect(spin[0]).toMatchObject({ damage: 40, heavy: true });
+    expect(spin[0]).toMatchObject({ damage: 30, heavy: true });
     expect(poiseOf(w.ds[0].log.find((h) => h.kind === 'spin')!)).toBeCloseTo(COMBAT.spin.poiseMax);
     expect(w.kit.combat.hud().charge).toBe(0);
   });
@@ -437,11 +440,12 @@ describe('lock-on', () => {
 
 describe('shuriken', () => {
   it('ammo decrements, regenerates on schedule, never exceeds max; empty = no throw', () => {
+    const MAX = COMBAT.shurikenMax;
     const w = arena(AT(-20, 0), 0);
     w.settle();
     w.clear();
     w.tap('throw');
-    expect(w.kit.combat.hud().shuriken).toBe(4);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX - 1);
     const rel = stepAt(COMBAT.throwStartup);
     w.step(emptyInput(), rel - 2);
     expect(w.events('throw')).toHaveLength(0);
@@ -462,16 +466,16 @@ describe('shuriken', () => {
     expect(d[animEnd].anim).toBeUndefined();
     expect(d.every((x) => x.moveScale === 1 && x.setVelXZ === undefined)).toBe(true);
     w.step(emptyInput(), Math.round(COMBAT.shurikenRegen / FIXED_DT) - 2 - rel - 40 - 2);
-    expect(w.kit.combat.hud().shuriken).toBe(4);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX - 1);
     w.step(emptyInput(), 4);
-    expect(w.kit.combat.hud().shuriken).toBe(5);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX);
     w.step(emptyInput(), 600);
-    expect(w.kit.combat.hud().shuriken).toBe(5);
-    for (let k = 0; k < 6; k++) {
+    expect(w.kit.combat.hud().shuriken).toBe(MAX);
+    for (let k = 0; k < MAX + 1; k++) {
       w.tap('throw');
       w.step(emptyInput(), stepAt(COMBAT.throwCooldown));
     }
-    expect(w.events('throw')).toHaveLength(6); // 1 + 5: the sixth press found no ammo
+    expect(w.events('throw')).toHaveLength(1 + MAX); // (the last press found no ammo)
     expect(w.kit.combat.hud().shuriken).toBe(0);
   });
 
@@ -799,6 +803,7 @@ describe('review B3: the charge counts the release step', () => {
     expect(w.events('chargeStart')).toHaveLength(1);
     expect(w.events('chargeRelease')).toHaveLength(1);
     expect(w.events('chargeRelease')[0].charge).toBeCloseTo(0, 4);
+    expect(w.events('hit').filter((h) => h.kind === 'spin')[0].damage).toBeCloseTo(20, 2); // (two light swings)
   });
   it('39 ticks: charge 0.5, heavy', () => {
     const w = charge(39);
@@ -809,7 +814,7 @@ describe('review B3: the charge counts the release step', () => {
   it('60 ticks: full charge', () => {
     const w = charge(60);
     expect(w.events('chargeRelease')[0].charge).toBeCloseTo(1, 5);
-    expect(w.events('hit').filter((h) => h.kind === 'spin')[0]).toMatchObject({ damage: 40, heavy: true });
+    expect(w.events('hit').filter((h) => h.kind === 'spin')[0]).toMatchObject({ damage: 30, heavy: true });
   });
   it('with hit-stop (scaled dt) the charge follows the elapsed sim time', () => {
     // 20 ticks at 0.1 × dt (= 1/30 s) + 58 ticks at dt = exactly 1.0 s of sim time
@@ -924,6 +929,7 @@ describe('review S5: lock-on loses removed actors and never swallows an unlock e
 
 describe('review S6: the prompt shows only when the assassination can start', () => {
   it('hidden during a swipe (attack does not assassinate then), shown and working after; cleared by an interrupt', () => {
+    AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     // a wall right behind the player stops the untargeted lunge whatever COMBAT.swipes[0].step is, so the player stays
     // within assassinBehindRange of the dummy's back
@@ -1561,6 +1567,7 @@ describe('jump-cancel step: no assassination prompt (the jump keeps priority)', 
   // the swipe swings away from the dummy (a whiff); the cancel point of a plain swipe is what this pins
   useDepth({ whiffCost: false });
   it('attack + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, the press not replayed', () => {
+    AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
     w.settle();

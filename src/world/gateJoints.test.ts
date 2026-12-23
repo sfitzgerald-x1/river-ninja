@@ -6,7 +6,7 @@ import type { Level, Solid } from '../core/contract';
 import { box3, type Box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
-import { bestFit, closers, edgeJoints, gateJointProblems, roundFrameProblems, shapeProblems } from './gateJoints';
+import { bestFit, closers, edgeJoints, gateJointProblems, JOINT, roundFrameProblems, shapeProblems } from './gateJoints';
 import { longForm } from './journey/mode';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
@@ -28,14 +28,18 @@ describe('gate, seal and door joints', () => {
       expect(L.solids.filter((s) => s.shape === 'cylinder').length).toBeGreaterThan(50);
       expect(shapeProblems(L)).toEqual([]);
       if (seed !== 1) return;
-      // and it would tell: each seal and door moved 6 cm sideways off its frame, cut down 6 cm, or thinned to 10 cm where it stands
+      // and it would tell: each seal, door and bar drawn 6 cm back off its frame, sideways or at the top, or thinned to 10 cm where it stands
+      // (a bar may run into its posts, gate 1's 15 cm: it is drawn back by that much more, clear of them)
       for (const c of C) {
         const along = bestFit(c.box, L.solids, ground).along, t = along === 'x' ? 'z' : 'x', was = structuredClone(c.box);
         const fails = (change: () => void) => { change(); const n = bestFit(c.box, L.solids, ground).sides.filter((s) => !s.ok).map((s) => s.side); Object.assign(c.box.min, was.min); Object.assign(c.box.max, was.max); return n; };
-        expect(fails(() => { c.box.min[along] += 0.06; }), `${c.name}, low side`).toContain('low');
-        expect(fails(() => { c.box.max[along] -= 0.06; }), `${c.name}, high side`).toContain('high');
-        expect(fails(() => { c.box.max.y -= 0.06; }), `${c.name}, top`).toContain('top');
-        expect(fails(() => { c.box.max[t] = c.box.min[t] + 0.1; }).length, `${c.name}, 10 cm deep`).toBeGreaterThan(1);
+        const off = c.kind === 'bar' ? 0.36 : 0.06;
+        expect(fails(() => { c.box.min[along] += off; }), `${c.name}, low side`).toContain('low');
+        expect(fails(() => { c.box.max[along] -= off; }), `${c.name}, high side`).toContain('high');
+        expect(fails(() => { c.box.max.y -= off; }), `${c.name}, top`).toContain('top');
+        // (a side that reaches 5 cm into its frame is shut however thin the bar is: gate 1's two, in their posts)
+        const into = bestFit(c.box, L.solids, ground).sides.filter((s) => s.side !== 'floor' && s.overlap >= JOINT.overlap - 1e-9).length;
+        expect(fails(() => { c.box.max[t] = c.box.min[t] + 0.1; }).length, `${c.name}, 10 cm deep`).toBeGreaterThanOrEqual(Math.max(1, 2 - into));
       }
     }, T);
 

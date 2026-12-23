@@ -5,7 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import type { Actor, SimContext } from '../../core/contract';
-import { earsFor, FLIGHT_KEEP } from './ears';
+import { earsFor, FLIGHT_KEEP, forgetNoises } from './ears';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
@@ -47,6 +47,9 @@ export class Squad {
   /** Where a member noticed or heard him in dense growth, when that is what sprang the ambush (else null): the group looks
    *  for an unseen player there instead of at its road point. */
   ambushSpot: Vec3 | null = null;
+  /** THE RESERVE (EnemySpawn.reserve): the last alarm's record — when the first of the group went alert, who holds back, whether
+   *  any other member has fought in it and one still is after him, whether they have joined, and the step it was last judged on (once per step for all). */
+  reserve: { since: number; held: Set<number>; fought: boolean; on: boolean; joined: boolean; at: number } | null = null;
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
   /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */
@@ -832,6 +835,14 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
 /** Every squad of a simulation (debug draw, tests). */
 export function squadsOf(world: PhysicsWorld): Squad[] {
   return [...(registry.get(world)?.values() ?? [])];
+}
+
+/** The world goes back to the last save point (the game, after a death): every enemy has left the simulation and fresh ones
+ *  follow. Forget all squads, so that `squadFor` makes new ones: no ambush counts as sprung, no token is held, no body is
+ *  known; and the noises of before, which a fresh red would still hear. */
+export function forgetSquads(world: PhysicsWorld): void {
+  registry.delete(world);
+  forgetNoises(world);
 }
 
 

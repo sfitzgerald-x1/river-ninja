@@ -1,0 +1,91 @@
+// THE PALACE's RESUME SHRINES (fortress v2 (5)): four along the main way, in STRETCHED coordinates, placed after every other piece
+// of the palace. Each is an ordinary shrine (`Checkpoint.shrine`: 4 m round it, or its `activateZones`) with its stone lantern.
+//  - IDS: fixed for good, 22 to 25 (a save stores shrine ids): whatever else is built, before or after, they never move.
+//  - ORDER: `previousShrinePos` reads the ARRAY's order, so they stand between the Village shrine and the Temple walk shrine, which
+//    stays last (it serves the gorge way, straight into his court).
+//  - ZONES lie across the way where it leaves a gate, wholly on the FAR side of that gate's bar: whoever comes through arms the
+//    shrine however tightly he turns, and nobody arms it with the gate shut.
+import type { Checkpoint, Level } from '../../../core/contract';
+import { box3, yawOf, type Box3 } from '../../../core/math';
+import { STRETCH_OF } from '../../stretch';
+import { ARROW_WALK } from './arrowWalk';
+import { DRILL_YARD } from './drillYard';
+import { FORECOURT } from './forecourt';
+import { fortGraph } from './graph';
+import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
+import { WEST } from './westWing';
+
+export interface PalaceShrine {
+  /** its checkpoint's number, fixed: saved runs keep it (`game/mapRosters/shrines.json`) */
+  id: number;
+  key: 'SANMON' | 'GARDEN GATE' | 'TERRACE' | 'FORECOURT';
+  name: string;
+  x: number;
+  z: number;
+  /** a point of the way on: he faces it on resume */
+  toward: [number, number];
+  /** the lantern, this far from him, on the side away from the way */
+  lantern: [number, number];
+  zones: Box3[];
+}
+
+const fl = LADDER.floor, deck = LADDER.deck, terrace = WEST.terrace;
+const D = DRILL_YARD, G3 = ARROW_WALK.g3, S3 = WEST.s3;
+/** a zone on a floor: from half a metre under it to head height */
+const over = (x0: number, z0: number, x1: number, z1: number, floor: number): Box3 => box3(x0, floor - 0.5, z0, x1, floor + 2.4, z1);
+
+/** the TERRACE shrine's spot: 3 m of level floor all round (the sheet's (−28, 886) had 2 m to the terrace face's edge, x −26). The
+ *  main way passes 11 m off, so the zone over the hall stair's exit lights it */
+const TERRACE_AT = { x: -29, z: 888 };
+
+export const PALACE_SHRINES: readonly PalaceShrine[] = [
+  {
+    id: 22, key: 'SANMON', name: 'Sanmon shrine', x: 30, z: 797, toward: [10, 799.5], lantern: [1, -0.6],
+    zones: [
+      over(D.sanmon.x0, D.sanmon.z1 + 0.2, D.sanmon.x1, 795, fl), // the sanmon's mouth, between W1's two decks
+      over(12, D.w1.z0 + 0.2, 20, D.w1.z1, deck), // W1 behind its tower door (the walks' way in; the door lifts with the sanmon)
+    ],
+  },
+  {
+    id: 23, key: 'GARDEN GATE', name: 'Garden gate shrine', x: 30, z: 845, toward: [14, 874], lantern: [1.1, 0.5],
+    zones: [over(G3.x0, G3.z1 + 0.2, G3.x1, 840, fl)], // G3's mouth
+  },
+  {
+    id: 24, key: 'TERRACE', name: 'Terrace shrine', ...TERRACE_AT, toward: [-32, 878.5], lantern: [-0.8, 0.9],
+    zones: [
+      over(S3.pass[0] - 0.5, S3.z1 + 0.2, S3.pass[1] + 0.5, 879, terrace), // the hall stair's exit (the main way turns west here, 11 m short of the shrine)
+      over(WEST.g5.x1, 879, -27, 893, terrace), // the strip along the terrace face's landing (z 880 … 892)
+    ],
+  },
+  { id: 25, key: 'FORECOURT', name: 'Forecourt shrine', x: FORECOURT.shrine.x, z: FORECOURT.shrine.z, toward: [-8, 911], lantern: [-0.9, -0.6],
+    zones: [over(-21.2, WEST.gap.z0, -20, WEST.gap.z1, FORECOURT.floor)], // the west gap's mouth: who turns straight north along the wall passes over 4 m off
+  },
+];
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Place the palace's four shrines (nothing where the palace is not built, or where all four already stand: number, name and place). */
+export function placeShrines(level: Level): void {
+  if (!fortGraph(level).spaces.length) return;
+  const stands = (s: PalaceShrine) => level.checkpoints.some((c) => c.shrine && c.id === s.id && c.name === s.name && Math.hypot(c.pos.x - s.x, c.pos.z - s.z) < 0.01);
+  if (PALACE_SHRINES.every(stands)) return;
+  const b = new PalaceBuilder(level);
+  const ground = (x: number, z: number, floor: number) => r3(b.ph.groundHeight(x, z, floor + 1.5).y);
+  const floorOf: Record<PalaceShrine['key'], number> = { SANMON: fl, 'GARDEN GATE': fl, TERRACE: terrace, FORECOURT: FORECOURT.floor };
+  for (const s of PALACE_SHRINES) {
+    const other = level.checkpoints.find((c) => c.id === s.id);
+    if (other) throw new Error(`checkpoint ${s.id}: the palace's ${s.name} needs this number, but ${other.name ?? 'an unnamed checkpoint'} already has it`);
+  }
+  const made: Checkpoint[] = PALACE_SHRINES.map((s) => {
+    const y = floorOf[s.key];
+    const yaw = r3(yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z }));
+    const lx = r3(s.x + s.lantern[0]), lz = r3(s.z + s.lantern[1]);
+    b.addDecor({ kind: 'stoneLantern', tag: 'resume-shrine', pos: { x: lx, y: ground(lx, lz, y), z: lz }, yaw, scale: 1, seed: s.id });
+    return { id: s.id, leg: 4, shrine: true, name: s.name, yaw, pos: { x: s.x, y: ground(s.x, s.z, y), z: s.z }, ...(s.zones.length ? { activateZones: s.zones } : {}) };
+  });
+  // (before the Temple walk shrine, the last on the level; were it ever gone, at the end)
+  const temple = level.checkpoints.findIndex((c) => c.shrine && c.name === 'Temple walk shrine');
+  level.checkpoints.splice(temple < 0 ? level.checkpoints.length : temple, 0, ...made);
+  const rec = STRETCH_OF.get(level);
+  if (rec) for (const c of made) (rec.replaced ??= []).push({ kind: 'checkpoint', id: c.id, by: PALACE_BY, added: true });
+}

@@ -23,6 +23,7 @@ import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
+import { WandererLight } from './wandererLight';
 import { spectralPaint, vapor } from './paperVow';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
@@ -50,14 +51,37 @@ function hasAttackCue(v: CharacterView) {
 
 type WarmVariant = { name: string; apply(): void; restore(): void };
 
+// Borrowed by the spark pass only for the current sync. A rush needs both
+// real blade corners at once, unlike an alternating swipe trail.
+class CleaverTips {
+  readonly left = new T.Vector3();
+  readonly right = new T.Vector3();
+  time = 0;
+
+  sample(actor: ActorInk, time: number) {
+    const { sword, offhand } = actor.rig.parts;
+    const { quaternion, position } = actor.root;
+    if (!this.left.setFromMatrixColumn(offhand.matrixWorld, 2).lengthSq() ||
+        !this.right.setFromMatrixColumn(sword.matrixWorld, 2).lengthSq()) return false;
+    const king = actor.variant === 'banditKing';
+    const y = king ? 0.259 : 0.312, z = king ? 1.035 : 1.031;
+    this.left.set(0, y, z).applyMatrix4(offhand.matrixWorld).applyQuaternion(quaternion).add(position);
+    this.right.set(0, y, z).applyMatrix4(sword.matrixWorld).applyQuaternion(quaternion).add(position);
+    this.time = time;
+    return true;
+  }
+}
+
 class ActorInk {
   root = new T.Group();
   rig: Rig;
   readonly weapon?: WeaponTip;
+  readonly cleavers?: CleaverTips;
   empressCut?: number;
   readonly scarf?: Scarf;
   private readonly traces?: Traces;
   private toes?: ToeInk;
+  private readonly edge?: WandererLight;
   private pelt?: Pelt;
   hearth?: T.Vector4;
   private omen?: T.Vector3;
@@ -70,6 +94,7 @@ class ActorInk {
   private recoveringCover = false;
   private previousPresence = 0;
   private blinking = false;
+  private kingRush = false;
   private coats: T.ShaderMaterial[];
   private costumeLine: T.Mesh;
   private bodyLine?: T.SkinnedMesh;
@@ -167,7 +192,7 @@ class ActorInk {
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
     const straight = v.yaw === this.lastYaw;
-    const planted = this.kind === 'shogun' || this.variant === 'heavy' || this.variant === 'berserker';
+    const planted = this.kind === 'shogun' || this.variant === 'heavy' || this.variant === 'berserker' || this.variant === 'lieutenant';
     if (
       dt > 0 &&
       offBeat &&
@@ -220,6 +245,7 @@ class ActorInk {
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
     if (kind !== 'player') this.weapon = new WeaponTip();
+    if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
     if (veil) {
@@ -248,7 +274,7 @@ class ActorInk {
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
-    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit' && variant !== 'berserker';
+    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit' && variant !== 'berserker' && variant !== 'lieutenant';
     const skinInk = paint(this.wash, this.rig.matrices, false, red);
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
@@ -260,9 +286,13 @@ class ActorInk {
         mat.uniforms.hearth = hearth;
       }
     }
-    // The hanfu supplies its own face, neck, hands and slippers. The
-    // skeleton remains live, but the heavy fighter's skin would pierce it.
-    if (variant !== 'dragonEmpress') this.root.add(skin, line);
+    // The hanfu and travelling kimono include their own hands and shoes.
+    // Keep the UAL skeleton live without drawing the underlying mannequin.
+    if (variant === 'wanderer') {
+      this.coats[0].defines.WANDERER = 1;
+      this.edge = new WandererLight();
+      this.root.add(this.edge.mesh);
+    } else if (variant !== 'dragonEmpress') this.root.add(skin, line);
     this.scarf = new Scarf(
       this.wash,
       kind === 'player' || variant === 'dragonEmpress',
@@ -278,7 +308,7 @@ class ActorInk {
         m.uniforms.omen = omen;
       }
     }
-    this.traces = new Traces(brush, red);
+    this.traces = new Traces(brush, red && variant !== 'wanderer');
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
       this.toes = new ToeInk();
@@ -325,11 +355,13 @@ class ActorInk {
   private visibility(v: CharacterView, present: boolean, silk: number, dt = 0) {
     const scarf =
       silk > 0 &&
+      this.variant !== 'wanderer' &&
       this.variant !== 'hollowRonin' &&
       this.variant !== 'dragonEmpress' &&
       this.variant !== 'heavy' &&
       this.variant !== 'banditKing' &&
       this.variant !== 'berserker' &&
+      this.variant !== 'lieutenant' &&
       this.variant !== 'bandit';
     this.root.visible = present && this.coverage > 0;
     if (this.scarf) this.scarf.mesh.visible = this.root.visible && scarf;
@@ -413,13 +445,19 @@ class ActorInk {
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
     this.wash.updraft.value.set(0, time);
-    this.wash.fury.value =
-      this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
+    if (this.variant === 'banditKing') {
+      // Recovery has no attack tag. Keep the rush through its own recovery
+      // only: other attacks still show rage even as the King catches breath.
+      if (v.anim !== 'recover') this.kingRush = v.anim === 'rush';
+      const open = v.anim === 'stagger' || (v.anim === 'recover' && this.kingRush);
+      this.wash.fury.value = !open && (v.hp < 0.33 * v.maxHp || this.kingRush || v.telegraph === 'rush') ? 1 : 0;
+    }
     this.wash.portal.value.set(origin.x, origin.y + 1.05, origin.z);
     const present = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
     const scarf = this.visibility(v, present, silk, dt);
     if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
+    this.edge?.update(v, this.rig, dt, this.coverage * presence);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
@@ -480,6 +518,7 @@ class ActorInk {
     this.pelt?.geometry.dispose();
     this.scarf?.dispose();
     this.traces?.dispose();
+    this.edge?.dispose();
     this.toes?.dispose();
     this.ribbons?.geometry.dispose();
     this.ribbons?.material.dispose();
@@ -512,6 +551,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private brush = brushTexture();
   private actors = new Map<number, ActorInk>();
   private readonly weaponTips = new Map<number, WeaponTip>();
+  private readonly cleaverTips = new Map<number, CleaverTips>();
   private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
   // Avoid rebuilding a Set (and destructuring a Map entry per enemy)
@@ -623,6 +663,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   init(scene: T.Scene) {
     this.scene = scene;
     scene.userData.weaponTips = this.weaponTips;
+    scene.userData.cleaverTips = this.cleaverTips;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
@@ -653,8 +694,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offRespawn?.();
     // Unbeaten groups can be replaced between syncs with the same spawn IDs.
     this.offRespawn = events.on('playerRespawn', () => {
+      this.cleaverTips.clear();
       for (const [id, actor] of this.actors) {
-        if (actor.variant !== 'berserker') continue;
+        if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
         actor.dispose();
         this.actors.delete(id);
         this.weaponTips.delete(id);
@@ -693,6 +735,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    this.cleaverTips.clear();
     this.clearBlade();
     if (!this.library) return;
     this.stamp++;
@@ -775,6 +818,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
       if (actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
         this.weaponTips.set(v.id, actor.weapon);
       else this.weaponTips.delete(v.id);
+      if (actor.cleavers && actor.root.visible && !v.hidden && v.hp > 0 &&
+          (v.anim === 'rush' || (v.anim === 'windup' && v.telegraph === 'rush')) &&
+          actor.cleavers.sample(actor, time)) this.cleaverTips.set(v.id, actor.cleavers);
     }
     if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
@@ -843,6 +889,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offHit?.();
     this.offSwipe?.();
     this.offRespawn?.();
+    this.cleaverTips.clear();
+    if (this.scene?.userData.cleaverTips === this.cleaverTips) delete this.scene.userData.cleaverTips;
     this.weaponTips.clear();
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());

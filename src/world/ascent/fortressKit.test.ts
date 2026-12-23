@@ -58,10 +58,11 @@ describe("the world coder's fortress pieces", () => {
   });
 
   it('inner gate 2: with a fortress structure, his west wall keeps its id, gapped 3 m at z 809 … 812, its south piece handed over; without one, nothing', T, () => {
-    // ON THE STRETCHED JOURNEY: #371 is untouched (no fortress structure yet), its old span 806.6 … 835 read through the cuts
+    // ON THE STRETCHED JOURNEY: the palace (its post-stretch job, I-1 (iv)) cuts the gap there itself — #371 shortened in place to
+    // the gap's north side, old 812 … 835 read through the cuts (there is still no fortress structure, so the split below never runs)
     const S = buildJourney(1);
     const ws = west371(S)!;
-    expect([ws.box.min.z, ws.box.max.z]).toEqual([ozLo(806.6, S), ozHi(835, S)]);
+    expect([ws.box.min.z, ws.box.max.z]).toEqual([ozLo(INNER_GATE2.z1, S), ozHi(835, S)]);
     // THE SPLIT runs before the stretch (`buildJourney` calls it there, in OLD coordinates): judged on the journey built with
     // the stretch off, so the claim is the same as before the stretch
     const was = JOURNEY_STRETCH.on;

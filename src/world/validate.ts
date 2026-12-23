@@ -1,5 +1,6 @@
 // validateLevel: human-readable problems with a Level; [] = valid. Rules: docs/mechanics/plan.md §6 + the world brief.
 import { pursuitAuthoringErrors } from '../mechanics/phantom/phantom';
+import { roninPostProblems } from '../mechanics/wanderer/placement';
 import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
@@ -11,7 +12,7 @@ import { roofProblems, type RoofRow } from './roofs';
 import { densestWindow, GROVE_DATA } from './forest';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
-import { slideTopProblems } from './slideTop';
+import { capExitProblems, drawnProblems, slideTopProblems } from './slideTop';
 
 const MAX_GRID = 4096;
 /** Surface gradient (m/m) above which the deep-water check also runs on a 0.125 m grid. */
@@ -66,6 +67,27 @@ function indexedWater(level: Level, phys: PhysicsWorld): WaterAt {
   };
 }
 
+/** Two records of a kind with one number. A barred gate's is what a saved run knows it by, and of two with the same one only the last would count.
+ *  A rule of its own: the finished journey, where the gates stand, never goes through the whole of `validateLevel`; its test asks this one. */
+export function duplicateIds(level: Level): string[] {
+  const out: string[] = [];
+  const uniq = (kind: string, ids: number[]) => {
+    const seen = new Set<number>();
+    for (const id of ids) {
+      if (seen.has(id)) out.push(`${kind}: duplicate id ${id}`);
+      seen.add(id);
+    }
+  };
+  uniq('solid', level.solids.map((s) => s.id));
+  uniq('zone', level.zones.map((z) => z.id));
+  uniq('decor', level.decor.map((d) => d.id));
+  uniq('enemy spawn', level.spawns.enemies.map((e) => e.id));
+  uniq('fort', level.forts.map((f) => f.id));
+  uniq('checkpoint', level.checkpoints.map((c) => c.id));
+  uniq('barred gate', (level.barredGates ?? []).map((g) => g.id));
+  return out;
+}
+
 export function validateLevel(level: Level, opts: ValidateOptions = {}): string[] {
   const out: string[] = [];
   const t = level.terrain;
@@ -86,19 +108,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   for (const h of t.heights) tMin = Math.min(tMin, h);
 
   // ------------------------------------------------------------------ ids
-  const uniq = (kind: string, ids: number[]) => {
-    const seen = new Set<number>();
-    for (const id of ids) {
-      if (seen.has(id)) out.push(`${kind}: duplicate id ${id}`);
-      seen.add(id);
-    }
-  };
-  uniq('solid', level.solids.map((s) => s.id));
-  uniq('zone', level.zones.map((z) => z.id));
-  uniq('decor', level.decor.map((d) => d.id));
-  uniq('enemy spawn', level.spawns.enemies.map((e) => e.id));
-  uniq('fort', level.forts.map((f) => f.id));
-  uniq('checkpoint', level.checkpoints.map((c) => c.id));
+  out.push(...duplicateIds(level));
 
   // ------------------------------------------------------------------ boxes
   for (const s of level.solids) if (!sizeOk(s.box)) out.push(`solid ${s.id}: empty or non-finite box`);
@@ -134,6 +144,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   // ambush member of a pursuing group pursues, names the SAME pursuePath, and it resolves to exactly one path — else a report
   // (at run time such a group falls back to the leashed ambush)
   out.push(...pursuitAuthoringErrors(level).map((e) => `pursuit: ${e}`));
+  // the ronin's posts (his coder's rule): out of clear line of every resume shrine, or 36 m from it, and inside the ground the level drew for him
+  out.push(...roninPostProblems(level, phys));
   out.push(...rockDecorProblems(level, phys));
   // natural climbing only on forts: a fort's climbable faces are its rough stone walls and vine strips — no plaster,
   // wood, ladders or lattices
@@ -227,6 +239,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   // ------------------------------------------------------------------ slide-off caps (`Solid.slideTop`, #470)
   // No authored anchor stands on a flagged cap; a flagged cap is ≤ 1.5 m across or an allowlisted roof / dome piece (slideTop.ts)
   out.push(...slideTopProblems(level));
+  out.push(...drawnProblems(level, (x, z) => phys.terrainHeight(x, z)));
+  out.push(...capExitProblems(level, phys));
 
   // ------------------------------------------------------------------ slivers
   // No solid with a walkable top thinner than 0.12 m in either horizontal dimension (a sliver beside a wall can fool the
