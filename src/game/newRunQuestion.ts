@@ -28,7 +28,8 @@ export class NewRunQuestion {
 
   constructor(private readonly deps: QuestionDeps) {}
 
-  /** New run was pressed. `byKey`: with Enter or Space on the button, not with a pointer. */
+  /** New run was pressed. `byKey`: without a pointer, so a key that pressed it may still be down. (The card says at
+   *  once, with keyUp, when none is: Space presses on its way up, and a screen reader's press has no key.) */
   ask(byKey: boolean): void {
     if (this.open) return;
     this.open = true;
@@ -76,9 +77,10 @@ export class NewRunQuestion {
     this.on = on;
   }
 
-  /** One of the two buttons was pressed with a pointer. */
-  press(a: Answer): void {
-    this.answer(a);
+  /** One of the two buttons was pressed: with a pointer, or without one (a screen reader's press is a click with no
+   *  pointer). Without one it answers as a key does: not while the key that opened the card may still be held. */
+  press(a: Answer, pointer = true): void {
+    if (pointer || this.armed) this.answer(a);
   }
 
   /** A press outside the card. */

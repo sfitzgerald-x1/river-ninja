@@ -81,6 +81,41 @@ describe('New run asks before it forgets the run', () => {
     expect(r.save.forgotten).toBe(1);
   });
 
+  it('a press with no pointer (a screen reader\'s) answers once on either button, as a pointer\'s does', () => {
+    for (const byKey of [false, true]) { // New run itself pressed with a pointer, or without one and no key down
+      const keep = rig();
+      keep.q.ask(byKey); if (byKey) keep.q.keyUp(); // (the card says so as it goes up)
+      keep.q.press('keep', false); keep.q.press('keep', false);
+      expect(keep.q.open).toBe(false); expect(keep.card.hidden).toBe(1); expect(kept(keep)).toBe(true);
+      const forget = rig();
+      forget.q.ask(byKey); if (byKey) forget.q.keyUp();
+      forget.q.press('forget', false); forget.q.press('forget', false);
+      expect(forget.save.forgotten).toBe(1);
+    }
+  });
+
+  it('while the Enter that opened the card is held, a press with no pointer answers nothing either; a pointer does', () => {
+    const r = rig();
+    r.q.ask(true); // Enter on New run, still down
+    r.q.keyDown('Enter', true); r.q.press('keep', false); r.q.press('forget', false);
+    expect(r.q.open).toBe(true); expect(kept(r)).toBe(true);
+    r.q.press('keep'); // a finger or the mouse meanwhile is an answer
+    expect(r.q.open).toBe(false); expect(kept(r)).toBe(true);
+    const up = rig();
+    up.q.ask(true); up.q.keyDown('Enter', true); up.q.keyUp(); // released
+    up.q.press('forget', false);
+    expect(up.save.forgotten).toBe(1);
+  });
+
+  it('opened with nothing held (Space, which presses on its way up), the first Enter or Space answers', () => {
+    for (const code of ['Enter', 'Space']) {
+      const r = rig();
+      r.q.ask(true); r.q.keyUp(); // the card, as it goes up: no key is down
+      r.q.keyDown(code, false);
+      expect(r.q.open).toBe(false); expect(kept(r)).toBe(true);
+    }
+  });
+
   it('the pause sheet\'s other keys, and any other key, do nothing while the card is up', () => {
     const r = rig();
     r.q.ask(false);
