@@ -511,9 +511,9 @@ export class Grove {
     let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
-      // A tall maple shrub is a low crown. Keep the pressure bend and
-      // shared brush shadow, but don't charge every fern for its sight fade.
-      const scrub=stand.kind==='scrub';
+      // Both tiers of a bush use the same opening as a low maple crown.
+      // Keep the pressure bend and shared shadow, not the cut, on ferns.
+      const scrub=stand.kind==='scrub' || stand.kind==='bush';
       const materialKey = `${scrub?'scrub':key}:${stand.farRadius}`;
       if (!materials.has(materialKey)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
@@ -617,8 +617,10 @@ export class Grove {
       if((chest.x-eye.x)**2+(chest.y-eye.y)**2+(chest.z-eye.z)**2>256) chest.w=0;
       break;
     }
-    if(chest.w && camera) this.fade.screens.update(camera,actors,dt,chest);
-    else this.fade.screens.resetStrikes();
+    if(chest.w && camera) {
+      this.fade.updateFringe(eye,actors);
+      this.fade.screens.update(camera,actors,dt,chest);
+    } else this.fade.screens.resetStrikes();
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
     // A motionless camera can still see a runner or a recovering stalk.
