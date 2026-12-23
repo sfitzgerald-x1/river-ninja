@@ -38,6 +38,7 @@ import { PALACE_STAGES } from './journey/palace/palace';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
+import { WOOD_BRIDGE_ON } from './journey/woodBridge';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
@@ -84,6 +85,7 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
   WAYSTATION_SHRINE_GONE,
+  WOOD_BRIDGE_ON,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */
 const LATER_PLAYED = Object.values(LATER).map((q) => ({ q, played: q.on }));
