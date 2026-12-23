@@ -204,10 +204,13 @@ export class GroundPlanner {
     private readonly maxWade: number = Infinity,
     /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
     private readonly deck: number = GRID.deckAbove,
+    /** His feet are where the physics puts them (`groundUnder`): on the highest ground under his footprint, not on that under his middle. On ground that falls away to
+     *  one side a wide body stands well over its middle's ground: without this there is no room for it where it walks. */
+    private readonly footing: boolean = false,
   ) {
     let byShape = stores.get(phys);
     if (!byShape) stores.set(phys, (byShape = new Map()));
-    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}`;
+    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}:${footing}`;
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys)));
     this.store = st;
@@ -313,7 +316,8 @@ export class GroundPlanner {
         const z = cz + oz;
         const t = this.phys.terrainHeight(x, z);
         const g = this.phys.groundHeight(x, z, t + (high ? this.deck : MOVE.stepHeight + 0.05));
-        const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
+        let y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
+        if (this.footing && !high) y = Math.max(y, this.underFoot(x, z, this.radius * 0.9));
         if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
         const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
         const w = waterAtNear(this.phys, x, z, near);
@@ -352,6 +356,11 @@ export class GroundPlanner {
     return out;
   }
 
+  /** The highest terrain under a footprint of half-width `h` at x / z: its corners, as the physics' `groundUnder` samples them. */
+  private underFoot(x: number, z: number, h: number): number {
+    const p = this.phys;
+    return Math.max(p.terrainHeight(x - h, z - h), p.terrainHeight(x + h, z - h), p.terrainHeight(x - h, z + h), p.terrainHeight(x + h, z + h));
+  }
   /**
    * Sample the cells within `radius` of `center` ahead of time, at most `budget` a call (a ring cursor: call it every
    * step while nothing needs the grid — the King does while he waits at his post, so his first chase never pays for
