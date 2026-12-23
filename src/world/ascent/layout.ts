@@ -55,8 +55,9 @@ export interface AscentGroup {
   sit?: boolean;
   /** The arena's boss guard / henchmen (fight alongside the boss). */
   arena?: boolean;
-  /** A group of its own posted inside a fort (the King's fort archers): `EnemySpawn.fortId` — they obey that fort's
-   *  boss's hold (`bossHoldsAlliesAt`) without joining his squad. */
+  /** A group of its own that belongs to a fort without joining its boss's squad: `EnemySpawn.fortId`. It lives and dies with the fort
+   *  (`fortGroups`, src/game/runSave.ts): back with every return while the boss stands, gone for good when he falls. The King's fort archers
+   *  also obey his hold (`bossHoldsAlliesAt`); the bandits of the stair-foot watch do not know it and fight as any others. */
   fort?: number;
 }
 
@@ -485,7 +486,7 @@ export const ASCENT: AscentLayout = {
     { id: 18, stop: 'A1', name: 'the toll-road keeper', at: [45.1, -173.7], members: ['heavy'] },
     { id: 2, stop: 'A1', name: 'the fort archers', at: [0, -140], members: ['archer', 'archer', 'archer'], fort: 1 },
     { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit'], arena: true },
-    { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-22, -110], members: ['bandit', 'bandit'] },
+    { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-22, -110], members: ['bandit', 'bandit'], fort: 1 }, // (the King's: gone for good when he falls, he returns beside them)
     { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },
     { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-28, -100], members: ['archer', 'archer'] },
     { id: 11, stop: 'A2', name: "the Empress's guard", at: [-20, 22], members: ['heavy', 'heavy'], arena: true },

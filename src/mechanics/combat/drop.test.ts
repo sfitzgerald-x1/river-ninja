@@ -1,14 +1,16 @@
 // DROP ATTACK (plan §10.4, numbers from shared DROP) on the real player + kit.
 import { describe, expect, it } from 'vitest';
-import type { InputState } from '../../core/contract';
+import type { Action, InputState, Level } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3 } from '../../core/math';
 import { createPlayer } from '../player';
 import { poiseOf } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { TrainingDummy } from '../shared/testing/stubs';
-import { DROP } from '../shared/tuning';
+import { COMBAT, DROP } from '../shared/tuning';
 import { terrainFromFn } from '../../core/terrain';
+import { buildJourney } from '../../world/ascent/journey';
 import { DROP_ANIM, dropNumbers, LAND_GRAZE } from './drop';
 import { DODGE_LOCK_BUFFER } from './playerCombat';
 import { AT, dummy, makeArena, stepAt, wall } from './testing';
@@ -394,6 +396,236 @@ describe('drop attack — B1 / B2: what it can land on', () => {
     w.step(emptyInput(), 30);
     expect(impacts(w)).toHaveLength(1);
   });
+
+  // THE STALL: beside a cliff the body rests on the face by its rim while the ground under its centre is metres below
+  // the feet, out of the B2 ray's reach.
+  /** Half the terrain footprint core stands a body on (0.9 × the player's radius). */
+  const RIM = 0.9 * BODY_SIZE.player.radius;
+  /** He is released 3 m above the place where his rim meets a `deg` cliff (foot at z 2, rising toward +z) `rimY` above the floor. */
+  const besideCliff = (deg: number, rimY: number, side = false) => {
+    const tan = Math.tan((deg * Math.PI) / 180);
+    return fallFrom(rimY + 3, [], (l) => {
+      l.terrain = terrainFromFn(-24, -4, 0.5, 17, 33, (_x, z) => (z > 2 ? Math.min(30, (z - 2) * tan) : 0));
+      if (side) l.solids.push(wall(9610, -22, 0, -4, -20 - BODY_SIZE.player.radius - 0.05, 40, 12)); // (a tall wall close at his side)
+    }, -20, 2 + rimY / tan - RIM);
+  };
+  /** The drop is over with no impact and he is still in the air. */
+  const endedInAir = (w: Arena) => starts(w).length > 0 && impacts(w).length === 0 && w.kit.combat.phase() !== 'drop' && !w.m.grounded;
+  /** Press attack, then run (with `held` down) until he stands or swims: the longest stretch of steps in the air without moving. */
+  const pressAndLand = (w: Arena, held: Action[] = []) => {
+    let still = 0;
+    let longest = 0;
+    let stalled = false;
+    for (let k = 0; k < 600; k++) {
+      const q = { ...w.p.pos };
+      w.step(w.input(held, k === 0 ? ['attack'] : []));
+      if (w.m.grounded || w.m.mode === 'swim') return { longest, stalled, landed: true };
+      still = Math.hypot(w.p.pos.x - q.x, w.p.pos.y - q.y, w.p.pos.z - q.z) < 0.001 ? still + 1 : 0;
+      longest = Math.max(longest, still);
+      stalled = stalled || endedInAir(w);
+    }
+    return { longest, stalled, landed: false };
+  };
+  const MAX_STILL = stepAt(0.3);
+
+  it('a dive beside a CLIFF (70° … 88°, bare and beside a wall) never leaves him hanging: ≤ 0.3 s motionless in the air', () => {
+    let stalls = 0;
+    for (const deg of [70, 74, 78, 80, 83, 86, 88]) {
+      for (const [rimY, side] of [[4.2, false], [6, false], [9, false], [6, true], [9, true]] as const) {
+        const w = besideCliff(deg, rimY, side);
+        const r = pressAndLand(w);
+        const at = `${deg}°, rim at ${rimY} m${side ? ', beside a wall' : ''}`;
+        expect(starts(w), at).toHaveLength(1);
+        expect(r.landed, at).toBe(true);
+        expect(r.longest, at).toBeLessThanOrEqual(MAX_STILL);
+        if (r.stalled) stalls++;
+      }
+    }
+    expect(stalls).toBeGreaterThan(0); // (the cliff really stalled a dive: the row is not passing by missing it)
+  });
+
+  // (a contact with the slope zeroes the falling speed at every step, also while the dive's aim carries him along it: five of the Movement
+  //  Audit's tries, scene D of its 6,000 dives, that hit on main and were cut off when the falling speed alone told. Set up as there: the slope
+  //  rises toward +x and ends at z 0, the enemy stands past its end; he stands on a platform first, then is put in the air with his speed)
+  const GRAZES = [
+    { deg: 79.09, h: 7.038, x: 0.656, z: -1.393, tx: 0.473, tz: 1.039, vz: -4.44, wait: 3, yaw: 0.072, forward: false },
+    { deg: 78.25, h: 9.496, x: 1.272, z: -0.312, tx: 1.43, tz: 0.712, vz: -6.57, wait: 3, yaw: 0.219, forward: true },
+    { deg: 79.35, h: 8.881, x: 0.7, z: -3.078, tx: 0.494, tz: 0.842, vz: -3.44, wait: 2, yaw: -0.252, forward: true },
+    { deg: 79.05, h: 7.945, x: 0.769, z: -1.079, tx: 0.453, tz: 0.9, vz: -7.22, wait: 5, yaw: -0.138, forward: false },
+    { deg: 79.09, h: 10.971, x: 1.414, z: -0.539, tx: 1.587, tz: 1.012, vz: -5.13, wait: 3, yaw: 0.037, forward: true },
+  ];
+  for (const scale of [1, 0.25, 0.1]) {
+    it(`GRAZING a slope on the way to an enemy is no stall: the dive goes on and hits him (time × ${scale})`, () => {
+      const seen = GRAZES.map((g) => {
+        const tan = Math.tan((g.deg * Math.PI) / 180);
+        const w = makeArena(real, AT(-13, -13, g.h), g.yaw, [dummy(50, AT(g.tx, g.tz), { hp: 200, awareness: 'alert' })], (l) => {
+          l.terrain = terrainFromFn(-16, -16, 0.25, 129, 129, (px, pz) => (px > 0 && pz <= 0 ? Math.min(16, tan * px) : 0));
+          l.solids = [wall(199, -14, 0, -14, -12, g.h, -12)];
+          Object.assign(l, { zones: [], rivers: [], decor: [], forts: [], checkpoints: [] });
+        });
+        const keys: Action[] = g.forward ? ['forward'] : [];
+        w.ds[0].update = () => {}; // (held where he stands, as there: at the slope's foot his own physics lifts him off his place)
+        w.settle(8);
+        const from = { x: g.x, y: g.h, z: g.z - (g.vz * g.wait) / 60 };
+        w.p.teleport(from, w.sim.context(emptyInput(), FIXED_DT), g.yaw);
+        Object.assign(w.p.pos, from);
+        Object.assign(w.p.vel, { x: 0, y: 0, z: g.vz });
+        w.step(w.input(keys), g.wait);
+        w.clear();
+        const at = [w.p.pos.x, w.p.pos.y, w.p.pos.z].map((v) => v.toFixed(2)).join(', ');
+        w.step(w.input(keys, ['attack']), 1, FIXED_DT * scale);
+        expect(starts(w)).toHaveLength(1);
+        const to = starts(w)[0].to;
+        expect(w.ds[0].pos.y).toBe(0);
+        const action = () => (w.kit.combat as unknown as { action: { phase?: string } | null }).action;
+        const moves: number[] = [];
+        for (let k = 0; k < 240 / scale && !impacts(w).length && w.kit.combat.phase() === 'drop'; k++) {
+          const q = { ...w.p.pos };
+          const dive = action()?.phase === 'dive';
+          w.step(w.input(keys), 1, FIXED_DT * scale);
+          if (dive) moves.push(Math.hypot(w.p.pos.x - q.x, w.p.pos.y - q.y, w.p.pos.z - q.z) / scale);
+        }
+        // (steps on which the slope holds him back to less than half the dive's speed, and still he moves)
+        const along = moves.filter((m) => m > 0.02 && m < 0.5 * DROP.diveSpeed * FIXED_DT).length;
+        const end = !impacts(w).length ? 'CUT OFF' : w.events('hit').some((e) => e.targetId === 50) ? 'hit' : 'landed';
+        const aimed = Math.hypot(to.x - g.tx, to.z - g.tz) < 0.05 ? 'at him' : 'NOT at him';
+        return `${g.deg}° from (${at}), aimed ${aimed}: ${along} steps along the slope (cm: ${moves.slice(0, 16).map((m) => (m * 100).toFixed(0)).join(' ')}), ${end}`;
+      });
+      expect(seen.filter((q) => !q.endsWith(', hit')), seen.join('\n')).toEqual([]);
+      expect(seen.filter((q) => Number(q.match(/: (\d+) steps/)![1]) >= 4).length, seen.join('\n')).toBeGreaterThan(2); // (they really graze it)
+    });
+  }
+
+  it('the edge of a SLIDE-OFF top (an eave) above an enemy never holds him: ≤ 0.5 s within 5 cm, and he comes down', () => {
+    let stalls = 0;
+    // (as the Movement Audit's scene: the enemy in sight past the eave's edge, the way down to him clips it by less than half his width)
+    for (const slant of [0.3, 0.5]) for (const past of [0.05, 0.12, 0.2, 0.28]) for (const thick of [0.3, 0.8]) {
+      const at = `slant ${slant}, his centre passes ${past} m off the edge, ${thick} m thick`;
+      const edge = slant * (9 - 4) + past;
+      const w = fallFrom(9, [dummy(50, AT(-20, slant * (9 - 1.7)), { hp: 200, awareness: 'alert' })], (l) => {
+        l.solids.push({ ...wall(9620, -24, 4, edge, -16, 4 + thick, edge + 8), slideTop: true });
+      });
+      w.step(w.input([], ['attack']));
+      expect(starts(w), at).toHaveLength(1);
+      let anchor = { ...w.p.pos };
+      let still = 0;
+      let longest = 0;
+      let landed = false;
+      for (let k = 0; k < 600 && !landed; k++) {
+        w.step();
+        if (endedInAir(w)) stalls++;
+        const q = w.p.pos;
+        if (Math.hypot(q.x - anchor.x, q.y - anchor.y, q.z - anchor.z) > 0.05) [anchor, still] = [{ ...q }, 0];
+        else longest = Math.max(longest, ++still);
+        landed = w.m.grounded;
+      }
+      expect(landed, at).toBe(true);
+      expect(longest, at).toBeLessThanOrEqual(stepAt(0.5));
+    }
+    expect(stalls).toBeGreaterThan(0); // (some of them really hung there)
+  });
+
+  it('a real stall ends in slow motion too, after as much game time', () => {
+    for (const scale of [0.25, 0.1]) {
+      const w = besideCliff(83, 9);
+      w.sim.step(w.input([], ['attack']), FIXED_DT * scale);
+      let n = 0;
+      while (w.kit.combat.phase() === 'drop' && n++ < 120 / scale) w.sim.step(emptyInput(), FIXED_DT * scale);
+      expect(endedInAir(w), `time × ${scale}`).toBe(true);
+      // (3 m of fall, the wind-up and the stall itself)
+      expect(n * FIXED_DT * scale, `time × ${scale}`).toBeLessThan(DROP.startup + 3 / DROP.diveSpeed + 0.35);
+    }
+  });
+
+  it('MASHING attack beside a cliff never holds him there: one dive an airtime once it stalled, ≤ 0.5 s within 5 cm', () => {
+    let stalls = 0;
+    for (const deg of [80, 83, 86, 88]) for (const every of [3, 6, 10]) for (const buttons of [['attack'], ['heavy'], ['heavy', 'attack']] as Action[][]) {
+      const name = `${deg}°, ${buttons.join(' / ')} every ${every} steps`;
+      const w = besideCliff(deg, 9);
+      let at = { ...w.p.pos };
+      let still = 0;
+      let longest = 0;
+      let landed = false;
+      for (let k = 0; k < 900 && !landed; k++) {
+        w.step(w.input([], k % every === 0 ? [buttons[(k / every) % buttons.length]] : []));
+        if (endedInAir(w)) stalls++;
+        const q = w.p.pos;
+        if (Math.hypot(q.x - at.x, q.y - at.y, q.z - at.z) > 0.05) [at, still] = [{ ...q }, 0];
+        else longest = Math.max(longest, ++still);
+        landed = w.m.grounded;
+      }
+      expect(landed, name).toBe(true);
+      expect(longest, name).toBeLessThanOrEqual(stepAt(0.5));
+      expect(starts(w), name).toHaveLength(1);
+      expect(swipes(w).length, name).toBeLessThanOrEqual(COMBAT.airSwipe.perAirtime); // (both buttons share the air's swings)
+    }
+    expect(stalls).toBeGreaterThan(0);
+  });
+
+  it('a stalled dive costs nothing: health unchanged, a dodge, a light or a heavy press right after it starts', () => {
+    const stalled = (deg: number) => {
+      const w = besideCliff(deg, 9);
+      const hp = w.p.hp();
+      w.step(w.input([], ['attack']));
+      let n = 0;
+      while (w.kit.combat.phase() === 'drop' && n++ < 120) w.step();
+      expect(endedInAir(w), `${deg}°`).toBe(true);
+      expect(w.p.hp()).toBe(hp);
+      return { w, hp };
+    };
+    const d = stalled(83);
+    d.w.step(d.w.input([], ['dodge']));
+    expect(d.w.m.mode).toBe('airDash');
+    expect(d.w.kit.combat.phase()).not.toBe('drop');
+    // (an air swing, also where there is air enough under him for another dive: one stalled dive an airtime)
+    const a = stalled(86);
+    a.w.step(a.w.input([], ['attack']));
+    expect(a.w.kit.combat.phase()).toBe('swipe');
+    // (the heavy button starts a dive too: blocked, it is the same air swing, not a press that does nothing)
+    const h = stalled(86);
+    h.w.clear();
+    h.w.step(h.w.input([], ['heavy']));
+    expect(h.w.kit.combat.phase()).toBe('swipe');
+    expect(swipes(h.w)).toHaveLength(1);
+    expect(starts(h.w)).toHaveLength(0);
+    for (const { w, hp } of [d, a, h]) {
+      let n = 0;
+      while (!w.m.grounded && n++ < 600) w.step();
+      expect(w.m.grounded).toBe(true);
+      expect(w.p.hp()).toBe(hp);
+    }
+  });
+
+  it('a heavy press in the air with no stalled dive before it and too little height for one does nothing, as before', () => {
+    const w = fallFrom(DROP.minHeight - 0.3);
+    w.step(w.input([], ['heavy']));
+    w.step(emptyInput(), 3);
+    expect(starts(w)).toHaveLength(0);
+    expect(swipes(w)).toHaveLength(0);
+    expect(w.kit.combat.phase()).toBe('idle');
+  });
+
+  it("the journey's third leg: a dive beside the real cliff (x 64, z 491 … 533) never leaves him hanging", () => {
+    const J = buildJourney(1);
+    J.spawns.enemies = [];
+    const onJourney = (l: Level) => {
+      for (const k of Object.keys(l)) delete (l as unknown as Record<string, unknown>)[k]; // (nothing of the test range stays)
+      Object.assign(l, J);
+    };
+    let drops = 0;
+    for (let z = 491; z <= 533; z += 7) {
+      for (const x of [64, 64.3, 64.6]) {
+        const w = makeArena(real, AT(x, z, 58.5), Math.PI / 2, [], onJourney);
+        for (let k = 0; k < 8; k++) w.step(w.input(['forward']));
+        const r = pressAndLand(w, ['forward']);
+        const at = `x ${x}, z ${z}`;
+        drops += starts(w).length;
+        expect(r.landed, at).toBe(true);
+        expect(r.longest, at).toBeLessThanOrEqual(MAX_STILL);
+      }
+    }
+    expect(drops).toBeGreaterThan(0);
+  }, 120_000);
 });
 
 describe('drop attack — cue', () => {

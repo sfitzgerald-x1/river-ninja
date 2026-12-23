@@ -12,17 +12,20 @@
 //    his feet for one tick, no spent move back. So every start here is measured from the highest stone under his WHOLE footprint, and a drop
 //    from which the game moved him at once is not counted;
 //  - THE HILLTOPS beside it that he could stand on: the reach model gets to none;
-//  - HIS FIGHT is the same.
+//  - HIS FIGHT is the same;
+//  - THE CONTROL (seeds 1 and 100): without the ridge the same search does find him standing on the old ledge, and with it nowhere. By the ground alone,
+//    not by the step's record.
 // Seeds 1, 2, 3 and 100; JOURNEY_LONG=1: 1 – 12 and 100. JOURNEY_SEEDS=4,5,6: those only.
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
 import type { Vec3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { roninFight, shrineArena } from '../mechanics/ronin/bots';
-import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
+import { CLOSURE_OPTS } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
+import { reachFrom } from './ascent/reachPins.testkit';
 import { longForm } from './journey/mode';
 import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
 import { crestRock } from '../render/world/crestRock';
@@ -33,7 +36,42 @@ const ASKED = (PICK ?? '').split(',').map(Number).filter((q) => q > 0);
 const SEEDS = ASKED.length ? ASKED : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100] : [1, 2, 3, 100];
 /** the seeds of the rows that compare with a record: his fights, the pins (with JOURNEY_SEEDS only those asked for) */
 const PINNED = [1, 2, 3].filter((q) => !ASKED.length || ASKED.includes(q));
+/** the seeds of the control without the ridge (with JOURNEY_SEEDS only those asked for) */
+const CONTROL = [1, 100].filter((q) => !ASKED.length || ASKED.includes(q));
 const R = RONIN_LEDGE;
+// ONE BUILD PER SEED AND VARIANT, the ridge on or off: the only switch this file sets, and `buildJourney` gets nothing but the seed (a level is a
+// function of these: `buildPure.test.ts`). What is kept is the level AS BUILT, the same object each time, so its records beside it (`RONIN_LEDGE_OF`, a
+// WeakMap by the level) stay its own. IT IS READ ONLY: whatever runs a `Sim` or changes anything takes a copy of its own (`structuredClone`), and the
+// check at the end of the file fails if a kept level, or its record, is not what was built.
+const LEVELS = new Map<string, { level: Level; print: string }>();
+/** a fingerprint of everything in a level and of the step's record of it */
+const printOf = (level: Level): string => {
+  const text = JSON.stringify([level, RONIN_LEDGE_OF.get(level) ?? null]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return `${text.length}:${h >>> 0}`;
+};
+function builtLevel(seed: number, closed: boolean): Level {
+  const key = `seed ${seed}, the ridge ${closed ? 'on' : 'off'}`;
+  const kept = LEVELS.get(key);
+  if (kept) return kept.level;
+  const was = R.on;
+  const t0 = Date.now();
+  let level: Level;
+  R.on = closed;
+  try {
+    level = buildJourney(seed);
+  } finally {
+    R.on = was;
+  }
+  console.log(`RONIN BUILD ${key}: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  // (without the ridge a seed that is not pinned is read by one row only: not kept, for the memory of the long form)
+  if (closed || PINNED.includes(seed)) LEVELS.set(key, { level, print: printOf(level) });
+  return level;
+}
+afterAll(() => {
+  expect([...LEVELS].filter(([, q]) => printOf(q.level) !== q.print).map(([key]) => key), 'kept levels that a row changed').toEqual([]);
+}, 120_000);
 /** the motor's walk limit (`forestGround.ts` on the stretch: `realStandable`) */
 const WALK = 50.74;
 /** THE RIDGE's 53 STONES by their footprints [x0, z0, x1, z1], written down here and not read from the build (Sol on #503): the falls come from the built
@@ -70,18 +108,62 @@ function stands(hf: Heightfield, x: number, z: number, margin = 0): boolean {
   return Math.abs(hf.height(qx, qz) - sup) <= 0.1;
 }
 
+/** THE OLD LEDGE's ground by its height (65.5 – 66 m, `roninLedge.ts`): the hillside at its south end is lower, the rock west of the fall higher */
+const SHELF = { y0: 65, y1: 66.5 };
+/** where the movement audit's player came down on the old ledge, seed 100 */
+const LANDING = { x: 70.5, y: 66, z: 494.5 };
+type Box = Level['solids'][number]['box'];
+type Search = {
+  /** places to stand, the margin included, and the first twelve of them */
+  n: number;
+  first: string[];
+  /** those on the old ledge that he can stand on without the margin, and the first of them */
+  shelf: number;
+  shelfAt: string;
+  /** the ground at `LANDING`, the stones left out of account: its height and slope, and whether he stands there without the margin and with it */
+  landing: { y: number; slope: number; stands: boolean; withMargin: boolean };
+};
+// THE SEARCH, ONE FOR THE ROW AND ITS CONTROL. Only what it found is kept, never the level: `level` is called only for a search not made yet, so the
+// control builds no second level without the ridge after the row, and builds its own when it runs alone. (The stones are part of the key: a
+// search that leaves out other ground is another search.)
+const SEARCHES = new Map<string, Search>();
+function searchLedge(seed: number, closed: boolean, stones: Box[], level: () => Level): Search {
+  const key = JSON.stringify([seed, closed, stones]);
+  const kept = SEARCHES.get(key);
+  if (kept) return kept;
+  const hf = new Heightfield(level().terrain);
+  const K = R.rock;
+  const at = LANDING;
+  const out: Search = { n: 0, first: [], shelf: 0, shelfAt: '', landing: { y: hf.height(at.x, at.z), slope: hf.slopeDeg(at.x, at.z), stands: stands(hf, at.x, at.z), withMargin: stands(hf, at.x, at.z, MARGIN) } };
+  const scan = (x0: number, x1: number, z0: number, z1: number, over: number, ledge: boolean) => {
+    for (let z = z0; z <= z1; z += 0.0625)
+      for (let x = x0; x <= x1; x += 0.0625) {
+        const y = hf.height(x, z);
+        if (y < over || !stands(hf, x, z, MARGIN)) continue;
+        if (stones.some((c) => x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY)) continue;
+        if (out.n++ < 12) out.first.push(`he stands at (${x}, ${y.toFixed(1)}, ${z}), ${hf.slopeDeg(x, z).toFixed(0)}°`);
+        if (ledge && y >= SHELF.y0 && y <= SHELF.y1 && stands(hf, x, z) && out.shelf++ === 0) out.shelfAt = `(${x}, ${y.toFixed(1)}, ${z})`;
+      }
+  };
+  scan(65, 78, R.z0 + 0.5, K.z0, 58, true);
+  scan(K.x0 - 0.5, 74.5, K.z0 - 1, K.z1, 67.5, false);
+  SEARCHES.set(key, out);
+  return out;
+}
+
 /** the reach model's places round fort 3, everything shut, no Phase (`reachPins.testkit.ts`'s domain and starts) */
 const reached = (L: Level) => {
   const f = L.forts.find((q) => q.id === 3)!;
   const b = f.bounds;
   const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
-  const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((q) => q.x >= dom.x0 && q.x <= dom.x1 && q.z >= dom.z0 && q.z <= dom.z1).map((q) => ({ x: q.x, y: q.y, z: q.z }));
+  const phase = CLOSURE_OPTS.phase;
   CLOSURE_OPTS.phase = 'never';
   try {
-    const c = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+    // (never from the Ronin's own exit: it lies behind the seal this proves nobody gets round; and red if the search began nowhere)
+    const c = reachFrom(L, dom, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
     return new Map(c.nodes.flatMap((n, i) => (c.reached[i] ? [[`${n.x},${n.z},${n.y.toFixed(2)},${n.solid?.id ?? -1}`, { x: n.x, y: n.y, z: n.z }] as const] : [])));
   } finally {
-    CLOSURE_OPTS.phase = 'auto';
+    CLOSURE_OPTS.phase = phase;
   }
 };
 
@@ -102,14 +184,10 @@ function touches(sim: Sim, p: RealPlayer, at: Vec3, vel: Vec3, move: { x: number
 describe("the ledge outside the Ronin's fort is closed", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
-      const on = buildJourney(seed);
-      R.on = false;
-      let off: Level;
-      try {
-        off = buildJourney(seed);
-      } finally {
-        R.on = true;
-      }
+      const on = builtLevel(seed, true);
+      const off = builtLevel(seed, false);
+      // (for the control below, while this level is at hand, and before anything here can fail)
+      if (CONTROL.includes(seed)) searchLedge(seed, false, [], () => off);
       const rec = RONIN_LEDGE_OF.get(on)!;
       const bad: string[] = [];
       const note = (s: string) => bad.push(s);
@@ -127,17 +205,8 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       const top = Math.max(...caps.map((c) => c.max.y));
       // (1) NOWHERE TO STAND, every 6 cm: the ridge from half a metre in (its first row rises out of the open hillside, 63 m), and the
       // rock west of the fall to its north foot (natural ground from there on)
-      let n = 0;
-      const scan = (x0: number, x1: number, z0: number, z1: number, over: number) => {
-        for (let z = z0; z <= z1; z += 0.0625)
-          for (let x = x0; x <= x1; x += 0.0625) {
-            if (hf.height(x, z) < over || !stands(hf, x, z, MARGIN)) continue;
-            if (caps.some((c) => x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY)) continue;
-            if (n++ < 12) note(`he stands at (${x}, ${hf.height(x, z).toFixed(1)}, ${z}), ${hf.slopeDeg(x, z).toFixed(0)}°`);
-          }
-      };
-      scan(65, 78, R.z0 + 0.5, K.z0, 58);
-      scan(K.x0 - 0.5, 74.5, K.z0 - 1, K.z1, 67.5);
+      const { n, first: found } = searchLedge(seed, true, caps, () => on);
+      for (const s of found) note(s);
       for (const s of on.solids) if (mine.has(s.id) && !s.slideTop) note(`stone #${s.id} is no slide-off piece`);
       if (rec.standing.length) note(`on the changed ground: ${rec.standing.join(', ')}`);
 
@@ -170,7 +239,8 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       for (const q of off.solids) if (gone.solids.has(q.id) && !(q.tag === 'trunk' || (q.material === 'rock' && (q.tag === undefined || q.tag === 'rock')))) note(`#${q.id} ${q.tag ?? q.material} is no natural piece, and gone`);
       // (3) THE REAL PLAYER never gets his feet down on either: not only where he ends (the PR's reviewer: a runner northbound at 12.5
       // m/s settled at (70, 72.2, 536.2) on the first shape, an idle drop at (70.9, 537.5)). Dropped idle, and running each way.
-      const sim = new Sim(on);
+      const played = structuredClone(on);
+      const sim = new Sim(played);
       const { p } = realPlayer(sim);
       const inside = (q: Vec3) => (q.y > 62 && q.x > 65 && q.x < 78 && q.z > R.z0 + 0.5 && q.z < K.z0) || (q.y > 67.5 && q.x > K.x0 - 0.5 && q.x < 74.5 && q.z >= K.z0 - 1 && q.z < K.z1);
       let tries = 0;
@@ -204,7 +274,7 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       // (he comes from the last checkpoint before the Ronin's court: a return from these stones ends there again, on his own side of the seal. A
       // body stuck 3 m and more from every stone of the ridge is not theirs: each is printed with its place. Seed 1 has one, beside the west
       // post of the Ronin's seal, (33, 61.5, 541), 20 m from the ridge, put back onto its lintel: with a solid beside him it is not bare ground to the kit)
-      const from = on.checkpoints.map((c) => c.pos).filter((q) => q.z < 480).sort((a, b) => b.z - a.z)[0];
+      const from = played.checkpoints.map((c) => c.pos).filter((q) => q.z < 480).sort((a, b) => b.z - a.z)[0];
       // WHICH STONE HE HIT, by the physics' own record: the solid that stopped him first after each start, itself (`capStop`), not one that lies beside it
       const first = new Map<number, number>();
       let fresh = false;
@@ -274,6 +344,30 @@ describe("the ledge outside the Ronin's fort is closed", () => {
     }, 1_200_000);
 });
 
+// THE CONTROL, BY THE GROUND ALONE: were the ridge not built, the search above would see it. The same search in the same boxes finds places on the old ledge
+// without the ridge and none anywhere with it. Nothing here reads `RONIN_LEDGE_OF`: the stones are taken from the level's own solids, so this row still
+// judges a level whose record is missing. On seed 100 also the place where the audit's player came down. It lies under one of the stones, which the
+// search leaves out, so its ground is asked by itself. No way past the seal is played or claimed here, on either seed: what is held is that
+// there is nowhere to stand.
+describe.runIf(CONTROL.length)('the control: he can stand on the old ledge without the ridge, and not with it', () => {
+  for (const seed of CONTROL)
+    it(`seed ${seed}`, () => {
+      const open = searchLedge(seed, false, [], () => builtLevel(seed, false));
+      const on = builtLevel(seed, true);
+      const stones = on.solids.filter((s) => s.tag === R.stone.tag && s.slideTop).map((s) => s.box);
+      const shut = searchLedge(seed, true, stones, () => on);
+      const say = (q: Search) => `${q.n} places to stand, ${q.shelf} of them on the old ledge${q.shelfAt && `, the first ${q.shelfAt}`}; the ground at (${LANDING.x}, ${LANDING.z}) ${q.landing.y.toFixed(2)} m, ${q.landing.slope.toFixed(1)}°`;
+      console.log(`RONIN CONTROL seed ${seed}: without the ridge ${say(open)}; with it ${say(shut)}, ${stones.length} stones`);
+      expect(open.shelf, 'places on the old ledge without the ridge').toBeGreaterThan(0);
+      expect(shut.first, 'places to stand with the ridge').toEqual([]);
+      if (seed === 100) {
+        expect(Math.abs(open.landing.y - LANDING.y), `the old landing place without the ridge: its ground at ${open.landing.y.toFixed(2)} m`).toBeLessThanOrEqual(0.25);
+        expect(open.landing.stands, 'he stands at the old landing place without the ridge').toBe(true);
+        expect(shut.landing.withMargin, 'he stands at the old landing place with the ridge').toBe(false);
+      }
+    }, 1_200_000);
+});
+
 // THE TWO CORNERS between stones that can be stood in, each by its own falls (Sol on #503): no key pressed, both air moves spent, every 15 cm round it,
 // still and at 10 m/s each way. Nobody who falls there is on his feet for one tick, hangs, or gets a move back. It cannot pass by skipping: every
 // still fall must start clear and count, and enough of them must come down AT the corner. And the check sees a body that does stand there: one
@@ -282,11 +376,12 @@ const CORNERS = [{ x: 69.1, z: 496.4 }, { x: 69.1, z: 539.1 }];
 describe('the two corners only a placed body can stand in', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
-      const on = buildJourney(seed);
+      const on = builtLevel(seed, true);
       const hf = new Heightfield(on.terrain);
       const mine = new Set(RONIN_LEDGE_OF.get(on)!.caps);
       const caps = on.solids.filter((q) => mine.has(q.id)).map((q) => q.box);
-      const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } });
+      const played = structuredClone(on);
+      const sim = new Sim({ ...played, spawns: { ...played.spawns, enemies: [] } });
       const { p } = realPlayer(sim);
       /** the highest thing under his whole footprint */
       const over = (x: number, z: number) => Math.max(...[-BODY, 0, BODY].flatMap((a) => [-BODY, 0, BODY].map((b) => hf.height(x + a, z + b))), ...caps.filter((c) => x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY).map((c) => c.max.y));
@@ -348,15 +443,7 @@ describe('the two corners only a placed body can stand in', () => {
 describe.runIf(PINNED.length)("the Hollow Ronin's reference fights are identical with the ledge closed", () => {
   for (const seed of PINNED)
     it(`seed ${seed}`, () => {
-      const build = (closed: boolean) => {
-        R.on = closed;
-        try {
-          return buildJourney(seed);
-        } finally {
-          R.on = true;
-        }
-      };
-      const [off, on] = [build(false), build(true)];
+      const [off, on] = [builtLevel(seed, false), builtLevel(seed, true)];
       expect(RONIN_LEDGE_OF.has(on) && !RONIN_LEDGE_OF.has(off)).toBe(true);
       for (const kind of ['decent', 'skilled'] as const)
         for (const draw of [0, 1, 2]) {
@@ -374,14 +461,8 @@ describe.runIf(PINNED.length)("the Hollow Ronin's reference fights are identical
 describe.runIf(PINNED.length)('the places the reach pins gained: he rests there as before, and gets nowhere new from them', () => {
   for (const seed of PINNED)
     it(`seed ${seed}`, () => {
-      R.on = false;
-      let off: Level;
-      try {
-        off = buildJourney(seed);
-      } finally {
-        R.on = true;
-      }
-      const on = buildJourney(seed);
+      const off = builtLevel(seed, false);
+      const on = builtLevel(seed, true);
       const [was, now] = [reached(off), reached(on)];
       const gained = [...now].filter(([k]) => !was.has(k)).map(([, q]) => q);
       // (the places the pins gained on 2026-12-22 are tried by name too, with the dry ground between them: a
@@ -389,7 +470,8 @@ describe.runIf(PINNED.length)('the places the reach pins gained: he rests there 
       for (const [x, z] of [[78.5, 523.5], [52.5, 535.5], [53.5, 535.5], [54.5, 535.5], [55.5, 535.5], [56.5, 535.5], [57.5, 535.5]]) if (!gained.some((q) => q.x === x && q.z === z)) gained.push({ x, y: new Heightfield(on.terrain).height(x, z), z });
 
       /** on one level: where he comes to rest on each place, and every place over 57 m he then gets his feet on (the ground here is 50 – 55) */
-      const probe = (L: Level) => {
+      const probe = (kept: Level) => {
+        const L = structuredClone(kept);
         const f = L.forts.find((q) => q.id === 3)!;
         const boxes = [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])];
         const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] }, solids: [...L.solids, ...boxes.map((box, i) => ({ id: 97000 + i, box, material: 'wood', tag: 'seal' }) as Level['solids'][number])] });
@@ -444,7 +526,7 @@ describe('the stones as drawn', () => {
     let where = '';
     let raw = 0;
     for (const seed of ASKED.length ? ASKED : PINNED) {
-      const lv = buildJourney(seed);
+      const lv = builtLevel(seed, true);
       const hf = new Heightfield(lv.terrain);
       const mine = new Set(RONIN_LEDGE_OF.get(lv)!.caps);
       for (const s of lv.solids.filter((q) => mine.has(q.id))) {

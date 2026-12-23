@@ -41,7 +41,10 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'lieutenant';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant';
+// 'wanderer' — the ronin (user, 2026-12-22): a lone duelist in a straw hat, an ordinary enemy (the BOSS is 'hollowRonin').
+//              A draw slash from a distance that cuts as he slides past, a frontal guard (CharacterView.guard) that stops
+//              light blows unless he is staggered, and a shuriken for a player who runs away.
 // 'lieutenant' — the bandits' leader, first gatekeeper of the sakura maze, met with two bandits. One warned wide swing to
 //                read, and between attacks a RAISED GUARD (view().guard) that light swings bounce off and one heavy
 //                stroke breaks: he teaches the key the ronin after him requires.
@@ -210,6 +213,9 @@ export interface Solid {
   climbable?: boolean;
   /** Renderer / gameplay tag, e.g. 'cliff', 'fort-wall', 'roof', 'bridge', 'house', 'rock', 'tower', 'gate', 'beam', 'pillar'. */
   tag?: string;
+  /** The great tree in the middle of a duel's clearing (the maple by the Empress's castle, the snowy tree in the bamboo valley): the
+   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'. */
+  cameraTag?: 'duel-tree';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
   /**
@@ -263,6 +269,11 @@ export interface Zone {
   kind: ZoneKind;
   box: Box3;
   tag?: string;
+  /** True on a 'deepWater' zone that lies behind a court's wall only to give back whoever comes down there (the strip outside the
+   *  palace's west walls). For a body that is IN it nothing changes: it returns the player like any other. Code that looks AHEAD, to see
+   *  whether a step, a lunge or a walk would end in deep water, passes over it (`PhysicsWorld.inZone` with `ahead`): it looks through walls,
+   *  and nothing outside a wall may change a fight inside it. */
+  returnOnly?: true;
   /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
    *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
    *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. The
@@ -387,6 +398,10 @@ export interface EnemySpawn {
   groupId: number;
   /** Patrol route (feet positions) walked in a loop; absent = stand guard. */
   patrol?: Vec3[];
+  /** HIS GROUND: he never leaves the union of these boxes (XZ; Y is ignored; edges count as inside), and his post (`pos`) must lie
+   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer'). Absent = 30 m around his post; the boxes replace
+   *  the 30 m. */
+  ground?: Box3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -715,6 +730,12 @@ export interface Hunt {
   denseOffTrail?: boolean;
   /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
+  /** QUIET PLACES: closed XZ disks (distance ≤ radius, metres) that bind this hunt's members only; no glade, no truce, nothing
+   *  a hit can break. While the player's bounds centre is inside one: no strike opens, none lands there, an owed one waits
+   *  until he is out; no member arrives or stands inside, one that is there leaves within 5 s. His hits count as ever, but
+   *  a member that survives one made from inside (a throw: where it was let go) vanishes and stays away while he is in; it
+   *  comes back some seconds after he has left, as hurt as it was. Dense growth is unaffected. Absent = none. */
+  quiet?: { pos: Vec3; radius: number }[];
 }
 
 /** A barred gate inside a fortress: solid until its court is cleared. ONE controller (src/core/barredGates.ts, game
@@ -1430,6 +1451,10 @@ export interface CharacterView {
    *  cut during its wind-up (the hit volume follows the steel). Neither is an attack. */
   footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop' | 'pivot' | 'stepIn';
   footworkT?: number;
+  /** While `telegraph` is set: the `animProgress` (0..1) at which the attack can no longer turn (`telegraphCommitted` becomes true). Absent = unknown. */
+  commitAt?: number;
+  /** A blow this actor has just turned aside with his blade: which side it came from (HIS own left / right, or high), and a count that goes up with every one. Present only while the parry plays; absent once it is over or cut short. */
+  parry?: { side: 'left' | 'right' | 'high'; seq: number };
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -1496,6 +1521,10 @@ export interface CharacterView {
   /** BOSSES. Ink beads still to bleed this fight (each heals the player one pip when his sword lands in an opening
    *  while he is below full health). Draw whatever count is published; absent on bosses that have none yet. */
   inkBeads?: number;
+  /** Seconds until this actor's own fire can hurt again, while its opening holds it back (the Dragon Empress's 1.4 s
+   *  openings). Covers every fire of its: the `fireZone`s it owns and a meteor's burning top. Draw them sunk to embers
+   *  while it is above 0.5, flaring up from 0.5 to 0. Absent = not held. */
+  fireHeldFor?: number;
   /** THE PLAYER. Seconds until the next Phase step is allowed (0.5 s after each step); 0 or absent = ready. */
   phaseLock?: number;
   /** THE PLAYER. Air Phase steps left in this airborne period (2 after leaving the ground); present only while airborne. */
@@ -1781,6 +1810,9 @@ export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySl
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
+  /** A sword attack begins on an enemy outside the picture, or more than 90° off his look, measured from the player
+   *  (auto-target): the camera may swing toward him. */
+  attackTurn: { targetId: number; pos: Vec3 };
   /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
    *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);
    *  `radius` its reach. Sweep sense: even comboIndex sweeps right-handed about planeNormal, odd sweeps back. */
@@ -2148,8 +2180,9 @@ export interface GameEvents {
    *  new pip and its message), and once after every (re)spawn, resume or restore with the current values
    *  (`gained: false`: the max is set, nothing is healed, no message). `nextAt`: the kill count of the next pip, null at
    *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
-   *  `nextAt`). */
-  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
+   *  `nextAt`).
+   *  `source`: where a gained heart comes from; absent = from kills. The HUD shows its line about fallen foes only for those. */
+  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean; source?: 'boss' | 'well' };
   /** He took a hidden find (`Level.finds`): alive, by touching it, whatever his HP. Once per find and run: it is saved in the
    *  same step, never comes back after a death, and a loaded level no longer holds it. For its drawing and the burst. */
   findTaken: { id: number; kind: Find['kind']; pos: Vec3 };

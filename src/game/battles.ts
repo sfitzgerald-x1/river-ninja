@@ -170,7 +170,7 @@ export class HeartBattles {
   }
 
   /** Once per fixed step, after the sim step. `free`: he has his own will (not stepping out of the ink, not fallen). `gain`: the well is
-   *  drunk, and what his hearts are now (HeartTracker.onWell). True: he has emptied one, and the save is due in this very step. */
+   *  drunk, and what his hearts are now (HeartTracker.grown, or `sync` at the ceiling). True: he has emptied one, and the save is due in this very step. */
   drink(p: Drinker, input: Pick<InputState, 'down' | 'move'>, dt: number, free: boolean, gain: () => GameEvents['maxHealthUp']): boolean {
     const hurt = this.hurt;
     this.hurt = false;

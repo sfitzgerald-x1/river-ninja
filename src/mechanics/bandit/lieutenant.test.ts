@@ -2,9 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type HitInfo } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
+import { GameEye, senseFor } from '../combat/fighter';
+import { COMBAT } from '../shared/tuning';
 import { isBandit } from './bandit';
 import { breaksGuard, isLieutenant, LIEUTENANT, type LieutenantActor } from './lieutenant';
-import { at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
+import { terrainFromFn } from '../../core/terrain';
+import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 type W = ReturnType<typeof setup>;
 type Peek = { guardUp: boolean; reaping: boolean; action: string; actionT: number; swings: number; rng: { chance(p: number): boolean } };
@@ -207,10 +210,12 @@ describe('a player on a perch out of their reach', () => {
     return w;
   };
   const L = (w: ReturnType<typeof perched>) => w.sim.actors.find((a) => a.id === 900) as unknown as LieutenantActor & { pos: Vec3 };
+  /** Does HE hold his guard up toward a player above him? (`besieged()` is what his men go by: 1.5 s later at a mere step up.) */
+  const guarding = (w: Parameters<typeof L>[0]) => (L(w) as unknown as { siege: Vec3 | null }).siege;
   it('his guard stays up toward him, longer than 2 s; shurikens and Fire bounce, a drop attack breaks it', () => {
     const w = perched();
     w.run(3);
-    expect(L(w).besieged()).not.toBeNull();
+    expect(guarding(w)).not.toBeNull();
     for (let i = 0; i < 8 * 60; i++) {
       w.step();
       expect(L(w).view().guard).toBe('deflect');
@@ -239,6 +244,405 @@ describe('a player on a perch out of their reach', () => {
       expect(walled.sim.physics.lineOfSight(at(0, 4.2, 0), { x: m.pos.x, y: m.pos.y + 1, z: m.pos.z }), `${id}`).toBe(false);
     }
   });
+  it('a player 1.2 to 1.5 m up on a bank too steep to climb (his swing ends at 1.0 m) meets the guard within 3 s of him standing below', () => {
+    for (const top of [1.2, 1.5]) {
+      // (terrain, 2 m of flat top, then about 63 degrees down to his ground)
+      const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+      const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, top, 1.2), bank, 0, { check: false, autoRespawn: false });
+      w.step();
+      L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+      let below = 0;
+      let bare = 0;
+      for (let i = 0; i < 20 * 60; i++) {
+        w.step();
+        const near = Math.hypot(L(w).pos.x - w.player.pos.x, L(w).pos.z - w.player.pos.z) < 3.5 && w.player.pos.y - L(w).pos.y > 1.0;
+        below = near && L(w).view().guard !== 'deflect' ? below + 1 : 0;
+        bare = Math.max(bare, below);
+      }
+      expect(L(w).stats.sieges, `${top} m`).toBeGreaterThan(0);
+      expect(bare / 60, `${top} m: s he stood below him with no guard up`).toBeLessThan(3);
+      expect(L(w).view().guard).toBe('deflect');
+    }
+  });
+  it('thrown at from such a bank as fast as they refill: before his guard at most the hand and the first to refill land, after it none', () => {
+    const kit = COMBAT as { shurikenMax: number };
+    const had = kit.shurikenMax;
+    kit.shurikenMax = 3; // (the hand he is met with)
+    try {
+      for (const top of [1.2, 1.5]) {
+        const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+        const w = setupReal([spawn(900, at(0, 0, 11), Math.PI, {}, 'lieutenant')], at(0, top, 1), bank, 0, { check: false, autoRespawn: false });
+        const eye = new GameEye(w.sim.physics, w.player, 0);
+        w.step();
+        L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+        const landed = { before: 0, after: 0 };
+        let next = w.sim.time;
+        for (let i = 0; i < 40 * 60; i++) {
+          const s = senseFor(w.sim, w.player, [L(w)], []);
+          const go = !!s.enemies[0] && s.ammo > 0 && s.t >= next;
+          if (go) next = s.t + COMBAT.throwCooldown + 0.02;
+          const guarded = L(w).view().guard === 'deflect';
+          const hp = L(w).hp();
+          w.step(eye.see(s.enemies[0] ? s.aim(s.chest(s.enemies[0]), [], go ? ['throw'] : []) : null));
+          if (L(w).hp() < hp) landed[guarded ? 'after' : 'before']++;
+        }
+        expect(L(w).stats.sieges, `${top} m`).toBe(1);
+        expect(landed.before, `${top} m`).toBeGreaterThan(0);
+        expect(landed.before, `${top} m`).toBeLessThanOrEqual(4);
+        expect(landed.after, `${top} m`).toBe(0);
+      }
+    } finally {
+      kit.shurikenMax = had;
+    }
+  });
+  it('a player who hops up such a bank, throws and drops at once: that hit marks the place, and he meets the guard the next time', () => {
+    const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+    const w = setupReal([spawn(900, at(0, 0, 4.2), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), bank, 0, { check: false, autoRespawn: false });
+    const stand = (p: Vec3, s: number, each: () => void = () => {}) => {
+      for (let i = 0; i < s * 60; i++) {
+        Object.assign(w.player.pos, p);
+        Object.assign(w.player.vel, at(0, 0, 0));
+        (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+        w.step();
+        each();
+      }
+    };
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    stand(at(0, 1.3, 1), 0.15);
+    expect(w.player.pos.y - L(w).pos.y, 'the player is above his reach…').toBeGreaterThan(1.05);
+    expect(distXZ(L(w).pos, w.player.pos), '…and he close below').toBeLessThan(3.5);
+    expect(w.player.view().grounded).toBe(true);
+    expect(L(w).stats.sieges, 'no stand-off yet: he has not waited, and nothing has hit him').toBe(0);
+    expect(L(w).receiveHit({ kind: 'shuriken', damage: 8, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx()).applied).toBe(true);
+    expect((L(w) as unknown as { stepSpot: unknown }).stepSpot, 'the hit marks the place').not.toBeNull();
+    stand(at(1.6, 0, 2.3), 0.4); // (gone by the next step: down the bank, before him)
+    expect(L(w).stats.sieges).toBe(0);
+    stand(at(0, 1.3, 1), 0.2);
+    expect(L(w).stats.sieges).toBe(1);
+    expect(L(w).view().guard).toBe('deflect');
+    // he holds his place at first, and falls back once the player stays
+    const from = L(w).pos.z;
+    stand(at(0, 1.3, 1), 0.8);
+    expect(Math.abs(L(w).pos.z - from)).toBeLessThan(0.3);
+    stand(at(0, 1.3, 1), 3);
+    expect(distXZ(L(w).pos, w.player.pos)).toBeGreaterThan(5);
+  });
+  it('the remembered place from its other side, where his swing reaches the player: he fights', () => {
+    // (a bank of 1.3 m before the player, behind him a terrace only 0.7 m lower)
+    const ground = flatLevel([], [], (x, z) => (z > 0 ? Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x), z) - 1.5))) : Math.max(0.6, Math.min(1.3, 1.3 - 2 * (-z - 1.5)))));
+    const w = setupReal([spawn(900, at(0, 0, 4.2), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), ground, 0, { check: false, autoRespawn: false });
+    const hold = (p: Vec3) => {
+      Object.assign(w.player.pos, p);
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+    };
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 9; i++) hold(at(0, 1.3, 1));
+    L(w).receiveHit({ kind: 'shuriken', damage: 8, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx());
+    expect((L(w) as unknown as { stepSpot: unknown }).stepSpot).not.toBeNull();
+    Object.assign(L(w).pos, at(0, 0.6, -4.5));
+    Object.assign(L(w).vel, at(0, 0, 0));
+    for (let i = 0; i < 10 * 60; i++) hold(at(0, 1.3, -1.2));
+    expect(L(w).stats.sieges).toBe(0);
+    expect(w.events('enemyTelegraph').length).toBeGreaterThan(1);
+  });
+  it('a player on a kerb of 0.5 m, whom his swing reaches, is fought, not stood off', () => {
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 0.5, 0), flatLevel([solid(box3(-1.5, 0, -1.5, 1.5, 0.5, 1.5))]), 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 12 * 60; i++) {
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+    }
+    expect(L(w).stats.sieges).toBe(0);
+    expect(w.events('enemyTelegraph').length).toBeGreaterThan(1);
+  });
+  it.each([
+    [0.4, 1.5],
+    [0.55, 2.5],
+  ])('a hill he can walk up is no step (%f m a metre, %f m high): he goes up and fights, hit on the way or not', (slope, top) => {
+    const hill = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - slope * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+    const w = setupReal([spawn(900, at(0, 0, 10), Math.PI, {}, 'lieutenant')], at(0, top, 1.4), hill, 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let near = false;
+    for (let i = 0; i < 15 * 60; i++) {
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      // (every 2 s, and once at the moment he has come close and the player is still above his reach)
+      const close = !near && distXZ(L(w).pos, w.player.pos) < 3.4 && w.player.pos.y - L(w).pos.y > 1.02;
+      if (close) near = true;
+      if (close || i % 120 === 60) L(w).receiveHit({ kind: 'shuriken', damage: 1, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx());
+      w.step();
+    }
+    if (slope > 0.5) expect(near, 'he was hit close below, the player above his reach').toBe(true);
+    expect(w.events('enemyTelegraph').length, 'swings').toBeGreaterThan(1);
+    expect(w.events('hit', (p) => p.targetId === w.player.id).length, 'he reached him').toBeGreaterThan(0);
+    expect(L(w).stats.sieges).toBe(0);
+  });
+  it.each([false, true])('a block of that height he still jumps onto (thrown at on the way: %s)', (hit) => {
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 1.4, 0.8), flatLevel([solid(box3(-2.5, 0, -2.5, 2.5, 1.4, 2.5))]), 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let up = false;
+    let hits = 0;
+    for (let i = 0; i < 20 * 60 && !up; i++) {
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      if (hit && L(w).pos.y < 0.1 && L(w).view().grounded && distXZ(L(w).pos, w.player.pos) < 3.5 && (hits === 0 || i % 15 === 14)) {
+        L(w).receiveHit({ kind: 'shuriken', damage: 1, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx());
+        hits++;
+      }
+      w.step();
+      up = L(w).pos.y > 1.3 && L(w).view().grounded === true;
+    }
+    if (hit) expect(hits, 'hit close below it').toBeGreaterThan(0);
+    expect(up).toBe(true);
+    expect(L(w).stats.sieges).toBe(0);
+  });
+  it('small steps of the player round the height of his swing do not make the guard flicker', () => {
+    // (a steep bank, its top 1.05 m high on one side and 0.95 m on the other: he walks to and fro up there)
+    const bank = flatLevel([], [], (x, z) => {
+      const top = x > 0 ? 1.05 : 0.95;
+      return Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x) - 1, Math.abs(z)) - 1.5)));
+    });
+    const w = setupReal([spawn(900, at(1, 0, 5), Math.PI, {}, 'lieutenant')], at(1, 1.05, 1), bank, 0, { check: false, autoRespawn: false });
+    let changes = 0;
+    let was = '';
+    const hold = (high: boolean) => {
+      Object.assign(w.player.pos, high ? at(1, 1.05, 1) : at(-1, 0.95, 1));
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+      const g = String(L(w).view().guard);
+      if (g !== was) changes++;
+      was = g;
+    };
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 8 * 60; i++) hold(true);
+    expect(guarding(w), 'he holds his guard toward him').not.toBeNull();
+    changes = 0;
+    for (let i = 0; i < 6 * 60; i++) hold(Math.floor(i / 30) % 2 === 1);
+    expect(changes, 'the guard went up or down').toBe(0);
+  });
+  it('from the steep lip to the top of a ramp 2 to 3 m on: he drops the guard, walks up and fights, 20 of 20', { timeout: 60_000 }, () => {
+    const bad: string[] = [];
+    for (let n = 0; n < 20; n++) {
+      const s = n % 2 ? 3 : 8; // (s before the player steps over: while he still holds his place, and after he has fallen back)
+      const x = 2.1 + 0.045 * n;
+      // (a bank of 1.3 m: steep before the player, but from x = 1 on a ramp of 0.35 m a metre leads up to the same edge)
+      const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - (x > 1 && z > 0 ? 0.35 : 2) * (Math.max(Math.abs(x) - 4, Math.abs(z)) - 1.5))));
+      const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), bank, 0, { check: false, autoRespawn: false });
+      const hold = (p: Vec3) => {
+        Object.assign(w.player.pos, p);
+        Object.assign(w.player.vel, at(0, 0, 0));
+        (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+        w.step();
+      };
+      w.step();
+      L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+      for (let i = 0; i < s * 60; i++) hold(at(0, 1.3, 1));
+      expect(guarding(w), 'he guards below the lip').not.toBeNull();
+      const tells = w.events('enemyTelegraph').length;
+      for (let i = 0; i < 15 * 60; i++) hold(at(x, 1.3, 1));
+      if (guarding(w) || L(w).pos.y < 0.5 || w.events('enemyTelegraph').length <= tells) bad.push(`x ${x.toFixed(2)}, ${s} s: guard ${L(w).view().guard}, feet ${L(w).pos.y.toFixed(2)} m, at (${L(w).pos.x.toFixed(1)}, ${L(w).pos.z.toFixed(1)}), swings ${w.events('enemyTelegraph').length - tells}`);
+    }
+    expect(bad).toEqual([]);
+  });
+  it('a player pacing across the edge of the remembered place does not make the guard flicker', () => {
+    const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x) - 8, Math.abs(z)) - 1.5))));
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), bank, 0, { check: false, autoRespawn: false });
+    const spot = () => (L(w) as unknown as { stepSpot: { at: Vec3 } }).stepSpot.at;
+    let changes = 0;
+    let was = '';
+    const hold = (x: number) => {
+      Object.assign(w.player.pos, at(x, 1.3, 1));
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+      const g = String(L(w).view().guard);
+      if (g !== was) changes++;
+      was = g;
+    };
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 8 * 60; i++) hold(0);
+    expect(guarding(w)).not.toBeNull();
+    const x0 = spot().x;
+    changes = 0;
+    for (let i = 0; i < 6 * 60; i++) hold(x0 + (Math.floor(i / 30) % 2 === 1 ? 3.2 : 2.8));
+    expect(changes, 'the guard went up or down').toBe(0);
+  });
+  // (0.25 m cells: a bank of 53 degrees is one here, on the 1 m cells of flatLevel its foot would be a ramp)
+  const fine = (h: (x: number, z: number) => number) => ({ ...flatLevel(), terrain: terrainFromFn(-30, -30, 0.25, 241, 241, h) });
+  it('what he believes he can walk up is what his legs do: banks of 30 to 70 degrees, straight on and slantwise', () => {
+    const wrong: string[] = [];
+    const said = { yes: 0, no: 0 };
+    for (let deg = 30; deg <= 70; deg += 5)
+      for (const top of [1.2, 1.5])
+        for (const [x, deep] of [[0, 1], [1.5, 1], [3, 1], [0, 0], [1.5, 0], [0, -0.6]]) { // (`deep`: the edge is at z = 1.4)
+          if (deg === 50) continue; // (the limit itself: either answer)
+          const grade = Math.tan((deg * Math.PI) / 180);
+          const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(x, top, deep), fine((_x, z) => Math.max(0, Math.min(top, top - grade * (z - 1.4)))), 0, { check: false, autoRespawn: false });
+          w.step();
+          const goal = { ...w.player.pos };
+          const says = (L(w) as unknown as { walksInto(c: unknown, a: Vec3, reach: number): boolean }).walksInto(w.ctx(), goal, 1);
+          const body = { pos: { ...L(w).pos }, vel: at(0, 0, 0), radius: 0.35, height: 1.9 };
+          let grounded = true;
+          for (let i = 0; i < 4 * 60 && distXZ(body.pos, goal) > 1.5; i++) {
+            const d = distXZ(body.pos, goal);
+            body.vel = { x: ((goal.x - body.pos.x) / d) * 4, y: grounded ? -1 : body.vel.y - 0.4, z: ((goal.z - body.pos.z) / d) * 4 };
+            grounded = w.sim.physics.moveAndCollide(body, 1 / 60, { wasGrounded: grounded, stepHeight: 0.35, snapDown: 0.3 }).grounded;
+          }
+          const does = distXZ(body.pos, goal) <= 1.55 && goal.y - body.pos.y <= 1;
+          said[says ? 'yes' : 'no']++;
+          // (within a hand of the height that decides, either answer)
+          if (says !== does && Math.abs(goal.y - body.pos.y - 1) > 0.1) wrong.push(`${deg} deg, ${top} m, from ${x} m aside, ${(1.4 - deep).toFixed(1)} m behind the edge: he believes ${says}, his legs ${does} (${distXZ(body.pos, goal).toFixed(2)} m off, ${(goal.y - body.pos.y).toFixed(2)} m below)`);
+        }
+    expect(wrong).toEqual([]);
+    expect(Math.min(said.yes, said.no), 'both answers occur').toBeGreaterThan(16);
+  });
+  it.each([1.2, 0.3])('a bank of 53 degrees, the player pacing %f m to and fro 1.2 m behind its edge: the guard is up within 2 s of his standing below, and stays up', (step) => {
+    const grade = Math.tan((53 * Math.PI) / 180);
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 1.3, 0.2), fine((_x, z) => Math.max(0, Math.min(1.3, 1.3 - grade * (z - 1.4)))), 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let bare = 0;
+    let up = false;
+    let drops = 0;
+    for (let i = 0; i < 20 * 60; i++) {
+      // (1 m from the middle of his walk: across what used to be the edge of one approach)
+      Object.assign(w.player.pos, at((step < 1 ? 0.85 : 0) + (Math.floor(i / 30) % 2 ? step : 0), 1.3, 0.2));
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+      const guards = guarding(w) !== null && L(w).view().guard === 'deflect';
+      if (!up && !guards && distXZ(L(w).pos, w.player.pos) < 3.5) bare++;
+      if (up && !guards) drops++;
+      up ||= guards;
+    }
+    expect(up).toBe(true);
+    expect(bare / 60, 's below him without it').toBeLessThanOrEqual(2);
+    expect(drops, 'steps on which it was down again').toBe(0);
+  });
+  it.each([0, 1])('a player 1.3 m up behind a strip of deep water, pacing %f m: it looks walkable and is not; the guard is up 1.5 s after he can get no nearer, and stays', (step) => {
+    const shore = { ...fine((_x, z) => Math.max(0, Math.min(1.3, 1.3 - 0.84 * (z - 1)))), zones: [zone('deepWater', box3(-30, -2, 1.6, 30, 1.2, 2.6))] };
+    const w = setupReal([spawn(900, at(0, 0, 7), Math.PI, {}, 'lieutenant')], at(0, 1.3, 0.8), shore, 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let bare = 0;
+    let up = false;
+    let drops = 0;
+    let looked = false;
+    for (let i = 0; i < 20 * 60; i++) {
+      Object.assign(w.player.pos, at(Math.floor(i / 30) % 2 ? step : 0, 1.3, 0.8));
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+      const guards = guarding(w) !== null && L(w).view().guard === 'deflect';
+      const near = distXZ(L(w).pos, w.player.pos) < 3.5;
+      if (near && !up) looked ||= (L(w) as unknown as { walksInto(c: unknown, a: Vec3, r: number): boolean }).walksInto(w.ctx(), { ...w.player.pos }, 1);
+      if (!up && !guards && near) bare++;
+      if (up && !guards) drops++;
+      up ||= guards;
+    }
+    expect(looked, 'his look ahead takes it for a way (else this proves nothing)').toBe(true);
+    expect(up).toBe(true);
+    console.log(`[lieutenant] deep water, pacing ${step} m: guard up ${(bare / 60).toFixed(2)} s after he came within 3.5 m`);
+    expect(bare / 60, 's within 3.5 m of him without it (he walks up for the first 0.8 of them)').toBeLessThanOrEqual(2.5);
+    expect(drops).toBe(0);
+  });
+  it('his wait below starts from nothing once the player has walked away, not when he has hopped', () => {
+    for (const away of [true, false]) {
+      const w = setupReal([spawn(900, at(0, 0, 4), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), fine((_x, z) => (z < 1.4 ? 1.3 : 0)), 0, { check: false, autoRespawn: false });
+      const l = L(w) as unknown as { belowT: number; belowAt: Vec3 | null };
+      const hold = (p: Vec3, s: number) => {
+        for (let i = 0; i < s * 60; i++) {
+          Object.assign(w.player.pos, p);
+          Object.assign(w.player.vel, at(0, 0, 0));
+          (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+          w.step();
+        }
+      };
+      w.step();
+      L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+      hold(at(0, 1.3, 1), 1);
+      const had = l.belowT;
+      expect(had).toBeGreaterThan(0.4);
+      expect(had).toBeLessThan(1.4);
+      if (away) {
+        // (he runs down the bank, off across the flat and back up)
+        for (let i = 1; i <= 120; i++) {
+          const k = 1 - Math.abs(1 - i / 60);
+          const q = at(6 * k, 0, 1 + 4 * k);
+          hold(at(q.x, w.sim.physics.groundHeight(q.x, q.z, 3).y + 0.001, q.z), 1 / 60);
+        }
+        expect(l.belowAt ? l.belowT : 0, 'back on the bank').toBeLessThan(had - 0.2);
+      } else {
+        hold(at(1, 2.2, 1.2), 0.1);
+        hold(at(0, 1.3, 1), 0.1);
+        expect(l.belowT).toBeGreaterThan(had);
+      }
+    }
+  });
+  it('at a step up his men hold the line as long as he holds his place, 1.5 s, and leave it when he falls back', () => {
+    const w = setupReal([spawn(900, at(0, 0, 4.2), Math.PI, {}, 'lieutenant'), spawn(901, at(2, 0, 5), Math.PI), spawn(902, at(-2, 0, 5), Math.PI)], at(0, 1.3, 1), fine((_x, z) => (z < 1.4 ? 1.3 : 0)), 0, { check: false, autoRespawn: false });
+    const hold = () => {
+      Object.assign(w.player.pos, at(0, 1.3, 1));
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+    };
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 6 * 60 && !guarding(w); i++) hold();
+    expect(guarding(w)).not.toBeNull();
+    let t = 0;
+    for (; t < 3 * 60 && !L(w).besieged(); t++) {
+      expect(L(w).view().guard, 'he guards all the while').toBe('deflect');
+      hold();
+    }
+    expect(t / 60).toBeGreaterThan(1.3);
+    expect(t / 60).toBeLessThan(1.7);
+  });
+  it('the player down on his level again: the guard is over, though a steep ridge lies between them', () => {
+    // (the bank before him, and a ridge of 0.9 m from x = 1 on that his legs refuse)
+    const ground = fine((x, z) => (z < 1.4 && x < 1 ? 1.3 : x > 1 && z > 3 && z < 3.6 ? 0.9 : 0));
+    const w = setupReal([spawn(900, at(0, 0, 4.2), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), ground, 0, { check: false, autoRespawn: false });
+    const hold = (p: Vec3) => {
+      Object.assign(w.player.pos, p);
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+    };
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 8 * 60; i++) hold(at(0, 1.3, 1));
+    expect(guarding(w)).not.toBeNull();
+    const down = at(3, 0.001, 1.5);
+    expect((L(w) as unknown as { walk(c: unknown, a: Vec3): boolean }).walk(w.ctx(), down), 'the straight way is barred').toBe(false);
+    for (let i = 0; i < 30; i++) hold(down);
+    expect(guarding(w)).toBeNull();
+  });
+  it('the remembered place is forgotten with the fight', () => {
+    const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+    const w = setupReal([spawn(900, at(0, 0, 4.2), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), bank, 0, { check: false, autoRespawn: false });
+    const spot = () => (L(w) as unknown as { stepSpot: unknown }).stepSpot;
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 4 * 60; i++) {
+      Object.assign(w.player.pos, at(0, 1.3, 1));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+    }
+    expect(spot()).not.toBeNull();
+    (w.player as unknown as { health: { hp: number } }).health.hp = 0; // (he dies)
+    for (let i = 0; i < 2 * 60; i++) w.step();
+    expect(L(w).awareness()).toBe('unaware');
+    expect(spot()).toBeNull();
+  });
   it('nothing begins until he has landed; then the fight goes on', () => {
     const w = perched();
     w.run(5);
@@ -253,7 +657,7 @@ describe('a player on a perch out of their reach', () => {
     }
     expect(landed).toBeGreaterThan(0);
     expect(tells()).toBeGreaterThan(0);
-    expect(L(w).besieged()).toBeNull();
+    expect(guarding(w)).toBeNull();
   });
   it('a height he can walk up to is no perch: stairs, a hill', () => {
     const stairs = perched([0, 1, 2, 3, 4, 5].map((k) => solid(box3(2.25 + k * 1.5, 0, -1.5, 3.75 + k * 1.5, 2.55 - k * 0.45, 1.5))), 2.25);

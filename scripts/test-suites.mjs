@@ -22,13 +22,17 @@ import { parseArgs } from 'node:util';
 const ROOT = resolve(import.meta.dirname, '..');
 const MANIFEST = 'scripts/slow-tests.tsv';
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
-const BUDGET_MS = 45_000; // hard limit; slower GitHub hosts can push an otherwise acceptable file over the target
+const BUDGET_MS = 60_000; // PR hard limit; keep warning at 30 s, even on slower GitHub runners
 const MAX_PR_JOBS = 3; // the slow machines of a pull request...
 const MAX_CRITICAL_JOBS = 8; // ...and as many as this when its "pr" and "pr-long" tests need them
 // Nine minutes of estimated wall time per regular PR shard. Files run in parallel: observed throughput is about 2.7
 // roster seconds per wall-clock second. CI allows 30 minutes to accommodate slower runners and setup.
 const PR_SHARD_SECONDS = 9 * 60 * 2.7;
 const TIERS = ['pr', 'nightly', 'pr-long']; // all of them are slow, and run on a pull request that touches them
+// Exact opt-in diagnostics only; no exemption for a critical row or for a failing diagnostic.
+const MEASUREMENT_ONLY = new Map([
+  ['src/mechanics/bandit/lieutenant.measure.test.ts', 'the lieutenant timing rows run only when MEASURE is set'],
+]);
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // code units: the same order on every machine
 const stat = (path) => lstatSync(resolve(ROOT, path), { throwIfNoEntry: false });
@@ -213,16 +217,18 @@ function packPr(selected) {
 }
 
 /**
- * The CI jobs of a pull request: [{ shard, normal, extended }]. A job runs `pr --shard=<shard>/<normal>` unless normal is 0,
- * and `pr-long` if extended. The pr-long test gets a machine of its own, or follows the last shard if all are taken.
+ * A job runs `pr --shard=<shard>/<normal>` unless normal is 0, and `pr-long` if extended. The pr-long test gets a job of
+ * its own, or runs after the regular tests in shard eight if all are taken. With limited parallelism, put the extended job
+ * first and queue regular jobs by descending roster seconds. The matrix order does not change any shard's number or tests.
  */
-function planPr(normal, extended) {
-  const jobs = Array.from({ length: normal }, (_, i) => ({ shard: i + 1, normal, extended: false }));
+function planPr(shards, extended) {
+  const normal = shards.length;
+  const jobs = shards.map(({ seconds }, i) => ({ shard: i + 1, normal, extended: false, seconds }));
   if (extended) {
-    if (normal < MAX_CRITICAL_JOBS) jobs.push({ shard: normal + 1, normal: 0, extended: true });
+    if (normal < MAX_CRITICAL_JOBS) jobs.push({ shard: normal + 1, normal: 0, extended: true, seconds: 0 });
     else jobs[normal - 1].extended = true;
   }
-  return jobs;
+  return jobs.sort((a, b) => Number(b.extended) - Number(a.extended) || b.seconds - a.seconds || a.shard - b.shard);
 }
 
 /** Lists test files on the run's summary page, if there is one. */
@@ -241,7 +247,7 @@ function reportDeferred(deferred) {
   summarize('Slow tests deferred', title, deferred.map(({ test, seconds }) => `\`${test}\` (${seconds} s)`));
 }
 
-/** Names every file that passed without running a test. That isn't a failure (long-form tests skip themselves), nor a proof. */
+/** Names every file that ran no test, including required slow files that will fail the run. */
 function reportIdle(idle) {
   if (!idle.length) return;
   const title = `${idle.length} test file(s) ran no test, as all of theirs are skipped: they prove nothing here`;
@@ -274,7 +280,7 @@ function parseShard(text) {
 }
 
 /** Runs exactly these specifications. Sets process.exitCode on any failure, and never back to 0. */
-async function run(vitest, specs, budget) {
+async function run(vitest, specs, { budget, slowTiers }) {
   await vitest.standalone(); // initializes the reporters
   const { unhandledErrors } = await vitest.runTestSpecifications(specs);
   const problems = [];
@@ -290,8 +296,15 @@ async function run(vitest, specs, budget) {
     }
     const state = module.state();
     if (!module.ok() || (state !== 'passed' && state !== 'skipped')) problems.push(`${path}: ${state}`);
-    // not `state`: a file whose tests skip themselves while running counts as passed
-    else if (![...module.children.allTests()].some((test) => test.result().state === 'passed')) idle.push(path);
+    // Not `state`: a file whose tests skip themselves while running counts as passed in Vitest.
+    else if (![...module.children.allTests()].some((test) => test.result().state === 'passed')) {
+      idle.push(path);
+      if (slowTiers) {
+        const reason = slowTiers.get(path) === 'nightly' && MEASUREMENT_ONLY.get(path);
+        if (reason) log(`NOTHING RAN allowed for ${path}: ${reason}`);
+        else problems.push(`${path}: no test ran in a selected slow file`);
+      }
+    }
     // `duration` starts after the import, so the three don't overlap; collect holds the level builds done at import
     const { setupDuration, collectDuration, duration } = module.diagnostic();
     const ms = setupDuration + collectDuration + duration;
@@ -348,7 +361,7 @@ async function main() {
     const { shards, deferred } = packPr(selected);
     if (command === 'plan-pr') {
       reportDeferred(deferred);
-      console.log(JSON.stringify(planPr(shards.length, long.length > 0)));
+      console.log(JSON.stringify(planPr(shards, long.length > 0)));
       return;
     }
     if (command === 'pr') {
@@ -391,7 +404,10 @@ async function main() {
     log(`${command} ${part.index}/${part.count}: ${tests.length} of ${tier.length} test files`);
     if (!tests.length) throw new Error('no test file is selected: this is not a pass');
     if (values.list) console.log(tests.sort(byName).join('\n'));
-    else await run(vitest, tests.flatMap((test) => specs.get(test)), values.budget);
+    else await run(vitest, tests.flatMap((test) => specs.get(test)), {
+      budget: values.budget,
+      slowTiers: fast ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
+    });
   } catch (error) {
     fail(error); // before closing, so that a hanging close can't hide it
   } finally {

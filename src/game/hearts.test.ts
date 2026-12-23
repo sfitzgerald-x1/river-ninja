@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EventBus } from '../core/events';
-import type { GameEvents, Level } from '../core/contract';
+import type { GameEvents } from '../core/contract';
 import { PLAYER } from '../mechanics/shared/tuning';
-import { HEARTS_MAX, HeartTracker, KILLS_GIVE_HEARTS, nextPipAt, pipsForKills, type HeartsConfig } from './hearts';
+import { BOSSES_GIVE_HEARTS, HEARTS_MAX, HeartTracker, KILLS_GIVE_HEARTS, nextPipAt, pipsForKills, type HeartsConfig } from './hearts';
 import { RUNTIME_ID_BASE, RunTracker } from './run';
 
 /** The game's own table, never a copy; the numbers expected below are written out, so changing the table shows here. */
@@ -61,59 +61,100 @@ describe('heart pips from unique kills (user: start 4, +1 at 10 / 25 / 60, 7 at 
   });
 });
 
-const WITH = { battles: [{ groupId: 78, gap: 0.4 }] } as Pick<Level, 'battles'>, WITHOUT: Pick<Level, 'battles'> = {};
 const ids = (n: number) => Array.from({ length: n }, (_, i) => 100 + i);
-/** A run with so many wells drunk; `save`: what it is loaded from. */
-const tracker = (killsGive: boolean, save: Parameters<typeof HeartTracker.of>[2] = null, wells = 0, level = WITH) => {
-  const drunk = { n: wells };
-  return { h: HeartTracker.of(CFG, level, save, () => drunk.n, killsGive), drunk };
+/** The game's tracker with so many mini-bosses beaten. */
+const game = (give: { killsGive: boolean; bossesGive: boolean }, save: Parameters<typeof HeartTracker.of>[1] = null, beaten = 0) => {
+  const boss = { n: beaten };
+  return { h: HeartTracker.of(CFG, save, () => boss.n, give), boss };
 };
+const KILLS = { killsGive: true, bossesGive: false }, BOSSES = { killsGive: false, bossesGive: true }, NOTHING = { killsGive: false, bossesGive: false };
 
-describe('hearts from kills and from wells together', () => {
-  it('kills give them until the four battles are in the game', () => expect(KILLS_GIVE_HEARTS).toBe(true));
+describe('what gives hearts: the two switches', () => {
+  it('kills give them until the wells are in, bosses none (the user, 2026-12-23)', () => {
+    expect([KILLS_GIVE_HEARTS, BOSSES_GIVE_HEARTS]).toEqual([true, false]);
+  });
+
+  it('nothing gives any: four, whatever he kills and beats, and no next one for the HUD to count toward', () => {
+    const { h, boss } = game(NOTHING);
+    expect(h.sync(0)).toEqual({ maxHp: 4, kills: 0, nextAt: null, prevAt: 0, gained: false });
+    boss.n = 3;
+    expect([h.onKills(10), h.onKills(60), h.grown(60)]).toEqual([null, null, null]);
+    expect(h.sync(60)).toEqual({ maxHp: 4, kills: 60, nextAt: null, prevAt: 0, gained: false });
+  });
+
+  it('each mini-boss gives one, once: 4 to 7; kills none; a respawn says the same number without a gain', () => {
+    const { h, boss } = game(BOSSES);
+    expect(h.grown(0)).toBeNull();
+    for (let n = 1; n <= 3; n++) {
+      boss.n = n;
+      expect(h.grown(20 * n, 'boss')).toEqual({ maxHp: 4 + n, kills: 20 * n, nextAt: null, prevAt: 0, gained: true, source: 'boss' });
+      expect([h.grown(20 * n), h.onKills(20 * n + 5)], 'said once').toEqual([null, null]);
+      expect(h.sync(20 * n)).toMatchObject({ maxHp: 4 + n, gained: false });
+    }
+    expect(h.saved(), 'the bosses’ are not in it: the save names the bosses themselves').toEqual({ hearts: 4 });
+  });
+
+  it('kills as before the switch: the table, the count to the next, and none from bosses', () => {
+    const { h, boss } = game(KILLS);
+    boss.n = 2;
+    expect([h.grown(9), h.onKills(9)]).toEqual([null, null]);
+    expect(h.onKills(10)).toEqual({ maxHp: 5, kills: 10, nextAt: 25, prevAt: 10, gained: true });
+    expect(h.saved()).toEqual({ hearts: 5 });
+  });
+
+  it('a run in progress keeps what kills gave it, under every switch: by its save, or by its counted kills where that does not say', () => {
+    for (const give of [KILLS, BOSSES, NOTHING]) {
+      expect([0, 12, 30, 60].map((n) => game(give, { counted: ids(n) }).h.sync(n).maxHp)).toEqual([4, 5, 6, 7]);
+      const { h } = game(give, { counted: ids(12), hearts: 6 });
+      expect([h.maxHp, h.sync(12).maxHp, h.saved()]).toEqual([6, 6, { hearts: 6 }]);
+    }
+  });
+
+  it('its hearts from kills and the bosses’ are not added up: the higher counts, and a boss gives one once he passes it', () => {
+    const { h, boss } = game(BOSSES, { counted: ids(30) }, 1); // (six from kills, the King beaten)
+    expect(h.sync(30).maxHp).toBe(6);
+    boss.n = 2;
+    expect(h.grown(40)).toBeNull();
+    boss.n = 3;
+    expect(h.grown(50)).toMatchObject({ maxHp: 7, gained: true });
+  });
+
+  it('a run that began with kills off is not taken for an old one at its next load; never more than eight', () => {
+    const { h } = game(NOTHING);
+    h.onKills(60);
+    expect(game(NOTHING, { ...h.saved(), counted: ids(60) }).h.sync(60).maxHp).toBe(4);
+    expect(game(BOSSES, { counted: [], hearts: 99 }, 3).h.sync(0).maxHp).toBe(HEARTS_MAX);
+  });
+});
+
+describe('hearts from the wells, on top of whatever else gives any', () => {
+  const drinking = (give: { killsGive: boolean; bossesGive: boolean }, save: Parameters<typeof HeartTracker.of>[1] = null, wells = 0, beaten = 0) => {
+    const n = { wells, beaten };
+    return { h: HeartTracker.of(CFG, save, () => n.beaten, { ...give, wells: () => n.wells }), n };
+  };
 
   it('kills on: one more for each well, eight at most, and no next one is promised at eight', () => {
-    const { h, drunk } = tracker(true);
-    drunk.n = 1;
-    expect(h.onWell(3)).toEqual({ maxHp: 5, kills: 3, nextAt: 10, prevAt: 0, gained: true });
+    const { h, n } = drinking(KILLS);
+    n.wells = 1;
+    expect(h.grown(3, 'well')).toEqual({ maxHp: 5, kills: 3, nextAt: 10, prevAt: 0, gained: true, source: 'well' });
     expect(h.onKills(10)).toEqual({ maxHp: 6, kills: 10, nextAt: 25, prevAt: 10, gained: true });
     expect(h.onKills(25)?.maxHp).toBe(7);
-    drunk.n = 2;
-    expect(h.onWell(25)).toEqual({ maxHp: HEARTS_MAX, kills: 25, nextAt: null, prevAt: 25, gained: true });
+    n.wells = 2;
+    expect(h.grown(25, 'well')).toEqual({ maxHp: HEARTS_MAX, kills: 25, nextAt: null, prevAt: 25, gained: true, source: 'well' });
     expect(h.onKills(60), 'the kills count on, but he has eight').toBeNull();
-    drunk.n = 3;
-    expect(h.onWell(60)).toMatchObject({ maxHp: HEARTS_MAX, gained: false });
-    expect([h.sync(60).maxHp, h.saved()]).toEqual([HEARTS_MAX, { hearts: 7 }]);
+    n.wells = 3;
+    expect([h.grown(60, 'well'), h.sync(60).maxHp, h.saved()]).toEqual([null, HEARTS_MAX, { hearts: 7 }]);
   });
 
-  it('kills off: a new run has four and its wells, whatever he kills; no next one, and the save says four', () => {
-    const { h, drunk } = tracker(false);
-    expect(h.sync(0)).toEqual({ maxHp: 4, kills: 0, nextAt: null, prevAt: 0, gained: false });
-    expect([h.onKills(10), h.onKills(60)]).toEqual([null, null]);
-    for (let n = 1; n <= 4; n++) {
-      drunk.n = n;
-      expect(h.onWell(60)).toMatchObject({ maxHp: 4 + n, gained: true });
-    }
+  it('kills off: a new run has four and its wells, whatever he kills; the save holds them apart', () => {
+    const { h, n } = drinking(NOTHING);
+    for (n.wells = 1; n.wells <= 4; n.wells++) expect(h.grown(60, 'well')).toMatchObject({ maxHp: 4 + n.wells, nextAt: null, gained: true });
     expect(h.saved()).toEqual({ hearts: 4 });
-    // (loaded again, its sixty kills are not taken for an old run's)
-    expect(tracker(false, { ...h.saved(), counted: ids(60) }, 4).h.sync(60).maxHp).toBe(8);
+    expect(drinking(NOTHING, { ...h.saved(), counted: ids(60) }, 4).h.sync(60).maxHp).toBe(8);
   });
 
-  it('a run in progress keeps what kills gave it: by its save, or by today’s table where that does not say, on or off', () => {
-    for (const killsGive of [true, false]) {
-      expect(tracker(killsGive, { counted: ids(30) }).h.sync(30).maxHp).toBe(6);
-      expect(tracker(killsGive, { counted: ids(30) }, 1).h.sync(30).maxHp).toBe(7);
-      const { h } = tracker(killsGive, { counted: ids(12), hearts: 6 });
-      expect([h.sync(12).maxHp, h.sync(12).nextAt, h.saved()]).toEqual([6, killsGive ? 60 : null, { hearts: 6 }]);
-      expect(h.onKills(25), 'no second heart for what he has').toBeNull();
-    }
-  });
-
-  it('the save says it only where it matters: with battles, with kills off, or once it did', () => {
-    expect(tracker(true, null, 0, WITHOUT).h.saved()).toEqual({});
-    expect(tracker(true, { counted: ids(30) }, 0, WITHOUT).h.saved()).toEqual({});
-    expect(tracker(true, { counted: [], hearts: 5 }, 0, WITHOUT).h.saved()).toEqual({ hearts: 5 });
-    expect(tracker(false, null, 0, WITHOUT).h.saved()).toEqual({ hearts: 4 });
-    expect(tracker(true).h.saved()).toEqual({ hearts: 4 });
+  it('an old run keeps its hearts from kills, and a well adds to them; with the bosses’ too, the wells add to the higher', () => {
+    for (const give of [KILLS, BOSSES, NOTHING]) expect(drinking(give, { counted: ids(30) }, 1).h.sync(30).maxHp).toBe(7);
+    expect(drinking(BOSSES, null, 1, 2).h.sync(0).maxHp).toBe(7);
   });
 });

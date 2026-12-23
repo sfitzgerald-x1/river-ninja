@@ -78,7 +78,7 @@ function page(from: string | null = null, level = makeLevel(), killsGive = true)
   prepareNav(sim.physics);
   const spawns = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } }));
   const run = new RunTracker(sim.events, () => player.id, () => '', () => 0, 2.2, { resumeOnDeath: true });
-  const hearts = HeartTracker.of(PLAYER.hearts, level, saved, () => battles.hearts, killsGive);
+  const hearts = HeartTracker.of(PLAYER.hearts, saved, () => 0, { wells: () => battles.hearts, killsGive });
   const killed = new Set(point.killed);
   sim.events.on('hit', (e) => {
     if (!e.killed || e.attackerId !== player.id) return;
@@ -121,7 +121,7 @@ function page(from: string | null = null, level = makeLevel(), killsGive = true)
     }
     sim.step(si, FIXED_DT);
     if (battles.any && battles.step(sim.context(si, FIXED_DT))) due = true;
-    if (battles.any && battles.drink(player, input, FIXED_DT, spawnT <= 0 && !run.falling, () => hearts.onWell(run.uniqueKills))) due = true;
+    if (battles.any && battles.drink(player, input, FIXED_DT, spawnT <= 0 && !run.falling, () => hearts.grown(run.uniqueKills, 'well') ?? hearts.sync(run.uniqueKills))) due = true;
     run.step(FIXED_DT);
     const reached = shrines.step({ pos: player.pos, alive: player.alive(), grounded: player.view().grounded }, false);
     if (run.takeResume()) resume();
@@ -477,7 +477,7 @@ describe('the well through a run', () => {
     p.hush();
     for (let i = 0; i < DRINK_S / FIXED_DT + 1; i++) p.step(holdV());
     expect(p.said(...HEARD)).toEqual([
-      ['maxHealthUp', { maxHp: START + 1, kills: 3, nextAt: 10, prevAt: 0, gained: true }],
+      ['maxHealthUp', { maxHp: START + 1, kills: 3, nextAt: 10, prevAt: 0, gained: true, source: 'well' }],
       ['heal', { amount: START - 1, source: 'well' }], // (the new heart came filled)
       ['wellDrunk', { groupId: G, pos: WELL, maxHp: START + 1 }],
     ]);
@@ -584,7 +584,7 @@ describe('old and new saves', () => {
     p.kill(781);
     p.go(SHRINE);
     expect([p.battles.any, p.battles.list(), p.finds.secrets(p.battles.wellsFound), p.battles.mourning(781)]).toEqual([false, [], [], undefined]);
-    for (const key of ['battles', 'wells', 'hearts']) expect(p.disk()).not.toHaveProperty(key);
+    for (const key of ['battles', 'wells']) expect(p.disk()).not.toHaveProperty(key);
     expect(p.disk().killed, 'an ordinary enemy').toEqual([781]);
   });
 });
@@ -605,7 +605,7 @@ function rig(o: { wells?: Vec3[]; won?: number[]; solids?: Solid[]; extra?: Part
   /** `steps` with this input; how many wells he emptied. */
   const drink = (steps: number, input: InputState = holdV(), free = true) => {
     let n = 0;
-    for (let i = 0; i < steps; i++) if (battles.drink(body, input, FIXED_DT, free, () => hearts.onWell(0))) n++;
+    for (let i = 0; i < steps; i++) if (battles.drink(body, input, FIXED_DT, free, () => hearts.grown(0, 'well') ?? hearts.sync(0))) n++;
     return n;
   };
   const near = (metres: number, hp = 1, awareness = 'alert') => sim.actors.push({ id: 900, faction: 'enemy', pos: v(him.pos.x + metres, him.pos.z), hp: () => hp, awareness: () => awareness } as unknown as Actor);

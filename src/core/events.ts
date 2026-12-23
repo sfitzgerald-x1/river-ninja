@@ -19,10 +19,31 @@ export class EventBus<E extends object> {
     return () => this.anyHandlers.delete(fn);
   }
 
+  /** Everyone gets the event, also after a listener that throws: a broken effect must not cost the run its save. The first error leaves
+   *  `emit` once all have been called, so it is still seen. */
   emit<K extends keyof E>(type: K, payload: E[K]): void {
+    let failed = false;
+    let error: unknown;
     const set = this.handlers.get(type);
-    if (set) for (const fn of set) (fn as Handler<E[K]>)(payload);
-    for (const fn of this.anyHandlers) fn(type, payload);
+    if (set) {
+      for (const fn of set) {
+        try {
+          (fn as Handler<E[K]>)(payload);
+        } catch (e) {
+          if (!failed) error = e;
+          failed = true;
+        }
+      }
+    }
+    for (const fn of this.anyHandlers) {
+      try {
+        fn(type, payload);
+      } catch (e) {
+        if (!failed) error = e;
+        failed = true;
+      }
+    }
+    if (failed) throw error;
   }
 
   clear(): void {
