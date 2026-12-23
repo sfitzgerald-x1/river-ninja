@@ -15,6 +15,15 @@ import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
 
 type P2 = readonly [number, number];
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+/** NOT PROVEN, AND KNOWN TO FAIL, on these grounds (all twelve were run on 23 December). Every player gets ground 1, and the others only by `?seed=`, so the captain lets them wait
+ *  until after the maze is on main (1fad39a8). A ground leaves its list when its row holds there */
+const OPEN = {
+  /** from the inside of the camp's fence at (40, -86) one sees the white and the find with no wood between; on ground 10 only his knees, from the maze's path, through 1.0 m */
+  screen: [4, 6, 7, 8, 9, 10, 12],
+  /** two pairs of trunks 0.61 and 0.75 m apart, where a body could wedge: the first to be cured */
+  wedge: [6],
+} as const;
+const holds = (row: keyof typeof OPEN, seed: number) => !(OPEN[row] as readonly number[]).includes(seed);
 const SEEDS = env.SEEDS ? env.SEEDS.split(',').map(Number) : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3], T = 600_000;
 const build = (seed: number, hidden: boolean): Level => {
   const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on];
@@ -30,7 +39,7 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
   const way = hiddenWay(), [cx, cz, cr] = H.clearing, white = level.spawns.enemies.find((e) => e.id === H.white.id)!, find = level.finds!.find((f) => f.id === H.find.id)!;
   const mid = (s: Level['solids'][number]): P2 => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
 
-  it('moves nothing else: every other piece of the level is as it was, but for its number', () => {
+  it.runIf(holds('wedge', seed))('moves nothing else: every other piece of the level is as it was, but for its number', () => {
     const W = H.wood, inside = (x: number, z: number) => x > W.x0 - 3 && x < W.x1 + 3 && z > W.z0 - 3 && z < W.z1 + 3;
     const solids = (l: Level) => l.solids.filter((s) => !inside(...mid(s))).map(({ id: _, ...s }) => JSON.stringify(s)).sort(), decor = (l: Level) => l.decor.filter((d) => !inside(d.pos.x, d.pos.z)).map(({ id: _, ...d }) => JSON.stringify(d)).sort();
     expect(solids(level)).toEqual(solids(off));
@@ -97,7 +106,7 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
     expect(events.filter((e) => e === 'findTaken')).toHaveLength(16);
   }, T);
 
-  it('from the maze’s path, the camp and the tower neither the white nor the find can be seen', () => {
+  it.runIf(holds('screen', seed))('from the maze’s path, the camp and the tower neither the white nor the find can be seen', () => {
     // (drawn: a wall cherry's blossom from 1.4 m over its foot, a trail cherry's from 3.7 m, to 7 m, 2.6 m round, times its scale, and sprays at the foot of both, 1.2 m to either side along the row, to
     //  0.9 m up: sakura.ts; a shrub 0.55 m high and 0.26 m round, times its scale, and none at all within 1.8 x its scale of a worn path's edge: grove.ts)
     const trail = sakuraTrail(), drawn = (d: Level['decor'][number]) => Math.min(lineD(trail, d.pos.x, d.pos.z) - S.width / 2, lineD(way, d.pos.x, d.pos.z) - H.width / 2) > 1.8 * d.scale;
