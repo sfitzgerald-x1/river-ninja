@@ -7,6 +7,7 @@
 // - forecourt, great stair cut, terrace strip, and audience hall untouched
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
+import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
@@ -86,10 +87,18 @@ describe("the temple garden's ground", () => {
         }
       if (maxLakeSlope > 35) bad.push(`lake bank too steep: ${maxLakeSlope.toFixed(1)} deg`);
 
-      // 4. Shallow pond: 0.6..0.75 m deep, wadeable everywhere
+      // 4. Shallow pond: 0.6..0.75 m deep, open water in level.rivers (lifted with palace), wadeable everywhere
       const Sh = GARDEN_PLAN.shallow;
       const shDepth = Sh.surface - h(Sh.x, Sh.z);
       if (shDepth < 0.58 || shDepth > 0.78) bad.push(`shallow pond center depth ${shDepth.toFixed(2)} m`);
+      const phOn = new PhysicsWorld(on);
+      const wat = phOn.waterAt(Sh.x, Sh.z);
+      if (!wat) bad.push(`spring lake has no water at (${Sh.x}, ${Sh.z})`);
+      else {
+        const wDepth = wat.surfaceY - hf.height(Sh.x, Sh.z);
+        if (wDepth < 0.58 || wDepth > 0.78) bad.push(`spring lake water depth ${wDepth.toFixed(2)} m (surface ${wat.surfaceY.toFixed(2)})`);
+      }
+      if (new PhysicsWorld(off).waterAt(Sh.x, Sh.z)) bad.push('spring lake water leaked when TEMPLE_COURT_GROUND_ON is off');
       let maxShSlope = 0;
       for (let x = Sh.x - Sh.rx - 1; x <= Sh.x + Sh.rx + 1; x += 1)
         for (let z = Sh.z - Sh.rz - 1; z <= Sh.z + Sh.rz + 1; z += 1) {
@@ -98,9 +107,12 @@ describe("the temple garden's ground", () => {
         }
       if (maxShSlope > 32) bad.push(`shallow pond bank too steep: ${maxShSlope.toFixed(1)} deg`);
 
-      // 5. Both slabs gone (x 44..60 at z 870..884 now flat 68, outside spring shallow pond at (53.2, 890))
+      // 5. Both slabs gone AND no rock stump over the inner wall behind the spring corner (x 42..62, z 898..914 <= 77)
       for (const [x, z] of [[44, 880], [44, 890], [60, 880]] as const)
         if (Math.abs(h(x, z) - 68) > 0.05) bad.push(`slab still at (${x}, ${z}): ${h(x, z).toFixed(1)}`);
+      for (let x = 42; x <= 62; x += 2)
+        for (let z = 898; z <= 914; z += 2)
+          if (h(x, z) > 77) bad.push(`rock stump behind spring corner (${x}, ${z}) at ${h(x, z).toFixed(1)}, wanted <= 77`);
 
       // 6. Natural snowy slope behind east wall (x 64..126, z 840..896): rises smoothly into the northern mountain (z >= 900), no > 65 deg cut-off edge
       let maxEastSlope = 0, eastPeak = -Infinity;
