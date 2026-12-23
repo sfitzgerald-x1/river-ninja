@@ -921,7 +921,11 @@ const loop = new Loop({
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
     vfx?.update(dt, views, t, projectiles, fire.views());
-    if (battles.any) world.setBattles?.(battles.list());
+    if (battles.any) {
+      const list = battles.list();
+      world.setBattles?.(list);
+      vfx?.setBattles?.(list); // (a well found open after a load glows as well)
+    }
     world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch

@@ -89,7 +89,7 @@ export class PipWellLight {
   private readonly u = { time: { value: 0 }, glow: { value: 0 }, pearl: { value: pearl }, rose: { value: rose }, deep: { value: deep } };
   private readonly leaf = { gather: { value: 0 }, letgo: { value: 0 }, big: { value: 0.15 }, one: { value: new T.Color() }, two: { value: new T.Color() }, rim: { value: new T.Color() }, shape: { value: 0 } };
   private readonly rising = { drink: { value: -1 }, to: { value: new T.Vector3() } }; private readonly running = { drink: { value: 0 }, to: { value: new T.Vector3() } };
-  private readonly drops: T.Mesh; private readonly leaves: T.Mesh; private readonly light: T.Mesh[];
+  private readonly drops: T.Mesh; private readonly light: T.Mesh[];
   /** Made at once and hidden, so that its shaders compile while the level loads, not at the end of the fight. */
   constructor(scene: T.Scene, fall: Fall) {
     if (fall === 'snow') { this.u.pearl.value = blush; this.u.rose.value = berry; this.gain = SNOWY; }
@@ -101,7 +101,7 @@ export class PipWellLight {
     const bottom = WELL.water + 0.02, halo = make(new T.PlaneGeometry(1, 1), HALO_V, HALO, { size: { value: new T.Vector2(8.4, 11) } }, 5); halo.position.y = 3.2;
     const shaft = make(new T.CylinderGeometry(1.5, WELL.inner * 0.94, TOP - bottom, 40, 1, true), SHAFT_V, SHAFT); shaft.position.y = (TOP + bottom) / 2;
     const pool = make(new T.CircleGeometry(WELL.inner - 0.015, 40).rotateX(-Math.PI / 2), PLAIN_V, POOL); pool.position.y = bottom;
-    this.leaves = make(many(LEAVES, 1.7), LEAF_V, LEAF, this.leaf, 7); this.light = [halo, shaft, pool, make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7)];
+    make(many(LEAVES, 1.7), LEAF_V, LEAF, this.leaf, 7); this.light = [halo, shaft, pool, make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7)];
     this.drops = make(many(DROPS, 9.3), BEAD_V, BEAD, { ...this.running, glow: { value: 1 } }, 8);
     const [one, two, rim, big, shape] = FALLS[fall]; this.leaf.one.value.copy(one); this.leaf.two.value.copy(two); this.leaf.rim.value.copy(rim); this.leaf.big.value = big; this.leaf.shape.value = shape;
     this.root.name = 'Pip well light'; this.root.visible = false; scene.add(this.root);
