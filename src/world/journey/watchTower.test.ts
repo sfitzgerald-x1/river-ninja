@@ -33,6 +33,8 @@ const ON_WALK = TOP_POST.r;
 const BESIDE = WATCH.walk.at - WATCH.walk.r - R * Math.SQRT2 - 0.05;
 /** an archer's bow: over his feet, and in front of his middle (archer.ts) */
 const BOW = { up: 1.35, out: 0.45 };
+/** the two stone lanterns of the path to the stair: at its bend, and at the foot */
+const WAY_LAMPS: readonly XZ[] = [WATCH.way.bend, watchAt(WATCH.way.lamp.a, WATCH.way.lamp.r)];
 const mid = (q: Solid): XZ => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
 /** a cap's shorter side (a round piece's diameter) */
 const wide = (q: Solid) => Math.min(q.box.max.x - q.box.min.x, q.box.max.z - q.box.min.z);
@@ -99,6 +101,11 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(things[0].length).toBeLessThanOrEqual(2);
       expect(things[1].filter((d) => d.kind === 'lantern').length).toBe(WATCH.lamps.hung.length);
       expect(things[1].filter((d) => d.kind !== 'lantern' && d.kind !== 'stoneLantern')).toEqual([]);
+      // (its own paths, and on the meadow and at the foot the two lanterns of the path to the stair)
+      expect((on.paths ?? []).filter((p) => p.id.startsWith('watch')).map((p) => [p.id, p.leg, p.width, p.surface])).toEqual([['watch-side-path', 3, WATCH.side.width, 'earth'], ['watch-stair-path', 3, 1.5, 'earth']]);
+      const inside = (d: { pos: Vec3 }) => [WATCH.field, WATCH.foot].some((b) => d.pos.x >= b.x0 && d.pos.x <= b.x1 && d.pos.z >= b.z0 && d.pos.z <= b.z1);
+      const at2 = ([x, z]: XZ) => `${x.toFixed(2)} ${z.toFixed(2)}`;
+      expect(things[1].filter((d) => d.kind === 'stoneLantern' && inside(d)).map((d) => at2([d.pos.x, d.pos.z])).sort()).toEqual(WAY_LAMPS.map(at2).sort());
       expect(missing(without.zones, on.zones).filter((z) => z.tag !== 'far-bank')).toEqual([]);
       expect(on.spawns.enemies).toEqual(without.spawns.enemies);
       expect(on.terrain).toEqual(without.terrain);
@@ -739,7 +746,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
         if (d < OUT + 0.7) bad.push(`zone ${z.id} at the tower, ${d.toFixed(1)} m from its middle`);
       }
       const lines: [string, readonly XZ[]][] = [
-        ...['gates-fork-left', 'watch-side-path'].map((id): [string, XZ[]] => [id, on.paths!.find((p) => p.id === id)!.points.map((p): XZ => [p.x, p.z])]),
+        ...['gates-fork-left', 'watch-side-path', 'watch-stair-path'].map((id): [string, XZ[]] => [id, on.paths!.find((p) => p.id === id)!.points.map((p): XZ => [p.x, p.z])]),
         ...farBankTrail().map((l, i): [string, XZ[]] => [`the trail ${i}`, l]),
       ];
       let points = 0;
@@ -1392,4 +1399,111 @@ describe('the Watch and the budget of leg 3', () => {
     }
     expect(over).toEqual([]);
   }, 1_200_000);
+});
+
+// ------------------------------------------------------------------------------------------------ 17
+describe('the Watch: the trodden path to the stair, on the level as shipped', () => {
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: it is clear and level, its lanterns stand beside it and are seen from the crossing and the meadow, and THE REAL PLAYER runs and sprints it up to the landing`, () => {
+      const level = buildJourney(seed);
+      const world = new Sim(level).physics;
+      const Y = world.terrainHeight(C.x, C.z);
+      const path = level.paths!.find((p) => p.id === 'watch-stair-path')!;
+      const line = path.points.map((p): XZ => [p.x, p.z]);
+      const end = line[line.length - 1];
+      const fine = evenly(line, 0.05);
+      const heading = (x: number, z: number) => (Math.atan2(x - C.x, z - C.z) * 180) / Math.PI;
+      const bad: string[] = [];
+      expect(Math.hypot(line[0][0] - 80, line[0][1] - 300)).toBeLessThan(0.01);
+      for (const p of path.points) expect(Math.abs(p.y - world.terrainHeight(p.x, p.z))).toBeLessThan(0.01);
+
+      // WHAT STANDS BESIDE IT, from its middle line to the thing's face (not what hangs higher than 2.5 m over it: the stair's free part)
+      const [xs, zs] = [line.map((q) => q[0]), line.map((q) => q[1])];
+      const round = level.solids.filter((q) => q.box.max.x > Math.min(...xs) - 3 && q.box.min.x < Math.max(...xs) + 3 && q.box.max.z > Math.min(...zs) - 3 && q.box.min.z < Math.max(...zs) + 3);
+      const least = { wall: Infinity, fence: Infinity, trunk: Infinity };
+      for (const [x, z] of fine) {
+        const floor = world.terrainHeight(x, z);
+        for (const q of round) {
+          const b = q.box;
+          if (b.max.y < floor || b.min.y > floor + 2.5) continue;
+          const d = q.shape === 'cylinder' ? Math.hypot(mid(q)[0] - x, mid(q)[1] - z) - wide(q) / 2 : Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
+          // (the first treads, where it ends)
+          const a = heading(...mid(q));
+          if (q.tag === 'watch-step' && a > 85 && a < WATCH.stair.one.from && b.max.y < Y + 1 && Math.hypot(end[0] - x, end[1] - z) < 1) continue;
+          const kind = q.tag === 'trunk' ? 'trunk' : q.tag === 'watch-fence' ? 'fence' : 'wall';
+          if (kind !== 'wall' || isWatch(q)) least[kind] = Math.min(least[kind], d);
+          if (d < (kind === 'trunk' ? 1.1 : 0.55)) bad.push(`${q.tag ?? q.material} ${d.toFixed(2)} m from (${x.toFixed(1)}, ${z.toFixed(1)})`);
+        }
+      }
+
+      // BEHIND THE TOWER: 2 m between the stair's outer wall and the fence (the captain: nobody is caught there running from an arrow)
+      const gap = Math.min(...level.solids.filter((q) => q.tag === 'watch-fence').map(({ box: b }) => Math.hypot(Math.max(b.min.x - C.x, 0, C.x - b.max.x), Math.max(b.min.z - C.z, 0, C.z - b.max.z)))) - OUT;
+      if (gap < 1.98) bad.push(`only ${gap.toFixed(2)} m between the tower and the fence`);
+
+      // ITS SLOPE along, every half metre
+      const half = evenly(line, 0.5);
+      const slopes = half.slice(1).map((q, i) => Math.abs(world.terrainHeight(...q) - world.terrainHeight(...half[i])) / Math.hypot(q[0] - half[i][0], q[1] - half[i][1]));
+      const steepest = Math.max(...slopes);
+      if (steepest > 0.3) { const [x, z] = half[slopes.indexOf(steepest)]; bad.push(`a slope of ${steepest.toFixed(2)} at (${x.toFixed(1)}, ${z.toFixed(1)})`); }
+
+      // ITS LANTERNS (no solid of their own: 0.74 m across as drawn): on dry ground, beside it, in no slow box
+      const L = 0.37;
+      const lamps = WAY_LAMPS.map(([x, z]) => level.decor.filter((d) => d.kind === 'stoneLantern' && Math.hypot(d.pos.x - x, d.pos.z - z) < 0.01));
+      expect(lamps.map((l) => l.length)).toEqual([1, 1]);
+      const beside = lamps.map(([{ pos }]) => Math.min(...fine.map(([x, z]) => Math.hypot(pos.x - x, pos.z - z))) - path.width / 2 - L);
+      lamps.forEach(([{ pos }], i) => {
+        const name = i ? "the foot's lantern" : "the bend's lantern";
+        if (beside[i] < 0.4 || beside[i] > 2) bad.push(`${name} ${beside[i].toFixed(2)} m from the path's edge`);
+        if (Math.abs(pos.y - world.terrainHeight(pos.x, pos.z)) > 0.01) bad.push(`${name} not on the ground`);
+        if ([[0, 0], [L, 0], [-L, 0], [0, L], [0, -L]].some(([dx, dz]) => world.waterAt(pos.x + dx, pos.z + dz))) bad.push(`${name} in the water`);
+        for (const { id, box: b, dense } of level.zones) if (dense && pos.x > b.min.x - L && pos.x < b.max.x + L && pos.z > b.min.z - L && pos.z < b.max.z + L) bad.push(`${name} in slow zone ${id}`);
+      });
+
+      // THE BEND's LANTERN IS SEEN, 1.5 m over its foot, from 2.2 m over the crossing and over the meadow
+      const flame = { ...lamps[0][0].pos, y: lamps[0][0].pos.y + 1.5 };
+      for (const [name, x, z] of [['the crossing', 76, 314.8], ['the meadow', 83, 286]] as const) {
+        const hit = world.raycast({ x, y: world.groundHeight(x, z).y + 2.2, z }, flame);
+        if (hit) bad.push(`from ${name} ${hit.solid ? hit.solid.tag ?? hit.solid.material : 'the ground'} hides the bend's lantern, at (${hit.point.x.toFixed(1)}, ${hit.point.y.toFixed(1)}, ${hit.point.z.toFixed(1)})`);
+      }
+
+      // THE REAL PLAYER, along its points and on up the first flight
+      const way: XZ[] = [...line, ...watchRing(97, -45, 5.8, 0.8).map((a) => watchAt(a, 5.8))];
+      const rng = new Rng(17);
+      const rows: string[] = [];
+      let still = 0;
+      for (const sprint of [false, true]) {
+        let done = 0;
+        for (let k = 0; k < 10; k++) {
+          const [ex, ez] = [line[1][0] - line[0][0], line[1][1] - line[0][1]];
+          const shift = rng.range(-0.5, 0.5) / Math.hypot(ex, ez);
+          const [x, z] = [line[0][0] + ez * shift, line[0][1] - ex * shift];
+          const sim = new Sim(level);
+          const p = createPlayer({ spawn: { x, y: world.groundHeight(x, z).y + 0.02, z }, yaw: yawTo({ x, z }, line[1]), autoRespawn: false });
+          sim.add(p);
+          let hurt = false;
+          sim.events.on('playerReturned', () => { hurt = true; });
+          sim.events.on('playerDied', () => { hurt = true; });
+          for (let t = 0; t < 20; t++) sim.step(inp({}), FIXED_DT);
+          const hearts = p.health.hp;
+          let [i, there, longest, since] = [0, false, 0, 0];
+          let spot: XZ = [p.pos.x, p.pos.z];
+          for (let t = 0; t < 60 * 40 && !there && !hurt; t++) {
+            while (i < way.length - 1 && Math.hypot(way[i][0] - p.pos.x, way[i][1] - p.pos.z) < 0.9) i++;
+            sim.step(inp({ yaw: yawTo(p.pos, way[i]) + rng.range(-0.05, 0.05), down: sprint ? ['forward', 'sprint'] : ['forward'] }), FIXED_DT);
+            // (a standstill: within 0.25 m of one spot)
+            if (Math.hypot(p.pos.x - spot[0], p.pos.z - spot[1]) > 0.25) { spot = [p.pos.x, p.pos.z]; since = 0; }
+            else longest = Math.max(longest, (since += FIXED_DT));
+            if (p.health.hp < hearts) hurt = true;
+            // (on the landing: past the first flight's last tread, at the low floor's height)
+            there = p.motor.grounded && Math.abs(p.pos.y - Y - F.low) < 0.1 && off(p.pos) < OUT && heading(p.pos.x, p.pos.z) < WATCH.stair.one.to - 2 && heading(p.pos.x, p.pos.z) > WATCH.stair.two.from;
+          }
+          still = Math.max(still, longest);
+          if (there && !hurt && longest <= 0.5) done++;
+          else bad.push(`${sprint ? 'sprinting' : 'running'}, try ${k}: ${hurt ? 'hurt, ' : ''}${there ? 'there' : `before ${i} of ${way.length}`}, still for ${longest.toFixed(2)} s, at (${p.pos.x.toFixed(1)}, Y+${(p.pos.y - Y).toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+        }
+        rows.push(`${sprint ? 'sprinting' : 'running'} ${done} of 10`);
+      }
+      console.log(`WATCH 17 seed ${seed}: the path to the stair, ${line.length} points: from its middle line to the tower ${least.wall.toFixed(2)} m, to the fence ${least.fence.toFixed(2)} m, to a trunk ${Number.isFinite(least.trunk) ? `${least.trunk.toFixed(2)} m` : 'over 3 m'}; the steepest ${steepest.toFixed(2)}; from its edge to the lanterns ${beside.map((d) => d.toFixed(2)).join(' and ')} m; up to the landing ${rows.join(', ')}, the longest standstill ${still.toFixed(2)} s; ${bad.length} bad ${bad.slice(0, 4).join('; ')}`);
+      expect(bad).toEqual([]);
+    }, 900_000);
 });
