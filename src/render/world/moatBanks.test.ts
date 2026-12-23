@@ -14,7 +14,7 @@ it('paints only the cut with the moat present, retaining existing rock and heigh
   const before=t.heights.slice();
   expect(moatBanks(t,mask)).toBe(mask);
   expect(mask[0]).toBe(255);
-  for(const [x,z] of [[-24,-144],[-18,-116],[10,-118],[0,-162],[-20,-170]]) expect(mask[at(x,z)]).toBe(255);
-  for(const [x,z] of [[-32,-144],[-18,-112],[0,-116],[0,-160],[0,-166]]) expect(mask[at(x,z)]).toBe(0);
+  for(const [x,z] of [[-24,-144],[-18,-116],[10,-118],[0,-162],[-20,-170],[-30,-166],[0,-166],[6,-166]]) expect(mask[at(x,z)]).toBe(255);
+  for(const [x,z] of [[-32,-144],[-18,-112],[0,-116],[0,-160],[-32,-166],[8,-166]]) expect(mask[at(x,z)]).toBe(0);
   expect(t.heights).toEqual(before);
 });

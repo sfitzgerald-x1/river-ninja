@@ -370,10 +370,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #endif
           float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
           #ifdef MOAT_BANKS
-            // The moat cut is 59 degrees, shallower than the valley cliffs.
-            // Keep the ink on the actual slope, even at smoothed corners.
-            float moat=surfaceMix.a*(1.-smoothstep(.56,.67,plane.y))
+            // The hill eases to 40 degrees below its 4.35 m ledge. Include
+            // that last slope and the rounded fort corners in the wet wash;
+            // the 27 degree exits and horizontal crest still reject it.
+            float wetFoot=1.-smoothstep(4.35,5.6,p.y);
+            float moat=surfaceMix.a*(1.-smoothstep(.56,.66,plane.y-.23*wetFoot))
               *step(abs(p.x+6.),25.)*step(abs(p.z+144.),30.);
+            N=normalize(mix(N,normalize(n),moat*wetFoot));
             cliff=max(cliff,moat);
             slope=max(slope,moat);
           #endif
