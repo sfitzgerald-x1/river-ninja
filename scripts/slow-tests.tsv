@@ -279,6 +279,7 @@ src/world/journey/denDrops.test.ts	111	src/mechanics/player/motor.ts src/world/e
 src/world/journey/denFight.test.ts	200	src/mechanics/shared/battle.ts src/world/empressDen.ts src/world/journey/den.ts src/world/journey/denFight.ts src/world/journey/empressWoods.ts src/world/journey/heartWell.ts	nightly
 src/world/journey/pondCrossing.test.ts	215	src/world/ascent/build.ts src/world/ascent/validate.ts src/world/journey/pondCrossing.ts src/world/realTries.testkit.ts	nightly
 src/world/journey/stables.test.ts	148	src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	pr	stables-gate
+src/world/journey/stablesWallEnds.test.ts	45	src/core/terrain.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/journey/gatekeepers.ts src/world/journey/mode.ts src/world/journey/stables.ts src/world/newValley.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyRock.ts src/world/valleyShelf.ts	pr	stables-gate
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
 src/world/journey/validate.test.ts	36	src/world/journey/leg2.ts src/world/journey/validate.ts	pr	journey-validation
 src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	nightly

@@ -731,6 +731,9 @@
     ],
     "src/world/northLift.reach.test.ts": [
       "the new valley: no way past the cliff but the climb > seed 1"
+    ],
+    "src/world/journey/stablesWallEnds.test.ts": [
+      "the fortress wall has no way round it > seed 1: gate 20 shut, nobody gets behind the wall or onto the hills beside its ends"
     ]
   },
   "optional": {
