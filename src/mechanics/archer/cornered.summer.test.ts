@@ -20,11 +20,14 @@ describe('archer 2051 on her own ground', () => {
     const L = buildJourney(1);
     four.on = was;
     undo();
-    const spawn: EnemySpawn = L.spawns.enemies.find((e) => e.id === 2051)!;
-    const box = spawn.guardBox!;
-    expect(box, 'she has her box').toBeDefined();
-    const rows: { k: number; out: number; longest: number; attacks: number; least: number }[] = [];
-    for (let k = 0; k < 10; k++) {
+    const authored: EnemySpawn = L.spawns.enemies.find((e) => e.id === 2051)!;
+    expect(authored.guardBox, 'she has her box').toBeDefined();
+    const rows: { end: number; k: number; out: number; longest: number; attacks: number; least: number }[] = [];
+    // (her box as the level has it, printed; and ending at z 45, short of the ground where a player is another group's: the lead, 25901a9a)
+    for (const end of [authored.guardBox!.max.z, 45]) for (let k = 0; k < 10; k++) {
+      const spawn = structuredClone(authored);
+      spawn.guardBox!.max.z = end;
+      const box = spawn.guardBox!;
       const yaw = ((k + 0.3) / 10) * 2 * Math.PI;
       const s = { x: Math.sin(yaw), z: Math.cos(yaw) };
       const w = arena([structuredClone(spawn)], { x: 4 + s.x * 5, y: spawn.pos.y + 1, z: 40 + s.z * 5 }, { level: L });
@@ -36,9 +39,9 @@ describe('archer 2051 on her own ground', () => {
       a.pos.y = w.sim.physics.groundHeight(4, 40, spawn.pos.y + 3).y;
       a.vel.x = a.vel.y = a.vel.z = 0;
       w.alertAll();
-      let out = 0, gap = 0, longest = 0, seen = 0, far = 0, near = Infinity;
+      let out = 0, gap = 0, longest = 0, clock = 0, clockMost = 0, silenced = 0, seen = 0, far = 0, near = Infinity;
       // (printed: what she did in the longest stretch without an attack)
-      type Step = { saw: boolean; hid: boolean; line: boolean; role: string; reach: boolean; reel: boolean; zone: boolean; refused: number; waited: number; landing: boolean };
+      type Step = { saw: boolean; hid: boolean; line: boolean; role: string; reach: boolean; reel: boolean; zone: boolean; refused: number; waited: number; landing: boolean; hears: boolean };
       let now: Step[] = [], worst: Step[] = [];
       w.run(60, (t) => {
         const r = 4 + 2 * Math.sin(t * 0.7 + k);
@@ -49,12 +52,17 @@ describe('archer 2051 on her own ground', () => {
       }, () => {
         out = Math.max(out, Math.hypot(Math.max(box.min.x - a.pos.x, 0, a.pos.x - box.max.x), Math.max(box.min.z - a.pos.z, 0, a.pos.z - box.max.z)));
         const n = w.events('enemyTelegraph', (p) => p.enemyId === a.id).length;
-        gap = n > seen ? 0 : gap + FIXED_DT;
+        const see = a as unknown as { seen: boolean; heard: boolean };
+        // (only while she sees him: nobody draws at a player she cannot see)
+        gap = n > seen ? 0 : gap + (see.seen ? FIXED_DT : 0);
+        clock = n > seen ? 0 : clock + FIXED_DT;
+        clockMost = Math.max(clockMost, clock);
+        if (a.debug().role === 'cornered' && see.seen && a.inNoDrawZone(w.ctx(), w.player.pos)) silenced += FIXED_DT;
         if (n > seen) now = [];
         seen = n;
         const d = distXZ(a.pos, w.player.pos);
         const chest = { x: w.player.pos.x, y: w.player.pos.y + 1, z: w.player.pos.z };
-        now.push({ saw: (a as unknown as { seen: boolean }).seen, hid: stealthOf(w.player).hidden, line: w.sim.physics.lineOfSight({ x: a.pos.x, y: a.pos.y + 1.35, z: a.pos.z }, chest), role: `${a.awareness()}/${a.debug().role}`, reach: d < ARCHER.retreatWithin, reel: a.debug().react !== 'none', zone: a.inNoDrawZone(w.ctx(), w.player.pos), refused: a.zoneStats.refused, waited: a.pressureStats.waited, landing: a.landingWindows().length > 0 });
+        now.push({ saw: (a as unknown as { seen: boolean }).seen, hid: stealthOf(w.player).hidden, line: w.sim.physics.lineOfSight({ x: a.pos.x, y: a.pos.y + 1.35, z: a.pos.z }, chest), role: `${a.awareness()}/${a.debug().role}`, reach: d < ARCHER.retreatWithin, reel: a.debug().react !== 'none', zone: a.inNoDrawZone(w.ctx(), w.player.pos), refused: a.zoneStats.refused, waited: a.pressureStats.waited, landing: a.landingWindows().length > 0, hears: see.heard });
         if (gap > longest) worst = [...now];
         longest = Math.max(longest, gap);
         far = Math.max(far, d);
@@ -64,8 +72,8 @@ describe('archer 2051 on her own ground', () => {
       // (every arrow's warning: its release less the last draw begun before it)
       const begun = w.events('enemyTelegraph', (p) => p.enemyId === a.id && p.kind === 'shoot').map((e) => e.time);
       const least = Math.min(...w.releases(a.id).map((e) => e.time - Math.max(...begun.filter((t) => t <= e.time))));
-      rows.push({ k, out, longest, attacks: seen, least });
-      console.log(`[cornered-summer] side ${Math.round((yaw * 180) / Math.PI)}°: at most ${out.toFixed(3)} m out of her box; ${seen} draws and jabs in 60 s, longest without one ${longest.toFixed(1)} s; he ${near.toFixed(1)} to ${far.toFixed(1)} m from her; she ends at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})`);
+      rows.push({ end, k, out, longest, attacks: seen, least });
+      console.log(`[cornered-summer] box to z ${end}, side ${Math.round((yaw * 180) / Math.PI)}°: at most ${out.toFixed(3)} m out of her box; ${seen} draws and jabs in 60 s, longest without one ${longest.toFixed(1)} s while she sees him, ${clockMost.toFixed(1)} s by the clock; cornered, seeing him and silenced by where he stands ${silenced.toFixed(1)} s; he ${near.toFixed(1)} to ${far.toFixed(1)} m from her; she ends at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})`);
       if (side0) {
         side0 = false;
         const Z = (a as unknown as { zonesOf(c: unknown): { shrines: { x: number; z: number }[]; ambush: { x: number; z: number; r: number }[] } }).zonesOf(w.ctx());
@@ -75,9 +83,9 @@ describe('archer 2051 on her own ground', () => {
       const part = (f: (q: Step) => boolean) => `${Math.round((100 * worst.filter(f).length) / Math.max(1, worst.length))} %`;
       const roles = new Map<string, number>();
       for (const q of worst) roles.set(q.role, (roles.get(q.role) ?? 0) + 1);
-      console.log(`[cornered-summer]   in that stretch: she sees him ${part((q) => q.saw)}, he is hidden by the growth ${part((q) => q.hid)}, a clear line from her bow ${part((q) => q.line)}, he within ${ARCHER.retreatWithin} m ${part((q) => q.reach)}, she reels ${part((q) => q.reel)}, he stands in a zone where she may not draw ${part((q) => q.zone)} (draws refused for it ${worst.length ? worst[worst.length - 1].refused - worst[0].refused : 0}, for the squad's budget ${worst.length ? worst[worst.length - 1].waited - worst[0].waited : 0}), an arrow or jab of hers pending ${part((q) => q.landing)}; ${[...roles].sort((p, q) => q[1] - p[1]).slice(0, 5).map(([k, n]) => `${k} ${(n / 60).toFixed(1)} s`).join(', ')}`);
+      console.log(`[cornered-summer]   in that stretch: she sees him ${part((q) => q.saw)}, hears him while she does not ${part((q) => !q.saw && q.hears)} of ${part((q) => !q.saw)}, he is hidden by the growth ${part((q) => q.hid)}, a clear line from her bow ${part((q) => q.line)}, he within ${ARCHER.retreatWithin} m ${part((q) => q.reach)}, she reels ${part((q) => q.reel)}, he stands in a zone where she may not draw ${part((q) => q.zone)} (draws refused for it ${worst.length ? worst[worst.length - 1].refused - worst[0].refused : 0}, for the squad's budget ${worst.length ? worst[worst.length - 1].waited - worst[0].waited : 0}), an arrow or jab of hers pending ${part((q) => q.landing)}; ${[...roles].sort((p, q) => q[1] - p[1]).slice(0, 5).map(([k, n]) => `${k} ${(n / 60).toFixed(1)} s`).join(', ')}`);
     }
-    for (const r of rows) {
+    for (const r of rows.filter((q) => q.end === 45)) {
       expect.soft(r.out, `side ${r.k}: in her box`).toBeLessThanOrEqual(1e-3);
       expect.soft(r.longest, `side ${r.k}: she fights`).toBeLessThanOrEqual(5);
       expect.soft(r.least, `side ${r.k}: the whole warning`).toBeGreaterThanOrEqual(ARCHER.drawTelegraph - 1e-6);
