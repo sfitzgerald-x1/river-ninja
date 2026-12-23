@@ -332,12 +332,14 @@ describe('one fight on one ground', () => {
   it('struck toward the edge from inside, by his hardest blows and into the air: he never leaves the ground, is hit, and answers, 20 of 20', () => {
     for (let k = 0; k < 20; k++) {
       const w = build(4), n = w.ninjas[0], blows = [{ knockback: 9 }, { knockback: 22, heavy: true }, { knockback: 9, heavy: true, launch: LAUNCH.vy }, { knockback: 30, heavy: true }];
-      Object.assign(n.pos, { x: (k % 5) * 2 - 4, y: 0, z: 0.3 + (k % 3) * 0.4 });
+      Object.assign(n.pos, { x: (k % 5) * 0.4 - 0.8, y: 0, z: 0.3 + (k % 3) * 0.4 });
       stand(w, 4, 0.5);
       const told = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length;
       for (let hits = 0; hits < 3; hits++) {
         n.health.hp = n.health.max;
-        expect(deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 }), ...blows[(k + hits) % 4], ...{ knockback: { x: 0, y: 0, z: -(blows[(k + hits) % 4].knockback) } } } as never).applied).toBe(true);
+        // (away from where he really stands: from the blow it reads where he is)
+        const b = blows[(k + hits) % 4], d = Math.hypot(n.pos.x, n.pos.z - 4) || 1;
+        expect(deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 }), ...b, knockback: { x: (n.pos.x / d) * b.knockback, y: 0, z: ((n.pos.z - 4) / d) * b.knockback } } as never).applied).toBe(true);
         stand(w, 4, 1, () => expect(n.pos.z, `run ${k}, blow ${hits}`).toBeGreaterThanOrEqual(-1e-9));
       }
       stand(w, 4, 8);

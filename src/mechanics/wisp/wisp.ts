@@ -1041,7 +1041,7 @@ export class WispCoven {
       this.freeDue = this.from !== null || !escorts.some((e) => e.isDead());
     }
     if (this.freeDue && !this.freeUsed) {
-      const at = this.from ? ((this.shown && ctx.time >= this.placeAskAt ? this.shownSpot(ctx, this.from, p) : null) ?? this.placeFor(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
+      const at = this.from ? ((this.shown && ctx.time >= this.placeAskAt - 1e-9 ? this.shownSpot(ctx, this.from, p) : null) ?? this.placeFor(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
       if (at) {
         this.freeUsed = true;
         if (at !== 'struck') this.raise(ctx, at, null);
