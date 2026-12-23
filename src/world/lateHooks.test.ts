@@ -20,6 +20,7 @@ import { PALACE_SLOPE_ON } from './palaceSlope';
 import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALACE_GROUND_ON, SPAWN_VALLEY_ON, TEMPLE_SUMMIT_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
 import { SAKURA_GROUND_ON } from './sakuraGround';
+import { SWITCHBACK_CLIFF_ON } from './switchbackCliff';
 
 /** `points`: the least that must change; `by`: the least of the largest change, m */
 // (`points` and `by`: about three quarters of what each moves on seed 1, measured 2026-12-23, so that half an edit is red as well; the palace's crease is
@@ -37,6 +38,8 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 19, by: 9.4 },
   { name: 'the moat round the Bandit King’s fort', on: BANDIT_MOAT_ON, points: 236, by: 14.8 },
   { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 189, by: 6.2 },
+  // (counted from the plan, not yet measured: take three quarters of what this test prints on its first run)
+  { name: 'the stepped cliff above the waystation switchback', on: SWITCHBACK_CLIFF_ON, points: 100, by: 9 },
   { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
   { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },
   { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 1060, by: 23 },

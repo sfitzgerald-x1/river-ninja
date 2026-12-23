@@ -49,6 +49,7 @@ import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
 import { SAKURA_GROUND_ON } from './sakuraGround';
+import { SWITCHBACK_CLIFF_ON } from './switchbackCliff';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
 const T = { timeout: 3_600_000 };
@@ -91,6 +92,7 @@ const LATER: Record<string, { on: boolean }> = {
   RING_GROUND_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
+  SWITCHBACK_CLIFF_ON,
   WAYSTATION_SHRINE_GONE,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */
