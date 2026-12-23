@@ -9,7 +9,8 @@
 //             yaw + pitch tracking the perceived player; aimLock s before release the aim FREEZES on the predicted point
 //             (perceived chest + led perceived velocity × (aimLock + flight)); aborted (no arrow) when sight is lost
 //             > ARCHER_AI.sightLossAbort s, on any hit, or when a squad-mate stands in the first 6 m of the path / the
-//             flight is blocked / the squad's spacing cannot be kept at lock time.
+//             flight is blocked / the squad's spacing cannot be kept at lock time. A ROLL he begins during the draw breaks
+//             the lead: she shoots at the place where he began it (rollShot).
 //   RELEASE   the arrow (combat kit projectile, kind 'arrow', ARCHER arrow numbers) from the bow; 'bowRelease' for
 //             ARCHER.release s; cooldown cooldownMin–cooldownMax × classVariance.
 //   RETREAT   a perceived player within retreatWithin → break off at chaseSpeed toward the best reachable point away
@@ -286,6 +287,11 @@ export const ARCHER_AI = {
   watchClusterDeg: 30, // watch points within this bearing of each other are looked at as one direction
   // --- the shot ---
   sightLossAbort: 0.3, // s without sight during a draw → abort
+  // --- a roll on her warning (rollAims) ---
+  rollLineDeg: 25, // a roll within this of her line (toward her or away) keeps him in it: that shot goes past his side
+  rollHand: 0.1, // m between his body and the arrow that goes past him
+  rollAsideMaxDeg: 45, // the farthest she turns the shot aside for it (he is on top of her then); inside her view cone, or she would lose him
+  rollAllyNear: 3, // m: an ally this close to her line has the arrow go past on the other side
   abortCooldown: 0.6, // s before the next draw after an aborted one
   /** NO-DRAW ZONES (the lead's rules; the level only enforced them before). A target in a zone is not drawn on, and a draw
    *  under way when he enters one is called off (reason 'zone'): (1) A SHRINE IS A REST: within shrineR m (XZ) of a resume
@@ -366,6 +372,28 @@ interface FrozenScan {
   order: number[];
   pending: Vec3[];
 }
+
+/** A ROLL he began while she draws. */
+interface RollSeen {
+  /** His chest where he began it. */
+  at: Vec3;
+  /** The way he rolls (unit, horizontal). */
+  dir: Vec3;
+  /** m/s he came at: he may go on as fast after it. */
+  pace: number;
+  /** shotT when he began it. */
+  t: number;
+  /** She has aimed for it (once a roll). */
+  taken: boolean;
+}
+/** How far a roll has carried him `t` s after he began it, if he goes on at `onward` m/s when it is over. */
+function rollRun(t: number, onward: number): number {
+  const T = MOVE.dodgeTime;
+  const k = clamp(t, 0, T);
+  return MOVE.dodgeSpeedStart * k - ((MOVE.dodgeSpeedStart - MOVE.dodgeSpeedEnd) / (2 * T)) * k * k + onward * Math.max(0, t - T);
+}
+/** Half his body's width, and the arrow's, across the unit horizontal direction (x, z): his box does not turn with him. */
+const halfAcross = (x: number, z: number): number => (BODY_SIZE.player.radius + ARCHER.arrowRadius) * (Math.abs(x) + Math.abs(z));
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
 type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
@@ -579,6 +607,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private aimAt: Vec3 | null = null;
   private predicted: Vec3 | null = null;
   private aimDir: Vec3 | null = null;
+  /** The last roll he began during the draw under way (null: none; never kept for the next draw). */
+  private roll: RollSeen | null = null;
+  /** He was rolling on the last step (watchRoll). */
+  private wasRolling = false;
   private holdsMelee = false;
   /** AT MOST ONE landing reservation at a time — the current draw, the arrow in flight, or the jab (a jab waits until no
    *  arrow of this archer is in flight). Its INTERVAL [from, to] is held by the archer's own squad slot (from) and ONE
@@ -614,6 +646,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private perched = false;
   /** Measurement hook (tests only): replaces the lead rule — (perceived chest, perceived velocity, flight s) → aim point. */
   leadOverride: ((chest: Vec3, vel: Vec3, flight: number) => Vec3) | null = null;
+  /** Tests only: false = a roll during her draw changes nothing (as before the rule). */
+  rollBreaksLead = true;
+  /** Rolls during a draw (tests): shots turned to the place he began it, old aims kept, draws called off because of it. */
+  readonly rollStats = { reaimed: 0, kept: 0, calledOff: 0 };
   /** Shots loosed (tests). */
   shotsFired = 0;
   /** Draws aborted, by reason (tests / debug). */
@@ -1432,6 +1468,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const returned = hr !== undefined && this.prevHazardReturns !== null && hr !== this.prevHazardReturns;
     const jumped = hr === undefined && !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > ARCHER_AI.respawnJump;
     this.prevHazardReturns = hr ?? null;
+    this.watchRoll(p); // (before anything of this step is taken in)
     this.prevPlayerPos = { ...p.pos };
     // a hazard return is a respawn for everything of the archer's: its arrow loosed before it is cut (as on his death and
     // a shrine resume — the respawn event's stand-down does that) and the arrow's landing reservation cleared
@@ -1500,6 +1537,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         }
         break;
     }
+  }
+
+  /**
+   * A ROLL he begins while she draws at him (the last one begun counts), known as the heavy knows it: his view's anim turns
+   * to 'dodge'. The ground roll only: an air dash and a Phase step are none. Watched on every step, so that one begun before
+   * the draw is not taken for one begun in it. (Seen: no draw outlives sightLossAbort without sight of him.)
+   */
+  private watchRoll(p: Actor): void {
+    const rolling = p.view().anim === 'dodge';
+    const begun = rolling && !this.wasRolling;
+    this.wasRolling = rolling;
+    if (!begun || !this.rollBreaksLead || this.shot !== 'draw' || p.id !== this.slotTo || !this.prevPlayerPos) return;
+    // (where he stood a step ago, he began it; her chestOffset and his speed are still those from before he ducked into it)
+    const v = p.vel;
+    const sp = Math.hypot(v.x, v.z) || 1;
+    this.roll = { at: this.chestAt(this.prevPlayerPos), dir: { x: v.x / sp, y: 0, z: v.z / sp }, pace: Math.hypot(this.lastKnownVel.x, this.lastKnownVel.z), t: this.shotT, taken: false };
   }
 
   /**
@@ -2175,6 +2228,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.shotT = 0;
     this.unseenInDraw = 0;
     this.locked = null;
+    this.roll = null; // (a roll begun before the draw is not this draw's)
     this.predicted = null;
     this.goal = null;
     this.role = 'shoot';
@@ -2273,7 +2327,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
             return;
           }
           if (!this.lockShot(ctx, P)) return;
-        }
+        } else if (this.roll && !this.roll.taken && !this.reaim(ctx, this.roll)) return; // he rolled after the lock
         if (this.shotT >= ARCHER.drawTelegraph - 1e-9) this.loose(ctx);
         return;
       }
@@ -2323,13 +2377,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * THE LOCK (aimLock s before release): freeze the aim on the predicted point — perceived chest + perceived velocity
    * (capped at leadSpeedCap) × (aimLock + flight) × (1 ± leadJitter) — solve the launch for the arrow's drop, then
    * check the first friendlyCheck m against living squad-mates, the whole flight against solids, and the squad's
-   * spacing at the exact arrival time. Any failure aborts the draw (no arrow).
+   * spacing at the exact arrival time. Any failure aborts the draw (no arrow). He ROLLED since the draw began: no lead,
+   * she aims where he began the roll (rollShot); if that lane is not free, the lead after all, unless it would catch him.
    */
   private lockShot(ctx: SimContext, P: Vec3): boolean {
     const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
     const chest = this.chestAt(P);
     const facing = yawToward(this.pos, P);
-    const bow = this.bowAt(this.pos, facing);
+    let bow = this.bowAt(this.pos, facing);
     const jitter = (this.rng.next() * 2 - 1) * ARCHER.leadJitter;
     let shot = solveShot(bow, chest);
     let at = chest;
@@ -2337,11 +2392,16 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       at = this.leadOverride ? this.leadOverride(chest, vel, shot.flight) : this.leadPoint(chest, vel, ARCHER.aimLock + shot.flight, jitter);
       shot = solveShot(bow, at);
     }
-    this.bow = bow;
-    this.aimAt = at;
-    this.predicted = at;
-    this.aimDir = shot.dir;
-    this.wantYaw = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
+    if (this.roll) {
+      this.roll.taken = true;
+      const r = this.rollShot(ctx, this.roll);
+      if (typeof r !== 'string') {
+        ({ bow, at, shot } = r);
+        this.rollStats.reaimed++;
+      } else if (this.catchesRoll(bow, shot, this.roll)) return this.callOffRoll(r);
+      else this.rollStats.kept++;
+    }
+    this.setAim(bow, at, shot);
     // a living squad-mate within friendlyClear of the solved path, anywhere before the target: never shoot past him
     if (this.friendOnPath(ctx, bow, shot)) {
       this.abortShot('friendly');
@@ -2362,6 +2422,125 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.land('draw', win.from, win.to);
     this.locked = shot;
     return true;
+  }
+
+  private setAim(bow: Vec3, at: Vec3, shot: ArrowShot): void {
+    this.bow = bow;
+    this.aimAt = at;
+    this.predicted = at;
+    this.aimDir = shot.dir;
+    this.wantYaw = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
+  }
+
+  // ---------------------------------------------------------------- a roll on her warning
+  /**
+   * WHERE SHE AIMS once he has rolled, in the order she tries it: the place where he BEGAN the roll, and nothing else, if
+   * the roll takes him out of her line. TOWARD HER OR AWAY FROM HER (within rollLineDeg of the line) he stays in the line
+   * to that place, and the arrow would meet him however well he timed it: his roll would work to the sides only, and he
+   * cannot know that. So that shot goes past his side by the least that lets him go free: his body's half width, the
+   * arrow's and a hand, where the arrow MEETS him (nearer to her than the place if he comes at her, so the angle is wider).
+   * The side: away from an ally by her line, else the one he does not drift to; the other one if that lane is not free.
+   */
+  private rollAims(ctx: SimContext, bow: Vec3, roll: RollSeen): Vec3[] {
+    const D = distXZ(bow, roll.at);
+    if (D < 1e-6) return [roll.at];
+    const h = { x: (roll.at.x - bow.x) / D, z: (roll.at.z - bow.z) / D };
+    const along = roll.dir.x * h.x + roll.dir.z * h.z;
+    if (Math.abs(along) < Math.cos(deg(ARCHER_AI.rollLineDeg))) return [roll.at];
+    // (sideways is measured along (h.z, −h.x): side +1)
+    const across = roll.dir.x * h.z - roll.dir.z * h.x;
+    const now = this.lastKnown ?? roll.at;
+    const drifted = (now.x - roll.at.x) * h.z - (now.z - roll.at.z) * h.x;
+    // where the arrow meets him, from the bow: coming at her, he may run on after the roll; going away, no nearer than now
+    const left = this.shotT - roll.t + Math.max(0, ARCHER.drawTelegraph - this.shotT);
+    const onward = Math.max(MOVE.runSpeed, roll.pace);
+    let meet = D;
+    if (along < 0) for (let i = 0; i < 4; i++) meet = Math.max(0.1, D + along * rollRun(left + meet / ARCHER.arrowSpeed, onward));
+    else meet = Math.max(D, (now.x - bow.x) * h.x + (now.z - bow.z) * h.z);
+    const farthest = Math.abs(across) * rollRun(left + meet / ARCHER.arrowSpeed, onward);
+    let side = across > 0 ? -1 : 1;
+    let nearest: number = ARCHER_AI.rollAllyNear;
+    for (const b of this.friends(ctx, D + 2)) {
+      const x = (b.min.x + b.max.x) / 2 - bow.x;
+      const z = (b.min.z + b.max.z) / 2 - bow.z;
+      const q = x * h.z - z * h.x;
+      if (x * h.x + z * h.z <= 0 || Math.abs(q) >= nearest) continue;
+      nearest = Math.abs(q);
+      side = q > 0 ? -1 : 1;
+    }
+    return [side, -side].map((s) => {
+      // (to the side he drifts to the arrow must pass beyond the farthest he can get; on the other what he has drifted already counts)
+      const drift = s * across > 0 ? farthest : Math.min(0, s * drifted);
+      let dir = h;
+      for (let i = 0; i < 4; i++) {
+        const aside = Math.max(0, halfAcross(dir.z, dir.x) + ARCHER_AI.rollHand + drift);
+        const a = s * Math.asin(Math.min(aside / meet, Math.sin(deg(ARCHER_AI.rollAsideMaxDeg))));
+        dir = { x: h.x * Math.cos(a) + h.z * Math.sin(a), z: h.z * Math.cos(a) - h.x * Math.sin(a) };
+      }
+      return { x: bow.x + dir.x * D, y: roll.at.y, z: bow.z + dir.z * D };
+    });
+  }
+  /** The shot at the place he rolled from, down the first lane that is free of her allies and of solids (all the way: loose()
+   *  asks for that), or why there is none. */
+  private rollShot(ctx: SimContext, roll: RollSeen): { bow: Vec3; at: Vec3; shot: ArrowShot } | 'friendly' | 'blocked' {
+    const bow = this.bowAt(this.pos, yawToward(this.pos, roll.at));
+    let why: 'friendly' | 'blocked' = 'blocked';
+    for (const at of this.rollAims(ctx, bow, roll)) {
+      const shot = solveShot(bow, at);
+      if (this.friendOnPath(ctx, bow, shot)) why = 'friendly';
+      else if (shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0)) return { bow, at, shot };
+    }
+    return why;
+  }
+  /** Would this shot (an aim taken before she saw the roll) still meet him, whether he stops after the roll or runs on? */
+  private catchesRoll(bow: Vec3, shot: ArrowShot, roll: RollSeen): boolean {
+    const l = Math.hypot(shot.dir.x, shot.dir.z) || 1;
+    const px = shot.dir.z / l;
+    const pz = -shot.dir.x / l;
+    const off = (roll.at.x - bow.x) * px + (roll.at.z - bow.z) * pz;
+    const across = roll.dir.x * px + roll.dir.z * pz;
+    const t = this.shotT - roll.t + Math.max(0, ARCHER.drawTelegraph - this.shotT) + distXZ(bow, roll.at) / ARCHER.arrowSpeed;
+    const stops = off + across * rollRun(t, 0);
+    const runs = off + across * rollRun(t, Math.max(MOVE.runSpeed, roll.pace));
+    const free = halfAcross(px, pz) + ARCHER_AI.rollHand;
+    return Math.min(stops, runs) < free && Math.max(stops, runs) > -free;
+  }
+  /**
+   * HE ROLLED AFTER THE LOCK: the frozen aim is replaced, once a roll, on the step she perceives it. If the new lane is not
+   * free or its landing window is taken she keeps the old aim, unless that one would catch him in his roll. Then a taken
+   * window calls the draw off only for ANOTHER ARROW's sake (ARCHER.shotSpacing, as at the release); for a slash of the
+   * squad she looses: this arrow is meant to miss.
+   */
+  private reaim(ctx: SimContext, roll: RollSeen): boolean {
+    roll.taken = true;
+    const useless = this.catchesRoll(this.bow!, this.locked!, roll);
+    const r = this.rollShot(ctx, roll);
+    if (typeof r === 'string') {
+      if (useless) return this.callOffRoll(r);
+      this.rollStats.kept++;
+      return true;
+    }
+    const book = this.book!;
+    const win = this.arrowWindow(ctx.time + Math.max(0, ARCHER.drawTelegraph - this.shotT), dist3(r.bow, r.at), r.shot.flight);
+    if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand(win.from, win.to)) {
+      if (!useless) {
+        this.rollStats.kept++;
+        return true;
+      }
+      if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing)) return this.callOffRoll('spacing');
+    }
+    book.reserve(this.id, win.from, win.to);
+    this.land('draw', win.from, win.to);
+    this.locked = r.shot;
+    this.setAim(r.bow, r.at, r.shot);
+    this.rollStats.reaimed++;
+    return true;
+  }
+  private callOffRoll(why: 'friendly' | 'blocked' | 'spacing'): false {
+    this.rollStats.calledOff++;
+    this.abortShot(why);
+    if (why === 'friendly') this.nextPlan = 0; // (as at the lock: look for another lane at once)
+    return false;
   }
 
   /** Every living member of its own group, plus the nearest ≤ friendlyMax other living enemies within `reach` m. */
@@ -2443,6 +2622,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     this.arrowId = proj.id;
     this.arrowProj = proj;
+    this.roll = null;
     this.slotTurn = true; // (its turn runs on through the cooldown after this arrow)
     if (this.slotTo !== null) noteArrow(ctx.physics, proj as unknown as { alive(): boolean; isStuck?(): boolean }, this, this.slotTo); // (the arrow's claim: read from the world while it can hurt)
     this.arrowTo = this.landing ? this.landing.to : ctx.time;
@@ -2537,6 +2717,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.locked = null;
     this.aimDir = null;
     this.predicted = null;
+    this.roll = null;
   }
 
   // ---------------------------------------------------------------- the cornered jab
