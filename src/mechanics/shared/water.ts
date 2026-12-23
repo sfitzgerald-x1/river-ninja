@@ -86,7 +86,7 @@ export function tooDeep(phys: PhysicsWorld, x: number, y: number, z: number, wad
  *  where he stands the water may get on the way (an uneven bed is no deeper water), and the drop he goes down when his class names none. */
 const LOOK = { reach: 20, rays: 16, stride: 0.25, beyond: 1.5, uneven: 0.1, drop: 1.5 } as const;
 /** THE MOST ONE CALL DOES: this many strides (16 x 80). Each looks at the floor under his middle and, in water, under both his shoulders, and once for room
- *  and once for a hazard; every second one also asks the depth there and LOOK.beyond farther on: at most five looks at the floor a stride, taken
+ *  and once for each hazard; every second one also asks the depth there and LOOK.beyond farther on: at most five looks at the floor a stride, taken
  *  together. It ends at the first dry place, so a bank 5 m off costs about a quarter; only a `null` costs it all. */
 export const NEAREST_DRY_MOST = LOOK.rays * Math.round(LOOK.reach / LOOK.stride);
 const STRIDE_RISE = LOOK.stride * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
@@ -127,6 +127,8 @@ export interface BodySize {
  * LOOK.beyond m farther on (no hump in mid-river), clear of every hazard, and reached ON FOOT in a straight line: no ground steeper than it
  * walks, no drop deeper than `body.drop`, room for it all along, no hazard from its soles up, and never through deeper water than it stands in, under its
  * middle or either shoulder.
+ * HAZARDS are the two zone kinds that harm or take a body away: 'killVolume', never on the way, and 'deepWater', out of one he stands in but never into
+ * one. Everything else is the asker's `may`: a battle's edge, a boss's ward, and burning ground, which is no zone and comes and goes.
  * `may(x, z, fromX, fromZ)`: may it walk this leg (a battle's ground, a guard's box, a keep-out)? Asked of every stride. An asker with a hard edge
  * tests the whole LEG, one that looks at x / z alone can miss what is narrower than a stride. One who stands outside may come in, each way once.
  * A HINT, SAMPLED EVERY 0.25 m: whoever walks it keeps his own footing rules at every step.
@@ -140,10 +142,12 @@ export function nearestDry(phys: PhysicsWorld, from: Readonly<Vec3>, body: BodyS
   // (one who is outside already may come back in: on each way an edge is an edge from its first allowed stride on)
   const inside = !may || may(from.x, from.z, from.x, from.z);
   // every direction is walked outward at once, a stride at a time; one that is barred is left out from there on
-  const rays: { ux: number; uz: number; y: number; in: boolean; fall: number }[] = [];
+  const current = (x: number, y: number, z: number) => phys.inZone(boxAt(x, y - 0.05, y + body.height, z, body.radius), 'deepWater', true);
+  const swept = current(from.x, y0, from.z);
+  const rays: { ux: number; uz: number; y: number; in: boolean; fall: number; swept: boolean }[] = [];
   for (let k = 0; k < LOOK.rays; k++) {
     const a = (k * 2 * Math.PI) / LOOK.rays;
-    rays.push({ ux: Math.sin(a), uz: Math.cos(a), y: y0, in: inside, fall: 0 });
+    rays.push({ ux: Math.sin(a), uz: Math.cos(a), y: y0, in: inside, fall: 0, swept });
   }
   for (let n = 1; n * LOOK.stride <= LOOK.reach && rays.length; n++)
     for (let k = 0; k < rays.length; ) {
@@ -154,12 +158,15 @@ export function nearestDry(phys: PhysicsWorld, from: Readonly<Vec3>, body: BodyS
       // (what he goes down faster than he can walk, stride after stride: one drop)
       ray.fall = y !== null && ray.y - y > STRIDE_RISE ? ray.fall + ray.y - y : 0;
       const here = y !== null && (!may || may(x, z, x - ray.ux * LOOK.stride, z - ray.uz * LOOK.stride));
+      // (a current, a 'deepWater' zone: out of one he stands in, never into one)
+      const sweeps = y !== null && current(x, y, z);
       const sx = ray.uz * body.radius;
       const sz = -ray.ux * body.radius;
       if (
         y === null ||
         ray.fall > drop ||
         (ray.in && !here) ||
+        (sweeps && !ray.swept) ||
         riverOver(phys, x, y, z) > deepest ||
         riverBeside(phys, x + sx, y, z + sz) > deepest ||
         riverBeside(phys, x - sx, y, z - sz) > deepest
@@ -169,6 +176,7 @@ export function nearestDry(phys: PhysicsWorld, from: Readonly<Vec3>, body: BodyS
       }
       ray.y = y;
       ray.in = here;
+      ray.swept = sweeps;
       k++;
       if (n % 2 || tooDeep(phys, x, y + 0.05, z, wades)) continue; // (a place every 0.5 m is enough)
       const bx = x + ray.ux * LOOK.beyond;

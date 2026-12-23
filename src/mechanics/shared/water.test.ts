@@ -125,6 +125,17 @@ describe('what the search may not do', () => {
     const low = [-1, 1].map((s) => zone('killVolume', box3(-30, -1.8, s > 0 ? 3 : -3.2, 30, -1.45, s > 0 ? 3.2 : -3)));
     expect(nearestDry(river((_x, z) => bed(z), [], low), FROM, BODY)).toBeNull();
   });
+  it('not into a current on the way (a deepWater zone), out of one he stands in', () => {
+    // (a strip 30 cm wide before each bank, where the river itself is no deeper than where he stands)
+    const strips = (from: number, to: number) => [-1, 1].map((s) => zone('deepWater', box3(-30, -1.8, s > 0 ? from : -to, 30, 0.5, s > 0 ? to : -from)));
+    const phys = (zones: Zone[]) => river((_x, z) => bed(z), [], zones);
+    expect(nearestDry(plain, FROM, BODY)).not.toBeNull();
+    expect(nearestDry(phys(strips(3.3, 3.6)), FROM, BODY)).toBeNull();
+    // (he stands in one: out of it, but not through the next)
+    const his = zone('deepWater', box3(-30, -1.8, -2, 30, 0.5, 2));
+    expect(nearestDry(phys([his]), FROM, BODY)).not.toBeNull();
+    expect(nearestDry(phys([his, ...strips(3.3, 3.6)]), FROM, BODY)).toBeNull();
+  });
   it('not down a cliff: 5 m is none, 1 m is a way', () => {
     const edge = (drop: number) => river((_x, z) => (Math.abs(z) < 2.99 ? -1.8 : -1.8 - drop), [], [], 5.5);
     expect(nearestDry(edge(5), FROM, BODY)).toBeNull();
