@@ -7,9 +7,10 @@ import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
-import type { Vec3 } from '../core/math';
+import type { Vec2, Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
+import { AttackSwing, swingTarget } from './attackSwing';
 import { Input, emptyInput } from '../core/input';
 import { BarredGates } from '../core/barredGates';
 import { GateController } from '../core/gates';
@@ -44,12 +45,14 @@ import { Finds } from './finds';
 import { ThresholdHeal } from './threshold';
 import { GateKeepers, sealsOf, sealSpeaks } from './gateKeepers';
 import { BossPowers } from './bossPowers';
+import { DoorScreens } from './doorScreens';
 import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
+import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
+import { newRunCard } from './newRunCard';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -170,6 +173,8 @@ const gates = new GateController(sim, {
   },
 });
 barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid list
+// while the leaves shut they are not solid yet: the lens takes them as shut all the same, and glides in
+const doorScreens = new DoorScreens(sim.events, level.forts);
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -503,7 +508,7 @@ function buildSave(): RunSave {
     ...(keepers.reachedIds().length ? { reached: keepers.reachedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
-    edition: currentEdition(editions),
+    edition: editionToSave(saved, editions),
     ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
     ...finds.saved(), // (as they are now, not as at the save point)
   };
@@ -673,11 +678,13 @@ newRunBtn.innerHTML =
   '<span class="rn-newrun-seal" aria-hidden="true">新</span><span class="rn-newrun-label">New run</span>' +
   '<span class="rn-newrun-note" aria-hidden="true">forget this run</span>';
 newRunBtn.hidden = true;
-newRunBtn.addEventListener('click', () => {
+document.body.appendChild(newRunBtn);
+// It asks first (newRunCard.ts): one press used to forget the run at once.
+const newRunQuestion = newRunCard(document, newRunBtn, () => {
   store.clear(); // closed: the reload's pagehide must not write this run back
   location.reload();
 });
-document.body.appendChild(newRunBtn);
+newRunBtn.addEventListener('click', (e) => newRunQuestion.ask(e.detail === 0)); // (no `detail`: Enter or Space, not a pointer)
 
 // More games (pause screen, user: "I want to have a link back to my site's play directory here - can we add a 'More
 // games' button on the top left or right which maps to: https://play.scottfitzgerald.ai/"). Same tab: the run is saved
@@ -762,9 +769,33 @@ if (!hud) pocOverlay('River Ninja — integrated build', [
 // Camera follow: over-the-shoulder chase that swings in behind the player while he runs forward-ish and the mouse
 // has been idle (always when the mouse is not captured), so you see where you are going without fighting the mouse.
 // It never chases sideways / backward runs (that would spiral camera-relative movement).
-function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
+// An attack on an enemy he is not looking at turns the camera toward him first (attackSwing.ts); `?swing=0` leaves it out.
+const swing = params.get('swing') === '0' ? null : new AttackSwing();
+/** His keys as read in the current step, before any steering, and the camera's yaw in it: what a swing that starts there keeps. */
+let keysNow: Vec2 = { x: 0, y: 0 };
+let yawNow = 0;
+sim.events.on('attackTurn', (e) => swing?.start(e.targetId, sim.time, keysNow, yawNow));
+sim.events.on('swipe', (e) => { if (e.ownerId === player.id) swing?.stroke(sim.time); });
+// a death or a return puts him elsewhere: nothing of a swing goes on there
+sim.events.on('playerDied', () => swing?.stop());
+sim.events.on('playerReturned', () => swing?.stop());
+sim.events.on('playerRespawn', () => swing?.stop());
+/** Where the swing's enemy stands, while he lives and can be seen: the camera never turns toward a wall. */
+const enemyAt = (id: number): Vec3 | null => swingTarget(sim.actors, sim.physics, player, id);
+/** Combat reads the stick to choose the stroke, so only his own running is steered. */
+const RUNNING = new Set<string>(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sneak']);
+const PARKOUR = new Set<string>(['wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim']);
+/** On his feet, or in the air no higher than a double jump over the ground below: the camera may turn for him. */
+const mayTurn = (pv: CharacterView): boolean => !PARKOUR.has(pv.anim) && sim.physics.groundHeight(pv.pos.x, pv.pos.z, pv.pos.y + 0.1).y > pv.pos.y - 4;
+function followYaw(pv: CharacterView, dt: number): { yaw: number; weight: number } | null {
   const p = sim.player;
-  if (!p || paused) return null;
+  if (!p || !p.alive() || paused) {
+    swing?.stop(); // (nothing goes on after a pause or a death)
+    return null;
+  }
+  const turned = swing?.frame(dt, cam.yaw, p.pos, enemyAt, input.lastLookAt, () => mayTurn(pv)) ?? null;
+  if (turned !== null) return { yaw: turned, weight: 1e9 };
+  if (swing?.active) return null;
   const speed = Math.hypot(p.vel.x, p.vel.z);
   if (speed < 2) return null;
   const heading = yawOf({ x: p.vel.x, y: 0, z: p.vel.z });
@@ -787,7 +818,7 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause) { // guarded: no sheet over the start, the fall, the respawn swipe
+    if (i.pressed.pause && !newRunQuestion.open) { // guarded: no sheet over the start, the fall, the respawn swipe; New run's question keeps its keys
       pauseCtl.key();
       paused = pauseCtl.paused;
     }
@@ -807,6 +838,13 @@ const loop = new Loop({
     // gameplay or scoring may advance before the player steps out of the ink swipe (playerSpawn('start') starts the
     // run clock). Without this an enemy could act — even kill — during a slow load.
     if (awaitingStart) return;
+    keysNow = i.move;
+    yawNow = i.cameraYaw;
+    if (swing?.holding) { // (the keys he holds through a swing keep his direction)
+      const k = i.pressed;
+      const use = k.dodge || k.ability1 || k.ability2 || k.ability3 || k.throw ? 'end' : k.attack || k.heavy || !RUNNING.has(player.view().anim) ? 'busy' : 'run';
+      i.move = swing.steer(i.move, i.cameraYaw, dt, use);
+    }
     let si = i;
     if (spawnT > 0 || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
@@ -859,7 +897,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), passes: lensPasses, headroom: lensHeadroom });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom, screens: doorScreens.screens() });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
@@ -889,10 +927,15 @@ const loop = new Loop({
     ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch.active);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
+    if (!showNewRun) newRunQuestion.dismiss(); // its question does not outlive the pause sheet
     if (showNewRun) {
-      // Centred in the gap the pause sheet leaves for it. Whole px, so the strings compare equal: written only on change.
-      const top = `${Math.round(pauseLayout(stage.width, stage.height, touch.active, hv.secrets).newRunY)}px`;
+      // Where the pause sheet leaves room for it: centred in its gap with keys; on a phone under the title's row, or
+      // with the phone on its side under the powers in the left column.
+      // Whole px, so the strings compare equal: written only on change.
+      const place = pauseLayout(stage.width, stage.height, touch.active, hv.secrets);
+      const top = `${Math.round(place.newRunY)}px`, left = `${Math.round(place.newRunX)}px`;
       if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
+      if (newRunBtn.style.left !== left) newRunBtn.style.left = left;
     }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
