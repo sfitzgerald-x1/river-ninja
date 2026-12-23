@@ -16,6 +16,7 @@ import { ABILITY, COMBAT, HEAVY, STEALTH } from '../../../mechanics/shared/tunin
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildAscent } from '../../ascent/build';
 import { buildJourney } from '../../ascent/journey';
+import { GATEKEEPERS } from '../gatekeepers';
 import { STRETCH_OF } from '../../stretch';
 import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS, WAITERS } from './garrison';
 import { FORECOURT } from './forecourt';
@@ -74,7 +75,11 @@ describe("the palace fortress's garrison (seed 1)", () => {
     placeGarrison(low);
     placeGarrison(bare);
     const byHand = new Map(low.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522).map((e) => [e.id, raised(e, up)]));
-    expect(L.spawns.enemies, 'the build posts the same garrison').toEqual(bare.spawns.enemies.map((e) => byHand.get(e.id) ?? e));
+    // (the four gatekeepers at the stables join a level last, after the lift: in the build behind the palace's, on the level posted by hand before them. So they are
+    // compared by themselves, and everybody else in the list's own order)
+    const four = (es: EnemySpawn[]) => es.filter((e) => e.groupId === GATEKEEPERS.group), rest = (es: EnemySpawn[]) => es.filter((e) => e.groupId !== GATEKEEPERS.group);
+    expect(rest(L.spawns.enemies), 'the build posts the same garrison').toEqual(rest(bare.spawns.enemies).map((e) => byHand.get(e.id) ?? e));
+    expect(four(L.spawns.enemies), 'the four gatekeepers are the same').toEqual(four(bare.spawns.enemies));
     expect(ours.length).toBe(48);
     expect(count).toEqual({ blade: 31, heavy: 5, archer: 3, phantom: 9 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
