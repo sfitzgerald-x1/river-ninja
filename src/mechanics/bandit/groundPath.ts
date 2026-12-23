@@ -28,7 +28,11 @@ export const GRID = {
   cell: 1.5, // m
   bodyMul: 0.95, // × the body radius a cell must hold (his straight-line check uses the same)
   maxRise: 0.9, // m between neighbouring cells (a 31° slope over 1.5 m; a riser taller than this is a wall)
+  // …and for the gentle planners (the camp bandits') up to this much where a STAIR lies between them, every step of it one his feet take: a
+  // 1.5 m cell may hold four or five risers, and which ones it catches hangs on where the stair stands on the grid
+  stairRise: 1.6,
   deckAbove: 4.5, // m: a solid top this far above the terrain is a floor (a bridge deck, a camp platform)
+  deckHigh: 8, // m: …for the planner of one who goes up to, or home from, a floor higher than that (a watchtower's roof over its platform)
   maxNodes: 30000, // A* expansions per query (a LIMIT beyond: no proof)
   margin: 25, // m the search window first extends beyond the two ends
   maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
@@ -198,10 +202,12 @@ export class GroundPlanner {
     private readonly maxDrop: number,
     /** Water deeper than this over a cell's floor is no way (Infinity: any river the hazards allow). */
     private readonly maxWade: number = Infinity,
+    /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
+    private readonly deck: number = GRID.deckAbove,
   ) {
     let byShape = stores.get(phys);
     if (!byShape) stores.set(phys, (byShape = new Map()));
-    const k = `${radius}:${height}:${maxDrop}:${maxWade}`;
+    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}`;
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys)));
     this.store = st;
@@ -306,7 +312,7 @@ export class GroundPlanner {
         const x = cx + ox;
         const z = cz + oz;
         const t = this.phys.terrainHeight(x, z);
-        const g = this.phys.groundHeight(x, z, t + (high ? GRID.deckAbove : MOVE.stepHeight + 0.05));
+        const g = this.phys.groundHeight(x, z, t + (high ? this.deck : MOVE.stepHeight + 0.05));
         const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
         if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
         const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
@@ -320,7 +326,7 @@ export class GroundPlanner {
         if (ok && !high && wet > 0) {
           // a wadeable river bed with a DECK over it (a bridge): the deck is the floor — the bed under a bridge is not
           // where a route crossing the river runs (it would see the deck's ends as 3 m drops and never cross it)
-          const d = this.phys.groundHeight(x, z, t + GRID.deckAbove);
+          const d = this.phys.groundHeight(x, z, t + this.deck);
           if (d.solid && Number.isFinite(d.y) && d.y > y + MOVE.stepHeight + 0.05) {
             const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
             if (this.phys.isFree(top) && !hazardFor(this.phys, { x, y: d.y, z }, r, this.height)) {
@@ -395,6 +401,7 @@ export class GroundPlanner {
   private step(a: Cell, b: Cell): boolean {
     if (!b.ok) return false;
     const dy = b.y - a.y;
+    if (this.gentle && Math.abs(dy) > GRID.maxRise && Math.abs(dy) <= GRID.stairRise && (a.top || b.top) && (dy > 0 ? this.climbs(a, b) : this.climbs(b, a))) return true;
     // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
@@ -756,8 +763,8 @@ function newSearch(from: Vec3, gi: number, gj: number, goalDy: number): Search {
 }
 
 /** A planner for questions that can wait a few steps for their answer (a camp bandit's way up, or home). */
-export function gentlePlanner(phys: PhysicsWorld, radius: number, height: number, maxDrop: number): GroundPlanner {
-  const p = new GroundPlanner(phys, radius, height, maxDrop);
+export function gentlePlanner(phys: PhysicsWorld, radius: number, height: number, maxDrop: number, high = false): GroundPlanner {
+  const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, high ? GRID.deckHigh : GRID.deckAbove);
   p.gentle = true;
   return p;
 }
