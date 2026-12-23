@@ -827,6 +827,32 @@ export class PhysicsWorld {
     c.walls.push({ normal, solid: last });
   }
 
+  /**
+   * A push out of a round stem, from where the step began to where the body stands now: is the WHOLE way clear? (Sol: from deep inside a thick
+   * trunk it came out beyond a thin ward it never touched.) Up to its own width the place it ends at says so by itself: nothing fits between
+   * two free places nearer than that. Farther, nothing but the stem and what it was in already may stand in the box round the whole way, and
+   * it crosses no such solid's middle.
+   */
+  private clearRound(body: Body, x0: number, z0: number, stem: Solid): boolean {
+    const { x, z } = body.pos;
+    if (hypot2(x - x0, z - z0) <= 2 * body.radius) return true;
+    body.pos.x = x0;
+    body.pos.z = z0;
+    const inside = this.around(body);
+    const over = inside.some((s) => this.crosses(body, 'x', x, s) || this.crosses(body, 'z', z, s));
+    const r = fillBodyBox(this.bFree, body, body.pos.y);
+    body.pos.x = x;
+    body.pos.z = z;
+    if (over) return false;
+    r.min.x = Math.min(x0, x) - body.radius + EPS;
+    r.max.x = Math.max(x0, x) + body.radius - EPS;
+    r.min.z = Math.min(z0, z) - body.radius + EPS;
+    r.max.z = Math.max(z0, z) + body.radius - EPS;
+    r.min.y += EPS;
+    r.max.y -= EPS;
+    return this.querySolids(r).every((s) => s === stem || inside.includes(s));
+  }
+
   /** Would the body cross the middle of `s` on its way to `to` along `ax`, or end ON it (from there either side would be its own: Sol)? Not one
    *  that stands on it already. */
   private crosses(body: Body, ax: 'x' | 'z', to: number, s: Solid): boolean {
@@ -1003,7 +1029,7 @@ export class PhysicsWorld {
           const push = r - dist + EPS;
           body.pos.x += nx * push;
           body.pos.z += nz * push;
-          if (this.anyAbove(fillBodyBox(this.bPush, body, body.pos.y), body.pos.y + EPS)) {
+          if (this.anyAbove(fillBodyBox(this.bPush, body, body.pos.y), body.pos.y + EPS) || !this.clearRound(body, ax === 'x' ? ox - d : ox, ax === 'z' ? oz - d : oz, hit)) {
             body.pos.x = ox;
             body.pos.z = oz;
           } else {

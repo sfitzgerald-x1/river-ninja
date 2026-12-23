@@ -372,6 +372,20 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
     const w = world(0, [S(1, -2, -1, -5, 0.348, 4, 6), S(2, -1, -1, -4, 2.4, 4, 5)]), b = body(0, 0);
     for (let k = 0; k < 30; k++) { Object.assign(b.vel, { x: 0, y: -1, z: 0 }); w.moveAndCollide(b, DT, { wasGrounded: true }); expect(b.pos.x, `step ${k}`).toBeLessThan(0.7); }
   });
+  it('deep in a thick round trunk, a thin ward beyond it that he never touched: not pushed through it (Sol); without the ward he is pushed out', () => {
+    const trunk: Solid = { ...S(1, -1.2, -1, -1.2, 1.2, 4, 1.2), shape: 'cylinder' };
+    for (const ward of [true, false]) {
+      const w = world(0, [trunk]);
+      if (ward) w.setDynamicSolids([{ ...S(2, 0.82, -1, -2, 0.88, 4, 2), tag: 'ward' }]);
+      const b = body(0.4, 0);
+      for (let k = 0; k < 30; k++) {
+        Object.assign(b.vel, { x: 3, y: -1, z: 0 });
+        w.moveAndCollide(b, DT, { wasGrounded: true });
+        if (ward) expect(b.pos.x, `step ${k}`).toBeLessThan(0.82);
+      }
+      if (!ward) expect(b.pos.x).toBeGreaterThan(1.5);
+    }
+  });
   it('a thin ward he never touched, just past the near face of the gate he is in: not pushed through it (Sol)', () => {
     const w = world(0, []);
     w.setDynamicSolids([{ ...S(1, -2, -1, -3, 1, 4, 3), tag: 'gate' }, { ...S(2, 0.41, -1, -4, 0.51, 4, 4), tag: 'ward' }]);
