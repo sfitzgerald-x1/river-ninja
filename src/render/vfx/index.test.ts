@@ -424,6 +424,12 @@ describe('combat variety', () => {
     }
     expect(sample).toHaveBeenCalledTimes(calls); vfx.update(0.1, [], 1.62); expect(flamesOf(vfx)).toHaveLength(0); expect(stamps.count).toBe(0);
   });
+  it('a battle starts over: one swipe of ink over each post, none elsewhere, gone in 0.6 s, and nothing laid on the ground', () => {
+    const { vfx, bus, stamps, scene } = harness(), m = new T.Matrix4(), posts = [v3(-9, 0, -20), v3(0, 0, -20), v3(9, 0, -20)], near = () => { const n = [0, 0, 0, 0]; for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); const e = m.elements, off = posts.map(q => Math.hypot(e[12] - q.x, e[13] - q.y - 1, e[14] - q.z)), least = Math.min(...off); n[least < 4 ? off.indexOf(least) : 3]++; } return n; };
+    vfx.update(0, [], 1); expect(near()).toEqual([0, 0, 0, 0]); bus.emit('battleReset', { groupId: 7, posts } as GameEvents['battleReset']); let seen = 0;
+    for (let t = 1.02; t < 1.55; t += 0.05) { vfx.update(0.05, [], t); const n = near(); expect(n[3]).toBe(0); expect(n[0]).toBeGreaterThan(1); expect(n[1]).toBe(n[0]); expect(n[2]).toBe(n[0]); expect((scene.getObjectByName('Ink decals') as T.InstancedMesh).count).toBe(0); seen++; } expect(seen).toBeGreaterThan(9);
+    vfx.update(0.1, [], 1.75); vfx.update(0.1, [], 1.85); expect(near()).toEqual([0, 0, 0, 0]);
+  });
   it('a ring does not burn behind a wall until it has closed inside it, from the mechanics’ reach', () => {
     const { vfx, bus } = harness(), reach = Array.from({ length: 96 }, (_, i) => (i < 12 ? 3 : 8)); // (a wall 3 m out across its first eighth, 0°–45°, +X towards +Z)
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, dangerStart: 0, reach });

@@ -1,11 +1,11 @@
-// The well after a mini-boss's fight (the user: "There should be a well that you drink from to get the pip, and it needs to grab
-// your attention after finishing the boss battle"). World Art draws the well; this is its light. Which well burns, and since when: wells.ts.
+// The well of a battle for a heart (the user: "There should be a well that you drink from to get the pip, and it needs to grab
+// your attention"). World Art draws the well; this is its light. Which well burns, and since when: wells.ts.
 //  - from `litAt` (the water is uncovered) the water glows, a soft light rises off it, and the place's own falling leaves (petals,
 //    maple, plum blossom in the snow) circle up round the roof, so it is seen from anywhere in the clearing;
 //  - at `drunkAt` the light runs from the water into him and goes out, the leaves let go.
 // Pearl white with rose, the colour of the heart he gets: red, amber and orange warn, violet, blue and jade are enemies' or the
 // shrines', gold is a boss's reward. Nothing of it lies on the ground, where the warnings are. Everything is drawn flat and without
-// depth, so the ink pass does not outline it; one well costs five draw calls, nothing per frame but uniforms.
+// depth, so the ink pass does not outline it; one well in the picture costs five draw calls, one out of it none.
 import * as T from 'three';
 import type { Vec3 } from '../../core/math';
 
@@ -94,15 +94,18 @@ export class PipWellLight {
   constructor(scene: T.Scene, fall: Fall) {
     if (fall === 'snow') { this.u.pearl.value = blush; this.u.rose.value = berry; this.gain = SNOWY; }
     const make = (g: T.BufferGeometry, vertexShader: string, fragmentShader: string, more: Record<string, T.IUniform> = {}, order = 6) => {
-      const m = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader, fragmentShader, uniforms: { ...this.u, ...more } })); m.frustumCulled = false; m.renderOrder = order; this.root.add(m); return m;
+      const m = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader, fragmentShader, uniforms: { ...this.u, ...more } })); m.renderOrder = order; this.root.add(m); return m;
     };
+    // What their shaders move they are not where their corners say: each has a ball round everything it ever draws, so that a well out of the picture
+    // costs nothing.
+    const within = (m: T.Mesh, y: number, r: number) => { m.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, y, 0), r); return m; };
     const many = (n: number, salt: number) => { const g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.getAttribute('position')); g.instanceCount = n;
       const s = new Float32Array(4 * n); for (let i = 0; i < s.length; i++) { const x = Math.sin((i + 1) * 12.9898 + salt) * 43758.5453; s[i] = x - Math.floor(x); } g.setAttribute('seed', new T.InstancedBufferAttribute(s, 4)); return g; };
-    const bottom = WELL.water + 0.02, halo = make(new T.PlaneGeometry(1, 1), HALO_V, HALO, { size: { value: new T.Vector2(8.4, 11) } }, 5); halo.position.y = 3.2;
+    const bottom = WELL.water + 0.02, halo = make(new T.PlaneGeometry(1, 1), HALO_V, HALO, { size: { value: new T.Vector2(8.4, 11) } }, 5); halo.position.y = 3.2; within(halo, 0, Math.hypot(8.4, 11) / 2);
     const shaft = make(new T.CylinderGeometry(1.5, WELL.inner * 0.94, TOP - bottom, 40, 1, true), SHAFT_V, SHAFT); shaft.position.y = (TOP + bottom) / 2;
     const pool = make(new T.CircleGeometry(WELL.inner - 0.015, 40).rotateX(-Math.PI / 2), PLAIN_V, POOL); pool.position.y = bottom;
-    make(many(LEAVES, 1.7), LEAF_V, LEAF, this.leaf, 7); this.light = [halo, shaft, pool, make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7)];
-    this.drops = make(many(DROPS, 9.3), BEAD_V, BEAD, { ...this.running, glow: { value: 1 } }, 8);
+    within(make(many(LEAVES, 1.7), LEAF_V, LEAF, this.leaf, 7), 3.4, 9.4); this.light = [halo, shaft, pool, within(make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7), 3.4, 3.3)];
+    this.drops = within(make(many(DROPS, 9.3), BEAD_V, BEAD, { ...this.running, glow: { value: 1 } }, 8), WELL.water, 3);
     const [one, two, rim, big, shape] = FALLS[fall]; this.leaf.one.value.copy(one); this.leaf.two.value.copy(two); this.leaf.rim.value.copy(rim); this.leaf.big.value = big; this.leaf.shape.value = shape;
     this.root.name = 'Pip well light'; this.root.visible = false; scene.add(this.root);
   }
@@ -115,6 +118,7 @@ export class PipWellLight {
     this.u.time.value = time; this.u.glow.value = (soft(lit / RISE) + swell) * out * this.gain; for (const m of this.light) m.visible = out > 0;
     this.leaf.gather.value = Math.min(1, lit / GATHER); this.leaf.letgo.value = drunk < 0 ? 0 : Math.min(1, drunk / SCATTER);
     this.drops.visible = drunk >= 0 && drunk < DRINK; this.running.drink.value = Math.max(0, drunk); if (chest) this.running.to.value.set(chest.x - well.pos.x, chest.y - well.pos.y, chest.z - well.pos.z);
+    if (this.drops.visible) { const to = this.running.to.value, b = this.drops.geometry.boundingSphere!; b.center.set(to.x / 2, (to.y + WELL.water) / 2, to.z / 2); b.radius = Math.hypot(to.x, to.y - WELL.water, to.z) / 2 + 2.2; } // (from the water to him, wherever he is, and its bow over both)
   }
   dispose() { this.root.removeFromParent(); this.root.traverse(o => { if (o instanceof T.Mesh) { o.geometry.dispose(); (o.material as T.Material).dispose(); } }); }
 }

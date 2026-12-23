@@ -10,13 +10,14 @@ import { PLAYER } from '../mechanics/shared/tuning';
 
 /** A canvas recording its text and the pip sockets (ink rects at the sockets' 0.81 alpha) in the bar's own space. */
 function paper() {
-  const texts: string[] = [], sockets: { x: number; w: number }[] = [];
+  const texts: string[] = [], sockets: { x: number; w: number }[] = [], full: { x: number; w: number }[] = [];
   const state = { globalAlpha: 1, fillStyle: '' as unknown, strokeStyle: '' as unknown };
   const c = new Proxy(state as Record<string, unknown>, {
     get(t, k) {
       if (k === 'fillText') return (s: string) => texts.push(s);
       if (k === 'fillRect') return (x: number, y: number, w: number) => {
         if (t.fillStyle === P.ink && Math.abs((t.globalAlpha as number) - 0.81) < 1e-6 && y === -6) sockets.push({ x, w });
+        if (t.fillStyle === P.scarfRed && t.globalAlpha === 1 && y === -5) full.push({ x, w });
       };
       if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
       if (k === 'measureText') return () => ({ width: 100 });
@@ -24,7 +25,7 @@ function paper() {
     },
     set(t, k, v) { t[k as string] = v; return true; },
   }) as unknown as CanvasRenderingContext2D;
-  return { c, texts, sockets };
+  return { c, texts, sockets, full };
 }
 /** `unique`: the game's unique kill count this frame (`HudView.run.uniqueKills`). */
 const view = (hp: number, maxHp: number, unique?: number): HudView => ({ hp, maxHp, shuriken: 3, shurikenMax: 5, charge: 0,
@@ -43,16 +44,30 @@ const up = (maxHp: number, kills: number, nextAt: number | null, gained: boolean
 const progressLabel = (texts: string[]) => texts.find(s => / \/ /.test(s));
 
 describe('kill-earned heart pips', () => {
-  it('lays out 4 to 7 pips, 24 px each up to five and narrower past it, never wider than a small bar', () => {
+  it('lays out 4 to 8 pips, 24 px each up to five and narrower past it, never wider than a small bar', () => {
     expect(pipLayout(4)).toEqual({ slots: 4, w: 24 });
     expect(pipLayout(5)).toEqual({ slots: 5, w: 24 });
-    for (const n of [6, 7]) { const l = pipLayout(n); expect(l.slots).toBe(n); expect(l.slots * l.w).toBeLessThanOrEqual(PIP_ROW + 1e-9); }
+    expect(pipLayout(6)).toEqual({ slots: 6, w: PIP_ROW / 6 });
+    expect(pipLayout(7)).toEqual({ slots: 7, w: PIP_ROW / 7 });
+    expect(pipLayout(8)).toEqual({ slots: 8, w: 17 });
+    expect(pipLayout(9)).toEqual({ slots: 8, w: 17 }); // never more than every well gives
+    for (const n of [6, 7, 8]) { const l = pipLayout(n); expect(l.slots).toBe(n); expect(l.slots * l.w).toBeLessThanOrEqual(PIP_ROW + 1e-9); }
     const { frame } = rig();
-    for (const n of [4, 5, 6, 7]) {
+    for (const n of [4, 5, 6, 7, 8]) {
       const s = frame(n, n).sockets;
       expect(s).toHaveLength(n);
       expect(Math.max(...s.map(q => q.x + q.w))).toBeLessThanOrEqual(PIP_ROW);
     }
+  });
+
+  it('eight hearts: one less is exactly one whole heart less, the last; a heal of one fills just that one', () => {
+    const { frame, bus, hud } = rig(), all = frame(8, 8).full, seven = frame(7, 8).full; expect(all).toHaveLength(8); expect(seven).toEqual(all.slice(0, 7)); for (let hp = 4; hp <= 8; hp++) expect(frame(hp, 8).full, `${hp} of 8`).toEqual(all.slice(0, hp));
+    frame(7, 8); bus.emit('heal', { amount: 1, source: 'well' } as GameEvents['heal']); const r = (hud as unknown as { rewards: { healFrom: number; healTo: number } }).rewards; expect([r.healFrom, r.healTo]).toEqual([7, 7]);
+  });
+  it('the eighth heart blooms in the last slot', () => {
+    const h = new Hearts();
+    h.up({ maxHp: 8, kills: 0, nextAt: null, prevAt: 0, gained: true });
+    expect(h.blooming()).toBe(7);
   });
 
   it('a pip earned shows its line for about 2.5 s; a respawn or restore (not gained) shows none', () => {

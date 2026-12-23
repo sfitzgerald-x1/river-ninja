@@ -25,15 +25,15 @@ function rig() {
   const rigged = { measured: 0 };
   const hud = new InkHud('test.keepers'), bus = new EventBus<GameEvents>(); hud.attach(bus);
   const show = (k: Keepers | null | undefined, eye = view(), dt = 0.3, o: Partial<HudView> = {}, w = W, h = H) => {
-    const rows: { t: string; x: number; y: number; end: number; size: number }[] = [], words: string[] = [], discs: { x: number; y: number; r: number }[] = [], tips: { x: number; y: number; own: number }[] = []; let m = new DOMMatrixLike(), stack: DOMMatrixLike[] = [], fill = '', path: { x: number; y: number }[] = [], arc: { x: number; y: number; r: number } | undefined;
+    const rows: { t: string; x: number; y: number; end: number; size: number }[] = [], words: string[] = [], discs: { x: number; y: number; r: number }[] = [], tips: { x: number; y: number; own: number }[] = []; const reds: { from: number; long: number; y: number }[] = []; let m = new DOMMatrixLike(), stack: DOMMatrixLike[] = [], fill = '', path: { x: number; y: number }[] = [], arc: { x: number; y: number; r: number } | undefined;
     const own: Record<string, unknown> = { save: () => stack.push(m.copy()), restore: () => { m = stack.pop() ?? m; }, translate: (x: number, y: number) => m.move(x, y), scale: (x: number, y: number) => m.grow(x, y), rotate: (a: number) => m.turn(a), transform: () => {}, beginPath: () => { path = []; arc = undefined; },
       moveTo: (x: number, y: number) => path.push(m.at(x, y)), lineTo: (x: number, y: number) => path.push(m.at(x, y)), arc: (x: number, y: number, r: number) => { arc = { ...m.at(x, y), r: r * Math.hypot(m.a, m.b) }; },
-      fill: () => { if (fill !== P.scarfRed) return; if (arc) discs.push(arc); else if (path.length === 3) tips.push({ ...path[1], own: discs.length }); }, fillText: (t: string, x = 0, y = 0) => { words.push(t); const a = m.at(x, y), b = m.at(x + 10.6 * t.length, y); rows.push({ t, x: a.x, y: a.y, end: b.x, size: 23 * Math.hypot(m.a, m.b) }); }, measureText: (t: string) => { if (/gate|Defeat|^\d+ left/.test(t)) rigged.measured++; return { width: 10.6 * t.length }; } };
+      fill: () => { if (fill !== P.scarfRed) return; if (arc) discs.push(arc); else if (path.length === 3) tips.push({ ...path[1], own: discs.length }); else if (path.length > 20) { const xs = path.map(q => q.x), ys = path.map(q => q.y); reds.push({ from: xs[0], long: Math.max(...xs) - Math.min(...xs), y: (Math.max(...ys) + Math.min(...ys)) / 2 }); } }, fillText: (t: string, x = 0, y = 0) => { words.push(t); const a = m.at(x, y), b = m.at(x + 10.6 * t.length, y); rows.push({ t, x: a.x, y: a.y, end: b.x, size: 23 * Math.hypot(m.a, m.b) }); }, measureText: (t: string) => { if (/gate|Defeat|^\d+ left/.test(t)) rigged.measured++; return { width: 10.6 * t.length }; } };
     const c = new Proxy(own, { get: (t, q) => (q in t ? t[q as string] : /^create/.test(String(q)) ? () => ({ addColorStop() {} }) : () => {}), set: (_t, q, x) => { if (q === 'fillStyle') fill = x; return true; } }) as unknown as CanvasRenderingContext2D;
     const v = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player: { id: 1, kind: 'player', pos: eye.me, vel: v3(), anim: 'idle', hp: 4, grounded: true }, ...(k === undefined ? {} : { keepers: k }), ...o } as unknown as HudView;
     hud.update(dt, v); hud.draw(c, w, h, 0, eye.project);
     // (each pointed seal: its tip, then its own disc)
-    return { rows: rows.filter(q => /gate|Defeat|^\d+ left|well|drink|hunts|guard/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
+    const said = rows.filter(q => /well|drink/.test(q.t)); return { /** how far the red stroke under the well's line has been pulled (px) */ stroke: Math.max(0, ...reds.filter(q => said.length && q.y > said.at(-1)!.y && q.y < said.at(-1)!.y + 26 && q.from > said[0].x - 12 && q.from < said[0].x + 160).map(q => q.long)), rows: rows.filter(q => /gate|Defeat|^\d+ left|well|drink|hunts|guard/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
   };
   return { show, bus, hud, rigged };
 }
@@ -59,6 +59,10 @@ describe('beside the well of a battle for a heart', () => {
   });
   it('from one to the next: hunted, then open again, then gone', () => {
     const { show } = rig(); expect(show(well({ kind: 'wellOpen', drinking: 0.6 })).rows.map(q => q.t)).toEqual(['Hold V to drink']); expect(show(well({ kind: 'wellHunted' }), view(), 1 / 60).rows.map(q => q.t).join(' ')).toBe('You cannot drink while an enemy hunts you'); expect(show(well({ kind: 'wellOpen', drinking: 0 }), view(), 1 / 60).rows.map(q => q.t)).toEqual(['Hold V to drink']); expect(show(null).rows).toHaveLength(0);
+  });
+  it('the red stroke under it fills while he drinks, up to the whole line, and is empty as soon as that is broken off', () => {
+    const { show } = rig(), pulled = (drinking: number) => show(well({ kind: 'wellOpen', drinking }), view(), 1 / 60).stroke; show(well({ kind: 'wellOpen', drinking: 0 })); expect(pulled(0)).toBe(0); const all = pulled(1); expect(all).toBeGreaterThan(100);
+    let was = 0; for (let k = 1; k <= 10; k++) { const n = pulled(k / 10); expect(n).toBeGreaterThan(was); expect(n / all).toBeCloseTo(k / 10, 1); was = n; } expect(pulled(0)).toBe(0);
   });
   it('drinking does not lay the line out anew on every frame', () => { const { show, rigged } = rig(); show(well({ kind: 'wellOpen', drinking: 0 })); const n = rigged.measured; for (let i = 0; i <= 60; i++) show(well({ kind: 'wellOpen', drinking: i / 60 }), view(), 1 / 60); expect(rigged.measured).toBe(n); });
 });
