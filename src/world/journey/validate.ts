@@ -11,6 +11,7 @@ import { Heightfield } from '../../core/terrain';
 import { KIT_PHASE, legBudgetProblems, LEG_BUDGET } from '../relief';
 import { dzOf, STRETCH_OF } from '../stretch';
 import { chainArc, chainAt, chainOf, shrineSpotProblem, type ChainPt } from '../shrines';
+import { joinsProblems } from './joins';
 import { HOUSE } from './kit';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -787,6 +788,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (painted < iceCells) out.push(`the lake: ${painted} of ${iceCells} ice vertices painted 5 (lake ice): PENDING the terrain's basin`);
     }
   }
+  // WHO JOINS LATE: the lists she waits for can come true (joins.ts)
+  out.push(...joinsProblems(level));
   // NOTHING HANGS IN THE AIR (the player report: a flag line floating by a ruined bridge): each of a `flags` line's two ends
   // (its span along its facing, centred on it) is TIED: it LIES ON a top (inside a solid's footprint, within 0.1 m of its
   // top — Sol: a cord 0.4 m over its stump still floats), or AGAINST a wall's side (within 0.1 m of it, between its bottom

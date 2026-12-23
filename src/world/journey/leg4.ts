@@ -32,6 +32,7 @@ import { mournersAfterStretch } from './mourners';
 import { addPostStretch } from './postStretch';
 import { newValleyAfterStretch } from '../newValley';
 import { yardGroveAfterStretch } from './yardGrove';
+import { sorceressYardAfterStretch } from './sorceressYard';
 import { palaceAfterStretch } from './palace/palace';
 import { Heightfield } from '../../core/terrain';
 
@@ -661,6 +662,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE GROVE west of the stables' yard, only drawn (yardGrove.ts): after the hunt, which clears bamboo, and after every job that numbers
   // decor: no id of theirs moves
   addPostStretch(P.out, yardGroveAfterStretch);
+  // THE SORCERESS before the fortress gate (sorceressYard.ts; switched off: nothing), once all else in the yard stands: no other id moves
+  addPostStretch(P.out, sorceressYardAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);
