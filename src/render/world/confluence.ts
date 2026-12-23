@@ -12,10 +12,10 @@ import { BANDIT_MOAT_STRIPS } from '../../world/banditMoatWater';
  *  river's blue has reached up the arm (0 … 1 over 12 m), G = the way the water goes there, from the arm's into the bend's (-180° … 0°). */
 const FAN={x0:2,x1:42,z0:-188,z1:-148};
 const FAN_STEPS=6;
-const opensLikeAFan=(pond:River)=>{
-  const ring=BANDIT_MOAT_STRIPS.ring;
-  return pond.points.length===ring.length && ring.every(([x,z],i)=>pond.points[i].x===x && pond.points[i].y===z);
-};
+export function moatStrip(pond:River, side:keyof typeof BANDIT_MOAT_STRIPS) {
+  const strip=BANDIT_MOAT_STRIPS[side];
+  return pond.points.length===strip.length && strip.every(([x,z],i)=>pond.points[i].x===x && pond.points[i].y===z);
+}
 function fanMap(river:River) {
   const n=160,data=new Uint8Array(n*n*4),way:number[][]=[];
   for(let k=1;k<river.points.length;k++) {
@@ -94,7 +94,7 @@ export function confluence(pond:River,rivers:readonly River[],terrain:Heightfiel
   const end=approach?.points.at(-1);
   const roll=spill && end ? new T.Vector2(Math.hypot(end.x-spill.lip.x,end.y-spill.lip.z)+.3,spill.halfWidth+.3) : new T.Vector2();
   const wetUV=new T.Vector4(bounds.min.x,bounds.min.y,1/(dx*n),1/(dz*n));
-  const fan=opensLikeAFan(pond);
+  const fan=moatStrip(pond,'ring');
   return {streams,y,spill,fan,uniforms:{outlet:{value:outlet},roll:{value:roll},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir},...(fan?fanMap(streams[0]):undefined)}};
 }
 
