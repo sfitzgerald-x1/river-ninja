@@ -5,6 +5,7 @@ import type { Action, Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../combat/kit';
+import { TrainingDummy } from '../shared/testing/stubs';
 import { rig, type InputSpec, type Rig } from './testkit';
 
 const DEG = Math.PI / 180;
@@ -95,8 +96,8 @@ describe('when it must not', () => {
     expect(until(r, { down: FWD })).toBeLessThan(25);
   });
 
-  it('in a dodge, with a blow under way, with the attack held: never from these', () => {
-    for (const spec of [{ pressed: ['dodge'], down: FWD }, { pressed: ['attack'], down: ['forward', 'attack'] }] as InputSpec[]) {
+  it('in a dodge, with a blow or a throw under way, with the attack held: never from these', () => {
+    for (const spec of [{ pressed: ['dodge'], down: FWD }, { pressed: ['throw'], down: FWD }, { pressed: ['attack'], down: ['forward', 'attack'] }] as InputSpec[]) {
       const r = rig(at(0, 1.2), { level: flat([wall, vine()]), combat: createCombatKit().combat });
       r.step(spec);
       let busy = 0;
@@ -107,6 +108,45 @@ describe('when it must not', () => {
       }
       expect(busy, String(spec.pressed)).toBeGreaterThan(5);
     }
+  });
+
+  it('locked on to an enemy and only running, no attack: never; a jump at it takes hold all the same', () => {
+    const r = rig(at(0), { level: flat([S(1, box3(-0.6, 0, 3, 0.6, 6, 4)), vine(-0.2, 0.2)]), combat: createCombatKit().combat });
+    r.sim.add(new TrainingDummy({ id: 900, pos: { x: 3.2, y: 0, z: 8 }, hp: 999 }));
+    const target = (): number | null | undefined => (r.p as unknown as { directive: { targetId?: number | null } }).directive.targetId;
+    r.step({});
+    r.step({ pressed: ['lock'], down: ['lock'] });
+    for (let k = 0; k < 120; k++) {
+      r.step({ down: FWD });
+      expect([k, target(), mode(r)]).toEqual([k, 900, 'ground']);
+    }
+    expect(r.p.pos.z).toBeGreaterThan(2.5); // (he stands right at it)
+    r.step({ down: FWD, pressed: ['jump'] });
+    expect(until(r, { down: ['forward', 'jump'] }, 40)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('at its foot, forward let go: A or D takes him off it at once, along the wall, and it does not take him again', () => {
+    for (const [x0, x1] of [[-0.2, 0.2], [-1.5, 1.5]]) for (const side of ['left', 'right'] as const) {
+      const r = rig(at(0), { level: flat([wall, vine(x0, x1)]) });
+      expect(until(r, { down: FWD })).toBeGreaterThanOrEqual(0);
+      const from = r.p.pos.x;
+      let k = 0;
+      for (; k < 6 && mode(r) === 'climb'; k++) r.step({ down: [side] });
+      expect([mode(r), k <= 3], `${x1 - x0} m wide, ${side}, after ${k} steps`).toEqual(['ground', true]);
+      for (k = 0; k < 40; k++) { r.step({ down: [side] }); expect(mode(r)).toBe('ground'); }
+      expect(Math.abs(r.p.pos.x - from)).toBeGreaterThan(1.5);
+    }
+  });
+
+  it('higher up on a wide one A and D still climb along it; and at its foot no key at all leaves him on it', () => {
+    const r = onIt(), y = r.p.pos.y;
+    r.run(20, { down: ['right'] });
+    expect(mode(r)).toBe('climb');
+    expect(r.p.pos.y).toBeCloseTo(y, 1);
+    const q = rig(at(0), { level: flat([wall, vine()]) });
+    until(q, { down: FWD });
+    q.run(20, {});
+    expect(mode(q)).toBe('climb');
   });
 
   it('a jump at it works as before, at a walk and at a sprint', () => {
