@@ -1,11 +1,12 @@
-// THE BLUE KNIGHT's BAY, a bench (imported by dugoutbay.r1 … r5.test.ts only): the real player and his real kit against the real knight in the
-// hidden dugout of the finished journey, seed 1. It measures; nothing here is tuned until a row passes.
+// THE BLUE KNIGHT's BAY, a bench (imported by dugoutbay.r1 … r6.test.ts only): the real player and his real kit against the real knight in the
+// hidden dugout of the finished journey, seed 1 (row 6: seeds 1, 2 and 3). It measures; nothing here is tuned until a row passes.
 //
 // THE PLAYER is `decent` of bots.ts (0.25 s ± 0.04 to react, 20 % of the warnings missed). bots.ts keeps his decisions inside `fight`, on flat ground,
 // so they are copied here (`decent`; the places are named), with three things more:
 //  (1) a roll or a step that would end against rock is replaced by the best other direction;
 //  (2) he walks a way, and answers warnings on it;
 //  (3) he rolls through the knight where that is his way.
+// ROW 6 asks for more (`DecentOptions`, `Pass`): the sprint key held, a roll planned for the moment he passes the knight, or no roll at all.
 // He looks at the knight and moves by the stick: any direction, not the eight of the keys.
 //
 // THE COPIED LEVEL has no hunts, but keeps THE GROWTH THE FOREST'S HUNT LAYS BEFORE THE GAP (`ownGrowths`): the real player has it on his way out, so
@@ -90,15 +91,16 @@ export interface Bay {
   floor: number;
   ground: Ground;
 }
-let made: Bay | null = null;
-/** built once per file */
-export function bay(): Bay {
-  if (made) return made;
+const made = new Map<number, Bay>();
+/** built once per file and level seed */
+export function bay(seed = 1): Bay {
+  const have = made.get(seed);
+  if (have) return have;
   const was = DUGOUT.on;
   DUGOUT.on = true;
   let full: Level;
   try {
-    full = buildJourney(1);
+    full = buildJourney(seed);
   } finally {
     DUGOUT.on = was;
   }
@@ -109,7 +111,9 @@ export function bay(): Bay {
   if (!knight || !find) throw new Error('no knight or no find in the finished level');
   const level: Level = { ...full, solids: [...full.solids], zones: [...full.zones], spawns: { ...full.spawns, enemies: [knight] }, checkpoints: [], barredGates: [], hunts: [], growths: [...(full.growths ?? []), ...ownGrowths(full)] };
   const ground = new Ground(level);
-  return (made = { full, level, knight, find, floor: ground.ph.terrainHeight(MIDDLE.x, MIDDLE.z), ground });
+  const b: Bay = { full, level, knight, find, floor: ground.ph.terrainHeight(MIDDLE.x, MIDDLE.z), ground };
+  made.set(seed, b);
+  return b;
 }
 
 // ---------------------------------------------------------------- the ground he can walk on, and ways over it
@@ -158,15 +162,17 @@ export class Ground {
       }
     return best;
   }
-  /** what every cell is from `goal`, m; ground in the knight's reach counts as farther, ground in his body as very far */
-  field(goal: XZ, knight: XZ | null): Float64Array {
+  /** what every cell is from `goal`, m; ground in the knight's reach counts as farther, ground in his body as very far.
+   *  `side`: he means to pass him on the north (1, greater z) or the south (-1): the other side of him counts as farther still */
+  field(goal: XZ, knight: XZ | null, side?: 1 | -1): Float64Array {
     const f = new Float64Array(NX * NZ).fill(Infinity);
     const from = this.cell(goal);
     if (from < 0) return f;
     const cost = (c: number): number => {
       if (!knight) return 1;
       const d = Math.hypot(this.x(c) - knight.x, this.z(c) - knight.z);
-      return d < 0.95 ? 25 : d < 3.2 ? 1 + (4 * (3.2 - d)) / 2.25 : 1;
+      const wrong = side !== undefined && d < 3.2 && (this.z(c) - knight.z) * side < -0.3 ? 6 : 0;
+      return wrong + (d < 0.95 ? 25 : d < 3.2 ? 1 + (4 * (3.2 - d)) / 2.25 : 1);
     };
     // (a heap of [distance, cell])
     const heap: [number, number][] = [[0, from]];
@@ -385,14 +391,31 @@ const GOES_FOR = 1.5;
 const ROLL = 3.8;
 const ROLL_ROOM = 3;
 
+/** HOW HE PASSES THE KNIGHT (row 6): he does not wait before him, he runs on and rolls */
+export interface Pass {
+  /** m before the knight, along the line to his goal, at which the roll begins */
+  at: number;
+  /** the side of him he takes: 1 north (greater z), -1 south */
+  side: 1 | -1;
+  /** he has rolled for this pass (again possible once the knight is well before him again) */
+  rolled: boolean;
+}
+export interface DecentOptions {
+  /** the sprint key is held from his first step to his last (the action 'sprint': held Shift would begin with a roll) */
+  sprint?: boolean;
+  /** THE CONTROL: the dodge key is never pressed; where he would have rolled he only runs */
+  noRoll?: boolean;
+}
 export interface Decent {
   act(): InputState;
+  /** null: he passes the knight as in rows 1 to 5, waiting for his blow first */
+  pass: Pass | null;
   /** where he is going; null: he fights */
   goal: XZ | null;
   /** fighting, he does not leave this ground */
   stay: ((q: XZ) => boolean) | null;
 }
-export function decent(b: Bench, rng: Rng): Decent {
+export function decent(b: Bench, rng: Rng, o: DecentOptions = {}): Decent {
   const { p, h, sim } = b;
   const g = b.ground;
   // (bots.ts `fight`: LEAD, the warnings, the reaction and the misses)
@@ -437,13 +460,14 @@ export function decent(b: Bench, rng: Rng): Decent {
     if (!me.goal) return null;
     const k = h.alive() ? h.pos : null;
     if (!g) return { dir: unit(p.pos, me.goal), pass: Infinity };
-    if (!field || fieldFor !== me.goal || n - fieldAt >= 6) (field = g.field(me.goal, k)), (fieldFor = me.goal), (fieldAt = n);
+    if (!field || fieldFor !== me.goal || n - fieldAt >= 6) (field = g.field(me.goal, k, me.pass?.side)), (fieldFor = me.goal), (fieldAt = n);
     return g.way(p.pos, me.goal, field, k);
   };
 
   const me: Decent = {
     goal: null,
     stay: null,
+    pass: null,
     act: () => {
       n++;
       const now = sim.time, w = way(), on = w?.dir ?? null;
@@ -478,6 +502,17 @@ export function decent(b: Bench, rng: Rng): Decent {
         }
       }
       const open = h.alive() && (d.action === 'recover' || d.action === 'stagger');
+      if (w && on && me.goal && me.pass) {
+        // PAST HIM, as planned: on at his pace, and one roll along his way at the chosen distance
+        const pass = me.pass, ahead = dot(unit(p.pos, me.goal), { x: h.pos.x - p.pos.x, z: h.pos.z - p.pos.z });
+        if (ahead > pass.at + 1) pass.rolled = false;
+        // (only when the game will take the press: on his feet, and the last roll's cooldown over)
+        if (!o.noRoll && h.alive() && !pass.rolled && dist < 6 && ahead > 0 && ahead <= pass.at && p.motor.mode === 'ground' && p.body.dodgeCd <= 0) {
+          pass.rolled = true;
+          return press(b, roll([on], on), ['dodge']);
+        }
+        return press(b, on);
+      }
       if (w && on) {
         // HIS WAY. A knight who stands across it is met as bots.ts meets one: at 2.4 to 3 m, until he has struck. Then past him
         if (h.alive() && h.awareness() === 'alert' && !open && w.pass < 2.4 && dot(on, to) > 0 && dist < 6 && now > goUntil) {
@@ -516,6 +551,16 @@ export function decent(b: Bench, rng: Rng): Decent {
       if (!h.alive()) return press(b, null);
       return press(b, dist > 3 ? step(to) : dist < 2.4 ? step(back) : null);
     },
+  };
+  if (!o.sprint && !o.noRoll) return me;
+  // THE KEYS of row 6, laid over whatever he decided
+  const act = me.act;
+  let held = 0;
+  me.act = () => {
+    const i = act();
+    if (o.sprint) (i.down.sprint = true), (i.pressed.sprint = held === 0), (i.held.sprint = held += DT);
+    if (o.noRoll) (i.pressed.dodge = false), (i.down.dodge = false), (i.held.dodge = 0);
+    return i;
   };
   return me;
 }
