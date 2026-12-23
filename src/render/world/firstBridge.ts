@@ -7,7 +7,6 @@ const ink = '#2d201c', cedar = '#754631', red = '#b0341d', brass = '#dc9d48', he
 const planks = ['#aa7248','#b58055','#96613f','#895639','#94694b','#ac7856'];
 const slats = ['#865033','#995d3c',cedar,'#8e583c'];
 const midX = ({box:b}: Solid) => (b.min.x+b.max.x)/2;
-const midZ = ({box:b}: Solid) => (b.min.z+b.max.z)/2;
 
 // Separate vertices at the folds, so the ink outline picks up the cut edges.
 class Faces {
@@ -32,11 +31,6 @@ class Faces {
     this.quad([l,y,z],[l,top,end],[r,top,end],[r,y,z],color,1.35);
     this.quad([l,y-h,z],[r,y-h,z],[r,top-h,end],[l,top-h,end],ink);
     for(const side of [l,r]) this.quad([side,y,z],[side,y-h,z],[side,top-h,end],[side,top,end],color);
-  }
-  ring(x:number,y:number,z:number,h:number,r:number,tip:number,color:string,cap=false) {
-    const pt=(i:number,dy:number,radius:number):Point=>[x+radius*Math.cos(i*Math.PI/4),y+dy,z+radius*Math.sin(i*Math.PI/4)];
-    for(let i=0;i<8;i++) this.quad(pt(i,0,r),pt(i,h,tip),pt(i+1,h,tip),pt(i+1,0,r),color);
-    if(cap) for(let i=0;i<8;i+=2) this.quad([x,y+h,z],pt(i+2,h,tip),pt(i+1,h,tip),pt(i,h,tip),color);
   }
   finish() {
     const g=new T.BufferGeometry();
@@ -73,13 +67,40 @@ function lamplight(centres:Point[]) {
   }));
 }
 
-/** The first crossing runs north. Use only serialized pieces, never builder
- * state. An older map with just the flat deck and beams keeps its old art. */
+/** One end of a solid side board, clad in paper behind a cedar frame. */
+function boxLamp(timber:Faces,paper:Faces,x:number,top:number,z:number) {
+  const band=(r:number,y:number,h:number,color:string)=>
+    timber.block(x-r,x+r,top+y,top+y+h,z-r,z+r,color);
+  band(.19,-.58,.12,cedar);
+  band(.225,-.49,.03,red);
+  band(.235,-.46,.045,ink);
+  band(.222,-.416,.018,brass);
+  const r=.207;
+  for(const dx of [-1,1]) for(const dz of [-1,1]) {
+    const u=x+dx*r,v=z+dz*r;
+    timber.block(u-.021,u+.021,top-.41,top+.055,v-.021,v+.021,cedar);
+  }
+  const colors=['#ee4412','#ff801c','#ffb83d','#ffdf71','#fff3ae'];
+  for(let i=0;i<10;i++) {
+    const y=top-.4+.045*i, end=y+.045, color=colors[Math.min(i,9-i)];
+    for(const side of [-1,1]) {
+      const u=x+side*r,v=z+side*r;
+      paper.quad([x-r,y,v],[x+r,y,v],[x+r,end,v],[x-r,end,v],color);
+      paper.quad([u,y,z-r],[u,y,z+r],[u,end,z+r],[u,end,z-r],color);
+    }
+  }
+  for(const y of [-.315,-.047]) band(.211,y,.012,cedar);
+  band(.22,.046,.023,brass);
+  band(.228,.065,.03,ink);
+  band(.2,.095,.03,cedar);
+}
+
+/** The first crossing runs north. The same three wood pieces are present
+ * in built and prepared levels; leave the piers and stepping stones alone. */
 export function firstBridge(solids:readonly Solid[]) {
   const group=solids.filter(s=>s.group===1320);
-  const tagged=(tag:string)=>group.filter(s=>s.tag===tag).sort((a,b)=>midZ(a)-midZ(b));
-  const posts=tagged('first-bridge-post'), boards=tagged('beam'), spans=tagged('bridge');
-  if(spans.length!==1 || boards.length!==2 || posts.length!==4) return;
+  const boards=group.filter(s=>s.tag==='beam'), spans=group.filter(s=>s.tag==='bridge');
+  if(spans.length!==1 || boards.length!==2) return;
   const {min:a,max:b}=spans[0].box;
   const timber=new Faces(), paper=new Faces(), lights:Point[]=[];
   const rng=new Rng(1320);
@@ -111,7 +132,7 @@ export function firstBridge(solids:readonly Solid[]) {
   for(const x of [a.x,b.x]) timber.quad([x,y,a.z],[x,y,b.z],[x,a.y,b.z],[x,a.y,a.z],cedar);
   // The road falls away at the corners. Carry the cedar sill down into
   // the bank, inside the deck footprint and below the walking surface.
-  const sillBottom=Math.min(a.y-1,...posts.map(p=>p.box.min.y));
+  const sillBottom=a.y-1;
   for(const z of [a.z,b.z]) {
     const inner=z+(z===a.z ? .64 : -.64);
     timber.quad([a.x,a.y,z],[a.x,y,z],[b.x,y,z],[b.x,a.y,z],cedar);
@@ -119,30 +140,13 @@ export function firstBridge(solids:readonly Solid[]) {
   }
   timber.quad([a.x,a.y,a.z],[b.x,a.y,a.z],[b.x,a.y,b.z],[a.x,a.y,b.z],ink);
 
-  // The four freestanding lamps have square feet, including the corners a
-  // diagonal jump can touch. No return crosses the gap to the railing.
-  for(const post of posts) {
-    const {min,max}=post.box, x=midX(post), z=midZ(post), top=max.y;
-    const band=(base:number,h:number,pad:number,color:string)=>timber.block(
-      min.x-pad,max.x+pad,base,base+h,min.z-pad,max.z+pad,color);
-    band(min.y,top-min.y-.08,0,cedar);
-    band(top-.09,.09,.012,ink);
-    band(top-.11,.03,.01,brass);
-    band(top-.32,.11,.01,red);
-    band(y+.015,.1,.012,ink);
-    for(const d of [.24,.29,.58,.63,.68]) band(y+d,.043,.013,hemp);
-    timber.ring(x,top,z,.07,.18,.20,ink,true);
-    const radius=(j:number)=>.168+.109*Math.sin(Math.PI*j/10);
-    const colors=['#e33e0c','#ff7217','#ffa12d','#ffd460','#fff3ae'];
-    for(let j=0;j<10;j++) paper.ring(x,top+.07+.064*j,z,.064,radius(j),radius(j+1),colors[Math.min(j,9-j)]);
-    timber.ring(x,top+.71,z,.06,.204,.204,ink,true);
-    timber.ring(x,top+.77,z,.065,.215,.071,cedar,true);
-    timber.ring(x,top+.835,z,.065,.055,.035,brass,true);
-    lights.push([x,top+.39,z]);
-  }
   for(const board of boards) {
     const line=midX(board), {min,max}=board.box;
     const start=min.z, end=max.z;
+    for(const z of [start+.15,end-.15]) {
+      boxLamp(timber,paper,line,max.y,z);
+      lights.push([line,max.y-.175,z]);
+    }
     // The continuous collider stops even a shuriken. Leave light slots, not
     // shoot-through bays. Both end slats finish flush with the board ends.
     const gap=.037, length=max.z-min.z, count=Math.max(1,Math.round(length/.16));
@@ -197,6 +201,6 @@ export function firstBridge(solids:readonly Solid[]) {
   }
   const wood=new T.Mesh(timber.finish(),new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   wood.castShadow=wood.receiveShadow=true;
-  const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true}));
-  return {meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards,...posts])};
+  const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));
+  return {meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards])};
 }

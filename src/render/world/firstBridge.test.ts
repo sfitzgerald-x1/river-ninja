@@ -13,15 +13,11 @@ function wood(tag:string,box:Solid['box']) {
   parts.push({tag,box,group:1320,id:parts.length,material:'wood'});
 }
 wood('bridge',box3(-2.2,-.35,0,2.2,0,14));
-for(const x of [-2.35,2.35]) {
-  wood('beam',box3(x-.15,0,.6,x+.15,.9,13.4));
-  const post=x+Math.sign(x)*1.1;
-  for(const z of [.75,13.25]) wood('first-bridge-post',box3(post-.15,-1.35,z-.15,post+.15,1.5,z+.15));
-}
+for(const x of [-2.35,2.35]) wood('beam',box3(x-.15,0,.6,x+.15,.9,13.4));
 
-it('replaces only the complete new crossing, not old saves, river piers or adjacent groups',()=>{
-  expect(firstBridge(parts.filter(s=>!s.tag?.startsWith('first-bridge-')))).toBeUndefined();
-  expect(firstBridge(parts.filter(s=>s.id!==parts.find(p=>p.tag==='first-bridge-post')!.id))).toBeUndefined();
+it('recognises the original three pieces in any order, ignoring piers and adjacent groups',()=>{
+  for(const missing of parts) expect(firstBridge(parts.filter(s=>s!==missing))).toBeUndefined();
+  expect(firstBridge([...parts,parts[1]])).toBeUndefined();
   const saved:Solid[]=JSON.parse(JSON.stringify(parts)).reverse();
   const bridge=firstBridge([...saved,{...parts[0],group:1321},{...parts[0],tag:'pillar'}])!;
   expect(bridge.parts).toEqual(new Set(saved));
@@ -37,10 +33,23 @@ function checkAlignment(solids:readonly Solid[]) {
   const [wood,lamps,glow]=bridge.meshes;
   const pos=wood.geometry.attributes.position;
   const boards=[...bridge.parts].filter(s=>s.tag==='beam');
-  const posts=[...bridge.parts].filter(s=>s.tag==='first-bridge-post');
-  expect(bridge.parts.size).toBe(7);
+  expect(bridge.parts.size).toBe(3);
   expect(boards).toHaveLength(2);
-  expect(posts).toHaveLength(4);
+  // Check even the diagonal roof corners. The cedar sills run into the
+  // ground and the fascia hangs below deck, so extend the footprints only
+  // downwards: all horizontal edges and top faces are still bounded.
+  const boxes=[...bridge.parts].map(({box:{min,max}})=>new T.Box3(
+    new T.Vector3(min.x,-Infinity,min.z),new T.Vector3(max.x,max.y,max.z)));
+  const vertex=new T.Vector3();
+  for(const mesh of [wood,lamps]) {
+    const attr=mesh.geometry.attributes.position;
+    let farthest=0;
+    for(let i=0;i<attr.count;i++) {
+      vertex.fromBufferAttribute(attr,i);
+      farthest=Math.max(farthest,Math.min(...boxes.map(b=>b.distanceToPoint(vertex))));
+    }
+    expect(farthest).toBeLessThanOrEqual(.15);
+  }
   for(const board of boards) {
     const {min,max}=board.box;
     let span=0, peak=-Infinity, error=0;
@@ -52,7 +61,7 @@ function checkAlignment(solids:readonly Solid[]) {
       if(!left(i) && !right(i)) {
         for(let j=i;j<i+4;j++) {
           const z=pos.getZ(j), x=pos.getX(j);
-          if(z>min.z+.02 && z<max.z-.02 && x>min.x-.05 && x<max.x+.05 && pos.getY(j)>max.y+.1001)
+          if(z>min.z+.4 && z<max.z-.4 && x>min.x-.05 && x<max.x+.05 && pos.getY(j)>max.y+.1001)
             throw Error(`Tall upright at ${x}, ${z}`);
         }
         continue;
@@ -69,9 +78,9 @@ function checkAlignment(solids:readonly Solid[]) {
     expect(peak).toBeCloseTo(max.y+.14,5);
     expect(error).toBeLessThanOrEqual(.15);
   }
-  // Measure the paper and its separate wash, not just the post used to place them.
-  for(const {box:{min,max}} of posts) {
-    const x=(min.x+max.x)/2, z=(min.z+max.z)/2;
+  // Measure the paper and its separate wash at both ends of each board.
+  for(const {box:{min,max}} of boards) for(const z of [min.z+.15,max.z-.15]) {
+    const x=(min.x+max.x)/2;
     for(const mesh of [lamps,glow]) {
       const vertices=mesh.geometry.attributes.position, bounds=new T.Box3();
       for(let i=0;i<vertices.count;i++) {
@@ -81,7 +90,7 @@ function checkAlignment(solids:readonly Solid[]) {
       const centre=bounds.getCenter(new T.Vector3());
       expect(centre.x).toBeCloseTo(x,4);
       expect(centre.z).toBeCloseTo(z,4);
-      expect(centre.y).toBeCloseTo(max.y+.39,4);
+      expect(centre.y).toBeCloseTo(max.y-.175,4);
     }
   }
 }
@@ -99,8 +108,8 @@ it('shows both faces of every solid bay at knee, waist and chest height, with on
       for(let i=0;i<(max.z-min.z)*100;i++) {
         const z=min.z+(i+.5)/100;
         ray.ray.origin.set(face-dir*.5,y,z);
-        const hit=ray.intersectObject(wood)[0];
-        if(!hit || Math.abs(hit.point.x-face)>.05) continue;
+        // Look through the applied lamp frame to the slats behind it.
+        if(!ray.intersectObject(wood).some(hit=>Math.abs(hit.point.x-face)<=.05)) continue;
         if(z-last>.015) slots++;
         widest=Math.max(widest,z-last);
         last=z;
@@ -111,22 +120,17 @@ it('shows both faces of every solid bay at knee, waist and chest height, with on
   }
 },20000);
 
-it('matches all four corners of each square post and leaves the passage beside it open',()=>{
-  const [wood]=firstBridge(parts)!.meshes;
+it('shows lit paper at all four board ends from the road and river sides',()=>{
+  checkAlignment(parts);
+  const [wood,lamps]=firstBridge(parts)!.meshes;
   const ray=new T.Raycaster();
-  for(const {box:{min,max}} of parts.filter(s=>s.tag==='first-bridge-post')) {
-    const centre=new T.Vector3((min.x+max.x)/2,0,(min.z+max.z)/2);
-    for(const y of [min.y+.01,.32,.53,.86,1.24]) {
-      for(const dx of [-1,1]) for(const dz of [-1,1]) {
-        const corner=new T.Vector3(dx>0?max.x:min.x,y,dz>0?max.z:min.z);
-        ray.ray.direction.set(-dx,0,-dz).normalize();
-        ray.ray.origin.copy(corner).addScaledVector(ray.ray.direction,-.12);
-        const hit=ray.intersectObject(wood)[0];
-        expect(hit?.point.distanceTo(corner)).toBeLessThan(.05);
-      }
-      ray.ray.origin.set(Math.sign(centre.x)*2.9,y,0);
-      ray.ray.direction.set(0,0,1);
-      expect(ray.intersectObject(wood)).toHaveLength(0);
+  for(const x of [-2.35,2.35]) for(const z of [.75,13.25]) {
+    const target=new T.Vector3(x,.725,z);
+    for(const eye of [new T.Vector3(0,1.55,z<7?-5:19),new T.Vector3(Math.sign(x)*8,1.4,z)]) {
+      ray.set(eye,target.clone().sub(eye).normalize());
+      const first=ray.intersectObjects<T.Object3D>([wood,lamps])[0];
+      expect(first?.object===lamps).toBe(true);
+      expect(first.point.distanceTo(target)).toBeLessThan(.3);
     }
   }
 });
@@ -149,11 +153,7 @@ it('seats every plank on its collision surface, keeps both rails continuous and 
       ray.ray.origin.set(x,3,z);
       return ray.intersectObject(wood)[0].point.y;
     };
-    expect(at(7)-Math.max(at(.8),at(13.2))).toBeGreaterThan(.2);
-  }
-  for(const x of [-3.45,3.45]) for(const z of [.75,13.25]) {
-    ray.ray.origin.set(x+.20,3,z);
-    expect(ray.intersectObject(lamps)[0]?.point.y).toBeGreaterThan(1.5);
+    expect(at(7)-Math.max(at(1.05),at(12.95))).toBeGreaterThan(.2);
   }
   expect(lamps.material).toBeInstanceOf(T.MeshBasicMaterial);
   expect(glow.geometry.attributes.position.count).toBe(16);
