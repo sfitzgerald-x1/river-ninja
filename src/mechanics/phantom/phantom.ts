@@ -2101,10 +2101,11 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  roads; a white with a court of its own (`ambush.leash`) only with `courts` on too — off, its place, its return and its clocks stay
    *  as its court was measured (the Mechanics Lead, 2026-12-22). And no ordinary phantom, whose marks are drawn: the Hollow Ronin's
    *  escorts, a squad's own.
+   *  A GUARD OF A FIND (`ambush.pursueArea`) has it always, whatever the switch says (the captain, 2026-12-23): his fights were measured so.
    *  LATER (the user, 2026-12-22: no attack warning is painted on the ground, for every enemy): the day an ordinary phantom's arrival mark
    *  goes, it needs this too, for the reason the whites do. Its own change, with the Hollow Ronin's fight measured again. */
   private get governed(): boolean {
-    return WHITE_ARRIVAL.inView && !!this.ambush && (!this.ambush.leash || WHITE_ARRIVAL.courts);
+    return (WHITE_ARRIVAL.inView || !!this.area) && !!this.ambush && (!this.ambush.leash || WHITE_ARRIVAL.courts);
   }
   /** (WHITE_ARRIVAL) THE STRIKE's RULE: this strike must open in his picture, and only then may its warnings go undrawn (view). */
   get arrivesInView(): boolean {
@@ -2202,7 +2203,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         else this.abortSequence(ctx);
       }
     }
-    if (WHITE_ARRIVAL.inView && this.aware !== 'unaware' && this.noticesNow(ctx, p)) NOTICED_AT.set(this.noticeKey(), ctx.time);
+    if ((WHITE_ARRIVAL.inView || !!this.area) && this.aware !== 'unaware' && this.noticesNow(ctx, p)) NOTICED_AT.set(this.noticeKey(), ctx.time);
     if (this.seq === 'gone' || this.seq === 'limbo' || (this.seq === 'vanish' && !this.bodyPresent())) {
       // no eyes while gone: the perceived position is the remembered one
       this.sinceSeen += dt;

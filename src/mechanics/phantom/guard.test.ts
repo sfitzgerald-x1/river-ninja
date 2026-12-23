@@ -238,6 +238,30 @@ describe('the white who guards a find', () => {
     }
   }, 60_000);
 
+  // (the captain: on for him, off for every other white, whose fights were measured without it. Without the first half his strikes differ
+  // with the switch off; a rule for all whites would show in the second)
+  it('v. the switch for all whites off: he arrives in the picture all the same, strike for strike; a white without the field never says so', () => {
+    const sprints = (on: boolean) => {
+      WHITE_ARRIVAL.inView = on;
+      return SEEDS.slice(0, 6).map((n) => { const g = atTheFind(n); return sprint(g.w, g.h, g.way, g.speed, true); });
+    };
+    const says = (area: Box3[] | null) => {
+      WHITE_ARRIVAL.inView = false;
+      const w = rig([white(area)]), h = w.phantoms[0];
+      let steps = 0;
+      const t0 = w.sim.time;
+      lead(w, along([START, TRIGGER], 6), 14, () => void (steps += h.view().arrivesInView === true ? 1 : 0));
+      return { steps, strikes: w.events('enemyTelegraph', (e: B) => e.enemyId === h.id).filter((e: B) => e.time >= t0).length };
+    };
+    const off = sprints(false), on = sprints(true), guard = says(AREA), other = says(null);
+    console.log(`[guard] v. switch off: ${off.flat().length} strikes, ${off.flat().filter((s) => s.seen).length} in the picture, on: ${on.flat().length}; says so on ${guard.steps} steps (${guard.strikes} strikes), one without the field on ${other.steps} (${other.strikes})`);
+    expect(off.flat().length).toBeGreaterThan(6);
+    expect(off).toEqual(on);
+    expect(guard.steps).toBeGreaterThan(0);
+    expect(other.strikes).toBeGreaterThan(0);
+    expect(other.steps).toBe(0);
+  }, 120_000);
+
   it('u. the numbers', () => {
     const A = PHANTOM_AI;
     console.log(`[guard] u. lead ${A.areaLeadCap} m, short recovery ${A.areaRunRecover} s past ${A.areaRunPast} m, blind after ${A.areaBlindAfter} s`);
