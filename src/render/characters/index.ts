@@ -94,6 +94,7 @@ class ActorInk {
   private recoveringCover = false;
   private previousPresence = 0;
   private blinking = false;
+  private kingRush = false;
   private coats: T.ShaderMaterial[];
   private costumeLine: T.Mesh;
   private bodyLine?: T.SkinnedMesh;
@@ -444,8 +445,13 @@ class ActorInk {
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
     this.wash.updraft.value.set(0, time);
-    this.wash.fury.value =
-      this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
+    if (this.variant === 'banditKing') {
+      // Recovery has no attack tag. Keep the rush through its own recovery
+      // only: other attacks still show rage even as the King catches breath.
+      if (v.anim !== 'recover') this.kingRush = v.anim === 'rush';
+      const open = v.anim === 'stagger' || (v.anim === 'recover' && this.kingRush);
+      this.wash.fury.value = !open && (v.hp < 0.33 * v.maxHp || this.kingRush || v.telegraph === 'rush') ? 1 : 0;
+    }
     this.wash.portal.value.set(origin.x, origin.y + 1.05, origin.z);
     const present = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
     const scarf = this.visibility(v, present, silk, dt);

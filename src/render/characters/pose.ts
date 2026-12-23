@@ -1111,6 +1111,7 @@ export class Rig {
   releaseFootLocks() {
     this.contacts.releaseFootLocks();
     this.wanderer?.steps.reset();
+    this.king?.releaseFootLocks();
     this.berserker?.releaseFootLocks();
     this.lieutenant?.releaseFootLocks();
   }
@@ -1143,6 +1144,7 @@ export class Rig {
         pos.copy(bone.position);
       }
     }
+    this.king?.beforePose(v, this, dt, time);
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
@@ -1314,6 +1316,7 @@ export class Rig {
     }
     this.silks?.advance(this, v, this.contacts, dt, clothDt);
     if (this.king && a !== 'dead') this.king.update(v, this, this.contacts, dt);
+    else this.king?.softenExit(this);
     if (this.variant === 'shogun' && a === 'rush') {
       // Stay above the hilt. The stock dash folds the kabuto down to
       // waist height, hiding the line of the cut behind the near horn.
