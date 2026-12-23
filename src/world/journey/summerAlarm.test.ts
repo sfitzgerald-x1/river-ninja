@@ -67,6 +67,25 @@ for (const seed of [1, 8])
       expect(edge).toBeLessThanOrEqual(0.3);
     }, T);
 
+    it('the stone bridge over the pond, on this map: clear of the new trees, and he crosses it both ways without leaving his feet', () => {
+      const on = L.solids.filter((s) => s.tag === 'trunk' && s.box.max.x > -31.5 - 1.5 && s.box.min.x < -28.5 + 1.5 && s.box.max.z > -31.3 - 1.5 && s.box.min.z < -15.1 + 1.5);
+      expect(on.map((s) => s.box)).toEqual([]);
+      for (const keys of [['forward'], ['forward', 'sprint']] as const) for (const north of [true, false]) for (const x of [-30.6, -30, -29.4]) {
+        const w = world(x, north ? -33 : -13.5, north);
+        for (let i = 0; i < 6; i++) w.step(emptyInput());
+        let [air, low, k] = [0, Infinity, 0];
+        for (; k < 8 / FIXED_DT && (north ? w.player.pos.z < -13.5 : w.player.pos.z > -33); k++) {
+          w.step(scriptedInput([...keys]));
+          if (!w.player.view().grounded) air++;
+          low = Math.min(low, w.player.pos.y);
+        }
+        const what = `${keys.join(' + ')}, ${north ? 'north' : 'south'} from x ${x}`;
+        expect(north ? w.player.pos.z >= -13.5 : w.player.pos.z <= -33, `${what}: he is across, at (${w.player.pos.x.toFixed(1)}, ${w.player.pos.z.toFixed(1)})`).toBe(true);
+        expect(air, `${what}: steps in the air`).toBe(0);
+        expect(low, `${what}: his lowest`).toBeGreaterThan(20.4);
+      }
+    }, T);
+
     for (const up of [true, false])
       it(`he sneaks ${up ? 'up' : 'down'} the stairs through it: nobody is called, 20 of 20`, () => {
         let air = 0;
@@ -84,7 +103,7 @@ for (const seed of [1, 8])
       }, T);
 
     for (const pace of ['run', 'sprint'] as const)
-      it(`he goes through at a ${pace}: both are called once, and both arrive at the gate`, () => {
+      it(`he goes through at a ${pace}: both are called once and reach him past the gate; if he is gone, they come as far as the head of the stairs`, () => {
         const [came, near]: number[][][] = [[[], []], [[], []]];
         for (let k = 0; k < 20; k++) for (const stays of [true, false]) {
           const w = world(GX - 1.8 + (k % 7) * 0.6, Z0 - 2 - k * 0.05, true);

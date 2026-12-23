@@ -100,6 +100,17 @@ for (const seed of [1, 8])
       expect(zones.length).toBe(SUMMER_WOOD_DENSE.length + SUMMER_WOOD.reeds.beds.length + (SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense.length : 0));
       expect(trunks.length).toBeGreaterThan(120);
       expect(tight).toEqual([]);
+      // the meadow by the falls is SUMMER wood, up to the pool: a cherry here and there; the terrace east of the pond is the mix (the user's two pictures)
+      const kinds = ([x0, z0, x1, z1]: readonly number[]) => {
+        const inside = l.decor.filter((d) => d.pos.x > x0 && d.pos.x < x1 && d.pos.z > z0 && d.pos.z < z1);
+        return { green: inside.filter((d) => d.tag === 'summer summer-wood').length, pink: inside.filter((d) => d.tag === 'sakura-trail').length };
+      };
+      const [px0, pz0, , pz1] = SUMMER_WOOD.pool.box;
+      const [pool, falls, terrace] = [kinds(SUMMER_WOOD.pool.box), kinds([px0, pz0, -60, pz1]), kinds(SUMMER_WOOD.terrace.box)];
+      console.log(`SUMMER WOOD seed ${seed}, green and cherry: the meadow ${pool.green} + ${pool.pink}, of these west of x -60, by the falls, ${falls.green} + ${falls.pink}; the terrace ${terrace.green} + ${terrace.pink}`);
+      expect(pool.pink / (pool.green + pool.pink)).toBeLessThan(0.3);
+      expect(falls.green).toBeGreaterThan(falls.pink);
+      expect(Math.min(terrace.green, terrace.pink)).toBeGreaterThan(2);
       expect(onRoad).toEqual([]);
       expect(low.map((z) => z.id)).toEqual([]);
       console.log(`SUMMER WOOD checkpoints, seed ${seed}: ` + l.checkpoints.filter((c) => c.pos.z > -140 && c.pos.z < 330).map((c) => `${c.shrine ? 'SHRINE' : 'checkpoint'} ${c.id} '${c.name}' (${c.pos.x.toFixed(1)}, ${c.pos.z.toFixed(1)})`).join('; '));

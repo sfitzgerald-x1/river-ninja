@@ -75,9 +75,10 @@ export const SUMMER_WOOD = {
    *  trees"), up to the drop. Its mound [x, z, radius], the sight of it from
    *  the pond (`view`: from, to, half its width) and the pond's bank stay open */
   terrace: { box: [3, -58, 49, -42], top: 25, bank: 3, mound: [12, -60, 5], view: [[-4, -50], [13, -60], 5.5] },
-  /** ... a MIX on both (the user, 2026-12-23: "fill this region out more with a mix of sakura and summer trees"): the share of cherries grows from
+  /** THE MEADOW BY THE FALLS is summer wood (the user: "extend the summer trees into this region"): `pool` is its share of cherries, one here and there.
+   *  THE TERRACE is a mix (the user, 2026-12-23: "fill this region out more with a mix of sakura and summer trees"): the share of cherries grows from
    *  `from` beside the wood to `to` at `over` metres from it. They stand `space` from every other tree: room for a full crown */
-  mix: { from: 0.15, to: 0.8, over: 22, terrace: 12, space: 3.15, scale: [0.88, 1.25], slope: 30 },
+  mix: { pool: 0.12, from: 0.15, to: 0.8, over: 22, terrace: 12, space: 3.15, scale: [0.88, 1.25], slope: 30 },
   /** ... and THE FALLS SEEN FROM THE TOP OF THE POND STAIRS, over the camp: nothing grows between the eye and the sheet's two edges (`pad` m beside them) */
   sheet: { eye: [-38, -62], edges: [[-90, -38.5], [-90, -21.5]], pad: 2.5 },
   /** THE CHERRIES ROUND THE FISHERMAN'S HUT at the pond camp (the user, 2026-12-23: "add more dense sakura trees around this structure -
@@ -376,10 +377,10 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const scale = r3(W.tree.scale[0] + (W.tree.scale[1] - W.tree.scale[0]) * t.b);
     let seed = t.seed; // (two of World Art's six maples: fewer kinds, fewer draws)
     while (((Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0) >>> 7) % 6 >= 2) seed++;
-    // (by the pool: a cherry or a maple; the share of cherries grows away from the wood, whose edge is the line z0 and the hill's foot)
+    // (by the pool: maples, and a cherry here and there; on the terrace the share of cherries grows away from the wood)
     const [byPool, onTerrace] = [pool(x, z), terrace(x, z)];
-    const away = byPool ? Math.hypot(Math.max(0, W.z0 - z), Math.max(0, W.hill[0][1] - x)) : onTerrace ? ((M.box[1] - z) * W.mix.over) / W.mix.terrace : 0;
-    const pink = (byPool || onTerrace) && ((t.seed >>> 9) % 1000) / 1000 < W.mix.from + (W.mix.to - W.mix.from) * Math.min(1, away / W.mix.over);
+    const share = byPool ? W.mix.pool : onTerrace ? W.mix.from + (W.mix.to - W.mix.from) * Math.min(1, (M.box[1] - z) / W.mix.terrace) : 0;
+    const pink = ((t.seed >>> 9) % 1000) / 1000 < share;
     const pk = r3(W.mix.scale[0] + (W.mix.scale[1] - W.mix.scale[0]) * t.b);
     const r = pink ? r3(0.382 * (0.9 + 0.13 * pk) + 0.023 * (t.seed % 3)) : (trunkBaseRadius('maple', scale, seed) as number);
     if (kept.some((q) => Math.hypot(q[0] - x, q[1] - z) < Math.max(byPool || onTerrace ? W.mix.space : W.tree.space, q[2] + r + W.tree.gap + 0.05))) continue;
