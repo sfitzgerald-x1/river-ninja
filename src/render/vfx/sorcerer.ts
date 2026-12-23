@@ -19,7 +19,7 @@ export const FLAMES: Record<SorcererPalette, Flame> = {
   mulberry: flame('#0b5747', '#22b583', '#efffe4'), ochre: flame('#7a35ee', '#15121c', '#fff9e3', '#9a5cff'),
 };
 /** What Characters publishes on the scene: the robe worn, and each living, drawn sorcerer's open palm by actor id. */
-type Shared = { sorcererPalette?: SorcererPalette; sorcererPalms?: ReadonlyMap<number, Readonly<Vec3>> };
+type Shared = { sorcererPalette?: SorcererPalette; sorcererPalms?: ReadonlyMap<number, Readonly<Vec3>>; sorcererTips?: ReadonlyMap<number, Readonly<Vec3>> };
 export const flameOf = (scene?: T.Scene) => FLAMES[(scene?.userData as Shared | undefined)?.sorcererPalette ?? 'ochre'] ?? FLAMES.ochre;
 
 export const isSorcerer = (v?: CharacterView) => (v?.ninjaClass as string | undefined) === 'sorcerer';
@@ -43,4 +43,12 @@ export function handFlame(v: CharacterView) {
   if (v.hp <= 0 || v.presence === 0 || v.exposed || v.anim === 'hurt' || v.anim === 'stagger' || v.anim === 'dead') return 0;
   const t = Math.min(1, Math.max(0, v.castT ?? 0));
   return v.castPhase === 'charge' ? 0.35 + 0.65 * t : v.castPhase === 'release' ? 1 - 0.75 * t : 0.25;
+}
+/** The middle of his staff's open crook (Characters' own point, each frame); none while he does not hold it, or no staff is drawn. */
+export const crookOf = (scene: T.Scene | undefined, v: CharacterView) => (scene?.userData as Shared | undefined)?.sorcererTips?.get(v.id);
+/** The light in the crook while he charges his staff (the user: "charge his staff"): `glow` 0..1 grows with the charge, stands still and falls back
+ *  with it; `now`: the spell is about to come (his `telegraph`). Null: no light (not charging, struck out of it, gone). */
+export function staffLight(v: CharacterView): { glow: number; now: boolean } | null {
+  if (v.castPhase !== 'charge' || v.hp <= 0 || v.hidden || v.presence === 0 || isTumbling(v)) return null;
+  return { glow: Math.min(1, Math.max(0, v.castT ?? 0)), now: v.telegraph === 'fire' };
 }
