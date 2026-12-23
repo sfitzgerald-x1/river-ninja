@@ -10,11 +10,12 @@ import { HeavyActor } from '../heavy/heavy';
 import { PhantomActor } from '../phantom/phantom';
 import { classOf } from '../shared/enemy';
 import { SorcererActor } from '../sorcerer';
+import { WandererActor } from '../wanderer';
 import { createCombatKit } from '../combat';
 import { ArcherActor } from './archer';
 import { arena, at, bladeSpawn, factory, ROSTER } from './testkit';
 
-const CTOR: Record<keyof typeof ROSTER, abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor, berserker: BerserkerActor, lieutenant: LieutenantActor, sorcerer: SorcererActor };
+const CTOR: Record<keyof typeof ROSTER, abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor, berserker: BerserkerActor, wanderer: WandererActor, lieutenant: LieutenantActor, sorcerer: SorcererActor };
 
 describe("the testkit's roster is the game's", () => {
   for (const [name, L] of [

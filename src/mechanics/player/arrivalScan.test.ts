@@ -137,6 +137,10 @@ const TABLE: Record<string, Row> = {
   'sorcerer/sorcerer.ts::glide': { n: 3, cats: ["never-grounds", "restore"], why: "in the air: his crossing from a perch to his fighting ground" },
   'sorcerer/sorcerer.ts::idle': { n: 2, cats: ["never-grounds"], why: "back home, over his post: the last 5 cm in x and z, still aloft" },
   'sorcerer/sorcerer.ts::level': { n: 1, cats: ["never-grounds"], why: "his height over the ground" },
+  'wanderer/wanderer.ts::constructor': { n: 1, cats: ["constructor"] },
+  'wanderer/wanderer.ts::integrate': { n: 7, cats: ["physics-copy", "restore"] },
+  'wanderer/wanderer.ts::runLeap': { n: 4, cats: ["gate-B", "arc-step", "clears-grounded"], why: "wanderer/wanderer.test.ts › his leap back onto a chip that came under it after take-off" },
+  'wanderer/wanderer.ts::runLunge': { n: 4, cats: ["gate-A", "physics-copy", "restore"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'wisp/wisp.ts::constructor': { n: 1, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::drift': { n: 3, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::runDash': { n: 5, cats: ["never-grounds"], why: "a wisp hovers" },
@@ -172,6 +176,7 @@ const SUPPORT: [string, string][] = [
 /** Support QUERIES that return a height or a shape, not a verdict: every predicate built on them is gated above. */
 export const SUPPORT_HEIGHTS: Record<string, string> = {
   'bandit/bandit.ts::supported': 'calls supportedAt (gated)',
+  'wanderer/wanderer.ts::supported': 'calls supportedAt (gated)',
   'berserker/berserker.ts::supported': 'calls supportedAt (gated)',
   'bandit/king.ts::footSupport': "a height; the King's steps are judged by supportedAt (gated)",
   'player/motor.ts::standable': "a shape query; the poses it blesses are settled through settles / resolveSupport (gated)",

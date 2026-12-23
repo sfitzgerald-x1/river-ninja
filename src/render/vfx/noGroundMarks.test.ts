@@ -29,12 +29,12 @@ function charge(who: Partial<CharacterView>, tells: boolean, called = false) {
   }
   return { all, away, shown: [...shown].sort() };
 }
-const CLASSES: NinjaClass[] = ['blade', 'archer', 'phantom', 'heavy', 'bandit', 'wisp', 'berserker'];
+const CLASSES: NinjaClass[] = ['blade', 'archer', 'phantom', 'heavy', 'bandit', 'wisp', 'berserker', 'wanderer'];
 
 describe('no charge paints the ground, whoever makes it', () => {
   for (const c of CLASSES) for (const called of [false, true]) it(`${c}${called ? ', called off' : ''}: nothing lies away from him, and only the red glint, if any, is on him`, () => {
     const told = charge({ ninjaClass: c }, true, called), quiet = charge({ ninjaClass: c }, false, called); expect(told.away).toEqual(Array(81).fill(0)); expect(told.shown).toEqual(quiet.shown);
-    for (let k = 1; k < 44; k++) expect(told.all[k] - quiet.all[k], `frame ${k}`).toBe(c === 'berserker' ? 0 : 2); // (his glint: two flat stars; the berserker's cleavers show it instead)
+    for (let k = 1; k < 44; k++) expect(told.all[k] - quiet.all[k], `frame ${k}`).toBe(c === 'berserker' || c === 'wanderer' ? 0 : 2); // (his glint: two flat stars; the berserker's cleavers and the straw-hat ronin's blade show it instead)
   });
   it('nor the Bandit King as he winds up to rush, and no glint is on him either', () => { const him = { kind: 'shogun', boss: 'banditKing' } as Partial<CharacterView>, told = charge(him, true), quiet = charge(him, false); expect(told.away.slice(0, 45)).toEqual(Array(45).fill(0)); expect(told.all.slice(0, 44)).toEqual(quiet.all.slice(0, 44)); });
 });

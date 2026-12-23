@@ -3,6 +3,7 @@ import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 import { templeWash, plume, steel } from './shogun';
+import { wandererWash } from './wanderer';
 import { shatter } from './fracture';
 import { bendRobe, robePoints } from './robe';
 
@@ -274,7 +275,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               point.z-=t*omen.z*.52;
             }
           #endif
-          if(swatch.y==25. || swatch.y==37. || swatch.y==38.) {
+          if(swatch.y==25. || swatch.y==37. || swatch.y==38. || swatch.y==74.) {
             float loose=smoothstep(.29,1.,uv.y);
             point.z+=loose*.049*sin(7.*position.x+2.7*updraft.y+position.z*5.);
             point.x+=loose*.03*cos(3.*updraft.y+position.y*8.);
@@ -521,6 +522,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             }
             if(k==64.) col=mix(vec3(.91,.72,.42),paper,.31+.53*fold);
             if(k==65.) { finishInk(vec3(1.,.995,.87)); return; }
+          #endif
+          #ifdef WANDERER
+            ${wandererWash}
           #endif
           if(k==66.) col=mix(vec3(.175,.062,.045),vec3(.612,.232,.119),v);
           if(k==67.) col=mix(vec3(.314,.091,.038),vec3(.791,.333,.15),v);

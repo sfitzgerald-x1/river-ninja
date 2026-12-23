@@ -17,6 +17,7 @@ import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createHollowRonin } from '../mechanics/ronin';
 import { createSorcerer } from '../mechanics/sorcerer';
+import { createWanderer } from '../mechanics/wanderer';
 import { createDragonEmpress } from '../mechanics/empress';
 import { createPlayer } from '../mechanics/player';
 import { PLAYER } from '../mechanics/shared/tuning';
@@ -67,7 +68,28 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
 
 /** The creator of every ninja class a level may author ('wisp' is a runtime actor and is rejected). A Record over the
  *  contract's class ids: a new id without its creator fails to compile, instead of spawning a red ninja unseen. */
-export const NINJA_FACTORIES: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, lieutenant: createLieutenant, sorcerer: createSorcerer };
+export const NINJA_FACTORIES: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant, sorcerer: createSorcerer };
+
+/**
+ * TEST LINK ONLY: `?at=<place>&ronin=1` puts the ronin 11 m in front of a practice start in the real level; `ronin=pair` two
+ * of them, `ronin=reds` one with two red ninjas (the berserker's link in the same form). Every group with a member within
+ * 45 m is left out, so the fight is his. Off without BOTH parameters: `at` is a debug parameter the deployed site removes
+ * (debugGate.ts), and a practice start is never a scored run. No level places him.
+ */
+export function roninTrial(level: Level, q: URLSearchParams, groundY: (x: number, z: number, nearY: number) => number = (_x, _z, y) => y): EnemySpawn[] | null {
+  const kind = q.get('ronin');
+  if (!q.has('at') || (kind !== '1' && kind !== 'pair' && kind !== 'reds')) return null;
+  const p = level.spawns.player;
+  const yaw = level.spawns.playerYaw;
+  const make = (id: number, cls: 'wanderer' | 'blade', ahead: number, side: number): EnemySpawn => {
+    const x = p.x + Math.sin(yaw) * ahead - Math.cos(yaw) * side;
+    const z = p.z + Math.cos(yaw) * ahead + Math.sin(yaw) * side;
+    return { id, kind: 'ninja', class: cls, pos: { x, y: groundY(x, z, p.y), z }, yaw: yaw + Math.PI, groupId: 9800 };
+  };
+  const his = kind === 'pair' ? [make(9801, 'wanderer', 11, -1.5), make(9802, 'wanderer', 13, 1.5)] : [make(9801, 'wanderer', 11, 0), ...(kind === 'reds' ? [make(9811, 'blade', 13, -1.5), make(9812, 'blade', 13, 1.5)] : [])];
+  const near = new Set(level.spawns.enemies.filter((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < 45).map((e) => e.groupId));
+  return [...level.spawns.enemies.filter((e) => !near.has(e.groupId)), ...his];
+}
 
 /**
  * TEST LINK ONLY (the captain's yes, 2026-12-22): `?at=<place>&berserker=1` puts the Berserker 12 m in front of a practice
@@ -114,6 +136,7 @@ export const components = {
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {
+    level.spawns.enemies = roninTrial(level, new URLSearchParams(gatedSearch()), (x, z, y) => sim.physics.groundHeight(x, z, y + 4).y) ?? level.spawns.enemies;
     level.spawns.enemies = berserkerTrial(level, new URLSearchParams(gatedSearch())) ?? level.spawns.enemies;
     spawnEnemies(level, enemyFactories(), { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
@@ -125,6 +148,10 @@ export const components = {
       if (make) sim.add(make(s, level, { shuriken: kit.shuriken }));
     }
   },
+  /** The world was taken back: these enemies' next kills pay again (PlayerCombat.forgetKills). */
+  forgetKills: (ids: Iterable<number>): void => kit.combat.forgetKills(ids),
+  /** How many shurikens he can carry; `gained`: he has just taken a find (PlayerCombat.setShurikenMax). */
+  setShurikenMax: (max: number, gained: boolean): void => kit.combat.setShurikenMax(max, gained),
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),
   createVfx: (): VfxSystem | null => new InkVfx(),

@@ -15,7 +15,7 @@
 import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, GameEvents, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
@@ -339,6 +339,10 @@ interface DropAction {
   offBody: Vec3 | null;
   /** Combat clock at the impact. */
   impactAt: number;
+  /** For how long (game s) his feet have not left `stallFrom` (see DIVE_STALL_TIME). */
+  stalled: number;
+  /** Where his feet were when that began. */
+  readonly stallFrom: Vec3;
 }
 /** THE SWING BOUNCE (the heavy samurai's guard): a short RECOIL recovery after a swing every target of which deflected. */
 interface RecoilAction {
@@ -422,6 +426,13 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
 export const CUE_SCAN_RANGE = Math.max(COMBAT.lockRange, 25, ...Object.values(TELEGRAPH_REACH));
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
+/** A dive that hangs this long (game s) with no surface or head to land on just ends: by its rim on a cliff, or on a slide-off top's edge, where
+ *  the aim pulls him back as fast as the top sheds him. Not sooner: a top may still shed him in time, and the dive goes on and hits (0.16 s in
+ *  the Movement Audit's dives)… */
+const DIVE_STALL_TIME = 0.25;
+/** …if his feet have stayed within this (m) all the while. The falling speed does not tell: a contact zeroes it also while the aim carries him
+ *  along an edge, and a slide-off top leaves it running while he hangs. (Caught on an eave he still drifts toward his aim, less at every step.) */
+const DIVE_STALL_MOVE = 0.05;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
 const DIVE_TRACK = 0.5;
 /** Horizontal gap between two bodies' surfaces (m), as stepTowardTarget measures it. */
@@ -525,7 +536,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private jumpPressT = Infinity;
   private airSwipes = 0;
   // shurikens
-  private ammo: number = COMBAT.shurikenMax;
+  private shurikenMax: number = COMBAT.shurikenMax;
+  private ammo: number = this.shurikenMax;
   private regenT = 0;
   private throwCd = 0;
   /**
@@ -599,8 +611,9 @@ export class PlayerCombat implements PlayerCombatModule {
   private finishTarget: Actor | null = null;
   /** A10 STEALTH HEAL: whether each assassination's victim was AWARE at the strike (anything but 'unaware'), by id. */
   private readonly assassinAware = new Map<number, boolean>();
-  /** Actors already counted as kills, for the whole run (a body that reports `killed` twice, or a group the game
-   *  re-spawns under the same ids, scores — and heals — once). */
+  /** Spawn ids whose CURRENT life already paid (heal, ink spill, streak step): a body that reports `killed` twice pays
+   *  once. An enemy that comes back when the world goes back to the last save is taken out again (`forgetKills`): its
+   *  next kill pays again. What counts for the run (score, kill-earned hearts) is the game's own unique count. */
   private readonly killed = new Set<number>();
   /** AUTO TARGET: whom the last sword attack went at (a running combo stays on him). */
   private comboTarget: Actor | null = null;
@@ -677,6 +690,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** D1: feet height of the surface the current airtime began from (ground, roof, ledge, wall / climb let go); NaN
    *  until the first step (a spawn / respawn in mid-air counts its own height as the launch). */
   private launchY = NaN;
+  /** A dive stalled on a cliff in this airtime: no second one until he has touched ground, water or a wall (mashing attack would hang him there). */
+  private dropSpent = false;
   /** The impact step of a drop: its noise goes on that step's directive. */
   private dropNoise = false;
   /**
@@ -701,7 +716,7 @@ export class PlayerCombat implements PlayerCombatModule {
     return {
       affordances: this.cues,
       shuriken: this.ammo,
-      shurikenMax: COMBAT.shurikenMax,
+      shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
       prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
@@ -726,9 +741,19 @@ export class PlayerCombat implements PlayerCombatModule {
     return this.ab.list();
   }
   refill(): void {
-    this.ammo = COMBAT.shurikenMax;
+    this.ammo = this.shurikenMax;
     this.ab.refill();
     this.lastHp = NaN; // (A10: a restore / resume sets HP — that step's change is not damage)
+  }
+  /** How many shurikens he can carry from now on (the hidden finds). `gained`: he has just found one, so the hand grows by what the
+   *  maximum grew; the ones he had thrown are not refilled. Otherwise his hand is full (a spawn, a resume). It outlives a
+   *  death, a respawn and a refill: only the next call changes it. */
+  setShurikenMax(max: number, gained: boolean): void {
+    const old = this.shurikenMax;
+    this.shurikenMax = Math.max(0, Math.floor(max));
+    if (gained) this.ammo = Math.min(this.shurikenMax, this.ammo + Math.max(0, this.shurikenMax - old));
+    else this.ammo = this.throwing && !this.throwing.released ? Math.max(0, this.shurikenMax - 1) : this.shurikenMax;
+    if (this.ammo >= this.shurikenMax) this.regenT = 0;
   }
 
   interrupt(reason: InterruptReason): void {
@@ -736,6 +761,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // transient state never outlives an interruption: the rhythm window (no later swipeWindow), an unused riposte, the
     // wall-kick drop window, a queued dodge, the cues of the interrupted moment
     this.cues = [];
+    this.finishTarget = null; // (the HUD reads it before the next update recomputes it: no `Finish` on a body that is gone)
     this.throwTargetNow = null;
     this.window = null;
     this.perfectAt = -Infinity;
@@ -768,6 +794,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.throwPossible = false;
       this.lockOccludedT = 0;
       this.launchY = NaN;
+      this.dropSpent = false;
     }
     this.chargeNow = 0;
     this.chargeArmed = false;
@@ -778,14 +805,14 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastIndex = null;
     this.assassin = null;
     this.drive = null;
-    if (this.throwing && !this.throwing.released) this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1); // never left the hand
+    if (this.throwing && !this.throwing.released) this.ammo = Math.min(this.shurikenMax, this.ammo + 1); // never left the hand
     this.throwing = null;
     if (reason === 'dead' || reason === 'respawn') {
       this.lock.drop();
       this.airSwipes = 0;
       if (reason === 'respawn') this.lastHp = NaN; // (A10: the respawn's HP reset is not damage; the death ended the streak)
       if (reason === 'respawn') {
-        this.ammo = COMBAT.shurikenMax;
+        this.ammo = this.shurikenMax;
         this.regenT = 0;
       }
     }
@@ -811,7 +838,10 @@ export class PlayerCombat implements PlayerCombatModule {
     this.motorNow = motor;
     this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
-    if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
+    if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) {
+      this.launchY = motor.pos.y;
+      this.dropSpent = false;
+    }
     if (this.bus !== ctx.events) {
       // the perfect-dodge riposte listens for the player's own perfectDodge (emitted while the hit resolves)
       this.bus = ctx.events;
@@ -862,7 +892,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (!t || t.view().anim !== 'knockdown') this.downedBonused.delete(tid);
       }
     }
-    if (this.ammo < COMBAT.shurikenMax) {
+    if (this.ammo < this.shurikenMax) {
       this.regenT += dt;
       if (this.regenT >= COMBAT.shurikenRegen - EPS) {
         this.ammo++;
@@ -1097,7 +1127,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // the combo's third step is pending against a light enemy
     if (free && motor.grounded) {
       const launcherNext = this.heavyPressBecomes(a) === 'launcher';
-      const armouredOf = (t: Actor) => isMajorEnemy(t) || t.view().ninjaClass === 'heavy';
+      const armouredOf = (t: Actor) => isMajorEnemy(t) || t.view().ninjaClass === 'heavy' || t.view().guard === 'deflect';
       if (launcherNext) {
         // (only against a LAUNCHABLE light enemy the launcher itself would reach: see launchable())
         if (this.launchable(ctx, self, motor)) out.push(CUE_LAUNCHER);
@@ -1410,7 +1440,14 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       // B2: steep, non-walkable support stops the fall without grounding the motor — a terminal contact too (the
       // motor's slide takes over at once); until MotorView publishes steepContact, a ray under the feet + a stalled fall
-      if (a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed) {
+      const stalled = a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed;
+      // (his feet alone tell: on a slide-off top the motor lets the falling speed run on, so it reads as a full dive there)
+      if (a.phaseT > 2 * ctx.dt && dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
+      else {
+        a.stalled = 0;
+        Object.assign(a.stallFrom, motor.pos);
+      }
+      if (stalled) {
         // (the body rests on a slope by its rim: the surface under its centre can be ≈ radius · tan(slope) below the feet)
         const hit = ctx.physics.raycast({ x: motor.pos.x, y: motor.pos.y + 0.1, z: motor.pos.z }, { x: motor.pos.x, y: motor.pos.y - 1.5, z: motor.pos.z });
         if (hit) {
@@ -1434,6 +1471,12 @@ export class PlayerCombat implements PlayerCombatModule {
           this.dropImpact(ctx, self, motor, a, t, t.pos.y);
           return;
         }
+      }
+      // stalled with nothing to land on: no impact, no recovery, no lock — he slides or falls on and can act at once
+      if (a.stalled >= DIVE_STALL_TIME - EPS) {
+        this.action = null;
+        this.dropSpent = true;
+        return;
       }
       if (a.phaseT > DIVE_MAX_TIME) this.action = null; // an exceptional safety net only
       return;
@@ -1508,6 +1551,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private dropReady(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const attached = ATTACHED_MODES.includes(motor.mode);
     if (!attached && motor.mode !== 'air') return false;
+    if (this.dropSpent) return false;
     const g = airUnder(ctx, self, motor.pos);
     // the kick window (plan §10.4: "jump into a wall, kick up, come down with a drop"): any time within kickWindow of a
     // wall kick — rising off the kick included — with kickMinHeight of air below
@@ -1539,7 +1583,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // (V2.2 B3: the FACING never follows the landing assist: the live / last-seen lock, else the camera at the press)
     const llive = this.lockLive(ctx);
     const yaw = llive ? yawToward(motor.pos, this.lockAimPos(llive)) : ctx.input.cameraYaw;
-    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity };
+    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity, stalled: 0, stallFrom: { ...motor.pos } };
     this.chargeArmed = false;
     // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
     ctx.events.emit('dropStart', { ownerId: self.id, from: { ...motor.pos }, to: { ...to }, duration, radius: dropNumbers(motor.pos.y - surfaceY).waveRadius });
@@ -1577,7 +1621,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.chargeArmed = false;
       // an assassination cancels a throw still in the hand: no shuriken leaves during the silent kill, ammo refunded
       if (this.throwing && !this.throwing.released) {
-        this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1);
+        this.ammo = Math.min(this.shurikenMax, this.ammo + 1);
         this.throwing = null;
       }
       if (kind === 'behind') {
@@ -1632,8 +1676,20 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!canStartAttack(motor)) return;
     // HEAVY / LAUNCHER (plan §11.10): the heavy button on the ground. In the air it does nothing in V1 (the drop above
     // takes it when its conditions hold).
-    if (this.heavyBuffer > 0 && !(motor.grounded || motor.mode === 'swim')) this.heavyBuffer = 0;
-    if (this.heavyBuffer > 0) {
+    const airborne = !(motor.grounded || motor.mode === 'swim');
+    if (this.heavyBuffer > 0 && airborne) {
+      // (after a stalled dive no second one can start in this airtime: the press is an air swing, as the light one is)
+      if (!this.dropSpent) this.heavyBuffer = 0;
+      else if (!a) {
+        this.heavyBuffer = 0;
+        if (this.airSwipes < COMBAT.airSwipe.perAirtime) {
+          this.startSwipe(hctx, self, motor, this.airSwipes, true);
+          this.airSwipes++;
+          return;
+        }
+      }
+    }
+    if (this.heavyBuffer > 0 && !airborne) {
       const H = STROKES.heavy;
       // the heavy executes with ITS press's look and stick (B1): its own local context
       if (!a) {
@@ -2552,7 +2608,8 @@ export class PlayerCombat implements PlayerCombatModule {
       const z = motor.pos.z + f.z * s;
       const g = ctx.physics.groundHeight(x, z, motor.pos.y + 0.5).y;
       const b = { min: { x: x - r, y: g + 0.01, z: z - r }, max: { x: x + r, y: g + h, z: z + r } };
-      if (ctx.physics.inZone(b, 'deepWater') || ctx.physics.inZone(b, 'killVolume')) return ok;
+      // (`ahead`: a zone that only gives back whoever comes down behind a wall changes no fight inside it)
+      if (ctx.physics.inZone(b, 'deepWater', true) || ctx.physics.inZone(b, 'killVolume')) return ok;
       ok = s;
     }
     return dist;
@@ -3171,7 +3228,8 @@ export class PlayerCombat implements PlayerCombatModule {
       burstRadius: L.burstRadius,
     };
     const shadow = !!c.shadow;
-    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level, bolt.id));
+    const thrownFrom = { ...chest };
+    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level, bolt.id, thrownFrom));
     ctx.spawnProjectile(bolt);
     this.deps.track?.(bolt); // in the kit's projectile registry like every other projectile (cuts, clean-up)
     ctx.events.emit('throw', { ownerId: self.id, projectileId: bolt.id, pos: { ...chest }, vel: { ...spec.vel }, kind: 'fireBolt' });
@@ -3189,6 +3247,30 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The game passes the best streak saved with a run (a resume): the HUD's best is never below it. */
   setStreakBest(n: number): void {
     this.streak.best = Math.max(this.streak.best, Math.floor(n));
+  }
+
+  /**
+   * The world was taken back to the last save (a death or a reload; user rule): the enemies with these spawn ids live
+   * again, so each one's next kill pays again — heal, ink spill, streak step, `playerKill`. Called by the game at the
+   * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: whether each was
+   * aware when assassinated, the opening made on it, its knockdown's spent bonus and the `Finish` prompt on it. And every
+   * hit still waiting to be counted, WHOEVER it was on: it would use up the new life's kill of one who came back, and
+   * start the new life with a streak of 1 for one who did not.
+   * WHEN: after the old actors are retired and before any replacement can take a hit.
+   * ONLY at a death or a reload. Never on a reinforcement spawn, and never on a battle reset (the player left its ground,
+   * its fallen stand again): that is not a rewind, and its edge would be a heal farm. Within one life of the world each
+   * member pays once, however often its battle resets.
+   */
+  forgetKills(ids: Iterable<number>): void {
+    const back = new Set(ids);
+    for (const id of back) {
+      this.killed.delete(id);
+      this.assassinAware.delete(id);
+      this.openedBy.delete(id);
+      this.downedBonused.delete(id);
+    }
+    if (this.finishTarget && back.has(this.finishTarget.id)) this.finishTarget = null;
+    this.hitQueue.length = 0; // (of everyone: also of one who stays dead or was a reinforcement; the new life starts as after a reload)
   }
 
   /** A10: may the current action's RECOVERY be cancelled into a finisher (a ground swipe-family move that hit an enemy,
@@ -3441,7 +3523,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * evaded → the bolt flies on ('evaded'); REFUSED (a receiver that rejects thrown hits) → the bolt is cut — one
    * `deflect`, no burst ('refused'); applied → the burst hits the others.
    */
-  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1, sourceId?: number): 'ok' | 'evaded' | 'refused' {
+  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1, sourceId?: number, thrownFrom?: Vec3): 'ok' | 'evaded' | 'refused' {
     const F = { ...ABILITY.fire, ...ABILITY.fire.levels[level - 1] };
     const mul = shadow ? ABILITY.phase.strikeDamageMul : 1;
     // the bolt's DIRECT target takes `damage` / `poise`; everyone else in the burst the SPLASH values (`splash: true`)
@@ -3451,6 +3533,7 @@ export class PlayerCombat implements PlayerCombatModule {
         thrown: true,
         level, // A9: the cast's level on the direct hit AND the splash (receivers weigh a cast break with castBreakOf)
         ...(sourceId !== undefined ? { sourceId } : {}), // the bolt (its `throw` event's projectileId), on the direct hit AND every splash
+        ...(thrownFrom ? { thrownFrom: { ...thrownFrom } } : {}), // where the bolt was let go (his chest then), as a shuriken's hit says it
         ...(direct ? {} : { splash: true }),
       }) as HitInfo;
     // (ordinary hit delivery: deliverHit is the sole `deflect` emitter, and Fire never takes the sword's downed bonus)
