@@ -2316,6 +2316,7 @@ describe('the basics', () => {
     });
     it('changes nothing in a duel in which nobody runs away: the same step for step with and without it', () => {
       const fights: WandererActor[] = [];
+      let far = 0;
       const run = (on: boolean) => {
         (W.chase as { on: boolean }).on = on;
         try {
@@ -2326,7 +2327,11 @@ describe('the basics', () => {
             w.alertAll();
             fights.push(w.r[0]);
             let k = 0;
-            w.run(25, () => (++k % 90 < 15 ? w.input(['forward']) : k % 40 === 1 ? w.input([], ['attack']) : w.input()), () => void out.push(`${w.r[0].pos.x} ${w.r[0].pos.z} ${w.r[0].yaw} ${act(w.r[0])} ${w.r[0].hp()}`));
+            // (by turns a step at him and one back: the duel stays where it is, far from the edge of his ground, which the switch turns off too)
+            w.run(25, () => (++k % 90 < 15 ? w.input([k % 180 < 90 ? 'forward' : 'back']) : k % 40 === 1 ? w.input([], ['attack']) : w.input()), () => {
+              far = Math.max(far, Math.hypot(w.r[0].pos.x, w.r[0].pos.z - 6));
+              out.push(`${w.r[0].pos.x} ${w.r[0].pos.z} ${w.r[0].yaw} ${act(w.r[0])} ${w.r[0].hp()}`);
+            });
           }
           return out;
         } finally {
@@ -2335,6 +2340,7 @@ describe('the basics', () => {
       };
       const a = run(true);
       for (const r of fights) expect(r.stats.chases).toBe(0); // (nobody ran away)
+      expect(far, 'm from his post at most').toBeLessThan(25);
       const b = run(false);
       expect(a.findIndex((x, k) => x !== b[k])).toBe(-1);
     });
