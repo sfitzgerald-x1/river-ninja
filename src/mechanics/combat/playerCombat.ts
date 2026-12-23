@@ -536,7 +536,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private jumpPressT = Infinity;
   private airSwipes = 0;
   // shurikens
-  private ammo: number = COMBAT.shurikenMax;
+  private shurikenMax: number = COMBAT.shurikenMax;
+  private ammo: number = this.shurikenMax;
   private regenT = 0;
   private throwCd = 0;
   /**
@@ -715,7 +716,7 @@ export class PlayerCombat implements PlayerCombatModule {
     return {
       affordances: this.cues,
       shuriken: this.ammo,
-      shurikenMax: COMBAT.shurikenMax,
+      shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
       prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
@@ -740,9 +741,19 @@ export class PlayerCombat implements PlayerCombatModule {
     return this.ab.list();
   }
   refill(): void {
-    this.ammo = COMBAT.shurikenMax;
+    this.ammo = this.shurikenMax;
     this.ab.refill();
     this.lastHp = NaN; // (A10: a restore / resume sets HP — that step's change is not damage)
+  }
+  /** How many shurikens he can carry from now on (the hidden finds). `gained`: he has just found one, so the hand grows by what the
+   *  maximum grew; the ones he had thrown are not refilled. Otherwise his hand is full (a spawn, a resume). It outlives a
+   *  death, a respawn and a refill: only the next call changes it. */
+  setShurikenMax(max: number, gained: boolean): void {
+    const old = this.shurikenMax;
+    this.shurikenMax = Math.max(0, Math.floor(max));
+    if (gained) this.ammo = Math.min(this.shurikenMax, this.ammo + Math.max(0, this.shurikenMax - old));
+    else this.ammo = this.throwing && !this.throwing.released ? Math.max(0, this.shurikenMax - 1) : this.shurikenMax;
+    if (this.ammo >= this.shurikenMax) this.regenT = 0;
   }
 
   interrupt(reason: InterruptReason): void {
@@ -794,14 +805,14 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastIndex = null;
     this.assassin = null;
     this.drive = null;
-    if (this.throwing && !this.throwing.released) this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1); // never left the hand
+    if (this.throwing && !this.throwing.released) this.ammo = Math.min(this.shurikenMax, this.ammo + 1); // never left the hand
     this.throwing = null;
     if (reason === 'dead' || reason === 'respawn') {
       this.lock.drop();
       this.airSwipes = 0;
       if (reason === 'respawn') this.lastHp = NaN; // (A10: the respawn's HP reset is not damage; the death ended the streak)
       if (reason === 'respawn') {
-        this.ammo = COMBAT.shurikenMax;
+        this.ammo = this.shurikenMax;
         this.regenT = 0;
       }
     }
@@ -881,7 +892,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (!t || t.view().anim !== 'knockdown') this.downedBonused.delete(tid);
       }
     }
-    if (this.ammo < COMBAT.shurikenMax) {
+    if (this.ammo < this.shurikenMax) {
       this.regenT += dt;
       if (this.regenT >= COMBAT.shurikenRegen - EPS) {
         this.ammo++;
@@ -1610,7 +1621,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.chargeArmed = false;
       // an assassination cancels a throw still in the hand: no shuriken leaves during the silent kill, ammo refunded
       if (this.throwing && !this.throwing.released) {
-        this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1);
+        this.ammo = Math.min(this.shurikenMax, this.ammo + 1);
         this.throwing = null;
       }
       if (kind === 'behind') {
@@ -3217,7 +3228,8 @@ export class PlayerCombat implements PlayerCombatModule {
       burstRadius: L.burstRadius,
     };
     const shadow = !!c.shadow;
-    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level, bolt.id));
+    const thrownFrom = { ...chest };
+    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level, bolt.id, thrownFrom));
     ctx.spawnProjectile(bolt);
     this.deps.track?.(bolt); // in the kit's projectile registry like every other projectile (cuts, clean-up)
     ctx.events.emit('throw', { ownerId: self.id, projectileId: bolt.id, pos: { ...chest }, vel: { ...spec.vel }, kind: 'fireBolt' });
@@ -3511,7 +3523,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * evaded → the bolt flies on ('evaded'); REFUSED (a receiver that rejects thrown hits) → the bolt is cut — one
    * `deflect`, no burst ('refused'); applied → the burst hits the others.
    */
-  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1, sourceId?: number): 'ok' | 'evaded' | 'refused' {
+  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1, sourceId?: number, thrownFrom?: Vec3): 'ok' | 'evaded' | 'refused' {
     const F = { ...ABILITY.fire, ...ABILITY.fire.levels[level - 1] };
     const mul = shadow ? ABILITY.phase.strikeDamageMul : 1;
     // the bolt's DIRECT target takes `damage` / `poise`; everyone else in the burst the SPLASH values (`splash: true`)
@@ -3521,6 +3533,7 @@ export class PlayerCombat implements PlayerCombatModule {
         thrown: true,
         level, // A9: the cast's level on the direct hit AND the splash (receivers weigh a cast break with castBreakOf)
         ...(sourceId !== undefined ? { sourceId } : {}), // the bolt (its `throw` event's projectileId), on the direct hit AND every splash
+        ...(thrownFrom ? { thrownFrom: { ...thrownFrom } } : {}), // where the bolt was let go (his chest then), as a shuriken's hit says it
         ...(direct ? {} : { splash: true }),
       }) as HitInfo;
     // (ordinary hit delivery: deliverHit is the sole `deflect` emitter, and Fire never takes the sword's downed bonus)

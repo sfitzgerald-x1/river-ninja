@@ -35,12 +35,22 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the palace's garrison, and the old forecourt's squad (264) it replaced
     changed: { groups: [264, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 516, 517, 518, 519, 520, 521, 522] },
   },
+  {
+    edition: 3,
+    news: 'The autumn woods across the river have grown thick, and more ninjas wait at the thousand gates.',
+    changed: { groups: [234, 236, 237, 238] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
 export const editionsOf = (level: string): readonly MapEdition[] => (level === 'journey' ? MAP_EDITIONS : MAP_EDITIONS.slice(0, 1));
 
 export const currentEdition = (editions: readonly MapEdition[]): number => editions[editions.length - 1].edition;
+
+/** The edition a save is written with: today's, but never lower than the one it came with. An older page left open may save a run
+ *  that has been on a newer map since: it would be asked a second time, and all of that edition's enemies would stand again. */
+export const editionToSave = (saved: Pick<RunSave, 'edition'> | null, editions: readonly MapEdition[]): number =>
+  Math.max(saved?.edition ?? 0, currentEdition(editions));
 
 /** The editions a saved run has not seen, oldest first (empty: nothing to ask). */
 export function unseenEditions(save: Pick<RunSave, 'edition'> | null, editions: readonly MapEdition[]): MapEdition[] {

@@ -74,6 +74,10 @@ export interface RunSave {
   crossed?: number[];
   /** The map's edition the run was last played on (mapEdition.ts). Absent = the first. */
   edition?: number;
+  /** Hidden finds taken (Find.id), ascending: his from the step he takes them, so no part of the save point. Absent = none. */
+  finds?: number[];
+  /** The shurikens this run began with (finds.ts). Absent = an old run (OLD_RUN_SHURIKENS). */
+  startShurikens?: number;
 }
 
 const shapes = new WeakMap<Level['terrain'], string>();
@@ -171,6 +175,8 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const reached = nums(o.reached); // (optional, as `opened`)
   const opened = nums(o.opened); // optional: a missing or malformed list means none (never a reason to lose the run)
   const crossed = nums(o.crossed); // optional: missing or damaged = none, never a reason to lose the run
+  const finds = nums(o.finds); // optional: missing or damaged = none, never a reason to lose the run
+  const start = fin(o.startShurikens) && Number.isInteger(o.startShurikens) && o.startShurikens > 0 ? o.startShurikens : null; // (else an old run)
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
@@ -207,6 +213,8 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     ...(typeof o.shape === 'string' ? { shape: o.shape } : {}),
     ...(crossed ? { crossed } : {}),
     ...(fin(o.edition) ? { edition: o.edition } : {}),
+    ...(finds ? { finds } : {}),
+    ...(start !== null ? { startShurikens: start } : {}),
   };
 }
 
@@ -597,9 +605,9 @@ export function standing(spawns: readonly EnemySpawn[], groups: readonly FortGro
 /**
  * Apply a save to the level BEFORE the player, enemies, GateController and renderers exist (like applyDebugStart): drop
  * the spawns that stay dead (killed ids, and the WHOLE group of every beaten fort), open beaten forts' exit seals, and
- * remove spent pickups. Returns the ids removed.
+ * remove spent pickups and the finds he has. Returns the spawn ids removed.
  */
-export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent'>): number[] {
+export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent' | 'finds'>): number[] {
   const beaten = new Set(save.beaten.map((b) => b.fortId));
   const left = standing(level.spawns.enemies, fortGroups(level), beaten, save.killed);
   for (const f of level.forts) if (beaten.has(f.id)) f.seal = undefined;
@@ -608,6 +616,10 @@ export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'k
   if (level.pickups && save.spent.length) {
     const spent = new Set(save.spent);
     level.pickups = level.pickups.filter((p) => !spent.has(p.id));
+  }
+  if (level.finds && save.finds?.length) {
+    const taken = new Set(save.finds);
+    level.finds = level.finds.filter((f) => !taken.has(f.id));
   }
   return removed;
 }
