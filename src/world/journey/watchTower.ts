@@ -72,8 +72,8 @@ export const WATCH = {
   /** THE LANDING's OUTER WALL, a thin battlement for the lower archer: pieces to `top` over the landing, those numbered in `gaps` only to
    *  `gap`. Openings of 1.02 m at −50, −62 and −74 */
   landingWall: { r: 0.35, at: 8.1, every: 0.6, from: -35.6, to: -84.4, top: 1.1, gap: 0.7, gaps: [3, 4, 6, 7, 9, 10] },
-  /** THE PIER BESIDE THE LOWER ARCHER, `over` the landing, on the stair's side of the opening at −62: it hides treads 17 to 22 of the first
-   *  flight from the bow there. (The outer wall and the pier at the flight's head cannot: those lines run down the middle of the stair.) Its
+  /** THE PIER BESIDE THE LOWER ARCHER, `over` the landing, on the stair's side of the opening at −62. While he looks out over the meadow it
+   *  hides the first flight from his bow; once he turns to the player he sees its treads 17 to 25 (the Mechanics Lead's yes, 2026-12-23). Its
    *  inner side is at 6.88 m: 2.13 m clear past it. 3 cm clear of the archer's square */
   cheek: { a: -55.6, at: 7.18, r: 0.3, over: 1.65 },
   /** WHERE THE TWO ARCHERS STAND: heading, his middle's distance from C, the floor (`watchPost` gives the height). The upper one on the walk.

@@ -33,6 +33,12 @@ const ON_WALK = TOP_POST.r;
 const BESIDE = WATCH.walk.at - WATCH.walk.r - R * Math.SQRT2 - 0.05;
 /** an archer's bow: over his feet, and in front of his middle (archer.ts) */
 const BOW = { up: 1.35, out: 0.45 };
+/** his bow as he aims at `to`: he turns, so it is in front of him on that side (not always out over the meadow) */
+const bowAt = (post: { a: number; r: number }, feet: number, to: { x: number; z: number }): Vec3 => {
+  const [x, z] = watchAt(post.a, post.r);
+  const l = Math.hypot(to.x - x, to.z - z) || 1;
+  return { x: x + (BOW.out * (to.x - x)) / l, y: feet + BOW.up, z: z + (BOW.out * (to.z - z)) / l };
+};
 /** the two stone lanterns of the path to the stair: at its bend, and at the foot */
 const WAY_LAMPS: readonly XZ[] = [WATCH.way.bend, watchAt(WATCH.way.lamp.a, WATCH.way.lamp.r)];
 const mid = (q: Solid): XZ => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
@@ -1137,11 +1143,11 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const room = (list: typeof inner) => list.flatMap((p) => inner.map((q) => ({ w: Math.hypot(p.x - q.x, p.z - q.z) - p.r - q.r, at: `${p.tag} to ${q.tag}` }))).reduce((m, q) => (q.w < m.w ? q : m));
       const past1 = room([{ x: hx, z: hz, r: BODY_SIZE.ninja.radius, tag: 'his body' }]);
       const along = room(outer);
-      // HIS BOW: to a chest on the first flight, wherever on a tread a body can stand
-      const bow: Vec3 = (([x, z]: XZ) => ({ x, y: low + BOW.up, z }))(watchAt(LOW_POST.a, LOW_POST.r + BOW.out));
+      // HIS BOW: to a chest on the first flight, wherever on a tread a body can stand. (He sees the flight's end, from tread 17 on: the Mechanics
+      //  Lead's yes, 2026-12-23; whether that is fair is for rows with the living archer)
       const seen = watchTreads().slice(0, WATCH.stair.one.n).map((t) => {
         let n = 0;
-        for (const da of [-2.4, -1.2, 0, 1.2, 2.4]) for (let r = F.r + R; r <= WATCH.rail.at - WATCH.rail.r - R + 1e-6; r += 0.1) { const [x, z] = watchAt(t.a + da, r); if (world.lineOfSight(bow, { x, y: Y + t.top + 1.1, z })) n++; }
+        for (const da of [-2.4, -1.2, 0, 1.2, 2.4]) for (let r = F.r + R; r <= WATCH.rail.at - WATCH.rail.r - R + 1e-6; r += 0.1) { const [x, z] = watchAt(t.a + da, r); if (world.lineOfSight(bowAt(LOW_POST, low, { x, z }), { x, y: Y + t.top + 1.1, z })) n++; }
         return n;
       });
       // (his square, as the physics takes a body)
@@ -1151,7 +1157,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(Math.max(...openings)).toBeLessThan(0.6);
       expect(meets).toEqual([]);
       expect(Math.min(past1.w, along.w)).toBeGreaterThanOrEqual(2);
-      expect(seen.slice(0, 22).map((n, i) => (n ? `tread ${i + 1}` : '')).filter(Boolean)).toEqual([]);
+      expect(seen.slice(0, 16).map((n, i) => (n ? `tread ${i + 1}` : '')).filter(Boolean)).toEqual([]);
     });
 
     // ---------------------------------------------------------------------------------------------- 13
@@ -1251,7 +1257,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
         const g = world.terrainHeight(x, z);
         const chest = { x, y: g + 1.1, z };
         const hand = { x, y: g + 1.3, z };
-        const seen = posts.map((f) => { const bow = lift(watchAt(f.a, f.r + BOW.out), Y + f.h + BOW.up); return dist(bow, chest) <= 30 && world.lineOfSight(bow, chest); });
+        const seen = posts.map((f) => { const bow = bowAt(f, Y + f.h, chest); return dist(bow, chest) <= 30 && world.lineOfSight(bow, chest); });
         const hits = posts.map((f) => { const him = lift(watchAt(f.a, f.r), Y + f.h + 1.1); return dist(hand, him) <= 26 && world.lineOfSight(hand, him); });
         return { at: `(${x}, ${z})`, seen, hits };
       });
@@ -1264,10 +1270,10 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const grid: Vec3[] = [];
       for (let x = G.x0; x <= G.x1; x += 2) for (let z = G.z0; z <= G.z1; z += 2) if (off({ x, z }) > OUT && roomAt(x, z)) grid.push({ x, y: world.terrainHeight(x, z) + 1.1, z });
       const each = posts.map((f) => {
-        const bow = lift(watchAt(f.a, f.r + BOW.out), Y + f.h + BOW.up);
-        const hit = grid.filter((q) => dist(bow, q) <= 30 && world.lineOfSight(bow, q)).sort((p, q) => dist(bow, p) - dist(bow, q));
+        const far = (q: Vec3) => dist(bowAt(f, Y + f.h, q), q);
+        const hit = grid.filter((q) => far(q) <= 30 && world.lineOfSight(bowAt(f, Y + f.h, q), q)).sort((p, q) => far(p) - far(q));
         const near = hit[0];
-        return `${f.name} ${hit.length}${near ? `, the nearest (${near.x}, ${near.z}), ${dist(bow, near).toFixed(1)} m from the bow and ${off(near).toFixed(1)} m from C` : ''}`;
+        return `${f.name} ${hit.length}${near ? `, the nearest (${near.x}, ${near.z}), ${far(near).toFixed(1)} m from the bow and ${off(near).toFixed(1)} m from C` : ''}`;
       });
       console.log(`WATCH 14 seed ${seed}: of the meadow's ${grid.length} spots, 2 m apart, each can hit from his post: ${each.join('; ')}`);
     });
