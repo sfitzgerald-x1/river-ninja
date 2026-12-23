@@ -10,9 +10,46 @@ import { riverSample, type PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { huntsOver, overlooking, QUIET_PLACES } from './battleOverlook';
 
-/** The battle of this group, if the level has one. */
+/** One company of a battle: its members, and the ground it fights on (boxes, as Battle.ground). */
+export interface BattleCompany { readonly ids: readonly number[]; readonly ground: readonly Box3[] }
+/** Battle with its two youngest fields: it compiles before the contract has them and after. */
+export type BattleEx = Battle & { keeps?: boolean; companies?: readonly BattleCompany[] };
+/** Its companies; undefined: it is one body on one ground, as most are. */
+export function companiesOf(b: Battle): readonly BattleCompany[] | undefined {
+  const cs: readonly BattleCompany[] | undefined = (b as BattleEx).companies;
+  return cs?.length ? cs : undefined;
+}
+const WHOLE = new WeakMap<Battle, Battle>();
+/** A battle of companies as everybody else reads one: its `ground` is all of theirs together. Any other is handed back as it is. */
+function wholeOf(b: Battle): Battle {
+  const cs = companiesOf(b);
+  if (!cs) return b;
+  let w = WHOLE.get(b);
+  if (!w) WHOLE.set(b, (w = { ...b, ground: cs.flatMap((c) => [...(c.ground ?? [])]) }));
+  return w;
+}
+/** The battle of this group, if the level has one. (One of companies: `ground` is all their grounds together; a member's own: ownGround.) */
 export function battleOf(level: Level, groupId: number | undefined): Battle | undefined {
-  return level.battles && groupId !== undefined ? level.battles.find((b) => b.groupId === groupId) : undefined;
+  const b = level.battles && groupId !== undefined ? level.battles.find((q) => q.groupId === groupId) : undefined;
+  return b && wholeOf(b);
+}
+const COMPANY = new WeakMap<readonly BattleCompany[], Map<number, BattleCompany>>();
+/** The company of this member; undefined: he has none (a wisp: it belongs to the whole battle). */
+function companyOf(cs: readonly BattleCompany[], id: number | undefined): BattleCompany | undefined {
+  let of = COMPANY.get(cs);
+  if (!of) {
+    of = new Map<number, BattleCompany>();
+    for (const c of cs) for (const k of c.ids) of.set(k, c);
+    COMPANY.set(cs, of);
+  }
+  return id === undefined ? undefined : of.get(id);
+}
+/** THE GROUND A MEMBER KEEPS TO: his company's, or his whole battle's where it has no companies. Undefined: he has none. */
+export function ownGround(level: Level, enemy: object): readonly Box3[] | undefined {
+  const b = battleOf(level, groupOf(enemy));
+  if (!b) return undefined;
+  const cs = companiesOf(b);
+  return (cs && companyOf(cs, idOf(enemy))?.ground) ?? b.ground;
 }
 /** On this ground, seen from above (height ignored: a tower on it is on it), edges inside. */
 export function onGround(ground: readonly Box3[], x: number, z: number): boolean {
@@ -46,15 +83,42 @@ export function setStandsBy(world: PhysicsWorld, id: number, stands: boolean): v
   if (stands) s.set(id, null);
   else s.delete(id);
 }
-/** Does he stand by now: his battle is being fought, too few of the others are down, and the player has not attacked him? */
+/** WHOSE COMPANY WAITS (BattleEx.companies; the runner's: enemies/battle.ts): the player is, or was last, on another company's ground.
+ *  Kept apart from STANDING: no blow marks these, so none makes them join. */
+const WAITING = new WeakMap<PhysicsWorld, Set<number>>();
+export function setCompanyWaits(world: PhysicsWorld, id: number, waits: boolean): void {
+  let s = WAITING.get(world);
+  if (!s) WAITING.set(world, (s = new Set()));
+  if (waits) s.add(id);
+  else s.delete(id);
+}
+/** Companies all of whose members are down (the runner's), by their place in the battle's list: their ground is ordinary ground. */
+const FALLEN = new WeakMap<PhysicsWorld, Map<number, Set<number>>>();
+export function setCompanyFallen(world: PhysicsWorld, groupId: number, index: number, fallen: boolean): void {
+  let all = FALLEN.get(world);
+  if (!all) FALLEN.set(world, (all = new Map()));
+  let s = all.get(groupId);
+  if (!s) all.set(groupId, (s = new Set()));
+  if (fallen) s.add(index);
+  else s.delete(index);
+}
+/** On the ground of a company of this battle that has not fallen? */
+function onCompanies(world: PhysicsWorld, groupId: number, cs: readonly BattleCompany[], x: number, z: number): boolean {
+  const down = FALLEN.get(world)?.get(groupId);
+  return cs.some((c, i) => !down?.has(i) && onGround(c.ground, x, z));
+}
+/** Does he stand by now: his battle is being fought, too few of the others are down, and the player has not attacked him? Or his company waits. */
 export function standsBy(world: PhysicsWorld, actor: { readonly id: number }): boolean {
-  return !!world.level.battles && STANDING.get(world)?.get(actor.id) === null;
+  return !!world.level.battles && (STANDING.get(world)?.get(actor.id) === null || !!WAITING.get(world)?.has(actor.id));
 }
 /** When the player's blow reached him as he stood by (null: none has). */
 export const struckStandingBy = (world: PhysicsWorld, id: number): number | null => STANDING.get(world)?.get(id) ?? null;
-/** (deliverHit's, for every weapon) Is this a blow of the player's on one who stands by? He turns it, and it is marked: he joins. */
+/** (deliverHit's, for every weapon) Is this a blow of the player's on one who stands by? He turns it, and it is marked: he joins.
+ *  One whose company waits turns it too, and it is NOT marked: nothing makes him join but the player's coming onto his own ground. */
 export function turnsStandingBy(ctx: SimContext, target: Actor, attackerId: number): boolean {
-  if (!ctx.level.battles || attackerId !== ctx.player?.id) return false;
+  const he = ctx.player;
+  if (!ctx.level.battles || !he || attackerId !== he.id) return false;
+  if (WAITING.get(ctx.physics)?.has(target.id) && wrongSide(ctx.physics, target, he.pos.x, he.pos.z)) return true;
   const all = STANDING.get(ctx.physics), at = all?.get(target.id);
   if (!all || at === undefined) return false;
   if (at === null) all.set(target.id, ctx.time);
@@ -62,14 +126,37 @@ export function turnsStandingBy(ctx: SimContext, target: Actor, attackerId: numb
 }
 
 const groupOf = (enemy: object): number | undefined => (enemy as { groupId?: number }).groupId;
+const idOf = (enemy: object): number | undefined => (enemy as { id?: number }).id;
 
-/** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? */
+/** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
+ *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.) */
 export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number): boolean {
   const all = world.level.battles;
   if (!all) return false;
   const g = groupOf(enemy), won = WON.get(world), asleep = ASLEEP.get(world);
-  for (const b of all) if (b.ground && !won?.has(b.groupId) && !asleep?.has(b.groupId) && onGround(b.ground, x, z) !== (b.groupId === g)) return true;
+  for (const b of all) {
+    if (won?.has(b.groupId) || asleep?.has(b.groupId)) continue;
+    const cs = companiesOf(b);
+    if (!cs) {
+      if (b.ground && onGround(b.ground, x, z) !== (b.groupId === g)) return true;
+    } else if (b.groupId !== g) {
+      if (onCompanies(world, b.groupId, cs, x, z)) return true;
+    } else {
+      const own = companyOf(cs, idOf(enemy));
+      if (own ? !onGround(own.ground, x, z) : !cs.some((c) => onGround(c.ground, x, z))) return true;
+    }
+  }
   return false;
+}
+/** One whose company waits sees the player on another company's ground, as whoever stands by does: guard up, his eyes on him. (He begins nothing for it, and
+ *  turns what reaches him: standsBy, turnsStandingBy.) On no company's ground, or on a fallen one's, the player is outside for him too. */
+function looksOn(world: PhysicsWorld, enemy: object, x: number, z: number): boolean {
+  const id = idOf(enemy);
+  if (id === undefined || !WAITING.get(world)?.has(id)) return false;
+  const b = battleOf(world.level, groupOf(enemy));
+  if (!b) return false;
+  const cs = companiesOf(b);
+  return !!cs && onCompanies(world, b.groupId, cs, x, z);
 }
 /** Does such an edge lie between this enemy and the player, or does its battle sleep? The one question for SEEING, HEARING, springing on him AND for the
  *  player's hits, so that they cannot drift apart. SLEEP holds for every member of the sleeping battle, with a ground or without, whatever his class. The
@@ -77,7 +164,7 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
  *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id
-    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z) && keepsToEdge(ctx.physics, enemy as Actor)));
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();
@@ -103,14 +190,14 @@ export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: numbe
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));
 }
-/** The ground that takes the place of this member's own leash; null: he keeps his own (no battle or no ground, won, asleep, or his spawn
+/** The ground (his company's, if he has one) that takes the place of this member's own leash; null: he keeps his own (no battle or no ground, won, asleep, or his spawn
  *  has a `guardBox`, which is narrower). */
 export function heldGround(world: PhysicsWorld, actor: Actor): readonly Box3[] | null {
   const b = battleOf(world.level, groupOf(actor));
   if (!b?.ground || WON.get(world)?.has(b.groupId) || ASLEEP.get(world)?.has(b.groupId)) return null;
   let own = OWN_BOX.get(actor); // (asked every step: his spawn is looked up once)
   if (own === undefined) OWN_BOX.set(actor, (own = !!world.level.spawns.enemies.find((e) => e.id === actor.id)?.guardBox));
-  return own ? null : b.ground;
+  return own ? null : (ownGround(world.level, actor) ?? b.ground);
 }
 /** Has his spawn a narrower box of its own? */
 const OWN_BOX = new WeakMap<Actor, boolean>();
@@ -155,10 +242,20 @@ function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: numbe
 }
 
 const p1 = (p: { x: number; z: number }): string => `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`;
-const outsiders = (level: Level, b: Battle) => (b.ground ? overlooking(level, b.groupId, b.ground, classOf, (cls) => BATTLE_READY.has(cls)) : []);
+/** What the level check asks about ONE ground: the whole battle's, or a company's with its own members. `ground` undefined: it has none. */
+interface Part { name: string; ground: readonly Box3[] | undefined; members: readonly EnemySpawn[] }
+function partsOf(level: Level, b: Battle): Part[] {
+  const name = `Battle ${b.groupId}`, members = level.spawns.enemies.filter((e) => e.groupId === b.groupId), cs = companiesOf(b);
+  if (!cs) return [{ name, ground: b.ground, members }];
+  return cs.map((c, i) => ({ name: `${name}, company ${i + 1}`, ground: c.ground?.length ? c.ground : undefined, members: members.filter((e) => c.ids.includes(e.id)) }));
+}
+const outsiders = (level: Level, b: Battle, ground: readonly Box3[] | undefined) => (ground ? overlooking(level, b.groupId, ground, classOf, (cls) => BATTLE_READY.has(cls)) : []);
+/** Do two grounds share more than an edge? */
+const overlap = (a: readonly Box3[] | undefined, b: readonly Box3[] | undefined): boolean =>
+  !!a?.some((q) => b?.some((r) => q.min.x < r.max.x && r.min.x < q.max.x && q.min.z < r.max.z && r.min.z < q.max.z));
 /** What whoever places a battle should know and decide himself, a plain sentence each: enemies near it whom nothing holds to their posts, and bosses who see its ground. No refusal. */
 export const battleWarnings = (level: Level): string[] =>
-  (level.battles ?? []).flatMap((b) => outsiders(level, b).filter((o) => o.how !== 'sees').map((o) => `Battle ${b.groupId}: ${o.spawn.id} (${classOf(o.spawn)}), posted at ${p1(o.from)}, ${o.how === 'free' ? `${o.far.toFixed(0)} m off, has no leash: can follow him onto this ground.` : `sees its ground at ${p1(o)}, ${o.far.toFixed(0)} m off: his fight would put this battle to sleep.`}`));
+  (level.battles ?? []).flatMap((b) => partsOf(level, b).flatMap((part) => outsiders(level, b, part.ground).filter((o) => o.how !== 'sees').map((o) => `${part.name}: ${o.spawn.id} (${classOf(o.spawn)}), posted at ${p1(o.from)}, ${o.how === 'free' ? `${o.far.toFixed(0)} m off, has no leash: can follow him onto this ground.` : `sees its ground at ${p1(o)}, ${o.far.toFixed(0)} m off: his fight would put this battle to sleep.`}`)));
 
 /** Where the straight way from `a` to `b`, seen from above, first lies on none of these boxes; null: nowhere. (Reckoned from box to box, so that no gap is
  *  too narrow for it.) */
@@ -217,52 +314,75 @@ function seamIn(ground: readonly Box3[]): { x: number; z: number; wide: number }
   }
   return null;
 }
-/** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
+/** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. With companies, whatever is asked of a ground is asked of each company's. */
 export function battleProblems(level: Level): string[] {
   const out: string[] = [], seen = new Set<number>();
   for (const b of level.battles ?? []) {
     const name = `Battle ${b.groupId}`, members = level.spawns.enemies.filter((e) => e.groupId === b.groupId), others = members.length - 1;
     const member = (id: number) => members.some((e) => e.id === id);
+    const cs = companiesOf(b), parts = partsOf(level, b), all = wholeOf(b).ground, grounded = cs ? !!all?.length : !!all;
     if (seen.has(b.groupId)) out.push(`${name} is listed more than once.`);
     for (const e of members) {
       const cls = classOf(e);
       if (!BATTLE_READY.has(cls)) out.push(`${name}: ${e.id} (${cls}) is of a class that has no part of its own in battles yet.`);
     }
     // (his class's own pairing, one warning at a time among berserkers within 30 m whatever their groups, gives way to the shared turn, and without a ground nothing keeps the fights apart)
-    if (!b.ground?.length && members.some((e) => classOf(e) === 'berserker'))
+    if (!all?.length && members.some((e) => classOf(e) === 'berserker'))
       out.push(`${name} has a berserker but no ground: the berserkers' old pairing of warnings within 30 m, which the shared turn replaces, must be restored for such a battle before it is allowed.`);
     seen.add(b.groupId);
+    if ((b as BattleEx).keeps && !grounded) out.push(`${name} keeps its wounds but has no ground: there is none for him to leave.`);
+    if ((b as BattleEx).companies && !cs) out.push(`${name} has an empty list of companies.`);
+    if (cs) {
+      if (b.ground) out.push(`${name} has companies and a ground of its own: its ground is its companies' grounds; leave its own out.`);
+      for (const e of members) {
+        const n = cs.filter((c) => c.ids.includes(e.id)).length;
+        if (n !== 1) out.push(`${name}: ${e.id} is in ${n ? `${n} companies` : 'no company'}, but every member belongs to exactly one.`);
+      }
+      cs.forEach((c, i) => {
+        const his = parts[i].name;
+        if (!c.ids.length) out.push(`${his} has no members.`);
+        for (const id of c.ids) if (!member(id)) out.push(`${his}: ${id} is not one of the battle's members.`);
+        if (!c.ground?.length) out.push(`${his} has no ground.`);
+        for (let k = i + 1; k < cs.length; k++) if (overlap(c.ground, cs[k].ground)) out.push(`${his}: its ground overlaps that of company ${k + 1}.`);
+      });
+    }
     if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
     for (const s of b.standBy ?? []) {
       if (!member(s.id)) out.push(`${name}: standBy ${s.id} is not one of its members.`);
       else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
     }
     if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
-    if (members.length && members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${name}: all its members stand by, so nobody fights.`);
-    for (const o of level.battles!) if (o.groupId > b.groupId && b.ground?.some((q) => o.ground?.some((r) => q.min.x < r.max.x && r.min.x < q.max.x && q.min.z < r.max.z && r.min.z < q.max.z)))
+    for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);
+    for (const o of level.battles!) if (o.groupId > b.groupId && overlap(all, wholeOf(o).ground))
       out.push(`${name}: its ground overlaps that of battle ${o.groupId}.`);
-    if (b.wisps && !b.ground) out.push(`${name} has wisps but no ground.`);
-    if (b.wisps && b.ground && !onGround(b.ground, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
-    if (b.wisps && b.ground && cramped(b.ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);
-    // (one who stood in deep water for good would keep the well shut. Until the one shared water rule is in, shared/water.ts: whoever is in water deeper
-    // than he wades goes to the nearest dry place first. Then this does not go: it becomes "every member's class uses that rule", the Lead 97f15e8d)
-    const wet = b.ground && deepWater(level, b.ground);
-    if (wet) out.push(`${name}: water deeper than ${DEEP} m lies on its ground or within ${BESIDE} m of it, at (${wet.x.toFixed(1)}, ${wet.z.toFixed(1)}); no battle may stand there until the shared water rule is in.`);
-    for (const { spawn: e, from, x, z, far } of outsiders(level, b).filter((o) => o.how === 'sees'))
-      out.push(`${name}: ${e.id} (${classOf(e)}) keeps to no edge and sees its ground at ${p1({ x, z })} from ${p1(from)}, ${far.toFixed(0)} m off; he would attack into it outside its turn.`);
-    for (const { hunt, x, z } of b.ground ? huntsOver(level, b.ground, classOf, (cls) => BATTLE_READY.has(cls)) : [])
-      out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${!QUIET_PLACES.read ? 'no hunter reads quiet places yet: such a battle waits until one does' : `at ${p1({ x, z })} in none of that hunt's quiet places`}; its hunters would strike into it outside its turn.`);
-    const seam = b.ground && seamIn(b.ground);
-    if (seam) out.push(`${name}: two pieces of its ground lie ${(seam.wide * 1000).toFixed(0)} mm apart at ${p1(seam)}; let them meet or overlap.`);
-    const alone = b.ground && apart(b.ground);
-    if (alone) out.push(`${name}: its ground is not one piece; the part from ${p1(alone.min)} to ${p1(alone.max)} is joined to the rest nowhere.`);
-    if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
-    if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
-      else {
-        // (he flies straight from where he waits to where he fights, and stops at the edge: there he would hang for good and attack nobody)
-        const off = e.fightAt && classOf(e) === 'sorcerer' ? leavesGround(b.ground, e.pos, e.fightAt) : null;
-        if (off) out.push(`${name}: ${e.id} would leave its ground at ${p1(off)}, on the straight way from his post to where he fights.`);
-      }
+    if (b.wisps && !grounded) out.push(`${name} has wisps but no ground.`);
+    if (b.wisps && all && grounded && !onGround(all, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
+    if (b.well && !grounded) out.push(`${name} has a well but no ground.`);
+    for (const part of parts) if (part.ground) out.push(...groundProblems(level, b, part, part.ground));
   }
+  return out;
+}
+/** What is wrong with one ground, and with the posts on it. */
+function groundProblems(level: Level, b: Battle, { name, members }: Part, ground: readonly Box3[]): string[] {
+  const out: string[] = [];
+  if (b.wisps && cramped(ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);
+  // (one who stood in deep water for good would keep the well shut. Until the one shared water rule is in, shared/water.ts: whoever is in water deeper
+  // than he wades goes to the nearest dry place first. Then this does not go: it becomes "every member's class uses that rule", the Lead 97f15e8d)
+  const wet = deepWater(level, ground);
+  if (wet) out.push(`${name}: water deeper than ${DEEP} m lies on its ground or within ${BESIDE} m of it, at (${wet.x.toFixed(1)}, ${wet.z.toFixed(1)}); no battle may stand there until the shared water rule is in.`);
+  for (const { spawn: e, from, x, z, far } of outsiders(level, b, ground).filter((o) => o.how === 'sees'))
+    out.push(`${name}: ${e.id} (${classOf(e)}) keeps to no edge and sees its ground at ${p1({ x, z })} from ${p1(from)}, ${far.toFixed(0)} m off; he would attack into it outside its turn.`);
+  for (const { hunt, x, z } of huntsOver(level, ground, classOf, (cls) => BATTLE_READY.has(cls)))
+    out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${!QUIET_PLACES.read ? 'no hunter reads quiet places yet: such a battle waits until one does' : `at ${p1({ x, z })} in none of that hunt's quiet places`}; its hunters would strike into it outside its turn.`);
+  const seam = seamIn(ground);
+  if (seam) out.push(`${name}: two pieces of its ground lie ${(seam.wide * 1000).toFixed(0)} mm apart at ${p1(seam)}; let them meet or overlap.`);
+  const alone = apart(ground);
+  if (alone) out.push(`${name}: its ground is not one piece; the part from ${p1(alone.min)} to ${p1(alone.max)} is joined to the rest nowhere.`);
+  for (const e of members) if (!onGround(ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
+    else {
+      // (he flies straight from where he waits to where he fights, and stops at the edge: there he would hang for good and attack nobody)
+      const off = e.fightAt && classOf(e) === 'sorcerer' ? leavesGround(ground, e.pos, e.fightAt) : null;
+      if (off) out.push(`${name}: ${e.id} would leave its ground at ${p1(off)}, on the straight way from his post to where he fights.`);
+    }
   return out;
 }
