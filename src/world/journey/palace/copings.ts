@@ -36,7 +36,7 @@ export function copeWalls(level: Level, which: (s: Solid) => boolean = () => tru
   cope(level, copable(level).filter(which));
 }
 /** the last `COPING.high` of each of these walls becomes its coping */
-function cope(level: Level, walls: readonly Solid[]): void {
+export function cope(level: Level, walls: readonly Solid[]): void {
   if (!walls.length) return;
   const b = new PalaceBuilder(level);
   const rec = STRETCH_OF.get(level);
