@@ -119,7 +119,8 @@ const savedRun = loaded && provenWins(loaded, level);
 // pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
 const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken) }) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
-// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
+// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive). "Continue" is saved
+// as he presses it, as the run he accepted: else a reload before he appears, seconds later, would ask him again
 const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
 const route = routeFacts(level, sim.physics);
@@ -127,7 +128,7 @@ const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, rou
 // The world already draws behind the boot veil, before playerSpawn restores the run clock.
 windStartsAt(saved?.time ?? 0);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
-const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
+const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())).then(() => void store.write(saved!)) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
