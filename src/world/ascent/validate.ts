@@ -1336,6 +1336,7 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
   const point = (n: { x: number; y: number; z: number; solid: Solid | null }): OrderPoint => ({ x: n.x, y: Math.round(n.y * 100) / 100, z: n.z, on: n.solid ? `${n.solid.tag ?? 'solid'} ${n.solid.id}` : null });
   const say = (p: OrderPoint) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${p.on ? ` ${p.on}` : ''}`;
   for (let k = 0; k < sealed.length; k++) {
+    if (k > 0 && (globalThis as { FIRST_STAGE_ONLY?: boolean }).FIRST_STAGE_ONLY) break; // (the probe's)
     const t0 = performance.now();
     const from = k === 0 ? 'the spawn' : `past seal ${k}`;
     // THE STATE HE FINDS (the lead's rule; the arena audit's find): a fallen boss's seal is gone for good (`core/gates.ts`), so the seals
@@ -1390,7 +1391,7 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
         break;
       }
     }
-    stages.push({ from, past: k + 1, state, kit, reached, route, crosses, ways, patches, firsts, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
+    stages.push({ from, past: k + 1, state, kit, reached, route, crosses, ways, patches, firsts, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0), touchedTops: cl.nodes.filter((_, i) => cl.touched[i]).map((n) => ({ x: n.x, z: n.z, y: n.y, tag: n.solid?.tag })) } as OrderStage);
     // A STAGE THAT NEVER COMES TO ITS OWN SEAL PROVES NOTHING: some surface reached within 8 m of the seal it is held by
     if (!cl.nodes.some((n, i) => cl.reached[i] && Math.hypot(Math.max(S.min.x - n.x, 0, n.x - S.max.x), Math.max(S.min.z - n.z, 0, n.z - S.max.z)) <= 8))
       problems.push(`the whole-map order: from ${from} the reach closure never comes within 8 m of seal ${k + 1} (${stages[stages.length - 1].surfaces} surfaces reached): the stage tests nothing`);
