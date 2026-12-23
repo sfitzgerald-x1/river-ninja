@@ -628,10 +628,9 @@ export const HEAVY = {
   sweep: { telegraph: 0.7, active: 0.14, recover: 1.0, radius: 3.2, arcDeg: 170, halfHeight: 0.9, knockback: 9 }, // 'sweep': wide and waist-high — roll through it or jump it
   thrust: { telegraph: 0.6, active: 0.2, recover: 1.1, lunge: 5, reach: 1.2, halfWidth: 0.55, knockback: 8, minRange: 3.5, maxRange: 7 }, // 'thrust': a lunge down a line at a player who keeps away
   attackCooldown: 0.9, // s between the end of one recovery and the next wind-up
-  // --- anti-spam: light hits taken inside spamWindow without a poise break → a shove ---
-  spamHits: 3,
-  spamWindow: 1.6,
-  shove: { telegraph: 0.33, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
+  // --- the SHOVE, a pommel strike ('slash' tell): his answer to two hits off his closed front inside HEAVY_GUARD.riposteWindow.
+  // 1 pip, a light hit (no stagger). These ARE its numbers: heavy.ts reads them from here (radius from his centre, + the target's; stepIn m during the tell)
+  shove: { telegraph: 0.4, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
   assassinable: true, // unaware, from behind while sneaking or by a plunge: dies like any ninja
 } as const;
 

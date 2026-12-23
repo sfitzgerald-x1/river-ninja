@@ -1,7 +1,7 @@
 // POC: the HEAVY SAMURAI on the REAL game stack (createPlayer + createCombatKit, ink characters / VFX / HUD over the
 // greybox test range). Scenario 1: one heavy alone on the meadow. Scenario 2 (T): the fort's front gate guarded by two
 // heavies and two blades in one squad. All controls are left-hand keys or mouse clicks (user rule). F1 shows each
-// heavy's attack volume during its wind-up (outline) and strike (solid), its poise, its anti-spam counter and leash.
+// heavy's attack volume during its wind-up (outline) and strike (solid), its poise and leash.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -18,6 +18,7 @@ import { createStage } from '../../core/three';
 import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
 import { createHeavy, isHeavy, type HeavyActor, type HeavyAttack } from '../../mechanics/heavy';
+import { HEAVY_GUARD } from '../../mechanics/heavy/heavy';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
 import { HEAVY, AMBUSH } from '../../mechanics/shared/tuning';
@@ -158,10 +159,10 @@ window.addEventListener('keydown', (e) => {
 pocOverlay('Heavy Samurai', [
   'Real player + combat kit, ink characters / VFX / HUD over the greybox test range. Click the view to capture the mouse; Esc releases it.',
   `The HEAVY: slow (walks ${HEAVY.walkSpeed} m/s, turns slowly), armoured (damage × ${HEAVY.damageTaken}, shuriken × ${HEAVY.shurikenTaken}), never flinches, ${HEAVY.hp} HP, poise ${HEAVY.poise}. Every strike costs ${HEAVY.damage} hearts: CLEAVE (${HEAVY.cleave.telegraph} s tell, a narrow overhead line — sidestep), SWEEP (${HEAVY.sweep.telegraph} s, waist-high ${HEAVY.sweep.arcDeg}° — roll through or jump), THRUST (${HEAVY.thrust.telegraph} s, a ${HEAVY.thrust.lunge} m lunge from ${HEAVY.thrust.minRange}–${HEAVY.thrust.maxRange} m — roll sideways).`,
-  `Mashing does not work: swipes during its wind-up do not break its poise, and ${HEAVY.spamHits} light hits in ${HEAVY.spamWindow} s get you SHOVED out (${HEAVY.shove.telegraph} s tell, dodgeable). Punish its long recoveries, break its poise with a charge spin (stagger ${HEAVY.staggerTime} s, damage × ${HEAVY.staggeredTaken}), get behind it (it turns slowly), or AMBUSH it while it is unaware (your first hit from behind, or a drop attack: double damage and a stagger).`,
+  `Mashing does not work: swipes during its wind-up do not break its poise, and two hits off his closed front within ${HEAVY_GUARD.riposteWindow} s get you SHOVED out (${HEAVY.shove.telegraph} s tell, ${HEAVY.shove.damage} heart, dodgeable). Punish its long recoveries, break its poise with a charge spin (stagger ${HEAVY.staggerTime} s, damage × ${HEAVY.staggeredTaken}), get behind it (it turns slowly), or AMBUSH it while it is unaware (your first hit from behind, or a drop attack: double damage and a stagger).`,
   `W A S D move (camera-relative) · Space jump · Shift tap: dodge roll (i-frames) · Shift held: sprint · Ctrl hold / C toggle: sneak (left click when an Assassinate prompt shows; the heavy is a MAJOR: never assassinated — your first hit from behind, or a drop attack, while it is unaware is an AMBUSH: × ${AMBUSH.damageMul} damage + a poise break) · jump onto walls to climb`,
   'Left click: sword (tap = swipe combo; hold, then release = charge spin; sprinting: rush slash; sliding: leg sweep — buckles it unless it is winding up) · E: throw a shuriken · Q: lock-on · X: Berserk, R: Fire, F: Phase (when unlocked)',
-  'T: scenario (one heavy ⇄ the fort gate: two heavies + two blades) · Z: reset · B: greybox characters ⇄ ink · G: (debug) slow motion × 0.2 · F1: debug (attack volumes, poise / spam counter / leash)',
+  'T: scenario (one heavy ⇄ the fort gate: two heavies + two blades) · Z: reset · B: greybox characters ⇄ ink · G: (debug) slow motion × 0.2 · F1: debug (attack volumes, poise / leash)',
 ]);
 
 // ---------------------------------------------------------------- debug layer (scene)
@@ -245,7 +246,7 @@ function drawDebugText(ctx: CanvasRenderingContext2D): void {
     const h = a as HeavyActor;
     const d = h.debug();
     lines.push(
-      `heavy ${a.id}: ${a.alive() ? d.awareness : 'DEAD'} ${d.action}${d.attack ? ` ${d.attack}` : ''}${d.action !== 'none' ? ` ${d.actionT.toFixed(2)} s` : ''} · hp ${a.hp().toFixed(0)}/${HEAVY.hp} · poise ${d.poise.toFixed(0)}/${HEAVY.poise} · spam ${d.spam}/${HEAVY.spamHits} · cooldown ${d.cooldown.toFixed(1)} · leash ${d.leashOut > 0 ? `OUT ${d.leashOut.toFixed(1)} s` : 'in'}${d.holdsMelee ? ' · melee token' : ''}`,
+      `heavy ${a.id}: ${a.alive() ? d.awareness : 'DEAD'} ${d.action}${d.attack ? ` ${d.attack}` : ''}${d.action !== 'none' ? ` ${d.actionT.toFixed(2)} s` : ''} · hp ${a.hp().toFixed(0)}/${HEAVY.hp} · poise ${d.poise.toFixed(0)}/${HEAVY.poise} · cooldown ${d.cooldown.toFixed(1)} · leash ${d.leashOut > 0 ? `OUT ${d.leashOut.toFixed(1)} s` : 'in'}${d.holdsMelee ? ' · melee token' : ''}`,
     );
     // a poise bar over its head
     const p = stage.project({ x: a.pos.x, y: a.pos.y + HEAVY.height + 0.35, z: a.pos.z });
@@ -256,7 +257,7 @@ function drawDebugText(ctx: CanvasRenderingContext2D): void {
       ctx.fillRect(p.x - 30, p.y, (60 * d.poise) / HEAVY.poise, 5);
       ctx.fillStyle = '#151515';
       ctx.textAlign = 'center';
-      ctx.fillText(`${a.view().anim}${a.view().telegraph ? ` (${a.view().telegraph})` : ''}${d.spam ? ` spam ${d.spam}` : ''}`, p.x, p.y - 4);
+      ctx.fillText(`${a.view().anim}${a.view().telegraph ? ` (${a.view().telegraph})` : ''}`, p.x, p.y - 4);
       ctx.textAlign = 'left';
     }
   }
