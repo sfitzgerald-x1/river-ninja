@@ -249,8 +249,17 @@ function reportIdle(idle) {
   summarize('Test files in which nothing ran', title, idle.map((path) => `\`${path}\``));
 }
 
-/** Fast files: sorted, dealt out in turn. */
+/** Unweighted deal for the short sentinel sets and ad hoc shard counts. */
 const dealShard = (tests, { index, count }) => [...tests].sort(byName).filter((_, i) => i % count === index - 1);
+
+/** The three CI fast jobs use the same deterministic load estimate; new or untimed files still run. */
+export function fastShard(tests, part, { defaultSeconds, secondsByFile }) {
+  if (!Number.isFinite(defaultSeconds) || defaultSeconds <= 0 || !secondsByFile || Array.isArray(secondsByFile)
+    || typeof secondsByFile !== 'object' || Object.values(secondsByFile).some((v) => !Number.isFinite(v) || v <= 0)) {
+    throw new Error('invalid fast timing weights');
+  }
+  return balanceShard(tests.map((test) => ({ test, seconds: secondsByFile[test] ?? defaultSeconds })), part);
+}
 
 function addToLightest(shards, { test, seconds }) {
   const lightest = shards.reduce((best, shard) => (shard.seconds < best.seconds ? shard : best));
@@ -471,7 +480,10 @@ async function main() {
 
     const part = shard ?? { index: 1, count: 1 };
     let tests;
-    if (fast || sentinel) tests = dealShard(tier.map(({ test }) => test), part);
+    if (fast && part.count === 3) {
+      const weights = JSON.parse(readFileSync(resolve(ROOT, 'scripts/fast-test-weights.json'), 'utf8'));
+      tests = fastShard(tier.map(({ test }) => test), part, weights);
+    } else if (fast || sentinel) tests = dealShard(tier.map(({ test }) => test), part);
     else if (planned) tests = shard ? planned[shard.index - 1] : planned.flat();
     else tests = balanceShard(tier, part);
     log(`${command} ${part.index}/${part.count}: ${tests.length} of ${tier.length} test files`);

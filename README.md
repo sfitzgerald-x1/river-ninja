@@ -38,6 +38,8 @@ The split deletes and skips nothing: each test file is in exactly one of the two
 their exact paths: `npm run test:fast -- src/core/loop.test.ts --maxWorkers=1`. `--list` prints the paths without running
 them. Both commands need Node 22.18 or newer.
 
+**Fast groups.** Three-way fast runs assign the largest measured file first to the group with the least estimated work, using the median GitHub file times in `scripts/fast-test-weights.json`. Fast files without a weight use the small-file default; every discovered fast file still runs exactly once. When the mix changes substantially, refresh weights from full runs, not single-shard or filtered runs.
+
 - **Every PR ready for review**: typecheck, build and fast tests on each push, plus any short movement or world-geometry proofs. If the critical slow plan is nonempty, the required
   check stays red: `slow tests not run yet: waiting for ready`. A successful **Slow tests waiting for ready** job means
   fast checks and selected short proofs passed and only the label is missing. Add the `ready` label to rerun CI with the selected critical slow tests
