@@ -3,7 +3,7 @@
 // best target within COMBAT.lockRetargetRange, else unlock. Emits `lockOn` on every change.
 import type { Actor, SimContext } from '../../core/contract';
 import { dist3, type Vec3 } from '../../core/math';
-import { hitCrossesEdge, standsBy } from '../shared/battle';
+import { hitCrossesEdge } from '../shared/battle';
 import { angleTo, chestOf, lockStillValid, lockVisible, pickLockTarget } from '../shared/targeting';
 import { COMBAT, PHANTOM } from '../shared/tuning';
 
@@ -13,13 +13,13 @@ import { COMBAT, PHANTOM } from '../shared/tuning';
 export function untargetableNow(a: Actor): boolean {
   return (a as { untargetableNow?: () => boolean }).untargetableNow?.() === true;
 }
-/** A battle's rules turn every blow of his at this one: he stands by, or the battle's edge lies between them. (A level
- *  without battles: both answer on their first check.) */
-const turned = (ctx: SimContext, self: Actor, a: Actor): boolean => standsBy(ctx.physics, a) || hitCrossesEdge(ctx, a, self.id);
+/** An unwon battle's edge lies between them: it turns every blow of his at this one. One who STANDS BY is not meant: to lock
+ *  on to him is the player's choice (the Lead, 39ca8838). (A level without battles: it answers on its first check.) */
+const turned = (ctx: SimContext, self: Actor, a: Actor): boolean => hitCrossesEdge(ctx, a, self.id);
 /**
  * THE LOCK-ELIGIBILITY RULE (one rule for acquisition, the Q switch, the retarget and its fallback): what main already
  * excluded — not alive, or SEEN below PHANTOM.hittablePresence (vanished, a feint) — plus UNTARGETABLE (a phased-out
- * phantom) and whoever a battle's rules protect (`turned`). NOT `noBodyContact`: a visible enemy whose collision is off (the Hollow Ronin's lock window, a vaulting
+ * phantom) and whoever is across a battle's edge (`turned`). NOT `noBodyContact`: a visible enemy whose collision is off (the Hollow Ronin's lock window, a vaulting
  * bandit) is lockable exactly as on main.
  * The NEW exclusions, untargetable and `turned`, are applied BEFORE the ranking (a phased-out phantom at the screen centre never hides
  * the next candidate); main's own exclusions stay where main applies them (the ranking skips the dead; an unseen
@@ -52,7 +52,7 @@ export class ActorFilter {
     return this.scan;
   }
 }
-/** Every actor but the untargetable ones and those a battle's rules protect (the soft pick, the assassination opening, …). */
+/** Every actor but the untargetable ones and those across a battle's edge (the soft pick, the assassination opening, …). */
 export const targetables = new ActorFilter(lockableNow);
 
 /** Q while locked switches only to a target at least this much nearer the screen centre (plan §1.3). */
@@ -117,7 +117,7 @@ export class LockOn {
   heldPoint: Vec3 | null = null;
 
   /** The HURT path (the Player calls combat's tickClocks instead of update while he is in hitstun): only the lock's
-   *  validity — a target that turned untargetable, or that a battle's rules now protect (he was knocked over its edge), is
+   *  validity — a target that turned untargetable, or that a battle's edge now protects (he was knocked over it), is
    *  let go here too (no press is read). Returns whether it changed. */
   releaseUntargetable(ctx: SimContext, self: Actor): boolean {
     const t = this.target;
@@ -144,7 +144,7 @@ export class LockOn {
     }
     const t = this.target;
     if (!t) return;
-    // A BATTLE'S RULES protect him now (he stands by, or its edge lies between them): the lock lets go, and takes nobody else
+    // A BATTLE'S EDGE lies between them now: the lock lets go, and takes nobody else
     if (turned(ctx, self, t)) {
       this.set(ctx, null);
       return;

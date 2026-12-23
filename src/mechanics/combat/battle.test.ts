@@ -1,6 +1,7 @@
-// A HEART BATTLE and the player's aim (shared/battle.ts): whoever stands by, or has an unwon battle's edge between himself and the
-// player, turns every blow — so no attack turns to him, no lock takes or keeps him, no prompt offers him, and a plunge already on its
-// way ends as a landing. Real Player and kit. (The edge goes by where the PLAYER stands and whose battle it is, not by where the enemy stands.)
+// A HEART BATTLE and the player's aim (shared/battle.ts). Whoever has an unwon battle's EDGE between himself and the player turns every
+// blow: no attack turns to him, no lock takes or keeps him. Whoever STANDS BY comes last: no attack turns to him while anyone else is in
+// reach; alone there, he is meant, and Q takes him as anyone (the Lead, 39ca8838). Neither is offered by a prompt, and a plunge already on
+// its way ends as a landing. Real Player and kit. (The edge goes by where the PLAYER stands and whose battle it is, not by where the enemy stands.)
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Action, InputState, Level } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
@@ -9,7 +10,8 @@ import { hitCrossesEdge, setBattleWon, setStandsBy, standsBy } from '../shared/b
 import { deliverHit, makeHit } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { AUTO } from './autoTarget';
+import { COMBAT } from '../shared/tuning';
+import { AUTO, pickAutoTarget, pickConeTarget, type Blow } from './autoTarget';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -58,57 +60,74 @@ const turned = (w: Arena, k = 0) => {
 
 afterEach(() => { AUTO.on = true; });
 
-/** Why 50 may not be aimed at, and how that ends. `mates`: are the two who may be hit members? */
+/** Why a blow at 50 is turned, and how that ends. `mates`: are the two who may be hit members? */
 interface Why { name: string; member: boolean; mates: boolean; level: (l: Level) => void; on: (w: Arena) => void; off: (w: Arena) => void }
 const won = (w: Arena) => setBattleWon(w.sim.physics, G, true), unwon = (w: Arena) => setBattleWon(w.sim.physics, G, false);
-const WHY: Why[] = [
-  { name: 'he stands by', member: true, mates: true, level: battle(), on: (w) => setStandsBy(w.sim.physics, 50, true), off: (w) => setStandsBy(w.sim.physics, 50, false) },
+const STANDS: Why = { name: 'he stands by', member: true, mates: true, level: battle(), on: (w) => setStandsBy(w.sim.physics, 50, true), off: (w) => setStandsBy(w.sim.physics, 50, false) };
+const EDGE: Why[] = [
   { name: 'he is no member, the player is on the ground', member: false, mates: true, level: battle([HERE]), on: unwon, off: won },
   { name: 'he is a member off his ground, and so is the player', member: true, mates: false, level: battle([AWAY]), on: unwon, off: won },
 ];
+const WHY: Why[] = [STANDS, ...EDGE];
 
-describe.each(WHY)('one who may not be struck, nearer than two who may: $name', ({ member, mates, level, on, off }) => {
+/** 50 and two others, all round the player. */
+const round = ({ member, mates, level, on, off }: Why, barred: boolean): Arena => {
+  const w = build([{ deg: 120, r: 1.9, member }, { deg: 240, r: 2.6, member: mates }, { deg: 0, r: 3.4, member: mates }], level);
+  (barred ? on : off)(w);
+  expect([0, 1, 2].map((k) => turned(w, k))).toEqual([barred, false, false]);
+  w.clear();
+  return w;
+};
+/** 50 where he looks, two others beside. */
+const ahead = ({ member, mates, level, on, off }: Why, barred: boolean): Arena => {
+  const w = build([{ deg: 0, r: 3, member }, { deg: 25, r: 5, member: mates }, { deg: -30, r: 6, member: mates }], level);
+  (barred ? on : off)(w);
+  expect([0, 1, 2].map((k) => turned(w, k))).toEqual([barred, false, false]);
+  idle(w);
+  w.clear();
+  return w;
+};
+/** 50 alone. */
+const alone = ({ member, level, on, off }: Why, deg: number, r: number, barred: boolean): Arena => {
+  const w = build([{ deg, r, member }], level);
+  (barred ? on : off)(w);
+  expect(turned(w)).toBe(barred);
+  idle(w);
+  w.clear();
+  return w;
+};
+const sway = (w: Arena) => Math.abs(w.events('swipe')[0].dir.x);
+
+describe.each(WHY)('one who turns blows, nearer than two who do not: $name', (why) => {
   useDepth(ALL_ON);
-  const round = (barred: boolean) => {
-    const w = build([{ deg: 120, r: 1.9, member }, { deg: 240, r: 2.6, member: mates }, { deg: 0, r: 3.4, member: mates }], level);
-    (barred ? on : off)(w);
-    expect([0, 1, 2].map((k) => turned(w, k))).toEqual([barred, false, false]);
-    w.clear();
-    return w;
-  };
-  const ahead = (barred: boolean) => {
-    const w = build([{ deg: 0, r: 3, member }, { deg: 25, r: 5, member: mates }, { deg: -30, r: 6, member: mates }], level);
-    (barred ? on : off)(w);
-    expect([0, 1, 2].map((k) => turned(w, k))).toEqual([barred, false, false]);
-    idle(w);
-    w.clear();
-    return w;
-  };
-
   it.each(['attack', 'heavy'] as const)('%s turns to the nearest of the others, and `attackTurn` names that one', (button) => {
-    const w = round(true);
+    const w = round(why, true);
     press(w, button, 0.6);
     expect(turns(w)).toEqual([51]);
     expect(hits(w)[0]).toBe(51);
     expect(hits(w)).not.toContain(50);
-    const free = round(false); // (the control: he is the nearest)
+    const free = round(why, false); // (the control: he is the nearest)
     press(free, button, 0.6);
     expect(turns(free)).toEqual([50]);
     expect(hits(free)[0]).toBe(50);
   });
+});
+
+describe.each(EDGE)('Q, with him where the player looks and two others beside: $name', (why) => {
+  useDepth(ALL_ON);
   it('Q takes another; Q again does not switch to him', () => {
-    const w = ahead(true);
+    const w = ahead(why, true);
     press(w, 'lock');
     expect(lockId(w)).toBe(51);
     expect(cues(w)).not.toContain('switchTarget');
     press(w, 'lock');
     expect(lockId(w)).toBeNull();
-    const free = ahead(false);
+    const free = ahead(why, false);
     press(free, 'lock');
     expect(lockId(free)).toBe(50);
   });
   it('the locked one falls: the lock goes to another, not to him', () => {
-    const w = ahead(true);
+    const w = ahead(why, true);
     press(w, 'lock');
     expect(lockId(w)).toBe(51);
     w.ds[1].health.damage(9999);
@@ -118,38 +137,108 @@ describe.each(WHY)('one who may not be struck, nearer than two who may: $name', 
   });
 });
 
-describe.each(WHY)('he is the only one there: $name', ({ member, level, on, off }) => {
+describe.each(EDGE)('he is the only one there: $name', (why) => {
   useDepth(ALL_ON);
-  const one = (deg: number, r: number, barred: boolean) => {
-    const w = build([{ deg, r, member }], level);
-    (barred ? on : off)(w);
-    expect(turned(w)).toBe(barred);
-    idle(w);
-    w.clear();
-    return w;
-  };
-  const sway = (w: Arena) => Math.abs(w.events('swipe')[0].dir.x);
-
   it.each([true, false])('the attack goes where the camera looks (AUTO TARGET on: %s)', (auto) => {
     AUTO.on = auto;
-    const w = one(25, 2.5, true);
+    const w = alone(why, 25, 2.5, true);
     press(w, 'attack', 0.05);
     expect(sway(w)).toBeLessThan(1e-6);
     expect(turns(w)).toEqual([]);
-    const free = one(25, 2.5, false);
+    const free = alone(why, 25, 2.5, false);
     press(free, 'attack', 0.05);
     expect(sway(free)).toBeGreaterThan(0.3);
   });
   it('Q takes nobody and no cue offers it; once allowed, both', () => {
-    const w = one(0, 3, true);
+    const w = alone(why, 0, 3, true);
     expect(cues(w)).not.toContain('lockOn');
     press(w, 'lock');
     expect(lockId(w)).toBeNull();
-    off(w);
+    why.off(w);
     idle(w);
     expect(cues(w)).toContain('lockOn');
     press(w, 'lock');
     expect(lockId(w)).toBe(50);
+  });
+});
+
+describe('one who stands by comes last', () => {
+  useDepth(ALL_ON);
+  it('two others in reach, he nearer than both: none of 20 swings turns to him', () => {
+    const at = (k: number): Foe[] => [{ deg: 18 * k, r: 1.9 }, { deg: 18 * k + 120, r: 2.6 }, { deg: 18 * k + 240, r: 2.8 }];
+    const w = build(at(0), battle());
+    STANDS.on(w);
+    for (let k = 0; k < 20; k++) {
+      // (everyone back to his place, which goes round the player from swing to swing: the blows push them away)
+      Object.assign(w.p.pos, { x: HOME.x, z: HOME.z });
+      at(k).forEach((f, j) => {
+        const to = spot(f);
+        Object.assign(w.ds[j].pos, { x: to.x, z: to.z });
+        w.ds[j].vel = { x: 0, y: 0, z: 0 };
+      });
+      expect([0, 1, 2].map((j) => turned(w, j)), `swing ${k}`).toEqual([true, false, false]);
+      w.clear();
+      press(w, 'attack', 0.7);
+      const swipes = w.events('swipe');
+      expect(swipes, `swing ${k}`).toHaveLength(1);
+      const along = at(k).map((f) => swipes[0].dir.x * Math.sin((f.deg * Math.PI) / 180) + swipes[0].dir.z * Math.cos((f.deg * Math.PI) / 180));
+      expect(Math.max(along[1], along[2]), `swing ${k}`).toBeGreaterThan(0.99);
+      expect(along[0], `swing ${k}`).toBeLessThan(0);
+      expect(turns(w), `swing ${k}`).not.toContain(50);
+    }
+  });
+  it.each([true, false])('alone in reach, beside the look: the swing turns to him (AUTO TARGET on: %s)', (auto) => {
+    AUTO.on = auto;
+    const w = alone(STANDS, 25, 2.5, true);
+    press(w, 'attack', 0.05);
+    expect(sway(w)).toBeGreaterThan(0.3);
+  });
+  it('alone in reach, behind the player: the swing turns to him, `attackTurn` says so, and he turns the blow', () => {
+    const w = alone(STANDS, 180, 2.5, true);
+    press(w, 'attack', 0.6);
+    expect(turns(w)).toEqual([50]);
+    expect(w.events('swipe')[0].dir.z).toBeLessThan(-0.999);
+    expect(named(w, 'deflect').map((e) => e.targetId)).toContain(50);
+    expect(hits(w)).toEqual([]);
+    expect(w.ds[0].hp()).toBe(999);
+  });
+  it('the picks themselves: in reach, in the cone, and as the target of the running combo', () => {
+    const blow: Blow = { radius: COMBAT.swipes[0].radius, halfHeight: COMBAT.swipes[0].halfHeight, lunge: COMBAT.swipeLungeMax[0], skip: COMBAT.stepSkipGap };
+    const picks = (r: number, waits: boolean) => {
+      const w = build([{ deg: 0, r: 2 }, { deg: 20, r }], battle());
+      (waits ? STANDS.on : STANDS.off)(w);
+      const ctx = w.sim.context(look(w, w.input()), 1 / 60), him = w.ds[0];
+      return [pickAutoTarget(ctx, w.p, blow, 0, null), pickAutoTarget(ctx, w.p, blow, 0, him), pickConeTarget(ctx, w.p, { x: 0, y: 0, z: 1 }, blow, null), pickConeTarget(ctx, w.p, { x: 0, y: 0, z: 1 }, blow, him)].map((a) => a?.id ?? null);
+    };
+    expect(picks(3, true)).toEqual([51, 51, 51, 51]);
+    expect(picks(3, false)).toEqual([50, 50, 50, 50]);
+    expect(picks(6, true)).toEqual([50, 50, 50, 50]); // (the other is out of reach)
+  });
+});
+
+describe('Q on one who stands by: the player\'s choice', () => {
+  useDepth(ALL_ON);
+  it('it is offered, takes him and holds him; Q again lets go', () => {
+    const w = ahead(STANDS, true);
+    expect(cues(w)).toContain('lockOn');
+    press(w, 'lock');
+    expect(lockId(w)).toBe(50);
+    idle(w, 60);
+    expect(turned(w)).toBe(true);
+    expect(lockId(w)).toBe(50);
+    expect(named(w, 'lockOn')).toEqual([{ targetId: 50 }]);
+    press(w, 'lock');
+    expect(lockId(w)).toBeNull();
+  });
+  it('locked, the swing goes at him although another is nearer', () => {
+    const w = build([{ deg: 0, r: 2.5 }, { deg: 120, r: 1.9 }], battle());
+    STANDS.on(w);
+    press(w, 'lock', 0.1);
+    expect(lockId(w)).toBe(50);
+    w.clear();
+    press(w, 'attack', 0.05);
+    expect(w.events('swipe')[0].dir.z).toBeGreaterThan(0.999);
+    expect(turns(w)).toEqual([]);
   });
 });
 
@@ -186,31 +275,35 @@ describe('the player just outside the ground of an unwon battle, a member inside
   });
 });
 
-describe('the locked one begins to stand by', () => {
+describe.each(WHY)('it begins while he is locked: $name', (why) => {
+  const holds = why === STANDS; // (the lock on one who stands by is the player's; the edge ends any)
   const locked = () => {
-    const w = build([{ deg: 0, r: 3 }, { deg: 25, r: 5 }], battle());
+    const w = build([{ deg: 0, r: 3, member: why.member }, { deg: 25, r: 5, member: why.mates }], why.level);
+    why.off(w);
     press(w, 'lock');
     expect(lockId(w)).toBe(50);
     w.clear();
     return w;
   };
-  it('the lock lets go, and takes nobody else by itself', () => {
-    const w = locked();
-    setStandsBy(w.sim.physics, 50, true);
+  const begins = (w: Arena) => {
+    why.on(w);
+    expect(turned(w)).toBe(true);
     idle(w);
-    expect(lockId(w)).toBeNull();
-    expect(named(w, 'lockOn')).toEqual([{ targetId: null }]);
+    expect(lockId(w)).toBe(holds ? 50 : null);
+  };
+  it(holds ? 'the lock holds' : 'the lock lets go, and takes nobody else by itself', () => {
+    const w = locked();
+    begins(w);
+    expect(named(w, 'lockOn')).toEqual(holds ? [] : [{ targetId: null }]);
   });
-  it('also while the player is in hitstun', () => {
+  it('the same while the player is in hitstun', () => {
     const w = locked();
     deliverHit(w.sim.context(look(w, w.input()), 1 / 60), w.p, makeHit({ id: 999, pos: AT(-20, 1) }, w.p, { kind: 'enemySlash', damage: 1, knockback: 1 }));
     idle(w);
     expect(w.p.motor.mode).toBe('hurt');
     expect(lockId(w)).toBe(50);
-    setStandsBy(w.sim.physics, 50, true);
-    idle(w);
+    begins(w);
     expect(w.p.motor.mode).toBe('hurt');
-    expect(lockId(w)).toBeNull();
   });
 });
 

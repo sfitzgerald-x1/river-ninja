@@ -2020,7 +2020,7 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /** The soft target of an attack: the old cone under the rules of AUTO TARGET (mayTurnTo). AUTO off: the
-   *  shared pickSoftTarget as it was — never an UNTARGETABLE one (a phased-out phantom) nor one a battle's rules protect: ranked over the targetable
+   *  shared pickSoftTarget as it was — never an UNTARGETABLE one (a phased-out phantom) nor one across a battle's edge: ranked over the targetable
    *  actors only (filtered before the ranking; a reused context, only when one is excluded). */
   private softPick(ctx: SimContext, self: Actor, dir: Vec3, blow: Blow, range?: number): Actor | null {
     return AUTO.on ? pickConeTarget(ctx, self, dir, blow, this.comboKeep(), range) : pickSoftTarget(targetables.of(ctx, self), self, dir, range);
@@ -2297,24 +2297,32 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /** The riposte's target: the nearest living hostile within DEPTH.riposteRange in sight (the one just dodged, as a rule),
-   *  whom the counter `blow` and its dash may turn to (mayTurnTo: never a hidden ambusher). */
+   *  whom the counter `blow` and its dash may turn to (mayTurnTo: never a hidden ambusher). One who stands by only
+   *  if there is nobody else, as in the picks of AUTO TARGET. */
   private riposteTarget(ctx: SimContext, self: PlayerActor, blow: Blow): Actor | null {
     const o = chestOf(self), keep = this.comboKeep();
-    let best: Actor | null = null;
-    let bestD = DEPTH.riposteRange;
+    let best: Actor | null = null, waiter: Actor | null = null;
+    let bestD = DEPTH.riposteRange, waiterD = bestD;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || untargetableNow(a) || standsBy(ctx.physics, a) || hitCrossesEdge(ctx, a, self.id)) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || untargetableNow(a) || hitCrossesEdge(ctx, a, self.id)) continue;
+      const waits = standsBy(ctx.physics, a);
+      if (waits && best) continue;
       const c = chestOf(a);
       const d = Math.hypot(c.x - o.x, c.z - o.z);
       // (only inside the soft cone around the camera bearing: nothing behind / beside the camera is auto-faced)
       const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
       if (off > COMBAT.softHalfAngle + EPS) continue;
-      if (d <= bestD && (AUTO.on ? mayTurnTo(ctx, self, a, blow, keep) : ctx.physics.lineOfSight(o, c))) {
-        bestD = d;
-        best = a;
+      if (d <= (waits ? waiterD : bestD) && (AUTO.on ? mayTurnTo(ctx, self, a, blow, keep) : ctx.physics.lineOfSight(o, c))) {
+        if (waits) {
+          waiterD = d;
+          waiter = a;
+        } else {
+          bestD = d;
+          best = a;
+        }
       }
     }
-    return best;
+    return best ?? waiter;
   }
 
   private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
