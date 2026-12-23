@@ -22,7 +22,7 @@ import { parseArgs } from 'node:util';
 const ROOT = resolve(import.meta.dirname, '..');
 const MANIFEST = 'scripts/slow-tests.tsv';
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
-const BUDGET_MS = 45_000; // hard limit; slower GitHub hosts can push an otherwise acceptable file over the target
+const BUDGET_MS = 60_000; // PR hard limit; keep warning at 30 s, even on slower GitHub runners
 const MAX_PR_JOBS = 3; // the slow machines of a pull request...
 const MAX_CRITICAL_JOBS = 8; // ...and as many as this when its "pr" and "pr-long" tests need them
 // Nine minutes of estimated wall time per regular PR shard. Files run in parallel: observed throughput is about 2.7
@@ -213,16 +213,18 @@ function packPr(selected) {
 }
 
 /**
- * The CI jobs of a pull request: [{ shard, normal, extended }]. A job runs `pr --shard=<shard>/<normal>` unless normal is 0,
- * and `pr-long` if extended. The pr-long test gets a machine of its own, or follows the last shard if all are taken.
+ * A job runs `pr --shard=<shard>/<normal>` unless normal is 0, and `pr-long` if extended. The pr-long test gets a job of
+ * its own, or runs after the regular tests in shard eight if all are taken. With limited parallelism, put the extended job
+ * first and queue regular jobs by descending roster seconds. The matrix order does not change any shard's number or tests.
  */
-function planPr(normal, extended) {
-  const jobs = Array.from({ length: normal }, (_, i) => ({ shard: i + 1, normal, extended: false }));
+function planPr(shards, extended) {
+  const normal = shards.length;
+  const jobs = shards.map(({ seconds }, i) => ({ shard: i + 1, normal, extended: false, seconds }));
   if (extended) {
-    if (normal < MAX_CRITICAL_JOBS) jobs.push({ shard: normal + 1, normal: 0, extended: true });
+    if (normal < MAX_CRITICAL_JOBS) jobs.push({ shard: normal + 1, normal: 0, extended: true, seconds: 0 });
     else jobs[normal - 1].extended = true;
   }
-  return jobs;
+  return jobs.sort((a, b) => Number(b.extended) - Number(a.extended) || b.seconds - a.seconds || a.shard - b.shard);
 }
 
 /** Lists test files on the run's summary page, if there is one. */
@@ -348,7 +350,7 @@ async function main() {
     const { shards, deferred } = packPr(selected);
     if (command === 'plan-pr') {
       reportDeferred(deferred);
-      console.log(JSON.stringify(planPr(shards.length, long.length > 0)));
+      console.log(JSON.stringify(planPr(shards, long.length > 0)));
       return;
     }
     if (command === 'pr') {

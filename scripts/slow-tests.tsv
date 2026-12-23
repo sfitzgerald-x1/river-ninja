@@ -213,6 +213,7 @@ src/world/palaceSlope.test.ts	620	src/core/ src/game/bossPowers.ts src/game/chap
 src/world/pursuitValidate.test.ts	41	src/world/validate.ts	nightly
 src/world/reach.kits.test.ts	32	src/world/relief.draft.ts src/world/relief.ts	nightly
 src/world/relief.journey.test.ts	268	src/world/ascent/relief.ts src/world/journey/leg2.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
+src/world/relief.legs.test.ts	47	src/core/math.ts src/core/physics.ts src/core/terrain.ts src/world/ascent/layout.ts src/world/builder.ts src/world/forest.ts src/world/landforms.ts src/world/noise.ts src/world/relief.draft.ts src/world/relief.ts src/world/sites.ts src/world/terrain.ts src/world/water.ts	nightly
 src/world/relief.test.ts	71	src/world/bench.ts src/world/builder.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/sites.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/relief1a.test.ts	36	src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/riverValley.test.ts	34	src/core/ src/world/	pr
