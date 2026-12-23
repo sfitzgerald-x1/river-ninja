@@ -54,6 +54,31 @@ describe("another group's ground, beyond 30 m", () => {
     for (const k of ['on it, 28 m', 'open ground, 36 m', 'her own group, 36 m'] as const) expect(row[k], k).toBeGreaterThan(0);
   });
 
+  it('a fight leaves its posts behind: at 36 m on open ground she holds while a living, alert man of another group is within 15 m of him; not for one farther off, dead, or of her own', T, () => {
+    const count = (foe: EnemySpawn, how?: (e: Actor) => void) => {
+      const L = flatLevel();
+      const w = arena([archerSpawn(10, at(0, 0, 36), PI, { watch: [at(0, 1.2, 0)] }), foe], at(0, 0, 0), { level: L, player: 'stub' });
+      const e = w.enemies.find((q) => q.id === foe.id)!;
+      const stay = { ...e.pos };
+      w.run(0.05);
+      w.run(8, undefined, () => {
+        hold(w, 36);
+        Object.assign(e.pos, stay); // (he is held where the row wants him)
+        (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
+        w.alertAll();
+        how?.(e);
+      });
+      return draws(w);
+    };
+    // (his post stands 60 m off in the level's data: the level the arena is given has no spawns, so no ground of his is there at all)
+    const f = (x: number, groupId: number): EnemySpawn => bladeSpawn(80, at(x, 0, 0), 0, { groupId });
+    const row = { 'at him, 12 m': count(f(12, 7)), '20 m off': count(f(20, 7)), 'her own group': count(f(12, 1)) };
+    console.log(`[other-ground] another's fight, draws in 8 s: ${Object.entries(row).map(([k, n]) => `${k}: ${n}`).join(' · ')}`);
+    expect(row['at him, 12 m']).toBe(0);
+    expect(row['20 m off']).toBeGreaterThan(0);
+    expect(row['her own group']).toBeGreaterThan(0);
+  });
+
   it('he throws at her from there and hits: she answers; once she has lost him, she is back under the rule', T, () => {
     const w = over(36, [post7], { wall: true });
     watched(w, 36, 3);
@@ -110,29 +135,50 @@ describe('on the journey: archer 2101 and group 233 (the pair that gains most)',
       }
     expect(places.length, 'she can see some of it from there').toBeGreaterThan(0);
     const rng = new Rng(0x2101);
-    let far = 0, near = 0, onIt = 0, steps = 0, answered = 0;
+    let far = 0, near = 0, onIt = 0, offIt = 0, steps = 0, answered = 0, refused = 0, widest = 0, worlds = 0;
+    const fails: string[] = [];
     for (let run = 0; run < 20; run++) {
       const start = places[rng.int(0, places.length - 1)];
+      // (233 is one phantom: he strikes only once she has been alert to him for a second, or his first stroke would be an assassination and the
+      //  minute a second long; should she die all the same, the minute goes on in a fresh world)
+      for (let k = 0, fresh = 0; k < 3600; fresh++) {
+      expect(fresh, `run ${run}: fights that end at once are no fights`).toBeLessThan(30);
       const w = arena([her, ...foes], start, { level: L });
       const a = w.archers.find((q) => q.id === 2101)!;
-      const range = () => Math.hypot(a.pos.x - w.player.pos.x, a.pos.y + 1.35 - w.player.pos.y - 1.02, a.pos.z - w.player.pos.z);
+      const me = w.player;
+      const range = () => Math.hypot(a.pos.x - me.pos.x, a.pos.y + 1.35 - me.pos.y - 1.02, a.pos.z - me.pos.z);
+      const fromPosts = () => Math.min(...foes.map((f) => Math.hypot(f.pos.x - me.pos.x, f.pos.z - me.pos.z)));
       w.sim.events.on('enemyTelegraph', (e) => {
         if (e.enemyId !== 2101 || e.kind !== 'shoot') return;
-        if (range() > G.beyond && onGround(quiet, w.player.pos)) far++;
-        else near++;
+        if (range() <= G.beyond) near++;
+        else {
+          far++;
+          fails.push(`run ${run} at ${w.sim.time.toFixed(1)} s: from ${range().toFixed(1)} m, he ${fromPosts().toFixed(1)} m from the group's nearest post${onGround(quiet, me.pos) ? ', on its ground' : ''}`);
+        }
       });
       w.run(0.05);
-      // he fights whoever of 233 is nearest, near the place he began at; she is kept alert to him all the while
-      for (let k = 0; k < 3600; k++) {
-        (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
+      // the fight goes where it goes: in even runs he stands and trades strokes, in odd ones he runs from them and turns again (kiting). Nobody
+      // dies of it (a minute is a minute), and she is told where he is all the while
+      const well = (x: unknown) => (x as { health?: { heal?(n: number): void } }).health?.heal?.(99);
+      let awake = 0;
+      for (; k < 3600; k++) {
+        well(me);
+        for (const e of w.enemies) if (e.id !== 2101 && e.alive()) well(e);
         if (k % 30 === 0) w.alertAll();
-        const foe = (w.enemies as Actor[]).filter((e) => e.id !== 2101 && e.alive()).sort((p, q) => Math.hypot(p.pos.x - w.player.pos.x, p.pos.z - w.player.pos.z) - Math.hypot(q.pos.x - w.player.pos.x, q.pos.z - w.player.pos.z))[0];
-        const to = !foe || Math.hypot(w.player.pos.x - start.x, w.player.pos.z - start.z) > 6 ? start : foe.pos;
-        const yaw = Math.atan2(to.x - w.player.pos.x, to.z - w.player.pos.z);
-        const d = Math.hypot(to.x - w.player.pos.x, to.z - w.player.pos.z);
-        w.step(alongYaw(w.player, yaw, null, d > 1.6 ? ['forward'] : [], to !== start && d < 2.4 && k % 18 === 0 ? ['attack'] : []));
+        const far2 = (e: Actor) => Math.hypot(e.pos.x - me.pos.x, e.pos.z - me.pos.z);
+        const foe = (w.enemies as Actor[]).filter((e) => e.id !== 2101 && e.alive()).sort((p, q) => far2(p) - far2(q))[0];
+        if (!foe) break;
+        awake = (foe as unknown as { awareness(): string }).awareness() === 'alert' ? awake + 1 : 0;
+        const toFoe = Math.atan2(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z);
+        const flees = run % 2 === 1 && k % 300 < 170; // (2.8 s away, 2.2 s back at them)
+        const yaw = flees ? toFoe + Math.PI + (run % 4 === 1 ? 0.5 : -0.5) : toFoe;
+        w.step(alongYaw(me, yaw, null, flees || far2(foe) > 1.6 ? ['forward'] : [], !flees && awake > 60 && far2(foe) < 2.4 && k % 18 === 0 ? ['attack'] : []));
         steps++;
-        if (onGround(quiet, w.player.pos) && range() > G.beyond) onIt++;
+        widest = Math.max(widest, fromPosts());
+        if (range() > G.beyond && range() <= ARCHER.maxRange && a.debug().sinceSeen === 0) onGround(quiet, me.pos) ? onIt++ : offIt++;
+      }
+      refused += a.otherGroundRefused;
+      worlds++;
       }
       // alone with her at the place he began at: a minute's rule still holds, then one thrown hit
       const q = arena([her], start, { level: L, player: 'stub' });
@@ -143,9 +189,12 @@ describe('on the journey: archer 2101 and group 233 (the pair that gains most)',
       q.run(8, undefined, () => q.alertAll());
       if (q.events('enemyTelegraph').length) answered++;
     }
-    console.log(`[other-ground] 2101 over group 233: ${places.length} places; 20 minutes of fighting, ${((100 * onIt) / steps).toFixed(0)} % of them on its ground and beyond 30 m; draws at him there ${far}, elsewhere ${near}; answered his throw in ${answered} of 20`);
-    expect(onIt).toBeGreaterThan(steps * 0.2);
-    expect(far).toBe(0);
+    const share = (n: number) => `${((100 * n) / steps).toFixed(0)} %`;
+    console.log(`[other-ground] 2101 over group 233: ${places.length} places; 20 fights in ${worlds} worlds, ${(steps / 3600).toFixed(1)} minutes, as far as ${widest.toFixed(1)} m from its posts; in her sight 30 to 40 m off on its ground ${share(onIt)}, off it ${share(offIt)} of the time; draws at him from beyond 30 m ${far}, from nearer ${near}; refused by the rule ${refused}; answered his throw in ${answered} of 20`);
+    for (const f of fails) console.log(`[other-ground]   ${f}`);
+    expect(steps, 'twenty whole minutes').toBe(20 * 3600);
+    expect(onIt + offIt, 'the fights were in her reach at all').toBeGreaterThan(0);
+    expect(fails, 'wherever the fight goes, no draw at him from beyond 30 m').toEqual([]);
     expect(answered).toBe(20);
   });
 });

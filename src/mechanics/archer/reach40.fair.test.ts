@@ -74,7 +74,7 @@ const ORDINARY: Bot = { name: 'ordinary', answers: 1, of: 2, lead: [0, 0.4] };
  * SHOTS arrows at one player who walks to and fro across her line and rolls sideways on her warning. He turns round only while
  * nothing is drawn or in the air, so that the roll is all he dodges with. Healed every step: every arrow counts the same.
  */
-function dodging(d: number, bot: Bot, seed: number) {
+function dodging(d: number, bot: Bot, seed: number, runs = false) {
   const rng = new Rng(seed * 6151 + d * 31 + bot.of);
   const w = posted(700 + seed, d, 0);
   w.run(0.1);
@@ -86,6 +86,8 @@ function dodging(d: number, bot: Bot, seed: number) {
   let rollDir = 1;
   let letGo = false;
   let answeredNow = false;
+  let along = false;
+  const went: boolean[] = []; // per arrow: he rolled on the way he was going already
   const answered: boolean[] = []; // per arrow loosed
   const warnings = () => w.events('enemyTelegraph', (p) => p.kind === 'shoot');
   const input = (t: number): InputState => {
@@ -101,10 +103,10 @@ function dodging(d: number, bot: Bot, seed: number) {
     if (quiet && w.player.pos.x * dir > 3) dir = -dir;
     const i = w.input([dir > 0 ? 'left' : 'right'], [], letGo ? ['dodge'] : []);
     letGo = false;
-    i.move = { x: dir > 0 ? -0.45 : 0.45, y: 0 };
+    if (!runs) i.move = { x: dir > 0 ? -0.45 : 0.45, y: 0 };
     return i;
   };
-  w.run(SHOTS * 12, input, () => {
+  w.run(SHOTS * 20, input, () => { // (at 40 m a roll takes him out of her range for a while)
     (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5);
     const all = warnings();
     if (all.length > warned) {
@@ -116,15 +118,20 @@ function dodging(d: number, bot: Bot, seed: number) {
       }
       answeredNow = block.shift()!;
       rollDir = rng.chance(0.5) ? 1 : -1;
+      along = rollDir === dir;
       pressAt = answeredNow ? all[all.length - 1].time + ARCHER.drawTelegraph - rng.range(bot.lead[0], bot.lead[1]) : Infinity;
     }
-    if (w.releases().length > answered.length) answered.push(answeredNow);
+    if (w.releases().length > answered.length) {
+      answered.push(answeredNow);
+      went.push(along);
+    }
     return w.releases().length >= SHOTS && w.sim.time > w.releases()[SHOTS - 1].time + ARCHER.arrowLife;
   });
   const hit = w.releases().slice(0, SHOTS).map((e) => struck(w, e.p.projectileId));
   const of = (rolled: boolean) => hit.filter((_, k) => answered[k] === rolled);
   const missed = (h: boolean[]) => h.filter((x) => !x).length;
-  return { shots: hit.length, warned, dodged: missed(hit), rolled: { n: of(true).length, dodged: missed(of(true)) }, walked: { n: of(false).length, dodged: missed(of(false)) } };
+  const way = (on: boolean) => hit.filter((_, k) => answered[k] && went[k] === on);
+  return { on: { n: way(true).length, dodged: missed(way(true)) }, back: { n: way(false).length, dodged: missed(way(false)) }, shots: hit.length, warned, dodged: missed(hit), rolled: { n: of(true).length, dodged: missed(of(true)) }, walked: { n: of(false).length, dodged: missed(of(false)) } };
 }
 
 describe('the 40 m bow: fair at that range', () => {
@@ -137,20 +144,28 @@ describe('the 40 m bow: fair at that range', () => {
         cells.push(`${d} m ${pct(hits, SHOTS)}`);
         expect(shots.filter((s) => s === null), `${mode} at ${d} m: every run gave an arrow`).toHaveLength(0);
       }
-      console.log(`[reach40-fair] hit, ${mode.padEnd(6)} (${SPEED[mode]} m/s): ${cells.join(' · ')}`);
+      console.log(`[reach40-fair] hit, ${mode.padEnd(6)} (${mode === 'walk' ? 'a slow walk, stick 0.45' : `${SPEED[mode]} m/s`}): ${cells.join(' · ')}`);
     }
   });
 
   it('the decent player dodges at least 80 %, the ordinary one at least 60 %, at 30 and at 40 m', T, () => {
     const share = new Map<string, number>();
+    const full: [string, number][] = [];
     for (const bot of [DECENT, ORDINARY])
       for (const d of DISTANCES) {
         const r = dodging(d, bot, 1);
         share.set(`${bot.name} ${d}`, r.dodged / r.shots);
         console.log(`[reach40-fair] ${bot.name.padEnd(8)} at ${d} m: dodged ${pct(r.dodged, r.shots)} · rolled ${pct(r.rolled.dodged, r.rolled.n)} · only walked ${pct(r.walked.dodged, r.walked.n)} · ${r.warned} warnings`);
-        expect(r.shots, `${bot.name} at ${d} m: the cell is full`).toBe(SHOTS);
+        full.push([`${bot.name} at ${d} m`, r.shots]);
+      }
+    // THE SAME PLAYERS RUNNING between the shots (printed): is a roll on the way he runs already worth less than one back, the farther she is?
+    for (const bot of [DECENT, ORDINARY])
+      for (const d of DISTANCES) {
+        const r = dodging(d, bot, 2, true);
+        console.log(`[reach40-fair] ${bot.name.padEnd(8)} RUNNING at ${d} m: dodged ${pct(r.dodged, r.shots)} · rolled on ${pct(r.on.dodged, r.on.n)} · rolled back ${pct(r.back.dodged, r.back.n)} · only ran ${pct(r.walked.dodged, r.walked.n)}`);
       }
     // (after the whole table is printed)
+    for (const [name, n] of full) expect(n, `${name}: the cell is full`).toBe(SHOTS);
     for (const d of [30, 40]) {
       expect(share.get(`decent ${d}`), `decent at ${d} m`).toBeGreaterThanOrEqual(0.8);
       expect(share.get(`ordinary ${d}`), `ordinary at ${d} m`).toBeGreaterThanOrEqual(0.6);

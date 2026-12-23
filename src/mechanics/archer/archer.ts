@@ -296,7 +296,8 @@ export const ARCHER_AI = {
    *  this ground only from an archer posted INSIDE its leash box (XZ): its trigger covers its whole court, far past its walls,
    *  and the leash keeps its fight there, so an archer posted over another court is not held by it. THE ANSWER: a zone-standing player who has damaged
    *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
-  otherGround: { beyond: 30, r: 10, dy: 6 }, // (see onGround: farther than `beyond` m, bow to chest, no draw at a player on another group's ground who has not hit her)
+  otherGround: { beyond: 30, r: 10, dy: 16, fight: 15 }, // (`dy` as the ambush grounds': a wall's top over their lane is theirs too; `fight`: and wherever a living member of another group, alert to him, is this near him)
+  // (see onGround: farther than `beyond` m, bow to chest, no draw at a player on another group's ground who has not hit her)
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
@@ -625,6 +626,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Every other group's ground (built once), and whether he has hit her with something thrown since she last lost him. */
   private grounds: readonly Ground[] | null = null;
   private thrownAt = false;
+  /** Draws refused because he stood on another group's ground beyond 30 m (a refusal that goes on counts once), for the tests. */
+  otherGroundRefused = 0;
+  private otherGroundAt = -Infinity;
   private drawIsAnswer = false;
   /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
   private engageSeen = 0;
@@ -2048,10 +2052,18 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return true;
   }
 
-  /** Farther off than she ever shot before the 40 m bow, and he stands on another group's ground without having hit her. */
+  /** Is a living member of another group at him now: alert, and within `otherGround.fight` m? A fight leaves its posts behind (the row of 2101
+   *  and group 233: he had only to stand 10.1 m from them), so the ground alone does not keep her out of it. */
+  private othersFight(ctx: SimContext, p: Actor): boolean {
+    return ctx.actors.some((a) => isEnemyActor(a) && a.groupId !== this.groupId && a.alive() && a.awareness() === 'alert' && distXZ(a.pos, p.pos) <= ARCHER_AI.otherGround.fight);
+  }
+  /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on its ground, without having hit her. */
   private notHerFight(ctx: SimContext, range: number): boolean {
     if (range <= ARCHER_AI.otherGround.beyond || this.thrownAt || !ctx.player) return false;
-    return onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos);
+    if (!this.othersFight(ctx, ctx.player) && !onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos)) return false;
+    if (ctx.time - this.otherGroundAt > 1) this.otherGroundRefused++;
+    this.otherGroundAt = ctx.time;
+    return true;
   }
 
   /** The draw's own last checks (pure): no arrow or jab of its own pending, its landing window free in the squad's
