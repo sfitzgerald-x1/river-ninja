@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT, type Battle, type EnemySpawn, type HitKind, type Level, type NinjaClass } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
+import { createShogun } from '../boss';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
 import { battleProblems, setBattleAsleep, standsBy, wrongSide } from '../shared/battle';
@@ -69,6 +70,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = at(0, 0, 8
   w.alertAll();
   return f;
 }
+const say = (t: string) => console.log(`[battle] ${t}`);
 type Fight = ReturnType<typeof build>;
 /** `secs` of fighting: steps with two attacks at once, the longest quiet and the longest wait (after 4 s), and how often each has begun. */
 function watch(f: Fight, secs: number) {
@@ -228,6 +230,37 @@ describe('the sorcerer and the shared turn', () => {
 });
 
 describe('his battle falls asleep in a boss\'s fight (callOff)', () => {
+  it('a real Shogun: as he takes up his fight the battle sleeps, the bolts in the air come down and nothing follows; once he has fallen the sorcerer casts again', () => {
+    const f = build([one(7801, 0, 0)], {}, at(0, 0, 10));
+    const s = f.s[0];
+    const king = createShogun({ ...spawn(60, at(0, 0, 18), Math.PI, { groupId: 9 }), kind: 'shogun', class: undefined }, f.w.sim.level, {} as never) as EnemyActor & { bossInfo(): { engaged: boolean }; hp(): number };
+    const state = () => f.b.reports()[0].state;
+    const flying = () => (s as unknown as { fire: { inAir(): boolean } }).fire.inAir();
+    const thrown = () => f.w.events('throw', (e) => e.ownerId === 7801).length;
+    // (the sorcerer fights; then the Shogun comes in, 8 m from the player, at his own post)
+    expect(f.run(40, () => (f.whole(), thrown() > 0 && flying()))).toBe(true);
+    expect(state()).not.toBe('asleep');
+    const [casts, bolts] = [f.casts(), thrown()];
+    f.w.sim.add(king);
+    king.notice(f.w.ctx(), { ...f.w.player.pos }, 'group');
+    expect(f.run(3, () => king.bossInfo().engaged), 'he takes up his fight').toBe(true);
+    f.step();
+    expect(state()).toBe('asleep');
+    // --- 8 s of his fight: what was in the air has come down, the turn is free, and the sorcerer begins nothing
+    f.run(8, () => f.whole());
+    expect(king.bossInfo().engaged, 'he still fights').toBe(true);
+    expect([state(), flying(), f.turn().current(), f.casts(), thrown()]).toEqual(['asleep', false, null, casts, bolts]);
+    // --- the Shogun falls
+    for (let k = 0; k < 200 && king.hp() > 0; k++) {
+      f.hit(king, 'swipe', 400, { heavy: true });
+      f.step();
+    }
+    expect(king.hp()).toBeLessThanOrEqual(0);
+    const down = f.w.sim.time;
+    expect(f.run(30, () => (f.whole(), f.casts() > casts)), 'he casts again').toBe(true);
+    say(`a real Shogun: asleep in his fight, no spell in 8 s; ${(f.w.sim.time - down).toFixed(1)} s after his fall the sorcerer casts again`);
+    expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
   const sleep = (f: Fight) => {
     setBattleAsleep(f.w.sim.physics, G, true);
     f.s[0].callOff(f.w.ctx());
