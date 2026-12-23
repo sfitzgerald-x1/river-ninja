@@ -26,5 +26,15 @@ export function portalPosts(d: Decor, field?: Heightfield): Omit<Solid, 'id'>[] 
   return posts;
 }
 
+// Use the same millimetre tolerance for the tunnel batch and the fallback
+// shafts. A sanmon post can finish below the roof base (4.90) on steps
+// but still meet the underside of its gold bracket (4.295).
+export function matchingPost(posts: readonly Solid[], post: Omit<Solid,'id'>, scale: number) {
+  const {min,max}=post.box;
+  return posts.find(({box})=>Math.abs(box.min.x+box.max.x-min.x-max.x)<.01 &&
+    Math.abs(box.min.z+box.max.z-min.z-max.z)<.01 &&
+    box.max.y>=max.y-(post.tag==='temple-gate-post'?.605*scale:0)-.01 && box.min.y<max.y);
+}
+
 export const isPortalPost = (s: Solid) =>
   s.tag === 'temple-gate-post' || s.tag === 'torii-post' || s.tag === 'ronin-post';
