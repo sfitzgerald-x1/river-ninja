@@ -400,6 +400,9 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   for (const { box, tag, slide: off } of watch.pieces) {
     const s = P.solid(box, 'wood', { tag, group: S.group });
     if (off) Object.assign(s, { climbable: false, slideTop: true });
+    // (the roof, and the place to turn beside it, one riser under it: a heavy blow or a rush carries a bandit over the rim, the Mechanics Lead b7914a6f)
+    const W = S.watch, turn = watch.floor + (W.roof.top * (W.steps.risers - 1)) / W.steps.risers;
+    if (tag === 'camp-watch-roof' || (tag === 'camp-watch-steps' && box.max.y > turn - 0.01)) s.throwOff = true;
     standing.push(s.box);
   }
   const offWatch = (x: number, z: number, m: number) => watch.pieces.every((q) => boxD(q.box, x, z) > m);
