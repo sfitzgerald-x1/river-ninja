@@ -3,7 +3,7 @@
 import type { Actor, Battle, BattleView, Level, SimContext } from '../../core/contract';
 import { boxCenter, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany, type BattleEx } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
 import { isBossActor } from '../shared/enemy';
 import { inPicture } from '../shared/perception';
 import { isWisp, WispCoven, type Escort } from '../wisp';
@@ -30,9 +30,9 @@ const tell = (ctx: SimContext, a: Member, at: Vec3): void => void (a.rouse ? a.r
 interface Company { ids: ReadonlySet<number>; ground: BattleCompany['ground']; down: boolean }
 interface Run {
   spec: Battle;
-  /** BattleEx.keeps: it is never put back but by restart() (his death, a load) */
+  /** Battle.keeps: it is never put back but by restart() (his death, a load) */
   keeps: boolean;
-  /** BattleEx.companies; null: it has none */
+  /** Battle.companies; null: it has none */
   companies: Company[] | null;
   /** the company on whose ground he stands, or stood last: the only one that begins anything */
   active: Company | null;
@@ -86,7 +86,7 @@ export class Battles {
       const spec = battleOf(level, groupId);
       if (!spec) return [];
       const ids = level.spawns.enemies.filter((e) => e.groupId === groupId).map((e) => e.id), report: BattleView = { groupId: spec.groupId, state: 'waiting', outside: 0 };
-      const ground = spec.ground, keeps = !!(spec as BattleEx).keeps && !!ground, rested = { on: false, fallen: 0 };
+      const ground = spec.ground, keeps = !!spec.keeps && !!ground, rested = { on: false, fallen: 0 };
       const companies = companiesOf(spec)?.map((c): Company => ({ ids: new Set(c.ids), ground: c.ground, down: false })) ?? null;
       const coven = spec.wisps && ground
         ? new WispCoven({
@@ -220,7 +220,8 @@ export class Battles {
         continue;
       }
       const p = ctx.player;
-      if (!spec.ground || !p || !p.alive() || this.on(run, p.pos)) continue;
+      // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
+      if (!spec.ground || !p || !p.alive() || onGround(spec.ground, p.pos.x, p.pos.z)) continue;
       report.outside += ctx.dt;
       if (report.outside < BATTLE.outside - 1e-9) continue;
       if (run.keeps) {

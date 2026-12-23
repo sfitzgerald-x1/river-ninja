@@ -6,7 +6,7 @@ import { emptyInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { heldBattles, persistableKilled } from '../../game/runSave';
 import { createCombatKit } from '../combat';
-import { battleProblems, battleWarnings, closedGround, edgeBetween, heldGround, onGround, standsBy, wrongSide, type BattleEx } from '../shared/battle';
+import { battleProblems, battleWarnings, closedGround, edgeBetween, heldGround, onGround, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { Battles } from './battle';
 import { createNinja, type NinjaActor } from './index';
@@ -15,7 +15,7 @@ import { at, flatLevel, setupReal, spawn, type World } from './testkit';
 
 const PI = Math.PI;
 const G = 78;
-type Rules = Partial<Omit<BattleEx, 'groupId'>>;
+type Rules = Partial<Omit<Battle, 'groupId'>>;
 interface Fight { w: World; b: Battles; resets: number[]; won: number[]; boss: { on: boolean } }
 
 /** One of the battle's reds, looking toward -z, where the player stands. */
@@ -357,7 +357,7 @@ describe('companies: several grounds, one battle, one turn', () => {
     expect([ON_A, ON_B].map((p) => wrongSide(ph, stranger, p.x, p.z)), "A's is open to everybody, B's is not").toEqual([false, true]);
     const before = report(f).outside;
     stand(f, ON_A, 1);
-    expect(report(f).outside, 'who stays there is outside').toBeCloseTo(before + 1, 1);
+    expect(report(f).outside, 'who stays there is still inside the battle (the Lead c274c8a6)').toBe(before);
     expect(tells(f, B)).toEqual([]);
     expect(until(f, ON_B, 20, () => tells(f, B).length > 0), 'B fights').toBe(true);
     expect(strike(f, 7803, 999).killed).toBe(true);
@@ -367,6 +367,16 @@ describe('companies: several grounds, one battle, one turn', () => {
     step(f, ON_B);
     expect(f.won).toEqual([G]);
     expect(wrongSide(ph, stranger, ON_B.x, ON_B.z)).toBe(false);
+  });
+  it("without keeps, standing 20 s on a fallen company's ground leaves the battle as he left it; 10 s on no company's ground resets it", () => {
+    // GUARDS battle.ts step(): `onGround(spec.ground, p.pos.x, p.pos.z)` (the Lead c274c8a6)
+    const f = fight();
+    for (const id of A) expect(strike(f, id, 999).killed).toBe(true);
+    stand(f, ON_A, 20);
+    expect(f.resets, "on a fallen company's ground: still inside the battle").toEqual([]);
+    expect(report(f).outside).toBe(0);
+    stand(f, BETWEEN, 10.2);
+    expect(f.resets, 'on ground of no company: resets after 10 s').toEqual([G]);
   });
   it('started over, the fallen company stands again and its ground is closed again', () => {
     // GUARDS restart(): `c.down = false` and its setCompanyFallen(…, false)
@@ -458,12 +468,18 @@ describe('the level check', () => {
     const boss: EnemySpawn = { id: 7950, kind: 'shogun', boss: 'shogun', pos: at(-14, 0, -15), yaw: 0, groupId: 90 };
     expect(battleWarnings(levelOf([...four(), boss], { companies: two() }))).toContainEqual(expect.stringMatching(/company 1: 7950 \(shogun\)/));
   });
+  it('saves: dead members of an unwon company battle are not saved as dead, and a won one is', () => {
+    // GUARDS runSave.ts heldBattles(): `b.ground || b.companies?.length` (the captain e6cd49aa)
+    const l = levelOf(four(), { companies: two() });
+    expect(persistableKilled([7801, 7802], [], new Set(), heldBattles(l, new Set()))).toEqual([]);
+    expect(persistableKilled([7801, 7802, 7803, 7804], [], new Set(), heldBattles(l, new Set([G])))).toEqual([7801, 7802, 7803, 7804]);
+  });
 });
 
 // ------------------------------------------------------------------------------------------------ neither
 describe('without them nothing is different', () => {
   it('an ordinary battle, the fields absent or off: the same events, places, health and warnings, step for step, through a start over', () => {
-    // GUARDS companiesOf(): `cs?.length`, Run.keeps: `!!(spec as BattleEx).keeps`, wholeOf(): `if (!cs) return b`.
+    // GUARDS companiesOf(): `b.companies?.length`, Run.keeps: `!!spec.keeps`, wholeOf(): `if (!cs) return b`.
     // (It compares the two ways of saying "neither". Old code against new needs the base commit: COMPANIES.md)
     const ground = [box3(-10, 0, 0, 10, 0, 20)];
     const trace = (rules: Rules) => {

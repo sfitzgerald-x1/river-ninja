@@ -12,12 +12,9 @@ import { huntsOver, overlooking, QUIET_PLACES } from './battleOverlook';
 
 /** One company of a battle: its members, and the ground it fights on (boxes, as Battle.ground). */
 export interface BattleCompany { readonly ids: readonly number[]; readonly ground: readonly Box3[] }
-/** Battle with its two youngest fields: it compiles before the contract has them and after. */
-export type BattleEx = Battle & { keeps?: boolean; companies?: readonly BattleCompany[] };
 /** Its companies; undefined: it is one body on one ground, as most are. */
 export function companiesOf(b: Battle): readonly BattleCompany[] | undefined {
-  const cs: readonly BattleCompany[] | undefined = (b as BattleEx).companies;
-  return cs?.length ? cs : undefined;
+  return b.companies?.length ? b.companies : undefined;
 }
 const WHOLE = new WeakMap<Battle, Battle>();
 /** A battle of companies as everybody else reads one: its `ground` is all of theirs together. Any other is handed back as it is. */
@@ -83,7 +80,7 @@ export function setStandsBy(world: PhysicsWorld, id: number, stands: boolean): v
   if (stands) s.set(id, null);
   else s.delete(id);
 }
-/** WHOSE COMPANY WAITS (BattleEx.companies; the runner's: enemies/battle.ts): the player is, or was last, on another company's ground.
+/** WHOSE COMPANY WAITS (Battle.companies; the runner's: enemies/battle.ts): the player is, or was last, on another company's ground.
  *  Kept apart from STANDING: no blow marks these, so none makes them join. */
 const WAITING = new WeakMap<PhysicsWorld, Set<number>>();
 export function setCompanyWaits(world: PhysicsWorld, id: number, waits: boolean): void {
@@ -330,8 +327,8 @@ export function battleProblems(level: Level): string[] {
     if (!all?.length && members.some((e) => classOf(e) === 'berserker'))
       out.push(`${name} has a berserker but no ground: the berserkers' old pairing of warnings within 30 m, which the shared turn replaces, must be restored for such a battle before it is allowed.`);
     seen.add(b.groupId);
-    if ((b as BattleEx).keeps && !grounded) out.push(`${name} keeps its wounds but has no ground: there is none for him to leave.`);
-    if ((b as BattleEx).companies && !cs) out.push(`${name} has an empty list of companies.`);
+    if (b.keeps && !grounded) out.push(`${name} keeps its wounds but has no ground: there is none for him to leave.`);
+    if (b.companies && !cs) out.push(`${name} has an empty list of companies.`);
     if (cs) {
       if (b.ground) out.push(`${name} has companies and a ground of its own: its ground is its companies' grounds; leave its own out.`);
       for (const e of members) {
