@@ -289,6 +289,7 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
   };
   const body = (x: number, z: number): Body => ({ pos: { x, y: 0.001, z }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 });
   const TWO = [S(1, -3, -1, -3, 2, 4, 2), S(2, -1, -1, -1, 1.5, 3, 1.5)];
+  const ONE = [TWO[0]]; // (he is 2.35 m from its near faces, beyond the push's reach: `wayOut` carries him)
   // READER A's cases on 0f1390f1, with his figures
   it('a crate through a plain wall, he before it, the way along the wall blocked: out before the wall, never behind it', () => {
     const w = world(0, [S(1, -10, -1, 0, 10, 4, 0.6), S(2, -1, -1, -2, 1, 4, 0.7), S(3, 3, -1, -2, 4, 4, 0)]);
@@ -306,8 +307,8 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
     const b = body(3.0, 0.34);
     for (let k = 0; k < 30; k++) { Object.assign(b.vel, { x: 0, y: -1, z: 0 }); w.moveAndCollide(b, DT, { wasGrounded: true }); expect(b.pos.z, `step ${k}`).toBeGreaterThan(0.05); }
   });
-  it('a ceiling half a millimetre over his head does not hold him between two boxes', () => {
-    const w = world(0, [...TWO, S(9, -3, 1.7015, -3, 2, 2.2, 2)]);
+  it('a ceiling half a millimetre over his head does not hold him in a box', () => {
+    const w = world(0, [...ONE, S(9, -3, 1.7015, -3, 2, 2.2, 2)]);
     const b = body(0, 0);
     for (let k = 0; k < 10; k++) { Object.assign(b.vel, { x: 0, y: -1, z: 0 }); w.moveAndCollide(b, DT, { wasGrounded: true }); }
     expect(w.isFree(bodyBox(b)), `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(true);
@@ -325,37 +326,69 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
     expect(b.pos.z).toBeLessThan(-0.3);
     expect(most).toBeLessThanOrEqual(0.7 + 1e-6);
   });
-  it('two boxes round him, a thin plain wall inside them across each way out: he stays (never through a solid he is not in)', () => {
-    const w = world(0, [...TWO, S(3, 1.6, -1, -3, 1.7, 4, 2), S(4, -3, -1, 1.6, 2, 4, 1.7)]);
+  it('in a box, a thin plain wall inside it across each way out: he stays (never through a solid he is not in)', () => {
+    const w = world(0, [...ONE, S(3, 1.6, -1, -3, 1.7, 4, 2), S(4, -3, -1, 1.6, 2, 4, 1.7)]);
     const b = body(0, 0), r = roam(w, b, 40);
     expect(r.free, `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(-1);
     expect(Math.max(b.pos.x, b.pos.z)).toBeLessThan(1.6);
   });
+  /** Standing still in there for 40 steps: is he carried out, and where to? */
+  const idle = (w: PhysicsWorld): { free: boolean; b: Body } => {
+    const b = body(0, 0);
+    for (let k = 0; k < 40; k++) { Object.assign(b.vel, { x: 0, y: -1, z: 0 }); w.moveAndCollide(b, DT, { wasGrounded: true }); }
+    return { free: w.isFree(bodyBox(b)), b };
+  };
   for (const tag of ['gate', 'ward', 'seal'])
-    it(`two boxes round him, a ${tag} against them at two corners: he stays (nobody gets past a shut ${tag} through what stands beside it)`, () => {
-      const w = world(0, TWO);
+    it(`in a box, a ${tag} against it at two corners: he is not carried out (nobody is brought past a shut ${tag} through what stands beside it)`, () => {
+      expect(idle(world(0, ONE)).free, 'without it he is').toBe(true);
+      const w = world(0, ONE);
       w.setDynamicSolids([{ ...S(910, 2, -1, 1.5, 3, 4, 2), tag }, { ...S(911, -3.5, -1, -3.5, -3, 4, -3), tag }]);
-      const b = body(0, 0), r = roam(w, b, 40);
-      expect(r.free, `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(-1);
-      expect(Math.max(Math.abs(b.pos.x), Math.abs(b.pos.z))).toBeLessThan(3);
+      const { free, b } = idle(w);
+      expect(free, `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(false);
+      expect(Math.max(Math.abs(b.pos.x), Math.abs(b.pos.z))).toBeLessThan(0.01);
     });
 
-  it('two boxes round him, their middles on either side of him: out, and by at most his own width a step', () => {
-    const r = roam(world(0, TWO), body(0, 0), 12);
-    expect(r.free).toBeGreaterThanOrEqual(0);
-    expect(r.most).toBeLessThanOrEqual(0.7 + H + 1e-6);
+  // (Sol's figures on 111e1ddc. The captain's word on 5e99f545: never across the middle of a wall, without an exception, so he stays between the
+  //  two middles; the player's net fetches him)
+  it('two boxes round him, their middles on either side of him: never carried across either middle', () => {
+    for (let h = 0; h < 8; h++) {
+      const w = world(0, TWO), b = body(0, 0), a = (h * Math.PI) / 4;
+      for (let k = 0; k < 40; k++) {
+        const { x, z } = b.pos;
+        Object.assign(b.vel, { x: Math.sin(a) * 9, y: -1, z: Math.cos(a) * 9 });
+        w.moveAndCollide(b, DT, { wasGrounded: true });
+        for (const s of TWO) for (const ax of ['x', 'z'] as const) {
+          const mid = (s.box.min[ax] + s.box.max[ax]) / 2, was = ax === 'x' ? x : z;
+          expect((was - mid) * (b.pos[ax] - mid), `heading ${h}, step ${k}: across the middle of #${s.id} along ${ax}`).toBeGreaterThanOrEqual(0);
+        }
+      }
+    }
+  });
+  it('a seal wholly inside the box he is in: not pushed across it (Sol)', () => {
+    const w = world(0, [S(1, -1, -1, -3, 0.2, 4, 3), { ...S(2, 0.05, -0.5, -3, 0.15, 3, 3), tag: 'seal' }]), b = body(0, 0);
+    for (let k = 0; k < 30; k++) { Object.assign(b.vel, { x: 0, y: -1, z: 0 }); w.moveAndCollide(b, DT, { wasGrounded: true }); expect(b.pos.x, `step ${k}`).toBeLessThan(0.1); }
+  });
+  it('a way out that ends exactly on another middle does not lead across it one step later (Sol)', () => {
+    const w = world(0, [S(1, -2, -1, -5, 0.348, 4, 6), S(2, -1, -1, -4, 2.4, 4, 5)]), b = body(0, 0);
+    for (let k = 0; k < 30; k++) { Object.assign(b.vel, { x: 0, y: -1, z: 0 }); w.moveAndCollide(b, DT, { wasGrounded: true }); expect(b.pos.x, `step ${k}`).toBeLessThan(0.7); }
+  });
+  it('a thin ward he never touched, just past the near face of the gate he is in: not pushed through it (Sol)', () => {
+    const w = world(0, []);
+    w.setDynamicSolids([{ ...S(1, -2, -1, -3, 1, 4, 3), tag: 'gate' }, { ...S(2, 0.41, -1, -4, 0.51, 4, 4), tag: 'ward' }]);
+    const b = body(0, 0);
+    for (let k = 0; k < 30; k++) { Object.assign(b.vel, { x: 0, y: -1, z: 0 }); w.moveAndCollide(b, DT, { wasGrounded: true }); expect(b.pos.x, `step ${k}`).toBeLessThan(0.41); }
   });
   it('the same with a shut gate across the way out, on every side: he never gets past it', () => {
-    const w = world(0, TWO), gates = [[-3.5, -3.5, 2.5, -3.3], [-3.5, 2.3, 2.5, 2.5], [-3.5, -3.5, -3.3, 2.5], [2.3, -3.5, 2.5, 2.5]];
+    const w = world(0, ONE), gates = [[-3.5, -3.5, 2.5, -3.3], [-3.5, 2.3, 2.5, 2.5], [-3.5, -3.5, -3.3, 2.5], [2.3, -3.5, 2.5, 2.5]];
     w.setDynamicSolids(gates.map(([x0, z0, x1, z1], i) => ({ ...S(900 + i, x0, -1, z0, x1, 4, z1), tag: 'gate' })));
     const b = body(0, 0);
     roam(w, b, 40);
     expect(b.pos.x > -3.3 && b.pos.x < 2.3 && b.pos.z > -3.3 && b.pos.z < 2.3, `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(true);
   });
-  // THE BAR IS 333 (the captain's word, 2026-12-23). The same 2,000 heaps, before the cure and with it: both let him out 1,559, both hold him 198,
-  // only the cure lets him out 108, only the old push 135. Those 135 were all thrown more than 0.85 m in one step, 121 of them out at the far
+  // THE BAR IS 354 (the captain's word, 2026-12-23). The same 2,000 heaps, before the cure and with it: both let him out 1,538, both hold him 198,
+  // only the cure lets him out 108, only the old push 156. Those 156 were all thrown more than 0.85 m in one step, 142 of them out at the far
   // side of a box, which must not happen any more: a plain wall can be a barrier too. A higher number is a new hold.
-  it('2,000 heaps of two to four boxes, he anywhere in at least two of them: at most 333 hold him for good', () => {
+  it('2,000 heaps of two to four boxes, he anywhere in at least two of them: at most 354 hold him for good', () => {
     let seed = 7, tried = 0, most = 0;
     const rnd = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647, held: string[] = [];
     while (tried < 2000) {
@@ -373,7 +406,7 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
     }
     console.log(`HEAPS ${tried} tried, ${held.length} never out, longest step ${most.toFixed(2)} m | ${held.slice(0, 6).join(' | ')}`);
     expect(most).toBeLessThanOrEqual(0.7 + H + 1e-6);
-    expect(held.length).toBeLessThanOrEqual(333);
+    expect(held.length).toBeLessThanOrEqual(354);
   }, 60_000);
 });
 
@@ -393,6 +426,13 @@ describe('the step taken back leaves nothing of the first try behind (reader A, 
     const y = 1.11 * 0.315 + 0.001, w = up(1.11, [S(1, -5, y + 1.85, -3, 5, y + 2.4, 3)]), b = at(y, 9, 8, 0);
     expect(w.moveAndCollide(b, DT, { wasGrounded: true }).grounded).toBe(false);
   });
+  it('a jump into a corner with a beam only over the diagonal: along x the way is free, and he keeps the whole speed of his jump (Sol)', () => {
+    const terrain = terrainFromFn(-40, -40, 0.5, 161, 161, (x, z) => 0.4 * x + 0.1 * z);
+    const w = new PhysicsWorld({ ...base, terrain, solids: [S(1, 0.4, 1.88, 0.4, 2, 2.4, 2)], zones: [], rivers: [], bounds: box3(-40, -100, -40, 40, 200, 40) });
+    const b = at(0.1585, 9, 8, 9), c = w.moveAndCollide(b, DT, { wasGrounded: true });
+    expect({ x: +b.pos.x.toFixed(6), z: b.pos.z, vy: b.vel.y, ceiling: c.ceiling, impact: c.impact.y }).toEqual({ x: 0.15, z: 0, vy: 8, ceiling: null, impact: 0 });
+    expect(b.pos.y).toBeCloseTo(0.1585 + 8 * DT, 6);
+  });
   it('a real wall under the beam: its contact once, and the speed he hit it with', () => {
     const w = up(0.5, [S(1, -5, 0.1585 + 1.702, -3, 0.39, 2.5, 3), S(2, 0.4, -3, -3, 2, 5, 3)]), b = at(0.1585, 9, -1, 6);
     const c = w.moveAndCollide(b, DT, { wasGrounded: true });
@@ -401,7 +441,7 @@ describe('the step taken back leaves nothing of the first try behind (reader A, 
   });
   it('carried out over a ridge under a beam: the ground never lifts him into it', () => {
     const terrain = terrainFromFn(-40, -40, 0.5, 161, 161, (x) => 0.35 * Math.max(0, 1 - Math.abs(x - 1) / 0.6)), beam = S(9, 0.4, 1.75, -3, 1.6, 2.2, 3);
-    const w = new PhysicsWorld({ ...base, terrain, solids: [S(1, -3, -1, -3, 2, 1.6, 2), S(2, -1, -1, -1, 1.5, 1.6, 1.5), beam], zones: [], rivers: [], bounds: box3(-40, -100, -40, 40, 200, 40) });
+    const w = new PhysicsWorld({ ...base, terrain, solids: [S(1, -3, -1, -3, 2, 1.6, 2), beam], zones: [], rivers: [], bounds: box3(-40, -100, -40, 40, 200, 40) });
     const b = at(0.001, 0, 0, 0);
     for (let k = 0; k < 30; k++) {
       Object.assign(b.vel, { x: 0, y: -1, z: 0 });

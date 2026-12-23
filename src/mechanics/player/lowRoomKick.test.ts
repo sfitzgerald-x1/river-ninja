@@ -70,7 +70,8 @@ describe('low room under a beam on a slope is no wall to jump from', () => {
       let most = level();
       expect(most, 'two jumps on level ground').toBeGreaterThan(3.5);
       // (past the beam he may jump on up the slope, and it goes on rising under him: what the same keys give him with no beam at all)
-      each((heading, at, dj, dash) => { most = Math.max(most, attempt(bare, heading, at, dj, dash).gain); });
+      let open = -Infinity; // (how high the same keys take him with no beam at all)
+      each((heading, at, dj, dash) => { const got = attempt(bare, heading, at, dj, dash); most = Math.max(most, got.gain); open = Math.max(open, got.high); });
       let stops = 0;
       for (const headroom of [1.71, 1.85, 2.05]) {
         const low = slope(deg, 'beam', headroom, true), before = slope(deg, 'beam', headroom, true);
@@ -82,7 +83,8 @@ describe('low room under a beam on a slope is no wall to jump from', () => {
           was = Math.max(was, attempt(before, heading, at, dj, dash).high);
           if (got.kicks || got.held || got.gain > most + 0.05) bad.push(`headroom ${headroom}, ${say}: ${got.kicks} kicks, ${got.held || 'never held'}, ${got.gain.toFixed(2)} m over his last step, ${most.toFixed(2)} at most on the bare slope`);
         });
-        if (high > was + 0.05) bad.push(`headroom ${headroom}: ${high.toFixed(2)} m high at best, ${was.toFixed(2)} before the cure`);
+        console.log(`HIGH ${deg}° headroom ${headroom}: ${high.toFixed(2)} m at best, ${was.toFixed(2)} without the step back, ${open.toFixed(2)} with no beam at all`);
+        if (high > Math.max(was, open) + 0.05) bad.push(`headroom ${headroom}: ${high.toFixed(2)} m high at best, ${was.toFixed(2)} before the cure, ${open.toFixed(2)} with no beam`);
         stops += low.stops();
       }
       expect(stops, 'the low room did stop him').toBeGreaterThan(20);
