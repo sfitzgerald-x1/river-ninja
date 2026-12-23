@@ -104,8 +104,7 @@ describe.runIf(longForm())('the hunting dragon: how much room he needs', () => {
               berserk: true,
               setup: (w) => void (e = w.empress),
               onStep: (w) => {
-                const h = (w.empress as unknown as Her).health;
-                if (w.empress.alive() && h.hp <= h.max * 0.6) p2 += FIXED_DT;
+                if (w.empress.alive() && w.empress.bossInfo().phase === 2) p2 += FIXED_DT;
               },
             });
             per.push(r.dragons);
