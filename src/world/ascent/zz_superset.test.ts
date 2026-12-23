@@ -10,6 +10,9 @@ import { buildJourney } from './journey';
 import { wayPatches } from './validate';
 import * as main from './zz_closureMain';
 const f1 = (v: number) => v.toFixed(1);
+// THE AREA IS 75 m ROUND EACH FORT here, 60 in the recorded counts: at the Ronin's fort on the journey 60 m end at z 429, and the flat ground on which he walks round the gorge's
+// rock lies south of z 428. With it cut off, main's search came to the 4,600 places behind the rock by one wall run alone, and the mended one not at all.
+const WIDE = 75;
 type N = { x: number; y: number; z: number; solid: { id: number; tag?: string } | null };
 const key = (n: N) => `${n.x},${n.z},${n.y.toFixed(2)},${n.solid?.id ?? -1}`;
 const at = (n: N) => `(${f1(n.x)}, ${f1(n.y)}, ${f1(n.z)})${n.solid ? ` ${n.solid.tag ?? 'solid'} ${n.solid.id}` : ''}`;
@@ -19,7 +22,7 @@ it('the new search reaches at least what main does', { timeout: 7_200_000 }, () 
     const L = build(seed);
     for (const id of [1, 2, 3]) {
       const f = L.forts.find((q) => q.id === id)!, b = f.bounds;
-      const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
+      const dom = { x0: b.min.x - WIDE, z0: b.min.z - WIDE, x1: b.max.x + WIDE, z1: b.max.z + WIDE };
       const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
       const shut = [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])];
       const run = (m: typeof fresh | typeof main, tops?: 'stand' | 'touch') => {
