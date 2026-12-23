@@ -1,5 +1,6 @@
 // HE EVADES (SORCERER.warp). The user: "no hes easier because forcing him to warp keeps him from attacking. He should warp before getting hit
-// and can only be hit while mid cast with a shuriken." One row for each part of that rule, then the duel's numbers, then the player's Berserk.
+// and can only be hit while mid cast with a shuriken." One row for each part of that rule, then the duel's numbers, then the player's Berserk, and then his
+// fireballs, his storm and the flames they leave (the Mechanics Lead's rows).
 import { describe, expect, it, vi } from 'vitest';
 import type { Action, HitKind, InputState } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -11,9 +12,10 @@ import { createPlayer } from '../player';
 import { BERSERK_RESPECT, inBerserk } from '../shared/berserkRespect';
 import { deliverHit, makeHit } from '../shared/damage';
 import { COMBAT } from '../shared/tuning';
-import { sorcererBot } from './bots';
+import { sorcererBot, strafe } from './bots';
+import { lightPatch } from './fire';
 import { createSorcerer, SORCERER, WARP, type SorcererActor } from './index';
-import { wholeOnScreen } from './spells';
+import { CLOSE, wholeOnScreen } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 600_000 });
@@ -35,6 +37,17 @@ function duel(o: Parameters<typeof arena>[2] = {}): Arena {
   const w = arena([spawn(301, at(0, 0, 10))], at(0, 0, 0), { maxHp: 500, ...o });
   w.alertAll();
   return w;
+}
+/** Nothing but his fireballs and his storm, while `f` runs. */
+function throwsOnly(f: () => void): void {
+  const flags = [SORCERER.ringFor as { on: boolean }, SORCERER.cage as { on: boolean }];
+  const was = flags.map((q) => q.on);
+  for (const q of flags) q.on = false;
+  try {
+    f();
+  } finally {
+    flags.forEach((q, i) => (q.on = was[i]));
+  }
 }
 /** … between two spells: the last one has left him, and its ring, if it was one, has closed. */
 function resting(w: Arena): void {
@@ -81,6 +94,27 @@ describe('1. outside a cast he is gone before anything lands', () => {
     expect(act(w)).toBe('charge');
     expect(w.events('enemyTelegraph').at(-1)!.p).toMatchObject({ kind: 'fire', duration: SORCERER.charge });
   });
+
+  it('as often as he is struck at, right after a storm too, and he shows a cast only while he casts', () =>
+    throwsOnly(() => {
+      const w = duel();
+      him(w).health.hp = SORCERER.hp / 2;
+      const shows = () => {
+        const v = him(w).view();
+        for (const k of ['castPattern', 'castPhase', 'castT'] as const) expect(v[k] !== undefined).toBe(act(w) !== 'none');
+      };
+      w.run(20, () => (shows(), eyes(w)), () => him(w).stats.storms > 0 && act(w) === 'none');
+      expect(him(w).stats.storms).toBe(1);
+      const { warps } = him(w).stats;
+      for (let n = 1; n <= 5; n++) {
+        expect(strike(w, n % 2 ? 'swipe' : 'shuriken').evaded).toBe(true);
+        expect(him(w).stats.warps).toBe(warps + n);
+        // (not into his next cast, which begins as he arrives: a shuriken would land)
+        w.run(1, () => eyes(w), () => !him(w).debug().warping);
+        (him(w) as unknown as { breakOff(c: unknown): void }).breakOff(w.ctx());
+        shows();
+      }
+    }));
 
   it('who strikes him unseen still lands his blow, and assassinates him', () => {
     const w = arena([spawn(301, at(0, 0, 10), 0)], at(0, 0, 0));
@@ -179,37 +213,24 @@ const HANDS: Record<Hand, { react: number; gap: [number, number]; aimDeg: number
   decent: { react: 0.25, gap: [0.35, 0.55], aimDeg: 4, late: 0, blind: 0 },
   ordinary: { react: 0.4, gap: [0.55, 0.85], aimDeg: 7, late: 0.12, blind: 0.15 },
 };
-interface Tally { /** s he was mid-cast; of those, with an empty hand; the longest such wait */ cast: number; dry: number; longest: number; hits: number; unwarned: number }
-/** Mid-cast, as a player sees it. NOT castPhase 'charge': his staff fills from one spell to the next, and he publishes that all the time (contract.ts);
- *  the warning is `telegraph`. Between the fans into a cage he is still in the same cast. */
+interface Tally { /** s he was mid-cast; of those, with an empty hand; the longest such wait */ cast: number; dry: number; longest: number; hits: number; /** fireballs that hit sooner than CLOSE.flight after their throw */ unwarned: number; /** s farther than 18 m from him */ far: number }
+/** Mid-cast, as a player sees it. Between the threes into a cage he is still in the same cast. */
 const midCast = (v: { telegraph?: unknown; castPhase?: string; castPattern?: string; presence?: number }) => (v.presence ?? 1) === 1 && (v.telegraph === 'fire' || v.castPhase === 'release' || v.castPattern === 'cage');
 
-/** Counts what hurts the player, and whether the spell that did it was warned: at least 1 s from the first sign of it to its leaving him. */
+/** Counts what hurts the player, and the fireballs that hit him before he could have answered them. */
 function watch(s: SorcererActor, T: Tally): void {
   const ctx = (s as unknown as { lastCtx: ReturnType<Arena['ctx']> }).lastCtx;
   const time = () => (s as unknown as { lastCtx: { time: number } }).lastCtx.time;
-  let sign: number | null = null;
-  let warned: boolean | null = null; // (of the last spell that left him)
-  let left = -Infinity;
-  const big = new Set<number>(); // (the marks of his rings and cages)
-  const leaves = () => {
-    if (time() - left < 0.02) return; // (three bolts, one fan)
-    warned = sign !== null && time() - sign >= 1;
-    left = time();
-    sign = null;
-  };
-  ctx.events.on('enemyTelegraph', (e) => {
-    if (e.enemyId === s.id && e.duration > 0) sign ??= time();
-    else if (e.enemyId === s.id) sign = null;
+  const thrown = new Map<number, number>();
+  ctx.events.on('throw', (e) => void (e.ownerId === s.id && thrown.set(e.projectileId, time())));
+  ctx.events.on('projectileImpact', (e) => {
+    const t = thrown.get(e.projectileId);
+    if (t !== undefined && e.onEntity && !e.harmless && time() - t < CLOSE.flight - 1e-6) T.unwarned++;
   });
-  ctx.events.on('groundTell', (e) => void (e.ownerId === s.id && e.kind === 'fireRing' && big.add(e.tellId!)));
-  ctx.events.on('groundTellLit', (e) => void (e.ownerId === s.id && big.has(e.tellId) && leaves()));
-  ctx.events.on('throw', (e) => void (e.ownerId === s.id && leaves()));
-  ctx.events.on('playerDamaged', () => {
-    T.hits++;
-    if (warned !== true) T.unwarned++;
-  });
+  ctx.events.on('playerDamaged', () => void T.hits++);
 }
+/** The duellist stays this near to the middle of the sorcerer's ground (his leash is 22 m: farther off he would not be cast at), and this near to him. */
+const STAYS = { home: 12, him: 16 };
 
 const duellist =
   (hand: Hand, T: Tally, s: () => SorcererActor): BotMaker =>
@@ -220,12 +241,24 @@ const duellist =
     let since: number | null = null;
     let throwAt = 0;
     let dry = 0;
+    let post: Vec3 | null = null;
+    let caged = -Infinity; // (until when a cage stands or is warned: in it he keeps to the shared bot's steps)
     return (q) => {
       if (!hooked) watch(s(), T);
       hooked = true;
       const events = q.events.filter((e) => !(H.blind > 0 && (e.type === 'groundTell' || (e.type === 'throw' && e.p.kind === 'fireBolt')) && rng.next() < H.blind)).map((e) => ({ ...e, time: e.time + H.late }));
-      const i = feet({ ...q, events });
+      let i = feet({ ...q, events });
       const v = q.enemies.find((e) => e.ninjaClass === 'sorcerer');
+      for (const e of q.events) {
+        if (e.type === 'groundTell' && e.p.kind === 'fireCage') caged = e.time + (e.p.duration as number);
+        else if ((e.type === 'groundTellEnd' || e.type === 'groundTellCancel') && caged > q.t) caged = -Infinity;
+      }
+      if (v) {
+        post ??= { ...v.pos };
+        if (q.dist(v) > 18) T.far += FIXED_DT;
+        const to = q.dist(v) > STAYS.him ? v.pos : distXZ(q.me.pos, post) > STAYS.home ? post : null;
+        if (to && q.t > caged && !i.pressed.dodge) i = strafe(q, q.chest(v), Math.atan2(to.x - q.me.pos.x, to.z - q.me.pos.z));
+      }
       if (!v || !midCast(v)) {
         since = null;
         dry = 0;
@@ -258,7 +291,7 @@ describe('5. the duel, measured: 20 fights each from seed 1, 5 hearts', () => {
     C.shurikenMax = carries;
     try {
       for (let k = 0; k < FIGHTS; k++) {
-        const T: Tally = { cast: 0, dry: 0, longest: 0, hits: 0, unwarned: 0 };
+        const T: Tally = { cast: 0, dry: 0, longest: 0, hits: 0, unwarned: 0, far: 0 };
         let s: SorcererActor | null = null;
         rs.push(
           fight({
@@ -282,11 +315,16 @@ describe('5. the duel, measured: 20 fights each from seed 1, 5 hearts', () => {
     const wins = rs.filter((r) => r.won);
     const sum = (f: (t: Tally) => number) => tallies.reduce((n, t) => n + f(t), 0);
     console.log(
-      `[warp] duel, ${hand}, ${carries} shurikens, he has ${SORCERER.hp}: won ${wins.length} of ${FIGHTS} (died ${rs.filter((r) => r.died).length}), median clear ${med(wins.map((r) => r.clear)).toFixed(1)} s, ` +
-        `median hearts lost ${med(rs.map((r) => r.pipsLost))}, spells ${med(cast)}, throws ${med(rs.map((r) => r.throws))}, hits without warning ${sum((t) => t.unwarned)} of ${sum((t) => t.hits)}` +
+      `[warp] duel, ${hand}, ${carries} shurikens, he has ${SORCERER.hp}: won ${wins.length} of ${FIGHTS} (died ${rs.filter((r) => r.died).length}, out of time ${rs.filter((r) => !r.died && !r.won).length}), median clear ${med(wins.map((r) => r.clear)).toFixed(1)} s, ` +
+        `median hearts lost ${med(rs.map((r) => r.pipsLost))}, spells ${med(cast)}, throws ${med(rs.map((r) => r.throws))}, hits sooner than ${CLOSE.flight} s ${sum((t) => t.unwarned)} of ${sum((t) => t.hits)}, ${sum((t) => t.far).toFixed(1)} s in all beyond 18 m` +
         ` | empty hand while he is mid-cast: median ${med(tallies.map((t) => t.dry)).toFixed(1)} s a fight, ${((100 * sum((t) => t.dry)) / Math.max(sum((t) => t.cast), 1e-9)).toFixed(0)} % of his casting time, longest wait ${Math.max(...tallies.map((t) => t.longest)).toFixed(1)} s`,
     );
     expect(sum((t) => t.unwarned)).toBe(0);
+    if (carries === 3) {
+      // (the Mechanics Lead's bars)
+      expect(wins.length).toBeGreaterThanOrEqual(hand === 'decent' ? 17 : 12);
+      if (hand === 'decent') expect(med(rs.map((r) => r.pipsLost))).toBeLessThanOrEqual(2);
+    }
     expect(rs.some((r) => r.throws > 0)).toBe(true);
   });
 });
@@ -349,4 +387,236 @@ describe("6. the player's Berserk (with 'sorcerer' on the list for these tests o
       expect(w.sim.time - ended).toBeGreaterThanOrEqual(0.5 - 2 * FIXED_DT); // (NaN, a charge while it ran, fails here)
       expect(w.sim.time - ended).toBeLessThan(2);
     }));
+});
+
+// ---------------------------------------------------------------- 7. his fireballs
+interface Thrown {
+  id: number;
+  at: number;
+  /** m over the ground from where it left him to the player */
+  from: number;
+  /** when it hurt somebody (null: it did not) */
+  hit: number | null;
+}
+/** Every fireball of his from now on, and every heart the player loses. */
+function balls(w: Arena): { thrown: Thrown[]; hurt: { at: number; n: number }[]; hits(): Thrown[] } {
+  const thrown: Thrown[] = [];
+  const hurt: { at: number; n: number }[] = [];
+  w.sim.events.on('throw', (e) => {
+    if (e.ownerId === him(w).id) thrown.push({ id: e.projectileId, at: w.sim.time, from: distXZ(e.pos, w.player.pos), hit: null });
+  });
+  w.sim.events.on('projectileImpact', (e) => {
+    const b = thrown.find((q) => q.id === e.projectileId);
+    if (b && e.onEntity && !e.harmless) b.hit = w.sim.time;
+  });
+  w.sim.events.on('playerDamaged', (e) => void hurt.push({ at: w.sim.time, n: e.amount }));
+  return { thrown, hurt, hits: () => thrown.filter((b) => b.hit !== null) };
+}
+const hearts = (b: ReturnType<typeof balls>) => b.hurt.reduce((n, h) => n + h.n, 0);
+/** The `i`-th of twenty duels, `d` m apart, at `hp` health. */
+function nth(i: number, d: number, hp: number = SORCERER.hp): Arena {
+  const w = arena([spawn(301 + i, at(0, 0, d))], at(0, 0, 0), { maxHp: 500 });
+  him(w).health.hp = hp;
+  w.alertAll();
+  return w;
+}
+const TWENTY = Array.from({ length: 20 }, (_, i) => i);
+const far = (i: number) => 9.5 + (i % 5) * 0.5;
+const side = (i: number): Action => (i % 2 ? 'left' : 'right');
+/** Until the first ball of his next throw has left him, the player doing `input`; then `s` s more. */
+function volley(w: Arena, b: ReturnType<typeof balls>, s: number, input: () => InputState): void {
+  expect(w.run(20, input, () => b.thrown.length > 0)).toBe(true);
+  w.run(s, input);
+}
+
+describe('7. three fireballs', () => {
+  it('a. who runs across him at 8.5 m/s is missed by all three, 15 of 20 at least', () =>
+    throwsOnly(() => {
+      let missed = 0;
+      for (const i of TWENTY) {
+        const w = nth(i, far(i));
+        const b = balls(w);
+        volley(w, b, 2.6, () => eyes(w, [side(i)]));
+        expect(b.thrown).toHaveLength(3);
+        if (!b.hits().length) missed++;
+      }
+      console.log(`[fireballs] a runner is missed by ${missed} of 20 threes`);
+      expect(missed).toBeGreaterThanOrEqual(15);
+    }));
+
+  it('b. who stands still is hit, 20 of 20, for one heart; they come 0.15 s apart, and nothing is marked on the ground', () =>
+    throwsOnly(() => {
+      for (const i of TWENTY) {
+        const w = nth(i, far(i));
+        const b = balls(w);
+        volley(w, b, 2.6, () => eyes(w));
+        expect(b.thrown).toHaveLength(3);
+        for (const k of [1, 2]) expect(b.thrown[k].at - b.thrown[k - 1].at).toBeCloseTo(SORCERER.fan.apart, 5);
+        expect(b.hits()).toHaveLength(1);
+        expect(hearts(b)).toBe(1);
+        expect(w.events('groundTell', (p) => p.ownerId === him(w).id)).toHaveLength(0);
+      }
+    }));
+
+  it('they turn by 25 degrees a second at most, not at all in the last 3 m, and never rise', () =>
+    throwsOnly(() => {
+      const w = nth(0, 11);
+      const b = balls(w);
+      const was = new Map<number, { yaw: number; near: boolean; y: number }>();
+      let turned = 0;
+      volley(w, b, 2.6, () => {
+        for (const p of w.sim.projectiles.map((q) => q.view())) {
+          if (!b.thrown.some((q) => q.id === p.id)) continue;
+          expect(-p.vel.y).toBeGreaterThanOrEqual(SORCERER.fan.sink.least - 1e-6);
+          expect(-p.vel.y).toBeLessThanOrEqual(SORCERER.fan.sink.most + 1e-6);
+          expect(Math.hypot(p.vel.x, p.vel.z)).toBeCloseTo(SORCERER.fan.speed, 5);
+          const yaw = Math.atan2(p.vel.x, p.vel.z);
+          const q = was.get(p.id);
+          if (q) {
+            const by = Math.abs(Math.atan2(Math.sin(yaw - q.yaw), Math.cos(yaw - q.yaw)));
+            expect(by).toBeLessThanOrEqual(q.near ? 1e-9 : SORCERER.fan.turn * FIXED_DT + 1e-9);
+            expect(p.vel.y).toBeCloseTo(q.y, 9);
+            turned += by;
+          }
+          was.set(p.id, { yaw, near: q?.near === true || distXZ(p.pos, w.player.pos) <= SORCERER.fan.straight - 0.3, y: p.vel.y }); // (0.3: the player moves before they turn)
+        }
+        return eyes(w, ['left']);
+      });
+      expect(turned).toBeGreaterThan(0.1);
+    }));
+
+  it('c. a roll begun in the last 0.3 s before a ball arrives is never hit, 0 of 20', () =>
+    throwsOnly(() => {
+      let hit = 0;
+      for (const i of TWENTY) {
+        const w = nth(i, far(i));
+        const b = balls(w);
+        const lead = 0.08 + (0.22 * i) / 19; // (s before the first ball touches him; a roll protects from 0.03 s after its press: PLAYER.dodgeIFrameStart)
+        let rolled = false;
+        volley(w, b, 2.6, () => {
+          const first = w.sim.projectiles.map((q) => q.view()).find((q) => q.id === b.thrown[0]?.id);
+          if (rolled || !first || distXZ(first.pos, w.player.pos) > SORCERER.fan.speed * lead + SORCERER.fan.radius + BODY_SIZE.player.radius) return eyes(w);
+          rolled = true;
+          return eyes(w, [side(i)], ['dodge']);
+        });
+        expect(rolled).toBe(true);
+        if (b.hits().length) hit++;
+      }
+      expect(hit).toBe(0);
+    }));
+
+  it('d. none hits sooner than 0.6 s after its throw, nor is thrown from nearer than 8.5 m (SORCERER.fan.near), however near the player starts and if he runs in', () =>
+    throwsOnly(() => {
+      for (const i of TWENTY) {
+        const w = nth(i, 3 + (i % 6));
+        const b = balls(w);
+        // (one in two stands; the other keeps running at him)
+        w.run(12, () => eyes(w, i % 2 ? ['forward'] : []));
+        expect(b.thrown.length).toBeGreaterThan(0);
+        for (const q of b.thrown) {
+          expect(q.from).toBeGreaterThanOrEqual(8.5);
+          if (q.hit !== null) expect(q.hit - q.at).toBeGreaterThanOrEqual(CLOSE.flight - 1e-6);
+        }
+      }
+    }));
+});
+
+describe('8. the storm, at half his health', () => {
+  const HALF = SORCERER.hp / 2;
+  it('e. 1.7 s of warning, twelve balls in four threes, two hearts at most and 0.8 s between them, whether he stands or runs', () =>
+    throwsOnly(() => {
+      for (const i of TWENTY) {
+        const w = nth(i, far(i), HALF);
+        const b = balls(w);
+        const input = () => eyes(w, i % 2 ? [side(i >> 1)] : []);
+        expect(w.run(10, input, () => act(w) === 'charge')).toBe(true);
+        const began = w.sim.time;
+        expect(him(w).debug().spell).toBe('fan');
+        expect(him(w).view()).toMatchObject({ castPattern: 'fan', castPhase: 'charge' });
+        expect(w.events('enemyTelegraph').at(-1)!.p.duration).toBeCloseTo(1.7, 6);
+        volley(w, b, 4.7, input); // (its last flames may still burn; his next cast has not thrown yet)
+        expect(b.thrown).toHaveLength(12);
+        if (i % 2 === 0) {
+          expect(Math.abs(b.thrown[0].at - began - 1.7)).toBeLessThanOrEqual(3 * FIXED_DT);
+          for (let k = 1; k < 12; k++) expect(b.thrown[k].at - b.thrown[k - 1].at).toBeCloseTo(k % 3 ? SORCERER.fan.apart : SORCERER.storm.every, 5);
+          expect(hearts(b)).toBeGreaterThan(0);
+        }
+        expect(hearts(b)).toBeLessThanOrEqual(2);
+        for (let k = 1; k < b.hurt.length; k++) expect(b.hurt[k].at - b.hurt[k - 1].at).toBeGreaterThanOrEqual(0.8 - 1e-6);
+      }
+    }));
+
+  it('e. never above half his health', () =>
+    throwsOnly(() => {
+      const w = nth(0, 10, HALF + 1);
+      w.run(20, () => eyes(w));
+      expect(him(w).stats.casts.fan).toBeGreaterThan(2);
+      expect(him(w).stats.storms).toBe(0);
+    }));
+
+  it('e. never two running, never while a cage stands and never right after one', () => {
+    let [storms, cages] = [0, 0];
+    for (const i of [0, 1, 2]) {
+      const w = nth(i, 10, HALF);
+      const casts: string[] = [];
+      let caged = false;
+      w.sim.events.on('groundTell', (e) => void (e.kind === 'fireCage' && (caged = true)));
+      const over = (e: { tellId: number }) => {
+        const c = w.events('groundTell', (p) => p.kind === 'fireCage').at(-1);
+        if (c?.p.tellId === e.tellId) caged = false;
+      };
+      w.sim.events.on('groundTellEnd', over);
+      w.sim.events.on('groundTellCancel', over);
+      let was = act(w);
+      w.run(60, () => eyes(w, [side(i)]), () => {
+        const q = him(w).debug();
+        if (q.act === 'charge' && was !== 'charge') casts.push(q.spell!);
+        else if (q.act === 'charge') casts[casts.length - 1] = q.spell!; // (a cage that could not stand has become fireballs)
+        if (q.spell === 'fan') expect(caged).toBe(false);
+        was = q.act;
+        return false;
+      });
+      for (let k = 1; k < casts.length; k++) if (casts[k] === 'fan') expect(['bolts', 'ring']).toContain(casts[k - 1]);
+      storms += casts.filter((q) => q === 'fan').length;
+      cages += him(w).stats.cages;
+    }
+    expect(storms).toBeGreaterThan(3);
+    expect(cages).toBeGreaterThan(0);
+  });
+});
+
+describe('9. the flames they leave', () => {
+  it('f. in a fight: never more than 12 at once, no two within 1.5 m', () =>
+    throwsOnly(() => {
+      let lit = 0;
+      for (const i of [0, 1, 2, 3]) {
+        const w = nth(i, 10, SORCERER.hp / 2);
+        const live = new Map<number, Vec3>();
+        w.sim.events.on('fireZoneEnd', (e) => void live.delete(e.id));
+        w.sim.events.on('fireZone', (e) => {
+          expect(e).toMatchObject({ radius: 1.2, duration: 3 });
+          for (const p of live.values()) expect(distXZ(p, e.pos)).toBeGreaterThanOrEqual(1.5);
+          live.set(e.id, { ...e.pos });
+          expect(live.size).toBeLessThanOrEqual(12);
+          lit++;
+        });
+        w.run(40, () => eyes(w, [side(i)]));
+      }
+      expect(lit).toBeGreaterThan(20);
+    }));
+
+  it('f. the thirteenth puts the oldest out; one too near to another is not lit', () => {
+    const w = arena([spawn(301, at(0, 0, 40))], at(0, 0, -40));
+    const light = (x: number, z: number) => lightPatch(w.ctx(), at(x, 0, z), { id: 301, admit: () => true, storm: null });
+    const ids: number[] = [];
+    for (let n = 0; n < 16; n++) {
+      const id = light((n % 4) * 6 - 9, Math.floor(n / 4) * 6 - 9);
+      expect(id).not.toBeNull();
+      ids.push(id!);
+      expect(w.events('fireZoneEnd')).toHaveLength(Math.max(0, n - 11));
+    }
+    expect(w.events('fireZoneEnd').map((e) => e.p.id)).toEqual(ids.slice(0, 4));
+    expect(light(9 + 1.4, 9)).toBeNull();
+    expect(w.events('fireZoneEnd')).toHaveLength(4);
+  });
 });

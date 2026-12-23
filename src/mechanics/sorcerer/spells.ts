@@ -1,18 +1,16 @@
-// THE SORCERER's numbers and spells: a small FAN of fire bolts and a small closing RING, both lesser forms of the Dragon
-// Empress's. Written from the contract's text (groundTell / fireZone) and the shared fire field; nothing of hers is used.
+// THE SORCERER's numbers and spells: THREE FIREBALLS that turn after the player (fire.ts), at half his health a STORM of twelve, a small closing
+// RING, and THE CAGE. Written from the contract's text (groundTell / fireZone) and the shared fire field; nothing of the Dragon Empress's is used.
 // Where his fire may lie is decided here (`patchAllowed`), so a level author cannot make it unfair by placement alone.
-import type { Actor, InputState, Level, ProjectileLike, SimContext } from '../../core/contract';
-import { BODY_SIZE, FIXED_DT } from '../../core/contract';
+import type { Actor, GameEvents, InputState, Level, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { clamp, dist3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
+import { clamp, dist3, distXZ, forwardFromYaw } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { fewer, harms, MARK, placesOf, riversNear, type Mark } from './mark';
+import { Fireballs, hurtBy, lightPatch, type Ball, type Storm, type Volley } from './fire';
 import { nextTellId } from '../boss/groundTells';
-import { flightPath, solveShot } from '../archer';
-import { waterAtNear } from '../shared/water';
 import { hazardAt } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
-import { throwShuriken, type EnemyDeps } from '../shared/enemy';
+import type { EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { isPhased } from '../shared/perception';
 import { fireReachFrom } from '../shared/firepath';
@@ -42,7 +40,7 @@ export const SORCERER = {
   // --- his rhythm ---
   charge: 1.2, // the tell, as long as the Empress's
   release: 0.35, // the casting pose
-  rest: 3.0, // s at least from a cast to the next charge: the player's time to throw with no spell coming
+  rest: 3.0, // s at least from a cast to the next charge; he flies on meanwhile, and a warp ends it at once
   early: false as boolean, // OFF, kept for his next version (the Captain): his first charge begins while he is still rising, as soon as he has seen somebody
   ready: 0.3, // s from noticing the player to his first charge at the soonest (1.0: alone, a player with nothing but his sword felled him before a spell in 30 of 40 fights)
   // --- struck ---
@@ -52,13 +50,35 @@ export const SORCERER = {
   shaken: 2.0, // s at least from a hit to his next charge
   shove: 6, // m/s
   // --- spells ---
-  // THE FAN. The middle bolt is meant for him. The other two come down later, on the two places he reaches only if he then runs on in one
-  // direction all the time: react: s after the throw he may change his course; late: s after it they land, at least `after` s behind the
-  // middle one. (At a fixed 20 degrees to each side they passed just as far beside him as one step or one roll takes him: of 420 clear
-  // dodges at 8 to 12 m, 131 ended in one of them; fan.test.ts)
-  // KNOWN, and left so by the lead: who turns his camera away and runs in a straight line escapes them (after 1.35 s that line is 4 m from the
-  // arc). Five bolts, and three aimed by how he moves at the throw, were measured: neither met every runner
-  fan: { bolts: 3, react: 0.33, late: 1.35, after: 0.4, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
+  // THE FIREBALLS, his ordinary spell (castPattern 'bolts'): three, one after the other, each at where the player then stands. Nothing is marked on the
+  // ground: the ball in flight is the warning (fire.ts)
+  fan: {
+    balls: 3,
+    apart: 0.15, // s from one to the next
+    speed: 14, // m/s over the ground
+    turn: (25 * Math.PI) / 180, // rad/s at most, after the player …
+    straight: 3, // … and never again once it has been this near to him (m, over the ground)
+    chest: 1.0, // m over his feet: where it is thrown to
+    sink: { least: 2, most: 6 }, // m/s downward, fixed at the throw
+    life: 2.6, // s: then it is gone, without a patch
+    // m over the ground: nobody nearer is thrown at; he flies off first, and throws from where he arrives. (The Lead's 8.5 m are 0.6 s to the player's
+    // MIDDLE. A ball touches him 0.6 m before that, and flies in the very step it leaves: from 8.5 m it is on him after 0.55 s, and by CLOSE.flight it
+    // could never hurt one who stands. So this is where CLOSE.flight s are really kept)
+    near: 9.3,
+    radius: 0.25,
+    damage: 1, // and one heart for the whole volley, however many meet him
+  },
+  // THE STORM (castPattern 'fan'), at `under` of his health or less: `threes` such volleys in one cast, after a longer warning. Never two running, never
+  // while a cage stands, nor as the next cast after one
+  storm: {
+    under: 0.5,
+    longer: 0.5, // s of warning more than `charge`
+    threes: 4,
+    every: 0.35, // s from the last ball of a three to the first of the next (from first to first they would run into each other: a three takes 0.3)
+    hearts: 2, // at most, for all of it, its flames on the ground included …
+    apart: 0.8, // … and s at least from one to the next
+  },
+  room: { most: 2, flies: 0.6 }, // s he looks for room for a throw, all in all, before he gives it up; and for how long of it by flying: then he goes in smoke
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
   // THE RING IN THE DUEL (the user: "the sorceror needs a second attack"): a player who has stayed within `within` m for `still` s when a charge begins
   // gets the ring round his feet, also when he sees the sorcerer whole; never more than `running` of them in a row, then the bolts come.
@@ -83,7 +103,6 @@ export const SORCERER = {
     holds: 12, // m/s for each metre he is in it, and at most …
     back: 4, // … m/s, away from the fire: so it holds one who neither rolls nor phases, also in the moment he is safe after a hit
     fans: { most: 2, first: 0.5, every: 2.2 }, // how many; s from the rise to the first, and from one to the next
-    after: true, // his opening lasts until CLOSE.staff.still after the fire has fallen: behind it nobody can strike him
     turn: 4, // rad/s: the sharpest curve he believes of a player inside (along the fire at a run it is about 2.7)
     again: 8, // s at least from the fall of one to the warning of the next
     moves: 3, // m/s: nobody slower than this as it begins
@@ -93,7 +112,17 @@ export const SORCERER = {
     patch: { still: 2.0, within: 4.5, goes: 4 }, // one patch of ground: s, m from its middle, and the m he has gone on it in that time (he moves)
     ground: { step: 0.5, drop: 0.75, out: 1.5, bearings: 32, shut: 0.25, shrine: 15 }, // m from one place asked to the next, and the most the second lies higher or lower; m of the same ground outside the rim, asked on so many bearings, of which at most this share may lack it; m from its fire to a shrine
   },
-  patch: { wide: 0.6, touch: 0.85, radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6, astray: 0.4 }, // wide: m to each side that a streak is marked, and the mark of a place where nothing burns: so far a bolt touches who stands there, however he is turned (its 0.25 and his 0.35), so no flame spares him. touch: m: the farthest it can touch him, across the corner; where it harms: mark.ts. astray: m: a bolt that comes down farther than this from where it was to land lights nothing
+  patch: {
+    radius: 1.2, // m
+    burn: 3.0, // s, the first `grace` of them a warning
+    grace: 0.5,
+    damage: 1,
+    every: 1.5, // s from one heart to the next for who stays in it
+    apart: 1.5, // m from the middle of any other flames: nearer, a ball only goes out
+    most: 12, // burning at once: the oldest goes out for the next
+    hurtHeight: 0.6,
+    wide: 0.6, touch: 0.85, astray: 0.4, // (of the older bolts, whose landing places were marked: only tests still read them)
+  },
   // --- fairness ---
   shotSpacing: 0.8, // s between his fire's arrival and a squad-mate's shot (the squad's shot book)
   turnTail: 2.0, // s after a cast that he still holds his archer's turn
@@ -103,30 +132,32 @@ export const SORCERER = {
   passWidth: 1.5, // m of open ground that must stay beside a patch
 } as const;
 
-/** HOW HE MOVES WHILE SORCERER.close IS TRUE: a player who goes for him gets to him, and after every spell he hangs within a sword's reach. */
+/** HOW HE MOVES WHILE SORCERER.close IS TRUE. After a spell he neither hangs still nor charges anything: he is free at once. */
 export const CLOSE = {
-  keepMin: 8, // m (over the ground) he likes to keep from the player: nearer, he gives ground …
+  keepMin: 9.8, // m (over the ground) he likes to keep from the player, a little more than SORCERER.fan.near, or he could not throw: nearer, he gives ground …
   keepMax: 12, // … farther, he comes closer
   give: { speed: 5.1, far: 4, hold: 1.0, charging: 8.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is. While he charges: m/s, still slower than a runner, and without a stop, or a player who only runs would never see a spell
-  // THE STAFF. The user: "He shouldnt sink down, he should charge his staff". From one spell to the next he charges it, SORCERER.rest and
-  // then SORCERER.charge (the warning) long, at one height. still: s after a spell that he hangs still, whatever comes: the player's opening.
-  // Then he may move, and what the staff holds stays. A light blow or a shuriken sets the charge back (s), together never more than `most`
-  // in one charge, so that they alone never stop a warning that runs; a heavy stroke or Ink Fire breaks it, and he begins from nothing
-  staff: { still: 1.9, light: 0.6, shuriken: 0.3, most: 1.2 },
-  // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), free after each opening and else once in `every` s; when it is not free he sinks to him, as after a spell, instead of hanging over his head out of reach
-  leave: { within: 4, after: 0.15, late: 0.5, reach: 9, speed: 18, every: 5 },
-  flight: 0.9, // s his bolts take at least to a player: from near by they fly slower, or who sees them leave him (0.33 to 0.4 s) could not get out of their way (at 14 m/s from 4 to 5 m: 37 hits of 39 fans, dodged at 0.33 s)
-  clean: 3, // m round the place he hangs over in which his fire leaves no burning ground: who runs in to strike him in his opening is not to stand in fire
+  // still: s after a spell that he hangs still: none any more (the user wants no recharge). The rest only with SORCERER.warp off: a light blow or a
+  // shuriken sets a warning back (s), together never more than `most` in one charge; a heavy stroke or Ink Fire breaks it
+  staff: { still: 0, light: 0.6, shuriken: 0.3, most: 1.2 },
+  // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), once in `every` s
+  leave: { within: 4, after: 0.15, reach: 9, speed: 18, every: 5 },
+  flight: 0.6, // s: a fireball that has flown for less harms nobody
+  clean: 3, // m round the place he hangs over in which his fire leaves no burning ground
   afterDash: 0.3, // s from the end of his dash to his next charge at the soonest: its warning is seen whole from where he stops
 } as const;
 
-export type Spell = 'fan' | 'ring' | 'cage';
+/** By the names of CharacterView.castPattern. 'bolts': the three fireballs; 'fan': the storm. */
+export type Spell = 'bolts' | 'fan' | 'ring' | 'cage';
+/** s of warning before a spell leaves him. */
+export const warningOf = (q: Spell | null): number => SORCERER.charge + (q === 'fan' ? SORCERER.storm.longer : 0);
+/** s from the first to the last ball of `threes` volleys. */
+export const throwsFor = (threes: number): number => threes * (SORCERER.fan.balls - 1) * SORCERER.fan.apart + (threes - 1) * SORCERER.storm.every;
 /** A feet centre this far past the flame still counts as touched: published in the ring's half-width. */
 const FEET_REACH = 0.3;
 export const RING_HALF = SORCERER.ring.thickness / 2 + FEET_REACH;
 /** … and in the cage's: a feet centre this near to its circle is in the fire. */
 export const CAGE_HALF = SORCERER.cage.half + FEET_REACH;
-const BOLT = { speed: SORCERER.fan.speed, gravity: SORCERER.fan.gravity, flatTime: 0, life: SORCERER.fan.life };
 /** Where the bolts leave him: his raised palm, above the feet. */
 export const PALM = 1.3;
 
@@ -227,10 +258,17 @@ export function leavesWay(ctx: SimContext, c: Vec3, radius: number): boolean {
   return sides.slice(1).every((p) => flood.reaches(p!));
 }
 
-/** May his burning ground be lit at `at`? Terrain only (never a deck), dry, no hazard, clear of shrines and glades, a way left. */
-export function patchAllowed(ctx: SimContext, at: Vec3): Vec3 | null {
+/** The floor just under `at`, bare ground or a solid a body can stand on; null: there is none. */
+function floorUnder(physics: PhysicsWorld, at: Vec3): Vec3 | null {
+  const g = physics.groundHeight(at.x, at.z, at.y + 0.3);
+  return Math.abs(g.y - at.y) <= 0.3 && !g.solid?.slideTop ? { x: at.x, y: g.y, z: at.z } : null;
+}
+/** May his burning ground be lit at `at`? Dry, no hazard, clear of shrines and glades, a way left; on bare terrain, or with `floors` on a solid floor too,
+ *  but never on steps. */
+export function patchAllowed(ctx: SimContext, at: Vec3, floors = false): Vec3 | null {
   const r = SORCERER.patch.radius;
-  const g = terrainUnder(ctx.physics, at);
+  const g = floors ? floorUnder(ctx.physics, at) : terrainUnder(ctx.physics, at);
+  if (floors && g && onSteps(ctx.physics, g, r)) return null;
   if (!g || wet(ctx, g) || hazardAt(ctx.physics, g)) return null;
   if (nearShrine(ctx.level, g, SORCERER.shrineClear + r) || inGlade(ctx.level, g, r)) return null;
   return leavesWay(ctx, g, r) ? g : null;
@@ -258,165 +296,32 @@ export interface Ring {
   litAt: number | null;
   hit: Set<number>;
 }
-type Bolt = ProjectileLike & { cut?(): void; isStuck?(): boolean };
-/** m over the ground: a bolt that flies no higher touches who stands there. */
-const REACHES = MARK.reach;
-/** A place he has announced one of his bolts will come down on ('fireDisc'), until it is lit or called off. */
-interface Spot {
-  tellId: number;
-  /** its middle, as announced */
-  centre: Vec3;
-  /** the ground burns there afterwards; false: it only comes down there, and hits (water, a floor, beside a shrine, right under him) */
-  burns: boolean;
-  /** it comes down on water: the height of the surface, where it goes out */
-  surface: number | null;
-  /** it does not come down there: it flies past, low enough to touch who stands there */
-  past: boolean;
-  /** where the bolt itself was to come down (the foot of a wall burns when its face is hit) */
-  lands: Vec3;
-  /** its way there from the throw, step by step */
-  path: Vec3[];
-  /** sim time of its landing */
-  due: number;
-  /** its bolt is down before its time (it met a body, or something put in its way right at the place): the ground burns all the same, when it is due */
-  met: boolean;
-}
-/** Sim times are sums of steps: two that are this near (s) are the same step. */
-const SAME = 1e-6;
-
-interface Way {
-  /** where it comes down, or where its life ends */
-  at: Vec3;
-  /** s after the throw; and the surface it goes out on, if it comes down on water */
-  after: number;
-  surface: number | null;
-  down: boolean;
-  /** THE SLANT: a bolt does not fall from above, it comes in flat, and touches who stands under its last metres before it is down. The last
-   *  stretch on which it flies low enough for that, a standing body and its own radius over the ground (or over the surface, for one who swims):
-   *  where it begins, where it ends (on the ground under it), and when it is there. null: it flies over the head of anybody who stands. */
-  low: { from: Vec3; to: Vec3; after: number; /** its real way from over `from` on */ flown: Vec3[] } | null;
-  /** its way, step by step, to `at` */
-  path: Vec3[];
-}
-/** The way of a bolt thrown from `from` with `vel` if nobody is in it: its real path, step by step (flightPath), against terrain, solids and the
- *  surface of any water deeper than FIRE.waterDepth, where it goes out. It flies in the very step it leaves him, so the first stretch of it is
- *  flown 0 s after the throw. */
-function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
-  const path = flightPath(from, vel, BOLT.life, BOLT);
-  const near = riversNear(ctx.physics, path[0], path[path.length - 1], 0.5); // (seen from above its way is a straight line)
-  let end = path.length - 1;
-  let way: Omit<Way, 'low' | 'path'> = { at: { ...path[end] }, after: (end - 1) * FIXED_DT, surface: null, down: false };
-  for (let i = 1; i < path.length && !way.down; i++) {
-    const [a, b] = [path[i - 1], path[i]];
-    const h = ctx.physics.raycast(a, b);
-    const w = waterAtNear(ctx.physics, b.x, b.z, near);
-    const after = (i - 1) * FIXED_DT;
-    if (w && w.depth > FIRE.waterDepth && b.y <= w.surfaceY && a.y > w.surfaceY) {
-      const t = (a.y - w.surfaceY) / (a.y - b.y);
-      if (!h || t < h.t) way = { at: { x: a.x + (b.x - a.x) * t, y: w.surfaceY, z: a.z + (b.z - a.z) * t }, after, surface: w.surfaceY, down: true };
-    }
-    if (h && !way.down) way = { at: { ...h.point }, after, surface: null, down: true };
-    if (way.down) end = i;
-  }
-  const under = (p: Vec3): Vec3 | null => {
-    const w = waterAtNear(ctx.physics, p.x, p.z, near);
-    const y = Math.max(ctx.physics.groundHeight(p.x, p.z, p.y).y, w ? w.surfaceY - MOVE.shallowDepth : -Infinity);
-    return p.y - y <= REACHES ? { x: p.x, y: w ? Math.max(y, w.surfaceY) : y, z: p.z } : null;
-  };
-  let low = null as Way['low'];
-  let first = 0;
-  for (let i = end - 1; i >= 0; i--) {
-    const g = under(path[i]);
-    if (g) (low = low ? { ...low, from: g } : { from: g, to: g, after: i * FIXED_DT, flown: [] }), (first = i);
-    else if (low) break;
-  }
-  // (it meets a body before its middle is over his feet: the flames begin half a body sooner, on the same floor; with the 0.25 m of `body` that is all)
-  if (low) {
-    let i = first;
-    const off = (q: number) => distXZ(path[q], path[first]);
-    while (i > 0 && off(i) < BODY_SIZE.player.radius) i--;
-    // (exactly so far: a bolt thrown hard from afar flies more than that in one step)
-    const t = i < first ? Math.min(1, (BODY_SIZE.player.radius - off(i + 1)) / (off(i) - off(i + 1) || 1)) : 0;
-    const n = path[Math.min(i + 1, first)];
-    const c = { x: n.x + (path[i].x - n.x) * t, y: n.y + (path[i].y - n.y) * t, z: n.z + (path[i].z - n.z) * t };
-    const w = waterAtNear(ctx.physics, c.x, c.z, near);
-    const y = Math.max(ctx.physics.groundHeight(c.x, c.z, c.y).y, w?.surfaceY ?? -Infinity);
-    low.flown = [...path.slice(first, end), way.at];
-    if (Math.abs(y - low.from.y) < MARK.ledge) low = { ...low, from: { x: c.x, y, z: c.z }, flown: [c, ...path.slice(Math.min(i + 1, first), end), way.at] };
-  }
-  return { ...way, low, path: [...path.slice(0, end), way.at] };
-}
-function floorAt(ctx: SimContext, at: Vec3): Vec3 | null {
-  const y = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5).y;
-  return Math.abs(at.y - y) <= 1 ? { x: at.x, y, z: at.z } : null;
-}
 const RING_RAYS = 48;
-/** s: the steps in which a way round him is reckoned (`round`), and how long he glides on after a spell */
-const ROUND = 0.05;
-const GLIDES = 0.25;
-/** s: no middle bolt is longer on its way. */
-const LONGEST = 1.9;
-/** rad: a course within this of the way to him is one that leads to him. */
-const HEADS = 0.5;
-/** m from under him: a player this near who is on the move is taken for one who follows him. */
-const UNDER = 1.5;
-/** rad: the most the outer bolts of a fan go round from the middle one (from 5 m a run of a second takes the player 1.7 round him). */
-const SIDEWAYS = 2.0;
-/** m from him, over the ground: nearer than this no outer bolt comes down. */
-const NEAR = 7;
 
 /** One sorcerer's fire: what is warned, in the air, closing or burning. He owns it; it outlives a cast, never him. */
 export class Fire {
   ring: Ring | null = null;
   cage: Cage | null = null;
-  private readonly bolts = new Map<number, Bolt>();
-  /** what his bolts have announced and not yet settled, by the bolt's id */
-  private readonly spots = new Map<number, Spot>();
-  /** for as long as a bolt flies: the mark that told of it, its disc's middle and where its streak begins (kept past the step that settles the tell) */
-  private readonly marks = new Map<number, Mark>();
-  /** the state of gates and doors his marks were last asked against (PhysicsWorld.dynamicVersion) */
-  private solids = -1;
-  /** the time of his last step (a bolt asks while it flies, without a context of its own) */
-  private now = 0;
+  private readonly balls: Fireballs;
+  /** a storm's flames are about to burn somebody: the hit that follows at once counts for it */
+  private asking: Storm | null = null;
   private readonly patches = new Set<number>();
 
-  constructor(private readonly ownerId: number) {}
+  constructor(private readonly ownerId: number) {
+    this.balls = new Fireballs(ownerId, (ctx, at, storm) => this.ignite(ctx, at, storm));
+  }
 
-  /** Bolts still flying or, into a cage, still to come; a ring warned or closing, a cage warned. (Not a cage that merely burns) */
+  /** Fireballs still flying or, into a cage, still to come; a ring warned or closing, a cage warned. (Not a cage that merely burns) */
   inAir(): boolean {
-    for (const b of this.bolts.values()) if (b.alive() && !b.isStuck?.()) return true;
-    return this.ring !== null || (this.cage !== null && this.cage.fans > 0);
+    return this.balls.inAir() || this.ring !== null || (this.cage !== null && this.cage.fans > 0);
   }
   /** Anything of his that can still act on the world (he does not sleep while it can). */
   live(): boolean {
-    return this.inAir() || this.cage !== null || this.spots.size > 0 || this.patches.size > 0;
-  }
-
-  // ---- the fan
-  /** Where a player who SPRINTS ROUND HIM with his eyes on him will be `t` s from now: his course keeps its angle to the line between them, and
-   *  so turns by where the sorcerer is, who glides on from `from` to `hangs` as the spell leaves him. Null: he does no such thing. (Reckoned by
-   *  the turn he had as it left, like a runner's, the middle bolt passed 0.9 m from him at 8 m: 5 of 12) */
-  private round(at: Vec3, going: Vec3, turn: number, from: Vec3, hangs: Vec3, t: number): Vec3 | null {
-    const v = Math.hypot(going.x, going.z);
-    const l = Math.hypot(from.x - at.x, from.z - at.z);
-    const off = Math.atan2(going.x, going.z) - Math.atan2(from.x - at.x, from.z - at.z);
-    const across = v * Math.sin(off);
-    const rate = across / Math.max(l, 1); // (rad/s his course turns if he does)
-    if (Math.abs(across) < MOVE.runSpeed + 1 || Math.abs(turn + rate) > Math.abs(rate) / 2) return null;
-    const p = { x: at.x, y: at.y, z: at.z };
-    for (let s = 0; s < t; s += ROUND) {
-      const k = Math.min(1, s / GLIDES);
-      const e = k * (2 - k);
-      const h = Math.atan2(from.x + (hangs.x - from.x) * e - p.x, from.z + (hangs.z - from.z) * e - p.z) + off;
-      const step = v * Math.min(ROUND, t - s);
-      p.x += Math.sin(h) * step;
-      p.z += Math.cos(h) * step;
-    }
-    return p;
+    return this.inAir() || this.cage !== null || this.patches.size > 0;
   }
 
   /** Where a player seen going `going`, his course turning by `turn` rad/s, will be in `t` s: running straight on is a
-   *  line, circling the caster with the camera on him an arc. Fixed as the bolts leave: nothing homes. */
+   *  line, circling the caster with the camera on him an arc. */
   ahead(at: Vec3, going: Vec3, turn: number, t: number): Vec3 {
     const v = Math.hypot(going.x, going.z);
     const h = Math.atan2(going.x, going.z);
@@ -425,221 +330,23 @@ export class Fire {
     const chord = v * t * (Math.abs(half) > 1e-4 ? Math.sin(half) / half : 1);
     return { x: at.x + Math.sin(h + half) * chord, y: at.y, z: at.z + Math.cos(h + half) * chord };
   }
-  /** s the last fan's middle bolt takes to where it was aimed. */
-  flight = 0;
-  /** … and the other two */
-  lateFlight = 0;
-  /** s a bolt from `from` would take to a player standing at `chest`. */
-  flightTo(from: Vec3, chest: Vec3): number {
-    const t = solveShot(from, chest, BOLT).flight;
-    return SORCERER.close ? Math.max(t, CLOSE.flight) : t;
-  }
-  /** `glide`: m he himself will still be carried away from the player after they leave him; `hangs`: the place where he then hangs still. */
-  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps, glide: number, hangs: Vec3, caged = false): Bolt[] {
-    const F = SORCERER.fan;
-    const aim = { x: chest.x, y: chest.y - F.low, z: chest.z };
-    // (shut in by his fire a player goes neither round him nor at him: he runs along it)
-    const round = (t: number) => (caged ? null : this.round(aim, going, turn, from, hangs, t));
-    let shot = solveShot(from, aim, BOLT);
-    // (a place farther off takes longer to reach: asked again with the longer flight, until it no longer changes. Three times was too few for
-    // who runs straight away: from 8 to 10 m the bolt came down behind him, 0 of 18)
-    for (let i = 0, was = -1; i < 40 && shot.reachable && shot.flight <= LONGEST && Math.abs(shot.flight - was) > 0.005; i++) {
-      was = shot.flight;
-      shot = solveShot(from, round(was) ?? this.ahead(aim, going, turn, was), BOLT);
-    }
-    this.flight = shot.flight;
-    let flat = Math.hypot(shot.dir.x, shot.dir.z);
-    let [speed, up, to] = [F.speed as number, shot.dir.y, { x: shot.dir.x, y: 0, z: shot.dir.z }];
-    // (who runs straight away from him was led farther and farther, past what a bolt reaches: none came down, and the outer two went up
-    // into the sky. A throw that would take longer than LONGEST is thrown harder, so that it takes just that)
-    const long = shot.flight > LONGEST || !shot.reachable;
-    if (SORCERER.close && (long || shot.flight < CLOSE.flight)) {
-      // (too near: thrown so that it takes CLOSE.flight to where the player will then be)
-      const t = long ? LONGEST : CLOSE.flight;
-      // (who runs at him, `heads`, follows him round and is under the place where he comes to hang: the small turns that costs him are no
-      // course of his. Reckoned as one, they sent the middle bolt 1.0 to 1.6 m past his side, and 38 of 53 fans missed)
-      const gone = Math.hypot(going.x, going.z);
-      const still = { x: hangs.x - aim.x, z: hangs.z - aim.z };
-      const l0 = Math.hypot(still.x, still.z) || 1;
-      // (judged by the way to where he comes to rest: with the player under him, or right behind him as he backs off, the way to where he is
-      // now points anywhere)
-      const heads = !caged && gone > 2 && (Math.hypot(from.x - aim.x, from.z - aim.z) < UNDER || going.x * still.x + going.z * still.z > Math.cos(HEADS) * gone * l0);
-      const way = Math.min(gone * t, l0);
-      const at = heads ? { x: aim.x + (still.x / l0) * way, y: aim.y, z: aim.z + (still.z / l0) * way } : (round(t) ?? this.ahead(aim, going, turn, t));
-      this.flight = t;
-      to = { x: at.x - from.x, y: 0, z: at.z - from.z };
-      // (who runs at him is under him by then, where he has come to rest, and not past him)
-      const l = Math.hypot(aim.x - from.x, aim.z - from.z) || 1;
-      const u = { x: (aim.x - from.x) / l, z: (aim.z - from.z) / l };
-      const short = Math.max(0, -glide - (to.x * u.x + to.z * u.z));
-      if (!heads) to = { x: to.x + u.x * short, y: 0, z: to.z + u.z * short };
-      [flat, speed, up] = [Math.hypot(to.x, to.z) / t, 1, (at.y - from.y) / t + (F.gravity * t) / 2];
-    }
-    // the other two, one to each side: as far round him as a run takes the player from where he can first change his course
-    const late = Math.min(Math.max(F.late, this.flight + F.after), F.life - 0.1);
-    const turns = this.ahead(aim, going, turn, F.react);
-    const [ox, oz] = [turns.x - from.x, turns.z - from.z];
-    const arc = MOVE.runSpeed * (late - F.react) - 0.35; // (0.35 m: he does not start at full speed)
-    // (from near by never farther round than SIDEWAYS, and never nearer to him than NEAR: a roll takes a player who had run in to 4 or 5 m
-    // beside him, and there they came down: 9 of 40 who had dodged 0.4 s after the throw were met by one)
-    const far = Math.hypot(ox, oz) || 1;
-    const wide = Math.min(arc / far, SIDEWAYS);
-    // (who is already SPRINTING round him as they leave is met by the middle one if he goes on. On the side he goes to, the outer one is put as
-    // far as his own pace takes him, not a runner's: there a late roll on the way he was going ended, 15 of 120)
-    const pace = (going.x * oz - going.z * ox) / far; // (m/s round him; > 0 is the side of the last bolt)
-    const swift = Math.abs(pace) > MOVE.runSpeed + 1 ? Math.min((Math.abs(pace) * (late - F.react) - 0.35) / far, Math.max(SIDEWAYS, wide)) : wide;
-    const out0 = Math.max(Math.hypot(ox, oz), NEAR);
-    this.lateFlight = late;
-    const out: Bolt[] = [];
-    const shots = Array.from({ length: F.bolts }, (_, i) => {
-      const f = forwardFromYaw(i === 1 ? yawOf(to) : Math.atan2(ox, oz) + (i - 1) * ((i - 1) * pace > 0 ? swift : wide));
-      const vel = i === 1
-        ? { x: f.x * flat * speed, y: up * speed, z: f.z * flat * speed }
-        : { x: (f.x * out0) / late, y: (aim.y - from.y) / late + (F.gravity * late) / 2, z: (f.z * out0) / late };
-      const way = wayOf(ctx, from, vel);
-      return { vel, way, steps: onSteps(ctx.physics, way.at, SORCERER.patch.wide) || (way.low !== null && onSteps(ctx.physics, way.low.from, SORCERER.patch.wide)) };
-    });
-    // (no flame of his lies on steps: the middle one would, and nothing leaves him; an outer one, and it stays behind)
-    if (shots[1].steps) return out;
-    for (const { vel, way, steps } of shots) {
-      if (steps) continue;
-      const b = throwShuriken(ctx, deps.shuriken, {
-        kind: 'fireBolt',
-        ownerId: this.ownerId,
-        faction: 'enemy',
-        pos: { ...from },
-        vel,
-        damage: F.damage,
-        hitKind: 'enemyFire',
-        radius: F.radius,
-        gravity: F.gravity,
-        flatTime: 0,
-        life: F.life,
-        // (THE USER'S RULE, "no flame means it is safe", held by construction: mark.ts)
-        harms: (target: Actor) => {
-          const m = this.marks.get(b.id);
-          return m !== undefined && harms(ctx.physics, m, target.pos, this.now);
-        },
-      }) as Bolt;
-      this.bolts.set(b.id, b);
-      this.announce(ctx, b.id, way, hangs);
-      out.push(b);
-    }
-    return out;
-  }
 
-  // ---- where the fan comes down. (The user: a small flame means it will burn right there, no flame means it is safe)
-  /** As a bolt leaves him: the place where it will come down is announced, whatever is there. Where the ground takes no fire (water, a
-   *  floor, beside a shrine, right under him, in his cage) the mark says so (`burns: false`): it is hit there, and nothing burns afterwards. */
-  private announce(ctx: SimContext, bolt: number, l: Way, hangs: Vec3): void {
-    const P = SORCERER.patch;
-    const floor = l.down && l.surface === null ? floorAt(ctx, l.at) : null;
-    const fire = floor && this.mayLie(floor, hangs) ? patchAllowed(ctx, floor) : null;
-    // (high on a wall, or over an edge: it is marked where it is last low enough to touch who stands there; if it never is, at the wall's foot)
-    // (one that ends high on a wall or in the air and was never that low touches nobody who stands: it has no mark, and so it harms nobody)
-    if (l.surface === null && floor === null && l.low === null) return;
-    const past = l.surface === null && floor === null && l.low !== null;
-    const centre = fire ?? floor ?? (l.surface !== null ? l.at : past ? l.low!.to : { ...l.at, y: ctx.physics.groundHeight(l.at.x, l.at.z, l.at.y).y });
-    const after = past ? l.low!.after : l.after;
-    const streak = l.low !== null && distXZ(l.low.from, centre) > P.touch / 2;
-    const mark: Mark = { a: centre, radius: fire ? P.radius : P.wide, ...(streak ? { b: l.low!.from, halfWidth: P.wide, flown: l.low!.flown } : {}), since: ctx.time, places: [] };
-    mark.places = placesOf(ctx.physics, mark);
-    if (!mark.places.length) return;
-    const tellId = nextTellId(ctx, this.ownerId);
-    this.spots.set(bolt, { tellId, centre, burns: fire !== null, surface: l.surface, past, lands: l.at, path: l.path, due: ctx.time + after, met: false });
-    this.marks.set(bolt, mark);
-    ctx.events.emit('groundTell', {
-      ownerId: this.ownerId,
-      kind: 'fireDisc',
-      a: { ...centre },
-      radius: fire ? P.radius : P.wide,
-      ...(streak ? { b: l.low!.from, halfWidth: P.wide } : {}),
-      places: mark.places,
-      duration: after,
-      dangerStart: after,
-      ...(fire ? { hurtHeight: P.hurtHeight } : { burns: false as const }),
-      startTime: ctx.time,
-      tellId,
-      litEvent: true,
-    });
+  // ---- the fireballs
+  /** s a ball from `from` takes to a player standing at `at`. */
+  flightTo(from: Vec3, at: Vec3): number {
+    return Math.max(distXZ(from, at) / SORCERER.fan.speed, CLOSE.flight);
   }
-  /** The bolt is down at its announced place: lit, its patch if the ground takes one, ended, in one step.
-   *  Called off if the ground refuses the fire by now, or he hangs too near. */
-  private lightSpot(ctx: SimContext, bolt: number): void {
-    const s = this.spots.get(bolt);
-    if (!s) return;
-    if (s.burns && (!this.mayLie(s.centre) || !patchAllowed(ctx, s.centre))) return this.callOff(ctx, bolt);
-    this.spots.delete(bolt);
-    const tell = { ownerId: this.ownerId, tellId: s.tellId };
-    ctx.events.emit('groundTellLit', { ...tell });
-    if (s.burns) this.burn(ctx, s.centre);
-    ctx.events.emit('groundTellEnd', { ...tell });
+  /** One ball of `volley` from `from`, at a player whose feet are at `at`. */
+  throwBall(ctx: SimContext, deps: EnemyDeps, from: Vec3, at: Vec3, volley: Volley): Ball {
+    return this.balls.throwAt(ctx, deps, from, at, volley);
   }
-  /** The announced place of `bolt`, if it has one, will not burn. */
-  private callOff(ctx: SimContext, bolt: number): void {
-    const s = this.spots.get(bolt);
-    if (!s) return;
-    this.spots.delete(bolt);
-    ctx.events.emit('groundTellCancel', { ownerId: this.ownerId, tellId: s.tellId });
+  onImpact(ctx: SimContext, e: GameEvents['projectileImpact']): void {
+    this.balls.impact(ctx, e);
   }
-  /** Bolts that are gone without having come down (cut, or their life spent) light nothing;
-   *  those that were down before their time light their place when it is due. */
-  private stepSpots(ctx: SimContext): void {
-    this.now = ctx.time;
-    for (const [id, b] of [...this.bolts]) {
-      if (b.alive()) continue;
-      this.bolts.delete(id);
-      this.marks.delete(id);
-      this.callOff(ctx, id);
-    }
-    // (a gate has shut, or opened: told at once, on the step on which it stands so)
-    const v = ctx.physics.dynamicVersion();
-    if (v !== this.solids) for (const id of this.spots.keys()) this.lessen(ctx, id);
-    this.solids = v;
-    for (const [id, s] of [...this.spots]) if ((s.met || s.surface !== null || s.past) && ctx.time >= s.due - SAME) this.lightSpot(ctx, id);
-    // (over water it goes out on the surface, and never flies on down to the bed)
-    for (const [id, b] of [...this.bolts]) {
-      const { pos } = b.view();
-      const w = ctx.physics.waterAt(pos.x, pos.z);
-      if (!w || w.depth <= FIRE.waterDepth || pos.y > w.surfaceY || pos.y < w.surfaceY - w.depth) continue;
-      this.bolts.delete(id);
-      this.marks.delete(id);
-      b.cut?.();
-      this.callOff(ctx, id); // (not where it was to come down: its own place is lit by now)
-    }
-  }
-  /** The places on which `bolt` can still harm somebody have become fewer: they are published anew, and his hit reads the same list. */
-  private lessen(ctx: SimContext, bolt: number): void {
-    const [s, m, b] = [this.spots.get(bolt)!, this.marks.get(bolt), this.bolts.get(bolt)];
-    if (!m?.places.length || !b) return; // (spent already: a place that burns is lit when it is due)
-    // where does its way end now? (a leaf a little before its landing place: the place burns all the same, onImpact, so its flames are true. Where nothing
-    // burns nothing comes behind the leaf at all)
-    const short = s.burns ? SORCERER.patch.astray : 0.05;
-    let stops: Vec3 | null = null;
-    let from = b.view().pos;
-    for (let i = Math.max(1, Math.floor((ctx.time - m.since) / FIXED_DT + 1e-3) + 1); i < s.path.length && !stops; from = s.path[i++]) {
-      const h = ctx.physics.raycast(from, s.path[i]);
-      if (h && dist3(h.point, s.lands) > short) stops = { ...h.point };
-    }
-    const places = fewer(ctx.physics, m, stops);
-    if (places.length === m.places.length) return;
-    m.places = places;
-    ctx.events.emit('groundTellPlaces', { ownerId: this.ownerId, tellId: s.tellId, places });
-  }
-  /** A projectile came to rest: one of his bolts lights the place it announced, and no other. */
-  onImpact(ctx: SimContext, id: number, at: Vec3, onEntity: boolean): void {
-    const b = this.bolts.get(id);
-    if (!b) return;
-    this.bolts.delete(id);
-    this.marks.delete(id);
-    b.cut?.(); // (a flame does not stay stuck in the ground like an arrow)
-    const s = this.spots.get(id);
-    if (!s) return;
-    if (!onEntity && dist3(at, s.lands) > SORCERER.patch.astray) this.callOff(ctx, id);
-    // (spent on somebody: where nothing takes fire nothing is to come any more, and its flames go)
-    else if (onEntity && !s.burns && ctx.time < s.due - SAME) this.callOff(ctx, id);
-    else if (ctx.time < s.due - SAME) s.met = true; // (it would still be in the air: stepSpots lights the place in time, never sooner)
-    else this.lightSpot(ctx, id);
+  /** A hit of his has landed. */
+  onHit(ctx: SimContext): void {
+    if (this.asking) hurtBy(this.asking, ctx.time);
+    this.asking = null;
   }
 
   // ---- the ring
@@ -871,21 +578,17 @@ export class Fire {
   // ---- burning ground
   /** (set by his owner) holds a burn tick back while a squad-mate's blow is about to land */
   admit: (ctx: SimContext, victim: Actor) => boolean = () => true;
-  /** (set by his owner) may the ground at `at` burn while he hangs at `hangs` (absent: where he is now)? */
-  mayBurn: (at: Vec3, hangs?: Vec3) => boolean = () => true;
+  /** (set by his owner) may the ground at `at` burn, with him where he now is? */
+  mayBurn: (at: Vec3) => boolean = () => true;
   /** … and never in his cage, nor right outside it, where who rolls out comes to stand. */
-  private mayLie(at: Vec3, hangs?: Vec3): boolean {
+  private mayLie(at: Vec3): boolean {
     const C = SORCERER.cage;
-    return (!this.cage || distXZ(at, this.cage.centre) >= C.radius + CAGE_HALF + C.ground.out + SORCERER.patch.radius) && this.mayBurn(at, hangs);
+    return (!this.cage || distXZ(at, this.cage.centre) >= C.radius + CAGE_HALF + C.ground.out + SORCERER.patch.radius) && this.mayBurn(at);
   }
-  /** The middle of a closed ring: the ring itself announced that place. */
-  private ignite(ctx: SimContext, at: Vec3): void {
-    const g = this.mayLie(at) ? patchAllowed(ctx, at) : null;
-    if (g) this.burn(ctx, g);
-  }
-  private burn(ctx: SimContext, g: Vec3): void {
-    const P = SORCERER.patch;
-    const id = fireField(ctx.physics).ignite(ctx, { ownerId: this.ownerId, faction: 'enemy', pos: g, radius: P.radius, duration: P.burn, hitKind: 'enemyFire', grace: P.grace, hurtHeight: P.hurtHeight, wallBlocks: true, admit: (c, v) => this.admit(c, v) });
+  /** Flames where a ball came down, or in the middle of a closed ring (the ring itself announced that place). */
+  private ignite(ctx: SimContext, at: Vec3, storm: Storm | null = null): void {
+    if (!this.mayLie(at)) return;
+    const id = lightPatch(ctx, at, { id: this.ownerId, admit: (c, v) => this.admit(c, v), storm, asks: (s) => (this.asking = s) });
     if (id !== null) this.patches.add(id);
   }
   onZoneEnd(id: number): void {
@@ -894,17 +597,15 @@ export class Fire {
 
   /** Every step, alive or dead: the ring closes, the cage stands, the ground burns. */
   update(ctx: SimContext): void {
-    this.stepSpots(ctx);
+    this.balls.step(ctx);
     this.stepRing(ctx);
     this.stepCage(ctx);
     if (this.patches.size) fireField(ctx.physics).update(ctx);
+    this.asking = null; // (nothing came of it: he evaded that burn)
   }
-  /** His bolts are taken out of the air, and with them everything they announced. */
-  cutBolts(ctx: SimContext): void {
-    for (const b of this.bolts.values()) if (b.alive()) b.cut?.();
-    this.bolts.clear();
-    this.marks.clear();
-    for (const id of [...this.spots.keys()]) this.callOff(ctx, id);
+  /** His fireballs are taken out of the air. */
+  cutBolts(_ctx: SimContext): void {
+    this.balls.cut();
   }
   /** Everything of his out at once (he is removed, or the player fell). */
   clear(ctx: SimContext): void {
