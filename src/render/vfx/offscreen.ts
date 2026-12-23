@@ -245,17 +245,7 @@ export class OffscreenTells {
       k.angle = t.angle; k.alpha = t.alpha; k.urgency = urgency; k.count = 1; k.color = colour(t.kind);
     }
     if (!this.shown) return;
-    // What to keep clear of: the touch buttons (re-read twice a second) and the player's silhouette on screen.
-    let n = this.domRects;
-    const rects = this.rects;
-    v.set(player.pos.x, player.pos.y, player.pos.z).project(camera);
-    const fx0 = (v.x + 1) / 2 * w, fy0 = (1 - v.y) / 2 * h, front = v.z < 1;
-    v.set(player.pos.x, player.pos.y + (player.height ?? 1.75), player.pos.z).project(camera);
-    if (front && v.z < 1 && n < RECTS) {
-      const hx = (v.x + 1) / 2 * w, hy = (1 - v.y) / 2 * h, half = Math.max(18, Math.abs(fy0 - hy) * 0.32);
-      rects[n * 4] = Math.min(fx0, hx) - half; rects[n * 4 + 1] = Math.min(fy0, hy) - 6;
-      rects[n * 4 + 2] = Math.max(fx0, hx) + half; rects[n * 4 + 3] = Math.max(fy0, hy) + 6; n++;
-    }
+    const rects = this.rects, n = this.keepOff(w, h, camera, player);
     for (let i = 0; i < this.shown; i++) {
       const k = this.marks[i];
       const reach = k.reach = k.quiet ? markReach(markSize(w, h) * QUIET, 1) : markReach(markSize(w, h), k.count);
@@ -273,6 +263,35 @@ export class OffscreenTells {
       k.x = cx + Math.cos(best) * ex * outward(best); k.y = cy + Math.sin(best) * ey * outward(best);
     }
   }
+
+  private keepOff(w: number, h: number, camera: T.Camera, player: CharacterView) {
+    // What to keep clear of: the touch buttons (re-read twice a second) and the player's silhouette on screen.
+    let n = this.domRects; const rects = this.rects, v = this.v;
+    v.set(player.pos.x, player.pos.y, player.pos.z).project(camera);
+    const fx0 = (v.x + 1) / 2 * w, fy0 = (1 - v.y) / 2 * h, front = v.z < 1;
+    v.set(player.pos.x, player.pos.y + (player.height ?? 1.75), player.pos.z).project(camera);
+    if (front && v.z < 1 && n < RECTS) {
+      const hx = (v.x + 1) / 2 * w, hy = (1 - v.y) / 2 * h, half = Math.max(18, Math.abs(fy0 - hy) * 0.32);
+      rects[n * 4] = Math.min(fx0, hx) - half; rects[n * 4 + 1] = Math.min(fy0, hy) - 6;
+      rects[n * 4 + 2] = Math.max(fx0, hx) + half; rects[n * 4 + 3] = Math.max(fy0, hy) + 6; n++;
+    }
+    return n;
+  }
+  /** A place for a sign that is no attack, pointing at `at`: over it where that is in the picture, else at the edge toward it; clear of the
+   *  buttons, of him and of every attack mark of this frame. */
+  spot(at: { x: number; y: number; z: number }, reach: number, w: number, h: number, camera: T.Camera, player: CharacterView) {
+    const o = this.sign, { cx, cy, rx, ry } = markEllipse(w, h), n = this.keepOff(w, h, camera, player), v = this.v.set(at.x, at.y + 2.3, at.z).project(camera);
+    const free = (x: number, y: number) => { if (blocked(x, y, reach, this.rects, n)) return false; for (let j = 0; j < this.shown; j++) { const k = this.marks[j]; if (Math.hypot(k.x - x, k.y - y) < reach + k.reach) return false; } return true; };
+    if (v.z < 1 && Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.94) {
+      const x = (v.x + 1) / 2 * w, y = (1 - v.y) / 2 * h - reach;
+      if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1 && free(x, y)) { o.x = x; o.y = y; o.angle = Math.PI / 2; return o; }
+    }
+    camera.getWorldDirection(this.fwd); const l = Math.hypot(this.fwd.x, this.fwd.z) || 1, fx = this.fwd.x / l, fz = this.fwd.z / l, dx = at.x - player.pos.x, dz = at.z - player.pos.z;
+    const angle = Math.atan2(-(dx * fx + dz * fz), -dx * fz + dz * fx); let a = angle;
+    for (let step = 0; step <= 126; step++) { const q = angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05; if (free(cx + Math.cos(q) * rx * outward(q), cy + Math.sin(q) * ry * outward(q))) { a = q; break; } }
+    o.x = cx + Math.cos(a) * rx * outward(a); o.y = cy + Math.sin(a) * ry * outward(a); o.angle = angle; return o;
+  }
+  private sign = { x: 0, y: 0, angle: 0 };
 
   draw(c: Ctx, w: number, h: number, time: number, camera: T.Camera, player: CharacterView | undefined, dt: number) {
     if ((this.domAge += dt) >= 0.5) { this.domAge = 0; this.domRects = this.readButtons(this.rects, RECTS - 1); }
