@@ -63,7 +63,7 @@ const STOP_M = 0.3, STUCK_S = 5, FAR = 3;
 const HELD_M = 0.01, HELD_S = 0.5, ALONE = 1.2;
 const SHAKE_M = 0.01, SHAKES = 4;
 /** m, s: a fall over the edge */
-const FELL_M = 1.5, FELL_S = 1;
+const FELL_M = 1.5, FELL_S = 1, EDGE_M = 0.7;
 /** s after a roll's begin in which a hit follows it; free rolls needed for a median; a roll's length by the tuning, m */
 const HIT_S = 0.6, FREE_ROLLS = 5, ROLL_M = ((MOVE.dodgeSpeedStart + MOVE.dodgeSpeedEnd) / 2) * MOVE.dodgeTime;
 const ATTACKS = new Set(['windup', 'attack', 'throw']);
@@ -127,11 +127,15 @@ interface Red {
   /** its first attack from the landing or the stair with him on the landing itself (the judged one); the same with him on the stair too */
   reached: Came | null;
   either: Came | null;
-  /** attacks it began: all of them; those from the floor while he was up there, by kind */
+  /** attacks it began: all of them; those from the landing or the stair; those from the floor while he was up there, by kind */
   begun: number;
+  begunUp: number;
+  /** steps up there (his edge counts), and its role on its last living step */
+  upS: number;
+  role: string;
   floor: Record<string, number>;
   /** `up`: he was on the landing or the stair */
-  died: { s: number; at: string; part: Part; up: boolean } | null;
+  died: { s: number; at: string; part: Part; up: boolean; edge: boolean } | null;
   still: Still;
   edge: Edge;
 }
@@ -219,7 +223,7 @@ function run(side: Side, seed: number, trace: boolean): Out {
   const eye = new GameEye(sim.physics, player, L.spawns.playerYaw);
   const o: Out = {
     seed, lag: Math.floor(new Rng(seed * 7919 + 17).next() * 4), end: '', woken: 0, upAt: -1,
-    reds: REDS.map((id) => ({ id, reached: null, either: null, begun: 0, floor: {}, died: null, still: new Still(), edge: new Edge(FELL_M) })),
+    reds: REDS.map((id) => ({ id, reached: null, either: null, begun: 0, begunUp: 0, upS: 0, role: '', floor: {}, died: null, still: new Still(), edge: new Edge(FELL_M) })),
     held: { UP: none(), FIGHT: none(), STEPS: none() }, shaking: [], rolls: judge([]), falls: [], fightS: 0, fightUp: 0, lost: 0, lostUp: 0, by: {}, healed: 0,
     secs: { WAKE: 0, UP: 0, FIGHT: 0, STEPS: 0 }, gateAt: -1, early: false, lastDeath: -1, notes: [], warnings,
   };
@@ -257,6 +261,8 @@ function run(side: Side, seed: number, trace: boolean): Out {
   const onWay = (p: Vec3, pad = 0) => p.x >= WAY.x0 - pad && p.x <= place.foot + pad && p.z >= WAY.z0 - pad && p.z <= WAY.z1 && over(p);
   const onTop = (p: Vec3) => onWay(p) && p.x <= WAY.edge;
   const onSteps = (p: Vec3) => p.x >= STEPS.x0 && p.x <= STEPS.x1 && p.z >= STEPS.z0 && p.z <= STEPS.z1 && p.y > place.landing - 0.1;
+  /** up there, or climbing over its edge: within EDGE_M of it in plan, its feet at most 2 m under the landing */
+  const atEdge = (p: Vec3) => p.x >= WAY.x0 - EDGE_M && p.x <= place.foot + EDGE_M && p.z >= WAY.z0 - EDGE_M - 0.5 && p.z <= WAY.z1 && p.y > place.landing - 2 && p.y > sim.physics.terrainHeight(p.x, p.z) + 0.6;
   const arrivedUp = () => onTop(him()) && player.motor.grounded && Math.abs(him().y - place.landing) < 0.1;
 
   // ——— how he walks
@@ -386,7 +392,8 @@ function run(side: Side, seed: number, trace: boolean): Out {
     const leftAt = hisEdge.step(up, him(), t);
     if (leftAt !== null) { const r = rollAt(leftAt); if (r) r.edge = true; }
     if (part !== 'WAKE') {
-      heldS = (q.move.x !== 0 || q.move.y !== 0) && v.grounded && moved < HELD_M && !four.some((e) => live(e) && flat(e.pos, him()) < ALONE && Math.abs(e.pos.y - him().y) < 1.7) ? heldS + FIXED_DT : 0;
+      // (while he swings his feet stand: his own stroke, not the ground)
+      heldS = (q.move.x !== 0 || q.move.y !== 0) && v.anim !== 'swipe' && v.grounded && moved < HELD_M && !four.some((e) => live(e) && flat(e.pos, him()) < ALONE && Math.abs(e.pos.y - him().y) < 1.7) ? heldS + FIXED_DT : 0;
       if (heldS > o.held[part].s) o.held[part] = { s: heldS, at: p1(him()), what: v.anim };
     }
     const dy = him().y - before.y;
@@ -413,16 +420,19 @@ function run(side: Side, seed: number, trace: boolean): Out {
       if (!live(e)) {
         r.still.close();
         if (r.died) continue;
-        r.died = { s, at: p1(e.pos), part, up: up || wasUp };
+        r.died = { s, at: p1(e.pos), part, up: up || wasUp, edge: atEdge(e.pos) };
         say(`${e.id} DIES at ${r.died.at}`);
         if (four.every((x) => !live(x))) o.lastDeath = s;
         continue;
       }
+      r.role = e.debug().role;
+      if (up && atEdge(e.pos)) r.upS += FIXED_DT;
       const ev = e.view(), busy = !!ev.telegraph || ATTACKS.has(ev.anim);
       if (busy && !attacking.get(e.id)) {
         const came: Came = { s, kind: ev.telegraph ?? ev.anim, at: p1(e.pos), him: p1(him()) };
         r.begun++;
         if (onWay(e.pos)) {
+          r.begunUp++;
           if (top) r.reached ??= { ...came };
           if (up) r.either ??= { ...came };
         } else if (up) r.floor[came.kind] = (r.floor[came.kind] ?? 0) + 1;
@@ -477,6 +487,8 @@ const counts = (m: Record<string, number>) => Object.entries(m).map(([k, n]) => 
 const tally = (q: Tally) => `${q.n}, hit after ${q.hit}`;
 /** killed before it began any attack, while he was on the landing or the stair */
 const mute = (r: Red) => !!r.died && r.died.up && r.begun === 0;
+/** cut down up there or on the edge, with him up there, before it began any attack from up there */
+const cut = (r: Red) => !!r.died && r.died.up && r.died.edge && r.begunUp === 0;
 /** dead before it reached him: what it had done till then */
 const first = (r: Red) => (!r.died ? 'alive at the end' : r.reached ? `dead at ${num(r.died.s)} s` : `DIED FIRST at ${num(r.died.s)} s, ${r.begun === 0 ? 'without an attack' : floorOf(r) ? 'having attacked from the floor' : 'having attacked only at other times'}`);
 const HELD_PARTS: HeldPart[] = ['UP', 'FIGHT', 'STEPS'];
@@ -489,6 +501,7 @@ function line(side: Side, r: Out): string {
     `WAKE ${num(r.secs.WAKE)} s, UP ${num(r.secs.UP)} s, FIGHT ${num(r.secs.FIGHT)} s, STEPS ${num(r.secs.STEPS)} s`,
     ...r.reds.flatMap((q) => [
       `${q.id}: reached ${cameText(q.reached)}`, `he on the landing or the stair ${cameText(q.either)}`, first(q), `attacks ${q.begun}, from the floor ${counts(q.floor)}`,
+      `cut down up there or on the edge before an attack from there ${cut(q) ? `YES, at ${q.died!.at} (${q.role})` : 'no'}`, `attacks from up there ${q.begunUp}, ${num(q.upS)} s up there or on the edge`,
       `killed before any attack ${mute(q) ? `YES, at ${q.died!.at}` : 'no'}`, `stuck ${spells(q.still.long)}, longest under ${STUCK_S} s ${spell(q.still.under)}`,
       `over the edge ${q.edge.n}${q.edge.n ? `, deepest ${num(q.edge.deepest)} m` : ''}`,
     ]),
@@ -518,6 +531,8 @@ function summary(side: Side, rs: Out[]): string {
     `ALL FOUR reached him ${seeds((r) => reachedN(r) === REDS.length && '')}`,
     `somebody stuck over ${STUCK_S} s ${seeds((r) => stuckReds(r).length > 0 && stuckReds(r).map((q) => `${q.id} ${spells(q.still.long)}`).join(', '))}`,
     `somebody killed with him up there before any attack ${seeds((r) => r.reds.some(mute) && r.reds.filter(mute).map((q) => `${q.id} at ${q.died!.at}`).join(', '))}`,
+    `cut down up there or on the edge before an attack from there ${sum(rs.map((r) => r.reds.filter(cut).length))} of ${sum(rs.map((r) => r.reds.filter((q) => q.died).length))} dead, climbing ${sum(rs.map((r) => r.reds.filter((q) => cut(q) && q.role === 'climb').length))}; runs with one or more ${seeds((r) => r.reds.some(cut) && r.reds.filter(cut).map((q) => q.id).join(' '))}`,
+    `came up or to the edge ${REDS.map((id, k) => `${id} ${rs.filter((r) => r.reds[k].upS > 0).length}`).join(', ')}; attacks from up there ${sum(rs.flatMap((r) => r.reds.map((q) => q.begunUp)))}`,
     `attacks from the floor ${sum(rs.flatMap((r) => r.reds.map(floorOf)))}`, `reds over the edge ${sum(rs.flatMap((r) => r.reds.map((q) => q.edge.n)))}, deepest ${num(Math.max(0, ...rs.flatMap((r) => r.reds.map((q) => q.edge.deepest))))} m`,
     `he: held over ${HELD_S} s ${seeds((r) => { const a = HELD_PARTS.filter((p) => r.held[p].s > HELD_S); return a.length > 0 && a.map((p) => `${p} ${spell(r.held[p])}`).join(', '); })}`,
     `shaking ${seeds((r) => r.shaking.length > 0 && r.shaking.join(', '))}`,
