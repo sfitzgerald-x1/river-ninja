@@ -13,7 +13,8 @@ import type { Player } from '../mechanics/player';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { inFrame } from '../mechanics/shared/perception';
 import { PLAYER } from '../mechanics/shared/tuning';
-import { DRINK_ALERT_M, DRINK_S, DRINK_STILL_M, HeartBattles, WELL_M } from './battles';
+import { DRINK_ALERT_M, DRINK_S, DRINK_STILL_M, HeartBattles, LID_S, WELL_M } from './battles';
+import mainText from './main.ts?raw';
 import { Finds } from './finds';
 import { HEARTS_MAX, HeartTracker, enterWithHearts } from './hearts';
 import { components } from './registry';
@@ -514,7 +515,7 @@ describe('the well through a run', () => {
       const p = page(null, two());
       winIt(p);
       p.go(BY_WELL);
-      if (drank) p.wait(DRINK_S + 0.1, holdV());
+      if (drank) p.wait(LID_S + DRINK_S + 0.1, holdV());
       p.go(IN2);
       p.kill(791);
       p.wait(0.2);
@@ -524,6 +525,31 @@ describe('the well through a run', () => {
       check(p, 'after a death');
       check(page(saved, two()), 'after a reload');
     }
+  });
+
+  it('won beside it with V held: no drink and no line before the lid is down; then he drinks without letting go. After a load it is down', { timeout: 60_000 }, () => {
+    const p = page(), LID = Math.round(LID_S / FIXED_DT), lid = () => p.battles.list()[0].opening, hold = (steps: number) => { for (let i = 0; i < steps; i++) p.step(holdV()); };
+    p.go(BY_WELL);
+    p.kill(...THREE);
+    hold(1);
+    expect([p.state(), lid(), p.line(), p.disk().battles]).toEqual(['won', 0, null, [G]]);
+    expect(page(JSON.stringify(p.disk())).battles.list(), 'a reload just then').toEqual([{ groupId: G, state: 'won', outside: 0 }]);
+    hold(LID / 2);
+    expect(lid()).toBeCloseTo(0.5);
+    hold(LID / 2 - 1);
+    expect([lid()! < 1, p.line(), p.said('wellDrunk')]).toEqual([true, null, []]);
+    hold(1);
+    expect([lid(), p.line()?.says]).toEqual([undefined, { kind: 'wellOpen', drinking: expect.closeTo(1 / FULL) }]);
+    hold(FULL - 2);
+    expect(p.said('wellDrunk')).toEqual([]);
+    hold(1);
+    expect(p.said('wellDrunk').length).toBe(1);
+  });
+
+  it('every frame the wells are told how they stand BEFORE the light and the world are drawn (main.ts, by its text: no test runs it)', () => {
+    const at = (what: string) => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };
+    const told = Math.max(at('world.setBattles?.('), at('vfx?.setBattles?.('));
+    expect([told < at('vfx?.update('), told < at('world.update(')]).toEqual([true, true]);
   });
 
   it('at full health: one heart more and no `heal`', { timeout: 60_000 }, () => {
@@ -556,7 +582,7 @@ describe('the well through a run', () => {
       expect(p.hp()).toEqual([base, base]);
       winIt(p);
       p.go(BY_WELL);
-      p.wait(DRINK_S + 0.1, holdV());
+      p.wait(LID_S + DRINK_S + 0.1, holdV());
       expect(p.player.maxHp()).toBe(base + 1);
       p.die();
       expect(p.hp()).toEqual([base + 1, base + 1]);

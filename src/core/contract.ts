@@ -1141,6 +1141,9 @@ export interface BattleView {
   outside: number;
   /** its wisps risen in this attempt, of how many in all. Absent: it has none. */
   wisps?: { risen: number; of: number };
+  /** Its lid is falling: how far, 0..1. The rule counts it (battles.ts), drawing and light only read it. Absent while `state` is 'won' = it is
+   *  down and he may drink; so it is right from the first frame after a load. */
+  opening?: number;
   /** Its well has been drunk from in this run: nothing is left in it. The game adds it. (Locked while `state` is not 'won', then open.) */
   drunk?: true;
 }
@@ -2161,8 +2164,8 @@ export interface GameEvents {
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
   heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' | 'well' };
-  /** A battle for a heart is won and its well is open (`Battle.well`). Once per battle and run, in the step it is won: saved in that
-   *  step. Live only, never at a load. */
+  /** A battle for a heart is won and its well (`Battle.well`) begins to open (`BattleView.opening`). Once per battle and run, in the
+   *  step it is won: saved in that step. Live only, never at a load. */
   wellOpened: { groupId: number; pos: Vec3 };
   /** A battle for a heart starts over while the player lives: everyone in it stands at his post again, whole, in this step. One look for
    *  every reason (10 s off its ground, a boss's fight begun nearby, a member gone from the game). Not after his death (`worldReset`),

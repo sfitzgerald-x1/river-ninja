@@ -921,12 +921,12 @@ const loop = new Loop({
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
-    vfx?.update(dt, views, t, projectiles, fire.views());
-    if (battles.any) {
+    if (battles.any) { // (before either draws: a well found open after a load is open and glows in the first picture)
       const list = battles.list();
       world.setBattles?.(list);
-      vfx?.setBattles?.(list); // (a well found open after a load glows as well)
+      vfx?.setBattles?.(list);
     }
+    vfx?.update(dt, views, t, projectiles, fire.views());
     world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch

@@ -22,6 +22,8 @@ export const DRINK_S = 1;
 export const WELL_M = 3;
 /** m from where he began to drink: farther off, and it is broken off. */
 export const DRINK_STILL_M = 0.3;
+/** s from the win until the well's lid is down: nobody drinks before that, and everybody who shows it asks here (BattleView.opening). */
+export const LID_S = 1.2;
 /** What he may not do while he drinks, by the key or by himself after a tap: each of these breaks it off, in the last step too. */
 const DEEDS: readonly Action[] = ['jump', 'dodge', 'attack', 'heavy', 'throw', 'interact', 'ability1', 'ability2', 'ability3'];
 /** m within which nobody alive may be alert while he drinks. */
@@ -70,6 +72,8 @@ export class HeartBattles {
   private readonly runner: Battles | null;
   private readonly wells: readonly Well[];
   private readonly spawns: readonly EnemySpawn[];
+  /** Won in this life, the lid still falling: for how many seconds. Never after a load or a death: then it is down. */
+  private readonly opening = new Map<number, number>();
   /** The drink under way: where he began it, and for how many seconds he has drunk. */
   private sip: { groupId: number; from: Vec3; t: number } | null = null;
   /** The well whose button he tapped (touch): he drinks from it by himself, until it is empty or anything breaks it off. Then only another tap
@@ -114,13 +118,19 @@ export class HeartBattles {
       console.error(`[battle ${groupId}] a member left the game without falling; the battle starts over`);
     }
     for (const groupId of reset) this.putBack(groupId, ctx);
+    for (const [groupId, t] of this.opening) {
+      if (t + ctx.dt < LID_S - 1e-9) this.opening.set(groupId, t + ctx.dt);
+      else this.opening.delete(groupId);
+    }
     let news = false;
     for (const groupId of won) {
       if (!this.held.groups.has(groupId)) continue; // (no ground: nothing to keep, its dead are saved as anybody's)
       news = true;
       this.won.add(groupId);
       const well = this.wells.find((w) => w.groupId === groupId);
-      if (well) this.host.sim.events.emit('wellOpened', { groupId, pos: { ...well.pos } });
+      if (!well) continue;
+      this.opening.set(groupId, 0);
+      this.host.sim.events.emit('wellOpened', { groupId, pos: { ...well.pos } });
     }
     return news;
   }
@@ -155,16 +165,17 @@ export class HeartBattles {
   rewind(): void {
     this.sip = null;
     this.tapped = null;
+    this.opening.clear();
     for (const { groupId } of this.level.battles ?? []) this.runner?.restart(groupId);
   }
 
   // ---------------------------------------------------------------- the well
-  /** The nearest well he stands at, not drunk yet, with a clear line to it; `open`: only one he may drink from. */
+  /** The nearest well he stands at, not drunk yet, its lid not just falling, with a clear line to it; `open`: only one he may drink from. */
   private wellAt(p: Body, open = false): (Well & { d: number }) | null {
     let best: (Well & { d: number }) | null = null;
     for (const w of this.wells) {
       const d = dist(p.pos, w.pos);
-      if (d > WELL_M || (best && d >= best.d) || this.drunk.has(w.groupId) || (open && !this.won.has(w.groupId))) continue;
+      if (d > WELL_M || (best && d >= best.d) || this.drunk.has(w.groupId) || this.opening.has(w.groupId) || (open && !this.won.has(w.groupId))) continue;
       if (this.clear(p, w.pos)) best = { ...w, d };
     }
     return best;
@@ -247,7 +258,11 @@ export class HeartBattles {
 
   /** Every battle as it stands, for the renderer: right from the first frame after a load. */
   list(): readonly BattleView[] {
-    return (this.runner?.reports() ?? []).map((r): BattleView => (this.drunk.has(r.groupId) ? { ...r, drunk: true } : r));
+    return (this.runner?.reports() ?? []).map((r): BattleView => {
+      const t = this.opening.get(r.groupId);
+      if (t !== undefined) return { ...r, opening: t / LID_S };
+      return this.drunk.has(r.groupId) ? { ...r, drunk: true } : r;
+    });
   }
   /** CharacterView.mourning of this enemy; undefined: he is no mourner. */
   mourning(id: number): number | undefined {
