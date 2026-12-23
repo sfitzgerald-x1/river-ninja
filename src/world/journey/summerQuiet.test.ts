@@ -683,6 +683,46 @@ for (const seed of [1, 8])
         }
       expect(bad).toEqual([]);
     }, 1_200_000);
+    it('back from the stones, the way the user ran past him: the white one notices every runner before he is past', () => {
+      // (the user, 2026-12-23: "I ran straight past the white ninja in the summer maze and he did not notice me")
+      const l = build(seed);
+      const east = LEFT_PATH.filter(([x, z]) => x > -30 && z > 48).slice().reverse();
+      const him = l.spawns.enemies.find((e) => e.id === Q.white.id)!.pos;
+      const bad: string[] = [];
+      for (const pace of ['run', 'sprint'] as const) {
+        const ahead: number[] = [];
+        const said: string[] = [];
+        let late = 0;
+        for (let k = 0; k < 20; k++) {
+          const st = stage(l, east, (id) => id === Q.white.id);
+          const white = st.foes[0];
+          for (let n = 0; n < k * 23; n++) st.step(emptyInput());
+          let [i, seen, before] = [1, false, false];
+          for (let n = 0; i < east.length && st.player.alive() && n < 60 * 40; n++) {
+            const [x, z] = east[i];
+            if (Math.hypot(x - st.player.pos.x, z - st.player.pos.z) < 1.6) { i++; continue; }
+            st.step(toward(st.player, x, z, pace, n * FIXED_DT));
+            if (white.awareness() !== 'unaware') {
+              seen = true;
+              // (past him: farther along the way than the point of it that is nearest to his post)
+              const at = (p: { x: number; z: number }) => east.reduce((m, [a, b], j) => { const d = Math.hypot(a - p.x, b - p.z); return d < m.d ? { d, j } : m; }, { d: Infinity, j: 0 }).j;
+              const [mine, his] = [at(st.player.pos), at(him)];
+              const way = (a: number, b: number) => { let w = 0; for (let j = Math.min(a, b) + 1; j <= Math.max(a, b); j++) w += Math.hypot(east[j][0] - east[j - 1][0], east[j][1] - east[j - 1][1]); return a <= b ? w : -w; };
+              const m = way(mine, his);
+              before = m > 0;
+              ahead.push(m);
+              said.push(`(${st.player.pos.x.toFixed(1)}, ${st.player.pos.z.toFixed(1)})`);
+              break;
+            }
+          }
+          if (!seen || !before) late++;
+          if (st.struck.some((q) => q.includes('STONES'))) bad.push(`${pace} #${k}: he strikes at him on the stones`);
+        }
+        console.log(`QUIET seed ${seed}, back from the stones at a ${pace}: the white one notices him in ${ahead.length} of 20, ${ahead.length ? `${median(ahead).toFixed(1)} m of way before he is level with him at the median, ${Math.min(...ahead).toFixed(1)} at the least` : 'never'}; past him or unnoticed in ${late}; at ${said.slice(0, 4).join(' ')}`);
+        if (late) bad.push(`at a ${pace}: ${late} of 20 got past him`);
+      }
+      expect(bad).toEqual([]);
+    }, 1_200_000);
     it('a sneaking player with eyes', () => {
       const l = build(seed);
       const covers = coversOf(l);
