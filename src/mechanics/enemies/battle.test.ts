@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
 import type { EnemySpawn, Level } from '../../core/contract';
-import { battleProblems, setBattleAsleep } from '../shared/battle';
+import { applySaveToLevel } from '../../game/runSave';
+import { battleProblems, setBattleAsleep, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { LAUNCH } from '../shared/tuning';
@@ -330,6 +331,92 @@ describe('one fight on one ground', () => {
     expect(b.reports()).toEqual([{ groupId: 78, state: 'waiting', outside: 0, wisps: { risen: 0, of: 3 } }]);
     b.setWon(w.sim.physics, 78);
     expect(b.reports()).toEqual([{ groupId: 78, state: 'won', outside: 0, wisps: { risen: 3, of: 3 } }]);
+  });
+  it('built before the save is applied, it counts everyone: a won battle stays in the list, and a survivor alone does not win one that is not', () => {
+    // (the rule at battle.ts constructor; that the game keeps to this order is guarded by the game shell's own row)
+    const loaded = (killed: number[]) => {
+      const l = level();
+      l.spawns = { ...l.spawns, enemies: [spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(3, 0, 8), PI, { groupId: 78 }), spawn(7803, at(-3, 0, 8), PI, { groupId: 78 })] };
+      const b = new Battles(l);
+      expect(applySaveToLevel(l, { beaten: [], killed, spent: [] } as never)).toEqual(killed);
+      return { b, w: world(l.spawns.enemies, at(0, 0, 5), l) };
+    };
+    const won = loaded([7801, 7802, 7803]);
+    won.b.setWon(won.w.sim.physics, 78);
+    expect(won.b.reports()).toEqual([{ groupId: 78, state: 'won', outside: 0 }]);
+    const { b, w } = loaded([7801, 7802]), out: number[] = [], reset: number[] = [];
+    const turn = () => { const r = b.step(w.ctx()); out.push(...r.won); reset.push(...r.reset); };
+    w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+    stand(w, 5, 1, turn);
+    deliverHit(w.ctx(), w.ninjas[0], makeHit(w.player, w.ninjas[0], { kind: 'swipe', damage: 999, knockback: 0 }));
+    stand(w, 5, BATTLE.missing + 0.5, turn);
+    expect(out, 'not for a third of the fight').toEqual([]);
+    expect(reset, 'the game is asked for the others').toContain(78);
+  });
+  it('without a ground: who is dead in the save has fallen, nobody is asked back, and after a death it begins anew although it was won', () => {
+    // GUARDS battle.ts step(): `if (!spec.ground) for ...`, `fell`; restart(): `|| !r.spec.ground` (the game shell coder, 02602e2c)
+    const all = () => [spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(3, 0, 8), PI, { groupId: 78 }), spawn(7803, at(-3, 0, 8), PI, { groupId: 78 })];
+    const l = level(false);
+    l.spawns = { ...l.spawns, enemies: all() };
+    const b = new Battles(l);
+    applySaveToLevel(l, { beaten: [], killed: [7801], spent: [] } as never);
+    const w = world(l.spawns.enemies, at(0, 0, -30), l), won: number[] = [], reset: number[] = [];
+    const turn = () => { const r = b.step(w.ctx()); won.push(...r.won); reset.push(...r.reset); };
+    stand(w, -30, 5, turn);
+    expect(b.reports()[0].state, 'a dead one of the save does not begin it').toBe('waiting');
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    stand(w, 3, 5, turn);
+    expect(b.reports()[0].state).toBe('fighting');
+    expect([reset, b.missing()]).toEqual([[], [{ groupId: 78, now: 0, ever: 0 }]]);
+    for (const n of w.ninjas) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+    stand(w, 3, 5, turn);
+    expect([won, reset, b.reports()[0].state]).toEqual([[78], [], 'won']);
+    b.restart(78);
+    expect(b.reports()[0].state).toBe('waiting');
+    stand(w, 3, 5, turn); // (the old dead still lie there)
+    const fresh = world(all(), at(0, 0, 3), level(false));
+    fresh.run(0.1);
+    for (const n of fresh.ninjas) n.notice(fresh.ctx(), fresh.player.pos, 'group');
+    b.step(fresh.ctx());
+    expect([won, reset, b.reports()[0].state], 'they share a turn again').toEqual([[78], [], 'fighting']);
+  });
+  it('everyone left stands by: one of them joins and fights, the other goes on waiting; with a ground and without', () => {
+    // GUARDS battle.ts rules(): `left.every(...)`
+    for (const ground of [true, false]) {
+      const l = level(ground);
+      l.battles![0].standBy = [{ id: 7802, fallen: 2 }, { id: 7803, fallen: 2 }];
+      const w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(3, 0, 9), PI, { groupId: 78 }), spawn(7803, at(-3, 0, 9), PI, { groupId: 78 })], at(0, 0, 4), l);
+      const b = new Battles(l), standing = () => w.ninjas.filter((n) => n.alive() && standsBy(w.sim.physics, n)).map((n) => n.id);
+      for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+      stand(w, 4, 1, () => void b.step(w.ctx()));
+      expect(standing(), 'as long as one of the others fights').toEqual([7802, 7803]);
+      deliverHit(w.ctx(), w.ninjas[0], makeHit(w.player, w.ninjas[0], { kind: 'swipe', damage: 999, knockback: 0 }));
+      const t = w.sim.time;
+      stand(w, 4, 10, () => void b.step(w.ctx()));
+      expect(standing(), ground ? 'on a ground' : 'without one').toEqual([7803]);
+      expect(w.events('enemyTelegraph', (e) => e.enemyId === 7802).filter((e) => e.time > t).length, 'he attacks').toBeGreaterThan(0);
+    }
+  });
+  it('a boss begins in the very step the last one falls: won; with one still alive, or a wisp still to come, it sleeps and starts over', () => {
+    // GUARDS battle.ts step(): `this.over(...)`
+    for (const [name, kills, wisps] of [['all down', 2, false], ['one alive', 1, false], ['a wisp to come', 2, true]] as const) {
+      const l = level();
+      if (wisps) l.battles![0].wisps = { from: at(0, 0, 18) };
+      const w = build(3, l), b = new Battles(w.sim.level), boss = { on: false }, king = kingOf(w, boss), won: number[] = [], resets: number[] = [];
+      const run = (s: number) => stand(w, 3, s, () => {
+        const r = b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never);
+        won.push(...r.won);
+        resets.push(...r.reset);
+      });
+      w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+      run(1);
+      expect(b.reports()[0].state).toBe('fighting');
+      for (const n of w.ninjas.slice(0, kills)) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      boss.on = true;
+      run(0.1);
+      expect([won, resets], name).toEqual(name === 'all down' ? [[78], []] : [[], [78]]);
+      expect(b.reports()[0].state, name).toBe(name === 'all down' ? 'won' : 'asleep');
+    }
   });
   it('he dies with only wisps left, or together with the last member: not won', () => {
     for (const wisps of [true, false]) {
