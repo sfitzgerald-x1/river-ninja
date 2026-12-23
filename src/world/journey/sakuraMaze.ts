@@ -395,6 +395,8 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     wall(w.open[1], w.wall[1], w.z0, w.z1, w.y0, w.top, 'sakura-water-wall');
     wall(w.open[0], w.open[1], w.z0, w.z1, w.arch, w.top, 'sakura-water-wall');
     wall(w.open[0], w.open[1], m - 0.2, m + 0.2, w.y0, w.arch, 'sakura-water-grate');
+    // THIS PIECE CLOSES THE MAZE AT THE STREAM (Movement Audit, 2026-12-23: with it 0 of 12,000 tries get in, without it 2,055: his feet reach 8.5, the
+    // masonry's top is at 8.25). It looks like the arch's upper wall and is easily taken for show. The same over the toll gate, below
     slide(box3(w.wall[0], w.top, m - half, w.wall[1], W.overGate, m + half), 'king-wall');
     const t = S.toll, n = (t.x0 + t.x1) / 2;
     wall(t.x0, t.x1, t.wall[0], t.open[0], t.y0, t.top, 'sakura-toll-wall');

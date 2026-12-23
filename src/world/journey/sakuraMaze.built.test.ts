@@ -133,6 +133,13 @@ for (const seed of SEEDS)
     });
 
     // (no slit in the wall: sakuraWall.test.ts)
+    it('over both gates the wall runs on to its full height, as wide as the gate (without it 2,055 of 12,000 tries got in over the stream)', () => {
+      const w = S.water, t = S.toll, m = (w.z0 + w.z1) / 2, n = (t.x0 + t.x1) / 2, king = level.solids.filter((s) => s.tag === 'king-wall' && s.slideTop === true && s.climbable === false);
+      const whole = (x0: number, x1: number, z0: number, z1: number, from: number) => king.some(({ box: b }) => b.min.x <= x0 + 1e-6 && b.max.x >= x1 - 1e-6 && b.min.z <= z0 + 1e-6 && b.max.z >= z1 - 1e-6 && b.min.y <= from + 1e-6 && b.max.y >= 15.2 - 1e-6);
+      expect(whole(w.wall[0], w.wall[1], m - 0.5, m + 0.5, w.top), 'over the stream').toBe(true);
+      expect(whole(n - 0.5, n + 0.5, t.wall[0], t.wall[1], t.top), 'over the toll gate').toBe(true);
+    });
+
     it('its top keeps the rule: 8.2 m over every place to stand in front of it (3 m less from beyond 26 m), nobody can rest on it, and no tree or rock is beside it', () => {
       const pieces = level.solids.filter((s) => s.tag === 'king-wall');
       expect(pieces.length).toBeGreaterThan(18);
