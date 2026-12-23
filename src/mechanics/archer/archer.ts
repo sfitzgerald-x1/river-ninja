@@ -625,6 +625,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Every other group's ground (built once), and whether he has hit her with something thrown since she last lost him. */
   private grounds: readonly Ground[] | null = null;
   private thrownAt = false;
+  /** Draws refused because he stood on another group's ground beyond 30 m (a refusal that goes on counts once), for the tests. */
+  otherGroundRefused = 0;
+  private otherGroundAt = -Infinity;
   private drawIsAnswer = false;
   /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
   private engageSeen = 0;
@@ -2051,7 +2054,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Farther off than she ever shot before the 40 m bow, and he stands on another group's ground without having hit her. */
   private notHerFight(ctx: SimContext, range: number): boolean {
     if (range <= ARCHER_AI.otherGround.beyond || this.thrownAt || !ctx.player) return false;
-    return onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos);
+    if (!onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos)) return false;
+    if (ctx.time - this.otherGroundAt > 1) this.otherGroundRefused++;
+    this.otherGroundAt = ctx.time;
+    return true;
   }
 
   /** The draw's own last checks (pure): no arrow or jab of its own pending, its landing window free in the squad's

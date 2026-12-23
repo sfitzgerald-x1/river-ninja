@@ -52,11 +52,14 @@ interface Run {
   /** Draws begun, and those begun from farther than 30 m. */
   draws: number;
   far: number;
+  /** Draws the rule of another group's ground refused (0 with the old reach: she never shot beyond 30 m). */
+  refused: number;
   died: boolean;
 }
-const empty = (): Run => ({ steps: [], note: [], hits: 0, arrowHits: 0, draws: 0, far: 0, died: false });
+const empty = (): Run => ({ steps: [], note: [], hits: 0, arrowHits: 0, draws: 0, far: 0, refused: 0, died: false });
 type Shot = { shot: string; seen: boolean };
 function record(run: Run, actors: readonly Actor[], player: Actor): void {
+  run.refused = actors.reduce((n, a) => n + (a instanceof ArcherActor ? a.otherGroundRefused : 0), 0);
   let h = 2166136261;
   for (const a of actors) {
     h = mix(h, a.id);
@@ -94,7 +97,8 @@ function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[]
 }
 const changed: string[] = [];
 function compare(name: string, runs: Record<Variant, Run>): void {
-  const says = (r: Run) => `${r.steps.length} steps, hits on him ${r.hits} (arrows ${r.arrowHits}), draws ${r.draws} (${r.far} from beyond 30 m)${r.died ? ', he died' : ''}`;
+  expect(runs.old.refused, `${name}: with the old reach the rule has nothing to refuse`).toBe(0);
+  const says = (r: Run) => `${r.steps.length} steps, hits on him ${r.hits} (arrows ${r.arrowHits}), draws ${r.draws} (${r.far} from beyond 30 m, ${r.refused} refused on another group's ground)${r.died ? ', he died' : ''}`;
   for (const [was, is] of [['old', 'reach'], ['reach', 'both']] as [Variant, Variant][]) {
     const a = runs[was], b = runs[is];
     const n = Math.max(a.steps.length, b.steps.length);
