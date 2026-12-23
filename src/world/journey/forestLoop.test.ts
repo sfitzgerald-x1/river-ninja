@@ -28,6 +28,15 @@ FOREST_HUNT_ON.on = false;
 FOREST_GROUND_ON.on = false;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
+/** the level as the player gets it, the hunters' forest and its ground on (this file's other checks have them off) */
+function finishedLevel(seed: number): Level {
+  FOREST_HUNT_ON.on = FOREST_GROUND_ON.on = true;
+  try {
+    return buildJourney(seed);
+  } finally {
+    FOREST_HUNT_ON.on = FOREST_GROUND_ON.on = false;
+  }
+}
 /** THE NO-DROP RULE's NAMED EXCEPTIONS, by group. Each pins its ONE approved trigger (position, radius, and per seed its worst
  *  drop within 10 m and within 5 m) and each approved hide BY SPAWN ID (its position and per-seed drops) — Sol's round 2 on
  *  #416: a waiver keyed by group with limits by array position let a new spawn or a second trigger slip through. A waived
@@ -47,6 +56,8 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
  *    lost (worst 2), cleared in 5 s. */
 type Pins = Record<number, [number, number]>;
 const EXEMPT: Record<number, { key: string; trigger: { at: [number, number]; y: number; radius: number; pins: Pins }; hides: Record<number, { pos: [number, number]; ys: Record<number, number>; pins: Pins }> }> = {
+  // (F1 and F2 are not in the finished game, the hunters' forest took their place: only the tests of borrowed waivers below, on the
+  // old level, use these two)
   260: { key: 'F1', trigger: { at: [-10.917, 573.042], y: 67.742, radius: 4, pins: { 1: [3.13, 2.64], 2: [3.42, 2.71], 3: [3.81, 2.68] } }, hides: {
     2200: { pos: [-5.879, 582.332], ys: { 1: 67.074, 2: 66.401, 3: 66.203 }, pins: { 1: [0.26, 0.26], 2: [0.29, 0.29], 3: [0.41, 0.41] } },
     2201: { pos: [-18.413, 565.472], ys: { 1: 65.962, 2: 65.96, 3: 66.073 }, pins: { 1: [1.48, 0.87], 2: [1.61, 0.91], 3: [2.11, 1.05] } },
@@ -80,7 +91,7 @@ const COURT: readonly number[] = [502, 507, 514, 517, 521, 522]; // (521, 522: t
  *  independent sweep (its own 0.1 m grid half a cell off dropWithin's, the heightfield's slopeDeg vs the walk limit). A waived
  *  group (EXEMPT): every member an approved spawn id, on its approved spot (≤ 0.05 m), carrying the ONE approved trigger
  *  (≤ 0.05 m, same radius), each within its own pinned drops. */
-function noDropProblems(L: Level, seed: number): { problems: string[]; lines: string[] } {
+function noDropProblems(L: Level, seed: number): { problems: string[]; lines: string[]; checked: number[] } {
   const hf = new Heightfield(L.terrain);
   const h = (x: number, z: number) => hf.height(x, z);
   const { depth, reach } = FOREST_LOOP.drop;
@@ -151,7 +162,7 @@ function noDropProblems(L: Level, seed: number): { problems: string[]; lines: st
     for (const x of hs) if (x.d > depth || x.i > depth) problems.push(`group ${g}: hide ${x.m.id} drops ${x.d.toFixed(3)} m (independent ${x.i.toFixed(3)}) > ${depth}`);
     lines.push(`group ${g} [${members.map((m) => m.id).join(', ')}]: trigger(s) ${tr.map((t) => `${t.d.toFixed(3)} (${t.i.toFixed(3)})`).join(', ')} m, hides ${hs.map((x) => `${x.d.toFixed(3)} (${x.i.toFixed(3)})`).join(' / ')} m`);
   }
-  return { problems, lines };
+  return { problems, lines, checked: [...groups.keys()] };
 }
 
 const KIT_LIP = 6.7; // Phase's lip reach (the lead's lip rule)
@@ -243,12 +254,14 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
       console.log(`FOREST LOOP seed ${seed}: pursuit line ${FOREST_PURSUIT_PATH.length} pieces, ${line.length} points (${line[0].x}, ${line[0].z}) → (${line[line.length - 1].x}, ${line[line.length - 1].z}); farthest trigger or hide ${far.toFixed(1)} m from it; groups ${[...new Set(forest.map((e) => e.groupId))].join(', ')}`);
     });
 
-    it(`seed ${seed}: THE NO-DROP RULE (the lead's) — no standable ground more than ${FOREST_LOOP.drop.depth} m lower within ${FOREST_LOOP.drop.reach} m of a road ambush's trigger disc or any of its hides: every ambush by its marker, present and future (F1, F2, groups 15, 300 and 232 exempt by name, pinned at their present drops); F4 / F5's hides ${FOREST_LOOP.hideBeyond} m or less beyond the trigger's edge; F4's hides on the bench's shelf, ${FOREST_LOOP.cutClear} m off its cut faces`, () => {
+    it(`seed ${seed}: THE NO-DROP RULE (the lead's) — no standable ground more than ${FOREST_LOOP.drop.depth} m lower within ${FOREST_LOOP.drop.reach} m of a road ambush's trigger disc or any of its hides: every ambush of the FINISHED level by its marker, present and future (groups 15, 300 and 232 exempt by name, pinned at their present drops); on the loop's own level F4 / F5's hides ${FOREST_LOOP.hideBeyond} m or less beyond the trigger's edge; F4's hides on the bench's shelf, ${FOREST_LOOP.cutClear} m off its cut faces`, () => {
       const { depth, reach } = FOREST_LOOP.drop;
       // EVERY road ambush on the finished level, by its marker — present and future; the named exceptions by spawn id
-      for (const g of [260, 261, 262, 301, 302]) expect(L.spawns.enemies.some((e) => e.ambush && e.groupId === g)).toBe(true); // (F1–F5 all among them)
-      const { problems, lines } = noDropProblems(L, seed);
+      const { problems, lines, checked } = noDropProblems(finishedLevel(seed), seed);
       expect(problems).toEqual([]);
+      // (it says what it looked at: the three waived road groups are among them, and none of the old forest's F1–F5, which nobody meets)
+      expect([15, 232, 300].filter((g) => !checked.includes(g))).toEqual([]);
+      expect([260, 261, 262, 301, 302].filter((g) => checked.includes(g))).toEqual([]);
       for (const sq of loop.squads) {
         const at = sq.members[0].ambush!.at;
         for (const m of sq.members) expect(Math.hypot(m.pos.x - at.x, m.pos.z - at.z) - FOREST_LOOP.radius).toBeLessThanOrEqual(FOREST_LOOP.hideBeyond + 1e-6);
