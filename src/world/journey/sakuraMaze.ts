@@ -633,4 +633,8 @@ export function finishSakuraMaze(level: Level): void {
   };
   level.growths = [...(level.growths ?? []), growth];
   if (SAKURA_HIDDEN_ON.on) finishHidden(level, growth);
+  // (the valley's own shrubs too: none that would hide a man on ground the growth leaves open)
+  const lines = growth.trails.map((id) => level.paths!.find((p) => p.id === id)!.points.map((q): P2 => [q.x, q.z]));
+  const open = (x: number, z: number) => lines.some((l) => lineD(l, x, z) <= S.growth.trailHalf) || growth.clearings!.some((q) => Math.hypot(q.pos.x - x, q.pos.z - z) <= q.radius);
+  level.decor = level.decor.filter(({ kind, tag, scale, pos: { x, z } }) => !(kind === 'grass' && tag === 'shrub' && scale >= 1.45 && x > 24 && x < 116 && z > S.from && z < -60 && open(x, z)));
 }

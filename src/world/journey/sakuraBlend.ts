@@ -259,7 +259,7 @@ export function plantBlend(P: Parts, g: BlendGround): void {
   }
   if (hide) {
     const [x, z] = hide, y = P.range(x - H.half, z - H.half, x + H.half, z + H.half);
-    P.out.zones.push({ kind: 'grass', box: box3(x - H.half, y.min - 0.05, z - H.half, x + H.half, y.max + H.high, z + H.half), tag: 'tall-grass' });
+    P.out.zones.push({ kind: 'grass', box: box3(x - H.half, y.min - 0.05, z - H.half, x + H.half, y.max + H.high, z + H.half), tag: 'sakura-maze' });
   }
   const plant = (x: number, z: number, shrub: boolean) => {
     const size = rng.range(...B.under.scale), scale = shrub ? Math.min(size, way(x, z) / B.under.clear) : size;

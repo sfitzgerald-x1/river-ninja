@@ -65,6 +65,8 @@ describe.each(SEEDS)('where the bamboo ends and the cherries begin, seed %i', (s
     console.log(`BLEND seed ${seed}: in the strip canes ${count(off, isCane)} -> ${count(on, isCane)} (young ${count(on, (d) => d.tag === YOUNG_CANE)}), `
       + `cherries ${count(off, isCherry)} -> ${count(on, isCherry)}; clearCrowns drops elsewhere ${elsewhere(on).length} (leg 1 ${main}), with the maze off ${CROWNS_CLEARED.get(bare)!.length}; thickets to hide in ${hiding(off)} -> ${hiding(on)}`);
     const mid2 = (l: Level) => l.zones.filter((q) => q.kind === 'thicket').map((q) => `(${((q.box.min.x + q.box.max.x) / 2).toFixed(1)}, ${((q.box.min.z + q.box.max.z) / 2).toFixed(1)})`), kept = new Set(mid2(on));
+    const beside = (l: Level) => l.zones.filter((q) => (q.kind === 'thicket' || q.kind === 'grass') && inStrip(...mid(q)) && edge(...mid(q)) < 4).map((q) => { const [x, z] = mid(q), b = q.box; return `${q.kind} ${at(x, z)}, ${(b.max.x - b.min.x).toFixed(1)} x ${(b.max.z - b.min.z).toFixed(1)} m, ${edge(x, z).toFixed(1)} m from the edge, ${l.decor.filter((d) => isCane(d) && d.pos.x > b.min.x && d.pos.x < b.max.x && d.pos.z > b.min.z && d.pos.z < b.max.z).length} canes in it`; });
+    console.log(`BLEND seed ${seed}: hiding places within 4 m of the path, before: ${beside(off).join('; ')}\nBLEND seed ${seed}: and now: ${beside(on).join('; ')}`);
     console.log(`BLEND seed ${seed}: hiding places gone: ${mid2(off).filter((q) => !kept.has(q)).map((q) => { const [x, z] = q.slice(1, -1).split(', ').map(Number); return `${q} ${edge(x, z).toFixed(1)} m from the path's edge`; }).join('; ') || 'none'}`);
   }, T);
 
