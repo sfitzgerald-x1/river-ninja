@@ -50,10 +50,6 @@ export const DUGOUT_PIECES = {
   candles: { tag: 'dugout-candle', at: [[-68.6, 646.6], [-68.6, 649.6]] as readonly (readonly [number, number])[] },
 };
 
-/** `Level.finds` is not in this checkout's contract yet. Typed here and pushed through `unknown`, so that this compiles without the field and with it */
-export interface DugoutFind { id: number; kind: 'shuriken'; pos: Vec3 }
-export type WithFinds = { finds?: DugoutFind[] };
-
 export interface DugoutBoulder {
   /** null: left out */
   id: number | null;
@@ -167,7 +163,7 @@ export function addDugout(level: Level, stretch?: StretchRecord): void {
   const stone = addSolid({ box: box3(S.x0, r3(floor - S.under), S.z0, S.x1, top, S.z1), material: 'rock', tag: S.tag, slideTop: true });
 
   // 4. THE FIND on it
-  ((level as unknown as WithFinds).finds ??= []).push({ id: D.find.id, kind: 'shuriken', pos: { x: D.find.x, y: top, z: D.find.z } });
+  (level.finds ??= []).push({ id: D.find.id, kind: 'shuriken', pos: { x: D.find.x, y: top, z: D.find.z } });
 
   // 5. THE CANDLES beside it
   const candles = D.candles.at.map(([x, z], i) => {
