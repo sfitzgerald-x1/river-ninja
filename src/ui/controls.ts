@@ -120,7 +120,7 @@ const touchPowers: Label[] = [
 ];
 /** What the sword's buttons do not say for themselves. Looking, locking on and the assassination are cued in play. */
 const touchTips: Label[] = [
-  ['Tap right side', 'Strike · time it to cut an arrow'], ['Tap', 'Strike on a gold glint to chain attacks'],
+  ['Tap right side', 'Strike · time it to cut an arrow or a bolt'], ['Tap', 'Strike on a gold glint to chain attacks'],
   ['Hold', 'Release to spin'], ['Heavy', 'Pierce armour and guard'],
   ['Tap, tap, heavy', 'Launch a light foe'], ['Shuriken', 'Throw · auto-aims'],
 ];
@@ -128,7 +128,7 @@ const touchTips: Label[] = [
 const BOSS_NOTE = 'Beat a mini-boss to win his power and full hearts';
 const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
 const combat: Label[] = [
-  [labels.attack[0], 'Strike · time it to cut an arrow'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
+  [labels.attack[0], 'Strike · time it to cut an arrow or a bolt'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
   [labels.heavy[0], 'Heavy · pierce armour and guard'], [labels.launcher[0], 'Launcher · send a light foe airborne'],
   [labels.charge[0], 'Hold, then release to spin'], [labels.dropAttack[0], 'Dive from a high fall or wall kick'],
   labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
