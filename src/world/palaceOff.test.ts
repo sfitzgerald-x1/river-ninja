@@ -39,7 +39,6 @@ import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
 import { DEN_ON } from './journey/den';
-import { DEN_FIGHT_ON } from './journey/denFight';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
@@ -75,7 +74,6 @@ const LATER: Record<string, { on: boolean }> = {
   AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
-  DEN_FIGHT_ON,
   DEN_ON,
   EMPRESS_DEN_ON,
   EMPRESS_WOODS_ON,
