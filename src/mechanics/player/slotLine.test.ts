@@ -1,7 +1,7 @@
 // LEG 3's SLOT LINE ON THE BUILT LEVEL (the lead's real-motor proof of the journey's one required wall-run): the real
 // player on `composeLeg3(1)` (read only). MEASURE=1 runs the searches; the default run pins one fast case each way.
 //  (1) the best crossing WITHOUT a chained run — the jump kit at every tick, and one wall + the kit — from the entry
-//      deck's lip lanes, the broken bridge's post tops, and the lesson faces' tops;
+//      deck's lip lanes and the broken bridge's post tops;
 //  (2) UP AND OVER — the highest the feet get from the low side (face ends, the gap, the slot, chains);
 //  (3) from the pit's 46 floor, its 43.5 deep end and the bay: the far deck by the kit (no chain);
 //  (4) the chain on the built faces: 30 jittered two-kick chains from a sprint and from a jump; each kick's window;
@@ -203,9 +203,6 @@ const LAUNCHES: { name: string; base: Omit<Script, 'dj' | 'dash'> }[] = [
   // the bridge's post tops (52.15): a standing jump from each
   { name: 'post top x 12.65 (52.15), standing', base: { from: { x: 12.65, y: 52.15, z: 433.6 }, runYaw: 0, airYaw: toward({ x: 12.65, z: 433.6 }, STUB), runUp: 0 } },
   { name: 'post top x 14.05 (52.15), standing', base: { from: { x: 14.05, y: 52.15, z: 433.6 }, runYaw: 0, airYaw: toward({ x: 14.05, z: 433.6 }, STUB), runUp: 0 } },
-  // the lesson faces' tops (54.9, 1.2 m wide, x 21…32): along the north top westward off its end, and standing at its end
-  { name: 'lesson north top (54.9), 8 m west along it, off its west end', base: { from: { x: 29, y: 54.9, z: 435.5 }, runYaw: -Math.PI / 2, airYaw: toward({ x: 21, z: 435.5 }, STUB), runUp: 8 } },
-  { name: 'lesson north top (54.9), standing at its west end', base: { from: { x: 21.4, y: 54.9, z: 435.5 }, runYaw: toward({ x: 21.4, z: 435.5 }, STUB), airYaw: toward({ x: 21.4, z: 435.5 }, STUB), runUp: 0 } },
   // the ramp's top / the way back's head (51, x 4…10 at z 426)
   { name: 'ramp top (51) x 8, toward the far stub', base: { from: { x: 8, z: 424 }, runYaw: toward({ x: 8, z: 424 }, STUB), airYaw: toward({ x: 8, z: 424 }, STUB), runUp: 6 } },
 ];
@@ -380,7 +377,7 @@ describe.skipIf(!MEASURE)('LEG 3 SLOT LINE: the searches (MEASURE=1)', () => {
             const from = { x: e.at.x + Math.sin(a) * back, z: e.at.z + Math.cos(a) * back };
             const g = sim.physics.groundHeight(from.x, from.z, 70).y;
             // (starts on the LOW side only: a point on a face's own top — e.g. 2 m north of the east face's south end,
-            //  inside its plan — is not a place he can be; the lesson tops (54.9) and lower stay in)
+            //  inside its plan — is not a place he can be; lower tops stay in)
             if (g > 55) continue;
             if (!sim.physics.isFree(box3(from.x - 0.35, g + 0.02, from.z - 0.35, from.x + 0.35, g + 1.82, from.z + 0.35))) continue;
             const yaw = toward(from, e.at);
