@@ -1,3 +1,4 @@
+import type { CharacterView } from '../../core/contract';
 import * as T from 'three';
 import { expect, it } from 'vitest';
 import { makeTestLevel } from '../../core/testLevel';
@@ -251,6 +252,53 @@ it('opens both tiers of low maple crowns, not their shared caster or the nearby 
   expect(shader.uniforms.coverPressure).toBeDefined();
   expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
   expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition*mat3(viewMatrix))');
+  release(grove);
+});
+
+it('opens both hedge tiers in the maze only, keeping bent leaves, ferns and shadows separate',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>0);
+  level.zones=[];level.paths=[];
+  level.solids=[{id:2,leg:1,tag:'find-stone',material:'rock',box:box3(-.25,-.6,-5.25,.25,.5,-4.75)}];
+  level.decor=['shrub','fern'].map((tag,id)=>({kind:'grass',tag,id,pos:{x:0,y:0,z:2},seed:id,scale:2,yaw:0}));
+  const plain=new Grove(level);
+  expect(plain.meshes.every(m=>!(m.material as T.Material).defines?.INK_HEDGE)).toBe(true);
+  release(plain);
+  level.growths=[{id:1,trails:['sakura-hidden'],bounds:[],clearings:[{pos:{x:0,y:0,z:0},radius:7.5}]}];
+  const grove=new Grove(level);
+  const [near,base]=grove.meshes.filter(m=>m.name.startsWith('bush-'));
+  const fern=grove.meshes.find(m=>m.name.startsWith('fern-')&&m.castShadow)!;
+  expect(near.material).toBe(base.material);
+  expect(fern.material).not.toBe(base.material);
+  expect((fern.material as T.Material).defines?.INK_HEDGE).toBeUndefined();
+  expect(base.customDepthMaterial).toBe(fern.customDepthMaterial);
+  expect(base.customDepthMaterial!.defines?.INK_HEDGE).toBeUndefined();
+  const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
+  (base.material as T.Material).onBeforeCompile(shader,{} as T.WebGLRenderer);
+  expect(shader.uniforms.coverPressure).toBeDefined();
+  expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
+  expect(shader.uniforms.hedgeFeather).toBe(grove.fade.hedgeFeather);
+  expect(shader.fragmentShader).toContain('hedgeCoverage(');
+  const camera=new T.PerspectiveCamera(60,16/9);
+  camera.position.set(0,1.1,6.5);camera.lookAt(0,1,0);
+  const player={id:1,kind:'player',height:1.7,hp:1,pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:0}} as CharacterView;
+  const guard:CharacterView={...player,id:2,kind:'ninja',awareness:'unaware',pos:{x:2.8,y:0,z:-10}};
+  const {chest,hedgeFeather}=grove.fade;
+  grove.update(camera,1/60,[player]);
+  expect(hedgeFeather.value).toBe(1);
+  // A trailing scarf can cross the cut even when the torso misses.
+  for(const awareness of ['unaware','suspicious','searching'] as const) {
+    grove.update(camera,1/60,[player,{...guard,awareness}]);
+    expect(hedgeFeather.value).toBe(0);
+    expect(chest.value.w).toBe(1);
+  }
+  grove.update(camera,1/60,[player,{...guard,awareness:'alert'}]);
+  expect(hedgeFeather.value).toBe(1);
+  player.pos.z=9;camera.position.z=15.5;
+  grove.update(camera,1/60,[player]);
+  expect(hedgeFeather.value).toBe(0);
+  camera.userData.overview=true;grove.update(camera,1/60,[player]);
+  expect(chest.value.w).toBe(0);
   release(grove);
 });
 

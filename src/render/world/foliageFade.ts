@@ -43,6 +43,30 @@ export const treeSight = screenDoor + `
     return 1.-max(lens,cut)*smoothstep(0.,min(.32,.38*sqrt(reach2)),left);
   }`;
 
+// Both tiers use the same screen-door rank. Work on the actual bent leaf,
+// not its root: one hedge spans several metres on either side of the trail.
+const hedgeSight=screenDoor+`
+  uniform vec4 groveChest;
+  uniform float hedgeFeather;
+  float hedgeCoverage(vec3 ray) {
+    vec3 target=groveChest.xyz-cameraPosition;
+    float reach2=dot(target,target);
+    float depth=dot(ray,target);
+    float d2=dot(ray,ray);
+    if (d2<4.) return 0.;
+    if (depth<=0. || reach2<.001 || d2>reach2+4.) return 1.;
+    float t=depth/reach2;
+    vec3 gap=ray-t*target;
+    gap.y*=.57;
+    float width=.58*t;
+    float dist=length(gap);
+    float body=1.-smoothstep(width,width+.18*t,dist);
+    float edge=1.-smoothstep(width,width+.48,dist);
+    float lens=1.-smoothstep(4.,5.76,d2);
+    float stop=1.-smoothstep(.0,.24,(t-1.)*sqrt(reach2));
+    return 1.-max(hedgeFeather*lens,mix(body,edge,hedgeFeather)*stop);
+  }`;
+
 // Blades and heavies publish a tell then the swing pose, but no attackPhase.
 // A lock alone (or a feint) is not a warning. In battles the target can be another enemy.
 function striking(a:CharacterView, player:CharacterView) {
@@ -367,6 +391,27 @@ export class FoliageFade {
   };
   constructor(readonly horizon: number = HORIZON.ascent) {}
 
+  readonly hedgeFeather={value:0};
+  updateHedge(actors:readonly CharacterView[],clearing?:Sphere) {
+    const p=this.chest.value;
+    // The disk includes a metre of crown margin. Keep the outside screen
+    // even after the guard leaves. Only feather while inside the clearing.
+    let edge=clearing ? 1-MathUtils.smoothstep(Math.hypot(p.x-clearing.center.x,p.z-clearing.center.z),
+      clearing.radius-1.7,clearing.radius-1) : 1;
+    // Never widen the player/lens cut for a waiting rig. Veto the whole
+    // fringe, including any weapon or trailing scarf, not just the torso.
+    for(let i=0;edge && i<actors.length;i++) {
+      const a=actors[i];
+      if(a.kind==='player' || a.hp<=0 || a.presence===0 || a.awareness==='alert') continue;
+      edge=Math.min(edge,MathUtils.smoothstep((a.pos.x-p.x)**2+(a.pos.z-p.z)**2,40**2,42**2));
+    }
+    this.hedgeFeather.value=edge;
+  }
+  bindHedge(material:Material) {
+    material.defines={...material.defines,INK_HEDGE:1};
+    this.bind(material,BRUSH.far,false,true);
+  }
+
   bindTree(material: Material, far = forestReach, scrub = false) {
     material.defines = { ...material.defines, INK_TREE_DOOR: 1 };
     this.bind(material,far,false,scrub);
@@ -430,6 +475,13 @@ export class FoliageFade {
           float blend=smoothstep(${BRUSH.start}.,${BRUSH.end}.,length(groveDelta));
           float span=brushDetail.w>.5 ? 1.-blend : brushDetail.w<-.5 ? mix(.07,1.,blend) : 1.;
           transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x);`);
+        if(!depth && material.defines?.INK_HEDGE) {
+          shader.uniforms.groveChest=this.chest;
+          shader.uniforms.hedgeFeather=this.hedgeFeather;
+          shader.fragmentShader=hedgeSight+'\n'+shader.fragmentShader.replace(shaderMain,`$&
+            if(groveChest.w>0. && hedgeCoverage(-vViewPosition*mat3(viewMatrix))<groveThreshold()) discard;`);
+          return;
+        }
         // Tall maple scrub uses the same folded geometry, but its colour
         // still needs the sight opening. Never cut its shadow or fold twice.
         if(depth || !material.defines?.INK_TREE_DOOR) return;

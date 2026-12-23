@@ -523,7 +523,10 @@ export class Grove {
       // A tall maple shrub is a low crown. Keep the pressure bend and
       // shared brush shadow, but don't charge every fern for its sight fade.
       const scrub=stand.kind==='scrub';
-      const materialKey = `${scrub?'scrub':key}:${stand.farRadius}`;
+      // Maze hedges need a sight opening in both colour tiers, not on
+      // the ferns sharing their ground pressure and shadow material.
+      const hedge=!!this.hiddenClearing && stand.kind==='bush';
+      const materialKey = `${hedge?'hedge':scrub?'scrub':key}:${stand.farRadius}`;
       if (!materials.has(materialKey)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(key==='bamboo') {
@@ -547,7 +550,8 @@ export class Grove {
         }
         material.alphaTest = .15;
         material.shadowSide = T.DoubleSide;
-        if(scrub||key==='green'||key==='blossom'||key==='needles'||key==='bamboo') this.fade.bindTree(material,stand.farRadius,scrub);
+        if(hedge) this.fade.bindHedge(material);
+        else if(scrub||key==='green'||key==='blossom'||key==='needles'||key==='bamboo') this.fade.bindTree(material,stand.farRadius,scrub);
         else this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }
@@ -647,7 +651,9 @@ export class Grove {
       }
       if(chest.w) {
         const clearing=this.hiddenClearing;
-        this.fade.cherries.update(eye,chest,this.fade.screens,clearing && this.frustum.intersectsSphere(clearing) ? clearing : undefined);
+        const visible=clearing && this.frustum.intersectsSphere(clearing) ? clearing : undefined;
+        this.fade.cherries.update(eye,chest,this.fade.screens,visible);
+        if(clearing) this.fade.updateHedge(actors,visible);
       }
       if(reuse) return false;
     } else if (!moved && !bending) return false;
