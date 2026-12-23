@@ -514,6 +514,18 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             if(k==60.) col=mix(deep,silk,fold);
             if(k==61.) col=mix(silk,trim,fold);
             if(k==62.) col=mix(deep*.48,silk,.63*fold);
+            if(k==90.) {
+              // Four-sided staff blade: worn gilt on the two outer ridges.
+              float ridge=abs(fract(st.x*2.+.5)-.5);
+              float gilt=1.-smoothstep(.028,.068,ridge+.09*fibre+.05*grain);
+              vec3 iron=vec3(.063,.059,.082)+vec3(.21,.202,.23)*fold+.14*fibre;
+              vec3 metal=mix(iron,vec3(.71,.51,.24)+.19*fibre,gilt);
+              float core=1.-smoothstep(.28,1.,length((rest.xy-vec2(.03,.62))/vec2(.043,.169))+.12*fibre);
+              vec3 violet=mix(vec3(.53,.19,1.),vec3(1.,.975,1.),core*smoothstep(.42,1.,charge));
+              float heat=smoothstep(.0,.82,charge)*smoothstep(.41,.54,rest.y);
+              finishInk(mix(metal,violet,heat));
+              return;
+            }
             if(k==63.) {
               vec3 wood=mix(vec3(.14,.075,.066),vec3(.54,.34,.20),fold);
               vec3 violet=mix(vec3(.15,.04,.61),vec3(.63,.31,1.),1.-smoothstep(.04,.65,grazing));

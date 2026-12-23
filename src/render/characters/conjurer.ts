@@ -353,9 +353,9 @@ export function conjurer(b: Brush) {
 }
 
 function oathStaff(b: Brush) {
-  // The old crook's pigment already takes violet light at the tip.
-  // Keep the bands in antique gold; only the blade inlay flashes at full charge.
-  const ink = 0, gilt = 2, iron = 12, antique = 21, ember = wood;
+  // Keep the bands and inlay in antique gold. Only the iron inside the
+  // three prongs takes the violet light around the flame socket.
+  const ink = 0, iron = 12, antique = 21, ember = 90;
   b.joint = 'bow';
   // The grips slide along local Y. Keep the lower span straight and the
   // iron shoe at -1.13, the same ground stop used by the planted wrist.
@@ -380,9 +380,9 @@ function oathStaff(b: Brush) {
     [0.03, 0.633, -0.092, 0.043, 0.019], [0.03, 0.704, -0.082, 0.053, 0.023],
     [0.03, 0.828, -0.047, 0.001],
   ], 4, 0.005);
-  b.loft(gilt, [
-    [0.03, 0.652, -0.072, 0.002], [0.03, 0.704, -0.061, 0.026, 0.008],
-    [0.03, 0.812, -0.048, 0.001],
+  b.loft(antique, [
+    [0.03, 0.674, -0.065, 0.002], [0.03, 0.704, -0.059, 0.015, 0.006],
+    [0.03, 0.761, -0.055, 0.001],
   ], 4, 0);
   for (const s of [-1, 1]) {
     b.loft(ink, [
