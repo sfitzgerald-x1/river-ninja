@@ -11,6 +11,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { assassinationGeometry, canSee, findAssassinationTarget, stealthOf } from '../shared/perception';
 import { NINJA, STEALTH } from '../shared/tuning';
 import { PHANTOM_AI } from './phantom';
+import { buildJourney } from '../../world/ascent/journey';
 import { alertOn, at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -744,6 +745,18 @@ describe('a white ninja who lies in wait looks and listens', () => {
     };
     console.log(`[notice] t. cues: no such place ${rows.none}, an ordinary checkpoint ${rows.plain}; near / far / near and hit: shrine ${rows.shrine.join(' ')}, a boss's exit ${rows.exit.join(' ')}`);
     expect(rows).toEqual({ none: 1, shrine: [0, 1, 1], exit: [0, 1, 1], plain: 1 });
+  }, T);
+
+  // u. Row t's other side (the Mechanics Lead): whoever notices nobody there could be walked up to and killed. A group moved this near to
+  //    a shrine or a boss's exit turns this red: then it must stand by there instead (row p), not be blind.
+  it('u. on the built journey no waiting white has its post within reach of a shrine\'s or a boss\'s exit\'s ground', () => {
+    const l = buildJourney(1), rest = l.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
+    const posts = l.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush && !e.ambush.leash && !e.ambush.unseen).map((e) => ({ id: e.id, beyond: Math.min(...rest.map((c) => distXZ(c.pos, e.pos) - (c.shrine ? PHANTOM_AI.noticeShrine : PHANTOM_AI.noticeBossExit))) }));
+    const nearest = posts.reduce((x, y) => (y.beyond < x.beyond ? y : x));
+    console.log(`[notice] u. ${posts.length} waiting whites, ${rest.length} places to rest or come out; the nearest post, #${nearest.id}, lies ${nearest.beyond.toFixed(1)} m beyond their ground`);
+    expect(posts.length).toBeGreaterThanOrEqual(12);
+    expect(rest.some((c) => c.shrine) && rest.some((c) => c.bossExit !== undefined)).toBe(true);
+    expect(posts.filter((x) => x.beyond < PHANTOM_AI.ambushFound + 0.5)).toEqual([]);
   }, T);
 
   // j. Pins the numbers; it shows nothing about what is done with them.
