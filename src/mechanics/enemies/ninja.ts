@@ -3803,6 +3803,11 @@ export class NinjaActor implements EnemyActor {
     // (one that rests between two cuts out there asks for no place, and has none; without a limit only one who stands by is kept off)
     this.mayClose = (near === undefined || d < near + TURN.clear || (!this.unreachable && this.meleeRearm <= 0)) && t.mayPress(this.id, ctx.time, d);
   }
+  /** Its battle has no ground and falls asleep (enemies/battle.ts): an open warning is over at once, and the turn free. A strike, or a shuriken in the air, still lands. */
+  callOff(ctx: SimContext): void {
+    if (this.action === 'windup' || this.action === 'throwWindup') this.interruptAction();
+    this.settleTurn(ctx);
+  }
   /** Its turn is over when it no longer winds up or strikes and none of its shurikens can still reach him. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;

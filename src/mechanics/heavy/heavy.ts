@@ -2486,6 +2486,13 @@ export class HeavyActor implements EnemyActor {
     this.attack = null;
     this.stopLunge();
   }
+  /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning and a riposte he is owed are over at once, and the turn is
+   *  free. A strike that has begun still lands. */
+  callOff(ctx: SimContext): void {
+    this.clearRiposte();
+    if (this.action === 'windup') this.abortAttack();
+    this.settleTurn(ctx);
+  }
   /** An attack cut short (stagger, death, poise break, player lost): its slot and token go back, the body stops. */
   private abortAttack(): void {
     if (this.attack && (this.action === 'windup' || this.action === 'active')) this.squad?.cancelSlash(this.id);

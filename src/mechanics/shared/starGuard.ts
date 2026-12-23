@@ -125,6 +125,9 @@ export function evadesStar(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): 
   return how.kind;
 }
 
+/** deliverHit tells him of a star of the player's that was turned, by whichever rule, once: is it time to tell the player to use his sword? */
+export const starWasted = (ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): boolean => isHisStar(ctx, hit) && !!him.starWasted?.();
+
 /** deliverHit tells after a hit he took and survived. */
 export function struckUnderStarRule(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): void {
   const g = him.starGuard;
