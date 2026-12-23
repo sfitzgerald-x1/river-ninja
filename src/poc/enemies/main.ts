@@ -5,58 +5,93 @@
 // its own squads. F1 debug layer (cones, noise ring, labels, slots, tokens, PURSUIT routes with their link kinds).
 // URL options (screenshots): ?level=ascent · ?spot=0..n start at a teleport spot · ?alert=<groupId> alert a group at load ·
 // ?view=high raise the camera · ?view=cliff side camera on the cliff face ·
+// ?mode=garden&act=1..4 THE GARDEN BATTLE from that act on (acts, companies, entrances: mechanics/enemies/battle.ts) ·
 // ?view=wall camera on the fort wall-walk · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { Battle, CharacterView, EnemySpawn, GameEvents, Level } from '../../core/contract';
+import type { Battle, CharacterView, EnemySpawn, GameEvents, Level, NinjaClass, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../../mechanics/combat';
+import { createArcher } from '../../mechanics/archer';
+import { createBandit, createLieutenant } from '../../mechanics/bandit';
 import { createBerserker } from '../../mechanics/berserker';
+import { createPhantom } from '../../mechanics/phantom';
 import { createPlayer } from '../../mechanics/player';
-import { buildHudView } from '../../mechanics/shared/enemy';
+import { buildHudView, byClass, spawnEnemies, type EnemyActor } from '../../mechanics/shared/enemy';
+import { createSorcerer } from '../../mechanics/sorcerer';
+import { createWanderer } from '../../mechanics/wanderer';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 import { emptyInput, Input } from '../../core/input';
 import { Loop } from '../../core/loop';
-import { box3, forwardFromYaw, lerp, type Vec3 } from '../../core/math';
+import { box3, distXZ, forwardFromYaw, lerp, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { buildAscent } from '../../world';
 import { createStage } from '../../core/three';
 import { createNinja, isNinja, NinjaActor, prepareNav, squadsOf } from '../../mechanics/enemies';
-import { Battles } from '../../mechanics/enemies/battle';
-import { spawnEnemies } from '../../mechanics/shared/enemy';
+import { Battles, GARDEN, warpPost, type BattleStep, type GardenAct, type Member } from '../../mechanics/enemies/battle';
 import { parseSpot, renderableViews } from './views';
 
 const params = new URLSearchParams(location.search);
 const stage = createStage();
 const gardenMode = params.get('mode') === 'garden';
-const gardenAct = Number(params.get('act') ?? '1');
+/** The act it starts with, 1 to 4 (?act=); those before it are left out. */
+const gardenAct = Math.min(4, Math.max(1, Math.floor(Number(params.get('act') ?? '1')) || 1));
 const ascent = !gardenMode && params.get('level') === 'ascent';
 const GARDEN_GROUP = 92;
-const GARDEN_W1 = [9210, 9211, 9212, 9213, 9214, 9215];
-const GARDEN_W2 = [9220, 9221, 9222, 9223, 9224, 9225];
-const GARDEN_K2 = 9202;
-const GARDEN_K3 = 9203;
 const GARDEN_WALL_H = 11;
+const GARDEN_TOWER_H = 14;
+const GARDEN_K2 = 9202, GARDEN_K3 = 9203, GARDEN_K4 = 9204, GARDEN_CASTER = 9236;
+const GARDEN_ARCHERS = [9205, 9206, 9207];
+const GARDEN_TITLES = ['Act 1 (the walls)', 'Act 2 (the Berserker)', 'Act 3 (the Ronin)', 'Act 4 (the Sorceress)'];
+const run = (from: number, n: number): number[] => Array.from({ length: n }, (_, i) => from + i);
+/** Who comes with each act: down the walls, and by the gate or by a warp. (Act 4's three wisps are not here yet: Brief D.) */
+const GARDEN_WALL: readonly number[][] = [run(9210, GARDEN.act1WaveSize), [], run(9230, GARDEN.act3.reds + GARDEN.act3.whites), run(9240, GARDEN.act4.whites + GARDEN.act4.reds)];
+const GARDEN_ACTS: readonly GardenAct[] = [
+  {},
+  { keeper: GARDEN_K2, company: run(9220, GARDEN.act2.bandits + GARDEN.act2.lieutenants + GARDEN.act2.archers) },
+  { keeper: GARDEN_K3, company: [GARDEN_CASTER], caster: GARDEN_CASTER },
+  { keeper: GARDEN_K4 },
+];
+const GARDEN_CLASS = new Map<number, NinjaClass>([
+  ...run(9220, 4).map((id): [number, NinjaClass] => [id, 'bandit']), [9224, 'lieutenant'], [9225, 'archer'], [9226, 'archer'],
+  [9234, 'phantom'], [9235, 'phantom'], [GARDEN_CASTER, 'sorcerer'], [9240, 'phantom'], [9241, 'phantom'],
+]);
+/** Where the act's sorcerer may warp in: the corners of the floor and the foot of the wall. */
+const GARDEN_WARPS: readonly Vec3[] = [[0, 16], [-14, 15], [14, 15], [-17, -14], [17, -14], [0, -15]].map(([x, z]) => ({ x, y: 0, z }));
 function makeGardenLevel(): Level {
+  const acts = GARDEN_ACTS.slice(gardenAct - 1);
   const battle: Battle = {
     groupId: GARDEN_GROUP,
     gap: 0.4,
-    ground: [box3(-22, 0, -18, 22, 0, 22)],
-    keeps: true,
-    acts: gardenAct >= 2 ? [{ keeper: GARDEN_K2 }, { keeper: GARDEN_K3 }] : [{}, { keeper: GARDEN_K2 }, { keeper: GARDEN_K3 }],
-    waves: gardenAct >= 2 ? [{ ids: GARDEN_W2 }] : [{ ids: GARDEN_W1 }, { ids: GARDEN_W2 }],
+    // (the floor ends 1.5 m before the wall, so whoever stands on the wall is not down yet; the three towers belong to it)
+    ground: [box3(-22, 0, -18, 22, 0, 18.5), box3(-26, 0, 6, -22, 0, 10), box3(22, 0, 6, 26, 0, 10), box3(-3, 0, 18.5, 3, 0, 23)],
+    pressing: { max: GARDEN.maxPressing, within: GARDEN.pressWithin },
+    lanes: { far: [...GARDEN_ARCHERS, 9225, 9226, GARDEN_CASTER, GARDEN_K4] },
+    acts: [...acts],
+    waves: GARDEN_WALL.slice(gardenAct - 1).map((ids) => ({ ids: [...ids] })),
   };
+  const member = (id: number, cls: NinjaClass, x: number, y: number, z: number, yaw = Math.PI): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: { x, y, z }, yaw, groupId: GARDEN_GROUP });
+  const keepers = [
+    member(GARDEN_K2, 'berserker', -10, 0, 14),
+    member(GARDEN_K3, 'wanderer', 10, 0, 14),
+    member(GARDEN_K4, 'sorcerer', 0, GARDEN_TOWER_H, 21.5),
+  ].filter((s) => acts.some((a) => a.keeper === s.id));
   return {
     name: 'Garden Battle POC',
     bounds: box3(-45, -5, -45, 45, 35, 45),
-    terrain: terrainFromFn(-45, -45, 45, 45, 2, () => 0),
-    solids: [{ id: 1, box: box3(-20, 0, 20, 20, GARDEN_WALL_H, 21.5), material: 'stone' }],
+    terrain: terrainFromFn(-45, -45, 1, 91, 91, () => 0),
+    solids: [
+      { id: 1, box: box3(-20, 0, 20, 20, GARDEN_WALL_H, 21.5), material: 'stone' },
+      { id: 2, box: box3(-26, 0, 6, -22, 8, 10), material: 'stone' },
+      { id: 3, box: box3(22, 0, 6, 26, 8, 10), material: 'stone' },
+      { id: 4, box: box3(-3, 0, 20, 3, GARDEN_TOWER_H, 23), material: 'stone' },
+    ],
     zones: [],
     rivers: [],
     decor: [],
@@ -68,8 +103,10 @@ function makeGardenLevel(): Level {
       player: { x: 0, y: 0, z: -2 },
       playerYaw: 0,
       enemies: [
-        { id: GARDEN_K2, kind: 'ninja', class: 'berserker', pos: { x: -10, y: 0, z: 14 }, yaw: Math.PI, groupId: GARDEN_GROUP },
-        { id: GARDEN_K3, kind: 'ninja', pos: { x: 10, y: 0, z: 14 }, yaw: Math.PI, groupId: GARDEN_GROUP },
+        ...keepers,
+        member(GARDEN_ARCHERS[0], 'archer', -23, 8, 8, Math.PI / 2),
+        member(GARDEN_ARCHERS[1], 'archer', 23, 8, 8, -Math.PI / 2),
+        member(GARDEN_ARCHERS[2], 'archer', 2, GARDEN_TOWER_H, 20.6),
       ],
     },
   };
@@ -117,7 +154,7 @@ const RANGE_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'Crate stack top (3 m + 2 m: they hop, grab and follow)', pos: { x: 10.55, y: 5, z: 28.55 }, yaw: Math.PI },
 ];
 const GARDEN_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
-  { name: gardenAct >= 2 ? 'Garden Battle — Act 2 (Berserker)' : 'Garden Battle — Act 1 (Waves)', pos: { x: 0, y: 0, z: -2 }, yaw: 0 },
+  { name: `Garden Battle — ${GARDEN_TITLES[gardenAct - 1]}`, pos: { x: 0, y: 0, z: -2 }, yaw: 0 },
 ];
 const SPOTS = gardenMode ? GARDEN_SPOTS : ascent ? ascentSpots() : RANGE_SPOTS;
 
@@ -132,23 +169,137 @@ if (gardenMode) {
   kit.combat.grantAbility('phase');
 }
 sim.add(player); // player first: enemies see this step's player state
-spawnEnemies(level, { ninja: (s, l, d) => (s.class === 'berserker' ? createBerserker(s, l, d) : createNinja(s, l, d)) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+const ninjaOf = byClass({ blade: createNinja, archer: createArcher, phantom: createPhantom, wanderer: createWanderer, sorcerer: createSorcerer, berserker: createBerserker, bandit: createBandit, lieutenant: createLieutenant });
+spawnEnemies(level, { ninja: ninjaOf }, { shuriken: kit.shuriken }, (a) => sim.add(a));
 const ninjas: NinjaActor[] = sim.actors.filter(isNinja);
 const gardenBattles = gardenMode ? new Battles(level) : null;
 let gardenStarted = false;
 let gardenDeadT = 0;
-/** Wall-top standers for the garden POC: visible on the 11 m wall before descending 2 at a time onto the floor. */
-const wallStanders = new Map<number, { ninja: NinjaActor; floor: Vec3; descending: boolean; t: number }>();
-if (gardenMode) {
-  const waveIds = gardenAct >= 2 ? GARDEN_W2 : [...GARDEN_W1, ...GARDEN_W2];
-  waveIds.forEach((id, i) => {
-    const x = -12.5 + (i % 6) * 5;
-    const n = new NinjaActor({ id, kind: 'ninja', pos: { x, y: GARDEN_WALL_H, z: 20.5 }, yaw: Math.PI, groupId: GARDEN_GROUP }, { shuriken: kit.shuriken }, level);
-    sim.add(n);
-    ninjas.push(n);
-    wallStanders.set(id, { ninja: n, floor: { x, y: 0, z: 17.5 }, descending: false, t: 0 });
+// WHAT THE GAME DOES WITH A STEP OF THE GARDEN: it brings people in, shows a keeper's entrance and lets a broken company go.
+/** On the wall, in plain view, until their pair is called (`t` null); then down its face in GARDEN_DROP s. */
+const GARDEN_DROP = 1.8;
+const wallStanders = new Map<number, { a: EnemyActor; x: number; t: number | null }>();
+/** Who leaves: up and over the wall, or out by the gate, and is gone. */
+const GARDEN_LEAVE = 1.6;
+const leavers = new Map<number, { a: EnemyActor; from: Vec3; to: Vec3; t: number }>();
+/** The sorcerer who has been called and looks for a post (s since then); the keeper whose entrance is shown. */
+let warping: { id: number; t: number } | null = null;
+let entering: { a: Member; from: Vec3; to: Vec3; own: boolean; t: number; secs: number } | null = null;
+let actShown = gardenAct;
+const stoodOnWall = new Set<number>();
+const gardenTag = document.createElement('div');
+function tagText(state = ''): void {
+  gardenTag.textContent = `Garden Battle · ${GARDEN_TITLES[actShown - 1]}${state && ` · ${state}`} — ${gardenStarted ? '' : 'step forward to begin · '}N restart · H help · F1 debug`;
+}
+function gardenSpawn(id: number, pos: Vec3): EnemyActor {
+  const a = ninjaOf({ id, kind: 'ninja', class: GARDEN_CLASS.get(id) ?? 'blade', pos, yaw: Math.PI, groupId: GARDEN_GROUP }, level, { shuriken: kit.shuriken });
+  sim.add(a);
+  if (isNinja(a)) ninjas.push(a);
+  return a;
+}
+/** An act's people for the walls take their places on top, left and right of the tower. `act` counts from 1. */
+function manWall(act: number): void {
+  if (stoodOnWall.has(act)) return;
+  stoodOnWall.add(act);
+  GARDEN_WALL[act - 1].forEach((id, i) => {
+    const x = (i % 2 ? 1 : -1) * (6 + Math.floor(i / 2) * 5);
+    wallStanders.set(id, { a: gardenSpawn(id, { x, y: GARDEN_WALL_H, z: 20.5 }), x, t: null });
   });
 }
+function gardenRemove(ctx: SimContext, a: EnemyActor): void {
+  (a as EnemyActor & { retire?(c: SimContext): void }).retire?.(ctx);
+  sim.actors = sim.actors.filter((q) => q !== a);
+  const i = ninjas.findIndex((n) => n.id === a.id);
+  if (i >= 0) ninjas.splice(i, 1);
+}
+const place = (a: { pos: Vec3; vel: Vec3 }, x: number, y: number, z: number): void => {
+  Object.assign(a.pos, { x, y, z });
+  Object.assign(a.vel, { x: 0, y: 0, z: 0 });
+};
+/** After each step of the sim: whoever is on the wall, on his way down or out, or entering is where he should be. */
+function gardenMoves(ctx: SimContext): void {
+  for (const [id, st] of wallStanders) {
+    if (st.a.hp() <= 0) {
+      wallStanders.delete(id);
+      continue;
+    }
+    if (st.t !== null) st.t += ctx.dt;
+    const u = Math.min(1, (st.t ?? 0) / GARDEN_DROP);
+    // (off the edge first, then down before the face, and onto the floor with the last step)
+    const z = u < 0.2 ? lerp(20.5, 19, u / 0.2) : u > 0.9 ? lerp(19, 17.5, (u - 0.9) / 0.1) : 19;
+    place(st.a, st.x, GARDEN_WALL_H * (1 - Math.max(0, (u - 0.2) / 0.8) ** 2), z);
+    if (u >= 1) wallStanders.delete(id);
+  }
+  for (const [id, l] of leavers) {
+    l.t += ctx.dt;
+    const u = Math.min(1, l.t / GARDEN_LEAVE);
+    place(l.a, lerp(l.from.x, l.to.x, u), lerp(l.from.y, l.to.y, u), lerp(l.from.z, l.to.z, u));
+    if (u < 1) continue;
+    leavers.delete(id);
+    gardenRemove(ctx, l.a);
+  }
+  if (warping) {
+    // (a post far enough off and in his picture; after 3 s without one the farthest will do)
+    warping.t += ctx.dt;
+    const far = (p: Vec3) => distXZ(p, player.pos), post = warpPost(ctx, GARDEN_WARPS) ?? (warping.t > 3 ? [...GARDEN_WARPS].sort((p, q) => far(q) - far(p))[0] : null);
+    if (post) {
+      gardenSpawn(warping.id, { ...post });
+      warping = null;
+    }
+  }
+  if (entering && gardenBattles) {
+    entering.t += ctx.dt;
+    const { a, from, to, own, t, secs } = entering, u = Math.min(1, t / secs);
+    // (a class without an entrance of its own yet is simply brought to his place)
+    if (!own) place(a, lerp(from.x, to.x, u), lerp(from.y, to.y, u * u), lerp(from.z, to.z, Math.min(1, u * 2)));
+    if (u >= 1) {
+      gardenBattles.releaseEntrance(ctx, GARDEN_GROUP);
+      entering = null;
+      tagText();
+    }
+  }
+}
+/** What the battle asks for in this step. */
+function gardenAnswer(ctx: SimContext, out: BattleStep): void {
+  const actOf = (n: number) => n + gardenAct - 1; // (the runner counts from the act this page starts with)
+  for (const e of out.entrance ?? []) {
+    actShown = actOf(e.act);
+    manWall(actShown);
+  }
+  for (const w of out.waves ?? []) {
+    manWall(actOf(w.wave));
+    for (const id of w.ids) {
+      const st = wallStanders.get(id);
+      if (st) st.t = 0;
+    }
+  }
+  for (const c of out.arrivals ?? []) {
+    // (by the gate on the side he is farther from, in two files)
+    const side = player.pos.x > 0 ? -1 : 1;
+    c.ids.filter((id) => id !== c.caster).forEach((id, i) => gardenSpawn(id, { x: side * (20.5 - (i % 2) * 1.6), y: 0, z: -6 + Math.floor(i / 2) * 1.8 }));
+    if (c.caster !== undefined) warping = { id: c.caster, t: 0 };
+  }
+  for (const { ids } of out.breakOff ?? []) for (const id of ids) {
+    if (warping?.id === id) warping = null;
+    wallStanders.delete(id);
+    const a = sim.actors.find((q) => q.id === id) as EnemyActor | undefined;
+    if (!a) continue;
+    const { x, y, z } = a.pos, cls = GARDEN_CLASS.get(id), climbs = GARDEN_WALL.some((w) => w.includes(id));
+    const to = y > 5 ? { x, y, z: z + 1 } : climbs ? { x, y: GARDEN_WALL_H, z: 19.4 } : { x: cls === 'sorcerer' ? x : x < 0 ? -21.5 : 21.5, y, z };
+    leavers.set(id, { a, from: { x, y, z }, to, t: 0 });
+  }
+  for (const e of out.entrance ?? []) {
+    const a = sim.actors.find((q) => q.id === e.keeper) as Member | undefined;
+    if (!a || !gardenBattles) continue;
+    const from = { ...a.pos }, to = e.keeper === GARDEN_K4 ? { x: 0, y: 0, z: 15 } : { ...a.pos };
+    gardenBattles.holdEntrance(ctx, e.groupId);
+    const secs = a.enter?.(ctx, from, to);
+    entering = { a, from, to, own: secs !== undefined, t: 0, secs: Math.max(0.1, secs ?? 1.5) };
+    tagText('enters');
+  }
+  if (out.won.length) tagText('WON');
+}
+if (gardenMode) manWall(gardenAct);
 
 const cam = new ThirdPersonCamera();
 if (params.get('view') === 'high') {
@@ -184,7 +335,8 @@ let ghost = params.get('ghost') === '1';
 let debug = !gardenMode;
 let spot = SPOTS.indexOf(startSpot);
 const stickySneak = params.get('sneak') === '1';
-const applyGhost = () => (sim.player = ghost ? null : player);
+// (the garden sleeps until his first step: nobody there knows of him before)
+const applyGhost = () => (sim.player = ghost || (gardenMode && !gardenStarted) ? null : player);
 applyGhost();
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
@@ -431,14 +583,14 @@ function drawOverlay(ctx: CanvasRenderingContext2D, views: CharacterView[]): voi
   ctx.fillText(`Ninjas ${alive.length}/${ninjas.length} · alert ${alive.filter((n) => n.awareness() === 'alert').length} · pursuing ${alive.filter((n) => n.debug().role === 'climb').length} (in a manoeuvre ${climbing}) · F1`, 20, y0 + 60);
 }
 
-const overlayEl = pocOverlay(gardenMode ? (gardenAct >= 2 ? 'Garden Battle — Act 2 (Berserker)' : 'Garden Battle — Act 1') : 'Enemy Ninjas & Stealth', [
+const overlayEl = pocOverlay(gardenMode ? `Garden Battle — ${GARDEN_TITLES[gardenAct - 1]}` : 'Enemy Ninjas & Stealth', [
   'Real player + real combat on the greybox range. Click the view to capture the mouse (look around); Esc releases it.',
   'W A S D move · Space jump — climbs start by JUMPING onto a wall / crate; jump at a ledge to grab it · Shift: tap to dodge, HOLD to sprint',
   'Sneak: C (toggle) or Ctrl (hold) — sneaking inside the green grass volume hides you (seen only within 2.5 m)',
   'Left click: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · E: shuriken · abilities X / R / F (Berserk / Fire / Phase, once unlocked)',
   'Left click assassinates when the prompt shows (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
   gardenMode
-    ? 'Garden POC: take your first step to trigger the wave · N: restart · H: toggle help · F1: debug · ?mode=garden (Act 1) · ?mode=garden&act=2 (Berserker)'
+    ? 'Garden POC: take your first step to begin · N: restart · H: toggle help · F1: debug · ?mode=garden&act=1..4: start with the walls, the Berserker, the Ronin or the Sorceress; the acts after it follow'
     : ascent
       ? 'G ghost (enemies ignore you) · T teleport: the ascent start → beside its first squads · B ink / greybox characters · ?level=ascent (drop it for the test range)'
       : 'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → behind a guard → crate stack · B ink / greybox · ?level=ascent: the game\'s level',
@@ -448,10 +600,9 @@ const overlayEl = pocOverlay(gardenMode ? (gardenAct >= 2 ? 'Garden Battle — A
 ]);
 if (gardenMode) {
   overlayEl.classList.add('hidden');
-  const tag = document.createElement('div');
-  tag.style.cssText = 'position:fixed;top:10px;right:12px;padding:4px 10px;background:rgba(242,238,228,0.85);color:#151515;font:13px serif;border:1px solid rgba(20,20,20,0.2);z-index:20;pointer-events:none;';
-  tag.textContent = `${gardenAct >= 2 ? 'Garden Battle · Act 2 (Berserker)' : 'Garden Battle · Act 1'} — step forward to begin · N restart · H help · F1 debug`;
-  document.body.appendChild(tag);
+  gardenTag.style.cssText = 'position:fixed;top:10px;right:12px;padding:4px 10px;background:rgba(242,238,228,0.85);color:#151515;font:13px serif;border:1px solid rgba(20,20,20,0.2);z-index:20;pointer-events:none;';
+  tagText();
+  document.body.appendChild(gardenTag);
 }
 
 // ------------------------------------------------------------------ loop
@@ -468,31 +619,21 @@ const loop = new Loop({
     }
     for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
     if (gardenMode) {
-      if (!gardenStarted && (Math.hypot(i.move.x, i.move.y) > 0.1 || Math.hypot(player.pos.x - startSpot.pos.x, player.pos.z - startSpot.pos.z) > 0.2)) gardenStarted = true;
+      if (!gardenStarted && (Math.hypot(i.move.x, i.move.y) > 0.1 || distXZ(player.pos, startSpot.pos) > 0.2)) {
+        gardenStarted = true;
+        applyGhost();
+        tagText();
+      }
       if (!player.alive()) {
         gardenDeadT += dt;
         if (gardenDeadT >= 1.5) location.reload();
       }
-      if (gardenStarted && gardenBattles) {
-        const res = gardenBattles.step(sim.context(i, FIXED_DT));
-        for (const call of res.waves ?? []) {
-          for (const id of call.ids) {
-            const st = wallStanders.get(id);
-            if (st) st.descending = true;
-          }
-        }
-        for (const [id, st] of wallStanders) {
-          if (!st.descending) continue;
-          st.t += FIXED_DT;
-          const u = Math.min(1, st.t / 1.8);
-          st.ninja.pos.x = lerp(st.ninja.pos.x, st.floor.x, u);
-          st.ninja.pos.y = lerp(GARDEN_WALL_H, st.floor.y, u);
-          st.ninja.pos.z = lerp(20.5, st.floor.z, u);
-          if (u >= 1) wallStanders.delete(id);
-        }
-      }
     }
-    sim.step(i, FIXED_DT * scale);
+    const ctx = sim.step(i, FIXED_DT * scale);
+    if (gardenBattles) {
+      gardenMoves(ctx);
+      if (gardenStarted && !ghost) gardenAnswer(ctx, gardenBattles.step(ctx)); // (a ghost is no player: the battle would count him as dead)
+    }
     if (alertAt !== null) {
       const g = Number(alertAt);
       const c = sim.context(i, FIXED_DT);
