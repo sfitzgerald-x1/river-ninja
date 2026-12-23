@@ -473,7 +473,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
  * Check one appear point for a phantom (`self`, may be null) against a player perceived at `perceived`. Returns the
  * first failed check or null; `count` is bumped per check run.
  */
-/** (the hunt) `allowView`: a point in his view is not rejected — the hunt's in-view fallback and its lead (contract). */
+/** `allowView`: a point in his view is not rejected — the hunt's in-view fallback and its lead (contract); a court's blind strike. */
 export interface AppearOptions {
   allowView?: boolean;
   /** (the hunt's LED MARK) the point is placed AT the predicted cut point (`perceived`): the ordinary distance band is
@@ -582,8 +582,11 @@ export function strikeLineAndHeight(ctx: SimContext, feet: Vec3, target: Vec3): 
  * (a hunter holds; any other's first choice stood), its place would leave the frame.
  * `marks` / `onScreen` / `fallbacks` count its strikes' openings by portal, whatever the switch says (reset them freely), and
  * `strikes` holds each assassin's LATEST one, by its id: a hit of his is looked up there. For the bench; nothing reads them.
+ * `courts`, A SECOND SWITCH, OFF BY DEFAULT: the whites with a court of their own (`ambush.leash`) are governed only with both on. They
+ * strike in his picture too, but one of them may arrive out of it, WARNED OF, once the court has struck nobody for long
+ * (PhantomActor.blindStrike, PHANTOM_AI.courtBlindAfter).
  */
-export const WHITE_ARRIVAL = { inView: false, marks: 0, onScreen: 0, fallbacks: 0, strikes: new Map<number, ArrivalRecord>(), kept: { lost: 0, waited: 0, noSpot: 0, leaves: 0 } };
+export const WHITE_ARRIVAL = { inView: false, courts: false, marks: 0, onScreen: 0, fallbacks: 0, strikes: new Map<number, ArrivalRecord>(), kept: { lost: 0, waited: 0, noSpot: 0, leaves: 0 } };
 /** s: WHITE_ARRIVAL: a strike is decided only if any member of its hunt (its group, outside a hunt) sees or hears the player, or did within this */
 export const NOTICED_WITHIN = 1.0;
 /** s: WHITE_ARRIVAL: its place must still be in the frame this much later, he and his camera carried on as they move now (0.25 to read
@@ -722,7 +725,8 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
  * (actor id + a counter) orders equally good candidates. Deterministic.
  */
 export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter, opts?: AppearOptions): AppearSearch {
-  // (a court's white keeps the rules its court was measured with: PhantomActor.arrivesInView)
+  // (PhantomActor.arrivesInView, the rule for THIS strike: a court's blind strike does not ask his picture first, and a court's white
+  // with `courts` off keeps the rules its court was measured with)
   if (((self as { arrivesInView?: boolean } | null)?.arrivesInView ?? WHITE_ARRIVAL.inView) && !opts?.allowView) {
     const v = searchInFrame(ctx, self, player, perceived, accept);
     if (v?.chosen) return v;

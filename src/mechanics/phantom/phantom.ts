@@ -95,6 +95,9 @@ const PURSUE_CFG = new WeakMap<Squad, Vec3[] | null>();
 const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
 /** (WHITE_ARRIVAL: on) when a member of the hunt — of its group, outside one — last saw or heard the player, by the notice rules */
 export const NOTICED_AT = new WeakMap<object, number>();
+/** (WHITE_ARRIVAL.courts) THE COURT's BLIND CLOCK, per group: `t` s since it last began a strike at him, or since it rose (`rose`: its
+ *  latch then), he alive and inside its box; `at`: the step it was last run. */
+const COURT_BLIND = new WeakMap<Squad, { t: number; at: number; rose: number }>();
 
 /** A court white's return to its post (withdrawnMax). `hidden`: where he has no clear line to it (at its post he
  *  could aim at it before it comes: a hit at every return, for nothing). `close`: s in his clear line it then has to close on him on
@@ -183,6 +186,13 @@ export const PHANTOM_AI = {
   placeAsk: 0.5, // s between a court white's searches for a place while it has no strike of its own under way
   exposeMax: 1.0, // s in his clear line, within the last exposeWindow s and since its last place, before a court's white withdraws
   exposeWindow: 6,
+  // (WHITE_ARRIVAL.courts) s of the court's blind clock before ONE of its whites may arrive out of his picture, its warning drawn. The
+  // Mechanics Lead: a strike BEGINS within 15 s. The longest way there, from the step the clock is due:
+  //   3.0  it withdrew on that very step: away for withdrawnMin (its retry interval, fallbackRetry 1.0, runs out inside that)
+  // + 0.8  the cue (ambushNoStrike)
+  // + 3.8  that one place refused as its portal should open: away for withdrawnMin again, and a second cue
+  // = 7.6, and a few steps (the search queue, the step a blind cue waits): 7 + 7.6 + 0.1 = 14.7
+  courtBlindAfter: 7,
   perchPhaseOut: 2.0, // s with no valid strike of any kind against a visible, engaged player before it phases out and holds
   fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
   /** THE HUNT (the contract's `Hunt`): its radii, thresholds and slots (hunt.ts) */
@@ -805,6 +815,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.appearAt = at;
     this.perchReturn = true; // (its mark blocked before it turns physical: back out of sight, never an unmarked body)
     this.returnPlain = true;
+    // (as its view said while it lay in wait; or not at its post but beside it, out of his picture)
+    this.blindRise = this.courtSees && !(this.postSeen && !!p && arrivalRank(ctx, p, at) !== null);
+    if (this.blindRise && this.postSeen) return void (this.seqT = PHANTOM.unseenTime); // (its view said "seen": it opens on the next step)
     this.startTell(ctx, p ? { ...p.pos } : null);
   }
   /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). */
@@ -1227,6 +1240,8 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  wins its step over a later failure that step, as a found point does (the Lead's (d)). */
   private noteStrike(ctx: SimContext): void {
     if (this.courtBox) (this.hasPlace(), (this.closeLeft = 0));
+    const blind = this.squad ? COURT_BLIND.get(this.squad) : undefined;
+    if (blind) blind.t = 0; // (WHITE_ARRIVAL.courts: a strike of the group has begun)
     if (!this.pursuingNow || !this.squad) return;
     PURSUE_NOGROUND.delete(this.squad);
     PURSUE_FOUND_AT.set(this.squad, ctx.time);
@@ -1667,6 +1682,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.updatePursuit(ctx);
     if (this.ambush && this.squad.ambushAt !== null) this.leashGroup(ctx);
     this.updatePursuit(ctx);
+    if (this.courtSees) {
+      this.courtBlind(ctx);
+      if (this.unseenNow) this.postSeen = !!ctx.player?.alive() && arrivalStays(ctx, ctx.player, this.post);
+    }
     // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
     this.ensureAmbushListeners(ctx);
     if (this.hunter ? this.hRole === 'asleep' : this.ambush && this.ambushTick(ctx)) {
@@ -1774,13 +1793,71 @@ export class PhantomActor implements EnemyActor, Hunter {
   private noticed(ctx: SimContext): boolean {
     return ctx.time - (NOTICED_AT.get(this.noticeKey()) ?? -Infinity) <= NOTICED_WITHIN + 1e-9;
   }
-  /** (WHITE_ARRIVAL) does the switch govern this one? The whites (spawned with `ambush`): hunters and the ambushers of the roads. NOT a
-   *  white with a court of its own (`ambush.leash`): its place, its return and its clocks stay as its court was measured (the Mechanics
-   *  Lead, 2026-12-22). And no ordinary phantom, whose marks are drawn: the Hollow Ronin's escorts, a squad's own.
+  /** (WHITE_ARRIVAL) THE CLASS RULE: do the switches govern this one? The whites (spawned with `ambush`): hunters and the ambushers of the
+   *  roads; a white with a court of its own (`ambush.leash`) only with `courts` on too — off, its place, its return and its clocks stay
+   *  as its court was measured (the Mechanics Lead, 2026-12-22). And no ordinary phantom, whose marks are drawn: the Hollow Ronin's
+   *  escorts, a squad's own.
    *  LATER (the user, 2026-12-22: no attack warning is painted on the ground, for every enemy): the day an ordinary phantom's arrival mark
    *  goes, it needs this too, for the reason the whites do. Its own change, with the Hollow Ronin's fight measured again. */
+  private get governed(): boolean {
+    return WHITE_ARRIVAL.inView && !!this.ambush && (!this.ambush.leash || WHITE_ARRIVAL.courts);
+  }
+  /** (WHITE_ARRIVAL) THE STRIKE's RULE: this strike must open in his picture, and only then may its warnings go undrawn (view). */
   get arrivesInView(): boolean {
-    return WHITE_ARRIVAL.inView && !!this.ambush && !this.ambush.leash;
+    return this.governed && !this.blindStrike && !this.blindRise && !(this.unseenNow && !this.postSeen);
+  }
+  /** (WHITE_ARRIVAL.courts; the Mechanics Lead) A RISING FOLLOWS THE SAME RULE, though it strikes nobody: silent only where he sees it. The
+   *  group's first rising opens in the step that wakes it, so one that lies in wait unseen says beforehand, every step, whether he sees
+   *  its post (`postSeen`, with arrivalStays' margin); `blindRise`: its rising or its return on foot is out of his picture, to its end. */
+  private postSeen = false;
+  private blindRise = false;
+  /** (WHITE_ARRIVAL.courts) governed, and a court's. */
+  private get courtSees(): boolean {
+    return !!this.courtBox && this.governed;
+  }
+  /** (WHITE_ARRIVAL.courts) THIS STRIKE MAY OPEN OUT OF HIS PICTURE, so it is warned of. The drawing reads `arrivesInView` in the view of
+   *  the step before, so it is set at least one whole step before the strike's first warning (its cue, its portal, its tell) and stays
+   *  until the strike is over: recovered, called off, withdrawn, dead, hidden again. A court's whites only; one of them at a time. */
+  private blindStrike = false;
+  /** (placeSearch) its last place was chosen without asking his picture */
+  private placedBlind = false;
+  /** when a blind strike on foot was announced to the view (it lapses if the strike does not follow: courtBlind) */
+  private blindAt = -Infinity;
+  /** its blind return is chosen, its cue plays on the next step (blindStrike: the view first) */
+  private cueOwed = false;
+  /** (tests) the blind clock of its group, s */
+  get blindClock(): number {
+    return (this.squad && COURT_BLIND.get(this.squad)?.t) ?? 0;
+  }
+  /** (WHITE_ARRIVAL.courts) each step: a blind strike on foot that never began lapses; the group's blind clock runs, once a step. */
+  private courtBlind(ctx: SimContext): void {
+    if (this.blindStrike && this.seq === 'none' && ctx.time > this.blindAt + 0.25) this.blindStrike = false;
+    const sq = this.squad!;
+    if (sq.ambushAt === null) return void COURT_BLIND.delete(sq);
+    let c = COURT_BLIND.get(sq);
+    if (!c || c.rose !== sq.ambushAt) COURT_BLIND.set(sq, (c = { t: 0, at: ctx.time, rose: sq.ambushAt }));
+    if (c.at === ctx.time) return;
+    c.at = ctx.time;
+    if (ctx.player && ctx.player.alive() && this.nearHome(ctx.player.pos)) c.t += ctx.dt;
+  }
+  /** (WHITE_ARRIVAL.courts) may it choose a place out of his picture now: the group's clock is due, and no mate has a blind strike. */
+  private blindDue(ctx: SimContext): boolean {
+    const c = this.courtSees && this.squad ? COURT_BLIND.get(this.squad) : undefined;
+    return !!c && c.t >= PHANTOM_AI.courtBlindAfter - 1e-9 && !this.livingMembers(ctx).some((m) => m !== this && m.blindStrike);
+  }
+  /** The search for a strike's place. Any other than a governed court's white: the ordinary one, as ever. That one: a place in his picture
+   *  or none; `blind`: any place at all, but still one in his picture first (unless he has already turned away from one: `refused`).
+   *  `placedBlind` says which it was. */
+  private placeSearch(ctx: SimContext, p: Actor, target: Vec3, seed: number, accept: AppearFilter, blind: boolean): AppearSearch {
+    if (!this.courtSees) return searchAppearPoint(ctx, this, p, target, seed, accept);
+    this.placedBlind = false;
+    if (blind) {
+      const v = this.refused === 0 && !this.blindStrike ? searchInFrame(ctx, this, p, target, accept) : null;
+      if (v?.chosen) return v;
+      this.placedBlind = true;
+      return searchAppearPoint(ctx, this, p, target, seed, accept, { allowView: true });
+    }
+    return searchInFrame(ctx, this, p, target, accept) ?? { perceived: { ...target }, view: playerView(p), candidates: [], chosen: null, checks: 0 };
   }
   /** (WHITE_ARRIVAL) so it was when its strike was decided: as it vanished for it, or as its hold chose its return. */
   private strikeNoticed = false;
@@ -2163,13 +2240,15 @@ export class PhantomActor implements EnemyActor, Hunter {
       const lead = this.pursuingNow ? this.leadPoint(ctx, p) : null;
       let search = this.hunter ? this.huntSearch(ctx, p, target, PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM.appearTell + PHANTOM.leapTime) : lead ? searchAppearPoint(ctx, this, p, lead, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
       if (lead && search?.chosen) PURSUE_LED.add(this.squad!);
-      if (!search?.chosen && !this.hunter) search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
+      const blind = this.blindStrike || this.blindDue(ctx);
+      if (!search?.chosen && !this.hunter) search = this.placeSearch(ctx, p, target, this.id * 1000 + this.searchCount++, this.appearFilter(), blind);
       search ??= searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
       this.noteSearch(ctx, !!search.chosen);
       this.lastSearch = search;
       if (search.chosen) {
         this.tries = 0;
         this.fallback = false;
+        this.blindStrike = blind && this.placedBlind; // (its vanish comes long before its portal)
         this.releaseMelee(); // a teleport never holds a melee token
         this.startVanish(ctx, search.chosen.pos);
         return;
@@ -2293,9 +2372,17 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.blind.length = 0;
       return false;
     }
+    // (WHITE_ARRIVAL.courts: the blind clock is due and it has lost him, no mate withdrawn who would come: its whole search first would
+    // make the strike late. It withdraws now and comes back as any withdrawn white does. He is hidden: searched for as ever)
+    const lost = this.aware !== 'alert' || (!this.seen && !this.heard && this.sinceSeen > NINJA.trackGrace);
+    if (lost && this.react === 'none' && this.blindDue(ctx) && !stealthOf(p).hidden && !this.livingMembers(ctx).some((m) => m !== this && m.withdrawn())) {
+      this.withdrawSearching(ctx);
+      return true;
+    }
     if (ctx.time >= this.placeAskAt - 1e-9 && takeSearch(ctx, this.id)) {
       this.placeAskAt = ctx.time + PHANTOM_AI.placeAsk;
-      if (searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + 900_000 + this.probes++, this.appearFilter()).chosen) this.hasPlace();
+      // (the question its strike would ask: a place in his picture counts, one behind his camera only once the blind clock is due)
+      if (this.placeSearch(ctx, p, { ...p.pos }, this.id * 1000 + 900_000 + this.probes++, this.appearFilter(), this.blindStrike || this.blindDue(ctx)).chosen) this.hasPlace();
       else this.noPlace++;
     }
     const inLine = this.alive() && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds());
@@ -2385,10 +2472,12 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.nextTry > 0 || !this.lockFree() || !this.startGapOk(ctx) || !takeSearch(ctx, this.id)) return;
     this.claimStrikeWindow(ctx);
     this.searches++;
-    const search = searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + this.searchCount++, this.appearFilter());
+    const blind = this.blindStrike || this.blindDue(ctx);
+    const search = this.placeSearch(ctx, p, { ...p.pos }, this.id * 1000 + this.searchCount++, this.appearFilter(), blind);
     this.noteSearch(ctx, !!search.chosen);
     this.lastSearch = search;
     if (search.chosen) {
+      this.blindStrike = blind && this.placedBlind;
       this.holding = false;
       this.tries = 0;
       this.fallback = false;
@@ -2471,8 +2560,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   /** (no free kills) a return that cannot be made as chosen (no slot, its strike or its spot gone): back to holding —
-   *  never an unmarked restore. */
-  private backToHold(ctx: SimContext): void {
+   *  never an unmarked restore. `again`: he only turned away from its place (WHITE_ARRIVAL.courts): withdrawnMin does not start afresh. */
+  private backToHold(ctx: SimContext, again = false): void {
     this.squad?.cancelSlash(this.id);
     if (this.perchReturn && !this.returnPlain) this.refused++;
     if (this.courtBox && this.perchReturn) this.emptyCues++;
@@ -2483,7 +2572,14 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.appearAt = null;
     this.seqT = PHANTOM.unseenTime;
     this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
-    this.withdrawnAt = ctx.time;
+    if (!again) this.withdrawnAt = ctx.time;
+    this.blindStrike = this.blindRise = this.cueOwed = false;
+  }
+  /** Every return of a court's white is announced as its first rise was (the contract: no strike starts within ambushNoStrike of the cue). */
+  private cueReturn(ctx: SimContext): void {
+    this.cueOwed = false;
+    this.cueUntil = ctx.time + PHANTOM_AI.ambushNoStrike;
+    ctx.events.emit('ambush', { groupId: this.groupId, pos: { ...this.appearAt! }, duration: PHANTOM_AI.ambushTell });
   }
   /** (no free kills) PHASED OUT: gone, holding, until an ordinary appear search finds a strike again. */
   perchWait = false;
@@ -2499,6 +2595,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.noStrikeT = 0;
     this.perchWait = true;
     this.perchReturn = false;
+    this.blindStrike = this.blindRise = this.cueOwed = false;
     this.perchOuts++;
     this.withdrawnAt = ctx.time;
     this.postAt = ctx.time + PHANTOM_AI.withdrawnMax;
@@ -2781,8 +2878,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     const minD = this.fallbackStall >= this.stallTime ? 0 : PHANTOM_AI.groundLeapMin;
     if (d < minD || d > PHANTOM_AI.groundLeapMax) return;
     if (!this.startGapOk(ctx) || !this.huntTellOk(ctx)) return;
-    // (WHITE_ARRIVAL) its warning is not drawn: it strikes on foot only from where he sees it stand
-    if (this.arrivesInView && ctx.player?.alive() && arrivalRank(ctx, ctx.player, this.pos) === null) return;
+    // (WHITE_ARRIVAL) its warning is not drawn: it strikes on foot only from where he sees it stand (a court's, the blind clock due: from
+    // anywhere, warned of)
+    const unseen = this.arrivesInView && !!ctx.player?.alive() && arrivalRank(ctx, ctx.player, this.pos) === null;
+    if (unseen && !this.blindDue(ctx)) return;
     if (this.huntLandsInGlade(ctx, this.pos, target)) return; // (THE HUNT) no landing inside a glade
     // (low tops) the line to him: within the old height band main's chest-to-chest sight line; above it the hit's own wall
     // rule (strikeReaches from where it stands) — the same test its no-strike clock counts
@@ -2793,6 +2892,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     const minStand = this.fallbackStall >= this.stallTime && d <= PHANTOM.strikeRadius + R;
     // (no tell for a cut that cannot land: judged at the leap's OWN final landing, or — the stall's strike — where it stands)
     if (!this.leapLands(ctx, this.pos, target) && !(minStand && strikeLands(ctx, this.pos, target))) return;
+    if (unseen) {
+      this.blindStrike = true; // (the view says so first: its tell opens on the next step)
+      this.blindAt = ctx.time;
+      return;
+    }
     if (!this.claimStrikeWindow(ctx)) return;
     const sq = this.squad!;
     const landAt = ctx.time + PHANTOM.appearTell + PHANTOM.leapTime;
@@ -2937,6 +3041,7 @@ export class PhantomActor implements EnemyActor, Hunter {
           this.waits++;
           this.returnTries = 0;
         }
+        if (this.cueOwed) this.cueReturn(ctx); // (a blind return, chosen on the step before)
         if (this.perchWait && !this.waitingClose && this.huntShadow) break; // (THE HUNT) a shadow: no search of its own
         if (this.perchWait && !this.waitingClose) {
           // (no free kills) holding, gone: he died or left its leash → the ordinary abort (home, re-arm); else an ORDINARY
@@ -2953,7 +3058,7 @@ export class PhantomActor implements EnemyActor, Hunter {
           const postDue = !!this.courtBox && ctx.time >= this.postAt - 1e-9; // (then one last search, now)
           if (this.courtBox && !postDue && ctx.time < this.withdrawnAt + PHANTOM_AI.withdrawnMin - 1e-9) break;
           if (ctx.time < this.perchRetryAt - 1e-9 && !postDue) break;
-          if (this.arrivesInView && !this.noticed(ctx)) {
+          if (this.governed && !this.courtBox && !this.noticed(ctx)) {
             // (nobody has noticed him: no strike is decided on where he is; it stays out of sight and asks again. A court's white comes
             // back by its court's own clock, noticed or not)
             this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
@@ -2967,10 +3072,11 @@ export class PhantomActor implements EnemyActor, Hunter {
           // (a court's white: never where a mate has announced its own return, or it would announce one that cannot open)
           const ground = this.appearFilter();
           const taken = this.courtBox ? this.livingMembers(ctx).filter((m) => m !== this && m.appearAt && m.seq !== 'none').map((m) => m.appearAt!) : [];
+          const blind = this.blindDue(ctx);
           // (a hunter's held search: its tell opens as soon as its slot allows — the lead is the tell and the leap)
           const r = this.hunter
             ? this.huntSearch(ctx, ply, him, PHANTOM.appearTell + PHANTOM.leapTime)
-            : searchAppearPoint(ctx, this, ply, him, this.id * 1000 + this.searchCount++, taken.length ? (q) => ground(q) && taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) : ground);
+            : this.placeSearch(ctx, ply, him, this.id * 1000 + this.searchCount++, taken.length ? (q) => ground(q) && taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) : ground, blind);
           this.noteSearch(ctx, !!r.chosen); // (a held search IS a completed appear-point search: the pursuit's rule (d))
           this.lastSearch = r;
           // (it holds FOR HIM — searching from where he is): its knowledge of him is where he is, so its return's mark,
@@ -3002,8 +3108,9 @@ export class PhantomActor implements EnemyActor, Hunter {
                 this.returnPlain = true;
                 this.appearAt = at;
                 this.seqT = PHANTOM.unseenTime;
-                this.cueUntil = ctx.time + PHANTOM_AI.ambushNoStrike;
-                ctx.events.emit('ambush', { groupId: this.groupId, pos: { ...at }, duration: PHANTOM_AI.ambushTell });
+                this.blindRise = this.courtSees && !arrivalStays(ctx, ply, at);
+                if (this.blindRise) (this.cueOwed = true), (this.cueUntil = Infinity); // (the view says so first)
+                else this.cueReturn(ctx);
               }
             }
             break;
@@ -3013,11 +3120,9 @@ export class PhantomActor implements EnemyActor, Hunter {
           this.returnPlain = false;
           this.appearAt = { ...r.chosen.pos };
           this.seqT = PHANTOM.unseenTime; // (its slot wait starts now)
-          if (this.courtBox) {
-            // (every return is announced as its first rise was; the contract: no strike starts within ambushNoStrike of the cue)
-            this.cueUntil = ctx.time + PHANTOM_AI.ambushNoStrike;
-            ctx.events.emit('ambush', { groupId: this.groupId, pos: { ...this.appearAt }, duration: PHANTOM_AI.ambushTell });
-          }
+          this.blindStrike = blind && this.placedBlind;
+          if (this.blindStrike) (this.cueOwed = true), (this.cueUntil = Infinity); // (the view says so first: its cue plays on the next step)
+          else if (this.courtBox) this.cueReturn(ctx);
         }
         if (this.courtBox && this.perchReturn && ctx.time < this.cueUntil - 1e-9) {
           this.seqT = PHANTOM.unseenTime;
@@ -3215,10 +3320,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     // no member saw or heard him or had within NOTICED_WITHIN (one out of notice never gets an arrival that knows where he is): the
     // ordinary abort. WHERE it appears is the truth: its place is chosen again, once, round where he really is and by what his camera
     // shows (since it vanished he has turned, or walked past the first choice), never moved after. No search left this step: it waits
-    // for one. (A court's white: its cue has played at its place; the court's own check below.) Nothing valid in view: no
-    // strike, for any of them (the Lead: silent only where he sees it come; its warnings are not drawn, `arrivesInView`).
-    if (this.arrivesInView && p && p.alive() && !rf && !this.returnPlain) {
-      if (!this.strikeNoticed) {
+    // for one. Nothing valid in view: no strike, for any of them (the Lead: silent only where he sees it come; its warnings are not
+    // drawn, `arrivesInView`). A court's white is not asked whether he was noticed (its court has its own clocks), and one RETURNING keeps
+    // the place its cue played at: the court's own check below. A blind strike comes to neither: it is warned of.
+    if (this.arrivesInView && p && p.alive() && !rf && !this.returnPlain && !(this.courtBox && this.perchReturn)) {
+      if (!this.courtBox && !this.strikeNoticed) {
         WHITE_ARRIVAL.kept.lost++;
         if (this.perchReturn) this.backToHold(ctx);
         else this.abortSequence(ctx);
@@ -3245,6 +3351,14 @@ export class PhantomActor implements EnemyActor, Hunter {
             this.backToHold(ctx);
             return;
           }
+          if (this.courtBox) {
+            // (a court's: it stays away and asks again after fallbackRetry — put back on its feet it would stand in his line)
+            if (!this.withdrawn()) (this.postAt = ctx.time + PHANTOM_AI.withdrawnMax), (this.refused = 0);
+            this.releaseStrikeWindow();
+            this.phaseOut = true;
+            this.backToHold(ctx, true);
+            return;
+          }
           this.abortSequence(ctx); // (a road's white: called off as any strike whose point is gone; it tries again)
           return;
         }
@@ -3256,6 +3370,18 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.courtBox && this.perchReturn && !rf) {
       if (!p || !p.alive() || !this.nearHome(p.pos) || (this.returnPlain && !this.postOk(ctx, at, p.pos))) {
         this.backToHold(ctx);
+        return;
+      }
+      // (…its return on foot: he has turned away since its cue: it opens all the same, on the next step, no longer silent)
+      if (this.arrivesInView && this.returnPlain && arrivalRank(ctx, p, at) === null) {
+        this.blindRise = true;
+        this.seqT = PHANTOM.unseenTime;
+        return;
+      }
+      // (WHITE_ARRIVAL.courts: he has turned away from the place its cue announced: no silent strike behind him, it asks again)
+      if (this.arrivesInView && !this.returnPlain && arrivalRank(ctx, p, at) === null) {
+        WHITE_ARRIVAL.kept.noSpot++;
+        this.backToHold(ctx, true);
         return;
       }
       target = { ...p.pos };
@@ -3290,7 +3416,8 @@ export class PhantomActor implements EnemyActor, Hunter {
         return;
       }
       if (p && target) this.searches++;
-      const again = p && target ? searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
+      // (its portal opens on this step: too late to become a blind strike, only one that is already may use any place)
+      const again = p && target ? this.placeSearch(ctx, p, target, this.id * 1000 + this.searchCount++, this.appearFilter(), this.blindStrike) : null;
       if (again) {
         this.lastSearch = again;
         this.noteSearch(ctx, !!again.chosen); // (pursuit) a completed re-search counts for the no-ground clock
@@ -3332,7 +3459,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         const stays = arrivalStays(ctx, p, at);
         if (seen && !stays) WHITE_ARRIVAL.kept.leaves++;
         if (seen) WHITE_ARRIVAL.onScreen++;
-        else if (this.arrivesInView) WHITE_ARRIVAL.fallbacks++;
+        else if (this.governed) WHITE_ARRIVAL.fallbacks++; // (a court's blind strikes)
         WHITE_ARRIVAL.strikes.set(this.id, { time: ctx.time, inView: seen, rank, tier: groundTier(ctx, at.x, at.z), led: this.hunter && this.huntLed, stays });
       }
       if (this.hunter) {
@@ -3508,6 +3635,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.perchWait = false;
     this.perchReturn = false;
     this.phaseOut = false;
+    this.blindStrike = this.blindRise = this.cueOwed = false;
     this.seq = 'none';
     this.seqT = 0;
     this.presence = 1;
@@ -3534,6 +3662,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.waitFort = null;
     switch (this.seq) {
       case 'none':
+        this.blindStrike = false; // (one on foot, announced and not begun)
         this.releaseStrikeWindow();
         this.releaseMelee();
         return;
@@ -4312,7 +4441,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // summoned echoes (not PhantomActors) never publish it.
       // TODO: move this to a spawn field (e.g. EnemySpawn.variant) if a non-snow phantom ambush is ever placed.
       ...(this.ambush ? { snowAssassin: true } : {}),
-      ...(this.arrivesInView ? { arrivesInView: true as const } : {}), // (only then may its warnings go undrawn)
+      ...(this.arrivesInView ? { arrivesInView: true as const } : {}), // (only then may its warnings go undrawn; absent for a blind strike)
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,

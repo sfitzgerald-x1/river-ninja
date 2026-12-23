@@ -1,5 +1,6 @@
-// ARRIVALS IN VIEW DO NOT REACH A COURT's WHITES (the Mechanics Lead, 2026-12-22): WHITE_ARRIVAL.inView governs the hunters and the road's
-// ambushers; a white with a court of its own (`ambush.leash`) fights, withdraws and returns step for step as its court was measured.
+// ARRIVALS IN VIEW DO NOT REACH A COURT's WHITES BY DEFAULT (the Mechanics Lead, 2026-12-22): WHITE_ARRIVAL.inView governs the hunters and the
+// road's ambushers; a white with a court of its own (`ambush.leash`) only with the second switch, WHITE_ARRIVAL.courts, on too
+// (courtview.test.ts). With `courts` off it fights, withdraws and returns step for step as its court was measured.
 import { afterEach, describe, expect, it } from 'vitest';
 import { scriptedInput } from '../../core/input';
 import { box3 } from '../../core/math';
@@ -40,9 +41,12 @@ function fight(inView: boolean, court: boolean, activation: boolean, plain = fal
   return { frames, away, opens };
 }
 
-describe('the switch does not reach a court’s whites', () => {
+describe('the switch does not reach a court’s whites while `courts` is off', () => {
+  it('WHITE_ARRIVAL.courts is off by default', () => expect(WHITE_ARRIVAL.courts).toBe(false));
+
   for (const activation of [false, true])
-    it(`a fight, a withdrawal and their returns: identical on and off (activation ${activation ? 'on' : 'off'}); the same ambushers with no court are not`, () => {
+    it(`a fight, a withdrawal and their returns: identical with \`inView\` on and off, \`courts\` off (activation ${activation ? 'on' : 'off'}); the same ambushers with no court are not`, () => {
+      expect(WHITE_ARRIVAL.courts).toBe(false); // (on, the same fight differs: courtview.test.ts)
       const off = fight(false, true, activation), on = fight(true, true, activation);
       const roadOff = fight(false, false, activation), roadOn = fight(true, false, activation);
       const first = on.frames.findIndex((x, i) => x !== off.frames[i]), road = roadOn.frames.findIndex((x, i) => x !== roadOff.frames[i]);
