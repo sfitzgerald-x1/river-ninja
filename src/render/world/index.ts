@@ -1,24 +1,34 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
-import { gorgeBanks } from '../ink/nib';
+import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { drinkingWells } from './drinkingWell';
-import type { BattleView, CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
+import type { BattleView, CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
+import { stoneCrossing } from './collapsedBridge';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
+import { huntFloor, plantFloor, snowFloor } from './forestFloor';
+import { forestCanes } from './forestCanes';
+import { trodden } from './trodden';
+import { forestWay } from './furrow';
+import { snowBanks } from './snowBanks';
+import { SnowTracks } from './snowTracks';
+import { forestReeds } from './forestReeds';
+import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
+import { scarpShade } from './scarpShade';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
@@ -37,13 +47,14 @@ import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
+import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { denMaple } from './denMaple';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
-import { ground, inkField, riverMeshes, washMaterial } from './pigment';
+import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
 import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
@@ -62,12 +73,16 @@ export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private readonly sight=new Sight();
+  private canes?:ReturnType<typeof forestCanes>;
   private readonly loose=new LooseCover();
   private sky?: T.Mesh;
   private clouds?: ReturnType<typeof wetWash>;
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
+  private stables: T.Mesh[] = [];
+  private tracks?: SnowTracks;
+  private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
   private mistBed?: ReturnType<typeof shrineFog>;
@@ -164,7 +179,34 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const crossing=gateBridge(level), solids=crossing?.solids ?? level.solids;
     Object.assign(wash.uniforms, contact(level, field, solids));
-    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, solids, level.rivers);
+    const hunt=huntFloor(level);
+    const snow=hunt && snowFloor(level,hunt);
+    const paths = new WalkingPaths(level.paths,level.solids,snow);
+    const stand=hunt && plantFloor(level,hunt,terrain,paths);
+    const ways=level.paths ?? [];
+    const lines=ways.filter(p=>p.surface==='earth' && forestWay(p.id) && snow?.trails.includes(p.id));
+    const pressed=new Set(lines.map(p=>p.id));
+    const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots,id=>pressed.has(id));
+    if(stand) {
+      wash.defines.CANE_FLOOR=1;
+      const apron=new T.Box2();
+      for(const h of snow && 'plots' in snow ? snow.plots : level.hunts!)
+        for(const {x,z} of h.bounds) apron.expandByPoint(new T.Vector2(x,z));
+      wash.uniforms.caneBounds={value:new T.Vector4(apron.min.x,apron.min.y,apron.max.x,apron.max.y)};
+      if (snow && pathMap) {
+        const plate = trodden(ways,snow.trails,apron);
+        wash.uniforms.oldPrints={value:plate};
+        if (lines.length) {
+          this.snowBanks=snowBanks(lines,plate,apron,level.terrain,b.sunDir,snow);
+          const lips=new T.Mesh(this.snowBanks.geometry,snowLip(field,b));
+          lips.name='Snow furrows';
+          lips.receiveShadow=true;
+          lips.frustumCulled=false; // the index list already follows the camera
+          this.root.add(lips);
+        }
+      }
+      if(!spill) withNib(wash);
+    }
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
@@ -226,7 +268,13 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const face of rim.faces) batch(face,f=>f.escarpment(face,terrain));
       for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
     }
-    for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    const shade=scarpShade(scarps.faces,level.terrain);
+    for(const face of scarps.faces) batch(face,f=>{
+      f.escarpment(face,terrain);
+      const strip=shade.get(face);
+      if(strip) f.litter(strip);
+    });
+    if(stand) for(const bed of forestReeds(level,terrain,paths)) batch(bed,f=>f.litter(bed.blades,true),true);
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
       batch(patch,f=>{
         if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
@@ -238,6 +286,8 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
     for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
+    const gorge=stoneCrossing(walls);
+    const stable = stablePieces(walls);
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const crossingArt=firstBridge(walls);
     if(crossingArt) this.root.add(...crossingArt.meshes);
@@ -255,13 +305,25 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
+    const crags=new Map<number,Solid[]>();
+    for(const s of walls) if(isCrag(s)) {
+      if(s.group===undefined) { batch(s.box.min,f=>f.snowOutcrop([s])); continue; }
+      const group=crags.get(s.group);
+      if(group) group.push(s); else crags.set(s.group,[s]);
+    }
+    for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
     const pondPart=pondBridge(level);
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
+    for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(pondPart?.(s)) {
         batch(s.box.min,f=>f.litter(pondStone(s)));
+        continue;
+      }
+      const face=gorge?.faces.get(s);
+      if(face!==undefined) {
+        batch(s.box.min,f=>f.gorgeStone(s,face));
         continue;
       }
       if(s.tag==='forest-palisade') {
@@ -386,7 +448,7 @@ export class InkWorldRenderer implements WorldRenderer {
       return variant;
     };
     if(hasVillage) {
-      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight);
+      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight,stable);
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
     }
@@ -403,6 +465,17 @@ export class InkWorldRenderer implements WorldRenderer {
         this.rubble.push(hall.sparks);
         this.animated.push(hall.sparks.material);
       }
+    }
+    if (stable) {
+      const yard = drawStables(stable, floor.geometry);
+      this.loose.bind(yard.meshes[0].material);
+      this.stables = yard.meshes;
+      this.root.add(...this.stables);
+      this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
+    }
+    if (b.snow) {
+      this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined);
+      this.root.add(this.tracks.mesh);
     }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
@@ -489,8 +562,10 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
+    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
     const falls=level.falls??[];
-    const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
+    const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
+      s===gorge?.west || s===gorge?.east);
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
       this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));
@@ -501,6 +576,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
     scene.add(this.root);
     const grove = this.grove;
+    if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
     if (!grove.trees.length) return;
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
@@ -553,6 +629,7 @@ export class InkWorldRenderer implements WorldRenderer {
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+    this.tracks?.update(camera.position,time,dt,actors);
     this.bars?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
@@ -565,7 +642,9 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
     const simDt=this.rustle?.update(time);
+    this.snowBanks?.select(camera.position.x,camera.position.z);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // prevents oscillating foliage when standing on the transition radius.
@@ -574,6 +653,7 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
+    this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
     if(camera.userData.overview) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
@@ -592,6 +672,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
     this.loose.reset();
     this.forestLoad?.abort();
@@ -612,6 +693,8 @@ export class InkWorldRenderer implements WorldRenderer {
       for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
       this.forest.dispose(); this.forest = undefined;
     }
+    // Stables owns its atlas (and releases it with the timber material).
+    if (this.tracks) this.tracks.mesh.material.uniforms.yard.value = null;
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
@@ -630,7 +713,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
-    this.hearth = undefined; this.village=undefined;
+    this.snowBanks=undefined;
+    this.hearth = undefined; this.village=undefined; this.stables=[]; this.tracks=undefined;
     this.clouds = undefined;
     this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
     this.restore?.(); this.restore = undefined;

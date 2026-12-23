@@ -14,6 +14,7 @@ import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
 import { crosses, Flood } from './journey/palace/flood.testkit';
+import { asBuilt } from './journey/palace/lift.testkit';
 import { PALACE_BANK as B, PALACE_BANK_OF, PALACE_BANK_ON, PALACE_BROOK as W, PALACE_BROOK_ON } from './palaceBank';
 import { realPlayer } from './realTries.testkit';
 import { reliefFeatures, sheerFaces } from './relief';
@@ -21,7 +22,7 @@ import { reliefFeatures, sheerFaces } from './relief';
 const built = (seed: number, bank: boolean, brook: boolean): Level => {
   try {
     [PALACE_BANK_ON.on, PALACE_BROOK_ON.on] = [bank, brook];
-    return buildJourney(seed);
+    return asBuilt(() => buildJourney(seed)); // (`PALACE_BANK`'s heights are the palace's own: the valley raises the ground after the bank is cut)
   } finally {
     PALACE_BANK_ON.on = PALACE_BROOK_ON.on = true;
   }

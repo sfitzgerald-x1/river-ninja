@@ -134,6 +134,8 @@ function main() {
     version: 1, sha: GITHUB_SHA, lastGreen: LAST_GREEN || null, outcome, fullLong,
     lastLong: LAST_LONG ? JSON.parse(LAST_LONG) : null, blockedMechanics, unattributedFailure, changes, ...results,
   });
+  const slowest = results.files.filter(({ elapsedMs }) => Number.isFinite(elapsedMs) && elapsedMs > 0)
+    .sort((a, b) => b.elapsedMs - a.elapsedMs || a.file.localeCompare(b.file)).slice(0, 30);
   const summary = [
     `### Slow proofs: ${outcome} at ${GITHUB_SHA}`, '',
     ...(failures.length ? failures.flatMap(({ suite, shard, file, mechanic, cases, reason, changedPaths, changedCommits }) => [
@@ -145,6 +147,8 @@ function main() {
       : [`${results.files.length} roster files reported.`]),
     '', `Changes since last green (${LAST_GREEN || 'unknown'}):`, '',
     ...(changes ? [...changes.commits.map((commit) => `- ${commit}`), `- ${changes.files.length} changed paths in slow-verdict.json`] : ['- Unknown; no verifiable green ancestor.']),
+    ...(slowest.length ? ['', '### Slowest files — default slow roster', '',
+      ...slowest.map(({ file, elapsedMs }) => `- ${(elapsedMs / 1000).toFixed(2)} s — \`${file}\``)] : []),
     '', unlistedCaseSummary(results.unlistedCases ?? {}), unlistedCaseSummary(results.unlistedLongCases ?? {}, { long: true }),
   ].join('\n');
   console.log(summary);

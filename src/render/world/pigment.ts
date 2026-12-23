@@ -100,6 +100,55 @@ const shadowFragment = `
     return mix(vec3(1.),vec3(.41,.52,.68),strength);
   }`;
 
+/** Raised crumbs use the floor's paper, shadow map and pooled ink, not a decal atlas. */
+export function snowLip(field:T.Texture,b:Backdrop) {
+  return withNib(new T.ShaderMaterial({
+    lights:true, fog:true, uniforms:uniforms(field,b),
+    vertexShader:`
+      #include <fog_pars_vertex>
+      ${shadowVertex}
+      attribute float rise;
+      varying float lip;
+      varying vec3 p,n;
+      void main() {
+        p=position;
+        n=normal;
+        // Fade the physical lip into its baked shadow before its sector leaves.
+        float fade=smoothstep(11.,15.,distance(p.xz,cameraPosition.xz));
+        lip=rise-(max(0.,rise)+.08)*fade;
+        p.y+=lip-rise;
+        ${cast}
+        vec4 mvPosition=modelViewMatrix*vec4(p,1.);
+        gl_Position=projectionMatrix*mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader:`
+      #include <fog_pars_fragment>
+      varying float lip;
+      varying vec3 p,n;
+      uniform sampler2D field;
+      uniform vec3 sun;
+      uniform bool inkPass;
+      ${shadowFragment}
+      void main() {
+        vec3 face=normalize(cross(dFdx(p),dFdy(p)));
+        vec3 N=normalize(mix(n,face,.34));
+        vec3 shadow=shadowTint();
+        float grit=texture2D(field,p.xz*.48).g-.5;
+        float top=smoothstep(-.04,.16,lip);
+        float light=.04+.75*dot(sun,N)+.48*top+.87*grit-.64*(1.-shadow.g);
+        vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),smoothstep(.04,1.,light));
+        // Feather the feet of the clumps into the snow, not a saw-tooth
+        // outline. Small facets read as light and shade past arm's reach.
+        float root=smoothstep(.0,.055,lip);
+        vec3 chip=powder*(.64+.21*N.y+.22*top+.4*grit);
+        gl_FragColor=vec4(mix(vec3(.96,.965,.95),chip,root)*mix(vec3(1.),shadow,.71),inkPass?0.:1.);
+        #include <fog_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+}
+
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall) {
@@ -190,6 +239,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               if(abs(finish-7.)<.5 && instanceColor.b>.5) finish=7.25;
             #endif
           #endif
+          // Keep the near lamp colour. Far away, let the amber recede into
+          // cool glass on the actual pane, still occluded by cane and stone.
+          if(abs(finish-64.)<.5) {
+            tint=mix(tint,vec3(.16,.18,.19),smoothstep(24.,68.,distance(p,cameraPosition)));
+            finish=5.;
+          } else if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
@@ -279,8 +334,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           }
         #endif
         ${iceWash}
-        #ifdef GORGE
+        #if defined(GORGE) || defined(CANE_FLOOR)
           uniform bool inkPass;
+        #endif
+        #ifdef CANE_FLOOR
+          uniform vec4 caneBounds;
+          uniform sampler2D oldPrints;
+        #endif
+        #ifdef GORGE
           uniform vec3 gorge;
         #endif
         #ifdef TOLL
@@ -468,7 +529,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // A broad, lighter centre and two broken foot tracks. Perturb
             // pressure, not the lookup coordinates: keep mips stable when
             // the path is viewed almost edge-on through the grove.
-            vec2 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).rg;
+            // RG paths sample a zero blue channel. Only the hunt's own
+            // earth strokes acquire the grey-blue wash of compressed snow.
+            vec4 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw);
+            float furrowMask=smoothstep(.01,.28,track.r);
+            track.r=max(track.r,track.b);
             float weight=max(track.r,track.g);
             float tooth=.63*grain+.42*(fine.r-.5)+.42*(f.g-.5);
             float verge=(1.-smoothstep(.46,.85,track.r))*smoothstep(.01,.3,track.r);
@@ -483,6 +548,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             vec3 clay=mix(vec3(.48,.289,.147),vec3(.785,.535,.304),wear*(1.-.62*scuff));
             clay*=.91+.17*tread-.33*fine.b+.41*tooth-.33*water-.3*scuff;
             clay=mix(clay,vec3(.118,.166,.053),grass*.84);
+            // The snow road is a shallow bed in the powder, not the pair
+            // of parallel earth ruts. Reserve the undisturbed snow below.
+            float coldWay=smoothstep(.0,.12,track.b);
+            mask*=1.-coldWay;
             vec3 flags=flagstones(p.xz,fine.rg,grain);
             float mortar=apron*(1.-smoothstep(.36,.81,track.g));
             flags*=1.-mortar*vec3(.23,.26,.41)*(.69+.72*stain);
@@ -1074,7 +1143,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             if(finish>8.5) depth*=.78+.16*drift;
             depth*=1.-.46*plank; // foot-worn planks
             if(inkPass) nib*=1.-.82*fineEdge;
-            if(rimHeight>.5 && abs(finish-5.)<.5) depth=0.; // hot brazier grate
+            // Hot brazier grates and exposed fractures in the basalt deck.
+            if(rimHeight>.5 && (abs(finish-5.)<.5 || abs(finish-12.)<.5)) depth=0.;
           #endif
           #ifdef DRIFT_LEDGE
           // Wind packs snow into the upturned edges of broken shale. Carry
@@ -1167,6 +1237,42 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
+          #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)
+            // Scallop the bank in world space. Wide, soft blue shadows on
+            // the compressed side, white frost on the drifting outer lip.
+            vec2 printUV=(p.xz-caneBounds.xy)/(caneBounds.zw-caneBounds.xy);
+            float steps=texture2D(oldPrints,printUV).r-128./255.;
+            float crust=.64*tooth+.39*(fine.g-.5)+.28*pool;
+            float pressure=track.b+crust*.94;
+            float driftEdge=smoothstep(.02,.55,pressure)*(1.-smoothstep(.38,.84,pressure));
+            float bed=smoothstep(.22,.92,pressure);
+            float hollow=smoothstep(.61,1.14,track.b-.53*crust);
+            float grit=smoothstep(.12,.34,scuff*.18-grain*.37-.7*pool+.18*(fine.g-.5));
+            float slush=grit*hollow*(.43+.57*smoothstep(.02,.28,fine.b));
+            vec3 blueIce=mix(vec3(.59,.665,.74),vec3(.30,.35,.41),hollow);
+            vec3 trod=mix(blueIce,vec3(.255,.167,.10),slush);
+            trod*=mix(.48,1.08,level)*(.94+.33*grain+.49*tooth+.21*pool);
+            vec3 packedWay=mix(paperInk,powder*1.12,.64*driftEdge);
+            packedWay=mix(packedWay,trod,.91*bed);
+            packedWay*=1.+min(0.,steps)*2.27;
+            packedWay+=max(0.,steps)*vec3(1.35,1.39,1.41);
+            float roadSnow=coldWay*snow*smoothstep(.52,.86,plane.y)*(1.-smoothstep(.01,.42,track.g));
+            // The packed surface is the surrounding snow, not grey road ice.
+            // Pressure adds cool shade only in the low spots, with a broken
+            // white glint on the turned-up side of each dent.
+            float distant=smoothstep(11.,24.,distance(cameraPosition.xz,p.xz));
+            vec3 churn=powder*(1.-vec3(.86,.72,.51)*smoothstep(.0,.43,-steps)*(1.-.39*distant));
+            churn+=vec3(.92,.96,1.)*(max(0.,steps)+.046*distant*abs(steps)*4.);
+            paperInk=mix(paperInk,mix(packedWay,churn,furrowMask),roadSnow);
+            paperInk*=1.-vec3(.53,.43,.31)*track.a*(.94+.35*grain);
+            // At grazing angles a shallow fold in the snow can outline the
+            // whole bank. Lift the nib on level powder, not rock or actors.
+            if(inkPass) {
+              vec2 inset=min(p.xz-caneBounds.xy,caneBounds.zw-p.xz);
+              // Reach full relief at the first trail fork, not 3 m inside it.
+              nib*=1.-snow*smoothstep(.71,.85,plane.y)*smoothstep(-3.,0.,min(inset.x,inset.y));
+            }
+          #endif
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
             if (finish < -3.5) {
               // Split the white crest too, or a flat disc reads as masonry
@@ -1281,6 +1387,17 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   const piles=site ? site.piers.map(({box:{min,max}})=>new T.Vector3((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2)) : [];
   // Pigment only on the flowing reach over the crossing. The stream
   // stays opaque and continuous, with its original sampled swim plane.
+  // Put the deep wash on the actual moving water, not a false floor in
+  // the gap. Only the reach flowing below the broken pair gets this shade.
+  const lips=crossings.filter(s=>s.tag==='bridge-span' && s.leg===4 && s.group===9640);
+  let gorge:T.Vector3|undefined;
+  if(lips.length===2) {
+    const [west,east]=lips.map(s=>s.box).sort((a,b)=>a.min.x-b.min.x);
+    const x=(west.max.x+east.min.x)/2,z=(west.min.z+west.max.z)/2;
+    const water=riverSample(r,x,z);
+    if(water && water.dist<water.halfWidth && water.surfaceY<west.min.y)
+      gorge=new T.Vector3(x,z,(east.min.x-west.max.x)/2);
+  }
   let ford:T.Vector4|undefined;
   const stones:T.Vector3[]=[],bounds=new T.Box2();
   for(const {tag,box:{min,max}} of crossings) {
@@ -1305,9 +1422,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    defines:{GORGE:!!gorge,TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
+      gorge:{value:gorge}, jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
@@ -1358,6 +1475,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       #ifdef PLUNGE
       uniform vec4 pool, contact;
       uniform float span;
+      #endif
+      #ifdef GORGE
+      uniform vec3 gorge;
       #endif
       // A broad translucent wash, a loaded edge and one stray bristle. Travel
       // downstream, but let the brush lift independently on each strand.
@@ -1444,6 +1564,26 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
             }
           #endif
         }
+        #endif
+        #ifdef GORGE
+          vec2 under=abs(p.xz-gorge.xy);
+          float shade=(1.-smoothstep(gorge.z,gorge.z+6.,under.x))*(1.-smoothstep(2.,7.,under.y+.7*tooth));
+          col=mix(col,col*vec3(.066,.137,.19),shade);
+          // Three submerged voussoirs. Paint their distorted shapes below
+          // the moving strokes, never a ledge or a snow-white stepping stone.
+          if(shade>.05 && under.x>gorge.z-5.) {
+            vec2 v=p.xz-gorge.xy;
+            v.x=abs(v.x)-gorge.z+2.8;
+            v.y+=p.x>gorge.x?1.42:-1.23;
+            v+=vec2(.21*tooth,.074*sin(4.*s+x));
+            vec2 block=abs(mat2(.86,.51,-.51,.86)*v)-vec2(.62,.39);
+            float stone=max(block.x,block.y);
+            if(p.x>gorge.x) {
+              vec2 chip=abs(mat2(.94,-.34,.34,.94)*(v-vec2(-1.12,1.13)))-vec2(.36,.57);
+              stone=min(stone,max(chip.x,chip.y));
+            }
+            col=mix(col,vec3(.12,.19,.23)*(.75+tooth),.59*(1.-smoothstep(-.08,.12,stone)));
+          }
         #endif
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
         #ifdef PLUNGE

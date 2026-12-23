@@ -14,12 +14,14 @@ import { createDragonEmpress } from '../empress';
 import { createNinja } from '../enemies';
 import { createHeavy } from '../heavy';
 import { createPhantom } from '../phantom';
+import { HuntKeeper } from '../phantom/huntController';
 import { createPlayer } from '../player';
 import { createHollowRonin } from '../ronin';
 import { createSorcerer } from '../sorcerer';
 import { createWanderer } from '../wanderer';
 import { WispActor } from '../wisp';
 import type { EnemyFactory } from './enemy';
+import { isPlayerActor } from './player';
 import { applySeparation, bodyWeightOf, passesThroughBodies, separationPush, WIDEST_BODY, type SeparationOptions } from './separation';
 import { stubShuriken } from './testing/stubs';
 
@@ -405,6 +407,10 @@ const RUNTIME: Record<string, () => Actor> = {
   "the shogun master's echo": () => new MasterEcho(50, {} as never, at(0, 0, 0), at(0, 0, 1), 0, 1),
 };
 const EVERY_BODY = Object.entries<() => Actor>({ ...NINJAS, ...BOSSES, ...RUNTIME });
+/** Actors that only run something and have no body at all: the row below makes them prove it. */
+const BODILESS: Record<string, () => Actor> = {
+  "the hunt's keeper": () => new HuntKeeper(50, {} as never, at(0, 0, 0)),
+};
 
 describe('separation: WIDEST_BODY holds every class', () => {
   it.each(EVERY_BODY)('%s: half its body box is narrower than WIDEST_BODY, in x and in z', (name, make) => {
@@ -417,9 +423,15 @@ describe('separation: WIDEST_BODY holds every class', () => {
     }
   });
 
+  it.each(Object.entries(BODILESS))('%s: no body, so nothing to measure (never alive, and passed through both ways)', (name, make) => {
+    const a = make();
+    expect(a.alive(), name).toBe(false);
+    expect(passesThroughBodies(a), name).toBe(true);
+  });
+
   it('every class in the mechanics with a bounds() of its own is measured above', () => {
     const sources = import.meta.glob<string>(['../**/*.ts', '!../**/*.test.ts', '!../**/*kit.ts', '!../**/fixtures/**', '!../shared/testing/**'], { query: '?raw', import: 'default', eager: true });
-    const measured = new Set(EVERY_BODY.map(([, make]) => make().constructor.name));
+    const measured = new Set([...EVERY_BODY, ...Object.entries(BODILESS)].map(([, make]) => make().constructor.name));
     const found: string[] = [];
     for (const [file, src] of Object.entries(sources))
       for (const m of src.matchAll(/^ +(?:readonly )?bounds(?:\(\) *[:{]| *= *\(\))/gm)) {
@@ -429,5 +441,37 @@ describe('separation: WIDEST_BODY holds every class', () => {
       }
     // (the search itself works: it finds the player, a ninja and a boss)
     expect(found).toEqual(expect.arrayContaining(['Player', 'NinjaActor', 'BanditKing']));
+  });
+});
+
+describe('noPlayerContact (a hunt member he cannot hit)', () => {
+  const body = (id: number, kind: 'player' | 'ninja', x: number, extra: object = {}) =>
+    ({
+      id, kind, faction: kind === 'player' ? 'player' : 'enemy', pos: { x, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+      bounds(this: { pos: Vec3 }) {
+        return { min: { x: this.pos.x - 0.35, y: 0, z: -0.35 }, max: { x: this.pos.x + 0.35, y: 1.7, z: 0.35 } };
+      },
+      alive: () => true,
+      ...(kind === 'player' ? { motor: { dodgeInvulnerable: false }, stealth: () => ({ untargetable: false }) } : {}),
+      ...extra,
+    }) as unknown as Actor;
+  const push = (self: Actor, other: Actor) => separationPush({ actors: [self, other], dt: 1 / 60 } as unknown as SimContext, self);
+
+  it('a flagged actor and the player overlapping: no contact either way (unflagged: both are pushed)', () => {
+    const p = body(1, 'player', 0);
+    expect(isPlayerActor(p)).toBe(true);
+    const plain = body(2, 'ninja', 0.3), flagged = body(2, 'ninja', 0.3, { noPlayerContact: true });
+    expect(push(p, plain).x).toBeLessThan(0);
+    expect(push(plain, p).x).toBeGreaterThan(0);
+    expect(push(p, flagged)).toEqual({ x: 0, y: 0, z: 0 });
+    expect(push(flagged, p)).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  it('the same flagged actor and another enemy overlapping: contact exactly as without the flag, both ways', () => {
+    const o = body(3, 'ninja', 0);
+    const plain = body(2, 'ninja', 0.3), flagged = body(2, 'ninja', 0.3, { noPlayerContact: true });
+    expect(push(o, plain).x).toBeLessThan(0);
+    expect(push(o, flagged)).toEqual(push(o, plain));
+    expect(push(flagged, o)).toEqual(push(plain, o));
   });
 });
