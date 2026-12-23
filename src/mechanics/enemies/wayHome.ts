@@ -20,7 +20,7 @@ export const WAY = {
   looks: 40, // places along a finished route looked at in one step
   leg: 3, // m: the longest leg between two of the planner's cells
   lookAgain: 0.5, // s until he looks again whether the next point of his path is open
-  shoved: 0.5, // m from where he asked: the answer is none for where he is now
+  shoved: 0.5, // m from where he asked: the answer is none for where he is now (nearer, only its first leg is looked at again)
   arrive: 0.35, // m: a point on the way is reached (his post by its own, narrower, measure)
   wade: 0.9, // m of water on the way at most (battle.ts calls deeper water deep)
   crumbs: 24, // points of his path kept at most
@@ -250,7 +250,10 @@ export class WayHome {
       if (ok === 'more') return; // (he stands, and looks on along it on the next step)
       this.look = null;
       if (ok) {
+        // (moved a little since he asked, WAY.shoved at most: the search stands, but the first leg was looked at from the old spot. Not clear from here: anew)
+        const f = h.from, moved = Math.hypot(pos.x - f.x, pos.y - f.y, pos.z - f.z) > 1e-3;
         this.held = null;
+        if (moved && may(pos, [route[0]]).run(Infinity) !== true) return;
         this.set(route);
         return;
       }

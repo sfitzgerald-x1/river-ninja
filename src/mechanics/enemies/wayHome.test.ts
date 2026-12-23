@@ -397,6 +397,36 @@ describe('the way he came', () => {
     expect(mayWalk(decks(1.4), at(0, 2, -1.3), over, free)).toBe(false);
   });
 
+  // GUARDS: the first leg looked at again in WayHome.ask (Sol on 74e763df: pushed 0.45 m he waded 1.2 m deep; his limit is 0.9)
+  it('pushed a little aside while he asks, or while the route is looked at: he sets out only on a first leg that is clear from there', () => {
+    for (const when of ['asking', 'looking'] as const) for (const push of [0, 0.45, 0.55]) {
+      const name = `${when}, pushed ${push} m`, post = at(0, 0, 20), level = flatLevel();
+      level.rivers.push({ points: [{ x: 0.25, y: 1 }, { x: 0.25, y: 7 }], widths: [0.16, 0.16], surfaceY: [1.2, 1.2], flow: 0 });
+      const w = setup([spawn(957, post, 0)], FAR, level), n = w.ninjas[0];
+      let calls = 0;
+      n.wayPlanner = (): WayPlanner => ({ path: () => (++calls <= 5 ? 'unknown' : [at(0, 0, 9), { ...post }]) });
+      w.run(0.05);
+      leaveAt(w, n, at(0, 0, 0));
+      expect(until(w, 30, () => n.awareness() === 'unaware' && of(n).returning), name).toBeLessThan(Infinity);
+      of(n).trail = new Trail();
+      Object.assign(n.pos, at(0, 0, 0));
+      Object.assign(n.vel, at(0, 0, 0));
+      of(n).startWayHome(w.ctx());
+      const looking = () => (of(n).wayHome as unknown as { look: object | null } | null)?.look !== null;
+      expect(until(w, 1, () => (when === 'asking' ? calls === 3 : looking())), `${name}: the moment`).toBeLessThan(Infinity);
+      expect([phase(n), looking()], `${name}: the premise`).toEqual(['ask', when === 'looking']);
+      n.pos.x += push;
+      let deepest = 0;
+      const home = until(w, 15, () => {
+        const q = w.sim.physics.waterAt(n.pos.x, n.pos.z);
+        if (q) deepest = Math.max(deepest, q.surfaceY - n.pos.y);
+        return isHome(n, post);
+      });
+      expect(deepest, `${name}: how deep he stood`).toBeLessThanOrEqual(WAY.wade);
+      if (push === 0) expect(home, `${name}: home`).toBeLessThan(Infinity);
+    }
+  });
+
   // GUARDS: WAY.shoved in step (Sol on 26307621: shoved 2 m, he walked the old spot's answer into the brook)
   it('moved while he asks, or while the route is looked at: he asks anew from where he is, and walks that answer', () => {
     for (const when of ['asking', 'looking'] as const) {
