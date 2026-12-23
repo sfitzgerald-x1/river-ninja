@@ -74,6 +74,7 @@ jobs:
         working-directory: game
         env:
           VITE_GAME_URL: ${{ env.PAGE }}   # the address the "Share on X" link names
+          VITE_ASCENDING_URL: ./ascending  # the page's live count: a socket beside the page, answered by its host (src/game/ascending.ts)
         run: |
           node --version
           npm ci --ignore-scripts

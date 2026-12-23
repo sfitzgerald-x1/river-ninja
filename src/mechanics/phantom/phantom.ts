@@ -89,6 +89,17 @@ const PURSUE_CFG = new WeakMap<Squad, Vec3[] | null>();
  *  woke the second) never land within PHANTOM_AI.strikeSpacing of each other — the squad's own spacing, shared. */
 const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
 
+/**
+ * THE WORLD GOES BACK TO THE LAST SAVE POINT (the game, after a death): every enemy has left the simulation and fresh ones follow. Forget
+ * what outlives the whites in it: which group holds the one pursuit, and the strikes they had reserved. What they keep per
+ * squad goes with the squads (enemies: forgetSquads); the rest hangs on the level and stays true.
+ */
+export function forgetWhites(world: object): void {
+  PURSUE_SLOT.delete(world);
+  AMBUSH_SLASHES.delete(world);
+  searchBudget.delete(world);
+}
+
 /** A court white's return to its post (withdrawnMax). `hidden`: where he has no clear line to it (at its post he
  *  could aim at it before it comes: a hit at every return, for nothing). `close`: s in his clear line it then has to close on him on
  *  foot, its clock not running, while its approach really ends in a strike. `hold`: it stays at the place it came back to and leaves it

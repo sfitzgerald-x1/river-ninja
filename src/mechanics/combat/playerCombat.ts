@@ -599,8 +599,9 @@ export class PlayerCombat implements PlayerCombatModule {
   private finishTarget: Actor | null = null;
   /** A10 STEALTH HEAL: whether each assassination's victim was AWARE at the strike (anything but 'unaware'), by id. */
   private readonly assassinAware = new Map<number, boolean>();
-  /** Actors already counted as kills, for the whole run (a body that reports `killed` twice, or a group the game
-   *  re-spawns under the same ids, scores — and heals — once). */
+  /** Spawn ids whose CURRENT life already paid (heal, ink spill, streak step): a body that reports `killed` twice pays
+   *  once. An enemy that comes back when the world goes back to the last save is taken out again (`forgetKills`): its
+   *  next kill pays again. What counts for the run (score, kill-earned hearts) is the game's own unique count. */
   private readonly killed = new Set<number>();
   /** AUTO TARGET: whom the last sword attack went at (a running combo stays on him). */
   private comboTarget: Actor | null = null;
@@ -736,6 +737,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // transient state never outlives an interruption: the rhythm window (no later swipeWindow), an unused riposte, the
     // wall-kick drop window, a queued dodge, the cues of the interrupted moment
     this.cues = [];
+    this.finishTarget = null; // (the HUD reads it before the next update recomputes it: no `Finish` on a body that is gone)
     this.throwTargetNow = null;
     this.window = null;
     this.perfectAt = -Infinity;
@@ -1097,7 +1099,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // the combo's third step is pending against a light enemy
     if (free && motor.grounded) {
       const launcherNext = this.heavyPressBecomes(a) === 'launcher';
-      const armouredOf = (t: Actor) => isMajorEnemy(t) || t.view().ninjaClass === 'heavy';
+      const armouredOf = (t: Actor) => isMajorEnemy(t) || t.view().ninjaClass === 'heavy' || t.view().guard === 'deflect';
       if (launcherNext) {
         // (only against a LAUNCHABLE light enemy the launcher itself would reach: see launchable())
         if (this.launchable(ctx, self, motor)) out.push(CUE_LAUNCHER);
@@ -3189,6 +3191,30 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The game passes the best streak saved with a run (a resume): the HUD's best is never below it. */
   setStreakBest(n: number): void {
     this.streak.best = Math.max(this.streak.best, Math.floor(n));
+  }
+
+  /**
+   * The world was taken back to the last save (a death or a reload; user rule): the enemies with these spawn ids live
+   * again, so each one's next kill pays again — heal, ink spill, streak step, `playerKill`. Called by the game at the
+   * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: whether each was
+   * aware when assassinated, the opening made on it, its knockdown's spent bonus and the `Finish` prompt on it. And every
+   * hit still waiting to be counted, WHOEVER it was on: it would use up the new life's kill of one who came back, and
+   * start the new life with a streak of 1 for one who did not.
+   * WHEN: after the old actors are retired and before any replacement can take a hit.
+   * ONLY at a death or a reload. Never on a reinforcement spawn, and never on a battle reset (the player left its ground,
+   * its fallen stand again): that is not a rewind, and its edge would be a heal farm. Within one life of the world each
+   * member pays once, however often its battle resets.
+   */
+  forgetKills(ids: Iterable<number>): void {
+    const back = new Set(ids);
+    for (const id of back) {
+      this.killed.delete(id);
+      this.assassinAware.delete(id);
+      this.openedBy.delete(id);
+      this.downedBonused.delete(id);
+    }
+    if (this.finishTarget && back.has(this.finishTarget.id)) this.finishTarget = null;
+    this.hitQueue.length = 0; // (of everyone: also of one who stays dead or was a reinforcement; the new life starts as after a reload)
   }
 
   /** A10: may the current action's RECOVERY be cancelled into a finisher (a ground swipe-family move that hit an enemy,
