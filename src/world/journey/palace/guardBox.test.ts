@@ -7,6 +7,7 @@ import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { buildJourney } from '../../ascent/journey';
 import { GUARD_BOXES } from './garrison';
+import { asBuilt } from './lift.testkit';
 
 const T = { timeout: 1_800_000 };
 const CELL = 0.25, STEP = 0.5, MAX_GAP = 4;
@@ -51,7 +52,7 @@ function openings(ph: PhysicsWorld, e: EnemySpawn): { side: string; at: number; 
 
 describe('guard boxes', () => {
   it('hold their posts with room for the body, and stop a guard only in openings of at most 4 m', T, () => {
-    const L = buildJourney(1), ph = new PhysicsWorld(L);
+    const L = asBuilt(() => buildJourney(1)), ph = new PhysicsWorld(L);
     const boxed = L.spawns.enemies.filter((e) => e.guardBox);
     expect(boxed.map((e) => e.id).sort()).toEqual([3031, 3032, 3047]); // (reds only: a boxed heavy could be burned from the doorway for nothing)
     expect(boxed.every((e) => (e.class ?? 'blade') === 'blade')).toBe(true);

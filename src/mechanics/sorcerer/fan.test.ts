@@ -2,7 +2,7 @@
 // goes on running the same way is. (Before, the outer bolts passed as far beside the player as a step or a roll takes him: 131 hits in
 // 420 clear dodges at 8 to 12 m.) And the lead's: one fan never costs two hits, and an outer bolt is seen coming by whom it hits.
 // REAL player, REAL combat kit, the game's own camera.
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { Action, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -10,6 +10,11 @@ import type { Vec3 } from '../../core/math';
 import { box3, distXZ } from '../../core/math';
 import { SORCERER } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
+
+// (this file is about the bolts: they are cast at one who stands as well. The ring he gets in a duel has ring.test.ts)
+const inDuel = SORCERER.ringFor as { on: boolean };
+beforeAll(() => void (inDuel.on = false));
+afterAll(() => void (inDuel.on = true));
 
 vi.setConfig({ testTimeout: 1_200_000 });
 type Dir = 'side' | 'other' | 'back' | 'in' | null;

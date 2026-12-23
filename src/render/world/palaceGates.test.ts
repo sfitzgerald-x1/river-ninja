@@ -56,6 +56,28 @@ it('draws the four looks and both doorways in one opaque batch; a lift changes o
   expect(clock.array).toEqual(frozen);
 });
 
+it('draws the two stable leaves as one barred entrance with one seal per face',()=>{
+  const west=box3(24,74.87,750,26,81.5,750.7), east=box3(26,74.87,750,28,81.5,750.7);
+  const gate={...door,id:20,court:box3(-14,74,694,52,78,748.5),bar:[east,west]};
+  const bus=new EventBus<GameEvents>(), bars=new CourtBars([gate],new Texture(),bus);
+  const {anchor,frame,part,clock}=bars.mesh.geometry.attributes;
+  const modes=new Set<number>();
+  let seals=0;
+  for(let i=0;i<anchor.count;i++) {
+    expect(anchor.getX(i)).toBe(26);
+    expect(frame.getX(i)).toBe(4);
+    expect(frame.getW(i)).toBe(-2);
+    modes.add(part.getW(i));
+    if(part.getW(i)===7) seals++;
+  }
+  expect([...modes]).toEqual([2,3,7]);
+  expect(seals).toBe(2);
+  expect(gate.bar).toEqual([east,west]);
+  bus.emit('barredGate',{gateId:20,pos,liftIn:1.2,restored:true});
+  expect(clock.array.every((n,i)=>n===(i%2?-1:0))).toBe(true);
+  bars.dispose();
+});
+
 it('drops only the named gates and both seals at once, then permits a new live lift',()=>{
   const bus=new EventBus<GameEvents>();
   const bars=new CourtBars([grille,bridge,fire,door],new Texture(),bus);
@@ -127,6 +149,8 @@ it('opens a zero-duration gate immediately, even before the first frame',()=>{
 it('opens every solid of a gate in sync, with snapshot taking priority over an unfinished lift',()=>{
   const bus=new EventBus<GameEvents>();
   const bars=new CourtBars([{...door,bar:[...door.bar,...grille.bar]}],new Texture(),bus);
+  const {part}=bars.mesh.geometry.attributes;
+  expect(Array.from({length:part.count},(_,i)=>part.getW(i)).filter(m=>m===7)).toHaveLength(4);
   bars.update(4);
   const {clock}=bars.mesh.geometry.attributes;
   bus.emit('barredGate',{gateId:19,pos,liftIn:1});
