@@ -69,6 +69,18 @@ describe('kill-earned heart pips', () => {
     expect(frame(5, 5).texts).not.toContain(HEART_LINE);
   });
 
+  it('a heart from a mini-boss or a well: the new pip blooms, without the line about fallen foes; one from kills has both', () => {
+    for (const source of ['boss', 'well', undefined] as const) {
+      const { hud, bus, frame } = rig(); bus.emit('maxHealthUp', up(4, 0, null, false)); frame(4, 4); bus.emit('maxHealthUp', { ...up(5, 0, null, true), source }); let line = 0;
+      expect(hud.hearts.blooming(), source ?? 'kills').toBe(4); for (let t = 0; t < LINE_TIME; t += 0.1) if (frame(5, 5).texts.includes(HEART_LINE)) line++;
+      if (source) expect(line, source).toBe(0); else expect(line).toBeGreaterThan(10);
+    }
+  });
+  it('no hearts from kills (`nextAt` null) at 4 hearts: no counter from the first frame on, whatever he kills', () => {
+    const { bus, frame } = rig(); expect(progressLabel(frame(4, 4).texts)).toBeUndefined(); bus.emit('maxHealthUp', up(4, 0, null, false));
+    for (let k = 0; k <= 30; k++) { const texts = frame(4, 4, 0.1, k).texts; expect(progressLabel(texts), `${k} kills`).toBeUndefined(); expect(texts).not.toContain(HEART_LINE); }
+  });
+
   it('shows the game\'s own unique count toward the next pip, and hides it once all seven are earned', () => {
     const { bus, frame } = rig();
     bus.emit('maxHealthUp', up(4, 7, 10, false));

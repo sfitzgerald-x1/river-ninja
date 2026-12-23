@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InkHud } from './index';
-import { GATE_LINE, GATE_LINE_TIME } from './gates';
+import { BATTLE_LINE, GATE_LINE, GATE_LINE_TIME } from './gates';
 import type { GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 
@@ -48,5 +48,19 @@ describe('a barred gate lifted: the HUD says the way is open', () => {
     expect(r.frame(0.3)).not.toContain(GATE_LINE);
     r.bus.emit('barredGate', lift()); expect(r.frame(0.3)).toContain(GATE_LINE);
     r.bus.emit('playerRespawn', { pos: { x: 0, y: 0, z: 0 } }); expect(r.frame()).not.toContain(GATE_LINE);
+  });
+});
+describe('a battle for a heart starts over', () => {
+  const again = { groupId: 7, posts: [{ x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }] };
+  it('one quiet line for its time, however many stand up again; then it is gone', () => {
+    const { bus, frame } = rig(); expect(frame()).not.toContain(BATTLE_LINE); bus.emit('battleReset', again); expect(frame(0.3).filter(t => t === BATTLE_LINE)).toHaveLength(1);
+    for (let t = 0; t < GATE_LINE_TIME; t += 0.2) frame(0.2); expect(frame()).not.toContain(BATTLE_LINE);
+  });
+  it('the newest of the two lines is shown, never both', () => {
+    const { bus, frame } = rig(); bus.emit('barredGate', lift()); frame(0.3); bus.emit('battleReset', again); let texts = frame(0.3); expect(texts).toContain(BATTLE_LINE); expect(texts).not.toContain(GATE_LINE);
+    bus.emit('barredGate', lift()); texts = frame(0.3); expect(texts).toContain(GATE_LINE); expect(texts).not.toContain(BATTLE_LINE);
+  });
+  it('gone when he returns after a death, and in a new run', () => {
+    for (const e of ['playerRespawn', 'runStart'] as const) { const { bus, frame } = rig(); bus.emit('battleReset', again); expect(frame(0.3)).toContain(BATTLE_LINE); bus.emit(e, { pos: { x: 0, y: 0, z: 0 } } as never); expect(frame(0.1), e).not.toContain(BATTLE_LINE); }
   });
 });
