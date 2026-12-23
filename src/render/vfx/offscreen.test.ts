@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
-import { END_FADE, EXPIRE_FADE, MAX_MARKS, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
+import { END_FADE, EXPIRE_FADE, MAX_MARKS, MERGE_ANGLE, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
 
 const W = 960, H = 540;
 /** A chase camera 6 m behind the player at the origin (facing -Z), pitched by `pitch` degrees (+ = looking up). */
@@ -110,7 +110,7 @@ it('merges marks from the same direction and caps how many show', () => {
   const many = setup(); const views: CharacterView[] = [player];
   for (let i = 0; i < 7; i++) { const t = (i / 7) * 2 * Math.PI; const e = enemy(10 + i, v3(Math.sin(t) * 20, 0, 8 + Math.cos(t) * 14), 'slash'); views.push(e); many.tell(e.id, e.pos); }
   many.tells.update(0.1, views); many.tells.layout(W, H, chase(), player);
-  expect(many.tells.shown).toBeGreaterThan(1); expect(many.tells.shown).toBeLessThanOrEqual(MAX_MARKS);
+  expect(many.tells.shown).toBeGreaterThan(1); expect(many.tells.marks.slice(0, many.tells.shown).filter(k => !k.quiet).length).toBeLessThanOrEqual(MAX_MARKS);
 });
 
 /** A canvas that records what the painter paints: every stroked segment as discs of half its line width (round caps
@@ -174,6 +174,58 @@ it('keeps every painted pixel of an urgent, doubled mark clear of the screen edg
   }
 });
 
+// The captain: no enemy paints his attack on the ground any more, so this mark is the only warning of one from outside the picture.
+/** An attacker 25 m from the player at screen bearing `a` (0 right, π/2 behind); outside the picture from -0.2 round by the back to 3.4. */
+const round = (id: number, a: number, kind: CharacterView['telegraph']) => enemy(id, v3(Math.cos(a) * 25, 0, Math.sin(a) * 25), kind);
+const off = (a: number, b: number) => { const d = Math.abs(a - b) % (2 * Math.PI); return Math.min(d, 2 * Math.PI - d); };
+const shownBy = (t: OffscreenTells) => t.marks.slice(0, t.shown);
+
+it('nine warnings at once, the shuriken last: none of the nine is missing, and as its moment nears it has a full mark', () => {
+  for (const kind of ['throw', 'shoot', 'fire'] as const) {
+    const { tells, tell } = setup(), views: CharacterView[] = [player], at = (i: number) => -0.2 + i * 0.45;
+    // (every kind of warning there is among the eight; three strike before it)
+    const kinds = ['slash', 'rush', 'slam', 'thrust', 'sweep', 'leap', 'slash', 'rush'] as const;
+    for (let i = 0; i < 8; i++) { const e = round(10 + i, at(i), kinds[i]); views.push(e); tell(e.id, e.pos, kinds[i], i < 3 ? 0.9 : 1.5); tells.update(1 / 60, views); }
+    const steel = round(30, at(8), kind); views.push(steel); tell(30, steel.pos, kind, 0.9);
+    for (let f = 0; f < 30; f++) {
+      tells.update(1 / 60, views); tells.layout(W, H, chase(), player); if (f < 5) continue;
+      const marks = shownBy(tells), mine = marks.find(k => off(k.angle, at(8)) < 1e-6)!;
+      expect(mine, `${kind}, frame ${f}`).toBeDefined(); expect(mine.quiet).toBe(false); expect(mine.alpha).toBe(1);
+      for (let i = 0; i < 9; i++) expect(marks.some(k => off(k.angle, at(i)) < MERGE_ANGLE), `warning ${i}`).toBe(true);
+      expect(marks.reduce((n, k) => n + k.count, 0)).toBe(9); expect(marks.filter(k => !k.quiet)).toHaveLength(MAX_MARKS);
+      // and none covers another
+      for (let i = 0; i < marks.length; i++) for (let j = 0; j < i; j++) expect(Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y)).toBeGreaterThan(0.8 * (marks[i].reach + marks[j].reach));
+    }
+  }
+});
+
+it('five at once from different sides: all five show, and the one that lands last is the quiet one', () => {
+  const { tells, tell } = setup(), views: CharacterView[] = [player], at = [0, 0.8, 1.6, 2.4, 3.2], lands = [0.7, 0.5, 1.4, 0.9, 0.6];
+  at.forEach((a, i) => { const e = round(10 + i, a, 'slash'); views.push(e); tell(e.id, e.pos, 'slash', lands[i]); });
+  tells.update(0.1, views); tells.layout(W, H, chase(), player);
+  const marks = shownBy(tells); expect(marks.map(k => at.findIndex(a => off(a, k.angle) < 1e-6))).toEqual([1, 4, 0, 3, 2]); expect(marks.map(k => k.quiet)).toEqual([false, false, false, false, true]);
+  // An arrow that lands at the same moment as a blade: before it. One that lands last of all is the quiet one, but it is there.
+  const e = round(12, at[2], 'shoot'); views[3] = e; tell(12, e.pos, 'shoot', 2); tells.update(0.1, views); tells.layout(W, H, chase(), player);
+  expect(tells.shown).toBe(5); expect(off(tells.marks[4].angle, at[2])).toBeLessThan(1e-6); expect(tells.marks[4].quiet).toBe(true);
+  const tie = setup(), a = round(5, 0.5, 'slash'), b = round(6, 2.5, 'shoot'); tie.tell(5, a.pos, 'slash', 0.8); tie.tell(6, b.pos, 'shoot', 0.8); tie.tells.update(0.1, [player, a, b]); tie.tells.layout(W, H, chase(), player); expect(off(tie.tells.marks[0].angle, 2.5)).toBeLessThan(1e-6);
+});
+
+it('two from the same side share one stronger mark, in the colour of the one that strikes first', () => {
+  const { tells, tell } = setup(), a = round(5, 1.5, 'slam'), b = round(6, 1.6, 'throw');
+  tell(5, a.pos, 'slam', 0.3); tell(6, b.pos, 'throw', 0.9); tells.update(0.1, [player, a, b]); tells.layout(W, H, chase(), player);
+  expect(tells.shown).toBe(1); expect(tells.marks[0].count).toBe(2); expect(tells.marks[0].quiet).toBe(false);
+  const alone = (id: number, e: CharacterView, kind: 'slam' | 'throw') => { const q = setup(); q.tell(id, e.pos, kind, 0.9); q.tells.update(0.1, [player, e]); q.tells.layout(W, H, chase(), player); return q.tells.marks[0].color; };
+  expect(tells.marks[0].color).toBe(alone(5, a, 'slam')); expect(tells.marks[0].color).not.toBe(alone(6, b, 'throw'));
+});
+
+it('one that ends early makes room at once: the quiet one is painted in full', () => {
+  const { tells, tell } = setup(), views: CharacterView[] = [player], at = [0, 0.8, 1.6, 2.4, 3.2];
+  at.forEach((a, i) => { const e = round(10 + i, a, 'slash'); views.push(e); tell(e.id, e.pos, 'slash', 0.6 + 0.1 * i); });
+  tells.update(0.1, views); tells.layout(W, H, chase(), player); const last = () => shownBy(tells).find(k => off(k.angle, at[4]) < 1e-6)!; expect(last().quiet).toBe(true);
+  views[2].telegraph = undefined; tells.update(1 / 60, views); tells.layout(W, H, chase(), player); expect(last().quiet).toBe(false); // (he was hit out of it)
+  tells.update(END_FADE + 0.01, views); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(4); expect(shownBy(tells).some(k => k.quiet)).toBe(false);
+});
+
 it('a charge from outside the picture keeps its mark while he runs, until he stops or comes into view; any other tell ends as before', () => {
   const at = (z: number, anim: string, telegraph?: CharacterView['telegraph']) => ({ ...enemy(5, v3(0, 0, z), telegraph), anim }) as CharacterView, cam = chase();
   const { tells, tell } = setup(), see = (a: CharacterView) => { tells.update(1 / 60, [player, a]); tells.layout(W, H, cam, player); return tells.shown; };
@@ -224,4 +276,91 @@ describe('a chop from outside the picture (Sol on #541: its sign clears as he ta
     const { tells, tell } = setup(), see = (anim: string, telegraph?: CharacterView['telegraph']) => { tells.update(1 / 60, [player, { ...enemy(5, v3(0, 0, 20), telegraph), anim } as CharacterView]); tells.layout(W, H, cam, player); return tells.shown; };
     tell(5, v3(0, 0, 20), 'rush', 0.5); for (let i = 0; i < 30; i++) see('windup', 'rush'); for (let i = 0; i < 14; i++) expect(see('thrust')).toBe(1); let n = 0; while (see('recover') && n < 60) n++; expect(n / 60).toBeLessThan(END_FADE + 0.05);
   });
+});
+
+it('a leap already in the air is ranked by when he lands, among wind-ups from other sides', () => {
+  const { bus, tells, tell } = setup(), at = [0, 0.8, 1.6, 2.4, 3.2], views: CharacterView[] = [player];
+  at.forEach((a, i) => { const e = round(10 + i, a, 'slash'); views.push(e); tell(e.id, e.pos, i === 4 ? 'slam' : 'slash', [0.5, 0.6, 0.7, 0.8, 0.3][i]); });
+  tells.update(0.1, views); bus.emit('groundTell', { ownerId: 14, kind: 'landing', a: v3(), radius: 3, duration: 1.1, dangerStart: 1, tellId: 3, litEvent: true }); views[5].telegraph = undefined;
+  tells.update(0.05, views); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(5); expect(off(tells.marks[4].angle, at[4])).toBeLessThan(1e-6); // (0.95 s to go: the last of the five)
+  tells.update(0.9, views.slice(0, 1).concat(views[5])); tells.layout(W, H, chase(), player); expect(off(tells.marks[0].angle, at[4])).toBeLessThan(1e-6);
+});
+
+describe('Sol on 1d30e586: an attacker outside the picture always has his arrow', () => {
+  it('the Empress\'s fire line keeps its arrow from her release to its blow, though her pose no longer shows it; called off, it goes', () => {
+    for (const end of ['blow', 'cancel'] as const) {
+      const { bus, tells, tell } = setup(), her = enemy(9, v3(0, 4, 24)), see = () => { tells.update(1 / 60, [player, her]); tells.layout(W, H, chase(), player); return tells.shown; };
+      bus.emit('groundTell', { ownerId: 9, kind: 'fireLine', a: v3(0, 0, 20), b: v3(0, 0, -6), halfWidth: 1.7, duration: 0.5, dangerStart: 0.5, tellId: 7, litEvent: true }); tell(9, her.pos, 'fire', 0.5);
+      for (let i = 0; i < (end === 'blow' ? 30 : 12); i++) expect(see(), `frame ${i}`).toBe(1);
+      if (end === 'blow') { bus.emit('groundTellLit', { ownerId: 9, tellId: 7 }); bus.emit('groundTellEnd', { ownerId: 9, tellId: 7 }); } else bus.emit('groundTellCancel', { ownerId: 9, tellId: 7 });
+      let n = 0; while (see() && n < 60) n++; expect(n / 60, end).toBeLessThan(EXPIRE_FADE + 0.05);
+    }
+    // Somebody else's strike does not hold it, nor the mark of where a wisp will rise.
+    const { bus, tells, tell } = setup(), her = enemy(9, v3(0, 0, 24)); bus.emit('groundTell', { ownerId: 8, kind: 'fireLine', a: v3(), b: v3(0, 0, 9), halfWidth: 1, duration: 0.5, tellId: 3 }); bus.emit('groundTell', { ownerId: 9, kind: 'wispRise', a: v3(), radius: 1, duration: 0.5, tellId: 4 });
+    tell(9, her.pos, 'fire', 0.5); tells.update(1 / 60, [player, her]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(0);
+  });
+  it('one straight overhead is at the top and stays there as he shifts; far off, a height changes nothing', () => {
+    const at = (x: number, y: number, z: number) => { const { tells, tell } = setup(), a = enemy(5, v3(x, y, z), 'slam'); tell(5, a.pos, 'slam'); tells.update(0.1, [player, a]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(1); return { ...tells.marks[0] }; };
+    const top = at(0, 14, 0); expect(Math.sin(top.angle)).toBeLessThan(-0.99);
+    for (let k = 0; k < 24; k++) { const a = k * Math.PI / 12, m = at(0.002 * Math.cos(a), 14, 0.002 * Math.sin(a)); expect(Math.hypot(m.x - top.x, m.y - top.y)).toBeLessThan(2); }
+    let was = at(-16, 14, 0.4); for (let x = -16; x <= 16; x += 0.05) { const m = at(x, 14, 0.4); expect(Math.hypot(m.x - was.x, m.y - was.y), `at ${x.toFixed(2)}`).toBeLessThan(40); was = m; }
+    expect(at(-12, 9, 20).angle).toBeCloseTo(at(-12, 0, 20).angle, 6);
+  });
+  it('an attacker taken out of the game takes his arrow with him; one who never had a view keeps his for as long as he announced', () => {
+    const { tells, tell } = setup(), a = enemy(5, v3(0, 0, 22), 'slash'); tell(5, a.pos, 'slash', 2); tells.update(0.1, [player, a]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(1);
+    tells.update(1 / 60, [player]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(0);
+    const never = setup(); never.tell(6, v3(0, 0, 22), 'slash', 0.6); for (let i = 0; i < 30; i++) { never.tells.update(1 / 60, [player]); never.tells.layout(W, H, chase(), player); expect(never.tells.shown).toBe(1); }
+  });
+  it('the blade that strikes first is painted in full, before four shots that land later', () => {
+    const { tells, tell } = setup(), at = [0, 0.8, 1.6, 2.4, 3.2], views: CharacterView[] = [player];
+    at.forEach((a, i) => { const e = round(10 + i, a, i ? 'shoot' : 'slash'); views.push(e); tell(e.id, e.pos, i ? 'shoot' : 'slash', i ? 1 + 0.1 * i : 0.4); }); tells.update(0.1, views); tells.layout(W, H, chase(), player);
+    expect(off(tells.marks[0].angle, 0)).toBeLessThan(1e-6); expect(tells.marks[0].quiet).toBe(false); expect(tells.shown).toBe(5);
+  });
+  it.each(['rush', 'slash', 'leap', 'slam', 'thrust', 'sweep', 'throw', 'shoot', 'fire'] as const)('a %s from outside the picture has a certain mark: in a crowd, held past its time, and when the camera turns away in the middle of it', kind => {
+    const { tells, tell } = setup(), him = round(30, 1.6, kind), views: CharacterView[] = [player, him]; tell(30, him.pos, kind, 0.5);
+    [-0.2, 0.1, 0.4, 0.7, 1, 2.2, 2.5, 2.8, 3.1, 3.4].forEach((a, i) => { const e = round(40 + i, a, 'shoot'); // (none near enough to share his mark)
+      views.push(e); tell(e.id, e.pos, 'shoot', 0.3); });
+    for (let i = 0; i < 54; i++) { tells.update(1 / 60, views); tells.layout(W, H, chase(), player); expect(shownBy(tells).some(k => off(k.angle, 1.6) < 1e-6), `frame ${i}`).toBe(true); } // (0.4 s past its announced end, his view still showing it)
+    const turn = setup(), a = enemy(5, v3(0, 0, -14), kind), cam = chase(); turn.tell(5, a.pos, kind, 1); for (let i = 0; i < 12; i++) turn.tells.update(1 / 60, [player, a]); turn.tells.layout(W, H, cam, player); expect(turn.tells.shown).toBe(0);
+    cam.position.set(0, 3, -6); cam.lookAt(0, 1.6, 0); cam.updateMatrixWorld(); turn.tells.update(1 / 60, [player, a]); turn.tells.layout(W, H, cam, player); expect(turn.tells.shown).toBe(1); expect(turn.tells.marks[0].alpha).toBe(1);
+  });
+  // Every strike the game announces on the ground, with no `enemyTelegraph` and nothing in his view: a mark of its own from its first frame to its end.
+  const ground = { 'the Empress\'s fire line': { kind: 'fireLine', b: v3(0, 0, -6), halfWidth: 1.7, duration: 0.5, dangerStart: 0.5 }, 'her ring': { kind: 'fireRing', radius: 8, halfWidth: 1.1, duration: 2.3, dangerStart: 0.7 },
+    'her falling dragon': { kind: 'meteor', duration: 1, dangerStart: 1 }, 'the sorcerer\'s ring': { kind: 'fireRing', radius: 2, halfWidth: 0.7, duration: 1.7, dangerStart: 1.2 }, 'the Shogun\'s fire line': { kind: 'fireLine', b: v3(0, 0, -6), halfWidth: 1.4, duration: 0.7, dangerStart: 0.5 },
+    'a thrown fire\'s landing': { kind: 'fireDisc', radius: 2.2, duration: 0.5, dangerStart: 0.5 }, 'a wisp\'s cut': { kind: 'wispStrike', b: v3(0, 0, 4), radius: 2.6, duration: 0.8, dangerStart: 0.6 }, 'the Hollow Ronin\'s marked cut': { kind: 'cutWedge', radius: 2.6, duration: 0.7, dangerStart: 0.5 },
+    'a charge': { kind: 'rushLane', b: v3(0, 0, 4), halfWidth: 0.9, duration: 0.8, dangerStart: 0.25 }, 'the Bandit King\'s leap': { kind: 'landing', radius: 3.5, duration: 0.75, dangerStart: 0.6 } };
+  it.each(Object.entries(ground))('%s, announced on the ground alone, has its arrow all along; it goes when that ends', (_name, e) => {
+    const { bus, tells } = setup(), him = enemy(9, v3(0, 0, 24)), see = () => { tells.update(1 / 60, [player, him]); tells.layout(W, H, chase(), player); return tells.shown; };
+    bus.emit('groundTell', { ownerId: 9, tellId: 7, litEvent: true, a: v3(0, 0, 2), ...e } as unknown as GameEvents['groundTell']);
+    for (let i = 0; i < Math.round(e.dangerStart * 60); i++) expect(see(), `frame ${i}`).toBe(1); expect(Math.sin(tells.marks[0].angle)).toBeGreaterThan(0.99); // (to him, not to where it lands)
+    bus.emit('groundTellLit', { ownerId: 9, tellId: 7 }); bus.emit('groundTellEnd', { ownerId: 9, tellId: 7 }); let n = 0; while (see() && n < 60) n++; expect(n / 60).toBeLessThan(END_FADE + 0.05);
+  });
+  it('a mark never jumps: where his direction flips it slides round in about 0.15 s; a new one is at once where it belongs', () => {
+    const { tells, tell } = setup(), a = enemy(5, v3(0.001, 14, 8), 'slam'), see = () => { tells.update(1 / 60, [player, a]); tells.layout(W, H, chase(), player); return { ...tells.marks[0] }; }; tell(5, a.pos, 'slam', 3); see(); let was = see();
+    const fresh = (x: number) => { const q = setup(), e = enemy(5, v3(x, 14, 8), 'slam'); q.tell(5, e.pos, 'slam', 3); q.tells.update(0.1, [player, e]); q.tells.layout(W, H, chase(), player); return q.tells.marks[0].angle; };
+    expect(off(was.angle, fresh(0.001))).toBeLessThan(1e-6);
+    a.pos = v3(-0.001, 14, 8); let n = 0; do { const m = see(); expect(off(m.angle, was.angle)).toBeLessThanOrEqual(Math.PI / 0.15 / 60 + 1e-9); was = m; n++; } while (off(was.angle, fresh(-0.001)) > 1e-6 && n < 60); expect(n / 60).toBeLessThan(0.17);
+  });
+  /** The chase camera turned about him by `yaw`. */
+  const looking = (yaw: number) => { const cam = chase(); cam.position.applyAxisAngle(new T.Vector3(0, 1, 0), yaw); cam.lookAt(0, 1.6, 0); cam.updateMatrixWorld(); return cam; };
+  const bearing = (id: number, a: number, y: number, kind: 'slash' | 'shoot') => enemy(id, v3(10 * Math.sin(a), y, 10 * Math.cos(a)), kind), DEG = Math.PI / 180;
+  it('after the camera has turned 69° in half a second a new shot 64° from a slash has its own mark (Sol on c3ec4263), from wherever it turned', () => {
+    let cases = 0;
+    for (let from = 0; from < 360; from += 10) for (const turn of [-69, 69]) for (const apart of [-64, 64]) {
+      const { tells, tell } = setup(), a = bearing(5, from * DEG, 0, 'slash'), b = bearing(6, (from + apart) * DEG, 0, 'shoot'), end = looking(turn * DEG);
+      const q = setup(); q.tell(5, a.pos, 'slash', 3); q.tell(6, b.pos, 'shoot', 3); q.tells.update(0.1, [player, a, b]); q.tells.layout(W, H, end, player); if (q.tells.shown !== 2) continue; // (one of them is on screen)
+      cases++; tell(5, a.pos, 'slash', 3); for (let f = 0; f <= 30; f++) { tells.update(1 / 60, [player, a]); tells.layout(W, H, looking(turn * DEG * f / 30), player); }
+      tell(6, b.pos, 'shoot', 3); tells.update(1 / 60, [player, a, b]); tells.layout(W, H, end, player); expect(tells.shown, `from ${from}°, turned ${turn}°, ${apart}° apart`).toBe(2);
+    }
+    expect(cases).toBeGreaterThan(40);
+  });
+  it('and after four full turns the same way: 64° apart two marks, 10° apart still one', () => {
+    // (47° above him he is never on screen, so his mark goes round and round)
+    for (const way of [-1, 1]) for (const [apart, marks] of [[64, 2], [-64, 2], [10, 1], [-10, 1]]) for (let last = 0; last < 360; last += 30) {
+      const { tells, tell } = setup(), a = bearing(5, 0, 11, 'slash'), b = bearing(6, apart * DEG, 11, 'shoot'), frames = 4 * 156 + Math.round(last * 156 / 360); tell(5, a.pos, 'slash', 30); let cam = looking(0);
+      for (let f = 0; f <= frames; f++) { cam = looking(way * 2 * Math.PI * f / 156); tells.update(1 / 60, [player, a]); tells.layout(W, H, cam, player); expect(tells.shown).toBe(1); expect(Math.abs(tells.marks[0].angle)).toBeLessThanOrEqual(Math.PI + 1e-9); }
+      tell(6, b.pos, 'shoot', 3); tells.update(1 / 60, [player, a, b]); tells.layout(W, H, cam, player); expect(tells.shown, `${way > 0 ? 'left' : 'right'}, ${last}° more, ${apart}° apart`).toBe(marks);
+    }
+  });
+  it('the marks\' ellipse is made once for a screen, not once a frame', () => { const e = markEllipse(W, H); expect(markEllipse(W, H)).toBe(e); const cx = e.cx; expect(markEllipse(1280, 720).cx).not.toBe(cx); });
 });
