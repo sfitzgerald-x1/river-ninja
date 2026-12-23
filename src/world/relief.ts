@@ -11064,7 +11064,10 @@ export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
   /** a leg's own limit where it differs */
   // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
-  legs: { 2: { solids: 1600 }, 3: { solids: 1600 } } as Record<number, { solids?: number }>,
+  legs: { 2: { solids: 1600, zones: 320 }, 3: { solids: 1600 } } as Record<number, { solids?: number; zones?: number }>,
+  // Zones: leg 2 raised from 160, the map from 600 (the captain, on the performance worker's measurement, 2026-12-23). The old limits bounded a lookup
+  // that walked every dense zone of the map with each question: 0.8 µs with 160 zones, 2.4 to 3.1 µs with 481. Since the lookup by squares
+  // (growth.ts) a question asks only the zones near him: 0.07 µs with 481, whatever stands elsewhere.
   // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
@@ -11072,7 +11075,7 @@ export const LEG_BUDGET = {
   // (decor: 34,000, was 30,000 — the captain on Performance's proposal, 2026-12-23, for the summer woods and the village)
   // 5,600 solids, was 4,200 (the captain, on the performance worker's measurement, 2026-12-23). The total protects loading, not the step: with 1,632 tree
   // trunks instead of 44, the footing check over trunks cost no more. The loading is timed again when all the woods are joined.
-  map: { decor: 34000, canes: 6000, solids: 5600, zones: 600 },
+  map: { decor: 34000, canes: 6000, solids: 5600, zones: 800 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed
@@ -11144,7 +11147,7 @@ export function legBudgetProblems(level: Level): string[] {
   for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
   for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
     for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const) {
-      const most = (k === 'solids' ? LEG_BUDGET.legs[leg]?.solids : undefined) ?? LEG_BUDGET.leg[k];
+      const most = (k === 'solids' || k === 'zones' ? LEG_BUDGET.legs[leg]?.[k] : undefined) ?? LEG_BUDGET.leg[k];
       if (e[k] > most) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${most})`);
     }
   const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };
