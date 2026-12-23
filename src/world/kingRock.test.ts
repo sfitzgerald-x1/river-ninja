@@ -26,6 +26,17 @@ const DOM = { x0: -132, z0: -230, x1: 125, z1: -20 };
 /** the ground behind the shut seal */
 const past = (q: At) => q.x > -46 && q.x < -28 && q.z > -99 && q.z < -90 && q.y < 16;
 const LEAST = 3;
+/** on the ground the cut leaves: at its front, and in the two bays behind it */
+const cutStarts = (hf: Heightfield): [number, number][] => {
+  const at: [number, number][] = [[-24, -103], [-18, -103], [-23, -97]];
+  // (the corner in the east is dug on some seeds only)
+  return hf.height(...KING_ROCK.corner) < 10 ? [...at, [-15.5, -97]] : at;
+};
+/** the ridge beside the pillar as it stands, 4 to 8 m from the seal's line: the lead wants every point of it named */
+const crestOf = (level: Level): At[] => {
+  const hf = new Heightfield(level.terrain);
+  return KING_ROCK.crest.map(([x, z]) => ({ x, y: hf.height(x, z), z }));
+};
 
 function built(seed: number, on: boolean): Level {
   const was = KING_ROCK_ON.on;
@@ -40,7 +51,7 @@ const king = (level: Level) => level.forts.find((q) => q.id === 1)!;
 /** what the player can start from: before the toll bridge, behind the fort, and on the ground the cut leaves */
 function starts(level: Level): At[] {
   const hf = new Heightfield(level.terrain);
-  const ground = [[-7.9, -164.5], [-24, -103], [-18, -103]].map(([x, z]) => ({ x, y: hf.height(x, z), z }));
+  const ground = [[-7.9, -164.5], ...cutStarts(hf)].map(([x, z]) => ({ x, y: hf.height(x, z), z }));
   return [...level.checkpoints.filter((c) => c.bossExit === undefined).map((c) => c.pos).filter((q) => q.x > 24 && q.x < 60 && q.z > -200 && q.z < -110).map((q) => ({ x: q.x, y: q.y, z: q.z })), ...ground];
 }
 function search(level: Level) {
@@ -68,9 +79,9 @@ function lowered(level: Level, drop: number): Level {
   return { ...level, terrain: { ...t, heights }, solids: level.solids.filter((q) => !onRock(q)) };
 }
 
-interface Tries { tries: number; off: number; got: number; ways: string[]; under: number; at: string; places: number }
+interface Tries { tries: number; off: number; got: number; ways: string[]; under: number; at: string; places: number; crest: number[] }
 /** the real player's aimed tries: from the places in `from`, those with the least to climb for their distance first, at the rock's places */
-function tries(level: Level, rock: At[], from: At[], total: number, places: number): Tries {
+function tries(level: Level, rock: At[], from: At[], total: number, places: number, crest: At[] = []): Tries {
   const sim = new Sim({ ...level, spawns: { ...level.spawns, enemies: [] }, solids: [...level.solids, ...(king(level).seal ?? []).map((box, i) => ({ id: 970_000 + i, box, material: 'wood' as const, tag: 'seal' }))] });
   const { p } = realPlayer(sim);
   let returned = false;
@@ -82,15 +93,16 @@ function tries(level: Level, rock: At[], from: At[], total: number, places: numb
     top.set(cell(g.x, g.z), [...(top.get(cell(g.x, g.z)) ?? []), g.y]);
     for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) near.set(cell(g.x + a, g.z + b), Math.min(near.get(cell(g.x + a, g.z + b)) ?? Infinity, g.y));
   }
-  const up = (q: At) => [-1, 0, 1].some((a) => [-1, 0, 1].some((b) => (top.get(cell(q.x + a, q.z + b)) ?? []).some((y) => Math.abs(y - q.y) < 1.6)));
+  const onCrest = (q: At) => crest.some((g) => Math.hypot(g.x - q.x, g.z - q.z) < 1.5 && Math.abs(g.y - q.y) < 1.6);
+  const up = (q: At) => onCrest(q) || [-1, 0, 1].some((a) => [-1, 0, 1].some((b) => (top.get(cell(q.x + a, q.z + b)) ?? []).some((y) => Math.abs(y - q.y) < 1.6)));
   const ranked = from
     .filter((n) => !up(n) && !past(n))
-    .map((a) => ({ a, goals: rock.map((g) => ({ g, d: Math.hypot(g.x - a.x, g.z - a.z), v: g.y - a.y + 0.35 * Math.hypot(g.x - a.x, g.z - a.z) })).filter((q) => q.d >= 2.5).sort((q, r) => q.v - r.v).slice(0, 40) }))
+    .map((a) => ({ a, goals: [...rock, ...crest].map((g) => ({ g, d: Math.hypot(g.x - a.x, g.z - a.z), v: g.y - a.y + 0.35 * Math.hypot(g.x - a.x, g.z - a.z) })).filter((q) => q.d >= 2.5).sort((q, r) => q.v - r.v).slice(0, 40).concat(crest.filter((g) => Math.hypot(g.x - a.x, g.z - a.z) >= 2.5).map((g) => ({ g, d: Math.hypot(g.x - a.x, g.z - a.z), v: Infinity }))) }))
     .filter((q) => q.goals.length)
     .sort((q, r) => q.goals[0].v - r.goals[0].v);
   const S: typeof ranked = [];
   for (const q of ranked) if (S.length < places && S.every((o) => Math.hypot(o.a.x - q.a.x, o.a.z - q.a.z) > 2)) S.push(q);
-  const out: Tries = { tries: 0, off: 0, got: 0, ways: [], under: Infinity, at: '', places: S.length };
+  const out: Tries = { tries: 0, off: 0, got: 0, ways: [], under: Infinity, at: '', places: S.length, crest: crest.map(() => Infinity) };
   for (let n = 0; S.length && out.tries < total && n < 2 * total; n++) {
     const { a, goals } = S[n % S.length], round = Math.floor(n / S.length), { g } = goals[(round * 7) % goals.length];
     p.respawn({ x: a.x, y: a.y + 0.06, z: a.z }, sim.context(emptyInput(), FIXED_DT));
@@ -110,6 +122,7 @@ function tries(level: Level, rock: At[], from: At[], total: number, places: numb
       if (!left && k >= run && k <= run + 3 && !p.body.grounded && p.body.vel.y > 3) (left = true), out.off++;
       const y = near.get(cell(q.x, q.z));
       if (left && y !== undefined && y - q.y < out.under) (out.under = y - q.y), (out.at = `${show(q)} from ${show(a)}`);
+      if (left) crest.forEach((g, i) => { if (Math.hypot(g.x - q.x, g.z - q.z) < 3) out.crest[i] = Math.min(out.crest[i], g.y - q.y); });
       if (left && (p.body.grounded || p.body.mode === 'ledgeHang') && up(q)) {
         out.got++;
         if (out.ways.length < 8) out.ways.push(`from ${show(a)}, chain ${round % CHAINS.length}: ${p.body.mode} at ${show(q)}`);
@@ -120,7 +133,7 @@ function tries(level: Level, rock: At[], from: At[], total: number, places: numb
   }
   return out;
 }
-const told = (r: Tries) => `${r.places} take-offs, ${r.tries} tries, ${r.off} really off the ground, ${r.got} on the rock; his feet ${r.under === Infinity ? 'never near it' : `at best ${r.under.toFixed(2)} m under it, ${r.at}`}`;
+const told = (r: Tries) => `${r.places} take-offs, ${r.tries} tries, ${r.off} really off the ground, ${r.got} on the rock; his feet ${r.under === Infinity ? 'never near it' : `at best ${r.under.toFixed(2)} m under it, ${r.at}`}${r.crest.length ? `; under the ridge's points ${r.crest.map((u) => (u === Infinity ? 'never near' : u.toFixed(2))).join(', ')}` : ''}`;
 
 describe('the rock north of the Bandit King’s road', () => {
   for (const seed of longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3])
@@ -138,7 +151,7 @@ describe('the rock north of the Bandit King’s road', () => {
         const [x, z] = [t.originX + (i % t.cols) * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize];
         const inBox = x >= BOX.x0 && x <= BOX.x1 && z >= BOX.z0 && z <= BOX.z1;
         // (dug: the front and the three points behind it; raised: only the ridge beside the pillar, and no higher than named)
-        const right = d < 0 ? inBox || KING_ROCK.back.some(([a, b]) => a === x && b === z) : KING_ROCK.crest.some(([a, b, y]) => a === x && b === z && h <= y + 1e-6);
+        const right = d < 0 ? inBox || [...KING_ROCK.back, KING_ROCK.corner].some(([a, b]) => a === x && b === z) : KING_ROCK.crest.some(([a, b, y]) => a === x && b === z && h <= y + 1e-6);
         if (!right) note(`(${x}, ${z}) changed by ${d.toFixed(2)}`);
       });
       if (cut < 10) note(`only ${cut} points cut`);
@@ -155,8 +168,11 @@ describe('the rock north of the Bandit King’s road', () => {
       const [there, behind] = [reached.filter((n) => rock.includes(n)), reached.filter(past)];
       if (reached.length < 5000) note(`the search got to ${reached.length} places only`);
       if (rock.length < 50) note(`only ${rock.length} places on the rock to look for`);
-      for (const n of [...there, ...behind].slice(0, 5)) note(`the search gets to ${show(n)}`);
-      console.log(`KING ROCK seed ${seed}: ${cut} points cut, the nearest place to stand ${nearest.toFixed(1)} m from the parapet, ${limit} samples of the cut within 3° of the walk limit; the seal shut: ${reached.length} places, ${there.length} on the rock (${rock.length} places), ${behind.length} past the seal`);
+      const crest = crestOf(on), onRidge = reached.filter((n) => n.y > 13 && crest.some((g) => Math.hypot(g.x - n.x, g.z - n.z) < 2));
+      // (a start the search drops without a word proves nothing)
+      for (const [x, z] of cutStarts(hf)) if (!reached.some((n) => !n.solid && Math.hypot(n.x - x, n.z - z) < 1.5)) note(`the search has no place at its start (${x}, ${z}) on the cut`);
+      for (const n of [...there, ...behind, ...onRidge].slice(0, 5)) note(`the search gets to ${show(n)}`);
+      console.log(`KING ROCK seed ${seed}: ${cut} points cut, the nearest place to stand ${nearest.toFixed(1)} m from the parapet, ${limit} samples of the cut within 3° of the walk limit; the seal shut: ${reached.length} places, ${onRidge.length} on the ridge (its points ${crest.map((g) => g.y.toFixed(1)).join(', ')}), ${there.length} on the rock (${rock.length} places), ${behind.length} past the seal`);
       expect(bad).toEqual([]);
     }, 1_200_000);
 
@@ -167,13 +183,15 @@ describe('the rock north of the Bandit King’s road', () => {
       // (a top that sheds him is no place to start from)
       const round = reached.filter((n) => !n.solid?.slideTop && n.x > -70 && n.x < 24 && n.z > -140 && n.z < -70);
       const fort = round.filter((n) => /^fort-|^stair$/.test(n.solid?.tag ?? ''));
-      const rows = [['the parapet, the walls and the tower', tries(on, rock, fort, 5000, 40)], ['every standing place round it', tries(on, rock, round, 5000, 150)]] as const;
+      const crest = crestOf(on), bay = round.filter((n) => !n.solid && n.y < 10 && n.x > BOX.x0 && n.x < BOX.x1 + 2 && n.z > BOX.z0 && n.z < BOX.z1 + 4);
+      const rows = [['the parapet, the walls and the tower', tries(on, rock, fort, 5000, 40, crest)], ['every standing place round it', tries(on, rock, round, 5000, 150, crest)], ['the ground the cut leaves', tries(on, rock, bay, 2000, 30, crest)]] as const;
       for (const [name, r] of rows) console.log(`KING ROCK TRIES seed ${seed}, from ${name}: ${told(r)}`);
       for (const [name, r] of rows) {
-        expect(r.tries, `${name}: tries from where he stood`).toBeGreaterThan(4500);
-        expect(r.off, `${name}: really off the ground`).toBeGreaterThan(3000);
+        expect(r.tries, `${name}: tries from where he stood`).toBeGreaterThan(name === 'the ground the cut leaves' ? 1800 : 4500);
+        expect(r.off, `${name}: really off the ground`).toBeGreaterThan(name === 'the ground the cut leaves' ? 1200 : 3000);
         expect(r.ways, name).toEqual([]);
         expect(r.under, `${name}: his feet under the rock, m`).toBeGreaterThanOrEqual(LEAST);
+        expect(Math.min(...r.crest), `${name}: his feet under the ridge beside the pillar, m`).toBeGreaterThanOrEqual(LEAST);
       }
       // (the rock as it was, with its old front, 6 m lower, from the six places nearest to it: most of the others are too far for any flight)
       const off = built(seed, false);

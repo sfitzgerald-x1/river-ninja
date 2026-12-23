@@ -6,7 +6,7 @@
 // a higher front would stand before the red sun in the view from inside the fort. The pillar of rock beside the stairs, x -34 to -30, stays whole, and so
 // do the road and the bandits' posts on it. The rock's edge wanders from seed to seed, so what goes is whatever stands over `rock` inside the box.
 // WHAT IS LEFT HAS TO READ AS GROWN ROCK from the road (the pictures of 0c4d4a6b did not: a ruled back wall, a notch down to a low place nobody saw
-// before, and bare rock paint beside the old moss): `back` digs three vertices more, so the wall steps in and out; `crest` closes the notch with a
+// before, and bare rock paint beside the old moss): `back` and `corner` dig three vertices more, so the wall steps in and out; `crest` closes the notch with a
 // ridge that falls from the pillar; and the faces keep the paint the old cliff had. Nothing of it brings rock nearer to the fort.
 // A LATE edit (`deferLateTerrain`): nothing outside its own cells changes.
 import type { LevelBuilder } from './builder';
@@ -16,7 +16,9 @@ export const KING_ROCK = {
   /** the vertices it may lower, edges included */
   box: { x0: -28, x1: -12, z0: -108, z1: -98 },
   /** ... and these behind it [x, z] */
-  back: [[-24, -96], [-22, -96], [-16, -96]] as [number, number][],
+  back: [[-24, -96], [-22, -96]] as [number, number][],
+  /** ... and this one at the rock's east end, only where nothing stands east of it: between two rocks it would be a cleft to hang in */
+  corner: [-16, -96] as [number, number],
   /** the ridge beside the pillar, raised to at least this [x, z, y], where there is rock */
   crest: [[-30, -96, 20.6], [-28, -96, 20.2], [-26, -96, 19.8], [-28, -94, 18.6]] as [number, number, number][],
   /** higher than this is rock */
@@ -51,6 +53,8 @@ export function applyKingRock(b: LevelBuilder, king: boolean, clear: ClearEdited
   };
   for (let z = box.z0; z <= box.z1; z += cs) for (let x = box.x0; x <= box.x1; x += cs) dig(x, z);
   for (const [x, z] of KING_ROCK.back) dig(x, z);
+  const [ex, ez] = KING_ROCK.corner;
+  if (before[at(ex + cs, ez)] <= rock) dig(ex, ez);
   for (const [x, z, y] of KING_ROCK.crest) {
     const i = at(x, z);
     if (before[i] <= rock || before[i] >= y) continue;
