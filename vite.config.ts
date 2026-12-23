@@ -103,5 +103,5 @@ export default defineConfig({
   // Keep the local timeout at 30 s. On GitHub, give individual tests enough time to finish so the fast-suite
   // file budget, not a loaded runner's default per-test timeout, decides ordinary timing regressions.
   // THROWAWAY BRANCH, never for main: the bosses' benches with 3 shurikens in hand; a run on demand cannot set their switches
-  test: { env: { MEASURE: '1', RONIN_STD: '1' }, include: ['src/**/*.test.ts'], environment: 'node', maxWorkers: process.env.CI ? undefined : 6, testTimeout: process.env.GITHUB_ACTIONS === 'true' ? 120_000 : 30_000 },
+  test: { env: { MEASURE: '1', RONIN_STD: '1' }, setupFiles: ['./src/throwCount.setup.ts'], include: ['src/**/*.test.ts'], environment: 'node', maxWorkers: process.env.CI ? undefined : 6, testTimeout: process.env.GITHUB_ACTIONS === 'true' ? 120_000 : 30_000 },
 } as never);
