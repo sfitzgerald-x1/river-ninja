@@ -290,6 +290,45 @@ describe('wood camp 1, its men by their fire', () => {
     expect(bad).toEqual([]);
   }, T);
 
+  it('printed only: other distances for their border: who is still after him when he comes to the second camp', async () => {
+    const start = TOWN_ROAD.findIndex(([, z]) => z > -16);
+    const end = TOWN_ROAD.findIndex(([, z]) => z > 46);
+    for (const [post, gap] of [[20, 8], [15, 8], [20, 4], [15, 4], [20, 2], [15, 2], [20, 0], [25, 0]] as const) for (const sprint of [false, true]) {
+      const l = structuredClone(PLAIN);
+      for (const e of l.spawns.enemies) if (MEN1.includes(e.id)) e.letGo = { post, gap };
+      const [away, struck, close]: number[][] = [[], [], []];
+      const who: number[] = [];
+      const trail: string[] = [];
+      const kinds: string[] = [];
+      let runs = 0;
+      for (let seed = 1; seed <= 20; seed++) {
+        const rng = new Rng(0x2e07 + seed * 131);
+        const aside = rng.range(-1, 1);
+        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, TOWN_ROAD[start][0] + aside, TOWN_ROAD[start][1]), 0, 99);
+        const post_ = (id: number) => w.spawns.find((e) => e.id === id)!.pos;
+        let most = 0;
+        const past = new Map<number, number>(); // (when each was first more than 20 m from his post)
+        run(w, TOWN_ROAD.slice(start + 1, end + 1).map(([x, z]): XZ => [x + aside * 0.6, z]), sprint, 90, () => { for (const id of MEN1) { const q = far(w.by(id).pos, post_(id)); most = Math.max(most, q); if (q > 20 && !past.has(id)) past.set(id, w.sim.time); } });
+        const after = MEN1.filter((id) => w.by(id).awareness() === 'alert' && !(w.by(id) as unknown as { goingHome: boolean }).goingHome);
+        if (after.length) { runs++; who.push(...after); close.push(Math.min(...after.map((id) => far(w.by(id).pos, w.player.pos)))); }
+        // THE MAN WHO COMES ALONG (the Mechanics Lead): from 20 m off his post to the second camp, what does he do?
+        for (const id of after) {
+          const t0 = past.get(id) ?? w.sim.time;
+          const his = w.log.filter((e) => e.time >= t0 && (e.p.enemyId === id || e.p.attackerId === id || e.p.sourceId === id));
+          const begun = his.filter((e) => e.type === 'enemyTelegraph').length;
+          const hits = his.filter((e) => e.type === 'hit' || e.type === 'playerDamaged').length;
+          trail.push(`#${seed} ${id}: ${(w.sim.time - t0).toFixed(1)} s, ${begun} begun, ${hits} hit`);
+          kinds.push(...his.map((e) => e.type));
+        }
+        away.push(most);
+        struck.push(w.log.filter((e) => e.type === 'playerDamaged').length);
+        await breathe();
+      }
+      const n = (id: number) => who.filter((q) => q === id).length;
+      console.log(`KEPT camp 1's border ${post} / ${gap}, at a ${sprint ? 'sprint' : 'run'}: somebody still after him at the second camp in ${runs} of 20 (${MEN1.map((id) => `${id} ${n(id)}`).join(', ')}), ${close.length ? `the nearest ${Math.min(...close).toFixed(1)} to ${Math.max(...close).toFixed(1)} m behind him` : 'nobody'}; at most ${Math.max(...away).toFixed(0)} m from their posts; struck on the way ${med(struck)} times at the median, ${Math.max(...struck)} at most; those who came along, past 20 m: ${trail.join(' | ') || 'none'} (events: ${[...new Set(kinds)].map((k) => `${k} ${kinds.filter((q) => q === k).length}`).join(', ') || 'none'})`);
+    }
+  }, T);
+
   it('the fight, before and after, with their border and without, 4 hearts and 3 shurikens', async () => {
     const got: Record<string, ReturnType<typeof row>> = {};
     for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE', before()], ['WITHOUT', free()], ['NOW', PLAIN]] as const) {
