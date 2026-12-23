@@ -213,7 +213,7 @@ export const LOCAL = {
   /** NOTREE: seconds a chosen top-exit bearing is kept while its path stays clear (no flipping between symmetric
    *  obstacles). */
   topExitCommit: 0.25,
-  /** m carried along by a slideTop's or a ward's top without coming off it: its way off was none (see `topExit`). */
+  /** m a top may carry him along before the way off it that was chosen counts as none (see `topExit`). */
   topExitPromise: 1,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
@@ -512,16 +512,13 @@ export class Motor implements MotorView {
   /** NOTREE: the committed exit bearing (kept ≥ topExitCommit s while its swept path stays clear), its reach, its time. */
   private topExitDir: { x: number; z: number } | null = null;
   private topExitL = 1;
-  /** Where the top first held him up (it has done so since). */
-  private topHeldFrom: { x: number; z: number } | null = null;
-  /** The bearing he is on was chosen without regard to his own motion (`topExit`). */
-  private topExitFirm = false;
-  /** The nearest clear place is a hand's breadth beside him: he keeps his way and is only moved off it (`topExit`). */
-  private topExitBrush = false;
-  /** s since the top last held him up, while he is still over it. */
-  private topOffT = 0;
   private topExitAt = -Infinity;
-  /** SLIDE-TOP (contract #470): seconds his footprint has been on a flagged cap (after the first metre: on a trunk's or ward's top too) with EVERY exit blocked (no collision-free
+  /** Where the top first held him up (it has done so since), and s since it last did, while he is still over it. */
+  private topHeldFrom: { x: number; z: number } | null = null;
+  private topOffT = 0;
+  /** This step he is only moved over the edge beside him: no shove (`topExit`). */
+  private topExitBrush = false;
+  /** SLIDE-TOP (contract #470): seconds his footprint has been on a flagged cap with EVERY exit blocked (no collision-free
    *  sideways path off it). The player turns this into its validated safe return (an unstuck return: no damage). */
   private slideTopBlockedT = 0;
   /** Seconds on a slide-off cap with every exit blocked (0 when not; the player's safe return reads it). */
@@ -3430,11 +3427,11 @@ export class Motor implements MotorView {
     return this.topExitActive;
   }
 
-  /** NOTREE: is his (square) footprint (there, or at x, z) over a trunk / ward top whose surface is within 0.5 m under his feet? Exact: a
+  /** NOTREE: is his (square) footprint over a trunk / ward top whose surface is within 0.5 m under his feet? Exact: a
    *  round trunk by the square-to-circle distance, a box by overlap. */
-  private overAnyTop(x = this.pos.x, z = this.pos.z): boolean {
+  private overAnyTop(): boolean {
     const R = BODY_R;
-    const p = { x, y: this.pos.y, z };
+    const p = this.pos;
     const fp: Box3 = { min: { x: p.x - R, y: p.y - 0.5, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.05, z: p.z + R } };
     for (const s of this.ctx.physics.querySolids(fp)) {
       if (!noParkour(s)) continue;
@@ -3453,6 +3450,49 @@ export class Motor implements MotorView {
   }
 
   /**
+   * NO GLIDE ALONG A TOP. Core rests him on it by any sliver of his full width; `wayOffTop` asks five points of 90 % of that. With his middle
+   * past the edge none of the five may be over the top, so every spot a metre further ALONG it passes for off it, his own motion first, and he
+   * glided on for as long as it went (54 m in 7 s). So once it has carried him a metre with his middle past its edge, he is moved straight over
+   * that edge, on the side his middle is on already: his way forward kept, no speed given. Where there is no room for that, his way stays what it
+   * was, and the clock for "every exit blocked" runs (his safe return; refused, it is asked again after 2 s).
+   */
+  private topExit(top: Solid): { x: number; z: number } {
+    const from = this.topHeldFrom, P = this.pos, b = top.box;
+    if (!from || top.shape === 'cylinder' || Math.hypot(P.x - from.x, P.z - from.z) < LOCAL.topExitPromise) return this.wayOffTop(top);
+    const R = BODY_R + 0.02, ways: { x: number; z: number; L: number }[] = [];
+    if (P.x < b.min.x) ways.push({ x: -1, z: 0, L: P.x - b.min.x + R });
+    if (P.x > b.max.x) ways.push({ x: 1, z: 0, L: b.max.x - P.x + R });
+    if (P.z < b.min.z) ways.push({ x: 0, z: -1, L: P.z - b.min.z + R });
+    if (P.z > b.max.z) ways.push({ x: 0, z: 1, L: b.max.z - P.z + R });
+    if (!ways.length) return this.wayOffTop(top);
+    const way = ways.sort((p, q) => p.L - q.L).find((w) => this.edgeOpen(w, w.L));
+    if (way) {
+      this.slideTopBlockedT = 0;
+      this.topExitDir = null;
+      this.topExitBrush = true;
+      return { x: way.x, z: way.z };
+    }
+    const t = this.slideTopBlockedT, dir = this.wayOffTop(top);
+    this.slideTopBlockedT = t >= 0.25 ? -1.75 : t + this.ctx.dt;
+    return dir;
+  }
+
+  /** Moved `L` m along `d`, is he wholly off every such top at this height (one 0.3 m lower or more is another), with nothing in the way, the
+   *  middle of nothing thin below him passed, and no shut gate, ward or seal under him, whose own top would send him on to its far side? (Sol) */
+  private edgeOpen(d: { x: number; z: number }, L: number): boolean {
+    const ph = this.ctx.physics, P = this.pos, x = P.x + d.x * L, z = P.z + d.z * L, R = BODY_R + 0.005;
+    const way = { min: { x: Math.min(P.x, x) - BODY_R + 0.01, y: P.y + 0.06, z: Math.min(P.z, z) - BODY_R + 0.01 }, max: { x: Math.max(P.x, x) + BODY_R - 0.01, y: P.y + STAND_HEIGHT, z: Math.max(P.z, z) + BODY_R - 0.01 } };
+    if (!ph.isFree(way)) return false;
+    if (ph.querySolids({ min: { x: x - R, y: P.y - 0.3, z: z - R }, max: { x: x + R, y: P.y + 0.05, z: z + R } }).some((s) => noParkour(s) && s.box.max.y >= P.y - 0.3)) return false;
+    const a = d.x ? 'x' : 'z', to = d.x ? x : z;
+    return !ph.querySolids({ min: { ...way.min, y: P.y - 40 }, max: way.max }).some((s) => {
+      const b = s.box, mid = (b.min[a] + b.max[a]) / 2;
+      if (b.max[a] - b.min[a] <= 2 && (P[a] - mid) * (to - mid) <= 0) return true;
+      return (s.tag === 'gate' || s.tag === 'ward' || s.tag === 'seal') && b.max.y < P.y - 0.3 && b.min[a] < to + R && b.max[a] > to - R;
+    });
+  }
+
+  /**
    * NOTREE: the direction to shed a body off a trunk top. A direction is CLEAR when the WHOLE PATH is free — the box his
    * standing footprint sweeps from each sample to the next, samples ≤ 0.1 m apart (a wall thinner than the step cannot
    * hide between two of them; the same construction as shared kinematics' exitBadness) — out to 1 m (footing or free fall
@@ -3460,7 +3500,7 @@ export class Motor implements MotorView {
    * motion, outward from the top's centre, the 8 bearings from outward; failing all, toward the nearest free pose not on
    * a top (rings 0.5–2 m). Re-probed every step, judged from his own position (a pair of tops never flips it).
    */
-  private topExit(top: Solid): { x: number; z: number } {
+  private wayOffTop(top: Solid): { x: number; z: number } {
     const ph = this.ctx.physics;
     const y = this.pos.y;
     const onTop = (x: number, z: number) => {
@@ -3493,89 +3533,32 @@ export class Motor implements MotorView {
       return true;
     };
     const fits = (x: number, z: number) => pathFree(x, z) && !onTop(x, z);
-    // NO GLIDE ALONG A TOP. Core rests him on it by any sliver of his full width; `fits` asks five points of 90 % of that. Hanging
-    // over an edge by the last 3 cm, each spot a metre further ALONG the top passes for off it, his own motion first, and he glided
-    // on for as long as it went (54 m in 7 s). So a way off is believed for the metre it promises. If the top still holds him then
-    // (`broken`), only a place WHOLLY clear of it counts, and the NEAREST one: not "outward" from the top's middle, which near the end
-    // of a long top points along it. His own motion may still be that place for one metre more, then (`firm`) no longer: his keys bend
-    // it back along the top. Whoever comes off within the first metre does so exactly as ever, on the same side
-    const from = this.topHeldFrom;
-    const carried = from ? Math.hypot(this.pos.x - from.x, this.pos.z - from.z) : 0;
-    const broken = carried >= LOCAL.topExitPromise, firm = carried >= 2 * LOCAL.topExitPromise;
     const clear = (dx: number, dz: number) => fits(this.pos.x + dx, this.pos.z + dz);
-    // (his full width off every such top at this height; one 0.3 m lower or more is another, as `fits` has it: a stepped roof lets him down)
-    const level = (x: number, z: number) => ph.querySolids({ min: { x: x - BODY_R - 0.005, y: y - 0.3, z: z - BODY_R - 0.005 }, max: { x: x + BODY_R + 0.005, y: y + 0.05, z: z + BODY_R + 0.005 } })
-      .some((s) => isSlideTop(s) && s.box.max.y >= y - 0.3 && s.box.max.y <= y + 0.06);
-    const whole = (x: number, z: number) => fits(x, z) && (isSlideTop(top) ? !level(x, z) : !this.overAnyTop(x, z));
-    const brushed = this.topExitBrush;
-    this.topExitBrush = false;
     const keep0 = this.topExitDir;
     const pick0 = (d: { x: number; z: number }, L = 1) => {
       if (!keep0 || keep0.x * d.x + keep0.z * d.z < 0.999) this.topExitAt = this.time;
       this.topExitDir = d;
       this.topExitL = L;
-      this.topExitFirm = firm;
       return d;
     };
-    const footing = (x: number, z: number) => {
-      const g = ph.groundHeight(x, z, y + 0.05);
-      if (!Number.isFinite(g.y) || noParkour(g.solid) || y - g.y > UNSTANDABLE_EXIT_MAX_DROP) return false;
-      // (ground to stand on, not a cliff face: the footprint's corners within a walkable rise of each other)
-      let lo = g.y, hi = g.y;
-      for (const [dx, dz] of [[-BODY_R, -BODY_R], [BODY_R, -BODY_R], [-BODY_R, BODY_R], [BODY_R, BODY_R]]) {
-        const h = ph.groundHeight(x + dx, z + dz, y + 0.05).y;
-        lo = Math.min(lo, h);
-        hi = Math.max(hi, h);
-      }
-      if (hi - lo > 2 * BODY_R * Math.tan(MAX_WALK_SLOPE_DEG * DEG)) return false;
-      const body = this.bounds(STAND_HEIGHT, { x, y: g.y + 0.02, z });
-      return !ph.inZone(body, 'killVolume') && !ph.inZone(body, 'deepWater');
-    };
-    if (broken) {
-      const sp = Math.hypot(this.vel.x, this.vel.z), P = this.pos;
-      if (keep0 && this.time - this.topExitAt < LOCAL.topExitCommit && (!firm || this.topExitFirm) && whole(P.x + keep0.x * this.topExitL, P.z + keep0.z * this.topExitL)) {
-        this.slideTopBlockedT = 0;
-        this.topExitBrush = !firm && brushed;
-        return keep0;
-      }
-      if (!firm && sp > 0.5 && whole(P.x + this.vel.x / sp, P.z + this.vel.z / sp)) { this.slideTopBlockedT = 0; return pick0({ x: this.vel.x / sp, z: this.vel.z / sp }); }
-      // straight over each of its edges, and rings round him, the nearest first; on a slideTop one with footing up to a metre farther goes first
-      const b = top.box, R = BODY_R + 0.02;
-      const ways = [{ x: -1, z: 0, L: P.x - b.min.x + R }, { x: 1, z: 0, L: b.max.x - P.x + R }, { x: 0, z: -1, L: P.z - b.min.z + R }, { x: 0, z: 1, L: b.max.z - P.z + R }].filter((c) => c.L > 0 && c.L <= 2.5);
-      ways.sort((p, q) => p.L - q.L);
-      const out = ways[0], edges = ways.slice();
-      for (let L = 0.05; L <= 2 + 1e-9; L += L < 0.5 - 1e-9 ? 0.05 : 0.1) for (let k = 0; k < 16; k++) ways.push({ x: Math.sin((k * Math.PI) / 8), z: Math.cos((k * Math.PI) / 8), L });
-      ways.sort((p, q) => p.L - q.L);
-      let near: (typeof ways)[number] | null = null, foot = false;
-      for (const c of ways) {
-        if (near && c.L > near.L + 1) break;
-        if (!whole(P.x + c.x * c.L, P.z + c.z * c.L)) continue;
-        near ??= c;
-        if (!isSlideTop(top)) break;
-        if (footing(P.x + c.x * c.L, P.z + c.z * c.L)) { near = c; foot = true; break; }
-      }
-      if (near) {
-        this.slideTopBlockedT = 0;
-        // (a hand's breadth on it: straight over that edge, and he goes on forward)
-        // (the first such edge that is open: at a seam between two tops the nearest one leads onto the next)
-        const brush = firm ? undefined : edges.find((c) => c.L <= 0.1 && whole(P.x + c.x * c.L, P.z + c.z * c.L) && (!foot || footing(P.x + c.x * c.L, P.z + c.z * c.L)));
-        if (brush) {
-          near = brush;
-          this.topExitBrush = true;
-        }
-        return pick0({ x: near.x, z: near.z }, near.L);
-      }
-      // nowhere (a gap beside it he does not fit through): it is a blocked exit, and the player's safe return takes him after its hold
-      this.slideTopBlockedT += this.ctx.dt;
-      this.topExitDir = null;
-      if (out) return { x: out.x, z: out.z };
-      const f = forwardFromYaw(this.yaw);
-      return { x: f.x, z: f.z };
-    }
     // SLIDE-TOP (contract #470): the exit order is — a clear exit WITH footing (ground ≤ UNSTANDABLE_EXIT_MAX_DROP below,
     // not another cap, no kill volume or deep water), else a clear exit (he falls), else, every exit blocked, his
-    // validated safe return (the player's, after slideTopBlockHold s). Trunk and ward tops keep their order exactly within the first metre.
+    // validated safe return (the player's, after slideTopBlockHold s). Trunk and ward tops keep their order exactly.
     if (isSlideTop(top)) {
+      const footing = (x: number, z: number) => {
+        const g = ph.groundHeight(x, z, y + 0.05);
+        if (!Number.isFinite(g.y) || noParkour(g.solid) || y - g.y > UNSTANDABLE_EXIT_MAX_DROP) return false;
+        // (ground to stand on, not a cliff face: the footprint's corners within a walkable rise of each other)
+        let lo = g.y, hi = g.y;
+        for (const [dx, dz] of [[-BODY_R, -BODY_R], [BODY_R, -BODY_R], [-BODY_R, BODY_R], [BODY_R, BODY_R]]) {
+          const h = ph.groundHeight(x + dx, z + dz, y + 0.05).y;
+          lo = Math.min(lo, h);
+          hi = Math.max(hi, h);
+        }
+        if (hi - lo > 2 * BODY_R * Math.tan(MAX_WALK_SLOPE_DEG * DEG)) return false;
+        const body = this.bounds(STAND_HEIGHT, { x, y: g.y + 0.02, z });
+        return !ph.inZone(body, 'killVolume') && !ph.inZone(body, 'deepWater');
+      };
       const b = top.box;
       let ox = this.pos.x - (b.min.x + b.max.x) / 2, oz = this.pos.z - (b.min.z + b.max.z) / 2;
       const f = forwardFromYaw(this.yaw);
@@ -5467,13 +5450,14 @@ export class Motor implements MotorView {
       const dir = this.topExit(shedTop);
       const sp = Math.hypot(this.vel.x, this.vel.z);
       const along = sp > 1e-6 ? (this.vel.x * dir.x + this.vel.z * dir.z) / sp : 0;
-      if (!(sp >= LOCAL.treeTopShove && along > 0.999)) {
-        if (this.topExitBrush && sp > LOCAL.treeTopShove) {
-          // (sideways off it, his way forward kept, never faster than he came)
-          const more = Math.max(0, LOCAL.treeTopShove - (this.vel.x * dir.x + this.vel.z * dir.z));
-          const vx = this.vel.x + dir.x * more, vz = this.vel.z + dir.z * more, k = Math.min(1, sp / Math.hypot(vx, vz));
-          this.vel.x = vx * k;
-          this.vel.z = vz * k;
+      const brush = this.topExitBrush;
+      this.topExitBrush = false;
+      if (brush || !(sp >= LOCAL.treeTopShove && along > 0.999)) {
+        if (brush) {
+          // (over the edge beside him and straight down there: he keeps his way, but for what of it leads back onto the top)
+          const back = Math.min(0, this.vel.x * dir.x + this.vel.z * dir.z);
+          this.vel.x -= dir.x * back;
+          this.vel.z -= dir.z * back;
         } else {
           this.vel.x = dir.x * LOCAL.treeTopShove;
           this.vel.z = dir.z * LOCAL.treeTopShove;
@@ -5489,7 +5473,7 @@ export class Motor implements MotorView {
       c.groundSolid = null;
       this.canCoyote = false;
     }
-    // (over it but not held for a while, on ground too steep to stand on: the next hold is a new one)
+    // (over it but not held for a while: the next hold is a new one)
     else if (this.topExitActive && (this.topOffT += this.ctx.dt) > 0.15) this.topHeldFrom = null;
     if (this.topExitActive && (c.grounded || !this.overAnyTop())) {
       this.topExitActive = false;
