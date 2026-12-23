@@ -31,6 +31,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, onCap, placeOnGround, type TopExitMemo } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
+import { HUNT_DRAGON, HuntDragon, twoWaysOut, type HuntDragonView } from '../shared/huntDragon';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA, REWARD } from '../shared/tuning';
 
@@ -207,8 +208,18 @@ export const METEOR = {
 };
 export const resetTune = (): void => void Object.assign(TUNE, TUNE0);
 
+/** THE HUNTING DRAGON (shared/huntDragon.ts), her cast against a player who stands his ground. OFF until the user has seen it. */
+export const DRAGON = {
+  on: false,
+  every: 20, // s between the ends of one and the start of the next, at least
+  otherFire: 3, // s since any other fire of hers was in the air or closing
+  burntFrac: 1 / 3, // of the floor within `burntR` m of him: more burning ground than this, no dragon
+  burntR: 20,
+  guardClear: 2, // m round a living guard's body that count as blocked floor for his ways out
+};
+
 export type Pattern = 'fan' | 'line' | 'ring';
-type Act = 'dormant' | 'move' | 'dash' | 'hop' | 'rise' | 'charge' | 'cast' | 'descend' | 'recover' | 'cutTell' | 'cutRecover' | 'stagger' | 'flinch' | 'drop' | 'home' | 'hover' | 'dead';
+type Act = 'dormant' | 'move' | 'dash' | 'hop' | 'rise' | 'charge' | 'cast' | 'dragon' | 'descend' | 'recover' | 'cutTell' | 'cutRecover' | 'stagger' | 'flinch' | 'drop' | 'home' | 'hover' | 'dead';
 
 /** A fire LINE: tell (ground) until `lightAt`, then it lights (1 pip to anyone on it at that instant) and leaves discs. */
 export interface LineEffect {
@@ -421,6 +432,13 @@ export class EmpressActor implements BossActor {
   readonly deliveries: { t: number; attackerId: number; kind: string; admitted: boolean; applied: boolean; withheld?: boolean }[] = [];
   /** B7: the last bossPhase emitted (0 = none this engagement). */
   private phaseSent: 0 | 1 | 2 = 0;
+  /** THE HUNTING DRAGON while it lives (always null with DRAGON.on false), and when the last one ended. */
+  private dragon: HuntDragon | null = null;
+  private dragonEndedAt = -Infinity;
+  /** True only while the dragon's own update runs: a hit of hers then is the dragon's. */
+  private dragonStrikes = false;
+  /** Her casts by pattern when this fight began: the dragon takes the place of the one she has repeated most since. */
+  private castsBefore: Record<Pattern, number> = { fan: 0, line: 0, ring: 0 };
   /** B4: the release decided this step, committed at the start of the next update (after this step's hits resolve). */
   /** The staged release and the sim tick (ctx.time) on which it was DECIDED (E9: the break cutoff is that tick). */
   private pendingRelease: { pat: Pattern; P: Vec3; at: number; ring?: RingEffect; lightAt?: number } | null = null;
@@ -473,7 +491,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { tellsDelivered: 0, tellsCancelled: 0, tellsDouble: 0, sensedTicks: 0, lostStillMax: 0, idleMax: 0, idleAnswers: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { tellsDelivered: 0, tellsCancelled: 0, tellsDouble: 0, sensedTicks: 0, lostStillMax: 0, idleMax: 0, idleAnswers: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0, dragons: 0, dragonEnds: {} as Partial<Record<string, number>>, dragonRefused: {} as Record<string, number> };
 
   constructor(
     spawn: EnemySpawn,
@@ -629,6 +647,7 @@ export class EmpressActor implements BossActor {
     this.outsideT = 0;
     this.silenced = false;
     this.stats.engagements++;
+    this.castsBefore = { ...this.stats.casts };
     this.takeToken();
     this.lostRingDone = false;
     this.castCd = 1.2;
@@ -706,6 +725,7 @@ export class EmpressActor implements BossActor {
 
   /** Her bolts cut out of the air, her pending lines / rings dropped, HER patches quenched (never another owner's fire). */
   private clearAll(ctx: SimContext): void {
+    this.endDragon(ctx);
     // EMPRESS-FAIR: her reset, death, his death, a disengage: every warning still live will not reach its danger
     for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
     // ... and every LIT ring still closing stops hurting now: its end
@@ -791,7 +811,8 @@ export class EmpressActor implements BossActor {
     }
     const sq = this.squad ?? squadFor(c.physics, this.groupId);
     // her deliveries are each their own strike (five bolts of one fan never share the gate); a guard's are its own
-    const by = mine ? -(1_000_000 + ++this.contactSeq) : hit.attackerId;
+    // (her dragon is ONE strike however often it asks: what he rolled through must not hold back the same dragon's hit)
+    const by = mine ? (this.dragonStrikes ? this.dragonBy() : -(1_000_000 + ++this.contactSeq)) : hit.attackerId;
     // the stamp is owned by the striking ACTOR OBJECT and read against the CURRENT sim: a stamp whose owner was removed or
     // retired (a replaced group) has expired, a living guard's spacing stands (bandit/common, K-RESUME)
     const owner: object = mine ? this : (c.actors.find((a) => a.id === hit.attackerId && a !== this) ?? this);
@@ -888,9 +909,9 @@ export class EmpressActor implements BossActor {
     return this.retired;
   }
   /** Would the gate admit a hit of hers now (no stamp)? */
-  private gateOpen(ctx: SimContext): boolean {
+  private gateOpen(ctx: SimContext, by = -1): boolean {
     const sq = this.squad;
-    return !sq || contactAllowed(sq, -1, ctx.time, ctx);
+    return !sq || contactAllowed(sq, by, ctx.time, ctx);
   }
 
   // ---------------------------------------------------------------- hits
@@ -976,6 +997,7 @@ export class EmpressActor implements BossActor {
         } else if (!this.grounded || this.levH > 0.05) {
           this.breakCast(ctx, false); // in the air otherwise (the lost-player hover): she drops, the stun from her landing
         } else {
+          if (this.act === 'dragon') this.endDragon(ctx); // (staggered in its coil: it goes with her cast)
           this.abortStrike();
           this.setAct('stagger');
           this.vel.x = this.vel.z = 0;
@@ -1097,6 +1119,7 @@ export class EmpressActor implements BossActor {
   private silence(ctx: SimContext): void {
     if (this.dead) return;
     this.silenced = true;
+    this.endDragon(ctx);
     // EMPRESS-FAIR: his death — every warning of hers still live will not reach its danger
     for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
     this.meteor = null; // its mark was cancelled: the strike is called off (no impact, no second settlement)
@@ -1128,6 +1151,7 @@ export class EmpressActor implements BossActor {
   }
 
   private breakCast(ctx: SimContext, isCast = true): void {
+    if (this.act === 'dragon') this.endDragon(ctx); // (her poise broke in its coil while a knock had her off the floor)
     if (isCast) this.stats.breaks++;
     // EMPRESS-FAIR: a break in a ring's windup: its warning is cancelled now (strictly before it would have lit)
     const warned = this.pendingRelease?.ring;
@@ -1186,6 +1210,7 @@ export class EmpressActor implements BossActor {
           if (this.burningTop) this.endTell(c, this.burningTop.tellId);
           this.burningTop = null;
           this.burnOn.clear();
+          this.endDragon(c);
           this.standDownLatch(c);
         }),
         ctx.events.on('projectileImpact', (e) => {
@@ -1224,6 +1249,7 @@ export class EmpressActor implements BossActor {
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     for (const [k, l] of this.lands) if (l.to < ctx.time) this.unland(k);
     this.updateEffects(ctx);
+    if (this.dragon) this.dragonStep(ctx);
     this.updateWindow(ctx);
     if (this.engaged && !this.dead) this.sendPhase(ctx);
     this.checkDropStrike(ctx);
@@ -1291,6 +1317,14 @@ export class EmpressActor implements BossActor {
       case 'descend':
         kinematic = true;
         this.descendStep(ctx);
+        break;
+      case 'dragon':
+        // it coils at her; she stands and faces him until it flies
+        if (this.perceived) this.wantYaw = yawToward(this.pos, this.perceived);
+        if (this.actT >= HUNT_DRAGON.coil - 1e-9) {
+          this.unland('cast'); // its place in the landing book kept others off its arrival; in flight it would hold back its own hit
+          this.setAct('move');
+        }
         break;
       case 'recover':
         if (this.perceived) this.wantYaw = yawToward(this.pos, this.perceived);
@@ -2257,6 +2291,7 @@ export class EmpressActor implements BossActor {
       }
       return;
     }
+    if (this.dragon) return this.keepAway(ctx);
     if (!this.perceived) {
       // lost (phased / out of sight): ONE ring on his last known position, then hold the court centre, hovering low
       if (this.lastKnown && !this.lostRingDone) {
@@ -2373,6 +2408,7 @@ export class EmpressActor implements BossActor {
       // an unreachable player is answered with the fan (it has the range; a line / ring needs him in her court)
       for (let i = 0; i < n; i++) patterns.push(answering ? 'fan' : this.pickPattern());
       if (n === 1 && !answering && TUNE.seqChance > 0 && this.rng.next() < TUNE.seqChance) patterns.splice(0, 1, 'line', 'ring');
+      if (DRAGON.on && !answering && this.tryDragon(ctx, patterns[0], P)) return;
       if (this.startCast(ctx, patterns, P)) return;
     }
     if (answering) return; // she holds her ground and answers at range (no walking at a barrier)
@@ -2464,6 +2500,7 @@ export class EmpressActor implements BossActor {
     this.burnStep(ctx);
     const P = ctx.player;
     if (!this.perchTop || this.meteor || !P || !this.engaged || this.dead) return;
+    if (this.dragon) return; // (one fire at a time: his camp timer runs on)
     if (this.campT < METEOR.camp - 1e-9 || ctx.time < this.nextMeteorAt - 1e-9) return;
     if (this.act !== 'move' || !this.grounded || this.levH > 0) return;
     if (ctx.time < this.windowUntil - 1e-9) return; // SOL #440 (third read, 1): no meteor is cast inside an opening (it would land in it)
@@ -3477,6 +3514,134 @@ export class EmpressActor implements BossActor {
     return true;
   }
 
+  // ---------------------------------------------------------------- the hunting dragon (DRAGON.on)
+  /** The pattern she has cast most often in this fight; a tie goes to the fan. */
+  private favourite(): Pattern {
+    const n = (p: Pattern) => this.stats.casts[p] - this.castsBefore[p];
+    const most = Math.max(n('fan'), n('line'), n('ring'));
+    const top = (['fan', 'line', 'ring'] as const).filter((p) => n(p) === most);
+    return top.length === 1 ? top[0] : 'fan';
+  }
+
+  /** Floor that counts as a way out for him: in her court, clear of every living guard of hers, not burning (nor lit to burn). */
+  private dragonFloor(ctx: SimContext): (p: Vec3) => boolean {
+    const guards = ctx.actors
+      .filter((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId)
+      .map((a) => {
+        const b = a.bounds();
+        return { pos: a.pos, clear: (b.max.x - b.min.x) / 2 + DRAGON.guardClear };
+      });
+    return (p) => this.insideCourt(p, 0) && guards.every((g) => distXZ(g.pos, p) >= g.clear) && !this.fire!.burns(ctx, p, 'player');
+  }
+
+  /** The rule that forbids a dragon born at `at` in place of a cast that begins with `first`, or null. Changes nothing. */
+  private dragonRefusal(ctx: SimContext, first: Pattern, P: Vec3, at: Vec3, landAt: number): string | null {
+    if (this.phase() !== 2) return 'phase';
+    if (this.onPillar) return 'pillar';
+    if (first !== this.favourite()) return 'pattern';
+    if (ctx.time < this.dragonEndedAt + DRAGON.every - 1e-9) return 'every';
+    if (distXZ(this.pos, P) < HUNT_DRAGON.minBirth || distXZ(at, P) < HUNT_DRAGON.minBirth) return 'near';
+    // (born in a wall or over a ledge it would burst at once)
+    if (Math.abs(at.y - this.pos.y) > MOVE.stepHeight || !ctx.physics.isFree(this.standBox(at))) return 'birth';
+    // (the turn is held for fireTail after the last step any fire of hers was in the air, closing or announced)
+    const quietAt = this.fireBusyUntil - EMPRESS_AI.fireTail + DRAGON.otherFire;
+    if (this.fireActive() || this.resolve || this.meteor || this.burningTop || ctx.time < quietAt - 1e-9) return 'fire';
+    // R2: never beside a guard's strike under way (its coil is fixed: it cannot wait for one, as her other casts do)
+    if (!this.holdsToken || this.guardStriking(ctx)) return 'guard';
+    const c = this.courtRect;
+    const r = DRAGON.burntR;
+    const near = { x0: Math.max(c.x0, P.x - r), z0: Math.max(c.z0, P.z - r), x1: Math.min(c.x1, P.x + r), z1: Math.min(c.z1, P.z + r) };
+    if (this.fire!.coverage(near, 'enemy') > DRAGON.burntFrac) return 'burnt';
+    if (!twoWaysOut(ctx, P, this.pos, { inside: this.dragonFloor(ctx) })) return 'ways';
+    if (!this.mayLand('cast', landAt - 0.05, landAt + 0.05)) return 'book';
+    return null;
+  }
+
+  /** Cast it in place of the whole cast she has picked, if every rule allows it. */
+  private tryDragon(ctx: SimContext, first: Pattern, P: Vec3): boolean {
+    const yaw = yawToward(this.pos, P);
+    const f = forwardFromYaw(yaw);
+    const at = { x: this.pos.x + f.x, y: 0, z: this.pos.z + f.z };
+    at.y = ctx.physics.groundHeight(at.x, at.z, this.pos.y + MOVE.stepHeight).y;
+    const landAt = ctx.time + HUNT_DRAGON.coil + distXZ(at, P) / HUNT_DRAGON.speed;
+    const no = this.dragonRefusal(ctx, first, P, at, landAt);
+    if (no) {
+      this.stats.dragonRefused[no] = (this.stats.dragonRefused[no] ?? 0) + 1;
+      return false;
+    }
+    this.land('cast', landAt - 0.05, landAt + 0.05);
+    this.dragon = new HuntDragon({ ownerId: this.id, at, yaw, mayHurt: (c, victim) => victim !== c.player || this.mayBurn(c, this.dragonBy()) });
+    this.stats.dragons++;
+    this.idleStillT = 0;
+    this.holdStill();
+    this.setAct('dragon');
+    this.updateSecondToken(ctx); // the turn is hers from this step: a guard that updates after her begins nothing
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: HUNT_DRAGON.coil });
+    this.dragon.update(ctx); // (its clock starts with her coil; dragonStep has passed on this step)
+    return true;
+  }
+
+  /** Who strikes, in the squad's contact record: one name for the whole life of one dragon. */
+  private dragonBy(): number {
+    return -(900_000_000 + this.stats.dragons);
+  }
+
+  /** Its one update per step. Once it is gone of itself her opening follows, as after every attack of hers. */
+  private dragonStep(ctx: SimContext): void {
+    const d = this.dragon!;
+    this.dragonStrikes = true;
+    d.update(ctx);
+    this.dragonStrikes = false;
+    if (this.dragon !== d || d.alive()) return; // (its hit killed him: silence() has taken it back)
+    this.endDragon(ctx);
+    if (this.act === 'dash') {
+      this.holdStill(); // (she stands in her opening from its first step)
+      this.setAct('move');
+    }
+    this.resolve = { at: ctx.time, fan: false };
+  }
+
+  /** The ONE place it is taken back, at any moment and however it ended. Safe to repeat. */
+  private endDragon(ctx: SimContext): void {
+    if (!this.dragon) return;
+    this.dragon.end(); // (one that ended by itself keeps its own ending)
+    const by = this.dragon.endedBy() ?? 'owner';
+    this.dragon = null;
+    this.stats.dragonEnds[by] = (this.stats.dragonEnds[by] ?? 0) + 1;
+    this.dragonEndedAt = ctx.time;
+    this.castCd = TUNE.castCooldown;
+    this.unland('cast');
+    if (this.act === 'dragon') this.setAct('move');
+  }
+
+  /** While it hunts she only keeps her distance: her band walk and her dashes away; no cast, no cut, no hop. */
+  private keepAway(ctx: SimContext): void {
+    this.idleStillT = 0; // (her fire is out: not idle)
+    const P = this.perceived;
+    if (!P) {
+      if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+      return;
+    }
+    const d = distXZ(this.pos, P);
+    this.wantYaw = yawToward(this.pos, P);
+    if (this.grounded && d < EMPRESS.move.closeDash && this.dashCd <= 0 && this.tryDash(ctx, P, true)) return;
+    if (this.onPillar || (d >= EMPRESS.move.keepMin && d <= EMPRESS.move.keepMax)) {
+      this.stuckT = 0;
+      return;
+    }
+    const goal = this.bandPoint(ctx, P);
+    if (goal) this.moveTo(ctx, goal, EMPRESS.runSpeed, 0.5, false);
+    // pinned: she dashes out, as in her band walk
+    if (distXZ(this.pos, this.stuckFrom) > 0.4) {
+      this.stuckFrom = { ...this.pos };
+      this.stuckT = 0;
+    } else this.stuckT += ctx.dt;
+    if (this.stuckT >= EMPRESS.move.stuckDash && this.grounded && this.dashCd <= 0) {
+      this.stuckT = 0;
+      this.tryDash(ctx, P, true);
+    }
+  }
+
   // ---------------------------------------------------------------- melee: the two-cut
   private startCut(ctx: SimContext): boolean {
     const t1 = ctx.time + EMPRESS.twoCut.telegraph;
@@ -3585,7 +3750,7 @@ export class EmpressActor implements BossActor {
   /** Is her fire still in the air / about to land (bolts in flight, a line tell, a closing ring, a queued pattern)? */
   private fireActive(): boolean {
     for (const [id, pr] of this.boltProj) if (!pr.alive()) (this.boltProj.delete(id), this.bolts.delete(id));
-    return this.bolts.size > 0 || this.effects.length > 0 || (this.levitating() && this.castQueue.length > 0 && this.act !== 'rise');
+    return this.bolts.size > 0 || this.effects.length > 0 || (this.levitating() && this.castQueue.length > 0 && this.act !== 'rise') || this.dragon !== null;
   }
   /** Time left before she releases (charging), else Infinity. */
   private toRelease(): number {
@@ -3647,8 +3812,13 @@ export class EmpressActor implements BossActor {
     // the shared fire field may be ticked by another owner BEFORE her update this step: an opening due this step is opened
     // here too (the same pre-move state her own update reads, so either order gives the same answer)
     this.updateWindow(ctx);
-    return !this.openingActive(ctx.time) && (!this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time)) && this.gateOpen(ctx);
+    return this.mayBurn(ctx);
   };
+  /** admitBurn's question without its step: PURE, so the dragon may ask it on every step he is inside its shape. (Her window
+   *  is up to date when it asks, and no attack of hers is waiting to resolve while it lives.) */
+  private mayBurn(ctx: SimContext, by = -1): boolean {
+    return !this.openingActive(ctx.time) && (!this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time)) && this.gateOpen(ctx, by);
+  }
 
   /** Tokens (tests / debug). */
   tokens(): { own: boolean; second: boolean } {
@@ -3855,6 +4025,8 @@ export class EmpressActor implements BossActor {
         return clamp(this.actT / Math.max(0.01, this.charge), 0, 1);
       case 'cast':
         return clamp(this.actT / EMPRESS.timing.castPose, 0, 1);
+      case 'dragon':
+        return clamp(this.actT / HUNT_DRAGON.coil, 0, 1);
       case 'dash':
         return clamp(this.actT / EMPRESS.dash.time, 0, 1);
       case 'hop':
@@ -3886,6 +4058,7 @@ export class EmpressActor implements BossActor {
       case 'hover':
         return 'levitate';
       case 'cast':
+      case 'dragon':
         return 'cast';
       case 'descend':
         return 'levitate'; // the NORMAL descent is controlled flight ('fall' is only the broken cast's drop)
@@ -3937,7 +4110,9 @@ export class EmpressActor implements BossActor {
 
   view(): CharacterView {
     // EMP-BEAD (CharacterView.inkBeads / finishable: contract additions pending, typed through a cast until they land)
-    return Object.assign(this.baseView(), { inkBeads: this.inkBeads(), finishable: false });
+    // (huntDragon likewise; the key is there only while one lives)
+    const huntDragon: HuntDragonView | null = this.dragon ? this.dragon.view() : null;
+    return Object.assign(this.baseView(), { inkBeads: this.inkBeads(), finishable: false }, huntDragon ? { huntDragon } : null);
   }
   /** CharacterView.castPattern / castPhase / castT / castAim (the contract's cast fields; VFX's fan target marker reads them):
    *  her planned pattern through the rise and the charge (the staged pattern once decided), the released one through her
@@ -3961,7 +4136,7 @@ export class EmpressActor implements BossActor {
   private baseView(): CharacterView {
     const cutT = this.act === 'cutTell' ? (this.cutsLeft === 2 ? this.actT : this.actT - EMPRESS.twoCut.telegraph) : 0;
     const cutDur = this.cutsLeft === 2 ? EMPRESS.twoCut.telegraph : this.cutGap();
-    const telegraph = this.act === 'rise' || this.act === 'charge' ? ('fire' as const) : this.act === 'cutTell' && cutT < cutDur ? ('slash' as const) : undefined;
+    const telegraph = this.act === 'rise' || this.act === 'charge' || this.act === 'dragon' ? ('fire' as const) : this.act === 'cutTell' && cutT < cutDur ? ('slash' as const) : undefined;
     // (a) committed: a cut past its commit point (it stops tracking); a cast in its last castCommit s before the release
     const committed =
       (this.act === 'cutTell' && cutT >= cutDur * EMPRESS_AI.cutCommit) || (this.act === 'charge' && (!!this.pendingRelease || this.actT >= this.charge - EMPRESS_AI.castCommit));

@@ -24,14 +24,15 @@
 import type { Action, Actor, InputState, Level } from '../../core/contract';
 import { FIXED_DT, moveDirWorld } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, type Vec3 } from '../../core/math';
+import { angleDiff, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, type Vec3 } from '../../core/math';
 import { isHeavy, type HeavyActor } from '../heavy/heavy';
 import type { Player } from '../player';
 import { Health } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, COMBAT, EMPRESS, HEAVY, MOVE } from '../shared/tuning';
-import type { EmpressActor, LineEffect, RingEffect } from './empress';
+import { clearRuns, type HuntDragonView } from '../shared/huntDragon';
+import { DRAGON, type EmpressActor, type LineEffect, type RingEffect } from './empress';
 import { court, type Court } from './testkit';
 
 const DT = FIXED_DT;
@@ -45,6 +46,58 @@ function aimedAt(from: Actor, target: Vec3, chest: Vec3, down: Action[] = [], pr
   i.cameraPos = { x: c.x - fwd.x * 3, y: c.y + 1, z: c.z - fwd.z * 3 };
   i.aimDir = norm3(sub3(chest, i.cameraPos));
   return i;
+}
+
+/** The dragon she has out, as her view publishes it (null: none). */
+export const huntDragonOf = (e: EmpressActor): HuntDragonView | null => (e.view() as { huntDragon?: HuntDragonView }).huntDragon ?? null;
+
+/** m he looks ahead for a clear line: about what he runs before he chooses again (0.5 s) and the 3 m he keeps in hand. A longer
+ *  look prefers a long line past the dragon to a shorter one away from it, and he meets its head. */
+const DRAGON_LOOK = 7;
+/** HOW THE BENCH PLAYERS RUN FROM THE HUNTING DRAGON: along the longest clear line away from it (at least 60° from the way to its
+ *  head; of equal ones the most directly away), chosen again every 0.5 s or with less than 3 m of it left. A guard's body and
+ *  her burning ground end a line as a wall does. */
+export class DragonRun {
+  private yaw = 0;
+  private clear = 0;
+  private chosenAt = -Infinity;
+  private from: Vec3 = { x: 0, y: 0, z: 0 };
+  constructor(private readonly w: Court) {}
+
+  /** The yaw he runs along on this step. */
+  next(head: Vec3): number {
+    const now = this.w.sim.time;
+    const me = this.w.player.pos;
+    if (now - this.chosenAt < 0.5 - 1e-9 && this.clear - distXZ(this.from, me) >= 3) return this.yaw;
+    const ctx = this.w.ctx();
+    const fire = fireField(this.w.sim.physics);
+    const guards = this.w.heavies
+      .filter((h) => h.alive())
+      .map((h) => {
+        const b = h.bounds();
+        // (his body, its body and a hand's breadth; beside one already, he may still leave it)
+        return { pos: h.pos, clear: Math.min((b.max.x - b.min.x) / 2 + 0.7, distXZ(h.pos, me)) };
+      });
+    let runs = clearRuns(ctx, me, { max: DRAGON_LOOK, inside: (q) => guards.every((g) => distXZ(g.pos, q) >= g.clear - 1e-9) && !fire.burns(ctx, q, 'player') });
+    if (Math.max(...runs) === 0) runs = clearRuns(ctx, me, { max: DRAGON_LOOK }); // (in burning ground: out of it, whatever the way)
+    const toHead = yawToward(me, head);
+    let best = -1;
+    let bestOff = 0;
+    this.yaw = toHead + Math.PI; // (walled in on every side: straight away)
+    this.clear = 0;
+    runs.forEach((clear, i) => {
+      const yaw = (i / runs.length) * Math.PI * 2;
+      const off = Math.abs(angleDiff(toHead, yaw));
+      if (off < Math.PI / 3 - 1e-9 || clear <= 0 || clear < best || (clear === best && off <= bestOff)) return;
+      best = clear;
+      bestOff = off;
+      this.yaw = yaw;
+      this.clear = clear;
+    });
+    this.chosenAt = now;
+    this.from = { ...me };
+    return this.yaw;
+  }
 }
 
 export type BotKind = 'spam' | 'decent' | 'skilled';
@@ -78,6 +131,13 @@ export interface FightResult {
   empressHp: number;
   heaviesKilled: number;
   casts: number;
+  castsBy: { fan: number; line: number; ring: number };
+  /** THE HUNTING DRAGON: cast, pips he lost to it, how each ended, and how often a living guard's body (within 0.2 m of him)
+   *  held him under half the speed he asked for, for longer than 0.3 s, while he ran from one. */
+  dragons: number;
+  dragonHits: number;
+  dragonEnds: Partial<Record<string, number>>;
+  guardInWay: number;
   /** Levitations STARTED (each rise; casts = patterns completed, breaks = casts broken). */
   started: number;
   breaks: number;
@@ -220,6 +280,10 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   }
   w.run(0.05);
   w.engage();
+  /** Her hunting dragon as he sees it before this step (always null with DRAGON.on false), and his run from it. */
+  let dragonNow: HuntDragonView | null = null;
+  let dragonRun: DragonRun | null = null;
+  let dragonHits = 0;
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
   // ---- the PRODUCTION Berserk (X / ability1): invincible ABILITY.berserk.duration, the cooldown from the press
   let berserks = 0;
@@ -364,6 +428,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     }
     for (const k of [...cues.keys()]) if ((typeof k === 'object' || (typeof k === 'string' && (k.startsWith('bolt') || k.startsWith('meteor')))) && !live.has(k)) track(k, false);
     track('burn', burningAt(p.pos));
+    if (DRAGON.on) track('dragon', dragonNow !== null);
     const levNow = d.act === 'rise' || d.act === 'charge';
     if (levNow && !levWas) {
       levHits = 0;
@@ -545,6 +610,11 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       // which fire: a bolt, a line lighting, the ring, or a burn tick (standing in a patch)
       const src = lastSource(e.pos);
       by = `empress/${src}`;
+      // (her dragon pushes him, a burn tick does not; nothing else of hers is out while it hunts)
+      if (dragonNow && e.dir.y < 0.99) {
+        by = 'empress/dragon';
+        dragonHits += e.damage;
+      }
     }
     pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
     if (by === 'empress/burn') {
@@ -699,6 +769,14 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     const invincible = (bv?.active ?? 0) > 0;
     // 1. THREATS (skipped while invincible: berserk lets him stand in it)
     if (!invincible) {
+      // THE HUNTING DRAGON: from the moment he has noticed its warning until it is gone, he runs
+      if (dragonNow && sees('dragon')) {
+        branch = 'dragonRun';
+        holdCharge = 0;
+        dragonRun ??= new DragonRun(w);
+        const f = forwardFromYaw(dragonRun.next(dragonNow.line[0]));
+        return at({ x: p.pos.x + f.x * 10, y: floorY, z: p.pos.z + f.z * 10 }, ['forward']);
+      }
       // 1a. the ring closing on him: roll outward through the flame when it is about to reach him
       for (const e of E.effects) {
         if (e.kind !== 'ring' || !sees(e)) continue;
@@ -1071,16 +1149,38 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let started = 0;
   let lastTrace = '';
   const maxT = o.maxTime ?? 180;
+  /** Seconds a guard's body has held him up in his run, and how often that went past 0.3 s. */
+  let heldT = 0;
+  let guardInWay = 0;
+  const touching = (h: Actor): boolean => {
+    const a = p.bounds();
+    const b = h.bounds();
+    const gap = (k: 'x' | 'y' | 'z') => Math.max(0, a.min[k] - b.max[k], b.min[k] - a.max[k]);
+    return gap('y') === 0 && Math.hypot(gap('x'), gap('z')) <= 0.2;
+  };
   o.setup?.(w);
+  lastHpSeen = p.hp(); // (setup may have changed his hearts: that is no heart that came back)
   for (let k = 0; k < Math.round(maxT / DT) && E.alive() && p.alive(); k++) {
     if (reserve && E.bossInfo().phase === 2) {
       w.sim.actors.push(reserve);
       reserve.notice(w.ctx(), { ...p.pos }, 'boss');
       reserve = null;
     }
+    if (DRAGON.on) {
+      dragonNow = huntDragonOf(E);
+      if (!dragonNow) dragonRun = null;
+    }
     const input = guarded(policy());
     o.onInput?.(w, input, branch);
+    const from = { ...p.pos };
     w.step(input);
+    if (branch === 'dragonRun') {
+      const asked = moveDirWorld(input);
+      const crawls = distXZ(from, p.pos) / DT < 0.5 * MOVE.runSpeed * Math.hypot(asked.x, asked.z);
+      const was = heldT;
+      heldT = crawls && w.heavies.some((h) => h.alive() && touching(h)) ? heldT + DT : 0;
+      if (was <= 0.3 && heldT > 0.3) guardInWay++;
+    } else heldT = 0;
     o.onStep?.(w);
     if (p.hp() > lastHpSeen) gained += p.hp() - lastHpSeen;
     if (p.hp() < lastHpSeen) quietSince = w.sim.time;
@@ -1141,6 +1241,11 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     empressHp: E.hp(),
     heaviesKilled: heavies.filter((h) => !h.alive()).length,
     casts: E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring,
+    castsBy: { fan: E.stats.casts.fan, line: E.stats.casts.line, ring: E.stats.casts.ring },
+    dragons: E.stats.dragons,
+    dragonHits,
+    dragonEnds: { ...E.stats.dragonEnds },
+    guardInWay,
     started,
     breaks: E.stats.breaks,
     shurikensThrown: thrown,

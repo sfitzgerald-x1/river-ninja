@@ -2,12 +2,12 @@
 // spawn, her two guards at the level's posts, the real gate and wards (the game's gate controller), the lantern dais,
 // the plinths and the channel — against the bench court (`empressCourt`) on the SAME seeds. MEASURE=1 only; an always-on
 // smoke checks the fixture: her and her guards come from the level's spawns by their actual ids, and the bot reads them.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildAscent } from '../../world/ascent/build';
 import { buildJourney } from '../../world/ascent/journey';
 import { fight, type FightOptions, type FightResult } from './bots';
-import { TUNE } from './empress';
+import { DRAGON, TUNE } from './empress';
 
 const ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 
@@ -47,8 +47,15 @@ function line(tag: string, rs: FightResult[]): string {
   const by: Record<string, number> = {};
   for (const r of rs.filter((r) => r.died)) by[cause(r.killedBy)] = (by[cause(r.killedBy)] ?? 0) + 1;
   const mean = (f: (r: FightResult) => number) => (rs.reduce((s, r) => s + f(r), 0) / rs.length).toFixed(2);
-  return `${tag}: won ${wins.length}/${rs.length} · median win ${med(wins.map((r) => r.t)).toFixed(1)} s · deaths ${JSON.stringify(by)} · regen ${mean((r) => r.regenPips)} · berserks ${mean((r) => r.berserks)} · breaks ${mean((r) => r.breaks)} · casts ${mean((r) => r.casts)} · hops/min ${mean((r) => r.hopsPerMin)} · wards up ${mean((r) => r.wardUp)} s · he within 1 m of a ward ${mean((r) => r.atWard)} s · outside the court ${mean((r) => r.outside)} s · died at a ward ${rs.filter((r) => r.diedAtWard).length}`;
+  const ends: Record<string, number> = {};
+  for (const r of rs) for (const [k, v] of Object.entries(r.dragonEnds)) ends[k] = (ends[k] ?? 0) + (v ?? 0);
+  const dragon = `casts by pattern: fan ${mean((r) => r.castsBy.fan)}, line ${mean((r) => r.castsBy.line)}, ring ${mean((r) => r.castsBy.ring)} · dragons ${mean((r) => r.dragons)} per fight, pips lost to them ${mean((r) => r.dragonHits)}, ends ${JSON.stringify(ends)}, fights with a guard in his way ${rs.filter((r) => r.guardInWay > 0).length}`;
+  return `${tag}: won ${wins.length}/${rs.length} · median win ${med(wins.map((r) => r.t)).toFixed(1)} s · deaths ${JSON.stringify(by)} · regen ${mean((r) => r.regenPips)} · berserks ${mean((r) => r.berserks)} · breaks ${mean((r) => r.breaks)} · casts ${mean((r) => r.casts)} · hops/min ${mean((r) => r.hopsPerMin)} · wards up ${mean((r) => r.wardUp)} s · he within 1 m of a ward ${mean((r) => r.atWard)} s · outside the court ${mean((r) => r.outside)} s · died at a ward ${rs.filter((r) => r.diedAtWard).length} · ${dragon}`;
 }
+
+afterEach(() => {
+  DRAGON.on = false;
+});
 
 describe('the Empress in her REAL arena (the lantern court of the ascent)', () => {
   // (a real fight on the full level build: 9–17 s locally, past vitest's default 30 s on a loaded CI runner — #395, #396;
@@ -68,6 +75,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
     if (ENV.WINDOW) TUNE.punishWindow = Number(ENV.WINDOW);
     if (ENV.AWC) TUNE.afterWindowCd = Number(ENV.AWC);
     if (ENV.SEQ) TUNE.seqChance = Number(ENV.SEQ);
+    if (ENV.DRAGON === '1') DRAGON.on = true;
     const [a, b] = ENV.SET!.split('-').map(Number);
     const bot = ENV.BOT ?? 'decent';
     const rs: FightResult[] = [];
@@ -167,7 +175,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
         for (const [k, v] of Object.entries(r.win.pipsAfter)) W.pipsAfter[k] = (W.pipsAfter[k] ?? 0) + v;
         for (const [k, v] of Object.entries(r.win.why ?? {})) W.why[k] = (W.why[k] ?? 0) + v;
       }
-      if (ENV.PERSEED) console.log(`SEED ${s}: ${r.won ? 'won' : r.died ? 'died' : 'ran out'} at ${r.t.toFixed(3)} s · her hp ${r.empressHp} · pips lost ${r.pipsLost} · killed by ${r.killedBy || '-'}`);
+      if (ENV.PERSEED) console.log(`SEED ${s}: ${r.won ? 'won' : r.died ? 'died' : 'ran out'} at ${r.t.toFixed(3)} s · her hp ${r.empressHp} · pips lost ${r.pipsLost} · killed by ${r.killedBy || '-'} · regen ${r.regenPips} · longest hurt quiet ${r.longestHurtQuiet.toFixed(1)} s · dragons ${r.dragons} · dragon hits ${r.dragonHits}`);
     }
     const timeouts = rs.filter((r) => !r.won && !r.died).length;
     if (idleList.length) console.log(`IDLE (her longest idle, engaged, seeing him: over 3 s) ${idleList.join('; ')}`);
