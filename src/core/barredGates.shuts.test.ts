@@ -668,25 +668,37 @@ describe('a court that may be cleared quietly', () => {
     return r;
   };
 
-  it('unseen and sneaking, 90 s do not alert it; 240 s without a kill do; a kill starts the 240 s again', { timeout: 60_000 }, () => {
+  it('unseen and sneaking, nobody is ever called and nothing opens; standing up starts the 90 s, not the rest of them', { timeout: 60_000 }, () => {
     const r = quiet();
     r.player.tall = CROUCH_HEIGHT;
-    r.run(QUIET_KILL_S - 5);
+    r.run(QUIET_KILL_S + STALL_ALERT_S + 60);
+    expect([r.a.noticed + r.b.noticed, r.lifts.length]).toEqual([0, 0]);
+    r.player.tall = 1.7;
+    r.run(STALL_ALERT_S - 1);
     expect(r.a.noticed + r.b.noticed).toBe(0);
-    r.a.life = 0;
-    r.run(QUIET_KILL_S - 5);
-    expect(r.b.noticed).toBe(0);
-    r.run(6);
-    expect(r.b.noticed).toBeGreaterThan(0);
+    r.run(2);
+    expect(r.a.noticed).toBeGreaterThan(0);
   });
 
-  it('a wound is no kill: the 240 s run on', { timeout: 60_000 }, () => {
+  /** On his feet for 232 s without a kill; a wound every 58 s keeps the 90 s from running out. */
+  const wounds = (r: Rig, m: { life: number }) => {
+    for (let k = 0; k < 4; k++) {
+      r.run(58);
+      m.life -= 2;
+    }
+  };
+
+  it('on his feet, a wound is no kill: the 240 s run on; a kill starts them again', { timeout: 60_000 }, () => {
     const r = quiet();
-    r.player.tall = CROUCH_HEIGHT;
-    r.run(QUIET_KILL_S - 5);
-    r.a.life = 20;
-    r.run(6);
+    wounds(r, r.a);
+    expect(r.b.noticed).toBe(0);
+    r.run(QUIET_KILL_S - 232 + 1);
     expect(r.b.noticed).toBeGreaterThan(0);
+    const killed = quiet();
+    wounds(killed, killed.a);
+    killed.a.life = 0;
+    killed.run(QUIET_KILL_S - 232 + 1);
+    expect(killed.b.noticed).toBe(0);
   });
 
   it('standing up, or once anyone knows of him, the 90 s run as in the palace', { timeout: 60_000 }, () => {
@@ -704,14 +716,13 @@ describe('a court that may be cleared quietly', () => {
 
   it('a reset starts the 240 s again', { timeout: 60_000 }, () => {
     const r = quiet();
-    r.player.tall = CROUCH_HEIGHT;
-    r.run(QUIET_KILL_S - 5);
+    wounds(r, r.a);
     const { men } = die(r, { respawn: false }); // (the respawn clears them too)
     r.player.pos = { ...INSIDE };
-    r.run(QUIET_KILL_S - 5);
+    wounds(r, men[0]);
     expect(men.map((m) => m.noticed)).toEqual([0, 0]);
-    r.run(6);
-    expect(men[0].noticed).toBeGreaterThan(0);
+    r.run(QUIET_KILL_S - 232 + 1);
+    expect(men[1].noticed).toBeGreaterThan(0);
   });
 
   it('without the option a sneaking player is alerted at 90 s, as before', { timeout: 60_000 }, () => {

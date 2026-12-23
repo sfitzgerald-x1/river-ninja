@@ -27,8 +27,9 @@
 //   - STALLED: after STALL_ALERT_S of the player being alive in the court without progress (the members' total remaining hp
 //     reaching a new low), THE COURT TURNS ON HIM: every counted member is alerted to his position through its own
 //     `notice`, again every REALERT_S so hiding doesn't help. Only if a further STALL_OPEN_S passes without a fight, AND no
-//     counted member stands on floor connected to his, does the gate open. (A heavy that returns to his post, or an
-//     ambusher that never rises, can be walked up to and killed: he keeps it shut.) A fight is a hit a member took or dealt,
+//     counted member stands on floor connected to his, does the gate open
+//     (never over one of `anywhere`, below). (A heavy that returns to his post, or an ambusher that never rises, can be walked up
+//     to and killed: he keeps it shut.) A fight is a hit a member took or dealt,
 //     or an attack begun by one he can walk to, moat and walks included: one up on a roof that shoots and misses for ever holds
 //     nothing. And
 //     STALL_MAX_S after the first call the gate opens on those he can't walk to, whatever they have hit.
@@ -43,6 +44,18 @@
 // the areas on the two sides of each gate that is not barred just now are joined, whichever court it belongs to, and nothing is
 // searched. One in the air flies back; one stuck in a solid can't; of one beyond the searched ground nothing is known.
 // (The doors and seals of the boss arenas, `gates.ts`, are left out on purpose: the joining knows nothing of them.)
+//
+// FOUR OPTIONS FOR A COURT AS LARGE AS A VILLAGE (the design lead's rulings; a gate without them knows nothing of them):
+//   - `anywhere`: these members are not judged by where they stand. OFF THE REACHABLE FLOOR is not asked of them, and the watchdog
+//     never opens over them: on a roof, on a stand, hovering low, or strayed where nobody knows a way back, they hold the gates
+//     until they are dead. Fallen, stuck in a wall and AWAY with no way back are asked as of anyone. One who has been stuck, or
+//     proven cut off, for OUT_S without a break is any other member to the watchdog: fighting on from inside a wall, or hopping
+//     about in a pit outside, he would never be let go by the clocks above;
+//   - `courtParts`: the footprint is the union of these boxes (`parts`), for members and for the player: what lies in `court`'s
+//     box but in none of them is outside. `court` still gives the floor band and the ground that is searched;
+//   - `alarm`: the call goes to ONE fight, chosen anew each time (`fight`), and never to two on one step (`toCall`);
+//   - `quiet`: while he sneaks and no counted member knows of him, none of the STALLED clocks runs, so patience is never punished.
+//     (Who has fallen, is stuck or is cut off is let go all the same: that is no matter of patience.)
 //
 // THE GATES OF ONE COURT (the same box and groups: `mates`) LIFT ON THE SAME STEP: as soon as one is due, all are.
 //
@@ -103,7 +116,7 @@ export const LIFT_TIME_S = 1.2;
 export const SHUT_TIME_S = 0.9;
 /** Seconds in a row the player is on the ground outside a court whose way in has shut before it opens to him again. */
 export const OUTSIDE_S = 1;
-/** A `quiet` court is alerted after this long without a kill, however he moves. */
+/** A `quiet` court is alerted after this long without a kill, wounds or not; it runs only while the 90 s may (`loud`). */
 export const QUIET_KILL_S = 240;
 /** Feet this close to the floor (m) are on the ground, for a gate that shuts behind him. */
 const GROUNDED = 0.15;
@@ -144,6 +157,11 @@ export interface BarredGatesOptions {
 interface Gate {
   def: BarredGate;
   ids: ReadonlySet<number>;
+  /** The court's footprint: `courtParts`, or `court` alone. */
+  parts: readonly Box3[];
+  /** Members who count wherever they stand, and since when each of them has been stuck, or outside with no way back (see `lost`). */
+  anywhere: ReadonlySet<number>;
+  adrift: Map<number, number>;
   solids: Solid[];
   pos: Vec3;
   /** Lifted, for good. */
@@ -161,7 +179,7 @@ interface Gate {
   sides: readonly number[];
   /** Every gate of its court, itself included: they lift together. Empty for an ordinary gate that is its court's only one. */
   mates: readonly Gate[];
-  /** A `quiet` court: seconds he has been alive in it since the last kill, and the members then living. */
+  /** A `quiet` court: seconds its clocks have run since the last kill, and the members then living. */
   sinceKill: number;
   living: number;
   /** Sim time since which nobody has been counted, or null while somebody is. */
@@ -177,6 +195,9 @@ interface Gate {
   called: number;
   sinceAlert: number;
   lowHp: number;
+  /** `alarm`: when it last called, and which group. */
+  callAt: number;
+  callGroup: number | null;
   /** Per living member: since when, and how, it has been lost to the court (see `lost`). */
   lost: Map<number, { why: string; since: number; at: Vec3 }>;
   /** Per living member: since when it has been outside the footprint with the player inside, hits or not. */
@@ -223,7 +244,11 @@ export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<Bar
  *   - a gate with `keepers`: one who hides (the marks would give him away), or whose post lies outside the court;
  *   - a way in (`shutsBehind`) whose box reaches out of its court (he would count as inside where he is not), whose own bar
  *     stands in the court (in the gateway he would count as inside), that has `keepers` (they stand anywhere: it would wait
- *     for ever), whose `quiet` is not that of its court's other gates, or whose court has no ordinary gate: no way out.
+ *     for ever), or whose court has no ordinary gate: no way out;
+ *   - `courtParts`: a part that reaches out of `court`, a counted member posted over none of them, a `shutsBehind` that is not
+ *     inside one of them;
+ *   - `anywhere` or `alarm.last` naming somebody the gate does not count;
+ *   - `courtParts`, `anywhere`, `alarm` or `quiet` that is not the same on every gate of a court (said once, of its way in).
  */
 export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barredGates'>): string[] {
   const out: string[] = [];
@@ -231,22 +256,39 @@ export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barr
     const ids = memberIds(level, g);
     // (an id with no spawn is left to the level's own test: a practice start takes earlier enemies out before this runs)
     for (const id of g.only ?? []) if (!ids.has(id) && level.spawns.enemies.some((e) => e.id === id)) out.push(`[barred gate ${g.id}] names #${id}, who is not counted in groups ${g.groups.join(', ')}`);
+    for (const id of g.anywhere ?? []) if (!ids.has(id) && level.spawns.enemies.some((e) => e.id === id)) out.push(`[barred gate ${g.id}] \`anywhere\` names #${id}, who is not one of its counted members`);
+    for (const q of g.alarm?.last ?? []) {
+      const men = level.spawns.enemies.filter((e) => e.groupId === q);
+      if (!g.groups.includes(q) || (men.length && !men.some((e) => ids.has(e.id)))) out.push(`[barred gate ${g.id}] \`alarm.last\` names group ${q}, which it does not count`);
+    }
+    const parts = partsOf(g);
+    if (parts.some((b) => !within(b, g.court))) out.push(`[barred gate ${g.id}] a part of its court reaches out of \`court\``);
+    if (g.courtParts && !g.keepers) for (const e of level.spawns.enemies) if (ids.has(e.id) && !over(e.pos, parts)) out.push(`[barred gate ${g.id}] has a member posted over no part of its court: enemy ${e.id}`);
+    const court = level.barredGates!.filter((o) => sameCourt(o, g));
+    if (g === (court.find((o) => o.shutsBehind) ?? court[0])) {
+      const odd = (what: string, same: (o: BarredGate) => boolean) => {
+        if (!court.every(same)) out.push(`[barred gate ${g.id}] \`${what}\` is not the same on every gate of its court`);
+      };
+      odd('courtParts', (o) => sameBoxes(partsOf(o), parts));
+      odd('anywhere', (o) => sameIds(o.anywhere ?? [], g.anywhere ?? []));
+      odd('alarm', (o) => !o.alarm === !g.alarm && sameIds(o.alarm?.last ?? [], g.alarm?.last ?? []));
+      odd('quiet', (o) => !o.quiet === !g.quiet);
+    }
     if (!ids.size) out.push(`[barred gate ${g.id}] waits for nobody: no counted spawn in groups ${g.groups.join(', ')}`);
     const deaf = level.spawns.enemies.filter((e) => ids.has(e.id) && e.ambush && (e.class === undefined || e.class === 'blade' || e.class === 'bandit'));
     if (g.keepers)
       for (const e of level.spawns.enemies) {
         if (!ids.has(e.id)) continue;
         if (e.ambush || e.class === 'phantom') out.push(`[barred gate ${g.id}] marks a hidden enemy as its keeper: enemy ${e.id}`);
-        if (e.pos.x < g.court.min.x || e.pos.x > g.court.max.x || e.pos.z < g.court.min.z || e.pos.z > g.court.max.z) out.push(`[barred gate ${g.id}] has a keeper posted outside its court: enemy ${e.id}`);
+        if (!over(e.pos, parts)) out.push(`[barred gate ${g.id}] has a keeper posted outside its court: enemy ${e.id}`);
       }
     const s = g.shutsBehind;
     if (s) {
-      const { min, max } = g.court;
-      if (s.min.x < min.x - EPS || s.max.x > max.x + EPS || s.min.z < min.z - EPS || s.max.z > max.z + EPS) out.push(`[barred gate ${g.id}] shuts behind him from outside its court: \`shutsBehind\` reaches past \`court\``);
-      if (g.bar.some((b) => touches(b, { min: { ...min, y: -Infinity }, max: { ...max, y: Infinity } }))) out.push(`[barred gate ${g.id}] its bar stands inside its court: end the court at the gate's inner face`);
+      if (!within(s, g.court)) out.push(`[barred gate ${g.id}] shuts behind him from outside its court: \`shutsBehind\` reaches past \`court\``);
+      else if (!parts.some((b) => within(s, b))) out.push(`[barred gate ${g.id}] shuts behind him from outside its court: \`shutsBehind\` is not inside one of its parts`);
+      if (g.bar.some((b) => parts.some(({ min, max }) => touches(b, { min: { ...min, y: -Infinity }, max: { ...max, y: Infinity } })))) out.push(`[barred gate ${g.id}] its bar stands inside its court: end the court at the gate's inner face`);
       if (g.keepers) out.push(`[barred gate ${g.id}] shuts behind him and has keepers: a way in can't have both`);
-      if (level.barredGates!.some((o) => sameCourt(o, g) && !!o.quiet !== !!g.quiet)) out.push(`[barred gate ${g.id}] \`quiet\` is not the same on every gate of its court`);
-      if (!level.barredGates!.some((o) => !o.shutsBehind && sameCourt(o, g))) out.push(`[barred gate ${g.id}] shuts behind him with no way out: no ordinary gate has the same \`court\` and \`groups\``);
+      if (!court.some((o) => !o.shutsBehind)) out.push(`[barred gate ${g.id}] shuts behind him with no way out: no ordinary gate has the same \`court\` and \`groups\``);
     }
     if (deaf.length) out.push(`[barred gate ${g.id}] waits for hidden blades or bandits that no alert can raise: ${deaf.map((e) => `enemy ${e.id}`).join(', ')}`);
   }
@@ -259,14 +301,29 @@ const inBox = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x &&
 /** Inside the box's footprint, at any height (a player in mid-jump is still in the court). False for a NaN position. */
 const inXZ = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
 
+/** Over the footprint that these boxes make up together, at any height. */
+function over(p: Vec3, parts: readonly Box3[]): boolean {
+  for (const b of parts) if (inXZ(p, b)) return true;
+  return false;
+}
+
+/** A court's footprint: its parts, or the whole box. */
+const partsOf = (g: Pick<BarredGate, 'court' | 'courtParts'>): readonly Box3[] => (g.courtParts?.length ? g.courtParts : [g.court]);
+
+/** Does `a` lie inside `b`, seen from above? */
+const within = (a: Box3, b: Box3): boolean => a.min.x >= b.min.x - EPS && a.max.x <= b.max.x + EPS && a.min.z >= b.min.z - EPS && a.max.z <= b.max.z + EPS;
+
 /** Do two boxes overlap (faces that only meet do not)? */
 const touches = (a: Box3, b: Box3): boolean => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
 
 /** The same ids, in any order; absent (everyone in the groups) is only the same as absent. */
 const sameIds = (a?: readonly number[], b?: readonly number[]): boolean => (a && b ? a.every((q) => b.includes(q)) && b.every((q) => a.includes(q)) : a === b);
-/** Two gates of one court: the same box, and they wait for the same people. */
+const sameBox = (a: Box3, b: Box3): boolean => (['x', 'y', 'z'] as const).every((k) => a.min[k] === b.min[k] && a.max[k] === b.max[k]);
+/** The same boxes, in any order. */
+const sameBoxes = (a: readonly Box3[], b: readonly Box3[]): boolean => a.every((p) => b.some((q) => sameBox(p, q))) && b.every((q) => a.some((p) => sameBox(p, q)));
+/** Two gates of one court: the same box, and they wait for the same people. (Its options must then be the same too: a level fault.) */
 export const sameCourt = (a: BarredGate, b: BarredGate): boolean =>
-  (['x', 'y', 'z'] as const).every((k) => a.court.min[k] === b.court.min[k] && a.court.max[k] === b.court.max[k]) && sameIds(a.groups, b.groups) && sameIds(a.only, b.only);
+  sameBox(a.court, b.court) && sameIds(a.groups, b.groups) && sameIds(a.only, b.only);
 
 /** Are its bars solid with nobody about: at a load, and after a death? */
 const startsShut = (g: Pick<Gate, 'def' | 'open'>): boolean => !g.open && !g.def.shutsBehind;
@@ -429,6 +486,8 @@ export class BarredGates {
   private recompose: () => void;
   private last: number;
   private readonly warn: (message: string) => void;
+  /** Each authored enemy's group: an `alarm` wakes one of them. */
+  private readonly groupOf: ReadonlyMap<number, number>;
   private readonly putBack: (enemyId: number, woken: boolean) => boolean;
   /** The ground around the courts and the keepers' posts, every bar down (absent: no gates), and its areas joined through the
    *  open gates. `grounds`: the courts' share of it. */
@@ -445,10 +504,14 @@ export class BarredGates {
     this.warn = opts.warn ?? ((m) => console.warn(m));
     this.putBack = opts.putBack ?? (() => false);
     this.last = sim.time;
+    this.groupOf = new Map(sim.level.barredGates?.some((g) => g.alarm) ? sim.level.spawns.enemies.map((e) => [e.id, e.groupId] as const) : []);
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
       def,
       floor: def.keepers ? () => new Set<number>() : courtFloorOf(sim.physics, def.court), // (keepers: no floor rule, no flood)
       ids: memberIds(sim.level, def),
+      parts: partsOf(def),
+      anywhere: def.anywhere?.length ? new Set(def.anywhere) : NOBODY,
+      adrift: new Map(),
       solids: def.bar.map((box): Solid => ({ id: solidId++, box, material: 'wood', tag: 'gate', slideTop: true })),
       pos: unionCentre(def.bar.length ? def.bar : [def.court]),
       open: saved.has(def.id) && !def.keepers, // (a keepers' gate opens in restore(), if none of them lives)
@@ -467,6 +530,8 @@ export class BarredGates {
       called: 0,
       sinceAlert: 0,
       lowHp: Infinity,
+      callAt: -Infinity,
+      callGroup: null,
       lost: new Map(),
       away: new Map(),
       calledAt: new Map(),
@@ -572,7 +637,8 @@ export class BarredGates {
       g.outsiders = NOBODY;
       g.stall = g.idle = g.called = g.sinceAlert = g.sinceKill = 0;
       g.lowHp = g.living = Infinity;
-      for (const m of [g.lost, g.away, g.calledAt, g.still, g.back, g.released]) m.clear();
+      g.callAt = -Infinity;
+      for (const m of [g.lost, g.away, g.calledAt, g.adrift, g.still, g.back, g.released]) m.clear();
     }
     this.struck.clear();
     this.attacked.clear();
@@ -655,7 +721,7 @@ export class BarredGates {
     if (!held.length) return this.reopen(g); // (nobody left to be shut in with)
     if (now < g.swing - EPS) return;
     // (he may be in mid-jump by now, anywhere over the court)
-    if (!p?.alive() || !inXZ(p.pos, g.def.court) || !this.mayShut(g, held)) return this.reopen(g);
+    if (!p?.alive() || !over(p.pos, g.parts) || !this.mayShut(g, held)) return this.reopen(g);
     this.setBars(g, true); // the collision goes first, then the event
     this.emitShut(g, { state: 'shut' });
   }
@@ -663,14 +729,14 @@ export class BarredGates {
   /** Somebody to fight, all of them in the court with him, and no body in the gateway: a living one (hp, not alive(): a vanished
    *  assassin stands there too), or a dead one that still lies there. */
   private mayShut(g: Gate, held: readonly Actor[]): boolean {
-    return held.length > 0 && held.every((a) => inXZ(a.pos, g.def.court)) && !this.sim.actors.some((a) => (a.hp() > 0 || lies(a)) && g.def.bar.some((b) => touches(a.bounds(), b)));
+    return held.length > 0 && held.every((a) => over(a.pos, g.parts)) && !this.sim.actors.some((a) => (a.hp() > 0 || lies(a)) && g.def.bar.some((b) => touches(a.bounds(), b)));
   }
 
   /** Never shut out: over the wall, knocked out or put back outside while the way in is shut, he could reach nobody and no
    *  clock would run. On the ground outside for OUTSIDE_S, it opens to him; walking in shuts it again. */
   private lockedOut(g: Gate, now: number): void {
     const p = this.sim.player;
-    if (!p?.alive() || inXZ(p.pos, g.def.court) || !this.grounded(p)) {
+    if (!p?.alive() || over(p.pos, g.parts) || !this.grounded(p)) {
       g.outside = null;
       return;
     }
@@ -698,7 +764,7 @@ export class BarredGates {
     this.rebuild();
   }
 
-  /** `quiet`: do the 90 s run now? Only while a counted member knows of him, or he is not sneaking. */
+  /** `quiet`: do the clocks run now? Only while a counted member knows of him, or he is not sneaking. */
   private loud(holders: readonly Actor[]): boolean {
     const b = this.sim.player!.bounds();
     return b.max.y - b.min.y > CROUCH_HEIGHT + 0.05 || holders.some((a) => a.awareness() !== 'unaware');
@@ -726,12 +792,17 @@ export class BarredGates {
     const since = (m: Map<number, number>) => now - (m.get(a.id) ?? -Infinity);
     const fighting = since(this.struck) < FIGHT_S - EPS || since(this.attacked) < FIGHT_S - EPS;
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
-    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && inXZ(him.pos, g.def.court);
+    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && over(him.pos, g.parts);
     // asked on every step: time in which he had a way back is no time without one (on unknown ground only the watchdog gives him up)
     const way = away ? this.wayIn(g, a) : false;
     const cutOff = away && way === false;
+    if (g.anywhere.has(a.id)) {
+      if (!(cutOff || (inside && !withdrawn && !this.sim.physics.isFree(midBody(a))))) g.adrift.delete(a.id);
+      else if (!g.adrift.has(a.id)) g.adrift.set(a.id, now);
+    }
     // called while nobody knew a way for him: no hit gives him more time than this, only known ground (or the player gone out) does
-    if (way !== null) g.calledAt.delete(a.id);
+    // (one of `anywhere` holds it from unknown ground too)
+    if (way !== null || g.anywhere.has(a.id)) g.calledAt.delete(a.id);
     else if (now - (g.calledAt.get(a.id) ?? Infinity) >= STALL_OPEN_S - EPS) return `beyond the searched ground, and not back ${STALL_OPEN_S} s after the call`;
     if (!cutOff) g.away.delete(a.id);
     else if (!g.away.has(a.id)) g.away.set(a.id, now);
@@ -744,7 +815,7 @@ export class BarredGates {
       if (!fighting && cutOff) why = 'outside the court';
       need = AWAY_S;
     } else if (!fighting && !this.sim.physics.isFree(midBody(a))) why = 'stuck inside a wall';
-    else if (!fighting && inBox(a.pos, g.def.court) && !g.floor(a.pos).size && !this.ways(g)(a.pos).size) why = 'off the reachable floor';
+    else if (!fighting && !g.anywhere.has(a.id) && this.inBand(g, a.pos) && !g.floor(a.pos).size && !this.ways(g)(a.pos).size) why = 'off the reachable floor';
     if (!why) {
       g.lost.delete(a.id);
       return null;
@@ -837,17 +908,25 @@ export class BarredGates {
     return this.sim.physics.isFree({ min: { x: b.min.x, y: a.pos.y - HOVER_M, z: b.min.z }, max: { x: b.max.x, y: a.pos.y - 0.02, z: b.max.z } });
   }
 
-  /** Over the court's footprint, or just past its edge and open to it. */
-  private inCourt(g: Gate, a: Actor): boolean {
-    const { min, max } = g.def.court;
-    const { x, z } = a.pos;
-    return inXZ(a.pos, g.def.court) || (x >= min.x - EDGE_M && x <= max.x + EDGE_M && z >= min.z - EDGE_M && z <= max.z + EDGE_M && this.openToCourt(g, a));
+  /** Over the court's footprint and in its floor band. */
+  private inBand(g: Gate, p: Vec3): boolean {
+    return inBox(p, g.def.court) && over(p, g.parts);
   }
 
-  /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court? One free line, at
-   *  the middle of the body or at its head, is enough: a battlement he looks over is no wall. */
-  private openToCourt(g: Gate, a: Actor): boolean {
-    const { min, max } = g.def.court;
+  /** Over the court's footprint, or just past the edge of a part of it and open to that. */
+  private inCourt(g: Gate, a: Actor): boolean {
+    if (over(a.pos, g.parts)) return true;
+    const { x, z } = a.pos;
+    for (const part of g.parts) {
+      const { min, max } = part;
+      if (x >= min.x - EDGE_M && x <= max.x + EDGE_M && z >= min.z - EDGE_M && z <= max.z + EDGE_M && this.openTo(part, a)) return true;
+    }
+    return false;
+  }
+
+  /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of this part of the court? One free
+   *  line, at the middle of the body or at its head, is enough: a battlement he looks over is no wall. */
+  private openTo({ min, max }: Box3, a: Actor): boolean {
     const b = a.bounds();
     const { x, z } = a.pos;
     const edge = { x: Math.min(Math.max(x, min.x), max.x), z: Math.min(Math.max(z, min.z), max.z) };
@@ -871,11 +950,14 @@ export class BarredGates {
       return false;
     }
     const p = this.sim.player;
-    if (!p?.alive() || !inBox(p.pos, g.def.court)) return false;
-    if (g.def.quiet) g.sinceKill += dt;
+    if (!p?.alive() || !this.inBand(g, p.pos)) return false;
+    if (g.def.quiet) {
+      if (!this.loud(holders)) return false; // (he takes his time, and nobody knows of him: no clock runs)
+      g.sinceKill += dt;
+    }
     if (g.stall < STALL_ALERT_S - EPS) {
       if (g.def.quiet && g.sinceKill >= QUIET_KILL_S - EPS) g.stall = STALL_ALERT_S;
-      else if (!g.def.quiet || this.loud(holders)) g.stall += dt;
+      else g.stall += dt;
       if (g.stall < STALL_ALERT_S - EPS) return false;
       g.idle = g.called = 0;
       g.sinceAlert = Infinity;
@@ -888,14 +970,54 @@ export class BarredGates {
     if (g.sinceAlert >= REALERT_S - EPS) {
       g.sinceAlert = 0;
       const ctx = this.sim.context(emptyInput(), FIXED_DT);
-      for (const a of holders) {
+      for (const a of this.toCall(g, holders, p.pos)) {
         (a as Alertable).notice?.(ctx, { ...p.pos }, 'group');
         if (!this.inCourt(g, a) && !g.calledAt.has(a.id) && this.wayIn(g, a) === null) g.calledAt.set(a.id, this.sim.time);
       }
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
+    if (g.anywhere.size && holders.some((a) => this.holdsAnywhere(g, a))) return false;
     // (up on a prop: wait until he is back on the floor)
     return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a) || (this.inCourt(g, a) ? this.canWalkToHim(a, p) : this.wayIn(g, a) === true));
+  }
+
+  /** `anywhere`: does he hold it against the watchdog, wherever he is? Not once he has been adrift for OUT_S: then he is as any other. */
+  private holdsAnywhere(g: Gate, a: Actor): boolean {
+    return g.anywhere.has(a.id) && this.sim.time - (g.adrift.get(a.id) ?? Infinity) < OUT_S - EPS;
+  }
+
+  /** Whom a call reaches: every counted member; with `alarm` those of one group. The gates of a court that call on the same step
+   *  call the same one: the first has woken it, and must not send the next one to another. */
+  private toCall(g: Gate, holders: readonly Actor[], him: Vec3): readonly Actor[] {
+    if (!g.def.alarm) return holders;
+    const now = this.sim.time;
+    const mate = g.mates.find((q) => q.callAt === now);
+    g.callGroup = mate ? mate.callGroup : this.fight(g, holders, him);
+    g.callAt = now;
+    return holders.filter((a) => this.groupOf.get(a.id) === g.callGroup);
+  }
+
+  /** The group to call: one that knows of him before one that doesn't, then the one with the member nearest to him; one of
+   *  `alarm.last` only when nobody of any other is left. */
+  private fight(g: Gate, holders: readonly Actor[], him: Vec3): number | null {
+    const last = g.def.alarm?.last ?? [];
+    const groups = new Map<number, { near: number; aware: boolean }>();
+    for (const a of holders) {
+      const id = this.groupOf.get(a.id);
+      if (id === undefined) continue;
+      const d = Math.hypot(a.pos.x - him.x, a.pos.y - him.y, a.pos.z - him.z);
+      const near = Number.isFinite(d) ? d : Infinity; // (a broken position)
+      const aware = a.awareness() !== 'unaware';
+      const q = groups.get(id);
+      groups.set(id, q ? { near: Math.min(q.near, near), aware: q.aware || aware } : { near, aware });
+    }
+    const others = [...groups.keys()].some((id) => !last.includes(id));
+    let best: { id: number; near: number; aware: boolean } | null = null;
+    for (const [id, q] of groups) {
+      if (others && last.includes(id)) continue;
+      if (!best || (q.aware === best.aware ? q.near < best.near : q.aware)) best = { id, ...q };
+    }
+    return best?.id ?? null;
   }
 
   /** Is there a way on foot between the player and this member: over the court's floor, down into its moat, up onto its walks,
@@ -954,9 +1076,8 @@ export class BarredGates {
     const walks = new WalkAreas(this.sim.physics, [...this.grounds, ...posts]);
     this.walks = walks;
     for (const g of courts) {
-      const { min, max } = g.def.court;
-      const floorY = min.y + COURT_BELOW;
-      g.home = walks.inside({ min: { ...min, y: floorY - STEP }, max: { ...max, y: floorY + STEP } });
+      const floorY = g.def.court.min.y + COURT_BELOW;
+      g.home = g.parts.flatMap(({ min, max }) => walks.inside({ min: { ...min, y: floorY - STEP }, max: { ...max, y: floorY + STEP } }));
     }
     for (const g of this.gates) g.sides = this.besideBars(g, walks); // (a keepers' gate is a way through as well)
   }

@@ -789,6 +789,13 @@ export interface BarredGate {
    *  FOOTPRINT over which members count at any height: every walk, deck and stair a member can arrive on lies inside it.
    *  Its band is where the player counts as being in the court, and what `ambush.armAfter` asks about. */
   court: Box3;
+  /** A COURT OF SEVERAL BOXES (an L, a village round a hill). Absent = `court` is the footprint. Present: the FOOTPRINT is the union of
+   *  these closed boxes (their y is not read), each with its XZ inside `court`'s, and `court` is the box around them all: it still
+   *  gives the floor band and the ground that is searched for ways on foot. Whoever is in `court`'s box but over none of the parts
+   *  is OUTSIDE, member and player alike, for every rule here that says "court" or "footprint"; the 3 m that still belong to it are
+   *  measured to the nearest edge of a part. (`ambush.armAfter` names a box of its own and knows nothing of parts.)
+   *  Every member is posted over a part. The same parts on every gate of the court. */
+  courtParts?: Box3[];
   /** The court's FLOOR groups (never a gallery's or wall top's group, never a boss's group). Several BarredGate
    *  records may name the same `court` and `groups` (a ground gate and its wall-walk door lift together). */
   groups: number[];
@@ -811,6 +818,22 @@ export interface BarredGate {
   /** The court's name as it reads after "in" on the HUD's line ("the garden"): short, plain English. Absent = the line names no
    *  court. Not used with `keepers`. */
   courtName?: string;
+  /** MEMBERS WHO COUNT WHEREVER THEY STAND (an archer on a roof, a sorcerer who hovers low): authored spawn ids, each a counted
+   *  member. While he lives over the footprint he holds every gate of the court, on a roof, on a stand or in the air, however long
+   *  the player waits: "off the reachable court floor" is not asked of him, and the watchdog never opens over him. The same for one
+   *  who has strayed beyond the searched ground, where nobody knows whether he has a way back. The rest stays as for any member: he
+   *  is let go when fallen out of the world, stuck inside a wall, or outside the court with no way back in (one who hovers can
+   *  fly back); once stuck or cut off for 5 s without a break he no longer holds off the watchdog either.
+   *  THE LEVEL'S AUTHOR PROMISES THAT EACH OF THEM CAN BE KILLED FROM WALKABLE GROUND (a shuriken's line, a climb): nothing in the
+   *  game checks it, and one who can't be killed shuts the player in for good. The same list on every gate of the court.
+   *  Without effect on a gate with `keepers`. */
+  anywhere?: number[];
+  /** THE ALARM WAKES ONE FIGHT. Absent = the watchdog's call goes to every counted member. Present: the call after 90 s without
+   *  progress, and each repeat, goes only to the living counted members of ONE group: of those with a member who already knows of
+   *  the player (any awareness but 'unaware') the nearest, else the nearest of all; a group is as near as its nearest living
+   *  counted member. A group in `last` is called only when no counted member of any other group lives, whether it knows of him or
+   *  not. Judged anew at every call; the gates of one court never call two groups on one step. The same on every gate of the court. */
+  alarm?: { last?: number[] };
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
   /** A WAY IN THAT SHUTS BEHIND HIM (the user, for the walled village: "When you enter, the gate can close behind you and you
@@ -824,7 +847,8 @@ export interface BarredGate {
    *  open at once. It never turns solid on a body, and it alerts nobody.
    *  IT OPENS AGAIN ('open') once he has stood on the ground outside the court for 1 s without a break (over the wall,
    *  knocked or put back out: never shut out), and after a death, since he comes back outside (`restored: true`, no swing).
-   *  Walking in shuts it again. The court ends at this gate's inner face: no `bar` of it reaches into `court`'s XZ.
+   *  Walking in shuts it again. The court ends at this gate's inner face: no `bar` of it reaches into `court`'s XZ. (With
+   *  `courtParts`: into none of the parts, and this box lies inside one of them.)
    *  IT LIFTS for good by the same rule and on the same step as every gate of its court. Lifted while it stands open, it
    *  simply never shuts (`barredGate` with `restored: true`: already open, no effect).
    *  MEMBERS OUTSIDE: they can come out through it to meet him. Whoever is alive and can walk back into the court, through
@@ -839,9 +863,11 @@ export interface BarredGate {
   shutsBehind?: Box3;
   /** Seconds a `shutsBehind` gate takes to shut. Absent = 0.9 s. */
   shutTime?: number;
-  /** A COURT THAT MAY BE CLEARED QUIETLY (the Mechanics Lead). Absent = the palace's watchdog. True: the 90 s without progress
-   *  run only while a counted member is aware of the player or he is not sneaking; and whatever he does, the court is
-   *  alerted after 240 s without a kill. What follows an alert is the same. Set it on every gate of the court (the level check asks). */
+  /** A COURT THAT MAY BE CLEARED QUIETLY (the Mechanics Lead). Absent = the palace's watchdog. True: PATIENCE IS NEVER PUNISHED: while
+   *  he sneaks and no counted member is aware of him, no clock of the watchdog runs, before a call or after it: nobody is alerted
+   *  and no gate opens, however long he takes. They run while he is not sneaking or a counted member is aware of him: the 90 s
+   *  without progress, and beside them 240 s without a kill, which a wound does not set back. What follows an alert is the
+   *  same. Set it on every gate of the court (the level check asks). */
   quiet?: boolean;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */

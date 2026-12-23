@@ -37,7 +37,7 @@ const near = (p: Vec3, b: Box3): Vec3 => ({ x: Math.min(Math.max(p.x, b.min.x), 
 const dist = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const over = (p: Vec3, c: Box3): boolean => p.x >= c.min.x && p.x <= c.max.x && p.z >= c.min.z && p.z <= c.max.z;
 /** Is he in the court of this gate, at any height? (The one place that says what a court's footprint is.) */
-const inCourt = (p: Vec3, g: GateFacts): boolean => over(p, g.def.court);
+const inCourt = (p: Vec3, g: GateFacts): boolean => (g.def.courtParts?.length ? g.def.courtParts : [g.def.court]).some((b) => over(p, b));
 const toBar = (p: Vec3, bar: readonly Box3[]): number => Math.min(...bar.map((b) => dist(p, near(p, b))));
 
 /** Does he see any of the bar: a free line from his eyes to just before its nearest point, its middle, or near either end? */
