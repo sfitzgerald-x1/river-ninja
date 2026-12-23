@@ -19,7 +19,7 @@ import { realPlayer } from '../../realTries.testkit';
 import { slideTopProblems } from '../../slideTop';
 import { STRETCH_OF } from '../../stretch';
 import { COPING } from './copings';
-import { HALL_FIRST as H, HALL_FIRST_ON, hallIsFirst } from './hallFirst';
+import { flightOf, HALL_FIRST as H, HALL_FIRST_ON, hallIsFirst } from './hallFirst';
 import { type HallPart, type HallPlan, onPlan } from './hallIsFirst';
 import { LADDER, PALACE_BY } from './kit';
 import { HALL_WAY } from './palace';
@@ -95,8 +95,11 @@ describe('the audience hall before the lane', () => {
     const before = [...H.removed, ...WHOLES, H.deck.was];
     expect(before.map((q) => on(off, q).length), 'each stood once before').toEqual(before.map(() => 1));
     expect(before.filter((q) => on(L, q).length > 0), 'and stands no more').toEqual([]);
+    const steps = H.flights.map((q) => flightOf(off, q));
+    expect(steps.map((f) => f.length), 'the steps of the two flights').toEqual([9, 9]);
+    expect(H.flights.flatMap((q) => flightOf(L, q)), 'no step of them is left').toEqual([]);
 
-    const touched = new Set(before.flatMap((q) => on(off, q).map((s) => s.id))), last = Math.max(...off.solids.map((s) => s.id));
+    const touched = new Set([...before.flatMap((q) => on(off, q)), ...steps.flat()].map((s) => s.id)), last = Math.max(...off.solids.map((s) => s.id));
     const kept = L.solids.filter((s) => s.id <= last && touched.has(s.id)), added = L.solids.filter((s) => s.id > last);
     expect(L.solids.filter((s) => s.id <= last && !touched.has(s.id))).toEqual(off.solids.filter((s) => !touched.has(s.id)));
     // (three keep their number: the two cut walls and the gallery's deck)
@@ -204,10 +207,17 @@ describe('the audience hall before the lane', () => {
   }, T);
 
   it.each([2, 3])('seed %i: it is built there too, every piece once, gate 5 in the same door', (seed) => {
-    const l = built(true, seed), five = (q: Level) => q.barredGates!.find((g) => g.id === 5)!.bar;
+    const l = built(true, seed), was = built(false, seed), five = (q: Level) => q.barredGates!.find((g) => g.id === 5)!.bar;
     expect(hallIsFirst(l)).toBe(true);
     // (by plan and top: a foot goes down to that seed's ground)
-    expect(PARTS.filter((q) => on(l, { ...q, top: q.coped ? q.top - COPING.high : q.top }).length !== 1).map((q) => q.name)).toEqual([]);
+    // (and the long wall's first part begins where the rock does)
+    const there = (q: HallPart) => l.solids.filter((s) => onPlan(s, { ...q, x: q === PARTS[0] ? [s.box.min.x, q.x[1]] : q.x, top: q.coped ? q.top - COPING.high : q.top }));
+    expect(PARTS[0].x[0]).toBe(H.cuts[0].whole.x[0]);
+    expect(PARTS.filter((q) => there(q).length !== 1).map((q) => q.name)).toEqual([]);
+    const steps = H.flights.map((q) => flightOf(was, q).length);
+    expect(Math.min(...steps)).toBeGreaterThan(2);
+    expect(H.flights.flatMap((q) => flightOf(l, q))).toEqual([]);
+    console.log(`HALL FIRST: seed ${seed}: the two old flights had ${steps.join(' and ')} steps; the long wall begins at x ${there(PARTS[0])[0].box.min.x}`);
     expect(five(l)).toEqual(five(L));
     expect(slideTopProblems(l)).toEqual([]);
   }, T);

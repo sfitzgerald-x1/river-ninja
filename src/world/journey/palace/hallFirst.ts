@@ -10,22 +10,33 @@ import { PalaceBuilder } from './kit';
 
 export { HALL_FIRST, HALL_FIRST_ON, hallIsFirst } from './hallIsFirst';
 
-/** the one built piece on this plan; the ids differ from seed to seed, so it is never found by its number */
-function piece(level: Level, q: HallPlan): Solid {
-  const found = level.solids.filter((s) => onPlan(s, q));
+/** the one built piece on this plan; the ids differ from seed to seed, so it is never found by its number. `rock`: its west end may lie anywhere */
+function piece(level: Level, q: HallPlan, rock = false): Solid {
+  const found = level.solids.filter((s) => onPlan(s, rock ? { ...q, x: [s.box.min.x, q.x[1]] } : q));
   if (found.length === 1) return found[0];
   throw new Error(`the hall before the lane: ${found.length} pieces instead of one: ${q.tag}, x ${q.x.join(' to ')}, z ${q.z.join(' to ')}${q.top === undefined ? '' : `, top ${q.top}`}`);
+}
+
+/** the steps that were really built for this flight */
+export function flightOf(level: Level, q: HallPlan): Solid[] {
+  const E = HALL_FIRST.near;
+  return level.solids.filter(({ tag, box: b }) => tag === q.tag && b.min.x >= q.x[0] - E && b.max.x <= q.x[1] + E && b.min.z >= q.z[0] - E && b.max.z <= q.z[1] + E);
+}
+function flight(level: Level, q: HallPlan & { top: number }): Solid[] {
+  const found = flightOf(level, q), top = Math.max(...found.map((s) => s.box.max.y));
+  if (Math.abs(top - q.top) <= HALL_FIRST.near) return found;
+  throw new Error(`the hall before the lane: no flight up to ${q.top} at x ${q.x.join(' to ')}, z ${q.z.join(' to ')} (${found.length} steps)`);
 }
 
 export function moveHall(level: Level): void {
   const H = HALL_FIRST;
   // (all of them found before the first is touched)
-  const gone = H.removed.map((q) => piece(level, q));
-  const cuts = H.cuts.map(({ whole, parts }) => ({
-    parts,
-    wall: piece(level, { ...whole, tag: 'court-wall', top: whole.top - COPING.high }),
-    cap: piece(level, { ...whole, tag: COPING.tag }),
-  }));
+  const gone = [...H.flights.flatMap((q) => flight(level, q)), ...H.removed.map((q) => piece(level, q))];
+  const cuts = H.cuts.map(({ whole, rock, parts }) => {
+    const wall = piece(level, { ...whole, tag: 'court-wall', top: whole.top - COPING.high }, rock), cap = piece(level, { ...whole, tag: COPING.tag }, rock), west = wall.box.min.x;
+    // (the first part begins where this seed's wall does; none, where the rock is nearer than its end)
+    return { wall, cap, parts: rock ? parts.map((q): HallPart => (q.x[0] === whole.x[0] ? { ...q, x: [west, q.x[1]] } : q)).filter((q) => q.x[1] - q.x[0] > H.near) : parts };
+  });
   const deck = piece(level, H.deck.was);
 
   const b = new PalaceBuilder(level), coped = new Set<Solid>();
