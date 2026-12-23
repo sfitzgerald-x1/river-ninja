@@ -1176,7 +1176,7 @@ export class Player implements PlayerActor {
       if (ok(pose, t.y + 0.6, held)) return pose;
     }
     // (1b) he is IN something and walked no ground on HIS side of it: just out of it on that side (from in there nothing below is in sight)
-    const out = this.stepOut(ctx, at, floor);
+    const out = this.stepOut(ctx, at, floor, inBox);
     if (out) return out;
     // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
     // (from here on THE LIMIT: no anchor farther from where he is stuck than the point a death would put him at. The net never costs more than
@@ -1268,11 +1268,13 @@ export class Player implements PlayerActor {
 
   /** Just outside a solid he is in, on the side of its middle plane he is on already, a few places along it: on his side of everything he is
    *  in, through nothing he is not in, past no barrier, no higher than he could have walked. He gains nothing by it, so neither the least distance nor the sight rule of
-   *  the fallbacks holds here, nor the sealed box: in a gate's own doorway his side of the gate decides. */
-  private stepOut(ctx: SimContext, at: Vec3, floor: number): Vec3 | null {
+   *  the fallbacks holds here. The sealed box does (never into or out of a fight), unless a gate or ward itself has shut on him: in its own
+   *  doorway his side of it decides. */
+  private stepOut(ctx: SimContext, at: Vec3, floor: number, inBox: (v: Vec3) => boolean): Vec3 | null {
     const ph = ctx.physics, inside = this.innerBox(), S = ph.querySolids(inside);
     if (!S.length) return null;
     const r = (inside.max.x - inside.min.x) / 2 + UNSTUCK_IN_D + 0.05, planes = S.map((q) => planeOf(q.box));
+    const shutOn = S.some((q) => q.tag === 'gate' || q.tag === 'ward');
     for (let i = 0; i < S.length; i++) {
       const b = S[i].box, { ax, at: mid } = planes[i], l = ax === 'x' ? 'z' : 'x', d = at[ax] - mid;
       if (Math.abs(d) <= 1e-6) continue; // (exactly in the middle he is on neither side: only ground he walked)
@@ -1285,7 +1287,7 @@ export class Player implements PlayerActor {
         const q = this.body.placedSafe(v, ph) ?? this.standsAt(ctx, v);
         // (never a way up, the Lead: a step, or 45 degrees over the way, at most 1 m, and every step of it one he takes on foot. Stairs begin
         // right outside the Ronin's gate)
-        if (!q || q.y <= floor || q.y - at.y > Math.min(UNSTUCK_OUT_RISE, Math.max(UNSTUCK_FALLBACK_RISE, distXZ(q, at))) + 1e-9 || !this.onFoot(ctx, at, q, S)) continue;
+        if (!q || (!shutOn && !inBox(q)) || q.y <= floor || q.y - at.y > Math.min(UNSTUCK_OUT_RISE, Math.max(UNSTUCK_FALLBACK_RISE, distXZ(q, at))) + 1e-9 || !this.onFoot(ctx, at, q, S)) continue;
         if (planes.some((p) => Math.abs(at[p.ax] - p.at) > 1e-6 && (at[p.ax] - p.at) * (q[p.ax] - p.at) <= 0)) continue;
         if (!this.barrierBetween(ctx, at, q, this.innerBox())) return q;
       }
@@ -1330,7 +1332,7 @@ export class Player implements PlayerActor {
     const ph = ctx.physics, lv = ctx.level, ver = ph.dynamicVersion();
     if (this.barrierLevel === lv && this.barrierVer === ver && this.barrierCount === lv.solids.length) return this.barrierList;
     this.barrierLevel = lv; this.barrierVer = ver; this.barrierCount = lv.solids.length;
-    const isBar = (t?: string) => t === 'gate' || t === 'ward' || t === 'seal';
+    const isBar = (t?: string) => t === 'gate' || t === 'ward';
     const core: Box3[] = [];
     for (const s of ph.dynamicSolids()) if (isBar(s.tag)) core.push(s.box);
     for (const s of lv.solids) if (isBar(s.tag)) core.push(s.box);
