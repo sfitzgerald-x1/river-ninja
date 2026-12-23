@@ -282,6 +282,11 @@ export interface TopExitOptions {
    *  The helper reads and writes it; it needs the context's `time`. Absent (or no `time`): exactly as before. Start it as
    *  `{ yaw: 0, until: -Infinity }`, one per body. */
   memo?: TopExitMemo;
+  /** Ground it may not step onto from where it is (Steering.closed: the edge of a heart battle's ground): a way off across it, up to where
+   *  the body is clear of the top, counts as walled.
+   *  Else such a body was shoved over the edge and put back by it on every step, and stayed up there. With it, `home` holds on EVERY top nobody may
+   *  stand on, not only on a flagged one: walls on the other sides must not keep him up there either. Absent: exactly as before. */
+  shut?: (from: Vec3, x: number, z: number) => boolean;
   /** HOME (#470: "if every exit is blocked, use the actor's validated safe-return pose"): the class's validated standing
    *  place (its spawn / post). When no exit off the top has been collision-free and hazard-free for UNSTANDABLE_HOME_AFTER s
    *  the body is put there ONCE (through placeOnGround: never on a cap, never inside a solid; rings round it when it does
@@ -309,6 +314,10 @@ export const UNSTANDABLE_EXIT_MARGIN = 0.5;
 const EXIT_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 const EXIT_ZONES: Zone[] = [];
 const EXIT_GROUND = { y: 0, solid: null as Solid | null };
+/** What the last probes found: `shut`, a way was refused for `TopExitOptions.shut`; `clear`, m along the last one to where the body is off the top.
+ *  One object for the module: offTrunkTop resets it before its first probe, and nothing may read it outside that same call, nor after anything
+ *  that could run another actor's (the Lead, d5cb6196). */
+const EXIT_WAY = { shut: false, clear: Infinity };
 /** Badness of an exit: 0 clear and safe; larger is worse; hazards are worst of all. */
 const EXIT_SAFE = 0;
 const EXIT_ON_UNSTANDABLE = 5; // lands on another trunk / ward top (it will slide off that one too)
@@ -342,7 +351,7 @@ function exitHazardIn(phys: PhysicsWorld, cx: number, cz: number, yMin: number, 
   return EXIT_SAFE;
 }
 
-function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, extra = 0): number {
+function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, shut: TopExitOptions['shut'], extra = 0): number {
   // where the body stands once off the top: from where it is, along (dx, dz), past the solid's whole footprint by its
   // own radius (it is somewhere on the top, so this always clears it); + `extra` (a committed exit's margin)
   const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1 + extra;
@@ -363,6 +372,8 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
   const n = Math.max(3, Math.ceil(reach / EXIT_SWEEP_STEP));
   let px = body.pos.x;
   let pz = body.pos.z;
+  EXIT_WAY.clear = Infinity;
+  let off = false; // clear of the top on an earlier sample: he comes down there, an edge farther on is not on his way (Sol on bf08b5d8)
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     const x = body.pos.x + (ex - body.pos.x) * t;
@@ -370,6 +381,10 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
     const gy = phys.groundHeight(x, z, body.pos.y + MOVE.stepHeight, EXIT_GROUND).y;
     if (i > 0) {
       if (gy > body.pos.y + MOVE.stepHeight + t * reach) return EXIT_WALLED;
+      if (!off && shut?.(body.pos, x, z)) {
+        EXIT_WAY.shut = true;
+        return EXIT_WALLED;
+      }
       const y0 = Math.max(body.pos.y, gy) + MOVE.stepHeight; // (it steps up whatever is lower than that)
       EXIT_BOX.min.x = x - r;
       EXIT_BOX.min.y = y0;
@@ -385,6 +400,8 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
     EXIT_BOX.max.z = Math.max(pz, z) + R;
     const overTop = x + R > top.min.x && x - R < top.max.x && z + R > top.min.z && z - R < top.max.z;
     if (!overTop) {
+      if (!off) EXIT_WAY.clear = t * reach;
+      off = true;
       // clear of the top on at least one side: the swept column must not reach back under that solid
       if (x - R >= top.max.x) EXIT_BOX.min.x = Math.max(EXIT_BOX.min.x, top.max.x);
       else if (x + R <= top.min.x) EXIT_BOX.max.x = Math.min(EXIT_BOX.max.x, top.min.x);
@@ -453,16 +470,17 @@ export function offTrunkTop(
   // exit — one that stays so as the body advances. Without either, the ordinary search below.
   const memo = opts?.memo;
   const now = ctx.time;
+  EXIT_WAY.shut = false;
   let commit = false;
   if (memo && now !== undefined) {
-    if (now < memo.until && exitBadness(phys, b, body, Math.sin(memo.yaw), Math.cos(memo.yaw), maxDrop, avoidWater) === EXIT_SAFE) {
+    if (now < memo.until && exitBadness(phys, b, body, Math.sin(memo.yaw), Math.cos(memo.yaw), maxDrop, avoidWater, opts?.shut) === EXIT_SAFE) {
       bestYaw = memo.yaw;
       best = EXIT_SAFE;
     } else {
       const n = moving && off > 1e-3 ? 9 : 8;
       for (let i = 0; i < n + 4 && best > EXIT_SAFE; i++) {
         const yaw = i < n ? exitCandidate(i, n, base, ox, oz) : ((i - n) * Math.PI) / 2;
-        if (exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, UNSTANDABLE_EXIT_MARGIN) === EXIT_SAFE) {
+        if (exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, opts?.shut, UNSTANDABLE_EXIT_MARGIN) === EXIT_SAFE) {
           bestYaw = yaw;
           best = EXIT_SAFE;
           commit = true;
@@ -471,8 +489,10 @@ export function offTrunkTop(
     }
   }
   // candidates: base, then outward (when moving and off-axis), then base ± 45°, ± 90°, ± 135°, 180°
+  // (once the edge has refused one of them, the SHORTEST of the safe ways: else he ran along a wall 20 m long that he could step off inward)
   const tries = moving && off > 1e-3 ? 9 : 8;
-  for (let i = 0; i < tries && best > EXIT_SAFE; i++) {
+  let near = best === EXIT_SAFE ? 0 : Infinity;
+  for (let i = 0; i < tries && (best > EXIT_SAFE || EXIT_WAY.shut); i++) {
     let yaw: number;
     if (i === 0) yaw = base;
     else if (tries === 9 && i === 1) yaw = Math.atan2(ox, oz);
@@ -481,9 +501,10 @@ export function offTrunkTop(
       const step = Math.ceil(k / 2) * (Math.PI / 4);
       yaw = base + (k % 2 === 1 ? step : -step);
     }
-    const bad = exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater);
-    if (bad < best) {
+    const bad = exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, opts?.shut);
+    if (bad < best || (bad === EXIT_SAFE && EXIT_WAY.clear < near)) {
       best = bad;
+      near = EXIT_WAY.clear;
       bestYaw = yaw;
     }
   }
@@ -493,8 +514,8 @@ export function offTrunkTop(
   }
   // EVERY EXIT BLOCKED (#470): no candidate both collision-free and hazard-free; after UNSTANDABLE_HOME_AFTER s of it, the
   // class's home, once per episode (an episode ends when the body has been off every top for a step). ONLY on a FLAGGED
-  // cap (`slideTop`): on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
-  const home = (s as { slideTop?: boolean }).slideTop === true ? opts?.home : undefined;
+  // cap (`slideTop`), or with `shut`: else on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
+  const home = (s as { slideTop?: boolean }).slideTop === true || opts?.shut ? opts?.home : undefined;
   if (home) {
     let st = HOME_STATE.get(home);
     const t = now ?? 0;
@@ -527,7 +548,12 @@ export function offTrunkTop(
   const dx = Math.sin(bestYaw);
   const dz = Math.cos(bestYaw);
   const along = body.vel.x * dx + body.vel.z * dz;
-  if (moving && bestYaw === base) {
+  if (best >= EXIT_WALLED && EXIT_WAY.shut) {
+    // EVERY WAY BLOCKED, and the edge is one of what blocks: he is not shoved at all. Shoved over it he looked for a way from out there, found one, and
+    // the edge put him back: on every second step, so the time above never ran out (traced on Sol's case, bf08b5d8)
+    body.vel.x = 0;
+    body.vel.z = 0;
+  } else if (moving && bestYaw === base) {
     // on along its own way: topped up to the shove (a faster body keeps its speed)
     if (along < UNSTANDABLE_SHOVE) {
       body.vel.x += dx * (UNSTANDABLE_SHOVE - along);
