@@ -1030,6 +1030,10 @@ export interface Level {
   hunts?: Hunt[];
   /** Dense growth with trails through it and no hunters (see Growth). Absent = none. */
   growths?: Growth[];
+  /** Ground where the hunt's canes stand thicker than its normal one per m² (a curtain that hides a way in): `perM2` canes in all, inside
+   *  the box on the plan. Drawn only: nothing solid, and it changes neither the slow growth nor who is hidden. World Art adds the missing
+   *  canes after its normal scatter, with random numbers of their own, so that no other cane moves. Absent = no such place. */
+  canePatches?: readonly { id: number; box: Box3; perM2: number }[];
   /** Crossings that need a power (see Crossing). Absent = none. */
   crossings?: Crossing[];
   /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
