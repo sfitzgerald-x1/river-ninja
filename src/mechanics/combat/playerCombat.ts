@@ -529,7 +529,9 @@ function lockedShurikenDir(origin: Vec3, goal: Vec3): Vec3 {
   to.y += lockedRaise(dist3(origin, goal));
   return norm3(to);
 }
-/** Margin (m) on the "out of reach" side before HudView.lockOutOfReach flips back to in-reach (stops edge flicker). */
+/** Margin (m) on the "out of reach" side before HudView.lockOutOfReach flips back to in-reach (stops edge flicker).
+ *  Always errs on the out-of-reach side — never move this margin to the in-reach side, or the mark could say "within
+ *  reach" when a throw falls short. */
 const LOCK_REACH_MARGIN = 0.5;
 /** Would `weapon`, launched from `origin` along the unit `dir`, meet the moving body `real` (velocity `vx`, `vz`) before
  *  its life ends (shortened by `marginM` m for hysteresis) or it meets the terrain? Mirrors Shuriken.flightStep at whole
@@ -2196,6 +2198,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /**
    * Would a `weapon` thrown now at the locked `target` get to him (HudView.lockOutOfReach, and Fire's release)? Uses the
    * exact aim and velocity lead the throw would take if released now, tested against the target's moving body.
+   * Predicts horizontal velocity only on purpose: a fall lasts a moment, and a mark that jumps to and fro for vertical
+   * motion would be worse than letting a shuriken pass over a falling target.
    */
   private lockedTargetReachable(ctx: SimContext, motor: MotorView, target: Actor, weapon: 'shuriken' | 'fire', marginM = 0): boolean {
     const origin = motor.center();

@@ -404,6 +404,26 @@ describe('a locked enemy: the throw hits him exactly when the HUD does not say h
     w.step(look(w, pitch));
     expect(outOfReach(w)).toBe(false);
   });
+
+  it('known limit (accepted): a target at 36 m falling at 6 m/s is marked in reach (horizontal prediction only) while the shuriken passes above it', () => {
+    // Thrower and target both start 10 m up so a clear lane holds during the ~0.95 s flight while the target falls ~5.7 m.
+    const { w, pitch } = lockedOn(36, 10, 10);
+    const foe = w.ds[0];
+    foe.vel = { x: 0, y: -6, z: 0 };
+    w.step(look(w, pitch));
+    expect(outOfReach(w), 'horizontal-only reach prediction marks 36 m falling target in reach').toBe(false);
+    const p = release(w, pitch);
+    foe.update = (ctx) => {
+      foe.pos.y = Math.max(0, foe.pos.y - 6 * ctx.dt);
+    };
+    let passedAbove = false;
+    while (p.alive() && !p.view().stuck) {
+      w.step(look(w, pitch));
+      if (p.view().pos.z >= 36 && !passedAbove) passedAbove = p.view().pos.y > foe.bounds().max.y;
+    }
+    expect(foe.log, 'shuriken misses the falling target').toHaveLength(0);
+    expect(passedAbove, 'shuriken passes above the falling target at z = 36').toBe(true);
+  });
 });
 
 describe('Ink Fire at a locked enemy beyond the bolt', () => {
