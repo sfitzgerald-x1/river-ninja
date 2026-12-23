@@ -199,6 +199,14 @@ function roller(posts: Vec3[], seconds: number, seed: number, change: boolean) {
   let letGo = false;
   let presses: { at: number; radial: boolean; side: Action; archer: ArcherActor }[] = [];
   const arrows: Loosed[] = [];
+  /** (printed) the rolls he made: when, from where, which way (+x), and the way he runs before and after it. */
+  const made: { at: number; from: Vec3; way: string; ran: number }[] = [];
+  const struckAt: string[] = [];
+  w.sim.events.on('hit', (e) => {
+    if (e.targetId !== w.player.id || e.kind !== 'enemyArrow') return;
+    const q = made[made.length - 1], p = w.player.pos;
+    struckAt.push(q ? `${q.way} while running ${q.ran > 0 ? '+x' : '-x'}, struck ${(w.sim.time - q.at).toFixed(2)} s after it began, ${distXZ(p, q.from).toFixed(2)} m from where he began it, now running ${dir > 0 ? '+x' : '-x'}` : 'no roll yet');
+  });
   const input = (t: number): InputState => {
     w.archers.forEach((a, k) => pin(a, posts[k].x, posts[k].z));
     w.setCamera(0);
@@ -209,6 +217,7 @@ function roller(posts: Vec3[], seconds: number, seed: number, change: boolean) {
       presses = presses.filter((q) => q !== due);
       letGo = true;
       w.setCamera(yawToward(p, due.archer.pos));
+      made.push({ at: w.sim.time, from: { ...p }, way: due.radial ? (p.z > 0 ? 'rolled away from her' : 'rolled toward her') : due.side === 'left' ? 'rolled +x' : 'rolled -x', ran: dir });
       // (toward her or away: the one that brings him back to his line)
       return w.input([due.radial ? (p.z > 0 ? 'back' : 'forward') : due.side], ['dodge']);
     }
@@ -232,7 +241,7 @@ function roller(posts: Vec3[], seconds: number, seed: number, change: boolean) {
   });
   const stats = w.archers.reduce((s, a) => ({ reaimed: s.reaimed + a.rollStats.reaimed, kept: s.kept + a.rollStats.kept, calledOff: s.calledOff + a.rollStats.calledOff }), { reaimed: 0, kept: 0, calledOff: 0 });
   const aborts = w.archers.map((a) => Object.entries(a.aborts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ') || 'none').join(' | ');
-  return { arrows, stats, aborts, warned, rolls: w.events('dodge', (p) => p.id === w.player.id).length, hits: w.arrowHits().length };
+  return { arrows, stats, aborts, warned, rolls: w.events('dodge', (p) => p.id === w.player.id).length, hits: w.arrowHits().length, struckAt };
 }
 
 describe('it is no switch', () => {
@@ -243,6 +252,7 @@ describe('it is no switch', () => {
         const r = { name: `at ${d} m, seed ${seed}`, now: roller([at(0, 0, d)], 60, seed, true), before: roller([at(0, 0, d)], 60, seed, false) };
         rows.push(r);
         console.log(`[roll] a minute ${r.name}: ${r.now.arrows.length} arrows in ${r.now.warned} draws, ${r.now.rolls} rolls, ${r.now.hits} hits (called off by the rule ${r.now.stats.calledOff}; aborts: ${r.now.aborts}) · before ${r.before.arrows.length} in ${r.before.warned}, ${r.before.hits} hits (aborts: ${r.before.aborts})`);
+        for (const [when, q] of [['now', r.now], ['before', r.before]] as const) for (const h of q.struckAt) console.log(`[roll]   a minute ${r.name}, ${when}, a hit: ${h}`);
       }
     for (const r of rows) {
       expect(r.now.stats.reaimed, `${r.name}: he did roll`).toBeGreaterThan(5);
