@@ -6,13 +6,16 @@
 // URL options (screenshots): ?level=ascent · ?spot=0..n start at a teleport spot · ?alert=<groupId> alert a group at load ·
 // ?view=high raise the camera · ?view=cliff side camera on the cliff face ·
 // ?view=wall camera on the fort wall-walk · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox.
+// ?mode=garden: the garden battle; &act=2 begins with the Berserker and his cinematic entrance (game/bossEntrance.ts), on the
+// first step or, with &entrance=1, by itself. window.__rnEntrance() tells capture scripts how far it is.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { Battle, CharacterView, EnemySpawn, GameEvents, Level } from '../../core/contract';
+import type { Battle, CharacterView, EnemySpawn, GameEvents, HudView, Level, ProjectileLike } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { terrainFromFn } from '../../core/terrain';
+import { BossEntrance, ENTRANCE_GRACE_S, type BossEntranceSpec } from '../../game/bossEntrance';
 import { createCombatKit } from '../../mechanics/combat';
 import { createBerserker } from '../../mechanics/berserker';
 import { createPlayer } from '../../mechanics/player';
@@ -22,12 +25,13 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 import { emptyInput, Input } from '../../core/input';
 import { Loop } from '../../core/loop';
-import { box3, forwardFromYaw, lerp, type Vec3 } from '../../core/math';
+import { box3, clamp, forwardFromYaw, hash01, lerp, smoothstep, type Vec3 } from '../../core/math';
+import { PALETTE } from '../../core/palette';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { buildAscent } from '../../world';
 import { createStage } from '../../core/three';
-import { createNinja, isNinja, NinjaActor, prepareNav, squadsOf } from '../../mechanics/enemies';
+import { createNinja, isNinja, NinjaActor, prepareNav, squadFor, squadsOf } from '../../mechanics/enemies';
 import { Battles } from '../../mechanics/enemies/battle';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { parseSpot, renderableViews } from './views';
@@ -55,7 +59,7 @@ function makeGardenLevel(): Level {
   return {
     name: 'Garden Battle POC',
     bounds: box3(-45, -5, -45, 45, 35, 45),
-    terrain: terrainFromFn(-45, -45, 45, 45, 2, () => 0),
+    terrain: terrainFromFn(-45, -45, 2, 46, 46, () => 0), // (2 m cells over all of the bounds)
     solids: [{ id: 1, box: box3(-20, 0, 20, 20, GARDEN_WALL_H, 21.5), material: 'stone' }],
     zones: [],
     rivers: [],
@@ -438,7 +442,7 @@ const overlayEl = pocOverlay(gardenMode ? (gardenAct >= 2 ? 'Garden Battle — A
   'Left click: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · E: shuriken · abilities X / R / F (Berserk / Fire / Phase, once unlocked)',
   'Left click assassinates when the prompt shows (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
   gardenMode
-    ? 'Garden POC: take your first step to trigger the wave · N: restart · H: toggle help · F1: debug · ?mode=garden (Act 1) · ?mode=garden&act=2 (Berserker)'
+    ? 'Garden POC: take your first step to trigger the wave · N: restart · H: toggle help · F1: debug · ?mode=garden (Act 1) · ?mode=garden&act=2 (Berserker, with his entrance: Space or a tap skips it from the second time on; &entrance=1 starts it by itself)'
     : ascent
       ? 'G ghost (enemies ignore you) · T teleport: the ascent start → beside its first squads · B ink / greybox characters · ?level=ascent (drop it for the test range)'
       : 'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → behind a guard → crate stack · B ink / greybox · ?level=ascent: the game\'s level',
@@ -454,13 +458,233 @@ if (gardenMode) {
   document.body.appendChild(tag);
 }
 
-// ------------------------------------------------------------------ loop
 const prevPos = new Map<number, Vec3>();
+
+// ------------------------------------------------------------------ the Berserker's entrance (garden, act 2)
+const BERSERKER_ENTRANCE: BossEntranceSpec = {
+  id: 'garden-berserker',
+  keeperId: GARDEN_K2,
+  name: 'The Iron Berserker',
+  subtitle: 'Keeper of the Garden',
+  camPos: { x: -4.5, y: 1.5, z: 7.5 },
+  lookAt: { x: -10, y: 1.8, z: 14 },
+  duration: 2.6,
+};
+/** Who moves when, in shares of the entrance: the men drop one after another, `each` long; he leaps and lands among them. */
+const CAST = { men: { from: 0.15, to: 0.85, each: 0.45, hop: 1.2 }, keeper: { from: 0.2, to: 0.55, up: 0.8, height: 2.4 } } as const;
+const SEEN_KEY = 'rn:poc-seen-entrances';
+function loadSeen(): string[] {
+  try {
+    const v: unknown = JSON.parse(sessionStorage.getItem(SEEN_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+/** How far p is on its way from a to b, 0..1. */
+const share = (p: number, a: number, b: number): number => clamp((p - a) / (b - a), 0, 1);
+/** When the man with this id drops. */
+function dropOf(id: number): { from: number; to: number } {
+  const { from, to, each } = CAST.men;
+  const start = from + ((to - from - each) * GARDEN_W2.indexOf(id)) / (GARDEN_W2.length - 1);
+  return { from: start, to: start + each };
+}
+/** Where each man stood on the wall as it began. */
+const wallTop = new Map<number, Vec3>();
+/** All of them on their posts, however far they were. Off `wallStanders`: the battle's own descent has nothing left to do. */
+function landStanders(): void {
+  for (const [id, { ninja, floor }] of wallStanders) {
+    Object.assign(ninja.pos, floor);
+    prevPos.set(id, { ...floor }); // (no smear from the wall over the next frame)
+    wallStanders.delete(id);
+  }
+}
+/** Nobody whose act or wave has come opens a warning before this sim time. */
+let graceUntil = -Infinity;
+const called = new Set<number>([GARDEN_K2]);
+const gardenEntrance: BossEntrance = new BossEntrance({
+  seen: loadSeen(),
+  reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
+  skipHint: window.matchMedia?.('(pointer: coarse)').matches ? 'Tap: skip' : 'Space: skip',
+  hooks: {
+    onStart() {
+      // (the battle has not begun and is not stepped meanwhile, so there is nothing to hold yet)
+      for (const p of sim.projectiles) (p as ProjectileLike & { cut?(): void }).cut?.(); // (so that the kit's list drops them too)
+      sim.projectiles = [];
+      for (const [id, { ninja }] of wallStanders) wallTop.set(id, { ...ninja.pos });
+    },
+    onStep(_spec, progress) {
+      for (const [id, { ninja, floor }] of wallStanders) {
+        const top = wallTop.get(id);
+        if (!top) continue;
+        const { from, to } = dropOf(id);
+        const u = share(progress, from, to);
+        // off the edge first, then down: he hops clear of the wall and falls faster and faster
+        const out = 1 - (1 - u) ** 2;
+        ninja.pos.x = lerp(top.x, floor.x, out);
+        ninja.pos.y = lerp(top.y, floor.y, u * u) + 4 * CAST.men.hop * u * (1 - u);
+        ninja.pos.z = lerp(top.z, floor.z, out);
+      }
+    },
+    onSkip: landStanders, // (the Berserker's leap is drawn only, see entranceView: he has never left his post)
+    onEnd() {
+      landStanders();
+      graceUntil = sim.time + ENTRANCE_GRACE_S;
+      try {
+        sessionStorage.setItem(SEEN_KEY, JSON.stringify(gardenEntrance.seenIds()));
+      } catch {
+        /* no storage: the next one cannot be skipped */
+      }
+    },
+  },
+});
+sim.events.on('bossEntrance', (ev) => gardenEntrance.trigger(ev));
+/** ?entrance=1: it begins by itself, once everybody has settled on his feet. */
+const autoEntrance = params.get('entrance') === '1' && gardenAct >= 2;
+const AUTO_ENTRANCE_AT = 0.25;
+let tapSkip = false;
+stage.canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' && gardenEntrance.skippable) tapSkip = true; // (a mouse click only captures the pointer)
+});
+if (gardenMode) {
+  (window as unknown as { __rnEntrance: () => unknown }).__rnEntrance = () => ({
+    active: gardenEntrance.active,
+    progress: gardenEntrance.progress,
+    skippable: gardenEntrance.skippable,
+    seen: gardenEntrance.seenIds(),
+  });
+}
+/** How those in the entrance are drawn at `p`. The sim stands still, so their own animations do too: this poses the men as they
+ *  fall, and gives the Berserker his leap. For the eye alone: he cuts nobody. */
+function entranceView(v: CharacterView, p: number): CharacterView {
+  const s = BERSERKER_ENTRANCE.duration;
+  if (v.id === GARDEN_K2) {
+    const { from, to, up, height } = CAST.keeper;
+    const q = share(p, from, to);
+    if (q > 0 && q < 1) {
+      const rising = q < 0.5;
+      return {
+        ...v,
+        pos: { ...v.pos, y: v.pos.y + 4 * height * q * (1 - q) },
+        vel: { x: 0, y: (4 * height * (1 - 2 * q)) / ((to - from) * s), z: 0 },
+        anim: rising ? 'jump' : 'slam',
+        animTime: (rising ? q : q - 0.5) * (to - from) * s,
+        animProgress: rising ? 2 * q : 2 * q - 1,
+        grounded: false,
+      };
+    }
+    return q === 1 && p < up ? { ...v, anim: 'recover', animTime: (p - to) * s, animProgress: share(p, to, up) } : v;
+  }
+  if (!GARDEN_W2.includes(v.id)) return v;
+  const { from, to } = dropOf(v.id);
+  const landed = to + 0.12;
+  if (p <= from || p >= landed) return v;
+  if (p < to) return { ...v, vel: { x: 0, y: -10, z: 0 }, anim: 'fall', animTime: (p - from) * s, animProgress: share(p, from, to), grounded: false };
+  return { ...v, anim: 'land', animTime: (p - to) * s, animProgress: share(p, to, landed) };
+}
+
+/** Does InkHud draw HudView.bossEntrance itself? Set to true (and drop drawEntranceBanner) when VFX's lettering is on main. */
+const HUD_DRAWS_ENTRANCE: boolean = false;
+/** Stand-in lettering: a pale brush stroke, the name in ink written from left to right, and a red seal. */
+function drawEntranceBanner(ctx: CanvasRenderingContext2D, e: NonNullable<HudView['bossEntrance']>): void {
+  const alpha = smoothstep(0.1, 0.24, e.progress) * (1 - smoothstep(0.84, 0.97, e.progress));
+  if (alpha <= 0) return;
+  const written = smoothstep(0.1, 0.42, e.progress);
+  const size = Math.min(68, stage.width * 0.07);
+  const face = '"Iowan Old Style", Georgia, serif';
+  const cx = stage.width / 2;
+  const cy = stage.height * 0.76;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `italic bold ${size}px ${face}`;
+  const w = ctx.measureText(e.name).width;
+  const left = cx - w / 2 - size * 1.2;
+  const wide = (w + size * 2.4) * written;
+  // a brush stroke with ragged edges, `half` high to each side of `y`
+  const stroke = (y: number, half: number, color: string, seed: number): void => {
+    const n = 36;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i <= 2 * n + 1; i++) {
+      const lower = i > n;
+      const k = lower ? 2 * n + 1 - i : i;
+      const thick = half * (0.72 + 0.28 * hash01(seed + i)) * Math.min(1, 0.35 + 6 * Math.min(k / n, 1 - k / n));
+      ctx.lineTo(left + (wide * k) / n, y + (lower ? thick : -thick));
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+  stroke(cy, size * 0.95, 'rgba(242,238,228,0.82)', 11);
+  stroke(cy + size * 0.62, size * 0.07, PALETTE.ink, 211);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, cy - size * 2, wide, size * 4);
+  ctx.clip();
+  ctx.fillStyle = PALETTE.ink;
+  ctx.fillText(e.name, cx, cy);
+  ctx.restore();
+  if (e.subtitle) {
+    ctx.globalAlpha = alpha * smoothstep(0.3, 0.46, e.progress);
+    ctx.font = `italic ${Math.max(13, size * 0.34)}px ${face}`;
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillText(e.subtitle, cx, cy + size * 1.2);
+  }
+  // the seal is pressed on once the name is written; its sign (three bars and an upright) is drawn, so no font is needed
+  const pressed = smoothstep(0.4, 0.46, e.progress);
+  if (pressed > 0) {
+    ctx.save();
+    ctx.globalAlpha = alpha * pressed;
+    ctx.translate(cx + w / 2 + size * 0.75, cy - size * 0.1);
+    ctx.rotate(-0.06);
+    ctx.scale(1.35 - 0.35 * pressed, 1.35 - 0.35 * pressed);
+    const r = size * 0.36;
+    ctx.fillStyle = PALETTE.enemyRed;
+    ctx.fillRect(-r, -r, 2 * r, 2 * r);
+    ctx.strokeStyle = PALETTE.paper;
+    ctx.lineWidth = r * 0.17;
+    ctx.beginPath();
+    for (const [y, half] of [[-0.55, 0.5], [0, 0.4], [0.55, 0.6]]) {
+      ctx.moveTo(-half * r, y * r);
+      ctx.lineTo(half * r, y * r);
+    }
+    ctx.moveTo(0, -0.55 * r);
+    ctx.lineTo(0, 0.55 * r);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (e.skippable && e.skipHint) {
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.textAlign = 'right';
+    ctx.font = `italic 15px ${face}`;
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillText(e.skipHint, stage.width - 22, stage.height - 24);
+  }
+  ctx.restore();
+}
+
+// ------------------------------------------------------------------ loop
 const loop = new Loop({
   step(dt) {
-    const i = input.sample(dt);
-    if (stickySneak) i.down.sneak = true;
-    if (i.pressed.debug) debug = !debug;
+    const raw = input.sample(dt);
+    if (stickySneak) raw.down.sneak = true;
+    if (raw.pressed.debug) debug = !debug;
+    if (gardenMode) {
+      if (!gardenStarted && ((autoEntrance && sim.time >= AUTO_ENTRANCE_AT) || Math.hypot(raw.move.x, raw.move.y) > 0.1 || Math.hypot(player.pos.x - startSpot.pos.x, player.pos.z - startSpot.pos.z) > 0.2)) {
+        gardenStarted = true;
+        if (gardenAct >= 2) sim.events.emit('bossEntrance', BERSERKER_ENTRANCE);
+      }
+      // THE ENTRANCE: while it plays the sim and the battle are not stepped, so time stands still for everybody in them
+      if (gardenEntrance.active) for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
+      const { ended } = gardenEntrance.step(dt, raw, tapSkip);
+      tapSkip = false;
+      if (gardenEntrance.active || ended) {
+        if (ended) gardenEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
+        return;
+      }
+    }
+    const i = gardenEntrance.filterInput(raw);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;
@@ -468,7 +692,6 @@ const loop = new Loop({
     }
     for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
     if (gardenMode) {
-      if (!gardenStarted && (Math.hypot(i.move.x, i.move.y) > 0.1 || Math.hypot(player.pos.x - startSpot.pos.x, player.pos.z - startSpot.pos.z) > 0.2)) gardenStarted = true;
       if (!player.alive()) {
         gardenDeadT += dt;
         if (gardenDeadT >= 1.5) location.reload();
@@ -477,6 +700,7 @@ const loop = new Loop({
         const res = gardenBattles.step(sim.context(i, FIXED_DT));
         for (const call of res.waves ?? []) {
           for (const id of call.ids) {
+            called.add(id);
             const st = wallStanders.get(id);
             if (st) st.descending = true;
           }
@@ -490,6 +714,9 @@ const loop = new Loop({
           st.ninja.pos.z = lerp(20.5, st.floor.z, u);
           if (u >= 1) wallStanders.delete(id);
         }
+        // the grace after an entrance. After the battle's own step, which lets each begin sooner as he joins; only those who have
+        // joined, for whoever still waits is held without end
+        if (sim.time < graceUntil) for (const id of called) squadFor(sim.physics, GARDEN_GROUP).turn?.hold(id, graceUntil);
       }
     }
     sim.step(i, FIXED_DT * scale);
@@ -501,17 +728,25 @@ const loop = new Loop({
     }
   },
   render(alpha, frameDt) {
+    // (taken in any case: a mouse moved during the entrance must not turn his camera afterwards)
     const look = input.takeLook(frameDt);
-    cam.look(look.x, look.y);
-    cam.zoom(input.takeWheel());
+    const wheel = input.takeWheel();
+    const entering = gardenEntrance.active;
+    if (!entering) {
+      cam.look(look.x, look.y);
+      cam.zoom(wheel);
+    }
+    // (between the last two steps, as the positions are)
+    const shownAt = Math.max(0, gardenEntrance.progress - ((1 - alpha) * FIXED_DT) / BERSERKER_ENTRANCE.duration);
     const views: CharacterView[] = renderableViews(sim.actors).map((v) => {
       const p = prevPos.get(v.id);
       if (p) v.pos = { x: lerp(p.x, v.pos.x, alpha), y: lerp(p.y, v.pos.y, alpha), z: lerp(p.z, v.pos.z, alpha) };
-      return v;
+      return entering ? entranceView(v, shownAt) : v;
     });
     trauma = Math.max(0, trauma - frameDt * 1.6);
     const pv = views.find((v) => v.id === player.id);
-    if (pv) cam.follow(pv.pos, frameDt, sim.physics);
+    if (entering) gardenEntrance.applyCamera(cam, sim.physics, level.bounds);
+    else if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     if (viewCliff) {
       stage.camera.position.set(26, 7, 70);
@@ -539,13 +774,15 @@ const loop = new Loop({
       greyChars.syncProjectiles(ps);
     }
     vfx.update(frameDt, views, t);
-    hud.update(frameDt, buildHudView(sim.actors, sim.player ?? player, false));
+    const bossEntrance = gardenEntrance.hudView();
+    hud.update(frameDt, { ...buildHudView(sim.actors, sim.player ?? player, false), bossEntrance });
     updateDebugMeshes();
     stage.renderer.render(stage.scene, stage.camera);
     const ctx = stage.beginOverlay();
     vfx.drawScreen(ctx, stage.width, stage.height, t, stage.project);
     hud.draw(ctx, stage.width, stage.height, t, stage.project);
     drawOverlay(ctx, views);
+    if (bossEntrance && !HUD_DRAWS_ENTRANCE) drawEntranceBanner(ctx, bossEntrance);
   },
 });
 loop.start();
