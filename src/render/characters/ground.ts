@@ -53,7 +53,7 @@ export class GroundFit {
   private readonly support;
   private panels = [hip, chest, hood].map((index) => ({ index, folded: new T.Matrix4() }));
 
-  constructor(private readonly role: Costume, geometry?: T.BufferGeometry) {
+  constructor(role: Costume, geometry?: T.BufferGeometry) {
     this.support = costumePoints(role, geometry);
     // Only the grunt uses this socket for a belt rather than loose gear.
     if (role === 'bandit') this.panels.push({ index: sash, folded: new T.Matrix4() });
@@ -107,8 +107,7 @@ export class GroundFit {
         : 1 - smoothstep(0.43, 0.64, v.animProgress);
     for (const panel of this.panels) {
       const i = panel.index;
-      const brim = this.role === 'archer' || this.role === 'wanderer';
-      const k = i === hip || i === sash ? 0.57 : i === chest ? 0.54 : brim ? 0.36 : 0;
+      const k = i === hip || i === sash ? 0.57 : i === chest ? 0.54 : v.ninjaClass === 'archer' ? 0.36 : 0;
       const m = rig.matrices[i];
       // Scale the vertical basis about the panel's own pivot.
       panel.folded.multiplyMatrices(this.shift.makeScale(1, 1 - k * fold, 1), m).copyPosition(m);

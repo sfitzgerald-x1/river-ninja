@@ -68,18 +68,18 @@ export function sakuraWatch(s: Solid) {
         board(rng.pick(split),x,b.y-.045,start+(d/9-.012)/2,w,.09,d/9-.012);
         board(tar,x,b.y-.045,start+d/9-.006,w,.09,.012);
       }
-      // A forked red pennant on the west corner. Its tattered edge falls
-      // outside the stair, not between the archer and the approaching player.
-      const pole=a.x+.11, front=a.z-.11, top=b.y+1.83;
-      board(iron,pole-.30,top,front,.97,.069,.067);
+      // Fly the pennant east from the south-east post. Leave the entry's
+      // sight line to the archer clear even from the far side of the stair.
+      const pole=b.x-.11, centre=pole+.31, front=a.z-.11, top=b.y+1.83;
+      board(iron,centre,top,front,.97,.069,.067);
       board(straw,pole,top,a.z-.055,.064,.113,.27);
       const tears=[.45,.68,.36,.12,.22,.03,.58,.39,.81];
       for(let i=0;i<tears.length;i++) {
         const len=1.58+tears[i], depth=front+.024*Math.sin(i*1.4);
-        board(i%3?'#a42e20':'#83241e',pole-.70+i*.098,top-len/2,depth,.098,len,.046);
+        board(i%3?'#a42e20':'#83241e',centre+(i-4)*.098,top-len/2,depth,.098,len,.046);
       }
-      board(iron,pole-.31,top-.61,front-.072,.49,.49,.026,Math.PI/4);
-      for(const i of [-1,0,1]) board(straw,pole-.31+i*.105,top-.61-i*.046,front-.099,.045,.31,.018,-.32);
+      board(iron,centre,top-.61,front-.072,.49,.49,.026,Math.PI/4);
+      for(const i of [-1,0,1]) board(straw,centre+i*.105,top-.61-i*.046,front-.099,.045,.31,.018,-.32);
       break;
     }
     case 'camp-watch-base': {

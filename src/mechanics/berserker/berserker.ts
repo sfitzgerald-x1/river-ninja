@@ -8,6 +8,8 @@
 // HIS ROUND: he opens with a rush when he has the distance, never makes the same move twice running, and after two attacks
 // in the player's face SPRINGS BACK (no strike) to rush again — to the side that puts a trunk or wall behind the player.
 // A BARRED COURT that names his group (Level.barredGates) is never left: its gate counts only who stands in it.
+// A GUARD BOX of his own (EnemySpawn.guardBox) takes the court's place: his CENTRE never leaves it by any motion, and a player
+// outside it cannot wear him down (edge.maxLoss).
 // THE PAIR: one attack at a time (mayOpen): the other waits at pair.ringMin–ringMax, out of the arc behind the player.
 // With any squad he takes a melee token, the squad's slash spacing and its contact gate, like everyone.
 // GROUND: he may always step off what he could jump onto (AI.maxDrop > the steerer's jump), "in reach" counts height, and
@@ -96,8 +98,19 @@ export class BerserkerActor implements EnemyActor {
   private retired = false;
   private left = false;
   private neverSleeps = false;
-  /** The barred court he guards (its gate opens when no member of his group stands in it): he never leaves it. */
+  /** The box his spawn gives him to keep to (null: none, and nothing below that asks for it runs). */
+  private readonly guardBox: Box3 | null;
+  /** The ground he never leaves: his guardBox, else the barred court he guards (its gate opens when no member of his group
+   *  stands in it). */
   private court: Box3 | null = null;
+  /** How far inside it his centre stays: a gate counts bodies, so his whole body; a guardBox holds his centre alone. */
+  private readonly courtMargin: number;
+  /** In a fight, the player really stands beyond the guardBox and his swing's reach (seen or not). */
+  private playerOut = false;
+  /** Until when he starts no attack on a player who has just come back in. */
+  private settleUntil = -Infinity;
+  /** Health lost to a player outside the guardBox since he last started an attack. */
+  private edgeLoss = 0;
   private placed = false;
   private grounded = false;
   private topExit = false;
@@ -200,6 +213,9 @@ export class BerserkerActor implements EnemyActor {
     this.patrol = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0xbe25) >>> 0);
     this.variance = classVariance(spawn.id);
+    // (read by its shape: the field is not in this branch's contract yet; the plain `spawn.guardBox` once it is)
+    this.guardBox = (spawn as EnemySpawn & { guardBox?: Box3 }).guardBox ?? null;
+    this.courtMargin = this.guardBox ? 0 : R;
     this.echoes = new SlashEchoes(spawn.id, 4, this);
   }
 
@@ -269,7 +285,7 @@ export class BerserkerActor implements EnemyActor {
     const sq = squadFor(ctx.physics, this.groupId);
     purgeStale(sq, ctx.actors);
     this.neverSleeps = (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post));
-    this.court = (ctx.level.barredGates ?? []).find((g) => g.groups.includes(this.groupId) && boxContains(g.court, this.post))?.court ?? null;
+    this.court = this.guardBox ?? (ctx.level.barredGates ?? []).find((g) => g.groups.includes(this.groupId) && boxContains(g.court, this.post))?.court ?? null;
     this.squad = sq;
     sq.join(this);
     return (this.admitted = true);
@@ -488,8 +504,11 @@ export class BerserkerActor implements EnemyActor {
     this.squad?.wake();
     const p = ctx.player;
     const byPlayer = !!p && p.id === hit.attackerId;
+    // (where the player really stands as it lands, seen or not; and in the moment after he comes back in, when he is not yet
+    // answered either: hopping over the edge and back gains nothing)
+    const beyond = byPlayer && (this.beyondBox(p.pos) || (this.guardBox !== null && ctx.time < this.settleUntil - 1e-9));
     if (hit.kind === 'finisher') {
-      if (byPlayer && p.alive() && this.finishable()) {
+      if (byPlayer && p.alive() && !beyond && this.finishable()) {
         const r = this.health.damage(this.health.hp);
         this.squad?.noteHurt(ctx.time);
         this.die(false, null);
@@ -506,7 +525,21 @@ export class BerserkerActor implements EnemyActor {
     const ambushed = !silent && this.aware === 'unaware' && isAmbushHit(ctx, this, hit);
     const open = this.isOpen() || this.action === 'down' || this.action === 'getUp' || ambushed;
     const mul = (this.action === 'stun' ? B.stunDamageMul : open ? 1 : armourMul(hit, B.guardedTakenMul)) * (ambushed ? AMBUSH.damageMul : 1);
-    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage * mul);
+    let amount = silent ? Math.max(hit.damage, this.health.hp) : hit.damage * mul;
+    if (beyond) {
+      // NOBODY KILLS HIM FROM OUTSIDE: such hits take edge.maxLoss in all, never his last health; the rest are turned
+      const left = Math.min(B.edge.maxLoss - this.edgeLoss, this.health.hp - 1);
+      if (left <= 1e-9) {
+        if (p.alive()) {
+          this.seated = false;
+          this.becomeAlert(ctx, 'hit', p.pos);
+        }
+        return { applied: false, damage: 0, killed: false, deflected: true };
+      }
+      amount = Math.min(amount, left);
+    }
+    const r = this.health.damage(amount);
+    if (beyond) this.edgeLoss += r.damage;
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, hit);
@@ -515,7 +548,8 @@ export class BerserkerActor implements EnemyActor {
     const done: HitResultEx = { applied: true, damage: r.damage, killed: false };
     if (!p || !p.alive()) return done;
     this.seated = false;
-    this.becomeAlert(ctx, 'hit', byPlayer && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    // (from beyond his box a hit shows him its thrower: the spot it struck is his own, and he would look for him there)
+    this.becomeAlert(ctx, 'hit', byPlayer && (beyond || distXZ(p.pos, this.pos) <= AI.hitRevealRange) ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     // a strike, an opening, a leap down, the ground: damage only — nothing cuts an opening short or stretches it
     if (this.striking() || this.isOpen() || this.action === 'hop' || this.action === 'down' || this.action === 'getUp') return done;
     const telling = this.action === 'tell' || this.action === 'retell';
@@ -581,6 +615,7 @@ export class BerserkerActor implements EnemyActor {
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     this.perceive(ctx);
+    if (this.guardBox) this.watchEdge(ctx);
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.flourish > 0) {
@@ -702,11 +737,13 @@ export class BerserkerActor implements EnemyActor {
     const want = yawToward(this.pos, at);
     const shrine = this.atShrine(ctx, at);
     // a player outside his court beyond his reach is out of it too
-    const outside = !this.inCourt(at.x, at.z, B.combo.range);
+    const outside = this.guardBox ? this.playerOut : !this.inCourt(at.x, at.z, B.combo.range);
     if (this.takeCover(ctx, at, shrine || outside || dy > B.leapMaxRise)) return;
     const partners = this.partners(ctx);
     const myTurn = !shrine && this.mayOpen(ctx, partners);
-    if (myTurn && this.decideIn <= 0 && this.grounded && !this.topExit) {
+    // with a guardBox: no attack on a player outside it (it could not land, and would clear edgeLoss), nor as he comes back in
+    const held = this.guardBox !== null && (outside || ctx.time < this.settleUntil - 1e-9);
+    if (myTurn && !held && this.decideIn <= 0 && this.grounded && !this.topExit) {
       if (B.springBack > 0 && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
       // the rush after a spring back starts only while he is on the player's screen
       const shown = this.rushOwed === null || this.onScreen(ctx);
@@ -714,7 +751,7 @@ export class BerserkerActor implements EnemyActor {
         this.wantYaw = want;
         return;
       }
-      const a = this.choose(ctx, at, d, dy, shown);
+      const a = this.choose(ctx, at, d, dy, shown && this.mayRushAt(ctx, at));
       if (a) {
         this.wantYaw = want;
         if (Math.abs(angleDiff(this.yaw, want)) > deg(AI.aimDeg)) return; // he turns first: no tell off target
@@ -730,8 +767,33 @@ export class BerserkerActor implements EnemyActor {
     const near = level && d <= B.combo.stand + 0.3;
     // near enough, but through a wall: no blow gets there, so he goes on walking (round it; takeCover gives up)
     const walled = near && !this.clearLine(ctx, at);
-    if (!near || walled) this.go(ctx, at, d > 5 ? B.chaseSpeed : 4.5, level && !walled ? B.combo.stand : 0.3);
+    // (a player just over his guardBox's edge: right up to it, or he would stop short of a reach he has)
+    const over = this.guardBox !== null && !this.inCourt(at.x, at.z);
+    if (!near || walled) this.go(ctx, at, d > 5 ? B.chaseSpeed : 4.5, level && !walled && !over ? B.combo.stand : 0.3);
     if (d <= 5 && !(walled && this.routeUntil > ctx.time)) this.wantYaw = want;
+  }
+
+  /** Is `at` beyond his guardBox by more than his swing reaches? (false for one without a guardBox) */
+  private beyondBox(at: Vec3): boolean {
+    const c = this.guardBox;
+    // (as far as the blade goes from the nearest place he can stand: off a corner too)
+    return c !== null && Math.hypot(at.x - clamp(at.x, c.min.x, c.max.x), at.z - clamp(at.z, c.min.z, c.max.z)) > B.combo.range;
+  }
+  /** Once a step, with a guardBox: has the player gone beyond his reach, or come back? For one who comes back he leaves his
+   *  cover, and starts nothing for edge.settle s. (A fight that begins with the player inside has no such wait: he was never out.) */
+  private watchEdge(ctx: SimContext): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const out = !!p && this.beyondBox(p.pos);
+    if (this.playerOut && p && !out) {
+      this.settleUntil = ctx.time + B.edge.settle;
+      this.cover = this.prog = null;
+      this.noReachSince = null;
+    }
+    this.playerOut = out && (this.aware === 'alert' || this.aware === 'searching');
+  }
+  /** With a guardBox he rushes only at a player who stands in it: where he takes him to be, and in truth. */
+  private mayRushAt(ctx: SimContext, at: Vec3): boolean {
+    return !this.guardBox || (this.inCourt(at.x, at.z) && !!ctx.player && this.inCourt(ctx.player.pos.x, ctx.player.pos.z));
   }
 
   /** Nothing solid between his chest and a player at `at`. */
@@ -885,6 +947,7 @@ export class BerserkerActor implements EnemyActor {
     book?.reserve(this.id, times[0], last);
     this.attack = a;
     this.rushOwed = null;
+    this.edgeLoss = 0; // (only here: stepping in and out at the edge gains a thrower nothing)
     this.stats[a]++;
     this.once = new HitOnce();
     this.swingIdx = 0;
@@ -1095,6 +1158,7 @@ export class BerserkerActor implements EnemyActor {
     // he never slides out of his lane: a glance off something hard ends the run where he last stood on the line
     const aside = Math.abs((this.pos.x - start.x) * f.z - (this.pos.z - start.z) * f.x);
     if (aside > 0.02) this.pos = { ...start };
+    if (this.guardBox) this.keepInBox(ctx, start.x, start.y, start.z);
     const went = (this.pos.x - start.x) * f.x + (this.pos.z - start.z) * f.z;
     // he can hurt from the first step that takes him anywhere: one blocked outright (a gate shut against him) never lights
     // the lane, hurts nobody, and it is called off as he stops
@@ -1326,10 +1390,11 @@ export class BerserkerActor implements EnemyActor {
     const w = ctx.physics.waterAt(x, z);
     return !!w && w.surfaceY - Math.max(y, w.surfaceY - w.depth) > AI.wade;
   }
-  /** Is x / z inside his court with his whole body, `beyond` m of grace added? (true for one with no court) */
+  /** Is x / z inside his court (courtMargin: with his whole body; in a guardBox his centre, edges inside), `beyond` m of grace
+   *  added? (true for one with no court) */
   private inCourt(x: number, z: number, beyond = 0): boolean {
     const c = this.court;
-    const m = R - beyond;
+    const m = this.courtMargin - beyond;
     return !c || (x >= c.min.x + m && x <= c.max.x - m && z >= c.min.z + m && z <= c.max.z - m);
   }
   private supported(ctx: SimContext, from: Vec3, x: number, z: number, maxDrop: number): boolean {
@@ -1337,10 +1402,36 @@ export class BerserkerActor implements EnemyActor {
     if (!supportedAt(ctx.physics, from, x, z, R, H, maxDrop)) return false;
     return !this.tooDeep(ctx, x, z, ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y);
   }
+  /**
+   * THE EDGE OF HIS GUARDBOX, for motion that `supported` never judged: a push out of other bodies, a slide along a wall, a way
+   * out of a solid or off a trunk's top. After a step begun at x / y / z inside and ended outside he stands at the edge, else
+   * where the step began, else (neither is free) where physics left him. One already outside is not moved: he walks back in.
+   */
+  private keepInBox(ctx: SimContext, x: number, y: number, z: number): void {
+    const c = this.guardBox;
+    // (1e-6: a point of a leap's arc may round to a hair outside, and he is held all the same)
+    if (!c || this.inCourt(this.pos.x, this.pos.z) || !this.inCourt(x, z, 1e-6)) return;
+    const ex = clamp(this.pos.x, c.min.x, c.max.x);
+    const ez = clamp(this.pos.z, c.min.z, c.max.z);
+    const overX = this.pos.x - ex;
+    const overZ = this.pos.z - ez;
+    // (as laneAlong tests a body: one that only touches a wall is free)
+    const free = (px: number, py: number, pz: number) => ctx.physics.isFree(bodyBox({ pos: { x: px, y: py + 0.05, z: pz }, radius: R * 0.98, height: H - 0.1 }));
+    if (free(ex, this.pos.y, ez)) {
+      this.pos.x = ex;
+      this.pos.z = ez;
+    } else if (free(x, y, z)) this.pos = { x, y, z };
+    else return;
+    // as at a wall: none of his speed is left through it. Sliding off a top he may not stand on he is turned back over it instead,
+    // or he would hang on its rim at the edge for good
+    if (overX !== 0) this.vel.x = this.topExit ? -Math.sign(overX) * Math.abs(this.vel.x) : 0;
+    if (overZ !== 0) this.vel.z = this.topExit ? -Math.sign(overZ) * Math.abs(this.vel.z) : 0;
+  }
   /** Walk to `goal` (height counts): straight, by a planned route when he is stuck or cannot see it, or by a leap down. */
   private go(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     const c = this.court;
-    if (c && !this.inCourt(goal.x, goal.z)) goal = { x: clamp(goal.x, c.min.x + R + 0.1, c.max.x - R - 0.1), y: goal.y, z: clamp(goal.z, c.min.z + R + 0.1, c.max.z - R - 0.1) };
+    const m = this.courtMargin;
+    if (c && !this.inCourt(goal.x, goal.z)) goal = { x: clamp(goal.x, c.min.x + m + 0.1, c.max.x - m - 0.1), y: goal.y, z: clamp(goal.z, c.min.z + m + 0.1, c.max.z - m - 0.1) };
     const d = distXZ(this.pos, goal);
     if (d <= arrive && Math.abs(goal.y - this.pos.y) <= 1.2) {
       this.prog = null;
@@ -1408,6 +1499,9 @@ export class BerserkerActor implements EnemyActor {
 
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
+    const fromX = this.pos.x; // (before the push out of other bodies, which moves him too)
+    const fromY = this.pos.y;
+    const fromZ = this.pos.z;
     const stepping = this.action === 'tell' || this.action === 'retell';
     const rooted = this.dead || this.seated || this.flourish > 0 || (this.action !== 'none' && !stepping);
     if (this.pushing) {
@@ -1460,6 +1554,7 @@ export class BerserkerActor implements EnemyActor {
     }
     if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
+    if (this.guardBox) this.keepInBox(ctx, fromX, fromY, fromZ);
     this.grounded = c.grounded;
     this.walls = c.walls;
     const sp = Math.hypot(this.vel.x, this.vel.z);

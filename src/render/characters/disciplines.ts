@@ -445,6 +445,17 @@ export class Disciplines {
       this.previousTime = v.animTime;
       const wind = a === 'windup' ? smoothstep(0, 0.83, p) : 0;
       const rush = a === 'rush' ? 1 : preparing ? wind : 0;
+      // His whole tell is committed, but the heading still tracks until rush.
+      // A slow, broad lift under the pelt; ring both irons above his head
+      // once, then let the existing run drag them back behind him. The run
+      // has no fixed duration, so release by clip seconds, not progress.
+      const crown = preparing ? smoothstep(0, 0.24, p) : a === 'rush' ? 1 - smoothstep(0.055, 0.21, v.animTime) : 0;
+      const rise = preparing ? smoothstep(0, 0.81, p) : 1;
+      // Open outward first, before the backswing can cross his face.
+      const ring = preparing ? smoothstep(0.67, 1, p) ** 3 : 1 - smoothstep(0.055, 0.13, v.animTime);
+      // Only blend the blade back once the edges are wide. Earlier, the
+      // two possible arcs to the trailing guard swap shortest paths mid-turn.
+      const lift = preparing ? crown : 1 - smoothstep(0.13, 0.21, v.animTime);
       const landing = a === 'recover' && this.landed ? 1 - smoothstep(0.14, 0.62, p) : 0;
       const crush = a === 'slam' ? smoothstep(0.58, 0.96, p) : landing;
       const overhead = a === 'slam' || a === 'jump' ? 1 : v.telegraph === 'slam' ? wind : landing;
@@ -502,6 +513,9 @@ export class Disciplines {
             0.886 * hurl -
             0.44 * dizzy,
         );
+        if (crown) this.point.lerp(this.dir.set(
+          side * (1.18 - 0.19 * rise - 0.44 * ring), 1.19 + 0.52 * rise + 0.13 * ring, 0.27 + 0.23 * rise + 0.15 * ring,
+        ), crown);
         contacts.solve(hand, this.point, false, this.pole.set(side, -0.41, -0.46));
         this.hold(
           hand,
@@ -530,6 +544,26 @@ export class Disciplines {
             0.68 * swing,
           side * (0.12 + 0.25 * load + 0.46 * arc) + Math.PI,
         );
+        if (crown) {
+          // Rotate the chipped corner, not the centre of the spine, to x=0
+          // after IK. Keep the cutting faces towards one another throughout.
+          const scale = k * 0.806;
+          this.point.setFromMatrixPosition(hand.matrixWorld);
+          const span = scale * Math.hypot(1.035 + gripOffset, 0.259);
+          const close = Math.asin(Math.min(1, Math.abs(this.point.x) / span)) - Math.atan2(0.259, 1.035 + gripOffset);
+          const angle = ring * close - (1 - ring) * (1.53 - 0.69 * rise);
+          const c = Math.cos(angle), h = Math.sin(angle);
+          // The two blades lean forward together in the YZ plane.
+          this.twistMatrix.set(
+            0, -side * c, -side * h, 0,
+            side * 0.28, -0.96 * h, 0.96 * c, 0,
+            -side * 0.96, -0.28 * h, 0.28 * c, 0,
+            0, 0, 0, 1,
+          );
+          this.rotation.slerp(this.twist.setFromRotationMatrix(this.twistMatrix), lift);
+          this.point.addScaledVector(this.dir.copy(axis).applyQuaternion(this.rotation), gripOffset * scale);
+          tool.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
+        }
         // Aim the centre of the cutting face, not the grip, at the
         // projectile's launch point. Both props use the same local pivot.
         if (right && hurl > 0) {

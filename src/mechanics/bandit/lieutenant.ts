@@ -13,7 +13,8 @@
 //                      behind something solid a few steps away, and nothing begins until the player has landed.
 //
 // FOR LEVEL AUTHORS (the Mechanics Lead's rules):
-//   - placed with two ordinary bandits of his own group;
+//   - placed with two ordinary bandits of his own group, and never with the Bandit King's group id: the King's rules for his
+//     henchmen and the lieutenant's for his men do not go together;
 //   - no place within 26 m of his ground that a player can stand on and he cannot walk to (a shuriken finds its target up to
 //     24 m away, COMBAT.throwAutoRange; it flies on farther, with nobody aimed at);
 //   - a stair steeper than about 31 degrees, or with odd treads, counts as NO way up for him (groundPath.ts GRID.maxRise: 0.9 m
@@ -317,7 +318,8 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.wantYaw = face;
       return;
     }
-    if (!this.guardUp && ctx.time >= this.guardAgain) {
+    // (not over a swing one of his men has begun, be it in this very step: it finishes first — behind a raised guard nobody strikes)
+    if (!this.guardUp && ctx.time >= this.guardAgain && !this.mateStriking()) {
       this.guardUp = true;
       this.guardT = 0;
       this.guardLen = this.rng.range(G.min, G.hold);

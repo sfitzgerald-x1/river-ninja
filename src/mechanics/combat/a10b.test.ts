@@ -121,7 +121,7 @@ describe('A10 STEALTH KILLS HEAL', () => {
     expect(ev(w, 'assassinate')).toHaveLength(0);
     expect(ev(w, 'heal')).toHaveLength(0);
   });
-  it('ONCE PER SPAWN ID per run: the same id assassinated again (a re-spawned group) heals, scores and streaks once', () => {
+  it('ONCE PER LIFE: the same id assassinated again without a rewind (forgetKills, killagain.test.ts) heals, scores and streaks once', () => {
     const w = behind();
     hurt(w, 3);
     w.clear();
