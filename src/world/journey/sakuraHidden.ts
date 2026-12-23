@@ -31,7 +31,7 @@ export const SAKURA_HIDDEN = {
   clearing: [35.5, -76.6, 7.5] as readonly [number, number, number],
   /** the find on its stone at the far end, and the white before it, his face to the way in */
   find: { id: 701, at: [35.5, -81.6] as P2, side: 0.5, high: 0.5 },
-  /** HE IS THE ONE EXCEPTION to "a waiting white looks and listens" (main #644), by decision and not by a setting (the Mechanics Lead c775e34c): only a step into his
+  /** HE IS THE ONE EXCEPTION to "a waiting white looks and listens" (main #644), by decision (the Mechanics Lead c775e34c; `guardOnly` at his spawn): only a step into his
    *  circle (`trigger`) or a hit wakes him. That rule is there so that nobody runs past a white unnoticed; nobody can get past this one, for whoever takes the find
    *  stands in his circle. The way was built so that he is seen only as you step in, and the user called him great like this (version 8) */
   white: { id: 2510, group: 344, at: [35.5, -79.9] as P2, face: [35.5, -70] as P2 },
@@ -170,7 +170,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   P.out.squads.push({
     key: 'SM-hidden',
     members: [{ id: H.white.id, kind: 'ninja', class: 'phantom', pos: { x: wx, y: h(wx, wz), z: wz }, yaw: Math.atan2(H.white.face[0] - wx, H.white.face[1] - wz),
-      ambush: { at: { x: tx, y: h(tx, tz), z: tz }, radius: H.trigger.radius, pursue: true, pursuePath: ['sakura-hidden-out', 'sakura-hidden'], pursueArea: H.area.map(([x0, z0, x1, z1]) => box3(x0, -5, z0, x1, 30, z1)) } }],
+      ambush: { at: { x: tx, y: h(tx, tz), z: tz }, radius: H.trigger.radius, guardOnly: true, pursue: true, pursuePath: ['sakura-hidden-out', 'sakura-hidden'], pursueArea: H.area.map(([x0, z0, x1, z1]) => box3(x0, -5, z0, x1, 30, z1)) } }],
   });
 }
 

@@ -225,7 +225,8 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
   it('e. 60 s of throwing from outside, at the one that waits and at the one that fights: ONE hit, and it stays away as long as he is outside; no pursuit started', () => {
     const OUT = at(-13, 0, -38), DMG = 8;
     const run = (area: Box3[] | null, fighting: boolean) => {
-      const w = rig([white(area)]), h = w.phantoms[0];
+      // (`guardOnly`, as the guard of a find is: any other waiting white hears him run past, main #644)
+      const w = rig([white(area, { ambush: { guardOnly: true } })]), h = w.phantoms[0];
       if (fighting) {
         lead(w, along([START, at(0, 0, -44), at(-8, 0, -40)], 8), 3);
         lead(w, along([at(-8, 0, -40), OUT], 8), 0.7);

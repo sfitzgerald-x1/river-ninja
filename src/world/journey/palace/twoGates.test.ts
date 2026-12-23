@@ -11,8 +11,9 @@ import { WAYS_HOP } from '../../../core/walkAreas';
 import { GateKeepers } from '../../../game/gateKeepers';
 import { components } from '../../../game/registry';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 const ALL = BUILT.barredGates ?? [];
 const same = (a: BarredGate, b: BarredGate) => [...a.groups].sort().join() === [...b.groups].sort().join();
 const COURTS = ALL.filter((g, i) => ALL.findIndex((o) => same(g, o)) === i).map((g) => ALL.filter((o) => same(g, o))).filter((c) => c.length > 1);
@@ -147,10 +148,10 @@ describe('the ways on foot between the palace\u2019s courts, searched once at th
     expect(drop(ALL.find((g) => g.id === 13)!), 'm between the floors on either side of gate 13').toBeGreaterThan(WAYS_HOP);
     // (a keepers' gate far from every court is let off: the search doesn't reach its bar, and it has no floor rule to need it)
     expect(b.gates.filter((g) => g.def.id !== 13 && !(g.def.keepers && !g.sides.length) && new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
-    // (let off are only gates outside the palace; one of its own must be reached: the palace owner 852c8410. It begins at z 752)
+    // (let off are only gates outside the palace; one of its own must be reached: the palace owner 852c8410. It begins at z 752, its first bar is at z 785.8; the four gatekeepers' gate at z 750 is the valley's)
     const far = b.gates.filter((g) => g.def.keepers && !g.sides.length).map((g) => g.def.id);
     console.log(`[ways] keepers' gates the search doesn't reach: ${far.join(', ') || 'none'}`);
-    expect(far.filter((id) => ALL.some((g) => g.id === id && g.bar[0].min.z > 740)), 'a keepers\u2019 gate of the palace that joins nothing').toEqual([]);
+    expect(far.filter((id) => ALL.some((g) => g.id === id && g.bar[0].min.z > 760)), 'a keepers\u2019 gate of the palace that joins nothing').toEqual([]);
     expect(open.length, 'every pair of courts').toBe((courts.length * (courts.length - 1)) / 2);
   });
 });

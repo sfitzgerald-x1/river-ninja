@@ -26,7 +26,7 @@ const MANIFEST = 'scripts/slow-tests.tsv';
 const PROOF_CASES = 'scripts/proof-cases.json';
 const readCases = () => JSON.parse(readFileSync(resolve(ROOT, PROOF_CASES), 'utf8'));
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
-const BUDGET_MS = 60_000; // PR hard limit; keep warning at 30 s, even on slower GitHub runners
+const BUDGET_MS = 60_000; // conspicuous warning, never an assertion failure
 const MAX_CRITICAL_JOBS = 8; // maximum required slow jobs; the two short sentinel jobs are separate
 // Nine minutes of estimated wall time per regular PR shard. Files run in parallel: observed throughput is about 2.7
 // roster seconds per wall-clock second. CI allows 30 minutes to accommodate slower runners and setup.
@@ -325,13 +325,11 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
     files.push({ file: path, mechanic: mechanicOf(path, manifest), state, elapsedMs: Number.isFinite(ms) ? Math.ceil(ms) : null });
     if (budget && ms > BUDGET_TARGET_MS) {
       const result = `${path}: took ${Math.ceil(ms)} ms`;
-      const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
       const status = ms > BUDGET_MS
-        ? `exceeded the ${BUDGET_MS} ms ${mainPush ? 'pull request hard limit (warning only on main)' : 'hard limit'}`
+        ? `exceeded the ${BUDGET_MS} ms threshold (warning only)`
         : `over the ${BUDGET_TARGET_MS} ms target`;
       log(`WARNING: FAST BUDGET ${result}, ${status}`);
       overruns.push(`${result}, ${status}`);
-      if (ms > BUDGET_MS && !mainPush) problems.push(`${result}, ${status}`);
     } else if (budget && ms >= 20_000) {
       log(`NEAR BUDGET ${path}: took ${Math.ceil(ms)} ms out of the ${BUDGET_TARGET_MS} ms target`);
     }

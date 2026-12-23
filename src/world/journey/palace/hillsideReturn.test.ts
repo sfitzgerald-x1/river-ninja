@@ -8,6 +8,7 @@ import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { RETURN_ZONE_TAGS } from '../../slideTop';
 import { HILLSIDE } from './hillsideReturn';
+import { asBuilt } from './lift.testkit';
 
 /** the level with these gates' bars still down, nobody in it */
 const shut = (L: Level, open: number[]) => (l: Level): void => {
@@ -19,10 +20,14 @@ const shut = (L: Level, open: number[]) => (l: Level): void => {
 describe('the closed strip outside the west walls', () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: from every place on it he is back in the court he came from, unhurt, within 2 s`, () => {
-      const L = buildJourney(seed), ph = new PhysicsWorld(L), Z = L.zones.filter((z) => z.tag === HILLSIDE.tag);
+      const L = asBuilt(() => buildJourney(seed)), ph = new PhysicsWorld(L), Z = L.zones.filter((z) => z.tag === HILLSIDE.tag);
       expect(Z.length).toBe(HILLSIDE.strips.length);
       expect(RETURN_ZONE_TAGS).toContain(HILLSIDE.tag); // (so a fall into it counts as a way off a slide-off top)
       for (const z of Z) expect((STRETCH_OF.get(L)!.replaced ?? []).some((r) => r.kind === 'zone' && r.id === z.id && r.added)).toBe(true);
+      // NOTHING ELSE CARRIES THE MARK, and every marked zone is deep water: whoever looks ahead passes over a marked zone of any kind (`PhysicsWorld.inZone`),
+      // so a killing zone marked by mistake would be walked into (Sol on #572)
+      const marked = L.zones.filter((z) => z.returnOnly);
+      expect(marked.map((z) => `${z.id} ${z.kind}`).sort()).toEqual(Z.map((z) => `${z.id} deepWater`).sort());
       const kept: string[] = [], bare: string[] = [];
       let n = 0;
       // (the first court with only gate 1 open; the garden with gates 1 to 3 open)

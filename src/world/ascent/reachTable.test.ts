@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed] });
+        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed] });
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
         }
       }
     } finally {
@@ -170,14 +170,22 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
 // THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
 const WOOD_PINS: Record<number, string> = { 1: 'e1e519a08558b936:14894', 2: '8a5b9c6a159d3338:14951', 3: '6d763e99c48c5ef7:14950' };
+/** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
+ *  river bed before the Hollow Ronin's seal. The same standing and crouched.
+ *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
+ *  x 21.5 … 33.5, z 430 … 435.5, the same as on main. The 71 are bare ground where the walls and their dip were, the highest at
+ *  y 51.76; the nearest lies 53 m before his gatehouse and over 100 m from his seal, so nothing was added near the fort. */
+const RONIN_PINS: Record<number, string> = { 1: '92d2480b4668da29:9414', 2: 'c8e6c15dfe868f73:9409', 3: '17b8d7ec4be5a166:9438' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)
  *  THE ROCK NORTH OF THE KING'S ROAD cut back (`kingRock.ts`, 2026-12-23): with it 155 / 145 / 174 of those surfaces go and 151 / 138 / 168 come on seeds
- *  1 / 2 / 3, every one of them on the cut ground or within 1.4 m of it (x -32.5 to -13.5, z -108.5 to -91); switched off, the values before it. */
+ *  1 / 2 / 3, every one of them on the cut ground or within 1.4 m of it (x -32.5 to -13.5, z -108.5 to -91); switched off, the values before it.
+ *  ITS RIDGE LOWERED, so that it is no blade (`crest` and `trim`): 30 / 29 / 30 of them lie at another height or beside where they were, all on the ridge or
+ *  within 1.4 m of it, and the counts stay; with the heights before it, the values before it. */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: 'a4242dcbcf01f2b9:18649', 2: 'bf4e789db15d9df3:18709', 3: '32ffaf28405aaa9e:18665' },
-  crouched: { 1: 'f48c4be48dcae27e:18653', 2: '30344d307a94999e:18713', 3: 'a1153415d9be4ce3:18669' },
+  standing: { 1: '1c17076c678ff5fe:18649', 2: '1f19bae35932eb65:18709', 3: '276d1d2d559f8163:18665' },
+  crouched: { 1: '68c600ab35ff2d91:18653', 2: 'a233b63e81ae59c8:18713', 3: 'cfeb7104a9d419da:18669' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six

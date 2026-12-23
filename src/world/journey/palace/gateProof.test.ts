@@ -1,6 +1,5 @@
 // THE GATES, PROVEN ON THE BUILT PALACE (journey, seed 1) with the real enemies: no gate can stay shut on the player, and none is
 // given away. The layout half (every court can be reached and left with every bar shut) is `gates.test.ts`; this is the running game.
-import { ownGates } from './flood.testkit';
 import { describe, expect, it } from 'vitest';
 import type { Actor, BarredGate, EnemySpawn, Level, Solid } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -10,6 +9,7 @@ import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
 const BUILT = ownGates(buildJourney(1));

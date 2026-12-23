@@ -79,7 +79,7 @@ export function underStarRule(target: Actor): Ruled | null {
 }
 
 /** The player's blade, whatever the stroke (combat's own list, and the finisher, which may land as an ordinary cut). */
-const SWORD: ReadonlySet<HitKind> = new Set<HitKind>(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop', 'finisher']);
+export const SWORD: ReadonlySet<HitKind> = new Set<HitKind>(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop', 'finisher']);
 const byPlayer = (ctx: SimContext, hit: MechanicsHitInfo): boolean => !!ctx.player && hit.attackerId === ctx.player.id;
 /** (An Ink Fire bolt is thrown too, but it is of kind 'fire'; an enemy's star is 'enemyShuriken'.) */
 const isHisStar = (ctx: SimContext, hit: MechanicsHitInfo): boolean => hit.kind === 'shuriken' && byPlayer(ctx, hit);
@@ -102,6 +102,7 @@ function starThrow(ctx: SimContext, him: Actor, hit: MechanicsHitInfo, landed: b
 export function evadesStar(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): StarKind | null {
   const g = him.starGuard;
   if (!isHisStar(ctx, hit) || !him.alive()) return null;
+  if (him.turnsStar?.(ctx, starThrow(ctx, him, hit, false))) return 'guard'; // (no evasion: it begins no 3 s and counts none)
   if (!onStarGuard(g, ctx.time)) {
     g.extra = false; // (the first star, it lands: if he rises from it, one more may)
     return null;
@@ -123,6 +124,9 @@ export function evadesStar(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): 
   g.last = { n: ++g.n, kind: how.kind, fromYaw: star.fromYaw, at: ctx.time, time: clamp(how.time, 1e-3, STAR.evade) };
   return how.kind;
 }
+
+/** deliverHit tells him of a star of the player's that was turned, by whichever rule, once: is it time to tell the player to use his sword? */
+export const starWasted = (ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): boolean => isHisStar(ctx, hit) && !!him.starWasted?.();
 
 /** deliverHit tells after a hit he took and survived. */
 export function struckUnderStarRule(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): void {

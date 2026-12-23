@@ -3,7 +3,6 @@
 // All the bars are shut; the Shogun's own doors behind gate 8 stand open, as they do until his fight begins. No enemies.
 // 96 tries a gate = 2 sides × 2 edges × 6 moves × with / without Phase, each twice (GATE_TRIES=1000 for the long form).
 // The control: the same tries at a bar 0.8 m narrower than its opening (his body is 0.7 m wide) must get him through, at every gate.
-import { ownGates } from './flood.testkit';
 import { describe, expect, it } from 'vitest';
 import type { Action, BarredGate, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -15,6 +14,7 @@ import { createPlayer } from '../../../mechanics/player';
 import { enclosed } from '../../../mechanics/player/enclosure';
 import { inp } from '../../../mechanics/player/testkit';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 
 const ENV = ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {});
 const TRIES = Number(ENV.GATE_TRIES ?? 96);

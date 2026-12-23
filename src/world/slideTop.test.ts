@@ -5,6 +5,7 @@ import type { Checkpoint, EnemySpawn, Level, Solid } from '../core/contract';
 import { box3 } from '../core/math';
 import { buildAscent } from './ascent/build';
 import { PhysicsWorld } from '../core/physics';
+import { HEART_WELL, heartWellPieces } from './journey/heartWell';
 import { POCKET } from './journey/palace/copings';
 import { capExitProblems, capUnder, RETURN_ZONE_TAGS, SLIDE_TOP_ALLOWLIST, slideTopProblems } from './slideTop';
 import { validateLevel } from './validate';
@@ -58,9 +59,22 @@ describe('slide-off caps: no authored anchor on one; the fence', () => {
     expect(slideTopProblems(level([wide, ok], {}))).toEqual([expect.stringContaining('solid 902')]);
     // (only the hall's roof and the fill may leave the way off to the game's own return: the lead, a08bcac0)
     expect(SLIDE_TOP_ALLOWLIST.filter((a) => a.returns).map((a) => a.name)).toEqual(["the Shogun's hall's roof", "the corner fill beside the Shogun's hall", "the outer wall's towers", "the outer wall's front strips, where a tower stands before them"]);
-    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(["the pagoda's roof 2", "the pagoda's roof 3", "the pagoda's roof 4", "the pagoda's roof 5", "the pagoda's finial", "the Shogun's hall's roof", "the corner fill beside the Shogun's hall", "gate 1's lintel", "the outer wall's towers", "the outer wall's front strips, where a tower stands before them", "the outer wall's main gatehouse", "the forecourt bell's dome", "the sakura maze's toll gate", "the sakura maze's water gate", "the giant cherry's trunk in the campfire's clearing", "the round boulder by the bandit lieutenant's camp, seed 1"]);
+    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(["the pagoda's roof 2", "the pagoda's roof 3", "the pagoda's roof 4", "the pagoda's roof 5", "the pagoda's finial", "the Shogun's hall's roof", "the corner fill beside the Shogun's hall", "gate 1's lintel", "the outer wall's towers", "the outer wall's front strips, where a tower stands before them", "the outer wall's main gatehouse", "the forecourt bell's dome", "the sakura maze's toll gate", "the sakura maze's water gate", "the giant cherry's trunk in the campfire's clearing", "the round boulder by the bandit lieutenant's camp, seed 1", "the stables' hay barn: its roof's courses (journey/stables.ts)", "the stables' long stable: its roof's courses (journey/stables.ts)", "the stables' smith's shed: its roof's courses (journey/stables.ts)", "a heart's well: its body", "a heart's well: its roof"]);
     SLIDE_TOP_ALLOWLIST.push({ name: 'test roof', why: 'a pitched roof detail', is: (s) => s.id === 902 });
     try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.pop(); }
+  });
+  it('a heart\'s well: its body and its roof pass wherever it stands; the same piece wider, taller, square, or under another tag is reported', () => {
+    for (const [k, [x, z, y]] of [[66.5, 248, 29.9], [-49.4, -135.6, 6]].entries())
+      for (const piece of heartWellPieces([x, z], 0.4, y).solids) {
+        const good: Solid = { ...piece, id: 904 + k };
+        const all = level([good], {});
+        expect(slideTopProblems(all)).toEqual([]);
+        expect(SLIDE_TOP_ALLOWLIST.filter((a) => a.is(good, all)), `one entry for ${good.tag}`).toHaveLength(1);
+        const { min, max } = good.box;
+        const wider = box3(min.x - 0.05, min.y, min.z - 0.05, max.x + 0.05, max.y, max.z + 0.05), taller = box3(min.x, min.y, min.z, max.x, max.y + 0.05, max.z);
+        for (const bad of [{ ...good, box: wider }, { ...good, box: taller }, { ...good, shape: undefined }, { ...good, tag: 'well' }, { ...good, tag: good.tag === HEART_WELL.tag ? HEART_WELL.roofTag : HEART_WELL.tag }])
+          expect(slideTopProblems(level([{ ...bad, id: 905 }], {}))).toEqual([expect.stringContaining('solid 905')]);
+      }
   });
   it('every cap has a way off: a flagged pier boxed on all four sides by taller walls is reported; one open side passes', () => {
     const L = buildAscent(1);

@@ -28,6 +28,11 @@ export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>,
     default: return unsaid(s);
   }
 }
+/** The bandit lieutenant takes no more shurikens until the sword has cut him (`deflect.swordOnly`): the spark is any guard's, so the line says it, for so
+ *  long (s), in the place of the gate's if that is there. Read once it has stood for `HINT_READ`: whoever falls before that is told again. */
+export const SWORD_HINT = ['His guard turns your shurikens.', 'Use your sword.'];
+export const HINT_TIME = 5, HINT_READ = 2;
+const NO_GATE: Keepers = { gateId: -1, total: 0, fallen: 0, living: [], open: false };
 /** A kind without its text does not pass the type check; should one come all the same, nothing is said rather than something wrong. */
 const unsaid = (_: never): string[] => [];
 /** Beside a well, not at a gate. */
@@ -69,7 +74,7 @@ export function bearing(project: ScreenProjector, from: Vec3, to: Vec3): number 
 /** Touch: what its buttons take of the screen, as they really lie there (any phone, notch and all). The action buttons fill the
  *  corner right of `left` and below `top`; `bar` = the left edge of the menu buttons beside the clock. */
 interface Taken { left: number; top: number; bar: number; /** every button, and the word under the pause button: left, top, right, bottom */ all: number[][] }
-function taken(): Taken {
+export function taken(): Taken {
   const t: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] }; if (typeof document === 'undefined') return t;
   for (const [what, menu] of [['.rn-touch button', false], ['.rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen', true]] as const) for (const el of document.querySelectorAll(what)) {
     const b = el.getBoundingClientRect(); if (!b.width) continue; t.all.push([b.left - 4, b.top - 4, b.right + 4, b.bottom + 4]);
@@ -90,7 +95,7 @@ interface Block { rows: string[]; wide: number; all: number; fit: number; x: num
 /** The letters never get smaller than this (of 23 px); what does not fit even so is not drawn. */
 const SMALLEST = 0.42;
 /** What is free of `rects` between the heights `t` and `b`: the widest stretch across the screen. */
-function gap(w: number, t: number, b: number, rects: readonly number[][]): [number, number] {
+export function gap(w: number, t: number, b: number, rects: readonly number[][]): [number, number] {
   let best: [number, number] = [0, 0], from = 0;
   for (const r of rects.filter(q => q[1] < b && q[3] > t).sort((p, q) => p[0] - q[0])) { if (r[0] - from > best[1] - best[0]) best = [from, r[0]]; from = Math.max(from, r[2]); }
   return w - from > best[1] - best[0] ? [from, w] : best;
@@ -106,12 +111,17 @@ export class KeeperMarks {
   private last?: Keepers; private alpha = 0; private count = Infinity;
   /** 1 while the power card is drawn (the line stands under it), then back up to its own place in RISE s. */
   private low = 0; private touch = false;
+  /** s since the sword's hint was called for; and whether the line shows it (also as it fades). */
+  private hintAge = Infinity; private hint = false;
+  tellSword() { if (this.hintAge >= HINT_TIME) { this.hintAge = 0; this.count = 0; } }
+  /** It has stood long enough to be read. */
+  get swordRead() { return this.hint && this.hintAge >= HINT_READ; }
   /** Measured once: each text's width, and the layouts, until the line, the screen, the scale or the buttons change. */
   private widths = new Map<string, number>(); private blocks = new Map<string, Block | null>(); private laid = '';
   /** Where the line goes, whole: all of its rows on the screen, clear of the buttons (and under `foot`, the power card's, while that is there). If it
    *  does not fit in letters as large as it has without the court's name, that name goes first; only then do the letters get smaller. */
   private lay(c: Ctx, k: Keepers, w: number, h: number, top: number, foot?: number): Block | null {
-    const parts = gateLine(k, this.touch); if (!parts.length) return null;
+    const parts = this.hint ? SWORD_HINT : gateLine(k, this.touch); if (!parts.length) return null;
     const screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
     if (screen !== this.laid || this.blocks.size > 12) { this.laid = screen; this.blocks.clear(); this.widths.clear(); }
     const kept = this.blocks.get(id); if (kept !== undefined) return kept;
@@ -137,7 +147,7 @@ export class KeeperMarks {
     };
     const plain = (t: string[]) => { const row = below([t.join(' ')]); if (t.length < 2 || (row && row.fit >= top * LEAST)) return row; const broken = below(t); return !row || (broken && broken.fit > row.fit) ? broken : row; };
     let b: Block | null;
-    if (k.says?.kind === 'all' && parts.length > 2) {
+    if (!this.hint && k.says?.kind === 'all' && parts.length > 2) {
       b = above(parts, LEAST_NAMED);
       if (!b) {
         const bare = gateLine({ ...k, says: { kind: 'all', left: k.says.left } }), least = plain(bare)?.fit ?? Infinity;
@@ -147,15 +157,15 @@ export class KeeperMarks {
     } else b = above(parts, parts.length > 1 ? LEAST : 1) ?? plain(parts);
     this.blocks.set(id, b); return b;
   }
-  clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; this.low = 0; }
+  clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; this.low = 0; this.hintAge = Infinity; this.hint = false; }
   notice(e: GameEvents['awareness']) { if (e.level === 'unaware') this.notices.delete(e.enemyId); else this.notices.set(e.enemyId, this.clock); }
-  update(dt: number, k: Keepers | null | undefined) {
-    const d = Math.max(0, dt); this.clock += d; this.count += d; this.low = Math.max(0, this.low - d / RISE);
+  update(dt: number, gate: Keepers | null | undefined) {
+    const d = Math.max(0, dt); this.hintAge += d; const told = this.hintAge < HINT_TIME, k = gate ?? (told ? NO_GATE : null); if (told) this.hint = true; else if (gate) this.hint = false; this.clock += d; this.count += d; this.low = Math.max(0, this.low - d / RISE);
     if (k) {
       if (this.last?.gateId === k.gateId && (fewer(k, this.last) || (k.open && !this.last.open))) this.count = 0;
       this.last = { ...k };
     }
-    this.alpha = clamp(this.alpha + (k ? d : -d) / FADE, 0, 1); if (!k && !this.alpha) this.last = undefined;
+    this.alpha = clamp(this.alpha + (k ? d : -d) / FADE, 0, 1); if (!k && !this.alpha) { this.last = undefined; this.hint = false; }
   }
   /** `now`: this frame's field; the marks stand on it alone (never on one that has gone). `top`: the HUD's own scale. `card`: the new
    *  power's card, how far it is there and where its foot is: the line's lower row would lie on it, so it stands under it meanwhile. */
@@ -197,11 +207,11 @@ export class KeeperMarks {
     const { rows, wide, all } = b, fit = to(b.fit, under?.fit), more = rows.length - 1;
     c.translate(to(b.x, under?.x), to(b.y, under?.y) - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
     c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
-    c.save(); c.translate(12, 13 * more); seal(c, 12, k.open || k.says?.kind === 'wellOpen', atWell(k)); c.restore();
+    c.save(); c.translate(12, 13 * more); if (this.hint) blade(c, 12); else seal(c, 12, k.open || k.says?.kind === 'wellOpen', atWell(k)); c.restore();
     c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
     // One more has fallen: a red stroke is pulled under the line, then stays thin.
     const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, 21 + 27 * more);
-    if (k.says?.kind === 'wellOpen') { // The stroke is his drinking: it fills while he drinks, and is empty as soon as that is broken off.
+    if (!this.hint && k.says?.kind === 'wellOpen') { // The stroke is his drinking: it fills while he drinks, and is empty as soon as that is broken off.
       c.save(); c.globalAlpha = 0.35 * this.alpha; streak(c, wide + 8, 3.4, P.ink, 213); c.restore(); const full = clamp(k.says.drinking, 0, 1); if (full > 0) streak(c, (wide + 8) * full, 7.5, P.scarfRed, 213); c.restore(); return;
     }
     streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
@@ -215,6 +225,11 @@ function seal(c: Ctx, r: number, open = false, well = false) {
   if (well) { c.moveTo(0, -8.6 * u); c.bezierCurveTo(1.6 * u, -4.4 * u, 5.6 * u, -1.2 * u, 5.6 * u, 2.4 * u); c.bezierCurveTo(5.6 * u, 9.4 * u, -5.6 * u, 9.4 * u, -5.6 * u, 2.4 * u); c.bezierCurveTo(-5.6 * u, -1.2 * u, -1.6 * u, -4.4 * u, 0, -8.6 * u); c.closePath(); c.fillStyle = open ? P.ink : P.eyeWhite; c.fill(); return; }
   c.moveTo(-7.6 * u, -5.4 * u); c.quadraticCurveTo(0, -3.9 * u, 7.6 * u, -5.4 * u); c.moveTo(-5.6 * u, -1.2 * u); c.lineTo(5.6 * u, -1.2 * u); // its two beams and two posts
   c.moveTo(-3.9 * u, -4.4 * u); c.lineTo(-4.6 * u, 7 * u); c.moveTo(3.9 * u, -4.4 * u); c.lineTo(4.6 * u, 7 * u); c.stroke();
+}
+/** The same seal with a sword in it. */
+function blade(c: Ctx, r: number) {
+  const disc = (q: number, color: string) => { c.fillStyle = color; c.beginPath(); c.arc(0, 0, q, 0, Math.PI * 2); c.fill(); }, u = r / 13; disc(r + 4, P.eyeWhite); disc(r + 2.2, P.ink); disc(r, P.scarfRed);
+  c.strokeStyle = P.eyeWhite; c.lineCap = 'round'; c.lineWidth = Math.max(1.5, r * 0.19); c.beginPath(); c.moveTo(6.6 * u, -7 * u); c.lineTo(-6.4 * u, 6.8 * u); c.moveTo(-5.6 * u, 1.2 * u); c.lineTo(-0.8 * u, 5.8 * u); c.stroke();
 }
 /** The seal with its point: at `angle` (screen: 0 right, π/2 down). */
 function pointed(c: Ctx, r: number, angle: number) {
