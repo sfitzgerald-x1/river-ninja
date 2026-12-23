@@ -14,6 +14,9 @@ import type { RunSave } from './runSave';
 export const OLD_RUN_SHURIKENS = 5;
 /** A find lies on a surface at most this far (m) above or below its `pos.y`. */
 const SURFACE_BAND = 0.3;
+/** He takes a find from at most this far (m) below it (from above, `PICKUP_HEIGHT` as for a pip): it is earned where it lies. At 2 m a hard jump
+ *  from the road got the one on the thousand gates' last beam (the captain, 2026-12-23) */
+export const FIND_BELOW = 1;
 /** m over that surface: the point of a find that must be in the clear, so that what it lies on does not hide it. */
 const FIND_LIFT = 0.25;
 /** m under the top of his head: the higher of the two points he reaches from. */
@@ -131,7 +134,7 @@ export class Finds {
       const dx = f.pos.x - p.x;
       const dz = f.pos.z - p.z;
       const dy = f.pos.y - p.y;
-      if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS || dy < -PICKUP_HEIGHT || dy > PICKUP_HEIGHT) continue;
+      if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS || dy < -PICKUP_HEIGHT || dy > FIND_BELOW) continue;
       if (!reaches(sight, player, f)) continue;
       const was = this.max;
       this.taken.add(f.id);

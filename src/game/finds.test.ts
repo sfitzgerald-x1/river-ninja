@@ -11,7 +11,7 @@ import { terrainFromFn } from '../core/terrain';
 import { buildJourney } from '../world';
 import type { Player } from '../mechanics/player';
 import { COMBAT } from '../mechanics/shared/tuning';
-import { Finds, JOURNEY_SECRETS, OLD_RUN_SHURIKENS, findProblems } from './finds';
+import { FIND_BELOW, Finds, JOURNEY_SECRETS, OLD_RUN_SHURIKENS, findProblems } from './finds';
 import { MAP_EDITIONS, carryOver } from './mapEdition';
 import { PICKUP_HEIGHT, PICKUP_RADIUS, Pickups } from './pickups';
 import { components } from './registry';
@@ -127,9 +127,9 @@ describe('taking a find', () => {
     };
     none(v(0, 0, 5), false);
     none(v(0, 0, 5 + PICKUP_HEIGHT + 0.1));
-    none(v(0, 0, 5 - PICKUP_HEIGHT - 0.1));
+    none(v(0, 0, 5 - FIND_BELOW - 0.1)); // (from below only half as far as a pip: he comes up to it)
     none(v(PICKUP_RADIUS + 0.1, 0, 5));
-    for (const dy of [PICKUP_HEIGHT - 0.1, 0.1 - PICKUP_HEIGHT]) expect(touch(list, v(0, 0, 5 + dy)).any).toBe(true);
+    for (const dy of [PICKUP_HEIGHT - 0.1, 0.1 - FIND_BELOW]) expect(touch(list, v(0, 0, 5 + dy)).any).toBe(true);
   });
 
   it('two in one step: each counts, each with its own events', () => {
