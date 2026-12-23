@@ -2,22 +2,25 @@
 // heavy does not walk down ordinary stairs: he stops where the ground under his middle drops by more than STEP_DOWN, about 0.45 m.)
 // From his post his whole footprint is moved over the battle's ground in steps of a quarter of a metre, by the class's own question
 // (`HeavyActor.supported`). Asked: every step down it refuses there, and every free place of the ground he does not get to.
+// THE MEASURE (the Mechanics Lead): no place a PLAYER can stand lies beyond the knight's answer. So the player's own body is set down all over the
+// ground, on the stones too, and rests where the physics leaves it; from each such place it must be no farther than the reach at which he begins a
+// cut to a place he gets to. A step he refuses may lead to a place within that reach; each is printed with its distance.
 // Not asked here: whether his steering finds the way (the gravestones), and what the other members do. Seeds 1 – 3.
 import { describe, expect, it } from 'vitest';
-import type { EnemySpawn, Level } from '../../core/contract';
-import { boxCenter } from '../../core/math';
+import { BODY_SIZE, FIXED_DT, type EnemySpawn, type Level } from '../../core/contract';
+import { distXZ } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { setup } from './testkit';
 import { onGround } from '../shared/battle';
-import { H, R } from './heavy';
+import { H, HEAVY_AI, R } from './heavy';
 import { MOVE } from '../shared/tuning';
 import { buildJourney } from '../../world/ascent/journey';
 import { MOURNERS, MOURNERS_OF, mournersGround } from '../../world/journey/mourners';
 
 const KNIGHT = 7712;
 const S = 0.25;
-/** m2 of free ground out of his reach that say nothing: a gap between two stones his body does not fit through */
-const POCKET = 1;
+/** m between their middles at which he begins a cut (HEAVY_AI.closeRange), and how far above him he still fights (overhead) */
+const REACH = HEAVY_AI.closeRange, UP = HEAVY_AI.overhead;
 
 function built(seed: number): Level {
   const was = { on: MOURNERS.on, guards: MOURNERS.guards };
@@ -67,31 +70,48 @@ function survey(level: Level) {
       todo.push(q);
     }
   }
-  // (every free place of the ground, from above the highest stone; who stands on a stone's top is not on the ground)
-  const floor = Math.min(...[...got.values()].map((p) => p.y)), missed: Vec3[] = [];
-  let places = 0;
+  const cells = [...got.values()], byCell = new Map<string, Vec3[]>(), sq = (v: number) => Math.floor(v / 3);
+  for (const p of cells) byCell.set(`${sq(p.x)},${sq(p.z)}`, [...(byCell.get(`${sq(p.x)},${sq(p.z)}`) ?? []), p]);
+  /** m from here to the nearest place he gets to from which he would begin a cut at a player here; Infinity: none within 3 m */
+  const answer = (q: Vec3): number => {
+    let best = Infinity;
+    for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const p of byCell.get(`${sq(q.x) + i},${sq(q.z) + k}`) ?? []) if (q.y - p.y <= UP && p.y - q.y <= UP) best = Math.min(best, distXZ(p, q));
+    return best;
+  };
+  // the player's own body, let down from 5 m over the ground and from the ground itself (under a branch, beside a stone), every half metre
+  const B = BODY_SIZE.player, stands: Vec3[] = [], P = 0.5;
   const x0 = Math.min(...ground.map((b) => b.min.x)), x1 = Math.max(...ground.map((b) => b.max.x)), z0 = Math.min(...ground.map((b) => b.min.z)), z1 = Math.max(...ground.map((b) => b.max.z));
-  for (let i = cell(x0, he.x); i <= cell(x1, he.x); i++) for (let k = cell(z0, he.z); k <= cell(z1, he.z); k++) {
-    const x = he.x + i * S, z = he.z + k * S;
+  for (let x = x0 + P / 2; x < x1; x += P) for (let z = z0 + P / 2; z < z1; z += P) {
     if (!inside(x, z)) continue;
-    const y = ph.terrain.height(x, z), p = { x, y: rest(x, z, y + MOVE.stepHeight), z };
-    if (!Number.isFinite(p.y) || p.y > y + MOVE.stepHeight + 0.02 || !free(p)) continue; // (his edge over a sheer face: nobody stands there)
-    places++;
-    if (!got.has(`${i},${k}`)) missed.push(p);
+    const y = ph.terrain.height(x, z);
+    for (const from of [y + 5, rest(x, z, y + MOVE.stepHeight) + 0.05]) {
+      const b = { pos: { x, y: from, z }, vel: { x: 0, y: 0, z: 0 }, radius: B.radius, height: B.height };
+      if (!ph.isFree({ min: { x: x - B.radius + 0.01, y: from, z: z - B.radius + 0.01 }, max: { x: x + B.radius - 0.01, y: from + B.height, z: z + B.radius - 0.01 } })) continue;
+      let down = false;
+      for (let t = 0; t < 120; t++) {
+        b.vel.x = b.vel.z = 0;
+        b.vel.y = down ? 0 : b.vel.y - 25 * FIXED_DT;
+        down = ph.moveAndCollide(b, FIXED_DT, { wasGrounded: down, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown }).grounded;
+      }
+      if (down && inside(b.pos.x, b.pos.z) && !stands.some((q) => distXZ(q, b.pos) < 0.05 && Math.abs(q.y - b.pos.y) < 0.05)) stands.push({ ...b.pos });
+    }
   }
-  return { got, refused: refused.filter((r) => !got.has(key(r.to.x, r.to.z))), passed: refused.length, missed, places, floor, ground, start };
+  const floor = Math.min(...cells.map((p) => p.y)), far = stands.map((p) => ({ p, d: answer(p) })).sort((a, b) => b.d - a.d);
+  return { got, refused: refused.filter((r) => !got.has(key(r.to.x, r.to.z))).map((r) => ({ ...r, d: answer(r.to) })), passed: refused.length, stands, far, floor, ground, start };
 }
 
 describe("the knight on the mourners' graveyard: steps down", () => {
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: he gets to every free place of the battle's ground, and no step down there holds him`, () => {
+    it(`seed ${seed}: wherever the player can stand on the battle's ground, he gets within his reach of him`, () => {
       const level = built(seed);
       expect(MOURNERS_OF.get(level)).toBeDefined();
       expect((MOURNERS_OF.get(level) as { missing?: string }).missing, 'the hollow is there').toBeUndefined();
-      const s = survey(level), at = (p: Vec3) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`, ys = [...s.got.values()].map((p) => p.y), m2 = s.missed.length * S * S;
-      console.log(`[mourners' steps] seed ${seed}: from ${at(s.start)} he gets to ${(s.got.size * S * S).toFixed(0)} m2 (heights ${Math.min(...ys).toFixed(2)} to ${Math.max(...ys).toFixed(2)}); free places he does not get to ${m2.toFixed(1)} of ${(s.places * S * S).toFixed(0)} m2${s.missed.length ? `, at ${s.missed.filter((_, i) => i % Math.ceil(s.missed.length / 6) === 0).map(at).join(' ')}` : ''}; steps down refused ${s.passed}, ${s.refused.length} of them to places he gets to no other way${s.refused.length ? `: ${s.refused.slice(0, 6).map((r) => `${at(r.from)} to ${at(r.to)}`).join(' ')}` : ''}; the ground's middle ${at(boxCenter(s.ground[0]))}`);
-      expect(s.places * S * S).toBeGreaterThan(300); // (else the row looked at next to nothing)
-      expect(s.refused).toEqual([]);
-      expect(m2).toBeLessThanOrEqual(POCKET);
+      const s = survey(level), at = (p: Vec3) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`, m = (d: number) => (Number.isFinite(d) ? `${d.toFixed(2)} m` : 'over 3 m');
+      const beyond = s.far.filter((q) => q.d > REACH), onStones = s.stands.filter((p) => p.y - s.floor > 1.4).length;
+      console.log(`[mourners' steps] seed ${seed}: from ${at(s.start)} he gets to ${(s.got.size * S * S).toFixed(0)} m2; the player can stand at ${s.stands.length} of the places tried every 0.5 m (${(s.stands.length * 0.25).toFixed(0)} m2, ${onStones} more than 1.4 m over the lowest ground); the farthest from any place of his: ${s.far.slice(0, 3).map((q) => `${m(q.d)} at ${at(q.p)}`).join(', ')}; beyond his ${REACH} m: ${beyond.length}`);
+      console.log(`[mourners' steps] seed ${seed}: steps down refused ${s.passed}, ${s.refused.length} of them to places he gets to no other way: ${s.refused.map((q) => `${at(q.from)} to ${at(q.to)}, ${m(q.d)} from the nearest place of his`).join('; ') || 'none'}`);
+      expect(s.stands.length * 0.25).toBeGreaterThan(300); // (else the row looked at next to nothing)
+      expect(beyond.map((q) => at(q.p))).toEqual([]);
+      expect(s.refused.filter((q) => q.d > REACH)).toEqual([]);
     }, 600_000);
 });
