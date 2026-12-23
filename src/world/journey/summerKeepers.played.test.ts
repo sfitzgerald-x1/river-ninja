@@ -231,6 +231,90 @@ function standable(ph: PhysicsWorld, p: Vec3): boolean {
   return ph.terrain.normal(p.x, p.z).y >= Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180) && !ph.waterAt(p.x, p.z) && ph.isFree(box3(p.x - r, p.y + 0.45, p.z - r, p.x + r, p.y + BODY_SIZE.player.height, p.z + r));
 }
 
+// ---------------------------------------------------------------------------------------------------------------- the first bandit camp
+/** Two of its three men moved to their fire (the user, 2026-12-23: "there should be a small campsite here if there is going to be a fire"). The captain: the
+ *  fight stays the same, or they go back a step. Always 20 fights: a comparison of two says nothing */
+describe('wood camp 1, its men by their fire', () => {
+  const MEN1: readonly number[] = SUMMER_WOOD.camps.find((c) => c.key === 'wood camp 1')!.who.map(([id]) => id);
+  const WAS: Record<number, XZ> = { 2043: [-44.6, 9], 2044: [-38.2, 13.6] };
+  const before = (): Level => {
+    const l = structuredClone(PLAIN);
+    const [fx, fz] = SUMMER_WOOD.camps.find((c) => c.key === 'wood camp 1')!.fire;
+    for (const e of l.spawns.enemies) if (WAS[e.id]) { e.pos = onGround(l, ...WAS[e.id]); e.yaw = Math.atan2(fx - e.pos.x, fz - e.pos.z); }
+    return l;
+  };
+  const from = TOWN_ROAD.findIndex(([, z]) => z > -4);
+
+  it('the fight, before and after, 4 hearts and 3 shurikens', async () => {
+    const got: Record<string, ReturnType<typeof row>> = {};
+    for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE', before()], ['NOW', PLAIN]] as const) {
+      const rs: Fight[] = [];
+      for (let seed = 1; seed <= 20; seed++) {
+        const rng = new Rng(0x1c41 + seed * 131);
+        const [x, z] = TOWN_ROAD[from + 2];
+        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, x + rng.range(-0.8, 0.8), z + rng.range(-0.8, 0.8)), 0);
+        const foes = MEN1.map((id) => w.by(id));
+        const eye = new GameEye(w.sim.physics, w.player, 0);
+        const him = stretchPlayerV2(who, { eye, seed, physics: w.sim.physics, view: viewOf(foes) });
+        const lag = lagFrames(seed);
+        const queue: (InputState | null)[] = [];
+        w.step(eye.see(null));
+        w.wake(MEN1[0]);
+        let [seen, moved, end] = [0, w.sim.time, null as Fight['end'] | null];
+        while (!end) {
+          const events = w.log.slice(seen);
+          seen = w.log.length;
+          if (events.some((e) => e.type === 'hit' && (e.p.damage as number) > 0)) moved = w.sim.time;
+          if (!w.player.alive()) end = 'died';
+          else if (foes.every((f) => f.hp() <= 0)) end = 'won';
+          else if (w.sim.time - moved > 60 || w.sim.time > 300) end = 'stuck';
+          else {
+            queue.push(him.decide(senseFor(w.sim, w.player, foes, events)));
+            w.step(eye.see(queue.length > lag ? queue.shift()! : null));
+          }
+        }
+        rs.push({ end, secs: w.sim.time, joined: '', lost: w.log.filter((e) => e.type === 'playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0) });
+        await breathe();
+      }
+      got[`${who} ${what}`] = row(rs);
+      console.log(`KEPT camp 1, ${who}, ${what}: ${row(rs).text}`);
+    }
+    for (const who of ['decent', 'ordinary']) {
+      expect(Math.abs(got[`${who} NOW`].won - got[`${who} BEFORE`].won), `${who}: fights won, before and now`).toBeLessThanOrEqual(3);
+      expect(Math.abs(got[`${who} NOW`].lost - got[`${who} BEFORE`].lost), `${who}: hearts lost at the median`).toBeLessThanOrEqual(1);
+    }
+  }, T);
+
+  it('printed only: how near he is when the first of them notices him, up the road at a run and sneaking', async () => {
+    for (const sneak of [false, true]) for (const [what, l] of [['BEFORE', before()], ['NOW', PLAIN]] as const) {
+      const at: number[] = [];
+      let unseen = 0;
+      for (let seed = 1; seed <= 10; seed++) {
+        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, ...(TOWN_ROAD[from] as XZ)), 0, 99);
+        wait(w, seed * 0.4);
+        const foes = MEN1.map((id) => w.by(id));
+        let first = -1;
+        for (let i = from + 1, k = 0; i < TOWN_ROAD.length && TOWN_ROAD[i][1] < 26 && first < 0 && k < 60 / FIXED_DT; k++) {
+          const [dx, dz] = [TOWN_ROAD[i][0] - w.player.pos.x, TOWN_ROAD[i][1] - w.player.pos.z];
+          if (Math.hypot(dx, dz) < 1.2) { i++; continue; }
+          const inp = emptyInput();
+          inp.cameraYaw = Math.atan2(dx, dz);
+          inp.move = { x: 0, y: 1 };
+          inp.down.forward = true;
+          if (sneak) inp.down.sneak = true;
+          w.step(inp);
+          const up = foes.filter((f) => f.awareness() !== 'unaware');
+          if (up.length) first = Math.min(...up.map((f) => far(f.pos, w.player.pos)));
+        }
+        if (first < 0) unseen++; else at.push(first);
+        await breathe();
+      }
+      console.log(`KEPT camp 1 notices him ${sneak ? 'sneaking' : 'at a run'}, ${what}: ${at.length ? `at ${med(at).toFixed(1)} m at the median, ${Math.min(...at).toFixed(1)} to ${Math.max(...at).toFixed(1)}` : 'never'}; past them unseen in ${unseen} of 10`);
+    }
+    expect(true).toBe(true);
+  }, T);
+});
+
 // ---------------------------------------------------------------------------------------------------------------- over the river
 describe('the lieutenant over the river (printed only)', () => {
   it('THE THROWER: a minute of shurikens from the far bank', async () => {
