@@ -29,6 +29,7 @@ export const LIT_FLARE = 0.2;
 export const FIRE_GRACE = 0;
 /** Embers per metre (at the start of the warning, and at its end), and how high they rise (m). */
 const EMBERS: [number, number] = [9, 11], EMBER_RISE = 0.9;
+const fireInk = new T.Color('#1d1214');
 const WARM = { spark: new T.Color('#ffb340'), glow: new T.Color('#ff7a2a'), haze: new T.Color('#e08a4a'), light: new T.Color('#ff8a1c'), lightDeep: new T.Color('#e8480a'), /** how strong its light on the ground is, and how large its small flames are */ lit: 1, large: 1 };
 /** The same, of a sorcerer's fire: its small flames and its light on the ground are his colours too. */
 const huesOf = (f: Flame): typeof WARM => ({ spark: f.small, glow: f.spark, haze: f.edge, light: f.edge, lightDeep: f.edge, lit: 0.42, large: 1.35 });
@@ -406,7 +407,7 @@ export class FireTell {
     this.dropAt = time; this.warnUntil = Infinity; this.warnLeft = Infinity;
   }
 
-  draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) { this.asked = 0; this.paint(time, simDt, camera, stamps); this.drawn = this.asked; }
+  draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) { this.asked = 0; this.paint(time, simDt, camera, stamps); this.tongues(stamps, camera); this.drawn = this.asked; }
   private paint(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
     if (this.endDone) {
       // A line strikes on one step: its flames sink from there into the embers of the patches it leaves (they burn next, in the same place).
@@ -495,7 +496,7 @@ export class FireTell {
    *  behind a wall, none over deep water. */
   private inside(stamps: Batch, camera: T.PerspectiveCamera, time: number, k: number) {
     this.behind(stamps, camera, time, k); const R = this.radius - this.diameter / 2; if (R < 0.3) return;
-    const n = Math.round(Math.PI * R * R * 2.6), wedge = Math.PI * 2 / this.edges; this.clipStart = 0; this.clipSpan = 0;
+    const n = Math.round(Math.PI * R * R * (this.flameTint && R < 3 ? 4 : 2.6)), wedge = Math.PI * 2 / this.edges; this.clipStart = 0; this.clipSpan = 0;
     for (let q = 0; q < n; q++) {
       const s = q * 7 + 9100, far = R * ((q + 0.5) / n) ** 0.43, turn = (q * 2.39996 + 0.5 * hash(s)) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn / wedge));
       let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
@@ -567,7 +568,7 @@ export class FireTell {
   /** One small flame at `p`: it stands where it will burn, flares and dies down again, never the same twice. */
   private small(stamps: Batch, camera: T.PerspectiveCamera, time: number, s: number, k: number) {
     const life = time * (0.9 + 0.7 * hash(s + 2)) + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), size = this.hue.large * (0.1 + 0.07 * hash(q + 9)) * (1 - 0.5 * a) * (0.85 + 0.35 * k);
-    this.p.y += 0.06 + 0.3 * a ** 1.5; this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
+    this.p.y += 0.06 + 0.3 * a ** 1.5; if (this.flameTint) { this.tongue(size * 1.5, size * (1.7 + 2 * a), Math.min(1, a * 14) * Math.min(1, 3.2 * (1 - a)) * this.fade, size); return; } this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
     this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, Stamp.Bead, size);
   }
   /** Deep water: it does not burn there. A breath of steam. */
@@ -739,7 +740,7 @@ export class FireTell {
   /** The warning in the air over edge `i` (its middle in `base`, `along` and `across` its axes): a ring's over the whole width of its
    *  band, drifting the way it will close; a lane's from its edge in to its middle. Nothing past a wall's reach (`room`). */
   private rising(stamps: Batch, camera: T.PerspectiveCamera, time: number, i: number, len: number, warnK: number, hb: number, room: number) {
-    const ring = this.diameter > 0, ox = this.out.x, oz = this.out.z, ax = this.along.x, az = this.along.z, outer = ring ? Math.min(hb, room) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, dense = ring ? (this.flameTint ? 1.6 * Math.min(1, (outer - inner) / 2.2) : 1.6) : 2, n = Math.max(1, Math.round(len * EMBERS[1] * dense)), some = (EMBERS[0] + (EMBERS[1] - EMBERS[0]) * warnK) / EMBERS[1];
+    const ring = this.diameter > 0, ox = this.out.x, oz = this.out.z, ax = this.along.x, az = this.along.z, outer = ring ? Math.min(hb, room) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, dense = ring ? (this.flameTint ? 1.3 * Math.min(1, (outer - inner) / 1.8) : 1.6) : 2, n = Math.max(1, Math.round(len * EMBERS[1] * dense)), some = (EMBERS[0] + (EMBERS[1] - EMBERS[0]) * warnK) / EMBERS[1];
     if (outer <= inner + 0.05) return;
     // A breath of heat over it.
     for (let k = 0; k < Math.max(1, Math.round(len / (ring ? 0.6 : 1.1))); k++) {
@@ -751,10 +752,13 @@ export class FireTell {
     // and fainter as they climb.
     for (let k = 0; k < n; k++) {
       const s = i * 61 + k * 13; if (hash(s + 1) > some) continue;
-      const rate = 0.9 + 0.7 * hash(s + 2), life = time * rate + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), u = (hash(q + 4) - 0.5) * len, side = hash(q + 6), near = 0.16 * hash(q + 7);
+      const rate = 0.9 + 0.7 * hash(s + 2), life = time * rate + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), side = hash(q + 6), near = 0.16 * hash(q + 7); let u = (hash(q + 4) - 0.5) * len;
       let d = side < 0.34 ? outer - near : ring && side < 0.5 ? inner + near : inner + (outer - inner) * hash(q + 5); if (ring) d -= 0.4 * a * a; // (the way it will close)
+      if (this.flameTint) { // (his are fewer and stronger: spread evenly over the band, each a little off its place and off it anew every time, so that no gap opens between them)
+        const f = (k * 0.618034 + hash(i * 3 + 1)) % 1, rim = Math.min(0.1, (outer - inner) / 4); u = ((k + 0.5) / n - 0.5 + 0.5 * (hash(q + 4) - 0.5) / n) * len; d = inner + rim + (outer - inner - 2 * rim) * f + 0.12 * (hash(q + 5) - 0.5) - 0.15 * a * a;
+      }
       const high = a ** 1.5 * EMBER_RISE * (0.6 + 0.4 * warnK) * (0.55 + 0.45 * hash(q + 8)), sway = 0.06 * Math.sin(time * 6 + s) * a, alpha = Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, size = this.hue.large * (0.1 + 0.07 * hash(q + 9)) * (1 - 0.6 * a) * (0.8 + 0.35 * warnK) * (side < 0.34 ? 1.25 : 0.95);
-      this.p.set(this.base.x + ax * (u + sway) + ox * d, 0, this.base.z + az * (u + sway) + oz * d); if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.134 + high; this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
+      this.p.set(this.base.x + ax * (u + sway) + ox * d, 0, this.base.z + az * (u + sway) + oz * d); if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.134 + high; if (this.flameTint) { this.tongue(size * 1.5, size * (1.7 + 2 * a), Math.min(1, a * 14) * Math.min(1, 3.2 * (1 - a)) * this.fade, size); continue; } this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
       this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, alpha, Stamp.Bead, size);
     }
   }
@@ -762,9 +766,29 @@ export class FireTell {
   share = 1; private asked = 0; private drawn = 0;
   /** How many strokes it wants (as last drawn; before that, at most what a ring or a lane of its size takes). */
   get wants() { return this.drawn || (this.diameter > 0 ? 240 * this.radius : 30 * this.lineLength); }
+  /** One small flame of a sorcerer's at `p`, three strokes like his bolt's marks (encounters.ts, `tongues`): painted with all the others by `tongues`. */
+  private tongue(w: number, h: number, alpha: number, reach: number) {
+    if (!this.floor(this.p.x, this.p.z)) return;
+    const k = this.licks++; this.asked += 3; if (this.share < 1 && Math.floor((k + 1) * this.share) === Math.floor(k * this.share)) return;
+    this.lick.push(this.p.x, this.p.y, this.p.z, w, h, alpha, reach, this.clipStart, this.clipSpan);
+  }
+  private readonly lick: number[] = []; private licks = 0; private readonly body = new T.Color();
+  /** Ink round a deep violet body, a small light heart low in it; all the ink first, so that none blackens its neighbour. */
+  private tongues(stamps: Batch, camera: T.PerspectiveCamera) {
+    const q = this.lick, f = this.flameTint; if (f) { this.body.copy(f.spark).lerp(f.edge, 0.85); const start = this.clipStart, span = this.clipSpan;
+      for (let layer = 0; layer < 3; layer++) for (let o = 0; o < q.length; o += 9) {
+        const w = q[o + 3], h = q[o + 4], c = layer === 0 ? 1.06 : layer === 1 ? 0.82 : 0.34, d = layer === 0 ? 1.08 : layer === 1 ? 0.86 : 0.36; this.p.set(q[o], q[o + 1] - (layer === 2 ? 0.17 * h : 0), q[o + 2]); this.clipStart = q[o + 7]; this.clipSpan = q[o + 8];
+        this.m.compose(this.p, camera.quaternion, this.scale.set(w * c + (layer ? 0 : 0.012), h * d + (layer ? 0 : 0.02), 1)); this.put(stamps, layer === 0 ? fireInk : layer === 1 ? this.body : f.heart, q[o + 5], Stamp.Bead, q[o + 6]);
+      }
+      this.clipStart = start; this.clipSpan = span; }
+    q.length = 0; this.licks = 0;
+  }
   private add(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number) {
     if (color !== steam && !this.floor(this.p.x, this.p.z)) return;
     const k = this.asked++; if (this.share < 1 && Math.floor((k + 1) * this.share) === Math.floor(k * this.share)) return;
+    this.put(stamps, color, alpha, tile, reach);
+  }
+  private put(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number) {
     let x = this.centre.x, z = this.centre.z, start = this.clipStart, span = this.clipSpan;
     if (this.flatEnds) {
       const u = (this.p.x - this.endA.x) * this.lineDir.x + (this.p.z - this.endA.z) * this.lineDir.z;

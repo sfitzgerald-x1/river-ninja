@@ -216,6 +216,7 @@ describe('the sorcerer\'s fire', () => {
   });
 });
 
+const f0 = FLAMES.ochre;
 /** Her rings on a28513b2, which the user approved: after 0.5, 1 and 1.5 s, how many pictures and how far they lie from the middle of the world, summed. */
 const APPROVED = [[1906, 15486, 1749, 14501, 48, 308], [550, 3385, 340, 2116, 48, 289], [1212, 10946, 1096, 10168, 36, 254]];
 describe('his fire says where it will burn, and nothing else does (Sol on caea3f9d)', () => {
@@ -230,6 +231,20 @@ describe('his fire says where it will burn, and nothing else does (Sol on caea3f
     for (let i = 0; i < 25; i++) { frame([him()], [], [{ id: 70, pos: v3(1, 0, -4), radius: 0.75, duration: 2.5, age: i / 60, dangerStart: 0.5, faction: 'enemy' } as FireZoneView]); expect(laid(scene), `its grace, frame ${i}`).toBe(0); }
     const other = rig(); other.vfx.setGroundSampler(floor); other.frame([him()]); other.bus.emit('groundTell', ring(5, 0)); seen = 0;
     for (let i = 0; i < 60; i++) { other.frame([him()]); expect(laid(other.scene), `ring, frame ${i}`).toBe(0); seen += other.small(f.small).length; } expect(seen).toBeGreaterThan(500);
+  });
+  it('his great ring warns in the look of his bolt too: ink, a deep violet body and a light heart to every small flame, and from no place in it is the next more than 0.6 m off, with one ring of 8 m and with two (the captain, the Lead)', () => {
+    const inkOf = new T.Color('#1d1214'), body = f0.spark.clone().lerp(f0.edge, 0.85);
+    for (const rings of [1, 2]) { const { bus, vfx, frame, scene } = rig(); vfx.setGroundSampler(floor); const all = Array.from({ length: rings }, (_, i) => him({ id: 5 + i })); frame(all); for (let i = 0; i < rings; i++) bus.emit('groundTell', { ...ring(5 + i, 30 * i), radius: 8, halfWidth: 0.7, duration: 2, dangerStart: 1.5 } as GameEvents['groundTell']);
+      const seen = (c: T.Color) => { const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, par = m.geometry.getAttribute('params'), e = m.instanceMatrix.array, out: number[][] = []; for (let i = 0; i < m.count; i++) if (par.getY(i) === Stamp.Bead && Math.abs(m.instanceColor!.getX(i) - c.r) + Math.abs(m.instanceColor!.getY(i) - c.g) + Math.abs(m.instanceColor!.getZ(i) - c.b) < 1e-4 && all.some((_, o) => Math.abs(Math.hypot(e[16 * i + 12] - 30 * o, e[16 * i + 14] + 6) - 8) < 1.3)) out.push([e[16 * i + 12], e[16 * i + 14], par.getX(i)]); return out; }; let worst = 0; // (his hand and his staff have the same ink and light)
+      for (let k = 0; k < 88; k++) { frame(all); if (k < 40 || k % 6) continue; const b = seen(body); expect(b.length).toBeGreaterThan(400 * rings); expect(seen(inkOf)).toHaveLength(b.length); expect(seen(f0.heart)).toHaveLength(b.length); expect(seen(f0.small), 'none of the pale ones').toHaveLength(0);
+        for (let w = 0; w < 160; w++) { const th = w * 2.399, r = 7.3 + 1.4 * ((w * 0.618) % 1), x = 30 * (w % rings) + r * Math.cos(th), z = -6 + r * Math.sin(th); worst = Math.max(worst, Math.min(...b.filter(q => q[2] > 0.25).map(q => Math.hypot(q[0] - x, q[1] - z)))); } }
+      console.log(`${rings} ring(s) of 8 m: the next small flame at most ${worst.toFixed(2)} m off`); expect(worst).toBeLessThan(0.6); }
+  });
+  it('his ring as he really casts it (2 m, closing in to its middle): from no place on the whole disc is the next small flame more than 0.6 m off', () => {
+    const { bus, vfx, frame, scene } = rig(), body = f0.spark.clone().lerp(f0.edge, 0.85); vfx.setGroundSampler(floor); frame([him()]); bus.emit('groundTell', { ...ring(5, 0), radius: 2, halfWidth: 0.7, duration: 1.7, dangerStart: 1.2 } as GameEvents['groundTell']); let worst = 0;
+    for (let k = 0; k < 70; k++) { frame([him()]); if (k < 24) continue; const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, par = m.geometry.getAttribute('params'), e = m.instanceMatrix.array, b: number[][] = []; for (let i = 0; i < m.count; i++) if (par.getX(i) > 0.25 && Math.abs(m.instanceColor!.getX(i) - body.r) + Math.abs(m.instanceColor!.getY(i) - body.g) + Math.abs(m.instanceColor!.getZ(i) - body.b) < 1e-4) b.push([e[16 * i + 12], e[16 * i + 14]]);
+      for (let w = 0; w < 200; w++) { const th = w * 2.399, r = 2.65 * Math.sqrt((w + 0.5) / 200), x = r * Math.cos(th), z = -6 + r * Math.sin(th); worst = Math.max(worst, Math.min(...b.map(q => Math.hypot(q[0] - x, q[1] - z)))); } }
+    console.log(`his ring of 2 m: the next small flame at most ${worst.toFixed(2)} m off, over the whole disc`); expect(worst).toBeLessThan(0.6);
   });
   it('three rings of 8 m at once, his or hers, and seven: a bolt that comes last still has every small flame, and every ring its part, all round it', () => {
     const f = FLAMES.ochre, bolt = (bus: EventBus<GameEvents>) => bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(1, 0, -4), radius: 0.75, duration: 0.8, dangerStart: 0.8, tellId: 30, litEvent: true } as GameEvents['groundTell']);
