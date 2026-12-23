@@ -144,6 +144,8 @@ export const PHANTOM_AI = {
   noticeRearm: 2, // s out of its sight and hearing before a group that has let go notices him again: longer than any gap in a sprinter's noise
   noticeRearmMax: 4, // s after it let go it may notice him again, though he never left its sight
   noticeNearer: 0.5, // m nearer to a member's post than when it let go: he is coming back, and it may notice him at once (less is a jitter)
+  noticeShrine: 15, // m round a shrine …
+  noticeBossExit: 25, // … and round a boss's exit where one that lies in wait notices nobody (the Lead's 24 m, and a step more)
   noticeHeard: 0.3, // s of hearing a LOUD player before one on patrol is alert, not only suspicious: a run past it, never one footfall
   noticeHeardGap: 0.25, // s of quiet that ends such a hearing: a hop or a turn in his run does not
   // THE LEASH (the Mechanics Lead's ruling: an ambush group is tied to its thicket). THE ROAD NEVER SETS MORE THAN ONE
@@ -861,11 +863,12 @@ export class PhantomActor implements EnemyActor {
       }
     }
     if (group.some((a) => a.noticing)) {
-      // (a pursuit would end on its next step where he is sheltered: none begins there. And while another group fights him, or holds the
+      // (a pursuit would end on its next step where he is sheltered: none begins there; and nobody notices one who rests at a shrine or has
+      //  just come out of a boss's fight. And while another group fights him, or holds the
       //  one pursuit, this one begins nothing: it would call that one home in the middle of its fight. It stands by, unless its group
       //  has sprung already (a found one stays passive) or still waits for others to die)
       const cfg = this.pursuitCfg(ctx);
-      const sheltered = !!cfg && this.sheltered(ctx, p);
+      const sheltered = (!!cfg && this.sheltered(ctx, p)) || this.atRestPlace(ctx, p);
       const busy = this.otherAwake(ctx).length > 0 || (!!cfg && sq.ambushAt === null && this.validSlot(ctx) !== null);
       if (sheltered || busy)
         for (const a of group) {
@@ -878,6 +881,10 @@ export class PhantomActor implements EnemyActor {
     }
     // (it keeps facing him; one who is phased it cannot follow)
     for (const a of group) if (a.standsBy && !st.phased && distXZ(a.pos, p.pos) > 0.3) a.wantYaw = yawToward(a.pos, p.pos);
+  }
+  /** (the Mechanics Lead) He is at a shrine, or where the game goes on after a boss: only its circle or his hit wakes a waiting one there. */
+  private atRestPlace(ctx: SimContext, p: Actor): boolean {
+    return (ctx.level.checkpoints ?? []).some((c) => (c.shrine && distXZ(c.pos, p.pos) <= PHANTOM_AI.noticeShrine) || (c.bossExit !== undefined && distXZ(c.pos, p.pos) <= PHANTOM_AI.noticeBossExit));
   }
   /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). One that
    *  notices him on this step, or stands by, is not found: he found it only by coming unnoticed (sneaking, or standing or walking behind it). */
