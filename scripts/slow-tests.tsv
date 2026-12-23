@@ -161,10 +161,12 @@ src/world/journey/forestLoopWalk.test.ts	41	src/world/journey/forestLoop.testkit
 src/world/journey/forestOmit.test.ts	45	src/game/runSave.ts src/world/journey/forestLoop.ts	nightly
 src/world/journey/fortress.test.ts	163	src/core/contract.ts src/core/gates.ts src/core/input.ts src/core/sim.ts src/core/terrain.ts src/mechanics/player/index.ts src/poc/world/routeDriver.ts src/world/ascent/journey.ts src/world/bodySurvey.ts src/world/fortressCap.ts src/world/journey/forestLoop.testkit.ts src/world/journey/fortress.ts src/world/journey/lateOrder.ts src/world/journey/leg4.ts src/world/journey/mode.ts src/world/journey/palace/copings.ts src/world/journey/stretch.testkit.ts src/world/stretch.ts src/world/journey/apply.ts src/world/journey/types.ts	pr
 src/world/journey/gatePath.test.ts	35	src/world/journey/leg3.ts	nightly
+src/world/journey/gatekeepers.test.ts	124	src/core/barredGates.ts src/world/journey/gatekeepers.ts src/world/journey/stables.ts src/world/newValley.ts src/world/slideTop.ts	nightly
 src/world/journey/gatesWood.test.ts	365	src/mechanics/player/jumpkit.ts src/world/ascent/closure.ts src/world/journey/leg3.ts	nightly
 src/world/journey/gorgeSolids.test.ts	26	src/core/ src/game/bossPowers.ts src/game/chapter.ts src/game/main.ts src/game/registry.ts src/mechanics/player/ src/mechanics/shared/kinematics.ts src/world/ src/world/journey/stretch.testkit.ts	pr
 src/world/journey/journeySeeds.test.ts	472	src/game/runSave.ts src/world/ascent/journey.ts src/world/journey/forestLoop.ts src/world/journey/validate.ts src/world/landforms.ts src/world/terrain.ts	nightly
 src/world/journey/journeyWalk.test.ts	40	src/core/contract.ts src/core/gates.ts src/core/input.ts src/core/math.ts src/core/physics.ts src/core/sim.ts src/game/debugStart.ts src/game/registry.ts src/game/resume.ts src/mechanics/player/index.ts src/mechanics/player/jumpkit.ts src/poc/world/routeDriver.ts src/world/ascent/arena3.ts src/world/ascent/journey.ts src/world/ascent/route.ts src/world/journey/leg3.ts src/world/journey/palace/shrines.ts src/world/journey/stretch.testkit.ts src/world/relief.ts src/world/riverValley.ts src/world/stretch.ts	pr
+src/world/journey/stables.test.ts	148	src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/relief.ts src/world/stretch.ts	nightly
 src/world/journey/validate.test.ts	36	src/core/contract.ts src/core/math.ts src/world/	pr
 src/world/journey/leg1Ambush.test.ts	46	src/world/journey/leg1Ambush.ts src/world/journey/validate.ts	nightly
 src/world/journey/palace/arrowWalk.test.ts	62	src/world/journey/palace/arrowWalk.ts src/world/journey/palace/palace.ts src/world/journey/palace/stage.testkit.ts	nightly
@@ -198,6 +200,7 @@ src/world/journey/palace/shrines.test.ts	62	src/core/ src/game/bossPowers.ts src
 src/world/journey/palace/torii.test.ts	574	src/mechanics/phantom/appear.ts src/mechanics/shared/damage.ts src/render/world/forecourt.ts src/world/journey/palace/copings.ts src/world/journey/palace/forecourt.ts src/world/journey/palace/palace.ts src/world/slideTop.ts	nightly
 src/world/journey/palace/westWing.test.ts	40	src/world/journey/palace/palace.ts src/world/journey/palace/stage.testkit.ts src/world/journey/palace/westWing.ts	nightly
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
+src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	nightly
 src/world/landforms.test.ts	25	src/world/bench.ts src/world/landforms.ts src/world/riverValley.ts src/world/route.ts src/world/validate.ts	nightly
 src/world/lateEdits.test.ts	188	src/world/ascent/roninRoof.ts src/world/relief.ts src/world/roninLedge.ts src/world/stretch.ts	nightly
 src/world/lineReport.test.ts	47	src/world/relief.draft.ts src/world/relief.ts	nightly

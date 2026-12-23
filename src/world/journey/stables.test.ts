@@ -55,11 +55,15 @@ const toLine = (b: Box3, [[ax, az], [cx, cz]]: [number, number][]) => {
 for (const seed of SEEDS)
   describe(`the stables, seed ${seed}`, () => {
     let now: Level;
+    /** without the stables and with them, both without the grove west of the yard: it keeps clear of the yard's buildings, so it stands
+     *  elsewhere where there are none. Built up here: two levels take longer than a row's own 30 s on GitHub */
+    let bare: { was: Level; now: Level };
     let R: NonNullable<ReturnType<typeof STABLES_OF.get>>;
     let mine: Solid[];
     let h: (x: number, z: number) => number;
     beforeAll(() => {
       now = make(seed, true);
+      bare = { was: make(seed, false, true, false), now: make(seed, true, true, false) };
       R = STABLES_OF.get(now)!;
       const ids = new Set(R.added.map((q) => q.id));
       mine = now.solids.filter((s) => ids.has(s.id));
@@ -69,8 +73,7 @@ for (const seed of SEEDS)
     }, T);
 
     it('only what the step records has changed; removed ids stay unused', () => {
-      // (both without the grove west of the yard: it keeps clear of the yard's buildings, so it stands elsewhere where there are none)
-      const was = make(seed, false, true, false), now = make(seed, true, true, false), R = STABLES_OF.get(now)!;
+      const { was, now } = bare, R = STABLES_OF.get(now)!;
       const rec = STRETCH_OF.get(now)!.replaced!.filter((q) => q.by === 'the stables');
       const named = (kind: string) => new Set(rec.filter((q) => q.kind === kind).map((q) => q.id));
       for (const [kind, key] of [['solid', 'solids'], ['decor', 'decor'], ['zone', 'zones'], ['checkpoint', 'checkpoints']] as const) {
