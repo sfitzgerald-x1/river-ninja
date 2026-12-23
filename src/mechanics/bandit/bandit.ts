@@ -26,12 +26,13 @@ import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
+import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarGuard, type StarThrow } from '../shared/starGuard';
 import { yawToward } from '../shared/targeting';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint, waterAtNear } from './common';
 import { wadeSpeed } from './water';
 
 export const R = BODY_SIZE.ninja.radius;
@@ -154,6 +155,11 @@ export const BANDIT_AI = {
   // LETS GO (EnemySpawn.letGo)
   letGoAfter: 1, // s without a break, too far from his post and the player too far from him: he goes home
   letGoHit: 4, // s after a hit from the player in which he does not
+  // STARS (shared/starGuard.ts): his ways of evading one
+  duckTime: 0.35, // s, thrown from afar: he ducks and comes on
+  slipTime: 0.3, // s, thrown from near by: he slips it where he stands…
+  slipSpeed: 1, // m/s across its line (0.3 m in all)…
+  slipRoom: 0.35, // m of footing that takes
 } as const;
 
 /** Its swing as the shared table defines it (attackPhase durations). */
@@ -507,6 +513,12 @@ export class BanditActor implements EnemyActor, HoldMember {
   private letGoCalled = false;
   /** The player's last hit keeps him after the player until then. */
   private letGoKept = -Infinity;
+  /** STRUCK BY A STAR, HE MOVES (shared/starGuard.ts): undefined for a kind that has not taken the rule. */
+  readonly starGuard: StarGuard | undefined = this.takesStarRule() ? makeStarGuard('bandit') : undefined;
+  /** The flinch he is in came from a star of the player's: he evades the next one out of it. */
+  private starFlinch = false;
+  /** The way he slips a near star (unit); null: no room, he does it on the spot. */
+  private slip: { x: number; z: number } | null = null;
 
   constructor(
     spawn: EnemySpawn,
@@ -779,6 +791,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.abortSwing(true);
     this.flourish = 0;
     this.setAction(hit.heavy ? 'stagger' : 'hurt', hit.heavy ? NINJA.staggerTime : NINJA.hurtTime);
+    this.starFlinch = fromPlayer && hit.kind === 'shuriken';
     this.vel = { x: hit.knockback.x, y: Math.max(this.vel.y, Math.min(hit.knockback.y, 4)), z: hit.knockback.z };
     this.shove(!isThrownHit(hit) && (hit.kind === 'rush' || hit.kind === 'heavy' || (!!hit.heavy && MELEE_THROWS.has(hit.kind))));
     this.pushedAt = ctx.time;
@@ -791,7 +804,69 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.hurled = hurled;
   }
 
+  // ---------------------------------------------------------------- the player's stars (shared/starGuard.ts)
+  protected takesStarRule(): boolean {
+    return true;
+  }
+  starBusy(_ctx: SimContext): boolean {
+    if (this.action === 'hurt') return !this.starFlinch; // (asked first: the star's own knock lifts him off his feet for a moment)
+    return this.action !== 'none' || !this.grounded;
+  }
+  evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
+    // (the one that lands tells him as well, for he may not see so far: he took the place where it struck him for the player's, and swung at that)
+    if ((!this.seen || this.aware !== 'alert') && ctx.player && !this.ignorePlayer?.(ctx.player.pos)) {
+      const woken = this.aware !== 'alert';
+      this.notice(ctx, { x: star.from.x, y: groundTopY(ctx.physics, star.from.x, star.from.z, star.from.y), z: star.from.z }, 'hit');
+      if (woken) this.flourish = 0; // (as after a hit: it would root him)
+    }
+    if (star.landed) return null; // (receiveHit has woken him: he comes on as ever)
+    this.keepAfter(ctx); // LETS GO: a star he evades keeps him as one that lands does
+    if (!star.near) return { kind: 'duck', time: BANDIT_AI.duckTime };
+    this.slip = this.slipWay(ctx, star.fromYaw);
+    return { kind: 'step', time: BANDIT_AI.slipTime };
+  }
+  /** Across the star's line, to the one side and the other by turns (a pouch of stars moves him no farther than one does). */
+  private slipWay(ctx: SimContext, fromYaw: number): { x: number; z: number } | null {
+    const first = this.starGuard!.n % 2 ? 1 : -1;
+    for (const side of [first, -first]) {
+      const d = forwardFromYaw(fromYaw + (side * Math.PI) / 2);
+      if (this.slipFooting(ctx, d)) return { x: d.x, z: d.z };
+    }
+    return null;
+  }
+  /** Footing over the whole slip, on his own level, and no water deeper than he wades (a river need not have a zone). */
+  private slipFooting(ctx: SimContext, d: Vec3): boolean {
+    if (!this.bodyFreeAhead(ctx, d)) return false;
+    for (const l of [0.1, 0.2, BANDIT_AI.slipRoom]) {
+      const x = this.pos.x + d.x * l;
+      const z = this.pos.z + d.z * l;
+      if (!supportedAt(ctx.physics, this.pos, x, z, R, this.stand, MOVE.stepHeight)) return false;
+      const w = waterAtNear(ctx.physics, x, z);
+      if (w && w.surfaceY - ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight).y > BANDIT_KING.pursuit.wadeDepth) return false;
+    }
+    return true;
+  }
+  /** Is he evading a star now (for as long as the view says so)? */
+  private evading(): boolean {
+    return !!this.starGuard && starEvadeView(this.starGuard, this.now) !== undefined;
+  }
+  /** One step of slipping a near star, in place of combat(): none of its clocks (no headway, a detour) counts the time he stands. */
+  private slipsStar(ctx: SimContext): boolean {
+    if (!this.evading() || this.starGuard!.last!.kind !== 'step') return false;
+    if (this.slip) {
+      this.wish = { x: this.slip.x * BANDIT_AI.slipSpeed, z: this.slip.z * BANDIT_AI.slipSpeed };
+      this.dropLimit = MOVE.stepHeight; // (he stays on his level, within the sword's reach)
+    }
+    const t = this.target(ctx);
+    this.wantYaw = t ? yawToward(this.pos, t.at) : this.starGuard!.last!.fromYaw;
+    return true;
+  }
+  private forgetStars(): void {
+    if (this.starGuard) clearStarGuard(this.starGuard);
+  }
+
   protected die(silent: boolean, hit: HitInfo | null): void {
+    this.forgetStars();
     this.abortSwing(true);
     this.mine()?.cancelSlash(this.id);
     this.endAction();
@@ -1030,6 +1105,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Stand down (the boss reset the arena): forget the fight, walk back to the post (and sit, if it rests). */
   standDown(ctx: SimContext): void {
     if (this.dead) return;
+    this.forgetStars();
     this.shoutIn = null;
     this.lastKnown = null;
     this.lastKnownTime = -Infinity;
@@ -1130,6 +1206,7 @@ export class BanditActor implements EnemyActor, HoldMember {
    */
   retire(ctx: SimContext): void {
     if (this.retired) return;
+    this.forgetStars();
     this.abortSwing(true);
     const own = this.mine();
     if (own) {
@@ -1359,6 +1436,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.jumpWish = false;
     this.dropLimit = BANDIT_AI.maxDrop;
     const playerAlive = !!ctx.player && ctx.player.alive();
+    if (this.playerWasAlive !== playerAlive) this.forgetStars(); // (at his death and at his return: a late star may have struck in between)
     if (this.playerWasAlive && !playerAlive) this.playerDown(ctx);
     this.playerWasAlive = playerAlive;
     this.flourish = Math.max(0, this.flourish - dt);
@@ -1493,6 +1571,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       return;
     }
     const playerAlive = !!ctx.player && ctx.player.alive();
+    if (this.playerWasAlive !== playerAlive) this.forgetStars(); // (at his death and at his return: a late star may have struck in between)
     if (this.playerWasAlive && !playerAlive) this.playerDown(ctx);
     this.playerWasAlive = playerAlive;
     this.flourish = Math.max(0, this.flourish - dt);
@@ -1543,7 +1622,7 @@ export class BanditActor implements EnemyActor, HoldMember {
           this.investigate(ctx);
           break;
         case 'alert':
-          this.combat(ctx);
+          if (!this.slipsStar(ctx)) this.combat(ctx);
           break;
         case 'searching':
           this.search(ctx);
@@ -1583,6 +1662,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > BANDIT_AI.respawnJump;
     this.prevPlayerPos = { ...p.pos };
+    if (jumped) this.forgetStars();
     if (jumped && this.aware === 'alert') this.becomeSearching(ctx);
     const alertish = this.aware === 'alert' || this.aware === 'searching';
     const s: Sighting = canSee(ctx, this, p, {
@@ -3107,6 +3187,7 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   /** Squad admission (slot clear of every squad-mate's landing, the wind-up cap, a melee token), then the wind-up. */
   protected startSwing(ctx: SimContext, at: Vec3): boolean {
+    if (this.evading()) return false; // (nor is a token asked for)
     return this.openStrike(ctx, at, SWING.telegraph, 'slash');
   }
   /** A strike's tell of `telegraph` s opens, if the squad admits it. */
@@ -3518,6 +3599,7 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   view(): CharacterView {
     const phase = this.action === 'windup' ? 'startup' : this.action === 'active' ? 'active' : this.action === 'recover' ? 'recovery' : null;
+    const starEvade = this.starGuard && starEvadeView(this.starGuard, this.now);
     return {
       id: this.id,
       kind: 'ninja',
@@ -3545,6 +3627,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       ...(this.left ? { presence: 0 } : {}),
       ...(this.action === 'windup' ? { telegraph: 'slash' as const, ...(this.committedSwing() ? { telegraphCommitted: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
+      ...(starEvade ? { starEvade } : {}),
       // K-FINISH (CharacterView.finishable / wounded: contract addition pending, typed through a cast until it lands)
       ...({ finishable: this.finishable(), wounded: this.wounded() } as object),
     };

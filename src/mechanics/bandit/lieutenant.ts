@@ -163,6 +163,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** Bench counters. */
   readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
 
+  protected override takesStarRule(): boolean { return false; } // (the player's stars: a way of his own comes later)
   // ---------------------------------------------------------------- the guard
   guardLevel(): 'deflect' | 'open' {
     return this.guardUp && this.action === 'none' && this.alive() ? 'deflect' : 'open';
