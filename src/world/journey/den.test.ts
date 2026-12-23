@@ -117,7 +117,8 @@ for (const seed of SEEDS)
       // (closed: the roof begins where the body ends; both middles where the allowlist looks for them)
       expect(roof.box.min.y).toBe(body.box.max.y);
       for (const s of well) expect(apart(mid(s), WELL), `${s.tag}: its middle`).toBeLessThanOrEqual(0.01);
-      expect(slideTopProblems(on).filter((q) => q.includes('den-'))).toEqual([]);
+      // (the well's two pieces carry its own tags, not the den's)
+      expect(slideTopProblems(on).filter((q) => /den-|heart-well/.test(q))).toEqual([]);
       for (const s of well) expect(apart(mid(s), mid(tree[0])) - rad(s) - rad(tree[0]), `${s.tag} to the trunk`).toBeGreaterThanOrEqual(HEART_WELL.gap);
       const between = { x0: TREE[0] + DEN.tree.r, x1: WELL[0] - HEART_WELL.body.r, z0: WELL[1] - HEART_WELL.body.r, z1: WELL[1] + HEART_WELL.body.r };
       const inIt = on.solids.filter((s) => !tree.includes(s) && !well.includes(s) && s.box.max.x > between.x0 && s.box.min.x < between.x1 && s.box.max.z > between.z0 && s.box.min.z < between.z1);
@@ -158,6 +159,11 @@ for (const seed of SEEDS)
         expect(t[0]).toMatchObject({ shape: 'cylinder', material: 'wood', climbable: false, slideTop: true });
         for (const s of on.solids) if (s !== t[0] && s.box.max.y > t[0].box.min.y + 0.6 && s.box.min.y < t[0].box.max.y && Math.hypot(...nearest(s, p)) - rad(t[0]) < 1.4) bad.push(`${at(p)}: ${s.tag} ${s.id} beside it`);
       }
+      // (each replanted maple keeps the wood's own spacing from every summer tree, but for the autumn ones only turned green where they stood)
+      const greened = R.greened.map((g) => place(off.decor.find((d) => d.id === g.id)!));
+      const summer = on.decor.filter((d) => d.tag === EMPRESS_WOODS_TAG && TREES.includes(d.kind)).map(place).filter((p) => !greened.some((g) => apart(g, p) < 0.002));
+      expect(summer.length).toBeGreaterThan(R.again.length);
+      for (const q of R.again) for (const p of summer) { const d = apart(p, [q.x, q.z]); if (d > 0.002 && d < EMPRESS_WOODS.tree.space - 0.002) bad.push(`${at([q.x, q.z])}: a summer tree ${d.toFixed(2)} m off`); }
       const trees = on.decor.filter((d) => TREES.includes(d.kind) && d.tag !== 'shrub').map(place);
       for (const q of R.more) for (const p of trees) { const d = apart(p, [q.x, q.z]); if (d > 0.002 && d < DEN.meadow.space - 0.002) bad.push(`${at([q.x, q.z])}: a tree ${d.toFixed(2)} m off`); }
       expect(bad).toEqual([]);
@@ -204,7 +210,7 @@ for (const seed of SEEDS)
       }
       const n = wide.filter((w) => w >= 12).length, low = Math.min(...wide);
       console.log(`DEN seed ${seed}, the level ring: 12 m and more on ${n} of 72 directions; the least ${low} m at ${wide.indexOf(low) * 5}° (0° = +z, 90° = +x); every 15°: ${wide.filter((_, k) => k % 3 === 0).join(' ')}`);
-      for (const [who, p] of [['ronin', [71, 248]], ['sorcerer', [66, 237]], ['berserker', [52.5, 252.5]]] as [string, P2][]) expect(ph.terrain.slopeDeg(...p), `${who}: ${at(p)}`).toBeLessThan(10);
+      for (const [who, p] of [['ronin', [71, 248]], ['sorcerer', [66, 237]], ['berserker', [57, 248]]] as [string, P2][]) expect(ph.terrain.slopeDeg(...p), `${who}: ${at(p)}`).toBeLessThan(10);
       expect(n).toBeGreaterThanOrEqual(54);
       expect(low).toBeGreaterThanOrEqual(9);
     }, T);
@@ -277,6 +283,9 @@ for (const seed of SEEDS)
         }
         if (held) bad.push(`${from}: ${held} ticks, the first ${first}`);
         if (!p.body.grounded || p.body.groundSolid || up(p.pos) > 0.6) bad.push(`${from}: not on the ground after 4 s, ${up(p.pos).toFixed(2)} m up`);
+        // (with no trunk there, one in three would come straight down inside its circle)
+        const out = apart([p.pos.x, p.pos.z], TREE);
+        if (out < DEN.tree.r) bad.push(`${from}: he stands ${out.toFixed(2)} m from its middle, inside the trunk`);
         // (shed by the trunk itself, not carried off by the game's rescue)
         if (p.unstuckReturns !== returns) bad.push(`${from}: the game had to put him back`);
       }

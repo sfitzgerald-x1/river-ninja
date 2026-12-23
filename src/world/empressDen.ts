@@ -50,15 +50,17 @@ export function shapeEmpressDen(H: Heights, g: Grid): Uint8Array {
 
 /** What `clearEditedCells` (relief.ts) does: passed in, so this file reads nothing of the relief's. */
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>) => { decor: number; solids: { id: number }[]; structures: number[] };
-/** The last build's edit (for the tests). */
-export const EMPRESS_DEN_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null } = { cells: 0, cleared: null };
+/** The last build's edit: for the tests, and `moved` for the Empress's woods, which lay their thickets by the ground as it was (each vertex the edit
+ *  changed, its height before and after; journey/empressWoods.ts checks that they match the ground it is given). */
+export const EMPRESS_DEN_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null; moved: { i: number; was: number; now: number }[] } = { cells: 0, cleared: null, moved: [] };
 
 export function applyEmpressDen(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
-  Object.assign(EMPRESS_DEN_LAST, { cells: 0, cleared: null });
+  Object.assign(EMPRESS_DEN_LAST, { cells: 0, cleared: null, moved: [] });
   if (!EMPRESS_DEN_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const changed = shapeEmpressDen(b.terrain.heights, b.terrain);
   EMPRESS_DEN_LAST.cells = changed.reduce((n, v) => n + v, 0);
+  changed.forEach((c, i) => { if (c) EMPRESS_DEN_LAST.moved.push({ i, was: before[i], now: b.terrain.heights[i] }); });
   EMPRESS_DEN_LAST.cleared = clear(b, changed, before);
   return EMPRESS_DEN_LAST.cells;
 }

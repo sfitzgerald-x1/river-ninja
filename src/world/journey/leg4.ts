@@ -648,7 +648,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), LAST of all: no id moves (farBank.ts)
   // (its trees keep off the wood's whether the wood is switched on or not: neither planting depends on the other's switch)
   if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), gatesWood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
-  // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id moves. It keeps off every trunk
+  // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it

@@ -44,8 +44,18 @@ describe("the den's clearing", () => {
       if (Math.hypot(x - D.x, z - D.z) > 22 || x <= D.bank) bad.push(`(${x}, ${z}) is outside the clearing`);
       if (z > D.foot && d > 0) bad.push(`(${x}, ${z}) rises at the cliff's foot`);
     }
-    let steep = 0;
-    for (let x = 52; x <= D.x + 13; x += 0.5) for (let z = D.z - 13; z <= D.z + 13; z += 0.5) if (Math.hypot(x - D.x, z - D.z) <= 13) steep = Math.max(steep, b.slopeDeg(x, z));
+    let [steep, floor, foot, old] = [0, 0, 0, 0];
+    for (let x = 52; x <= D.x + 13; x += 0.5) for (let z = D.z - 13; z <= D.z + 13; z += 0.5) {
+      if (Math.hypot(x - D.x, z - D.z) > 13) continue;
+      steep = Math.max(steep, b.slopeDeg(x, z));
+      const e = Math.abs(b.height(x, z) - D.y);
+      // (from z 256 on nothing may rise: there the old ground may lie a little lower)
+      if (z <= D.foot) floor = Math.max(floor, e);
+      else foot = Math.max(foot, e);
+      old = Math.max(old, Math.abs(a.height(x, z) - D.y));
+    }
+    if (floor > 0.03) bad.push(`the floor is ${floor.toFixed(2)} m off ${D.y}`);
+    if (foot > 0.15) bad.push(`the floor beside the cliff's foot is ${foot.toFixed(2)} m off ${D.y}`);
     if (steep > 10) bad.push(`${steep.toFixed(1)}° inside the clearing`);
     let fresh = 0;
     for (let x = D.x - 28; x <= D.x + 28; x += 0.125)
@@ -70,6 +80,16 @@ describe("the den's clearing", () => {
     if (LAST.cleared?.structures.length) bad.push(`built pieces on it: ${LAST.cleared.structures.join(', ')}`);
     for (const e of on.spawns.enemies) if (Math.hypot(e.pos.x - D.x, e.pos.z - D.z) < 22 && Math.abs(e.pos.y - b.height(e.pos.x, e.pos.z)) > 0.6) bad.push(`an enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)}) is not on the ground`);
     console.log(`DEN seed ${seed}: ${cells} vertices, down ≤ ${down.toFixed(1)}, up ≤ ${up.toFixed(1)}; steepest within 13 m, off the bank, ${steep.toFixed(1)}°; new places to stand over the cliff's foot: ${fresh}; ${gone.length} trees and rocks and ${LAST.cleared?.decor ?? 0} plants gone`);
+    // THE EMPRESS's WOODS lay their thickets one by one, each by those before it: with the clearing on, those that keep off it are the same; and with it
+    // off again, all of them are as if it had never been built (its record belongs to the last level built)
+    const again = build(seed, false);
+    const thickets = (l: Level) => l.zones.filter((q) => q.tag === 'empress woods').map((q) => q.box);
+    const offIt = (l: Level) => thickets(l).filter(({ min: p, max: q }) => Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > 22);
+    expect(offIt(off).length, 'thickets off the clearing').toBeGreaterThan(10);
+    expect(offIt(on), 'thickets off the clearing, with it on').toEqual(offIt(off));
+    expect(thickets(again), 'all thickets, with it off again').toEqual(thickets(off));
+    expect(cells, 'vertices the edit changed').toBeGreaterThan(200);
+    expect(old, 'without the edit it is not level').toBeGreaterThan(1);
     expect(bad.slice(0, 20)).toEqual([]);
   }, 600_000);
 });

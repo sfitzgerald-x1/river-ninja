@@ -9,6 +9,7 @@
 // Every plant draws from numbers of its own, so one more or fewer (a ground edit under it) never shifts the others.
 import { box3, Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
+import { EMPRESS_DEN_LAST } from '../empressDen';
 import { trunkBaseRadius } from '../trunks';
 import { denseCover } from './denseCover';
 import { Parts } from './kit';
@@ -189,15 +190,24 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     const shrub = u[3] < 0.55;
     P.decor('grass', x, z, { scale: lerp(empressOpen(x, z, W.under.near) ? (shrub ? [1.1, 1.6] : [0.8, 1.2]) : shrub ? [2, 3.2] : [1.2, 1.9], u[0]), seed: seedOf(u[1]), yaw: u[2] * Math.PI * 2, tag: shrub ? 'shrub' : 'fern' });
   }
-  // the dense growth (denseCover.ts), piece by piece
+  // the dense growth (denseCover.ts), piece by piece: each box depends on those before it, so where the den's clearing (../empressDen.ts) has moved the
+  // ground they are laid by the ground as it was, or boxes far from it would shift too (lateEdits.test.ts). Without the clearing this is the ground itself
+  const T = ctx.terrain;
+  const moved = EMPRESS_DEN_LAST.moved.every((m) => Math.abs(T.heights[m.i] - m.now) < 0.002) ? EMPRESS_DEN_LAST.moved : [];
+  const ground = moved.length ? (() => { const heights = Array.from(T.heights); for (const m of moved) heights[m.i] = mm(m.was); return empressGround({ ...ctx, terrain: { ...T, heights } }, late); })() : { h, slope };
+  const spots = moved.map((m) => ({ x: T.originX + (m.i % T.cols) * T.cellSize, z: T.originZ + Math.floor(m.i / T.cols) * T.cellSize, y: m.now }));
   for (const a of W.areas) {
     const cover = denseCover({
       ...a,
-      thick: (x, z) => !empressOpen(x, z, W.growth.edge) && h(x, z) < W.top + 3 && toWater(x, z) > W.water && settled(x, z) && toCastle(x, z) > 1 && walls.every((s) => off(s, x, z) > 1),
-      height: (x, z) => (slope(x, z) < W.slope && h(x, z) < W.top ? h(x, z) : Infinity),
+      thick: (x, z) => !empressOpen(x, z, W.growth.edge) && ground.h(x, z) < W.top + 3 && toWater(x, z) > W.water && settled(x, z) && toCastle(x, z) > 1 && walls.every((s) => off(s, x, z) > 1),
+      height: (x, z) => (ground.slope(x, z) < W.slope && ground.h(x, z) < W.top ? ground.h(x, z) : Infinity),
       above: W.growth.above, rise: W.growth.rise, max: W.growth.max, floorMax: W.growth.floorMax,
     });
-    for (const b of cover.boxes) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1), tag: 'empress woods' });
+    for (const b of cover.boxes) {
+      // (a box over moved ground reaches down to it)
+      const y0 = Math.min(b.y0, ...spots.filter((q) => q.x >= b.x0 && q.x <= b.x1 && q.z >= b.z0 && q.z <= b.z1).map((q) => mm(q.y) - 1));
+      P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, y0, b.z0, b.x1, b.y1, b.z1), tag: 'empress woods' });
+    }
   }
   return P.out;
 }

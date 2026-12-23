@@ -1,9 +1,10 @@
 // THE DEN's PLACE beside the Dragon Empress's castle: the round glade at the end of the trail through her woods (empressWoods.ts). One
 // great red maple stands in it, 27 m tall, with a roofed well at its foot; round them the wood is all green, so that its crown is seen
-// from the road before her torii and from where the trail begins. What stood in that sight lane is taken out, and planted again beside it.
+// from the road before her torii and from where the trail begins. The maples in that sight lane are taken out, and a summer one is planted for
+// each elsewhere in the wood, where there is room; boulders in the lane or the trail's way go, and the autumn maples round the glade turn green.
 //
 // The place alone: the guardians, the levelled ground of the clearing and the well's rule come from others. No enemy, no ground change.
-// Applied last of all late pieces, so no id already built moves. OFF by default (`DEN_ON`): the level is then exactly as without it.
+// Applied last of all late pieces, so no id built before it moves (the palace's, built after, do). OFF by default (`DEN_ON`): the level is then exactly as without it.
 // Every plant draws from numbers of its own, so one more or fewer never shifts the others.
 import type { Decor, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
