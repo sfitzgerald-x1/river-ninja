@@ -15,6 +15,7 @@ import { distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld, WallContact } from '../../core/physics';
 import { jumpArc, supportOnCap } from '../shared/kinematics';
 import { MOVE, NINJA } from '../shared/tuning';
+import { tooWet } from '../shared/water';
 
 export const STEER = {
   probeClose: 0.3, // m ahead: the first step (hazard edges, corners)
@@ -272,6 +273,9 @@ export class Steering {
   /** Wanted horizontal velocity (x/z) for this step. */
   /** Ground it may not step onto from where it is (shared/battle.ts closedGround); undefined: none. */
   closed: ((from: Vec3, x: number, z: number) => boolean) | undefined;
+  /** He keeps out of river water deeper than he wades, as every red does out of a 'deepWater' zone: only one who has been in it, or whose way home would have
+   *  led into it (redWater.ts); never while he stands in it. False: rivers are not asked about here. */
+  dry = false;
   wish: Vec3 = { x: 0, y: 0, z: 0 };
   /** Set when the path needs a jump this step (the body applies NINJA.jumpSpeed when grounded). */
   jump = false;
@@ -339,6 +343,7 @@ export class Steering {
       // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
       if (rise < -MOVE.stepHeight * 0.25 && !gSolid && pos.y - steepDescentBottom(phys, x, z, dir, pos.y + JUMP_CLEARANCE) > STEER.maxDrop) return probeResult(false, jump);
       if (hazardAtXYZ(phys, x, gy, z, STEER.hazardMargin, true)) return probeResult(false, jump);
+      if (this.dry && tooWet(phys, x, z, gy + 0.05)) return probeResult(false, jump);
       const step = rise > MOVE.stepHeight;
       if (step && !gSolid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return probeResult(false, jump); // steep terrain = wall
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped

@@ -19,6 +19,7 @@ import { isPlayerActor } from '../shared/player';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
+import { tooDeep } from '../shared/water';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
@@ -27,7 +28,8 @@ import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, sur
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import type { WayPlanner } from '../shared/wayOnFoot';
-import { footPlanner, mayWalk, RouteLook, Trail, WAY, WayHome } from './wayHome';
+import { footPlanner, mayWalk, RouteLook, Trail, WAY, WayHome, wetAhead } from './wayHome';
+import { RED_WATER, standsTooDeep, WayOut, type MayStand } from './redWater';
 import { starFree, starPlace, starWay, type StarBounds, type StarOwed, type StarRoll } from './starRed';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
@@ -416,6 +418,12 @@ export class NinjaActor implements EnemyActor {
   private trail: Trail | null = null;
   /** Makes its planner when it asks for the first time in a way home (tests hand in their own). */
   wayPlanner: (phys: SimContext['physics']) => WayPlanner = footPlanner;
+  /** OUT OF DEEP WATER (redWater.ts, leaveWater); null: it never stood too deep. */
+  private wayOut: WayOut | null = null;
+  /** It has been in deep water, or its way home would have led into it: from then on its steering keeps out of deep rivers (Steering.dry). */
+  private shunsWater = false;
+  /** Where it rested when it was last looked whether that is too deep, and the answer (restsTooDeep). */
+  private readonly restAt = { x: NaN, y: NaN, z: NaN, deep: false };
   private flourish = 0;
   private shoutIn: number | null = null;
   private shoutFlash = 0;
@@ -1378,6 +1386,89 @@ export class NinjaActor implements EnemyActor {
     const goal = this.guardOut < NINJA_AI.guardEdgeHold ? at : this.post;
     if (this.moveTo(ctx, goal, this.guardOut < NINJA_AI.guardEdgeHold ? NINJA.chaseSpeed : NINJA.patrolSpeed, 0.3) !== 'moving') this.wantYaw = yawToward(this.pos, at);
   }
+  /**
+   * TOO DEEP: to the nearest dry place before anything else (the Lead's rule; redWater.ts). True: this step is decided. Asked on every step on which it
+   * has no action (an attack begun, a flinch, a fall, a climb go on) and is not dead or lying in wait. It walks the straight line nearestDry has looked at,
+   * without the steering: that one refuses every step inside a 'deepWater' zone.
+   */
+  private leaveWater(ctx: SimContext): boolean {
+    if (!RED_WATER.on) return false;
+    const deep = this.grounded && standsTooDeep(ctx.physics, this.pos);
+    const had = this.wayOut?.goal ?? null;
+    if (!deep && !had) {
+      if (this.grounded) this.steer.dry = this.shunsWater;
+      if (this.wayOut) this.wayOut.none = false; // (dry: what was found where it stood then says nothing of the next time)
+      return false;
+    }
+    this.steer.dry = false; // (in it, every way out leads through it)
+    if (this.flourish > 0) return false; // (rooted)
+    const o = (this.wayOut ??= new WayOut());
+    // (in the air nothing is judged: it goes on to where it was going)
+    const to = this.grounded ? o.step(ctx, this.pos, deep, this.push !== null, (x, z, fx, fz) => this.mayStand(ctx.physics, x, z, fx, fz), (g) => this.barredAhead(ctx, g)) : had!;
+    if (to === 'none') return false; // (nowhere to go: as if there were no rule)
+    if (to === 'out') {
+      this.outOfWater(ctx);
+      return false;
+    }
+    if (to === 'wait') return true;
+    if (to !== had) {
+      // (its place in the fight is free for a mate)
+      this.releaseTokens();
+      this.clearRoute();
+      this.endFootTry();
+    }
+    if (this.seated) {
+      this.standUp();
+      return true;
+    }
+    this.lastGoal = { ...to };
+    const dx = to.x - this.pos.x, dz = to.z - this.pos.z, d = Math.hypot(dx, dz);
+    if (d < 1e-3 || this.yieldsTo(ctx, to)) return true;
+    const pace = walkerSpeed(ctx, this.pos, this.aware === 'alert' || this.aware === 'searching' ? NINJA.chaseSpeed : NINJA.investigateSpeed);
+    const v = Math.min(pace, Math.sqrt(2 * NINJA.accel * d), d / ctx.dt); // (to the very place: a hand's breadth before it, it may still be too deep)
+    this.steer.wish = { x: (dx / d) * v, y: 0, z: (dz / d) * v };
+    this.wantYaw = yawOf({ x: dx, y: 0, z: dz });
+    return true;
+  }
+  /** nearestDry's `may`: what it may not leave. The edge of an unwon battle, and its guard box: from outside it may come in. */
+  private mayStand(phys: SimContext['physics'], x: number, z: number, fromX: number, fromZ: number): ReturnType<MayStand> {
+    const closed = this.steer.closed;
+    if (closed?.({ x: fromX, y: this.pos.y, z: fromZ }, x, z)) return 'blocked';
+    if (this.guardBox !== null && !insideBox({ x, y: 0, z }, this.guardBox)) return 'outside';
+    return closed && wrongSide(phys, this, x, z) ? 'outside' : 'inside';
+  }
+  /** Its next bit of way, looked at on every step (nearestDry has looked at the line from where it stood THEN): a kill volume, a current it is not in, ground
+   *  it may not step onto. */
+  private barredAhead(ctx: SimContext, to: Vec3): boolean {
+    const phys = ctx.physics, p = this.pos, k = Math.min(1, STEER.probeClose / (distXZ(p, to) || 1));
+    const x = p.x + (to.x - p.x) * k, z = p.z + (to.z - p.z) * k;
+    const leg = this.mayStand(phys, x, z, p.x, p.z);
+    if (leg === 'blocked' || (leg === 'outside' && this.mayStand(phys, p.x, p.z, p.x, p.z) === 'inside')) return true;
+    const ahead = bodyBox({ pos: { x, y: phys.groundHeight(x, z, p.y + MOVE.stepHeight).y, z }, radius: R, height: H });
+    const here = this.bounds();
+    return phys.inZone(ahead, 'killVolume') || phys.zonesAt(ahead, 'deepWater').some((q) => !boxesOverlap(q.box, here));
+  }
+  /** Out of it: it goes on with what it was doing. From here its old ways are none: the walks begin anew, and one that stood at its post goes back there. */
+  private outOfWater(ctx: SimContext): void {
+    this.shunsWater = this.steer.dry = true;
+    this.steer.resetEpisode();
+    this.travelGoal = null;
+    this.wayHome?.anew();
+    const p = this.post;
+    if (this.aware === 'unaware' && !this.patrolRoute && distXZ(this.pos, p) > 0.3 && !tooDeep(ctx.physics, p.x, p.y + 0.05, p.z)) this.returning = true;
+  }
+  /** At rest, but in water too deep for it, with a way out not yet found to be none: it must not sleep there. Looked at once for each place it rests at. */
+  private restsTooDeep(): boolean {
+    const c = this.squad?.lastContext as SimContext | null | undefined, p = this.pos, r = this.restAt;
+    if (!RED_WATER.on || this.lurking || !c) return false;
+    if (r.x !== p.x || r.y !== p.y || r.z !== p.z) {
+      r.x = p.x;
+      r.y = p.y;
+      r.z = p.z;
+      r.deep = standsTooDeep(c.physics, p);
+    }
+    return r.deep && !this.wayOut?.none;
+  }
   private step(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
     this.settleTurn(ctx);
@@ -1482,6 +1573,7 @@ export class NinjaActor implements EnemyActor {
       this.payStar(ctx, this.starOwed);
     }
     if (this.action !== 'none') this.runAction(ctx);
+    else if (this.leaveWater(ctx)) this.role = 'return'; // (too deep: before anything else)
     else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
     else if (this.flourish > 0) {
       this.role = 'none';
@@ -1879,6 +1971,7 @@ export class NinjaActor implements EnemyActor {
     if (this.lurking && this.found) return false;
     // E-SLEEP.5: a fresh body of its group it has not yet seen lies within its discovery range: it is about to act
     if (this.unseenBodyNear(this.squad?.lastContext ?? null)) return false;
+    if (this.restsTooDeep()) return false;
     return true;
   }
   private neverSleeps = false;
@@ -2359,6 +2452,14 @@ export class NinjaActor implements EnemyActor {
       this.role = w.phase === 'wait' ? 'guard' : 'return';
       if (w.phase === 'wait' && !this.patrolRoute) this.wantYaw = this.postYaw;
       return null; // (no steering request: it stands)
+    }
+    // pushed aside: the rest of his leg was looked at from another place (rounding something he is off it by his own will, and looks when he is past it)
+    if (RED_WATER.on && this.grounded && !this.steer.following && w.aside(this.pos, goal) && wetAhead(phys, this.pos, goal)) {
+      this.shunsWater = this.steer.dry = true;
+      w.failed(ctx.time);
+      this.steer.resetEpisode();
+      this.travelGoal = null;
+      return null;
     }
     const r = this.travel(ctx, goal, NINJA.patrolSpeed, w.atLast() ? arrive : WAY.arrive, NINJA_AI.returnCap, true);
     if (r === 'arrived') {

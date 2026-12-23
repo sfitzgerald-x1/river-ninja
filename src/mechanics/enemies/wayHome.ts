@@ -4,9 +4,10 @@
 // Nothing in here runs, and but for the trail's one buffer nothing is allocated, for a red who was never stuck.
 import type { Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, type Solid } from '../../core/contract';
 import { GRID, GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { MOVE } from '../shared/tuning';
+import { tooWet, WADES } from '../shared/water';
 import { newWayAsker, wayOnFoot, type WayAsker, type WayPlanner } from '../shared/wayOnFoot';
 import { groundTopY, hazardAt } from './steer';
 
@@ -22,7 +23,8 @@ export const WAY = {
   lookAgain: 0.5, // s until he looks again whether the next point of his path is open
   shoved: 0.5, // m from where he asked: the answer is none for where he is now (nearer, only its first leg is looked at again)
   arrive: 0.35, // m: a point on the way is reached (his post by its own, narrower, measure)
-  wade: 0.9, // m of water on the way at most (battle.ts calls deeper water deep)
+  wade: WADES, // m of water on the way at most (shared/water.ts)
+  aside: 0.1, // m off the line of his leg: the rest of it is looked at again for deep water (wetAhead)
   crumbs: 24, // points of his path kept at most
   crumbEvery: 2, // m between them
   leave: 2, // m from his post: from here on he is away from it
@@ -156,6 +158,19 @@ export class RouteLook {
     return true;
   }
 }
+const FLOOR: { y: number; solid: Solid | null } = { y: 0, solid: null };
+/** Does the straight line from `from` (feet) to `to` lead him into a river deeper than he wades? Looked at every WAY.probe over the floor HE would walk on, step
+ *  for step from his feet (RouteLook takes the height between the leg's two ends for the floor). Allocates nothing. */
+export function wetAhead(phys: PhysicsWorld, from: Vec3, to: Vec3): boolean {
+  const n = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / WAY.probe));
+  let y = from.y;
+  for (let i = 1; i <= n; i++) {
+    const x = from.x + ((to.x - from.x) * i) / n, z = from.z + ((to.z - from.z) * i) / n;
+    y = phys.groundHeight(x, z, y + MOVE.stepHeight + 0.05, FLOOR).y;
+    if (tooWet(phys, x, z, y + 0.05)) return true;
+  }
+  return false;
+}
 /** What WayHome needs of it. */
 export type Look = Pick<RouteLook, 'run'>;
 
@@ -178,6 +193,8 @@ export class WayHome {
   /** The trail's length when he last looked whether its last point can be reached, and when that was. */
   private looked = -1;
   private lookedAt = -Infinity;
+  /** The line of the leg he walks: where it began, and the point it leads to (x, z). */
+  private readonly leg = { x: NaN, z: NaN, toX: NaN, toZ: NaN };
 
   constructor(
     private readonly planner: WayPlanner,
@@ -220,6 +237,28 @@ export class WayHome {
   }
   private goal(): Vec3 | null {
     return this.phase === 'walk' ? this.route[this.i] : this.phase === 'back' ? this.trail!.last() : null;
+  }
+  /** Is he off the line of his leg to `goal` (step's answer): shoved, or begun beside its first point? Then the line runs from here from now on, and what
+   *  lies on it has not been looked at. */
+  aside(pos: Vec3, goal: Vec3): boolean {
+    const l = this.leg;
+    if (l.toX !== goal.x || l.toZ !== goal.z) {
+      const a = this.phase === 'walk' && this.i > 0 ? this.route[this.i - 1] : pos;
+      l.x = a.x;
+      l.z = a.z;
+      l.toX = goal.x;
+      l.toZ = goal.z;
+    }
+    const dx = l.toX - l.x, dz = l.toZ - l.z;
+    if (Math.abs((pos.x - l.x) * dz - (pos.z - l.z) * dx) <= WAY.aside * Math.hypot(dx, dz)) return false;
+    l.x = pos.x;
+    l.z = pos.z;
+    return true;
+  }
+  /** Carried off his way altogether (out of a river he was pushed into): the way he was on is none from here, he asks anew. One who waits waits on. */
+  anew(): void {
+    this.drop();
+    if (this.phase !== 'wait') this.phase = 'ask';
   }
   /** Is the point he walks to now the end of the way? */
   atLast(): boolean {
