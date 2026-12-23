@@ -7,7 +7,7 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, box3, boxCenter, clamp, distXZ, type Vec3 } from '../../core/math';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { keepsToEdge, onGround, setBattleWon, standsBy } from '../shared/battle';
+import { battleProblems, keepsToEdge, onGround, setBattleWon, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { inPicture } from '../shared/perception';
@@ -606,5 +606,16 @@ describe('g. it rises, and strikes for the first time, in his view', () => {
     }
     line('g', `${name}: its post out of his view ${behind} of 4 times`);
     expect(behind).toBeGreaterThan(0);
+  });
+
+  it('the level check lets a phantom into a battle, and refuses an unseen white in standBy when up is set', () => {
+    const mk = (spawns: EnemySpawn[], b: Battle[]): Level => ({ ...flatLevel(), battles: b, spawns: { ...flatLevel().spawns, enemies: spawns } });
+    expect(battleProblems(mk([white(9001, 0, 8), white(9002, 4, 8, true)], battle({ ground: [GROUND], up: { max: 1 } })))).toEqual([]);
+    const bad = battleProblems(mk([white(9001, 0, 8), white(9002, 4, 8, true)], battle({ ground: [GROUND], up: { max: 1 }, standBy: [{ id: 9002, fallen: 1 }] })));
+    expect(bad).toHaveLength(1);
+    expect(bad[0]).toMatch(/standBy 9002.*unseen.*up/);
+    // without unseen (visible guard standing by), or without up, standBy is allowed
+    expect(battleProblems(mk([white(9001, 0, 8), guard(9002, 4, 8)], battle({ ground: [GROUND], up: { max: 1 }, standBy: [{ id: 9002, fallen: 1 }] })))).toEqual([]);
+    expect(battleProblems(mk([white(9001, 0, 8), white(9002, 4, 8, true)], battle({ ground: [GROUND], standBy: [{ id: 9002, fallen: 1 }] })))).toEqual([]);
   });
 });
