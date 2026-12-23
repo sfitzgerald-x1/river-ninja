@@ -433,13 +433,13 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
     if (this.health.hp >= this.health.max) this.starsTaken = 0; // (whole again: a new fight)
     const left = LIEUTENANT.stars.most - this.starsTaken;
-    if (left <= 1e-9 && this.alive()) return this.turnsStar(hit, ctx, p);
+    if (left <= 1e-9 && this.alive()) return this.overLimit(hit, ctx, p);
     const r = this.takeHit(hit.damage > left ? { ...hit, damage: left } : hit, ctx);
     if (r.applied) this.starsTaken += r.damage;
     return r;
   }
   /** A star over his limit: it glances off his guard, which is up toward the thrower from now on as after any other. */
-  private turnsStar(hit: HitInfo, ctx: SimContext, p: Actor): HitResultEx {
+  private overLimit(hit: HitInfo, ctx: SimContext, p: Actor): HitResultEx {
     const at = (hit as MechanicsHitInfo).thrownFrom ?? { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z };
     const star: StarThrow = { from: { ...at }, fromYaw: yawToward(this.pos, at), near: Math.hypot(distXZ(at, this.pos), at.y - this.pos.y - 1) <= STAR.near, landed: false, hit: hit as MechanicsHitInfo };
     this.evadeStar(ctx, star);

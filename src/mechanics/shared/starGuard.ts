@@ -102,6 +102,7 @@ function starThrow(ctx: SimContext, him: Actor, hit: MechanicsHitInfo, landed: b
 export function evadesStar(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): StarKind | null {
   const g = him.starGuard;
   if (!isHisStar(ctx, hit) || !him.alive()) return null;
+  if (him.turnsStar?.(ctx, starThrow(ctx, him, hit, false))) return 'guard'; // (no evasion: it begins no 3 s and counts none)
   if (!onStarGuard(g, ctx.time)) {
     g.extra = false; // (the first star, it lands: if he rises from it, one more may)
     return null;
