@@ -11063,22 +11063,26 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
   /** a leg's own limit where it differs */
-  legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
+  // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
+  legs: { 2: { solids: 1600 }, 3: { solids: 1600 } } as Record<number, { solids?: number }>,
   // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
   // crowding in one spot is what costs during play. Need more? Bring a load measurement)
-  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
+  // (RAISED AGAIN 2026-12-23, the captain on Performance's proposal, for the summer woods and the village: decor 34,000, was 30,000; solids 5,200, was 4,200)
+  map: { decor: 34000, canes: 6000, solids: 5200, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
-   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
-   * thousand gates: 3,736 and 9,629), not the point where it breaks. Need more? Bring the performance worker a timing.
+   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed
+   * (the thousand gates: 3,736 and 9,629). Need more? Bring the performance worker a timing.
    */
   near: [
-    { r: 60, decor: 4000 },
-    // (10,250 until leg 3's fork lands, then 10,000 again — performance and the captain, 2026-12-22: the Empress's woods and the far bank meet at
-    // the thousand gates, and the fork's paths take about 300 pieces away there. The fork's own pull request puts it back)
-    { r: 140, decor: 10250 },
+    // 7,000 within 60 m, was 4,000 (Performance, 2026-12-23, measured in the summer maze at (-23, 31), sprinting): 8,407 plants cost
+    // 0.3 to 0.5 ms a frame more than 4,235. The triangles set the limit: the view passes 5 M at about 7,300.
+    { r: 60, decor: 7000 },
+    // (12,000 within 140 m, was 10,250 — the captain on Performance's proposal, 2026-12-23. It replaces the 10,250 that was to go back to
+    // 10,000 with leg 3's fork)
+    { r: 140, decor: 12000 },
   ],
 } as const;
 
