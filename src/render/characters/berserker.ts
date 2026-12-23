@@ -24,6 +24,18 @@ function crown(b: Brush) {
         0.002 + 0.035 * sin(t * PI) ** 0.73, 0.013]);
     }
     b.loft(paper, eye, 7, 0, [0, 1, 0]);
+    // The rush opens a second hot rim and paper core around the normal eye.
+    // Both fold back into the hood on the spare string pivot, no extra draw.
+    b.joint = 'topString';
+    b.loft(blaze, [
+      [s * 0.023, -0.06, 0.413, 0.005], [s * 0.139, -0.031, 0.394, 0.09, 0.034],
+      [s * 0.245, 0.02, 0.298, 0.055, 0.04], [s * 0.397, 0.088, 0.201, 0.001],
+    ], 6, 0, [0, 1, 0]);
+    b.loft(paper, [
+      [s * 0.032, -0.068, 0.446, 0.004], [s * 0.158, -0.025, 0.42, 0.05, 0.027],
+      [s * 0.254, 0.03, 0.329, 0.03, 0.021], [s * 0.322, 0.056, 0.259, 0.001],
+    ], 6, 0, [0, 1, 0]);
+    b.joint = 'hood';
   }
   // Broad folded headband with one edge drawn diagonally across the brow.
   for (let i = 0; i < 2; i++) {

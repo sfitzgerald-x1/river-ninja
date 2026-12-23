@@ -29,6 +29,7 @@ import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
+import { AUTO, inPicture, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
 import { hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
 import { isCuttable, Shuriken } from './shuriken';
 
@@ -52,7 +53,7 @@ const LOCKED_KEYS: ReadonlyArray<readonly [string, AbilityId]> = [
 export const CUE_SLIDE = 'slideAttack' as ControlCue;
 /** A base special move riding the swipe machinery (wedge, whiff cost, progress, footwork). */
 export type SpecialMove = 'sprint' | 'slide' | 'heavy' | 'launcher' | Directional;
-/** V2 directional lights (STROKES): the stick at the press against the attack bearing. */
+/** V2 directional lights (STROKES): the stick at the press against the attack bearing (lock, else target, else camera). */
 export type Directional = 'thrust' | 'back' | 'wide';
 const isDirectional = (m: SpecialMove | undefined): m is Directional => m === 'thrust' || m === 'back' || m === 'wide';
 /** Lights that still chain like a combo step (the thrust is step 1, a wide arc any step). */
@@ -141,6 +142,18 @@ const WATER_EDGE = 0.1;
 const STEP_CATCHUP = 0.1;
 /** The cap on an attack-driven speed over water the body is not already skimming / swimming (below MOVE.skimMinSpeed). */
 const SHALLOW_SPEED = MOVE.skimMinSpeed * 0.8;
+/** AUTO TARGET: what each attack's picks must know of it (its blade and its step toward the target). The dodge counter is
+ *  the first light with its own dash (swipeAim); the wide arc's step goes to the stick (startDirectional). */
+const BLOW = {
+  light: COMBAT.swipes.map((s, i): Blow => ({ radius: s.radius, halfHeight: s.halfHeight, lunge: COMBAT.swipeLungeMax[i], skip: COMBAT.stepSkipGap })),
+  air: { radius: COMBAT.airSwipe.radius, halfHeight: COMBAT.airSwipe.halfHeight, lunge: 0, skip: 0 } as Blow,
+  heavy: { radius: STROKES.heavy.radius, halfHeight: STROKES.heavy.halfHeight, lunge: STROKES.heavy.lungeMax, skip: COMBAT.stepSkipGap } as Blow,
+  launcher: { radius: STROKES.launcher.radius, halfHeight: STROKES.launcher.halfHeight, lunge: STROKES.launcher.lungeMax, skip: COMBAT.stepSkipGap } as Blow,
+  sprint: { radius: COMBAT.sprintAttack.radius, halfHeight: COMBAT.sprintAttack.halfHeight, lunge: COMBAT.sprintAttack.travel, skip: 0 } as Blow,
+  thrust: { radius: STROKES.thrust.reach, halfHeight: STROKES.thrust.halfHeight, lunge: STROKES.thrust.lungeMax, skip: 0 } as Blow,
+  back: { radius: STROKES.backSlash.radius, halfHeight: STROKES.backSlash.halfHeight, lunge: 0, skip: 0 } as Blow, // (it cuts before it hops)
+  wide: { radius: STROKES.wideArc.radius, halfHeight: STROKES.wideArc.halfHeight, lunge: STROKES.wideArc.sidestep, skip: 0 } as Blow,
+};
 /** A lock without a clear throw line for longer than this (s) yields the THROW to the auto pick (review S3). */
 const LOCK_THROW_YIELD = 0.5;
 
@@ -168,6 +181,8 @@ interface SwipeAction {
   t: number;
   first: boolean;
   yaw: number;
+  /** AUTO TARGET: the body turns from this yaw to `yaw` within the start-up (seen, not cut); absent = it snaps. */
+  turnFrom?: number;
   /** Full lunge speed of this combo step (ground swipes; 0 for air swipes). */
   step: number;
   /** The lunge is still being forced (ground swipes, until the end of the active frames, a ledge or leaving the ground). */
@@ -510,7 +525,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private jumpPressT = Infinity;
   private airSwipes = 0;
   // shurikens
-  private ammo: number = COMBAT.shurikenMax;
+  private shurikenMax: number = COMBAT.shurikenMax;
+  private ammo: number = this.shurikenMax;
   private regenT = 0;
   private throwCd = 0;
   /**
@@ -588,6 +604,8 @@ export class PlayerCombat implements PlayerCombatModule {
    *  once. An enemy that comes back when the world goes back to the last save is taken out again (`forgetKills`): its
    *  next kill pays again. What counts for the run (score, kill-earned hearts) is the game's own unique count. */
   private readonly killed = new Set<number>();
+  /** AUTO TARGET: whom the last sword attack went at (a running combo stays on him). */
+  private comboTarget: Actor | null = null;
   /** A10 OPENERS: targets whose current finishable state one of HIS openers opened (id → when, and its window's end). */
   private readonly openedBy = new Map<number, { at: number; until: number }>();
   /** When the last PROTECTED finisher began (REWARD.finisher.protectGap). */
@@ -685,7 +703,7 @@ export class PlayerCombat implements PlayerCombatModule {
     return {
       affordances: this.cues,
       shuriken: this.ammo,
-      shurikenMax: COMBAT.shurikenMax,
+      shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
       prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
@@ -710,9 +728,19 @@ export class PlayerCombat implements PlayerCombatModule {
     return this.ab.list();
   }
   refill(): void {
-    this.ammo = COMBAT.shurikenMax;
+    this.ammo = this.shurikenMax;
     this.ab.refill();
     this.lastHp = NaN; // (A10: a restore / resume sets HP — that step's change is not damage)
+  }
+  /** How many shurikens he can carry from now on (the hidden finds). `gained`: he has just found one, so the hand grows by what the
+   *  maximum grew; the ones he had thrown are not refilled. Otherwise his hand is full (a spawn, a resume). It outlives a
+   *  death, a respawn and a refill: only the next call changes it. */
+  setShurikenMax(max: number, gained: boolean): void {
+    const old = this.shurikenMax;
+    this.shurikenMax = Math.max(0, Math.floor(max));
+    if (gained) this.ammo = Math.min(this.shurikenMax, this.ammo + Math.max(0, this.shurikenMax - old));
+    else this.ammo = this.throwing && !this.throwing.released ? Math.max(0, this.shurikenMax - 1) : this.shurikenMax;
+    if (this.ammo >= this.shurikenMax) this.regenT = 0;
   }
 
   interrupt(reason: InterruptReason): void {
@@ -763,14 +791,14 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastIndex = null;
     this.assassin = null;
     this.drive = null;
-    if (this.throwing && !this.throwing.released) this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1); // never left the hand
+    if (this.throwing && !this.throwing.released) this.ammo = Math.min(this.shurikenMax, this.ammo + 1); // never left the hand
     this.throwing = null;
     if (reason === 'dead' || reason === 'respawn') {
       this.lock.drop();
       this.airSwipes = 0;
       if (reason === 'respawn') this.lastHp = NaN; // (A10: the respawn's HP reset is not damage; the death ended the streak)
       if (reason === 'respawn') {
-        this.ammo = COMBAT.shurikenMax;
+        this.ammo = this.shurikenMax;
         this.regenT = 0;
       }
     }
@@ -847,7 +875,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (!t || t.view().anim !== 'knockdown') this.downedBonused.delete(tid);
       }
     }
-    if (this.ammo < COMBAT.shurikenMax) {
+    if (this.ammo < this.shurikenMax) {
       this.regenT += dt;
       if (this.regenT >= COMBAT.shurikenRegen - EPS) {
         this.ammo++;
@@ -1050,7 +1078,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const nb = COMBAT.swipes[nextIdx];
     const mt = free ? this.swipeAim(ctx, self, motor, nextIdx, 'normal', nb.startup + nb.active).target : null;
     // (and in sight NOW: a lock kept through its loss-of-sight grace does not advertise a swing at a hidden body)
-    const strikable = !!mt && mt.bounds().max.y >= me.y - hh && mt.bounds().min.y <= me.y + hh && ctx.physics.lineOfSight(me, chestOf(mt));
+    const strikable = !!mt && mt.bounds().max.y >= me.y - hh && mt.bounds().min.y <= me.y + hh && this.inSight(ctx, me, mt, chestOf(mt));
     let fight = false;
     let throwable = false;
     let telegraph = false;
@@ -1068,7 +1096,7 @@ export class PlayerCombat implements PlayerCombatModule {
       const d3 = Math.hypot(dx, c.y - me.y, dz);
       const tel = o.view().telegraph;
       if (d3 > Math.max(COMBAT.lockRange, 25, tel ? TELEGRAPH_REACH[tel] : 0)) continue;
-      const seen = ctx.physics.lineOfSight(me, c);
+      const seen = this.inSight(ctx, me, o, c);
       if (!seen) continue;
       // charge: an ALERT hostile close, in sight and at the player's level (one a spin could actually meet)
       if (h <= 6 && Math.abs(c.y - me.y) <= COMBAT.spin.halfHeight + 0.9 && o.awareness() === 'alert') fight = true;
@@ -1089,12 +1117,12 @@ export class PlayerCombat implements PlayerCombatModule {
       } else {
         // the heavy is taught from the first encounter: an armoured (or committed-wind-up) soft / locked target within
         // HEAVY_CUE_RANGE, before the player has ever pressed it
-        const ht = this.lockLive(ctx) ?? this.softPick(ctx, self, this.wantDir(ctx), HEAVY_CUE_RANGE);
+        const ht = this.lockLive(ctx) ?? this.softPick(ctx, self, this.wantDir(ctx), BLOW.heavy, HEAVY_CUE_RANGE);
         if (ht && Math.hypot(ht.pos.x - motor.pos.x, ht.pos.z - motor.pos.z) <= HEAVY_CUE_RANGE && (armouredOf(ht) || ht.view().telegraphCommitted)) out.push(CUE_HEAVY);
       }
     }
     if (!a && canSlideAttack(motor) && !this.slideCutUsed) out.push(CUE_SLIDE);
-    else if (!a && canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, motor)) out.push(CUE_SPRINT);
+    else if (!a && canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, self, motor)) out.push(CUE_SPRINT);
     if (a?.kind === 'windup' || (fight && canStartAttack(motor) && !a)) out.push('charge');
     // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
     const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
@@ -1562,7 +1590,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.chargeArmed = false;
       // an assassination cancels a throw still in the hand: no shuriken leaves during the silent kill, ammo refunded
       if (this.throwing && !this.throwing.released) {
-        this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1);
+        this.ammo = Math.min(this.shurikenMax, this.ammo + 1);
         this.throwing = null;
       }
       if (kind === 'behind') {
@@ -1601,7 +1629,7 @@ export class PlayerCombat implements PlayerCombatModule {
         this.startSpecial(ctx, self, motor, 'slide');
         return;
       }
-      if (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, motor)) {
+      if (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, self, motor)) {
         this.buffer = 0;
         this.startSpecial(ctx, self, motor, 'sprint');
         return;
@@ -1715,9 +1743,9 @@ export class PlayerCombat implements PlayerCombatModule {
     return this.lastIndex + 1;
   }
 
-  /** Horizontal direction the player wants to attack in: move input if held, else the camera's forward. */
-  /** THE BEARING (plan §11.10a): with no lock, every attack goes where the camera LOOKS (`input.cameraYaw` at the
-   *  press) — never the move input (the body's facing need not follow the camera, e.g. steering movement). */
+  /** THE BEARING (plan §11.10a) of an attack with no lock and NOBODY IN REACH: where the camera LOOKS (`input.cameraYaw`
+   *  at the press) — never the move input. With an enemy in reach a sword attack goes at the closest one, wherever the
+   *  camera looks (AUTO TARGET, `autoPick`). The charge spin, the slide cut and the drop attack keep their own aim. */
   private wantDir(ctx: SimContext): Vec3 {
     return forwardFromYaw(ctx.input.cameraYaw);
   }
@@ -1728,17 +1756,23 @@ export class PlayerCombat implements PlayerCombatModule {
    * lunges at it only within its lunge range (else a free step toward it); soft targeting (and the riposte's own pick)
    * only when unlocked. startSwipe, the attack cue and the cutArrow projection all resolve through here.
    */
-  private swipeAim(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, rhythm: SwipeRhythm, lungeTime: number, capOverride?: number): { target: Actor | null; yaw: number } {
+  private swipeAim(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, rhythm: SwipeRhythm, lungeTime: number, stroke?: Blow): { target: Actor | null; yaw: number } {
     const lt = this.lockLive(ctx);
     // an unseen lock: face where it was last seen, a free step (never a lunge at where it really is)
     if (lt && this.lockUnseen && this.lockSeen) return { target: null, yaw: yawToward(motor.pos, this.lockSeen) };
     if (lt) {
       const need = surfaceGap(self, lt) - COMBAT.strikeDistance;
-      const cap = capOverride ?? (rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeLungeMax[Math.min(index, 2)]);
+      const cap = stroke?.lunge ?? (rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeLungeMax[Math.min(index, 2)]);
       return { target: need <= cap + EPS ? lt : null, yaw: yawToward(motor.pos, lt.pos) };
     }
     const want = this.wantDir(ctx);
-    const target = rhythm === 'riposte' ? (this.riposteTarget(ctx, self) ?? this.softPick(ctx, self, want)) : this.softPick(ctx, self, want);
+    // AUTO TARGET: the closest one this very blow can reach; else, as before, the best inside the cone round the look (under the same rules)
+    const air = !motor.grounded && motor.mode !== 'swim';
+    let blow = stroke ?? (air ? BLOW.air : BLOW.light[Math.min(index, 2)]);
+    // (the dodge counter dashes; pressed in the air it does not, and its blade is still the first light's)
+    if (rhythm === 'riposte') blow = air ? { ...blow, halfHeight: BLOW.light[0].halfHeight } : { ...blow, lunge: DEPTH.riposteStep * lungeTime };
+    const auto = this.autoPick(ctx, self, blow);
+    const target = auto ?? (rhythm === 'riposte' ? (this.riposteTarget(ctx, self, blow) ?? this.softPick(ctx, self, want, blow)) : this.softPick(ctx, self, want, blow));
     return { target, yaw: target ? yawToward(motor.pos, target.pos) : yawOf(want) };
   }
 
@@ -1967,10 +2001,41 @@ export class PlayerCombat implements PlayerCombatModule {
     return releaseLed;
   }
 
-  /** The soft target (shared pickSoftTarget) — never an UNTARGETABLE one (a phased-out phantom): ranked over the
-   *  targetable actors only (filtered before the ranking; a reused context, only when one is excluded). */
-  private softPick(ctx: SimContext, self: Actor, dir: Vec3, range?: number): Actor | null {
-    return pickSoftTarget(targetables.of(ctx), self, dir, range);
+  /** AUTO TARGET: the closest enemy `blow` can hit after its step, all round him; a running combo keeps its target. Two
+   *  equally close: the stick decides, else the look. */
+  private autoPick(ctx: SimContext, self: Actor, blow: Blow): Actor | null {
+    const mv = ctx.input.move;
+    const pref = Math.hypot(mv.x, mv.y) >= STROKES.dirDeflection - EPS ? yawOf(moveDirWorld(ctx.input)) : ctx.input.cameraYaw;
+    return pickAutoTarget(ctx, self, blow, pref, this.comboKeep());
+  }
+  /** The target of the running combo: the picks keep him, and allow him more height (AUTO.heightNear). */
+  private comboKeep(): Actor | null {
+    const running = this.action?.kind === 'swipe' || (this.lastIndex !== null && this.sinceSwipe <= COMBAT.comboReset + EPS);
+    return running ? this.comboTarget : null;
+  }
+  /** …and outside the cone round the look in which attacks have always turned to an enemy. */
+  private wide(ctx: SimContext, motor: MotorView, t: Actor | null): boolean {
+    return !!t && offYaw(motor.pos, t.pos, ctx.input.cameraYaw) > COMBAT.softHalfAngle + EPS;
+  }
+  /** A sword attack starts at `t`: remember him for the combo; a wide turn is played out in the start-up; and one at an
+   *  enemy outside the picture or behind the look is told to the camera (`attackTurn`; never with a lock). */
+  private aimed(ctx: SimContext, motor: MotorView, t: Actor | null): { turnFrom?: number } {
+    this.comboTarget = t;
+    if (!t || this.lockLive(ctx) || !AUTO.on) return {};
+    // (behind him he may still be in the picture — between him and the camera: more than a quarter turn off the look counts)
+    if (!inPicture(ctx.input, chestOf(t)) || offYaw(motor.pos, t.pos, ctx.input.cameraYaw) > Math.PI / 2) ctx.events.emit('attackTurn' as never, { targetId: t.id, pos: { ...t.pos } } as never);
+    return this.wide(ctx, motor, t) && (motor.mode === 'ground' || motor.mode === 'air' || motor.mode === 'dodge') ? { turnFrom: motor.yaw } : {};
+  }
+
+  /** The soft target of an attack: the old cone under the rules of AUTO TARGET (mayTurnTo). AUTO off: the
+   *  shared pickSoftTarget as it was — never an UNTARGETABLE one (a phased-out phantom): ranked over the targetable
+   *  actors only (filtered before the ranking; a reused context, only when one is excluded). */
+  private softPick(ctx: SimContext, self: Actor, dir: Vec3, blow: Blow, range?: number): Actor | null {
+    return AUTO.on ? pickConeTarget(ctx, self, dir, blow, this.comboKeep(), range) : pickSoftTarget(targetables.of(ctx), self, dir, range);
+  }
+  /** A sight line of the cues: with AUTO on it shares the picks' memory of this step (the same answer, asked once). */
+  private inSight(ctx: SimContext, from: Vec3, a: Actor, chest: Vec3): boolean {
+    return AUTO.on ? sees(ctx, from, a, chest) : ctx.physics.lineOfSight(from, chest);
   }
 
   /** The lock target if it is alive and in the world. */
@@ -2008,7 +2073,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const step = lungeTime > 0 ? stepDist / lungeTime : 0;
     const stepFrac = rhythm === 'riposte' ? DEPTH.stepFrac.riposte : DEPTH.stepFrac.swipe[index];
     this.action = {
-      kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air && stepDist > 0, stepDist, stepT: stepFrac * lungeTime, loose: air, done: 0,
+      kind: 'swipe', spec, index, air, t: 0, first: true, yaw, ...this.aimed(ctx, motor, target), step, driving: !air && stepDist > 0, stepDist, stepT: stepFrac * lungeTime, loose: air, done: 0,
       target, struck: false, once: new HitOnce(), pogo: false, rhythm, startT: this.clock, connected: false, whiffed: false,
       baseTotal: swipeTotal(spec), activeDone: false,
     };
@@ -2058,24 +2123,27 @@ export class PlayerCombat implements PlayerCombatModule {
     const halfHeight = move === 'sprint' ? COMBAT.sprintAttack.halfHeight : COMBAT.slideAttack.yMax / 2;
     const knockback = move === 'sprint' && Number.isFinite(DEPTH.sprintKnockback) ? DEPTH.sprintKnockback : S.knockback;
     const spec: SwipeSpec = { startup: S.startup, active: S.active, recovery: S.recovery, radius: S.radius, arcDeg: S.arcDeg, halfHeight, tiltDeg: 0, damage: S.damage, poise: S.poise, knockback, heavy: false };
-    // the SPRINT attack: along the CAMERA bearing (or the lock), whatever the run's direction (specialOffBearing refuses
-    // far-off ones); the SLIDE attack strikes ALONG THE SLIDE (V2.2 B2): its travel direction, never the camera or a
+    // the SPRINT attack: along the CAMERA bearing (or the lock, or at the closest enemy ahead of the run), whatever the
+    // run's direction (specialOffBearing refuses far-off ones); the SLIDE attack strikes ALONG THE SLIDE (V2.2 B2): its travel direction, never the camera or a
     // lock — it hits what the body sweeps through (soft targeting assists inside softHalfAngle of that direction)
     const lt0 = this.lockLive(ctx);
     const slideYaw = Math.hypot(motor.vel.x, motor.vel.z) > 0.5 ? yawOf(motor.vel) : motor.yaw;
-    const yaw = move === 'slide' ? slideYaw : lt0 ? yawToward(motor.pos, this.lockAimPos(lt0)) : ctx.input.cameraYaw;
+    // (AUTO TARGET: the sprint attack turns to the closest one beside the look, if he is ahead of the run)
+    const side = move === 'sprint' && !lt0 ? this.autoPick(ctx, self, BLOW.sprint) : null;
+    const beside = side && this.wide(ctx, motor, side) && offYaw(motor.pos, side.pos, yawOf(motor.vel)) <= (DEPTH.specialRefuseDeg * Math.PI) / 180 + EPS ? side : null;
+    const yaw = move === 'slide' ? slideYaw : lt0 ? yawToward(motor.pos, this.lockAimPos(lt0)) : beside ? yawToward(motor.pos, beside.pos) : ctx.input.cameraYaw;
     const heading = forwardFromYaw(yaw);
     const lungeTime = spec.startup + spec.active;
     let target: Actor | null = null;
     let stepDist = 0;
     if (move === 'sprint') {
       // a target the lunge can actually bring into strike distance: out to travel + strike distance (+ body widths)
-      target = this.softPick(ctx, self, heading, COMBAT.sprintAttack.travel + COMBAT.strikeDistance + 2 * BODY_SIZE.player.radius);
+      target = beside ?? this.softPick(ctx, self, heading, BLOW.sprint, COMBAT.sprintAttack.travel + COMBAT.strikeDistance + 2 * BODY_SIZE.player.radius);
       stepDist = target ? Math.min(COMBAT.sprintAttack.travel, Math.max(0, surfaceGap(self, target) - COMBAT.strikeDistance)) : COMBAT.sprintAttack.travel;
     }
     this.chargeArmed = false;
     this.action = {
-      kind: 'swipe', spec, index: 0, air: false, t: 0, first: true, yaw, step: lungeTime > 0 ? stepDist / lungeTime : 0, driving: stepDist > 0, stepDist, stepT: (move === 'sprint' ? DEPTH.stepFrac.sprint : 1) * lungeTime, loose: false, done: 0,
+      kind: 'swipe', spec, index: 0, air: false, t: 0, first: true, yaw, ...(move === 'sprint' ? this.aimed(ctx, motor, target) : {}), step: lungeTime > 0 ? stepDist / lungeTime : 0, driving: stepDist > 0, stepDist, stepT: (move === 'sprint' ? DEPTH.stepFrac.sprint : 1) * lungeTime, loose: false, done: 0,
       target, struck: false, once: new HitOnce(), pogo: false, rhythm: 'normal', startT: this.clock, connected: false, whiffed: false,
       baseTotal: swipeTotal(spec), activeDone: false, move, carry: move === 'slide' ? { x: motor.vel.x, z: motor.vel.z } : undefined,
     };
@@ -2106,7 +2174,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const S = kind === 'heavy' ? STROKES.heavy : STROKES.launcher;
     const spec: SwipeSpec = { startup, active: S.active, recovery: S.recovery, radius: S.radius, arcDeg: S.arcDeg, halfHeight: S.halfHeight, tiltDeg: S.tiltDeg, damage: S.damage, poise: S.poise, knockback: S.knockback, heavy: true };
     const lungeTime = spec.startup + spec.active;
-    const { target, yaw } = this.swipeAim(ctx, self, motor, 0, 'normal', lungeTime, S.lungeMax);
+    const { target, yaw } = this.swipeAim(ctx, self, motor, 0, 'normal', lungeTime, BLOW[kind]);
     let stepDist: number = S.stepFree;
     if (target) {
       const need = surfaceGap(self, target) - COMBAT.strikeDistance;
@@ -2114,7 +2182,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     this.chargeArmed = false;
     this.action = {
-      kind: 'swipe', spec, index: kind === 'launcher' ? 2 : 0, air: false, t: 0, first: true, yaw, step: lungeTime > 0 ? stepDist / lungeTime : 0, driving: stepDist > 0, stepDist, stepT: DEPTH.stepFrac.swipe[0] * lungeTime, loose: false, done: 0,
+      kind: 'swipe', spec, index: kind === 'launcher' ? 2 : 0, air: false, t: 0, first: true, yaw, ...this.aimed(ctx, motor, target), step: lungeTime > 0 ? stepDist / lungeTime : 0, driving: stepDist > 0, stepDist, stepT: DEPTH.stepFrac.swipe[0] * lungeTime, loose: false, done: 0,
       target, struck: false, once: new HitOnce(), pogo: false, rhythm: 'normal', startT: this.clock, connected: false, whiffed: false,
       baseTotal: swipeTotal(spec), activeDone: false, move: kind,
     };
@@ -2131,7 +2199,8 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /**
    * V2 DIRECTIONAL LIGHTS (STROKES): the stick (deflection ≥ dirDeflection) against the attack bearing — the lock, else
-   * the soft target ahead of the camera, else the camera forward. Forward = the THRUST (only as combo step 1, and only
+   * the soft target ahead of the camera, else the camera forward. (AUTO TARGET: the closest enemy beside or behind the
+   * look gets the plain swipe instead, or the wide arc if the stick asks for it and it reaches him.) Forward = the THRUST (only as combo step 1, and only
    * when the target is beyond a plain swipe's reach or there is none); back = the RETREATING SLASH (off cooldown);
    * sideways = the WIDE ARC. Ground only; neutral stick → the plain combo (null).
    */
@@ -2143,12 +2212,19 @@ export class PlayerCombat implements PlayerCombatModule {
     if (sl < 1e-6) return null;
     const camF = forwardFromYaw(ctx.input.cameraYaw);
     const lt = this.lockLive(ctx);
-    const soft = lt ? null : this.softPick(ctx, self, camF);
+    const auto = lt ? null : this.autoPick(ctx, self, BLOW.light[Math.min(index, 2)]);
+    // (the closest one stands beside or behind the look: the plain swipe turns to him, whatever the stick does — unless
+    //  the stick asks for the WIDE ARC and that reaches him where he stands)
+    const aside = this.wide(ctx, motor, auto);
+    const arcHas = aside && offYaw(motor.pos, auto!.pos, ctx.input.cameraYaw) <= (STROKES.wideArc.arcDeg * Math.PI) / 360 && surfaceGap(self, auto!) + BODY_SIZE.player.radius <= STROKES.wideArc.radius;
+    if (aside && !arcHas) return null;
+    const soft = lt ? null : (auto ?? this.softPick(ctx, self, camF, BLOW.light[Math.min(index, 2)]));
     const t = lt ?? soft;
     // S1 (V2.1): the stick is classified against the CAMERA (the lock's bearing when locked); soft aim applies only
     // after the verb is chosen (the soft target only decides whether a forward press is a thrust)
     const bearing = lt ? yawToward(motor.pos, this.lockUnseen && this.lockSeen ? this.lockSeen : this.lockAimPos(lt)) : ctx.input.cameraYaw;
     const ang = Math.abs(Math.atan2(Math.sin(yawOf(stick) - bearing), Math.cos(yawOf(stick) - bearing))) * (180 / Math.PI);
+    if (aside && (ang <= STROKES.dirForwardDeg + EPS || ang >= STROKES.dirBackDeg - EPS)) return null;
     if (ang <= STROKES.dirForwardDeg + EPS) {
       if (index !== 0) return null;
       const beyond = !t || surfaceGap(self, t) - COMBAT.strikeDistance > COMBAT.swipeLungeMax[0] + EPS;
@@ -2171,8 +2247,13 @@ export class PlayerCombat implements PlayerCombatModule {
     const lungeTime = spec.startup + spec.active;
     const camF = forwardFromYaw(ctx.input.cameraYaw);
     const lt = this.lockLive(ctx);
-    const target = move === 'thrust' ? (lt && !this.lockUnseen ? lt : this.softPick(ctx, self, camF, T.reach + T.lungeMax + 2 * BODY_SIZE.player.radius)) : null;
-    const aimAt = lt ? this.lockAimPos(lt) : (target?.pos ?? this.softPick(ctx, self, camF)?.pos ?? null);
+    const target = move === 'thrust' ? (lt && !this.lockUnseen ? lt : this.softPick(ctx, self, camF, BLOW.thrust, T.reach + T.lungeMax + 2 * BODY_SIZE.player.radius)) : null;
+    // (a thrust that found nobody ahead has nobody: anyone nearer was refused for the ground its lunge would cross)
+    // (the wide arc is cut from the end of its sidestep: on a slope that decides whether it reaches one far above or below)
+    const cut: Blow = move === 'wide' ? { ...BLOW.wide, along: forwardFromYaw(yawOf(moveDirWorld(ctx.input))) } : BLOW.back;
+    const near = lt || target || move === 'thrust' ? null : (this.autoPick(ctx, self, cut) ?? this.softPick(ctx, self, camF, cut));
+    const aimAt = lt ? this.lockAimPos(lt) : ((target ?? near)?.pos ?? null);
+    this.comboTarget = target ?? near;
     const yaw = aimAt ? yawToward(motor.pos, aimAt) : ctx.input.cameraYaw;
     const stick = moveDirWorld(ctx.input);
     let stepDist = 0;
@@ -2211,18 +2292,22 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /** The camera (or lock) bearing is more than DEPTH.specialRefuseDeg off the run's velocity: no sprint / slide
    *  attack — the press is a plain swipe along the camera instead. */
-  private specialOffBearing(ctx: SimContext, motor: MotorView): boolean {
+  private specialOffBearing(ctx: SimContext, self: Actor, motor: MotorView): boolean {
     const sp = Math.hypot(motor.vel.x, motor.vel.z);
     if (sp < 0.5) return false;
     const lt = this.lockLive(ctx);
-    const b = lt ? yawToward(motor.pos, this.lockAimPos(lt)) : ctx.input.cameraYaw;
+    // (AUTO TARGET: with someone a plain swipe reaches beside or behind the look, HE is the bearing: ahead of the run the
+    //  sprint attack goes at him, behind it the plain swipe turns to him)
+    const near = lt ? null : this.autoPick(ctx, self, BLOW.light[0]);
+    const b = lt ? yawToward(motor.pos, this.lockAimPos(lt)) : near && this.wide(ctx, motor, near) ? yawToward(motor.pos, near.pos) : ctx.input.cameraYaw;
     const off = Math.abs(Math.atan2(Math.sin(b - yawOf(motor.vel)), Math.cos(b - yawOf(motor.vel))));
     return off > (DEPTH.specialRefuseDeg * Math.PI) / 180 + EPS;
   }
 
-  /** The riposte's target: the nearest living hostile within DEPTH.riposteRange in sight (the one just dodged, as a rule). */
-  private riposteTarget(ctx: SimContext, self: PlayerActor): Actor | null {
-    const o = chestOf(self);
+  /** The riposte's target: the nearest living hostile within DEPTH.riposteRange in sight (the one just dodged, as a rule),
+   *  whom the counter `blow` and its dash may turn to (mayTurnTo: never a hidden ambusher). */
+  private riposteTarget(ctx: SimContext, self: PlayerActor, blow: Blow): Actor | null {
+    const o = chestOf(self), keep = this.comboKeep();
     let best: Actor | null = null;
     let bestD = DEPTH.riposteRange;
     for (const a of ctx.actors) {
@@ -2232,7 +2317,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // (only inside the soft cone around the camera bearing: nothing behind / beside the camera is auto-faced)
       const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
       if (off > COMBAT.softHalfAngle + EPS) continue;
-      if (d <= bestD && ctx.physics.lineOfSight(o, c)) {
+      if (d <= bestD && (AUTO.on ? mayTurnTo(ctx, self, a, blow, keep) : ctx.physics.lineOfSight(o, c))) {
         bestD = d;
         best = a;
       }
@@ -2447,7 +2532,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private launchable(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const L = STROKES.launcher;
     const lt = this.lockLive(ctx);
-    const t = lt && !this.lockUnseen ? lt : this.softPick(ctx, self, this.wantDir(ctx), L.radius + L.lungeMax + 2 * BODY_SIZE.player.radius);
+    const t = lt && !this.lockUnseen ? lt : (this.autoPick(ctx, self, BLOW.launcher) ?? this.softPick(ctx, self, this.wantDir(ctx), BLOW.launcher, L.radius + L.lungeMax + 2 * BODY_SIZE.player.radius));
     if (!t || isMajorEnemy(t) || t.view().ninjaClass === 'heavy') return false;
     // V2.2 S1: the RECEIVER decides (shared optional `launchable?()`: grounded, with a body, not immune, a light class);
     // absent = it cannot be launched at all (main's blades / archers / phantoms today) → no cue
@@ -2455,7 +2540,8 @@ export class PlayerCombat implements PlayerCombatModule {
     if (surfaceGap(self, t) - COMBAT.strikeDistance > L.lungeMax + EPS && surfaceGap(self, t) > L.radius) return false;
     const g = ctx.physics.groundHeight(t.pos.x, t.pos.z, t.pos.y + 0.5).y;
     if (t.pos.y - g > 0.15) return false; // airborne
-    return ctx.physics.lineOfSight(motor.center(), chestOf(t));
+    // (unlocked, the pick has just seen him from the chest: the same point, not asked twice)
+    return AUTO.on && !lt ? sees(ctx, chestOf(self), t) : ctx.physics.lineOfSight(motor.center(), chestOf(t));
   }
 
   /** A deepWater / killVolume zone within `dist` m along `f` from the feet (the hop's footing validation). */
@@ -3121,9 +3207,10 @@ export class PlayerCombat implements PlayerCombatModule {
   /**
    * The world was taken back to the last save (a death or a reload; user rule): the enemies with these spawn ids live
    * again, so each one's next kill pays again — heal, ink spill, streak step, `playerKill`. Called by the game at the
-   * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: a hit on one of
-   * them still waiting to be counted (it could otherwise use up the new life's kill), whether it was aware when
-   * assassinated, the opening made on it, its knockdown's spent bonus and the `Finish` prompt on it.
+   * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: whether each was
+   * aware when assassinated, the opening made on it, its knockdown's spent bonus and the `Finish` prompt on it. And every
+   * hit still waiting to be counted, WHOEVER it was on: it would use up the new life's kill of one who came back, and
+   * start the new life with a streak of 1 for one who did not.
    * WHEN: after the old actors are retired and before any replacement can take a hit.
    * ONLY at a death or a reload. Never on a reinforcement spawn, and never on a battle reset (the player left its ground,
    * its fallen stand again): that is not a rewind, and its edge would be a heal farm. Within one life of the world each
@@ -3138,7 +3225,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.downedBonused.delete(id);
     }
     if (this.finishTarget && back.has(this.finishTarget.id)) this.finishTarget = null;
-    for (let i = this.hitQueue.length - 1; i >= 0; i--) if (back.has(this.hitQueue[i].targetId)) this.hitQueue.splice(i, 1);
+    this.hitQueue.length = 0; // (of everyone: also of one who stays dead or was a reinforcement; the new life starts as after a reload)
   }
 
   /** A10: may the current action's RECOVERY be cancelled into a finisher (a ground swipe-family move that hit an enemy,
@@ -3542,7 +3629,14 @@ export class PlayerCombat implements PlayerCombatModule {
           allowParkour: recovering,
           anim: this.swipeAnim(a),
         };
-        if (a.first) d.snapYaw = a.yaw;
+        if (a.turnFrom === undefined) {
+          if (a.first) d.snapYaw = a.yaw;
+        } else if (a.t < s.startup - EPS) {
+          // AUTO TARGET: a wide turn is played over the start-up (fast first), done on its last step, before the blade is live
+          const u = clamp((a.t + FIXED_DT) / Math.max(s.startup - FIXED_DT, FIXED_DT), 0, 1);
+          const by = Math.atan2(Math.sin(a.yaw - a.turnFrom), Math.cos(a.yaw - a.turnFrom));
+          d.snapYaw = a.turnFrom + by * (1 - (1 - u) * (1 - u));
+        } else if (a.t < s.startup + FIXED_DT * 1.5) d.snapYaw = a.yaw;
         if (this.drive) d.setVelXZ = this.drive;
         if (a.move && !isDirectional(a.move)) d.maxSpeed = MOVE.runSpeed; // a special move ends the sprint / slide
         if (active) d.noise = STEALTH.noiseAttack;

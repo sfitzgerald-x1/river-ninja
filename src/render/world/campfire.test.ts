@@ -5,6 +5,21 @@ import { campfires } from './campfire';
 import { Forms } from './forms';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { mapleLeaves } from './leaves';
+import { windAt } from '../vfx/wind';
+
+it('leans the smoke with the shared air, not a swinging clock, even with a stationary lens',()=>{
+  const field=new T.Texture(), eye=new T.Vector3(0,1,0);
+  const {mesh,update}=campfires([{kind:'campfire',id:1,pos:{x:0,y:0,z:0},scale:1,seed:17,yaw:0}],field)!;
+  const smoke=mesh.material.vertexShader.split('if(k<0.){')[1].split('}else{')[0];
+  expect(smoke).not.toMatch(/\b(?:sin|cos)\(/);
+  expect(smoke).toContain('wind');
+  for(const t of [0,4,24,90,124]) {
+    update(eye,t);
+    const air=windAt(t);
+    expect(mesh.material.uniforms.wind.value.toArray()).toEqual([air.x,air.z]);
+  }
+  field.dispose();mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
+});
 
 it('uses one bounded batch and one warm light, without rewriting the stroke buffer while stationary', () => {
   const level=makeTestLevel(), field=new T.Texture();

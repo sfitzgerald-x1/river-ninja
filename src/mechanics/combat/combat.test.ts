@@ -1,4 +1,5 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { AUTO } from './autoTarget';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -26,6 +27,8 @@ const lightStick = <T extends { move: { x: number; y: number } }>(i: T): T => {
   i.move = { x: i.move.x * 0.4, y: i.move.y * 0.4 };
   return i;
 };
+
+afterEach(() => { AUTO.on = true; });
 
 describe('shadow swipe', () => {
   it('a tap is one swipe; the hit lands only in active frames, once per target, through deliverHit', () => {
@@ -437,11 +440,12 @@ describe('lock-on', () => {
 
 describe('shuriken', () => {
   it('ammo decrements, regenerates on schedule, never exceeds max; empty = no throw', () => {
+    const MAX = COMBAT.shurikenMax;
     const w = arena(AT(-20, 0), 0);
     w.settle();
     w.clear();
     w.tap('throw');
-    expect(w.kit.combat.hud().shuriken).toBe(4);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX - 1);
     const rel = stepAt(COMBAT.throwStartup);
     w.step(emptyInput(), rel - 2);
     expect(w.events('throw')).toHaveLength(0);
@@ -462,16 +466,16 @@ describe('shuriken', () => {
     expect(d[animEnd].anim).toBeUndefined();
     expect(d.every((x) => x.moveScale === 1 && x.setVelXZ === undefined)).toBe(true);
     w.step(emptyInput(), Math.round(COMBAT.shurikenRegen / FIXED_DT) - 2 - rel - 40 - 2);
-    expect(w.kit.combat.hud().shuriken).toBe(4);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX - 1);
     w.step(emptyInput(), 4);
-    expect(w.kit.combat.hud().shuriken).toBe(5);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX);
     w.step(emptyInput(), 600);
-    expect(w.kit.combat.hud().shuriken).toBe(5);
-    for (let k = 0; k < 6; k++) {
+    expect(w.kit.combat.hud().shuriken).toBe(MAX);
+    for (let k = 0; k < MAX + 1; k++) {
       w.tap('throw');
       w.step(emptyInput(), stepAt(COMBAT.throwCooldown));
     }
-    expect(w.events('throw')).toHaveLength(6); // 1 + 5: the sixth press found no ammo
+    expect(w.events('throw')).toHaveLength(1 + MAX); // (the last press found no ammo)
     expect(w.kit.combat.hud().shuriken).toBe(0);
   });
 
@@ -925,6 +929,7 @@ describe('review S5: lock-on loses removed actors and never swallows an unlock e
 
 describe('review S6: the prompt shows only when the assassination can start', () => {
   it('hidden during a swipe (attack does not assassinate then), shown and working after; cleared by an interrupt', () => {
+    AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     // a wall right behind the player stops the untargeted lunge whatever COMBAT.swipes[0].step is, so the player stays
     // within assassinBehindRange of the dummy's back
@@ -1562,6 +1567,7 @@ describe('jump-cancel step: no assassination prompt (the jump keeps priority)', 
   // the swipe swings away from the dummy (a whiff); the cancel point of a plain swipe is what this pins
   useDepth({ whiffCost: false });
   it('attack + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, the press not replayed', () => {
+    AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
     w.settle();
