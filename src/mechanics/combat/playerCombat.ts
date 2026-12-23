@@ -16,6 +16,7 @@ import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, Ga
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
+import { attackBegan } from '../shared/arrival';
 import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
@@ -2911,6 +2912,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // (T1.4: aimed BEFORE the shuriken is spent — the correction sees it ready)
       const aim = DEPTH.throwAuto && !this.throwLock(ctx) ? this.resolveAim(ctx, self, motor, 'shuriken') : this.autoAim.target;
       this.ammo--;
+      attackBegan(ctx.events, self.id); // (he is under way from here on, even if a blow stops the throw: shared/arrival.ts)
       this.throwCd = COMBAT.throwCooldown;
       th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, motor.center(), input, aim), released: false, target: aim };
       this.pressPredicted.shuriken = DEPTH.throwAuto && !this.throwLock(ctx) ? this.wAim.shuriken.mark : null;
