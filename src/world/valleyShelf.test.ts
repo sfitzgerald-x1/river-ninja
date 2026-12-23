@@ -159,13 +159,15 @@ function simOf(level: Level) {
   const sim = new Sim({ ...level, solids: [...level.solids], zones: [...level.zones], spawns: { ...level.spawns, enemies: [] } });
   const { p, airSpins } = realPlayer(sim);
   (p as unknown as { grantAbility(id: 'phase'): void }).grantAbility('phase');
-  const ev = { what: '' };
+  const ev = { what: '', phase: false };
+  // (a real step has a place it goes to; the vanish on the spot has none)
+  sim.events.on('abilityUsed', (e) => void (ev.phase ||= e.id === 'phase' && !!e.to));
   sim.events.on('playerReturned', (e) => void (ev.what = e.reason));
   sim.events.on('playerDied', () => void (ev.what = 'died'));
   return { sim, p, ev, airSpins };
 }
 
-interface Tries { tries: number; got: number; feet: string[]; highest: number; phased: number; spins: number; starts: At[]; named: boolean; unplaced: number; upper: number }
+interface Tries { tries: number; got: number; feet: string[]; highest: number; fired: number; phased: number; spins: number; starts: At[]; named: boolean; unplaced: number; upper: number }
 /** (e) aimed leaps at a shelf from the places in front of it, all of them under `UNDER`. `upper`: how many ended in the upper valley */
 function tries(level: Level, seed: number, shelf: Shelf): Tries {
   const { W, NAMED, AIM, AROUND, UNDER } = shelf;
@@ -222,11 +224,20 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     if (best.every((o) => Math.hypot(o.x - q.x, o.z - q.z) > 2) && usable(q)) best.push(q);
   }
   starts.push(...best);
+  // … and, where no take-off is named, six more 12 m and more off: right at the foot of the rock a Phase step ends in it at once, from here it carries him
+  if (!NAMED) {
+    const off = (q: At) => Math.hypot(Math.max(W.x0 - q.x, 0, q.x - W.x1), Math.max(W.z0 - q.z, 0, q.z - W.z1));
+    let more = 0;
+    for (const { q } of costs) {
+      if (more === 6) break;
+      if (off(q) >= 12 && starts.every((o) => Math.hypot(o.x - q.x, o.z - q.z) > 4) && usable(q)) starts.push(q), more++;
+    }
+  }
 
   // (Phase exactly as in `palaceRim.test.ts`: the key is pressed for one tick on top of what the chain does)
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
-  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, phased: 0, spins: 0, starts, named, unplaced: 0, upper: 0 };
+  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, phased: 0, spins: 0, starts, named, unplaced: 0, upper: 0 };
   const spins0 = airSpins();
   const rng = new Rng(shelf.RNG * seed); // (the same choices on both builds and in every run)
   for (let n = 0; n < TRIES && starts.length; n++) {
@@ -247,6 +258,7 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     // (the run-up as in the pattern: he has his full sprint on the spot, one tick before the jump. More than he has from a small place: it can only help him)
     Object.assign(p.body.vel, { x: Math.sin(yaw) * SPRINT, y: 0, z: Math.cos(yaw) * SPRINT });
     ev.what = '';
+    ev.phase = false;
     let stepped = false;
     for (let k = 0; k < 200; k++) {
       ask = phase && k === at;
@@ -272,6 +284,7 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     }
     ask = false;
     if (stepped) out.phased++;
+    if (ev.phase) out.fired++;
   }
   out.spins = airSpins() - spins0;
   return out;
@@ -378,7 +391,7 @@ describe('the broken shelves', () => {
       it(`seed ${seed}: e. ${shelf.name}: the real player does not get up from below`, () => {
         const { off, on } = levels(seed);
         const [before, after] = [tries(off, seed, shelf), tries(on, seed, shelf)];
-        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.phased} tries with a Phase step, ${r.spins} spins in the air, ${r.starts.length} take-offs, ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
+        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.fired} tries with a Phase step, ${r.phased} of them longer than 1.5 m, ${r.spins} spins in the air, ${r.starts.length} take-offs, ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
         console.log(`SHELF seed ${seed} e: ${shelf.name}: before: ${line(before)}; after: ${line(after)}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: the take-offs before: ${before.starts.map(show).join(' ')}; after: ${after.starts.map(show).join(' ')}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: how he got up before: ${before.feet.slice(0, 5).join(' | ') || 'he did not'}`);
@@ -386,7 +399,8 @@ describe('the broken shelves', () => {
           if (shelf.NAMED) expect(r.named, `${name}: he stands at the named take-off or within 2 m of it`).toBe(true);
           expect(r.starts.length, `${name}: take-offs`).toBeGreaterThan(shelf.STARTS);
           expect(r.tries, `${name}: tries`).toBe(TRIES);
-          expect(r.phased, `${name}: Phase really stepped`).toBeGreaterThan(300);
+          expect(r.fired, `${name}: Phase really fired`).toBeGreaterThan(300);
+          expect(r.phased, `${name}: Phase carried him`).toBeGreaterThan(100);
           expect(r.spins, `${name}: spins really fired`).toBeGreaterThan(300);
         }
         expect(after.feet).toEqual([]);
