@@ -240,6 +240,19 @@ describe('dense zones by square: always the squares of the level that is asked',
     }
   });
 
+  it('MOVING A DENSE ZONE IN PLACE IS A FAILURE: whatever moves one turns its own tests red', () => {
+    for (const ask of [(w: World) => void denseDepth(w, { x: 500, y: 0, z: 500 }), (w: World) => void denseTouched(w.physics, body(500, 500, 501, 501))]) {
+      const zones = Array.from({ length: 40 }, (_, i) => patch(i * 12, 0, i * 12 + 10, 10));
+      const w = world(zones);
+      for (let i = 0; i < 100; i++) ask(w); // (zones that stay: never)
+      zones[17].box.min.x += 0.5;
+      zones[17].box.max.x += 0.5;
+      expect(() => { for (let i = 0; i < zones.length; i++) ask(w); }).toThrow(/dense zone moved after it was filed/);
+      w.level.zones = [...zones]; // (the way to move one)
+      for (let i = 0; i < 100; i++) ask(w);
+    }
+  });
+
   it('two worlds on two levels, asked in turns, each answer for their own', () => {
     const a = world([FIRST]);
     const b = world([NEXT]);
