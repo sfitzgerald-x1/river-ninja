@@ -228,7 +228,11 @@ for (const seed of SEEDS)
         const p = him(l, id).pos;
         for (const s of l.solids) {
           const d = Math.hypot(Math.max(s.box.min.x - p.x, p.x - s.box.max.x, 0), Math.max(s.box.min.z - p.z, p.z - s.box.max.z, 0));
-          if (!s.slideTop && d <= 26 && s.box.max.y > p.y + 1.6) high.push(`${s.tag ?? s.material} ${s.id} at ${say(middle(s))}, ${(s.box.max.y - p.y).toFixed(1)} m over ${id}`);
+          if (s.slideTop || d > 26 || s.box.max.y <= p.y + 1.6) continue;
+          // (from its top he must have a line to him: the village's roofs stand behind its wall)
+          const m = middle(s);
+          const tops = [0.05, 0.5, 0.95].flatMap((u) => [0.05, 0.5, 0.95].map((v) => ({ x: s.box.min.x + (s.box.max.x - s.box.min.x) * u, y: s.box.max.y + 1.5, z: s.box.min.z + (s.box.max.z - s.box.min.z) * v })));
+          if (tops.some((q) => ph.lineOfSight(q, { x: p.x, y: p.y + 1.1, z: p.z }))) high.push(`${s.tag ?? s.material} ${s.id} at ${say(m)}, ${(s.box.max.y - p.y).toFixed(1)} m over ${id}`);
         }
         // (the hills themselves are printed: they are nothing anybody put there)
         const hill = around([p.x, p.z], 26).map(([x, z]) => ground(ph, x, z)).filter((q) => q.y > p.y + 1.6 && standable(ph, q));

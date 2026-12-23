@@ -109,7 +109,10 @@ export function townRoad(level: Level, leg2?: LegStructures): void {
     return g;
   };
   townRoster(level, h);
-  if (keepersOn()) gateBar(level);
+  if (keepersOn()) {
+    gateBar(level);
+    noPerches(level);
+  }
   const points = TOWN_ROAD.map(([x, z]) => ({ x, y: Math.round(h(x, z) * 1000) / 1000, z }));
   level.paths = [...(level.paths ?? []).filter((p) => !(p.leg === 2 && OLD_ROAD.includes(p.id))), { id: TOWN_ROAD_ID, leg: 2, width: 3.6, surface: 'earth', main: true, points }];
   const start = (s: NonNullable<Level['sections']>[number]) => {
@@ -122,6 +125,18 @@ export function townRoad(level: Level, leg2?: LegStructures): void {
   if (leg2) {
     leg2.sections = leg2.sections.map(start);
     townRecords(level, leg2, gone, points);
+  }
+}
+
+/** No perch over a gate keeper to throw from: an old trunk or boulder that stands more than 1.6 m over his feet within 26 m keeps its place and
+ *  its look, but its top sheds a body, as the wood's own trunks do (the sakura maze's rule) */
+function noPerches(level: Level): void {
+  const K = SUMMER_KEEPERS;
+  const posts = level.spawns.enemies.filter((e) => e.id === K.lieutenant.id || e.id === K.knight.id).map((e) => e.pos);
+  for (const s of level.solids) {
+    if (s.slideTop || (s.tag !== 'trunk' && s.tag !== 'rock')) continue;
+    const over = posts.some((p) => s.box.max.y > p.y + 1.6 && Math.hypot(Math.max(s.box.min.x - p.x, p.x - s.box.max.x, 0), Math.max(s.box.min.z - p.z, p.z - s.box.max.z, 0)) <= 26);
+    if (over) Object.assign(s, { slideTop: true, climbable: false });
   }
 }
 

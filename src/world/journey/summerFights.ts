@@ -25,7 +25,10 @@ export const SUMMER_KEEPERS = {
   knight: { id: 2055, at: [20, 64], faces: [5, 59], clear: 4 },
   /** THE SORCERER's PLACE at the back of the clearing. HE IS NOT BUILT: his class is not on this base. summerWood.ts says where his one line goes
    *  (group 218). `faces`: the clearing's mouth */
-  sorcerer: { id: 2056, group: 218, at: [42, 68.5], faces: [38, 76] },
+  sorcerer: { id: 2056, group: 218, at: [38.5, 68.5], faces: [38, 76] },
+  /** a pile of felled logs on the clearing's west edge, between his post and the knight's ground [x0, z0, x1, z1, height at least]: as high as it takes that
+   *  nobody within 14 m of the knight sees him, nor he them. From the clearing's mouth he is seen whole */
+  pile: [35.7, 64.7, 36.5, 70.4, 2.6],
   /** the find's trail and its clearing, an oval of two circles [x, z, radius]. The trail swings north and enters from there: the clearing opens
    *  round a bend, and from the knight's ground no line runs along the trail to the sorcerer's post */
   find: [[5, 59], [16, 63], [25, 68], [31, 74.5], [38, 76], [46, 74]],
@@ -33,9 +36,9 @@ export const SUMMER_KEEPERS = {
   /** THE MAIN GATE, barred until both have fallen (`SUMMER_TOWN.gates.main`). `bar`: half its thickness; `court` [x0, z0, x1, z1]: both posts and
    *  the ways between them, at any height */
   gate: { bar: 0.25, court: [-70, -14, 56, 100] },
-  /** THE SHRINE BEHIND THE BAR, instead of the River shrine: its place is a FIRST one, to be moved after measuring. `id`: new, fixed for good.
-   *  `zone` [x0, z0, x1, z1]: across the road, wholly behind the bar; the shrine stands 4.3 m off the road's middle, out of its own reach (4 m) */
-  shrine: { id: 94, was: 'Hamlet shrine', name: 'Village gate shrine', at: [-35.8, 141.8], toward: [-29, 136.9], zone: [-36.5, 135.5, -33.5, 139.5] },
+  /** THE SHRINE BEHIND THE BAR, instead of the River shrine: level ground, out of every villager's sight, 5 m and more from the wall and the water. `id`: new, fixed for good.
+   *  `zone` [x0, z0, x1, z1]: across the road, wholly behind the bar; so that it saves on whichever side he runs past; the shrine stands 3.1 m off the road's middle */
+  shrine: { id: 94, was: 'Hamlet shrine', name: 'Village gate shrine', at: [-32, 140.5], toward: [-25.4, 135.1], zone: [-34, 135.5, -30, 139.5] },
   /** AN INK CACHE where the two paths meet, in the open beside the road; `cache` is its own switch (measured with it and without) */
   cache: true as boolean,
   cacheAt: { id: 2057, at: [-55.4, 98.6], clear: 1.5 },

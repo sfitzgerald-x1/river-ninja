@@ -343,6 +343,10 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const { at: [cx, cz], clear: c } = K.cacheAt;
     bare.push({ box: [cx - c, cz - c, cx + c, cz + c], gap: 0 });
     P.clear(cx - c, cz - c, cx + c, cz + c, { trees: true, undergrowth: true, zones: false, rocks: true });
+    // (and no tree against the sorcerer's log pile)
+    const [px0, pz0, px1, pz1] = K.pile;
+    bare.push({ box: [px0, pz0, px1, pz1], gap: W.tree.gap });
+    P.clear(px0 - 0.6, pz0 - 0.6, px1 + 0.6, pz1 + 0.6, { trees: true, undergrowth: true, zones: false, rocks: true });
   }
   const isBare = (x: number, z: number, r: number) => bare.some(({ box: [a, b, c, d], gap }) => Math.max(a - x, x - c, b - z, z - d) < gap + r);
 
@@ -359,8 +363,6 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
    throws.splice(from, Infinity, ...throws.slice(from).sort((p, q) => p.k - q.k));
   }
   const kept: [number, number, number][] = [];
-  /** the trunks that stand: x, z, radius, top */
-  const stands: [number, number, number, number][] = [];
   const maple = (x: number, z: number, r: number, scale: number, seed: number, yaw: number) => {
     const y = th(x, z);
     P.decor('maple', x, z, { y, scale, seed, yaw, tag: 'summer summer-wood' }); // (a list of words: World Art draws `summer-wood` with its two light crowns)
@@ -368,18 +370,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   };
   const trunk = (x: number, y: number, z: number, r: number) => {
     Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
-    stands.push([x, z, r, y + TRUNK_COLUMN_HEIGHT]);
   };
-  // (THE SORCERER's SCREEN, its first tree: on the inside of the trail's last bend but one, planted before all others. The thickest trunk there is,
-  //  as all of the screen's: `seed`s of World Art's two maples with the old, broad foot)
-  const SCREEN = { scale: 1.65, seeds: [7021, 7026, 7031, 7036], first: [30.5, 69.35] } as const;
-  const broad = (x: number, z: number, k: number) => {
-    const seed = SCREEN.seeds[k % SCREEN.seeds.length];
-    const r = trunkBaseRadius('maple', SCREEN.scale, seed) as number;
-    kept.push([x, z, r]);
-    maple(x, z, r, SCREEN.scale, seed, r3((k * 2.4) % (Math.PI * 2)));
-  };
-  if (keepers) broad(SCREEN.first[0], SCREEN.first[1], 0);
   for (const t of throws) {
     const { x, z } = t;
     const scale = r3(W.tree.scale[0] + (W.tree.scale[1] - W.tree.scale[0]) * t.b);
@@ -402,36 +393,22 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     P.decor('blossom', x, z, { y, scale: pk, seed: t.seed, yaw: r3(t.k * Math.PI * 2), tag: 'sakura-trail' });
     trunk(x, y, z, r);
   }
-  // THE SORCERER's SCREEN: he must not be seen from the trail before its last bend. Wherever a man within 14 m of the knight could see
-  // the eyes of one at the sorcerer's post, a tree goes on that line, the first place from the clearing outward where one may stand (off the
-  // trail, the oval and the knight's ring, with the wood's own gaps). Planted, never cleared
+  // THE SORCERER's LOG PILE: as high as it takes to hide a man's head anywhere within 14 m of the knight from the eyes of one at the post
   if (keepers) {
     const [ex, ez] = K.sorcerer.at;
     const eye = { x: ex, y: th(ex, ez) + NINJA.eyeHeight, z: ez };
-    let planted = 1;
+    const [x0, z0, x1, z1, low] = K.pile;
+    const under = P.range(x0, z0, x1, z1);
+    let top = under.max + low;
     for (let i = -14; i <= 14; i++)
       for (let j = -14; j <= 14; j++) {
         const [px, pz] = [K.knight.at[0] + i, K.knight.at[1] + j];
         if (Math.hypot(i, j) > 14 || slope(px, pz) > 50) continue;
-        const head = { x: px, y: th(px, pz) + 1.6, z: pz };
-        const len = Math.hypot(px - ex, pz - ez);
-        const behind = stands.some(([x, z, r, top]) => {
-          const t = ((x - ex) * (px - ex) + (z - ez) * (pz - ez)) / (len * len);
-          return t > 0 && t < 1 && Math.hypot(ex + (px - ex) * t - x, ez + (pz - ez) * t - z) < r * 0.9 && eye.y + (head.y - eye.y) * t < top - 0.05;
-        });
-        if (behind || !phys.lineOfSight(eye, head)) continue;
-        for (let d = 1; d < len - 1; d += 0.25) {
-          const t = d / len;
-          const [x, z] = [r3(ex + (px - ex) * t), r3(ez + (pz - ez) * t)];
-          const r = trunkBaseRadius('maple', SCREEN.scale, SCREEN.seeds[planted % SCREEN.seeds.length]) as number;
-          if (!far(x, z) || off(x, z) <= W.tree.road || slope(x, z) > W.tree.slope || wet(x, z, W.tree.water)) continue;
-          if (eye.y + (head.y - eye.y) * t > th(x, z) + TRUNK_COLUMN_HEIGHT - 0.1) continue;
-          if (kept.some((q) => Math.hypot(q[0] - x, q[1] - z) < Math.max(W.tree.space, q[2] + r + W.tree.gap + 0.05))) continue;
-          if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.tree.gap + r)) continue;
-          broad(x, z, planted++);
-          break;
-        }
+        const head = { x: px, y: th(px, pz) + BODY_SIZE.player.height, z: pz };
+        const t = leaves(eye, head, [x0, z0, x1, z1]);
+        if (t !== null) top = Math.max(top, eye.y + (head.y - eye.y) * t + 0.1);
       }
+    P.solid(box3(x0, under.min - 0.4, z0, x1, top, z1), 'wood', { tag: 'log-pile', key: 'find-log-pile' }).slideTop = true;
   }
 
   // ---- the undergrowth (drawn only): bushes and ferns; beside the road ferns alone, so the way ahead reads
