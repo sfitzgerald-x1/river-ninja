@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { TerrainData } from '../../core/contract';
-import { bakeSnow, nearby, type SnowJob } from './furrow';
+import { bakeSnow, type SnowJob } from './furrow';
 
 /** Clone only the forest rows, not the whole journey or any simulation buffers. */
 function crop(data:TerrainData, bounds:T.Box2):TerrainData {
@@ -26,7 +26,6 @@ export function snowBanks(lines:SnowJob['lines'], plate:T.DataTexture, area:T.Bo
   const {width,height,data}=plate.image;
   const job:SnowJob={lines,terrain:crop(terrain,area),width,height,ink:data as Uint8Array,
     bounds:[area.min.x,area.min.y,area.max.x,area.max.y],sun,openings:{glades,clearings}};
-  let select:ReturnType<typeof nearby>|undefined;
   const ready=new Promise<void>(resolve=>{
     let worker:Worker|undefined;
     let deadline:ReturnType<typeof setTimeout>|undefined;
@@ -41,7 +40,10 @@ export function snowBanks(lines:SnowJob['lines'], plate:T.DataTexture, area:T.Bo
         geometry.setAttribute('position',new T.BufferAttribute(mesh.position,3));
         geometry.setAttribute('normal',new T.BufferAttribute(mesh.normal,3));
         geometry.setAttribute('rise',new T.BufferAttribute(mesh.rise,1));
-        select=nearby(geometry,mesh.sectors,mesh.all);
+        geometry.setAttribute('coarse',new T.BufferAttribute(mesh.coarse,4));
+        geometry.setIndex(new T.BufferAttribute(mesh.all,1));
+        geometry.setDrawRange(0,mesh.all.length);
+        geometry.boundingSphere=null;
       }
       plate.image.data=ink;
       plate.needsUpdate=true;
@@ -60,5 +62,5 @@ export function snowBanks(lines:SnowJob['lines'], plate:T.DataTexture, area:T.Bo
       worker.postMessage(job);
     } catch { fallback(); }
   });
-  return {geometry,ready,select:(x:number,z:number)=>select?.(x,z)};
+  return {geometry,ready};
 }
