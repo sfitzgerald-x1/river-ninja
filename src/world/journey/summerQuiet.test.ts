@@ -2,6 +2,7 @@
 // growth, out of reach of the right path; the stones and the footbridge are quiet; and the white ninja never strikes a man on the stones.
 import type { BenchEvent } from '../../mechanics/combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf, type EyeView } from '../../mechanics/combat/fighter';
+import { ARCHER_AI } from '../../mechanics/archer/archer';
 import { PHANTOM_AI } from '../../mechanics/phantom/phantom';
 import { lagFrames } from '../../mechanics/phantom/standardPlayers.copy.testkit';
 import { stretchPlayerV2 } from '../../mechanics/phantom/stretchPlayersV2.testkit';
@@ -190,11 +191,11 @@ function arrowsOf(s: ReturnType<typeof stage>) {
     const line = (Math.acos(Math.min(1, Math.abs(e.dir.x * l.x + e.dir.z * l.z) / d / (Math.hypot(l.x, l.z) || 1))) * 180) / Math.PI;
     split.rolls.push({ line, t: s.sim.time, deg: (Math.acos(Math.max(-1, Math.min(1, (e.dir.x * run.x + e.dir.z * run.z) / d))) * 180) / Math.PI });
   });
-  const out = { shot: 0, hits: [] as { secs: number; seen: number; clear: number; edge: number; at: string }[] };
+  const out = { shot: 0, /** s of a draw, at most, on which she was neither in his picture nor marked at its edge */ dark: 0, hits: [] as { secs: number; seen: number; clear: number; edge: number; at: string }[] };
   type Tell = { from: number; seen: number; clear: number; edge: number };
   const now: { tell: Tell | null; last: Tell | null } = { tell: null, last: null };
   s.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === Q.archer.id) now.tell = e.kind === 'shoot' && e.duration > 0 ? { from: s.sim.time, seen: 0, clear: 0, edge: 0 } : null; });
-  s.sim.events.on('throw', (e) => { if (e.ownerId === Q.archer.id) { out.shot++; now.last = now.tell; split.arrows.push({ from: now.tell?.from ?? s.sim.time, shot: s.sim.time, near: Infinity, at: s.sim.time, hit: false }); } });
+  s.sim.events.on('throw', (e) => { if (e.ownerId === Q.archer.id) { out.shot++; now.last = now.tell; out.dark = Math.max(out.dark, now.tell ? s.sim.time - now.tell.from - now.tell.seen - now.tell.edge : Infinity); split.arrows.push({ from: now.tell?.from ?? s.sim.time, shot: s.sim.time, near: Infinity, at: s.sim.time, hit: false }); } });
   s.sim.events.on('hit', (e) => {
     if (e.attackerId !== Q.archer.id || e.targetId !== s.player.id || e.kind !== 'enemyArrow' || e.damage <= 0) return;
     const mine = split.arrows[split.arrows.length - 1];
@@ -513,7 +514,8 @@ for (const seed of [1, 8])
       const bridgeEnd = SUMMER_WOOD.bridge.x[1];
       const toBridge = Math.min(...posts.get(Q.first.id)!.map((p) => Math.hypot(p.x - bridgeEnd, p.z - SUMMER_WOOD.bridge.z)));
       if (toBridge < 16) bad.push(`the first sentry comes within ${toBridge.toFixed(1)} m of the footbridge`);
-      // the find (38, 71): nobody within 16 m; and the archer has no line to anyone on the right path, chest or head, as far as she sees once alarmed (she draws at 30 m at most)
+      // the find (38, 71): nobody within 16 m
+      // (what the archer sees of the right path is printed; whether she SHOOTS there is played: `the archer and the right path`)
       for (const [id, ps] of posts) if (ps.some((p) => Math.hypot(p.x - 38, p.z - 71) < 16)) bad.push(`${id} stands by the find`);
       const eye = (e: { x: number; y: number; z: number }) => ({ x: e.x, y: e.y + 1.55, z: e.z });
       const sees = (id: number, x: number, z: number) => posts.get(id)!.filter((_, k) => k % 3 === 0).some((p) => Math.hypot(p.x - x, p.z - z) < ARCHER.visionRangeAlert && [1.1, 1.7].some((h) => ph.lineOfSight(eye(p), { x, y: ph.groundHeight(x, z, 30).y + h, z })));
@@ -525,8 +527,65 @@ for (const seed of [1, 8])
       console.log(`QUIET seed ${seed}: groups ${four.map((e) => `${e.id} g${e.groupId} ${e.class}`).join(', ')}; sentries apart ${near(Q.first.id, Q.second.id).toFixed(1)}, second to white ${near(Q.second.id, Q.white.id).toFixed(1)}, archer to first ${near(Q.archer.id, Q.first.id).toFixed(1)}, to second ${near(Q.archer.id, Q.second.id).toFixed(1)}; first to the footbridge ${toBridge.toFixed(1)}; nearest bandit to the stones ${Math.min(...toStones).toFixed(1)} m; sight to the right path: ${JSON.stringify(seen)}`);
       expect(bad).toEqual([]);
       expect(Math.min(...toStones)).toBeGreaterThan(24);
-      expect(seen[Q.archer.id], 'the archer sees the right path here').toEqual([]);
     }, 300_000);
+    // THE ARCHER AND THE RIGHT PATH (the Mechanics Lead, 2026-12-23): her 40 m bow reaches the road between the two camps, and what counts is what she
+    // does with it. She never wakes for a man there; while a camp has him she never shoots at him; with both camps beaten and she already alarmed
+    // it is the bow the user asked for, every draw of it shown from its start. (Of 78 such arrows 2 hit, and that was a player who did not roll. That a
+    // roll on her warning dodges nine of ten is judged once the archers' roll is in the game.)
+    it('the archer and the right path', async () => {
+      const l = build(seed);
+      const groupOf = (id: number) => l.spawns.enemies.find((e) => e.id === id)!.groupId;
+      const [first, second] = [2045, 2042].map((id) => l.spawns.enemies.filter((e) => e.groupId === groupOf(id)).map((e) => e.id));
+      expect([first.length, second.length]).toEqual([3, 3]);
+      const far = ARCHER_AI.otherGround as { beyond: number };
+      const was = far.beyond;
+      const bad: string[] = [];
+      const cases: [string, number[], boolean, boolean][] = [
+        ['both camps, she unaware', [...first, ...second], false, true], ['no camp, she unaware', [], false, true],
+        ['both camps, she alarmed', [...first, ...second], true, true], ['both camps, she alarmed, HER RULE FOR FAR SHOTS OUT', [...first, ...second], true, false],
+        ['the first camp gone, she alarmed', second, true, true], ['the second camp gone, she alarmed', first, true, true], ['both camps gone, she alarmed', [], true, true],
+      ];
+      try {
+        for (const [what, camps, alarmed, rule] of cases) for (const pace of ['run', 'sprint'] as const) {
+          far.beyond = rule ? was : Infinity;
+          const n = { woke: 0, shot: 0, fought: 0, hits: 0, dark: 0, fight: 0 };
+          for (let k = 0; k < 20; k++) {
+            const s = stage(l, rightOf(), (id) => id === Q.archer.id || camps.includes(id));
+            s.player.health.max = s.player.health.hp = 99;
+            const arrows = arrowsOf(s);
+            const her = s.foes.find((a) => a.id === Q.archer.id)! as Actor & B;
+            // (somebody of a camp at him: alert, within the 15 m that her own rule asks for)
+            const atHim = () => s.foes.some((a) => a !== her && a.hp() > 0 && a.awareness() === 'alert' && Math.hypot(a.pos.x - s.player.pos.x, a.pos.y - s.player.pos.y, a.pos.z - s.player.pos.z) <= 15);
+            s.sim.events.on('throw', (e) => { if (e.ownerId === her.id && atHim()) n.fought++; });
+            for (let q = 0; q < k * 7; q++) s.step(null);
+            const pts = rightOf();
+            let [up, told, fight] = [false, false, false];
+            for (let i = 1, q = 0; i < pts.length && q < 60 * 60; q++) {
+              if (Math.hypot(pts[i][0] - s.player.pos.x, pts[i][1] - s.player.pos.z) < 1.6) { i++; continue; }
+              // (as if he had woken her on the left path and crossed over: she is told where he is as he comes into her reach)
+              if (alarmed && !told && s.player.pos.z > 18) { told = true; her.notice(s.sim.context(emptyInput(), FIXED_DT), { ...s.player.pos }, 'group'); }
+              s.step(toward(s.player, pts[i][0], pts[i][1], pace, q * FIXED_DT));
+              arrows.look();
+              if (her.awareness() !== 'unaware') up = true;
+              if (atHim()) fight = true;
+            }
+            n.woke += up ? 1 : 0; n.fight += fight ? 1 : 0;
+            n.shot += arrows.out.shot; n.hits += arrows.out.hits.length; n.dark = Math.max(n.dark, arrows.out.dark);
+            await new Promise((d) => setTimeout(d, 0));
+          }
+          console.log(`QUIET seed ${seed}, the archer and the RIGHT path, ${what}, he at a ${pace}: awake in ${n.woke} of 20; a camp at him in ${n.fight}; ${n.shot} arrows, ${n.fought} of them while a camp had him, ${n.hits} hits; at most ${n.dark.toFixed(2)} s of a draw without any sign`);
+          const say = `${what}, ${pace}`;
+          if (!alarmed && (n.woke || n.shot)) bad.push(`${say}: she wakes in ${n.woke}, ${n.shot} arrows`);
+          if (alarmed && n.woke < 20) bad.push(`${say}: she was not alarmed, the row proves nothing`);
+          if (alarmed && rule && camps.length === 6 && n.shot) bad.push(`${say}: ${n.shot} arrows`);
+          if (rule && n.fought) bad.push(`${say}: ${n.fought} arrows while a camp had him`);
+          if (rule && camps.length && n.fight < 20) bad.push(`${say}: a camp was at him in ${n.fight} of 20 only, the row proves nothing`);
+          if (!rule && !n.fought) bad.push(`${say}: she does not shoot without it either: it is not this rule that holds her`);
+          if (n.dark > 3 * FIXED_DT) bad.push(`${say}: ${n.dark.toFixed(2)} s of a draw without any sign`);
+        }
+      } finally { far.beyond = was; }
+      expect(bad).toEqual([]);
+    }, 2_400_000);
     it('the passes', () => {
       const l = build(seed);
       const stones = LEFT_PATH.slice(LEFT_PATH.findIndex(([x]) => x < -20 && x > -24 ) < 0 ? 0 : LEFT_PATH.findIndex(([x, z]) => z > 60 && x < -20));
