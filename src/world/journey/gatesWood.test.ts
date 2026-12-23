@@ -16,6 +16,7 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { reachFrom, searched } from '../ascent/reachPins.testkit';
+import { lateOwn } from './latePieces.testkit';
 import { GATES_WOOD_ON, LEG3_GORGE } from './leg3';
 import { longForm } from './mode';
 
@@ -88,15 +89,16 @@ function tryTrunk(L: Level, trunk: Solid, yaw: number, kit: Kit) {
   return { stood, held, jumped: jt >= 0, near };
 }
 
-/** `on` is `off` and nothing but the items the build numbered [from, to) added: every id used once, that range full, and every
- *  other item equal in every field, in its order, its id the same before the range and moved up by its length after it. Throws. */
-function onlyAdds<I extends { id: number }>(what: string, off: readonly I[], on: readonly I[], [from, to]: readonly [number, number]): void {
+/** `on` is `off` and nothing but the items the build numbered [from, to) added: every id used once, that range full but for the
+ *  `taken` a later part has cleared away, and every other item equal in every field, in its order, its id the same before the range
+ *  and moved up by its length after it. Throws. */
+function onlyAdds<I extends { id: number }>(what: string, off: readonly I[], on: readonly I[], [from, to]: readonly [number, number], taken = 0): void {
   for (const [name, list] of [['with', on], ['without', off]] as const) {
     const count = new Map<number, number>();
     for (const q of list) count.set(q.id, (count.get(q.id) ?? 0) + 1);
     expect([...count].filter(([, n]) => n > 1), `${what} ids used twice, ${name} the wood`).toEqual([]);
   }
-  expect(on.filter((q) => q.id >= from && q.id < to).length, `${what}s numbered as the wood's`).toBe(to - from);
+  expect(on.filter((q) => q.id >= from && q.id < to).length, `${what}s numbered as the wood's`).toBe(to - from - taken);
   const kept = on.filter((q) => q.id < from || q.id >= to).map((q) => ({ ...q, id: q.id < from ? q.id : q.id - (to - from) }));
   expect(kept.length, `${what}s besides the wood's`).toBe(off.length);
   // (one by one: a list this long prints badly; `toStrictEqual` tells NaN from Infinity and a missing field from an undefined one)
@@ -122,7 +124,24 @@ function build(seed: number) {
   const within = (q: { id: number }, [from, to]: readonly [number, number]) => q.id >= from && q.id < to;
   // a solid's name in both builds: its id without the wood; a trunk of the wood's has a name nothing else can have
   const nameOf = (q: Solid) => (within(q, ids.solids) ? `wood ${q.id}` : `${q.id < ids.solids[0] ? q.id : q.id - (ids.solids[1] - ids.solids[0])}`);
-  return { off, on, parts, lines, ids, nameOf, trunks: on.solids.filter((q) => within(q, ids.solids)), plants: on.decor.filter((q) => within(q, ids.decor)) };
+  // what a later part takes out of the wood (the fork in the thousand gates cuts its paths through a corner of it): each must lie in one of the later
+  // parts' own clears; one that is gone without a clear is named in `lost`
+  const late = parts.legs.flatMap((l) => l.late ?? []).map((a) => a.structures);
+  const clears = late.slice(late.indexOf(wood[0]) + 1).flatMap((q) => q.clear).filter((c) => c.trees || c.undergrowth);
+  const planted = lateOwn(on, (q) => !!q.checks.gatesWood).planted;
+  const gone = <I extends { id: number }>(all: readonly I[], now: readonly { id: number }[]) => { const there = new Set(now.map((q) => q.id)); return all.filter((q) => !there.has(q.id)); };
+  {
+    const parts2 = late.slice(late.indexOf(wood[0]) + 1).map((q, i) => ({ name: q.paths[0]?.id ?? q.solids[0]?.tag ?? `part ${i}`, paths: q.paths, clear: q.clear.filter((c) => c.trees || c.undergrowth) }));
+    const who = ({ x, z }: P2) => parts2.filter((q) => q.clear.some(({ box: c }) => x >= c.min.x && x <= c.max.x && z >= c.min.z && z <= c.max.z)).map((q) => q.name).join('+') || 'NOBODY';
+    const path = ({ x, z }: P2) => parts2.flatMap((q) => q.paths).map((p) => [Math.min(...p.points.map((k) => Math.hypot(k.x - x, k.z - z))), p.id] as const).sort((m, n) => m[0] - n[0])[0];
+    const say = (what: string, p: P2) => `${what} (${p.x.toFixed(1)}, ${p.z.toFixed(1)}) by ${who(p)}, ${path(p)?.[0].toFixed(1)} m from ${path(p)?.[1]}`;
+    console.log(`WOODTAKEN seed ${seed} trunks: ${gone(planted.solids, on.solids).map((q) => say('trunk', mid(q))).join(' | ') || 'none'}`);
+    console.log(`WOODTAKEN seed ${seed} plants: ${gone(planted.decor, on.decor).map((d) => say(`${d.kind}/${d.tag}`, d.pos)).join(' | ') || 'none'}`);
+  }
+  const cleared = ({ x, z }: P2) => clears.some(({ box: c }) => x >= c.min.x && x <= c.max.x && z >= c.min.z && z <= c.max.z);
+  const taken = { solids: gone(planted.solids, on.solids), decor: gone(planted.decor, on.decor) };
+  const lost = [...taken.solids.filter((q) => !cleared(mid(q))).map((q) => `solid ${q.id}`), ...taken.decor.filter((d) => !cleared(d.pos)).map((d) => `decor item ${d.id}`)];
+  return { off, on, parts, lines, ids, taken, lost, nameOf, trunks: on.solids.filter((q) => within(q, ids.solids)), plants: on.decor.filter((q) => within(q, ids.decor)) };
 }
 
 describe('the comparison itself (Sol on #499): each of these passed the first version', () => {
@@ -162,8 +181,10 @@ for (const seed of SEEDS)
     });
 
     it('only adds: every solid and decor item of the journey without it stays, in its order, and each tree has its column', () => {
-      onlyAdds('solid', b.off.solids, b.on.solids, b.ids.solids);
-      onlyAdds('decor item', b.off.decor, b.on.decor, b.ids.decor);
+      console.log(`GATES WOOD seed ${seed}: later parts took ${b.taken.solids.length} trunks and ${b.taken.decor.length} plants of ${b.ids.decor[1] - b.ids.decor[0]}`);
+      expect(b.lost, 'gone, and no later part clears that place').toEqual([]);
+      onlyAdds('solid', b.off.solids, b.on.solids, b.ids.solids, b.taken.solids.length);
+      onlyAdds('decor item', b.off.decor, b.on.decor, b.ids.decor, b.taken.decor.length);
       const trees = b.plants.filter((d) => d.tag === 'gates-wood');
       expect(trees.length).toBeGreaterThan(100);
       expect(b.trunks.map((s) => at(mid(s)))).toEqual(trees.map((d) => at(d.pos)));
