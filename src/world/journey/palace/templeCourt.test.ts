@@ -15,7 +15,7 @@ import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON } from '../../palaceGround'
 import { pagodaRoofs, SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { LEG4 } from '../leg4';
 import { COPING } from './copings';
-import { COURT, COURT_GATE, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, courtStands, ENTRANCE_SHRINE, MAINS, TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
+import { COURT, COURT_COVER_ON, COURT_GATE, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, courtStands, ENTRANCE_SHRINE, MAINS, TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
 
 const T = 3_600_000;
 const EPS = 1e-6;
@@ -36,8 +36,8 @@ describe("the temple's court (seed 1)", () => {
   let near: Solid[];
   beforeAll(() => {
     expect([TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on], 'the switches are off by default').toEqual([false, false]);
-    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
-    try { L = buildJourney(1); } finally { TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = false; }
+    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = COURT_COVER_ON.on = true;
+    try { L = buildJourney(1); } finally { TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = COURT_COVER_ON.on = false; }
     off = buildJourney(1);
     C = TEMPLE_COURT_OF.get(L)!;
     ph = new PhysicsWorld(L);
@@ -311,8 +311,9 @@ describe("the temple's court (seed 1)", () => {
     floor('the forecourt and the annex', -21.4, 906.6, 30, 916, 78);
     floor('the platform', COURT.platform.x0, COURT.platform.z0, COURT.platform.x1, COURT.platform.z1, 73);
     floor('the covered way', COURT.way.x0, COURT.way.z0 + COURT.way.wall, COURT.way.x1, COURT.way.z1 - COURT.way.wall, 70);
+    floor('its corridor', COURT.corridor.x0, COURT.corridor.z0, COURT.way.stair[0], COURT.corridor.z1, 72);
     expect(bad).toEqual([]);
-    for (const [x, y, z] of [[-24, 68, 900], [-16, 68, 902], [16, 68, 902], [34, 68, 902], [34, 68, 911], [8, 70.5, 834.5], [22, 70.5, 834.5]]) expect(touched(x, y, z), `(${x}, ${z})`).toBe(true);
+    for (const [x, y, z] of [[-24, 68, 900], [-16, 68, 902], [16, 68, 902], [34, 68, 902], [34, 68, 911], [22, 70.5, 834.5], [26, 70.5, 834.5]]) expect(touched(x, y, z), `(${x}, ${z})`).toBe(true);
   });
 
   describe('every post has a floor and room for a body', () => {

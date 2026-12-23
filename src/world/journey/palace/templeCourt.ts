@@ -26,6 +26,9 @@ import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
 
 /** THE COURT's SWITCH (not one of `PALACE_STAGES`: two tests turn every one of those on when they restore). */
 export const TEMPLE_COURT_ON = { on: false };
+/** The three pieces of cover on the archers' stand: OFF until the camera looks past them and the renderer fades them (`cameraTag: 'fades'`). Standing
+ *  before one, the lens jumped to his back (9.5 % of a fight up there; 0 % once it looks past them). */
+export const COURT_COVER_ON = { on: false };
 
 type Rect = { x0: number; z0: number; x1: number; z1: number };
 type Span = [number, number];
@@ -48,11 +51,14 @@ export const COURT = {
   forecourt: { x0: -10, z0: 900, x1: 10, z1: 916 },
 
   // the way in
-  way: { x0: 4.5, z0: 836.5, x1: 36, z1: 841, wall: 0.25, stair: [20, 28] as Span, ceiling: 77, top: 77.3 },
+  /** up from gate 3 along z 836.5 … 841, then (level, from x 20 on) over to the south wall and out along it by the `corridor`: so he comes onto the
+   *  platform at its back and turns to the gate 6 m before the stair (the captain: the way itself points at the gate) */
+  way: { x0: 14, z0: 836.5, x1: 36, z1: 841, wall: 0.25, stair: [20, 28] as Span, ceiling: 77, top: 77.3 },
+  corridor: { x0: 4.5, z0: 833, x1: 14, z1: 837.5 },
   platform: { x0: -4.5, z0: 833, x1: 4.5, z1: 841, top: 73, /** north of it it stands on the ground, south of it on the wall walk's deck */ deckTo: 836.5 },
   entrance: { x0: -4, z0: 841, x1: 4, z1: 849 },
   stepDown: { x0: -7, z0: 833, x1: -4.5, z1: 836.5, steps: 9 },
-  endWall: { x0: 4.5, z0: 833, x1: 5, z1: 836.5, top: 77.3 },
+  endWall: { x0: 20, z0: 833, x1: 20.5, z1: 836.5, top: 77.3 },
 
   // the way out
   gatehouse: { x0: -9, z0: 895, x1: 9, z1: 900, top: 79, open: [-5, 5] as Span, head: 76.5 },
@@ -107,7 +113,7 @@ export const COURT = {
     box3(10, 55, 898, 44, 77, 906),
     box3(30, 55, 906, 44, 77, 916),
     // the wall walk's shut stretch behind the covered way, from the end wall to gate 3's gatehouse
-    box3(5.2, 69.9, 833, 28, 76, 836.2),
+    box3(20.7, 69.9, 833, 28, 76, 836.2),
   ],
 };
 
@@ -239,7 +245,7 @@ function clearSite(S: Site): void {
     if (s.tag === 'forecourt-screen' && s.box.min.x < F.x0 && s.box.max.x > F.x0 && s.box.max.z <= F.z1)
       reshape(S, s, box3(s.box.min.x, s.box.min.y, s.box.min.z, F.x0, s.box.max.y, s.box.max.z));
   // (nothing natural against the new buildings; the closing walls clear their own ground, as every palace wall does)
-  for (const r of [C.way, C.platform, C.entrance, C.stand, C.stand.stair, C.gatehouse, C.barracks, C.drum, C.storehouse]) b.clearAround(r.x0, r.z0, r.x1, r.z1, 1, 1.5);
+  for (const r of [C.way, C.corridor, C.platform, C.entrance, C.stand, C.stand.stair, C.gatehouse, C.barracks, C.drum, C.storehouse]) b.clearAround(r.x0, r.z0, r.x1, r.z1, 1, 1.5);
 }
 
 // ---------------------------------------------------------------------------------------------- the way in
@@ -251,14 +257,21 @@ function platform({ b }: Site): void {
 
 /** Open to the platform at its west end; along gate 3's gatehouse (x 28 … 36) that is its south side. */
 function coveredWay(S: Site): void {
-  const { b } = S, W = COURT.way, t = W.wall, in0 = W.z0 + t, in1 = W.z1 - t, top = COURT.platform.top;
-  b.block(W.x0, in0, W.stair[0], in1, top, 'stone', 'court-platform');
+  const { b } = S, W = COURT.way, K = COURT.corridor, t = W.wall, in0 = W.z0 + t, in1 = W.z1 - t, top = COURT.platform.top, x = W.stair[0];
+  // the level floor: the crossing (x 14 … 20) and the corridor, their south part on the wall walk's deck
+  b.block(r3(W.x0 + t), W.z0, x, in1, top, 'stone', 'court-platform');
+  b.block(K.x0, W.z0, r3(W.x0 + t), K.z1, top, 'stone', 'court-platform');
+  b.slab(K.x0, LADDER.deck, K.z0, x, top, W.z0, 'stone', 'court-platform');
   S.stairs.push({ name: 'covered way stair', foot: COURT.floor, top, steps: b.stair('-x', W.stair[0], W.stair[1], in0, in1, top, 'court-stair', COURT.floor) });
   const w = (x0: number, z0: number, x1: number, z1: number) => b.block(x0, z0, x1, z1, W.ceiling, 'plaster', 'covered-way-wall');
-  w(W.x0, W.z0, W.stair[1], in0);
+  w(x, W.z0, W.stair[1], in0);
   w(W.x0, in1, W.x1, W.z1);
   w(W.x1 - t, W.z0, W.x1, in1);
+  w(W.x0, K.z1, r3(W.x0 + t), in1);
+  w(K.x0, K.z1, W.x0, r3(K.z1 + t));
   roof(S, W, 'x');
+  roof(S, { x0: W.x0, z0: K.z0, x1: x, z1: W.z0, top: W.top }, 'x');
+  roof(S, { x0: K.x0, z0: K.z0, x1: W.x0, z1: r3(K.z1 + t), top: W.top }, 'x');
 }
 
 function entranceStair(S: Site): void {
@@ -411,7 +424,7 @@ function archersStand(S: Site): void {
   r(r3(T.x1 - q), r3(d0 + q), T.x1, T.z0);
   // the three pieces of cover
   const C = D.cover, h = C.side / 2;
-  for (const [x, z] of C.at) b.solid(box3(r3(x - h), top, r3(z - h), r3(x + h), r3(top + C.high), r3(z + h)), 'wood', 'court-cover', { slideTop: true });
+  if (COURT_COVER_ON.on) for (const [x, z] of C.at) b.solid(box3(r3(x - h), top, r3(z - h), r3(x + h), r3(top + C.high), r3(z + h)), 'wood', 'court-cover', { slideTop: true });
 }
 
 // ---------------------------------------------------------------------------------------------- the build
@@ -522,7 +535,7 @@ export const COURT_POSTS: readonly GarrisonPost[] = [
 
 /** The resume point in the covered way, past the head of its stair, facing west along it to the platform. Its number is the GARDEN GATE shrine's (`shrines.ts`): it takes
  *  that one's place. */
-export const ENTRANCE_SHRINE = { id: 23, x: 14, y: 73, z: 838.8, yaw: r3(yawOf({ x: -1, y: 0, z: 0 })) };
+export const ENTRANCE_SHRINE = { id: 23, x: 17, y: 73, z: 838.6, yaw: r3(yawOf({ x: -1, y: 0, z: 0 })) };
 
 /** THE FORECOURT SHRINE's place with the court built (its number stays): on the landing at the great stair's head, before the screens' opening. Nobody walks past it. */
 export const COURT_HEAD_SHRINE = { id: 25, x: 0, y: COURT.great.top, z: 913 };
