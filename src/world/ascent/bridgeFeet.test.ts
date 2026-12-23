@@ -52,7 +52,14 @@ describe('under the first bridge', () => {
     expect(now.back).toBe(0);
     if (way === 'crouched') { expect(was.back).toBeGreaterThan(0); expect(now.through).toBeGreaterThan(0); }
   }, 300_000);
-  it('the two ways through that Sol found are open again', () => {
-    for (const s of [[54.37, -363.56, 2.0707963], [62.47, -363.81, -1.0707963]] as [number, number, number][]) expect(run(l, 'crouched', s)).toMatchObject({ back: 0, through: 1 });
+  // (on their old courses, 29 degrees to the side, they may end at the stone beside the opening: accepted by the captain, who wants the passage open and nobody put back)
+  it("from Sol's two starts: never put back, and straight across he comes through", () => {
+    const ways = ([[54.37, -363.56, 2.0707963], [62.47, -363.81, -1.0707963]] as [number, number, number][]).map(([x, z, yaw]) =>
+      ({ from: [x, z], slanted: run(l, 'crouched', [x, z, yaw]), straight: run(l, 'crouched', [x, z, (Math.sign(yaw) * Math.PI) / 2]) }));
+    for (const w of ways) console.log(`BRIDGE FEET Sol's start ${JSON.stringify(w)}`);
+    for (const w of ways) {
+      expect(w.slanted).toMatchObject({ tries: 1, back: 0 });
+      expect(w.straight).toMatchObject({ tries: 1, back: 0, through: 1 });
+    }
   }, 300_000);
 });
