@@ -77,8 +77,17 @@ describe('about to burn: small flames wherever it will, and nowhere else', () =>
   });
   it('a wall that shuts while her ring warns: until it lights the warning keeps its whole place, then no flame burns behind the wall', () => {
     let shut = false; const clearTo = (_from: { x: number; z: number }, to: { x: number; z: number }) => { const t = 4 / to.x, z = to.z * t; return shut && to.x > 4 && Math.abs(z) < 2 ? t : 1; };
-    const behind = (q: Spot[]) => q.filter(f => f.x > 4.02 && Math.abs(f.z / f.x) < 0.42).length, run = (wall: boolean) => { shut = false; const t = begin(ring({ litEvent: true, tellId: 3 }), undefined, false, clearTo); shut = wall; expect(behind(look(t, 0.5).small)).toBeGreaterThan(5); t.lit(0.7); let n = 0, all = 0; for (let time = 0.72; time < 1.6; time += 0.04) { const v = look(t, time, 0.04); n += behind(v.burn); all += v.burn.length; } return { n, all }; };
+    const behind = (q: Spot[]) => q.filter(f => f.x > 4.02 && Math.abs(f.z / f.x) < 0.42).length, run = (wall: boolean, live = true) => { shut = false; const t = begin(ring({ litEvent: true, tellId: 3 }), undefined, false, clearTo); shut = wall; expect(behind(look(t, 0.5).small)).toBeGreaterThan(5); t.lit(0.7, undefined, undefined, live); let n = 0, all = 0; for (let time = 0.72; time < 1.6; time += 0.04) { const v = look(t, time, 0.04); n += behind(v.burn); all += v.burn.length; } return { n, all }; };
     expect(run(false).n).toBeGreaterThan(100); const v = run(true); expect(v.n).toBe(0); expect(v.all).toBeGreaterThan(300);
+    expect(run(true, false).n, 'an owner who hurts by the published reach alone: all of it burns').toBe(run(false).n);
+  });
+  it('cover that is only a post, a slit or the edge of a wall never takes fire away where one can see her: every doubt goes to the fire', () => {
+    const step = tau / 96, lights = (blocked: (a: number) => boolean, dark: [number, number]) => { let shut = false; const clearTo = (_f: { x: number; z: number }, to: { x: number; z: number }) => (shut && blocked(((Math.atan2(to.z, to.x) + tau) % tau) / step) ? 3.4 / 8 : 1);
+      const t = begin(ring({ litEvent: true, tellId: 3 }), undefined, false, clearTo); look(t, 0.5); shut = true; t.lit(0.7, undefined, undefined, true); const n: number[] = []; for (let time = 0.72; time < 1; time += 0.04) n.push(look(t, time, 0.04).burn.filter(f => { const a = ((Math.atan2(f.z, f.x) + tau) % tau) / step; return Math.hypot(f.x, f.z) > 5 && a > dark[0] && a < dark[1]; }).length); return Math.max(...n); };
+    const near = (k: number, w: number) => (a: number) => Math.abs(a - k) < w; expect(lights(near(20, 0.1), [19.1, 20.9])).toBeGreaterThan(2); // (a post on one direction)
+    expect(lights(a => near(20, 0.1)(a) || near(21, 0.1)(a), [19.1, 21.9])).toBeGreaterThan(3); // (on two)
+    expect(lights(a => a > 14.5 && a < 30.5 && !near(22.33, 0.05)(a), [22.1, 22.9])).toBeGreaterThan(0); // (a slit in a broad wall)
+    expect(lights(a => a > 14.5 && a < 30.5, [15.3, 29.7])).toBe(0); expect(lights(a => a > 14.5 && a < 30.5, [13.5, 14.5])).toBeGreaterThan(0); // (the wall whole: dark behind it, lit up to its edges)
   });
   it('a low wall (0.75 m) beside the Shogun\'s line shelters, as his fire looks past cover at 0.5 m; the Empress\'s, at 1 m, burns on behind it', () => {
     const clearTo = (from: { x: number; y: number; z: number }, to: { x: number; y: number }) => { if (!(to.x > 0.7) || from.z < 10 || from.z > 16) return 1; const t = 0.7 / to.x; return from.y + (to.y - from.y) * t < 0.75 ? t : 1; };

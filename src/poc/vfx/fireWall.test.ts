@@ -60,3 +60,29 @@ describe('the Shogun\'s real line past low cover, the player right behind it', (
   it('0.55 m high it shelters: no hit, and no flame behind it', () => { const v = past(0.55); expect(v.all).toBeGreaterThan(60); expect(v.hits).toBe(0); expect(v.behind).toBe(0); });
   it('0.45 m high it does not: he is hit, and it burns where he stands', () => { const v = past(0.45); expect(v.hits).toBe(1); expect(v.behind).toBeGreaterThan(3); });
 });
+
+// Her ring and cover that shuts while it warns (Sol on 39656012): a panel a hand wide on one of the ring's 96 directions, the player beside its
+// shadow; then a broad wall with him behind it. Where she can hit him it must burn, all round him.
+describe('her real ring, and cover that shuts while it warns', () => {
+  const closes = (half: number) => {
+    const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) });
+    vi.stubGlobal('Path2D', class {}); vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+    const w = court({ heavies: false, playerAt: { x: 0, y: 0, z: -1 } }), { sim } = w, vfx = new InkVfx(), camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 400);
+    camera.position.set(0, 6, -16); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); vfx.attach(sim.events, () => sim.time); vfx.init(new T.Scene(), camera); vfx.setLevel(w.level); vfx.setPhysics(sim.physics);
+    vfx.setGroundSampler(((x: number, z: number, y = 0) => ({ y: sim.physics.groundHeight(x, z, y + 1).y, normal: { x: 0, y: 1, z: 0 } })) as unknown as GroundSampler);
+    const { mesh } = (vfx as unknown as { lowFire: { mesh: T.Mesh<T.InstancedBufferGeometry> } }).lowFire, step = () => { w.step(); vfx.update(FIXED_DT, [w.player.view(), w.empress.view()], sim.time, []); };
+    w.empress.force = 'ring'; w.step(); w.engage(); for (let i = 0; i < 1500 && !w.events('groundTell', p => p.kind === 'fireRing').length; i++) step();
+    const e = w.events('groundTell', p => p.kind === 'fireRing')[0].p as unknown as { a: { x: number; y: number; z: number }; radius: number; reach: number[] }, n = e.reach.length, turn = Math.PI * 2 / n;
+    const k = e.reach.findIndex((_, i) => [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].every(d => e.reach[(i + d + n) % n] >= e.radius - 1e-6)), at = (a: number, d: number) => ({ x: e.a.x + d * Math.cos(a), y: e.a.y, z: e.a.z + d * Math.sin(a) }); expect(k, 'a clear direction').toBeGreaterThanOrEqual(0);
+    // (little posts side by side, square to the direction)
+    const solids = []; for (let q = -half; q <= half + 1e-9; q += 0.08) { const m = at(k * turn, 3.4), x = m.x - q * Math.sin(k * turn), z = m.z + q * Math.cos(k * turn); solids.push({ id: 9800 + solids.length, box: box3(x - 0.04, e.a.y, z - 0.04, x + 0.04, e.a.y + 4, z + 0.04), material: 'stone' as const }); }
+    sim.physics.setDynamicSolids(solids); const him = at((k + (half ? 0 : 0.45)) * turn, 7.6), beside: number[] = [];
+    for (let i = 0; i < 90; i++) {
+      Object.assign(w.player.pos, him); step(); if (!w.events('groundTellLit').length || beside.length >= 12) continue;
+      const foot = mesh.geometry.getAttribute('aFoot'); let c = 0; for (let q = 0; q < (mesh.visible ? mesh.geometry.instanceCount : 0); q++) { const dx = foot.getX(q) - e.a.x, dz = foot.getZ(q) - e.a.z, off = Math.atan2(Math.sin(Math.atan2(dz, dx) - k * turn), Math.cos(Math.atan2(dz, dx) - k * turn)); if (Math.hypot(dx, dz) > 5 && Math.abs(off) < 0.9 * turn) c++; } beside.push(c);
+    }
+    return { beside, hits: w.events('hit', p => p.targetId === w.player.id && p.kind === 'enemyFire').length };
+  };
+  it('a panel 8 cm wide hides no fire: he is hit in clear sight beside it, and it burns there', () => { const v = closes(0); expect(v.hits).toBeGreaterThan(0); expect(Math.max(...v.beside)).toBeGreaterThan(2); });
+  it('a broad wall does: he is not hit, and nothing burns round him', () => { const v = closes(1.2); expect(v.beside).toHaveLength(12); expect(v.hits).toBe(0); expect(Math.max(...v.beside)).toBe(0); });
+});

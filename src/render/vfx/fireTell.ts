@@ -240,17 +240,29 @@ export class FireTell {
     }
   }
 
-  /** Her ring as it lights: cover that has closed since her release shelters too (cover opened since never widens it). */
+  /** A ring whose owner's damage asks for cover as it stands (the Empress's), as it lights: what has closed since her release shelters too; what
+   *  has opened never widens it. Every doubt goes to the fire, for one that hurts and is not drawn is the worse mistake (Sol): a direction is
+   *  covered only between two covered ones, with no slit seen on either side. So a thin post hides nothing, and past the edge of a broad wall it
+   *  burns up to one direction too far. */
   private recover() {
     if (!this.clearTo) return;
-    const was = this.published, n = was && was.length >= 4 ? was.length : 96, c = this.centre, from = { x: c.x, y: c.y + HIGH_COVER, z: c.z }, now = this.cover; let changed = false; now.length = n;
+    const was = this.published, given = !!was && was.length >= 4, n = given ? was!.length : 96, c = this.centre, from = { x: c.x, y: c.y + HIGH_COVER, z: c.z }, raw = this.found, now = this.cover, shut = this.shut; raw.length = now.length = shut.length = n;
+    const far = (k: number) => { const r = given ? was![k % n] : Infinity; return Number.isFinite(r) && r >= 0 ? r : Infinity; };
+    /** How much of the way out to `r` m is clear at angle `a` (1: all). */
+    const clear = (a: number, r: number) => { const x = c.x + r * Math.cos(a), z = c.z + r * Math.sin(a); this.probe(x, z); return this.clearTo!(from, { x, y: this.fy + HIGH_COVER, z }); };
+    const step = Math.PI * 2 / n; let any = false;
+    for (let k = 0; k < n; k++) { const r = Math.min(far(k), this.radius), t = clear(k * step, r); shut[k] = t < 0.999; raw[k] = shut[k] ? t * r : far(k); any ||= shut[k]; }
+    if (!any) return;
     for (let k = 0; k < n; k++) {
-      const a = k * Math.PI * 2 / n, far = was && was.length >= 4 ? was[k] : Infinity, r = Number.isFinite(far) && far >= 0 ? Math.min(far, this.radius) : this.radius, x = c.x + r * Math.cos(a), z = c.z + r * Math.sin(a);
-      this.probe(x, z); const t = this.clearTo(from, { x, y: this.fy + HIGH_COVER, z }); now[k] = t < 1 ? t * r : far; if (t < 0.999) changed = true;
+      const p = (k + n - 1) % n, q = (k + 1) % n; now[k] = shut[k] && !(shut[p] && shut[q]) ? Math.min(far(k), Math.max(raw[p], raw[k], raw[q])) : raw[k];
     }
-    if (changed) this.clip(now);
+    for (let k = 0; k < n; k++) {
+      const q = (k + 1) % n; if (!shut[k] || !shut[q]) continue; const r = Math.min(far(k), far(q), this.radius);
+      if (clear((k + 1 / 3) * step, r) >= 0.999 || clear((k + 2 / 3) * step, r) >= 0.999) { now[k] = far(k); now[q] = far(q); }
+    }
+    this.clip(now);
   }
-  private published?: readonly number[]; private readonly cover: number[] = [];
+  private published?: readonly number[]; private readonly found: number[] = []; private readonly cover: number[] = []; private readonly shut: boolean[] = [];
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
    * live only while r <= min(reach[k], reach[k + 1]), and exactly on a ray while r <= reach[k].
    * Each edge is cut where that limit changes. Once per release, never per frame. */
@@ -336,12 +348,14 @@ export class FireTell {
   /** Its owner's `groundTellEnd`: it can no longer hurt. Drawn on this frame (the one carrying that last step), gone after. */
   ended() { if (this.announced && this.litSeen) this.endSeen = true; }
   /** `a`, `b`: a line's ends as it really lights, clipped again on that tick; walls beside it are measured again in any case. */
-  lit(time: number, a?: Vec3, b?: Vec3) {
+  /** `live`: its owner's damage asks for cover as it stands on each step, so a ring of his is clipped again now. Without it the whole published ring
+   *  burns, as it does for the sorcerer, who hurts by its published reach alone. */
+  lit(time: number, a?: Vec3, b?: Vec3, live = false) {
     if (!this.announced || this.litSeen || this.dropAt === this.dropAt) return;
     this.litSeen = true;
     if (!this.diameter) {
       const far = this.lineLength; if (a && b && (Math.hypot(a.x - this.endA.x, a.z - this.endA.z) > 0.01 || Math.hypot(b.x - this.endA.x - this.lineDir.x * far, b.z - this.endA.z - this.lineDir.z * far) > 0.01)) this.lane(a, b, true); else this.shelters();
-    } else this.recover();
+    } else if (live) this.recover();
     // Its lit life is anchored to the event's own time (with or without a startTime): however long the render frame
     // that carries it, the frame after shows it lit for what is left of its flare.
     this.endTime = time + this.duration;
