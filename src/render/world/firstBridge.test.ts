@@ -35,18 +35,29 @@ function checkAlignment(solids:readonly Solid[]) {
   const boards=[...bridge.parts].filter(s=>s.tag==='beam');
   expect(bridge.parts.size).toBe(3);
   expect(boards).toHaveLength(2);
-  // Check even the diagonal roof corners. The cedar sills run into the
-  // ground and the fascia hangs below deck, so extend the footprints only
-  // downwards: all horizontal edges and top faces are still bounded.
+  // The only exception is the buried end sills: at most 62 cm of air
+  // under the board, versus 105 cm needed even crouching or sliding.
+  const deck=[...bridge.parts].find(s=>s.tag==='bridge')!.box;
   const boxes=[...bridge.parts].map(({box:{min,max}})=>new T.Box3(
-    new T.Vector3(min.x,-Infinity,min.z),new T.Vector3(max.x,max.y,max.z)));
-  const vertex=new T.Vector3();
+    new T.Vector3(min.x,min.y,min.z),new T.Vector3(max.x,max.y,max.z)));
+  const corners=Array.from({length:4},()=>new T.Vector3());
+  const sill=(box:T.Box3)=>{
+    const length=box.max.y===deck.max.y ? .64 : .32;
+    return corners.some(p=>Math.abs(p.y-(deck.min.y-1))<.0001) &&
+      corners.every(p=>p.x>=box.min.x-.0001 && p.x<=box.max.x+.0001 && p.y<=deck.max.y+.0001 &&
+        p.y>=deck.min.y-1.0001 && p.z>=box.min.z-.0001 && p.z<=box.max.z+.0001) &&
+      (corners.every(p=>p.z<=box.min.z+length+.0001) || corners.every(p=>p.z>=box.max.z-length-.0001));
+  };
   for(const mesh of [wood,lamps]) {
     const attr=mesh.geometry.attributes.position;
     let farthest=0;
-    for(let i=0;i<attr.count;i++) {
-      vertex.fromBufferAttribute(attr,i);
-      farthest=Math.max(farthest,Math.min(...boxes.map(b=>b.distanceToPoint(vertex))));
+    // Both triangles of a quad must fit the same rounded box: by
+    // convexity that bounds the whole span, including the lower edge.
+    for(let i=0;i<attr.count;i+=4) {
+      corners.forEach((p,j)=>p.fromBufferAttribute(attr,i+j));
+      if(mesh===wood && boxes.some(sill)) continue;
+      const gap=Math.min(...boxes.map(b=>Math.max(...corners.map(p=>b.distanceToPoint(p)))));
+      farthest=Math.max(farthest,gap);
     }
     expect(farthest).toBeLessThanOrEqual(.15);
   }

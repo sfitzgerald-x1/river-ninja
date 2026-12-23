@@ -26,11 +26,11 @@ class Faces {
     for(const p of [z,end]) this.quad([l,y,p],[r,y,p],[r,top,p],[l,top,p],color,.68);
   }
   // Open joins: the handrail has no coincident caps between sections.
-  rail(x:number,z:number,end:number,y:number,top:number,w:number,h:number,color:string) {
+  rail(x:number,z:number,end:number,y:number,top:number,w:number,h:number,color:string,endH=h) {
     const l=x-w/2, r=x+w/2;
     this.quad([l,y,z],[l,top,end],[r,top,end],[r,y,z],color,1.35);
-    this.quad([l,y-h,z],[r,y-h,z],[r,top-h,end],[l,top-h,end],ink);
-    for(const side of [l,r]) this.quad([side,y,z],[side,y-h,z],[side,top-h,end],[side,top,end],color);
+    this.quad([l,y-h,z],[r,y-h,z],[r,top-endH,end],[l,top-endH,end],ink);
+    for(const side of [l,r]) this.quad([side,y,z],[side,y-h,z],[side,top-endH,end],[side,top,end],color);
   }
   finish() {
     const g=new T.BufferGeometry();
@@ -163,15 +163,18 @@ export function firstBridge(solids:readonly Solid[]) {
     const zAt=(t:number)=>start+t*(end-start);
     const bays=Math.max(1,Math.round((end-start)/2.2));
     // The deep bow is fascia on the river face only, never over the deck.
-    const trim=line+side*(width/2+.014), depth=.65;
-    timber.block(min.x,max.x,a.y,b.y,min.z,max.z,cedar);
-    for(const z of [start,end-.32]) timber.block(min.x,max.x,sillBottom,a.y,z,z+.32,cedar);
+    const trim=line+side*(width/2+.024);
+    // Follow the *board's* underside, not the lower deck next to it.
+    // Leave room for the 48 mm trim even at the diagonal end corners.
+    const bottom=(t:number)=>min.y-.14+.125*arch(t);
+    const depth=(t:number)=>beam(t)-bottom(t);
+    for(const z of [start,end-.32]) timber.block(min.x,max.x,sillBottom,b.y,z,z+.32,cedar);
     const ropeX=line-side*(width/2-.012);
     for(const z of [start,end]) {
       // End grain: no face shared with the end slat.
       const cap=z+(z===start?-.002:.002);
       timber.quad([trim-.024,beam(0),cap],[trim+.024,beam(0),cap],
-        [trim+.024,beam(0)-depth,cap],[trim-.024,beam(0)-depth,cap],ink);
+        [trim+.024,bottom(0),cap],[trim-.024,bottom(0),cap],ink);
       timber.quad([min.x-.013,low,cap],[max.x+.013,low,cap],
         [max.x+.013,low-.15,cap],[min.x-.013,low-.15,cap],ink);
     }
@@ -188,7 +191,8 @@ export function firstBridge(solids:readonly Solid[]) {
       if(i===bays) continue;
       for(let j=0;j<6;j++) {
         const u=(i+j/6)/bays, v=(i+(j+1)/6)/bays;
-        timber.rail(trim,zAt(u),zAt(v),beam(u),beam(v),.048,depth,cedar);
+        timber.rail(line,zAt(u),zAt(v),b.y,b.y,width,b.y-bottom(u),cedar,b.y-bottom(v));
+        timber.rail(trim,zAt(u),zAt(v),beam(u),beam(v),.048,depth(u),cedar,depth(v));
         const z0=zAt(u), z1=zAt(v);
         const rope=(p:number)=>rail((i+p)/bays)-.485-.37*p*(1-p);
         timber.rail(line,z0,z1,rail(u),rail(v),width+.026,.15,'#995631');
