@@ -1,6 +1,7 @@
 // SUMMER's HIDDEN SHURIKEN (summerWood.ts `find`): it lies in its clearing at the end of the left path's side trail, under its own fixed
 // id, dry and off the growth, seen from the path; nobody near it; and the real player runs in along the trail and out again, no jump, no
-// shorter way. Every printed row starts with `FIND`.
+// shorter way. All of it twice: the find where it lies today, and in the deeper clearing of the gate keepers (`SUMMER_KEEPERS`). Every printed
+// row starts with `FIND`.
 import { afterEach, describe, expect, it } from 'vitest';
 import { BODY_SIZE, FIXED_DT, type Actor, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -13,26 +14,32 @@ import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney } from '../ascent/journey';
 import { DECOR_SIZE } from '../metrics';
 import { applyLeg, idsAbove } from './apply';
+import { SUMMER_KEEPERS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
 import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_DENSE, summerSwitches } from './summerWood';
 
 type XZ = readonly [number, number];
 const quiet = SUMMER_WOOD.quiet as { on: boolean };
 const quietWas = quiet.on;
+const keep = SUMMER_KEEPERS as { on: boolean };
+const keepWas = keep.on;
 const undo: (() => void)[] = [];
-afterEach(() => { while (undo.length) undo.pop()!(); quiet.on = quietWas; });
+afterEach(() => { while (undo.length) undo.pop()!(); quiet.on = quietWas; keep.on = keepWas; });
 
+for (const keepers of [false, true]) {
+const WITH = keepers ? ', the keepers on' : '';
 const ID = SUMMER_WOOD.findId;
-const TRAIL: readonly XZ[] = SUMMER_WOOD.find;
+const TRAIL: readonly XZ[] = keepers ? SUMMER_KEEPERS.find : SUMMER_WOOD.find;
 const [FX, FZ]: XZ = TRAIL[TRAIL.length - 1];
 /** m: the clearing's radius, and the part of it measured for growth */
 const CLEARING = 3;
 const INNER = 2.5;
-const SEEDS = [1, 2, 3];
+const SEEDS = keepers ? [1, 8] : [1, 2, 3];
 
 function build(seed: number, four: boolean): Level {
   undo.push(summerSwitches(true));
   quiet.on = four;
+  keep.on = keepers;
   return buildJourney(seed);
 }
 const levels = new Map<string, Level>();
@@ -116,8 +123,8 @@ function go({ sim, player, state }: ReturnType<typeof alone>, pts: readonly XZ[]
 const MOUTH = LEFT_PATH.reduce((b, [x, z], k) => (Math.hypot(x - TRAIL[0][0], z - TRAIL[0][1]) < Math.hypot(LEFT_PATH[b][0] - TRAIL[0][0], LEFT_PATH[b][1] - TRAIL[0][1]) ? k : b), 0);
 
 for (const seed of SEEDS) for (const four of [false, true])
-  describe(`summer's find, seed ${seed}, the left path's four ${four ? 'on' : 'off'}`, () => {
-    const name = `FIND seed ${seed}, four ${four ? 'on' : 'off'}`;
+  describe(`summer's find, seed ${seed}, the left path's four ${four ? 'on' : 'off'}${WITH}`, () => {
+    const name = `FIND seed ${seed}, four ${four ? 'on' : 'off'}${WITH}`;
 
     it('lies in its clearing, on the ground, dry and off the growth', () => {
       const l = level(seed, four);
@@ -213,8 +220,8 @@ for (const seed of SEEDS) for (const four of [false, true])
       const mouth = ph.lineOfSight(eye(...TRAIL[0]), target);
       const hit = mouth ? null : ph.raycast(eye(...TRAIL[0]), target);
       console.log(`${name}, the sight line: from the mouth ${mouth ? 'CLEAR' : `BLOCKED (${JSON.stringify(hit)})`}; blind at ${blind.map((p) => `${p.d.toFixed(1)} m`).join(', ') || 'no point'} of the trail; its second point is ${SECOND.toFixed(1)} m in`);
-      // (from the mouth, or at the least from the second point on: the row says which)
-      if (!mouth) expect(blind.filter((p) => p.d >= SECOND - 0.01).map((p) => p.d)).toEqual([]);
+      // (from the mouth, or at the least from the second point on: the row says which. With the keepers on trees hide the clearing: printed only)
+      if (!mouth && !keepers) expect(blind.filter((p) => p.d >= SECOND - 0.01).map((p) => p.d)).toEqual([]);
     }, 600_000);
 
     it('nobody within 16 m, and the four keep off the trail', () => {
@@ -284,10 +291,11 @@ for (const seed of SEEDS) for (const four of [false, true])
     }, 600_000);
   });
 
-describe("summer's find, the build", () => {
+describe(`summer's find, the build${WITH}`, () => {
   for (const seed of SEEDS) it(`seed ${seed}: a second build puts it at the same place and changes no constant`, () => {
     const first = structuredClone(ours(level(seed, true)));
-    quiet.on = true; // (as the build sets it: a switch, not a constant)
+    quiet.on = true; // (as the build sets them: switches, not constants)
+    keep.on = keepers;
     const shared = () => structuredClone({ wood: SUMMER_WOOD, dense: SUMMER_WOOD_DENSE, path: LEFT_PATH, road: TOWN_ROAD });
     const before = shared();
     const again = build(seed, true);
@@ -299,6 +307,7 @@ describe("summer's find, the build", () => {
   it('off: no such find; an id used twice is an error; the position is a copy', () => {
     undo.push(summerSwitches(true, false));
     quiet.on = false;
+    keep.on = keepers;
     const l = buildJourney(1);
     expect(ours(l)).toEqual([]);
     expect((l.finds ?? []).filter((f) => toFind(f.pos.x, f.pos.z) < 10)).toEqual([]);
@@ -311,3 +320,4 @@ describe("summer's find, the build", () => {
     console.log(`FIND off: no find ${ID} on the level; the second one of that id is refused`);
   }, 600_000);
 });
+}

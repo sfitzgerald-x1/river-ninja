@@ -5,8 +5,9 @@
 // brook bridge by the mill and the second gate are held in place. It replaces leg 2's drawn road only while the village is on (`townRoad`):
 // the layout keeps LEG2_ROAD, so no grading or planting moves.
 import type { Level } from '../../core/contract';
-import { yawOf } from '../../core/math';
-import { TOWN_FIGHTS, townRoster } from './summerFights';
+import { box3, yawOf } from '../../core/math';
+import { keepersOn, SUMMER_KEEPERS, townRoster, townShrine } from './summerFights';
+import { SUMMER_TOWN } from './summerTown';
 import type { LegStructures } from './types';
 
 /** [x, z], south → north, every 2 m. */
@@ -108,6 +109,7 @@ export function townRoad(level: Level, leg2?: LegStructures): void {
     return g;
   };
   townRoster(level, h);
+  if (keepersOn()) gateBar(level);
   const points = TOWN_ROAD.map(([x, z]) => ({ x, y: Math.round(h(x, z) * 1000) / 1000, z }));
   level.paths = [...(level.paths ?? []).filter((p) => !(p.leg === 2 && OLD_ROAD.includes(p.id))), { id: TOWN_ROAD_ID, leg: 2, width: 3.6, surface: 'earth', main: true, points }];
   const start = (s: NonNullable<Level['sections']>[number]) => {
@@ -121,6 +123,25 @@ export function townRoad(level: Level, leg2?: LegStructures): void {
     leg2.sections = leg2.sections.map(start);
     townRecords(level, leg2, gone, points);
   }
+}
+
+/** THE MAIN GATE's BAR (`SUMMER_KEEPERS`): from the bridge's top to the arch, as wide as the gateway. It lifts for good once the lieutenant and
+ *  the knight have fallen, wherever they stand; his bandits need not. It does not shut behind the player. Put on the finished level here,
+ *  since a leg's structures carry no barred gates on this base. */
+function gateBar(level: Level): void {
+  const K = SUMMER_KEEPERS;
+  const { main: M, bridge, gates } = SUMMER_TOWN;
+  if ((level.barredGates ?? []).some((g) => g.id === gates.main)) throw new Error(`barred gate ${gates.main}: the id is taken`);
+  const only = [K.lieutenant.id, K.knight.id];
+  const groups = only.map((id) => {
+    const e = level.spawns.enemies.find((q) => q.id === id);
+    if (!e) throw new Error(`barred gate ${gates.main}: its keeper ${id} is not on the level`);
+    return e.groupId;
+  });
+  const [x0, z0, x1, z1] = K.gate.court;
+  (level.barredGates ??= []).push({
+    id: gates.main, bar: [box3(M.x - K.gate.bar, bridge.top, M.z0, M.x + K.gate.bar, M.head, M.z1)], court: box3(x0, -20, z0, x1, 80, z1), groups, only, keepers: true,
+  });
 }
 
 /** Leg 2's record of itself, as the validators and the walk tests read it (`journeyProblems`), after the village: the walked road; no
@@ -141,7 +162,7 @@ function townRecords(level: Level, leg2: LegStructures, gone: ReadonlySet<number
   if (leg2.applied) leg2.applied = { ...leg2.applied, groups: Object.fromEntries(Object.entries(theirs).filter(([key]) => !left.has(key))) };
   leg2.solids = leg2.solids.filter((s) => s.group === undefined || !gone.has(s.group));
 
-  const S = TOWN_FIGHTS.shrines.outside;
+  const S = townShrine();
   const nameNow = (name?: string) => (name === S.was ? S.name : name);
   leg2.checkpoints = leg2.checkpoints.map((c) => {
     const now = level.checkpoints.find((q) => q.leg === 2 && q.name === nameNow(c.name));
@@ -165,6 +186,10 @@ function townRecords(level: Level, leg2: LegStructures, gone: ReadonlySet<number
     road: [...points.slice(0, -1).map((p) => ({ ...p })), ...C.road.slice(on)],
     buildings: C.buildings.filter((b) => !gone.has(b.group)),
     fights: C.fights.filter((f) => !left.has(f.key)),
-    shrines: C.shrines.map((s) => (s.name === S.was ? { name: S.name, x: S.at[0], z: S.at[1] } : s)),
+    shrines: C.shrines.map((s) => {
+      if (s.name !== S.was) return s;
+      const zones = level.checkpoints.find((q) => q.leg === 2 && q.name === S.name)?.activateZones;
+      return { name: S.name, x: S.at[0], z: S.at[1], ...(zones ? { zones: structuredClone(zones) } : {}) };
+    }),
   };
 }

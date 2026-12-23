@@ -9,6 +9,40 @@ import { trunkBaseRadius, TRUNK_COLUMN_HEIGHT } from '../trunks';
 import type { Parts } from './kit';
 import { feet, fightGround } from './leg2';
 
+/** The summer wood's own switch (summerWood.ts says what it does; it stands here, in a file that imports neither the wood nor the road,
+ *  because the village's last step asks it too) */
+export const SUMMER_WOOD_ON = { on: false };
+
+/** THE GATE KEEPERS (the user, 2026-12-23: "One of the camps on the right should have a lieutenant bandit, this combined with the blue knight
+ *  are the 'gate keepers' for the village gate" and "just move the 9th shrine inside the village gate"). ONE SWITCH, `on`: the lieutenant, the
+ *  knight, the deeper clearing of the find, the barred main gate, the shrine behind it and the ink cache. Off: the level as it was.
+ *  Read it through `keepersOn`: nothing of it stands without the wood. It is `SUMMER_WOOD.keepers`. */
+export const SUMMER_KEEPERS = {
+  on: false as boolean,
+  /** in the second wood camp, whom he leads (their group). 2041, the bandit whose place he takes, is RETIRED: never used again */
+  lieutenant: { id: 2054, camp: 'wood camp 2', takesThePlaceOf: 2041, at: [-41.6, 50.4] },
+  /** THE BLUE KNIGHT across the find's trail, facing the fork, alone (group 217). `clear`: m round him with no trunk and no slow growth */
+  knight: { id: 2055, at: [20, 64], faces: [5, 59], clear: 4 },
+  /** THE SORCERER's PLACE at the back of the clearing. HE IS NOT BUILT: his class is not on this base. summerWood.ts says where his one line goes
+   *  (group 218). `faces`: the clearing's mouth */
+  sorcerer: { id: 2056, group: 218, at: [42, 68.5], faces: [38, 76] },
+  /** the find's trail and its clearing, an oval of two circles [x, z, radius]. The trail swings north and enters from there: the clearing opens
+   *  round a bend, and from the knight's ground no line runs along the trail to the sorcerer's post */
+  find: [[5, 59], [16, 63], [25, 68], [31, 74.5], [38, 76], [46, 74]],
+  oval: [[46, 73.5, 6.5], [40, 72.5, 5.5]],
+  /** THE MAIN GATE, barred until both have fallen (`SUMMER_TOWN.gates.main`). `bar`: half its thickness; `court` [x0, z0, x1, z1]: both posts and
+   *  the ways between them, at any height */
+  gate: { bar: 0.25, court: [-70, -14, 56, 100] },
+  /** THE SHRINE BEHIND THE BAR, instead of the River shrine: its place is a FIRST one, to be moved after measuring. `id`: new, fixed for good.
+   *  `zone` [x0, z0, x1, z1]: across the road, wholly behind the bar; the shrine stands 4.3 m off the road's middle, out of its own reach (4 m) */
+  shrine: { id: 94, was: 'Hamlet shrine', name: 'Village gate shrine', at: [-35.8, 141.8], toward: [-29, 136.9], zone: [-36.5, 135.5, -33.5, 139.5] },
+  /** AN INK CACHE where the two paths meet, in the open beside the road; `cache` is its own switch (measured with it and without) */
+  cache: true as boolean,
+  cacheAt: { id: 2057, at: [-55.4, 98.6], clear: 1.5 },
+} as const;
+/** are the keepers on? (asked at every build, never at load) */
+export const keepersOn = (): boolean => SUMMER_WOOD_ON.on && SUMMER_KEEPERS.on;
+
 export const TOWN_FIGHTS = {
   /** the first group of ours (`late` in leg4.ts counts up from it: the rice camp, then the berserker) */
   group: 205,
@@ -46,6 +80,10 @@ export const TOWN_FIGHTS = {
 export const HOUSE_GROUPS = [592, 593, 594] as const;
 
 /** The camp, the houses and the trees, as parts of the village's late structure. */
+interface TownShrine { was: string; name: string; at: readonly [number, number]; toward: readonly [number, number]; id?: number; zone?: readonly [number, number, number, number] }
+/** The village's resume shrine as this build has it: on the trail before the bridge, or behind the gate with a new id. */
+export const townShrine = (): TownShrine => (keepersOn() ? SUMMER_KEEPERS.shrine : TOWN_FIGHTS.shrines.outside);
+
 export function townFights(P: Parts): void {
   const F = TOWN_FIGHTS;
   const th = (x: number, z: number) => P.hf.height(x, z);
@@ -87,7 +125,7 @@ export function townFights(P: Parts): void {
     P.decor('maple', x, z, { y, scale: 1.35, seed, yaw: 1.1 + k, tag: 'summer' });
     P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder', key: `duel-tree-${k}` });
   }
-  for (const q of [...Object.values(F.shrines), F.leap]) P.clear(q.at[0] - 4, q.at[1] - 4, q.at[0] + 4, q.at[1] + 4, { trees: true, undergrowth: true, zones: true });
+  for (const q of [townShrine(), F.leap]) P.clear(q.at[0] - 4, q.at[1] - 4, q.at[0] + 4, q.at[1] + 4, { trees: true, undergrowth: true, zones: true });
 }
 
 /** On the finished level, in the village's last step (`townRoad`): who leaves, who moves, the shrine with its lantern, and the leap's checkpoint. */
@@ -101,7 +139,8 @@ export function townRoster(level: Level, height: (x: number, z: number) => numbe
   if (!leap) throw new Error(`no checkpoint '${F.leap.was}' to move`);
   const [lx, lz] = F.leap.at;
   Object.assign(leap, { pos: on(lx, lz), yaw: r3(yawOf({ x: F.leap.toward[0] - lx, y: 0, z: F.leap.toward[1] - lz })) });
-  for (const s of Object.values(F.shrines)) {
+  {
+    const s = townShrine();
     const c = level.checkpoints.find((q) => q.name === s.was);
     if (!c) throw new Error(`no checkpoint '${s.was}' to move`);
     const [x, z] = s.at;
@@ -111,6 +150,19 @@ export function townRoster(level: Level, height: (x: number, z: number) => numbe
     if (!stood) throw new Error(`no lantern by '${s.was}' to move`);
     Object.assign(c, { pos: on(x, z), yaw, name: s.name });
     delete (c as { activateZones?: unknown }).activateZones;
+    if (s.zone) {
+      const [x0, z0, x1, z1] = s.zone;
+      const y = height((x0 + x1) / 2, (z0 + z1) / 2);
+      c.activateZones = [box3(x0, r3(y - 0.5), z0, x1, r3(y + 3), z1)];
+    }
+    if (s.id !== undefined) {
+      // (it lies in another compartment now, behind the bar: a run saved at the old one resumes at the shrine before it on the route)
+      if (level.checkpoints.some((q) => q.id === s.id)) throw new Error(`shrine ${s.id}: the id is taken`);
+      const before = level.checkpoints.slice(0, level.checkpoints.indexOf(c)).filter((q) => q.shrine).pop();
+      if (!before) throw new Error(`no shrine before '${s.was}' for its old runs`);
+      (level.retiredShrines ??= []).push({ id: c.id, to: before.id });
+      c.id = s.id;
+    }
     Object.assign(stood, { pos: on(x + 1.2, z), yaw });
   }
 }

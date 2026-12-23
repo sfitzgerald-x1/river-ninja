@@ -64,6 +64,8 @@ export const SUMMER_TOWN = {
   },
   main: { x: -38.4, z0: 135.5, z1: 139.5, head: 28.5 },
   exit: { x: -22, z0: 147.6, z1: 151.6, head: 29 },
+  /** the barred gates' ids (`Level.barredGates`), FIXED FOR GOOD: a save keeps them. The main gate's bar stands only with the keepers (`gateBar` in summerRoad.ts) */
+  gates: { main: 23 },
   /** ground cleared of trunks, rocks and outcrops this far each side of the wall (a rock beside it would be a step up it) */
   clear: 6,
 } as const;
