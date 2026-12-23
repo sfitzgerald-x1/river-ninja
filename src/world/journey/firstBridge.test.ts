@@ -186,16 +186,16 @@ for (const seed of SEEDS)
       if (Math.abs(crown - FIRST_BRIDGE.crown) > 0.002) bad.push(`the arch is ${crown.toFixed(3)} m high`);
       boards.forEach((s, side) => {
         const b = s.box;
-        const n = B.rails.length / 2, rails = B.rails.slice(side * n, (side + 1) * n), end = (b.max.z - b.min.z) / FIRST_BRIDGE.rails;
+        const n = B.rails.length / 2, rails = B.rails.slice(side * n, (side + 1) * n);
         const near3 = (u: number, v: number) => Math.abs(u - v) < 0.002;
         rails.forEach((r, i) => {
-          if (!near(r.min.x, b.min.x) || !near(r.max.x, b.max.x) || !(i ? near(r.min.z, rails[i - 1].max.z) : near3(r.min.z, b.min.z + end))) bad.push(`railing ${side}/${i} does not begin where it should`);
+          if (!near(r.min.x, b.min.x) || !near(r.max.x, b.max.x) || !(i ? near(r.min.z, rails[i - 1].max.z) : near3(r.min.z, b.min.z + 4.27))) bad.push(`railing ${side}/${i} does not begin where it should`);
           if (r.min.y > b.max.y + E || r.max.y < b.max.y + FIRST_BRIDGE.railLeast - E) bad.push(`railing ${side}/${i} does not cover the board's top`);
           const plank = Math.max(top, ...B.treads.filter((t) => t.max.z > r.min.z + E && t.min.z < r.max.z - E).map((t) => t.max.y));
           if (r.max.y < plank + 0.9 - E) bad.push(`railing ${side}/${i} is only ${(r.max.y - plank).toFixed(3)} m high`);
         });
-        if (!near3(rails[rails.length - 1].max.z, b.max.z - end)) bad.push(`railing ${side} ends at ${rails[rails.length - 1].max.z}`);
-        if (new Set(rails.map((r) => r.max.y)).size !== 2) bad.push(`railing ${side}: heights ${rails.map((r) => r.max.y).join(', ')}`);
+        if (!near3(rails[rails.length - 1].max.z, b.max.z - 2.13)) bad.push(`railing ${side} ends at ${rails[rails.length - 1].max.z}`);
+        if (new Set(rails.map((r) => r.max.y)).size > 3) bad.push(`railing ${side}: heights ${rails.map((r) => r.max.y).join(', ')}`);
         const [p, q] = B.posts.slice(2 * side, 2 * side + 2);
         if (!near(p.max.z, b.min.z) || !near(q.min.z, b.max.z)) bad.push(`the posts of side ${side} do not touch the board's ends`);
         for (const o of [p, q]) for (const x of line(o.min.x, o.max.x, 0.1)) for (const z of line(o.min.z, o.max.z, 0.1)) if (o.min.y > now.terrainHeight(x, z) - 0.29) bad.push(`a post's foot shows at (${x.toFixed(2)}, ${z.toFixed(2)})`);

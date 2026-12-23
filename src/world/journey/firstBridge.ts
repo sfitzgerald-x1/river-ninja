@@ -29,11 +29,12 @@ export const FIRST_BRIDGE = {
   /** m: how far treads and railings go into what they lie on. NONE: they are exactly as wide as the deck and the boards, so with any depth at all
    *  their sides would lie in the same planes as those pieces' sides (`coplanarFaces`). Resting on them, only hidden faces touch */
   bite: 0,
-  /** lengths a side is divided into: few steps, for a top that sheds him beside a higher piece can hold him in the corner */
-  rails: 6,
-  /** so many of them stay bare at each end: there the old board does, almost as high. The hidden blades climb the north bank right beside it; from a
-   *  railing on it they slid off again and lost up to 2 s (15 runs each: 3.5 s without that length as over the old bridge, 4.2 and 4.5 s with it) */
-  bare: 1,
+  /** pieces of railing a side: few steps, for a top that sheds him beside a higher piece can hold him in the corner. (The drawing counts them) */
+  rails: 4,
+  /** m of the old board left bare at its south and north end, where the board alone does, almost as high. The hidden blades wade past right beside it
+   *  and climb out in the north: at a railing on these places they jumped up its side and slid off again, over and over (2301, 31 runs to the road
+   *  beyond: 5.4 s over the old bridge, 6.5 with a railing from 2.1 m on, 3.35 from 4.3 m on) */
+  bare: { south: 4.27, north: 2.13 },
   /** m over the highest plank beside it: the old boards' height over the way */
   railHeight: 0.9,
   /** m: at least this far over the board, so that its top is covered wherever a railing stands */
@@ -84,12 +85,13 @@ function treadsOn(deck: Box3): Box3[] {
 
 function railsOn(board: Box3, deck: Box3, treads: Box3[]): Box3[] {
   const C = FIRST_BRIDGE;
-  const at = (i: number) => (i === C.rails ? board.max.z : r3(board.min.z + ((board.max.z - board.min.z) * i) / C.rails));
+  const [from, to] = [board.min.z + C.bare.south, board.max.z - C.bare.north];
+  const at = (i: number) => r3(from + ((to - from) * i) / C.rails);
   return Array.from({ length: C.rails }, (_, i) => {
     const [z0, z1] = [at(i), at(i + 1)];
     const plank = Math.max(deck.max.y, ...treads.filter((t) => t.max.z > z0 + E && t.min.z < z1 - E).map((t) => t.max.y));
     return box3(board.min.x, r3(board.max.y - C.bite), z0, board.max.x, r3(Math.max(plank + C.railHeight, board.max.y + C.railLeast)), z1);
-  }).slice(C.bare, C.rails - C.bare);
+  });
 }
 
 function postsAt(level: Level, board: Box3, deck: Box3): Box3[] {
