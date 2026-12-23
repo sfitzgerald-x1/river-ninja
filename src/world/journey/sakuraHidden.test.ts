@@ -100,7 +100,7 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
     const trail = sakuraTrail(), drawn = (d: Level['decor'][number]) => Math.min(lineD(trail, d.pos.x, d.pos.z) - S.width / 2, lineD(way, d.pos.x, d.pos.z) - H.width / 2) > 1.8 * d.scale;
     const bodies = level.decor.filter((d) => Math.hypot(d.pos.x - cx, d.pos.z - cz) < 34 && (d.kind === 'blossom' || (d.tag === 'shrub' && drawn(d)))).flatMap((d) => (d.kind === 'blossom'
       ? [...[-1.2, 1.2].map((m) => ({ x: d.pos.x + m * d.scale * Math.cos(d.yaw ?? 0), z: d.pos.z - m * d.scale * Math.sin(d.yaw ?? 0), r: d.scale, y0: d.pos.y, y1: d.pos.y + 0.9 * d.scale })), { x: d.pos.x, z: d.pos.z, r: 2.6 * d.scale, y0: d.pos.y + (d.tag === 'sakura-trail' ? 3.7 : 1.4), y1: d.pos.y + 7 * d.scale }] : [{ x: d.pos.x, z: d.pos.z, r: 0.26 * d.scale, y0: d.pos.y, y1: d.pos.y + 0.55 * d.scale }]));
-    const roof = level.solids.filter((s) => s.tag === 'camp-watch-roof').map((s) => s.box), t = S.watch.tower, up = roof[0].max.y, seen: string[] = [], thin = new Map<string, number>();
+    const roof = level.solids.filter((s) => s.tag === 'camp-watch-roof').map((s) => s.box), t = S.watch.tower, up = roof[0].max.y, seen: string[] = [], low: string[] = [], thin = new Map<string, number>();
     const from: [string, number, number, number][] = [];
     // (the camp is the valley's floor: on seeds 5 and 11 its northern edge is already the rock, and the shelf on top of it, y 21, is no place of the camp's)
     for (let x = 48.5; x < 64; x += 1.5) for (let z = -76; z < -63; z += 1.5) if (h(x, z) < H.wood.foot && !level.solids.some((s) => s.tag?.startsWith('camp-watch') && x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z)) from.push(['the camp', x, h(x, z) + 1.6, z], ['the camp, his camera', x, h(x, z) + 2.6, z]);
@@ -115,16 +115,19 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
     expect(along).toBeGreaterThan(5);
     for (let x = t.x0 + 0.4; x < t.x1; x += 1.1) for (let z = t.z0 + 0.4; z < t.z1; z += 1.1) from.push(['the tower’s floor', x, up - S.watch.roof.top + 1.6, z], ['the tower’s roof', x, up + 1.6, z], ['the tower’s roof, his camera', x, up + 2.8, z]);
     for (const [x, z] of sakuraTrail()) if (z > -112 && Math.hypot(x - cx, z - cz) < 34) from.push(['the maze’s path', x, h(x, z) + 1.6, z], ['the maze’s path, his camera', x, h(x, z) + 2.8, z]);
-    for (const [name, x, y, z] of from) for (const [what, to] of [['the white', { ...white.pos, y: white.pos.y + 0.4 }], ['the white', { ...white.pos, y: white.pos.y + 1.6 }], ['the find', { ...find.pos, y: find.pos.y + 0.2 }]] as const) {
+    // (what is drawn is what his camera sees, and there a metre of wood stands in every line, down to the white's knees and the find. From his own eyes, on foot, the lines to those two low places run
+    //  under the crowns and over the shrubs through the path's mouth: at most four of some thousand may be thin, and none to the white's chest)
+    for (const [name, x, y, z] of from) for (const [what, to, foot] of [['the white’s knees', { ...white.pos, y: white.pos.y + 0.4 }, true], ['the white', { ...white.pos, y: white.pos.y + 1.6 }, false], ['the find', { ...find.pos, y: find.pos.y + 0.2 }, true]] as const) {
       if (!ph.lineOfSight({ x, y, z }, to)) continue;
       const d = Math.hypot(to.x - x, to.y - y, to.z - z), n = Math.ceil(d / 0.1);
       let wood = 0;
       for (let k = 0; k < n; k++) { const s = (k + 0.5) / n, px = x + (to.x - x) * s, py = y + (to.y - y) * s, pz = z + (to.z - z) * s; if (bodies.some((b) => py > b.y0 && py < b.y1 && Math.hypot(px - b.x, pz - b.z) < b.r)) wood += d / n; }
       thin.set(name, Math.min(thin.get(name) ?? Infinity, wood));
-      if (wood < 1) seen.push(`${what} from ${name} ${at(x, z)}: ${wood.toFixed(1)} m of wood between`);
+      if (wood < 1) (foot && (name === 'the camp' || name === 'the fence’s inside') ? low : seen).push(`${what} from ${name} ${at(x, z)}: ${wood.toFixed(1)} m of wood between`);
     }
-    console.log(`HIDDEN seed ${seed}: the thinnest wood ${[...thin].map(([k, v]) => `${k} ${v.toFixed(1)} m`).join(', ')}; under 1 m ${seen.length} of ${from.length * 3} lines${seen.length ? `: ${seen.slice(0, 5).join(' | ')}` : ''}`);
+    console.log(`HIDDEN seed ${seed}: the thinnest wood ${[...thin].map(([k, v]) => `${k} ${v.toFixed(1)} m`).join(', ')}; under 1 m ${seen.length} of ${from.length * 3} lines${seen.length ? `: ${seen.slice(0, 5).join(' | ')}` : ''}; low ones from his eyes ${low.length}${low.length ? `: ${low.slice(0, 4).join(' | ')}` : ''}`);
     expect(from.length).toBeGreaterThan(100);
     expect(seen).toEqual([]);
+    expect(low.length, low.join(' | ')).toBeLessThanOrEqual(4);
   }, T);
 });

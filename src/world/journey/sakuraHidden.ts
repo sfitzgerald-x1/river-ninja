@@ -37,6 +37,9 @@ export const SAKURA_HIDDEN = {
   wood: { x0: 26, x1: 47.8, z0: -91, z1: -63.5, space: 2.2, bark: 1.2, scale: [1, 1.25] as P2, path: 1.45, ring: 0.7, foot: 8.5, slope: 35, trail: 2.6, camp: 0.7 },
   hedge: { rows: [1.0, 2.3], step: 1.15, scale: [2.3, 2.6] as P2, mouth: 2.1 },
   under: { step: 1.25, scale: [1.6, 2.5] as P2, ring: 0.5, path: 0.5 },
+  /** a shrub is not drawn at all within 1.8 x its scale of a worn path's edge (grove.ts): there it is planted as big as it may be, down to `least`; and towards the camp, where there must be no gap,
+   *  they stand closer: x0, z0, x1, z1 */
+  shrub: { clear: 1.85, least: 0.6, close: [39.5, -80, 47.8, -69.4] as const, step: 0.8 },
 } as const;
 const H = SAKURA_HIDDEN;
 
@@ -55,6 +58,8 @@ export interface HiddenGround {
   slope(x: number, z: number): number;
   /** m from the maze's own trail, side paths and clearings (their edges) */
   edge(x: number, z: number): number;
+  /** m from the edge of the maze's worn paths alone */
+  worn(x: number, z: number): number;
   /** m to the nearest piece of the watchtower camp, and to the King's wall's middle line */
   watch(x: number, z: number): number;
   wall(x: number, z: number): number;
@@ -120,7 +125,11 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   }
 
   // --- the undergrowth: the two rows round the clearing, then thick everywhere between the trunks (towards the camp only tall shrubs: his knees would show between low ones)
-  const plant = (x: number, z: number, scale: number, tag: 'shrub' | 'fern') => { if (stand.every(([a, b, r]) => Math.hypot(a - x, b - z) > r + 0.15)) P.decor('grass', x, z, { scale, seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag }); };
+  const plant = (x: number, z: number, size: number, tag: 'shrub' | 'fern') => {
+    if (!stand.every(([a, b, r]) => Math.hypot(a - x, b - z) > r + 0.15)) return;
+    const seed = rng.int(1, 1 << 30), yaw = rng.range(0, Math.PI * 2), scale = tag === 'fern' ? size : Math.min(size, Math.min(g.worn(x, z), wayD(way, x, z) - H.width / 2) / H.shrub.clear);
+    if (scale >= H.shrub.least) P.decor('grass', x, z, { scale, seed, yaw, tag });
+  };
   const grows = (x: number, z: number) => h(x, z) < W.foot + 1 && g.slope(x, z) < 45 && g.wall(x, z) > 1.2 && g.edge(x, z) > 0.6 && g.watch(x, z) > 0.7;
   const [cx, cz, cr] = H.clearing;
   H.hedge.rows.forEach((out, row) => {
@@ -133,6 +142,11 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   for (let x = W.x0; x < W.x1; x += H.under.step) for (let z = W.z0; z < W.z1; z += H.under.step) {
     const px = x + rng.range(0, H.under.step), pz = z + rng.range(0, H.under.step), mixed = rng.chance(0.7), wall = screens(px, pz), shrub = mixed || wall;
     if (wayD(way, px, pz) > H.width / 2 + H.under.path && ringD(px, pz) > H.under.ring && grows(px, pz)) plant(px, pz, wall ? rng.range(...H.hedge.scale) : shrub ? rng.range(...H.under.scale) : rng.range(0.9, 1.4), shrub ? 'shrub' : 'fern');
+  }
+  const [sx0, sz0, sx1, sz1] = H.shrub.close;
+  for (let x = sx0; x < sx1; x += H.shrub.step) for (let z = sz0; z < sz1; z += H.shrub.step) {
+    const px = x + rng.range(0, H.shrub.step), pz = z + rng.range(0, H.shrub.step), size = rng.range(...H.hedge.scale);
+    if (wayD(way, px, pz) > H.width / 2 + H.under.path && ringD(px, pz) > H.under.ring && grows(px, pz)) plant(px, pz, size, 'shrub');
   }
 
   // --- the worn path, the find's stone, and the white before it

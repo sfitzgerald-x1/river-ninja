@@ -548,6 +548,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const rocks = ctx.ground.solids.filter((q) => (q.tag === 'rock' || q.tag === 'outcrop') && q.box.max.x > 20 && q.box.min.x < 54 && q.box.max.z > -97 && q.box.min.z < -57);
   if (SAKURA_HIDDEN_ON.on) plantHidden(P, {
     seed: ctx.seed, slope, edge, trunk: trunkRadius,
+    worn: (x, z) => Math.min(lineD(trail, x, z) - S.width / 2, ...sides.map((l) => lineD(l, x, z) - S.sideWidth / 2)),
     // (its towers stand out of its line)
     wall: (x, z) => Math.min(wallD(x, z), ...KING_WALL.towers.map(([a, b]) => Math.max(Math.abs(x - a), Math.abs(z - b)) - KING_WALL.tower.side / 2 + KING_WALL.thick / 2)), watch: (x, z) => Math.min(...watch.pieces.map((q) => boxD(q.box, x, z))),
     rock: (x, z) => rocks.reduce((m, { shape, box: b }) => Math.min(m, shape === 'cylinder' ? Math.hypot((b.min.x + b.max.x) / 2 - x, (b.min.z + b.max.z) / 2 - z) - (b.max.x - b.min.x) / 2 : boxD(b, x, z)), Infinity),
