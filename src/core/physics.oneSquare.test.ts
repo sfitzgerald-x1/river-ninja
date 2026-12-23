@@ -231,6 +231,29 @@ describe('a question within one grid square', () => {
     });
   });
 
+  // (found by review: the key packs a square's two numbers into one, so far-apart squares can share it)
+  describe('two squares of one solid that share a key: one hit all the same', () => {
+    const FAR = 2 ** 40; // so far out that neighbouring squares round to the same key
+    const cases: [name: string, first: Box3, other: Box3, q: Box3][] = [
+      ['a small solid very far out', box3(FAR, 0, 1, FAR + 3, 1, 7), box3(FAR, 0, 1, FAR + 3, 1, 3), box3(FAR + 1, 0.2, 1.5, FAR + 2, 0.8, 2.5)],
+      // its squares (0, 65536) and (1, 0) share a key; the question is an ordinary one near the origin
+      ['a very long solid', box3(1, 0, 1, 7, 1, 65536 * SQUARE + 1), box3(5, 0, 1, 7, 1, 3), box3(5.5, 0.2, 1.5, 6.5, 0.8, 2.5)],
+    ];
+    for (const [name, first, other, q] of cases)
+      it(name, () => {
+        const a = solid(1, first);
+        const b = solid(2, other);
+        expect(oneSquare(q)).toBe(true);
+        const listed = new PhysicsWorld(level([a, b]));
+        expect(ids(listed.querySolids(q))).toBe('[1 2]');
+        expect(listed.isFree(q)).toBe(false);
+        const late = new PhysicsWorld(level([b]));
+        expect(ids(late.querySolids(q))).toBe('[2]');
+        late.addSolid(a);
+        expect(ids(late.querySolids(q))).toBe('[2 1]');
+      });
+  });
+
   it('dynamic solids follow the static ones, in list order, however the list changes', () => {
     const rng = new Rng(45);
     const filed = Array.from({ length: 40 }, (_, i) => randomSolid(rng, i));

@@ -245,8 +245,8 @@ export class PhysicsWorld {
    *  and of how many cells a query spans (tie-breaks between equally near faces must not depend on grid traversal). */
   private order = new WeakMap<Solid, number>();
   private nextOrder = 0;
-  /** Some solid was filed more than once: a square may then hold it twice, or out of insertion order, so the one-square
-   *  short paths (queryInto, anyOverlap) are off for good. */
+  /** Some solid was filed more than once, or came to one list twice because two of its squares share a key: a square may
+   *  then hold it twice, or out of insertion order, so the one-square short paths (queryInto, anyOverlap) are off for good. */
   private repeats = false;
 
   constructor(level: Level) {
@@ -268,6 +268,8 @@ export class PhysicsWorld {
         const k = this.key(cx, cz);
         let arr = this.grid.get(k);
         if (!arr) this.grid.set(k, (arr = []));
+        // two far-apart squares can share a key, so one solid can come to the same list twice (then it is the last in it)
+        else if (arr[arr.length - 1] === s) this.repeats = true;
         arr.push(s);
       }
   }
