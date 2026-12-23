@@ -1,0 +1,285 @@
+/* 100vh can still include the address bar on exit. Match the visible stage in either mode. */
+@media (pointer: coarse) {
+  canvas#game, canvas#overlay { height: 100dvh; }
+}
+.rn-touch {
+  --ink: #161c24;
+  --seal: #bc2b19;
+  --unit: clamp(48px, 13.5vmin, 62px);
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  color: var(--ink);
+}
+.rn-touch [hidden], .rn-touch[hidden] { display: none; }
+/* Below the clock, death count and streak. On short screens sit beside them, clear of throw hints. */
+.rn-touch-pause, .rn-touch-fullscreen {
+  position: fixed;
+  z-index: 5;
+  top: clamp(90px, min(21vw, 15.5vh), 138px);
+  right: calc(9px + env(safe-area-inset-right, 0px));
+  width: 48px;
+  height: 48px;
+  background: none;
+  border: 0;
+  padding: 5px;
+  border-radius: 50%;
+  color: #161c24;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rn-touch-pause svg, .rn-touch-fullscreen svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.rn-touch-fullscreen { right: calc(64px + env(safe-area-inset-right, 0px)); }
+.rn-touch[hidden] + .rn-touch-fullscreen,
+.rn-touch-fullscreen:not(.exit) .shrink, .rn-touch-fullscreen.exit .expand { display: none; }
+/* Keep the caption inside the same button so tapping the word also opens the menu. */
+.rn-touch-pause span {
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 5px 3px;
+  font: bold 14px/1 "Iowan Old Style", Georgia, serif;
+  white-space: nowrap;
+  color: #161c24;
+  background: #fff9e8;
+  border: 1.5px solid #161c24;
+  border-radius: 3px 3px 7px 7px;
+  box-shadow: 0 2px 4px rgb(21 18 15 / 35%);
+}
+.rn-touch-pause:not(.resume) circle { fill-opacity: 1; }
+.rn-touch-pause:not(.resume) .play, .rn-touch-pause.resume .bars, .rn-touch-pause.resume span { display: none; }
+.rn-touch-pause.resume { color: #922415; top: calc(6px + env(safe-area-inset-top, 0px)); }
+@media (max-height: 440px) and (min-width: 450px) {
+  .rn-touch-pause:not(.resume) { top: 4px; right: calc(166px + env(safe-area-inset-right, 0px)); }
+  .rn-touch-fullscreen { top: 4px; right: calc(221px + env(safe-area-inset-right, 0px)); }
+}
+/* On the shortest screens a bottom safe inset lifts the Phase seal to the top edge: move left of it. */
+@media (max-height: 340px) and (min-width: 450px) {
+  .rn-touch-pause:not(.resume) { right: calc(192px + env(safe-area-inset-right, 0px)); }
+  .rn-touch-fullscreen { right: calc(247px + env(safe-area-inset-right, 0px)); }
+}
+/* Small and short: no room above the combat buttons, so sit below the HUD power dials on the left. */
+@media (max-height: 400px) and (width < 450px) {
+  .rn-touch-pause:not(.resume), .rn-touch-fullscreen { top: 130px; right: auto; left: calc(6px + env(safe-area-inset-left, 0px)); }
+  .rn-touch-pause:not(.resume) { left: calc(61px + env(safe-area-inset-left, 0px)); }
+}
+/* Narrower still, a pair would reach the power seals: stack them, fullscreen clear of the Menu caption. */
+@media (max-height: 400px) and (width < 420px) {
+  .rn-touch-pause:not(.resume) { left: calc(6px + env(safe-area-inset-left, 0px)); }
+  .rn-touch-fullscreen { top: 196px; }
+}
+/* Below the dials on tall phones, between the two HUD corners on short ones. Only × owns a tap. */
+.rn-touch-install {
+  position: fixed;
+  z-index: 5;
+  top: max(152px, 20vh);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  box-sizing: border-box;
+  padding: 13px 46px 13px 16px;
+  pointer-events: none;
+  background: rgb(22 28 36 / 90%);
+  color: #fff9e8;
+  font: 15px/1.3 Georgia, serif;
+  text-align: center;
+  text-wrap: balance;
+  clip-path: polygon(1% 4%, 68% 0, 99% 5%, 100% 86%, 97% 96%, 24% 100%, 0 94%, 1% 65%, 0 52%);
+}
+.rn-touch-install button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 46px;
+  pointer-events: auto;
+  touch-action: none;
+  background: none;
+  border: 0;
+  color: #ffe2a0;
+  font: 26px Georgia, serif;
+}
+@media (orientation: landscape) {
+  .rn-touch-install {
+    top: max(10px, env(safe-area-inset-top, 0px));
+    left: calc(50% - 18px - env(safe-area-inset-right, 0px) / 2);
+    max-width: calc(100vw - 406px - env(safe-area-inset-right, 0px));
+  }
+}
+@media (orientation: landscape) and (max-width: 659px) {
+  .rn-touch-install { top: 66px; left: 50%; max-width: 200px; }
+}
+.rn-touch .cluster {
+  position: absolute;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 4vmin);
+  right: calc(env(safe-area-inset-right, 0px) + 3.5vmin);
+  width: calc(2.4 * var(--unit));
+  height: calc(3.6 * var(--unit));
+}
+.rn-touch button {
+  appearance: none;
+  position: absolute;
+  width: var(--unit);
+  height: var(--unit);
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  color: inherit;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rn-touch svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.rn-touch button svg { transition: transform 85ms ease-out; }
+.rn-touch button.held svg { transform: scale(.9); }
+.rn-touch button.held, .rn-touch button[aria-pressed="true"],
+.rn-touch .sprint { color: var(--seal); }
+.rn-touch [data-action="jump"] { width: 53%; height: 35.33%; right: 0; bottom: 31%; }
+.rn-touch [data-action="dodge"] { left: 0; bottom: 32%; }
+/* Both attacks sit on the edge of the open right-side strike area. */
+.rn-touch [data-action="throw"] { left: -3%; bottom: 65%; width: 49%; height: 32.67%; }
+.rn-touch [data-action="heavy"] { right: 0; bottom: 68%; width: 51%; height: 34%; }
+.rn-touch .ammo {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 1.15em;
+  padding: 0 .08em;
+  font: bold 16px/1.3 Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  border-radius: 47% 54% 48% 45%;
+  color: #fff9e8;
+  background: var(--seal);
+  box-shadow: 0 0 0 1.5px #fff9e8;
+  pointer-events: none;
+}
+.rn-touch [data-action="throw"][aria-disabled="true"] svg { opacity: .55; }
+.rn-touch [data-action="throw"][aria-disabled="true"] .ammo { background: var(--ink); }
+/* The ink label and wash don't capture taps; the whole right canvas stays playable. */
+.rn-touch .touch-hint {
+  position: absolute;
+  right: 0;
+  bottom: 104%;
+  pointer-events: none;
+  /* Within the cluster's own width (wrapping if it must), so it never runs over the power column to its left. */
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: right;
+  color: #fff9e8;
+  padding: 7px 13px;
+  font: 14px/1.25 Georgia, serif;
+}
+.rn-touch .touch-hint::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(22 28 36 / 87%);
+  clip-path: polygon(3% 10%, 65% 1%, 98% 6%, 95% 15%, 100% 20%, 97% 83%, 100% 87%, 69% 93%, 2% 97%, 4% 84%, 0 80%);
+}
+.rn-touch .touch-hint::after {
+  content: '';
+  position: absolute;
+  top: 92%;
+  right: calc(1.88 * var(--unit) - 7px);
+  width: 14px;
+  height: 10px;
+  background: var(--seal);
+  clip-path: polygon(0 0, 100% 0, 44% 100%);
+}
+.rn-touch .touch-hint.heavy { bottom: 109%; }
+.rn-touch .touch-hint.heavy::after { right: calc(.612 * var(--unit) - 7px); }
+.rn-touch .touch-hint.strike { bottom: 110%; }
+.rn-touch .touch-hint.strike::before { background: rgb(153 34 20 / 92%); }
+.rn-touch .touch-hint.strike::after {
+  inset: -32px -8px;
+  width: auto;
+  height: auto;
+  z-index: -2;
+  background: radial-gradient(ellipse, #e551324d, transparent 72%);
+  clip-path: none;
+}
+.rn-touch [data-action="sneak"] { right: 6%; bottom: 0; }
+.rn-touch [data-action="lock"] { left: 0; bottom: 0; }
+/* Fixed slots keep learned positions stable as the next bell is rung. */
+.rn-touch .ability {
+  right: calc(100% + .2 * var(--unit));
+  width: max(48px, .9 * var(--unit));
+  height: max(48px, .9 * var(--unit));
+}
+/* The column starts a button's height up, clear of the boss bar along the foot of the screen, whether or not
+   a power is won yet (so nothing moves when one unlocks). */
+.rn-touch [data-action="ability1"] { bottom: 34%; }
+.rn-touch [data-action="ability2"] { bottom: 66%; }
+.rn-touch [data-action="ability3"] { bottom: 98%; }
+.rn-touch .ability .mark { fill: #ffe2a0; }
+.rn-touch .ability .progress { stroke: #efc477; }
+.rn-touch .ability[aria-disabled="true"]:not(.active) .mark { opacity: .4; }
+.rn-touch .ability.active { color: var(--seal); }
+/* A power not won yet: greyed seal with a small ink padlock; a tap brushes in how to earn it. */
+.rn-touch .ability.locked svg { opacity: .35; filter: grayscale(1); }
+.rn-touch .ability.locked::before, .rn-touch .ability.locked::after { content: ''; position: absolute; left: 50%; pointer-events: none; }
+.rn-touch .ability.locked::before {
+  width: 9px; height: 8px; top: calc(50% - 11px); margin-left: -6.5px;
+  border: 2.5px solid #7d1410; border-bottom: none; border-radius: 6px 6px 0 0;
+}
+.rn-touch .ability.locked::after { width: 17px; height: 12px; top: calc(50% - 2px); margin-left: -8.5px; background: #7d1410; border-radius: 2px; }
+.rn-touch .ability .why {
+  position: absolute; right: calc(100% + 8px); top: 50%; transform: translate(6px, -50%);
+  width: max-content; max-width: var(--room, 240px); box-sizing: border-box; white-space: normal; text-align: right; line-height: 1.25;
+  pointer-events: none; opacity: 0; transition: opacity 160ms, transform 160ms;
+  font: italic bold 14px "Iowan Old Style", Georgia, serif; color: #7d1410;
+  background: rgb(246 240 226 / 92%); padding: 3px 9px; border-radius: 3px;
+}
+.rn-touch .ability.why-on .why { opacity: 1; transform: translate(0, -50%); }
+.rn-touch .ability.active .progress { stroke: #fff9e8; stroke-width: 6; }
+.rn-touch .ability .pip { fill: var(--ink); stroke: #efc477; stroke-width: 1.5; }
+.rn-touch .ability .pip.filled { fill: #ffe2a0; stroke: var(--ink); }
+.rn-touch .stick {
+  position: absolute;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+  border-radius: 50%;
+  background: rgb(255 250 234 / 22%);
+  box-shadow: 0 0 0 1px rgb(255 250 234 / 70%);
+}
+.rn-touch .stick.live { opacity: 1; transition: none; }
+.rn-touch .stick > svg { opacity: .78; }
+.rn-touch .knob {
+  position: absolute;
+  inset: 30%;
+  background: currentColor;
+  border-radius: 54% 45% 50% 48%;
+  box-shadow: 0 0 0 2px #fff9e8, 1px 2px 0 3px currentColor;
+  opacity: .85;
+}
+
+/* A throw would land (the HUD marks the foe): a red pip on the shuriken and Fire buttons. */
+.rn-touch button.targeted::after {
+  content: ''; position: absolute; top: 14%; right: 16%; width: 9px; height: 9px; border-radius: 50%;
+  background: #d11a14; box-shadow: 0 0 0 2px #1a1714; pointer-events: none;
+}
+
+/* A refused press (abilityDenied): a short "no" on the button: a shake, its ink washed grey, a red strike. Not the
+   padlock (locked buttons never get it). Re-adding the class restarts it. */
+.rn-touch .ability.denied { animation: rn-denied .32s ease-out; }
+.rn-touch .ability.denied svg { animation: rn-denied-ink .32s ease-out; }
+.rn-touch .ability.denied::before {
+  content: ''; position: absolute; left: 16%; right: 16%; top: 50%; height: 4px; margin-top: -2px; pointer-events: none;
+  background: #c8231c; box-shadow: 0 0 0 1.5px #151515; border-radius: 2px; transform: rotate(45deg) scaleX(0);
+  animation: rn-denied-strike .32s ease-out forwards;
+}
+@keyframes rn-denied {
+  0% { translate: 0 0; } 15% { translate: -4px 0; } 35% { translate: 4px 0; } 55% { translate: -3px 0; } 75% { translate: 2px 0; } 100% { translate: 0 0; }
+}
+@keyframes rn-denied-ink { 0%, 45% { filter: grayscale(1) brightness(1.2); opacity: .55; } 100% { filter: none; opacity: 1; } }
+@keyframes rn-denied-strike {
+  0% { opacity: 1; transform: rotate(45deg) scaleX(0); } 25% { opacity: 1; transform: rotate(45deg) scaleX(1); }
+  55% { opacity: 1; transform: rotate(45deg) scaleX(1); } 100% { opacity: 0; transform: rotate(45deg) scaleX(1); }
+}

@@ -1,0 +1,61 @@
+--- a/src/game/registry.ts
++++ b/src/game/registry.ts
+@@
+-import { buildAscent } from '../world';
++import { buildAscent, buildJourney } from '../world';
+@@
+-/** Which level the game loads, from the page's query string: the ascent (user, 2026-12-18: "lets make sure we land
+- *  ascent and remove the river valley concept"). `?seed=N` picks another ascent seed; `?test` the greybox test range.
+- *  A stale `?level=…` from an old link is ignored. */
++/** Which level the game loads, from the page's query string: the ascent (user, 2026-12-18: "lets make sure we land
++ *  ascent and remove the river valley concept"). `?seed=N` picks another ascent seed; `?test` the greybox test range;
++ *  `?level=journey` THE JOURNEY (`buildJourney`: the user's "more forest and villages between the boss battles" —
++ *  forest → village → platforming → boss; legs 2 and 3 wired, legs 1 and 4 today's; the default flips when all legs are in). Any other stale `?level=…`
++ *  from an old link is ignored. */
+ export function chooseLevel(q: URLSearchParams): Level {
+   if (q.has('test')) return makeTestLevel();
+   const seed = Math.floor(Number(q.get('seed') ?? 1));
+-  return buildAscent(Number.isFinite(seed) && seed > 0 ? seed : 1);
++  const s = Number.isFinite(seed) && seed > 0 ? seed : 1;
++  return q.get('level') === 'journey' ? buildJourney(s) : buildAscent(s);
+ }
+--- a/src/game/runSave.ts
++++ b/src/game/runSave.ts
+@@
+-/** Which level (and seed) a page loads, mirroring chooseLevel (the ascent is the only level; ?test the greybox): the save key. */
++/** Which level (and seed) a page loads, mirroring chooseLevel (the ascent; ?level=journey the journey; ?test the
++ *  greybox): the save key — a journey run never resumes into an ascent save or the reverse. */
+ export function levelKey(q: URLSearchParams): { level: string; seed: number } {
+   if (q.has('test')) return { level: 'test', seed: 0 };
+   const seed = Math.floor(Number(q.get('seed') ?? 1));
+-  return { level: 'ascent', seed: Number.isFinite(seed) && seed > 0 ? seed : 1 };
++  return { level: q.get('level') === 'journey' ? 'journey' : 'ascent', seed: Number.isFinite(seed) && seed > 0 ? seed : 1 };
+ }
+--- a/src/game/run.ts
++++ b/src/game/run.ts
+@@ export function levelLink(base: string, q: URLSearchParams): string {
+   url.searchParams.delete('level');
+   url.searchParams.delete('seed');
++  if (q.get('level') === 'journey') url.searchParams.set('level', 'journey');
+   const seed = Math.floor(Number(q.get('seed') ?? 1));
+   if (Number.isFinite(seed) && seed > 1) url.searchParams.set('seed', String(seed));
+   return url.toString();
+--- a/src/game/chooseLevel.test.ts
++++ b/src/game/chooseLevel.test.ts
+@@
+   it('a stale ?level= from an old link still loads the ascent; ?test loads the greybox range', () => {
+@@
+   }, 60_000);
++  it('?level=journey loads the journey (legs 2 and 3 wired: their shrines in order and their sections), with its own save key', () => {
++    const j = chooseLevel(new URLSearchParams('level=journey'));
++    const shrines = j.checkpoints.filter((c) => c.shrine).map((c) => c.name);
++    const order = ['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine'].map((n) => shrines.indexOf(n));
++    expect(order.every((k) => k >= 0), `journey shrines ${shrines.join(', ')}`).toBe(true);
++    expect([...order].sort((a, b) => a - b)).toEqual(order);
++    for (const id of ['leg2-hamlet', 'leg2-spur', 'leg3-waystation', 'leg3-gorge']) expect(j.sections?.some((s) => s.id === id), id).toBe(true);
++    expect(levelKey(new URLSearchParams('level=journey&seed=2'))).toEqual({ level: 'journey', seed: 2 });
++    expect(levelKey(new URLSearchParams('seed=2'))).toEqual({ level: 'ascent', seed: 2 });
++  }, 120_000);
+ });
+(+ `import { levelKey } from './runSave';` at the top of chooseLevel.test.ts — it already imports isPractice from there
+ lower down; one import line for both.)

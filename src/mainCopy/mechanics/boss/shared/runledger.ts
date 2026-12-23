@@ -1,0 +1,51 @@
+// THE SLICE's RUN (the Lead's rule B, final form, for the Shogun's rush and the heavy's thrust): "the run is main's run
+// with only the damage taken out". Every run tick the OLD point-first capsule test still runs, in main's order, with main's
+// one-hit-per-body record, and each body it touches gets MAIN's EXACT delivery as a CONDITIONAL hit (shared damage:
+// every gate runs — the attacker's spacing, the receiver's refusals, an encounter gate installed on the receiver — and
+// only a landing is withheld): refused anywhere → main's outcome at main's tick (perfectDodge, the riposte, the deflect,
+// mercy, a gate's stamp exactly as main) and SPARED by the finisher; WITHHELD → cut at contact by an ordinary delivery
+// through every gate again (refused there: lost). A body the capsule's PLAN footprint
+// covered but that it never touched in 3-D (a jump over the blade) is spared: main never hit it.
+import type { Box3, Vec3 } from '../../../core/math';
+
+/** Counters the run pins read (a hit that LANDS during a run tick means the prediction below was wrong). */
+export const RUN_LEDGER_STATS = { landedDuringRun: 0, refusedDuringRun: 0 };
+
+/** Does the capsule a→b (radius r) cover the box's FOOTPRINT (horizontally, any height)? */
+export function planCovers(a: Vec3, b: Vec3, r: number, box: Box3): boolean {
+  // the distance from the segment to the rectangle, in x/z: sample the segment finely against the clamped rectangle
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len = Math.hypot(dx, dz);
+  const n = Math.max(1, Math.ceil(len / 0.05));
+  for (let k = 0; k <= n; k++) {
+    const x = a.x + (dx * k) / n;
+    const z = a.z + (dz * k) / n;
+    const qx = Math.min(Math.max(x, box.min.x), box.max.x);
+    const qz = Math.min(Math.max(z, box.min.z), box.max.z);
+    if ((qx - x) ** 2 + (qz - z) ** 2 <= r * r + 1e-12) return true;
+  }
+  return false;
+}
+
+/** One run's record, per body. */
+export class RunLedger {
+  /** refused on a run tick (main's delivery happened): spared by the finisher */
+  readonly refused = new Set<number>();
+  /** main would have landed on a run tick: withheld, cut at contact by the ordinary rule */
+  readonly withheld = new Set<number>();
+  /** touched by the 3-D capsule on some run tick */
+  readonly touched = new Set<number>();
+  /** covered by the capsule's plan footprint on some run tick */
+  readonly planned = new Set<number>();
+  clear(): void {
+    this.refused.clear();
+    this.withheld.clear();
+    this.touched.clear();
+    this.planned.clear();
+  }
+  /** Spared by the finisher: refused during the run, or passed over / under without a touch. */
+  spared(id: number): boolean {
+    return this.refused.has(id) || (this.planned.has(id) && !this.touched.has(id));
+  }
+}

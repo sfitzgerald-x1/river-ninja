@@ -1,0 +1,792 @@
+// OPEN CAMP PURSUIT (arena 1, user ruling: "if you leave, the King and his henchmen chase you … you can't shake the
+// fight"): a coarse ground planner for a body that only WALKS (no hop, ledge or climb) — the Bandit King.
+//
+// The enemies' nav graph (enemies/nav.ts) treats all terrain as ONE surface and leaves ground-to-ground travel to the
+// steerer; that is right for a blade, but the King, walking out of his camp after a player who ran over the river bridge
+// and down the road, meets a river bank and a mountain ridge between them that no local steering rounds. This planner
+// is an A* over a lazily sampled grid of GRID.cell m cells round the two ends:
+//   a cell is walkable when the body (radius × GRID.bodyMul, the given height) stands free of solids on its floor — the
+//   terrain, or a solid top within GRID.deckAbove of it (a bridge deck) — and not in a hazard (deep water, a kill
+//   volume); two neighbouring cells connect when the rise is ≤ GRID.maxRise and the drop ≤ the body's maxDrop.
+// Cells are cached per PhysicsWorld and body shape (static geometry: a gate's state at first sampling is kept) in typed
+// arrays over the terrain's extent (8 bytes a cell: floor, offset, state and the probed passages to its 8 neighbours).
+// Each query answers a route, PROVEN none (null: every way out of the start searched inside the window), or a LIMIT
+// (Partial: the expansion cap, or the window clipped a way) with the route to the searched cell nearest the goal — only
+// a proof may make a target unreachable; on a limit the caller keeps closing along the partial and asks again. A query is TIME-SLICED: every planner of a PhysicsWorld
+// shares GRID.stepWork units of work per sim step (a new cell 1 — ≈ 25 µs on a hard one — a new passage probe
+// GRID.edgeWork, an expansion GRID.expandWork); a query that runs out returns PENDING and keeps its search, and the same
+// query next step (the same goal cell, a start within 3 m) resumes it — no route costs a frame more than the budget.
+import type { Level, Solid } from '../../core/contract';
+import { box3, type Box3, type Vec3 } from '../../core/math';
+import { bodyBox, PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
+import { isUnstandableTop, onCapAt } from '../shared/kinematics';
+import { MOVE } from '../shared/tuning';
+import { hazardFor, narrowSegments, RIVER_NEAR, riverSegmentsBuffer, riverSegmentsNear, waterAtNear, type RiverSegments } from './common';
+
+export const GRID = {
+  cell: 1.5, // m
+  bodyMul: 0.95, // × the body radius a cell must hold (his straight-line check uses the same)
+  maxRise: 0.9, // m between neighbouring cells (a 31° slope over 1.5 m; a riser taller than this is a wall)
+  // …and for the gentle planners (the camp bandits') up to this much where a STAIR lies between them, every step of it one his feet take: a
+  // 1.5 m cell may hold four or five risers, and which ones it catches hangs on where the stair stands on the grid
+  stairRise: 1.6,
+  deckAbove: 4.5, // m: a solid top this far above the terrain is a floor (a bridge deck, a camp platform)
+  deckHigh: 8, // m: …for the planner of one who goes up to, or home from, a floor higher than that (a watchtower's roof over its platform)
+  maxNodes: 30000, // A* expansions per query (a LIMIT beyond: no proof)
+  margin: 25, // m the search window first extends beyond the two ends
+  maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
+  openSlots: 3, // searches kept open at once per planner (a further request waits its turn)
+  maxExcluded: 8, // route legs one planner keeps excluded at once (the oldest dropped)
+  staleAfter: 1, // s: an open search or a waiting request nobody asked for this long is dropped
+  stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld
+  // …and the new cells a step that the GENTLE planners (the camp bandits' questions) may open, all of a world together. A new cell
+  // costs ≈ 0.12 ms among a camp's solids (GitHub's machine, six awake at the sakura watchtower), so ≈ 1.8 ms: stepWork alone
+  // never bound them (45 cells and 5 ms in one step)
+  askCells: 15,
+  edgeWork: 0.05, // units a new passage probe costs (a new cell: 1)
+  expandWork: 0.08, // units an A* expansion costs (≈ 2 µs)
+};
+
+/** A query that ran out of this step's sampling budget: call it again next step (it continues where the cache got to). */
+export const PENDING = 'pending' as const;
+/** The search hit a LIMIT (its expansion cap, or its window clipped a way it could not follow): no route found, but
+ *  none PROVEN — `partial` leads to the searched cell nearest the goal; keep closing along it and ask again. */
+export interface Partial {
+  partial: Vec3[];
+}
+/** A route, PROVEN none (null: every way out of the start was searched inside the window), PENDING, or a Partial. */
+export type PathResult = Vec3[] | null | typeof PENDING | Partial;
+export const isPartial = (r: PathResult): r is Partial => !!r && typeof r === 'object' && !Array.isArray(r);
+
+interface Cell {
+  /** Where in the cell the body stands (its centre, or the first offset that fits — a narrow way off the cell line). */
+  x: number;
+  z: number;
+  y: number;
+  ok: boolean;
+  /** Its floor is a SOLID's top (a deck, a platform, a step), not the terrain: a rise onto or off it is a riser. */
+  top?: boolean;
+}
+/** Offsets (m) tried inside a cell whose centre does not hold the body, nearest first: a 2 m corridor for a 1.6 m body
+ *  leaves a 0.4 m band of centres, so the 0.375 m spacing always finds one (measured: every offset routes). */
+const OFFSETS: [number, number][] = (() => {
+  const v = [0, -0.375, 0.375, -0.7, 0.7];
+  const out: [number, number][] = [];
+  for (const a of v) for (const b of v) out.push([a, b]);
+  return out.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
+})();
+
+/** One body shape's cells over the terrain's extent (outside it: no way). */
+class Store {
+  readonly i0: number;
+  readonly j0: number;
+  readonly ni: number;
+  readonly nj: number;
+  readonly y: Float32Array;
+  /** index into OFFSETS of the cell's point */
+  readonly off: Uint8Array;
+  /** 0 not sampled, 1 no way, 2 the body stands */
+  readonly state: Uint8Array;
+  /** 1: the floor is a solid's top */
+  readonly top: Uint8Array;
+  /** per neighbour direction (bit d): passage probed / passage clear */
+  readonly eKnown: Uint8Array;
+  readonly eOk: Uint8Array;
+  sampled = 0;
+  /** Bumped whenever a dynamic solid's state changed (a gate or seal opening or closing): its cells were re-opened. */
+  gen = 0;
+  /** The dynamic solids this grid was last checked against: the physics' dynamicVersion(), and each solid's id and box. */
+  dynVersion = -1;
+  dynSig = new Map<string, Box3>();
+  constructor(phys: PhysicsWorld) {
+    const T = phys.terrain.data;
+    const c = GRID.cell;
+    this.i0 = Math.floor(T.originX / c) - 1;
+    this.j0 = Math.floor(T.originZ / c) - 1;
+    this.ni = Math.ceil((T.originX + (T.cols - 1) * T.cellSize) / c) + 2 - this.i0;
+    this.nj = Math.ceil((T.originZ + (T.rows - 1) * T.cellSize) / c) + 2 - this.j0;
+    const n = this.ni * this.nj;
+    this.y = new Float32Array(n);
+    this.off = new Uint8Array(n);
+    this.state = new Uint8Array(n);
+    this.top = new Uint8Array(n);
+    this.eKnown = new Uint8Array(n);
+    this.eOk = new Uint8Array(n);
+  }
+  index(i: number, j: number): number {
+    const a = i - this.i0;
+    const b = j - this.j0;
+    return a < 0 || b < 0 || a >= this.ni || b >= this.nj ? -1 : a * this.nj + b;
+  }
+  /** Bytes held (memory report). */
+  bytes(): number {
+    return this.ni * this.nj * 8;
+  }
+}
+const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
+/** The shared per-step sampling budget of a PhysicsWorld: time of the step, units spent, new cells opened by gentle planners. */
+const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number; asked: number }>();
+const key = (i: number, j: number) => i * 1_000_003 + j;
+/** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
+ *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
+const BODY_STEP_EPS = 0.001;
+/** Neighbour directions (di, dj) and the opposite of each. */
+const DIRS: [number, number][] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, 1],
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+];
+const dirOf = (di: number, dj: number) => DIRS.findIndex(([a, b]) => a === di && b === dj);
+const opposite = (d: number) => d ^ 1;
+
+/** A walking body's ground planner (one per body shape; the cell cache is shared by every planner of that shape). */
+export class GroundPlanner {
+  private readonly store: Store;
+  /** Expansions the last query made (bench / tests). */
+  lastExpanded = 0;
+  /** The step the current query runs in (its shared sampling budget); null: unbudgeted (tests, the bench). */
+  private now: number | null = null;
+  /** Its questions can wait a few steps: they share GRID.askCells new cells a step, beside the common budget. */
+  gentle = false;
+  /** This query honours the excluded legs (his walking route); a reach check does not (an excluded leg is no proof that
+   *  the player cannot be reached: it must never make him immune). */
+  private avoid = false;
+  /** Route legs (a cell and a direction, both ways) excluded from this planner's searches until a time: a leg the body
+   *  could not walk although the grid said it could (the King's stall). Dropped when a dynamic solid changes. */
+  private excluded: { i: number; j: number; d: number; until: number }[] = [];
+  /** Exclude the leg from `a`'s cell to `b`'s (adjacent cells) until `until` (s); at most GRID.maxExcluded, the oldest
+   *  dropped. Returns false when the two points are not on adjacent cells. Open searches are dropped (their graph moved). */
+  excludeLeg(a: Vec3, b: Vec3, until: number): boolean {
+    const c = GRID.cell;
+    const ai = Math.round(a.x / c);
+    const aj = Math.round(a.z / c);
+    const di = Math.round(b.x / c) - ai;
+    const dj = Math.round(b.z / c) - aj;
+    const d = dirOf(di, dj);
+    if (d < 0) return false;
+    this.excluded.push({ i: ai, j: aj, d, until });
+    while (this.excluded.length > GRID.maxExcluded) this.excluded.shift();
+    this.opens = [];
+    this.waiting.clear();
+    return true;
+  }
+  /** Every excluded leg is open again (a reset fight). */
+  clearExcluded(): void {
+    if (!this.excluded.length) return;
+    this.excluded = [];
+    this.opens = [];
+    this.waiting.clear();
+  }
+  private isExcluded(ai: number, aj: number, d: number): boolean {
+    if (!this.avoid || !this.excluded.length) return false;
+    const [di, dj] = DIRS[d];
+    for (const e of this.excluded) {
+      if (this.now !== null && this.now >= e.until) continue;
+      if ((e.i === ai && e.j === aj && e.d === d) || (e.i === ai + di && e.j === aj + dj && e.d === opposite(d))) return true;
+    }
+    return false;
+  }
+  /** The store generation this planner's open searches were made in. */
+  private seenGen = 0;
+
+  constructor(
+    private readonly phys: PhysicsWorld,
+    private readonly radius: number,
+    private readonly height: number,
+    private readonly maxDrop: number,
+    /** Water deeper than this over a cell's floor is no way (Infinity: any river the hazards allow). */
+    private readonly maxWade: number = Infinity,
+    /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
+    private readonly deck: number = GRID.deckAbove,
+  ) {
+    let byShape = stores.get(phys);
+    if (!byShape) stores.set(phys, (byShape = new Map()));
+    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}`;
+    let st = byShape.get(k);
+    if (!st) byShape.set(k, (st = new Store(phys)));
+    this.store = st;
+  }
+  /**
+   * Keep the grid valid for the solids it stands on: when the physics' DYNAMIC solids change (core bumps
+   * dynamicVersion() on every setDynamicSolids — a gate or seal opening or closing, a ward), the boxes that changed (by
+   * each solid's id and box in dynamicSolids()) are found; the cells and passages within them (plus the body's radius
+   * and a cell) are sampled afresh, every open search is dropped, and the generation is bumped (callers drop their reach
+   * verdicts and routes). Cheap per step: one number compared.
+   */
+  sync(): number {
+    const S = this.store;
+    const v = this.phys.dynamicVersion();
+    if (v !== S.dynVersion) {
+      S.dynVersion = v;
+      const list: readonly Solid[] = this.phys.dynamicSolids();
+      const now = new Map<string, Box3>();
+      for (const sd of list) now.set(`${sd.id}:${sd.box.min.x},${sd.box.min.y},${sd.box.min.z},${sd.box.max.x},${sd.box.max.y},${sd.box.max.z}`, sd.box);
+      const changed: Box3[] = [];
+      for (const [k, b] of now) if (!S.dynSig.has(k)) changed.push(b);
+      for (const [k, b] of S.dynSig) if (!now.has(k)) changed.push(b);
+      S.dynSig = now;
+      if (changed.length) {
+        for (const b of changed) this.invalidate(b);
+        S.gen++;
+      }
+    }
+    if (this.seenGen !== S.gen) {
+      this.seenGen = S.gen;
+      this.opens = [];
+      this.waiting.clear();
+      this.excluded = []; // the geometry changed: every excluded leg is judged afresh
+    }
+    return S.gen;
+  }
+  /** Re-open the cells (and their passages) a box touches, with the body's radius and a cell of margin. */
+  private invalidate(b: Box3): void {
+    const S = this.store;
+    const c = GRID.cell;
+    const m = this.radius + c;
+    const i0 = Math.floor((b.min.x - m) / c) - 1;
+    const i1 = Math.ceil((b.max.x + m) / c) + 1;
+    const j0 = Math.floor((b.min.z - m) / c) - 1;
+    const j1 = Math.ceil((b.max.z + m) / c) + 1;
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const n = S.index(i, j);
+        if (n < 0) continue;
+        if (S.state[n] !== 0) S.sampled--;
+        S.state[n] = 0;
+        S.eKnown[n] = 0;
+        S.eOk[n] = 0;
+      }
+  }
+  /** Cells sampled so far and the bytes this shape's grid holds (memory report). */
+  stats(): { sampled: number; bytes: number } {
+    return { sampled: this.store.sampled, bytes: this.store.bytes() };
+  }
+  /** Spend `units` of this step's shared sampling budget; false = none left (the query returns PENDING). */
+  private spend(units: number, cell = false): boolean {
+    if (this.now === null) return true;
+    let b = budgets.get(this.phys);
+    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0, asked: 0 }));
+    if (b.t !== this.now) {
+      b.t = this.now;
+      b.spent = 0;
+      b.asked = 0;
+    }
+    if (b.spent >= GRID.stepWork || (cell && this.gentle && b.asked >= GRID.askCells)) return false;
+    if (cell && this.gentle) b.asked++;
+    b.spent += units;
+    return true;
+  }
+  /** Is cell (i, j) sampled yet? */
+  private known(i: number, j: number): boolean {
+    const n = this.store.index(i, j);
+    return n < 0 || this.store.state[n] !== 0;
+  }
+
+  /** The cell at grid (i, j): its floor height and whether the body stands there. */
+  cell(i: number, j: number): Cell {
+    const S = this.store;
+    const n = S.index(i, j);
+    if (n < 0) return { x: i * GRID.cell, z: j * GRID.cell, y: this.phys.terrainHeight(i * GRID.cell, j * GRID.cell), ok: false };
+    if (S.state[n] !== 0) {
+      const [ox, oz] = OFFSETS[S.off[n]];
+      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y: S.y[n], ok: S.state[n] === 2, top: S.top[n] === 1 };
+    }
+    let c: Cell | null = null;
+    let off = 0;
+    const cx = i * GRID.cell;
+    const cz = j * GRID.cell;
+    const r = this.radius * GRID.bodyMul;
+    // (warming: the segments of the warm disc's list that can reach THIS cell's offsets, for every point sampled below)
+    const near = this.near && this.cellBuf ? narrowSegments(this.phys, this.near, cx - 0.71, cz - 0.71, cx + 0.71, cz + 0.71, this.cellBuf) : undefined;
+    // the floor near the terrain first (the ground, a low step), then a solid top up to deckAbove over it (a bridge deck,
+    // a platform) — never a wall's top while the ground beside it holds the body
+    pass: for (const high of [false, true])
+      for (let o = 0; o < OFFSETS.length; o++) {
+        const [ox, oz] = OFFSETS[o];
+        const x = cx + ox;
+        const z = cz + oz;
+        const t = this.phys.terrainHeight(x, z);
+        const g = this.phys.groundHeight(x, z, t + (high ? this.deck : MOVE.stepHeight + 0.05));
+        const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
+        if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
+        const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
+        const w = waterAtNear(this.phys, x, z, near);
+        const wet = w ? Math.max(0, w.surfaceY - y) : 0;
+        // a tree trunk's (or a ward's) TOP is no floor (shared isUnstandableTop): no cell stands on one
+        const top = Number.isFinite(g.y) && g.y >= t && (isUnstandableTop(g.solid) || onCapAt(this.phys, x, g.y, z, r, this.height)); // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
+        const ok = !top && this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
+        const solidTop = !!g.solid && Number.isFinite(g.y) && g.y > t + 0.05;
+        if (!c) c = { x, z, y, ok, top: solidTop };
+        if (ok && !high && wet > 0) {
+          // a wadeable river bed with a DECK over it (a bridge): the deck is the floor — the bed under a bridge is not
+          // where a route crossing the river runs (it would see the deck's ends as 3 m drops and never cross it)
+          const d = this.phys.groundHeight(x, z, t + this.deck);
+          if (d.solid && Number.isFinite(d.y) && d.y > y + MOVE.stepHeight + 0.05) {
+            const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
+            if (this.phys.isFree(top) && !hazardFor(this.phys, { x, y: d.y, z }, r, this.height)) {
+              c = { x, z, y: d.y, ok: true, top: true };
+              off = o;
+              break pass;
+            }
+          }
+        }
+        if (ok) {
+          c = { x, z, y, ok, top: solidTop };
+          off = o;
+          break pass;
+        }
+        if (ox === 0 && oz === 0 && this.phys.isFree(box)) break; // a hazard / deep water there, not a solid: no offset helps
+      }
+    const out = c ?? { x: cx, z: cz, y: this.phys.terrainHeight(cx, cz), ok: false };
+    S.y[n] = out.y;
+    S.off[n] = out.ok ? off : 0;
+    S.state[n] = out.ok ? 2 : 1;
+    S.top[n] = out.top ? 1 : 0;
+    S.sampled++;
+    return out;
+  }
+
+  /**
+   * Sample the cells within `radius` of `center` ahead of time, at most `budget` a call (a ring cursor: call it every
+   * step while nothing needs the grid — the King does while he waits at his post, so his first chase never pays for
+   * the grid in one frame). True once the disc is done.
+   */
+  warm(center: Vec3, radius: number, budget: number): boolean {
+    const c = GRID.cell;
+    const n = Math.ceil(radius / c);
+    const ci = Math.round(center.x / c);
+    const cj = Math.round(center.z / c);
+    const side = 2 * n + 1;
+    // the river segments that can reach this disc's cells (every offset inside them), rebuilt each call: each sampled
+    // point then tests only those (waterAtNear's answer unchanged), not every segment of the level
+    const m = (n + 1) * c + 1;
+    // (both buffers sized once, on the first warm, to the level's segment count; never grown — riverSegmentsNear answers
+    // null, the full query, if the rivers ever outgrow them)
+    if (RIVER_NEAR.on && !this.nearBuf) {
+      this.nearBuf = riverSegmentsBuffer(this.phys);
+      this.cellBuf = riverSegmentsBuffer(this.phys);
+    }
+    this.near = RIVER_NEAR.on && this.nearBuf ? riverSegmentsNear(this.phys, ci * c - m, cj * c - m, ci * c + m, cj * c + m, this.nearBuf) : null;
+    try {
+      return this.warmLoop(n, ci, cj, side, budget);
+    } finally {
+      this.near = null;
+    }
+  }
+  private near: RiverSegments | null = null;
+  private nearBuf: RiverSegments | null = null;
+  private cellBuf: RiverSegments | null = null;
+  private warmLoop(n: number, ci: number, cj: number, side: number, budget: number): boolean {
+    let done = 0;
+    while (this.warmAt < side * side && done < budget) {
+      const di = (this.warmAt % side) - n;
+      const dj = Math.floor(this.warmAt / side) - n;
+      this.warmAt++;
+      if (di * di + dj * dj > n * n) continue;
+      if (!this.known(ci + di, cj + dj)) {
+        this.cell(ci + di, cj + dj);
+        done++;
+      }
+    }
+    return this.warmAt >= side * side;
+  }
+  private warmAt = 0;
+
+  private step(a: Cell, b: Cell): boolean {
+    if (!b.ok) return false;
+    const dy = b.y - a.y;
+    if (this.gentle && Math.abs(dy) > GRID.maxRise && Math.abs(dy) <= GRID.stairRise && (a.top || b.top) && (dy > 0 ? this.climbs(a, b) : this.climbs(b, a))) return true;
+    // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
+    // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
+    // to maxRise over a cell
+    if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
+    return dy <= GRID.maxRise && -dy <= this.maxDrop;
+  }
+  /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
+   *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). */
+  private climbs(a: Cell, b: Cell): boolean {
+    const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
+    let y = a.y;
+    for (let s = 1; s <= n; s++) {
+      const x = a.x + ((b.x - a.x) * s) / n;
+      const z = a.z + ((b.z - a.z) * s) / n;
+      // (his body's own step-up limit — the motor's MOVE.stepHeight, as he passes it to moveAndCollide — with NO added
+      // allowance: the planner is never more generous than his body; a refused step costs a detour, an accepted one a stall)
+      const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight);
+      if (!Number.isFinite(g.y)) return false;
+      y = Math.max(g.y, this.phys.terrainHeight(x, z));
+    }
+    return Math.abs(y - b.y) <= 0.1;
+  }
+  /**
+   * Nothing solid stands on the straight line between two cells' points (a cell's point may sit anywhere inside it, so a
+   * wall thinner than a cell can stand between two cells that both hold the body): a thin box sampled every 0.3 m along it (solids only: never below the terrain there),
+   * its floor at the higher end (a lower end's step is the step rule's). Cached per cell and direction; `ai` null = an
+   * uncached start point.
+   */
+  /** Is the passage from cell (ai, aj) in direction d probed already (a start point's never is)? */
+  private edgeKnown(ai: number | null, aj: number, d: number): boolean {
+    if (ai === null) return false;
+    const n = this.store.index(ai, aj);
+    return n < 0 || (this.store.eKnown[n] & (1 << d)) !== 0;
+  }
+  private passable(a: Cell, b: Cell, ai: number | null, aj: number, d: number): boolean {
+    const S = this.store;
+    const na = ai === null ? -1 : S.index(ai, aj);
+    if (na >= 0 && S.eKnown[na] & (1 << d)) return (S.eOk[na] & (1 << d)) !== 0;
+    // a thin probe (half the body's radius): it catches a wall between the two points — a palisade thinner than a cell —
+    // without re-judging the squeeze itself, which each cell's own body test already did
+    const r = this.radius * 0.5;
+    const y = Math.max(a.y, b.y);
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const n = Math.max(1, Math.ceil(len / 0.3));
+    let ok = true;
+    for (let s = 1; s < n && ok; s++) {
+      const x = a.x + ((b.x - a.x) * s) / n;
+      const z = a.z + ((b.z - a.z) * s) / n;
+      // solids only: the terrain between the points (a bank, a bump) is the cells' and the step rule's business
+      const fy = Math.max(y, this.phys.terrainHeight(x, z));
+      ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }));
+    }
+    if (na >= 0 && ai !== null) {
+      const [di, dj] = DIRS[d];
+      const nb = S.index(ai + di, aj + dj);
+      S.eKnown[na] |= 1 << d;
+      if (ok) S.eOk[na] |= 1 << d;
+      if (nb >= 0) {
+        S.eKnown[nb] |= 1 << opposite(d);
+        if (ok) S.eOk[nb] |= 1 << opposite(d);
+      }
+    }
+    return ok;
+  }
+
+  /**
+   * A walking route from `from` to within one cell of `to` (feet points along cell centres, the first after `from`) —
+   * ending on a floor within `goalDy` of `to`'s height — or null (no route inside the budget / window). With `now` (the
+   * sim time of the calling step) the query shares that step's sampling budget and returns PENDING when it runs out.
+   */
+  path(from: Vec3, to: Vec3, goalDy = Infinity, now: number | null = null, avoidExcluded = false): PathResult {
+    this.sync();
+    this.now = now;
+    this.avoid = avoidExcluded;
+    try {
+      return this.search(from, to, goalDy);
+    } finally {
+      this.now = null;
+    }
+  }
+  /** A cell, paying for it from the step's budget if it is not sampled yet; null = no budget left. */
+  private paidCell(i: number, j: number): Cell | null {
+    if (!this.known(i, j) && !this.spend(1, true)) return null;
+    return this.cell(i, j);
+  }
+  /** A cell for its owner to look at, paid for like a search's own (`now`: the step's time); null: none left this step. */
+  look(i: number, j: number, now: number): Cell | null {
+    this.now = now;
+    try {
+      return this.paidCell(i, j);
+    } finally {
+      this.now = null;
+    }
+  }
+  /** No cell of the 3 × 3 round the goal is a floor the body stands on within goalDy of the goal's height (sampled;
+   *  the search's own cells mostly — at most nine more, which a gentle planner pays for: null = no budget left). */
+  private goalUnfit(gi: number, gj: number, to: Vec3, goalDy: number): boolean | null {
+    for (let di = -1; di <= 1; di++)
+      for (let dj = -1; dj <= 1; dj++) {
+        const c = this.gentle ? this.paidCell(gi + di, gj + dj) : this.cell(gi + di, gj + dj);
+        if (!c) return null;
+        if (c.ok && Math.abs(c.y - to.y) <= goalDy) return false;
+      }
+    return true;
+  }
+  /** Searches that ran out of their step's budget, kept to resume (same goal cell and goalDy, a start within 3 m) — at
+   *  most GRID.openSlots at once; a further request WAITS its turn in a FIFO (answered PENDING, no work done) — never
+   *  evicting a search that is making progress. A search or a waiting request nobody asked for in GRID.staleAfter s is
+   *  dropped. */
+  private opens: Search[] = [];
+  private waiting = new Map<string, number>();
+  private search(from0: Vec3, to: Vec3, goalDy: number): PathResult {
+    const c = GRID.cell;
+    const gi = Math.round(to.x / c);
+    const gj = Math.round(to.z / c);
+    const now = this.now;
+    const qkey = `${gi},${gj},${goalDy},${this.avoid ? 1 : 0}`;
+    if (now !== null) {
+      this.opens = this.opens.filter((o) => now - o.touched <= GRID.staleAfter);
+      for (const [k, t] of this.waiting) if (now - t > GRID.staleAfter) this.waiting.delete(k);
+    }
+    const same = (o: Search) => o.gi === gi && o.gj === gj && o.goalDy === goalDy && o.avoid === this.avoid;
+    let oi = this.opens.findIndex((o) => same(o) && Math.hypot(o.from.x - from0.x, o.from.z - from0.z) <= 3);
+    if (oi < 0 && now !== null) {
+      // a new search (an old one for this goal from a start since left behind is replaced): a free slot and its turn
+      this.opens = this.opens.filter((o) => !same(o));
+      this.waiting.set(qkey, now); // joins the queue's tail (a key already queued keeps its place)
+      const first = this.waiting.keys().next().value;
+      if (this.opens.length >= GRID.openSlots || first !== qkey) return PENDING;
+      this.waiting.delete(qkey);
+    }
+    const S: Search = oi >= 0 ? this.opens[oi] : { ...newSearch(from0, gi, gj, goalDy), avoid: this.avoid };
+    if (oi >= 0) this.opens.splice(oi, 1);
+    oi = -1;
+    S.touched = now ?? 0;
+    const keep = () => {
+      if (now !== null) this.opens = [...this.opens.filter((o) => !same(o)), S];
+    };
+    const from = S.from;
+    const { si, sj, start, gScore, came, pos, closed, heap } = S;
+    const lo = { i: 0, j: 0 };
+    const hi = { i: 0, j: 0 };
+    const window = () => {
+      const m = Math.ceil(S.margin / c);
+      lo.i = Math.min(si, gi) - m;
+      lo.j = Math.min(sj, gj) - m;
+      hi.i = Math.max(si, gi) + m;
+      hi.j = Math.max(sj, gj) + m;
+    };
+    window();
+    const h = (i: number, j: number) => Math.hypot(i - gi, j - gj);
+    const push = (f: number, k: number) => {
+      heap.push([f, k]);
+      let n = heap.length - 1;
+      while (n > 0) {
+        const p = (n - 1) >> 1;
+        if (heap[p][0] <= heap[n][0]) break;
+        [heap[p], heap[n]] = [heap[n], heap[p]];
+        n = p;
+      }
+    };
+    const pop = (): [number, number] => {
+      const top = heap[0];
+      const last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        let n = 0;
+        for (;;) {
+          const l = 2 * n + 1;
+          const r = l + 1;
+          let s = n;
+          if (l < heap.length && heap[l][0] < heap[s][0]) s = l;
+          if (r < heap.length && heap[r][0] < heap[s][0]) s = r;
+          if (s === n) break;
+          [heap[s], heap[n]] = [heap[n], heap[s]];
+          n = s;
+        }
+      }
+      return top;
+    };
+    // out of this step's budget mid-expansion: the node goes back on the heap (its neighbours are re-tried next step:
+    // the g comparisons make that idempotent) and the search is kept to resume
+    // (a gentle search is interrupted often: its node is kept apart and goes on first, or one just as good would come before it and
+    // the route be another than the one found in one go)
+    const suspend = (k: number, f: number): PathResult => {
+      closed.delete(k);
+      if (this.gentle) {
+        S.again = [f, k];
+        S.expanded--;
+      } else push(f, k);
+      keep();
+      this.lastExpanded = S.expanded;
+      return PENDING;
+    };
+    let found: number | null = null;
+    for (;;) {
+    while ((heap.length || S.again) && S.expanded < GRID.maxNodes) {
+      if (!this.spend(GRID.expandWork)) {
+        keep();
+        this.lastExpanded = S.expanded;
+        return PENDING;
+      }
+      const [f, k] = S.again ?? pop();
+      S.again = null;
+      if (closed.has(k)) continue;
+      closed.add(k);
+      S.expanded++;
+      const [i, j] = pos.get(k)!;
+      const hk = h(i, j);
+      if (hk < S.bestH) {
+        S.bestH = hk;
+        S.best = k;
+      }
+      const self = this.paidCell(i, j);
+      if (!self) return suspend(k, f);
+      // (the start too must stand within goalDy of the goal's height: a body beside a roof has not reached the player on it)
+      // (a gentle search's last leg, from this cell to the goal itself, is walked too: a gate shut between the two is no arrival)
+      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? Math.min(self.y, from.y) : self.y) - to.y) <= goalDy && (!this.gentle || this.passable(self, { ...to, ok: true }, null, 0, 0))) {
+        found = k;
+        break;
+      }
+      // the start stands on its own cell's floor when it is that floor give or take a step (a body a little above its
+      // floor — wading, settling — must not probe its first steps from up there, into a bridge deck it stands under)
+      const sc = k === start ? self : null;
+      const here = sc ? { x: from.x, z: from.z, y: sc.ok && Math.abs(sc.y - from.y) <= MOVE.stepHeight ? sc.y : from.y, ok: true } : self;
+      for (let di = -1; di <= 1; di++)
+        for (let dj = -1; dj <= 1; dj++) {
+          if (!di && !dj) continue;
+          const ni = i + di;
+          const nj = j + dj;
+          if (ni < lo.i || ni > hi.i || nj < lo.j || nj > hi.j) {
+            S.clipped = true; // a way leads out of the window: an exhausted search proves nothing yet
+            S.frontier.add(k);
+            continue;
+          }
+          const nk = key(ni, nj);
+          if (closed.has(nk)) continue;
+          const nc = this.paidCell(ni, nj);
+          if (!nc) return suspend(k, f);
+          if (!this.step(here, nc)) continue;
+          const d = dirOf(di, dj);
+          // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
+          if (this.isExcluded(i, j, d)) continue;
+          if (!this.edgeKnown(k === start ? null : i, j, d) && !this.spend(GRID.edgeWork)) return suspend(k, f);
+          if (!this.passable(here, nc, k === start ? null : i, j, d)) continue;
+          // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
+          if (di && dj) {
+            const a1 = this.paidCell(i + di, j);
+            const a2 = this.paidCell(i, j + dj);
+            if (!a1 || !a2) return suspend(k, f);
+            if (!a1.ok || !a2.ok) continue;
+          }
+          const g = gScore.get(k)! + (di && dj ? Math.SQRT2 : 1) + Math.abs(nc.y - here.y) * 0.5;
+          if (g < (gScore.get(nk) ?? Infinity)) {
+            gScore.set(nk, g);
+            came.set(nk, k);
+            pos.set(nk, [ni, nj]);
+            push(g + h(ni, nj), nk);
+          }
+        }
+    }
+    // exhausted while ways led out of the window: grow it (up to GRID.maxMargin) and go on from where they left
+    if (found === null && !heap.length && S.frontier.size && S.margin < GRID.maxMargin) {
+      S.margin = Math.min(GRID.maxMargin, S.margin * 2);
+      window();
+      for (const k of S.frontier) {
+        closed.delete(k);
+        const [i, j] = pos.get(k)!;
+        push(gScore.get(k)! + h(i, j), k);
+      }
+      S.frontier.clear();
+      S.clipped = false;
+      continue;
+    }
+    break;
+    }
+    this.lastExpanded = S.expanded;
+    const trace = (end: number): Vec3[] => {
+      const out: Vec3[] = [];
+      for (let k: number | undefined = end; k !== undefined && k !== start; k = came.get(k)) {
+        const [i, j] = pos.get(k)!;
+        const cl = this.cell(i, j);
+        out.push({ x: cl.x, y: cl.y, z: cl.z });
+      }
+      return out.reverse();
+    };
+    if (found !== null) return [...trace(found), { ...to }];
+    // PROVEN none: no cell next to the goal is a floor the body stands on at the goal's height (a perch too small or too
+    // high for him — wherever the search went), or every way out of the start was searched inside the window
+    // exhausted inside the (fully grown) window: PROVEN none within the search radius
+    if (S.expanded < GRID.maxNodes) return null;
+    const unfit = this.goalUnfit(gi, gj, to, goalDy);
+    if (unfit === null) {
+      keep(); // (the search is at its end: the next step comes straight here again)
+      return PENDING;
+    }
+    if (unfit) return null;
+    // the expansion cap, or a window that clipped a way: a LIMIT, not a proof — toward the searched cell nearest the goal
+    return { partial: S.best === start ? [] : trace(S.best) };
+  }
+}
+
+/** An A* search's state (kept across steps when the budget runs out). */
+interface Search {
+  from: Vec3;
+  /** The node a gentle search was interrupted in: first in turn when it goes on. */
+  again?: [number, number] | null;
+  si: number;
+  sj: number;
+  gi: number;
+  gj: number;
+  goalDy: number;
+  /** Searched honouring the planner's excluded legs. */
+  avoid?: boolean;
+  start: number;
+  gScore: Map<number, number>;
+  came: Map<number, number>;
+  pos: Map<number, [number, number]>;
+  closed: Set<number>;
+  heap: [number, number][];
+  expanded: number;
+  /** the searched cell nearest the goal (the partial route's end) and its heuristic */
+  best: number;
+  bestH: number;
+  /** a neighbour fell outside the window (an exhausted search is then no proof) */
+  clipped: boolean;
+  /** the window's margin now (m) and the searched cells with a way out of it (re-opened when it grows) */
+  margin: number;
+  frontier: Set<number>;
+  /** when its caller last asked (sim time) */
+  touched: number;
+}
+function newSearch(from: Vec3, gi: number, gj: number, goalDy: number): Search {
+  const c = GRID.cell;
+  const si = Math.round(from.x / c);
+  const sj = Math.round(from.z / c);
+  const start = key(si, sj);
+  return {
+    from: { ...from },
+    si,
+    sj,
+    gi,
+    gj,
+    goalDy,
+    start,
+    gScore: new Map([[start, 0]]),
+    came: new Map(),
+    pos: new Map([[start, [si, sj]]]),
+    closed: new Set(),
+    heap: [[Math.hypot(si - gi, sj - gj), start]],
+    expanded: 0,
+    best: start,
+    bestH: Math.hypot(si - gi, sj - gj),
+    clipped: false,
+    margin: GRID.margin,
+    frontier: new Set(),
+    touched: 0,
+  };
+}
+
+/** A planner for questions that can wait a few steps for their answer (a camp bandit's way up, or home). */
+export function gentlePlanner(phys: PhysicsWorld, radius: number, height: number, maxDrop: number, high = false): GroundPlanner {
+  const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, high ? GRID.deckHigh : GRID.deckAbove);
+  p.gentle = true;
+  return p;
+}
+
+let warmedUp = false;
+/**
+ * COLD CODE: the first search of a visit runs four times slower than the next (15.6 ms measured), and it came the moment the player
+ * jumped onto something. A few searches in a little world of their own, once, while the game loads. Nothing of the level is
+ * touched, no random number drawn, nobody told anything.
+ */
+export function warmUpSearch(): void {
+  if (warmedUp) return;
+  warmedUp = true;
+  const solids: Solid[] = [];
+  for (let k = 0; k < 24; k++) {
+    const x = ((k * 7) % 30) - 15;
+    const z = ((k * 11) % 30) - 15;
+    solids.push({ id: k + 1, box: box3(x, -1, z, x + 2, 0.4 + (k % 4) * 0.5, z + 1.5), material: 'wood' });
+  }
+  const level = { terrain: terrainFromFn(-30, -30, 1.5, 41, 41, (x, z) => 0.5 * Math.sin(x * 0.4) * Math.sin(z * 0.3)), solids, zones: [], rivers: [] } as unknown as Level;
+  for (let n = 0; n < 4; n++) {
+    const phys = new PhysicsWorld(level);
+    for (const drop of [GRID.maxRise, 1.5]) gentlePlanner(phys, 0.45, 1.75, drop).path({ x: -18, y: 0, z: -18 }, { x: 18, y: 0, z: 18 }, 1);
+  }
+}

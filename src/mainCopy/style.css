@@ -1,0 +1,376 @@
+html,
+body {
+  margin: 0;
+  /* mobile: no pinch / double-tap zoom, no pull-to-refresh, no text selection while playing */
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #f2eee4;
+  font-family: 'Iowan Old Style', 'Palatino', Georgia, serif;
+  color: #151515;
+}
+canvas#game,
+canvas#overlay {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  outline: none;
+}
+canvas#overlay {
+  pointer-events: none;
+}
+.poc-overlay {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  max-width: 380px;
+  padding: 10px 14px;
+  background: rgba(242, 238, 228, 0.88);
+  border: 1px solid rgba(20, 20, 20, 0.25);
+  border-left: 4px solid #c8231c;
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: auto;
+  user-select: none;
+}
+.poc-overlay.hidden {
+  display: none;
+}
+.poc-overlay h1 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.poc-overlay ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.poc-overlay .hint {
+  margin: 4px 0 0;
+  opacity: 0.6;
+  font-size: 11px;
+}
+.poc-overlay a {
+  color: #c8231c;
+}
+.poc-overlay.right {
+  left: auto;
+  right: 12px;
+}
+
+/* Run-end "Share your run on X" link (game.html): an ink seal under the end screen. */
+.rn-share {
+  position: fixed;
+  left: 50%;
+  bottom: 16%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.78em 1.5em 0.78em 1.3em;
+  font: 600 15px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.05em;
+  color: #f4efe3;
+  background: #15120f;
+  border: 1px solid rgba(244, 239, 227, 0.16);
+  border-radius: 999px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 8px 22px rgba(21, 18, 15, 0.28);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  animation: rn-share-in 0.4s ease-out forwards; /* shown 0.6 s after runEnd, with the end screen's score */
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.rn-share svg { width: 1.05em; height: 1.05em; flex: none; fill: currentColor; }
+.rn-share:hover {
+  background: #221c18;
+  border-color: rgba(178, 42, 26, 0.85);
+  transform: translateX(-50%) translateY(-1px);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 10px 26px rgba(21, 18, 15, 0.34);
+}
+.rn-share:active { transform: translateX(-50%) translateY(0); }
+.rn-share:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-share[hidden] { display: none; }
+@keyframes rn-share-in { from { opacity: 0; } to { opacity: 1; } }
+/* Play again (end screen): beside the share link, the paper twin of its ink pill */
+.rn-again {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16% + 3.4em);
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 0.78em 1.7em;
+  font: 600 15px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.05em;
+  color: #15120f;
+  background: rgba(244, 239, 227, 0.94);
+  border: 1px solid #15120f;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0;
+  animation: rn-share-in 0.4s ease-out forwards;
+}
+.rn-again:hover { background: #fff; }
+.rn-again:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-again[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .rn-again { animation: none; opacity: 1; } }
+/* New run: the ink twin of the end screen’s pills, centred in the gap measured by pauseLayout. Sized in em, so the whole
+   pill grows with its type: 15px at 1280×720, 22.5px at 1920×1080, 30px at 2560×1440. */
+.rn-newrun {
+  position: fixed;
+  left: 50%;
+  top: 50%; /* main.ts sets the actual sheet position, both ways */
+  width: max-content;
+  max-width: 95vw;
+  transform: translate(-50%, -50%);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.62em;
+  padding: 0.42em 1.35em 0.42em 0.42em;
+  font: 600 15px/1 "Iowan Old Style", Georgia, serif;
+  font-size: clamp(15px, min(1.5625vw, 2.083333vh), 30px);
+  letter-spacing: 0.05em;
+  color: #f4efe3;
+  background: #15120f;
+  border: 1px solid rgba(244, 239, 227, 0.16);
+  border-radius: 999px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 8px 22px rgba(21, 18, 15, 0.28);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.rn-newrun-seal {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75em;
+  height: 1.75em;
+  flex: none;
+  font: 700 0.92em/1 "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
+  letter-spacing: 0;
+  color: #f4efe3;
+  background: #b22a1a;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #15120f, 0 0 0 3px rgba(178, 42, 26, 0.55); /* the seal's pressed double ring */
+  transform: rotate(-8deg);
+}
+.rn-newrun-note {
+  position: relative;
+  padding-left: 0.85em;
+  font: italic 400 0.86em/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.02em;
+  color: rgba(244, 239, 227, 0.62);
+}
+.rn-newrun-note::before { /* a short tapered brush rule between the label and its warning */
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 0.38em;
+  height: 1.2em;
+  transform: translateY(-50%) skewX(-14deg);
+  border-left: 2px solid rgba(244, 239, 227, 0.4);
+  border-radius: 1px;
+}
+.rn-newrun:hover {
+  background: #221c18;
+  border-color: rgba(178, 42, 26, 0.85);
+  transform: translate(-50%, calc(-50% - 1px));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 10px 26px rgba(21, 18, 15, 0.34);
+}
+.rn-newrun:hover .rn-newrun-note { color: rgba(244, 239, 227, 0.85); }
+.rn-newrun:active { transform: translate(-50%, -50%); }
+.rn-newrun:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-newrun[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .rn-newrun, .rn-newrun:hover, .rn-newrun:active { transition: none; transform: translate(-50%, -50%); } }
+/* Esc · Menu (desktop, bottom left, user: "a subtle, esc to see menu cue"): a quiet ink line over the world, no box,
+   no pointer events, so it never covers play. */
+.rn-menucue {
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  font: italic 400 14px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.04em;
+  padding: 0.3em 0.75em 0.3em 0.3em;
+  color: rgba(21, 18, 15, 0.82);
+  background: rgba(244, 239, 227, 0.62); /* a faint paper slip, like the HUD's lesson strips, so it reads on dark rock */
+  border-radius: 3px 8px 4px 9px;
+  pointer-events: none;
+  user-select: none;
+}
+.rn-menucue-key {
+  padding: 0.24em 0.5em 0.28em;
+  font: 600 normal 12px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.06em;
+  color: #f4efe3;
+  background: rgba(21, 18, 15, 0.78);
+  border-radius: 2px 5px 3px 6px; /* a hand-cut ink tab, like the pause sheet's key chips */
+  text-shadow: none;
+}
+.rn-menucue-sep { opacity: 0.6; }
+.rn-menucue[hidden] { display: none; }
+/* More games (pause screen, top left; user: a link back to play.scottfitzgerald.ai): a small paper pill, the quiet
+   twin of New run, clear of the centred "Paused" title and the two control lists. It grows more gently: 14px at
+   1280×720, 17.5px at 1920×1080, 21px at 2560×1440. */
+.rn-moregames {
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left));
+  top: max(16px, env(safe-area-inset-top));
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.6em 1.25em 0.6em 1em;
+  font: 600 14px/1 "Iowan Old Style", Georgia, serif;
+  font-size: clamp(14px, calc(7px + min(0.729167vw, 0.972222vh)), 21px);
+  letter-spacing: 0.05em;
+  color: #15120f;
+  background: rgba(244, 239, 227, 0.94);
+  border: 1px solid #15120f;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(21, 18, 15, 0.16);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.rn-moregames-arrow { color: #b22a1a; font-size: 1.1em; transition: transform 0.15s ease; }
+.rn-moregames:hover { background: #15120f; color: #f4efe3; border-color: rgba(178, 42, 26, 0.85); transform: translateY(-1px); }
+.rn-moregames:hover .rn-moregames-arrow { transform: translateX(-2px); }
+.rn-moregames:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-moregames[hidden] { display: none; }
+/* Phones and very small windows: a compact More games pill, clear of the title. */
+@media (pointer: coarse) and (max-width: 780px), (max-width: 480px) {
+  .rn-moregames {
+    left: max(10px, env(safe-area-inset-left));
+    top: max(6px, env(safe-area-inset-top));
+    padding: 0.6em;
+    gap: 0.35em;
+    font-size: 12px;
+  }
+}
+@media (max-width: 320px) { .rn-moregames { left: max(5px, env(safe-area-inset-left)); } }
+@media (max-height: 500px) and (orientation: portrait) { .rn-moregames { top: max(2px, env(safe-area-inset-top)); padding: 0.16em 0.42em; font-size: 11px; } }
+/* Touch: New run is always at least a 44px target; pauseLayout reserves the room. */
+@media (pointer: coarse) { .rn-newrun { box-sizing: border-box; min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
+/* The live count (pause screen, top right): "12 ninjas ascending", the quiet answer to More games across the sheet.
+   Plain ink text on the same line as that pill (it is not a button), with a small seal-red dot. Even-width digits and a
+   fixed right edge, so a changing number moves nothing. */
+.rn-ascending {
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  top: max(16px, env(safe-area-inset-top));
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: calc(0.6em + 1px) 0;
+  font: italic 400 14px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(21, 18, 15, 0.78);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rn-ascending::before {
+  content: "";
+  flex: none;
+  width: 0.46em;
+  height: 0.46em;
+  border-radius: 50%;
+  background: #b22a1a;
+}
+.rn-ascending[hidden] { display: none; }
+/* Touch: the round resume button owns the top right corner (a 48 px box 9 px in and 6 px down; the ink drawn in it
+   stops about 15 px from the screen's edge). The line stands to its left in the same 48 px row and ends about as far
+   from the button's ink as that ink is from the edge. ascendingLine.ts then sets the letters level with the button's
+   centre, and each row's last letter on that edge, by measure (a row's box is not where its letters are).
+   A narrow phone held upright has less room there than the line is long (the centred "Paused" title reaches towards
+   the button), so there it is set in two rows, "12 ninjas" over "ascending", flush right and without the dot. It stays
+   in the title's row at every size: the lists under the title start higher the shorter the screen is. */
+.rn-ascending.touch {
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  right: calc(65px + env(safe-area-inset-right, 0px));
+  height: 48px;
+  padding: 0;
+  font-size: 12px;
+}
+.rn-ascending.touch span { position: relative; }
+@media (max-width: 560px) {
+  .rn-ascending.touch { text-align: right; line-height: 1.15; }
+  .rn-ascending.touch::before { display: none; }
+  .rn-ascending.touch > span > span { display: block; }
+}
+@media (max-width: 359px) { .rn-ascending.touch { font-size: 10.5px; letter-spacing: 0; } } /* the narrowest phones: clear of the title at four figures */
+@media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }
+
+/* The map-update card (updateCard.ts), over the loading screen (z-index 50): a paper sheet, "Start fresh" as the pause
+   screen's ink pill with its red seal, "Continue" as its paper pill. */
+.rn-update {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(239, 233, 220, 0.86);
+}
+.rn-update-sheet {
+  max-width: 34em;
+  max-height: 100%;
+  overflow: auto;
+  padding: 1.9em 2.2em 1.8em;
+  text-align: center;
+  font: 400 16px/1.45 "Iowan Old Style", Georgia, serif;
+  color: #15120f;
+  background: #f4efe3;
+  border: 1px solid #15120f;
+  border-top: 5px solid #15120f; /* a loaded brush rule */
+  border-radius: 3px;
+  box-shadow: 0 14px 40px rgba(21, 18, 15, 0.22);
+}
+.rn-update h2 { margin: 0; font: 600 1.55em/1.2 "Iowan Old Style", Georgia, serif; letter-spacing: 0.01em; }
+.rn-update p { margin: 0.7em 0 0; font-style: italic; opacity: 0.8; }
+.rn-update p:empty { display: none; }
+.rn-update-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.9em; margin-top: 1.5em; }
+.rn-update button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.62em;
+  min-height: 46px;
+  padding: 0.42em 1.5em;
+  font: 600 1em/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.05em;
+  color: #15120f;
+  background: transparent;
+  border: 1px solid #15120f;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.rn-update .rn-update-fresh { padding-left: 0.5em; color: #f4efe3; background: #15120f; }
+.rn-update .rn-update-fresh:hover { background: #221c18; }
+.rn-update .rn-update-continue:hover { background: rgba(21, 18, 15, 0.08); }
+.rn-update button:focus { outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-update button:disabled { opacity: 0.6; cursor: default; }
+@media (max-height: 380px) { .rn-update-sheet { padding: 0.9em 1.4em; font-size: 14px; } .rn-update-row { margin-top: 0.8em; } }
+/* The question New run asks (newRunCard.ts): the same card over the pause sheet, above its pills. The two buttons stand
+   further apart, and on a narrow phone one over the other, so a finger meant for one does not find the other. */
+.rn-update[hidden] { display: none; }
+.rn-ask .rn-update-row { gap: 1.4em; }
+@media (max-width: 480px) { .rn-ask .rn-update-sheet { padding: 1.6em 1.3em 1.5em; } .rn-ask .rn-update-row { flex-direction: column; align-items: stretch; gap: 1.1em; } }

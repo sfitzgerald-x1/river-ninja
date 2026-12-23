@@ -1,0 +1,360 @@
+// Run with `node src/poc/touch/check.mjs`. Use Chromium's touch pipeline, not mouse emulation.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+
+const server = await createServer({ server: { host: '127.0.0.1', port: 5183, strictPort: true } });
+const browser = await chromium.launch({ headless: true });
+try {
+  await server.listen();
+  const url = 'http://127.0.0.1:5183/pages/touch.html';
+  const errors = [];
+  const onError = err => errors.push(err.message);
+  const page = await browser.newPage({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+  page.on('pageerror', onError);
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const read = selector => page.locator(selector).textContent();
+  const expectText = (selector, text) => page.waitForFunction(([s, t]) => document.querySelector(s).textContent.includes(t), [selector, text]);
+  const button = name => page.locator(`[data-action="${name}"]`);
+  const hint = page.locator('.touch-hint');
+  const shot = name => page.screenshot({ path: `shots/touch-${name}.png` });
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await button('jump').waitFor();
+  assert.equal(await button('interact').count(), 0);
+  assert.equal(await hint.isVisible(), false);
+  const sizes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => Math.min(b.offsetWidth, b.offsetHeight)));
+  assert.equal(sizes.length, 9);
+  assert.equal(await page.locator('.ability.locked:visible').count(), 3);
+  assert.ok(sizes.every(size => size >= 48));
+  await shot('portrait');
+  await page.touchscreen.tap(298, 412);
+  await expectText('#last', 'attack');
+  await shot('attack');
+
+  const left = { id: 1, x: 86, y: 685 }, right = { id: 2, x: 240, y: 480 };
+  await send('touchStart', left);
+  await page.locator('.stick.live').waitFor();
+  left.y -= 60;
+  await send('touchMove', left);
+  await expectText('#held', 'sprint');
+  assert.equal(await read('#move'), '0.00, 1.00');
+  await shot('stick');
+  const box = await button('jump').boundingBox();
+  const moved = { ...right, x: right.x + 40 };
+  // Queue the drag without a round trip that could exceed the hold threshold on SwiftShader.
+  await Promise.all([
+    send('touchStart', left, right),
+    send('touchMove', left, moved),
+    send('touchStart', left, moved, { id: 3, x: box.x + box.width / 2, y: box.y + box.height / 2 }),
+  ]);
+  await expectText('#look', '80, 0');
+  await expectText('#held', 'jump + sprint');
+  assert.equal(await read('#held'), 'jump + sprint');
+  await shot('multi');
+  await send('touchEnd');
+  await expectText('#held', '—');
+  assert.equal(await read('#last'), 'jump');
+  await send('touchStart', right);
+  await expectText('#held', 'attack');
+  await send('touchEnd');
+  await expectText('#held', '—');
+
+  // Simulate the browser losing an end before it reaches the controls.
+  const dropEnd = async () => {
+    await page.evaluate(() => window.addEventListener('touchend', e => e.stopImmediatePropagation(),
+      { capture: true, once: true }));
+    await send('touchEnd');
+  };
+  await send('touchStart', { ...left, y: left.y + 60 });
+  await send('touchMove', left);
+  await expectText('#held', 'sprint');
+  await dropEnd();
+  await send('touchStart', right);
+  await send('touchEnd');
+  await expectText('#last', 'attack');
+  await expectText('#held', '—');
+  assert.equal(await read('#move'), '0.00, 0.00');
+  assert.equal(await page.locator('.stick.live').count(), 0);
+
+  // Recycle the lost charge's ID for a new stick before any other event arrives.
+  await send('touchStart', right);
+  await expectText('#held', 'attack');
+  await dropEnd();
+  const reused = { ...left, id: right.id };
+  await send('touchStart', reused);
+  await expectText('#held', '—');
+  await send('touchMove', { ...reused, x: reused.x + 60 });
+  await expectText('#move', '1.00, 0.00');
+  assert.equal(await read('#held'), 'sprint');
+  await send('touchEnd');
+  await expectText('#held', '—');
+
+  // Pinch out from near the centre; check the scale during and after, not just on reload.
+  await page.evaluate(() => {
+    window.touchLog = [];
+    for (const type of ['touchstart', 'touchmove', 'touchend']) {
+      window.addEventListener(type, e => window.touchLog.push([e.type, e.defaultPrevented, visualViewport.scale]));
+    }
+  });
+  await send('touchStart', { id: 1, x: 165, y: 400 }, { id: 2, x: 225, y: 400 });
+  for (let d = 20; d <= 120; d += 20) {
+    await send('touchMove', { id: 1, x: 165 - d, y: 400 }, { id: 2, x: 225 + d, y: 400 });
+  }
+  await send('touchEnd');
+  await page.touchscreen.tap(280, 410);
+  await page.touchscreen.tap(280, 410);
+  const zoom = await page.evaluate(() => {
+    const canvas = document.querySelector('#game');
+    const gestures = ['gesturestart', 'gesturechange', 'gestureend'].map(type =>
+      !canvas.dispatchEvent(new Event(type, { cancelable: true, bubbles: true })));
+    return { gestures, log: window.touchLog, scale: visualViewport.scale, scroll: [scrollX, scrollY] };
+  });
+  console.log('Pinch / double tap:', zoom);
+  assert.ok(zoom.log.some(([type]) => type === 'touchmove'));
+  assert.ok(zoom.log.every(([, prevented, scale]) => prevented && scale === 1));
+  assert.ok(zoom.gestures.every(Boolean));
+  assert.equal(zoom.scale, 1);
+  assert.deepEqual(zoom.scroll, [0, 0]);
+
+  // Rotate mid-sprint and mid-charge. Do not lift either finger before checking the reset.
+  await send('touchStart', { ...left, y: left.y + 60 }, right);
+  await send('touchMove', left, right);
+  await expectText('#held', 'attack');
+  await expectText('#held', 'sprint');
+  assert.equal(await read('#move'), '0.00, 1.00');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expectText('#held', '—');
+  assert.equal(await read('#move'), '0.00, 0.00');
+  assert.equal(await page.locator('.stick.live').count(), 0);
+  const fresh = { id: 3, x: 90, y: 300 };
+  await send('touchStart', left, right, fresh);
+  await page.locator('.stick.live').waitFor();
+  await send('touchMove', left, right, { ...fresh, x: fresh.x + 60 });
+  await expectText('#move', '1.00, 0.00');
+  assert.equal(await read('#held'), 'sprint');
+  await shot('rotated');
+  await send('touchEnd');
+  await page.goto(url + '?target&abilities', { waitUntil: 'networkidle' });
+  // The lesson can expire during a slow WebGL load. Only the HUD harness tests its lifetime.
+  if (await hint.isVisible()) await shot('shuriken');
+  await button('sneak').tap();
+  await expectText('#held', 'sneak');
+  await expectText('.touch-hint', 'Tap — Assassinate');
+  assert.equal(await button('interact').count(), 0);
+  await shot('landscape');
+  // Tapping directly through the wash is an ordinary strike, not a separate button.
+  const cue = await hint.boundingBox();
+  await page.touchscreen.tap(cue.x + cue.width / 2, cue.y + cue.height / 2);
+  await expectText('#last', 'attack');
+  await hint.waitFor({ state: 'hidden' });
+
+  for (const [name, width, height] of [['landscape', 844, 390], ['portrait', 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(url + '?heavy&abilities', { waitUntil: 'networkidle' });
+    await button('heavy').waitFor();
+    await shot('heavy-' + name);
+    await button('heavy').tap();
+    await expectText('#last', 'heavy');
+  }
+  await page.goto(url + '?abilities', { waitUntil: 'networkidle' });
+  const ammo = Number(await read('.ammo'));
+  assert.ok(ammo > 0);
+  await button('throw').tap();
+  await expectText('#last', 'throw');
+  await expectText('.ammo', String(ammo - 1));
+  const pips = button('ability2').locator('.pip.filled');
+  assert.equal(await pips.count(), 3);
+  await button('ability2').tap();
+  await expectText('#last', 'ability2');
+  assert.equal(await pips.count(), 2);
+  await button('ability1').tap();
+  await expectText('#last', 'ability1');
+  await button('ability3').tap();
+  await expectText('#last', 'ability3');
+  assert.equal(await page.locator('.ability.active').count(), 2);
+  await shot('abilities');
+  await button('throw').tap();
+  await expectText('#last', 'throw');
+  assert.equal(await page.locator('[data-action="ability3"].active').count(), 0);
+  const arc = name => button(name).locator('.progress').getAttribute('stroke-dashoffset');
+  assert.equal(await arc('ability3'), '100'); // vanish spent, jump still free
+  const phase = await button('ability3').boundingBox();
+  const phaseTap = { id: 2, x: phase.x + 24, y: phase.y + 24 };
+  const stickStart = { id: 1, x: 75, y: 700 };
+  const pushed = { ...stickStart, x: 120 };
+  await send('touchStart', stickStart);
+  await send('touchMove', pushed);
+  await send('touchStart', pushed, phaseTap);
+  await expectText('#last', 'ability3');
+  assert.equal(await arc('ability3'), '100');
+  await shot('free-phase');
+  await send('touchEnd');
+
+  // Exercise deterministic HUD transitions and the game's actual Input edges without a second sim.
+  await page.route('**/touch-harness', r => r.fulfill({ contentType: 'text/html', body:
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><canvas style="position:fixed;inset:0;width:100%;height:100%"></canvas>' }));
+  await page.goto(new URL('/touch-harness', url).href);
+  await page.evaluate(async () => {
+    const { createTouchControls } = await import('/src/ui/touch/index.ts');
+    const { Input } = await import('/src/core/input.ts');
+    const { ABILITY_ORDER } = await import('/src/core/contract.ts');
+    const canvas = document.querySelector('canvas');
+    const input = new Input(canvas);
+    let touch = createTouchControls(input, canvas);
+    window.resetLessons = () => {
+      touch.dispose();
+      touch = createTouchControls(input, canvas);
+    };
+    window.sample = () => input.sample();
+    window.hud = (state, count, cooldown, shuriken = 5, nearby = false, fire = 3, phase = 1, active = 0) => {
+      const slots = [{ active }, { charges: fire, chargesMax: 3 }, { charges: phase, chargesMax: 1, active }];
+      const player = { kind: 'player', pos: { x: 0, y: 0, z: 0 }, hp: 5 };
+      const guard = { kind: 'ninja', ninjaClass: 'heavy', pos: { x: 0, y: 0, z: 6 }, hp: 5 };
+      touch.update({
+        player, run: { state }, paused: false, dead: state === 'dead', prompt: null, lockOn: null,
+        shuriken, affordances: nearby ? ['throw'] : [],
+        abilities: ABILITY_ORDER.map((id, i) => ({ id, ...slots[i], unlocked: i < count, cooldown, cooldownMax: 8 })),
+      }, nearby === 'heavy' ? [player, guard] : [player]);
+    };
+  });
+  // No render loop here: only explicit HUD updates can advance or expire the lesson.
+  await page.evaluate(() => window.hud('running', 0, 0, 1, false));
+  assert.equal(await hint.isVisible(), false);
+  await page.evaluate(() => window.hud('running', 0, 0, 1, true));
+  assert.equal(await hint.isVisible(), true);
+  assert.equal(await hint.textContent(), 'Tap to throw (auto‑aims)');
+  await button('throw').tap();
+  const thrown = await page.evaluate(() => window.sample());
+  assert.ok(thrown.pressed.throw && !thrown.pressed.attack);
+  assert.equal(await hint.isVisible(), false);
+  await page.evaluate(() => window.hud('running', 0, 0, 0));
+  assert.equal(await read('.ammo'), '0');
+  const star = await button('throw').boundingBox();
+  await page.touchscreen.tap(star.x + 24, star.y + 24);
+  const empty = await page.evaluate(() => window.sample());
+  assert.ok(!empty.pressed.throw && !empty.pressed.attack);
+  await page.evaluate(() => window.hud('running', 0, 0, 2, true));
+  assert.equal(await read('.ammo'), '2');
+  assert.equal(await hint.isVisible(), false);
+  // Two light taps in the open canvas just above the sword, then one committed stroke.
+  const sword = await button('heavy').boundingBox();
+  const heavyTap = { id: 2, x: sword.x + sword.width / 2, y: sword.y + sword.height / 2 };
+  const lightTap = { ...heavyTap, y: sword.y - 32 };
+  for (let i = 0; i < 2; i++) {
+    await page.touchscreen.tap(lightTap.x, lightTap.y);
+    const light = await page.evaluate(() => window.sample());
+    assert.ok(light.pressed.attack && !light.pressed.heavy && !light.pressed.throw);
+    await page.evaluate(() => window.sample());
+  }
+  await page.evaluate(() => window.hud('running', 3, 0, 0, 'heavy'));
+  assert.equal(await hint.isVisible(), true);
+  assert.equal(await hint.textContent(), 'Heavy');
+  await send('touchStart', heavyTap);
+  const stroke = await page.evaluate(() => window.sample());
+  assert.ok(stroke.pressed.heavy && !stroke.pressed.attack && !stroke.pressed.throw);
+  assert.equal(await hint.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.sample().pressed.heavy), false);
+  await send('touchEnd');
+  assert.equal(await page.evaluate(() => window.sample().released.heavy), true);
+  await page.evaluate(() => { window.hud('running', 3, 0); window.hud('running', 3, 0, 5, 'heavy'); });
+  assert.equal(await hint.isVisible(), false);
+  for (let n = 0; n <= 3; n++) {
+    await page.evaluate(n => window.hud('running', n, 4), n);
+    assert.equal(await page.locator('.ability:visible:not(.locked)').count(), n);
+  }
+  assert.equal(await arc('ability1'), '50');
+  const berserk = await button('ability1').boundingBox();
+  await page.touchscreen.tap(berserk.x + 24, berserk.y + 24);
+  const blocked = await page.evaluate(() => window.sample());
+  assert.ok(!blocked.pressed.ability1 && !blocked.pressed.attack);
+  await page.evaluate(() => window.hud('running', 3, 7, 5, false, 0, 0, 2));
+  assert.equal(await arc('ability1'), '60');
+  assert.equal(await arc('ability3'), '60');
+  assert.equal(await pips.count(), 0);
+  assert.equal(await page.locator('.ability[aria-disabled="true"]').count(), 2);
+  await page.evaluate(() => window.hud('running', 3, 7, 5, false, 1, 0));
+  assert.equal(await pips.count(), 1);
+  assert.equal(await arc('ability3'), '100');
+  assert.notEqual(await button('ability3').getAttribute('aria-disabled'), 'true');
+  await button('ability2').tap();
+  const blast = await page.evaluate(() => window.sample());
+  assert.ok(blast.pressed.ability2 && !blast.pressed.throw && !blast.pressed.attack);
+  await send('touchStart', stickStart);
+  await send('touchMove', pushed);
+  await send('touchStart', pushed, phaseTap);
+  const teleport = await page.evaluate(() => window.sample());
+  assert.ok(teleport.pressed.ability3 && teleport.move.x > 0.8 && !teleport.pressed.attack);
+  await send('touchEnd');
+  await page.evaluate(() => { window.sample(); window.hud('running', 3, 0); });
+  await button('ability3').tap();
+  const invisible = await page.evaluate(() => window.sample());
+  assert.ok(invisible.pressed.ability3 && !invisible.move.x && !invisible.move.y);
+  for (const [width, height] of [[320, 568], [568, 320], [390, 844], [844, 390], [768, 1024], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    const boxes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => b.getBoundingClientRect().toJSON()));
+    assert.equal(boxes.length, 9);
+    const blade = await button('heavy').boundingBox();
+    const star = await button('throw').boundingBox();
+    const strike = { x: blade.x, y: blade.y - 30 };
+    assert.ok(strike.x > width / 2 && strike.y > 0);
+    assert.ok(Math.hypot(blade.x - star.x, blade.y - star.y) <= 90);
+    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).tagName, strike), 'CANVAS');
+    for (const b of boxes) {
+      assert.ok(b.width >= 48 && b.height >= 48 && b.left >= 0 && b.right <= width && b.top >= 0 && b.bottom <= height);
+      for (const a of boxes) if (a !== b) assert.ok(a.right <= b.left || a.left >= b.right || a.top >= b.bottom || a.bottom <= b.top);
+    }
+  }
+  for (const state of ['dead', 'won']) {
+    await page.evaluate(s => window.hud(s, 3, 0), state);
+    assert.equal(await page.locator('.rn-touch').isHidden(), true);
+    await page.touchscreen.tap(state === 'dead' ? 100 : 700, 220);
+    assert.equal(await page.evaluate(() => window.sample().pressed.attack), true);
+    await page.evaluate(() => window.hud('running', 0, 0));
+    assert.equal(await page.locator('.ability:visible:not(.locked)').count(), 0);
+    assert.equal(await page.evaluate(() => window.sample().released.attack), true);
+  }
+  // Fresh player, same guard throughout. Heavy stays up until tapped, then yields to throw.
+  await page.evaluate(() => {
+    window.resetLessons();
+    window.hud('running', 3, 0, 5, 'heavy');
+    window.hud('running', 3, 0, 5, 'heavy');
+  });
+  assert.equal(await hint.isVisible(), true);
+  assert.equal(await hint.textContent(), 'Heavy');
+  await button('heavy').tap();
+  await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
+  assert.equal(await hint.isVisible(), true);
+  assert.equal(await hint.textContent(), 'Tap to throw (auto‑aims)');
+  await button('throw').tap();
+  await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
+  assert.equal(await hint.isVisible(), false);
+  await page.close();
+  const desktop = await browser.newPage();
+  desktop.on('pageerror', onError);
+  await desktop.goto(url, { waitUntil: 'networkidle' });
+  assert.equal(await desktop.locator('.rn-touch').isHidden(), true);
+  // Hybrid device: a fine primary pointer does not preclude a first real touch.
+  await desktop.locator('#game').evaluate(canvas => {
+    const first = new Touch({ identifier: 0, target: canvas, clientX: 90, clientY: 320 });
+    canvas.dispatchEvent(new TouchEvent('touchstart', { touches: [first], changedTouches: [first], bubbles: true, cancelable: true }));
+  });
+  await desktop.locator('.stick.live').waitFor();
+  await desktop.evaluate(() => window.dispatchEvent(new Event('blur')));
+  assert.equal(await desktop.locator('.stick.live').count(), 0);
+  // A move alone must also repaint if the stick owner disappeared from the live list.
+  await desktop.locator('#game').evaluate(canvas => {
+    const contact = (identifier, clientX) => new Touch({ identifier, target: canvas, clientX, clientY: 320 });
+    const start = [contact(1, 100), contact(2, 900)];
+    canvas.dispatchEvent(new TouchEvent('touchstart', { touches: start, changedTouches: start }));
+    if (!document.querySelector('.stick.live')) throw new Error('Stick failed to start');
+    const moved = [contact(2, 940)];
+    canvas.dispatchEvent(new TouchEvent('touchmove', { touches: moved, changedTouches: moved }));
+  });
+  assert.equal(await desktop.locator('.stick.live').count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS: 6 base + 3 lockable thumb targets, Heavy lesson + light-light-heavy inputs, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, shuriken count + hint, tap assassination, Berserk, Dragon’s Breath pips, vanish + throw + zero-charge Phase jump, cooldowns, restart, desktop, no page errors.');
+} finally {
+  await browser.close();
+  await server.close();
+}

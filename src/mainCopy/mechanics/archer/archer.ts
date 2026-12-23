@@ -1,0 +1,2883 @@
+// The ARCHER ninja class (plan §9.2): ranged pressure from high ground. Unaware it guards / patrols / sits and perceives
+// exactly like a blade (NINJA cone and detection meter, hearing, suspicious → alert, group shouts), with the longer
+// alert range (ARCHER.visionRangeAlert) and the steeper downward look (ARCHER.visionDownDeg) of a perch. Alert:
+//
+//   POSITION  keep ARCHER.preferMin–preferMax from the PERCEIVED player with a clear line (bounded candidate search
+//             around itself + its post, re-planned every ARCHER_AI.replan s); never off its current surface except by a
+//             ≤ ARCHER_AI.stepDown step onto safe ground; never into hazards.
+//   DRAW      (seen, ≤ maxRange, line of fire, shot spacing free) 'bowDraw' + 'shoot' telegraph for drawTelegraph s,
+//             yaw + pitch tracking the perceived player; aimLock s before release the aim FREEZES on the predicted point
+//             (perceived chest + led perceived velocity × (aimLock + flight)); aborted (no arrow) when sight is lost
+//             > ARCHER_AI.sightLossAbort s, on any hit, or when a squad-mate stands in the first 6 m of the path / the
+//             flight is blocked / the squad's spacing cannot be kept at lock time.
+//   RELEASE   the arrow (combat kit projectile, kind 'arrow', ARCHER arrow numbers) from the bow; 'bowRelease' for
+//             ARCHER.release s; cooldown cooldownMin–cooldownMax × classVariance.
+//   RETREAT   a perceived player within retreatWithin → break off at chaseSpeed toward the best reachable point away
+//             from him (no shots while fleeing) — unless PERCHED (≥ perchHeight above his feet), which it holds until
+//             he stands on its surface within perchBreak. CORNERED (no ≥ 1 m retreat, player within jabRange): a
+//             telegraphed dagger jab (melee token + squad slash spacing).
+//
+// It acts ONLY on perceived positions (sight, hearing, the squad's shared sightings); it shoots only while it sees.
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
+import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
+import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
+import { groundTopY, type GroundTop } from '../enemies/steer';
+import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { justArrived } from '../shared/arrival';
+import { bodyNearby, memberAtRest } from '../shared/rest';
+import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
+import { applySeparation } from '../shared/separation';
+import { chestOf, yawToward } from '../shared/targeting';
+import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
+import { shotBookFor, type ShotBook } from './shots';
+import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
+
+/**
+ * NO-DRAW ZONES — THE AUTHORED AMBUSH TRIGGERS. A save reload (src/game/runSave applySaveToLevel) and a debug start prune
+ * `level.spawns.enemies` before the archers read it, so a group whose trigger-bearing ambushers were killed would lose its
+ * ground while the rest of it lives. The game calls `rememberAuthoredZones(level)` once, right after the level is built and
+ * BEFORE anything prunes its spawns; the archers then read the authored triggers from here. A level never remembered
+ * (tests, POC pages: nothing prunes them) falls back to its spawns as they are.
+ */
+const AUTHORED_TRIGGERS = new WeakMap<Level, readonly { groupId: number; x: number; y: number; z: number; r: number; leash?: Box3 }[]>();
+/** (`leash`: a COURT's group — its trigger covers its whole court; see zonesOf for the archers it holds) */
+const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius, ...(e.ambush!.leash ? { leash: e.ambush!.leash } : {}) }));
+/** Snapshot `level`'s authored ambush triggers (idempotent: a second call keeps the first snapshot). */
+export function rememberAuthoredZones(level: Level): void {
+  if (!AUTHORED_TRIGGERS.has(level)) AUTHORED_TRIGGERS.set(level, triggersOf(level));
+}
+
+/** FORT VOLLEY: a fort's post archers (one record per physics world and fort id): its members, the time and archer of
+ *  its last release while the boss was engaged. */
+interface FortVolley {
+  members: Set<ArcherActor>;
+  lastAt: number;
+  lastBy: number | null;
+  /** Whether the fort's boss was engaged at the last settle (the engagement's edges). */
+  engaged: boolean;
+  /** THE ENGAGEMENT, A FACT ON THE FORT: its serial (counts the engagements; a member alerted for this one carries the
+   *  same number, engageSeen) and the player's position SNAPSHOT at it — every post behind the serial takes the alert
+   *  with THAT position, whenever it next updates. Recorded from the boss's `bossEngaged` event (heard even while every
+   *  post is culled), or at the settle when the fort first sees him already engaged. */
+  engageId: number;
+  snapshot: Vec3 | null;
+  /** The serial whose draws the settle has reconciled (only the earliest draw under way survives an engagement). */
+  reconciled: number;
+  /** The events bus the record listens on (bossEngaged / bossDisengaged). */
+  bus: object | null;
+  /** Each member's last release while the boss was engaged (the turn's tie-break). */
+  turn: Map<number, number>;
+  /** This step's BIDS: posts whose own, real draw check admits a draw now (the fort's gap aside). */
+  bids: { a: ArcherActor; P: Vec3; bow: Vec3 }[];
+  /** THE QUEUE: each able post's place — the step it last BECAME able to draw (a post that could not, for a step, leaves
+   *  it and joins again behind those already waiting). */
+  queue: Map<number, number>;
+  /** THE FORT's DRAW UNDER WAY (its owner): released on the step its owner did not update, died, retired or ended it. */
+  drawing: ArcherActor | null;
+  /** Each member's last update (sim s); this step's time; the step last settled; this step's context. */
+  stamp: Map<number, number>;
+  now: number;
+  settledAt: number;
+  ctx: SimContext | null;
+  /** The player's feet where he last STOOD (ground, a ledge, a climb): the duel radius's height test. */
+  supportY: number | null;
+}
+const VOLLEYS = new WeakMap<object, Map<number, FortVolley>>();
+/** The player's anims that count as SUPPORTED besides standing (the duel radius's height test: where he last stood). */
+const SUPPORTED = new Set<string>(['climb', 'ledgeHang', 'shimmy', 'mantle']);
+
+/**
+ * FORT VOLLEY — SETTLED ONCE PER STEP, AFTER EVERY ACTOR HAS UPDATED (from the sim's post-loop `gone()` query, the first
+ * fort member it reaches), so nothing depends on who updates first:
+ *  - the ENGAGEMENT's edges (his state final for the step): on the step he engages every living post of the fort is
+ *    alerted to the player's position (a post already alert has it refreshed) and of the draws under way only the
+ *    earliest survives; on the step he dies, disengages or resets the record is cleared;
+ *  - THE FORT's DRAW UNDER WAY is released on the step its owner did not update (culled), died, retired or ended it;
+ *  - THE QUEUE: a post that bid this step keeps its place, or joins at the back; one that did not, leaves it;
+ *  - THE AWARD: when no draw is under way and ARCHER_AI.fortVolleyGap has passed since the fort's last release, the
+ *    bidder first in the queue (ties: the longest since its own last release, then the lower id) draws, on this step.
+ */
+function settleVolley(v: FortVolley): void {
+  const ctx = v.ctx;
+  if (!ctx || v.settledAt === v.now) return;
+  v.settledAt = v.now;
+  let engaged = false;
+  let living = false;
+  for (const a of ctx.actors)
+    if (isBossActor(a) && a.alive() && [...v.members].some((m) => m.fortIdIs(a.bossInfo().fortId))) {
+      living = true;
+      if (a.bossInfo().engaged) engaged = true;
+    }
+  // (the boss's events record the edges as they happen; the scan — his state final for the step — catches an engagement
+  // that came before the record listened, and a fight that ended without an event, e.g. his death)
+  if (engaged && !v.engaged) volleyEngaged(v, null); // (not heard: no snapshot — never his live, possibly hidden, position)
+  else if (!engaged && v.engaged) volleyCleared(v, !living);
+  if (!living) v.lastAt = -Infinity; // (he is dead or gone: the gap goes with him)
+  if (engaged && v.reconciled !== v.engageId) {
+    v.reconciled = v.engageId;
+    let keep: ArcherActor | null = null;
+    for (const m of v.members) if (m.alive() && m.drawStartedAt() !== null && (!keep || m.drawStartedAt()! < keep.drawStartedAt()!)) keep = m;
+    for (const m of v.members) if (m !== keep && m.alive() && m.drawStartedAt() !== null) m.dropDraw('volley');
+    v.drawing = keep;
+  }
+  // every present post behind the serial takes the alert with the engagement's snapshot (an absent one on its next update)
+  if (engaged) for (const m of v.members) if (m.alive() && !m.isRetired()) m.fortAlert(ctx, v.engageId, v.snapshot);
+  const bids = v.bids;
+  v.bids = [];
+  if (!engaged) return;
+  const d = v.drawing;
+  if (d && (!d.alive() || d.isRetired() || v.stamp.get(d.id) !== v.now || d.drawStartedAt() === null)) v.drawing = null;
+  const bidIds = new Set(bids.map((b) => b.a.id));
+  for (const id of [...v.queue.keys()]) if (!bidIds.has(id)) v.queue.delete(id);
+  for (const b of bids) if (!v.queue.has(b.a.id)) v.queue.set(b.a.id, v.now);
+  if (v.drawing || v.now - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return;
+  const q = (b: (typeof bids)[number]) => v.queue.get(b.a.id) ?? v.now;
+  const t = (b: (typeof bids)[number]) => v.turn.get(b.a.id) ?? -Infinity;
+  const order = bids.slice().sort((a, b) => q(a) - q(b) || t(a) - t(b) || a.a.id - b.a.id);
+  for (const b of order)
+    if (b.a.alive() && b.a.awardDraw(ctx, b.P, b.bow)) {
+      v.drawing = b.a;
+      v.queue.delete(b.a.id);
+      break;
+    }
+}
+/** THE ENGAGEMENT recorded on the fort: a new serial and the player's position at it when it was HEARD (the boss's
+ *  bossEngaged event: he engaged that player there); null when the fort only found him engaged afterwards (no post was
+ *  listening then) — its posts are then alerted WITHOUT a position and search from their posts. */
+function volleyEngaged(v: FortVolley, player: { pos: Vec3; alive(): boolean } | null): void {
+  v.engaged = true;
+  v.engageId++;
+  v.snapshot = player && player.alive() ? { ...player.pos } : null;
+}
+/** The fight is over (he disengaged, reset or died): the queue and the draw owner are cleared. THE GAP IS THE FORT's: the
+ *  last release (made while he was engaged) is kept across a living boss's disengage / reset, and dropped only once he is
+ *  dead (the posts then behave as on main). */
+function volleyCleared(v: FortVolley, dead = false): void {
+  v.engaged = false;
+  if (dead) v.lastAt = -Infinity;
+  v.lastBy = null;
+  v.turn.clear();
+  v.queue.clear();
+  v.drawing = null;
+}
+function volleyOf(phys: object, fortId: number): FortVolley {
+  let m = VOLLEYS.get(phys);
+  if (!m) VOLLEYS.set(phys, (m = new Map()));
+  let v = m.get(fortId);
+  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, engageId: 0, snapshot: null, reconciled: 0, bus: null, turn: new Map(), bids: [], queue: new Map(), drawing: null, stamp: new Map(), now: -Infinity, settledAt: -Infinity, ctx: null, supportY: null }));
+  return v;
+}
+
+/** A 'trunk' solid's top under the body's footprint at x / z (the solid-tag rule of the blades' NO-TREE steering). */
+function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): boolean {
+  for (let i = 0; i < TRUNK_FOOT.length; i += 2) {
+    const g = phys.groundHeight(x + TRUNK_FOOT[i], z + TRUNK_FOOT[i + 1], fromY);
+    if (g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true)) return true;
+  }
+  return false;
+}
+
+/** walkLen's per-sample ground query result (a scratch: each sample's answer is read before the next query). */
+const WALK_GT: GroundTop = { y: 0, solid: false, trunk: false, yOther: 0, otherSolid: false };
+
+/** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
+export const ARCHER_AI = {
+  /** FORT VOLLEY (the lead, from the fort bench: the posts are to be TAKEN and to matter around the King's fight, not
+   *  decide it): while its fort's boss is ENGAGED, ONE draw at a time per fort, at least this long (s) after the fort's
+   *  last release, the longest-waiting post that sees the player next. Before he engages and after he falls or
+   *  disengages: no limit (the squad's own rules only). */
+  fortVolleyGap: 4.0,
+  /** FORT DUEL RADIUS (the lead's ruling: "they will not shoot into their King's melee"): while the fort's boss is
+   *  engaged, no post archer draws at a player within this distance (m, in plan) of the boss's BODY — a draw under way
+   *  when he steps inside is dropped, as with the hold. The archers harass the approach, a player who breaks off or
+   *  runs, and cover the posts; the duel itself is the King's. */
+  fortDuelRadius: 8,
+  /** FORT DUEL RADIUS's height band (m): the player is "in the duel" only with his feet within this of the boss's feet —
+   *  the Bandit King's leap cap (KING_AI.leapMaxRise 3.5 in the bandit's king.ts; kept here, not imported across
+   *  classes, until it moves to shared). A player perched above (a post's climbing route, a wall-walk) is out of the
+   *  King's reach, and the archers shoot him. */
+  fortDuelHeight: 3.5,
+  alertFlourish: 0.4, // s 'alerted' before acting (as the phantom)
+  patrolPause: 1.5,
+  suspiciousPause: 0.6,
+  lookSweep: 1.1,
+  lookSweepDeg: 70,
+  hitRevealRange: 4, // a melee attacker this close is located by the hit
+  /** FALLBACK ONLY (a player that publishes no respawn / hazard-return signal): moving this far in one step reads as a
+   *  respawn / teleport and the target is lost. The real player's respawn is its `playerRespawn` event and a hazard
+   *  return its `hazardReturns` count (perceive): a Phase step (≈ 6.2 m in a tick), an air dash, a wall kick or a knock
+   *  never reads as a respawn. */
+  respawnJump: 6,
+  standUp: 0.7, // s from 'sit' to standing (rest: 'sit')
+  sitEyeHeight: 1.0,
+  sitSenseMul: 0.6, // seated: vision range and hearing radius × this (enemies v3 rule)…
+  sitHalfAngleDeg: 40, // …and a narrower cone
+  investigateArrive: 1.5, // m: a ground archer walks this close to a noise / sighting it investigates
+  elevatedAbove: 1.0, // m above the terrain under it: an elevated post (distractions: it only turns to look)
+  // --- lookout (ARCHER.watchRange / watchRadius / watchDwell / postDwell): the scan dwells per DIRECTION ---
+  watchClusterDeg: 30, // watch points within this bearing of each other are looked at as one direction
+  // --- the shot ---
+  sightLossAbort: 0.3, // s without sight during a draw → abort
+  abortCooldown: 0.6, // s before the next draw after an aborted one
+  /** NO-DRAW ZONES (the lead's rules; the level only enforced them before). A target in a zone is not drawn on, and a draw
+   *  under way when he enters one is called off (reason 'zone'): (1) A SHRINE IS A REST: within shrineR m (XZ) of a resume
+   *  shrine's pos and within shrineDy m of its height (a roof over a shrine is still the shrine); its activateZones are not
+   *  part of it. Every archer, fort posts included. (2) AN ARCHER's FIELD ENDS AT ITS OWN GROUP's GROUND: every archer that
+   *  is not a fort's post, POSTED OR PATROLLING, does not draw at a target inside ANOTHER group's ambush ground — its trigger `at` ± (radius +
+   *  ambushMargin) XZ, within 3 + ambushMargin m vertically (the trigger's own 3 m rule widened by the margin: its fight is
+   *  fought over the ground round the trigger, not only in the disc). A group with an `ambush.leash` (a fortress court's) keeps
+   *  this ground only from an archer posted INSIDE its leash box (XZ): its trigger covers its whole court, far past its walls,
+   *  and the leash keeps its fight there, so an archer posted over another court is not held by it. THE ANSWER: a zone-standing player who has damaged
+   *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
+  noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
+  bowHeight: 1.35, // m above the feet: where the arrow leaves
+  bowForward: 0.45, // m in front of the body axis
+  friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
+  friendlyMax: 12, // other (non-squad) enemies checked, the nearest; every squad-mate is always checked
+  friendlyStopShort: 0.5, // m before the aim point where the friendly check ends (the target's own body)
+  spacingDrawMargin: 0.1, // s added to ARCHER.shotSpacing when a draw starts (the arrival is an estimate then)
+  spacingLockMargin: 0.04, // s added at lock time (exact arrival at the aim point; contact may be one step earlier)
+  slashSpacing: 0.25, // s: the squad's blade slashes never land this close to an arrow (enemies TACTICS.slashSpacing)
+  // --- positioning ---
+  replan: 0.4, // s between position searches
+  flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  watchCoincident: 0.15, // m: a watch point this close to the lookout gives no bearing (it is left out of its group)
+  watchRegroup: 0.5, // m: a lookout displaced this far from where its dwell's groups were decided regroups at once (a nudge does not)
+  watchCentroidBlend: 0.05, // m: a group's centroid closer than this to the lookout blends its heading toward the cone interval's midpoint
+  watchConeMarginDeg: 10, // a cluster's live bearings must fit the view cone less this margin on each side, else its dwell is split
+  turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
+  returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
+  noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
+  postRadius: 2.5, // m (horizontal) round its anchor: a posted lookout's roaming disc (∩ its connected surface)
+  postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this). ASSUMES posts are authored on LEVEL surfaces (platforms, wall-walks, towers) — a world-validator rule; on a sloped post this band confines it to ≈ 1 m
+  flankMemory: 20, // s a tried flank point is not tried again (same last-known point)
+  flankMemoryCount: 4, // tried flank points remembered
+  ringRadii: [2.5, 5, 8] as readonly number[], // m: candidate points around itself…
+  ringBearings: 12, // …at this many bearings (+ its post + where it stands)
+  farRadii: [11, 15] as readonly number[], // m: the wider ring searched when no near point has a line
+  farReplan: 1.5, // s between wide searches
+  arrive: 0.5,
+  stepDown: 1.5, // m: the deepest voluntary step down (never off a roof / perch)
+  walkSample: 0.3, // m between path samples of the reachability check
+  fleeReach: 9, // m: how far a retreat looks
+  fleeBearingsDeg: [0, 30, -30, 60, -60, 90, -90, 120, -120] as readonly number[],
+  fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
+  cornerMin: 1, // m: less retreat than this in every direction away = cornered
+  surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
+  // --- the cornered jab ---
+  jabRadius: 1.9,
+  jabArcDeg: 70,
+  jabHalfHeight: 1.0,
+  jabKnockback: 6,
+  jabActive: 0.1,
+} as const;
+
+const R = BODY_SIZE.ninja.radius;
+const H = BODY_SIZE.ninja.height;
+/** The footprint trunkUnder samples (x, z pairs): groundTop's own (the centre and the four corners at one body radius). */
+const TRUNK_FOOT = [0, 0, -R, -R, R, -R, -R, R, R, R];
+const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+const deg = (d: number) => (d * Math.PI) / 180;
+
+/** Close lane 5: a scan group — its member points (frozen for a dwell; its clamp interval is recomputed every frame). */
+interface ScanGroup {
+  pts: Vec3[];
+}
+/** The groups decided for one dwell (cluster `i` of scan cycle `cycle`), where, and from which local dwell time they share it. */
+interface FrozenScan {
+  i: number;
+  cycle: number;
+  at: Vec3;
+  groups: ScanGroup[];
+  from: number;
+  /** close lane 6: the order the groups are served in; points still without a valid bearing (admitted when they get one) */
+  order: number[];
+  pending: Vec3[];
+}
+
+type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
+type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
+/** A-FINISH: the finisher HitKind and the victim's 'finished' pose (contract additions pending: typed casts). */
+const FINISHER_KIND = 'finisher';
+const FINISHED_ANIM = 'finished' as AnimState;
+
+export type ArcherRole = 'guard' | 'sit' | 'patrol' | 'return' | 'investigate' | 'search' | 'hold' | 'reposition' | 'retreat' | 'cornered' | 'perch' | 'seek' | 'shoot';
+
+interface Landing {
+  key: 'draw' | 'arrow' | 'jab';
+  from: number;
+  to: number;
+}
+
+/** What the POC debug draw and tests read. */
+export interface ArcherDebug {
+  awareness: Awareness;
+  role: ArcherRole;
+  shot: Shot;
+  shotT: number;
+  locked: boolean;
+  /** Bow origin and the point it aims at (tracking or locked). */
+  bow: Vec3 | null;
+  aimAt: Vec3 | null;
+  /** The predicted impact point (locked) — perceived chest + lead. */
+  predicted: Vec3 | null;
+  /** The perceived player position (feet) it fights, if any. */
+  perceived: Vec3 | null;
+  goal: Vec3 | null;
+  retreatTo: Vec3 | null;
+  perched: boolean;
+  cooldown: number;
+  meter: number;
+  react: React;
+  /** Squad shot book: archer id → reserved arrival time. */
+  reservations: [number, number][];
+  /** Candidate points of the last position search with their verdicts (debug). */
+  candidates: { pos: Vec3; ok: boolean }[];
+  /** Position searches done so far (cost accounting). */
+  searches: number;
+  /** Seconds since it last SAW the player (0 = seen this step). */
+  sinceSeen: number;
+}
+
+// ---------------------------------------------------------------- A-SLEEP: the group read (one per group per step)
+/** The group read's cache: keyed by the step's context OBJECT plus its actors array (identity and length) and time —
+ *  a zero-dt step, a reset to the same time or a replaced / grown actors array is a fresh read. */
+const GROUP_READ = new WeakMap<object, { actors: readonly unknown[]; len: number; time: number; groups: Map<number, boolean> }>();
+/**
+ * Is the archer's group wholly at rest? Every LIVING member of its group in the CURRENT context must be at rest by the
+ * shared rule (shared/rest memberAtRest: its own atRest(), else unaware AND motionless), no boss in it, and no squad
+ * token held by a member still on the roster (an orphaned token of a removed mate is ignored). ONE scan per group per
+ * step, from the step's context (never a saved actors array).
+ */
+function groupAtRest(self: ArcherActor, sq: Squad | null, ctx?: SimContext): boolean {
+  if (!ctx) return false;
+  let c = GROUP_READ.get(ctx);
+  if (!c || c.actors !== ctx.actors || c.len !== ctx.actors.length || c.time !== ctx.time) GROUP_READ.set(ctx, (c = { actors: ctx.actors, len: ctx.actors.length, time: ctx.time, groups: new Map() }));
+  const hit = c.groups.get(self.groupId);
+  if (hit !== undefined) return hit;
+  let rest = true;
+  const live = new Set<number>();
+  for (const a of ctx.actors) {
+    if (!isEnemyActor(a) || a.groupId !== self.groupId || !a.alive()) continue;
+    live.add(a.id);
+    if (a === self) continue;
+    const any = a as unknown as { kind?: string; bossInfo?: () => unknown };
+    if (any.kind === 'shogun' || typeof any.bossInfo === 'function' || !memberAtRest(a)) {
+      rest = false;
+      break;
+    }
+  }
+  if (rest && sq) {
+    const held = (ids: Iterable<number> | undefined) => {
+      if (ids) for (const id of ids) if (live.has(id)) return true;
+      return false;
+    };
+    if (held(sq.melee) || held((sq as unknown as { throwers?: Set<number> }).throwers)) rest = false;
+  }
+  c.groups.set(self.groupId, rest);
+  return rest;
+}
+
+// ---------------------------------------------------------------- ARCH-RETIRE.1: one live archer per spawn id per sim
+/** The archer that holds each spawn id in a simulation (its physics world): the adoption / duplicate rule. */
+const LIVE_ARCHERS = new WeakMap<object, Map<number, ArcherActor>>();
+const loggedDuplicates = new WeakMap<object, Set<number>>();
+function isProductionBuild(): boolean {
+  const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return env?.PROD === true || proc?.env?.NODE_ENV === 'production';
+}
+
+export class ArcherActor implements EnemyActor, PressureArcher {
+  readonly id: number;
+  readonly kind = 'ninja' as const;
+  readonly faction = 'enemy' as const;
+  readonly groupId: number;
+  /** NO-TREE: the shared offTrunkTop forced it off an un-standable top and it has not yet stood on real ground. */
+  private topExit = false;
+  /** FORT: the fort this archer is posted at (its boss's hold applies); undefined = no fort. */
+  readonly fortId: number | undefined;
+  /** Where the level posted it (never moved, unlike `post`): which courts' ambush ground holds it (zonesOf). */
+  private readonly authoredPost: Vec3;
+  readonly health = new Health(ARCHER.hp);
+  pos: Vec3;
+  vel: Vec3 = { x: 0, y: 0, z: 0 };
+  yaw: number;
+
+  private readonly rng: Rng;
+  private readonly steer: Steering;
+  readonly variance: { speed: number; cooldown: number };
+  private post: Vec3;
+  /** #470: where it goes if every exit off an un-standable top is blocked (its validated spawn). */
+  private readonly topHome: Vec3;
+  private readonly postYaw: number;
+  private readonly route: Vec3[] | null;
+  private routeIdx = 0;
+  private routePause = 0;
+  private readonly rests: boolean;
+
+  // body
+  private placed = false;
+  private grounded = false;
+  private supportY = 0;
+  private wantYaw: number;
+  private wish = { x: 0, z: 0 };
+
+  // perception
+  private aware: Awareness = 'unaware';
+  private meter = 0;
+  private seen = false;
+  private heard = false;
+  private sinceSeen = Infinity;
+  private lastKnown: Vec3 | null = null;
+  private lastKnownVel: Vec3 = { x: 0, y: 0, z: 0 };
+  private lastKnownTime = -Infinity;
+  private chestOffset = BODY_SIZE.player.height * 0.6;
+  private stim: Vec3 | null = null;
+  private suspPause = 0;
+  private suspTime = 0;
+  private arrived = false;
+  private lookT = 0;
+  private lookBase = 0;
+  private lookSide: 1 | -1 = 1;
+  private searchT = 0;
+  private returning = false;
+  private flourish = 0;
+  private sitting = false;
+  private standT = 0;
+  private shoutIn: number | null = null;
+  private alertReason: AlertReason = 'sight';
+  private prevPlayerPos: Vec3 | null = null;
+  /** The player's hazard-return count at the last perception (null: not published, or not seen yet). */
+  private prevHazardReturns: number | null = null;
+  private respawned = false;
+  private unlisten: (() => void)[] | null = null;
+  /** Player projectiles in flight (distraction: their impacts on solids). */
+  private readonly playerShots = new Set<number>();
+  private distraction: Vec3 | null = null;
+  /** Investigations from an elevated post only look (never leave the post). */
+  private lookOnly = false;
+  /** A posted lookout's distraction dwell: until when it looks, how often it restarted, when it may be distracted again. */
+  private distractUntil = -Infinity;
+  private distractRestarts = 0;
+  /** Seconds of actual scanning still owed before a new look episode is accepted. */
+  private scanOwed = 0;
+  /** Way home blocked: it scans where it holds; it retries the way home once per scan cycle. */
+  private holdingAway = false;
+  private retryReturnIn = 0;
+  private returnBest = Infinity;
+  private returnStallT = 0;
+  private lookKind: 'impact' | 'noise' = 'impact';
+  /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
+  private watch: Vec3[] = [];
+  private watchT = 0;
+  private watchDirs: number[] | null = null;
+  /** Each scan direction's watch points (same order as watchDirs): its live facing is computed from where it stands. */
+  private watchPts: Vec3[][] = [];
+  /** The player was seen on a watched route this step (a lookout spotting what it watches is ready: no flourish). */
+  private onRoute = false;
+  /** Lookout numbers (ARCHER.watchRange / watchRadius / watchDwell / postDwell); tests may override them to measure. */
+  readonly lookout = { watchRange: ARCHER.watchRange as number, watchRadius: ARCHER.watchRadius as number, watchDwell: ARCHER.watchDwell as number, postDwell: ARCHER.postDwell as number, readyOnRoute: true };
+  private playerId: number | null = null;
+  private role: ArcherRole = 'guard';
+
+  // combat
+  private squad: Squad | null = null;
+  /** PRESSURE: the target its slot (draw / release / arrow in flight) is aimed at; the world it is registered with. */
+  private slotTo: number | null = null;
+  /** PRESSURE: its slot is a TURN — held from the draw's start through the arrow's flight AND the cooldown after it (so k
+   *  archers at one target shoot at k archers' rate whatever their number); a called-off draw frees it at once. */
+  private slotTurn = false;
+  /** PRESSURE: the last step it was ELIGIBLE as a waiter, since when continuously, and for which target. */
+  private readonly elig = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null as number | null, admitAt: -Infinity };
+  /** PRESSURE: the last step its own draw checks ADMITTED a draw (it could draw then: only such a waiter blocks an award),
+   *  and the fort that nominated it on that step (a post bidding in its fort's live volley, its gap open), else null. */
+  private fortBid: number | null = null;
+  private fortBidAt = -Infinity;
+  private fortGapAt = Infinity;
+  /** PRESSURE (tests / bench): draws it was refused for a full budget. */
+  readonly pressureStats = { waited: 0 };
+  private book: ShotBook | null = null;
+  private shot: Shot = 'none';
+  private shotT = 0;
+  private cooldown = 0;
+  private unseenInDraw = 0;
+  private locked: ArrowShot | null = null;
+  private bow: Vec3 | null = null;
+  private aimAt: Vec3 | null = null;
+  private predicted: Vec3 | null = null;
+  private aimDir: Vec3 | null = null;
+  private holdsMelee = false;
+  /** AT MOST ONE landing reservation at a time — the current draw, the arrow in flight, or the jab (a jab waits until no
+   *  arrow of this archer is in flight). Its INTERVAL [from, to] is held by the archer's own squad slot (from) and ONE
+   *  fixed placeholder member (to); both are cancelled when the draw aborts, the arrow resolves / expires, the archer
+   *  dies or resets. */
+  private landing: Landing | null = null;
+  private endMember: SquadMember | null = null;
+  /** The projectile id of this archer's arrow in flight (its landing ends when it resolves). */
+  private arrowId: number | null = null;
+  /** The arrow itself (liveness: the jab waits on it, not on the estimate). */
+  private arrowProj: { alive(): boolean; cut?(): void } | null = null;
+  /** EMP-RETIRE: removed from the sim by the game (a resume re-spawns a fort's group): nothing of it runs again. */
+  private retired = false;
+  /** ARCH-RETIRE.1: 'pending' until its first touch by the sim; 'inert' = a rejected live duplicate (nothing of it runs). */
+  private admission: 'pending' | 'admitted' | 'inert' = 'pending';
+  /** The latest step's context (the stand-down handlers act through it). */
+  private lastCtx: SimContext | null = null;
+  private arrowTo = -Infinity;
+  /** Consecutive draws aborted for sight (flickering concealment): two → stop redrawing from this spot. */
+  private sightAborts = 0;
+  /** A posted lookout that lost the player twice: it holds its post and watches the last-known point until then. */
+  private watchLastUntil = -Infinity;
+  /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
+  private downImmune = 0;
+  private hitOnce = new HitOnce();
+  private goal: Vec3 | null = null;
+  private retreatTo: Vec3 | null = null;
+  private fleeing = false;
+  private nextPlan = 0;
+  private farPlanAt = 0;
+  private candidates: { pos: Vec3; ok: boolean }[] = [];
+  private searches = 0;
+  private perched = false;
+  /** Measurement hook (tests only): replaces the lead rule — (perceived chest, perceived velocity, flight s) → aim point. */
+  leadOverride: ((chest: Vec3, vel: Vec3, flight: number) => Vec3) | null = null;
+  /** Shots loosed (tests). */
+  shotsFired = 0;
+  /** Draws aborted, by reason (tests / debug). */
+  readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost' | 'hold' | 'duel' | 'volley' | 'zone', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0, hold: 0, duel: 0, volley: 0, zone: 0 };
+  /** NO-DRAW ZONES (meters): draws refused for a target in a zone; answers drawn (a zone-standing player who hit it) */
+  readonly zoneStats = { refused: 0, answers: 0 };
+  /** FORT VOLLEY: when this archer's current (or last) draw started (sim s). */
+  private drawAt = -Infinity;
+  /** NO-DRAW ZONES: the zones that apply to THIS archer (built once from the level on its first check) and its answer
+   *  credit (hits by the player within answerFor s, each good for one draw at him in a zone) */
+  private zones: { shrines: { x: number; y: number; z: number }[]; ambush: { x: number; y: number; z: number; r: number }[] } | null = null;
+  private answerHits: number[] = [];
+  private drawIsAnswer = false;
+  /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
+  private engageSeen = 0;
+
+  // reactions / death
+  private react: React = 'none';
+  private reactT = 0;
+  /** Air hits that lifted it during the current launch (≤ LAUNCH.juggleMax). */
+  private juggles = 0;
+  /** The current getUp follows a launch (LAUNCH.landGetUp) rather than a knockdown (KNOCKDOWN.getUp). */
+  private launchedLanding = false;
+  private dead = false;
+  private assassinated = false;
+  private deadTime = 0;
+  private anim: AnimState = 'idle';
+  private animTime = 0;
+
+  constructor(
+    spawn: EnemySpawn,
+    private readonly deps: EnemyDeps,
+  ) {
+    this.id = spawn.id;
+    this.groupId = spawn.groupId;
+    this.fortId = spawn.fortId;
+    this.authoredPost = { ...spawn.pos };
+    this.pos = { ...spawn.pos };
+    this.post = { ...spawn.pos };
+    this.topHome = { ...spawn.pos };
+    this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
+    const route = spawn.patrol?.map((p) => ({ ...p })) ?? [];
+    if (route.length === 1) {
+      this.post = route[0]; // an explicit anchor wins
+      this.route = null;
+      this.returning = distXZ(this.pos, this.post) > 0.3;
+    } else {
+      this.route = route.length > 1 ? route : null;
+      this.anchorPending = !this.route; // the implicit anchor: its feet on the first landing
+    }
+    this.rests = spawn.rest === 'sit' && !this.route;
+    this.sitting = this.rests && !this.returning;
+    this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x5a17) >>> 0);
+    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    this.variance = classVariance(spawn.id);
+    const w = watchOf(spawn);
+    if (w.length) this.setWatch(w);
+  }
+
+  /** The routes this post covers (EnemySpawn.watch: a vine's foot, 4 m out along its approach, mid-height; stepping stones). Tests set them directly. */
+  setWatch(points: readonly Vec3[]): void {
+    this.watch = points.map((p) => ({ ...p }));
+    this.watchT = 0;
+    this.watchDirs = null;
+    this.watchPts = []; // no facing of the previous watch list survives
+    this.frozenScan = null;
+    this.lastBearing.clear();
+    this.lastCovered.clear();
+    this.servingLane = null;
+  }
+
+  /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
+  private scanDirs(): number[] {
+    if (this.watchDirs) return this.watchDirs;
+    const dirs: { yaw: number; n: number; pts: Vec3[] }[] = [];
+    const tol = deg(ARCHER_AI.watchClusterDeg);
+    for (const w of this.watch) {
+      const y = yawToward(this.post, w);
+      const d = dirs.find((c) => Math.abs(wrapAngle(c.yaw - y)) <= tol);
+      if (d) {
+        d.yaw = wrapAngle(d.yaw + wrapAngle(y - d.yaw) / (d.n + 1));
+        d.n++;
+        d.pts.push(w);
+      } else dirs.push({ yaw: y, n: 1, pts: [w] });
+    }
+    this.watchPts = dirs.map((d) => d.pts);
+    return (this.watchDirs = dirs.map((d) => d.yaw));
+  }
+  /** The lookout scan's real cycle (s): postDwell + watchDwell × clustered directions; 0 without watch points. */
+  scanCycle(): number {
+    const n = this.scanDirs().length;
+    return n ? this.lookout.postDwell + this.lookout.watchDwell * n : 0;
+  }
+  /** The clustered scan directions (yaw from its post). */
+  scanDirections(): number[] {
+    return [...this.scanDirs()];
+  }
+  /**
+   * The yaw the lookout scan wants at scan time `t` (null: its post yaw). The authored clusters and their dwell order are
+   * kept. Each cluster is aimed LIVE from where the lookout stands: the preferred heading is the bearing to the SPATIAL
+   * CENTROID of its watch points (exactly what an undisplaced lookout always did), CLAMPED to the interval that keeps
+   * every point's live bearing within the view cone's usable half-angle (half-angle − watchConeMarginDeg). Only when that
+   * interval is empty (the lookout now stands between its points) is the dwell SPLIT between groups that each fit, in
+   * angular order, each aimed the same way. A point within watchCoincident of the lookout gives no bearing; with none at
+   * all the lookout HOLDS its current yaw. Exposed for tests.
+   */
+  scanYaw(t = this.watchT): number | null {
+    const dirs = this.scanDirs();
+    if (!dirs.length) return null;
+    const L = this.lookout;
+    const cycle = L.postDwell + L.watchDwell * dirs.length;
+    const u = ((t % cycle) + cycle) % cycle;
+    if (u < L.postDwell) return null;
+    const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
+    const local = u - L.postDwell - i * L.watchDwell;
+    let f = this.dwellGroups(i, Math.floor(t / cycle), local);
+    this.admitPending(f, local);
+    if (!f.groups.length) return this.yaw;
+    let g = f.groups[this.shareIndex(f, local)];
+    let iv = this.liveInterval(g);
+    if (!iv) {
+      // the active group's live bearings no longer fit one cone: regroup AT ONCE from where it stands; the remaining
+      // dwell is shared afresh between the new groups, the most overdue lane first
+      f = this.regroup(i, f.cycle, local);
+      if (!f.groups.length) return this.yaw;
+      g = f.groups[this.shareIndex(f, local)];
+      iv = this.liveInterval(g);
+      if (!iv) return this.yaw;
+    }
+    const h = this.groupHeading(g, iv);
+    this.markCovered(i, this.yaw, t); // covered = its BODY faces the lane (not merely the request), so a regroup keeps serving it until then
+    return h;
+  }
+
+  /**
+   * Close lane 6: every LANE (watch point) remembers when the scan last covered it (its live / last valid bearing within
+   * the usable half-angle of the lookout's BODY yaw); this survives regrouping, so a regroup mid-dwell serves the new groups
+   * in order of their most overdue member instead of restarting at group zero.
+   */
+  private markCovered(i: number, h: number, t: number): void {
+    const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
+    for (const q of this.watchPts[i] ?? []) {
+      const b = distXZ(this.pos, q) >= ARCHER_AI.watchCoincident ? yawToward(this.pos, q) : this.lastBearing.get(q);
+      if (b !== undefined && Math.abs(wrapAngle(b - h)) <= half + 1e-9) {
+        this.lastCovered.set(q, t);
+        if (q === this.servingLane) this.servingLane = null; // served: the next regroup picks the next most overdue lane
+      }
+    }
+  }
+  /** The lane a mid-dwell regroup is serving until the body has covered it (hysteresis: rapid regroups cannot flip it). */
+  private servingLane: Vec3 | null = null;
+  private readonly lastCovered = new Map<Vec3, number>();
+  /**
+   * Close lane 6: a point with no valid bearing when the dwell's groups were decided is PENDING; the moment it acquires one
+   * it is admitted — into the group it fits, or a new group — and the rest of the dwell is shared afresh, most overdue
+   * first (the other lanes keep their coverage times).
+   */
+  private admitPending(f: FrozenScan, local: number): void {
+    if (!f.pending.length) return;
+    let admitted = false;
+    for (const q of [...f.pending]) {
+      if (this.bearingOf(q) === null) continue;
+      f.pending.splice(f.pending.indexOf(q), 1);
+      const fit = f.groups.find((g) => this.liveInterval({ pts: [...g.pts, q] }));
+      if (fit) fit.pts.push(q);
+      else f.groups.push({ pts: [q] });
+      admitted = true;
+    }
+    if (admitted) {
+      f.from = local;
+      f.order = this.overdueOrder(f.groups);
+    }
+  }
+  /**
+   * Group indices, the group holding the lane being served first (kept until the body has covered it), else the group with
+   * the most overdue member (least recently covered; never covered first); the rest by how overdue they are.
+   */
+  private overdueOrder(groups: ScanGroup[]): number[] {
+    const covered = (q: Vec3) => this.lastCovered.get(q) ?? -Infinity;
+    const due = (g: ScanGroup) => Math.min(...g.pts.map(covered));
+    if (!this.servingLane || !groups.some((g) => g.pts.includes(this.servingLane!))) {
+      let best: Vec3 | null = null;
+      for (const g of groups) for (const q of g.pts) if (!best || covered(q) < covered(best)) best = q;
+      this.servingLane = best;
+    }
+    const serving = this.servingLane;
+    return groups
+      .map((_, k) => k)
+      .sort((a, b) => Number(!groups[a].pts.includes(serving!)) - Number(!groups[b].pts.includes(serving!)) || due(groups[a]) - due(groups[b]) || a - b);
+  }
+
+  /**
+   * Close lane 4 / 5: per dwell only the group MEMBERSHIP is frozen (decided at the dwell's start from where the lookout
+   * stands); every frame the clamp interval is recomputed from the members' LIVE bearings (liveInterval). It regroups at
+   * the next dwell, at once when the active group's interval is empty, after a displacement of more than watchRegroup m,
+   * and after a walk home (the groups are dropped when a return starts).
+   */
+  private dwellGroups(i: number, cycleNo: number, local: number): FrozenScan {
+    const f = this.frozenScan;
+    if (f && f.i === i && f.cycle === cycleNo && distXZ(this.pos, f.at) <= ARCHER_AI.watchRegroup) return f;
+    return this.regroup(i, cycleNo, f && f.i === i && f.cycle === cycleNo ? local : 0);
+  }
+  private regroup(i: number, cycleNo: number, from: number): FrozenScan {
+    const groups = this.liveGroups(i);
+    const pending = (this.watchPts[i] ?? []).filter((q) => !groups.some((g) => g.pts.includes(q)));
+    // at a dwell's start the authored order; regrouped mid-dwell, the most overdue lane first (close lane 6)
+    const order = from > 0 ? this.overdueOrder(groups) : groups.map((_, k) => k);
+    this.frozenScan = { i, cycle: cycleNo, at: { ...this.pos }, groups, from, order, pending };
+    return this.frozenScan;
+  }
+  /** The group (index into f.groups) whose share of the dwell `local` falls in: the shares split the dwell from `from`
+   *  (0 unless regrouped / admitted mid-dwell), served in `order`. */
+  private shareIndex(f: FrozenScan, local: number): number {
+    const n = f.groups.length;
+    const span = Math.max(1e-6, this.lookout.watchDwell - f.from);
+    return f.order[clamp(Math.floor(((local - f.from) / span) * n), 0, n - 1)] ?? 0;
+  }
+  private frozenScan: FrozenScan | null = null;
+  /** The last valid bearing of each watch point (kept while the lookout stands within watchCoincident of it). */
+  private readonly lastBearing = new Map<Vec3, number>();
+
+  /** A point's bearing now: live beyond watchCoincident (remembered as its last valid one), else the last valid one. */
+  private bearingOf(q: Vec3): number | null {
+    if (distXZ(this.pos, q) >= ARCHER_AI.watchCoincident) {
+      const b = yawToward(this.pos, q);
+      this.lastBearing.set(q, b);
+      return b;
+    }
+    return this.lastBearing.get(q) ?? null;
+  }
+  /** Bearings unwrapped round the circle from just after their widest gap (ascending), with the items they belong to. */
+  private static unwrap<T>(items: { q: T; b: number }[]): { q: T; b: number }[] {
+    const sorted = [...items].sort((a, b) => a.b - b.b);
+    let gapAt = 0;
+    let gapMax = -1;
+    for (let k = 0; k < sorted.length; k++) {
+      const next = k + 1 < sorted.length ? sorted[k + 1].b : sorted[0].b + 2 * Math.PI;
+      if (next - sorted[k].b > gapMax) {
+        gapMax = next - sorted[k].b;
+        gapAt = k;
+      }
+    }
+    return sorted.slice(gapAt + 1).concat(sorted.slice(0, gapAt + 1).map((x) => ({ q: x.q, b: x.b + 2 * Math.PI })));
+  }
+
+  /** Cluster `i`'s groups from where the lookout stands now: member points whose bearings fit one cone (live or remembered). */
+  private liveGroups(i: number): ScanGroup[] {
+    const items: { q: Vec3; b: number }[] = [];
+    for (const q of this.watchPts[i] ?? []) {
+      const b = this.bearingOf(q);
+      if (b !== null) items.push({ q, b });
+    }
+    if (!items.length) return [];
+    const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
+    const groups: { q: Vec3; b: number }[][] = [];
+    for (const x of ArcherActor.unwrap(items)) {
+      const g = groups.at(-1);
+      if (g && x.b - g[0].b <= 2 * half + 1e-9) g.push(x);
+      else groups.push([x]);
+    }
+    return groups.map((g) => ({ pts: g.map((x) => x.q) }));
+  }
+
+  /** The group's clamp interval NOW, from its members' live (or last valid) bearings; null when they no longer fit one cone. */
+  private liveInterval(g: ScanGroup): { lo: number; hi: number } | null {
+    const items: { q: Vec3; b: number }[] = [];
+    for (const q of g.pts) {
+      const b = this.bearingOf(q);
+      if (b !== null) items.push({ q, b });
+    }
+    if (!items.length) return null;
+    const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
+    const ring = ArcherActor.unwrap(items);
+    const first = ring[0].b;
+    const last = ring[ring.length - 1].b;
+    if (last - first > 2 * half + 1e-9) return null;
+    return { lo: last - half, hi: first + half };
+  }
+
+  /**
+   * A group's heading: the bearing to the centroid of its points (at its post with no point within watchCoincident this is
+   * exactly the parent's heading), clamped into the interval of its live bearings — so every member with a bearing lies
+   * within the usable half-angle. Only where the centroid (nearly) coincides with the lookout has it no usable bearing:
+   * below watchCentroidBlend m the heading blends toward the interval's midpoint by that distance (continuous).
+   */
+  private groupHeading(g: ScanGroup, iv: { lo: number; hi: number }): number {
+    const c = { x: g.pts.reduce((a, q) => a + q.x, 0) / g.pts.length, y: 0, z: g.pts.reduce((a, q) => a + q.z, 0) / g.pts.length };
+    const mid = (iv.lo + iv.hi) / 2;
+    const dc = distXZ(this.pos, c);
+    const k = Math.min(1, dc / ARCHER_AI.watchCentroidBlend);
+    const pref = k > 0 ? mid + k * wrapAngle(yawToward(this.pos, c) - mid) : mid;
+    return wrapAngle(clamp(pref, iv.lo, iv.hi));
+  }
+
+  // ---------------------------------------------------------------- Actor basics
+  /**
+   * Memoised (allocation only): the last box and the position it was built from; unchanged → the same FROZEN object,
+   * moved → a new frozen box. Never mutated in place.
+   */
+  bounds(): Box3 {
+    const p = this.pos;
+    const k = this.boundsKey;
+    if (this.boundsBox && k.x === p.x && k.y === p.y && k.z === p.z) return this.boundsBox;
+    const b = bodyBox({ pos: p, radius: R, height: H }); // a fresh box: frozen as built (no copies)
+    Object.freeze(b.min);
+    Object.freeze(b.max);
+    this.boundsBox = Object.freeze(b);
+    k.x = p.x;
+    k.y = p.y;
+    k.z = p.z;
+    return this.boundsBox;
+  }
+  private boundsBox: Box3 | null = null;
+  private readonly boundsKey = { x: 0, y: 0, z: 0 };
+  alive(): boolean {
+    return !this.dead && !this.retired && this.admission !== 'inert';
+  }
+  hp(): number {
+    return this.health.hp;
+  }
+  maxHp(): number {
+    return this.health.max;
+  }
+  awareness(): Awareness {
+    return this.aware;
+  }
+  canBeAssassinatedBy(attacker: Actor): boolean {
+    // a light enemy: assassinable when unaware — or by a PHASED attacker it cannot perceive, whatever its awareness
+    return this.alive() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+  }
+  isDead(): boolean {
+    return this.dead;
+  }
+  /** Corpse has been on the ground for NINJA.corpseTime (the game may stop drawing it). */
+  /**
+   * A-SLEEP (Actor.canSleep; the Sim's `activation`): may the Sim thin or skip this archer's updates? Only while skipping
+   * cannot be noticed: admitted and placed, standing still at rest at its post — unaware with a meter of 0, no shot or
+   * reaction, no arrow in flight or landing held, no cool-down / flourish / stand-up / shout / knock-down immunity running,
+   * not returning or holding away, no distraction to dwell on, settled on its heading, grounded and motionless — and its
+   * GROUP wholly at rest (ONE read per step per group, from the step's CONTEXT: no member stirred, no boss in it, no squad
+   * token held). PATROLS and LOOKOUTS (watch points) NEVER sleep: their heading and dwell schedule run on update time, so
+   * a thinned or frozen one would face elsewhere when the player arrives. A corpse ticks until it has expired. A rejected
+   * duplicate or a retired archer never acts (true: never ticked at full rate).
+   */
+  canSleep(ctx?: SimContext): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.admission !== 'admitted' || !this.placed || !this.squad) return false;
+    if (this.dead) return this.grounded && this.corpseExpired();
+    if (!this.atRest() || !ctx) return false;
+    if (ctx.time < this.distractUntil) return false;
+    // A-SLEEP.1: any other living body close enough to push it by separation keeps it awake (shared/rest)
+    if (bodyNearby(ctx, this)) return false;
+    return groupAtRest(this, this.squad, ctx);
+  }
+  /**
+   * A-SLEEP.1 (shared/rest RestingActor): is this archer doing NOTHING — its own canSleep conditions WITHOUT the group
+   * check (blades, bandits and heavies that share a group with an archer ask it): at its post, unaware with a meter of 0,
+   * no shot / reaction / arrow / landing, no timer running, not returning or holding away, no distraction, settled on its
+   * heading, grounded and motionless; never a patroller or a lookout (they move on update time).
+   */
+  atRest(): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.dead || this.admission !== 'admitted' || !this.placed) return false;
+    if (this.route || this.watch.length) return false;
+    if (this.aware !== 'unaware' || this.meter > 0 || this.shot !== 'none' || this.react !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
+    if (this.arrowProj !== null || this.landing !== null || this.cooldown > 0 || this.flourish > 0 || this.standT > 0 || this.downImmune > 0) return false;
+    if (this.shoutIn !== null || this.returning || this.holdingAway || this.distraction !== null || this.stim !== null || this.respawned) return false;
+    if ((this.lastCtx?.time ?? -Infinity) < this.distractUntil) return false;
+    return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
+  }
+
+  /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
+  private finished = false;
+  /**
+   * A-FINISH: may the player's FINISHER execute it now? Fodder while it is open: STAGGERED (a heavy hit), KNOCKED DOWN
+   * (down and getting up: the slide's leg cut, a heavy landing) or LAUNCHED (in the air and its landing get-up). Never
+   * dead, retired or an inert duplicate.
+   */
+  finishable(): boolean {
+    if (this.dead || this.retired || this.admission === 'inert') return false;
+    return this.react === 'stagger' || this.react === 'down' || this.react === 'getUp' || this.react === 'launched';
+  }
+  /** A-FINISH: at or below REWARD.streak.tier3FinishHpFrac of its health (finishable at streak tier 3, staggered or not). */
+  wounded(): boolean {
+    return !this.dead && !this.retired && this.admission !== 'inert' && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
+  }
+  /** A-FINISH: is a 'finisher' hit lethal here (the rule every class shares)? */
+  private finisherLethal(hit: HitInfo, ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (!pl || !pl.alive() || hit.attackerId === undefined || hit.attackerId !== pl.id) return false;
+    if (this.finishable()) return true;
+    return (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
+  }
+
+  corpseExpired(): boolean {
+    return this.dead && this.deadTime >= NINJA.corpseTime;
+  }
+
+  debug(): ArcherDebug {
+    return {
+      awareness: this.aware,
+      role: this.role,
+      shot: this.shot,
+      shotT: this.shotT,
+      locked: !!this.locked,
+      bow: this.bow ? { ...this.bow } : null,
+      aimAt: this.aimAt ? { ...this.aimAt } : null,
+      predicted: this.predicted ? { ...this.predicted } : null,
+      perceived: this.lastKnown ? { ...this.lastKnown } : null,
+      goal: this.goal ? { ...this.goal } : null,
+      retreatTo: this.retreatTo ? { ...this.retreatTo } : null,
+      perched: this.perched,
+      cooldown: this.cooldown,
+      meter: this.meter,
+      react: this.react,
+      reservations: this.book ? [...this.book.arrivals.entries()].map(([id, w]): [number, number] => [id, w.to]) : [],
+      candidates: this.candidates,
+      searches: this.searches,
+      sinceSeen: this.sinceSeen,
+    };
+  }
+
+  // ---------------------------------------------------------------- awareness
+  private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
+    if (this.aware === level) return;
+    this.aware = level;
+    this.steer.resetEpisode();
+    if (level !== 'unaware' && this.sitting) {
+      this.sitting = false;
+      this.standT = ARCHER_AI.standUp;
+    }
+    ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
+  }
+  private know(at: Vec3, vel: Vec3 | null, time: number): void {
+    if (time < this.lastKnownTime) return;
+    this.lastKnown = { ...at };
+    this.lastKnownVel = vel ? { x: vel.x, y: 0, z: vel.z } : { x: 0, y: 0, z: 0 };
+    this.lastKnownTime = time;
+  }
+  /** Standing on something ≥ elevatedAbove over the terrain (a roof, a wall walk, a rock shelf): an elevated post. */
+  private elevated(ctx: SimContext): boolean {
+    return this.supportY - ctx.physics.terrainHeight(this.pos.x, this.pos.z) >= ARCHER_AI.elevatedAbove;
+  }
+  /** End a posted lookout's distraction dwell when its time is up: back to its scan, the immunity armed (one full scan). */
+  private expireDistraction(ctx: SimContext): void {
+    if (this.distractUntil === -Infinity || ctx.time < this.distractUntil) return;
+    this.distractUntil = -Infinity;
+    this.scanOwed = this.scanCycle(); // measured in scan PROGRESS, not wall time
+    if (this.aware === 'suspicious') this.becomeUnaware(ctx);
+  }
+  /** `impact`: the noise is a thrown projectile's landing (a distraction); footsteps / sprint / landings are not. */
+  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason, impact = false): void {
+    // a POSTED lookout and a DISTRACTION (a thrown projectile's impact only): it turns and LOOKS at it for distractDwell,
+    // without walking; a second one during the dwell restarts it at most once; then a full scan sweep before another.
+    // Other noise (footsteps, a sprint, a landing) makes it suspicious the usual way: it looks toward the sound's source.
+    if (this.watch.length && reason === 'noise') {
+      this.expireDistraction(ctx); // noise can arrive outside update (notice): a look that is over arms its scan first
+      // ONE bounded look per episode; a new episode only after a full scan has actually been PERFORMED (scan progress)
+      const active = this.aware === 'suspicious' && this.distractUntil > ctx.time;
+      if (!impact) {
+        // ordinary noise (footsteps, a sprint, a landing): one bounded look toward the sound — never over an active look
+        if (active || this.scanOwed > 0) return;
+        this.lookKind = 'noise';
+        this.distractRestarts = 1; // a noise look never restarts
+        this.distractUntil = ctx.time + ARCHER_AI.noiseLook;
+      } else {
+        if (this.scanOwed > 0) return;
+        if (active && this.lookKind === 'impact') {
+          if (this.distractRestarts >= 1) return;
+          this.distractRestarts++;
+        } else this.distractRestarts = 0;
+        this.lookKind = 'impact';
+        this.distractUntil = ctx.time + ARCHER.distractDwell;
+      }
+      this.stim = { ...at };
+      this.wantYaw = yawToward(this.pos, at);
+      this.returning = false;
+      if (this.aware !== 'suspicious') this.setAwareness(ctx, 'suspicious', reason);
+      return;
+    }
+    this.stim = { ...at };
+    this.suspTime = 0;
+    this.arrived = false;
+    if (this.aware === 'suspicious') return;
+    this.suspPause = ARCHER_AI.suspiciousPause;
+    this.lookOnly = this.elevated(ctx);
+    this.wantYaw = yawToward(this.pos, at);
+    this.returning = false;
+    this.setAwareness(ctx, 'suspicious', reason);
+  }
+  private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, vel: Vec3 | null = null, time = ctx.time): void {
+    if (at) this.know(at, vel, time);
+    this.distractUntil = -Infinity;
+    this.meter = 1;
+    this.sinceSeen = Math.min(this.sinceSeen, 0);
+    if (this.aware === 'alert') return;
+    this.alertReason = reason;
+    // a lookout that spots a player on the route it watches is already set: no alert flourish
+    this.flourish = this.react !== 'none' || (reason === 'sight' && this.onRoute && this.lookout.readyOnRoute) ? 0 : ARCHER_AI.alertFlourish;
+    if (at) this.wantYaw = yawToward(this.pos, at);
+    this.returning = false;
+    this.nextPlan = 0;
+    this.setAwareness(ctx, 'alert', reason);
+    if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
+  }
+  private becomeSearching(ctx: SimContext): void {
+    this.distractUntil = -Infinity;
+    this.abortShot('lost');
+    this.fleeing = false;
+    this.meter = 0.5;
+    this.searchT = 0;
+    this.arrived = false;
+    this.setAwareness(ctx, 'searching', this.alertReason);
+  }
+  /** Walk home (its progress is watched: a stalled posted lookout scans where it holds). */
+  private startReturn(): void {
+    this.returning = true;
+    this.frozenScan = null; // close lane 5: a walk home drops the dwell's groups (rebuilt on the first resumed scan)
+    this.returnBest = Infinity;
+    this.returnStallT = 0;
+  }
+  private becomeUnaware(ctx: SimContext): void {
+    this.releaseSquad();
+    this.meter = 0;
+    this.stim = null;
+    this.startReturn();
+    this.routePause = 0;
+    this.setAwareness(ctx, 'unaware', this.alertReason);
+  }
+
+  notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (this.dead || this.retired || !this.admit(ctx)) return;
+    if (reason === 'group' || reason === 'hit' || reason === 'boss') {
+      this.becomeAlert(ctx, reason, at);
+      return;
+    }
+    if (this.aware === 'alert') return;
+    if (this.aware === 'searching') {
+      this.know(at, null, ctx.time);
+      this.searchT = 0;
+      this.arrived = false;
+      return;
+    }
+    this.becomeSuspicious(ctx, at, reason);
+  }
+
+  // ---------------------------------------------------------------- hits
+  receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (this.dead || this.retired || !this.admit(ctx)) return NO_HIT;
+    // A-FINISH: a FINISHER is lethal — ONLY from the LIVING PLAYER, only while this archer is finishable ON THIS TICK by
+    // its own published flag (staggered, knocked down / getting up, launched), or with the streak's tier-3 marker on a
+    // wounded archer. Any other finisher lands as an ORDINARY non-heavy swipe with its own stated damage (no executed).
+    if ((hit.kind as string) === FINISHER_KIND && !this.finisherLethal(hit, ctx)) hit = { ...hit, kind: 'swipe', heavy: false };
+    if ((hit.kind as string) === FINISHER_KIND) {
+      const r = this.health.damage(Math.max(hit.damage, this.health.hp));
+      this.abortShot('hit');
+      // A-FINISH.1: an EXECUTED archer's arrow in flight is cut on the hit (before die() lets go of it) — the
+      // execution's reward must not be a pip lost to its victim's last arrow (an ORDINARY death keeps its arrow flying)
+      this.cutArrow();
+      this.die(ctx, false);
+      this.finished = true;
+      const by = ctx.actors.find((a) => a.id === hit.attackerId);
+      if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.updateAnim(0); // the 'finished' pose from this very tick
+      return { applied: true, damage: r.damage, killed: true, executed: true };
+    }
+    const silent = hit.kind === 'assassination';
+    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    // NO-DRAW ZONES: a hit by the player that damaged it earns one answer (a draw at him even in a zone) for answerFor s
+    if (r.damage > 0 && ctx.player && hit.attackerId === ctx.player.id) this.answerHits.push(ctx.time);
+    this.abortShot('hit'); // any hit breaks a draw / a jab
+    if (r.killed) {
+      this.die(ctx, silent);
+      return { applied: true, damage: r.damage, killed: true };
+    }
+    if (this.react === 'launched') {
+      // a JUGGLE: the first LAUNCH.juggleMax air hits lift it again (juggleVy, × juggleFalloff each), later ones only damage
+      if (this.juggles < LAUNCH.juggleMax) {
+        this.vel.y = LAUNCH.juggleVy * LAUNCH.juggleFalloff ** this.juggles; // kept aloft: its rise restarts at this speed
+        this.juggles++;
+      }
+      return { applied: true, damage: r.damage, killed: false, staggered: true };
+    }
+    if (this.react === 'down' || this.react === 'getUp') {
+      // downed: normal damage, never a longer down time (KNOCKDOWN.noExtend)
+      return { applied: true, damage: r.damage, killed: false };
+    }
+    if (launchOf(hit) > 0 && this.downImmune <= 0 && this.grounded) {
+      // the LAUNCHER (L, L, H): thrown up — cannot act, its draw aborted (above), token and jab reservation released;
+      // lands into 'getUp'; launch and knockdown share one immunity clock (KNOCKDOWN.immunity after getting up)
+      this.react = 'launched';
+      this.reactT = 0;
+      this.juggles = 0;
+      this.launchedLanding = true;
+      this.releaseMelee();
+      this.unland('jab');
+      this.vel = { x: hit.knockback.x * 0.2, y: launchOf(hit), z: hit.knockback.z * 0.2 };
+    } else if (hit.kind === 'legSweep' && this.downImmune <= 0 && this.grounded) {
+      // the slide attack's leg cut: KNOCKED DOWN — on the ground, then getting up; cannot act; pending attacks and
+      // tokens released (arrows already loosed keep their landing reservations)
+      this.react = 'down';
+      this.reactT = 0;
+      this.releaseMelee();
+      this.unland('jab');
+      this.vel = { x: hit.knockback.x * 0.3, y: 0, z: hit.knockback.z * 0.3 };
+    } else {
+      // every light hit flinches (ARCHER.hurtImmunity 0: a flinch restarts); heavy hits stagger; a leg cut inside the
+      // knockdown immunity only flinches
+      const heavy = hit.heavy || this.react === 'stagger';
+      this.react = heavy ? 'stagger' : 'hurt';
+      this.reactT = this.react === 'stagger' && !hit.heavy ? this.reactT : 0;
+      // a hit never reverses a fall (an airborne body keeps its downward speed)
+      this.vel = { ...hit.knockback, y: this.grounded ? hit.knockback.y : Math.min(this.vel.y, hit.knockback.y) };
+    }
+    this.grounded = false;
+    this.flourish = 0;
+    this.standT = 0;
+    this.sitting = false;
+    const p = ctx.player;
+    const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= ARCHER_AI.hitRevealRange;
+    this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' || this.react === 'launched' };
+  }
+
+  private die(ctx: SimContext, silent: boolean): void {
+    const flying = this.arrowProj;
+    this.releaseSquad();
+    this.arrowProj = flying;
+    this.dead = true;
+    this.assassinated = silent;
+    this.shoutIn = null;
+    this.react = 'none';
+    for (const u of this.unlisten ?? []) u();
+    this.unlisten = null;
+    void ctx;
+  }
+
+  // ---------------------------------------------------------------- update
+  update(ctx: SimContext): void {
+    if (this.retired || !this.admit(ctx)) return;
+    this.lastCtx = ctx;
+    const dt = ctx.dt;
+    if (!this.placed) {
+      this.placed = true;
+      placeOnGround(ctx.physics, this.pos, R);
+      this.supportY = this.pos.y;
+      this.phys = ctx.physics;
+    }
+    if (this.fortId !== undefined) {
+      const v = volleyOf(ctx.physics, this.fortId);
+      v.members.add(this);
+      if (v.now !== ctx.time) {
+        // the fort's first update this step: a fresh set of bids; where the player last stood
+        v.now = ctx.time;
+        v.bids = [];
+        v.ctx = ctx;
+        const pl = ctx.player;
+        if (pl && pl.alive()) {
+          const pv = pl.view();
+          if (pv.grounded || SUPPORTED.has(pv.anim) || v.supportY === null) v.supportY = pl.pos.y;
+        }
+      }
+      v.stamp.set(this.id, ctx.time);
+      if (v.bus !== ctx.events) {
+        // the fort listens to its boss's engagement edges on the bus (heard even when no post of it updates)
+        v.bus = ctx.events;
+        const fid = this.fortId;
+        const pl = ctx.player;
+        ctx.events.on('bossEngaged', (e) => {
+          if (e.fortId === fid && !v.engaged) volleyEngaged(v, pl);
+        });
+        ctx.events.on('bossDisengaged', (e) => {
+          if (e.fortId === fid && v.engaged) volleyCleared(v);
+        });
+      }
+      // a post behind the fort's engagement serial (culled, asleep or spawned when he engaged) takes the alert with the
+      // engagement's SNAPSHOT on its first update
+      if (v.engaged) this.fortAlert(ctx, v.engageId, v.snapshot);
+    }
+    if (!this.squad) {
+      this.squad = squadFor(ctx.physics, this.groupId);
+      this.book = shotBookFor(this.squad);
+    }
+    this.squad.join(this);
+    this.health.tick(dt);
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    this.wish = { x: 0, z: 0 };
+
+    if (this.landing && this.landing.to < ctx.time) {
+      this.arrowTo = this.landing.to;
+      if (this.landing.key === 'arrow') this.book?.cancel(this.id);
+      this.unland(); // its arrow can no longer touch anyone
+    }
+    if (this.arrowProj && !this.arrowProj.alive()) {
+      this.arrowProj = null; // expired in flight
+      this.book?.cancel(this.id);
+    }
+    if (this.dead) {
+      this.deadTime += dt;
+      // a finished archer holds its pose where it was struck (no fall, no drift) for REWARD.finisher.duration, then drops
+      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    this.flourish = Math.max(0, this.flourish - dt);
+    this.standT = Math.max(0, this.standT - dt);
+    if (this.shot === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    this.expireDistraction(ctx); // FIRST: a dwell that ends this step arms its immunity before any noise is processed
+    this.perceive(ctx);
+    if (this.distraction) {
+      // a player's shuriken striking a solid nearby: unaware / suspicious guards react to the sound
+      if (this.aware === 'unaware' || this.aware === 'suspicious') this.becomeSuspicious(ctx, this.distraction, 'noise', true);
+      this.distraction = null;
+    }
+    // the group shout waits while it is knocked down (a killed archer never shouts: die() clears it)
+    if (this.shoutIn !== null && this.react !== 'down' && this.react !== 'getUp' && this.react !== 'launched') {
+      this.shoutIn -= dt;
+      if (this.shoutIn <= 0) this.shout(ctx);
+    }
+
+    this.downImmune = Math.max(0, this.downImmune - dt);
+    if (this.react === 'launched') {
+      // in the air until it lands, then it gets up
+      this.reactT += dt;
+      if (this.grounded && this.reactT > 0.1) {
+        this.react = 'getUp';
+        this.reactT = 0;
+      }
+    } else if (this.react !== 'none') {
+      this.reactT += dt;
+      if (this.reactT >= this.reactLength() - 1e-9) {
+        if (this.react === 'down') {
+          this.react = 'getUp';
+          this.reactT = 0;
+        } else {
+          if (this.react === 'getUp') this.downImmune = KNOCKDOWN.immunity;
+          this.launchedLanding = false;
+          this.react = 'none';
+        }
+      }
+    } else if (this.shot === 'draw' && this.fortDrawDisowned(ctx)) this.abortShot('volley'); // (no longer the fort's: before the hold)
+    else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
+    else if (this.shot === 'draw' && !this.drawIsAnswer && ctx.player && this.inNoDrawZone(ctx, ctx.player.pos)) this.abortShot('zone'); // he stepped into a no-draw zone: called off, never loosed late
+    else if (this.shot === 'draw' && this.inBossDuel(ctx)) this.abortShot('duel');
+    else if (this.shot !== 'none') this.runShot(ctx);
+    else if (this.standT > 0) {
+      // standing up from 'sit': rooted
+    } else if (this.flourish > 0) {
+      if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+    } else {
+      switch (this.aware) {
+        case 'unaware':
+          this.behaveUnaware(ctx);
+          break;
+        case 'suspicious':
+          this.investigate(ctx);
+          break;
+        case 'alert':
+          this.combat(ctx);
+          break;
+        case 'searching':
+          this.search(ctx);
+          break;
+      }
+    }
+    this.integrate(ctx);
+    this.updateAnim(dt);
+  }
+
+  /** The sim asks every actor after its actor loop; an archer never leaves by it. A fort archer uses the call — the
+   *  first of its fort each step, after EVERY actor has updated — to settle the fort's volley (settleVolley). */
+  gone(): boolean {
+    if (this.fortId !== undefined && this.phys) settleVolley(volleyOf(this.phys, this.fortId));
+    return false;
+  }
+
+  private perceive(ctx: SimContext): void {
+    const dt = ctx.dt;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.seen = false;
+    this.heard = false;
+    this.playerId = p ? p.id : null;
+    if (!p) {
+      this.sinceSeen += dt;
+      if (this.shot !== 'none') this.abortShot('lost');
+      if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
+      if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
+      return;
+    }
+    // A RESPAWN IS KNOWN FROM WHAT HAPPENED, not from how far he moved: his respawn (the `playerRespawn` event: this
+    // .respawned) or a hazard return (his `hazardReturns` count went up); the distance test only for a player that
+    // publishes neither (a test stub)
+    const hr = (p as { hazardReturns?: number }).hazardReturns;
+    const returned = hr !== undefined && this.prevHazardReturns !== null && hr !== this.prevHazardReturns;
+    const jumped = hr === undefined && !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > ARCHER_AI.respawnJump;
+    this.prevHazardReturns = hr ?? null;
+    this.prevPlayerPos = { ...p.pos };
+    // a hazard return is a respawn for everything of the archer's: its arrow loosed before it is cut (as on his death and
+    // a shrine resume — the respawn event's stand-down does that) and the arrow's landing reservation cleared
+    if (returned) this.cutArrowInFlight();
+    if (this.respawned || returned || jumped) {
+      this.respawned = false;
+      if (this.aware === 'alert') this.becomeSearching(ctx);
+      else this.abortShot('lost');
+    }
+    const alertish = this.aware === 'alert' || this.aware === 'searching';
+    const mul = this.sitting ? ARCHER_AI.sitSenseMul : 1;
+    const vision = {
+      range: (alertish ? ARCHER.visionRangeAlert : NINJA.visionRange) * mul,
+      halfAngleDeg: this.sitting ? ARCHER_AI.sitHalfAngleDeg : NINJA.visionHalfAngleDeg,
+      upDeg: NINJA.visionUpDeg,
+      downDeg: ARCHER.visionDownDeg,
+      eyeHeight: this.sitting ? ARCHER_AI.sitEyeHeight : NINJA.eyeHeight,
+    };
+    let s: Sighting = canSee(ctx, this, p, vision);
+    // lookout: a player ON a route this post covers is seen from further (the archer watches that route)
+    this.onRoute = !alertish && !this.sitting && this.watch.some((w) => Math.hypot(p.pos.x - w.x, p.pos.z - w.z) <= this.lookout.watchRadius);
+    if (!s.seen && this.onRoute) {
+      const far = canSee(ctx, this, p, { ...vision, range: this.lookout.watchRange });
+      if (far.seen) s = far;
+    }
+    this.onRoute = this.onRoute && s.seen;
+    this.heard = this.sitting ? hearsWithin(this.pos, p, mul) : canHear(this.pos, p);
+    if (s.seen) {
+      this.seen = true;
+      this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
+      this.sinceSeen = 0;
+      this.know(p.pos, p.vel, ctx.time);
+      // a climber's steady vertical motion is perceived and led too (a jumper's ballistic arc is not)
+      const an = p.view().anim;
+      if (an === 'climb' || an === 'wallRunUp') this.lastKnownVel.y = p.vel.y;
+      // a body thrown by a hit is not going anywhere on purpose: no lead on knockback
+      if (an === 'hurt' || an === 'stagger') this.lastKnownVel = { x: 0, y: 0, z: 0 };
+      const b = p.bounds();
+      this.chestOffset = (b.max.y - b.min.y) * 0.6;
+      if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
+    } else {
+      this.sinceSeen += dt;
+      if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
+    }
+    switch (this.aware) {
+      case 'unaware':
+      case 'suspicious':
+        if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
+        else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
+        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
+        break;
+      case 'alert':
+        if (!s.seen && this.heard) {
+          this.know(p.pos, null, ctx.time);
+          this.squad?.share(p.pos, ctx.time, 2);
+        }
+        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && this.shot === 'none') this.becomeSearching(ctx);
+        break;
+      case 'searching':
+        if (s.seen) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
+        else if (this.heard) {
+          this.know(p.pos, null, ctx.time);
+          this.searchT = 0;
+          this.arrived = false;
+        }
+        break;
+    }
+  }
+
+  /**
+   * The PERCEIVED player position (feet): the live one while seen / heard, else (within NINJA.trackGrace) the last
+   * observed one extrapolated with its observed velocity, else the squad's freshest shared position. Never the live
+   * position of an unperceived player.
+   */
+  perceivedTarget(ctx: SimContext): Vec3 | null {
+    const p = ctx.player;
+    if (!p || !p.alive()) return null;
+    if (this.seen || this.heard) return { ...p.pos };
+    const sq = this.squad;
+    const lk = this.lastKnown;
+    if (sq?.center && (!lk || sq.centerTime > this.lastKnownTime)) return { ...sq.center };
+    if (!lk) return null;
+    const t = Math.min(ctx.time - this.lastKnownTime, NINJA.trackGrace);
+    return { x: lk.x + this.lastKnownVel.x * t, y: lk.y, z: lk.z + this.lastKnownVel.z * t };
+  }
+
+  private shout(ctx: SimContext): void {
+    this.shoutIn = null;
+    const at = this.lastKnown ?? this.pos;
+    const observedAt = this.lastKnown ? this.lastKnownTime : ctx.time;
+    this.squad?.share(at, observedAt, 0);
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
+      if (dist3(a.pos, this.pos) > NINJA.groupAlertRange) continue;
+      if (a instanceof NinjaActor) a.relay(ctx, at, observedAt);
+      else a.notice(ctx, at, 'group');
+    }
+  }
+
+  // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
+  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true): SteerResult {
+    speed = walkerSpeed(ctx, this.pos, speed); // (dense growth slows every walk it chooses as it slows the player; elsewhere the same number)
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
+    this.wish = { ...this.steer.wish };
+    if (this.keepsPost() && (this.wish.x || this.wish.z)) {
+      // the step ahead (body radius + a short look-ahead) must stay on the post's surface; else it holds here
+      const l = Math.hypot(this.wish.x, this.wish.z);
+      const ax = this.pos.x + (this.wish.x / l) * (R + 0.25);
+      const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
+      const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
+      if (!this.onPostSurface(ctx.physics, { x: ax, y: g, z: az })) {
+        this.steer.clearOutputs(); // ALL steering outputs: move, jump (no hop / vault onto another surface either)
+        this.wish = { x: 0, z: 0 };
+        this.postHeld = true;
+        return 'blocked';
+      }
+    }
+    if (face && this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
+    return r;
+  }
+
+  private behaveUnaware(ctx: SimContext): void {
+    const v = this.variance.speed;
+    if (this.returning) {
+      this.role = 'return';
+      if (this.route) this.returning = false;
+      else {
+        // a POSTED lookout whose way home makes no progress for returnStall s SCANS FROM WHERE IT SAFELY HOLDS (its
+        // anchor unchanged); it tries the way home again once per scan cycle
+        const d = distXZ(this.pos, this.post);
+        if (d < this.returnBest - 0.1) {
+          this.returnBest = d;
+          this.returnStallT = 0;
+        } else this.returnStallT += ctx.dt;
+        if (this.watch.length && d > 1 && this.returnStallT >= ARCHER_AI.returnStall) {
+          this.returning = false;
+          this.holdingAway = true;
+          this.retryReturnIn = this.scanCycle();
+          return;
+        }
+        const r = this.moveTo(ctx, this.post, NINJA.patrolSpeed * v, 0.25);
+        if (r !== 'moving') {
+          // a POSTED lookout keeps its ORIGINAL anchor: blocked within 1 m it stands there; further away it holds and keeps
+          // trying (it never adopts a new post); others settle where they are blocked
+          if (r === 'blocked' && this.watch.length && distXZ(this.pos, this.post) > 1) return;
+          if (r === 'blocked' && !this.watch.length) this.post = { ...this.pos };
+          this.returning = false;
+          this.wantYaw = this.postYaw;
+          if (this.rests) this.sitting = true;
+        }
+        return;
+      }
+    }
+    if (!this.route) {
+      this.role = this.sitting ? 'sit' : 'guard';
+      this.wantYaw = this.postYaw;
+      if (this.watch.length) {
+        // lookout scan (a sitter too: it turns in place): its post yaw (postDwell), then each watched direction
+        // (watchDwell), in turn — from its post, or from where it holds when its way home is blocked
+        this.watchT += ctx.dt;
+        this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
+        const y = this.scanYaw();
+        if (y !== null) this.wantYaw = y;
+        if (this.holdingAway) {
+          this.retryReturnIn -= ctx.dt;
+          if (distXZ(this.pos, this.post) <= 1) this.holdingAway = false;
+          else if (this.retryReturnIn <= 0) this.startReturn(); // a route may have appeared
+        }
+      }
+      return;
+    }
+    this.role = 'patrol';
+    // a PATROLLING lookout pays its scan down as it walks, and at each patrol end it faces its scan direction
+    if (this.watch.length) {
+      this.watchT += ctx.dt;
+      this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
+    }
+    if (this.routePause > 0) {
+      this.routePause -= ctx.dt;
+      if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.route.length;
+      else {
+        // the patrol's turnaround check first (it looks back along the way it goes next), then the scan for the rest
+        const next = yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
+        const paused = ARCHER_AI.patrolPause - this.routePause;
+        this.wantYaw = (this.watch.length && paused >= ARCHER_AI.turnaroundLook ? this.scanYaw() : null) ?? next;
+      }
+      return;
+    }
+    const r = this.moveTo(ctx, this.route[this.routeIdx], NINJA.patrolSpeed * v, 0.2);
+    if (r === 'arrived') this.routePause = ARCHER_AI.patrolPause;
+    else if (r === 'blocked') this.routeIdx = (this.routeIdx + 1) % this.route.length;
+  }
+
+  private lookAround(dt: number): void {
+    this.lookT += dt;
+    if (this.lookT >= ARCHER_AI.lookSweep) {
+      this.lookT = 0;
+      this.lookSide = this.lookSide === 1 ? -1 : 1;
+    }
+    this.wantYaw = this.lookBase + this.lookSide * deg(ARCHER_AI.lookSweepDeg);
+  }
+  private startLook(): void {
+    this.lookT = 0;
+    this.lookBase = this.yaw;
+    this.lookSide = this.rng.chance(0.5) ? 1 : -1;
+  }
+
+  private investigate(ctx: SimContext): void {
+    this.role = 'investigate';
+    const stim = this.stim ?? this.pos;
+    if (this.distractUntil > -Infinity) {
+      // a posted lookout's distraction dwell: it faces the spot, no sweep, no walking; then back to its scan where it was
+      this.wantYaw = yawToward(this.pos, stim);
+      this.expireDistraction(ctx);
+      return;
+    }
+    if (this.suspPause > 0) {
+      this.suspPause -= ctx.dt;
+      this.wantYaw = yawToward(this.pos, stim);
+    } else if (!this.arrived && this.lookOnly) {
+      this.arrived = true; // an elevated post: turn to look, never leave it
+      this.lookBase = yawToward(this.pos, stim);
+      this.lookT = 0;
+      this.lookSide = 1;
+    } else if (!this.arrived) {
+      // on the ground it investigates like a blade: walks up to the stimulus
+      const r = this.moveTo(ctx, stim, NINJA.investigateSpeed * this.variance.speed, ARCHER_AI.investigateArrive);
+      if (r !== 'moving') {
+        this.arrived = true;
+        this.startLook();
+      }
+    } else {
+      this.suspTime += ctx.dt;
+      this.lookAround(ctx.dt);
+      if (this.suspTime >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+    }
+  }
+
+  private search(ctx: SimContext): void {
+    this.role = 'search';
+    this.searchT += ctx.dt;
+    const lk = this.lastKnown ?? this.post;
+    if (!this.arrived) {
+      const r = this.moveTo(ctx, lk, NINJA.investigateSpeed * this.variance.speed, ARCHER.preferMin * 0.5);
+      if (r !== 'moving') {
+        this.arrived = true;
+        this.startLook();
+      }
+    } else this.lookAround(ctx.dt);
+    if (this.searchT >= NINJA.searchTime) {
+      // a post of a fort whose boss is ENGAGED never calms while the fight lasts: it keeps searching (no assassination);
+      // after the fight its ordinary timer runs again
+      if (this.fortId !== undefined && this.fortBossEngaged(ctx)) this.searchT = 0;
+      else this.becomeUnaware(ctx);
+    }
+  }
+
+  // ---------------------------------------------------------------- combat: geometry helpers
+  /** Feet → chest point of a body standing at `feet` (the archer's own bow height). */
+  private bowAt(feet: Vec3, yaw: number): Vec3 {
+    const f = forwardFromYaw(yaw);
+    return { x: feet.x + f.x * ARCHER_AI.bowForward, y: feet.y + ARCHER_AI.bowHeight, z: feet.z + f.z * ARCHER_AI.bowForward };
+  }
+  private chestAt(feet: Vec3): Vec3 {
+    return { x: feet.x, y: feet.y + this.chestOffset, z: feet.z };
+  }
+
+  /**
+   * How far (≤ maxLen) a body may walk in a straight line from `from` along the unit `dir` on its CURRENT SURFACE: no
+   * drop deeper than ARCHER_AI.stepDown between samples, no rise above the jump clearance (or up unwalkable terrain), no
+   * hazard, the body volume free of solids.
+   */
+  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number): number {
+    const keep = this.keepsPost(from);
+    let prevY = from.y;
+    let ok = 0;
+    const st = ARCHER_AI.walkSample;
+    const n = Math.ceil(maxLen / st - 1e-6);
+    for (let i = 1; i <= n; i++) {
+      const s = i === n ? maxLen : i * st;
+      const x = from.x + dir.x * s;
+      const z = from.z + dir.z * s;
+      const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
+      // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
+      // its height (a 1.8 m trunk column is under the jump clearance and would otherwise count as a hop onto it)
+      if (g.y > prevY + 0.05 && trunkUnder(phys, x, z, prevY + JUMP_CLEARANCE + 0.05)) break;
+      const rise = g.y - prevY;
+      if (prevY - g.y > ARCHER_AI.stepDown) break;
+      if (prevY - innerSupport(phys, x, z, prevY + MOVE.stepHeight + 0.05) > ARCHER_AI.stepDown) break; // never hang over an edge
+      if (rise > MOVE.stepHeight && (!g.solid ? phys.terrain.normal(x, z).y < WALK_NORMAL_Y : rise > JUMP_CLEARANCE)) break;
+      if (hazardAt(phys, { x, y: g.y, z }, 0.12)) break;
+      if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.06, z }, radius: R * 0.9, height: H - 0.1 }))) break;
+      // a posted lookout keeps to its post's surface: the anchor's height band, within postRadius (connected by walking it)
+      if (keep && !this.onPostSurface(phys, { x, y: g.y, z })) break; // the full predicate per sample: band, disc AND connected
+      prevY = g.y;
+      ok = s;
+    }
+    return ok;
+  }
+
+  /**
+   * A POSTED archer (one with watch points) standing on its post's surface never leaves that surface by its own choice:
+   * every movement decision (firing points, the no-line advance, retreat, flank, search / investigate, the return) is
+   * limited to it. Knocked off, it may walk back by any walkable route (the rule applies only while on the surface).
+   */
+  private keepsPost(at?: Vec3): boolean {
+    if (!this.watch.length || !this.phys || this.anchorPending) return false;
+    // decided from the LAST GROUNDED support height, never from airborne feet
+    const p = at ?? { x: this.pos.x, y: this.supportY, z: this.pos.z };
+    return this.onPostSurface(this.phys, p);
+  }
+  /**
+   * "On its post surface": within postSurfaceDy of the anchor's height AND within postRadius (horizontal) of it AND
+   * connected — a straight walk from the feet to the anchor, sampled every 0.25 m, has support the whole way with no
+   * step over postSurfaceDy. (Posts are authored LEVEL and ≥ 2 × 1.5 m: a world-validator rule.)
+   */
+  private onPostSurface(phys: PhysicsWorld, p: Vec3): boolean {
+    const a = this.post;
+    if (Math.abs(p.y - a.y) > ARCHER_AI.postSurfaceDy) return false;
+    const d = distXZ(p, a);
+    if (d > ARCHER_AI.postRadius) return false;
+    const n = Math.ceil(d / 0.25);
+    let prev = p.y;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const g = groundTopY(phys, p.x + (a.x - p.x) * t, p.z + (a.z - p.z) * t, prev + ARCHER_AI.postSurfaceDy + 0.05);
+      if (Math.abs(g - prev) > ARCHER_AI.postSurfaceDy) return false;
+      prev = g;
+    }
+    return true;
+  }
+  private phys: PhysicsWorld | null = null;
+  /** The implicit anchor (no explicit one-point patrol) is set on the first landing: an airborne spawn's feet then. */
+  private anchorPending = false;
+
+  private standY(phys: PhysicsWorld, x: number, z: number, nearY: number): number {
+    return groundTopY(phys, x, z, nearY + JUMP_CLEARANCE + 0.05);
+  }
+
+  /**
+   * The BAND search: candidate points around itself (ARCHER_AI.ringRadii × ringBearings), its post and where it stands;
+   * each must be reachable in a straight line on its surface (walkLen) and have a clear line from the bow to the
+   * perceived chest within maxRange. Score: inside preferMin–preferMax (outside costs 2 per metre), close to the band's
+   * middle, little travel, high ground; a path passing within retreatWithin of the player is refused.
+   * Cost: ≤ 3 × 12 + 2 = 38 candidates, each ≤ 27 path samples (5 ground probes + 1 box query) and one sight ray.
+   */
+  private planBand(ctx: SimContext, P: Vec3, radii: readonly number[] = ARCHER_AI.ringRadii): Vec3 | null {
+    this.searches++;
+    const phys = ctx.physics;
+    const Pc = this.chestAt(P);
+    const mid = (ARCHER.preferMin + ARCHER.preferMax) / 2;
+    const cands: { pos: Vec3; travel: number }[] = [{ pos: { ...this.pos }, travel: 0 }];
+    for (const r of radii) {
+      for (let k = 0; k < ARCHER_AI.ringBearings; k++) {
+        const dir = forwardFromYaw((k / ARCHER_AI.ringBearings) * Math.PI * 2 + this.id * 0.37);
+        const len = this.walkLen(phys, this.pos, dir, r);
+        if (len < r - 1e-6) continue;
+        const x = this.pos.x + dir.x * r;
+        const z = this.pos.z + dir.z * r;
+        cands.push({ pos: { x, y: this.standY(phys, x, z, this.pos.y + 0.5), z }, travel: r });
+      }
+    }
+    const toPost = distXZ(this.pos, this.post);
+    if (toPost > 0.5 && toPost < 12) {
+      const dir = { x: (this.post.x - this.pos.x) / toPost, y: 0, z: (this.post.z - this.pos.z) / toPost };
+      if (this.walkLen(phys, this.pos, dir, toPost) >= toPost - ARCHER_AI.walkSample) cands.push({ pos: { ...this.post }, travel: toPost });
+    }
+    this.candidates = [];
+    let best: Vec3 | null = null;
+    let bestScore = Infinity;
+    const friends = this.friends(ctx, ARCHER.maxRange + 10);
+    for (const c of cands) {
+      const bow = this.bowAt(c.pos, yawToward(c.pos, P));
+      const d = dist3(bow, Pc);
+      let ok = d <= ARCHER.maxRange - 0.5 && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], friends, ARCHER_AI.friendlyClear);
+      // a perched archer holds its perch: it repositions along the top, never down a step
+      if (ok && this.perched && c.pos.y < this.pos.y - MOVE.stepHeight) ok = false;
+      // a POSTED lookout repositions only on its post's surface
+      if (ok && this.watch.length && Math.abs(c.pos.y - this.post.y) > 0.3) ok = false;
+      if (ok && c.travel > 0 && segPointDistXZ(this.pos, c.pos, P) < ARCHER.retreatWithin + 0.5) ok = false;
+      this.candidates.push({ pos: c.pos, ok });
+      if (!ok) continue;
+      const out = d < ARCHER.preferMin ? ARCHER.preferMin - d : d > ARCHER.preferMax ? d - ARCHER.preferMax : 0;
+      const score = out * 2 + Math.abs(d - mid) * 0.08 + c.travel * 0.12 - Math.min(4, Math.max(0, c.pos.y - P.y)) * 0.3 - (c.travel === 0 ? 0.6 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = c.pos;
+      }
+    }
+    return best;
+  }
+
+  /** RETREAT search: the reachable point (≤ fleeReach, in a bearing away from P) that gains the most distance. */
+  private planRetreat(ctx: SimContext, P: Vec3): { to: Vec3 | null; reach: number } {
+    this.searches++;
+    const away = yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z });
+    const d0 = distXZ(this.pos, P);
+    let best: Vec3 | null = null;
+    let bestScore = -Infinity;
+    let reach = 0;
+    this.candidates = [];
+    for (const b of ARCHER_AI.fleeBearingsDeg) {
+      const dir = forwardFromYaw(away + deg(b));
+      const len = this.walkLen(ctx.physics, this.pos, dir, ARCHER_AI.fleeReach);
+      const x = this.pos.x + dir.x * len;
+      const z = this.pos.z + dir.z * len;
+      const to = { x, y: this.standY(ctx.physics, x, z, this.pos.y + 0.5), z };
+      const gain = distXZ(to, P) - d0;
+      const ok = len >= ARCHER_AI.cornerMin && gain >= 0.5;
+      this.candidates.push({ pos: to, ok });
+      if (!ok) continue;
+      if (Math.abs(b) <= 90) reach = Math.max(reach, len);
+      const score = gain - Math.abs(b) * 0.01;
+      if (score > bestScore) {
+        bestScore = score;
+        best = to;
+      }
+    }
+    return { to: best, reach };
+  }
+
+  // ---------------------------------------------------------------- combat
+  private combat(ctx: SimContext): void {
+    const P = this.perceivedTarget(ctx);
+    if (!P) {
+      this.role = 'hold';
+      return;
+    }
+    const dt = ctx.dt;
+    const d = distXZ(this.pos, P);
+    const dy = this.pos.y - P.y;
+    const onMySurface = Math.abs(dy) < ARCHER_AI.surfaceDy && d <= ARCHER.perchBreak;
+    // perched: ≥ perchHeight above his feet; once perched it holds (hysteresis) while he climbs toward it, until he
+    // stands on its surface within perchBreak
+    this.perched = dy >= ARCHER.perchHeight - 0.05 || (this.perched && dy > -ARCHER_AI.surfaceDy && !onMySurface);
+    const threat = d < ARCHER.retreatWithin && Math.abs(dy) < ARCHER.perchHeight + 2;
+    const mayFlee = !this.perched || onMySurface;
+    const speed = ARCHER.chaseSpeed * this.variance.speed;
+    this.nextPlan -= dt;
+
+    // RETREAT / CORNERED
+    if (mayFlee && (threat || (this.fleeing && d < ARCHER.retreatWithin + ARCHER_AI.fleeHysteresis))) {
+      if (!this.fleeing || this.nextPlan <= 0 || (this.retreatTo && distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive)) {
+        const plan = this.planRetreat(ctx, P);
+        this.retreatTo = plan.to;
+        this.nextPlan = ARCHER_AI.replan;
+        if (!plan.to || plan.reach < ARCHER_AI.cornerMin) this.retreatTo = null;
+      }
+      this.fleeing = true;
+      if (!this.retreatTo) {
+        this.role = 'cornered';
+        this.wantYaw = yawToward(this.pos, P);
+        if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) this.tryJab(ctx);
+        return;
+      }
+      this.role = 'retreat';
+      const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
+      if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
+      return;
+    }
+    if (this.fleeing) {
+      this.fleeing = false;
+      this.retreatTo = null;
+      this.nextPlan = 0;
+    }
+
+    // FLICKERING CONCEALMENT: two draws in a row lost to sight → stop redrawing from here. A posted lookout holds its
+    // post and watches the last-known point (watchDwell); any other archer goes searching — it moves in on the
+    // last-known point and draws again only on a fresh sighting.
+    if (this.sightAborts >= 2) {
+      this.sightAborts = 0;
+      if (this.watch.length) this.watchLastUntil = ctx.time + ARCHER.watchDwell;
+      else {
+        this.relocate = this.flankPoint(ctx, P);
+        if (this.relocate) {
+          this.flankMoves++;
+          this.flanksTried.push({ pos: { ...this.relocate }, lk: { ...P }, at: ctx.time });
+        } else {
+          // no fresh safe flank point: watch the spot from here, then investigate it (on its own surface)
+          this.watchLastUntil = ctx.time + ARCHER.watchDwell;
+          this.investigateAfterWatch = true;
+        }
+      }
+    }
+    if (this.relocate) {
+      // moving to a firing point off the old bearing (or closer): no draw until it gets there and sees him afresh
+      this.role = 'reposition';
+      const r = this.moveTo(ctx, this.relocate, ARCHER.chaseSpeed * this.variance.speed, ARCHER_AI.arrive, false);
+      this.wantYaw = yawToward(this.pos, P);
+      if (r !== 'moving') this.relocate = null;
+      return;
+    }
+    if (ctx.time < this.watchLastUntil) {
+      this.role = 'perch';
+      this.wantYaw = yawToward(this.pos, P);
+      return;
+    }
+    if (this.investigateAfterWatch) {
+      this.investigateAfterWatch = false;
+      this.becomeSearching(ctx); // walks to the last-known point (never off its surface: the per-tick guard) or home
+      return;
+    }
+    // SHOOT when it can
+    const Pc = this.chestAt(P);
+    const facing = yawToward(this.pos, P);
+    const bow = this.bowAt(this.pos, facing);
+    const range = dist3(bow, Pc);
+    // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
+    const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
+    // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
+    // state, not theirs): an archer otherwise ready keeps its waiting age through it
+    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
+    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+      // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
+      // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
+      // it a moment does not cost it its place)
+      // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
+      if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
+        if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false)) {
+          // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
+          // sighting — resets it); the squad's shot book refusing it below does not touch it
+          stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
+        }
+        if (this.fortVolleyLive(ctx)) {
+          // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
+          // updated: the post first in the fort's queue draws on this step, when the fort's gap is open) and holds its aim
+          if (this.drawAdmits(ctx, bow, Pc)) {
+            const v = volleyOf(ctx.physics, this.fortId!);
+            // PRESSURE: its fort may nominate it this step (its gap open, no draw of the fort's under way): the field
+            // archers' queue counts the fort's nominee — one per fort — so the fort competes for a turn, never bypassing k
+            this.elig.admitAt = ctx.time;
+            this.fortBidAt = ctx.time;
+            this.fortBid = this.fortId!;
+            this.fortGapAt = v.drawing ? Infinity : v.lastAt + ARCHER_AI.fortVolleyGap;
+            v.bids.push({ a: this, P: { ...P }, bow: { ...bow } });
+            this.role = 'hold';
+            this.wantYaw = facing;
+            return;
+          }
+        } else if (this.tryDraw(ctx, P, bow)) return;
+      } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
+    }
+
+    // POSITION
+    // a null goal (no firing point anywhere) is a CACHED result until the timer runs out — never a search every step
+    if (this.nextPlan <= 0) {
+      this.goal = this.planBand(ctx, P);
+      this.nextPlan = ARCHER_AI.replan;
+      // nothing with a line nearby: one wider ring (rare; replanned at most every farReplan s)
+      if (!this.goal && this.farPlanAt <= ctx.time) {
+        this.farPlanAt = ctx.time + ARCHER_AI.farReplan;
+        this.goal = this.planBand(ctx, P, ARCHER_AI.farRadii);
+      }
+      if (!this.goal) {
+        // no point with a line anywhere near: close in toward the perceived position, never inside preferMin
+        if (d > ARCHER.preferMin + 2) {
+          const dir = { x: (P.x - this.pos.x) / d, y: 0, z: (P.z - this.pos.z) / d };
+          const len = this.walkLen(ctx.physics, this.pos, dir, Math.min(5, d - ARCHER.preferMin));
+          this.goal = len > 0.5 ? { x: this.pos.x + dir.x * len, y: this.pos.y, z: this.pos.z + dir.z * len } : null;
+        }
+      }
+    }
+    this.role = this.perched ? 'perch' : 'hold';
+    if (this.goal && distXZ(this.pos, this.goal) > ARCHER_AI.arrive) {
+      this.role = this.goal ? 'reposition' : 'seek';
+      const r = this.moveTo(ctx, this.goal, speed, ARCHER_AI.arrive, false);
+      if (r === 'blocked') this.nextPlan = Math.min(this.nextPlan, ARCHER_AI.replan / 2);
+    }
+    // it keeps its face (and its eyes) on the player while it repositions: back-pedal / sidestep
+    this.wantYaw = facing;
+  }
+
+  /**
+   * An arrow's REACHABLE contact interval: the earliest a non-dodging player can meet it — sprinting straight at it
+   * (release + distance ÷ (arrow speed + MOVE.sprintSpeed)) — to the latest — standing at the aim point (centre arrival
+   * + (player radius + arrow radius) ÷ arrow speed); one fixed step of sampling either side.
+   */
+  private arrowWindow(releaseAt: number, distance: number, flight: number): { from: number; to: number } {
+    return {
+      from: releaseAt + distance / (ARCHER.arrowSpeed + MOVE.sprintSpeed) - FIXED_DT,
+      to: releaseAt + flight + (BODY_SIZE.player.radius + ARCHER.arrowRadius) / ARCHER.arrowSpeed + FIXED_DT,
+    };
+  }
+
+  /** NO-DRAW ZONES: the zones that apply to this archer, from the level (resume shrines; other groups' ambush triggers —
+   *  for every archer that is not a fort's post, posted or patrolling: its field ends at its own group's ground). */
+  private zonesOf(ctx: SimContext): NonNullable<ArcherActor['zones']> {
+    if (this.zones) return this.zones;
+    const shrines = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }));
+    const ambush: { x: number; y: number; z: number; r: number }[] = [];
+    // the AUTHORED triggers (a save reload's pruning does not remove a living group's ground), else the spawns as they are
+    if (this.fortId === undefined)
+      for (const t of AUTHORED_TRIGGERS.get(ctx.level) ?? triggersOf(ctx.level)) {
+        if (t.groupId === this.groupId) continue;
+        // (a court's group holds only the archers posted in its own court: inside its leash box, seen from above)
+        const l = t.leash, p = this.authoredPost;
+        if (l && (p.x < l.min.x || p.x > l.max.x || p.z < l.min.z || p.z > l.max.z)) continue;
+        ambush.push({ x: t.x, y: t.y, z: t.z, r: t.r });
+      }
+    return (this.zones = { shrines, ambush });
+  }
+  /** Is a target standing at `feet` inside one of this archer's no-draw zones? */
+  inNoDrawZone(ctx: SimContext, feet: Vec3): boolean {
+    const Z = this.zonesOf(ctx);
+    const N = ARCHER_AI.noDraw;
+    for (const c of Z.shrines) if (Math.hypot(feet.x - c.x, feet.z - c.z) <= N.shrineR && Math.abs(feet.y - c.y) <= N.shrineDy) return true;
+    for (const a of Z.ambush) if (Math.hypot(feet.x - a.x, feet.z - a.z) <= a.r + N.ambushMargin && Math.abs(feet.y - a.y) <= 3 + N.ambushMargin) return true;
+    return false;
+  }
+  /** A draw at the player now: refused while he stands in a zone, unless he damaged this archer within answerFor s (one
+   *  answer per hit, spent when the draw starts). */
+  private zoneAllows(ctx: SimContext, spend: boolean): boolean {
+    const p = ctx.player;
+    if (!p || !this.inNoDrawZone(ctx, p.pos)) return true;
+    this.answerHits = this.answerHits.filter((t) => ctx.time - t <= ARCHER_AI.noDraw.answerFor + 1e-9);
+    if (!this.answerHits.length) return false;
+    if (spend) {
+      this.answerHits.shift();
+      this.drawIsAnswer = true;
+      this.zoneStats.answers++;
+    }
+    return true;
+  }
+
+  /** The draw's own last checks (pure): no arrow or jab of its own pending, its landing window free in the squad's
+   *  shot book and among its landings. The same function admits a fort-volley bid and a draw (tryDraw). */
+  private drawAdmits(ctx: SimContext, bow: Vec3, chest: Vec3): boolean {
+    if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
+    if (justArrived(ctx)) return false; // he has just come back (a death, a load, a boss's exit): not before he moves 3 m or attacks
+    if (!this.zoneAllows(ctx, false)) {
+      this.zoneStats.refused++;
+      return false;
+    }
+    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
+    return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
+  }
+
+  /** PRESSURE: what the budget's predicate reads of it, now (its own live state; nothing registered). A dead or retired
+   *  archer is neither shooting nor cooling (its arrow in the air is read from the world's arrow records). */
+  pressureFacts(): PressureFacts {
+    const live = !this.dead && !this.retired;
+    if (this.slotTurn && !(this.cooldown > 0) && this.shot === 'none') this.slotTurn = false;
+    return {
+      shootingAt: live && (this.shot === 'draw' || this.shot === 'release') ? this.slotTo : null,
+      coolingAt: live && this.slotTurn && this.cooldown > 0 ? this.slotTo : null,
+      eligibleAt: live ? this.elig.eligibleAt : -Infinity,
+      eligibleSince: this.elig.eligibleSince,
+      waitsFor: this.elig.waitFor,
+      admitAt: live ? this.elig.admitAt : -Infinity,
+      fortBidAt: live ? this.fortBidAt : -Infinity,
+      fortBid: this.fortBid,
+      fortGapAt: this.fortGapAt,
+    };
+  }
+
+  private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
+    const book = this.book!;
+    const chest = this.chestAt(P);
+    // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
+    // it: an archer that may not draw holds no slot and waits in no queue)
+    if (!this.drawAdmits(ctx, bow, chest)) return false;
+    this.elig.admitAt = ctx.time;
+    // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target; the longest-waiting takes the next
+    const tgt = ctx.player ? ctx.player.id : null;
+    // (the turn it would hold: its draw, release and its longest cooldown — an engaged fort whose gap opens inside it competes)
+    const turnLen = ARCHER.drawTelegraph + ARCHER.release + ARCHER.cooldownMax * this.variance.cooldown;
+    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen)) {
+      this.pressureStats.waited++;
+      return false;
+    }
+    this.slotTo = tgt;
+    this.drawIsAnswer = false;
+    this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)
+    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
+    book.reserve(this.id, win.from, win.to);
+    this.land('draw', win.from, win.to);
+    this.shot = 'draw';
+    this.drawAt = ctx.time;
+    this.shotT = 0;
+    this.unseenInDraw = 0;
+    this.locked = null;
+    this.predicted = null;
+    this.goal = null;
+    this.role = 'shoot';
+    this.wantYaw = yawToward(this.pos, P);
+    this.aimTrack(ctx, P);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'shoot', duration: ARCHER.drawTelegraph });
+    return true;
+  }
+
+  /**
+   * After two sight-aborted draws: a firing point ≥ 30° off the current bearing round the last-known point, and closer
+   * (down to ARCHER_AI.flankMinRange), reachable in a straight line on its surface; else a point straight in.
+   */
+  private flankPoint(ctx: SimContext, P: Vec3): Vec3 | null {
+    // flank points tried recently for (about) this last-known position are not tried again
+    this.flanksTried = this.flanksTried.filter((f) => ctx.time - f.at < ARCHER_AI.flankMemory).slice(-ARCHER_AI.flankMemoryCount);
+    const fresh = (g: Vec3) => !this.flanksTried.some((f) => distXZ(f.lk, P) < 3 && distXZ(f.pos, g) < 2.5);
+    const d = distXZ(this.pos, P);
+    const r = Math.max(ARCHER_AI.flankMinRange, d - 5);
+    const base = yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z });
+    const reach = (g: Vec3): boolean => {
+      const len = distXZ(this.pos, g);
+      if (len < 1.5) return false; // not a move
+      const dir = { x: (g.x - this.pos.x) / len, y: 0, z: (g.z - this.pos.z) / len };
+      return this.walkLen(ctx.physics, this.pos, dir, len) >= len - ARCHER_AI.walkSample && segPointDistXZ(this.pos, g, P) >= ARCHER.retreatWithin + 0.5;
+    };
+    for (const off of [30, -30, 45, -45, 60, -60]) {
+      const f = forwardFromYaw(base + deg(off));
+      const g = { x: P.x + f.x * r, y: this.pos.y, z: P.z + f.z * r };
+      if (reach(g) && fresh(g)) return g;
+    }
+    const dir = { x: (P.x - this.pos.x) / Math.max(0.01, d), y: 0, z: (P.z - this.pos.z) / Math.max(0.01, d) };
+    const len = this.walkLen(ctx.physics, this.pos, dir, Math.max(0, d - r));
+    const g = { x: this.pos.x + dir.x * len, y: this.pos.y, z: this.pos.z + dir.z * len };
+    return reach(g) && fresh(g) ? g : null;
+  }
+  private relocate: Vec3 | null = null;
+  /** A posted lookout's movement was refused at its surface's edge this step (tests / debug). */
+  postHeld = false;
+  /** Flank points tried (S1): not retried for the same last-known point within flankMemory s. */
+  private flanksTried: { pos: Vec3; lk: Vec3; at: number }[] = [];
+  private investigateAfterWatch = false;
+  /** Flank moves started (tests). */
+  flankMoves = 0;
+
+  /** Lead point for a perceived position / velocity over `horizon` s. */
+  private leadPoint(chest: Vec3, vel: Vec3, horizon: number, jitter: number): Vec3 {
+    let vx = vel.x;
+    let vz = vel.z;
+    const sp = Math.hypot(vx, vz);
+    if (sp > ARCHER.leadSpeedCap) {
+      vx *= ARCHER.leadSpeedCap / sp;
+      vz *= ARCHER.leadSpeedCap / sp;
+    }
+    const k = horizon * (1 + jitter);
+    const vy = clamp(vel.y, -ARCHER.leadSpeedCap, ARCHER.leadSpeedCap);
+    return { x: chest.x + vx * k, y: chest.y + vy * k, z: chest.z + vz * k };
+  }
+
+  /** Track (before the lock): bow + aim toward the perceived chest led over the time still to come. */
+  private aimTrack(ctx: SimContext, P: Vec3): void {
+    const facing = yawToward(this.pos, P);
+    this.bow = this.bowAt(this.pos, facing);
+    const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
+    const chest = this.chestAt(P);
+    const remain = Math.max(0, ARCHER.drawTelegraph - this.shotT);
+    const first = solveShot(this.bow, chest);
+    this.aimAt = this.leadPoint(chest, vel, remain + first.flight, 0);
+    this.aimDir = solveShot(this.bow, this.aimAt).dir;
+    this.wantYaw = facing;
+  }
+
+  private runShot(ctx: SimContext): void {
+    const dt = ctx.dt;
+    this.shotT += dt;
+    const p = ctx.player;
+    switch (this.shot) {
+      case 'draw': {
+        this.role = 'shoot';
+        if (!this.seen) this.unseenInDraw += dt;
+        else this.unseenInDraw = 0;
+        if (this.unseenInDraw > ARCHER_AI.sightLossAbort + 1e-9) {
+          this.abortShot('sight');
+          return;
+        }
+        const lockAt = ARCHER.drawTelegraph - ARCHER.aimLock;
+        if (!this.locked) {
+          // perceived = seen (or, for ≤ sightLossAbort, the last sighting)
+          const P = this.seen && p ? { ...p.pos } : this.lastKnown;
+          if (!P) {
+            this.abortShot('lost');
+            return;
+          }
+          if (this.shotT < lockAt - 1e-9) {
+            this.aimTrack(ctx, P);
+            return;
+          }
+          if (!this.lockShot(ctx, P)) return;
+        }
+        if (this.shotT >= ARCHER.drawTelegraph - 1e-9) this.loose(ctx);
+        return;
+      }
+      case 'release': {
+        if (this.shotT >= ARCHER.release - 1e-9) {
+          this.shot = 'none';
+          this.shotT = 0;
+          this.locked = null;
+          this.aimDir = null;
+          this.cooldown = this.rng.range(ARCHER.cooldownMin, ARCHER.cooldownMax) * this.variance.cooldown;
+          this.nextPlan = 0;
+        }
+        return;
+      }
+      case 'jab': {
+        this.role = 'cornered';
+        if (this.shotT >= ARCHER.jabTelegraph - 1e-9) {
+          this.jabStrike(ctx);
+          this.unland('jab');
+          this.shot = 'jabStrike';
+          this.shotT = 0;
+        }
+        return;
+      }
+      case 'jabStrike': {
+        if (this.shotT >= ARCHER_AI.jabActive - 1e-9) {
+          this.shot = 'jabRecover';
+          this.shotT = 0;
+        }
+        return;
+      }
+      case 'jabRecover': {
+        if (this.shotT >= ARCHER.jabRecover - ARCHER_AI.jabActive - 1e-9) {
+          this.shot = 'none';
+          this.shotT = 0;
+          this.releaseMelee();
+          this.nextPlan = 0;
+        }
+        return;
+      }
+      case 'none':
+        return;
+    }
+  }
+
+  /**
+   * THE LOCK (aimLock s before release): freeze the aim on the predicted point — perceived chest + perceived velocity
+   * (capped at leadSpeedCap) × (aimLock + flight) × (1 ± leadJitter) — solve the launch for the arrow's drop, then
+   * check the first friendlyCheck m against living squad-mates, the whole flight against solids, and the squad's
+   * spacing at the exact arrival time. Any failure aborts the draw (no arrow).
+   */
+  private lockShot(ctx: SimContext, P: Vec3): boolean {
+    const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
+    const chest = this.chestAt(P);
+    const facing = yawToward(this.pos, P);
+    const bow = this.bowAt(this.pos, facing);
+    const jitter = (this.rng.next() * 2 - 1) * ARCHER.leadJitter;
+    let shot = solveShot(bow, chest);
+    let at = chest;
+    for (let i = 0; i < 3; i++) {
+      at = this.leadOverride ? this.leadOverride(chest, vel, shot.flight) : this.leadPoint(chest, vel, ARCHER.aimLock + shot.flight, jitter);
+      shot = solveShot(bow, at);
+    }
+    this.bow = bow;
+    this.aimAt = at;
+    this.predicted = at;
+    this.aimDir = shot.dir;
+    this.wantYaw = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
+    // a living squad-mate within friendlyClear of the solved path, anywhere before the target: never shoot past him
+    if (this.friendOnPath(ctx, bow, shot)) {
+      this.abortShot('friendly');
+      this.nextPlan = 0;
+      return false;
+    }
+    if (!shot.reachable || !flightClear(ctx.physics, bow, shot.vel, shot.flight)) {
+      this.abortShot('blocked');
+      return false;
+    }
+    const book = this.book!;
+    const win = this.arrowWindow(ctx.time + ARCHER.aimLock, dist3(bow, at), shot.flight);
+    if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand(win.from, win.to)) {
+      this.abortShot('spacing');
+      return false;
+    }
+    book.reserve(this.id, win.from, win.to);
+    this.land('draw', win.from, win.to);
+    this.locked = shot;
+    return true;
+  }
+
+  /** Every living member of its own group, plus the nearest ≤ friendlyMax other living enemies within `reach` m. */
+  private friends(ctx: SimContext, reach: number): Box3[] {
+    const own: Box3[] = [];
+    const near: { d: number; b: Box3 }[] = [];
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || a.faction !== 'enemy') continue;
+      if (isEnemyActor(a) && a.groupId === this.groupId) {
+        own.push(a.bounds());
+        continue;
+      }
+      const d = dist3(a.pos, this.pos);
+      if (d <= reach) near.push({ d, b: a.bounds() });
+    }
+    near.sort((x, y) => x.d - y.d);
+    return own.concat(near.slice(0, ARCHER_AI.friendlyMax).map((n) => n.b));
+  }
+  /** Is a squad-mate within friendlyClear of the solved flight path (until friendlyStopShort before the aim point)? */
+  friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot): boolean {
+    const sp = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z) || 1;
+    const until = Math.max(0, shot.flight - ARCHER_AI.friendlyStopShort / sp);
+    const boxes = this.friends(ctx, sp * until + 2);
+    if (!boxes.length) return false;
+    return pathNearBoxes(flightPath(bow, shot.vel, until), boxes, ARCHER_AI.friendlyClear);
+  }
+
+  private loose(ctx: SimContext): void {
+    const shot = this.locked!;
+    const bow = this.bow!;
+    // the firing decision is re-checked AT RELEASE (not only at the lock, 15 steps earlier) — the aim is NOT recomputed
+    // (a sidestep after the lock must still work): sight now, no squad-mate stepped into the lane, nothing closed it
+    if (!this.seen) return this.abortShot('sight');
+    // THE FORT's INVARIANT AT THE POINT OF RELEASE (while its boss is engaged): it looses only if the fort's draw under way
+    // is its own (or the fort has none yet: the first to loose in a fresh engagement takes it) and the fort's gap has
+    // passed since the fort's last release — written synchronously below, so a second post reaching its release later in
+    // this same step sees it and aborts. (The settle awards turns; this guarantees never two releases inside one gap.)
+    if (this.fortId !== undefined && this.fortBossEngaged(ctx)) {
+      const v = volleyOf(ctx.physics, this.fortId);
+      if ((v.drawing !== null && v.drawing !== this) || ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return this.abortShot('volley');
+      v.drawing = this;
+    }
+    if (this.friendOnPath(ctx, bow, shot)) return this.abortShot('friendly');
+    if (!flightClear(ctx.physics, bow, shot.vel, shot.flight, 0)) return this.abortShot('blocked'); // to the aim point itself
+    // B2: the reachable-contact window's EARLY bound from the player's distance NOW (he may have sprinted in since the
+    // lock); both reservations re-validated over the widened interval — if a squad-mate's slash now falls inside it the
+    // ARROW waits (abort 'spacing', redraw), never the other way round. The aim is not changed.
+    const p = ctx.player;
+    if (p && this.landing) {
+      const now = Math.max(0, dist3(bow, chestOf(p)) - BODY_SIZE.player.radius - ARCHER.arrowRadius);
+      const from = Math.min(this.landing.from, ctx.time + now / (ARCHER.arrowSpeed + MOVE.sprintSpeed) - FIXED_DT);
+      const to = this.landing.to;
+      if (from < this.landing.from - 1e-9) {
+        if (!this.book!.canLand(this.id, from, to, ARCHER.shotSpacing) || !this.mayLand(from, to)) return this.abortShot('spacing');
+        this.book!.reserve(this.id, from, to);
+        this.land('draw', from, to);
+      }
+    }
+    const proj = throwShuriken(ctx, this.deps.shuriken, {
+      kind: 'arrow',
+      radius: ARCHER.arrowRadius,
+      ownerId: this.id,
+      faction: 'enemy',
+      pos: { ...bow },
+      vel: { ...shot.vel },
+      damage: ARCHER.arrowDamage,
+      hitKind: 'enemyArrow',
+      gravity: ARCHER.arrowGravity,
+      flatTime: ARCHER.arrowFlatTime,
+      life: ARCHER.arrowLife,
+    });
+    this.shotsFired++;
+    this.sightAborts = 0;
+    if (this.fortId !== undefined && this.fortBossEngaged(ctx)) {
+      const v = volleyOf(ctx.physics, this.fortId);
+      v.lastAt = ctx.time;
+      v.lastBy = this.id;
+      v.turn.set(this.id, ctx.time);
+    }
+    this.arrowId = proj.id;
+    this.arrowProj = proj;
+    this.slotTurn = true; // (its turn runs on through the cooldown after this arrow)
+    if (this.slotTo !== null) noteArrow(ctx.physics, proj as unknown as { alive(): boolean; isStuck?(): boolean }, this, this.slotTo); // (the arrow's claim: read from the world while it can hurt)
+    this.arrowTo = this.landing ? this.landing.to : ctx.time;
+    if (this.landing) this.landing.key = 'arrow';
+    this.shot = 'release';
+    this.shotT = 0;
+  }
+
+  /** Abort the draw / jab in progress: no arrow, no strike, short cooldown, reservations released. */
+  /**
+   * FORT — THE BOSS'S HOLD: an archer posted at a fort (EnemySpawn.fortId) starts no draw — and drops one under way (no
+   * arrow leaves; an arrow already loosed flies) — while that fort's boss, in its fight, holds its allies (shared
+   * `bossHoldsAlliesAt`: the Bandit King's punish windows, the duel his henchmen already honour). Matched by FORT, not
+   * squad: the post archers are their own group. No fortId: exactly as before.
+   */
+  private bossHolds(ctx: SimContext): boolean {
+    return this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId);
+  }
+
+  /** FORT DUEL RADIUS: is the player within ARCHER_AI.fortDuelRadius (in plan) of the body of this archer's fort's
+   *  ENGAGED boss, his feet — where he last STOOD, hung or climbed — within ARCHER_AI.fortDuelHeight of the boss's feet
+   *  (on the King's level)? (No fortId, no player, the boss not in his fight: false.) */
+  private inBossDuel(ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (this.fortId === undefined || !pl || !pl.alive() || ARCHER_AI.fortDuelRadius <= 0) return false;
+    for (const a of ctx.actors) {
+      if (!isBossActor(a) || !a.alive() || a.bossInfo().fortId !== this.fortId || !a.bossInfo().engaged) continue;
+      const b = a.bounds();
+      const dx = Math.max(b.min.x - pl.pos.x, 0, pl.pos.x - b.max.x);
+      const dz = Math.max(b.min.z - pl.pos.z, 0, pl.pos.z - b.max.z);
+      // the height test uses WHERE HE LAST STOOD (a jump, fall, dash or wall run keeps the status he had when he stood)
+      const y = volleyOf(ctx.physics, this.fortId).supportY ?? pl.pos.y;
+      if (dx * dx + dz * dz < ARCHER_AI.fortDuelRadius * ARCHER_AI.fortDuelRadius && Math.abs(y - a.pos.y) <= ARCHER_AI.fortDuelHeight + 1e-9) return true;
+    }
+    return false;
+  }
+  /** FORT VOLLEY: is a living boss guarding this archer's fort IN ITS FIGHT (bossInfo().engaged)? */
+  private fortBossEngaged(ctx: SimContext): boolean {
+    for (const a of ctx.actors) if (isBossActor(a) && a.alive() && a.bossInfo().fortId === this.fortId && a.bossInfo().engaged) return true;
+    return false;
+  }
+  /** Does the fort volley govern this archer's draws now (a fortId, its boss engaged)? */
+  private fortVolleyLive(ctx: SimContext): boolean {
+    return this.fortId !== undefined && this.fortBossEngaged(ctx);
+  }
+  /** FORT VOLLEY: a draw belongs to the fort's turn — while the fort's engagement is reconciled, a draw the fort does not
+   *  own (its owner was culled and the fort released it, or it started outside the turn) is aborted ('volley'). */
+  private fortDrawDisowned(ctx: SimContext): boolean {
+    if (this.fortId === undefined) return false;
+    const v = volleyOf(ctx.physics, this.fortId);
+    return v.engaged && v.reconciled === v.engageId && v.drawing !== this;
+  }
+  /** FORT VOLLEY (settleVolley): is `id` this archer's fort? */
+  fortIdIs(id: number): boolean {
+    return this.fortId === id;
+  }
+  /** FORT VOLLEY: when its draw under way started (null: none). */
+  drawStartedAt(): number | null {
+    return this.shot === 'draw' ? this.drawAt : null;
+  }
+  /** FORT VOLLEY: drop its draw under way. */
+  dropDraw(reason: keyof ArcherActor['aborts']): void {
+    if (this.shot === 'draw') this.abortShot(reason);
+  }
+  /** FORT VOLLEY: the award — start the draw it bid for this step (the same tryDraw the draw goes through). */
+  awardDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
+    // (read at the settle, from the step's final state: a hold or a duel that began later in the step than its bid)
+    if (this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
+    return this.shot === 'none' && this.tryDraw(ctx, P, bow);
+  }
+  /** HIS WHOLE FORT KNOWS: alerted (or its position refreshed) for this engagement. */
+  fortAlert(ctx: SimContext, engageId: number, at: Vec3 | null): void {
+    if (this.engageSeen === engageId) return;
+    this.engageSeen = engageId;
+    if (at) this.notice(ctx, { ...at }, 'boss');
+    else if (!this.dead && !this.retired && this.admit(ctx)) this.becomeAlert(ctx, 'boss', null); // no position: it searches
+  }
+
+  private abortShot(reason: keyof ArcherActor['aborts']): void {
+    if (this.shot === 'draw') this.slotTurn = false; // a called-off draw frees its slot at once
+    if (this.shot === 'draw') {
+      this.aborts[reason]++;
+      this.book?.cancel(this.id);
+      this.unland('draw');
+      this.cooldown = Math.max(this.cooldown, ARCHER_AI.abortCooldown * this.variance.cooldown);
+      if (reason === 'sight') this.sightAborts++;
+    } else if (this.shot === 'jab') this.unland('jab');
+    if (this.shot === 'jab' || this.shot === 'jabStrike' || this.shot === 'jabRecover') this.releaseMelee();
+    if (this.shot === 'release') this.cooldown = this.rng.range(ARCHER.cooldownMin, ARCHER.cooldownMax) * this.variance.cooldown;
+    this.shot = 'none';
+    this.shotT = 0;
+    this.locked = null;
+    this.aimDir = null;
+    this.predicted = null;
+  }
+
+  // ---------------------------------------------------------------- the cornered jab
+  private tryJab(ctx: SimContext): void {
+    const sq = this.squad!;
+    const landAt = ctx.time + ARCHER.jabTelegraph;
+    // the jab waits while its arrow is ALIVE (not on the estimate) — but no longer than the reserved interval's end + one
+    // step; and while any landing is held (one landing reservation at a time)
+    if (this.landing) return;
+    if (this.arrowProj && this.arrowProj.alive() && ctx.time <= this.arrowTo + FIXED_DT) return;
+    if (!this.mayLand(landAt - FIXED_DT, landAt)) return;
+    if (!sq.requestMelee(this.id)) return;
+    this.holdsMelee = true;
+    this.land('jab', landAt - FIXED_DT, landAt);
+    this.shot = 'jab';
+    this.shotT = 0;
+    this.hitOnce = new HitOnce();
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: ARCHER.jabTelegraph });
+  }
+
+  private jabWedge(): Wedge {
+    const c = { x: this.pos.x, y: this.pos.y + 1.0, z: this.pos.z };
+    return { ...facingWedge(c, this.yaw, ARCHER_AI.jabRadius, ARCHER_AI.jabArcDeg, 0), yMin: c.y - ARCHER_AI.jabHalfHeight, yMax: c.y + ARCHER_AI.jabHalfHeight };
+  }
+
+  private jabStrike(ctx: SimContext): void {
+    const w = this.jabWedge();
+    ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 10), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    for (const t of targetsInWedge(ctx, w, hostileTo('enemy'))) {
+      if (!this.hitOnce.first(t.id)) continue;
+      deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: ARCHER.jabDamage, knockback: ARCHER_AI.jabKnockback }));
+    }
+  }
+
+  private releaseMelee(): void {
+    if (this.holdsMelee) this.squad?.releaseMelee(this.id);
+    this.holdsMelee = false;
+  }
+
+  /** Drop pending attacks and tokens; arrows already loosed keep their landing reservations (they still arrive). */
+  /**
+   * EMP-RETIRE (contract Actor.retire?): called by the game just before it REMOVES this archer (a fort's group re-spawned
+   * on a resume): every subscription dropped, its arrow in flight cut, every claim released (melee token, its slash and
+   * arrow reservations incl. the end-of-interval placeholder, the shot book, its squad slots). Safe twice; a dead archer
+   * only drops what is left (nothing).
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    for (const u of this.unlisten ?? []) u();
+    this.unlisten = null;
+    const reg = LIVE_ARCHERS.get(ctx.physics);
+    if (reg?.get(this.id) === this) reg.delete(this.id);
+    if (this.dead) return;
+    this.cutArrow();
+    this.shoutIn = null;
+    // ARCH-RETIRE.1 (B2): claims are released only while THIS instance holds its id in the squad — a late retire() of a
+    // removed instance strips nothing of a same-id successor (the squad's and shot book's records are keyed by id)
+    if (!this.ownsId()) return;
+    this.releaseSquad();
+    if (this.endMember && this.squad?.members.get(this.endMember.id) === this.endMember) this.squad.cancelSlash(this.endMember.id);
+  }
+  /** Does this instance (not a same-id successor) hold its id in its squad? */
+  private ownsId(): boolean {
+    return !!this.squad && this.squad.members.get(this.id) === this;
+  }
+  /**
+   * ARCH-RETIRE.1: the ONE admission step, at the start of every path by which it can act or be seen to act (update,
+   * receiveHit, notice; its listeners are registered only after it). Idempotent.
+   * - A second LIVE archer with its id (the other still in the CURRENT ctx.actors, not dead, not retired, not inert) is a
+   *   duplicate: the one LATER in ctx.actors order is rejected in every build before it subscribes or touches the squad,
+   *   and is INERT for good. Dev and tests throw; a production build logs once.
+   * - A predecessor no longer in the current sim (removed without retire()) is retired now — its arrow cut, its
+   *   handlers removed, its claims released while it still owns them — before this one registers or acts.
+   * Death frees the id: a corpse never blocks a replacement.
+   */
+  private admit(ctx: SimContext): boolean {
+    if (this.admission !== 'pending') return this.admission === 'admitted';
+    if (this.retired) {
+      this.admission = 'inert';
+      return false;
+    }
+    // ARCH-RETIRE.2: the owner of the id is the EARLIEST eligible same-id archer in the CURRENT ctx.actors (not dead, not
+    // retired, not inert — still-untouched ones included), resolved BEFORE any registry entry, listener or effect
+    const owner = ctx.actors.find((a): a is ArcherActor => a instanceof ArcherActor && a.id === this.id && !a.dead && !a.retired && a.admission !== 'inert');
+    if (owner && owner !== this) {
+      this.rejectAsDuplicate(ctx);
+      return false;
+    }
+    let reg = LIVE_ARCHERS.get(ctx.physics);
+    if (!reg) LIVE_ARCHERS.set(ctx.physics, (reg = new Map()));
+    const prev = reg.get(this.id);
+    if (prev && prev !== this) {
+      // a registered same-id archer still live in the sim comes LATER in its order (this one is the owner): a duplicate;
+      // one no longer in the sim (removed without retire()) is retired now, while it still owns its claims
+      if (ctx.actors.includes(prev) && !prev.dead && !prev.retired && prev.admission !== 'inert') prev.rejectAsDuplicate(ctx);
+      else if (!prev.retired) prev.retire(ctx);
+    }
+    reg.set(this.id, this);
+    this.admission = 'admitted';
+    if (!this.dead) this.listen(ctx); // ARCH-RETIRE.2: installed at admission, whichever entry point admitted it
+    return true;
+  }
+  /** Its listeners (the stand-down on his death / the resume, his shuriken throws, projectile impacts): once, at admission. */
+  private listen(ctx: SimContext): void {
+    if (this.unlisten) return;
+    this.unlisten = [
+      // the run resumes (a shrine, a reload): stand down — aggro dropped, its arrow cut, back to its post and scan
+      ctx.events.on('playerRespawn', () => {
+        this.respawned = true;
+        this.standDownForResume(this.lastCtx ?? ctx);
+      }),
+      ctx.events.on('playerDied', () => this.standDownForResume(this.lastCtx ?? ctx)),
+      ctx.events.on('throw', (e) => {
+        if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
+      }),
+      ctx.events.on('projectileImpact', (e) => {
+        if (e.projectileId === this.arrowId) {
+          this.unland('arrow'); // its arrow resolved
+          this.book?.cancel(this.id);
+          this.arrowProj = null;
+        }
+        if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
+        if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
+      }),
+    ];
+  }
+  private rejectAsDuplicate(ctx: SimContext): void {
+    const first = this.admission !== 'inert';
+    this.admission = 'inert';
+    for (const u of this.unlisten ?? []) u();
+    this.unlisten = null;
+    this.cutArrow();
+    if (!first) return;
+    const msg = `[archer] same-id live duplicate rejected: a second archer with id ${this.id} while the original is still live — it is inert (a spawn id must be unique)`;
+    if (isProductionBuild()) {
+      let logged = loggedDuplicates.get(ctx.physics);
+      if (!logged) loggedDuplicates.set(ctx.physics, (logged = new Set()));
+      if (!logged.has(this.id)) {
+        logged.add(this.id);
+        console.error(msg);
+      }
+    } else throw new Error(msg);
+  }
+  /** (tests) has it been retired? */
+  isRetired(): boolean {
+    return this.retired;
+  }
+  private cutArrow(): void {
+    if (this.arrowProj?.alive()) this.arrowProj.cut?.();
+    this.arrowProj = null;
+  }
+  /** Its arrow in flight cut (harmless) and that arrow's landing reservation cleared — the next draw is not held by it. */
+  private cutArrowInFlight(): void {
+    this.cutArrow();
+    if (this.landing?.key === 'arrow') {
+      this.book?.cancel(this.id);
+      this.unland('arrow');
+    }
+  }
+  /**
+   * His death / the run resuming: aggro dropped (unaware, the detection meter from zero), its arrow in flight cut (harmless),
+   * every claim released, back to its post and scan. Its own damage stays (a wounded archer stays wounded).
+   */
+  private standDownForResume(ctx: SimContext): void {
+    if (this.dead || this.retired) return;
+    this.cutArrow();
+    this.shoutIn = null;
+    this.distraction = null;
+    this.prevPlayerPos = null;
+    if (this.aware !== 'unaware') this.becomeUnaware(ctx);
+    else {
+      this.releaseSquad();
+      this.meter = 0;
+      this.stim = null;
+    }
+  }
+  private releaseSquad(): void {
+    this.slotTurn = false;
+    this.abortShot('lost');
+    this.unland(); // death / reset: every reservation of this archer is cancelled
+    this.book?.cancel(this.id);
+    this.arrowProj = null;
+    this.releaseMelee();
+    this.squad?.release(this.id);
+  }
+
+  // ---------------------------------------------------------------- slash spacing (squad): ONE landing at a time
+  /** The fixed placeholder member holding the END of this archer's landing interval (one per archer; Squad has no way to
+   *  remove a member, so it stays — alive() false, invisible to tokens / rings / separation / body discovery — with its
+   *  reservation cancelled whenever this archer holds no landing). */
+  private end(): number {
+    if (!this.endMember) {
+      const self = this;
+      this.endMember = { id: 1_000_000 + this.id, get pos() { return self.pos; }, alive: () => false };
+      this.squad!.join(this.endMember);
+    }
+    return this.endMember.id;
+  }
+  /** May a landing over [from, to] be reserved: no squad-mate's slash within slashSpacing of it (both ends)? */
+  private mayLand(from: number, to: number): boolean {
+    const sq = this.squad!;
+    const old = this.landing;
+    if (old) {
+      sq.cancelSlash(this.id);
+      sq.cancelSlash(this.end());
+    }
+    // every squad-mate's slash at least slashSpacing from ANY instant of [from, to] (sampled finer than the spacing)
+    let ok = true;
+    for (let t = from; ok && t < to; t += 0.1) ok = sq.canSlash(this.id, t);
+    ok = ok && sq.canSlash(this.id, to);
+    if (old) {
+      sq.reserveSlash(this.id, old.from);
+      sq.reserveSlash(this.end(), old.to);
+    }
+    return ok;
+  }
+  private land(key: Landing['key'], from: number, to: number): void {
+    this.squad!.reserveSlash(this.id, from);
+    this.squad!.reserveSlash(this.end(), to);
+    this.landing = { key, from, to };
+  }
+  /** Cancel the landing (`key` given: only if it is that one). */
+  private unland(key?: Landing['key']): void {
+    if (!this.landing || (key && this.landing.key !== key)) return;
+    this.squad?.cancelSlash(this.id);
+    if (this.endMember) this.squad?.cancelSlash(this.endMember.id);
+    this.landing = null;
+    if (key === undefined || key === 'arrow') this.arrowId = null;
+  }
+  /** Landing interval ends this archer holds (tests / debug): 0 or 1 entry. */
+  landings(): number[] {
+    return this.landing ? [this.landing.to] : [];
+  }
+  /** Landing intervals (tests / debug). */
+  landingWindows(): { from: number; to: number }[] {
+    return this.landing ? [{ from: this.landing.from, to: this.landing.to }] : [];
+  }
+  /** Squad members this archer has added (itself + its one placeholder) — never grows (tests). */
+  placeholderCount(): number {
+    return this.endMember ? 1 : 0;
+  }
+
+  // ---------------------------------------------------------------- body
+  /** May the body move its feet from where it stands to x/z: not off its surface (> stepDown), not into a hazard? */
+  private footingOk(phys: PhysicsWorld, x: number, z: number): boolean {
+    const top = innerSupport(phys, x, z, this.supportY + MOVE.stepHeight + 0.05);
+    if (this.supportY - top > ARCHER_AI.stepDown) return false;
+    if (onCapAt(phys, x, top, z, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
+    return !hazardAt(phys, { x, y: top, z });
+  }
+
+  private integrate(ctx: SimContext): void {
+    const dt = ctx.dt;
+    const rooted = this.dead || this.flourish > 0 || this.standT > 0 || this.sitting || this.shot !== 'none';
+    const reacting = this.react !== 'none';
+    const want = rooted || reacting ? { x: 0, z: 0 } : this.wish;
+    const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.5) * (reacting || this.dead ? 0.35 : 1) * dt;
+    const dx = want.x - this.vel.x;
+    const dz = want.z - this.vel.z;
+    const l = Math.hypot(dx, dz);
+    if (l <= rate) {
+      this.vel.x = want.x;
+      this.vel.z = want.z;
+    } else {
+      this.vel.x += (dx / l) * rate;
+      this.vel.z += (dz / l) * rate;
+    }
+    // a posted archer supported by its post surface never jumps by its own choice
+    if (!this.dead && !reacting && !rooted && this.steer.jump && this.grounded && !this.keepsPost()) {
+      this.vel.y = NINJA.jumpSpeed;
+      this.grounded = false;
+    }
+    if (!this.dead) {
+      const before = { ...this.pos };
+      const wasInHazard = hazardAt(ctx.physics, before);
+      applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
+      // the forced-move rule for separation pushes too (airborne or not): never into a hazard it was not already in
+      if (!wasInHazard && (this.pos.x !== before.x || this.pos.z !== before.z || this.pos.y !== before.y) && hazardAt(ctx.physics, this.pos)) this.pos = before;
+      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.footingOk(ctx.physics, this.pos.x, this.pos.z) && this.footingOk(ctx.physics, before.x, before.z)) this.pos = before;
+      // never off its surface: not by steering, not by a knockback, not by a push
+      if (this.vel.x !== 0 || this.vel.z !== 0) {
+        const nx = this.pos.x + this.vel.x * dt;
+        const nz = this.pos.z + this.vel.z * dt;
+        if (!this.topExit && !this.footingOk(ctx.physics, nx, nz) && this.footingOk(ctx.physics, this.pos.x, this.pos.z)) {
+          this.vel.x = 0;
+          this.vel.z = 0;
+        }
+      }
+      if (!reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+    }
+    this.vel.y = applyGravity(this.vel.y, dt);
+    // airborne (a launch, a fall): never INTO a hazard it is not already in — the rise stops under a kill volume, a
+    // horizontal carry stops at its edge
+    if (!this.grounded && !this.dead && !hazardAt(ctx.physics, this.pos)) {
+      const up = { x: this.pos.x, y: this.pos.y + Math.max(0, this.vel.y) * dt, z: this.pos.z };
+      if (this.vel.y > 0 && hazardAt(ctx.physics, up)) this.vel.y = 0;
+      const side = { x: this.pos.x + this.vel.x * dt, y: this.pos.y + this.vel.y * dt, z: this.pos.z + this.vel.z * dt };
+      if ((this.vel.x || this.vel.z) && hazardAt(ctx.physics, side)) {
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
+    }
+    const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
+    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    // NO-TREE: a trunk / ward TOP is no support — the shared exit slides it off (swept and judged there: its own footing
+    // guard does not veto that slide until it stands on real ground again)
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.topHome })) this.topExit = true;
+    else if (c.grounded) this.topExit = false;
+    this.grounded = c.grounded;
+    if (this.grounded) {
+      this.supportY = this.pos.y;
+      if (this.anchorPending) {
+        this.anchorPending = false;
+        this.post = { ...this.pos };
+      }
+    }
+    this.steer.observeWalls(c.walls);
+    if (this.dead) return;
+    if (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {
+      this.health.damage(this.health.hp);
+      this.die(ctx, false);
+    }
+  }
+
+  // ---------------------------------------------------------------- view
+  private reactLength(): number {
+    switch (this.react) {
+      case 'hurt':
+        return NINJA.hurtTime;
+      case 'stagger':
+        return NINJA.staggerTime;
+      case 'down':
+        return KNOCKDOWN.down;
+      case 'getUp':
+        return this.launchedLanding ? LAUNCH.landGetUp : KNOCKDOWN.getUp;
+      case 'launched':
+        return 0.6; // ≈ its airtime (for animProgress only; it ends on landing)
+      default:
+        return 0;
+    }
+  }
+
+  /** Knockdown state (tests / debug): 'down' | 'getUp' | null, and the immunity left. */
+  knockdown(): { state: 'down' | 'getUp' | null; immune: number } {
+    return { state: this.react === 'down' || this.react === 'getUp' ? this.react : null, immune: this.downImmune };
+  }
+
+  private progress(): number {
+    if (this.react !== 'none') return clamp(this.reactT / this.reactLength(), 0, 1);
+    switch (this.shot) {
+      case 'draw':
+        return clamp(this.shotT / ARCHER.drawTelegraph, 0, 1);
+      case 'release':
+        return clamp(this.shotT / ARCHER.release, 0, 1);
+      case 'jab':
+        return clamp(this.shotT / ARCHER.jabTelegraph, 0, 1);
+      case 'jabStrike':
+        return clamp(this.shotT / ARCHER_AI.jabActive, 0, 1);
+      case 'jabRecover':
+        return clamp(this.shotT / (ARCHER.jabRecover - ARCHER_AI.jabActive), 0, 1);
+      case 'none':
+        break;
+    }
+    if (this.standT > 0) return 1 - this.standT / ARCHER_AI.standUp;
+    return this.flourish > 0 ? 1 - this.flourish / ARCHER_AI.alertFlourish : 0;
+  }
+
+  private currentAnim(): AnimState {
+    if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? FINISHED_ANIM : this.assassinated ? 'assassinated' : 'dead';
+    if (this.react === 'hurt') return 'hurt';
+    if (this.react === 'stagger') return 'stagger';
+    if (this.react === 'launched') return 'launched';
+    if (this.react === 'down') return 'knockdown';
+    if (this.react === 'getUp') return 'getUp';
+    switch (this.shot) {
+      case 'draw':
+        return 'bowDraw';
+      case 'release':
+        return 'bowRelease';
+      case 'jab':
+        return 'windup';
+      case 'jabStrike':
+        return 'attack';
+      case 'jabRecover':
+        return 'recover';
+      case 'none':
+        break;
+    }
+    if (this.standT > 0) return 'standUp';
+    if (this.sitting) return 'sit';
+    if (this.flourish > 0) return 'alerted';
+    if (!this.grounded) return this.vel.y > 0 ? 'jump' : 'fall';
+    const speed = Math.hypot(this.vel.x, this.vel.z);
+    if (speed > NINJA.investigateSpeed + 0.5) return 'run';
+    if (speed > 0.3) return 'walk';
+    if (this.aware === 'suspicious' || this.aware === 'searching') return 'suspicious';
+    return 'idle';
+  }
+
+  private updateAnim(dt: number): void {
+    const a = this.currentAnim();
+    if (a !== this.anim) {
+      this.anim = a;
+      this.animTime = 0;
+    } else this.animTime += dt;
+  }
+
+  view(): CharacterView {
+    const bowing = this.shot === 'draw' || this.shot === 'release';
+    const v: CharacterView = {
+      id: this.id,
+      kind: 'ninja',
+      ninjaClass: 'archer',
+      pos: { ...this.pos },
+      vel: { ...this.vel },
+      yaw: this.yaw,
+      anim: this.anim,
+      animTime: this.animTime,
+      animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
+      comboIndex: 0,
+      charge: 0,
+      grounded: this.grounded,
+      wallNormal: null,
+      climbDir: null,
+      height: H,
+      hp: this.health.hp,
+      maxHp: this.health.max,
+      invulnerable: false,
+      hitFlash: this.health.flash01,
+      awareness: this.aware,
+      hidden: false,
+      // the bow's aim (unit, pitch included) while drawing / releasing — see the contract note in the report
+      aim: bowing && this.aimDir ? { ...this.aimDir } : null,
+      targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
+      ...(this.shot === 'draw' ? { telegraph: 'shoot' as const } : this.shot === 'jab' ? { telegraph: 'slash' as const } : {}),
+    };
+    // A-FINISH (CharacterView.finishable / wounded, contract addition pending): typed through a cast until it lands
+    const fv = v as CharacterView & { finishable?: boolean; wounded?: boolean };
+    fv.finishable = this.finishable();
+    fv.wounded = this.wounded();
+    return v;
+  }
+}
+
+/**
+ * Support under the body's INNER half (centre + corners at R/2): the highest ground there. A body whose inner half has
+ * lost its support is about to slide off the edge (the outer corners alone do not hold it up for long).
+ */
+function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: number): number {
+  let y = -Infinity;
+  for (const [sx, sz] of [
+    [0, 0],
+    [-R / 2, -R / 2],
+    [R / 2, -R / 2],
+    [-R / 2, R / 2],
+    [R / 2, R / 2],
+  ]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
+  return y;
+}
+
+/** The routes an archer's post watches (`EnemySpawn.watch`; absent = none). */
+export function watchOf(spawn: EnemySpawn): Vec3[] {
+  return spawn.watch?.map((p) => ({ ...p })) ?? [];
+}
+
+/** canHear with the noise radius scaled (a seated guard hears less). */
+function hearsWithin(listener: Vec3, source: Actor, mul: number): boolean {
+  const r = stealthOf(source).noiseRadius * mul;
+  if (r <= 0) return false;
+  const b = source.bounds();
+  return Math.hypot((b.min.x + b.max.x) / 2 - listener.x, (b.min.y + b.max.y) / 2 - listener.y - 1, (b.min.z + b.max.z) / 2 - listener.z) <= r;
+}
+
+/** Horizontal distance from point `p` to the segment a→b. */
+function segPointDistXZ(a: Vec3, b: Vec3, p: Vec3): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 > 1e-9 ? clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / l2, 0, 1) : 0;
+  return Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z);
+}
+
+/** EnemyFactory for archers (wire it as byClass({ blade: createNinja, archer: createArcher, … })). Actor id = spawn.id. */
+export const createArcher = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): ArcherActor => new ArcherActor(spawn, deps);
+
+export const isArcher = (a: Actor): a is ArcherActor => a instanceof ArcherActor;
+
+/** Fixed-step seconds → steps (tests). */
+export const steps = (s: number): number => Math.round(s / FIXED_DT);

@@ -1,0 +1,595 @@
+import * as T from 'three';
+import { GHOST_LAYER, Sight } from '../ink/sight';
+import { gorgeBanks } from '../ink/nib';
+import { reedBeds } from './confluence';
+import { FindStones } from './hiddenStar';
+import { tributaries } from './tributary';
+import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
+import type { EventBus } from '../../core/events';
+import type { Box3, Vec3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
+import { contact } from './contact';
+import { courtCourses } from './courtCoping';
+import { cemetery, cemeterySolids } from './cemetery';
+import { shrineFog } from './cemetery/fog';
+import { WalkingPaths } from './paths';
+import { bridgeBorders } from './gateBridge';
+import { caneBarrier } from './forestLoop';
+import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
+import { escarpments } from './escarpment';
+import { courtWash, undergrowth } from './valley';
+import { dragonSeal } from './empress';
+import { palaceRim } from './palaceRim';
+import { Pond, stillWater } from './pond';
+import { pondBridge, pondStone } from './pondBridge';
+import { waterfall } from './falls';
+import { inkCaches, Waymarks } from './waymarks';
+import { isPortalPost } from './portal';
+import { SwingGate } from './gate';
+import { CourtBars } from './palaceGates';
+import { forecourt, paving } from './forecourt';
+import { drillYard } from './drillYard';
+import { audienceHall } from './audienceHall';
+import { bellMarker, FortRites } from './shrine';
+import { readForest } from './nature';
+import { terrainTiles } from './tiles';
+import { Village, runFaces, villageDecor, villageSolid } from './village';
+import { paddies, plantRice, terraceWash } from './paddies';
+import { Grove, upright } from './grove';
+import { STRETCH_OF } from '../../world/stretch';
+import { trunkBaseRadius } from '../../world/trunks';
+import { StemBatches, SHADOW_LAYER } from './stems';
+import { ground, inkField, riverMeshes, washMaterial } from './pigment';
+import { farGround } from './ground';
+import { mapleLeaves } from './leaves';
+import { tollBanks, tollCrossing } from './toll';
+import { fordShingle, litter, verge } from './verge';
+import { campfires, sakuraCamp } from './campfire';
+import { shogunCourt } from './shogunCourt';
+import { courtFloor } from './courtFloor';
+import { ambushRustle } from './rustle';
+import { snowAt } from '../../core/snow';
+import { createInkMaterial } from '../ink/material';
+import { vineRoutes, vines } from './vines';
+import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
+import { clearElevation, wetWash } from './wetWash';
+
+export class InkWorldRenderer implements WorldRenderer {
+  private root = new T.Group();
+  private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
+  private readonly sight=new Sight();
+  private sky?: T.Mesh;
+  private clouds?: ReturnType<typeof wetWash>;
+  private updateFog?: ReturnType<typeof surveyFog>;
+  private grove?: Grove;
+  private village?: Village;
+  private hearth?: ReturnType<typeof campfires>;
+  private rustle?: ReturnType<typeof ambushRustle>;
+  private mistBed?: ReturnType<typeof shrineFog>;
+  private leaves?: ReturnType<typeof mapleLeaves>;
+  private stems?: StemBatches;
+  private formMaterial: T.ShaderMaterial | null = null;
+  private cover: T.Box3[] = [];
+  private gates = new Map<number, SwingGate>();
+  private bars?: CourtBars;
+  private finds?: FindStones;
+  private patio?: ReturnType<typeof forecourt>;
+  private rites?: FortRites;
+  private unbindCaches?: () => void;
+  private sun?: T.DirectionalLight;
+  private sunOffset = new T.Vector3();
+  private animated: T.ShaderMaterial[] = [];
+  private rubble: T.Mesh[] = [];
+  private ponds: Pond[] = [];
+  private renderer?: T.WebGLRenderer;
+  private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
+  private restore?: () => void;
+  /** GPU warm-up waits for this level’s forest and hall decoration. */
+  ready: Promise<void> = Promise.resolve();
+  private forestLoad?: AbortController;
+
+  init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
+    this.dispose();
+    const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
+    const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
+    this.restore = () => {
+      gorgeBanks.delete(scene);
+      scene.fog = prevFog; scene.background = prevBackground;
+      shadows.enabled = enabled; shadows.type = type;
+    };
+    scene.background = new T.Color(b.paper);
+    scene.fog = new T.FogExp2('#f3f1eb', b.fog * 1.02);
+    this.updateFog = surveyFog(scene.fog);
+    shadows.enabled = true; shadows.type = T.PCFShadowMap;
+    const sun = this.sun = new T.DirectionalLight('#fff6ea', 2.1);
+    this.sunOffset.copy(b.sunDir).normalize().multiplyScalar(100);
+    sun.position.copy(this.sunOffset);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, near: 1, far: 204 });
+    sun.shadow.camera.layers.enable(SHADOW_LAYER);
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.bias = -.00036; sun.shadow.normalBias = .039;
+    const field = inkField(b.seed);
+    this.sky = skydome(b);
+    for(const ridge of farGround(level,field)) this.root.add(ridge);
+    this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
+    this.renderer=renderer;
+    const terrain = new Heightfield(level.terrain);
+    if (new URLSearchParams(globalThis.location?.search).get('clouds') !== '0') {
+      this.clouds = wetWash(terrain, b, field);
+      this.root.add(this.clouds);
+      this.animated.push(this.clouds.material);
+    }
+    const plots=paddies(level);
+    this.ponds=level.rivers.filter(r=>stillWater(r)&&!plots.has(r)).map(r=>new Pond(r,field,level.rivers,terrain,level.falls));
+    if(plots.size) {
+      const surface=terraceWash(plots,field,b);
+      if(surface) {
+        surface.receiveShadow=true;
+        this.root.add(surface);this.animated.push(surface.material);
+      }
+    }
+    for(const pond of this.ponds) this.root.add(pond.mesh);
+    const camp = sakuraCamp(level.decor);
+    const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
+    const wash = washMaterial(field, b, true, spill);
+    // Both layouts have a snow band. Only Journey tags the mountain leg.
+    const mountainLeg = level.solids.some(s => s.leg === 4);
+    if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
+    if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
+    const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
+    if(court) {
+      wash.defines.DRAGON_COURT=1;
+      wash.uniforms.courtCentre={value:new T.Vector3((court.min.x+court.max.x)/2,court.min.y+1,court.min.z+15)};
+      wash.uniforms.courtSeal={value:dragonSeal()};
+    }
+    const rear=rearValley(level);
+    if(rear) {
+      wash.defines.REAR_VALLEY=1;
+      wash.uniforms.rearValley={value:rear};
+    }
+    if(spill) gorgeBanks.set(scene,spill);
+    if (camp) {
+      const tree=camp.tree.pos, fire=camp.fire.pos;
+      wash.defines.GLADE=1;
+      wash.uniforms.glade={ value: new T.Vector4(tree.x,tree.z,fire.x,fire.z) };
+    }
+    const crossing=gateBridge(level), solids=crossing?.solids ?? level.solids;
+    Object.assign(wash.uniforms, contact(level, field, solids));
+    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, solids, level.rivers);
+    if (pathMap) {
+      wash.defines.WALKING_PATHS = 1;
+      wash.uniforms.pathMap = { value: pathMap };
+      if (crossing) {
+        wash.defines.GATE_BORDERS = 1;
+        const paving = level.paths?.find(p => p.id === 'thousand-gates-paving');
+        Object.assign(wash.uniforms, bridgeBorders(crossing.deck, paving));
+      }
+    }
+    const toll=tollCrossing(level);
+    if(toll) {
+      wash.defines.TOLL=1;
+      wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
+    }
+    const scarps = escarpments(level, paths);
+    const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
+    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+      mountainLeg ? cherry?.pos : undefined, crossing?.deck);
+    if(floor.geometry.hasAttribute('ice')) {
+      wash.defines.LAKE_ICE=1;
+      wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
+      const {paint,heights}=level.terrain;
+      // Bank vertices may lie on the transition to snow. The lowest painted
+      // point is the level of the ice, regardless of the garden's altitude.
+      let line=Infinity;
+      paint?.forEach((id,i)=>{if(id===5) line=Math.min(line,heights[i]);});
+      wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
+    }
+    const audience = audienceHall(level, terrain, floor.geometry);
+    const underpaint=courtWash(level,floor.geometry);
+    for (const tile of terrainTiles(floor, 80)) {
+      tile.receiveShadow = true;
+      this.root.add(tile);
+      for(const pond of this.ponds) pond.shore(tile,true);
+    }
+    // Bucket references first, then expand just one cell's vertices at a time.
+    const batches = new Map<string, Array<(forms: Waymarks) => void>>();
+    function batch(p: Vec3, draw: (forms: Waymarks) => void, detail = false) {
+      const key = `${detail ? 'detail:' : ''}${Math.floor(p.x / 64)},${Math.floor(p.z / 64)}`;
+      if (!batches.has(key)) batches.set(key, []);
+      batches.get(key)!.push(draw);
+    }
+    if(toll) {
+      batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
+      const gate=level.forts.find(f=>f.id===1)?.gate;
+      if(gate) batch(toll.bridge.box.min,f=>f.tollJambs(gate));
+    }
+    for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
+      batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
+    }
+    if(crossing) batch(crossing.deck.points[0], f=>f.streamBridge(crossing.deck,crossing.slice,terrain,crossing.sill));
+    // The solid owns the complete contact surface. Paired decor contributes
+    // branches only; changing its scale, yaw or LOD must never move the bark.
+    const { walls, hanging } = vineRoutes(courtCourses(solids), level.zones);
+    const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
+    for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
+    if(court) {
+      const rim=palaceRim(court,terrain,paths);
+      for(const face of rim.faces) batch(face,f=>f.escarpment(face,terrain));
+      for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
+    }
+    for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
+      batch(patch,f=>{
+        if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
+        else f.litter(patch.leaves,true);
+      },true);
+    for(const patch of outcrops(walls)) {
+      // The skirt is part of the rock silhouette even beyond detail range.
+      batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
+      batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
+    }
+    for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
+    const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
+    const fitted=rockJoints(walls);
+    const memorials=cemeterySolids(walls);
+    if(memorials) {
+      const {markers,floor,lamps}=cemetery(memorials,terrain);
+      markers.computeBoundingSphere();
+      const center=markers.boundingSphere!.center;
+      batch(center,f=>f.litter(markers,true));
+      batch(center,f=>f.litter(floor,true),true);
+      lamps.geometry.computeBoundingSphere();
+      this.rubble.push(lamps);
+      this.root.add(lamps);
+      this.mistBed=shrineFog(level,terrain,field,events,eventTime);
+      if(this.mistBed) this.root.add(this.mistBed.mesh);
+    }
+    for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
+    const patio=this.patio=forecourt(level,events,eventTime);
+    const pondPart=pondBridge(level);
+    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
+      if(s.tag==='find-stone') continue;
+      if(pondPart?.(s)) {
+        batch(s.box.min,f=>f.litter(pondStone(s)));
+        continue;
+      }
+      if(s.tag==='forest-palisade') {
+        batch(s.box.min,f=>f.litter(caneBarrier(s),true));
+        continue;
+      }
+      batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
+      if(s.tag==='ford-paving') {
+        const chips=fordShingle(s,level.rivers,paths);
+        if(chips.length) batch(s.box.min,f=>f.shingle(chips,terrain),true);
+      }
+      if(naturalRock(s)) continue;
+      const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
+      // Break up long run-wall silhouettes as well, but keep the face and
+      // launch clear. No loose stones on the approach or in cut corridors.
+      if (rubble || (s.material==='rock' && (s.tag==='runnable'||s.tag==='grab'))) batch(s.box.min, f => {
+        if(rubble) f.scree(s, terrain);
+        if(s.material==='rock') f.moss(s,terrain);
+      }, true);
+    }
+    if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
+    const paved=(p:Vec3)=>court && p.x>court.min.x && p.x<court.max.x && p.z>court.min.z && p.z<court.min.z+30;
+    for (const d of level.decor) {
+      if(d.kind==='pagoda' && d.tag==='garden-pagoda') continue; // carved in FindStones
+      if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
+      if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
+      if (d.kind==='blossom' && d.scale>=1.65) {
+        const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
+          Math.abs((s.box.min.z+s.box.max.z)/2-d.pos.z)<.002);
+        const radius=stem ? Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z)*.5 : trunkBaseRadius(d.kind,d.scale,d.seed)!;
+        batch(d.pos,f=>f.cherry(d,radius,terrain,d===camp?.tree),true);
+      }
+      if (d.kind==='routeMarker') {
+        if(d.tag==='find-beam') continue;
+        if (d.scale>0 && (d.tag==='banner' || d.tag==='flags' || d.tag==='chalk')) batch(d.pos, f=>f.marker(d, walls));
+        continue;
+      }
+      if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
+        const byToll=toll && (d.kind==='torii' ? Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2 : toll.camp(d));
+        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='brazier'?walls:d.tag==='toro'?lanterns:portalSolids,byToll),
+          d,level.solids), d.kind==='rock');
+      }
+    }
+    if (hanging.length) {
+      const leaf = createInkMaterial({ color: '#ffffff', vertexColors: true, side: T.DoubleSide, scale: .83 });
+      // Cull each climb separately; a visible cliff must not submit distant fort foliage.
+      for (const route of hanging) {
+        const near = new T.Mesh(vines([route], walls), leaf);
+        const far = new T.Mesh(vines([route], walls, false), leaf);
+        near.receiveShadow = near.castShadow = true;
+        far.visible = false;
+        const bounds = new T.Box3(new T.Vector3().copy(route.box.min), new T.Vector3().copy(route.box.max));
+        this.vineMeshes.push({ near, far, bounds });
+        this.root.add(near, far);
+      }
+    }
+    for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
+    for(const patch of verge(level,paths,terrain)) batch(patch,f=>{
+      f.litter(litter(patch,paths,terrain));
+      if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
+    },true);
+    // Share the exact placement pass between the rice mesh and fallback grass.
+    const crop=plantRice(level,plots);
+    const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
+    // The three dedicated trees already include their exact trunk columns.
+    const forest=memorials?{...planted,solids:planted.solids.filter(s=>!memorials.has(s))}:planted;
+    // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
+    const stretch=STRETCH_OF.get(level);
+    if(stretch) STRETCH_OF.set(forest,stretch);
+    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
+    // All planted trunks have root paint. The two ancient cherries already
+    // have longer strokes from Forms.cherry; don't double-paint their soil.
+    for(const stem of this.grove.stems) if(stem.collidable && !stem.bamboo &&
+        (stem.forked || (stem.profile && stem.bark!==2))) {
+      const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
+      const center=stem.box.getCenter(new T.Vector3());
+      batch(center,f=>f.roots(center.x,center.z,radius,stem.seed,terrain),true);
+    }
+    if (events && this.grove.canes.length) {
+      // Only a court's group carries a `leash`: the forest and every other ambush keep their leaves.
+      const courts=new Set(level.spawns.enemies.filter(e=>e.ambush?.leash).map(e=>e.groupId));
+      this.rustle=ambushRustle(events,this.grove.canes,(id,pos)=>courts.has(id) && snowAt(level,pos.y)>=.5);
+      this.root.add(this.rustle.mesh,this.rustle.flecks);
+    }
+    if (level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
+      this.leaves = mapleLeaves(level, paths, camp);
+      this.root.add(this.leaves.mesh);
+    }
+    const finds=this.finds=new FindStones(level,events);
+    finds.queue(batch,this.root);
+    const hasRites = level.forts.some(f => f.seal?.length);
+    const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    if(formMaterial) {
+      forms.hallEaves = courtFloor(level, wash, formMaterial);
+      if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
+      formMaterial.defines.INK_SIGHT=1;
+      formMaterial.uniforms.sightPass=this.sight.pass;
+      Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
+    }
+    this.sight.attach(scene);
+    // Three caches the current instancing and instanceColor flags per
+    // material. Give each layout its own cache, sharing the live wash.
+    let plainInstances: T.ShaderMaterial | undefined, tintedInstances: T.ShaderMaterial | undefined;
+    const instanceWash = () => {
+      const variant = formMaterial!.clone();
+      variant.uniforms = formMaterial!.uniforms;
+      this.grove!.fade.bindTree(variant);
+      Object.assign(variant.defaultAttributeValues,{sightFade:[0]});
+      return variant;
+    };
+    if(hasVillage) {
+      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight);
+      for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
+      this.root.add(...this.village.meshes,...this.village.lights);
+    }
+    const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
+    this.hearth = campfires(sites,field,camp,toll?.camp);
+    if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
+    const hall = shogunCourt(level);
+    if (hall) {
+      this.root.add(hall.panels);
+      this.rubble.push(hall.panels);
+      this.ready = hall.ready;
+      if (hall.sparks) {
+        this.root.add(hall.sparks);
+        this.rubble.push(hall.sparks);
+        this.animated.push(hall.sparks.material);
+      }
+    }
+    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
+    if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    const yard = drillYard(level.solids, terrain);
+    if (yard) {
+      this.root.add(yard.mesh);
+      this.rubble.push(yard.mesh);
+      this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
+    }
+    if (audience) {
+      this.root.add(audience.mesh);
+      this.rubble.push(audience.mesh);
+      this.cover.push(audience.cover);
+      this.ready = Promise.all([this.ready, audience.ready]).then(() => {});
+    }
+    if(patio) {
+      const fittings=patio.art.mesh(formMaterial!);
+      fittings.receiveShadow=fittings.castShadow=true;
+      this.root.add(fittings,patio.glow);
+    }
+    if (level.barredGates?.length) {
+      this.bars = new CourtBars(level.barredGates, field, events, eventTime);
+      this.root.add(this.bars.mesh);
+    }
+    forms.dressForest(walls,level.paths);
+    forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
+    forms.palaceCrowned=walls.some(s=>s.tag==='palace-crown');
+    forms.sunkenCourt=walls.some(s=>s.tag==='ronin-terrace');
+    // The instanced village bypasses Forms. Its roof courses already reach
+    // over the porches; include the tile lip but not the exposed deck.
+    for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {
+      const {min,max}=s.box;
+      const roof=new T.Box3(new T.Vector3().copy(min),new T.Vector3().copy(max));
+      if (s.tag==='well') roof.min.y=max.y-(max.y-min.y)*.1/2.5;
+      else roof.expandByVector(new T.Vector3((max.x-min.x)*.003,0,(max.z-min.z)*.003));
+      this.cover.push(roof);
+    }
+    for (const fort of level.forts) if (fort.gate) {
+      forms.gateOpenings.push(fort.gate);
+      const door = new SwingGate(fort.gate, fort, formMaterial!, this.sight);
+      this.gates.set(fort.id, door);
+      this.root.add(...door.leaves, door.impact);
+    }
+    for (const [key, draws] of batches) {
+      for (const draw of draws) draw(forms);
+      const mesh = forms.mesh(formMaterial!);
+      finds.bind(mesh.geometry);
+      this.sight.staticBatch(mesh,forms.props);
+      forms.props=[];
+      // Write the fort and village silhouettes before shading the ground behind them.
+      mesh.renderOrder = -1;
+      mesh.receiveShadow = true;
+      if (key.startsWith('detail:')) {
+        // Ankle-height scree adds no useful distant silhouette or shadow.
+        mesh.geometry.computeBoundingSphere();
+        this.rubble.push(mesh);
+      } else {
+        mesh.castShadow = true;
+        for(const pond of this.ponds) pond.shore(mesh);
+      }
+      this.root.add(mesh);
+    }
+    if (this.grove.stems.length) {
+      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
+      for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
+        mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
+      }
+      this.root.add(...this.stems.meshes);
+    }
+    for (const mesh of this.grove.meshes) this.root.add(mesh);
+    const falls=level.falls??[];
+    const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
+    const joins=tributaries(level);
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
+      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));
+    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
+      m.receiveShadow = true;
+      this.root.add(m); this.animated.push(m.material);
+    }
+    for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
+    scene.add(this.root);
+    const grove = this.grove;
+    if (!grove.trees.length) return;
+    const load = this.forestLoad = new AbortController();
+    const { signal } = load;
+    const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    // GLTFLoader may still deliver a decoded kit after the deadline. Never
+    // attach it to the fallback scene or to a subsequent level.
+    const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
+      if (signal.aborted) { kit.dispose(); throw signal.reason; }
+      const meshes = grove.install(kit);
+      if (grove.crestMesh) this.root.add(grove.crestMesh);
+      this.forest = { meshes, dispose: kit.dispose };
+      this.root.add(...meshes);
+      for(const pond of this.ponds) pond.forest(grove);
+    });
+    const assets = Promise.all([installed, this.ready]).then(() => {});
+    this.ready = Promise.race([assets, cancelled]).finally(() => {
+      clearTimeout(deadline);
+      if (this.forestLoad === load) this.forestLoad = undefined;
+    });
+    // Keep fallback-only callers safe without swallowing errors for warm-up.
+    void this.ready.catch(err => {
+      if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
+    });
+  }
+
+  weatherCover(): readonly Box3[] { return this.cover; }
+
+  /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
+  warmExtras() { return this.ponds.map(p => p.warmExtra()); }
+
+  endRun(_victory: boolean) {
+    for (const gate of this.gates.values()) gate.endRun();
+  }
+
+  setGateClosing(fortId: number, seconds: number, at?: number) {
+    this.gates.get(fortId)?.closing(seconds,at);
+  }
+
+  setGateClosed(fortId: number, closed: boolean) {
+    const gate = this.gates.get(fortId);
+    if (gate) gate.closed = closed;
+  }
+
+  setSealOpen(fortId: number) { this.rites?.open(fortId); }
+
+  update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+    this.bars?.update(time);
+    if(this.finds?.any) this.finds.update(camera,time);
+    this.patio?.update(time);
+    this.rites?.update(dt);
+    this.mistBed?.update(camera.position,time,actors);
+    for (const gate of this.gates.values()) gate.update(time);
+    this.sky?.position.copy(camera.position);
+    if (this.clouds) this.clouds.material.uniforms.aboveActors.value = clearElevation(camera.position, actors);
+    this.updateFog?.(camera.position.y, camera.userData.overview);
+    this.leaves?.update(camera.position, time);
+    this.hearth?.update(camera.position,time);
+    this.village?.update(camera,time);
+    const simDt=this.rustle?.update(time);
+    for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
+    // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
+    // prevents oscillating foliage when standing on the transition radius.
+    for (const { near, far, bounds } of this.vineMeshes) {
+      near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
+      far.visible = !near.visible;
+    }
+    if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position,camera.userData.overview);
+    this.sight.update(camera,dt,actors);
+    if (this.sun) {
+      // Snap the shadow volume in light space so static edges do not swim while running.
+      const shadow = this.sun.shadow.camera, target = this.sun.target.position;
+      const texel = 68 / this.sun.shadow.mapSize.x;
+      target.copy(camera.position).applyMatrix4(shadow.matrixWorldInverse);
+      target.x = Math.round(target.x / texel) * texel;
+      target.y = Math.round(target.y / texel) * texel;
+      target.applyMatrix4(shadow.matrixWorld);
+      this.sun.position.copy(target).add(this.sunOffset);
+    }
+    for (const m of this.animated) m.uniforms.time.value = time;
+    for(const pond of this.ponds) pond.update(this.renderer!,camera,time);
+  }
+
+  dispose() {
+    this.sight.dispose();
+    this.forestLoad?.abort();
+    this.forestLoad = undefined;
+    this.ready = Promise.resolve();
+    this.root.removeFromParent();
+    this.bars?.dispose(); this.bars = undefined;
+    this.finds?.dispose(); this.finds = undefined;
+    this.patio?.off?.(); this.patio = undefined;
+    this.rites = undefined;
+    this.rustle?.off(); this.rustle = undefined;
+    this.mistBed?.off(); this.mistBed = undefined;
+    this.unbindCaches?.(); this.unbindCaches = undefined;
+    for(const pond of this.ponds) pond.dispose();
+    this.ponds=[]; this.renderer=undefined;
+    if (this.forest) {
+      for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
+      this.forest.dispose(); this.forest = undefined;
+    }
+    const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
+    // The original owns the inkMap lease even if only its clones were drawn.
+    if (this.formMaterial) resources.add(this.formMaterial);
+    this.formMaterial = null;
+    for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
+      resources.add(mesh.geometry); resources.add(mesh.material);
+      if (mesh.customDepthMaterial) resources.add(mesh.customDepthMaterial);
+      if (mesh instanceof T.InstancedMesh) mesh.dispose();
+      const shader = mesh.material as T.ShaderMaterial;
+      if (shader.uniforms) for (const [name, u] of Object.entries(shader.uniforms)) {
+        // Ink materials reference-count the shared pressure texture separately.
+        if (name !== 'inkMap' && u.value instanceof T.Texture && !u.value.isRenderTargetTexture) resources.add(u.value);
+      }
+    }
+    for (const item of resources) item.dispose();
+    this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
+    this.cover = [];
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
+    this.hearth = undefined; this.village=undefined;
+    this.clouds = undefined;
+    this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
+    this.restore?.(); this.restore = undefined;
+  }
+}
