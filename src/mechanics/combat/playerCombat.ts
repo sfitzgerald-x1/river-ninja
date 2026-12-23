@@ -2597,7 +2597,8 @@ export class PlayerCombat implements PlayerCombatModule {
       const z = motor.pos.z + f.z * s;
       const g = ctx.physics.groundHeight(x, z, motor.pos.y + 0.5).y;
       const b = { min: { x: x - r, y: g + 0.01, z: z - r }, max: { x: x + r, y: g + h, z: z + r } };
-      if (ctx.physics.inZone(b, 'deepWater') || ctx.physics.inZone(b, 'killVolume')) return ok;
+      // (`ahead`: a zone that only gives back whoever comes down behind a wall changes no fight inside it)
+      if (ctx.physics.inZone(b, 'deepWater', true) || ctx.physics.inZone(b, 'killVolume')) return ok;
       ok = s;
     }
     return dist;
