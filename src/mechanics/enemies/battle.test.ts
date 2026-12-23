@@ -484,6 +484,67 @@ describe('one fight on one ground', () => {
       expect(w.sim.time - t0).toBeGreaterThanOrEqual(0.5 - 1e-6);
     }
   });
+  it('it wakes on time under one far above its ground, and after a minute under one who never leaves it', () => {
+    // GUARDS battle.ts BATTLE.visitor: `dy` and `s` (Sol on 1f1c00bf: one 30 m up kept it asleep for good)
+    for (const [y, longest] of [[30, 0], [0, BATTLE.visitor.s]] as const) {
+      const w = build(-1), b = new Battles(w.sim.level), boss = { on: true }, king = kingOf(w, boss);
+      const other = { ...kingOf(w, { on: false }), id: 9555, kind: 'ninja', groupId: 98, pos: at(0, y, 5), awareness: () => 'searching', bossInfo: undefined };
+      const run = (s: number) => stand(w, -1, s, () => void b.step({ ...w.ctx(), actors: [...w.ctx().actors, king, other] } as never));
+      run(0.1);
+      expect(b.reports()[0].state).toBe('asleep');
+      boss.on = false;
+      run(BATTLE.wakeAfter + Math.max(0, longest - 1));
+      if (longest) expect(b.reports()[0].state, `${y} m up: still under him`).toBe('asleep');
+      run(1.5);
+      expect(b.reports()[0].state, `${y} m up: awake`).not.toBe('asleep');
+    }
+  });
+  it('it wakes after a minute under two who still fight him there: its own opening holds, and 2 s later nothing comes from them any more', () => {
+    // GUARDS battle.ts BATTLE.visitor.s, and that the opening's quiet runs from the step it begins (the Lead, 72552c7c)
+    const { w, out } = outsiders(-5), quiet = 1.5;
+    w.sim.level.battles![0].opening = { quiet, first: 7801, alone: 6 };
+    const b = new Battles(w.sim.level), boss = { on: true }, king = kingOf(w, boss);
+    let woke = NaN, began = NaN;
+    const run = (z: number, s: number) => stand(w, z, s, () => {
+      b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never);
+      const now = b.reports()[0].state;
+      if (!boss.on && Number.isNaN(woke) && now !== 'asleep') woke = w.sim.time;
+      if (Number.isNaN(began) && now === 'fighting') began = w.sim.time;
+      for (const n of out) n.health.heal(99);
+    });
+    run(-5, 1);
+    run(5, 5);
+    boss.on = false;
+    const from = w.sim.time;
+    run(5, BATTLE.wakeAfter + BATTLE.visitor.s + 1);
+    expect(woke - from, 'it wakes').toBeGreaterThan(0);
+    run(5, 12);
+    const tells = w.events('enemyTelegraph', () => true), his = tells.filter((e) => Number(e.p.enemyId) === 7801), theirs = tells.filter((e) => Number(e.p.enemyId) > 7900);
+    expect(theirs.filter((e) => e.time > from && e.time < woke).length, 'they fought him until then').toBeGreaterThan(5);
+    expect(theirs.filter((e) => e.time > woke + 2).map((e) => e.time - woke), 'nothing of theirs 2 s later').toEqual([]);
+    expect(began, 'and it begins').toBeGreaterThanOrEqual(woke);
+    expect(his.length, 'with a warning of its own').toBeGreaterThan(0);
+    expect(his[0].time - began, 'after its quiet').toBeGreaterThanOrEqual(quiet - 1e-6);
+  });
+  it('his first blow also wakes one who lies in ambush, found or not: alert in that step, no second assassination, and he fights', () => {
+    // GUARDS ninja.ts rouse(), battle.ts tell() (Sol on 1f1c00bf: a lying red is deaf to a mate's shout)
+    for (const beside of [false, true]) {
+      const lying = spawn(7802, at(4, 0, 10), PI, { groupId: 78, ambush: { at: at(-8, 0, 2), radius: 1 } }), he = beside ? at(4, 0, 11.2) : at(0, 0, 7.2);
+      const w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), lying], he, level()), b = new Battles(w.sim.level), [first, n] = w.ninjas;
+      const step = () => { w.player.health.hp = w.player.health.max; Object.assign(w.player.pos, he); w.step(emptyInput()); b.step(w.ctx()); };
+      for (let i = 0; i < 20; i++) step();
+      expect([n.awareness(), n.inAmbush()], 'he lies in wait').toEqual(['unaware', true]);
+      deliverHit(w.ctx(), first, makeHit(w.player, first, { kind: 'assassination', damage: 999, knockback: 0 }));
+      b.step(w.ctx());
+      expect(n.awareness(), beside ? 'found' : 'not found').toBe('alert');
+      expect(n.canBeAssassinatedBy(w.player)).toBe(false);
+      for (let i = 0; i < 0.5 * 60 - 1; i++) step();
+      expect(w.events('enemyTelegraph').length, 'nobody warns for 0.5 s').toBe(0);
+      expect(n.awareness(), 'through his rise').toBe('alert');
+      for (let i = 0; i < 8 * 60 && !w.events('enemyTelegraph').length; i++) step();
+      expect(w.events('enemyTelegraph').length, 'then he fights').toBeGreaterThan(0);
+    }
+  });
   it('somebody falls or is hurt in the very step a boss begins: it starts over once, and nobody is missed; while it sleeps nobody can be hurt', () => {
     // GUARDS battle.ts step(): `touched` (the game shell's reader, bb528631: he was forgotten, and after 3 s called one who left alive)
     for (const [name, when, damage] of [['felled as the boss begins', 0, 999], ['hurt as the boss begins', 0, 5], ['struck while it sleeps', 1, 999], ['untouched', -1, 0]] as const) {
