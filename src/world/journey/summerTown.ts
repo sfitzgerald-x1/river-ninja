@@ -29,7 +29,7 @@ import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
 /** Off: the village as on main. On, it needs both its grounds (`RING_GROUND_ON`, `FALLS_HILL_ON`): the three go on and off together. */
-export const SUMMER_TOWN_ON = { on: false };
+export const SUMMER_TOWN_ON = { on: true };
 
 export type TownGate = 'main' | 'exit';
 export const SUMMER_TOWN = {

@@ -88,7 +88,7 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
   it('a dead palace guard stays dead, an open gate stays open; every ninja of the autumn woods stands', T, () => {
     const L = structuredClone(BUILT);
     const guard = BUILT.spawns.enemies.find((e) => e.groupId === 500)!;
-    const gate = BUILT.barredGates![0].id;
+    const gate = PALACE_GATES[0];
     const woods = BUILT.spawns.enemies.filter((e) => named(3).includes(e.groupId)).map((e) => e.id);
     expect(woods.length).toBe(7);
     // (an id of the woods among his dead: not possible on edition 2, and forgotten all the same)

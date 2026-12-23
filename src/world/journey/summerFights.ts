@@ -11,14 +11,14 @@ import { feet, fightGround } from './leg2';
 
 /** The switch of the summer maze outside the walls. It stands here because the village asks it too. THE MAZE SWITCHES IT ON: until there is
  *  one it stays off, so `keepersOn` is false and nothing of `SUMMER_KEEPERS` is built */
-export const SUMMER_WOOD_ON = { on: false };
+export const SUMMER_WOOD_ON = { on: true };
 
 /** THE GATE KEEPERS (the user, 2026-12-23: "One of the camps on the right should have a lieutenant bandit, this combined with the blue knight
  *  are the 'gate keepers' for the village gate" and "just move the 9th shrine inside the village gate"). ONE SWITCH, `on`: the lieutenant, the
  *  knight, the deeper clearing of the find, the barred main gate, the shrine behind it and the ink cache. Off: the level as it was.
  *  Read it through `keepersOn`: nothing of it stands without the maze (`SUMMER_WOOD_ON`). */
 export const SUMMER_KEEPERS = {
-  on: false as boolean,
+  on: true as boolean,
   /** in the second wood camp, whom he leads (their group). 2041, the bandit whose place he takes, is RETIRED: never used again */
   lieutenant: { id: 2054, camp: 'wood camp 2', takesThePlaceOf: 2041, at: [-41.6, 50.4],
     /** HIS BORDER (`EnemySpawn.letGo`, his men the same): farther than `post` from his post and the player more than `gap` from him, and all three go
@@ -197,11 +197,10 @@ export function townRoster(level: Level, height: (x: number, z: number) => numbe
       c.activateZones = [box3(x0, r3(y - 0.5), z0, x1, r3(y + 3), z1)];
     }
     if (s.id !== undefined) {
-      // (it lies in another compartment now, behind the bar: a run saved at the old one resumes at the shrine before it on the route)
+      // (it lies in another compartment now, behind gate 23: a run saved at the old Hamlet shrine (id 8) had already beaten fort 1,
+      //  so it resumes at the Bandit King's exit (id 91, journey/bossExits.ts) in the same compartment, as Waystation 13 -> 92)
       if (level.checkpoints.some((q) => q.id === s.id)) throw new Error(`shrine ${s.id}: the id is taken`);
-      const before = level.checkpoints.slice(0, level.checkpoints.indexOf(c)).filter((q) => q.shrine).pop();
-      if (!before) throw new Error(`no shrine before '${s.was}' for its old runs`);
-      (level.retiredShrines ??= []).push({ id: c.id, to: before.id });
+      (level.retiredShrines ??= []).push({ id: c.id, to: 91 });
       c.id = s.id;
     }
     Object.assign(stood, { pos: on(x + 1.2, z), yaw });
