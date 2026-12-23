@@ -170,7 +170,7 @@ function simOf(level: Level) {
   return { sim, p, ev, airSpins, refused };
 }
 
-/** the tries that press Phase, by where they start: 9 m and more from the shelf (a step has room), or nearer. `rock`: no step made, and refused for the rock in front of him */
+/** the tries that press Phase, by where they start: 9 m and more to the rock before the shelf (a step has room), or nearer. `rock`: no step made, and refused for the rock in front of him */
 interface Presses { tries: number; stepped: number; got: number; rock: number }
 interface Tries { tries: number; got: number; feet: string[]; highest: number; fired: number; twice: number; refused: Record<string, number>; phased: number; spins: number; starts: At[]; room: number; far: Presses; near: Presses; named: boolean; unplaced: number; upper: number }
 /** (e) aimed leaps at a shelf from the places in front of it, all of them under `UNDER`. `upper`: how many ended in the upper valley */
@@ -229,17 +229,22 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     if (best.every((o) => Math.hypot(o.x - q.x, o.z - q.z) > 2) && usable(q)) best.push(q);
   }
   starts.push(...best);
-  // … and, where no take-off is named, ten more 12 m and more off: right at the foot of the rock a Phase step ends in it at once, from here it carries him
-  const off = (q: At) => Math.hypot(Math.max(W.x0 - q.x, 0, q.x - W.x1), Math.max(W.z0 - q.z, 0, q.z - W.z1));
-  if (!NAMED) {
-    let more = 0;
-    for (const { q } of costs) {
-      if (more === 10) break;
-      if (off(q) >= 12 && starts.every((o) => Math.hypot(o.x - q.x, o.z - q.z) > 4) && usable(q)) starts.push(q), more++;
-    }
+  // … and ten more with 9 m and more to the rock: right at the foot of the rock a Phase step ends in it at once, from here it carries him
+  /** THE ROOM A STEP HAS from here: metres toward the nearest point of the shelf until the ground stands 2.5 m over him. Not the distance to the shelf: before the
+   *  fourth the rock juts out up to 8 m in front of it, and of 1,125 tries from "9 m and more" only 329 could step (2026-12-23) */
+  const off = (q: At): number => {
+    const [tx, tz] = [Math.min(Math.max(q.x, W.x0), W.x1), Math.min(Math.max(q.z, W.z0), W.z1)];
+    const d = Math.hypot(tx - q.x, tz - q.z);
+    for (let u = 0.5; u < d; u += 0.25) if (hf.height(q.x + ((tx - q.x) * u) / d, q.z + ((tz - q.z) * u) / d) > q.y + 2.5) return u;
+    return d;
+  };
+  let more = 0;
+  for (const { q } of costs) {
+    if (more === 10) break;
+    if (off(q) >= 9 && starts.every((o) => Math.hypot(o.x - q.x, o.z - q.z) > 4) && usable(q)) starts.push(q), more++;
   }
 
-  // THE TAKE-OFFS WITH ROOM FOR A STEP, 9 m and more from the shelf: nearer than that he is at the foot of the rock when he presses, and the game refuses a step into
+  // THE TAKE-OFFS WITH ROOM FOR A STEP, 9 m and more to the rock: nearer than that he is at the foot of the rock when he presses, and the game refuses a step into
   // rock (2026-12-23: the most of all refusals). There Phase cannot help him; three in four of the tries that press it start out here, the fourth at the foot: a player does stand there and press everything
   const room = starts.filter((q) => off(q) >= 9);
   const close = starts.filter((q) => off(q) < 9);
@@ -412,7 +417,7 @@ describe('the broken shelves', () => {
       it(`seed ${seed}: e. ${shelf.name}: the real player does not get up from below`, () => {
         const { off, on } = levels(seed);
         const [before, after] = [tries(off, seed, shelf), tries(on, seed, shelf)];
-        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.fired} tries with a Phase step (${r.twice} with two; refused presses: rock ${r.refused.geometry}, in a stroke or landing ${r.refused.state}, too soon ${r.refused.cooldown}), ${r.phased} of them longer than 1.5 m, ${r.spins} spins in the air, ${r.starts.length} take-offs (${r.room} with room for a step), Phase pressed from 9 m and more: ${r.far.tries} tries, ${r.far.stepped} with a real step, ${r.far.got} up; from nearer: ${r.near.tries} tries, ${r.near.stepped} with a real step, ${r.near.rock} refused for rock, ${r.near.got} up; ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
+        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.fired} tries with a Phase step (${r.twice} with two; refused presses: rock ${r.refused.geometry}, in a stroke or landing ${r.refused.state}, too soon ${r.refused.cooldown}), ${r.phased} of them longer than 1.5 m, ${r.spins} spins in the air, ${r.starts.length} take-offs (${r.room} with room for a step), Phase pressed with 9 m and more to the rock: ${r.far.tries} tries, ${r.far.stepped} with a real step, ${r.far.got} up; from nearer: ${r.near.tries} tries, ${r.near.stepped} with a real step, ${r.near.rock} refused for rock, ${r.near.got} up; ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
         console.log(`SHELF seed ${seed} e: ${shelf.name}: before: ${line(before)}; after: ${line(after)}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: the take-offs before: ${before.starts.map(show).join(' ')}; after: ${after.starts.map(show).join(' ')}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: how he got up before: ${before.feet.slice(0, 5).join(' | ') || 'he did not'}`);
