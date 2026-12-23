@@ -1,0 +1,136 @@
+// THE BANK OUTSIDE THE PALACE's EAST WALLS AND THE BROOK BESIDE IT (`palaceBank.ts`), by the mechanics lead's conditions: only their own vertices, the bank only
+// lower and the brook's bed only higher; the rock that closes the ward stays; no wall's foot bare; nothing to stand on over 69 beside the yard's walls; the brook
+// nowhere deeper than 0.8 m along the bank and nowhere dry; nobody of the garrison moves or loses his ground; and the real player, let fall all over it, comes to
+// rest: no lip or groove holds him. Seeds 1 and 2; the long form 1 to 3.
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT, type Level } from '../core/contract';
+import { emptyInput } from '../core/input';
+import { PhysicsWorld } from '../core/physics';
+import { Sim } from '../core/sim';
+import { Heightfield } from '../core/terrain';
+import { createPlayer } from '../mechanics/player';
+import { buildJourney } from './ascent/journey';
+import { longForm } from './journey/mode';
+import { PALACE_BANK as B, PALACE_BANK_OF, PALACE_BANK_ON, PALACE_BROOK as W, PALACE_BROOK_ON } from './palaceBank';
+
+const built = (seed: number, bank: boolean, brook: boolean): Level => {
+  try {
+    [PALACE_BANK_ON.on, PALACE_BROOK_ON.on] = [bank, brook];
+    return buildJourney(seed);
+  } finally {
+    PALACE_BANK_ON.on = PALACE_BROOK_ON.on = true;
+  }
+};
+
+describe("the bank outside the palace's east walls, and the brook beside it", () => {
+  for (const seed of longForm() ? [1, 2, 3] : [1, 2])
+    it(`seed ${seed}`, () => {
+      const off = built(seed, false, false), on = built(seed, true, true);
+      const rec = PALACE_BANK_OF.get(on)!;
+      expect(PALACE_BANK_OF.get(off)).toBeUndefined();
+      const bad: string[] = [];
+      const note = (s: string) => bad.length < 40 && bad.push(s);
+      const [a, t] = [off.terrain, on.terrain];
+      const X = (i: number) => t.originX + (i % t.cols) * t.cellSize, Z = (i: number) => t.originZ + Math.floor(i / t.cols) * t.cellSize;
+      const [bank, brook] = [new Set(rec.bank), new Set(rec.brook)];
+      let [down, up] = [0, 0];
+      t.heights.forEach((h, i) => {
+        const d = h - a.heights[i];
+        if (d === 0) return;
+        if (bank.has(i)) { down = Math.max(down, -d); if (d > 0 || Math.abs(h - B.y) > 1e-6 || a.heights[i] > B.rock) note(`the bank at (${X(i)}, ${Z(i)}): ${a.heights[i].toFixed(2)} to ${h.toFixed(2)}`); }
+        else if (brook.has(i)) { up = Math.max(up, d); if (d < 0) note(`the brook's bed went down at (${X(i)}, ${Z(i)})`); }
+        else note(`(${X(i)}, ${Z(i)}) changed by ${d.toFixed(2)}`);
+      });
+      const [h0, h1] = [new Heightfield(a), new Heightfield(t)];
+      const W1 = new PhysicsWorld(on), W0 = new PhysicsWorld(off);
+
+      // NOTHING OVER 69 TO STAND ON beside the yard's walls, from the low wall to the brook, but the rock in the north
+      const free = (x: number, z: number) => !on.solids.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && s.box.max.y > h1.height(x, z) + 0.3);
+      let high = 0, steepest = 0;
+      for (let x = 60; x <= 73; x += 0.25) for (let z = B.z0; z <= B.z1 - 2; z += 0.25) {
+        const y = h1.height(x, z);
+        if (y > 80 || !free(x, z)) continue;
+        if (h1.slopeDeg(x, z) < 50.74) high = Math.max(high, y);
+        if (Math.abs(y - h0.height(x, z)) > 0.005) steepest = Math.max(steepest, h1.slopeDeg(x, z));
+      }
+      if (high > 69) note(`he stands at ${high.toFixed(2)}`);
+      if (steepest > 45) note(`a new slope of ${steepest.toFixed(0)} degrees`);
+
+      // NO WALL's FOOT BARE: under every solid that stands on changed ground the ground still covers what it covered
+      let feet = 0;
+      for (const s of on.solids) {
+        const { min: p, max: q } = s.box;
+        if (q.x < 58 || p.x > 84 || q.z < B.z0 - 2 || p.z > B.z1 + 2) continue;
+        let [touched, least] = [false, Infinity];
+        for (let x = p.x; x <= q.x + 1e-6; x += Math.max(0.1, (q.x - p.x) / 12)) for (let z = p.z; z <= q.z + 1e-6; z += Math.max(0.1, (q.z - p.z) / 40)) {
+          if (h1.height(x, z) < h0.height(x, z) - 0.005) touched = true;
+          least = Math.min(least, h1.height(x, z));
+        }
+        const before = off.solids.find((o) => o.id === s.id);
+        let was = Infinity;
+        if (before) for (let x = before.box.min.x; x <= before.box.max.x + 1e-6; x += Math.max(0.1, (before.box.max.x - before.box.min.x) / 12)) for (let z = before.box.min.z; z <= before.box.max.z + 1e-6; z += Math.max(0.1, (before.box.max.z - before.box.min.z) / 40)) was = Math.min(was, h0.height(x, z));
+        if (!touched) continue;
+        feet++;
+        if (p.y > least + 0.005 && before && before.box.min.y <= was + 0.005) note(`${s.tag ?? s.material} ${s.id}: its foot at ${p.y.toFixed(2)} stands over the ground, ${least.toFixed(2)}`);
+      }
+
+      // THE BROOK: along the bank nowhere deeper than 0.8 m, and wet wherever it was wet
+      let [deepest, was, wet] = [0, 0, 0];
+      for (let x = W.x0; x <= W.x1; x += 0.25) for (let z = W.z0 + 2; z <= W.z1 - 2; z += 0.25) {
+        const r = W1.waterAt(x, z), o = W0.waterAt(x, z);
+        if (!o) continue;
+        if (!r) { note(`dry at (${x}, ${z})`); continue; }
+        wet++;
+        deepest = Math.max(deepest, r.surfaceY - h1.height(x, z));
+        was = Math.max(was, o.surfaceY - h0.height(x, z));
+      }
+      expect(wet, 'samples in the brook').toBeGreaterThan(200);
+      if (deepest > 0.8) note(`the brook is ${deepest.toFixed(2)} m deep`);
+
+      // THE GARRISON: the same men at the same places, but for their feet following the ground; plants on the ground
+      const man = (l: Level) => l.spawns.enemies.map((e) => `${e.id} ${e.kind} ${e.pos.x.toFixed(2)} ${e.pos.z.toFixed(2)}`).join('|');
+      if (man(on) !== man(off)) note('a man of the garrison moved');
+      for (const id of [3048, 3049]) {
+        const e = on.spawns.enemies.find((q) => q.id === id);
+        if (!e) note(`no ${id}`);
+        else if (Math.abs(W1.groundHeight(e.pos.x, e.pos.z, e.pos.y + 1).y - e.pos.y) > 0.1) note(`${id} stands ${(e.pos.y - W1.groundHeight(e.pos.x, e.pos.z, e.pos.y + 1).y).toFixed(2)} off the ground`);
+      }
+      const at = new Map(on.decor.map((d) => [d.id, d]));
+      let plants = 0;
+      for (const d of off.decor) {
+        const n = at.get(d.id);
+        if (!n || Math.abs(h1.height(d.pos.x, d.pos.z) - h0.height(d.pos.x, d.pos.z)) < 0.005) continue;
+        plants++;
+        if (Math.abs((n.pos.y - h1.height(n.pos.x, n.pos.z)) - (d.pos.y - h0.height(d.pos.x, d.pos.z))) > 0.12) note(`a ${d.kind} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) is off the ground`);
+      }
+
+      // THE REAL PLAYER, let fall all over it and at the walls' feet: on his feet for a third of a second within 4 s
+      const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } });
+      const p = createPlayer({ spawn: { x: 66, y: 72, z: 800 }, yaw: 0 });
+      sim.add(p);
+      let [falls, back] = [0, 0];
+      for (let x = 60.5; x <= 82; x += 1) for (let z = B.z0 + 0.5; z <= B.z1; z += 1.5) {
+        if (h1.height(x, z) > 71 || !free(x, z)) continue;
+        p.respawn({ x, y: h1.height(x, z) + 1.4, z }, sim.context(emptyInput(), FIXED_DT));
+        falls++;
+        let [still, k] = [0, 0];
+        for (; k < 240 && still < 20; k++) { sim.step(emptyInput(), FIXED_DT); still = p.body.grounded || p.body.mode === 'swim' ? still + 1 : 0; }
+        if (still < 20) note(`let fall at (${x}, ${z}) he does not come to rest: (${p.pos.x.toFixed(2)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(2)}) ${p.body.mode}`);
+        else if (Math.hypot(p.pos.x - x, p.pos.z - z) > 8) back++;
+      }
+      console.log(`PALACE BANK seed ${seed}: ${rec.bank.length} vertices down by up to ${down.toFixed(2)} m, ${rec.brook.length} of the brook's bed up by up to ${up.toFixed(2)} m; the highest he stands beside the walls ${high.toFixed(2)}, the steepest new ground ${steepest.toFixed(0)} degrees; the brook ${was.toFixed(2)} m deep before, ${deepest.toFixed(2)} now; ${feet} solids on the lowered ground: ${rec.structures.join(', ') || 'none when it was cut'}; gone: solids ${rec.removed.solids.join(' ') || 'none'}, plants ${rec.removed.decor}, ${rec.seated} seated (${plants} compared); ${falls} falls, ${back} of them set down elsewhere`);
+      expect(rec.bank.length).toBeGreaterThan(100);
+      expect(rec.brook.length).toBeGreaterThan(20);
+      expect(falls).toBeGreaterThan(500);
+      expect(back, 'set down elsewhere').toBeLessThan(falls / 10);
+      expect(bad).toEqual([]);
+    }, 900_000);
+
+  it('each switch alone, seed 1: the bank without the brook, the brook without the bank', () => {
+    const [one, two] = [PALACE_BANK_OF.get(built(1, true, false))!, PALACE_BANK_OF.get(built(1, false, true))!];
+    expect(one.bank.length).toBeGreaterThan(100);
+    expect(one.brook).toEqual([]);
+    expect(two.brook.length).toBeGreaterThan(20);
+    expect(two.bank).toEqual([]);
+  }, 300_000);
+});
