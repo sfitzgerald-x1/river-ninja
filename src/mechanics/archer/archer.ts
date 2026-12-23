@@ -54,7 +54,34 @@ const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush && !isH
 /** Snapshot `level`'s authored ambush triggers (idempotent: a second call keeps the first snapshot). */
 export function rememberAuthoredZones(level: Level): void {
   if (!AUTHORED_TRIGGERS.has(level)) AUTHORED_TRIGGERS.set(level, triggersOf(level));
+  if (!AUTHORED_GROUNDS.has(level)) AUTHORED_GROUNDS.set(level, groundsOf(level));
 }
+
+/**
+ * ANOTHER GROUP's GROUND (the lead's rule for the 40 m bow: "an archer's field ends at her own group's ground"): beyond the 30 m she
+ * always had she begins no draw at a player who stands on it, unless he has hit her: a man busy with that group's fight gets no second
+ * warning from an archer who is no part of it, and one who throws at her from there gets his answer. The ground: ARCHER_AI.otherGround.r
+ * round each post and patrol point of that group, and its ambush triggers. Authored, like the no-draw zones: a reload does not change it.
+ */
+interface Ground {
+  groupId: number;
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+}
+const groundsOf = (L: Level): Ground[] => {
+  const R0 = ARCHER_AI.otherGround.r;
+  return L.spawns.enemies.flatMap((e) => [
+    ...[e.pos, ...(e.patrol ?? [])].map((p) => ({ groupId: e.groupId, x: p.x, y: p.y, z: p.z, r: R0 })),
+    ...(e.ambush && !isHunter(L, e) ? [{ groupId: e.groupId, ...e.ambush.at, r: Math.max(R0, e.ambush.radius) }] : []),
+  ]);
+};
+const AUTHORED_GROUNDS = new WeakMap<Level, readonly Ground[]>();
+/** Every other group's ground, for an archer of `groupId`. */
+export const otherGrounds = (L: Level, groupId: number): readonly Ground[] => (AUTHORED_GROUNDS.get(L) ?? groundsOf(L)).filter((g) => g.groupId !== groupId);
+export const onGround = (list: readonly Ground[], p: { x: number; y: number; z: number }): boolean =>
+  list.some((g) => Math.abs(p.y - g.y) <= ARCHER_AI.otherGround.dy && Math.hypot(p.x - g.x, p.z - g.z) <= g.r);
 
 /** A hunt's ground: its closed XZ polygon (edges and vertices inside) and its bounding box (an O(1) reject first). */
 interface HuntGround {
@@ -269,6 +296,7 @@ export const ARCHER_AI = {
    *  this ground only from an archer posted INSIDE its leash box (XZ): its trigger covers its whole court, far past its walls,
    *  and the leash keeps its fight there, so an archer posted over another court is not held by it. THE ANSWER: a zone-standing player who has damaged
    *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
+  otherGround: { beyond: 30, r: 10, dy: 6 }, // (see onGround: farther than `beyond` m, bow to chest, no draw at a player on another group's ground who has not hit her)
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
@@ -594,6 +622,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  credit (hits by the player within answerFor s, each good for one draw at him in a zone) */
   private zones: { shrines: { x: number; y: number; z: number }[]; ambush: { x: number; y: number; z: number; r: number }[]; hunts: HuntGround[] } | null = null;
   private answerHits: number[] = [];
+  /** Every other group's ground (built once), and whether he has hit her with something thrown since she last lost him. */
+  private grounds: readonly Ground[] | null = null;
+  private thrownAt = false;
   private drawIsAnswer = false;
   /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
   private engageSeen = 0;
@@ -1089,6 +1120,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
   }
   private becomeSearching(ctx: SimContext): void {
+    this.thrownAt = false;
     this.distractUntil = -Infinity;
     this.abortShot('lost');
     this.fleeing = false;
@@ -1105,6 +1137,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.returnStallT = 0;
   }
   private becomeUnaware(ctx: SimContext): void {
+    this.thrownAt = false;
     this.releaseSquad();
     this.meter = 0;
     this.stim = null;
@@ -1207,6 +1240,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // THROWN AT from farther off: she turns to the place it was let go from, not to where it struck her (she looked at her own feet, and a
     // bow of 40 m answered nobody). She learns that place, not where he is now; a hit that carries none is as it always was.
     const from = p && p.id === hit.attackerId ? (hit as MechanicsHitInfo).thrownFrom : undefined;
+    if (from && r.damage > 0) this.thrownAt = true; // (he may be answered at any range now, until she loses him)
     const thrown = from && { x: from.x, y: from.y - (chestOf(p!).y - p!.pos.y), z: from.z }; // (it leaves his chest: his feet were below)
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : (thrown ?? { x: hit.pos.x, y: this.pos.y, z: hit.pos.z }));
     return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' || this.react === 'launched' };
@@ -2014,11 +2048,17 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return true;
   }
 
+  /** Farther off than she ever shot before the 40 m bow, and he stands on another group's ground without having hit her. */
+  private notHerFight(ctx: SimContext, range: number): boolean {
+    if (range <= ARCHER_AI.otherGround.beyond || this.thrownAt || !ctx.player) return false;
+    return onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos);
+  }
+
   /** The draw's own last checks (pure): no arrow or jab of its own pending, its landing window free in the squad's
    *  shot book and among its landings. The same function admits a fort-volley bid and a draw (tryDraw). */
   private drawAdmits(ctx: SimContext, bow: Vec3, chest: Vec3): boolean {
     if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
-    if (!this.zoneAllows(ctx, false)) {
+    if (!this.zoneAllows(ctx, false) || this.notHerFight(ctx, dist3(bow, chest))) {
       this.zoneStats.refused++;
       return false;
     }
