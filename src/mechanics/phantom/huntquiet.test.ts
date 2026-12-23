@@ -114,13 +114,14 @@ describe('QUIET PLACES OF A HUNT', () => {
 
   // (the Mechanics Lead) No exact edge: a strike he was warned of outside, landing outside, may still reach him one step in. Were every cut
   // to miss in there, none would; were the rule off, some would have opened or landed with him inside.
-  it('a3. he steps in under an open strike, 12 moments: a cut reaches him in there only if its warning opened with him outside and it lands outside', () => {
+  it('a3. he steps in under an open strike, 12 moments, 5 cm, 20 cm and 60 cm deep: a cut reaches him in there only if its warning opened with him outside and it lands outside', () => {
     endless();
-    let reached = 0, stepped = 0;
-    for (let k = 0; k < 12; k++) {
+    let stepped = 0;
+    const reached = [0, 0, 0], DEEP = [0.05, 0.2, 0.6];
+    for (const [d, deep] of DEEP.entries()) for (let k = 0; k < 12; k++) {
       let told = NaN;
       const wait = 0.3 + k * 0.04; // (after the warning: in its tell or its leap, 0.8 s in all)
-      const plan = (t: number): Where => (Number.isNaN(told) || t < told + wait ? come(t, -10.4) : { pos: at(0, 0, Math.min(-9.4, -10.4 + 8 * (t - told - wait))) });
+      const plan = (t: number): Where => (Number.isNaN(told) || t < told + wait ? come(t, -10.2) : { pos: at(0, 0, Math.min(-10 + deep, -10.2 + 8 * (t - told - wait))) });
       const r = hunted({
         quiet: PLACE, posts: TWO, plan, seconds: 14, activation: k % 2 === 0,
         each: (w) => void (Number.isNaN(told) && w.sim.time > 2.1 && w.hunters.some((h: B) => h.huntTelling()) && (told = w.sim.time)),
@@ -130,15 +131,15 @@ describe('QUIET PLACES OF A HUNT', () => {
         const t = e.step / 60;
         if (Number.isNaN(told) || t < told + wait + 0.1) continue; // (he was still outside)
         const tell = r.tells.filter((q) => q.by === e.p.attackerId && q.t <= t + 0.02).pop(), cut = r.cuts.filter((q) => q.by === e.p.attackerId && q.t <= t + 0.02).pop();
-        reached++;
+        reached[d]++;
         expect(tell!.heIn).toBe(false);
         expect(within(cut!.pos)).toBe(false);
       }
       expect(r.tells.filter((e) => e.heIn).length).toBe(0);
     }
-    console.log(`[quiet] a3: he stepped in under ${stepped} of 12 open strikes; ${reached} cuts reached him inside`);
-    expect(stepped).toBe(12);
-    expect(reached).toBeGreaterThan(0);
+    console.log(`[quiet] a3: he stepped in under ${stepped} of 36 open strikes; cuts that reached him inside, by depth ${DEEP.join(' / ')} m: ${reached.join(' / ')}`);
+    expect(stepped).toBe(36);
+    expect(reached[0] + reached[1] + reached[2]).toBeGreaterThan(0);
   }, T);
 
   // Without the rule: they come, strike and stand there for him, and some lose far more than one hit's worth.
@@ -265,7 +266,8 @@ describe('QUIET PLACES OF A HUNT', () => {
   // Without the rule: his blows go on landing through its wake cue, on every step; healed or reset it would come back with 36; were the hit
   // from inside kept, with 20.
   it('f. hurt outside, then from inside: one hit more and no further; it comes back with the wound from outside alone', () => {
-    // (0.2 s: struck from just outside; in at 0.4 s, struck on every step from 0.5 s until he goes out again at 4 s)
+    // (0.2 s: struck from just outside; in at 0.4 s and struck from that very step on, for on the next one a hunter that was coming is called
+    //  off and gone; until he goes out again at 4 s)
     const z = (t: number) => (t < 0.35 ? -10.5 : t < 4 ? Math.min(-6, -10.5 + 8 * (t - 0.35)) : Math.max(-14, -6 - 8 * (t - 4)));
     const drops: number[] = [];
     let back = NaN;
@@ -273,7 +275,7 @@ describe('QUIET PLACES OF A HUNT', () => {
       quiet: PLACE, posts: [at(0, 0, -22)], plan: (t) => ({ pos: at(0, 0, z(t)) }), seconds: 16,
       act: (c, w, pl) => {
         const h = w.hunters[0], hp = h.hp();
-        if (Math.round(c.time * 60) === 12 || (c.time >= 0.5 && within(pl.pos))) strike(c, pl, h);
+        if (Math.round(c.time * 60) === 12 || (c.time > 0.3 && within(pl.pos))) strike(c, pl, h);
         if (h.hp() < hp) drops.push(c.time);
       },
       each: (w) => void (Number.isNaN(back) && w.sim.time > 4 && w.hunters[0].huntTelling() && (back = w.hunters[0].hp())),
