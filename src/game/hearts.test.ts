@@ -70,8 +70,8 @@ const game = (give: { killsGive: boolean; bossesGive: boolean }, save: Parameter
 const KILLS = { killsGive: true, bossesGive: false }, BOSSES = { killsGive: false, bossesGive: true }, NOTHING = { killsGive: false, bossesGive: false };
 
 describe('what gives hearts: the two switches', () => {
-  it('kills give none any more (the user, 2026-12-23); the bosses wait for his answer', () => {
-    expect([KILLS_GIVE_HEARTS, BOSSES_GIVE_HEARTS]).toEqual([false, false]);
+  it('kills give them until the wells are in, bosses none (the user, 2026-12-23)', () => {
+    expect([KILLS_GIVE_HEARTS, BOSSES_GIVE_HEARTS]).toEqual([true, false]);
   });
 
   it('nothing gives any: four, whatever he kills and beats, and no next one for the HUD to count toward', () => {

@@ -1,6 +1,7 @@
 // How many hearts the player has at most, and when he gains one. Owned by the captain. Pure state; the game wires it to the events.
 //
-// He starts with four. What gives him more is set by the two switches below (user, 2026-12-23: the hearts for kills go):
+// He starts with four. What gives him more is set by the two switches below (user, 2026-12-23: the hearts for kills go,
+// but "only once the wells are in"):
 //   - KILLS (2026-12-20: "When you kill 10 enemies you get another … up to 3 additional"): counted on the run's UNIQUE kills,
 //     RunTracker's counted spawn ids, so a respawned escort killed again adds nothing. It is NOT RunTracker's `kills`, a score total.
 //     The thresholds live in shared tuning (`PLAYER.hearts`, the Mechanics Lead's); this module only applies them.
@@ -10,9 +11,9 @@
 import type { GameEvents } from '../core/contract';
 import type { RunSave } from './runSave';
 
-/** Do kills give hearts, and does the HUD count toward the next one (`maxHealthUp.nextAt`)? */
-export const KILLS_GIVE_HEARTS = false;
-/** Does each beaten mini-boss give one? */
+/** Do kills give hearts, and does the HUD count toward the next one (`maxHealthUp.nextAt`)? False goes in together with the first wells. */
+export const KILLS_GIVE_HEARTS = true;
+/** Does each beaten mini-boss give one? (Not chosen by the user.) */
 export const BOSSES_GIVE_HEARTS = false;
 /** Never more than this, whatever they come from. */
 export const HEARTS_MAX = 8;
