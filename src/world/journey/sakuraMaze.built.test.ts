@@ -156,7 +156,7 @@ for (const seed of SEEDS)
         for (let x = 12; x < 76; x++) for (let z = -212; z < -60; z++) { const m = away(x, z); if (m > 1 && m <= W.reach && front(x, z) && slope(x, z) < 46 && h(x, z) < 14.5) over(h(x, z), m, `ground (${x}, ${z})`); }
         for (const s of level.solids) if (!s.slideTop && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) {
           const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], m = away(x, z) - Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
-          if (s.tag === 'camp-watch-roof' && key === W.roofShort.key) continue; // (by name: the row on the tower's roof)
+          if (s.tag === 'camp-watch-roof' && key in W.roofShort) continue; // (by name: the row on the tower's roof)
           if (m <= W.reach && front(x, z) && z < -60 && z > -212 && s.box.max.y < 22) over(s.box.max.y, m, `${s.tag} ${s.id} (${x.toFixed(0)}, ${z.toFixed(0)})`);
         }
       }
@@ -268,8 +268,8 @@ for (const seed of SEEDS)
         if (m > W.reach) continue;
         const spare = top - W.over + W.farther - f.max.y;
         text.push(`${key} ${m.toFixed(1)} m off, ${spare.toFixed(2)} m to spare`);
-        // (one run by name: the leaps from the roof at it are tried in sakuraTower.test.ts)
-        expect(spare, key).toBeGreaterThanOrEqual(key === W.roofShort.key ? -W.roofShort.by : 0);
+        // (three runs by name: the leaps from the roof at them are tried in sakuraTower.test.ts)
+        expect(spare, key).toBeGreaterThanOrEqual(-(W.roofShort[key] ?? 0));
       }
       console.log(`WATCH seed ${seed}: the wall over the tower: ${text.join('; ') || 'no run within its reach'}`);
     });

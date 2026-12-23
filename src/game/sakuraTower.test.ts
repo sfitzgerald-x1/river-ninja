@@ -319,8 +319,9 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(least, worst).toBeGreaterThanOrEqual(1);
   }, 1_800_000);
 
-  // THE EXCEPTION BY NAME (`KING_WALL.roofShort`; the Mechanics Lead 61c2228a): the wall's last 26 m, 16.25 high beside the high shelf, are up to 1.45 m short of the 8.2 m rule from this roof.
-  // It holds on this row: he arrives 4 m under its top at the least, nobody gets over, half the tries have Phase and its steps in the air are counted, and a lowered wall lets him over
+  // THE EXCEPTION BY NAME (`KING_WALL.roofShort`; the Mechanics Lead 61c2228a, 9f8cb650): the wall's last 26 m, 16.25 high, and the two runs before them, 17.5, may be no higher beside the high shelf
+  // and are up to 1.45 m short of the 8.2 m rule from this roof. It holds on this row: he arrives 4 m under the lowest of these tops at the least, nobody gets over, half the tries have Phase and its
+  // steps in the air are counted, and the same three made lower let him over
   it('nor over the King’s wall or the toll gate: off the roof to the west, with everything he has; and over a wall made lower he does get', () => {
     const TRIES = 660, PHASE = ['Phase', 'Phase and everything'], REST = ['double jump', 'double jump and dash', 'dash, then double jump', 'wall kicks', 'wall kicks and dash', 'spin', 'drop attack'];
     /** `tries` at the wall as `on` has it: how high he still is within 2.5 m of its face, how far west he gets, and how many are over */

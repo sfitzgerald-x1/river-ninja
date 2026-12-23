@@ -1,6 +1,6 @@
-// THE KING'S WALL AT THE MEADOW (runs `meadow` and `meadow-step`, beside the high shelf that leads past the Bandit King, its lowest edge at y 21): does the real player get to that top at all, from
-// any place on the maze's side? And let go on it with every move left, how high do his feet come? The Mechanics Lead (f9586a2a): 3 m under the shelf's edge at the least; this row sets the two runs'
-// height. Each with a control that shows a way. SEEDS=1,2,… for more grounds.
+// THE KING'S WALL AT THE MEADOW (runs `meadow` and `meadow-step`, beside the high shelf that leads past the Bandit King, its lowest edge at y 21): the real player does not get to that top at all, from
+// any place on the maze's side; and let go on it, he does not get onto the shelf. (Here the top sheds him before he can jump. How high he comes from a touch in flight, with every move left, is
+// World Terrain's row, and it sets the height: 3.8 m under the edge at a top of 17.5.) Each with a control that shows a way. SEEDS=1,2,… for more grounds.
 import { describe, expect, it } from 'vitest';
 import type { Action, Actor, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -130,7 +130,6 @@ describe.each(SEEDS)('the King’s wall at the meadow, seed %i', (seed) => {
     const r = from(0, 40);
     console.log(`WALLTOP seed ${seed}, let go on its top: ${r.tries} tries, on the shelf ${r.on}; feet at most at y ${r.high.toFixed(2)}; ${Number.isFinite(r.near) ? `over y 19 never nearer to its edge than ${r.near.toFixed(1)} m: ${r.how}` : 'never over y 19'}`);
     expect(r.tries).toBeGreaterThan(1000);
-    const EDGE_Y = 21, rise = r.high - top;
     // (what the wall's own rule asks of the two runs: 8.2 m over every place to stand before them, 3 m less from beyond 26 m; and over the watchtower's roof, told apart)
     const need = { y: -Infinity, why: '' }, roof = { y: -Infinity, why: '' };
     for (const { key, run: [a, b, c, d] } of RUNS) {
@@ -143,9 +142,10 @@ describe.each(SEEDS)('the King’s wall at the meadow, seed %i', (seed) => {
         if (front(x, z) && z < -60 && z > -130) ask(q.tag === 'camp-watch-roof' ? roof : need, q.box.max.y, m, `${q.tag} ${q.id} (${x.toFixed(0)}, ${z.toFixed(0)})`);
       }
     }
-    console.log(`WALLTOP seed ${seed}, the height: he rises ${rise.toFixed(2)} m at most over a touched top, so 3 m under the edge asks for a top of ${(EDGE_Y - 3 - rise).toFixed(2)} or lower; the rule asks for ${need.y.toFixed(2)} or higher (${need.why}); from the roof ${roof.y.toFixed(2)} (${roof.why})`);
+    console.log(`WALLTOP seed ${seed}: the rule asks these two for a top of ${need.y.toFixed(2)} (${need.why}); from the watchtower's roof, the exception by name, ${roof.y.toFixed(2)} (${roof.why}); they stand at ${top}`);
+    expect(need.y, need.why).toBeLessThanOrEqual(top + 0.05);
+    expect(roof.y - top).toBeLessThanOrEqual(W.roofShort.meadow);
     expect(r.on, r.how).toBe(0);
-    expect(r.high, r.how).toBeLessThanOrEqual(EDGE_Y - 3);
     let gets = 0;
     const said: string[] = [];
     for (const lift of [3, 6, 9, 12]) { const c = from(lift, 8); said.push(`${lift} m higher: ${c.on} of ${c.tries}`); if (c.on) { gets = lift; break; } }

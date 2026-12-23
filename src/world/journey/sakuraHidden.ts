@@ -96,18 +96,20 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   const fits = (x: number, z: number, r: number) => x > W.x0 && x < W.x1 && z > W.z0 && z < W.z1 && h(x, z) < W.foot && g.slope(x, z) < W.slope && !steep(x, z, r + 0.6) && !steep(x, z, r + W.bark)
     && wayD(way, x, z) - r > W.path && ringD(x, z) - r > W.ring && g.edge(x, z) - r > W.trail && g.watch(x, z) - r > W.bark && g.wall(x, z) - r > 0.75 + W.bark && !g.hidesTower(x, z)
     && stand.every(([a, b, q]) => { const d = Math.hypot(a - x, b - z); return d > W.space && d - q - r > W.bark; });
+  /** on the rock's side of the path. Only there a tree by the path is one bare below 3.7 m, for the camera's sake: those on the camp's side carry blossom from 1.5 m up, for they are the screen */
+  const north = (x: number, z: number) => z > way.reduce((p, q) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(p[0] - x, p[1] - z) ? q : p))[1];
   const spots: [number, number, number][] = [];
   for (let x = W.x0; x < W.x1; x += 0.6) for (let z = W.z0; z < W.z1; z += 0.6) spots.push([x + rng.range(0, 0.6), z + rng.range(0, 0.6), rng.next()]);
   // (the nearest to the clearing first, so the ring closes tight; the rest as the dice fall)
   spots.sort((a, b) => (ringD(a[0], a[1]) < 2.6 ? 0 : 1) - (ringD(b[0], b[1]) < 2.6 ? 0 : 1) || a[2] - b[2]);
   for (const [x, z] of spots) {
-    const scale = rng.range(...W.scale), seed = rng.int(1, 1 << 30), trail = wayD(way, x, z) < 3 && ringD(x, z) > 2;
+    const scale = rng.range(...W.scale), seed = rng.int(1, 1 << 30), trail = wayD(way, x, z) < 3 && ringD(x, z) > 2 && north(x, z);
     if (fits(x, z, g.trunk(trail, scale, seed))) cherry(x, z, scale, trail, seed);
   }
 
   // --- the undergrowth: the two rows round the clearing, then thick everywhere between the trunks
   const plant = (x: number, z: number, scale: number, tag: 'shrub' | 'fern') => { if (stand.every(([a, b, r]) => Math.hypot(a - x, b - z) > r + 0.15)) P.decor('grass', x, z, { scale, seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag }); };
-  const grows = (x: number, z: number) => h(x, z) < W.foot + 1 && g.slope(x, z) < 45 && g.wall(x, z) > 1.2 && g.edge(x, z) > 0.6 && g.watch(x, z) > 1.6;
+  const grows = (x: number, z: number) => h(x, z) < W.foot + 1 && g.slope(x, z) < 45 && g.wall(x, z) > 1.2 && g.edge(x, z) > 0.6 && g.watch(x, z) > 0.7;
   const [cx, cz, cr] = H.clearing;
   H.hedge.rows.forEach((out, row) => {
     const r = cr + out, n = Math.round((2 * Math.PI * r) / H.hedge.step);

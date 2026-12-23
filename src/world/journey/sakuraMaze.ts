@@ -156,9 +156,10 @@ export const KING_WALL = {
     { key: 'gully', run: [32, -136, 32, -120], top: 16.2 },
     { key: 'pond', run: [32, -120, 32, -104], top: 18 },
     { key: 'pond-step', run: [28, -104, 32, -104], top: 18 },
-    // (as high as the pond's: he may stand on the watchtower's roof, y 12.3 to 12.5, 35 m off, and the rule holds from there too)
-    { key: 'meadow', run: [28, -104, 28, -84], top: 18 },
-    { key: 'meadow-step', run: [24, -84, 28, -84], top: 18 },
+    // (beside the high shelf, whose edge is at y 21, no higher than this: from a touch of the top, with every move left, his feet stay 3.8 m under the edge, World Terrain's real player; the
+    // Mechanics Lead asks for 3, 9f8cb650. For the same reason no tower stands on their corner)
+    { key: 'meadow', run: [28, -104, 28, -84], top: 17.5 },
+    { key: 'meadow-step', run: [24, -84, 28, -84], top: 17.5 },
     // (lower: it ends beside the high shelf, whose edge is at y 21, and may be no step onto it. World Terrain's real player: at 16.25 nobody in 8,200 tries; at 18 nobody in
     // 13,408 either, but he came within 1.4 m of the edge, too little beside a way past a living boss: the Mechanics Lead c0300942. From the
     // watchtower's roof the rule is up to 1.4 m short here, `roofShort`: 35 m off, and he never gets that far, sakuraTower.test.ts)
@@ -166,9 +167,9 @@ export const KING_WALL = {
   ] as { key: string; run: readonly [number, number, number, number]; top: number }[],
   /** over the gates' own masonry */
   overGate: 15.2,
-  /** the one exception to the rule, from the watchtower's roof alone: the run, and by how much at most */
-  roofShort: { key: 'cliff', by: 1.45 },
-  towers: [[12, -169.5], [32, -128], [32, -104], [28, -84]] as P2[],
+  /** the one exception to the rule, from the watchtower's roof alone (35 m off): the runs, and by how much each at most. He arrives 8 m under their tops: sakuraTower.test.ts */
+  roofShort: { cliff: 1.45, meadow: 0.3, 'meadow-step': 0.3 } as Record<string, number>,
+  towers: [[12, -169.5], [32, -128], [32, -104]] as P2[],
   tower: { side: 3.6, over: 1.8 },
   /** ground cleared of trees and rocks this far each side of it */
   clear: 4,
@@ -532,7 +533,9 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
 
   // --- the hidden path behind the watchtower camp's fire (after everything, with dice of its own: nothing above moves)
   if (SAKURA_HIDDEN_ON.on) plantHidden(P, {
-    seed: ctx.seed, slope, edge, trunk: trunkRadius, wall: wallD, watch: (x, z) => Math.min(...watch.pieces.map((q) => boxD(q.box, x, z))),
+    seed: ctx.seed, slope, edge, trunk: trunkRadius,
+    // (its towers stand out of its line)
+    wall: (x, z) => Math.min(wallD(x, z), ...KING_WALL.towers.map(([a, b]) => Math.max(Math.abs(x - a), Math.abs(z - b)) - KING_WALL.tower.side / 2 + KING_WALL.thick / 2)), watch: (x, z) => Math.min(...watch.pieces.map((q) => boxD(q.box, x, z))),
     hidesTower: (x, z) => S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view),
   });
 
