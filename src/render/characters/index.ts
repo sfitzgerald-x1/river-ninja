@@ -23,6 +23,7 @@ import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
+import { WandererLight } from './wandererLight';
 import { spectralPaint, vapor } from './paperVow';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
@@ -80,6 +81,7 @@ class ActorInk {
   readonly scarf?: Scarf;
   private readonly traces?: Traces;
   private toes?: ToeInk;
+  private readonly edge?: WandererLight;
   private pelt?: Pelt;
   hearth?: T.Vector4;
   private omen?: T.Vector3;
@@ -284,9 +286,13 @@ class ActorInk {
         mat.uniforms.hearth = hearth;
       }
     }
-    // The hanfu supplies its own face, neck, hands and slippers. The
-    // skeleton remains live, but the heavy fighter's skin would pierce it.
-    if (variant !== 'dragonEmpress') this.root.add(skin, line);
+    // The hanfu and travelling kimono include their own hands and shoes.
+    // Keep the UAL skeleton live without drawing the underlying mannequin.
+    if (variant === 'wanderer') {
+      this.coats[0].defines.WANDERER = 1;
+      this.edge = new WandererLight();
+      this.root.add(this.edge.mesh);
+    } else if (variant !== 'dragonEmpress') this.root.add(skin, line);
     this.scarf = new Scarf(
       this.wash,
       kind === 'player' || variant === 'dragonEmpress',
@@ -302,7 +308,7 @@ class ActorInk {
         m.uniforms.omen = omen;
       }
     }
-    this.traces = new Traces(brush, red);
+    this.traces = new Traces(brush, red && variant !== 'wanderer');
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
       this.toes = new ToeInk();
@@ -349,6 +355,7 @@ class ActorInk {
   private visibility(v: CharacterView, present: boolean, silk: number, dt = 0) {
     const scarf =
       silk > 0 &&
+      this.variant !== 'wanderer' &&
       this.variant !== 'hollowRonin' &&
       this.variant !== 'dragonEmpress' &&
       this.variant !== 'heavy' &&
@@ -450,6 +457,7 @@ class ActorInk {
     const scarf = this.visibility(v, present, silk, dt);
     if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
+    this.edge?.update(v, this.rig, dt, this.coverage * presence);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
@@ -510,6 +518,7 @@ class ActorInk {
     this.pelt?.geometry.dispose();
     this.scarf?.dispose();
     this.traces?.dispose();
+    this.edge?.dispose();
     this.toes?.dispose();
     this.ribbons?.geometry.dispose();
     this.ribbons?.material.dispose();
