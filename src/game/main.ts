@@ -860,7 +860,7 @@ const loop = new Loop({
       saveDue = true; // hidden shurikens: saved in this very step
       if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
     }
-    const heart = hearts.grown(run.uniqueKills + priorKills); // a mini-boss fell this step: one heart more, if they give any, …
+    const heart = hearts.grown(run.uniqueKills + priorKills, 'boss'); // a mini-boss fell this step: one heart more, if they give any, …
     if (heart) sim.events.emit('maxHealthUp', heart);
     powers.step(player, () => sim.context(si, FIXED_DT * scale)); // … then his ability + full hearts, the new one among them
     run.step(FIXED_DT * scale);

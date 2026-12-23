@@ -53,7 +53,7 @@ function boot(stored: string | null, give?: Parameters<typeof HeartTracker.of>[3
   const fell = (i: number) => {
     sim.events.emit('bossDefeated', { enemyId: 900 + i, fortId: i + 1, boss: BOSSES[i] });
     beaten.push({ fortId: i + 1, boss: BOSSES[i] });
-    const heart = hearts.grown(run.uniqueKills);
+    const heart = hearts.grown(run.uniqueKills, 'boss');
     if (heart) sim.events.emit('maxHealthUp', heart);
     powers.step(player, ctx);
   };

@@ -87,7 +87,7 @@ describe('what gives hearts: the two switches', () => {
     expect(h.grown(0)).toBeNull();
     for (let n = 1; n <= 3; n++) {
       boss.n = n;
-      expect(h.grown(20 * n)).toEqual({ maxHp: 4 + n, kills: 20 * n, nextAt: null, prevAt: 0, gained: true });
+      expect(h.grown(20 * n, 'boss')).toEqual({ maxHp: 4 + n, kills: 20 * n, nextAt: null, prevAt: 0, gained: true, source: 'boss' });
       expect([h.grown(20 * n), h.onKills(20 * n + 5)], 'said once').toEqual([null, null]);
       expect(h.sync(20 * n)).toMatchObject({ maxHp: 4 + n, gained: false });
     }

@@ -100,9 +100,9 @@ export class HeartTracker {
   private earned(kills: number): number {
     return this.killsGive ? Math.max(this.least, pipsForKills(this.cfg, kills)) : this.least;
   }
-  private says(kills: number, gained: boolean): MaxHealthUp {
+  private says(kills: number, gained: boolean, source?: MaxHealthUp['source']): MaxHealthUp {
     const on = this.killsGive, nextAt = on && this.pips < HEARTS_MAX ? nextPipAt(this.cfg, kills, this.fromKills) : null;
-    return { maxHp: this.pips, kills, nextAt, prevAt: on ? lastPipAt(this.cfg, kills) : 0, gained };
+    return { maxHp: this.pips, kills, nextAt, prevAt: on ? lastPipAt(this.cfg, kills) : 0, gained, ...(source && { source }) };
   }
 
   /** The current values for a (re)spawn, resume or restore: sets the max, heals nothing, shows no message. */
@@ -124,11 +124,11 @@ export class HeartTracker {
 
   /** THE WAY IN for a heart that does not come from kills (a mini-boss; later the wells): its count already has it. The event if he has
    *  more hearts now than last said, else null. May be asked every step. */
-  grown(kills: number): MaxHealthUp | null {
+  grown(kills: number, source?: MaxHealthUp['source']): MaxHealthUp | null {
     const now = this.total();
     if (now <= this.pips) return null;
     this.pips = now;
-    return this.says(kills, true);
+    return this.says(kills, true, source);
   }
 
   /** The save's field: what kills have given, as it is now. Always said: a run that does not would be taken for one from before the switch. */
