@@ -205,6 +205,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private seenTurn = 0;
   private lastKnownAt = -Infinity;
   private prevPlayerPos: Vec3 | null = null;
+  /** where the player has stayed since `since` (seen from above: hopping on the spot is standing), and his last spells begun: SORCERER.ringFor */
+  private stay: { at: Vec3; since: number } | null = null;
+  private last: Spell[] = [];
   private prevReturns: number | null = null;
   private playerId: number | null = null;
   private stim: Vec3 | null = null;
@@ -559,6 +562,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const moved = n !== undefined ? this.prevReturns !== null && n !== this.prevReturns : !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > SORCERER_AI.respawnJump;
     this.prevReturns = n ?? null;
     this.prevPlayerPos = { ...p.pos };
+    if (!this.stay || distXZ(this.stay.at, p.pos) > SORCERER.ringFor.within) this.stay = { at: { ...p.pos }, since: ctx.time };
     if (moved) {
       this.breakOff(ctx);
       this.fire.cutBolts(ctx);
@@ -960,7 +964,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const ground = terrainUnder(ctx.physics, P);
     const w = ground && ctx.physics.waterAt(P.x, P.z);
     const ring = ground && !(w && w.depth > 0.05) ? ground : null;
-    if (wholeOnScreen(ctx, this.pos)) return { spell: 'fan', ground: null };
+    const R = SORCERER.ringFor;
+    // (in a heart battle only when nobody else of his is left: a ring is over sooner than bolts in the air, and he would have more than his share of the turns)
+    const shares = !!this.squad?.turn && [...this.squad.members.values()].some((m) => m !== (this as unknown) && m.alive());
+    const stands = R.on && !shares && ring !== null && this.stay !== null && ctx.time - this.stay.since >= R.still && !(this.last.length >= R.running && this.last.every((q) => q === 'ring'));
+    if (wholeOnScreen(ctx, this.pos) && !stands) return { spell: 'fan', ground: null };
     return ring ? { spell: 'ring', ground: ring } : null;
   }
   /** Start a charge if every rule allows it; else say what he waits for. */
@@ -1016,6 +1024,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.booked = { ...win };
     this.spell = pick.spell;
     this.castAt = { ...(pick.ground ?? P) };
+    this.last = [...this.last, pick.spell].slice(-SORCERER.ringFor.running);
     this.act = 'charge';
     this.actT = 0;
     // (at the latest: the warning, set back as far as blows can set it, and the longest flight. `settleTurn` ends it when it is really over)

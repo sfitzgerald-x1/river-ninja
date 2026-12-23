@@ -23,39 +23,6 @@ function snowY(field: Heightfield, x: number, z: number) {
 }
 
 const smooth=T.MathUtils.smoothstep;
-const TILE=32;
-const LIMIT=40000*3;
-interface Sector { x:number; z:number; start:number; end:number; visible:boolean; }
-
-/** One draw, one fixed upload buffer. All sections are wholly under the snow
- * by 15 m. The extra radius covers a tile's diagonal and camera hysteresis. */
-export function nearby(geometry:T.BufferGeometry, sectors:Sector[], all:Uint16Array|Uint32Array) {
-  const buffer=all.slice(0,LIMIT);
-  const index=new T.BufferAttribute(buffer,1).setUsage(T.DynamicDrawUsage);
-  geometry.setIndex(index);
-  geometry.setDrawRange(0,0);
-  let lastX=Infinity,lastZ=Infinity;
-  return (x:number,z:number) => {
-    if ((x-lastX)**2+(z-lastZ)**2<.25) return;
-    lastX=x;lastZ=z;
-    let changed=false;
-    for(const tile of sectors) {
-      const dist=(x-tile.x)**2+(z-tile.z)**2;
-      const show=dist<(tile.visible?20*20:18.5*18.5);
-      if(show!==tile.visible) { tile.visible=show; changed=true; }
-    }
-    if(!changed) return;
-    let count=0;
-    for(const tile of sectors) if(tile.visible) {
-      const n=tile.end-tile.start;
-      if(count+n>buffer.length) break;
-      for(let i=tile.start;i<tile.end;i++) buffer[count++]=all[i];
-    }
-    geometry.setDrawRange(0,count);
-    index.clearUpdateRanges();
-    if(count) { index.addUpdateRange(0,count); index.needsUpdate=true; }
-  };
-}
 
 type Point=LevelPath['points'][number];
 const key=(p:Point)=>`${p.x},${p.z}`;
@@ -220,7 +187,7 @@ export function furrow(paths:readonly SnowLine[], plate:T.DataTexture, bounds:T.
     }
   }
 
-  const vertices:number[]=[], rise:number[]=[], indices:number[]=[], sectors:Sector[]=[];
+  const vertices:number[]=[], rise:number[]=[], indices:number[]=[], coarse:number[]=[];
   const ids=new Uint32Array(edge.buffer);ids.fill(0);
   function vertex(k:number) {
     if(!ids[k]) {
@@ -233,30 +200,33 @@ export function furrow(paths:readonly SnowLine[], plate:T.DataTexture, bounds:T.
       const y=relief[k] ? relief[k]*.77+avg*.23 : -.027;
       vertices.push(x,snowY(field,x,z)+y,z);
       rise.push(y);ids[k]=rise.length;
+      // Four neighbouring samples converge on one lower crest. Shared
+      // parents let the shader simplify the mesh without swapping indices.
+      const u=Math.min(i-i%2,w-2),v=Math.min(j-j%2,h-2),q=v*w+u;
+      const cx=x0+(u+.5)*dx,cz=z0+(v+.5)*dz;
+      const mean=(relief[q]+relief[q+1]+relief[q+w]+relief[q+w+1])*.25;
+      const low=mean>.012 ? mean*.8 : -.027;
+      coarse.push(cx,snowY(field,cx,cz)+low,cz,low);
     }
     return ids[k]-1;
   }
-  for(let row=0;row<h-1;row+=TILE) for(let col=0;col<w-1;col+=TILE) {
-    const start=indices.length;
-    const bottom=Math.min(row+TILE,h-1),right=Math.min(col+TILE,w-1);
-    for(let j=row;j<bottom;j++) for(let i=col;i<right;i++) {
-      const k=j*w+i,n=k+w;
-      if(!(relief[k] || relief[k+1] || relief[n] || relief[n+1])) continue;
-      const a=vertex(k), b=vertex(n), c=vertex(n+1), d=vertex(k+1);
-      // Follow the gentler diagonal so neighbouring chips share shoulders.
-      if(Math.abs(rise[a]-rise[c])<Math.abs(rise[b]-rise[d])) indices.push(a,b,c,a,c,d);
-      else indices.push(a,b,d,b,c,d);
-    }
-    if(indices.length>start) sectors.push({x:x0+(col+TILE/2)*dx,z:z0+(row+TILE/2)*dz,start,end:indices.length,visible:false});
+  for(let j=0;j<h-1;j++) for(let i=0;i<w-1;i++) {
+    const k=j*w+i,n=k+w;
+    if(!(relief[k] || relief[k+1] || relief[n] || relief[n+1])) continue;
+    const a=vertex(k), b=vertex(n), c=vertex(n+1), d=vertex(k+1);
+    // Follow the gentler diagonal so neighbouring chips share shoulders.
+    if(Math.abs(rise[a]-rise[c])<Math.abs(rise[b]-rise[d])) indices.push(a,b,c,a,c,d);
+    else indices.push(a,b,d,b,c,d);
   }
   if(!indices.length) return;
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
   geometry.setAttribute('rise',new T.Float32BufferAttribute(rise,1));
+  geometry.setAttribute('coarse',new T.Float32BufferAttribute(coarse,4));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   const all=geometry.index!.array as Uint16Array|Uint32Array;
-  return {geometry,sectors,all};
+  return {geometry,all};
 }
 
 export interface SnowJob {
@@ -277,6 +247,6 @@ export function bakeSnow(job:SnowJob) {
   const plate=new T.DataTexture(ink,width,height,T.RedFormat);
   const banks=furrow(job.lines,plate,area,new Heightfield(job.terrain),job.sun,job.openings);
   if(!banks) return {ink};
-  const {position,normal,rise}=banks.geometry.attributes;
-  return {ink,mesh:{position:position.array,normal:normal.array,rise:rise.array,all:banks.all,sectors:banks.sectors}};
+  const {position,normal,rise,coarse}=banks.geometry.attributes;
+  return {ink,mesh:{position:position.array,normal:normal.array,rise:rise.array,coarse:coarse.array,all:banks.all}};
 }
