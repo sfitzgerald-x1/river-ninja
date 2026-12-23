@@ -360,13 +360,15 @@ it('with keys the sheet keeps its lists: what a boss gives is a line under the p
   expect(words).not.toContain('Beat a mini-boss'); expect(words).not.toContain('Win a power and full hearts');
   for (const s of ['Movement & powers', 'Sword & camera', BOSS_LINE]) expect(words).toContain(s);
   expect(p.x(BOSS_LINE)).toBeCloseTo(p.x('Movement & powers'), 6);
+  // a vine is taken hold of by running at it; everything else that is climbed needs the jump
+  expect(words).toContain('Run up to a vine to climb it'); expect(p.y('Run up to a vine to climb it')).toBeGreaterThan(p.y('Jump toward a tree or wall to climb')); expect(p.y('Run up to a vine to climb it')).toBeLessThan(p.y('Climb or swim · Space to leap'));
   expect(p.y(BOSS_LINE)).toBeGreaterThan(p.y('Phase · move: phase jump · still: vanish'));
-  // the second list, a row shorter now, keeps step with the first: its last row lies beside the first list's fifteenth
-  expect(p.y('Pause or resume')).toBeCloseTo(p.y('Dragon’s Breath · blast foes back'), 6);
+  // the second list, two rows shorter, keeps step with the first: its last row lies beside the first list's fifteenth
+  expect(p.y('Pause or resume')).toBeCloseTo(p.y('Berserk · invincible for 5 s'), 6);
   // and New run stays where it was: midway between the last key and the footer
   const L = pauseLayout(1280, 720, false), scale = 0.96;
   expect(L.scale).toBeCloseTo(scale, 9); expect(L.newRunX).toBe(640);
-  expect(L.newRunY).toBeCloseTo(360 + scale * ((-317 + 65 + 34 + 440 * 15 / 16 + 14) + (20 + 317 - 15)) / 2, 6);
+  expect(L.newRunY).toBeCloseTo(360 + scale * ((-317 + 65 + 34 + 440 * 16 / 17 + 14) + (20 + 317 - 15)) / 2, 6);
 });
 
 it('a touch sheet gives the secrets their place after the lists, and still keeps everything on the page', () => {
