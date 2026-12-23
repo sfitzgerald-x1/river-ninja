@@ -2843,7 +2843,7 @@ export class InkVfx implements VfxSystem {
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
     // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
     if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
-    this.offscreen.update(simDt, views); this.frameDt = dt;
+    this.offscreen.update(simDt, views, projectiles); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
     const boss = this.bossActor >= 0 ? this.actor(this.bossActor) : undefined;

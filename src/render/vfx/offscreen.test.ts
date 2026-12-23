@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import type { CharacterView, GameEvents } from '../../core/contract';
+import type { CharacterView, GameEvents, ProjectileView } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
 import { END_FADE, EXPIRE_FADE, MAX_MARKS, MERGE_ANGLE, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
@@ -401,5 +401,45 @@ describe('a thrown fire that will land outside the picture (the sorcerer\'s fan 
   it('two spots on the same side share one, doubled; the thrower outside the picture keeps his own as well', () => {
     const same = fan([[5, -1, 0.95], [6, -1, 0.95]]); for (let i = 0; i < 6; i++) same.see(); expect(same.see()).toBe(1); expect(same.tells.marks[0].count).toBe(2);
     const { views, see } = fan(); views([him({ pos: v3(0, 4, 20) })]); see(); expect(see()).toBe(3);
+  });
+});
+
+describe('an archer\'s arrow from outside the picture: its mark stays until it has landed or passed him (the Lead)', () => {
+  /** She stands `at`, draws, lets go at the player from the origin's height; `aside` m beside him; `see` = one frame of 1/60 s. */
+  const shot = (at: Vec3, aside = 0) => {
+    const { bus, tells, tell } = setup(), a = enemy(5, at, 'shoot'), from = v3(at.x, at.y + 1.4, at.z), to = v3(aside, 0.9, 0), d = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z), k = 34 / d;
+    const arrow = { id: 77, kind: 'arrow', owner: 'enemy', pos: { ...from }, vel: v3((to.x - from.x) * k, (to.y - from.y) * k, (to.z - from.z) * k), spin: 0, stuck: false } as ProjectileView; let up = false;
+    const see = (cam = chase()) => { if (up && !arrow.stuck) { arrow.pos.x += arrow.vel.x / 60; arrow.pos.y += arrow.vel.y / 60; arrow.pos.z += arrow.vel.z / 60; } tells.update(1 / 60, [player, a], up ? [arrow] : []); tells.layout(W, H, cam, player); return tells.shown; };
+    tell(5, at); for (let i = 0; i < 54; i++) see();
+    const loose = () => { a.telegraph = undefined; up = true; bus.emit('throw', { ownerId: 5, projectileId: 77, pos: { ...from }, vel: { ...arrow.vel }, kind: 'arrow' }); };
+    return { bus, tells, a, arrow, see, loose, flight: Math.ceil(d / 34 * 60), gone: () => { up = false; } };
+  };
+  it('from 40 m behind him it is there on every frame of its flight, until the arrow itself has come into the picture; and it does not come back when that has passed', () => {
+    const s = shot(v3(6, 0, 39.5), 0.8), cam = chase(), v = new T.Vector3(), inPicture = () => { v.set(s.arrow.pos.x, s.arrow.pos.y, s.arrow.pos.z).project(cam); return v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1; };
+    expect(s.flight).toBeGreaterThan(68); s.loose(); let n = 0, came = -1; for (let i = 0; i < s.flight + 40; i++) { const shown = s.see(cam); if (inPicture() && came < 0) came = i; if (came < 0) { expect(shown, `frame ${i}`).toBe(1); expect(s.tells.marks[0].alpha, `frame ${i}`).toBe(1); n++; } else expect(shown, `frame ${i}`).toBe(0); }
+    expect(n).toBeGreaterThan(50); expect(s.flight - came).toBeLessThan(14);
+  });
+  it('a wall or the ground takes it, it meets him, his sword turns it, it has passed him: on that very frame the mark is gone (the captain)', () => {
+    for (const how of ['stuck', 'gone', 'turned', 'passed'] as const) { const s = shot(v3(0, 0, 40)); s.loose(); for (let i = 0; i < 20; i++) expect(s.see(), how).toBe(1); if (how === 'stuck') s.arrow.stuck = true; else if (how === 'turned') { s.arrow.vel.x *= -1; s.arrow.vel.z *= -1; } else if (how === 'passed') { s.arrow.pos.x = 30; s.arrow.pos.z = -3; } else s.gone(); for (let i = 0; i < 30; i++) expect(s.see(), `${how}, frame ${i}`).toBe(0); }
+  });
+  it('she draws again while her last arrow is in the air: one mark, never doubled, with the arrow first and then with her (the captain)', () => {
+    const s = shot(v3(0, 0, 40), 0.8), dir = () => s.tells.marks[0]; s.loose(); for (let i = 0; i < 30; i++) s.see(); s.a.pos = v3(-38, 0, 6); s.a.telegraph = 'shoot'; s.bus.emit('enemyTelegraph', { enemyId: 5, pos: s.a.pos, kind: 'shoot', duration: 1.4 });
+    let withArrow = 0; for (let i = 0; i < 20; i++) { expect(s.see()).toBe(1); expect(dir().count).toBe(1); expect(Math.sin(dir().angle)).toBeGreaterThan(0.9); withArrow++; } expect(withArrow).toBe(20);
+    s.arrow.stuck = true; for (let i = 0; i < 25; i++) { expect(s.see(), `frame ${i}`).toBe(1); expect(dir().count).toBe(1); expect(dir().alpha).toBe(1); } expect(Math.cos(dir().angle)).toBeLessThan(-0.9);
+  });
+  it('it points to where the arrow is, however the camera turns in its flight and wherever she has gone', () => {
+    const s = shot(v3(0, 0, 40), 0.8); s.loose(); s.a.pos = v3(-30, 0, -20); let seen = 0;
+    for (let i = 0; i < 40; i++) { const yaw = i * 0.05, cam = chase(); cam.position.set(6 * Math.sin(yaw), 3, 6 * Math.cos(yaw)); cam.lookAt(0, 1.6, 0); cam.updateMatrixWorld(); if (!s.see(cam)) continue; if (i < 12) continue; const f = cam.getWorldDirection(new T.Vector3()).setY(0).normalize(), side = s.arrow.pos.x * -f.z + s.arrow.pos.z * f.x, ahead = s.arrow.pos.x * f.x + s.arrow.pos.z * f.z, want = Math.atan2(-ahead, side), got = s.tells.marks[0].angle; expect(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))), `frame ${i}`).toBeLessThan(0.12); seen++; } expect(seen).toBeGreaterThan(15);
+  });
+  it('she falls while it is in the air: it still comes, and so does its mark. Meant for somebody else, or a draw that a hit broke: none', () => {
+    const s = shot(v3(0, 0, 40)); s.loose(); for (let i = 0; i < 10; i++) s.see(); s.a.hp = 0; s.bus.emit('hit', { attackerId: 1, targetId: 5, killed: true } as GameEvents['hit']); for (let i = 0; i < 20; i++) expect(s.see()).toBe(1);
+    const other = shot(v3(0, 0, 40)); (other.a as { targetId?: number }).targetId = 9; other.see(); other.loose(); for (let i = 0; i < 20; i++) expect(other.see()).toBe(0);
+    const broken = shot(v3(0, 0, 40)); broken.a.telegraph = undefined; for (let i = 0; i < 2 + Math.ceil(END_FADE * 60); i++) broken.see(); expect(broken.see()).toBe(0);
+  });
+  it('she stands in the picture and he sees the arrow come: no mark; it flies out of the picture beside him: none from behind', () => {
+    const s = shot(v3(1, 0, -38), 0.8); s.loose(); for (let i = 0; i < s.flight + 30; i++) expect(s.see(), `frame ${i}`).toBe(0);
+  });
+  it('of two it is the arrow that is with him sooner whose mark comes first', () => {
+    const s = shot(v3(0, 0, 40)); s.loose(); for (let i = 0; i < 50; i++) s.see(); const b = enemy(6, v3(-30, 0, 0), 'shoot'); s.bus.emit('enemyTelegraph', { enemyId: 6, pos: b.pos, kind: 'shoot', duration: 0.9 }); s.tells.update(1 / 60, [player, s.a, b], [s.arrow]); s.tells.layout(W, H, chase(), player); expect(s.tells.shown).toBe(2); expect(Math.sin(s.tells.marks[0].angle)).toBeGreaterThan(0.9);
   });
 });
