@@ -22,7 +22,7 @@ export const DRINK_S = 1;
 export const WELL_M = 3;
 /** m from where he began to drink: farther off, and it is broken off. */
 export const DRINK_STILL_M = 0.3;
-/** What he may not do while he drinks by himself, after a tap: each of these breaks it off. (Holding the key, he would let go of it.) */
+/** What he may not do while he drinks, by the key or by himself after a tap: each of these breaks it off, in the last step too. */
 const DEEDS: readonly Action[] = ['jump', 'dodge', 'attack', 'heavy', 'throw', 'interact', 'ability1', 'ability2', 'ability3'];
 /** m within which nobody alive may be alert while he drinks. */
 export const DRINK_ALERT_M = 30;
@@ -72,8 +72,9 @@ export class HeartBattles {
   private readonly spawns: readonly EnemySpawn[];
   /** The drink under way: where he began it, and for how many seconds he has drunk. */
   private sip: { groupId: number; from: Vec3; t: number } | null = null;
-  /** He tapped (touch): he drinks by himself, until it is empty or anything breaks it off. Then only another tap begins it again. */
-  private tapped = false;
+  /** The well whose button he tapped (touch): he drinks from it by himself, until it is empty or anything breaks it off. Then only another tap
+   *  begins it again; and from no other well, should one be nearer by now. */
+  private tapped: number | null = null;
   /** He has emptied one and not let go since. */
   private sated = false;
   /** He was hurt in this step. */
@@ -153,7 +154,7 @@ export class HeartBattles {
    *  (`restart` does nothing to one that is won.) */
   rewind(): void {
     this.sip = null;
-    this.tapped = false;
+    this.tapped = null;
     for (const { groupId } of this.level.battles ?? []) this.runner?.restart(groupId);
   }
 
@@ -184,25 +185,26 @@ export class HeartBattles {
 
   /** Once per fixed step, after the sim step. `free`: he has his own will (not stepping out of the ink, not fallen). `gain`: the well is
    *  drunk, and what his hearts are now (HeartTracker.grown, or `sync` at the ceiling). True: he has emptied one, and the save is due in this very step.
-   *  `tap`: he has just tapped the well's button on a touch screen (the user: one tap, no holding). */
-  drink(p: Drinker, input: Pick<InputState, 'down' | 'pressed' | 'move'>, dt: number, free: boolean, gain: () => GameEvents['maxHealthUp'], tap = false): boolean {
+   *  `moved`: the stick was pushed since the last step, if only for a moment (Input.sample).
+   *  `tap`: he has just tapped the button of this well (its groupId) on a touch screen (the user: one tap, no holding). */
+  drink(p: Drinker, input: Pick<InputState, 'down' | 'pressed' | 'move'> & { moved?: boolean }, dt: number, free: boolean, gain: () => GameEvents['maxHealthUp'], tap: number | null = null): boolean {
     const hurt = this.hurt;
     this.hurt = false;
     if (!input.down.drink) this.sated = false;
-    if (tap && !this.sip) this.tapped = true;
-    if (DEEDS.some((a) => input.pressed[a])) this.tapped = false;
-    const still = ((input.down.drink && !this.sated) || this.tapped) && free && !hurt && !input.move.x && !input.move.y && !(this.sip && dist(this.sip.from, p.pos) > DRINK_STILL_M);
+    if (tap !== null && !this.sip) this.tapped = tap;
+    const key = input.down.drink && !this.sated, busy = DEEDS.some((a) => input.pressed[a]) || !!input.moved || !!input.move.x || !!input.move.y;
+    const still = (key || this.tapped !== null) && free && !hurt && !busy && !(this.sip && dist(this.sip.from, p.pos) > DRINK_STILL_M);
     const well = still && p.alive() ? this.wellAt(p, true) : null;
-    if (!well || !p.view().grounded || this.hunted(p)) {
+    if (!well || !(key || this.tapped === well.groupId) || !p.view().grounded || this.hunted(p)) {
       this.sip = null;
-      this.tapped = false;
+      this.tapped = null;
       return false;
     }
     if (this.sip?.groupId !== well.groupId) this.sip = { groupId: well.groupId, from: { ...p.pos }, t: 0 };
     this.sip.t += dt;
     if (this.sip.t < DRINK_S - 1e-9) return false;
     this.sip = null;
-    this.tapped = false;
+    this.tapped = null;
     this.sated = true;
     this.drunk.add(well.groupId);
     const { events } = this.host.sim;

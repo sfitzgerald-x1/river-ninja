@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Action, Actor, Battle, EnemySpawn, GameEvents, HudView, InputState, Level, SimContext, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
-import { emptyInput, scriptedInput } from '../core/input';
+import { emptyInput, Input, scriptedInput } from '../core/input';
 import { box3, boxCenter, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
@@ -602,10 +602,10 @@ function rig(o: { wells?: Vec3[]; won?: number[]; solids?: Solid[]; extra?: Part
     pos: him.pos, alive: () => him.up, hp: () => him.hp, maxHp: () => 4, heal: () => 0, view: () => ({ grounded: him.grounded }),
     bounds: () => box3(him.pos.x - 0.35, him.pos.y, him.pos.z - 0.35, him.pos.x + 0.35, him.pos.y + 1.7, him.pos.z + 0.35),
   } as unknown as Parameters<HeartBattles['drink']>[0];
-  /** `steps` with this input, a tap in the first of them if asked; how many wells he emptied. */
-  const drink = (steps: number, input: InputState = holdV(), free = true, tap = false) => {
+  /** `steps` with this input, a tap in the first of them if asked (true: at the first well); how many wells he emptied. */
+  const drink = (steps: number, input: InputState = holdV(), free = true, tap: number | boolean = false) => {
     let n = 0;
-    for (let i = 0; i < steps; i++) if (battles.drink(body, input, FIXED_DT, free, () => hearts.grown(0, 'well') ?? hearts.sync(0), tap && i === 0)) n++;
+    for (let i = 0; i < steps; i++) if (battles.drink(body, input, FIXED_DT, free, () => hearts.grown(0, 'well') ?? hearts.sync(0), i || tap === false ? null : tap === true ? G : tap)) n++;
     return n;
   };
   const near = (metres: number, hp = 1, awareness = 'alert') => sim.actors.push({ id: 900, faction: 'enemy', pos: v(him.pos.x + metres, him.pos.z), hp: () => hp, awareness: () => awareness } as unknown as Actor);
@@ -668,6 +668,45 @@ describe('drinking', () => {
       expect([r.drink(3 * FULL, emptyInput()), r.said], `${name}${atOnce ? ', in the step of the tap' : ''}`).toEqual([0, []]);
       expect(r.drink(FULL, emptyInput(), true, true), `${name}: another tap`).toBe(1);
     }
+  });
+
+  it('a deed in the very last step gives no heart with the key held either; held on, it begins anew', () => {
+    for (const a of ['jump', 'dodge', 'attack', 'heavy', 'throw', 'interact', 'ability1', 'ability2', 'ability3'] as const) {
+      const r = rig(), both = holdV();
+      both.pressed[a] = true;
+      expect([r.drink(FULL - 1), r.drink(1, both), r.drink(FULL - 1), r.said], a).toEqual([0, 0, 0, []]);
+      expect(r.drink(1), `${a}: then he drinks`).toBe(1);
+    }
+  });
+
+  it('a push of the stick that is over before the next step breaks it off as well, by the real Input; it moves nobody', () => {
+    vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });
+    try {
+      for (const key of [false, true]) {
+        const r = rig(), real = new Input(), step = () => { const s = real.sample(FIXED_DT); if (key) s.down.drink = true; return s; };
+        r.drink(1, step(), true, !key);
+        for (let i = 0; i < FULL - 2; i++) r.drink(1, step());
+        real.setVirtual({}, { x: 0, y: 1 });
+        real.setVirtual({}, { x: 0, y: 0 });
+        const push = step();
+        expect(push.move, 'at rest again: movement is as it was').toEqual({ x: 0, y: 0 });
+        expect([r.drink(1, push), r.drink(1, step()), r.said], key ? 'the key' : 'a tap').toEqual([0, 0, []]);
+        for (let i = 0; i < FULL - 2; i++) r.drink(1, step());
+        expect(r.drink(1, step()), key ? 'held on, a whole second later' : 'no new tap, no heart').toBe(key ? 1 : 0);
+        real.dispose();
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('a tap belongs to its well: should another open one be nearer by now, he drinks from neither until he taps again', () => {
+    const wells = [WELL, v(0, WELL.z - 4.5)]; // (he stands 2 m from the first and 2.5 m from the second)
+    const late = rig({ wells });
+    expect([late.drink(1, emptyInput(), true, G + 1), late.drink(2 * FULL, emptyInput()), late.said], 'nearer when the step takes the tap').toEqual([0, 0, []]);
+    const r = rig({ wells });
+    r.drink(FULL - 2, emptyInput(), true, G);
+    r.him.pos.z -= DRINK_STILL_M - 0.01;
+    expect([r.drink(2 * FULL, emptyInput()), r.said], 'nearer while he drinks').toEqual([0, []]);
+    expect([r.drink(FULL, emptyInput(), true, G + 1), r.battles.saved().wells], 'a tap at the nearer one').toEqual([1, [G + 1]]);
   });
 
   it('a tap where there is nothing to drink is not remembered; the key still works as ever after a tap that was broken off', () => {
