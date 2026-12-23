@@ -17,6 +17,7 @@ import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createHollowRonin } from '../mechanics/ronin';
 import { createSorcerer } from '../mechanics/sorcerer';
+import { createSorceress } from '../mechanics/sorceress';
 import { createWanderer } from '../mechanics/wanderer';
 import { createDragonEmpress } from '../mechanics/empress';
 import { createPlayer } from '../mechanics/player';
@@ -68,7 +69,7 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
 
 /** The creator of every ninja class a level may author ('wisp' is a runtime actor and is rejected). A Record over the
  *  contract's class ids: a new id without its creator fails to compile, instead of spawning a red ninja unseen. */
-export const NINJA_FACTORIES: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant, sorcerer: createSorcerer };
+export const NINJA_FACTORIES: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant, sorcerer: createSorcerer, sorceress: createSorceress };
 
 /**
  * TEST LINK ONLY: `?at=<place>&ronin=1` puts the ronin 11 m in front of a practice start in the real level; `ronin=pair` two
