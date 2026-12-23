@@ -569,7 +569,7 @@ describe('THE WAITING RONIN', () => {
     // (why: the fight must not open with him inside the sword's reach. Fails without goAside: he stays by the grave; going straight he passes
     // a player at (-2.3, 7.5) at 4.7 m; without `flourish = 0` in planAside he stands with his guard down for 0.4 s)
     const comes = [P(-3.8, 15.5), P(-3.1, 11.5), P(-2.3, 7.5), P(-1.5, 5)]; // his way in, from the north
-    let there = 0, slowest = 0, backs = 0;
+    let there = 0, slowest = 0, backs = 0, both = 0;
     const why: string[] = [];
     for (let k = 0; k < 24; k++) {
       // every other one opens with the player 1.3 to 3.5 m from the ronin, on any side of him; the one red is 3.2 m from the player
@@ -578,14 +578,15 @@ describe('THE WAITING RONIN', () => {
       const start = distXZ(r.pos, he), n = P((r.pos.x - he.x) / start, (r.pos.z - he.z) / start), least = Math.min(6, start) - 0.15;
       f.w.alertAll();
       const t0 = f.w.sim.time, end = { over: false, t: NaN, d: NaN, there: false, told: 0 };
-      let near = Infinity, behind = Infinity, blind = 0, row = 0, longest = 0, open = 0, moved = 0, place = false;
+      let near = Infinity, behind = Infinity, blind = 0, row = 0, longest = 0, open = 0, moved = 0, two = 0;
       f.step();
       f.run(6, () => {
         const t = f.w.sim.time - t0, d = distXZ(r.pos, he), away = t > 0.6 && off(f) > 0.6; // (0.6 s to turn to him)
         if (t <= 0.1 + 1e-6) moved = Math.max(moved, distXZ(r.pos, from));
         if (t <= 5 + 1e-6) {
-          if (d < near && d < least) place ||= !end.over ? false : (r as unknown as { mayClose: boolean }).mayClose;
-          near = Math.min(near, d);
+          // (once he is done and the shared turn has given him the one place near the player, he may come: one of them within 6 m, not nobody)
+          if (!end.over || !(r as unknown as { mayClose: boolean }).mayClose) near = Math.min(near, d);
+          two = f.w.enemies.filter((e) => e.alive() && distXZ(e.pos, he) < 6 - 0.15).length > 1 && t > 1.5 ? two + 1 / 60 : two;
           longest = Math.max(longest, (row = away ? row + 1 : 0));
           if (r.debug().action === 'none' && r.guard() !== 'deflect') open++;
         }
@@ -597,16 +598,17 @@ describe('THE WAITING RONIN', () => {
         return end.over && t >= 5 - 1e-6;
       });
       backs += r.stats.startBacks;
+      both = Math.max(both, two);
       if (end.there) {
         there++;
         slowest = Math.max(slowest, end.t);
       }
-      const bad = [near < least && `${near.toFixed(1)} m from him within 5 s${place ? ' (with the one place near him)' : ''}`, behind <= 0 && 'round behind him', blind > 6 && `${blind} steps without his eyes on him on the way`, longest > 6 && `${longest} such steps in a row within 5 s`,
+      const bad = [near < least && `${near.toFixed(1)} m from him within 5 s without the one place near him`, behind <= 0 && 'round behind him', blind > 6 && `${blind} steps without his eyes on him on the way`, longest > 6 && `${longest} such steps in a row within 5 s`,
         open > 0 && `${open} steps with his guard down`, moved < 0.05 && 'stood still for 0.1 s', !(end.d > 6 || end.d >= start + 3) && `ended ${end.d.toFixed(1)} m from him`, end.told > 0 && 'began something', !(end.t <= 5.1) && 'never ended'].filter(Boolean);
       if (bad.length) why.push(`run ${k}, from ${start.toFixed(1)} m: ${bad.join(', ')}`);
       expect(f.run(20, () => f.tells(S).length > 0), `run ${k}: then he fights`).toBe(true);
     }
-    console.log(`STEP ASIDE: on his floor in ${there} of 24, the slowest after ${slowest.toFixed(1)} s; the 3 m start back needed as well in ${backs} of 24`);
+    console.log(`STEP ASIDE: on his floor in ${there} of 24, the slowest after ${slowest.toFixed(1)} s; the 3 m start back needed as well in ${backs} of 24; both within 6 m for ${both.toFixed(1)} s at the most, 1.5 to 5 s after the beginning`);
     expect(why).toEqual([]);
     expect(there).toBeGreaterThanOrEqual(12);
   });
