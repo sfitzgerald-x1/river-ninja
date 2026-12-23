@@ -296,15 +296,18 @@ export class Steering {
   private walls: WallContact[] = [];
   private jumpCd = 0;
 
-  /** half width and height of the feeler, and whether what must be jumped is passable */
+  /** half width of the feeler, its height over ground he walks and over what he jumps onto, and whether that is passable */
   private readonly feelR: number;
   private readonly feelH: number;
+  private readonly feelTop: number;
   private readonly jumps: boolean;
 
   constructor(side: 1 | -1 = 1, walker?: Walker) {
     this.side = side;
     this.feelR = walker ? walker.radius * 0.98 : R * 0.85;
-    this.feelH = (walker ? walker.height : H) - 0.05;
+    // (the feeler starts a step's height over the ground: a given body's ends at the top of his head, so he walks under what he fits under)
+    this.feelH = walker ? walker.height - MOVE.stepHeight - 0.02 : H - 0.05;
+    this.feelTop = walker ? walker.height - 0.02 : H - 0.05;
     this.jumps = walker?.jumps ?? true;
   }
 
@@ -360,7 +363,7 @@ export class Steering {
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
       if (obstacle && !this.jumps) return probeResult(false, jump, tTrunk);
       const feetY = Math.max(step ? gy + 0.02 : Math.max(gy, pos.y) + MOVE.stepHeight + 0.02, carry);
-      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, this.feelH))) return probeResult(false, jump, tTrunk);
+      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, step ? this.feelTop : this.feelH))) return probeResult(false, jump, tTrunk);
       if (obstacle) {
         carry = gy + 0.02;
         if (d <= STEER.probeNear) jump = true;
