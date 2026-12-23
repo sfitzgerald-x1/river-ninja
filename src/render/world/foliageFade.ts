@@ -86,7 +86,7 @@ function opening(eye:Vector3,target:Vector4,m:Matrix4['elements'],width:number) 
   return (1-MathUtils.smoothstep(edge,width-.14,width))*MathUtils.smoothstep((1-along)*Math.sqrt(d2),0,.27);
 }
 
-const screens=64, openings=32;
+const screens=64, openings=32, lensFirst=[true,false] as const;
 export class CaneScreens {
   readonly count={value:0};
   private readonly rigs=Array.from({length:screens},()=>new Vector4());
@@ -98,26 +98,38 @@ export class CaneScreens {
     this.flags=new Uint8Array(near.attributes.position.count);
   }
   // A crown's outer bound can contain the camera even with all its leaves
-  // overhead. Clip the actual near-template triangles against a square cone
-  // enclosing the rig sphere. Reject only on a shared outside plane.
-  private sprayCovers(rig:Vector4,eye:Vector3,c:Matrix4['elements'],snow:boolean) {
+  // overhead. Clip actual triangles against the sight corridor, or against
+  // a square cone enclosing a waiting rig. Reject only on a shared plane.
+  private sprayCovers(rig:Vector4,eye:Vector3,c:Matrix4['elements'],snow:boolean,padding=0) {
     const g=this.sprays;
     if(!g) return true;
     const p=snow && g.attributes.loadedTip || g.attributes.position;
     const {x,y,z,w:r}=rig, side=Math.hypot(x,z), d=Math.sqrt(side*side+y*y);
-    if(side<.001) return true;
-    const slope=r/Math.sqrt(d*d-r*r), f=this.flags;
+    if(side<.001) return !padding;
+    const slope=padding ? 0 : r/Math.sqrt(d*d-r*r), f=this.flags;
     for(let i=0;i<p.count;i++) {
       const u=p.getX(i),v=p.getY(i),w=p.getZ(i);
       const a=c[0]*u+c[4]*v+c[8]*w+c[12]-eye.x,b=c[5]*v+c[13]-eye.y,
         h=c[2]*u+c[6]*v+c[10]*w+c[14]-eye.z;
       const along=(a*x+h*z)/side, depth=(along*side+b*y)/d;
-      const right=(a*z-h*x)/side, up=(b*side-along*y)/d, width=depth*slope+.002;
+      const right=(a*z-h*x)/side, up=(b*side-along*y)/d, width=padding || depth*slope+.002;
       f[i]=(right>width?1:0)|(right< -width?2:0)|(up>width?4:0)|(up< -width?8:0)|(depth<0?16:0)|(depth>d+r?32:0);
     }
     const ix=g.index!.array;
     for(let i=0;i<ix.length;i+=3) if(!(f[ix[i]]&f[ix[i+1]]&f[ix[i+2]])) return true;
     return false;
+  }
+  private readonly ray=new Vector4();
+  private cut(eye:Vector3,target:Vector4,m:Matrix4['elements'],c:Matrix4['elements']|undefined,snow:boolean,width:number) {
+    const shaft=opening(eye,target,m,width);
+    // A leaf can cross the sightline well away from its parent. Check the
+    // spray only when its lowest blades reach the eye-to-chest corridor.
+    if(!c || shaft===1 || c[13]+3*c[5]>Math.max(eye.y,target.y)+width) return shaft;
+    const x=target.x-eye.x,z=target.z-eye.z;
+    const t=MathUtils.clamp(((m[12]-eye.x)*x+(m[14]-eye.z)*z)/Math.max(.001,x*x+z*z),0,1);
+    if((m[12]-eye.x-t*x)**2+(m[14]-eye.z-t*z)**2>6**2) return shaft;
+    const ray=this.ray.set(x,target.y-eye.y,z,0);
+    return this.sprayCovers(ray,eye,c,snow,width) ? 1 : shaft;
   }
   readonly openCount={value:0};
   readonly roots={value:Array.from({length:openings},()=>new Vector4())};
@@ -184,21 +196,29 @@ export class CaneScreens {
       }
     }
     this.openCount.value=0;
-    if(!chest || !chest.w || n<0) return;
+    if(!chest || !chest.w) return;
     const canes=this.canes;
     canes.pick(eye);
-    stalk: for(let i=0;i<canes.count;i++) {
+    // Spend the bounded uniform list on lens canes first, independent of
+    // cell order. Ordinary openings may use only the remaining slots.
+    for(const atLens of lensFirst) stalk: for(let i=0;i<canes.count;i++) {
       const {shaft,crown,snow}=canes.nearby[i], m=shaft.elements;
       const x=m[12]-eye.x,z=m[14]-eye.z;
-      if(x*x+z*z>20**2) continue;
-      let cut=opening(eye,chest,m,.36);
+      const range2=x*x+z*z;
+      if(range2>(atLens ? 4 : 20**2)) continue;
+      const c=crown?.elements;
+      // At the lens a single intact stalk can fill a third of the view.
+      // Within 2 m of its vertical span it always clears, even over a post.
+      const dy=Math.max(0,m[13]-eye.y,eye.y-m[13]-Math.max(m[5],3.725));
+      const lens=range2+dy*dy<4;
+      if(lens!==atLens || (!lens && n<0)) continue;
+      let cut=lens ? 1 : this.cut(eye,chest,m,c,snow,.36);
       for(let j=0;j<2;j++) {
         const s=this.strikes.value[j];
-        if(s.w>0) cut=Math.max(cut,MathUtils.smoothstep(s.w,0,1)*opening(eye,s,m,.31));
+        if(s.w>0 && cut<1) cut=Math.max(cut,MathUtils.smoothstep(s.w,0,1)*this.cut(eye,s,m,c,snow,.31));
       }
       if(!cut) continue;
-      const c=crown?.elements;
-      for(let j=0;j<n;j++) {
+      for(let j=0;!lens && j<n;j++) {
         const rig=this.rigs[j];
         // Enclose the full bent sleeve and the independently raked sprays,
         // including the lowest snow-loaded blades. Either veto holds both.
@@ -214,7 +234,7 @@ export class CaneScreens {
       const tip=this.tips.value[k];
       if(c) tip.set(c[12],c[13],c[14],1-cut);
       else tip.set(0,0,0,1);
-      if(this.openCount.value===openings) break; // extra stalks stay solid
+      if(this.openCount.value===openings) return; // extra stalks stay solid
     }
   }
 }

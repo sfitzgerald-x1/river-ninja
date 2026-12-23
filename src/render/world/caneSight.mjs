@@ -32,7 +32,7 @@ async function probe() {
   renderer.setRenderTarget(target);
   fade.bindTree(wash);
   const rows=[];
-  for(const [label,x,z] of [['between',.21,3],['beside',2,.5],['behind',0,-.5],['lens',0,5]]) {
+  for(const [label,x,z] of [['between',.21,3],['beside',2,.5],['behind',0,-.5],['lens',0,5],['guard',0,4]]) {
     const stem=new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',
       box:{min:{x:x-.1,y:-.6,z:z-.1},max:{x:x+.1,y:6,z:z+.1}}});
     fade.screens.plant(stem.transform);
@@ -61,17 +61,18 @@ async function probe() {
       const mesh=batch.meshes.find(m=>m.name===name);
       if(name==='canes-shadow') mesh.material=mesh.customDepthMaterial;
       const off=pixels(mesh,0),on=pixels(mesh,1),strike=pixels(mesh,1,true);
-      if(label==='lens' && name==='canes-near') {
+      if((label==='lens'||label==='guard') && name==='canes-near') {
         // A stamp above the path at the ford: a distant sitter protects
-        // just the middle of a near-lens shaft. Scan columns on plain paper
-        // for ink bounded by daylight both above and below. A nearby sitter
-        // instead has to retain the entire shaft, even over a strike.
+        // just the middle of a shaft. Scan for ink bounded by daylight both
+        // above and below. A nearby sitter holds the entire shaft even over
+        // a strike, except inside the camera's 2 m clear zone.
         const far=pixels(mesh,1,false,84),near=pixels(mesh,1,false,35),both=pixels(mesh,1,true,35);
         for(let x=60;x<68;x++) {
           const column=image=>Array.from({length:128},(_,y)=>image[(y*128+x)*4]===0?'#':'.').join('');
           if(column(off)!=='#'.repeat(128)) throw Error('Missing full-height control');
           for(const image of [far,near,both]) if(/\.+#+\.+/.test(column(image))) throw Error(`Floating cane patch: ${column(image)}`);
-          if(column(far).includes('#') || column(near)!==column(off) || column(both)!==column(off)) throw Error('Wrong whole-stalk guard');
+          const expected=label==='lens'?'.'.repeat(128):column(off);
+          if(column(far).includes('#') || column(near)!==expected || column(both)!==expected) throw Error('Wrong whole-stalk guard');
         }
       }
       let covered=0,changed=0,struck=0;
@@ -177,7 +178,7 @@ try {
   for(const {label,name,covered,changed,struck} of rows) {
     assert(covered>0,`${label} ${name} was missing`);
     if(label==='between' && name==='canes-near') assert(struck>0 && struck<changed);
-    else if(label==='lens' && name==='canes-near') assert(struck===covered && changed===covered);
+    else if((label==='lens'||label==='guard') && name==='canes-near') assert(struck===covered && changed===covered);
     else assert.equal(changed+struck,0,`${label} ${name} changed`);
   }
 } finally {

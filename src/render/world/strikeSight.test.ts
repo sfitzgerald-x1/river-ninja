@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { Matrix4, PerspectiveCamera, Vector4 } from 'three';
 import type { CharacterView } from '../../core/contract';
 import { CaneScreens } from './foliageFade';
+import { plantGeometry } from './trees';
 
 const camera=new PerspectiveCamera();
 camera.position.set(0,2,6);
@@ -25,7 +26,7 @@ it('never gives a waiting, idle, feinting or differently targeted enemy an openi
 
 it('holds a whole stalk through 40 m from the player, not the lens or the draw horizon',()=>{
   const screens=new CaneScreens(), chest=new Vector4(0,1,0,1);
-  screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(0,-.6,5));
+  screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(0,-.6,4));
   const waiting:CharacterView={...player,id:3,kind:'ninja',ninjaClass:'archer',awareness:'unaware',anim:'sit'};
   for(const [distance,open] of [[40,0],[40.01,1],[84,1]]) {
     screens.update(camera,[player,{...waiting,pos:{x:0,y:0,z:-distance}}],.2,chest);
@@ -35,6 +36,51 @@ it('holds a whole stalk through 40 m from the player, not the lens or the draw h
   screens.update(camera,[player,...crowd],.2,chest);
   expect(screens.count.value).toBe(27);
   expect(screens.openCount.value).toBe(0);
+});
+
+it('clears even protected shafts inside 2 m of the lens, not at 2 m or beyond',()=>{
+  const screens=new CaneScreens(), chest=new Vector4(0,1,0,1);
+  for(const z of [4.01,4,3.99]) screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(0,-.6,z));
+  const guard:CharacterView={...player,id:3,kind:'ninja',anim:'crouch',awareness:'unaware',pos:{x:0,y:0,z:-6}};
+  screens.update(camera,[player,guard],.2,chest);
+  expect(screens.openCount.value).toBe(1);
+  expect(screens.roots.value[0].toArray()).toEqual([0,-.6,4.01,0]);
+});
+
+it('reserves the lens opening even after a full cell of ordinary cuts',()=>{
+  const screens=new CaneScreens(), lens=new PerspectiveCamera();
+  lens.position.set(0,2,0);
+  for(let i=0;i<32;i++) screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(.05,-.6,2.1+.3*i));
+  screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(0,-.6,1));
+  screens.update(lens,[player],.2,new Vector4(0,1,12,1));
+  expect(screens.openCount.value).toBe(32);
+  expect(screens.roots.value[0].toArray()).toEqual([0,-.6,1,0]);
+});
+
+it('opens an overhanging spray for player and striker but keeps the whole plant for a waiting rig',()=>{
+  const screens=new CaneScreens(), leaves=plantGeometry('bamboo',3,true), p=leaves.attributes.position;
+  // Put the rightmost blade on the chest ray outside the lens exception.
+  let tip=0;
+  for(let i=1;i<p.count;i++) if(p.getX(i)>p.getX(tip)) tip=i;
+  const x=-p.getX(tip), y=2-4/6-p.getY(tip), z=2-p.getZ(tip);
+  expect(Math.abs(x)).toBeGreaterThan(.8);
+  screens.setSprays(leaves);
+  screens.plant(new Matrix4().makeScale(.18,7.4,.18).setPosition(x,y-.6,z),new Matrix4().setPosition(x,y,z));
+  const chest=new Vector4(0,1,0,1);
+  screens.update(camera,[player],.2,chest);
+  expect(screens.openCount.value).toBe(1);
+  expect(screens.roots.value[0].w).toBe(0);
+  expect(screens.tips.value[0].w).toBe(0);
+  chest.x=5;
+  screens.update(camera,[player],.2,chest);
+  expect(screens.openCount.value).toBe(0);
+  const striker={...bandit,pos:player.pos};
+  screens.update(camera,[player,striker],.2,chest);
+  expect(screens.openCount.value).toBe(1);
+  const guard:CharacterView={...player,id:3,kind:'ninja',anim:'crouch',awareness:'unaware',pos:{x:0,y:0,z:-6}};
+  screens.update(camera,[player,striker,guard],.2,chest);
+  expect(screens.openCount.value).toBe(0);
+  leaves.dispose();
 });
 
 it('opens each striking lane as a unit and holds only the cane covering a waiting blade',()=>{
