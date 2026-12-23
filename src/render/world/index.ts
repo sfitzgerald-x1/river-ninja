@@ -35,6 +35,7 @@ import { terrainTiles } from './tiles';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
+import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
@@ -135,6 +136,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
@@ -312,6 +314,9 @@ export class InkWorldRenderer implements WorldRenderer {
     const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
     // The three dedicated trees already include their exact trunk columns.
     const forest=memorials?{...planted,solids:planted.solids.filter(s=>!memorials.has(s))}:planted;
+    // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
+    const stretch=STRETCH_OF.get(level);
+    if(stretch) STRETCH_OF.set(forest,stretch);
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
     // All planted trunks have root paint. The two ancient cherries already
     // have longer strokes from Forms.cherry; don't double-paint their soil.
@@ -411,7 +416,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const fort of level.forts) if (fort.gate) {
       forms.gateOpenings.push(fort.gate);
-      const door = new SwingGate(fort.gate, fort, formMaterial!);
+      const door = new SwingGate(fort.gate, fort, formMaterial!, this.sight);
       this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
     }

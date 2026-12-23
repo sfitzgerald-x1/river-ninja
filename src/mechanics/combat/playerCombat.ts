@@ -3228,7 +3228,8 @@ export class PlayerCombat implements PlayerCombatModule {
       burstRadius: L.burstRadius,
     };
     const shadow = !!c.shadow;
-    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level, bolt.id));
+    const thrownFrom = { ...chest };
+    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level, bolt.id, thrownFrom));
     ctx.spawnProjectile(bolt);
     this.deps.track?.(bolt); // in the kit's projectile registry like every other projectile (cuts, clean-up)
     ctx.events.emit('throw', { ownerId: self.id, projectileId: bolt.id, pos: { ...chest }, vel: { ...spec.vel }, kind: 'fireBolt' });
@@ -3522,7 +3523,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * evaded → the bolt flies on ('evaded'); REFUSED (a receiver that rejects thrown hits) → the bolt is cut — one
    * `deflect`, no burst ('refused'); applied → the burst hits the others.
    */
-  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1, sourceId?: number): 'ok' | 'evaded' | 'refused' {
+  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1, sourceId?: number, thrownFrom?: Vec3): 'ok' | 'evaded' | 'refused' {
     const F = { ...ABILITY.fire, ...ABILITY.fire.levels[level - 1] };
     const mul = shadow ? ABILITY.phase.strikeDamageMul : 1;
     // the bolt's DIRECT target takes `damage` / `poise`; everyone else in the burst the SPLASH values (`splash: true`)
@@ -3532,6 +3533,7 @@ export class PlayerCombat implements PlayerCombatModule {
         thrown: true,
         level, // A9: the cast's level on the direct hit AND the splash (receivers weigh a cast break with castBreakOf)
         ...(sourceId !== undefined ? { sourceId } : {}), // the bolt (its `throw` event's projectileId), on the direct hit AND every splash
+        ...(thrownFrom ? { thrownFrom: { ...thrownFrom } } : {}), // where the bolt was let go (his chest then), as a shuriken's hit says it
         ...(direct ? {} : { splash: true }),
       }) as HitInfo;
     // (ordinary hit delivery: deliverHit is the sole `deflect` emitter, and Fire never takes the sword's downed bonus)

@@ -45,6 +45,7 @@ import { Finds } from './finds';
 import { ThresholdHeal } from './threshold';
 import { GateKeepers, sealsOf } from './gateKeepers';
 import { BossPowers } from './bossPowers';
+import { DoorScreens } from './doorScreens';
 import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
@@ -172,6 +173,8 @@ const gates = new GateController(sim, {
   },
 });
 barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid list
+// while the leaves shut they are not solid yet: the lens takes them as shut all the same, and glides in
+const doorScreens = new DoorScreens(sim.events, level.forts);
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -894,7 +897,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom, screens: doorScreens.screens() });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from './camera';
 import type { Decor, Level, Solid } from './contract';
-import { box3 } from './math';
+import { box3, damp, dirFromYawPitch } from './math';
 import { PhysicsWorld } from './physics';
 import { terrainFromFn } from './terrain';
 
@@ -44,6 +44,12 @@ describe('the camera in a dense wood', () => {
     expect(lens(trunk(-3, 0.4, { tag: 'post' }))).toBeLessThan(4);
   });
 
+  it('looks past a tagged duel tree, but not past other wide trunks or a tagged post', () => {
+    expect(lens(trunk(-3, 1.5, { cameraTag: 'duel-tree' }))).toBeCloseTo(6.5, 6);
+    expect(lens(trunk(-3, 1.5))).toBeLessThan(3);
+    expect(lens(trunk(-3, 1.5, { tag: 'post', cameraTag: 'duel-tree' }))).toBeLessThan(3);
+  });
+
   it('stops at a slim trunk the renderer cannot melt, and only at that one', () => {
     const grave = trunk(-3);
     const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: [grave, trunk(-1.5, 0.4, { id: 2 })], zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50) } as unknown as Level);
@@ -64,6 +70,33 @@ describe('the camera in a dense wood', () => {
     expect(physics.raycast(a, b)?.solid?.tag).toBe('trunk');
     expect(physics.lineOfSight(a, b)).toBe(false);
     expect(physics.raycast(a, b, cameraPasses)).toBeNull();
+  });
+});
+
+describe('the camera and the screens (boxes only the lens may not pass)', () => {
+  it('without screens, or with an empty list, a film past a wall is bit for bit what it always was', () => {
+    const wall: Solid = { id: 1, box: box3(2, 0, -3, 6, 8, -2.5), material: 'stone' };
+    const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: [wall], zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50) } as unknown as Level);
+    const none = new ThirdPersonCamera(), empty = new ThirdPersonCamera(), eye = { x: 0, y: 0, z: 0 }, dt = 1 / 60;
+    none.snap(FEET, 0);
+    empty.snap(FEET, 0);
+    // the rule as it was before there were screens: in at once, out by `damp` at 4
+    let was = none.distance, pulled = 0, eased = 0;
+    for (let i = 0; i < 180; i++) {
+      const feet = { x: i / 10, y: 0, z: 0 };
+      none.follow(feet, dt, physics);
+      empty.follow(feet, dt, physics, { screens: [] });
+      const hit = physics.raycast(none.target, none.idealEye(eye)), dist = hit ? Math.max(none.minDistance * 0.5, hit.t * none.distance - 0.3) : none.distance;
+      if (dist < was) pulled++;
+      else if (dist > was) eased++;
+      was = dist < was ? dist : damp(was, dist, 4, dt);
+      const fwd = dirFromYawPitch(none.yaw, none.pitch), t = none.target;
+      expect(none.position, `frame ${i}`).toEqual({ x: t.x - fwd.x * was, y: t.y - fwd.y * was, z: t.z - fwd.z * was });
+      expect(empty.position, `frame ${i}`).toEqual(none.position);
+      expect(empty.target, `frame ${i}`).toEqual(none.target);
+    }
+    expect(pulled).toBeGreaterThan(0);
+    expect(eased).toBeGreaterThan(30);
   });
 });
 

@@ -1,34 +1,43 @@
 // THE KING's PLANNER WARM, RIVER-NEAR (Perf's diff, the lead's ruling 165e28db): the warm lists the river segments that can
 // reach its disc, each cell narrows that list to its own sample box, and waterAtNear tests only those. The ruling's three
-// conditions: (1) the warmed grids are bit-equal with and without the narrowing at every step of the warm-up (the same
-// samples on the same steps) on his real fort; (3) the bound: a segment left out provably cannot reach any sample —
-// pinned with samples just inside and just outside it; (2) his fights: the 60 + 60 hashes (outside this file). The warm
-// runs only while he is DORMANT: the comparisons hold the player at the journey's spawn (his real fort on it), where he
-// warms from step 0.
+// conditions: (1) the warmed grids are bit-equal with and without the narrowing, the same number of cells sampled on every
+// call of the warm-up; (3) the bound: a segment left out provably cannot reach any sample — pinned with samples just inside
+// and just outside it; (2) his fights: the 60 + 60 hashes (outside this file).
+// HOW (1) IS DRIVEN: the two planners are built and warmed directly, as BanditKing.warmGrids does it (same constructor
+// arguments, same post, radius and budget, his grid first and the henchmen's from the call his completes on), over his real
+// fort in the journey. No sim runs in those rows. Each cell is written once, in a fixed scan order, so equal counts on every call and equal
+// finished grids mean equal grids after every call: the grids are hashed once, at the end.
+// THE WIRING (last row): in a running sim over the bench copy of his fort, BanditKing.update warms both planners with the
+// river buffers while he is DORMANT, over many steps, and then stops.
+// NOT PROVEN HERE: what other queries
+// add to the grids during or after it (passage bits, cells outside the disc, a gate's cells sampled afresh).
 // THE DOMAIN: river points within ± RIVER_DOMAIN (1e5 m) of the origin — far outside any level. There the float error of
 // a segment's projection is below 1e-9 m against the 1 cm margin, so a segment left out provably cannot reach a sample; a
 // level with a river point beyond it takes the full query (riverSegmentsNear answers null), as main does.
-// NO ALLOCATION ADDED: both buffers are sized once (two entries per river segment) on the first warm and never grow.
+// NO ALLOCATION ADDED: both buffers are sized once (two entries per river segment) on the first warm and never grow
+// (checked on every call of seed 1's narrowed warm).
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
-import { box3 } from '../../core/math';
+import { box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
-import { FIXED_DT } from '../../core/contract';
-import { emptyInput } from '../../core/input';
-import { Sim } from '../../core/sim';
-import { components } from '../../game/registry';
 import * as A from '../../world/ascent';
+import { stubShuriken } from '../shared/testing/stubs';
+import { BANDIT_KING } from '../shared/tuning';
 import { RIVER_DOMAIN, RIVER_NEAR, riverSegmentsBuffer, riverSegmentsNear, narrowSegments, waterAtNear } from './common';
-import { GroundPlanner } from './groundPath';
+import { fortBenchLevel } from './fortBench';
+import { GRID, GroundPlanner } from './groundPath';
 import { BANDIT_AI, H, R } from './bandit';
-import { isKing } from './king';
+import { KING_AI, KING_H, KING_R, makeBanditKing } from './king';
+import { setup } from './kingkit';
 import { flatLevel } from './testkit';
 
-type Store = { y: Float32Array; off: Uint8Array; state: Uint8Array; top: Uint8Array; eKnown: Uint8Array; eOk: Uint8Array };
-const storeOf = (p: unknown): Store | null => (p ? ((p as { store: Store }).store ?? null) : null);
-function hashStore(s: Store | null): string {
-  if (!s) return '-';
+type Store = { y: Float32Array; off: Uint8Array; state: Uint8Array; top: Uint8Array; eKnown: Uint8Array; eOk: Uint8Array; index(i: number, j: number): number };
+type Bufs = { nearBuf: { segs: Int32Array; n: number } | null; cellBuf: { segs: Int32Array; n: number } | null };
+type KingWarm = { warmed: boolean; planner: GroundPlanner | null; henchPlanner: GroundPlanner | null };
+const storeOf = (p: GroundPlanner): Store => (p as unknown as { store: Store }).store;
+const bufsOf = (p: GroundPlanner): Bufs => p as unknown as Bufs;
+function hashStore(s: Store): string {
   let h = 2166136261 >>> 0;
   const mix = (b: Uint8Array) => {
     for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0;
@@ -42,41 +51,140 @@ function hashStore(s: Store | null): string {
   return h.toString(16);
 }
 
-/** The journey (his real fort on it), the player held at its spawn: the King dormant and WARMING his grids from step 0.
- *  `each(step, king)` after every step. */
-function journeyWarm(seed: number, steps: number, each: (i: number, k: { planner: unknown; henchPlanner: unknown }) => void): void {
-  const L = (A.buildJourney as (s: number) => Level)(seed);
-  const sim = new Sim(L, { activation: true });
-  const player = components.createPlayer(sim, L) as unknown as { health: { invuln: number } };
-  components.spawnEnemies(sim, L);
-  const k = sim.actors.find(isKing) as unknown as { planner: unknown; henchPlanner: unknown };
-  for (let i = 0; i < steps; i++) {
-    player.health.invuln = 5;
-    sim.step(emptyInput(), FIXED_DT);
-    each(i, k);
-  }
+const kingPlanner = (phys: PhysicsWorld) => new GroundPlanner(phys, KING_R, KING_H, BANDIT_KING.walkMaxDrop, BANDIT_KING.pursuit.wadeDepth);
+const henchPlanner = (phys: PhysicsWorld) => new GroundPlanner(phys, R, H, BANDIT_AI.maxDrop);
+
+/** The King's post in the level: the real King made from his spawn (never updated). */
+function kingPost(L: Level): Vec3 {
+  const spawns = L.spawns.enemies.filter((e) => e.boss === 'banditKing');
+  expect(spawns.length).toBe(1);
+  return makeBanditKing(spawns[0], L, { shuriken: stubShuriken }).debugInfo().post;
 }
 
-describe("the King's planner warm with river-near: the same warmed grids on every step", () => {
+/** The grid indices of the cells his warm covers round `post`. */
+function warmDisc(post: Vec3): [number, number][] {
+  const n = Math.ceil(KING_AI.warmRadius / GRID.cell);
+  const ci = Math.round(post.x / GRID.cell);
+  const cj = Math.round(post.z / GRID.cell);
+  const out: [number, number][] = [];
+  for (let di = -n; di <= n; di++) for (let dj = -n; dj <= n; dj++) if (di * di + dj * dj <= n * n) out.push([ci + di, cj + dj]);
+  return out;
+}
+
+/** Both grids warmed to completion over their own PhysicsWorld (planners of one PhysicsWorld share their grids), in the
+ *  order of BanditKing.warmGrids. `each` runs after every call pair. */
+function warmBoth(L: Level, post: Vec3, on: boolean, each?: (king: GroundPlanner, hench: GroundPlanner) => void) {
+  const phys = new PhysicsWorld(L);
+  const king = kingPlanner(phys);
+  const hench = henchPlanner(phys);
+  // a planner needs at most ⌈cells / budget⌉ calls, and one more when the budget ends exactly on its last cell
+  const limit = 2 * (Math.ceil(warmDisc(post).length / KING_AI.warmBudget) + 1);
+  const sampled: { king: number; hench: number }[] = [];
+  let done = false;
+  const was = RIVER_NEAR.on;
+  RIVER_NEAR.on = on;
+  try {
+    while (!done && sampled.length < limit) {
+      const a = king.warm(post, KING_AI.warmRadius, KING_AI.warmBudget);
+      const b = a && hench.warm(post, KING_AI.warmRadius, KING_AI.warmBudget);
+      done = a && b;
+      sampled.push({ king: king.stats().sampled, hench: hench.stats().sampled });
+      each?.(king, hench);
+    }
+  } finally {
+    RIVER_NEAR.on = was;
+  }
+  expect(done, `both grids warmed within ${limit} calls (narrowing ${on ? 'on' : 'off'})`).toBe(true);
+  return { phys, king, hench, sampled };
+}
+
+describe("the King's planner warm with river-near: the same warmed grids, call by call", () => {
   for (const seed of [1, 2, 3])
-    it(`the journey seed ${seed} (his real fort), the player at the spawn: both grids hashed every step for 40 s while he warms — identical with and without the narrowing`, { timeout: 600_000 }, () => {
-      const run = (on: boolean) => {
-        RIVER_NEAR.on = on;
-        const rows: string[] = [];
-        try {
-          journeyWarm(seed, 2400, (_i, k) => rows.push(`${hashStore(storeOf(k.planner))}/${hashStore(storeOf(k.henchPlanner))}`));
-        } finally {
-          RIVER_NEAR.on = true;
+    it(`the journey seed ${seed} (his real fort): both grids warmed to completion — the same cells sampled on every call and identical grids with and without the narrowing${seed === 1 ? '; the river buffers are allocated once and never replaced or grown' : ''}`, { timeout: 120_000 }, () => {
+      const L = (A.buildJourney as (s: number) => Level)(seed);
+      const post = kingPost(L);
+      const seen = new Map<string, { near: Int32Array; cell: Int32Array; checks: number }>();
+      const checkBuffers = (king: GroundPlanner, hench: GroundPlanner) => {
+        for (const [name, p] of [['king', king], ['hench', hench]] as const) {
+          const { nearBuf, cellBuf } = bufsOf(p);
+          if (!nearBuf || !cellBuf) continue; // (the henchmen's, before their first warm)
+          const s = seen.get(name);
+          if (!s) seen.set(name, { near: nearBuf.segs, cell: cellBuf.segs, checks: 0 });
+          else {
+            // (a typed array's length is fixed: the same array is the same capacity)
+            expect(nearBuf.segs === s.near && cellBuf.segs === s.cell, `${name}: the same two buffers`).toBe(true);
+            s.checks++;
+          }
         }
-        return rows;
       };
-      const off = run(false);
-      const on = run(true);
-      const changes = on.map((r, i) => (i > 0 && r !== on[i - 1] ? i : -1)).filter((i) => i >= 0);
-      console.log(`[warm river] journey seed ${seed}: ${on.length} steps compared; the grids change on ${changes.length} steps (first ${changes[0]}, last ${changes.at(-1)})`);
-      expect(changes.length).toBeGreaterThan(30); // he really warmed
-      for (let i = 0; i < on.length; i++) if (on[i] !== off[i]) expect(on[i], `step ${i}`).toBe(off[i]);
+      const off = warmBoth(L, post, false);
+      const on = warmBoth(L, post, true, seed === 1 ? checkBuffers : undefined);
+
+      // the same cells on the same calls, each planner by itself
+      expect(on.sampled.map((r) => r.king)).toEqual(off.sampled.map((r) => r.king));
+      expect(on.sampled.map((r) => r.hench)).toEqual(off.sampled.map((r) => r.hench));
+
+      const disc = warmDisc(post);
+      const capacity = riverSegmentsBuffer(on.phys).segs.length;
+      const hashes: string[] = [];
+      for (const which of ['king', 'hench'] as const) {
+        for (const [run, w] of [['off', off], ['on', on]] as const) {
+          const st = storeOf(w[which]);
+          // the whole disc was sampled, nothing else, and each cell once (`sampled` counts writes)
+          const inside = disc.map(([i, j]) => st.index(i, j)).filter((n) => n >= 0);
+          expect(inside.length, `${which} ${run}: the disc lies on the terrain`).toBe(disc.length);
+          expect(inside.every((n) => st.state[n] !== 0), `${which} ${run}: every cell of the disc sampled`).toBe(true);
+          expect(st.state.reduce((k, v) => k + (v !== 0 ? 1 : 0), 0), `${which} ${run}: no cell outside it`).toBe(disc.length);
+          expect(w[which].stats().sampled, `${which} ${run}: each cell written once`).toBe(disc.length);
+        }
+        const calls = on.sampled.filter((r, i) => r[which] !== (i ? on.sampled[i - 1][which] : 0)).length;
+        expect(calls, `${which}: warmed over many calls`).toBeGreaterThan(30);
+        // the narrowing was off in one run, and in the other listed some of the level's segments and left some out
+        expect(bufsOf(off[which]).nearBuf).toBeNull();
+        const near = bufsOf(on[which]).nearBuf!;
+        expect(near.n).toBeGreaterThan(0);
+        expect(near.n).toBeLessThan(capacity);
+        const a = hashStore(storeOf(on[which]));
+        expect(a).toMatch(/^[0-9a-f]+$/);
+        expect(a, `${which}: the finished grid`).toBe(hashStore(storeOf(off[which])));
+        hashes.push(`${which} ${a} (${calls} calls, ${near.n / 2} of ${capacity / 2} river segments)`);
+      }
+      if (seed === 1)
+        for (const which of ['king', 'hench'] as const) {
+          const s = seen.get(which)!;
+          expect(s.checks, `${which}: buffer checks`).toBeGreaterThan(30);
+          expect([s.near.length, s.cell.length]).toEqual([capacity, capacity]);
+        }
+      console.log(`[warm river] journey seed ${seed}: ${disc.length} cells a grid; ${hashes.join('; ')}`);
     });
+
+  it("a cell only its 0.7 m offset fits, that offset in deep water: no way with the narrowing as without it (the cell's box reaches every offset)", () => {
+    // a wall leaves the King's body only the +0.7 m offset of cell (0, 0); the river's edge lies at x = 0.65, so its
+    // segment reaches that offset (2 m deep: no way for him) and none nearer the cell's centre
+    const level = (wet: boolean): Level => {
+      const lv = flatLevel([{ id: 1, box: box3(-6, -1, -20, -0.1, 12, 20), material: 'stone' }]);
+      if (wet) lv.rivers = [{ points: [{ x: 10.65, y: -30 }, { x: 10.65, y: 30 }], widths: [20, 20], surfaceY: [2, 2], flow: 0 }];
+      return lv;
+    };
+    const warmed = (wet: boolean, on: boolean) => {
+      const p = kingPlanner(new PhysicsWorld(level(wet)));
+      const was = RIVER_NEAR.on;
+      RIVER_NEAR.on = on;
+      try {
+        expect(p.warm({ x: 0, y: 0, z: 0 }, 6, 1e9)).toBe(true);
+      } finally {
+        RIVER_NEAR.on = was;
+      }
+      return { cell: p.cell(0, 0), hash: hashStore(storeOf(p)) };
+    };
+    const dry = warmed(false, true).cell;
+    expect({ ok: dry.ok, x: dry.x }).toEqual({ ok: true, x: 0.7 }); // the fixture: the body stands at that offset when dry
+    const off = warmed(true, false);
+    const on = warmed(true, true);
+    expect(off.cell.ok).toBe(false);
+    expect(on.cell.ok).toBe(false);
+    expect(on.hash).toBe(off.hash);
+  });
 });
 
 describe('the near bound: a segment left out cannot reach any sample of the box', () => {
@@ -118,29 +226,7 @@ describe('the near bound: a segment left out cannot reach any sample of the box'
   });
 });
 
-describe('the narrowing adds no allocation, and keeps to its domain', () => {
-  it("the journey seed 1, 2,400 steps of his warm: both of his planners' river buffers are allocated once, on their first warm, and never replaced or grown", { timeout: 300_000 }, () => {
-    type Bufs = { nearBuf: { segs: Int32Array } | null; cellBuf: { segs: Int32Array } | null };
-    const seen = new Map<string, { near: Int32Array; cell: Int32Array; len: number }>();
-    let checks = 0;
-    journeyWarm(1, 2400, (_i, k) => {
-      for (const [name, p] of [['his', k.planner as Bufs | null], ['henchmen', k.henchPlanner as Bufs | null]] as const) {
-        if (!p || !p.nearBuf || !p.cellBuf) continue;
-        const s = seen.get(name);
-        if (!s) seen.set(name, { near: p.nearBuf.segs, cell: p.cellBuf.segs, len: p.nearBuf.segs.length });
-        else {
-          expect(p.nearBuf.segs).toBe(s.near);
-          expect(p.cellBuf.segs).toBe(s.cell);
-          expect(p.nearBuf.segs.length).toBe(s.len);
-          expect(p.cellBuf.segs.length).toBe(s.len);
-          checks++;
-        }
-      }
-    });
-    console.log(`[warm river] buffers: ${[...seen].map(([k, v]) => `${k} ${v.len} entries`).join(', ')}; ${checks} step checks, never replaced or grown`);
-    expect(seen.size).toBe(2);
-  });
-
+describe('the narrowing keeps to its domain', () => {
   it("the reviewer's river at absurd coordinates ((1e17, 0) → (5, 0), 2 m wide) takes the full query and answers as main does", () => {
     const lv = flatLevel();
     lv.bounds = box3(-100, -30, -100, 100, 60, 100);
@@ -164,6 +250,39 @@ describe('the narrowing adds no allocation, and keeps to its domain', () => {
       expect({ ok: cell.ok, y: cell.y, x: cell.x, z: cell.z }).toEqual({ ok: c0.ok, y: c0.y, x: c0.x, z: c0.z });
     } finally {
       RIVER_NEAR.on = true;
+    }
+  });
+});
+
+describe('the wiring: the running King warms his grids while he waits', () => {
+  it('the bench fort, the player at the level spawn: he stays dormant, both planners warm over many steps with their river buffers, then nothing more is sampled', { timeout: 120_000 }, () => {
+    const was = RIVER_NEAR.on;
+    RIVER_NEAR.on = true;
+    try {
+      const lv = fortBenchLevel();
+      const w = setup(lv.spawns.enemies, lv.spawns.player, lv);
+      const king = w.king();
+      const k = king as unknown as KingWarm;
+      let steps = 0;
+      while (!k.warmed && steps < 1200) {
+        w.step();
+        steps++;
+      }
+      expect(k.warmed, `warmed within ${steps} steps`).toBe(true);
+      expect(king.currentState()).toBe('dormant');
+      expect(steps).toBeGreaterThan(30);
+      const sampled = [k.planner, k.henchPlanner].map((p) => {
+        expect(p).not.toBeNull();
+        expect(bufsOf(p!).nearBuf).not.toBeNull();
+        expect(bufsOf(p!).cellBuf).not.toBeNull();
+        return p!.stats().sampled;
+      });
+      for (const n of sampled) expect(n).toBeGreaterThan(1000);
+      for (let i = 0; i < 60; i++) w.step();
+      expect(king.currentState()).toBe('dormant');
+      expect([k.planner!.stats().sampled, k.henchPlanner!.stats().sampled]).toEqual(sampled);
+    } finally {
+      RIVER_NEAR.on = was;
     }
   });
 });
