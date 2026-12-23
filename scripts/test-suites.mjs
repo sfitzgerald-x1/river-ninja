@@ -18,7 +18,7 @@ import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, writ
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, nightlyRoster, requiredWatches, seedRepeatPolicies, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
 import { mechanicOf, writeReport } from './slow-report.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -435,6 +435,12 @@ async function main() {
     else delete process.env.SHOGUN_ROWS;
   }
   const contract = readCases();
+  const repeats = seedRepeatPolicies(contract);
+  const prSeedRepeats = command === 'pr' || command === 'pr-long' || (fast && process.env.GITHUB_EVENT_NAME === 'pull_request');
+  // Fast repeat files still run as fast files on every PR. Include their full forms in the existing Nightly shards.
+  if (command === 'slow' && process.env.RN_NIGHTLY_SEED_REPEATS === '1') {
+    roster = nightlyRoster(roster, contract);
+  }
   const sentinelCases = sentinel ? contract.sentinels[only[0]] : undefined;
   if (sentinel) {
     if (process.env.JOURNEY_LONG || process.env.PALACE_GATE_SEARCH === '1') throw new Error('sentinels require the default form');
@@ -478,11 +484,23 @@ async function main() {
       const longSearch = !fast && process.env.PALACE_GATE_SEARCH === '1';
       const casePolicy = sentinel ? Object.fromEntries(Object.entries(sentinelCases).map(([file, policy]) => [
         file, { ...policy, filtered: true },
-      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics });
+      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics, prSeedRepeats });
       const picked = tests.flatMap((test) => specs.get(test));
       if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
+      if (prSeedRepeats) {
+        const omitted = [];
+        for (const spec of picked) {
+          const file = pathOf(vitest, spec);
+          if (!repeats[file]) continue;
+          const names = repeats[file].defer;
+          const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+          spec.testNamePattern = new RegExp(`^(?!(?:${escaped.join('|')})$)`);
+          omitted.push(`${file}: ${names.length} case(s)`);
+        }
+        if (omitted.length) summarize('Repeated seed cases deferred to Nightly', 'Seed 1 and unlisted cases still run', omitted);
+      }
       await run(vitest, picked, {
-        budget: values.budget, casePolicy, manifest, part, longSearch,
+        budget: values.budget, casePolicy, manifest: command === 'slow' ? roster : manifest, part, longSearch,
         slowTiers: fast || sentinel ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
         report: command === 'slow' ? process.env.RN_SLOW_REPORT : undefined,
       });

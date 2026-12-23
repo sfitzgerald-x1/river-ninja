@@ -118,7 +118,36 @@ export function validateRequiredWatches(roster, changed) {
 
 // Full-file guards allow new cases to pass, but only a named optional case may be skipped.
 // Long variants promote diagnostics or replace the search placeholders with the actual searches.
-export function fileCasePolicies(contract, { longSearch = false, shogunDiagnostics = false } = {}) {
+export function seedRepeatPolicies(contract) {
+  const policies = {};
+  for (const [file, groups] of Object.entries(contract.nightlySeedRepeats ?? {})) {
+    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error(`invalid nightly seed repeats: ${file}`);
+    const keep = [];
+    const defer = [];
+    for (const [name, seeds] of Object.entries(groups)) {
+      if ((name.match(/\bseed 1\b/g) ?? []).length !== 1 || !Array.isArray(seeds) || !seeds.length
+        || seeds.some((seed) => !Number.isSafeInteger(seed) || seed <= 1) || new Set(seeds).size !== seeds.length) {
+        throw new Error(`invalid nightly seed repeat: ${file} — ${name}`);
+      }
+      keep.push(name);
+      defer.push(...seeds.map((seed) => name.replace(/\bseed 1\b/, `seed ${seed}`)));
+    }
+    if (!keep.length || new Set(defer).size !== defer.length) throw new Error(`invalid nightly seed repeats: ${file}`);
+    for (const set of Object.values(contract.sentinels ?? {})) {
+      if (set[file]?.required.some((name) => defer.includes(name))) throw new Error(`nightly seed repeat overlaps a required sentinel: ${file}`);
+    }
+    policies[file] = { keep, defer };
+  }
+  return policies;
+}
+
+export function nightlyRoster(roster, contract) {
+  const alreadySlow = new Set(roster.map(({ test }) => test));
+  const fromFast = Object.keys(seedRepeatPolicies(contract)).filter((file) => !alreadySlow.has(file));
+  return [...roster, ...fromFast.map((test) => ({ test, seconds: 30, tier: 'nightly', mechanic: 'seed-diversity', watches: [test] }))];
+}
+
+export function fileCasePolicies(contract, { longSearch = false, shogunDiagnostics = false, prSeedRepeats = false } = {}) {
   for (const [file, optional] of Object.entries(contract.optional ?? {})) {
     const names = contract.required[file];
     if (!Array.isArray(names) || !optional || typeof optional !== 'object' || Array.isArray(optional)
@@ -137,6 +166,16 @@ export function fileCasePolicies(contract, { longSearch = false, shogunDiagnosti
   if (shogunDiagnostics) for (const file of contract.nightlyDiagnostics) {
     const baseline = policies[file];
     policies[file] = { required: [...baseline.required, ...Object.keys(baseline.optional)], optional: {} };
+  }
+  for (const [file, { keep, defer }] of Object.entries(seedRepeatPolicies(contract))) {
+    const { required = [], optional = {} } = policies[file] ?? {};
+    for (const name of [...keep, ...defer]) if (Object.hasOwn(optional, name)) {
+      throw new Error(`nightly seed repeat conflicts with an optional case: ${file} — ${name}`);
+    }
+    policies[file] = {
+      required: [...new Set(prSeedRepeats ? [...required.filter((name) => !defer.includes(name)), ...keep] : [...required, ...keep, ...defer])],
+      optional: prSeedRepeats ? { ...optional, ...Object.fromEntries(defer.map((name) => [name, 'same check on seed 1; full seed coverage in Nightly'])) } : optional,
+    };
   }
   return policies;
 }

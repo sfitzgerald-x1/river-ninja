@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkCases, fileCasePolicies, unlistedCaseSummary } from './mechanic-proofs.mjs';
+import { checkCases, fileCasePolicies, nightlyRoster, unlistedCaseSummary } from './mechanic-proofs.mjs';
 
 export function writeReport(path, report) {
   mkdirSync(dirname(path), { recursive: true });
@@ -92,11 +92,12 @@ function main() {
   const { SHARD_REPORTS, FULL_LONG, GITHUB_SHA, LAST_GREEN, LAST_LONG, JOB_RESULT, GITHUB_STEP_SUMMARY } = process.env;
   const fullLong = FULL_LONG === 'true';
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 << 20 }).trimEnd();
-  const roster = readFileSync('scripts/slow-tests.tsv', 'utf8').split(/\r?\n/)
+  const contract = JSON.parse(readFileSync('scripts/proof-cases.json', 'utf8'));
+  const roster = nightlyRoster(readFileSync('scripts/slow-tests.tsv', 'utf8').split(/\r?\n/)
     .filter((line) => line && !line.startsWith('#')).map((line) => {
       const [test, , paths, , mechanic] = line.split('\t');
       return { test, mechanic, watches: paths.split(' ') };
-    });
+    }), contract);
   let changes = null;
   if (LAST_GREEN) {
     try {
@@ -110,9 +111,8 @@ function main() {
   let results;
   try {
     // Default shards check the whole slow roster. The separate long invocation only runs src/world/journey.
-    const longCases = fullLong ? Object.fromEntries(Object.entries(fileCasePolicies(
-      JSON.parse(readFileSync('scripts/proof-cases.json', 'utf8')), { longSearch: true },
-    )).filter(([file]) => file.startsWith('src/world/journey/'))) : undefined;
+    const longCases = fullLong ? Object.fromEntries(Object.entries(fileCasePolicies(contract, { longSearch: true }))
+      .filter(([file]) => file.startsWith('src/world/journey/'))) : undefined;
     results = summarizeShards({ inputs: SHARD_REPORTS, shardCount: 4, long: fullLong, sha: GITHUB_SHA, roster, jobResult: JOB_RESULT, longCases });
   } catch (error) {
     results = { files: [], failures: [{ suite: 'workflow', reason: String(error.message ?? error) }] };

@@ -1,4 +1,57 @@
 {
+  "nightlySeedRepeats": {
+    "src/mechanics/enemies/battleLevels.test.ts": {
+      "the journey's battles > seed 1: nothing is wrong with them": [2, 3]
+    },
+    "src/mechanics/player/vineMap.test.ts": {
+      "every vine takes hold of a runner > seed 1": [2, 3]
+    },
+    "src/render/world/firstBridge.test.ts": {
+      "aligns both rails and all four lanterns in built and prebuilt Journey seed 1": [2, 3]
+    },
+    "src/world/ascent/arena4.test.ts": {
+      "nothing on main is renumbered > seed 1: main's solids with their ids, then the four braziers, then her gatehouse": [2, 3]
+    },
+    "src/world/ascent/journey.test.ts": {
+      "the thin journey (preview) > seed 1: every leg's own debug start survives the assembly (`?at=` on the journey)": [2, 3]
+    },
+    "src/world/ascent/journeyA3.test.ts": {
+      "the journey, HEAD 2: the Ronin's court live > seed 1: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his": [2, 3]
+    },
+    "src/world/ascent/journeyA4.test.ts": {
+      "the journey, HEAD 3: the Shogun's hall live — the run's end > seed 1: four live forts, their bosses in BOSS_ORDER, no chapter end; his hall as on main (four braziers, the beams in the ceiling, no seal)": [2, 3]
+    },
+    "src/world/ascent/opening.test.ts": {
+      "cut 1A: the opening stretch (spawn → the first fort) > seed 1: every structure is complete and belongs to a declared site (0 site-less solids)": [2, 3]
+    },
+    "src/world/empressRims.test.ts": {
+      "the Empress's rims > journey seed 1: behind her court the rock stands at 50": [2, 3]
+    },
+    "src/world/journey/gatekeepers.test.ts": {
+      "the gatekeepers' yard, seed 1 > the floor is clear, level and in the sun: a blade 1.2 m up catches the light everywhere on it": [2, 3]
+    },
+    "src/world/journey/stables.test.ts": {
+      "the stables, seed 1 > no reeds stand in the yard, and no growth hides a player where none is drawn": [2, 3],
+      "the stables, seed 1 > only what the step records has changed; removed ids stay unused": [2, 3],
+      "the stables, seed 1 > the cover beside the trail: no place to stand, and a crouching player behind it is hidden from the enemy it is for": [2, 3],
+      "the stables, seed 1 > the finished rock face keeps clear of the houses: level ground 1.4 m round each roof": [2, 3],
+      "the stables, seed 1 > the houses: three gone, two kept under new names, the shed whole and on level ground": [2, 3],
+      "the stables, seed 1 > the names the player sees": [2, 3]
+    },
+    "src/world/palaceSlope.test.ts": {
+      "the hillside outside the palace's west walls > seed 1": [2, 3]
+    },
+    "src/world/rocks.test.ts": {
+      "natural rock is not a box > the ascent preview, seed 1: every rock is round or a buried parkour face": [2, 3]
+    },
+    "src/world/roninLedge.test.ts": {
+      "the Hollow Ronin's reference fights are identical with the ledge closed > seed 1": [2, 3],
+      "the places the reach pins gained: he rests there as before, and gets nowhere new from them > seed 1": [2, 3]
+    },
+    "src/world/water.test.ts": {
+      "the water data rule > the ascent preview, seed 1: every record passes; one Fall record per fall": [2, 3]
+    }
+  },
   "required": {
     "src/world/journey/palace/fullWalk.test.ts": [
       "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
