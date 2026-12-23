@@ -559,6 +559,15 @@
       "the barred gates (I-2) > (5) opened one at a time, the main way walks to each next gate",
       "the barred gates (I-2) > (7) the hidden whites can always be made to rise after a respawn, every bar shut"
     ],
+    "src/world/journey/palace/lowLanding.test.ts": [
+      "the low landing before gate 11, seed 1 > along the wall walk past the bowl, both ways, 20 of 20, gate shut and gate open, and he stays up on the deck",
+      "the low landing before gate 11, seed 1 > along the wall with his shoulder to it he goes down into the bowl and up again, both ways, gate shut and open, without a jump; pressed against the wall he stops at the shut door's jamb where he did with the old landing, and walks on once he turns off it",
+      "the low landing before gate 11, seed 1 > an enemy finds the ways on foot too (`courtFloor`, no step higher than a stair's): along the walk past the bowl, and with the gate open down to the landing",
+      "the low landing before gate 11, seed 1 > gate open: in from the court, up the stair, through the door and onto the walk, and out again, 20 of 20, without a jump",
+      "the low landing before gate 11, seed 1 > nobody is held in the doorway, on the treads or anywhere in the bowl, its sides included: set down there he stands within 2 s and walks out; the shut bar is never passed",
+      "the low landing before gate 11, seed 1 > the bar reaches the new sill, 68.9 to 73.5, jamb to jamb; before it nothing to stand on is higher than the landing",
+      "the low landing before gate 11, seed 1 > the rule, on paper: before the drill yard's south wall and outside its east wall nothing to stand on is higher than 69.0 (or it is a wall of 79 and more, or let off by name); with both changes off there is"
+    ],
     "src/world/journey/palace/reach.test.ts": [
       "what his highest jump opens in the palace > with each gate opened in turn he reaches what the design lets him, and no further"
     ],
