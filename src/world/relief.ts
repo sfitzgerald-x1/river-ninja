@@ -11048,7 +11048,9 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
   /** a leg's own limit where it differs */
-  legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
+  // (leg 3: 2,000 solids, was 1,600 — the captain, on Performance's word, 2026-12-23, with the fork in the thousand gates. Tree trunks are filed by
+  // square, so more of them cost loading time and not a measurable amount per game step (1,600 more trunks measured). It guards the loading, not the frame)
+  legs: { 3: { solids: 2000 } } as Record<number, { solids?: number }>,
   // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
