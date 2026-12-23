@@ -28,7 +28,7 @@ const facing = (x: number, z: number) => r3(yawOf({ x: FOOT.x - x, y: 0, z: FOOT
 const post = (id: number, group: number, cls: GarrisonPost['class'], x: number, y: number, z: number, walk?: true): GarrisonPost => ({ id, space: 'K5', group, class: cls, at: [x, y, z], yaw: facing(x, z), ...(walk ? { walk } : {}) });
 
 /** THE SORCERESS's CLASS: the Mechanics Lead's stand-in until the class `sorceress` is on main. Then this one word changes. */
-const SORCERESS: GarrisonPost['class'] = 'sorcerer';
+const SORCERESS: GarrisonPost['class'] = 'archer'; // WALK-THROUGH ONLY (never merge): held still, a sorcerer takes one blow and no second, and the gate would never open
 /** the floor of the pagoda's balcony, where she and her archers stand */
 const BALCONY = 72.765;
 
