@@ -363,7 +363,9 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     return { hash: h.toString(16), maxStep };
   };
   // main 02b1f6aa's traces of these very runs (measured: identical for 'trunk' and 'ward'; #470 round 4's head differed boxed)
-  const MAIN: Record<string, string> = { 'blade boxed': '42eff7ce', 'archer boxed': '42eff7ce', 'bandit boxed': 'a0df8ee0', 'blade open': '10598d83', 'archer open': '10598d83', 'bandit open': 'ef271d78' };
+  // ('bandit open', 2026-12-23, his owner's word: since #586 a bandit who can't get back to his post stops circling after 8 s without headway
+  //  (`BANDIT_AI.homeStall`) and stands; the first 490 steps are unchanged. Before: ef271d78)
+  const MAIN: Record<string, string> = { 'blade boxed': '42eff7ce', 'archer boxed': '42eff7ce', 'bandit boxed': 'a0df8ee0', 'blade open': '10598d83', 'archer open': '10598d83', 'bandit open': '5bd7596b' };
   for (const tag of ['trunk', 'ward'] as const) for (const [name, spawn, make] of TAGGED) for (const boxed of [true, false]) {
     it(`unflagged: a${name === 'archer' ? 'n' : ''} ${name} placed on a '${tag}' top, ${boxed ? 'boxed in by taller walls' : 'open'}: step for step main's trace (never sent home)`, () => {
       const o = tagTrace(make, spawn, tag, boxed);

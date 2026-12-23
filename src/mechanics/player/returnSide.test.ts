@@ -8,6 +8,7 @@ import { terrainFromFn } from '../../core/terrain';
 import { Sim } from '../../core/sim';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
+import { shutGates } from '../../game/shrineBarriers';
 import { buildJourney } from '../../world/ascent/journey';
 import { resolveResumePose, resumePoint, shrinesOf, previousShrinePos } from '../../game/resume';
 import { createPlayer } from './index';
@@ -64,6 +65,12 @@ describe('a return never crosses a barrier', () => {
     // (the spot's own bank ends at x 4; the far bank begins at x 6, level with it, 10 m of drop between)
     const p = back(ends(0.9), { terrain: (x) => (x > 4 && x < 6 ? -10 : 0), zones: [water(-2, 2), { id: 992, kind: 'deepWater', box: box3(4.25, -12, -30, 5.75, -9, 30) } as Zone] });
     expect(atShrine(p), `returned to ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`).toBe(true);
+  });
+  it("on a gatehouse's top right beside the water (the audit, at the palace's gate 2): never down into the lane behind it", () => {
+    // (the top is 6 m up and he stands 5 cm from the water's zone, so the spot itself is refused; the lane begins at z 0.5, 6 m lower. On main he
+    //  came back in the lane, past the shut gate)
+    const p = back([block(9000, 2, -3, 4, 0.5)], { spot: { x: 3.2, y: 6, z: 0 }, taken: false, zones: [{ id: 991, kind: 'deepWater', box: box3(-2, -12, -30, 2.8, 6.5, 30) } as Zone] });
+    expect(p.y > 5 || atShrine(p), `returned to ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`).toBe(true);
   });
   it('with room on his own side he goes there: beside the body on the spot, and further along when the first 3 m are taken', () => {
     const near = back([block(9000, 4, -30, 4.3, 30)]);
@@ -274,4 +281,56 @@ describe('a door that has shut over his last safe ground: he goes back on HIS si
     expect(n).toBeGreaterThan(20);
     expect(bad).toEqual([]);
   }, 120_000);
+});
+
+describe('on the real journey, nothing staged but where he stands', () => {
+  it('from every dry place right beside water or a pit on seed 1, all gates shut: never across a wall, nor down behind one', { timeout: 600_000 }, () => {
+    const level = structuredClone(buildJourney(1)) as Level;
+    level.spawns.enemies = [];
+    const sim = new Sim(level), p = createPlayer({ spawn: { ...level.spawns.player }, yaw: 0 }), ph = sim.physics;
+    sim.add(p);
+    for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+    ph.setDynamicSolids(shutGates(level));
+    const m = p.body as unknown as { pos: Vec3; vel: Vec3; grounded: boolean; shore: Vec3; lastSafe: Vec3; reset(q: Vec3, w: unknown, yaw?: number, settled?: boolean): void };
+    const zones = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume'), bad: string[] = [], by: Record<string, number> = {};
+    let stood = 0, returned = 0, own = 0, near = 0, wall = 0;
+    const sees = (a: Vec3, b: Vec3): boolean => [0.5, 1.2].every((h) => ph.lineOfSight({ x: a.x, y: Math.max(a.y, b.y) + h, z: a.z }, { x: b.x, y: Math.max(a.y, b.y) + h, z: b.z }));
+    for (const z of zones) {
+      const b = z.box, w = b.max.x - b.min.x, d = b.max.z - b.min.z, off = 0.45;
+      for (let u = 0; u < 2 * (w + d); u += 0.5) {
+        const e = u < w ? { x: b.min.x + u, z: b.min.z - off, ix: 0, iz: 1 } : u < 2 * w ? { x: b.min.x + u - w, z: b.max.z + off, ix: 0, iz: -1 } : u < 2 * w + d ? { x: b.min.x - off, z: b.min.z + u - 2 * w, ix: 1, iz: 0 } : { x: b.max.x + off, z: b.min.z + u - 2 * w - d, ix: -1, iz: 0 };
+        for (const up of [1, 30]) {
+          const g = ph.groundHeight(e.x, e.z, b.max.y + up);
+          if (!Number.isFinite(g.y) || g.y < b.min.y || g.y > b.max.y + 12 || (up === 30 && g.y < b.max.y + 1)) continue;
+          m.reset({ x: e.x, y: g.y + 0.002, z: e.z }, ph, 0, true);
+          for (let k = 0; k < 6; k++) sim.step(emptyInput(), FIXED_DT);
+          if (!m.grounded || Math.hypot(m.pos.x - e.x, m.pos.z - e.z) > 0.1) continue;
+          const at = { ...m.pos };
+          stood++;
+          Object.assign(m.shore, at);
+          Object.assign(m.lastSafe, at);
+          // is there a wall within 3 m of him?
+          if ([0, 1, 2, 3, 4, 5, 6, 7].some((i) => !sees(at, { x: at.x + 3 * Math.sin((i * Math.PI) / 4), y: at.y, z: at.z + 3 * Math.cos((i * Math.PI) / 4) }))) wall++;
+          const n0 = p.hazardReturns;
+          Object.assign(m.pos, { x: at.x + e.ix * 1.2, y: Math.min(b.max.y - 0.3, at.y), z: at.z + e.iz * 1.2 });
+          Object.assign(m.vel, { x: 0, y: 0, z: 0 });
+          for (let k = 0; k < 240 && p.hazardReturns === n0 && p.alive(); k++) sim.step(emptyInput(), FIXED_DT);
+          if (p.hazardReturns === n0) { if (!p.alive()) p.respawn({ ...level.spawns.player }, sim.context(emptyInput(), FIXED_DT)); continue; }
+          returned++;
+          const q = { ...m.pos }, far = Math.hypot(q.x - at.x, q.z - at.z);
+          if (far < 0.05) { own++; continue; }
+          if (far > 6.5) continue; // (back to an older place)
+          near++;
+          const why = !sees(at, q) ? 'across a wall' : q.y < at.y - 1.05 ? `${(at.y - q.y).toFixed(1)} m down` : '';
+          if (!why) continue;
+          by[`${z.kind} ${zones.indexOf(z)}`] = (by[`${z.kind} ${zones.indexOf(z)}`] ?? 0) + 1;
+          bad.push(`${z.kind} ${zones.indexOf(z)}: stood at (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}), back at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), ${why}`);
+        }
+      }
+    }
+    console.log(`BANKS seed 1: ${zones.length} waters and pits, ${stood} dry places beside them (${wall} with a wall within 3 m), ${returned} returns: ${own} to the very spot, ${near} beside it, ${returned - own - near} to an older place; ${bad.length} across a wall or down behind one ${JSON.stringify(by)}${bad.length ? `: ${bad.slice(0, 25).join(' | ')}` : ''}`);
+    expect(stood).toBeGreaterThan(100);
+    expect(wall, 'with a wall near').toBeGreaterThan(0);
+    expect(bad).toEqual([]);
+  });
 });

@@ -161,7 +161,11 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
  *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
 /** (since the woods round the Empress's castle: their trunks stand on some of these places; `journey/empressWoods.reach.test.ts` proves it
  *  cell by cell, nothing new is reached and nothing is cut off) */
-const WOOD_PINS: Record<number, string> = { 1: '1ee7952fce820645:14940', 2: 'e30574ae2a720b00:14995', 3: '7d6aaf4cedf83d8a:15001' };
+// (leg 3's FAR BANK, farBank.ts, on top of it — the Mechanics Lead's yes, 2026-12-22: 15062 / 15113 / 15104 with the
+// far bank alone → 14894 / 14951 / 14950 with both woods on
+// seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
+// THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
+const WOOD_PINS: Record<number, string> = { 1: 'e1e519a08558b936:14894', 2: '8a5b9c6a159d3338:14951', 3: '6d763e99c48c5ef7:14950' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.) */

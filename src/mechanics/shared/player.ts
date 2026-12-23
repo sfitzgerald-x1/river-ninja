@@ -371,6 +371,8 @@ export interface PlayerActor extends Actor {
    * plain checkpoint of his previous life.
    */
   resetHazardReturnAnchors(checkpoint?: Vec3): void;
+  /** Where a death would put him, asked anew each time (the game shell's resume pose; null before the first shrine). */
+  deathPoint?: (() => Readonly<Vec3> | null) | null;
   /** Optional: the third-person camera of the last input (InputState.cameraPos / cameraYaw), for perception.inPlayerView(). */
   camera?(): PlayerCamera | null;
   /**
