@@ -665,7 +665,7 @@ for (const seed of SEEDS)
       const area = { x0: BAY.x0 - 3, x1: -38, z0: BAY.z0 - 3, z1: BAY.z1 + 3 };
       const f = falls(on, area);
       const g = falls(off, area);
-      say(seed, '5', `RIM, #520's crest in, Movement's cure NOT: dugout on ${f.held.length} of ${f.count()} held, off ${g.held.length} of ${g.count()}`);
+      say(seed, '5', `RIM, #520's crest AND Movement's final cure in: dugout on ${f.held.length} of ${f.count()} held, off ${g.held.length} of ${g.count()}`);
       for (const [name, l] of [['on', f.held], ['off', g.held]] as const) for (const h of l.slice(0, 40)) say(seed, '5', `RIM ${name}: ${h}`);
       const places = [[-57, 645.5], [-57, 650.5], [-62, 643], [-62, 653], [-66, 645.5], [-66, 650.5], [-69, 647], [-69, 649], [-53, 648], [-49, 648], [-41.7, 650.2], [-41.6, 646.3]].map(([x, z]) => ({ x, z }));
       const t = pushes(on, places, [false], 'still');
