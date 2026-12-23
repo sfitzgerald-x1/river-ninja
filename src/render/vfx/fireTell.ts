@@ -9,6 +9,9 @@ import { Batch, Stamp } from './ink';
 // to be flamed, then the little warning flames should appear". So nothing is outlined, filled or banded. Until it can hurt, small flames
 // and embers stand wherever it will burn, and nowhere else, lighting the stone under them; then it burns there (lowFire.ts), at most as high
 // as it hurts. No flame means safe: none past the edge, behind a wall or over deep water.
+/** How high over the ground (m) a fire looks past cover: hers and her ring's; the Shogun's line's. As mechanics tests it: `lineOfSight` in empress.ts
+ *  and master.ts. */
+const HIGH_COVER = 1, LOW_COVER = 0.5;
 const soot = new T.Color('#240f17'), steam = new T.Color('#e9e4da');
 
 /** Water deeper than this (m) puts the Empress's fire out (`empress.ts`: no fire damage there). */
@@ -159,7 +162,7 @@ export class FireTell {
       if (!(radius > 0)) return;
       this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
       this.diameter = halfWidth > 0 ? 2 * (halfWidth + FIRE_GRACE) : 0.36; this.wide = radius + this.diameter / 2;
-      this.clip(e.reach);
+      this.clip(this.published = e.reach);
       const middle = this.probe(a.x, a.z), centreY = this.fy; this.centreNormal.copy(this.fn);
       for (let i = 0; i < this.edges; i++) {
         const angle = i * Math.PI * 2 / this.edges;
@@ -226,15 +229,28 @@ export class FireTell {
     this.shelters(); return true;
   }
   /** How far from its middle it burns towards each edge (0..1): a wall alongside shelters what is behind it, by the very line of sight that
-   *  spares him (chest height over the ground at both ends, `lightLine` in empress.ts). */
+   *  spares him (`lightLine` in empress.ts; the line's `clear` in master.ts). */
   private shelters() {
     const { endA: a, lineDir: dir } = this;
     for (let i = 0; i < this.edges; i++) {
       const p = this.points[i], u = Math.min(this.lineLength, Math.max(0, (p.x - a.x) * dir.x + (p.z - a.z) * dir.z)), x = a.x + dir.x * u, z = a.z + dir.z * u; if (!this.clearTo) { this.open[i] = 1; continue; }
-      this.probe(x, z); this.open[i] = this.clearTo({ x, y: this.fy + 1, z }, { x: p.x, y: p.y + 0.936, z: p.z });
+      // (hers looks at chest height over the ground at both ends; the Shogun's low, from his line's own height: a wall that shelters him from one may not from the other)
+      if (this.flatEnds) { this.open[i] = this.clearTo({ x, y: a.y + LOW_COVER, z }, { x: p.x, y: p.y - 0.064 + LOW_COVER, z: p.z }); continue; }
+      this.probe(x, z); this.open[i] = this.clearTo({ x, y: this.fy + HIGH_COVER, z }, { x: p.x, y: p.y - 0.064 + HIGH_COVER, z: p.z });
     }
   }
 
+  /** Her ring as it lights: cover that has closed since her release shelters too (cover opened since never widens it). */
+  private recover() {
+    if (!this.clearTo) return;
+    const was = this.published, n = was && was.length >= 4 ? was.length : 96, c = this.centre, from = { x: c.x, y: c.y + HIGH_COVER, z: c.z }, now = this.cover; let changed = false; now.length = n;
+    for (let k = 0; k < n; k++) {
+      const a = k * Math.PI * 2 / n, far = was && was.length >= 4 ? was[k] : Infinity, r = Number.isFinite(far) && far >= 0 ? Math.min(far, this.radius) : this.radius, x = c.x + r * Math.cos(a), z = c.z + r * Math.sin(a);
+      this.probe(x, z); const t = this.clearTo(from, { x, y: this.fy + HIGH_COVER, z }); now[k] = t < 1 ? t * r : far; if (t < 0.999) changed = true;
+    }
+    if (changed) this.clip(now);
+  }
+  private published?: readonly number[]; private readonly cover: number[] = [];
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
    * live only while r <= min(reach[k], reach[k + 1]), and exactly on a ray while r <= reach[k].
    * Each edge is cut where that limit changes. Once per release, never per frame. */
@@ -325,7 +341,7 @@ export class FireTell {
     this.litSeen = true;
     if (!this.diameter) {
       const far = this.lineLength; if (a && b && (Math.hypot(a.x - this.endA.x, a.z - this.endA.z) > 0.01 || Math.hypot(b.x - this.endA.x - this.lineDir.x * far, b.z - this.endA.z - this.lineDir.z * far) > 0.01)) this.lane(a, b, true); else this.shelters();
-    }
+    } else this.recover();
     // Its lit life is anchored to the event's own time (with or without a startTime): however long the render frame
     // that carries it, the frame after shows it lit for what is left of its flare.
     this.endTime = time + this.duration;

@@ -75,6 +75,16 @@ describe('about to burn: small flames wherever it will, and nowhere else', () =>
       expect(gap(v.small, disc(inner, wall - 0.1, a => { const k = (((a % tau) + tau) % tau) / (tau / 96); return k > 22 && k < 58; })), `wall at ${wall}, ${time} s`).toBeLessThan(0.75);
     }
   });
+  it('a wall that shuts while her ring warns: until it lights the warning keeps its whole place, then no flame burns behind the wall', () => {
+    let shut = false; const clearTo = (_from: { x: number; z: number }, to: { x: number; z: number }) => { const t = 4 / to.x, z = to.z * t; return shut && to.x > 4 && Math.abs(z) < 2 ? t : 1; };
+    const behind = (q: Spot[]) => q.filter(f => f.x > 4.02 && Math.abs(f.z / f.x) < 0.42).length, run = (wall: boolean) => { shut = false; const t = begin(ring({ litEvent: true, tellId: 3 }), undefined, false, clearTo); shut = wall; expect(behind(look(t, 0.5).small)).toBeGreaterThan(5); t.lit(0.7); let n = 0, all = 0; for (let time = 0.72; time < 1.6; time += 0.04) { const v = look(t, time, 0.04); n += behind(v.burn); all += v.burn.length; } return { n, all }; };
+    expect(run(false).n).toBeGreaterThan(100); const v = run(true); expect(v.n).toBe(0); expect(v.all).toBeGreaterThan(300);
+  });
+  it('a low wall (0.75 m) beside the Shogun\'s line shelters, as his fire looks past cover at 0.5 m; the Empress\'s, at 1 m, burns on behind it', () => {
+    const clearTo = (from: { x: number; y: number; z: number }, to: { x: number; y: number }) => { if (!(to.x > 0.7) || from.z < 10 || from.z > 16) return 1; const t = 0.7 / to.x; return from.y + (to.y - from.y) * t < 0.75 ? t : 1; };
+    const beyond = (flat: boolean) => { const t = begin(lane(), undefined, flat, clearTo); let n = 0; for (const time of [0.2, 0.4, 0.51, 0.55]) { const v = look(t, time); n += [...v.small, ...v.burn].filter(f => f.x > 0.75 && f.z > 11.5 && f.z < 14.5).length; } return n; };
+    expect(beyond(true)).toBe(0); expect(beyond(false)).toBeGreaterThan(10);
+  });
   it('a wall alongside her line shelters what is behind it: no small flame there, and no fire', () => {
     const clearTo = (from: { z: number }, to: { x: number }) => (to.x > 0 && from.z > 10 && from.z < 16 ? 0.4 : 1); // (a wall 0.68 m from its middle, on one side)
     for (const time of [0.2, 0.4, 0.52]) { const v = look(begin(lane(), undefined, false, clearTo), time), beside = [...v.small, ...v.burn].filter(f => f.z > 11.5 && f.z < 14.5); expect(beside.length).toBeGreaterThan(20); expect(Math.max(...beside.map(f => f.x))).toBeLessThan(0.7); expect(Math.min(...beside.map(f => f.x))).toBeLessThan(-1.3); }

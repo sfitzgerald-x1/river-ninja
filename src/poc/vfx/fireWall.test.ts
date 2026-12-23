@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIXED_DT, type GroundSampler } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { court } from '../../mechanics/empress/testkit';
+import { at, masterSpawn, setup, templeHall } from '../../mechanics/boss/master/testkit';
 import { InkVfx } from '../../render/vfx/index';
 
 // Both sides at once (Sol on the fire, #2): a real fight with her, her real line, the real effects. A wall shuts during its warning; her
@@ -38,4 +39,24 @@ describe('her line and a wall that shuts while it warns', () => {
     expect(lit.length).toBe(12); lit.forEach((all, i) => { expect(all.length, `frame ${i}`).toBeGreaterThan(20); for (const f of all) expect(f.hi, `frame ${i}`).toBeLessThanOrEqual(WALL.from + 0.02); });
     expect(w.events('hit', p => p.targetId === w.player.id && p.kind === 'enemyFire')).toHaveLength(0); // (and the fire does not hurt him there)
   });
+});
+
+// His line and low cover: his damage looks past it 0.5 m over the floor (`lightLine` in master.ts), and so must the drawing (LOW_COVER in
+// fireTell.ts). One wall just over that height, one just under it: if either side ever changes its height alone, one of these two fails.
+describe('the Shogun\'s real line past low cover, the player right behind it', () => {
+  const past = (height: number) => {
+    const ctx2d = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) });
+    vi.stubGlobal('Path2D', class {}); vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx2d }) });
+    const w = setup(at(1.4, 0, 1), masterSpawn(at(0, 0, 6)), templeHall()), { sim } = w, vfx = new InkVfx(), camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 400); w.run(0.05);
+    let clock = sim.time; camera.position.set(0, 6, -14); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); vfx.attach(sim.events, () => clock); vfx.init(new T.Scene(), camera); vfx.setLevel(templeHall()); vfx.setPhysics(sim.physics);
+    vfx.setGroundSampler(((x: number, z: number, y = 0) => ({ y: sim.physics.groundHeight(x, z, y + 0.1).y, normal: { x: 0, y: 1, z: 0 } })) as unknown as GroundSampler);
+    sim.physics.setDynamicSolids([{ id: 9702, box: box3(0.7, 0, -1, 0.95, height, 3), material: 'stone' }]);
+    const m = w.master as unknown as { yaw: number; castLine: unknown; startLine(c: unknown): void; lightLine(c: unknown, l: unknown): void }, views = () => [w.player.view(), w.master.view()]; m.yaw = Math.PI; Object.assign(w.player.pos, { x: 1.4, y: 0, z: 1 });
+    vfx.update(FIXED_DT, views(), clock, []); m.startLine(w.ctx()); for (let i = 0; i < 30; i++) vfx.update(FIXED_DT, views(), clock += FIXED_DT, []);
+    m.lightLine(w.ctx(), m.castLine); vfx.update(FIXED_DT, views(), clock, []);
+    const { mesh } = (vfx as unknown as { lowFire: { mesh: T.Mesh<T.InstancedBufferGeometry> } }).lowFire, foot = mesh.geometry.getAttribute('aFoot'), all = Array.from({ length: mesh.visible ? mesh.geometry.instanceCount : 0 }, (_, i) => ({ x: foot.getX(i), z: foot.getZ(i) }));
+    return { all: all.length, behind: all.filter(f => f.x > 0.95 && f.z > -0.6 && f.z < 2.6).length, hits: w.events('hit', q => q.targetId === w.player.id && q.kind === 'enemyFire').length };
+  };
+  it('0.55 m high it shelters: no hit, and no flame behind it', () => { const v = past(0.55); expect(v.all).toBeGreaterThan(60); expect(v.hits).toBe(0); expect(v.behind).toBe(0); });
+  it('0.45 m high it does not: he is hit, and it burns where he stands', () => { const v = past(0.45); expect(v.hits).toBe(1); expect(v.behind).toBeGreaterThan(3); });
 });
