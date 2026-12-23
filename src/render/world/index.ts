@@ -323,7 +323,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
     const stretch=STRETCH_OF.get(level);
     if(stretch) STRETCH_OF.set(forest,stretch);
-    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
+    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
     // All planted trunks have root paint. The two ancient cherries already
     // have longer strokes from Forms.cherry; don't double-paint their soil.
     for(const stem of this.grove.stems) if(stem.collidable && !stem.bamboo &&

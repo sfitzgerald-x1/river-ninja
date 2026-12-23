@@ -1,5 +1,6 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import type { Heightfield } from '../../core/terrain';
 import type { Vec3 } from '../../core/math';
 
@@ -93,14 +94,31 @@ export class GroundCover {
   // Per active cell: current lean X/Z + pressure, floor Y, target lean X/Z
   // + pressure, and unwrapped grid X/Z for rejecting stale toroidal cells.
   private readonly cells=new Float32Array(size*size*9);
-  constructor(private readonly ground:Pick<Heightfield,'height'>) {
+  private readonly offRespawn?:()=>void;
+  private readonly offEnd?:()=>void;
+  constructor(private readonly ground:Pick<Heightfield,'height'>, events?:EventBus<GameEvents>) {
+    // A paused frame holds the marks. A finished run also has dt=0, but
+    // must release them before the very first frozen picture.
+    const clear=()=>this.clearFire();
+    this.offRespawn=events?.on('playerRespawn',clear);
+    this.offEnd=events?.on('runEnd',clear);
     const map=this.pressure;
     map.magFilter=map.minFilter=T.LinearFilter;
     map.wrapS=map.wrapT=T.RepeatWrapping;
     map.needsUpdate=true;
   }
 
-  dispose() { this.pressure.dispose();this.fire?.map.dispose(); }
+  private clearFire() {
+    this.fireMap.value=null;
+    this.fireBounds.set(1,1,0,0);
+    this.fire?.map.dispose();
+    this.fire=undefined;
+  }
+
+  dispose() {
+    this.offRespawn?.();this.offEnd?.();
+    this.pressure.dispose();this.clearFire();
+  }
 
   update(eye:T.Vector3,dt:number,actors:readonly CharacterView[],pressed?:Pressed) {
     this.chest.w=0;

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import { Stem } from './stems';
 import { trunkBaseRadius } from '../../world/trunks';
 import { pack, type Sight } from '../ink/sight';
@@ -313,7 +314,7 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight, events?:EventBus<GameEvents>) {
     this.sun=new T.Vector3().copy(level.backdrop.sunDir).normalize();
     this.rim=crestPines(level);
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
@@ -520,7 +521,7 @@ export class Grove {
         }
         if(key==='cover'||key==='frostedCover') {
           if(!this.cover) {
-            const cover=this.cover=new GroundCover(terrain);
+            const cover=this.cover=new GroundCover(terrain,events);
             material.addEventListener('dispose',()=>cover.dispose());
           }
           this.cover.bind(material);

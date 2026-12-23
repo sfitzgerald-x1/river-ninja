@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {expect,it} from 'vitest';
-import type {CharacterView} from '../../core/contract';
+import type {CharacterView, GameEvents} from '../../core/contract';
+import {EventBus} from '../../core/events';
 import {makeTestLevel} from '../../core/testLevel';
 import {box3} from '../../core/math';
 import {Sight} from '../ink/sight';
@@ -78,6 +79,34 @@ it('presses a distant fire streak through its rim without repeating into the act
   const version=map.version;
   cover.update(eye,1/60,[],pressed);
   expect(map.version).toBe(version);
+  cover.dispose();
+});
+
+it('holds the fire field unchanged during ordinary pause, even during recovery',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3(0,2,0);
+  cover.update(eye,.2,[],{count:1,list:[{a:eye,b:eye,radius:.75,strength:1}]});
+  cover.update(eye,.1,[]);
+  const map=cover.fireMap.value!, version=map.version, bounds=cover.fireBounds.clone();
+  cover.update(eye,0,[]);
+  expect(cover.fireMap.value).toBe(map);
+  expect(map.version).toBe(version);
+  expect(cover.fireBounds).toEqual(bounds);
+  cover.dispose();
+});
+
+it.each(['playerRespawn','runEnd'] as const)('clears fire immediately on %s',event=>{
+  const events=new EventBus<GameEvents>(), cover=new GroundCover({height:()=>2},events);
+  const eye=new T.Vector3(0,2,0);
+  const pressed={count:1,list:[{a:eye,b:eye,radius:.75,strength:1}]};
+  cover.update(eye,.2,[],pressed);
+  expect(cover.fireMap.value).not.toBeNull();
+  pressed.count=0;
+  if(event==='playerRespawn') events.emit(event,{pos:eye});
+  else events.emit(event,{result:{time:1,kills:0,bosses:4,completed:true,at:1},rank:null});
+  expect(cover.fireMap.value).toBeNull();
+  expect(cover.fireBounds.x).toBeGreaterThan(cover.fireBounds.z);
+  cover.update(eye,event==='runEnd'?0:1/60,[],pressed);
+  expect(cover.fireMap.value).toBeNull();
   cover.dispose();
 });
 
