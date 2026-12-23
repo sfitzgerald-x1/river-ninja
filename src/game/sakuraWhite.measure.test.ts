@@ -12,7 +12,7 @@
 // Neither throws, for decentBot does not. ARROWS: `sakuraTowerThree` is not in this tree, so both grades roll 0.25 s after she lets go and miss one in five.
 // MEASURE=1 (RUNS=20) npx vitest run <this file>
 import * as T from 'three';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Action, Actor, InputState, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput, scriptedInput } from '../core/input';
@@ -21,6 +21,7 @@ import { bodyBox, PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { decentBot, hintFor, type BenchEvent } from '../mechanics/combat/bench';
 import { fighterBot, GameEye, senseFor, viewOf, type Notice } from '../mechanics/combat/fighter';
+import { WHITE_ARRIVAL } from '../mechanics/phantom/appear';
 import { isUnstandableTop, onCapAt } from '../mechanics/shared/kinematics';
 import { MOVE } from '../mechanics/shared/tuning';
 import { OffscreenTells } from '../render/vfx/offscreen';
@@ -80,8 +81,12 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
   const camp: P2[] = [[48.4, -71.6], [49, -74.4], [51.8, -74.6], [54, -77]];
   const back: P2[] = [[H.clearing[0], H.clearing[1]], ...[...way].reverse(), ...camp], out: P2[] = [...back, ...trail.slice(opening)], outLast = back.length + last - opening;
 
+  // (he arrives in the player's picture, as the captain wants him in this level; the game's switch for it is off by default. IN_VIEW=0 measures him as he fought before)
+  const wasInView = WHITE_ARRIVAL.inView;
+  afterAll(() => { WHITE_ARRIVAL.inView = wasInView; });
   // (not at collection: whoever leaves MEASURE off does not pay for a level)
   beforeAll(() => {
+    WHITE_ARRIVAL.inView = env.IN_VIEW !== '0';
     const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on];
     try {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = SAKURA_HIDDEN_ON.on = true;
@@ -356,8 +361,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     expect(r.some((q) => q.woke), 'he never woke, so this shows nothing').toBe(true);
   }, LONG);
 
-  // THIS ROW FAILS IN THIS TREE. The code that reads `ambush.pursueArea` is not here: phantom.ts still ends a pursuit by the 25 m corridor round the path, so nothing holds him to the boxes.
-  // It is a test of its own, so that the other rows run and pass without it (npx vitest run <this file> -t '1:').
+  // (his way ends with the boxes of `ambush.pursueArea`: phantom.ts lets go after 3 s outside them)
   for (const grade of GRADES) it(`4: his border, ${grade.name}`, () => {
     const r = [...seeds((n) => flee(grade, false, n), 201), ...seeds((n) => flee(grade, true, n), 301)];
     const late = r.filter((q) => q.late), strays = r.filter((q) => q.strays.length);
