@@ -586,6 +586,17 @@
       "where their bolts come down > his three bolts (2.2 m): the same, beside and on every pillar, wall and brazier, door open and shut",
       "where their bolts come down > his fan (1.2 m): the same, beside and on every pillar, wall and brazier, door open and shut"
     ],
+    "src/poc/vfx/fireWall.test.ts": [
+      "her line and a wall that shuts while it warns > without the wall it burns on both sides of that place, from the frame it lights",
+      "her line and a wall that shuts while it warns > with it, every flame lies on the piece that burns, whole: none behind the wall, none reaching into it, on any frame",
+      "the Shogun's real line past low cover, the player right behind it > 0.55 m high it spares him while he stands, but not in a jump (courts.test.ts): so it burns behind it; to the ceiling it shelters, and nothing burns there",
+      "the Shogun's real line past low cover, the player right behind it > 0.45 m high it does not: he is hit, and it burns where he stands",
+      "her real ring, and cover that shuts while it warns > a panel 8 cm wide hides no fire: he is hit in clear sight beside it, and it burns there",
+      "her real ring, and cover that shuts while it warns > Sol on 47dadb39: a post 8 cm wide at 3.4 m, he at 5 m, a broad wall behind him at 6.25 m: he is hit, and it burns beside him",
+      "her real ring, and cover that shuts while it warns > a broad wall does: he is not hit, and nothing burns round him",
+      "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 587)",
+      "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 3)"
+    ],
     "src/world/journey/gatekeepers.test.ts": [
       "the gatekeepers' yard, seed 1 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
       "the gatekeepers' yard, seed 1 > the leaves fill the gate: face to face with its posts over their whole depth, up to the lintel, let into the floor",
@@ -671,6 +682,11 @@
   ],
   "sentinels": {
     "movement": {
+      "src/mechanics/player/denseGrowth.test.ts": {
+        "required": [
+          "dense growth slows him > a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more"
+        ]
+      },
       "src/mechanics/player/doorline.battery.test.ts": {
         "required": [
           "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress lip — stand [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",

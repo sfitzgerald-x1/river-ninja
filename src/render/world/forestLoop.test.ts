@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import * as T from 'three';
+import { loopGrove } from './forestLoop';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
 import { huntFloor, plantFloor } from './forestFloor';
@@ -51,3 +53,28 @@ it('plants the Journey floor without obscuring the walk, a junction or the rest'
   map.dispose();
   expect(hides.filter((_,i)=>cover[i]<3).map(z=>z.id),'hides with fewer than three canes').toEqual([]);
 },45_000);
+
+it('removes only the audience hall heavy’s screen (3020), preserving every other planting exactly',()=>{
+  const level=buildJourney(1), hf=new Heightfield(level.terrain), paths=new WalkingPaths(level.paths,level.solids);
+  const {enemies}=level.spawns;
+  type Plant=Parameters<Parameters<typeof loopGrove>[3]>;
+  function placements(spawns:typeof enemies) {
+    const result:Plant[]=[];
+    loopGrove({...level,spawns:{...level.spawns,enemies:spawns}},hf,paths,(...args)=>result.push(args));
+    return result;
+  }
+  // Replay the old, class-blind rule at the same posts, including the raised stair (3030).
+  const before=placements(enemies.map(e=>e.class==='heavy'?{...e,class:'blade' as const}:e));
+  const after=placements(enemies);
+  const waiters=enemies.filter(e=>e.class==='heavy' && e.ambush);
+  const removed=new Set<number>();
+  const kept=before.filter(([kind,p])=>{
+    if(kind!=='thicket') return true;
+    const waiter=waiters.find(e=>new T.Vector3().copy(p).distanceTo(e.pos)<1.2);
+    if(waiter) removed.add(waiter.id);
+    return !waiter;
+  });
+  expect([...removed]).toEqual([3020]);
+  expect(after).toEqual(kept); // Includes position, size, yaw and seed, in planting order.
+  console.log({removed:[...removed],screensRemoved:before.length-after.length,unchanged:kept.length});
+});
