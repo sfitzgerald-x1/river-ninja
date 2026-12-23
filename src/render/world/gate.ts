@@ -48,7 +48,10 @@ class PanelSight extends Occluder {
     const x=eye.x-position.x,z=eye.z-position.z;
     this.eye.set(c*x-s*z,eye.y-position.y,s*x+c*z);
     this.delta.set(c*delta.x-s*delta.z,delta.y,s*delta.x+c*delta.z);
-    return super.step(this.eye,this.delta,dt,now);
+    // Keep shoulder width across the meeting stiles, never through the
+    // wood. The unpadded local Z slab must intersect the finite sightline,
+    // including when the lens starts inside it. Turning away releases it.
+    return super.step(this.eye,this.delta,dt,now,true);
   }
 }
 

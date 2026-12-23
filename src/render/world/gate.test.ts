@@ -1,6 +1,9 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { box3 } from '../../core/math';
+import { ThirdPersonCamera } from '../../core/camera';
+import { PhysicsWorld } from '../../core/physics';
+import { buildJourney } from '../../world/ascent/journey';
 import type { CharacterView } from '../../core/contract';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { SwingGate } from './gate';
@@ -58,6 +61,45 @@ it('fades only the obstructing panel, including a lens inside the shut gate and 
   expect(sight.active).toBe(0);
   for(const leaf of door.leaves) expect(leaf.geometry.getAttribute('sightFade').getX(0)).toBe(0);
 });
+
+it('keeps the shut Shogun gate opaque behind him and releases once on a slow orbit',()=>{
+  const level=buildJourney(1),world=new PhysicsWorld(level),cam=new ThirdPersonCamera();
+  const fort=level.forts.find(f=>f.gate && Math.abs(f.gate.max.z-936)<1)!;
+  const sight=new Sight(),lens=new T.PerspectiveCamera(),dt=1/60;
+  const door=new SwingGate(fort.gate!,fort,new T.MeshBasicMaterial({side:T.DoubleSide}),sight);
+  const actor={kind:'player',height:1.8,pos:{x:-2,y:78,z:936.45}} as CharacterView;
+  door.closed=true;
+  cam.snap(actor.pos,Math.PI);
+  const screens=[fort.gate!];
+  const frame=(degrees:number)=>{
+    cam.yaw=degrees*Math.PI/180;
+    cam.follow(actor.pos,dt,world,{screens});
+    lens.position.copy(cam.position);
+    sight.update(lens,dt,[actor]);
+    return Math.max(...door.leaves.map(m=>m.geometry.getAttribute('sightFade').getX(0)));
+  };
+  // Reproduce the stuck *hold*, not just a fresh start: first look into
+  // the hall through the wood, then turn out and allow the release tail.
+  for(let i=0;i<30;i++) frame(0);
+  expect(frame(0)).toBe(1);
+  for(let i=0;i<15;i++) frame(180);
+  const glass=Array.from({length:230},()=>frame(180)).filter(Boolean).length;
+  expect(glass).toBe(0);
+  let exits=0,starts=0,clear=0,prev=0;
+  for(let i=-720;i<=720;i++) {
+    const fade=frame(i/4);
+    // The eye and the whole body are on the court side: no new fade,
+    // and even a fully transparent panel has recovered after 0.25 s.
+    if(cam.position.z>fort.gate!.max.z) {
+      expect(fade).toBeLessThanOrEqual(prev);
+      if(++clear>=15) expect(fade).toBe(0);
+    } else clear=0;
+    if(fade>=.5 && prev<.5) starts++;
+    if(fade<.5 && prev>=.5) exits++;
+    prev=fade;
+  }
+  expect([starts,exits]).toEqual([1,1]);
+},120_000);
 
 it('tracks a swinging panel, not its world AABB or an infinite ray past the player',()=>{
   const sight=new Sight(), camera=new T.PerspectiveCamera();
