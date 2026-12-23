@@ -11,9 +11,10 @@ import { createBandit } from '../bandit';
 import { fighterBot, GameEye, onLaunch, senseFor, viewOf } from '../combat/fighter';
 import { createNinja } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
+import { clearPath } from '../shared/hitbox';
 import { byClass } from '../shared/enemy';
 import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
-import { arrivalRank, WHITE_ARRIVAL } from './appear';
+import { arrivalRank, CHEST, WHITE_ARRIVAL } from './appear';
 import { traceOf } from './huntkit';
 import { createPhantom } from './index';
 import { PHANTOM_AI, pursuitAuthoringErrors } from './phantom';
@@ -265,6 +266,8 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
       const w = rig(), h = w.phantoms[0], strikes: { k: number; seen: boolean }[] = [], said: boolean[] = [], seq: string[] = [];
       let a = 0, k = 0, inp = scriptedInput(), tOut = Infinity; // (tOut: when he is 12 m from the trigger's centre, on the path)
       const seen = (q: Vec3) => arrivalRank(w.sim.context(inp, FIXED_DT), w.player, q) !== null;
+      // (the stub player publishes no camera: without this the white would go by his body, which looks north all the while)
+      w.player.camera = () => ({ pos: { ...inp.cameraPos }, yaw: inp.cameraYaw });
       if (noneInView) {
         // (where it may ARRIVE only: its landing beside him is asked of appearFilter, and stays free)
         const own = h.placeFilter.bind(h);
@@ -368,8 +371,9 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
     expect(median(dance.map((b) => b.hearts))).toBeGreaterThanOrEqual(median(fair.map((b) => b.hearts)));
   }, 900_000);
 
-  // (without the rule: 47 m from its post a phased-out white is called home by its 30 m post distance, and it goes home hurt)
-  it('h. on a platform 12 m up with no place for it: gone and untargetable, over after 10 s, home, whole', () => {
+  // (without the rule: 47 m from its post a phased-out white is called home by its 30 m post distance, and it goes home hurt; one that
+  // stood in his line with no answer would be hit by every throw)
+  it('h. on a platform 12 m up with no place for it: he can hurt it at most once from there, over after 10 s, home, whole', () => {
     const w = rig([white()], START, { solids: [solid(box3(23.4, 0, 7.4, 24.6, 12, 8.6))] }), h = w.phantoms[0];
     const way = [START, at(0, 0, -12), at(20, 0, -6), at(22.5, 0, 8)];
     lead(w, along(way, 8.5), lengthOf(way) / 8.5);
@@ -378,21 +382,25 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
     const low = h.health.hp, before = h.pursuingNow;
     const climb = [at(22.5, 0, 8), at(22.5, 12.05, 8), at(24, 12.05, 8)], T = lengthOf(climb) / 8;
     lead(w, along(climb, 8), T);
-    let over = -1, untargetable = 0, held = true;
-    lead(w, stay(24, 8, 12.01), 20, {
+    let over = -1, untargetable = 0, tried = 0, hits = 0;
+    // (he walks round close to the edge, and still has no line: it waits at the platform's foot, 1.5 m from the middle, where the platform
+    //  hides it. So this row shows the end after 10 s and the whole health, not what a free line would do: that is noFreeKills' own rows)
+    lead(w, (t) => at(24 + Math.cos(t * 2) * 0.45, 12.01, 8 + Math.sin(t * 2) * 0.45), 20, {
       each: (k) => {
         if (over < 0 && !h.pursuingNow) over = k / 60;
         if (over >= 0) return;
         if (h.view().untargetable) untargetable++;
-        // (once gone it stays gone, until it is over)
-        else if (untargetable > 60) held = false;
+        // (four throws a second, whenever the line from his chest to its body is free)
+        const p = w.player.pos;
+        if (k % 15 || !clearPath(w.ctx(), at(p.x, p.y + CHEST, p.z), h.bounds())) return;
+        tried++;
+        if (throwAt(w, h, 5)) hits++;
       },
     });
-    console.log(`[area] h. hurt to ${low}; on top: untargetable for ${(untargetable / 60).toFixed(1)} s${held ? '' : ' (BROKEN OFF)'}, over after ${over < 0 ? 'never' : over.toFixed(1)} s, health ${h.health.hp}, ${h.awareness()}`);
+    console.log(`[area] h. hurt to ${low}; on top: ${tried} throws with a free line, ${hits} hits; untargetable for ${(untargetable / 60).toFixed(1)} s, over after ${over < 0 ? 'never' : over.toFixed(1)} s, health ${h.health.hp}, ${h.awareness()}`);
     expect(before).toBe(true);
     expect(low).toBeLessThan(h.health.max);
-    expect(untargetable).toBeGreaterThan(60);
-    expect(held).toBe(true);
+    expect(hits).toBeLessThanOrEqual(1);
     // (10 s from its first search that finds nothing: that may be a little before he stands on top, or a cooldown after)
     expect(over).toBeGreaterThan(8);
     expect(over).toBeLessThan(15);
@@ -510,18 +518,21 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
   }, 1_800_000);
 
   // (without "it knows whom it chases" a sprinter is out of its notice at the bend: its strike is called off, its whole cooldown starts
-  // again, and only the 5 s clock ends it: about 12 s of peace)
+  // again, and only the 5 s clock ends it: about 12 s of peace. In the camp he walks a round of 6 m radius and his camera turns with him:
+  // a clock that ran only from its being ready again would let 1.1 + 2.5 s more go by)
   it('l. 20 sprints out of the clearing into the camp: no 7 s without a strike begun or an arrival, in 18 or more', () => {
     WHITE_ARRIVAL.inView = true;
     const run = (seed: number) => {
       const r = new Rng(seed * 13), speed = r.range(8.5, 12.5), side = r.range(-1, 1), way = [START, ...LANE].map((p) => at(p.x + side, 0, p.z)), T = lengthOf(way) / speed;
-      const w = rig(), h = w.phantoms[0], marks: number[] = [];
-      let left = NaN, camp = NaN, inCamp = 0;
+      const w = rig(), h = w.phantoms[0], marks: number[] = [], input = behind(w);
+      // (the stub player publishes no camera: without this the white would go by his body, which looks north all the while)
+      let left = NaN, camp = NaN, inCamp = 0, inp = input(START);
+      w.player.camera = () => ({ pos: { ...inp.cameraPos }, yaw: inp.cameraYaw });
       w.sim.events.on('enemyTelegraph', (e: B) => void (e.enemyId === h.id && marks.push(w.sim.time)));
       w.sim.events.on('teleport', (e: B) => void (e.phase === 'appear' && e.actorId === h.id && marks.push(w.sim.time)));
-      const go = along(way, speed), turn = (t: number) => at(24 + side + Math.sin(t) * 2, 0, 14 + (1 - Math.cos(t)) * 2);
+      const go = along(way, speed), turn = (t: number) => at(24 + side + Math.sin(t / 3) * 6, 0, 14 - (1 - Math.cos(t / 3)) * 6); // (2 m/s)
       lead(w, (t) => (t < T ? go(t) : turn(t - T)), T + 14, {
-        input: behind(w),
+        input: (q) => (inp = input(q)),
         each: () => {
           if (Number.isNaN(left) && Math.hypot(w.player.pos.x - TRIGGER.x, w.player.pos.z - TRIGGER.z) > 6) left = w.sim.time;
           if (Number.isNaN(camp) && w.player.pos.z > -14) camp = w.sim.time;

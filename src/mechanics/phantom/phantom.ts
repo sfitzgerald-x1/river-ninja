@@ -84,6 +84,8 @@ const PURSUE_NOGROUND = new WeakMap<Squad, number>();
 const PURSUE_FOUND_AT = new WeakMap<Squad, number>();
 /** (pursuit) per group: its first arrival of this pursuit has been led ahead of him. */
 const PURSUE_LED = new WeakSet<Squad>();
+/** (`pursueArea`) per group: the find it guards was taken in this pursuit: from then on it bars his way out (`barsWay`). */
+const PURSUE_THIEF = new WeakSet<Squad>();
 /** (pursuit) per group: an event (playerReturned hazard / water, playerDied) ended it; judged on the group's next step. */
 const PURSUE_END = new WeakSet<Squad>();
 /** (pursuit) THE ONE PURSUIT per world: the group holding the slot. */
@@ -206,7 +208,14 @@ export const PHANTOM_AI = {
   // + 3.8  that one place refused as its portal should open: away for withdrawnMin again, and a second cue
   // = 7.6, and a few steps (the search queue, the step a blind cue waits): 7 + 7.6 + 0.1 = 14.7
   courtBlindAfter: 7,
-  areaBlindAfter: 5, // (`pursueArea`) s from the moment a pursuer is ready to strike, no place in his picture found: then it may arrive out of it, warned of
+  areaBlindAfter: 5, // (`pursueArea`) s from the end of its last strike (or its cue), no place in his picture found: then it may arrive out of it, warned of
+  // (`pursueArea`, the find it guards taken, he runs: `barsWay`)
+  areaLeadCap: 22, // m ahead at most, instead of leadCap: a sprinter's 12.5 m/s x the 1.65 s from the decision to the cut is 20.6
+  areaRunRecover: 0.3, // s of recovery once he has run past: with the whole 1.1 s the second strike opens after he is out of the camp
+  areaRunPast: 4, // m he must be past it for that, straight or along the path (round a bend he is near and yet gone): nearer, he could still use the opening
+  areaPathNear: 4, // m from the path within which he follows it: half a path's width and a roll; farther off he runs straight on
+  areaCrossDeg: 80, // a runner this square to the path crosses it and does not follow it (the bend of a path turns him by less)
+  areaBesideDeg: 70, // a place this far off his way, seen from the led point, is taken first: from straight ahead it lands 1.1 m before him, and he is past it 0.1 s later
   perchPhaseOut: 2.0, // s with no valid strike of any kind against a visible, engaged player before it phases out and holds
   fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
   /** THE HUNT (the contract's `Hunt`): its radii, thresholds and slots (hunt.ts) */
@@ -387,6 +396,8 @@ export function teleportLockHolder(sq: Squad): number | null {
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
+/** s from the decision for a portal strike (its vanish begins) to its cut */
+const DECISION_TO_CUT = PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM.appearTell + PHANTOM.leapTime;
 
 /** THE boss-ward clearance for a phantom-sized spot (the phantoms' appear spots and the Shogun master's phantom echoes):
  *  `q` keeps ≥ PHANTOM_AI.wardClear m from — and is never inside — every ward box of `fort` (no fort, no wards: clear). */
@@ -537,9 +548,11 @@ export class PhantomActor implements EnemyActor, Hunter {
   private areaAway = false;
   /** hit from outside in its committed leap by a light blow, which stops no leap: it goes when the leap is over */
   private areaDue = false;
-  /** s since it was ready to strike with no strike begun, he not hidden (`areaBlindAfter`); it runs from the first ready step on */
+  /** s since its last strike was over, or since its cue, he not hidden (`areaBlindAfter`) */
   private placeT = 0;
   private placeOn = false;
+  /** a find inside its boxes was taken: judged on its next step (`findCue`) */
+  private findDue = false;
   private leashOut = 0;
   private knockImmuneUntil = -Infinity;
   private juggles = 0; // air hits that lifted it in this launch
@@ -786,6 +799,9 @@ export class PhantomActor implements EnemyActor, Hunter {
         ctx.events.on('playerRespawn', () => {
           if (this.squad && this.squad.ambushAt === null) AMBUSH_REARM.set(this.squad, 'check');
         }),
+        ctx.events.on('findTaken', (e) => {
+          if (this.area && !this.dead && this.inArea(e.pos)) this.findDue = true;
+        }),
       ];
       const offHit = ctx.events.on('hit', (e) => {
         if (this.found && ctx.player && e.attackerId === ctx.player.id && e.targetId !== this.id) this.hitOther = true;
@@ -934,7 +950,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  Dead members stay dead (a group of three with one dead re-springs with two). */
   private rehide(ctx: SimContext): void {
     if (this.areaAway && this.aware === 'unaware') this.areaHome();
-    this.areaDue = false;
+    this.areaDue = this.findDue = false;
     this.holding = this.footReturn = false;
     this.closeLeft = 0; // (its closing time ends with its group's fight: a fresh rise has none)
     this.rehideDue = false;
@@ -1073,6 +1089,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     PURSUE_NOGROUND.delete(sq);
     PURSUE_LED.delete(sq);
     PURSUE_END.delete(sq);
+    PURSUE_THIEF.delete(sq);
     const slot = PURSUE_SLOT.get(ctx.physics);
     if (slot && slot.sq === sq) {
       PURSUE_SLOT.delete(ctx.physics);
@@ -1170,6 +1187,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     PURSUE_FOUND_AT.delete(sq);
     PURSUE_LED.delete(sq);
     PURSUE_END.delete(sq);
+    PURSUE_THIEF.delete(sq);
   }
   /** Recomputed every step: does its group hold the slot now. */
   private updatePursuit(ctx: SimContext): void {
@@ -1272,8 +1290,114 @@ export class PhantomActor implements EnemyActor, Hunter {
   private knowsHim(ctx: SimContext): boolean {
     return this.areaSees && !!ctx.player && !stealthOf(ctx.player).hidden;
   }
-  /** Each step: the way back of one that waited; a blind strike on foot that never began lapses (as `courtBlind`); its clock for a place
-   *  in view, from the first step it is ready to strike until a strike begins. It stands still while he is hidden or it is sent away. */
+  /** (the Mechanics Lead) TAKING THE FIND IS THE CUE: a group that waits springs its pursuit, by its trigger's own conditions (the slot free,
+   *  `armAfter` over; not queued), its FOUND members too. One that pursues drops its cooldown and its waits; a strike under way is
+   *  finished first. Its cover's tell is kept whole (the contract: no vanish before the `ambush` cue's 0.6 s are over). */
+  private findCue(ctx: SimContext): void {
+    const sq = this.squad!;
+    if (sq.ambushAt === null) {
+      if (this.areaAway || this.validSlot(ctx) || this.prerequisiteLives(ctx)) return;
+      for (const a of this.livingMembers(ctx)) {
+        if (!a.squad) a.squad = squadFor(ctx.physics, a.groupId);
+        a.ensureAmbushListeners(ctx);
+      }
+      AMBUSH_REARM.delete(sq);
+      this.wakeGroup(ctx, false);
+      this.takeSlot(ctx, sq, this.groupId);
+      this.updatePursuit(ctx);
+    }
+    if (!this.pursuingNow) return;
+    PURSUE_THIEF.add(sq);
+    if (this.aware === 'unaware' && !this.areaAway) {
+      this.found = false;
+      this.springNow(ctx);
+    }
+    this.untilVanish = Math.min(this.untilVanish, Math.max(0, (sq.ambushAt ?? ctx.time) + PHANTOM_AI.ambushTell - ctx.time));
+    this.flourish = Math.min(this.flourish, this.untilVanish);
+    this.nextTry = this.tries = 0;
+    this.fallback = false;
+    this.perchRetryAt = Math.min(this.perchRetryAt, ctx.time);
+  }
+  /** (the Mechanics Lead) HE BARS THE WAY: his find is taken, and the player runs inside the area, not hidden. While it is so there is no
+   *  cooldown (`cooling`), every arrival is led ahead of him (`barPoint`), and the recovery is short once he is past (`ranPast`). */
+  private barsWay(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!this.area || !this.pursuingNow || !PURSUE_THIEF.has(this.squad!) || !p || !p.alive()) return false;
+    return Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed && this.inArea(p.pos) && !stealthOf(p).hidden;
+  }
+  /** Its first-vanish delay or its cooldown still holds it back (its cover's tell always does). */
+  private cooling(ctx: SimContext): boolean {
+    return this.untilVanish > 0 && !(this.barsWay(ctx) && ctx.time >= (this.squad!.ambushAt ?? ctx.time) + PHANTOM_AI.ambushTell - 1e-9);
+  }
+  /** (barsWay) he is more than areaRunPast past it and runs on. Along the path counts as well: round a bend he is near as the crow flies. */
+  private ranPast(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p || !this.barsWay(ctx)) return false;
+    const dx = p.pos.x - this.pos.x, dz = p.pos.z - this.pos.z;
+    if (dx * p.vel.x + dz * p.vel.z <= 0) return false;
+    if (Math.hypot(dx, dz) > PHANTOM_AI.areaRunPast) return true;
+    const path = this.pursuitCfg(ctx);
+    if (!path || polyDist(path, p.pos).d > PHANTOM_AI.areaPathNear || polyDist(path, this.pos).d > PHANTOM_AI.areaPathNear) return false;
+    return Math.abs(polyAlong(path, p.pos) - polyAlong(path, this.pos)) > PHANTOM_AI.areaRunPast;
+  }
+  /** (barsWay) where he will be in `secs`, at most areaLeadCap ahead: along the path if he follows it or runs up to it, past its end straight
+   *  on, as its last piece led him; away from it straight on. Outside the boxes: back along that line to the last point inside. Null: no
+   *  such point (he runs on a roof, or it lies in a shelter): the ordinary search. */
+  private barPoint(ctx: SimContext, p: Actor, secs: number): Vec3 | null {
+    const path = this.pursuitCfg(ctx), v = p.vel, sp = Math.hypot(v.x, v.z);
+    if (!path || sp < 1e-6) return null;
+    // (on a roof or a branch: a place on the ground before him would never reach him)
+    const under = ctx.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1);
+    if (under.solid && under.y - ctx.physics.terrainHeight(p.pos.x, p.pos.z) > APPEAR.strikeUp) return null;
+    let dir = { x: v.x / sp, z: v.z / sp }, cur: Vec3 = { ...p.pos }, left = Math.min(PHANTOM_AI.areaLeadCap, sp * secs);
+    const near = polyDist(path, p.pos), a = path[near.i], b = path[near.i + 1];
+    const turn = ((b.x - a.x) * dir.x + (b.z - a.z) * dir.z) / (distXZ(a, b) || 1);
+    const ahead = (near.q.x - p.pos.x) * dir.x + (near.q.z - p.pos.z) * dir.z;
+    const follows = near.d <= PHANTOM_AI.areaPathNear || ahead >= near.d * Math.cos(deg(PHANTOM_AI.leadHalfDeg));
+    if (follows && Math.abs(turn) >= Math.cos(deg(PHANTOM_AI.areaCrossDeg))) {
+      const step = turn >= 0 ? 1 : -1;
+      let at: Vec3 = near.q, rest = left - Math.max(0, ahead);
+      for (let i = step > 0 ? near.i + 1 : near.i; rest > 1e-6 && i >= 0 && i < path.length; i += step) {
+        const to = path[i], d = distXZ(at, to);
+        if (d < 1e-6) continue;
+        const f = Math.min(d, rest) / d;
+        dir = { x: (to.x - at.x) / d, z: (to.z - at.z) / d };
+        at = { x: at.x + (to.x - at.x) * f, y: at.y + (to.y - at.y) * f, z: at.z + (to.z - at.z) * f };
+        rest -= d * f;
+        cur = at;
+        left = rest;
+      }
+    }
+    if (left > 1e-6) {
+      // (the path itself lies inside the boxes: only this straight piece can leave them)
+      const n = Math.ceil(left / 0.25), from = cur;
+      const on = (k: number): Vec3 => ({ x: from.x + (dir.x * left * k) / n, y: from.y, z: from.z + (dir.z * left * k) / n });
+      let k = n;
+      while (k > 0 && !this.inArea(on(k))) k--;
+      cur = on(k);
+    }
+    if (distXZ(cur, p.pos) < 1 || this.sheltered(ctx, cur)) return null;
+    const g = ctx.physics.groundHeight(cur.x, cur.z, cur.y + 2);
+    return { x: cur.x, y: Number.isFinite(g.y) ? g.y : cur.y, z: cur.z };
+  }
+  /** (barsWay) a place round the led point `to` and AHEAD of him, in his picture where that is the rule: first one that stays in it and
+   *  from which it lands beside him or behind (areaBesideDeg), else any. Null: none. */
+  private barSearch(ctx: SimContext, p: Actor, to: Vec3): AppearSearch | null {
+    const free = this.placeFilter(to), v = p.vel, sp = Math.hypot(v.x, v.z) || 1;
+    const along = (a: Vec3, b: Vec3) => ((b.x - a.x) * v.x + (b.z - a.z) * v.z) / sp;
+    const ahead = (q: Vec3) => along(p.pos, q) > 0 && free(q);
+    let s: AppearSearch | null;
+    if (this.arrivesInView) {
+      const cos = Math.cos(deg(PHANTOM_AI.areaBesideDeg));
+      s = searchInFrame(ctx, this, p, to, (q) => along(to, q) <= cos * distXZ(to, q) && ahead(q) && arrivalStays(ctx, p, q)) ?? searchInFrame(ctx, this, p, to, ahead);
+    } else s = searchAppearPoint(ctx, this, p, to, this.id * 1000 + this.searchCount++, ahead);
+    if (!s?.chosen) return null;
+    this.placedBlind = arrivalRank(ctx, p, s.chosen.pos) === null;
+    return s;
+  }
+  /** Each step: the way back of one that waited; a blind strike on foot that never began lapses (as `courtBlind`); a find taken; its clock
+   *  for a place in view, from its cue or the end of its last strike until the next one begins. It stands still while he is hidden or it
+   *  is sent away. */
   private areaStep(ctx: SimContext): void {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (this.areaAway && this.aware === 'unaware' && p && this.inArea(p.pos)) this.areaHome();
@@ -1282,17 +1406,21 @@ export class PhantomActor implements EnemyActor, Hunter {
       if (p && !this.dead && this.aware !== 'unaware' && !this.inArea(p.pos)) this.areaLeave(ctx);
     }
     if (this.blindStrike && this.seq === 'none' && ctx.time > this.blindAt + 0.25) this.blindStrike = false;
+    if (this.findDue) {
+      this.findDue = false;
+      if (p) this.findCue(ctx);
+    }
     if (!this.areaSees) {
       this.placeT = 0;
       this.placeOn = false;
       return;
     }
-    // (one that holds, gone, waits for a place as well: sent away before it was ever ready, it must still come back)
-    if (this.aware === 'alert' && this.react === 'none' && (this.seq === 'none' ? this.untilVanish <= 0 : this.seq === 'gone' && this.perchWait && !this.areaAway)) this.placeOn = true;
+    // (a strike begun has stopped it, noteStrike: it starts again as soon as that strike is over, cut or called off, whatever comes then)
+    if (this.aware === 'alert' && this.seq !== 'tell' && this.seq !== 'leap') this.placeOn = true;
     if (!this.placeOn || this.areaAway || !p || stealthOf(p).hidden) return;
     const due = PHANTOM_AI.areaBlindAfter - 1e-9, was = this.placeT;
     this.placeT += ctx.dt;
-    if (was < due && this.placeT >= due) this.perchRetryAt = Math.min(this.perchRetryAt, ctx.time); // (one that holds asks at once)
+    if (was < due && this.placeT >= due) (this.perchRetryAt = Math.min(this.perchRetryAt, ctx.time)), (this.nextTry = 0); // (it asks at once, gone or on its feet)
   }
   private pathCache: Vec3[] | null | undefined = undefined;
   /** The path the pursuit follows: the spawn's `ambush.pursuePath` by id, else the level's MAIN route through its ambush
@@ -1419,6 +1547,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (d <= PHANTOM_AI.pursueHoldRadius) return q;
     return q;
   }
+  /** (pursuit) `q` inside a fort's box or a shrine's shelter: no arrival is led there. */
+  private sheltered(ctx: SimContext, q: Vec3): boolean {
+    return (ctx.level.forts ?? []).some((f) => inBoxXZ(f.sealInside ?? f.courtyard, q)) || (ctx.level.checkpoints ?? []).some((c) => c.shrine && distXZ(c.pos, q) <= PHANTOM_AI.shrineReach);
+  }
   /** (pursuit) an arrival's lead: a point AHEAD of a fast-moving player along the path, or null (today's search). */
   private leadPoint(ctx: SimContext, p: Actor): Vec3 | null {
     const path = this.pursuitCfg(ctx); // (the same joined line as the corridor)
@@ -1451,12 +1583,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       i += fwd ? 1 : -1;
     }
     if (left > 1e-6) return null; // never beyond the path's end
-    // never inside a fort's box or a shrine's shelter
-    for (const f of ctx.level.forts ?? []) {
-      const c = f.sealInside ?? f.courtyard;
-      if (cur.x >= c.min.x && cur.x <= c.max.x && cur.z >= c.min.z && cur.z <= c.max.z) return null;
-    }
-    for (const c of ctx.level.checkpoints ?? []) if (c.shrine && distXZ(c.pos, cur) <= PHANTOM_AI.shrineReach) return null;
+    if (this.sheltered(ctx, cur)) return null;
     const dx = cur.x - p.pos.x;
     const dz = cur.z - p.pos.z;
     const l = Math.hypot(dx, dz);
@@ -2335,7 +2462,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // no take-off, no ground leap in reach — it does not stand in his throw line: the same clock as in combat
       if (this.noFreeKills(ctx, target, holdClosing || !!(tooClose && this.takeoff) || (near && this.groundStrikeExists(ctx, target)))) return;
       if (this.huntStanding(ctx)) return; // (THE HUNT) its stand after a cut: no new strike from it
-      if (this.untilVanish > 0 || !this.grounded || !this.inReach(target)) return;
+      if (this.cooling(ctx) || !this.grounded || !this.inReach(target)) return;
       if (near && distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax) {
         this.tryGroundLeap(ctx, target); // (no portal arrival while the clock is set; a strike from where it stands may)
         if (this.seq !== 'none') return;
@@ -2347,7 +2474,8 @@ export class PhantomActor implements EnemyActor, Hunter {
         this.searches++;
         const blind = this.areaSees && (this.blindStrike || this.blindDue(ctx));
         const seed = this.id * 1000 + this.searchCount++;
-        const search = blind ? this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), true) : searchAppearPoint(ctx, this, ph, target, seed, this.placeFilter(target));
+        const bar = this.barsWay(ctx) ? this.barPoint(ctx, ph, DECISION_TO_CUT) : null;
+        const search = (bar && this.barSearch(ctx, ph, bar)) || (blind ? this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), true) : searchAppearPoint(ctx, this, ph, target, seed, this.placeFilter(target)));
         this.noteSearch(ctx, !!search.chosen);
         this.lastSearch = search;
         if (search.chosen) {
@@ -2365,7 +2493,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     // keep to the squad's ring and face the player; in the fallback (no portal point) close to ground-leap range
     this.role = 'ring';
     const d = distXZ(this.pos, target);
-    const fallbackReady = this.fallback && this.untilVanish <= 0;
+    const cooling = this.cooling(ctx);
+    const fallbackReady = this.fallback && !cooling;
     const closing = fallbackReady && d > PHANTOM_AI.groundLeapMax - 0.3;
     // S2: inside the ground leap's minimum range → walk to a validated take-off point instead of the ring slot
     const tooClose = fallbackReady && d < PHANTOM_AI.groundLeapMin;
@@ -2413,7 +2542,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     //  not its own sight of him, which a top's edge can hide while his shurikens still reach it)
     if (this.noFreeKills(ctx, target, !fallbackReady || closing || !!(tooClose && this.takeoff) || this.groundStrikeExists(ctx, target))) return;
     if (this.huntStanding(ctx)) return; // (THE HUNT) its stand after a cut: no new strike from it
-    if (this.untilVanish > 0 || !this.grounded) return;
+    if (cooling || !this.grounded) return;
     // a player beyond its leash is out of its reach: no portal, no ground leap (it holds the edge, facing him)
     if (!this.inReach(target)) return;
     const p = ctx.player!;
@@ -2422,7 +2551,8 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.claimStrikeWindow(ctx);
       this.searches++;
       // (pursuit) EVERY arrival at a fast-moving player is led ahead of him along its path (the Lead's ruling)
-      const lead = this.pursuingNow ? this.leadPoint(ctx, p) : null;
+      // (its find taken: farther ahead, and led once more as its portal opens: startTell)
+      const lead = !this.pursuingNow ? null : this.barsWay(ctx) ? this.barPoint(ctx, p, DECISION_TO_CUT) : this.leadPoint(ctx, p);
       let search = this.hunter ? this.huntSearch(ctx, p, target, PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM.appearTell + PHANTOM.leapTime) : lead ? searchAppearPoint(ctx, this, p, lead, this.id * 1000 + this.searchCount++, this.placeFilter(lead)) : null;
       if (lead && search?.chosen) PURSUE_LED.add(this.squad!);
       if (this.areaSees && lead && search?.chosen) this.placedBlind = arrivalRank(ctx, p, search.chosen.pos) === null;
@@ -3275,10 +3405,11 @@ export class PhantomActor implements EnemyActor, Hunter {
           const ground = this.placeFilter(him);
           const taken = this.courtBox ? this.livingMembers(ctx).filter((m) => m !== this && m.appearAt && m.seq !== 'none').map((m) => m.appearAt!) : [];
           const blind = this.blindDue(ctx);
+          const bar = this.barsWay(ctx) ? this.barPoint(ctx, ply, PHANTOM.appearTell + PHANTOM.leapTime) : null;
           // (a hunter's held search: its tell opens as soon as its slot allows — the lead is the tell and the leap)
           const r = this.hunter
             ? this.huntSearch(ctx, ply, him, PHANTOM.appearTell + PHANTOM.leapTime)
-            : this.placeSearch(ctx, ply, him, this.id * 1000 + this.searchCount++, taken.length ? (q) => ground(q) && taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) : ground, blind);
+            : (bar && this.barSearch(ctx, ply, bar)) || this.placeSearch(ctx, ply, him, this.id * 1000 + this.searchCount++, taken.length ? (q) => ground(q) && taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) : ground, blind);
           this.noteSearch(ctx, !!r.chosen); // (a held search IS a completed appear-point search: the pursuit's rule (d))
           this.lastSearch = r;
           // (it holds FOR HIM — searching from where he is): its knowledge of him is where he is, so its return's mark,
@@ -3501,7 +3632,8 @@ export class PhantomActor implements EnemyActor, Hunter {
         // grounded is not falling and recovers (the forest bench: frozen in 'recover' for 55 s on run face #11's top)
         // (that edge rule applies to an actively PURSUING phantom only — every other phantom keeps the ground rule as before)
         if (!this.grounded && (!this.pursuingNow || this.vel.y < -0.05)) this.seqT = 0;
-        if (this.seqT >= PHANTOM.recover - 1e-9) this.endSequence(ctx);
+        // (`pursueArea`: the punish window is for one who stays: he has run past it with the find, and nobody is there to use it)
+        if (this.seqT >= PHANTOM.recover - 1e-9 || (this.seqT >= PHANTOM_AI.areaRunRecover - 1e-9 && this.ranPast(ctx))) this.endSequence(ctx);
         break;
       }
       case 'none':
@@ -3515,6 +3647,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     let at = this.appearAt!;
     const p = ctx.player;
     const rf = this.returnFort;
+    // (`pursueArea`, its find taken) where he will be when this strike's cut falls: its place is led by the way he runs NOW
+    const bar = p && !rf && !this.returnPlain && this.barsWay(ctx) ? this.barPoint(ctx, p, PHANTOM.appearTell + PHANTOM.leapTime) : null;
     // (THE HUNT) a LED arrival's mark opens where its cut will fall FROM NOW (a slot or gap wait since its search would
     // otherwise leave it behind him — the reviewer's later marks): the led point for the tell and the leap; none legal
     // (he slowed below the lead speed; beyond the bounds, in a glade) → the chosen point, as any mark. An UNLED arrival
@@ -3546,7 +3680,7 @@ export class PhantomActor implements EnemyActor, Hunter {
           this.squad?.cancelSlash(this.id); // (S4, as below: stay gone, the reservation released and tried again; maxHold bounds it)
           return;
         }
-        const v = searchInFrame(ctx, this, p, { ...p.pos }, this.placeFilter(p.pos));
+        const v = (bar && this.barSearch(ctx, p, bar)) || searchInFrame(ctx, this, p, { ...p.pos }, this.placeFilter(p.pos));
         if (v?.chosen) {
           at = v.chosen.pos;
           this.huntLed = false;
@@ -3606,7 +3740,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     // opens only where the strike's LINE and HEIGHT exist from the leap's own final landing (a solid came between; he
     // climbed: settled ONCE, no tell, no swing). RANGE lost by his own movement is a dodge: the mark, the full tell, the
     // swing at the marked ground — as on main. No re-plan.
-    const structure = (q: Vec3) => this.returnPlain || !target || (this.leapLineAndHeight(ctx, q, target, this.seqFrom ?? q) && !this.huntLandsInGlade(ctx, q, target));
+    // (a place led ahead of a runner is judged against where he will be: it is the nearer of the two)
+    const cutAt = (q: Vec3, him: Vec3) => (bar && distXZ(q, bar) < distXZ(q, him) ? bar : him);
+    const structure = (q: Vec3) => this.returnPlain || !target || (this.leapLineAndHeight(ctx, q, cutAt(q, target), this.seqFrom ?? q) && !this.huntLandsInGlade(ctx, q, target));
     if (this.returnPlain && !rf) {
       // (no free kills) its plain return to its held spot: still standable, else back to holding (no strike to check)
       if (!this.spotOk(ctx, at)) {
@@ -3732,6 +3868,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     let t = target;
     if (p && p.alive() && this.pursuingNow && Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed)
       t = { x: t.x + p.vel.x * PHANTOM.leapTime, y: t.y, z: t.z + p.vel.z * PHANTOM.leapTime };
+    // (`barsWay`) round the bend with him, not straight on: the point its place was chosen for (a leap straight on met what stands at the bend,
+    // and ended 1.5 m from its portal). He turns off, stops or rolls: he clears it, as ever
+    const bar = p && this.barsWay(ctx) ? this.barPoint(ctx, p, PHANTOM.leapTime) : null;
+    if (bar) t = { x: bar.x, y: t.y, z: bar.z };
     if (this.hunter && this.huntAim) t = { x: this.huntAim.x, y: t.y, z: this.huntAim.z };
     return t;
   }
@@ -4242,7 +4382,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   private sleepNow(ctx?: SimContext): boolean {
     if (this.retired) return true;
-    if (this.dead || !this.atRest()) return false;
+    if (this.dead || this.findDue || !this.atRest()) return false;
     const sq = this.squad!;
     if (sq.ambushAt !== null || AMBUSH_REARM.has(sq)) return false;
     const c = ctx ?? (sq.lastContext as SimContext | null);
@@ -4852,6 +4992,14 @@ function polyDist(pts: Vec3[], p: Vec3): { d: number; q: Vec3; i: number } {
     if (d < best.d) best = { d, q, i };
   }
   return best;
+}
+
+/** m along a polyline to its point nearest `p` (XZ). */
+function polyAlong(pts: Vec3[], p: Vec3): number {
+  const { q, i } = polyDist(pts, p);
+  let s = distXZ(pts[i], q);
+  for (let k = 0; k < i; k++) s += distXZ(pts[k], pts[k + 1]);
+  return s;
 }
 
 /** (`pursueArea`, the contract's authoring rule) a group's boxes, or null where the field is absent or wrong anywhere, and what is wrong.
