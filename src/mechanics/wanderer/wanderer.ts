@@ -843,7 +843,11 @@ export class WandererActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
-    if (!ctx.level.battles) return this.step(ctx);
+    if (!ctx.level.battles) {
+      this.step(ctx);
+      this.showSign(ctx);
+      return;
+    }
     const from = { ...this.pos };
     this.held = heldGround(ctx.physics, this);
     this.standWatch(ctx);
@@ -853,6 +857,7 @@ export class WandererActor implements EnemyActor {
     this.step(ctx);
     // (the edge stops whatever moved him; a lunge that ran into it is over)
     if (keepOnSide(ctx, this.steer.closed, from, this, R, this.bodyHeight()) && this.action === 'lunge') this.endStrike(ctx, 'spent', this.struck ? W.draw.recoverHit : W.draw.recover);
+    this.showSign(ctx);
     this.settleTurn(ctx);
   }
   // ---- the shared turn (shared/turn.ts); each returns at its first line without one
@@ -1107,7 +1112,6 @@ export class WandererActor implements EnemyActor {
     else if (this.aware === 'searching') this.search(ctx);
     else this.combat(ctx);
     if (this.action !== 'lunge' && this.action !== 'leap') this.integrate(ctx);
-    this.showSign(ctx);
     if (this.isOpen()) this.openT += dt;
     else if (this.openT > 0) {
       this.stats.openings.push(this.openT);

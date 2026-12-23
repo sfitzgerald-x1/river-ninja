@@ -37,6 +37,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
     he: { ...he }, swing: false, look: (): Vec3 => r[0].pos, seen: scriptedInput(),
     /** The camera's tilt, radians up. */
     pitch: 0,
+    aspect: 16 / 9,
     /** He runs by himself on these keys: nobody puts him back on `he`. */
     free: false, keys: [] as Action[],
     /** The groups whose battle the runner has reported as won. */
@@ -55,7 +56,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
       i.aimDir = aim;
       i.cameraPitch = f.pitch;
       i.fovY = PI / 3;
-      i.aspect = 16 / 9;
+      i.aspect = f.aspect;
       f.seen = i;
       w.sim.step(i, FIXED_DT);
       f.won.push(...f.b.step(w.ctx()).won);
@@ -388,6 +389,27 @@ describe('the edge of the ground', () => {
     expect(on.late, 'and he fights there').toBeGreaterThan(0);
     expect(off.far).toBeLessThanOrEqual(W.chase.limit + 0.1);
     expect(box.far).toBeLessThanOrEqual(14 + 1e-6);
+  });
+  it('pushed across the edge in a warning and put back inside the picture behind a wall: the mark is up on that very step', () => {
+    // (Sol on a3a9ff51. Fails if showSign runs before keepOnSide: the pushed-out pose is off-screen, so the arrow seems to carry it and no mark is set)
+    const edge = [box3(0, 0, -2, 16, 0, 16)];
+    const f = build([sp(7801, 0.08, 6, 'wanderer')], { ground: edge }, P(2.5, 0)), r = f.r[0];
+    f.aspect = 9 / 19.5;
+    f.w.alertAll();
+    expect(f.run(12, () => r.debug().action === 'drawTell'), 'he begins a draw').toBe(true);
+    Object.assign(r.pos, P(0.08, 6));
+    f.look = () => P(2.5, 6);
+    const wall = solid(box3(-0.5, 0, 2.8, 1.5, 6, 3.2));
+    const gate = solid(box3(0.0, 0, 5.4, 0.9, 0.015, 6.6));
+    f.w.sim.physics.setDynamicSolids([wall]);
+    f.run(0.15);
+    expect(r.debug().action, 'still in the draw').toBe('drawTell');
+    expect(r.view().signHidden, 'the mark is up behind the wall').toBe(true);
+    f.w.sim.physics.setDynamicSolids([wall, gate]);
+    f.step();
+    expect(r.debug().action, 'still in the draw after the edge').toBe('drawTell');
+    expect(r.pos.x, 'put back on his side of the edge').toBeGreaterThanOrEqual(0);
+    expect(r.view().signHidden, 'the mark is up at his final pose').toBe(true);
   });
 });
 
