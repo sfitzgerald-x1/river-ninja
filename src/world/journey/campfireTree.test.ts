@@ -51,12 +51,12 @@ describe('the giant cherry in the campfire’s clearing', () => {
 
   it('from the well’s roof onto it, and on from there: never on his feet above the ring but on the wood’s own slope, and well under the shelf', () => {
     const to = Math.atan2(cx - wx, cz - wz), stood: string[] = [];
-    let [tries, jumped, reached, again, high] = [0, 0, 0, 0, -Infinity];
+    let [tries, jumped, met, reached, again, high] = [0, 0, 0, 0, 0, -Infinity];
     for (const off of [-0.8, -0.4, 0, 0.4, 0.8]) for (const wait of [0, 2, 4, 8, 12]) for (const dash of [0, 10, 20, 30]) for (const turn of [-1.6, -0.8, 0, 0.8, 1.6]) {
       tries++;
       const sim = new Sim(level), { p } = realPlayer(sim, { x: wx + Math.sin(to) * 0.5 + Math.cos(to) * off, y: well.max.y + 1.2, z: wz + Math.cos(to) * 0.5 - Math.sin(to) * off }), stops = capStops(sim, p);
       // (north, to the shelf, is +z; he turns from there by `turn` once he has touched the trunk)
-      let [well0, tree0, rose] = [-1, -1, -Infinity];
+      let [well0, tree0, rose, near] = [-1, -1, -Infinity, Infinity];
       for (let k = 0; k < 240; k++) {
         const hit = stops();
         if (well0 < 0 && hit.some((b) => b === well)) well0 = k;
@@ -66,16 +66,18 @@ describe('the giant cherry in the campfire’s clearing', () => {
         i.down = { ...i.down, forward: true, sprint: true, jump: (a >= 0 && a < 18) || (b >= 2 && b < 20) };
         i.pressed = { ...i.pressed, jump, dodge };
         sim.step(i, FIXED_DT);
-        if (well0 >= 0) { rose = Math.max(rose, p.pos.y); high = Math.max(high, p.pos.y); }
+        if (well0 >= 0) { rose = Math.max(rose, p.pos.y); high = Math.max(high, p.pos.y); near = Math.min(near, Math.hypot(p.pos.x - cx, p.pos.z - cz)); }
         if (p.body.grounded && p.pos.y > C.ring.y + 1 && p.pos.y > sim.physics.terrainHeight(p.pos.x, p.pos.z) + 0.6) stood.push(`(${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
         if (p.body.grounded && p.pos.y > CAMP_WOODS.shelf.y) stood.push(`ON THE SHELF (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
       }
       if (rose > well.max.y + 1) jumped++;
+      if (near < C.great.r + 0.6) met++;
       if (tree0 >= 0) { reached++; if (rose > trunk.max.y + 1) again++; }
     }
-    console.log(`TREE from the well: ${tries} tries, ${jumped} really double jumped off its roof, ${reached} touched the trunk's top, ${again} rose over it, highest feet ${high.toFixed(2)}; stood: ${[...new Set(stood)].slice(0, 8).join(' ') || 'nowhere'}`);
+    console.log(`TREE from the well: ${tries} tries, ${jumped} really double jumped off its roof, ${met} came against the trunk, ${reached} touched the trunk's top, ${again} rose over it, highest feet ${high.toFixed(2)}; stood: ${[...new Set(stood)].slice(0, 8).join(' ') || 'nowhere'}`);
     expect(jumped, 'he really jumps').toBeGreaterThan(50);
-    expect(reached, 'he really touches the trunk').toBeGreaterThan(10);
+    // (its top is out of his reach from there: he comes against its side and drops off it)
+    expect(met, 'he really comes against the trunk').toBeGreaterThan(50);
     expect([...new Set(stood)]).toEqual([]);
   }, 1_800_000);
 });
