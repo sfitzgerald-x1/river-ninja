@@ -97,31 +97,31 @@ function starThrow(ctx: SimContext, him: Actor, hit: MechanicsHitInfo, landed: b
   return { from, fromYaw, near: dist3(from, boxCenter(him.bounds())) <= STAR.near, landed, hit };
 }
 
-/** deliverHit asks before the hit is given: is this a star he evades? If so he is already evading it, and the hit must not reach him. (Or one
- *  too many in a state a star caused: it only sparks.) */
-export function evadesStar(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): boolean {
+/** deliverHit asks before the hit is given: is this a star he evades? If so he is already evading it, and the hit must not reach him; the answer is his way of
+ *  it. (Or one too many in a state a star caused: it only sparks, 'guard'.) Null: it is none, the hit is given. */
+export function evadesStar(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): StarKind | null {
   const g = him.starGuard;
-  if (!isHisStar(ctx, hit) || !him.alive()) return false;
+  if (!isHisStar(ctx, hit) || !him.alive()) return null;
   if (!onStarGuard(g, ctx.time)) {
     g.extra = false; // (the first star, it lands: if he rises from it, one more may)
-    return false;
+    return null;
   }
-  if (ctx.time - g.swordAt <= STAR.afterSword + EPS) return false;
+  if (ctx.time - g.swordAt <= STAR.afterSword + EPS) return null;
   const busy = him.starBusy(ctx);
   if (busy === 'star' || (busy === 'rise' && g.extra)) {
     g.until = ctx.time + STAR.guard;
-    return true; // (it only sparks: he is in no state to move, and `n` counts evasions)
+    return 'guard'; // (it only sparks: he is in no state to move, and `n` counts evasions)
   }
   if (busy) {
     g.extra = busy === 'rise'; // (this one lands; in a state of his own making, or the sword's, every one does)
-    return false;
+    return null;
   }
   g.extra = false;
   const star = starThrow(ctx, him, hit, false);
   const how: StarEvasion = him.evadeStar(ctx, star) ?? { kind: 'guard', time: STAR.evade };
   g.until = ctx.time + STAR.guard;
   g.last = { n: ++g.n, kind: how.kind, fromYaw: star.fromYaw, at: ctx.time, time: clamp(how.time, 1e-3, STAR.evade) };
-  return true;
+  return how.kind;
 }
 
 /** deliverHit tells after a hit he took and survived. */

@@ -1865,7 +1865,10 @@ export interface GameEvents {
     /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
-    kind?: HitKind };
+    kind?: HitKind;
+    /** How a thrown weapon was turned away at the moment of contact: by his own move ('roll', 'step', 'duck', 'vanish', 'drift', 'parry') or by his guard.
+     *  Absent = armour or an edge. The renderer picks the spark by this, never by his pose at the end of the frame. */
+    by?: 'roll' | 'step' | 'duck' | 'vanish' | 'drift' | 'parry' | 'guard' };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };

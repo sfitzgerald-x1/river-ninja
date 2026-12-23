@@ -5,6 +5,7 @@ import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ, yawOf, type Vec3 } from '../../core/math';
 import { arena, at, bladeSpawn, flatLevel, solid, type Arena } from '../archer/testkit';
+import { setStandsBy } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { COMBAT, NINJA, STAR } from '../shared/tuning';
 import type { NinjaActor } from './index';
@@ -181,6 +182,48 @@ describe('what he goes on doing', () => {
     console.log(`[star volley] boxed: throws back at ${back.map((t) => t.toFixed(1)).join(' ')}`);
     expect(back.filter((t) => t > 5).length, 'he throws back after the first 5 s too').toBeGreaterThanOrEqual(2);
     expect(said.slice(steps(1)).every((s) => s === 'alert'), 'and never forgets him').toBe(true);
+  });
+});
+
+describe('the event says how each star was turned away, as it happens (`deflect.by`; Sol f73a3334 on the drawing)', () => {
+  const said = (w: Arena) => w.events('deflect').map((e) => [e.p.kind, e.p.guard, e.p.by]);
+  // GUARDS: `by` in shared/damage.ts deliverHit, and evadesStar's answer
+  it('a roll from afar, a parry up close, also when a cut ends it in the same step; what slides off him in a volley or as he reels: his guard', () => {
+    const far = alerted(6790, 10);
+    far.a.starGuard.until = far.w.sim.time + STAR.guard;
+    star(far.w, far.a);
+    expect(said(far.w)).toEqual([['shuriken', true, 'roll']]);
+    const close = alerted(6791, 3);
+    close.a.starGuard.until = close.w.sim.time + STAR.guard;
+    star(close.w, close.a);
+    expect(cut(close.w, close.a).applied).toBe(true);
+    expect(close.a.view().starEvade, 'the pose is gone before the next picture').toBeUndefined();
+    expect(said(close.w)).toEqual([['shuriken', true, 'parry']]);
+    const volley = alerted(6792, 3);
+    star(volley.w, volley.a);
+    for (let k = 0; k < 5; k++) {
+      pass(volley.w, COMBAT.throwCooldown);
+      star(volley.w, volley.a);
+    }
+    const kinds = said(volley.w).map((q) => q[2]);
+    expect(kinds[0]).toBe('parry');
+    expect(kinds.at(-1), 'past the 0.5 s').toBe('guard');
+    const reels = alerted(6793, 10);
+    star(reels.w, reels.a, undefined, { heavy: true });
+    pass(reels.w, 0.1);
+    star(reels.w, reels.a);
+    expect(action(reels.a)).toBe('stagger');
+    expect(said(reels.w)).toEqual([['shuriken', true, 'guard']]);
+  });
+  it("one who stands by, and a battle's edge: a guard, but no move of his", () => {
+    const level: Level = { ...flatLevel(), battles: [{ groupId: 1, gap: 0.4, ground: [box3(-10, 0, 2, 10, 0, 14)] }] };
+    const { w, a } = alerted(6794, 8, level);
+    a.starGuard.until = w.sim.time + STAR.guard;
+    expect(star(w, a), 'he throws from outside the ground').toMatchObject({ applied: false });
+    setStandsBy(w.sim.physics, a.id, true);
+    Object.assign(w.player.pos, at(0, 0, 4));
+    star(w, a);
+    expect(said(w)).toEqual([['shuriken', true, undefined], ['shuriken', true, undefined]]);
   });
 });
 
