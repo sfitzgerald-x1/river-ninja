@@ -86,6 +86,7 @@ export const KING_AI = {
   stallLegNear: 2, // m: the route legs this close to him when a stall's turn begins are the ones excluded
   legExcludeFor: 10, // s: a route leg that stalled him stays out of his replanning (a dynamic solid's change, a reset: at once)
   stallTime: 4, // s
+  wadeSlack: 0.1, // m of water his own steps may go beyond the planner's limit (pursuit.wadeDepth): its route passes that near
   // IN HIS CAMP (the lead's rule: an enemy never idles while an engaged player is alive, visible and standing anywhere a
   // player can stand): engaged in his courtyard, he has started nothing and closed less than campStallGain m in
   // campStallTime s (his straight steering pressed into a wall between them: the hall's U) → he walks the ground
@@ -1379,12 +1380,17 @@ export class BanditKing implements BossActor {
     this.wantYaw = Math.atan2(dir.x, dir.z);
     return true;
   }
+  /** Water too deep for a step of his. Never one that is no deeper than where he stands: at the limit he could not take the first small step out of it, and stood there. */
+  private stepTooDeep(ctx: SimContext, x: number, z: number): boolean {
+    const w = this.waterDepth(ctx, x, z, this.pos.y);
+    return w > K.pursuit.wadeDepth + KING_AI.wadeSlack && w > this.waterDepth(ctx, this.pos.x, this.pos.z, this.pos.y);
+  }
   /** His footing along `d` over the next 1.2 m (no drop deeper than walkMaxDrop, no hazard) and room for his body. */
   private openPathOk(ctx: SimContext, d: Vec3): boolean {
     for (const s of [0.1, 0.4, 0.8, 1.2]) {
       const x = this.pos.x + d.x * s;
       const z = this.pos.z + d.z * s;
-      if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.waterDepth(ctx, x, z, this.pos.y) > K.pursuit.wadeDepth) return false;
+      if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.stepTooDeep(ctx, x, z)) return false;
     }
     // a STALL's fallback walk (a new mode, never less careful than his footing probe): no step into the player's live
     // fire — he goes round it or holds. (His ordinary pursuit, charge and leap ignore the player's fire by design: it is
@@ -3052,7 +3058,7 @@ export class BanditKing implements BossActor {
       const nz = this.pos.z + this.vel.z * dt;
       const inside = !this.campTarget || this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
       // OPEN CAMP: never into water deeper than pursuit.wadeDepth; in shallower water he wades (pursuit.wadeMul)
-      const deep = !this.campTarget && this.waterDepth(ctx, nx, nz, this.pos.y) > K.pursuit.wadeDepth;
+      const deep = !this.campTarget && this.stepTooDeep(ctx, nx, nz);
       if (!this.topExit && (!inside || deep || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop))) {
         this.vel.x = 0;
         this.vel.z = 0;
