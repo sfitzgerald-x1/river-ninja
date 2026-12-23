@@ -5,7 +5,7 @@
 //
 // The game announces every arrival with `playerSpawn` (a start, a loaded save, a respawn; a boss's exit is a resume point, so
 // it is one of these); `playerRespawn` counts too. A hazard return (back on the bank after a fall) is not an arrival.
-import type { SimContext } from '../../core/contract';
+import type { Actor, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import type { PlayerActor } from './player';
 import { PLAYER_ID } from './tuning';
@@ -13,17 +13,22 @@ import { PLAYER_ID } from './tuning';
 /** How far from the spot he appeared at he must be to count as under way, m (3D). */
 export const ARRIVAL_MOVE = 3;
 
-/** Per game (its event bus): where he appeared; null: nothing to protect. */
-const BY_BUS = new WeakMap<SimContext['events'], { at: Vec3 | null }>();
+/** Per game (its event bus): where he appeared (null: nothing to protect), and the shurikens he had at the start of his own step. */
+interface Arrival {
+  at: Vec3 | null;
+  ammo: number;
+}
+const BY_BUS = new WeakMap<SimContext['events'], Arrival>();
 
 /** Listen on this bus (idempotent). Call it before the game announces its start, or that first arrival is missed: the player
  *  does it when he binds his own events. A bus nobody has announced an arrival on protects nobody. */
 export function watchArrivals(events: SimContext['events']): void {
   if (BY_BUS.has(events)) return;
-  const a: { at: Vec3 | null } = { at: null };
+  const a: Arrival = { at: null, ammo: 0 };
   BY_BUS.set(events, a);
   const arrive = (e: { pos: Vec3 }) => {
     a.at = { ...e.pos };
+    a.ammo = 0; // (counted from his next step on)
   };
   events.on('playerSpawn', arrive);
   events.on('playerRespawn', arrive);
@@ -42,18 +47,31 @@ export function watchArrivals(events: SimContext['events']): void {
   });
 }
 
+/** Is he under way: ARRIVAL_MOVE away from the spot, or at an attack that no event has announced yet? A throw is announced when the
+ *  shuriken leaves his hand, 0.1 s after it is accepted: it is spent at once, so the count has dropped. A held Ink Fire announces
+ *  nothing before it is let go. (`fireCharge`: the HUD view's own field, carried by the combat module's hud and not named in PlayerHud) */
+function underWay(a: Arrival & { at: Vec3 }, p: Actor): boolean {
+  if (Math.hypot(p.pos.x - a.at.x, p.pos.y - a.at.y, p.pos.z - a.at.z) >= ARRIVAL_MOVE) return true;
+  const hud = (p as Partial<PlayerActor>).hud?.() as { fireCharge?: unknown; shuriken?: number } | undefined;
+  return !!hud && (!!hud.fireCharge || (hud.shuriken ?? 0) < a.ammo);
+}
+
+/** The player's own step, at its start: once he is under way the protection is over for this arrival, whether or not anyone is looking
+ *  (else he could walk off behind cover, come back to the spot and be protected there for good). Nothing to do at any other time. */
+export function stepArrival(events: SimContext['events'], player: PlayerActor): void {
+  const a = BY_BUS.get(events);
+  if (!a?.at) return;
+  if (underWay(a as Arrival & { at: Vec3 }, player)) a.at = null;
+  else a.ammo = player.hud().shuriken;
+}
+
 /** True while the player has just appeared: do not BEGIN a ranged attack at him (one already under way is not this rule's).
- *  Ask it right before the draw or the cast begins. An attack ends it for every enemy at once; so does the first time anyone
- *  asks and he is ARRIVAL_MOVE away, or is holding Ink Fire (a charge announces nothing before it is let go). */
+ *  Ask it right before the draw or the cast begins. An attack of his ends it for every enemy at once, on the step it begins. */
 export function justArrived(ctx: SimContext): boolean {
   watchArrivals(ctx.events);
   const a = BY_BUS.get(ctx.events)!;
-  const p = ctx.player;
-  if (!a.at || !p) return false;
-  const moved = Math.hypot(p.pos.x - a.at.x, p.pos.y - a.at.y, p.pos.z - a.at.z) >= ARRIVAL_MOVE;
-  // (`fireCharge`: the HUD view's own field, carried by the combat module's hud and not named in PlayerHud)
-  const holding = () => (p as Partial<PlayerActor>).hud?.() as { fireCharge?: unknown } | undefined;
-  if (!moved && !holding()?.fireCharge) return true;
+  if (!a.at || !ctx.player) return false;
+  if (!underWay(a as Arrival & { at: Vec3 }, ctx.player)) return true;
   a.at = null;
   return false;
 }

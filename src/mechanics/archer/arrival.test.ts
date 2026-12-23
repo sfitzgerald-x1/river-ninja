@@ -2,10 +2,11 @@
 // player until he has moved 3 m from the spot or has begun an attack.
 import { describe, expect, it } from 'vitest';
 import { emptyInput } from '../../core/input';
+import { box3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { ARRIVAL_MOVE, justArrived } from '../shared/arrival';
 import { ARCHER } from '../shared/tuning';
-import { arena, archerSpawn, at } from './testkit';
+import { arena, archerSpawn, at, flatLevel, solid } from './testkit';
 
 type W = ReturnType<typeof arena>;
 const SPOT = at(0, 0, 18);
@@ -64,6 +65,56 @@ describe('JUST APPEARED: no draw begins at him', () => {
       expect(justArrived(w.ctx()), key).toBe(false);
       w.run(5, emptyInput(), () => void w.alertAll());
       expect(draws(w), key).toBeGreaterThan(0);
+    }
+  }, 60_000);
+
+  it('a throw ends it on the step it is accepted, not 0.1 s later when the shuriken leaves his hand', () => {
+    const w = appeared(WAYS['a loaded game, or a start (playerSpawn alone)']);
+    expect(justArrived(w.ctx())).toBe(true);
+    w.step(w.input([], ['throw']));
+    expect(w.events('throw'), 'still in his hand').toHaveLength(0);
+    expect(justArrived(w.ctx())).toBe(false);
+  }, 60_000);
+
+  // (Sol's read of #589: the 3 m counted only on a step an archer was about to draw)
+  it('he walks 4 m off behind cover, comes back to the spot and steps out: she draws, he need not strike; one who never went 3 m away stays protected', () => {
+    const out = (far: number) => {
+      const level = flatLevel([solid(box3(-1, 0, 14, 9, 3, 14.5))]); // (between her and the spot, and everything to its left)
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0)], SPOT, { level });
+      w.run(0.05);
+      WAYS['a loaded game, or a start (playerSpawn alone)'](w);
+      w.run(0.7);
+      const x = () => w.player.pos.x - SPOT.x;
+      const walk = (key: 'left' | 'right', until: () => boolean) => {
+        let ok = false;
+        w.run(6, w.input([key]), () => {
+          w.alertAll();
+          return (ok = until());
+        });
+        expect(ok, `he gets there (${x().toFixed(2)} m from the spot)`).toBe(true);
+      };
+      walk('left', () => x() >= far);
+      walk('right', () => x() <= 0.32);
+      expect(draws(w), 'nobody has had a line to him yet').toBe(0);
+      walk('right', () => x() <= -1.6);
+      w.run(5, emptyInput(), () => void w.alertAll());
+      expect(Math.hypot(w.player.pos.x - SPOT.x, w.player.pos.z - SPOT.z), 'he stands within 3 m of the spot').toBeLessThan(ARRIVAL_MOVE);
+      expect((w.archers[0] as unknown as { seen: boolean }).seen, 'in her view').toBe(true);
+      return draws(w);
+    };
+    expect(out(4), 'after 4 m').toBeGreaterThan(0);
+    expect(out(1.5), 'after 1.5 m').toBe(0);
+  }, 60_000);
+
+  it('announced for a place 10 m from where his body still is, at once or with the usual entrance: protected when he stands there, and for as long as he stands still', () => {
+    for (const duration of [0, 0.6]) {
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(10, 0, 18));
+      w.run(0.5);
+      w.sim.events.emit('playerSpawn', { pos: { ...SPOT }, yaw: 0, reason: 'respawn', duration });
+      w.run(8, emptyInput(), () => void w.alertAll());
+      expect(Math.hypot(w.player.pos.x - SPOT.x, w.player.pos.z - SPOT.z), 'he was put there').toBeLessThan(0.5);
+      expect(justArrived(w.ctx()), `duration ${duration}`).toBe(true);
+      expect(draws(w), `duration ${duration}`).toBe(0);
     }
   }, 60_000);
 
