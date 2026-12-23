@@ -32,7 +32,7 @@ type Kind = GameEvents['enemyTelegraph']['kind'];
 const TELLS = 8;
 /** Marks painted in full; any more are painted quietly, at QUIET of the size. */
 export const MAX_MARKS = 4;
-const QUIET = 0.68, QUIET_ALPHA = 0.7;
+const QUIET = 0.68;
 export const MERGE_ANGLE = 0.42;
 const FADE_IN = 0.08;
 /** Fade after the attacker's view drops the tell (the blow, or a cancel), and after a timed tell runs out. */
@@ -47,6 +47,9 @@ const OVER = [Math.PI / 2, 0, Math.PI, -Math.PI / 2];
 const CHEST = 1.2;
 /** Half an arrow's thickness as it hits (m). */
 const ARROW_R = 0.12;
+/** A mark beats between this strength and full; a quiet one stands still at it (it is an attack's all the same, only one too many to be painted in full). No lower: what a player has to find is its weakest moment, and below that its ink edge is lost on
+ *  pale rock, on snow and on ice (the lead, on a phone's pictures of all three). */
+export const PULSE_LOW = 0.8;
 const RECTS = 24;
 /** Not an actor: the id of a mark to a landing spot. */
 const SPOT = -2;
@@ -345,7 +348,7 @@ export class OffscreenTells {
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     for (let i = 0; i < this.shown; i++) {
       const k = this.marks[i];
-      const s = k.quiet ? full * QUIET : full, pulse = k.quiet ? QUIET_ALPHA : 0.78 + 0.22 * Math.sin(time * (7 + 11 * k.urgency));
+      const s = k.quiet ? full * QUIET : full, pulse = k.quiet ? PULSE_LOW : (1 + PULSE_LOW) / 2 + (1 - PULSE_LOW) / 2 * Math.sin(time * (7 + 11 * k.urgency));
       c.save(); c.translate(k.x, k.y); c.rotate(k.angle);
       const n = k.quiet ? 1 : Math.min(k.count, 2), g = k.quiet ? 1 : 1 + k.urgency * GROW;
       for (let j = 0; j < n; j++) {
