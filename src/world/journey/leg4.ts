@@ -24,6 +24,7 @@ import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF
 import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
+import { bossExitsAfterStretch } from './bossExits';
 import { addPostStretch } from './postStretch';
 import { palaceAfterStretch } from './palace/palace';
 import { Heightfield } from '../../core/terrain';
@@ -636,8 +637,11 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
-  // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered LAST, after the leg's other post-stretch jobs
+  // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered after the leg's other post-stretch jobs
   addPostStretch(P.out, palaceAfterStretch);
+  // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
+  // next free ones (saves name them): any job that does so must run before this one
+  addPostStretch(P.out, bossExitsAfterStretch);
   return P.out;
 }
 

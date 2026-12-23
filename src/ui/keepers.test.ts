@@ -1,0 +1,158 @@
+import * as T from 'three';
+import { describe, expect, it, vi } from 'vitest';
+import type { GameEvents, HudView, ScreenProjector } from '../core/contract';
+import { EventBus } from '../core/events';
+import { v3 } from '../core/math';
+import { PALETTE as P } from '../core/palette';
+import { GATE_LINE } from './gates';
+import { InkHud } from './index';
+import { bearing, OPEN_LINE } from './keepers';
+
+const W = 1280, H = 720;
+type Keepers = NonNullable<HudView['keepers']>;
+const keepers = (o: Partial<Keepers> = {}): Keepers => ({ gateId: 1, total: 3, fallen: 0, living: [], open: false, ...o });
+/** The game's own projector (src/core/three.ts) behind a player at `me`, looking along `yaw`. */
+function view(yaw = 0, pitch = -0.25, me = v3(10, 2, -5)) {
+  const cam = new T.PerspectiveCamera(60, W / H, 0.1, 400), v = new T.Vector3(), eye = v3(me.x - Math.sin(yaw) * 5, me.y + 1.6 - Math.sin(pitch) * 5, me.z - Math.cos(yaw) * 5);
+  cam.position.set(eye.x, eye.y, eye.z); cam.lookAt(me.x, me.y + 1.5, me.z); cam.updateMatrixWorld(true);
+  const project: ScreenProjector = p => { v.set(p.x, p.y, p.z).project(cam); return { x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H, visible: v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1.2 && Math.abs(v.y) <= 1.2 }; };
+  /** A point `ahead` metres on and `side` metres to the right of the player, as the camera sees it. */
+  const at = (ahead: number, side: number, up = 1.8) => v3(me.x + Math.sin(yaw) * ahead - Math.cos(yaw) * side, me.y + up, me.z + Math.cos(yaw) * ahead + Math.sin(yaw) * side);
+  return { project, at, me };
+}
+/** The real HUD: its words, and where each red disc and each red point is drawn on the screen. */
+function rig() {
+  const hud = new InkHud('test.keepers'), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const show = (k: Keepers | null | undefined, eye = view(), dt = 0.3, o: Partial<HudView> = {}, w = W, h = H) => {
+    const rows: { t: string; x: number; y: number; end: number; size: number }[] = [], words: string[] = [], discs: { x: number; y: number; r: number }[] = [], tips: { x: number; y: number; own: number }[] = []; let m = new DOMMatrixLike(), stack: DOMMatrixLike[] = [], fill = '', path: { x: number; y: number }[] = [], arc: { x: number; y: number; r: number } | undefined;
+    const own: Record<string, unknown> = { save: () => stack.push(m.copy()), restore: () => { m = stack.pop() ?? m; }, translate: (x: number, y: number) => m.move(x, y), scale: (x: number, y: number) => m.grow(x, y), rotate: (a: number) => m.turn(a), transform: () => {}, beginPath: () => { path = []; arc = undefined; },
+      moveTo: (x: number, y: number) => path.push(m.at(x, y)), lineTo: (x: number, y: number) => path.push(m.at(x, y)), arc: (x: number, y: number, r: number) => { arc = { ...m.at(x, y), r: r * Math.hypot(m.a, m.b) }; },
+      fill: () => { if (fill !== P.scarfRed) return; if (arc) discs.push(arc); else if (path.length === 3) tips.push({ ...path[1], own: discs.length }); }, fillText: (t: string, x = 0, y = 0) => { words.push(t); const a = m.at(x, y), b = m.at(x + 10.6 * t.length, y); rows.push({ t, x: a.x, y: a.y, end: b.x, size: 23 * Math.hypot(m.a, m.b) }); }, measureText: (t: string) => ({ width: 10.6 * t.length }) };
+    const c = new Proxy(own, { get: (t, q) => (q in t ? t[q as string] : /^create/.test(String(q)) ? () => ({ addColorStop() {} }) : () => {}), set: (_t, q, x) => { if (q === 'fillStyle') fill = x; return true; } }) as unknown as CanvasRenderingContext2D;
+    const v = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player: { id: 1, kind: 'player', pos: eye.me, vel: v3(), anim: 'idle', hp: 4, grounded: true }, ...(k === undefined ? {} : { keepers: k }), ...o } as unknown as HudView;
+    hud.update(dt, v); hud.draw(c, w, h, 0, eye.project);
+    // (each pointed seal: its tip, then its own disc)
+    return { rows: rows.filter(q => /gate|Defeat/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
+  };
+  return { show, bus, hud };
+}
+class DOMMatrixLike { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
+  copy() { return Object.assign(new DOMMatrixLike(), this); } at(x: number, y: number) { return { x: this.a * x + this.c * y + this.e, y: this.b * x + this.d * y + this.f }; }
+  move(x: number, y: number) { const p = this.at(x, y); this.e = p.x; this.f = p.y; } grow(x: number, y: number) { this.a *= x; this.b *= x; this.c *= y; this.d *= y; }
+  turn(t: number) { const { a, b, c, d } = this, k = Math.cos(t), s = Math.sin(t); this.a = a * k + c * s; this.b = b * k + d * s; this.c = c * k - a * s; this.d = d * k - b * s; } }
+const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+describe('the gatekeepers', () => {
+  it('the line says who must fall and counts at once; one alone is not counted; the open gate is said, without marks; then it goes', () => {
+    const { show } = rig(), e = view(), living = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 5, pos: e.at(8 + i * 3, i - 1) }));
+    expect(show(keepers({ living: living(3) })).line).toBe('Defeat the gatekeepers: 0 of 3'); const one = show(keepers({ fallen: 1, living: living(2) }), e, 1 / 60); expect(one.line).toBe('Defeat the gatekeepers: 1 of 3'); expect(one.marks).toHaveLength(2);
+    expect(show(keepers({ total: 1, living: living(1) })).line).toBe('Defeat the gatekeeper');
+    const open = show(keepers({ fallen: 3, open: true }), e, 1 / 60); expect(open.line).toBe(OPEN_LINE); expect(open.marks).toHaveLength(0);
+    expect(show(null).line).toBeUndefined();
+  });
+  it('a gate with keepers says it is open once, in their line; one without still says "The way is open"', () => {
+    const lift = { gateId: 1, pos: v3(0, 3, 0), liftIn: 1.2 }, a = rig(), e = view(); a.show(keepers({ fallen: 2, living: [{ id: 5, pos: e.at(8, 0) }] }), e); a.bus.emit('barredGate', lift);
+    for (let i = 0; i < 40; i++) { const { words } = a.show(keepers({ fallen: 3, open: true }), e, 0.1); expect(words).toContain(OPEN_LINE); expect(words).not.toContain(GATE_LINE); } expect(a.show(null, e).words).not.toContain(GATE_LINE);
+    const b = rig(); b.bus.emit('barredGate', lift); expect(b.show(null, e).words).toContain(GATE_LINE);
+  });
+  const court = (left: number, living: Keepers['living'] = []) => keepers({ total: 12, fallen: 12 - left, living, says: { kind: 'all', left } }), boss = (name: string) => keepers({ gateId: -3, total: 1, says: { kind: 'boss', name } });
+  it('a court: how many are left, counted at once; only the very last one gets a seal, and only when the game names him; then the gate is open', () => {
+    const { show } = rig(), e = view(), him = [{ id: 9, pos: e.at(9, 1) }]; let r = show(court(12), e); expect(r.words).toContain('Defeat all enemies to open the gate: 12 left'); expect(r.marks).toHaveLength(0);
+    r = show(court(1), e, 1 / 60); expect(r.words).toContain('Defeat all enemies to open the gate: 1 left'); expect(r.marks).toHaveLength(0); // (still hidden: no mark gives him away)
+    r = show(court(1, him), e, 1 / 60); expect(r.marks).toHaveLength(1); r = show({ ...court(0), open: true }, e, 1 / 60); expect(r.words).toContain(OPEN_LINE); expect(r.words.join()).not.toContain('Defeat'); expect(r.marks).toHaveLength(0);
+  });
+  it('a boss: his own name, no seal', () => { const { show } = rig(), r = show(boss('the Bandit King')); expect(r.words).toContain('Defeat the Bandit King to open the gate'); expect(r.marks).toHaveLength(0); });
+  it('every line fits every screen: clear of his health, the clock and touch’s buttons, and large enough to read', () => {
+    const el = (left: number, top: number, s = 48) => ({ getBoundingClientRect: () => ({ left, top, width: s, height: s, right: left + s, bottom: top + s }) });
+    // (as touch lies there: the action buttons at the lower right; the menu buttons beside the clock when the phone lies on its side, else below it)
+    const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
+    try {
+      for (const [w, h, buttons, menu] of screens) for (const k of [court(50), court(7), boss('the Dragon Empress'), boss('the Bandit King'), keepers({ total: 3 })]) {
+        vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? menu : buttons ?? []) });
+        const { rows } = rig().show(k, view(), 0.3, (buttons ? { touchControls: true } : {}) as Partial<HudView>, w, h), at = `${w}x${h} "${rows.map(q => q.t).join(' / ')}"`; expect(rows.length, at).toBeGreaterThan(0); expect(rows.length, at).toBeLessThan(3);
+        const top = Math.min(1.3, Math.max(0.78, Math.min(h / 660, w / 480)));
+        for (const q of rows) {
+          const x0 = q.x - 38 * q.size / 23, up = q.y - q.size, down = q.y + 0.4 * q.size; expect(x0, at).toBeGreaterThanOrEqual(0); expect(q.end, at).toBeLessThanOrEqual(w); expect(q.size, at).toBeGreaterThan(k.says ? 12.4 : 10);
+          if (up < 100 * top) { expect(x0, at).toBeGreaterThanOrEqual(17 + 262 * top - 1); expect(q.end, at).toBeLessThanOrEqual(w - (17 + 262 * top) + 1); }
+          for (const b of [...menu, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button at ${c.left},${c.top}`).toBe(false); }
+        }
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('a power won right before a shut gate (Sol): the line stands clear of its card on every screen, and is back in its place as the card goes', () => {
+    const el = (left: number, top: number, s = 48) => ({ getBoundingClientRect: () => ({ left, top, width: s, height: s, right: left + s, bottom: top + s }) }); let shared = 0;
+    const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
+    try {
+      for (const [w, h, buttons, menu] of screens) for (const k of [court(12), boss('the Dragon Empress'), keepers({ total: 3 })]) {
+        vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? menu : buttons ?? []), createElement: () => ({ getContext: () => null }) });
+        const o = (buttons ? { touchControls: true } : {}) as Partial<HudView>, { show, hud } = rig(), card = (hud as unknown as { card: { force(id: string): void; close(): void; standing(w: number, h: number): { there: number; foot: number } } }).card, at = `${w}x${h}`;
+        const alone = show(k, view(), 0.3, o, w, h).rows.map(q => q.y); card.force('phase'); let rows = show(k, view(), 0.6, o, w, h).rows; const { there, foot } = card.standing(w, h), top = w < h ? Math.max(190, h * 0.2) : Math.max(70, h * 0.14); expect(there, at).toBe(1);
+        for (const q of rows) {
+          const up = q.y - q.size, down = q.y + 0.4 * q.size; expect(up >= foot - 1 || down <= top + 1, `${at} "${q.t}" ${up.toFixed(0)}..${down.toFixed(0)} on the card ${top.toFixed(0)}..${foot.toFixed(0)}`).toBe(true); expect(down, at).toBeLessThan(h);
+          const x0 = q.x - 38 * q.size / 23; for (const b of [...menu, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button`).toBe(false); }
+        }
+        if (Math.abs(rows[0].y - alone[0]) > 1) shared++; card.close(); rows = show(k, view(), 0.1, o, w, h).rows; expect(rows.map(q => q.y), at).toEqual(alone);
+      }
+    } finally { vi.unstubAllGlobals(); }
+    expect(shared).toBeGreaterThan(5); // (it did have to move: on the phones)
+  });
+  it('without the field, or with null, nothing at all is drawn', () => {
+    const { show } = rig(); for (const k of [undefined, null]) { const r = show(k); expect(r.line).toBeUndefined(); expect(r.marks).toHaveLength(0); }
+  });
+  it('gone from the view, the marks go at once and the line fades; a new run starts clean', () => {
+    const { show, bus } = rig(), e = view(), k = keepers({ living: [{ id: 5, pos: e.at(8, 0) }] }); show(k, e); const after = show(null, e, 0.05); expect(after.marks).toHaveLength(0); expect(after.line).toBeDefined(); expect(show(null, e, 0.3).line).toBeUndefined();
+    show(k, e); bus.emit('runStart', undefined as never); expect(show(null, e, 0).line).toBeUndefined();
+  });
+  it('from any side, each has one mark: over his head if he is in view, else at the edge, pointing the true way to him', () => {
+    const { show } = rig(); let over = 0, edge = 0, seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 400; n++) {
+      const e = view(rnd() * 6.283, -0.7 + rnd() * 0.9), ahead = (rnd() - 0.5) * 80, side = (rnd() - 0.5) * 80; if (Math.hypot(ahead, side) < 3) continue;
+      const pos = e.at(ahead, side, 1.8 + (rnd() - 0.5) * 8), p = e.project(pos), { marks } = show(keepers({ total: 1, living: [{ id: 5, pos }] }), e); expect(marks).toHaveLength(1); const [m] = marks;
+      expect(m.x).toBeGreaterThanOrEqual(0); expect(m.x).toBeLessThanOrEqual(W); expect(m.y).toBeGreaterThanOrEqual(0); expect(m.y).toBeLessThanOrEqual(H);
+      if (p.visible && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H) { over++; expect(m.x).toBeCloseTo(Math.min(W - 18, Math.max(18, p.x)), 3); if (p.x > 18 && p.x < W - 18) expect(m.angle).toBeCloseTo(Math.PI / 2, 5); expect(m.r).toBeCloseTo(13, 5); if (p.y > 80) expect(m.y).toBeLessThan(p.y - 20); }
+      else { edge++; expect(m.r).toBeCloseTo(9, 5); expect(apart(m.angle, Math.atan2(-ahead, side))).toBeLessThan(0.02); expect(Math.min(m.x, W - m.x, H - m.y), 'at the edge').toBeLessThanOrEqual(ahead > 0 ? 640 : 113); // (112 px: in the rounded corners)
+        if (ahead > 0) expect(Math.min(m.x, W - m.x, m.y)).toBeLessThan(165); expect(m.x < 190 && m.y < 128, 'off his health and powers').toBe(false); expect(m.x > W - 200 && m.y < 78, 'off the clock').toBe(false); }
+    }
+    expect(over).toBeGreaterThan(40); expect(edge).toBeGreaterThan(150);
+  });
+  it('three keepers in line show three seals that do not cover each other, over their heads and at the edge', () => {
+    const { show } = rig(), e = view(); for (const [from, r] of [[8, 13], [-12, 9]] as const) for (const side of [0, 0.15]) {
+      const { marks } = show(keepers({ living: [0, 1, 2].map(i => ({ id: i + 5, pos: e.at(from + Math.sign(from) * i * 0.6, side * i) })) }), e); expect(marks).toHaveLength(3);
+      for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) expect(Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y)).toBeGreaterThan(2 * r + 6);
+      for (const m of marks) expect(m.x > 0 && m.x < W && m.y > 0 && m.y < H).toBe(true);
+    }
+  });
+  it('four keepers in line, all round him: four whole seals on the screen, none over another', () => {
+    const { show } = rig(); for (let a = 0; a < 6.28; a += 0.02) {
+      const e = view(0.4), { marks } = show(keepers({ total: 4, living: [0, 1, 2, 3].map(i => ({ id: i + 5, pos: e.at(-Math.sin(a) * 60 - i, Math.cos(a) * 60) })) }), e); expect(marks).toHaveLength(4);
+      for (const m of marks) expect(m.x > m.r && m.x < W - m.r && m.y > m.r && m.y < H - m.r, `on the screen at ${a.toFixed(2)}`).toBe(true);
+      for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) expect(Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y), `apart at ${a.toFixed(2)}`).toBeGreaterThan(marks[i].r + marks[j].r + 4);
+    }
+  });
+  it('while the "!" shows over one who has just noticed him, his seal hangs above it, near and far, standing or sitting; then it settles back', () => {
+    const { show, bus } = rig(); for (const ahead of [3, 8, 25, 60]) for (const height of [1.8, 1.55]) {
+      const e = view(0.7, -0.15), feet = e.at(ahead, 0.5, 0), k = keepers({ total: 1, living: [{ id: 5, pos: v3(feet.x, feet.y + height, feet.z) }] }); const rest = show(k, e, 0.01).marks[0].y;
+      bus.emit('awareness', { enemyId: 5, pos: feet, level: 'alert' });
+      // (the VFX draws it 16 px above 1.96 m over his feet, up to 16 px high at scale 1.7)
+      const top = e.project(v3(feet.x, feet.y + 1.96, feet.z)).y - 16 - 16 * 1.7;
+      for (let t = 0; t < 1.3; t += 0.05) { const [m] = show(k, e, t ? 0.05 : 0).marks; if (m.y > 34) expect(m.y + 13 * 1.85, `${ahead} m, ${t.toFixed(2)} s`).toBeLessThan(top); }
+      for (let i = 0; i < 8; i++) show(k, e, 0.05); expect(show(k, e, 0.01).marks[0].y).toBeCloseTo(rest, 3);
+    }
+  });
+  it('on touch, no arrow lies on an action button, from any side; the line clears the menu buttons', () => {
+    // (the action buttons and the menu buttons as they lie at this size: right of 1000 and below 330; beside the clock)
+    const at = (left: number, top: number, wide: number, high: number) => ({ getBoundingClientRect: () => ({ left, top, width: wide, height: high, right: left + wide, bottom: top + high }) });
+    vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? [at(1010, 4, 48, 48), at(960, 4, 48, 48)] : [at(1000, 330, 60, 60), at(1180, 620, 60, 60)]) });
+    try {
+      const { show } = rig(); let near = 0; for (let a = 0; a < 6.28; a += 0.05) {
+        const e = view(0.4), { marks } = show(keepers({ living: [0, 1, 2].map(i => ({ id: i + 5, pos: e.at(-Math.sin(a) * 60 - i, Math.cos(a) * 60) })) }), e, 0.3, { touchControls: true } as Partial<HudView>); expect(marks).toHaveLength(3);
+        for (const m of marks) { if (m.r > 10) continue; expect(m.x + m.r > 1000 && m.y + m.r > 330, `at ${a.toFixed(2)}`).toBe(false); if (Math.abs(m.x - 976) < 1 || Math.abs(m.y - 306) < 1) near++; }
+        for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) expect(Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y), `apart at ${a.toFixed(2)}`).toBeGreaterThan(marks[i].r + marks[j].r + 4);
+      }
+      expect(near).toBeGreaterThan(20); // (it did have to stop short of them)
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('the way to one behind the camera is down the screen, not mirrored', () => {
+    const e = view(1.1); expect(apart(bearing(e.project, e.me, e.at(-30, 0)), Math.PI / 2)).toBeLessThan(0.01); expect(apart(bearing(e.project, e.me, e.at(-30, 30)), Math.PI / 4)).toBeLessThan(0.01); expect(apart(bearing(e.project, e.me, e.at(0, 20)), 0)).toBeLessThan(0.01);
+  });
+});

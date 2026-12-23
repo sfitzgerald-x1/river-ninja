@@ -695,6 +695,12 @@ describe('run save', () => {
     for (const [k, v] of others) expect(mem.map.get(k)).toBe(v);
   });
 
+  it('gates whose keepers he has reached round-trip; a broken list never costs the run', () => {
+    expect(parseSave(serializeSave(sample({ reached: [7, 99] })), KEY)?.reached).toEqual([7, 99]);
+    expect(parseSave(serializeSave(sample()), KEY)?.reached).toBeUndefined();
+    expect(parseSave(JSON.stringify({ ...sample(), reached: 'x' }), KEY)).toMatchObject({ time: sample().time });
+  });
+
   it('opened barred gates round-trip; an older save without the field (or with a broken one) still loads', () => {
     expect(parseSave(serializeSave(sample({ opened: [7, 12] })), KEY)?.opened).toEqual([7, 12]);
     const old = parseSave(serializeSave(sample()), KEY);
