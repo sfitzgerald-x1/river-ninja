@@ -17,7 +17,7 @@ import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 type P2 = readonly [number, number];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-export const DEN_ON = { on: false };
+export const DEN_ON = { on: true };
 
 export const DEN = {
   /** the great maple, in the glade's middle. `scale`: 27 m tall (a maple is `lane.maple` m at scale 1), its crown 9 m over the lane's
