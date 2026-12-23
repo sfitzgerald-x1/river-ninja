@@ -53,7 +53,9 @@ const DRAWN = {
     { id: 'GS', kind: 'deadEnd' as ForestNodeKind, x: -37.0, z: 571.0, r: 4.0 },
     { id: 'GN', kind: 'deadEnd' as ForestNodeKind, x: -37.0, z: 609.0, r: 4.0 },
     { id: 'D4', kind: 'deadEnd' as ForestNodeKind, x: -57.0, z: 599.0, r: 4.0 },
-    { id: 'D5', kind: 'deadEnd' as ForestNodeKind, x: -37.0, z: 650.0, r: 4.0 },
+    { id: 'D5', kind: 'deadEnd' as ForestNodeKind, x: -37.0, z: 650.0, r: 4.0, dugout: false },
+    // (with the dugout the same place, smaller: the hump before its gap begins at x -40, and canes are to stand on all of it)
+    { id: 'D5', kind: 'deadEnd' as ForestNodeKind, x: -37.0, z: 650.0, r: 3.0, dugout: true },
     { id: 'D6', kind: 'deadEnd' as ForestNodeKind, x: 58.0, z: 651.0, r: 3.0 },
     { id: 'D8', kind: 'deadEnd' as ForestNodeKind, x: 4.0, z: 651.5, r: 4.0 },
     { id: 'D9', kind: 'deadEnd' as ForestNodeKind, x: 95.0, z: 586.0, r: 4.0, graves: false },

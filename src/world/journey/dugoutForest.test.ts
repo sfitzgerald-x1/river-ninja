@@ -40,11 +40,14 @@ function cut(L: Level): Level {
 }
 
 describe('the dugout behind D5: the forest leaves its gap and its bay open and hides the way there', () => {
-  it('the design: four discs more with it on, and nothing else', () => {
+  it('the design: four discs more with it on, D5 3 m wide instead of 4, and nothing else', () => {
     const [on, off] = [true, false].map((s) => switched(s, () => ({ nodes: FOREST_DESIGN.nodes, opens: FOREST_DESIGN.opens, trails: FOREST_DESIGN.trails })));
     expect(on.opens.filter((q) => !off.opens.includes(q)).map((q) => [q.x, q.z, q.r])).toEqual(OPEN);
     expect(off.opens.every((q) => on.opens.includes(q))).toBe(true);
-    expect([on.nodes, on.trails]).toEqual([off.nodes, off.trails]);
+    const radius = (list: typeof on) => list.nodes.filter((n) => n.id === 'D5').map((n) => [n.x, n.z, n.r]);
+    expect([radius(on), radius(off)], 'D5: one place, two sizes').toEqual([[[-37, 650, 3]], [[-37, 650, 4]]]);
+    const others = (list: typeof on) => list.nodes.map((n) => (n.id === 'D5' ? n.id : n));
+    expect([others(on), on.trails]).toEqual([others(off), off.trails]);
   });
 
   for (const seed of [1, 2, 3])
@@ -62,12 +65,27 @@ describe('the dugout behind D5: the forest leaves its gap and its bay open and h
       const hunt = L.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
       expect(L.spawns.enemies.filter((e) => e.ambush?.hunt === hunt.id && inKeep(e.pos.x, e.pos.z)).map((e) => e.id), 'hunters').toEqual([]);
       expect(L.zones.filter((q) => q.tag === 'hunter-hide' && q.box.max.x > KEEP.x0 && q.box.min.x < KEEP.x1 && q.box.max.z > KEEP.z0 && q.box.min.z < KEEP.z1).map((q) => q.id), 'hides').toEqual([]);
-      // (D5's own clearing ends at x -41, 4 m from its middle; its trail comes from the east)
+      // (D5's own clearing ends at x -40, 3 m from its middle; its trail comes from the east)
       expect((L.paths ?? []).filter((p) => hunt.trails.includes(p.id) && p.points.some((q) => q.x < -41 && inKeep(q.x, q.z))).map((p) => p.id), 'trails').toEqual([]);
+      // the curtain's ground, x -47.5 ... -40, z 643 ... 655, lies off every trail: more than its half width (2.5 m) from its line
+      const lines = (L.paths ?? []).filter((p) => hunt.trails.includes(p.id)).map((p) => p.points);
+      const toLine = (x: number, z: number) =>
+        Math.min(...lines.flatMap((ps) => ps.slice(1).map((b, i) => {
+          const a = ps[i];
+          const [dx, dz] = [b.x - a.x, b.z - a.z];
+          const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+          return Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
+        })));
+      let least = Infinity;
+      for (let x = -47.5; x <= -40; x += 0.5) for (let z = 643; z <= 655; z += 0.5) least = Math.min(least, toLine(x, z));
+      expect(least, 'the curtain, m from the nearest trail').toBeGreaterThan(2.5);
       const world = new PhysicsWorld(L);
       const depth = (x: number, z: number) => denseDepth({ level: L, physics: world }, { x, y: world.terrain.height(x, z), z });
+      // at the dead end he turns round free of the growth: a circle of 2.5 m round its middle, where a body is 0.4 m wide
+      const turning = Array.from({ length: 16 }, (_, k) => depth(-37 + 2.9 * Math.cos((k * Math.PI) / 8), 650 + 2.9 * Math.sin((k * Math.PI) / 8)));
+      expect(Math.max(...turning, depth(-37, 650)), 'growth in the dead end').toBe(0);
       const thick = [644, 646, 648, 650, 652].map((z) => ({ z, d: Math.max(...[-47, -46, -45, -44, -43].map((x) => depth(x, z))) }));
-      console.log(`DUGOUT seed ${seed}: the deepest growth before the gap, by row: ${thick.map((q) => `z ${q.z} ${q.d.toFixed(1)} m`).join(', ')}`);
+      console.log(`DUGOUT seed ${seed}: the curtain ${least.toFixed(2)} m from the nearest trail; the deepest growth before the gap, by row: ${thick.map((q) => `z ${q.z} ${q.d.toFixed(1)} m`).join(', ')}`);
       expect(thick.filter((q) => q.d < 2.5).map((q) => `z ${q.z}: ${q.d.toFixed(2)} m`), 'no gap in the curtain').toEqual([]);
     }, T);
 });
