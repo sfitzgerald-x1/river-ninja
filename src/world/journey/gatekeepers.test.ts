@@ -1,6 +1,7 @@
 // THE GATEKEEPERS' YARD as built (gatekeepers.ts, stables.ts): what the captain and the lead asked of the plan, on the level alone — the
 // fights come with the ronin's and the sorcerer's classes. Seeds 1–3.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { barredGateProblems, memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
@@ -79,11 +80,15 @@ for (const seed of [1, 2, 3])
         cache: (l.pickups ?? []).filter((q) => q.id === YARD_CACHE_ID).length,
         roofs: l.solids.filter((q) => q.tag === 'village-roof' && q.leg === 4 && q.slideTop).length,
       });
-      const on = got(L);
-      expect(on).toEqual({ four: ids, gate: 1, cache: 1, roofs: 15 });
-      expect(got(make(seed, false)), 'switched off: an empty yard, and no heart lying in it').toEqual({ four: [], gate: 0, cache: 0, roofs: 0 });
+      expect(got(L)).toEqual({ four: ids, gate: 1, cache: 1, roofs: 15 });
+      const off = make(seed, false);
+      expect(got(off), 'switched off: an empty yard, and no heart lying in it').toEqual({ four: [], gate: 0, cache: 0, roofs: 0 });
+      // (the game's own check of every gate, the palace's too)
+      expect(barredGateProblems(L)).toEqual([]);
+      expect(barredGateProblems(off)).toEqual([]);
       const gate = L.barredGates!.find((q) => q.id === G.gate.id)!;
       expect({ keepers: gate.keepers, groups: gate.groups }).toEqual({ keepers: true, groups: [G.group] });
+      expect([...memberIds(L, gate)].sort((p, q) => p - q), 'whom it waits for').toEqual(ids);
       for (const e of L.spawns.enemies.filter((q) => ids.includes(q.id))) {
         const { min, max } = gate.court!, p = e.pos;
         expect(p.x > min.x && p.x < max.x && p.z > min.z && p.z < max.z && p.y > min.y && p.y < max.y, `#${e.id} in the gate's court`).toBe(true);
