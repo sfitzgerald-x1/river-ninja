@@ -9,6 +9,7 @@ import { createShuriken } from '../combat';
 import { squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
+import { STAR_RULE_OFF, underStarRule } from '../shared/starGuard';
 import { chestOf } from '../shared/targeting';
 import { BANDIT, COMBAT, NINJA, UNSEEN_THROW } from '../shared/tuning';
 import { BANDIT_AI, isBandit, type BanditActor } from './bandit';
@@ -18,6 +19,7 @@ import { alertOn, at, flatLevel, setup, solid, spawn } from './testkit';
 vi.setConfig({ testTimeout: 60_000 });
 
 const DT = FIXED_DT;
+const RUN_IN = LIEUTENANT.runIn as { on: boolean };
 const PI = Math.PI;
 const FIELD = { letGo: { post: 20, gap: 8 } };
 type W = ReturnType<typeof setup>;
@@ -443,10 +445,22 @@ describe('on the way home, and beside it', () => {
   });
 });
 
+describe('the star rule', () => {
+  it('is the lieutenant\'s alone for now: his men and every other bandit have not taken it', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0, {}, 'lieutenant'), spawn(901, at(-2, 0, 0), 0), spawn(902, at(2, 0, 0), 0, FIELD)], at(0, 0, 40), road());
+    expect(w.bandits().map((b) => underStarRule(b) !== null)).toEqual([true, false, false]);
+  });
+});
+
 describe('without the field', () => {
   // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws)
   const MAIN: Record<string, string> = { 'bandit, water': '8c69ac55', 'bandit, far throws': 'c609a479', 'bandit, runaway': '12035fcb', 'lieutenant, water': '5d68bc25', 'lieutenant, far throws': 'ab207f5c', 'lieutenant, runaway': 'efa1668e' };
+  // (the lieutenant: but for his guard against stars and his run-in, both switched off here. The ordinary bandit has not taken the star rule)
   it.each(['bandit', 'lieutenant'] as const)('a %s without it is step for step as on main: in water, under throws from 27 m, after a player who runs away', (kind) => {
+    if (kind === 'lieutenant') {
+      STAR_RULE_OFF.add('lieutenant');
+      RUN_IN.on = false;
+    }
     const got: Record<string, string> = {};
     const scene = (name: string, level: Level, secs: number, player: (t: number, b: BanditActor) => Vec3, each: (i: number, w: W, b: BanditActor) => void) => {
       const w = setup([spawn(900, at(0, name === 'water' ? -0.5 : 0, 0), 0, {}, kind)], player(0, { pos: at(0, 0, 0) } as BanditActor), level, 0, { check: false });
@@ -470,6 +484,8 @@ describe('without the field', () => {
     scene('far throws', road(), 12, () => at(0, 0, -27), (i, w, b) => void ((i === 12 || i === 14 || i === 16 || i === 18 || i === 20 || i === 90 || i === 150 || i === 210) && hurl(w, b)));
     // (a player who runs 9 m/s, 60 s: he loses him, searches, goes home)
     scene('runaway', road(), 60, (t) => at(0, 0, Math.min(190, 8 + Math.max(0, t - 2) * 14)), (i, w, b) => void (i === 2 && b.notice(w.ctx(), { ...w.player.pos }, 'boss')));
+    STAR_RULE_OFF.delete('lieutenant');
+    RUN_IN.on = true;
     for (const [k, v] of Object.entries(got)) console.log(`[as main] ${k}: ${v} (recorded ${MAIN[k]})`);
     for (const [k, v] of Object.entries(got)) expect(v, k).toBe(MAIN[k]);
   });

@@ -1380,6 +1380,10 @@ export interface CharacterView {
    *  Draw the warning even at `presence` 0; `untargetable` does not gate it. Unrelated to `aim` (throw/bow
    *  direction). View only: gameplay must not read this field. */
   strikeAim?: { pos: Vec3; yaw: number };
+  /** A shuriken he has just evaded (docs/mechanics/star-guard.md). Set anew by each evaded star: the drawing restarts its reaction whenever `n`
+   *  changes. `kind`: his class's way; `fromYaw`: the direction the star came from (world yaw); `t`: 0..1 through the reaction (0.5 s at most).
+   *  Absent = no reaction is running. It says nothing about the 3 s of guard, which are the rule's alone. */
+  starEvade?: { n: number; kind: 'roll' | 'step' | 'duck' | 'parry' | 'guard' | 'vanish' | 'drift'; fromYaw: number; t: number };
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
@@ -1831,7 +1835,10 @@ export interface GameEvents {
     /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
-    kind?: HitKind };
+    kind?: HitKind;
+    /** Set when the target takes no more shurikens until the player's SWORD has cut it (the bandit lieutenant's limit), not on an ordinary
+     *  guard's spark: the HUD's one-time hint. */
+    swordOnly?: true };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };
