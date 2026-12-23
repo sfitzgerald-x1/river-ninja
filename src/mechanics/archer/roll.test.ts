@@ -7,7 +7,7 @@ import { FIXED_DT, type Action, type InputState } from '../../core/contract';
 import { distXZ, Rng, type Vec3 } from '../../core/math';
 import { yawToward } from '../shared/targeting';
 import { ARCHER } from '../shared/tuning';
-import type { ArcherActor } from './archer';
+import { ARCHER_AI, type ArcherActor } from './archer';
 import { solveShot } from './ballistics';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, type Arena } from './testkit';
 
@@ -282,6 +282,158 @@ describe('it is no switch', () => {
       expect(lands).toBeGreaterThanOrEqual(ARCHER.shotSpacing - 1e-6);
       expect(booked).toBeGreaterThanOrEqual(ARCHER.shotSpacing - 1e-6);
     }
+  });
+});
+
+/** One arrow at a man who rolls once and then goes his own way. She stands at +z; `deg`: the roll's way, 0 toward her, 90 to +x, 180 away. */
+interface Then {
+  id: number;
+  d: number;
+  /** How he runs across her before it: +1 / -1 along x, 0 he stands. */
+  ran: number;
+  t: number;
+  deg: number;
+  /** World direction (x, z) he goes on in, or null: he stops. */
+  then: [number, number] | null;
+  sprint?: boolean;
+  change?: boolean;
+  /** Another arrow of her squad lands from here (sim time) on. */
+  other?: number;
+}
+function rollThen(o: Then) {
+  const w = arena([archerSpawn(o.id, at(0, 0, o.d), PI, { watch: [at(0, 1.2, 0)] })], at(-8 * o.ran, 0, 0), { level: LEVEL });
+  const a = w.archers[0];
+  a.rollBreaksLead = o.change ?? true;
+  w.run(0.1);
+  w.alertAll();
+  let drawAt: number | null = null;
+  let her = { x: 0, z: o.d };
+  let rolled = false;
+  let up = false;
+  let from: Vec3 | null = null;
+  let win: { from: number; to: number } | undefined;
+  let other = o.other;
+  const go = (x: number, z: number, pressed: Action[], released: Action[], sprint = false): InputState => {
+    const i = w.input(sprint ? ['sprint'] : [], pressed, released);
+    i.move = { x: -x, y: z }; // (his camera looks along +z)
+    return i;
+  };
+  w.run(8, (t) => {
+    if (drawAt === null) {
+      drawAt = a.drawStartedAt();
+      her = drawAt === null ? { x: w.player.pos.x, z: w.player.pos.z + o.d } : { x: a.pos.x, z: a.pos.z };
+      if (drawAt !== null && other !== undefined) {
+        (a as unknown as { book: { reserve(id: number, from: number, to: number): void } }).book.reserve(99_999, other, other + 0.3);
+        other = undefined;
+      }
+    }
+    pin(a, her.x, her.z);
+    w.setCamera(0);
+    const released: Action[] = up ? ['dodge'] : [];
+    up = false;
+    if (!rolled && drawAt !== null && t >= drawAt + o.t - 1e-9) {
+      rolled = up = true;
+      from = { ...w.player.pos };
+      const q = (o.deg * PI) / 180;
+      return go(Math.sin(q), Math.cos(q), ['dodge'], released);
+    }
+    if (!rolled) return go(o.ran, 0, [], released);
+    return o.then ? go(o.then[0], o.then[1], [], released, o.sprint) : go(0, 0, [], released);
+  }, () => {
+    win ??= a.drawStartedAt() !== null ? a.landingWindows()[0] : undefined;
+    const r = w.releases()[0];
+    if (r) return w.sim.time > r.time + ARCHER.arrowLife || w.events('projectileImpact', (p) => p.projectileId === r.p.projectileId).length > 0;
+    return drawAt !== null && a.drawStartedAt() === null;
+  });
+  const r = w.releases()[0];
+  const why = Object.entries(a.aborts).find(([, n]) => n > 0)?.[0] ?? 'nothing';
+  const start = from as Vec3 | null;
+  return { end: !r ? why : struck(w, r.p.projectileId) ? 'hit' : 'missed', win, far: start ? distXZ(w.player.pos, start) : 0 };
+}
+
+describe("what he does after the roll (Sol's read of f94f2a52)", () => {
+  const AI = ARCHER_AI as unknown as { rollRanMin: number };
+  const tally = (l: { end: string }[]) => {
+    const n = new Map<string, number>();
+    for (const q of l) n.set(q.end, (n.get(q.end) ?? 0) + 1);
+    return [...n].sort((p, q) => q[1] - p[1]).map(([k, c]) => `${k} ${c}`).join(', ');
+  };
+
+  it('he rolls toward her or away and runs on as he ran before it: the arrow passes on the side he came from', T, () => {
+    let id = 20_000;
+    const play = (turns: boolean) =>
+      [12, 15, 25, 30].flatMap((d) => [0, 180].flatMap((deg) => [1, -1].flatMap((ran) => [0.33, 0.45, 0.6, 0.75, 0.85].map((t) => rollThen({ id: id++, d, ran, t, deg, then: [turns ? -ran : ran, 0] })))));
+    const on = play(false);
+    const back = play(true);
+    const kept = AI.rollRanMin;
+    AI.rollRanMin = Infinity; // (the control: the side by the roll alone, as it was)
+    let before: typeof on;
+    try {
+      before = play(false);
+    } finally {
+      AI.rollRanMin = kept;
+    }
+    console.log(`[roll] toward or away, then on as he ran: ${tally(on)} of ${on.length} | the side by the roll alone: ${tally(before)} | (printed) he turns round after it: ${tally(back)}`);
+    expect(on.filter((q) => q.end === 'missed').length).toBeGreaterThanOrEqual(0.9 * on.length);
+    expect(before.filter((q) => q.end === 'hit').length, 'the control').toBeGreaterThan(on.filter((q) => q.end === 'hit').length);
+  });
+
+  it('he sprints on the way he rolled, toward her or slantwise past her: it misses, and she does not lose sight of him over it', T, () => {
+    let id = 21_000;
+    const bad: string[] = [];
+    let all = 0;
+    let missed = 0;
+    for (const d of [7.02, 8.5, 10, 12, 15, 20]) {
+      const row: string[] = [];
+      for (const deg of [0, 12, 24, 40, 60, 90]) {
+        const one = [0.17, 0.25, 0.33, 0.5, 0.6, 0.75].flatMap((t) => [1, -1].map((s) => {
+          const q = (deg * s * PI) / 180;
+          const plan = { d, ran: 0, t, deg: deg * s, then: [Math.sin(q), Math.cos(q)] as [number, number], sprint: true };
+          return { t, now: rollThen({ ...plan, id: id++ }), off: rollThen({ ...plan, id: id++, change: false }) };
+        }));
+        const hits = one.filter((q) => q.now.end === 'hit').map((q) => q.t);
+        row.push(`${deg}°: ${tally(one.map((q) => q.now))}${hits.length ? ` (hit when he rolled at ${[...new Set(hits)].join(', ')} s)` : ''}, without the rule ${tally(one.map((q) => q.off))}`);
+        for (const q of one) {
+          if (q.now.end !== 'hit' && q.now.end !== 'missed' && q.off.end === 'missed') bad.push(`${d} m, ${deg}°, ${q.t} s: ${q.now.end}, without the rule she shoots and misses`);
+          if (d >= 10) {
+            all++;
+            if (q.now.end !== 'hit') missed++;
+          }
+        }
+      }
+      console.log(`[roll] rolls and sprints on, from ${d} m: ${row.join(' · ')}`);
+    }
+    for (const b of bad) console.log(`[roll]   CALLED OFF ${b}`);
+    console.log(`[roll] from 10 m and farther: ${missed} of ${all} do not hit him`);
+    expect(missed).toBeGreaterThanOrEqual(0.9 * all);
+    expect(bad).toEqual([]);
+  });
+
+  it('another arrow lands close by: the roll calls no draw off whose first aim would miss him, whether he stops after it or runs on', T, () => {
+    let id = 22_000;
+    const lost: string[] = [];
+    const fair: string[] = [];
+    const ends: string[] = [];
+    let n = 0;
+    const q = (60 * PI) / 180;
+    for (const t of [0.5, 0.75]) {
+      const one = id++; // (the same archer in all of them: her draw begins on the same step)
+      const plan = { id: one, d: 12, ran: 0, t, deg: 60 };
+      const free = rollThen({ ...plan, then: null }).win!;
+      for (let k = 0; k <= 12; k++) {
+        const other = free.to + 0.74 + 0.01 * k;
+        const now = rollThen({ ...plan, then: null, other });
+        const stops = rollThen({ ...plan, then: null, other, change: false });
+        const runs = rollThen({ ...plan, then: [Math.sin(q), Math.cos(q)], other, change: false });
+        n++;
+        const what = `${t} s, ${(other - free.to).toFixed(2)}: ${now.end} / ${stops.end}, ${runs.end}`;
+        ends.push(what);
+        if (now.end !== 'missed' && stops.end === 'missed') (runs.end === 'hit' ? fair : lost).push(what);
+      }
+    }
+    console.log(`[roll]   (roll at, the other arrow behind: with the rule / without it if he stops, if he runs on) ${ends.join(' · ')}`);
+    console.log(`[roll] another arrow 0.74 to 0.86 s behind hers: ${lost.length} of ${n} draws lost to the rule though the first aim would miss him either way${lost.length ? `: ${lost.join('; ')}` : ''}; ${fair.length} called off because it would strike him if he ran on${fair.length ? `: ${fair.join('; ')}` : ''}`);
+    expect(lost).toEqual([]);
   });
 });
 
