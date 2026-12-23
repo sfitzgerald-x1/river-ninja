@@ -7,7 +7,7 @@
 // player's that reaches him brings him in at once, also one meant for somebody else (`standBy`). And: "there should be some enemies on the
 // path as well": the two reds, to be sneaked past, run past or fought.
 // THE LEAD: the three are ONE group; the ronin's fighting ground is the whole circle; nothing crosses the edge of the ground until the battle
-// is won; the reward is the well.
+// is won; the reward is the well. And no battle within 2 m of deep water: so the ground leaves out the circle's strip along the river.
 //
 // OFF by default (`DEN_FIGHT_ON`), and nothing without the place (`DEN_ON`): the level is then exactly as without this code.
 //
@@ -66,12 +66,15 @@ export const DEN_FIGHT = {
   pressing: { max: 2, within: 6 },
   /** how many of the others must fall before the ronin joins: the first */
   fallen: 1,
-  /** the clearing: the great tree's middle and the glade's radius (15). The battle's ground is this whole circle */
+  /** the clearing: the great tree's middle and the glade's radius (15). The battle's ground is this circle, but for its strip along the river */
   circle: { at: DEN.tree.at, r: EMPRESS_WOODS.glade.r },
   /** the ground's boxes. `steps`: the circle is cut at r·√(k / steps), which puts every outer corner equally far out, at r·√(1 + 1 / steps):
    *  16.43 m with 5 (at most 16.5; 4 would give 16.8), in 9 boxes. `lap`: m each reaches under its inner neighbour, so that no gap lies
-   *  between two. `under`, `over`: m below and above the ground */
-  ground: { steps: 5, lap: 0.1, under: 5, over: 30 },
+   *  between two. `under`, `over`: m below and above the ground.
+   *  `west`: it begins here in the west, 3.75 m inside the circle. THE LEAD's rule: no battle stands within 2 m of water deeper than 0.9 m
+   *  (`battleProblems` measures it, squarely round each box), and the river is up to 2.2 m deep here; its deep part comes to x 46.75, at the
+   *  clearing's northwest to 48.5 (seeds 1-12). One straight edge, so that he can see where the fight ends */
+  ground: { steps: 5, lap: 0.1, under: 5, over: 30, west: 50.75 },
   /** the reward: the well at the trunk's foot, (66.5, 248) */
   well: DEN.well.at,
   /** this step's name in the stretch's record of what was added after it */
@@ -80,8 +83,8 @@ export const DEN_FIGHT = {
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-/** THE BATTLE's GROUND: upright boxes that together cover the clearing's circle: strips along x, each as deep as the circle is at the
- *  strip's inner edge. `y`: the clearing's floor */
+/** THE BATTLE's GROUND: upright boxes that together cover the clearing's circle east of `west`: strips along x, each as deep as the circle is
+ *  at the strip's inner edge. `y`: the clearing's floor */
 export function denGround(y: number): Box3[] {
   const { circle: { at: [cx, cz], r }, ground: G } = DEN_FIGHT;
   // (rounded outward to the millimetre: the circle stays covered)
@@ -94,7 +97,8 @@ export function denGround(y: number): Box3[] {
     const [x0, x1] = [edge(k) - G.lap, edge(k + 1)];
     boxes.push(strip(-x1, -x0, half(k)), strip(x0, x1, half(k)));
   }
-  return boxes;
+  // (away from the river: what lies west of the edge goes, and a strip across it begins there)
+  return boxes.filter((b) => b.max.x > G.west + G.lap).map((b) => (b.min.x < G.west ? box3(G.west, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z) : b));
 }
 
 /** THE STEP: the three, the two reds and the battle's entry, on the finished level. A post-stretch job, the last one: the ground is final

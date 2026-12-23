@@ -126,12 +126,14 @@ for (const seed of [1, 2, 3])
       expect(boxes).toEqual(denGround(well!.y));
     });
 
-    it('c. the ground: 6 to 10 boxes that cover the whole circle, no corner farther than 16.5 m, no gap between two; the posts and the well 1 m inside', () => {
+    it('c. the ground: 6 to 10 boxes that cover the whole circle but for the strip by the river, no corner farther than 16.5 m, no gap between two; the posts and the well 1 m inside', () => {
       const G = ground(), y = on.battles![0].well!.y;
       expect(G.length).toBeGreaterThanOrEqual(6);
       expect(G.length).toBeLessThanOrEqual(10);
+      // (the west edge is the test's own number: x 50.75, 3.75 m inside the circle. West of it no box, east of it no gap)
+      expect(Math.min(...G.map((b) => b.min.x))).toBe(50.75);
       const bare: string[] = [];
-      for (let dx = -15; dx <= 15; dx += 0.5) for (let dz = -15; dz <= 15; dz += 0.5) if (Math.hypot(dx, dz) <= 15 && !onGround(G, TREE[0] + dx, TREE[1] + dz)) bare.push(at([TREE[0] + dx, TREE[1] + dz]));
+      for (let dx = -11.25; dx <= 15; dx += 0.25) for (let dz = -15; dz <= 15; dz += 0.5) if (Math.hypot(dx, dz) <= 15 && !onGround(G, TREE[0] + dx, TREE[1] + dz)) bare.push(at([TREE[0] + dx, TREE[1] + dz]));
       expect(bare, 'points of the circle on no box').toEqual([]);
       const corners = G.flatMap((b) => [b.min.x, b.max.x].flatMap((x) => [b.min.z, b.max.z].map((z) => apart([x, z], TREE))));
       note("the ground's farthest corner from the tree's middle", Math.max(...corners));
