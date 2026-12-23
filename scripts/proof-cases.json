@@ -596,6 +596,13 @@
       "her real ring, and cover that shuts while it warns > a broad wall does: he is not hit, and nothing burns round him",
       "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 587)",
       "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 3)"
+    ],
+    "src/world/kingRock.test.ts": [
+      "the rock north of the Bandit King’s road > the one-stage level, built right after a journey, has neither the cut nor its faces",
+      "the rock north of the Bandit King’s road > seed 1: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 2: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 3: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 1: the real player stays 3 m under it, and would get up if it were lower"
     ]
   },
   "optional": {
