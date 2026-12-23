@@ -234,6 +234,14 @@ const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** Half-baseline (m) of the terrain-gradient probe that blocks sustained steep climbs (smooths small facets). */
 const SLOPE_BASE = 0.35;
 
+/** Where one step of `moveAndCollide` began: what `lowRoom` goes back to. `w0` / `wx`: how many contacts there were before it / after its x move. */
+interface StepStart {
+  x: number; y: number; z: number; vx: number; vy: number; vz: number; dx: number; sy: number; dz: number; stepH: number; w0: number; wx: number;
+  ix: number; iy: number; iz: number;
+  /** Did it stand when the substep began; and what the contacts said of ground and ceiling then. */
+  stood: boolean; grounded: boolean; groundSolid: Solid | null; groundNormal: Vec3; ceiling: Solid | null; capStop: Solid | null;
+}
+
 export class PhysicsWorld {
   readonly level: Level;
   readonly terrain: Heightfield;
@@ -570,9 +578,25 @@ export class PhysicsWorld {
     // inside a solid that face can be metres behind it (and the terrain then lifts the body onto whatever it lands in).
     this.depenetrate(body, c);
     for (let i = 0; i < steps; i++) {
+      const x0 = body.pos.x;
+      const y0 = body.pos.y;
+      const z0 = body.pos.z;
+      const sy = body.vel.y === 0 && dy === 0 ? 0 : dy / steps;
+      const vx = body.vel.x;
+      const vz = body.vel.z;
+      const w0 = c.walls.length;
+      const ix = c.impact.x;
+      const iz = c.impact.z;
+      const vy = body.vel.y;
+      const iy = c.impact.y;
+      const { grounded: g0, groundSolid, groundNormal, ceiling, capStop } = c;
       if (body.vel.x !== 0) this.stepHoriz(body, 'x', dx / steps, c, grounded ? stepH : 0);
+      const wx = c.walls.length;
       if (body.vel.z !== 0) this.stepHoriz(body, 'z', dz / steps, c, grounded ? stepH : 0);
-      this.stepY(body, body.vel.y === 0 && dy === 0 ? 0 : dy / steps, c);
+      const high = body.pos.y; // (a step climbed on the way is checked for head room where it is climbed)
+      this.stepY(body, sy, c);
+      if ((body.pos.y > high + Math.max(0, sy) + 1e-9 && this.overhead(body, y0)) || (sy > 0 && c.ceiling && this.sunk(body)))
+        this.lowRoom(body, c, { x: x0, y: y0, z: z0, vx, vy, vz, dx: dx / steps, sy, dz: dz / steps, stepH: grounded ? stepH : 0, w0, wx, ix, iy, iz, stood: grounded, grounded: g0, groundSolid, groundNormal, ceiling, capStop: capStop ?? null });
       grounded = c.grounded;
     }
     // snap down slopes / stairs
@@ -594,6 +618,74 @@ export class PhysicsWorld {
     body.pos.x = Math.min(Math.max(body.pos.x, lb.min.x + body.radius), lb.max.x - body.radius);
     body.pos.z = Math.min(Math.max(body.pos.z, lb.min.z + body.radius), lb.max.z - body.radius);
     return c;
+  }
+
+  /** Does a solid that was over the body's head with its feet at `y0` overlap it where it stands now? */
+  private overhead(body: Body, y0: number): boolean {
+    const q = this.qProbe;
+    for (let i = 0, n = this.queryInto(fillBodyBox(this.bFree, body, body.pos.y), q); i < n; i++) if (q[i].box.min.y >= y0 + body.height - 2 * EPS) return true;
+    return false;
+  }
+
+  /** Are the body's feet below the terrain? (A jump stopped at the head by a beam while the slope under it went on rising: the next
+   *  step would lift the body out of the ground and into the beam.) */
+  private sunk(body: Body): boolean {
+    const g = this.groundUnder(body, body.pos.y + EPS);
+    return !!g && g.solid === null && g.y > body.pos.y + 1e-9; // (not EPS: standing is EPS OVER the ground, and the head has no more than that to spare)
+  }
+
+  /**
+   * THE GROUND NEVER LIFTS A BODY INTO WHAT IS ABOVE IT: up a slope under a beam, a bridge, a roof, the place where its head would no
+   * longer fit stops it like a wall. (It was lifted in, and the next step along the beam put it out at the beam's END, metres away.)
+   * Of the step it keeps the axis that has the room, else none of it. The kept axis is swept AGAIN from where the step began: the way it
+   * went the first time was only clear beside the other axis' move, which is taken back (Sol: it kept a z that lay inside a side wall).
+   */
+  private lowRoom(body: Body, c: Contacts, o: StepStart): void {
+    const x1 = body.pos.x;
+    const z1 = body.pos.z;
+    const first = { vx: body.vel.x, vz: body.vel.z, ix: c.impact.x, iz: c.impact.z, xs: c.walls.slice(o.w0, o.wx), zs: c.walls.slice(o.wx) };
+    for (const keep of ['x', 'z', ''] as const) {
+      const moves = keep === 'x' ? o.vx !== 0 && x1 !== o.x : keep === 'z' ? o.vz !== 0 && z1 !== o.z : true;
+      if (!moves) continue;
+      body.pos.x = o.x;
+      body.pos.y = o.y;
+      body.pos.z = o.z;
+      // the axis taken back keeps what stopped it the first time; the kept one starts afresh
+      body.vel.x = keep === 'x' ? o.vx : first.vx;
+      body.vel.z = keep === 'z' ? o.vz : first.vz;
+      c.impact.x = keep === 'x' ? o.ix : first.ix;
+      c.impact.z = keep === 'z' ? o.iz : first.iz;
+      c.walls.length = o.w0;
+      if (keep !== 'x') c.walls.push(...first.xs);
+      if (keep !== 'z') c.walls.push(...first.zs);
+      if (keep) this.stepHoriz(body, keep, keep === 'x' ? o.dx : o.dz, c, o.stepH);
+      // up and down too it starts afresh: what the first try said of ground and ceiling was said of another place
+      const ground = (): void => { Object.assign(c, { grounded: o.grounded, groundSolid: o.groundSolid, groundNormal: o.groundNormal, ceiling: o.ceiling, capStop: o.capStop }); };
+      ground();
+      body.vel.y = o.vy;
+      c.impact.y = o.iy;
+      // (rising too: the head may be free where it goes now, though the first try hit a ceiling. Sol: the jump lost its speed)
+      this.stepY(body, o.sy, c);
+      if (this.overhead(body, o.y) || (o.sy > 0 && c.ceiling && this.sunk(body))) {
+        if (keep) continue;
+        // (its feet were below the ground: no room to lift it out here. It stays as it was)
+        body.pos.y = o.y;
+        body.vel.y = 0;
+        ground();
+        c.grounded ||= o.stood && o.sy <= 0;
+      }
+      const stop = (ax: 'x' | 'z', d: number): void => {
+        if (d === 0 || body.vel[ax] === 0) return; // (a wall had stopped it already: its contact and its impact stand)
+        const normal = { x: 0, y: 0, z: 0 };
+        normal[ax] = d > 0 ? -1 : 1;
+        c.walls.push({ normal, solid: null });
+        c.impact[ax] = body.vel[ax];
+        body.vel[ax] = 0;
+      };
+      if (keep !== 'x') stop('x', x1 - o.x);
+      if (keep !== 'z') stop('z', z1 - o.z);
+      return;
+    }
   }
 
   /** The ground normal groundUnder reports (allocated: callers keep it in Contacts): +Y on a solid, else the terrain

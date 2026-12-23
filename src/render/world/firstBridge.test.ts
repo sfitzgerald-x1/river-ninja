@@ -23,6 +23,16 @@ it('recognises the original three pieces in any order, ignoring piers and adjace
   expect(bridge.parts).toEqual(new Set(saved));
 });
 
+it('keeps the same joinery when the rail solids extend to the underside of the deck',()=>{
+  const lowered=structuredClone(parts);
+  for(const s of lowered) if(s.tag==='beam') s.box.min.y=parts[0].box.min.y;
+  checkAlignment(lowered);
+  const before=firstBridge(parts)!.meshes, after=firstBridge(lowered)!.meshes;
+  for(const [i,mesh] of before.entries()) {
+    expect(after[i].geometry.attributes.position.array).toEqual(mesh.geometry.attributes.position.array);
+  }
+});
+
 it.each([1,2,3])('aligns both rails and all four lanterns in built and prebuilt Journey seed %i',seed=>{
   const level=buildJourney(seed);
   for(const map of [level,parsePrebuilt(prebuiltJson(level))]) checkAlignment(map.solids);

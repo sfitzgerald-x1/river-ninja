@@ -13,11 +13,11 @@ import { scriptedInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { bodyFree, searchAppearPoint } from './appear';
-import { setupReal } from './testkit';
+import { setupReal, upOf } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const COURTS = [502, 507, 514, 517], T = { timeout: 600_000 };
-const L = buildJourney(1), ph = new PhysicsWorld(L);
+const L = buildJourney(1), ph = new PhysicsWorld(L), UP = upOf(L);
 afterEach(() => void (NO_ARRIVAL.on = false));
 /** on its feet in its court: he can meet it */
 const back = (h: B) => h.alive() && !h.withdrawn() && h.seq === 'none' && !h.view().untargetable;
@@ -122,10 +122,10 @@ describe('a court’s white back at its post on foot', () => {
 
   // HE GOES LOOKING FOR IT (the Captain): the gate's call changes nothing for one that holds its place, so walking up to it must.
   it('he rests on W2’s west stair top, both whites back and holding out of his sight; he walks up to one: it strikes him before he is at it, with its full warning', T, () => {
-    const es = L.spawns.enemies.filter((q) => q.groupId === 502), top = { x: -29.25, y: 70.24, z: 817.25 }, out: string[] = [];
+    const es = L.spawns.enemies.filter((q) => q.groupId === 502), top = { x: -29.25, y: 70.24 + UP, z: 817.25 }, out: string[] = [];
     for (const which of [0, 1]) {
       NO_ARRIVAL.on = false;
-      const w = setupReal(es, { x: -29.25, y: 68.02, z: 806 }, L, 0) as B, p = w.player, W = w.phantoms as B[], cam = new ThirdPersonCamera(), h = W[which];
+      const w = setupReal(es, { x: -29.25, y: 68.02 + UP, z: 806 }, L, 0) as B, p = w.player, W = w.phantoms as B[], cam = new ThirdPersonCamera(), h = W[which];
       Object.assign(p.health, { max: 999, hp: 999 });
       let yaw = 0;
       const step = (at?: B) => {
@@ -171,8 +171,8 @@ describe('a court’s white back at its post on foot', () => {
   // announced (−31.0, 68, 816.6), the second was turned away as its portal should have opened and was gone for 60.8 s.
   // The garden's one late rest of 323 (the palace owner, a4e3aa8d): the same 60.8 s, on the moat's bank; his facing not given: all eight.
   for (const [group, spot, yaw] of [
-    [502, { x: 46.75, y: 69.52, z: 814.75 }, 2.514204],
-    ...Array.from({ length: 8 }, (_, k) => [507, { x: -22.9, y: 67.12, z: 858.4 }, (k * Math.PI) / 4] as const),
+    [502, { x: 46.75, y: 69.52 + UP, z: 814.75 }, 2.514204],
+    ...Array.from({ length: 8 }, (_, k) => [507, { x: -22.9, y: 67.12 + UP, z: 858.4 }, (k * Math.PI) / 4] as const),
   ] as const)
   it(`the whites of ${group} withdraw while he rests at (${spot.x}, ${spot.y}, ${spot.z}) facing ${yaw.toFixed(2)}: no two returns announced at one place; none is away for over 34.6 s (30, one retry of 3, the 1.6 of its warning), and one of them is back within 40 s; never more than two cues in a row without an arrival`, T, () => {
     const es = L.spawns.enemies.filter((q) => q.groupId === group);

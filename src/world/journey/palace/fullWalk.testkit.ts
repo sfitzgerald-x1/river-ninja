@@ -16,7 +16,7 @@ import { createCombatKit } from '../../../mechanics/combat';
 import { createPlayer } from '../../../mechanics/player';
 import { phaseKit } from '../../../mechanics/player/jumpkit';
 import { inp } from '../../../mechanics/player/testkit';
-import { fortGraph } from './graph';
+import { fortGraph, palaceLift } from './graph';
 
 /** From the gate box: straight at gate 1, by the east yard (the known way), by the west yard, and at W1's tower door. */
 export const SKIP_ROUTES: Record<string, [number, number][]> = {
@@ -35,7 +35,7 @@ export function skipRun(level: Level, pts: [number, number][], n: number, phase 
   const sim = new Sim(structuredClone(level));
   new BarredGates(sim, { opened, warn: () => {} }); // (never stepped: with no enemies in the level a step would lift every gate)
   const s = { x: pts[0][0] + (n % 3) * 0.3, y: 0, z: pts[0][1] + (n % 2) * 0.3 };
-  s.y = sim.physics.groundHeight(s.x, s.z, 72).y;
+  s.y = sim.physics.groundHeight(s.x, s.z, 72 + palaceLift(level)).y;
   const p = createPlayer({ spawn: s, yaw: 0, combat: phase ? phaseKit() : undefined });
   sim.add(p);
   let i = 1, stall = 0, jumps = 0, stand = 0, k = 0, jumpedAt = -999;
@@ -66,7 +66,7 @@ export function skipRun(level: Level, pts: [number, number][], n: number, phase 
 // the wall). A try is OVER when he stands beyond the wall, on the second flight or the top landing, never having come in by the stair's own
 // opening on the middle landing (z 924, east of the wall).
 
-/** [x0, x1, z0, z1, the height his feet are dropped from] */
+/** [x0, x1, z0, z1, the height his feet are dropped from, as the palace is built: `palaceLift` goes on top] */
 export const WELL_STARTS: Record<string, [number, number, number, number, number]> = {
   floor: [-32.2, -28.3, 909, 918.6, 73.5],
   'floor south of the landing': [-32, -22.6, 904.2, 908.3, 73.5],
@@ -79,8 +79,8 @@ interface WellTry { x: number; z: number; sprint: boolean; heads: [number, numbe
 export interface WellResult { tries: number; over: number; highest: number; first: string }
 export const wellWall = (L: Level): Solid[] => L.solids.filter((s) => s.tag === 'stair-partition');
 
-const beyond = (p: Vec3) => p.x > -27.6 && p.x < -21.95 && p.z > 909 && p.z < 924 && p.y > 74.9;
-function playWell(sim: Sim, s: WellTry, from: number, phase: boolean): { over: boolean; high: number; at: Vec3 } {
+const beyond = (p: Vec3, up: number) => p.x > -27.6 && p.x < -21.95 && p.z > 909 && p.z < 924 && p.y > 74.9 + up;
+function playWell(sim: Sim, s: WellTry, from: number, phase: boolean, up: number): { over: boolean; high: number; at: Vec3 } {
   const kit = createCombatKit();
   if (phase) kit.combat.ab.grant('phase');
   const p = createPlayer({ spawn: { x: s.x, y: sim.physics.groundHeight(s.x, s.z, from).y + 0.02, z: s.z }, yaw: s.heads[0][1], combat: kit.combat });
@@ -95,7 +95,7 @@ function playWell(sim: Sim, s: WellTry, from: number, phase: boolean): { over: b
     if (s.attacks.some(([a, b]) => n >= a && n < b)) { if (!held++) pressed.push('attack'); down.push('attack'); } else if (held) { released.push('attack'); held = 0; }
     if (s.steps.includes(n)) pressed.push('ability3');
     sim.step(inp({ yaw, down, pressed, released, held: { attack: held * FIXED_DT } }), FIXED_DT);
-    const q = p.pos, now = beyond(q);
+    const q = p.pos, now = beyond(q, up);
     if (now && !inside && was.z >= 924 && was.x + ((q.x - was.x) * (was.z - 924)) / (was.z - q.z) > -27.6) byStair = true;
     inside = now;
     stood = now && !byStair && p.motor.grounded ? stood + 1 : 0;
@@ -107,7 +107,7 @@ function playWell(sim: Sim, s: WellTry, from: number, phase: boolean): { over: b
 }
 /** `tries` from one start; stops at nothing: every try is played. The level must have no enemies. */
 export function searchWell(L: Level, start: string, tries: number, o: { attacks?: boolean; phase?: boolean } = {}): WellResult {
-  const [x0, x1, z0, z1, from] = WELL_STARTS[start], r = new Rng(0x9a1 + Math.round(x0 * 7 + z0 * 13)), sim = new Sim(L), E = Math.PI / 2;
+  const up = palaceLift(L), [x0, x1, z0, z1, from] = WELL_STARTS[start], r = new Rng(0x9a1 + Math.round(x0 * 7 + z0 * 13)), sim = new Sim(L), E = Math.PI / 2;
   const u = (a: number, b: number) => r.range(a, b), ri = (a: number, b: number) => Math.floor(u(a, b + 1)), cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v)), j = (v: number, d: number) => Math.max(0, v + ri(-d, d));
   const head = () => { const k = r.next(); return (k < 0.45 ? E : k < 0.75 ? -E : k < 0.87 ? 0 : Math.PI) + u(-0.6, 0.6); };
   const random = (): WellTry => {
@@ -124,7 +124,7 @@ export function searchWell(L: Level, start: string, tries: number, o: { attacks?
   });
   const best: { v: number; s: WellTry }[] = [], out: WellResult = { tries, over: 0, highest: 0, first: '' };
   for (let i = 0; i < tries; i++) {
-    const s = i < tries / 2 ? random() : nudge(best[ri(0, best.length - 1)].s), q = playWell(sim, s, from, !!o.phase);
+    const s = i < tries / 2 ? random() : nudge(best[ri(0, best.length - 1)].s), q = playWell(sim, s, from + up, !!o.phase, up);
     if (q.over) { out.over++; out.first ||= `try ${i + 1}, to (${q.at.x.toFixed(1)}, ${q.at.y.toFixed(1)}, ${q.at.z.toFixed(1)}): ${JSON.stringify(s, (_, v) => (typeof v === 'number' ? +v.toFixed(2) : v))}`; } else out.highest = Math.max(out.highest, q.high);
     best.push({ v: q.over ? 1000 : q.high, s });
     best.sort((a, b) => b.v - a.v);

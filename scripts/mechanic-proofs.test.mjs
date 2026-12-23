@@ -7,10 +7,23 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
 import { summarizeShards, writeReport } from './slow-report.mjs';
-import { loadManifest, makePrPlan } from './test-suites.mjs';
+import { fastShard, loadManifest, makePrPlan } from './test-suites.mjs';
 
 const roster = loadManifest();
 const tests = (plan) => plan.required.map(({ test }) => test);
+
+test('three fast groups balance heavy files and keep each discovered file exactly once', () => {
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'new'];
+  const weights = { defaultSeconds: 1, secondsByFile: { a: 9, d: 9, g: 9, removed: 100 } };
+  const groups = (input) => [1, 2, 3].map((index) => fastShard(input, { index, count: 3 }, weights));
+  const planned = groups(files);
+  assert.deepEqual(groups([...files].reverse()), planned);
+  assert.deepEqual(planned.flat().sort(), [...files].sort());
+  assert.deepEqual(planned.map((shard) => shard.filter((name) => ['a', 'd', 'g'].includes(name))), [['a'], ['d'], ['g']]);
+  const cost = (shard) => shard.reduce((seconds, test) => seconds + (weights.secondsByFile[test] ?? weights.defaultSeconds), 0);
+  assert.equal(Math.max(...planned.map(cost)), 11);
+  assert.throws(() => fastShard(files, { index: 1, count: 3 }, { ...weights, defaultSeconds: 0 }), /invalid fast timing weights/);
+});
 
 test('every independent save and gate requirement selects its own critical proof', () => {
   for (const [path, proofs] of Object.entries(requiredWatches)) {
@@ -172,6 +185,21 @@ test('the three fast timing outliers run on roster migration and when their mech
   }
 });
 
+test('the first-bridge rails run on roster migration and for bridge, bank, and collision changes', () => {
+  const file = 'src/world/ascent/firstRails.test.ts';
+  assert.equal(roster.find(({ test }) => test === file)?.mechanic, 'first-bridge-rails');
+  const previous = roster.filter(({ test }) => test !== file);
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.deepEqual(tests(migration), [file]);
+  for (const source of ['src/world/ascent/build.ts', 'src/world/ascent/layout.ts', 'src/world/relief.ts',
+    'src/core/physics.ts', 'src/mechanics/player/enclosure.ts', file]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+  }
+  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(fileCasePolicies(contract)[file].required.length, 3);
+});
+
 test('new and promoted required rows run on the roster-only PR that makes them required', () => {
   const file = 'src/poc/vfx/fireWall.test.ts';
   const walls = roster.find(({ test }) => test === file);
@@ -186,6 +214,22 @@ test('new and promoted required rows run on the roster-only PR that makes them r
   assert.deepEqual(long.long.map(({ test }) => test), [file]);
   assert.deepEqual(tests(makePrPlan([{ ...walls, tier: 'nightly' }], changed, { previous: [] })), []);
   assert.deepEqual(tests(makePrPlan([walls], changed, { previous: [walls] })), []);
+});
+
+test('a saturated eight-shard plan still queues both standalone Ronin parts first', () => {
+  const file = 'src/world/roninLedge.test.ts';
+  const watch = 'scripts/ronin-pr-parts.mjs';
+  const ronin = roster.find(({ test }) => test === file);
+  const regular = Array.from({ length: 8 }, (_, i) => ({
+    test: `src/fixture${i}.test.ts`, seconds: 1000, guards: [watch], tier: 'pr', mechanic: 'fixture',
+  }));
+  const plan = makePrPlan([ronin, ...regular], [watch]);
+  assert.deepEqual(plan.jobs.slice(0, 2), [1, 2].map((longPart) => ({
+    shard: 8 + longPart, normal: 0, extended: true, seconds: 0, longPart,
+  })));
+  assert.equal(plan.jobs.length, 10);
+  assert.deepEqual(plan.shards.flatMap(({ tests }) => tests), regular.map(({ test }) => test));
+  assert.deepEqual(makePrPlan([ronin], ['README.md']).jobs, []);
 });
 
 test('a watch change or demotion exercises the old critical proof on this PR; deletion fails by name', () => {
@@ -369,7 +413,7 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
     required: { 'src/game/worldReset.test.ts': ['same-tick save and gate lift'] } }));
   for (const [i, file] of roster.entries()) {
     writeReport(join(dir, `proof-artifacts/slow-shard-${i + 1}/slow.json`), {
-      version: 1, sha, shard: `${i + 1}/4`, files: [{ file }], failures: [],
+      version: 1, sha, shard: `${i + 1}/4`, files: [{ file, elapsedMs: [2345, 65432, 12345, null][i] }], failures: [],
     });
   }
   const entry = join(dir, 'report.mjs');
@@ -380,6 +424,9 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
       LAST_GREEN: '', JOB_RESULT: 'success', GITHUB_STEP_SUMMARY: '',
     } });
     assert.equal(result.status, fullLong ? 1 : 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /Slowest files — default slow roster/);
+    const timings = result.stdout.split('\n').filter((line) => /^- \d+\.\d+ s —/.test(line));
+    assert.deepEqual(timings, ['- 65.43 s — `src/gate-2.test.ts`', '- 12.35 s — `src/gate-3.test.ts`', '- 2.35 s — `src/gate-1.test.ts`']);
     const report = JSON.parse(readFileSync(join(dir, 'slow-verdict.json'), 'utf8'));
     assert.equal(report.sha, sha);
     assert.equal(report.fullLong, fullLong);

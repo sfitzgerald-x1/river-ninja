@@ -37,6 +37,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
     he: { ...he }, swing: false, look: (): Vec3 => r[0].pos, seen: scriptedInput(),
     /** The camera's tilt, radians up. */
     pitch: 0,
+    aspect: 16 / 9,
     /** He runs by himself on these keys: nobody puts him back on `he`. */
     free: false, keys: [] as Action[],
     /** The groups whose battle the runner has reported as won. */
@@ -55,7 +56,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
       i.aimDir = aim;
       i.cameraPitch = f.pitch;
       i.fovY = PI / 3;
-      i.aspect = 16 / 9;
+      i.aspect = f.aspect;
       f.seen = i;
       w.sim.step(i, FIXED_DT);
       f.won.push(...f.b.step(w.ctx()).won);
@@ -182,20 +183,23 @@ describe('the ronin and the shared turn', () => {
     ['killed in his strike', 'strike', (f) => void f.hit(f.r[0], 'heavy', { damage: 999, heavy: true })],
     ['the player turns berserk', 'tell', berserk],
     ['taken out of the game', 'tell', (f) => f.r[0].retire(f.w.ctx())],
-    ['taken back, because the player looked away as it began', 'tell', (f) => void (f.look = () => P(f.r[0].pos.x * -9, f.r[0].pos.z * -9))],
+    ['taken back, because a solid blocked the line of his draw', 'tell', (f) => {
+      const x = (f.r[0].pos.x + f.he.x) / 2, z = (f.r[0].pos.z + f.he.z) / 2;
+      f.w.sim.physics.setDynamicSolids([solid(box3(x - 0.3, 0, z - 0.3, x + 0.3, 6, z + 0.3))]);
+    }],
   ];
   it.each(ways)("%s: his turn is over, and the red's warning begins after the gap", (name, when, act) => {
     // (fails without settleTurn: the turn stands until `latest`, and `overran` counts it. Not so 'taken out of the game': there Squad.leave gives
     // the turn back)
+    const back = name.startsWith('taken back');
     const f = build([sp(7801, 0, 6, 'wanderer'), sp(7802, 4, 9, 'blade')], {}), r = f.r[0], red = 7802;
     f.w.alertAll();
-    const there = () => (when === 'tell' ? ['drawTell', 'cutTell'] : ['lunge', 'cut']).includes(r.debug().action);
+    const there = () => (back ? ['drawTell'] : when === 'tell' ? ['drawTell', 'cutTell'] : ['lunge', 'cut']).includes(r.debug().action);
     expect(f.run(25, there), 'he attacks').toBe(true);
     expect(f.turn().current()).toBe(r.id);
     act(f);
-    const back = name.startsWith('taken back');
-    // (a warning taken back: at once in the cut, else after the longest hold; everything else within his next step)
-    expect(f.run(back ? W.draw.tell + W.view.hold + 0.1 : 1 / 60, () => f.turn().current() !== r.id), 'the turn is over').toBe(true);
+    // (a blocked line: as it is fixed; everything else within his next step)
+    expect(f.run(back ? W.draw.tell : 1 / 60, () => f.turn().current() !== r.id), 'the turn is over').toBe(true);
     if (back) expect(f.w.events('swipe', (p) => p.ownerId === r.id).length, 'he never struck').toBe(0);
     const ended = f.w.sim.time - FIXED_DT;
     expect(f.run(8, () => (f.tells(red).at(-1) ?? -1) > ended), 'the red goes on').toBe(true);
@@ -385,6 +389,27 @@ describe('the edge of the ground', () => {
     expect(on.late, 'and he fights there').toBeGreaterThan(0);
     expect(off.far).toBeLessThanOrEqual(W.chase.limit + 0.1);
     expect(box.far).toBeLessThanOrEqual(14 + 1e-6);
+  });
+  it('pushed across the edge in a warning and put back inside the picture behind a wall: the mark is up on that very step', () => {
+    // (Sol on a3a9ff51. Fails if showSign runs before keepOnSide: the pushed-out pose is off-screen, so the arrow seems to carry it and no mark is set)
+    const edge = [box3(0, 0, -2, 16, 0, 16)];
+    const f = build([sp(7801, 0.08, 6, 'wanderer')], { ground: edge }, P(2.5, 0)), r = f.r[0];
+    f.aspect = 9 / 19.5;
+    f.w.alertAll();
+    expect(f.run(12, () => r.debug().action === 'drawTell'), 'he begins a draw').toBe(true);
+    Object.assign(r.pos, P(0.08, 6));
+    f.look = () => P(2.5, 6);
+    const wall = solid(box3(-0.5, 0, 2.8, 1.5, 6, 3.2));
+    const gate = solid(box3(0.0, 0, 5.4, 0.9, 0.015, 6.6));
+    f.w.sim.physics.setDynamicSolids([wall]);
+    f.run(0.15);
+    expect(r.debug().action, 'still in the draw').toBe('drawTell');
+    expect(r.view().signHidden, 'the mark is up behind the wall').toBe(true);
+    f.w.sim.physics.setDynamicSolids([wall, gate]);
+    f.step();
+    expect(r.debug().action, 'still in the draw after the edge').toBe('drawTell');
+    expect(r.pos.x, 'put back on his side of the edge').toBeGreaterThanOrEqual(0);
+    expect(r.view().signHidden, 'the mark is up at his final pose').toBe(true);
   });
 });
 

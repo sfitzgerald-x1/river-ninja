@@ -9,6 +9,8 @@
 //   - a dodging player (motor.dodgeInvulnerable) passes through everyone and nobody is pushed by him: rolling through
 //     an enemy is the core defensive move;
 //   - an actor with `noBodyContact` (vanished: a teleporting boss or phantom) is ignored both ways;
+//   - an actor with `noPlayerContact` (set only by a hunt member, while it is untargetable: into a shadow, its body still
+//     fading) and THE PLAYER ignore each other both ways; every other body still meets it;
 //   - dead actors, and actors the caller excludes, are ignored.
 // The push is a position correction expressed as a velocity for this step only — never add it to the actor's own vel.
 // Overlaps are resolved in one step (up to 14 m/s) and the inward part of the actor's own velocity is removed, so a
@@ -35,6 +37,9 @@ export const passesThroughBodies = (a: Actor): boolean =>
  */
 export interface BodyContact {
   readonly noBodyContact?: boolean;
+  /** no contact with THE PLAYER, either way, while true: it neither blocks nor pushes him, nor is pushed by him; every
+   *  other body still meets it (a hunt member he cannot hit). */
+  readonly noPlayerContact?: boolean;
 }
 const passesThrough = passesThroughBodies;
 
@@ -43,7 +48,8 @@ export interface SeparationOptions {
   stiffness?: number;
   /** Cap on the push speed, m/s (default 14 — above sprint speed, so nobody runs through a body). */
   maxSpeed?: number;
-  /** Extra actors to ignore (e.g. a target being assassinated, a squad-mate in the same lunge). */
+  /** Extra actors to ignore (e.g. a target being assassinated, a squad-mate in the same lunge). It may only look
+   *  something up and must change nothing: it is asked only of actors near enough to touch, not of every actor. */
   ignore?: (other: Actor) => boolean;
 }
 
@@ -55,6 +61,10 @@ interface Contact {
   /** 0..1: the part of the correction that is mine (0 = I am much heavier and do not yield). */
   yielding: number;
 }
+
+/** Half the width of the widest body box there is, with room to spare (m): two bodies farther apart than this plus the
+ *  asking body's own half width cannot touch. A wider body needs a bigger number here. */
+export const WIDEST_BODY = 4;
 
 // The contacts of the last `contacts` call: the first `n` entries of a pool reused every call (no per-step arrays or
 // objects: perf, 2026-12-21, ≈ 17 KiB a sim step on the journey). Valid until the next call; every caller reads them at
@@ -68,8 +78,14 @@ function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): number
   const sb = self.bounds();
   const sr = (sb.max.x - sb.min.x) / 2;
   const sw = bodyWeightOf(self);
+  const far = sr + WIDEST_BODY;
   for (const o of ctx.actors) {
-    if (o === self || !o.alive() || passesThrough(o) || opts.ignore?.(o)) continue;
+    if (o === self) continue;
+    // (the distance first: every awake body asks this of every actor each step, and nearly all of them are far away)
+    const fx = self.pos.x - o.pos.x;
+    const fz = self.pos.z - o.pos.z;
+    if (fx * fx + fz * fz > far * far) continue;
+    if (!o.alive() || passesThrough(o) || opts.ignore?.(o)) continue;
     const ob = o.bounds();
     if (ob.max.y <= sb.min.y || ob.min.y >= sb.max.y) continue;
     const or = (ob.max.x - ob.min.x) / 2;
@@ -79,6 +95,7 @@ function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): number
     // allocates in V8). Anything nearer takes the exact Math.hypot below, so every contact is computed as before.
     const reach = sr + or;
     if (dx * dx + dz * dz > reach * reach * (1 + 1e-6) + 1e-12) continue;
+    if (((o as BodyContact).noPlayerContact && isPlayerActor(self)) || ((self as BodyContact).noPlayerContact && isPlayerActor(o))) continue;
     let d = Math.hypot(dx, dz);
     const depth = sr + or - d;
     if (depth <= 0) continue;

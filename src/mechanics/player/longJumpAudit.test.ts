@@ -28,6 +28,7 @@ import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
+import { NORTH_LIFT } from '../../world/northLift';
 import { buildJourney } from '../../world/ascent/journey';
 import { buildAscent } from '../../world/ascent/build';
 import { createPlayer, type Player } from './index';
@@ -45,6 +46,10 @@ function shut(seed: number, wardsOf?: RegExp): Level {
   if (wardsOf) for (const f of L.forts) if (wardsOf.test(String((f as unknown as { name?: string }).name))) L.solids.push(...(f.wards ?? []).map((box, i) => ({ id: 98000 + i, box, material: 'stone', tag: 'ward' }) as Solid));
   return L;
 }
+/** THE RAISED NORTH (the user's new valley, world/northLift.ts): on the journey everything north of z 658 stands `dy` higher as
+ *  one piece, so every HEIGHT a row names up there is the old one + U (0 with the lift off). The pagoda's eaves (R2-A) and
+ *  rock #30's top (E3) are asserted at it: a lift that did not happen, or another one, fails there. */
+const U = NORTH_LIFT.on ? NORTH_LIFT.dy : 0;
 /** ANCHORS FROM THE LEVEL (the stretch moves everything north of old z 632; no row types a z north of it): F = the
  *  Shogun's fort's bounds, its south line (his hall's front, z 835 on today's main); C = the curtain's south face (z 679 on
  *  today's main); P = the pagoda's south face (z 741.7 on today's main). Every position up there is an offset from one. */
@@ -53,7 +58,7 @@ function C(L: Level): number { return Math.min(...L.solids.filter((s) => s.tag =
 function P(L: Level): number { return Math.min(...L.solids.filter((s) => s.tag === 'pagoda').map((s) => s.box.min.z)); }
 /** S = the west rim plateau's south face on the line x −50: the first z south of the curtain where the ground falls below
  *  90 m (z 669 on today's main; on the stretched level the new strips carry the plateau south of the curtain). */
-function S(L: Level): number { const hf = new Heightfield(L.terrain); let z = C(L); while (z > C(L) - 120 && hf.height(-50, z - 1) > 90) z -= 1; return z; }
+function S(L: Level): number { const hf = new Heightfield(L.terrain); let z = C(L); while (z > C(L) - 120 && hf.height(-50, z - 1) > 90 + U) z -= 1; return z; }
 /** THE PAGODA's RING (its widest thin layer: the archer's ring, top 72.77) and whether the pagoda is CAPPED above it (the
  *  palace's I-0 (1): every pagoda layer above the ring one sheer shaft on the same footprint — no eave, no setback). */
 function ringOf(L: Level): Solid { return L.solids.filter((s) => s.tag === 'pagoda' && s.box.max.y - s.box.min.y < 0.8).reduce((a, b) => ((b.box.max.x - b.box.min.x) * (b.box.max.z - b.box.min.z) > (a.box.max.x - a.box.min.x) * (a.box.max.z - a.box.min.z) ? b : a)); }
@@ -155,19 +160,19 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   // the slot gorge's rim RAISED (the palace, `palaceRim.ts`: 88–90 m before, 7 m and more higher now): the hillside rows' starts are out of
   // reach there. The rows of the old rim run where it stands as it did; where it is raised, their own rows say what holds instead
   const RIM_STARTS: [number, number][] = [[45.3, -64], [47.6, -49], [43, -69], [46, -63], [47.6, -45], [48, -27], [62, -46]];
-  const RIM_RAISED = ((L: Level) => new Heightfield(L.terrain).height(46, F(L) - 63) > 94)(shut(3));
+  const RIM_RAISED = ((L: Level) => new Heightfield(L.terrain).height(46, F(L) - 63) > 94 + U)(shut(3));
   it('(A) his hall with the door shut: nothing gets onto the roof or out, with or without Phase', () => {
     for (const full of [false, true]) {
       const L = shut(1); const f = F(L); const { sim, p } = rig(L, full);
-      const out = (x: number, y: number, z: number, g: boolean) => g && y > 78.5 && (z < f || z > f + 26 || Math.abs(x) > 19 || y > 87);
-      expect(NEG(null, sim, p, -16, f + 3, 79, -Math.PI / 2, full, 12, out) + NEG(null, sim, p, 0, f + 23, 79, 0, full, 12, out)).toBe(0);
+      const out = (x: number, y: number, z: number, g: boolean) => g && y > 78.5 + U && (z < f || z > f + 26 || Math.abs(x) > 19 || y > 87 + U);
+      expect(NEG(null, sim, p, -16, f + 3, 79 + U, -Math.PI / 2, full, 12, out) + NEG(null, sim, p, 0, f + 23, 79 + U, 0, full, 12, out)).toBe(0);
     }
   }, 120_000);
   it.skipIf(K8_FLAGGED)('(A) TODAY (skipped where his court walls are flagged slideTop): from the court wall top by his corner post, jump + double jump + dash lands on the hall roof (outside his fight; arrival only — where the roof leads is not asserted here)', () => {
     const L = shut(1); const f = F(L); const { sim, p } = rig(L, false);
     const yaw = 0.59; let ok = 0;
     for (let t = 0; t < 10; t++) {
-      place(sim, p, -21.7, f - 4, 82, yaw + (t - 4.5) * 0.008);
+      place(sim, p, -21.7, f - 4, 82 + U, yaw + (t - 4.5) * 0.008);
       let jumped = false, dj = false, dash = false;
       for (let k = 0; k < 360; k++) {
         const ahead = sim.physics.groundHeight(p.pos.x + Math.sin(yaw) * 0.66, p.pos.z + Math.cos(yaw) * 0.66, p.pos.y + 1).y;
@@ -178,7 +183,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
         else if (jumped && dj && !dash && p.motor.mode === 'air' && p.vel.y < 0.8) { pr = ['dodge']; dash = true; }
         else if (jumped && p.motor.mode === 'air' && p.vel.y > 0) dn = [...dn, 'jump'];
         sim.step(inp({ yaw, down: dn, pressed: pr }), FIXED_DT);
-        if (p.motor.grounded && p.pos.y > 87 && Math.abs(p.pos.x) < 19.1 && p.pos.z > f - 0.1) { ok++; break; }
+        if (p.motor.grounded && p.pos.y > 87 + U && Math.abs(p.pos.x) < 19.1 && p.pos.z > f - 0.1) { ok++; break; }
       }
     }
     expect(ok).toBeGreaterThanOrEqual(8);
@@ -189,7 +194,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     const cx = (Math.min(...K8.map((s) => s.box.min.x)) + Math.max(...K8.map((s) => s.box.max.x))) / 2;
     const cz = (Math.min(...K8.map((s) => s.box.min.z)) + Math.max(...K8.map((s) => s.box.max.z))) / 2;
     const onWall = (x: number, y: number, z: number) => K8.some((s) => y > s.box.max.y - 0.3 && x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3);
-    const bad = (x: number, y: number, z: number, g: boolean) => g && (onWall(x, y, z) || (y > 87 && Math.abs(x) < 19.2 && z > f - 0.2 && z < f + 26.2));
+    const bad = (x: number, y: number, z: number, g: boolean) => g && (onWall(x, y, z) || (y > 87 + U && Math.abs(x) < 19.2 && z > f - 0.2 && z < f + 26.2));
     let n = 0;
     for (const full of [false, true]) {
       const { sim, p } = rig(L, full);
@@ -197,7 +202,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
         const mx = (w.box.min.x + w.box.max.x) / 2, mz = (w.box.min.z + w.box.max.z) / 2;
         const thinX = w.box.max.x - w.box.min.x < w.box.max.z - w.box.min.z;
         const sx = thinX ? mx + Math.sign(cx - mx) * 3 : mx, sz = thinX ? mz : mz + Math.sign(cz - mz) * 3;
-        n += NEG(null, sim, p, sx, sz, 84, Math.atan2(mx - sx, mz - sz), full, 8, bad);
+        n += NEG(null, sim, p, sx, sz, 84 + U, Math.atan2(mx - sx, mz - sz), full, 8, bad);
       }
     }
     expect(n).toBe(0);
@@ -222,24 +227,24 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   }, 120_000);
   it.skipIf(!ROCK30)('(E3) seed 3 (skipped where rock #30 is cleared): rock #30’s top IS reached (a 4.4 m mantle); from the fortress run-rock tops it leads to, neither his hall’s roof nor his court wall’s top (the knife ridge and the open ward: the hillside rows)', () => {
     const L = shut(3); const f = F(L); const r = L.solids.find((s) => s.id === 30)!; const rx = (r.box.min.x + r.box.max.x) / 2, rz = (r.box.min.z + r.box.max.z) / 2;
-    expect(r.box.max.y).toBeCloseTo(81.8, 0);
+    expect(r.box.max.y).toBeCloseTo(81.8 + U, 0);
     const { sim, p } = rig(L, true); let n = 0;
     for (let h = 0; h < 4; h++) {
       const a = (h * Math.PI) / 2, sx = rx + Math.sin(a) * 7, sz = rz + Math.cos(a) * 7;
-      n += tries(sim, p, sx, sz, 80, Math.atan2(rx - sx, rz - sz), true, 10, (x, y, z, g) => g && y > r.box.max.y - 0.3 && x > r.box.min.x - 0.3 && x < r.box.max.x + 0.3 && z > r.box.min.z - 0.3 && z < r.box.max.z + 0.3);
+      n += tries(sim, p, sx, sz, 80 + U, Math.atan2(rx - sx, rz - sz), true, 10, (x, y, z, g) => g && y > r.box.max.y - 0.3 && x > r.box.min.x - 0.3 && x < r.box.max.x + 0.3 && z > r.box.min.z - 0.3 && z < r.box.max.z + 0.3);
     }
     expect(n).toBeGreaterThanOrEqual(15);
-    const named = (x: number, y: number, z: number, g: boolean) => g && ((Math.abs(x) < 19.2 && z > f - 0.2 && z < f + 26.2 && y > 87) || (y > 80.7 && y < 81.4 && Math.abs(Math.abs(x) - 21.7) < 0.6 && z > f - 29 && z < f + 0.3));
+    const named = (x: number, y: number, z: number, g: boolean) => g && ((Math.abs(x) < 19.2 && z > f - 0.2 && z < f + 26.2 && y > 87 + U) || (y > 80.7 + U && y < 81.4 + U && Math.abs(Math.abs(x) - 21.7) < 0.6 && z > f - 29 && z < f + 0.3));
     let bad = 0;
-    for (const [px, pz] of [[52.4, f - 23], [57.6, f - 23], [52.4, f - 45], [57.6, f - 45]] as [number, number][]) for (let h = 0; h < 4; h++) bad += NEG(5, sim, p, px, pz, 88, (h * Math.PI) / 2, true, 8, named, undefined, undefined, 86.2);
+    for (const [px, pz] of [[52.4, f - 23], [57.6, f - 23], [52.4, f - 45], [57.6, f - 45]] as [number, number][]) for (let h = 0; h < 4; h++) bad += NEG(5, sim, p, px, pz, 88 + U, (h * Math.PI) / 2, true, 8, named, undefined, undefined, 86.2 + U);
     expect(bad).toBe(0);
   }, 240_000);
   it.skipIf(ROCK30)('(E3) seed 3, WHERE ROCK #30 IS CLEARED (the palace): the chain fails at its first link — from K9’s floor nothing reaches the fortress run-rock tops (86.5), with Phase', () => {
     const L = shut(3); const f = F(L); const { sim, p } = rig(L, true);
     expect(L.solids.some((s) => s.id === 30 || s.id === 31)).toBe(false);
-    const top = (x: number, y: number, z: number, g: boolean) => g && y > 85.5 && x > 49 && x < 61 && z > f - 50 && z < f - 18;
+    const top = (x: number, y: number, z: number, g: boolean) => g && y > 85.5 + U && x > 49 && x < 61 && z > f - 50 && z < f - 18;
     let n = 0;
-    for (const [x, z] of [[30, f - 15], [40, f - 15], [50, f - 15], [45, f + 5], [55, f - 5]] as [number, number][]) for (let h = 0; h < 4; h++) n += NEG(null, sim, p, x, z, 82, (h * Math.PI) / 2, true, 8, top);
+    for (const [x, z] of [[30, f - 15], [40, f - 15], [50, f - 15], [45, f + 5], [55, f - 5]] as [number, number][]) for (let h = 0; h < 4; h++) n += NEG(null, sim, p, x, z, 82 + U, (h * Math.PI) / 2, true, 8, top);
     expect(n).toBe(0);
   }, 600_000);
   // THE HILLSIDE ABOVE THE GORGE (seed 3): forecourt → rock #30 (a 4.4 m mantle) → with Phase the run-rock tops (86.5) → the
@@ -249,42 +254,42 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   // from #1944's top.
   it.skipIf(RIM_RAISED)('(E3) seed 3: from the hill above the gorge the knife ridge’s crest IS reached (with Phase); the east ward is open to a walker from the entry court TODAY and shut where the fortress interior is built', () => {
     const f = F(shut(3)); const { sim, p } = rig(shut(3), true); let n = 0;
-    for (const [x, z] of [[45.3, f - 64], [47.6, f - 49], [43, f - 69]] as [number, number][]) n += tries(sim, p, x, z, 92, Math.PI / 2, true, 40, (x2, y, z2, g) => g && y > 84 && x2 > 64 && x2 < 75 && z2 > f - 97 && z2 < f - 55, [-0.4, 0.4]);
+    for (const [x, z] of [[45.3, f - 64], [47.6, f - 49], [43, f - 69]] as [number, number][]) n += tries(sim, p, x, z, 92 + U, Math.PI / 2, true, 40, (x2, y, z2, g) => g && y > 84 + U && x2 > 64 && x2 < 75 && z2 > f - 97 && z2 < f - 55, [-0.4, 0.4]);
     expect(n).toBeGreaterThan(0);
-    const w = rig(shut(3), false); place(w.sim, w.p, 50, f - 95, 70);
+    const w = rig(shut(3), false); place(w.sim, w.p, 50, f - 95, 70 + U);
     // the east ward: open to a walker from the entry court TODAY; SHUT where the fortress interior is built (the palace)
     expect(walk(w.sim, w.p, [{ x: 60, z: f - 97 }, { x: 70, z: f - 98 }, { x: 80, z: f - 98 }, { x: 80, z: f - 70 }])).toBe(!INTERIOR);
   }, 300_000);
   it.skipIf(RIM_RAISED)('(E3) seed 3: from the hill, the run-rock tops and the east ridge nothing reaches a rim, the valley head’s rock, the bounds, the curtain, a tower, G0 or the water gate', () => {
     const L = shut(3); const { sim, p } = rig(L, true);
-    const shell = L.solids.filter((s) => /^(curtain|curtain-tower|g0-gatehouse|g0-gatehouse-lintel|water-gate)$/.test(s.tag ?? ''));
-    expect(shell.length).toBeGreaterThan(0);
+    const shell = L.solids.filter((s) => /^(curtain|curtain-tower|g0-gatehouse|g0-gatehouse-lintel|water-gate|gorge-rib)$/.test(s.tag ?? ''));
+    for (const t of ['curtain', 'curtain-tower', ...(U ? ['gorge-rib'] : [])]) expect(shell.some((s) => s.tag === t), `the shell has its ${t}`).toBe(true);
     const b = L.bounds;
-    const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 98 || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
+    const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 98 + U || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
     let n = 0;
-    for (const [x, z] of [[46, F(L) - 63], [47.6, F(L) - 45], [48, F(L) - 27], [52.4, F(L) - 40], [57.6, F(L) - 40], [62, F(L) - 46]] as [number, number][]) { const [h0, r] = ran(() => { let m = 0; for (let h = 0; h < 8; h++) m += tries(sim, p, x, z, 92, (h * Math.PI) / 4, true, 6, bad, [-0.4, 0.4], undefined, -Infinity); return m; }); /* a try counts only if he stands (grounded) at its start */ expect(r, `tries executed from (${x}, ${z})`).toBeGreaterThanOrEqual(24); n += h0; }
+    for (const [x, z] of [[46, F(L) - 63], [47.6, F(L) - 45], [48, F(L) - 27], [52.4, F(L) - 40], [57.6, F(L) - 40], [62, F(L) - 46]] as [number, number][]) { const [h0, r] = ran(() => { let m = 0; for (let h = 0; h < 8; h++) m += tries(sim, p, x, z, 92 + U, (h * Math.PI) / 4, true, 6, bad, [-0.4, 0.4], undefined, -Infinity); return m; }); /* a try counts only if he stands (grounded) at its start */ expect(r, `tries executed from (${x}, ${z})`).toBeGreaterThanOrEqual(24); n += h0; }
     expect(n).toBe(0);
   }, 600_000);
   it.runIf(RIM_RAISED)('(E3) seed 3, WHERE THE GORGE’s RIM IS RAISED (the palace): nobody gets to the hillside rows’ starts any more — from the run-rock tops, with Phase, no foothold on the rim, the knife ridge’s crest, the shell or the bounds; the east ward is shut to a walker', () => {
     const L = shut(3), f = F(L), hf = new Heightfield(L.terrain), { sim, p } = rig(L, true);
     // the old starts: the ground there is over anything he reaches from the rocks (his feet at most 90.3 m in 60,000 tries, `palaceRim.test.ts`), or too steep
-    for (const [x, dz] of RIM_STARTS) expect(hf.height(x, f + dz) > 91.5 || hf.normal(x, f + dz).y < Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180), `(${x}, ${f + dz}): ${hf.height(x, f + dz).toFixed(1)} m`).toBe(true);
+    for (const [x, dz] of RIM_STARTS) expect(hf.height(x, f + dz) > 91.5 + U || hf.normal(x, f + dz).y < Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180), `(${x}, ${f + dz}): ${hf.height(x, f + dz).toFixed(1)} m`).toBe(true);
     const shell = L.solids.filter((s) => /^(curtain|curtain-tower|g0-gatehouse|g0-gatehouse-lintel|water-gate)$/.test(s.tag ?? '')), b = L.bounds;
     expect(shell.length).toBeGreaterThan(0);
-    const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 87.5 || (y > 84 && x > 64) || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
+    const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 87.5 + U || (y > 84 + U && x > 64) || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
     let n = 0;
     // (from each run-rock itself, near both its ends and in its middle; it is 1.2 m wide: a long run-up along it, a short one across)
     const rocks = L.solids.filter((q) => q.tag === 'run-rock' && q.box.min.x > 45 && q.box.max.x < 65 && q.box.max.z > f - 80);
     expect(rocks.length).toBe(2);
-    for (const { box: q } of rocks) for (const z of [q.min.z + 2, (q.min.z + q.max.z) / 2, q.max.z - 2]) for (let h = 0; h < 8; h++) n += NEG(4, sim, p, (q.min.x + q.max.x) / 2, z, 88, (h * Math.PI) / 4, true, 20, bad, [0, h % 4 ? 0.4 : 0.05], h % 4 ? [0.45, 0.3, 0.4] : [4, 1.5, 1], 86.2);
+    for (const { box: q } of rocks) for (const z of [q.min.z + 2, (q.min.z + q.max.z) / 2, q.max.z - 2]) for (let h = 0; h < 8; h++) n += NEG(4, sim, p, (q.min.x + q.max.x) / 2, z, 88 + U, (h * Math.PI) / 4, true, 20, bad, [0, h % 4 ? 0.4 : 0.05], h % 4 ? [0.45, 0.3, 0.4] : [4, 1.5, 1], 86.2 + U);
     expect(n).toBe(0);
-    const w = rig(shut(3), false); place(w.sim, w.p, 50, f - 95, 70);
+    const w = rig(shut(3), false); place(w.sim, w.p, 50, f - 95, 70 + U);
     expect(walk(w.sim, w.p, [{ x: 60, z: f - 97 }, { x: 70, z: f - 98 }, { x: 80, z: f - 98 }, { x: 80, z: f - 70 }])).toBe(!INTERIOR);
   }, 600_000);
   it.runIf(RIM_RAISED)('(E3) seed 3, WHERE THE CRACKS BESIDE THE RUN-ROCKS ARE FILLED (the palace): a body put into the two old V creases is on its feet within 10 s, and stays free', () => {
-    const f3 = F(shut(3)); for (const [x, y, z] of [[51.6, 76.3, f3 - 51.9], [58.6, 79.0, f3 - 27.4]] as [number, number, number][]) {
+    const f3 = F(shut(3)); for (const [x, y, z] of [[51.6, 76.3 + U, f3 - 51.9], [58.6, 79.0 + U, f3 - 27.4]] as [number, number, number][]) {
       const sim = new Sim(shut(3)), p = createPlayer({ spawn: { x, y, z }, yaw: 0, combat: phaseKit() }); sim.add(p);
-      expect(sim.physics.groundHeight(x, z, 88).y, `(${x}, ${z}) is filled to the rocks’ top`).toBeGreaterThan(86);
+      expect(sim.physics.groundHeight(x, z, 88 + U).y, `(${x}, ${z}) is filled to the rocks’ top`).toBeGreaterThan(86 + U);
       p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT)); let at = -1;
       for (let k = 0; k < 600 && at < 0; k++) { sim.step(inp({}), FIXED_DT); if (p.motor.grounded) at = k * FIXED_DT; }
       expect(at, `(${x}, ${z})`).toBeGreaterThanOrEqual(0);
@@ -294,13 +299,13 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     }
   }, 120_000);
   it.skipIf(RIM_RAISED)('(E3) seed 3: the two V creases beside the run-rocks (reached only by that chain): the stuck-player net returns a body within 10 s', () => {
-    const f3 = F(shut(3)); for (const [x, y, z] of [[51.6, 76.3, f3 - 51.9], [58.6, 79.0, f3 - 27.4]] as [number, number, number][]) {
+    const f3 = F(shut(3)); for (const [x, y, z] of [[51.6, 76.3 + U, f3 - 51.9], [58.6, 79.0 + U, f3 - 27.4]] as [number, number, number][]) {
       const sim = new Sim(shut(3)); const p = createPlayer({ spawn: { x, y, z }, yaw: 0, combat: phaseKit() }); sim.add(p);
       p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT)); let at = -1;
       for (let k = 0; k < 600 && at < 0; k++) { sim.step(inp({}), FIXED_DT); if ((p as unknown as { unstuckReturns: number }).unstuckReturns > 0) at = k * FIXED_DT; }
       expect(at, `(${x}, ${z})`).toBeGreaterThan(0);
       expect(at).toBeLessThanOrEqual(10);
-      expect(p.pos.y).toBeLessThan(71);
+      expect(p.pos.y).toBeLessThan(71 + U);
     }
   }, 120_000);
   // ROUND 2 (the world coder's pair search at the shared table's distances; the Lead's c321b512)
@@ -317,7 +322,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     const shaft = pg.reduce((a, b) => (b.box.max.y > a.box.max.y ? b : a)); const shx = (shaft.box.min.x + shaft.box.max.x) / 2, shz = (shaft.box.min.z + shaft.box.max.z) / 2;
     const rx = (r.box.min.x + r.box.max.x) / 2, rz = (r.box.min.z + r.box.max.z) / 2; const c = C(L), s0 = S(L);
     const above = (x: number, y: number, z: number, g: boolean) => g && y > ry + 0.4 && pg.some((q) => x > q.box.min.x - 0.4 && x < q.box.max.x + 0.4 && z > q.box.min.z - 0.4 && z < q.box.max.z + 0.4);
-    const plateau = (x: number, y: number, z: number, g: boolean) => g && y > 90 && x > -60 && x < -38 && z > s0 - 5 && z < c + 46;
+    const plateau = (x: number, y: number, z: number, g: boolean) => g && y > 90 + U && x > -60 && x < -38 && z > s0 - 5 && z < c + 46;
     for (const full of [false, true]) {
       const { sim, p } = rig(L, full); let n = 0;
       for (const [sx, sz] of [[r.box.min.x + 0.6, rz], [r.box.max.x - 0.6, rz], [rx, r.box.min.z + 0.6], [rx, r.box.max.z - 0.6]] as [number, number][]) n += NEG(null, sim, p, sx, sz, ry + 0.7, Math.atan2(shx - sx, shz - sz), full, 20, above, undefined, [0.5, 0.3, 0.8], ry - 0.2);
@@ -328,7 +333,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   it.skipIf(CLOSED)('(R2-A) TRUE TODAY (skipped where the pagoda is closed above its ring): from its first eave (72.8) a timed jump + double jump from the eave’s edge lands on the second (77.9); the higher eaves are not climbed here, only their heights asserted', () => {
     const L = shut(1); const { sim, p } = rig(L, false);
     const eaves = L.solids.filter((s) => s.tag === 'pagoda' && s.box.max.y - s.box.min.y < 0.8).sort((a, b) => a.box.max.y - b.box.max.y);
-    expect(eaves.map((e) => +e.box.max.y.toFixed(1))).toEqual([72.8, 77.9, 83, 88.1, 93.2]);
+    expect(eaves.map((e) => +e.box.max.y.toFixed(1))).toEqual([72.8, 77.9, 83, 88.1, 93.2].map((y) => +(y + U).toFixed(1)));
     let ok = 0; const e = eaves[0], up = eaves[1], cz = (e.box.min.z + e.box.max.z) / 2;
     for (let t = 0; t < 12; t++) { const inset = 0.3 + (t % 4) * 0.07, dj = 12 + (t % 5);
       p.respawn({ x: e.box.min.x + inset, y: e.box.max.y + 0.01, z: cz }, sim.context(emptyInput(), FIXED_DT)); (p.body as unknown as { yaw: number }).yaw = Math.PI / 2; for (let k = 0; k < 4; k++) sim.step(inp({ yaw: Math.PI / 2 }), FIXED_DT);
@@ -337,14 +342,14 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     expect(ok).toBeGreaterThanOrEqual(3);
   }, 120_000);
   it.skipIf(CLOSED)('(R2-A) (skipped where the pagoda is closed above its ring: no 93.2 tier to stand on) from the pagoda’s 93.2 tier, with Phase: TODAY a leap lands on the west rim’s plateau (31–40 m away); STRETCHED it cannot (the plateau is 53 m or more away) — arrival only', () => {
-    const L = shut(1); const c = C(L); const pz = P(L); const { sim, p } = rig(L, true); const lx = -21.7, lz = pz + 3.0, top = 93.2;
+    const L = shut(1); const c = C(L); const pz = P(L); const { sim, p } = rig(L, true); const lx = -21.7, lz = pz + 3.0, top = 93.2 + U;
     // WHICH LAYOUT, from the level's own data (the pagoda's south face: z 741.7 on today's main, 841.7 on the stretched level)
     const stretched = Math.abs(pz - 841.7) < 1;
     expect(stretched || Math.abs(pz - 741.7) < 1, `the pagoda's south face ${pz.toFixed(1)} is one of the two known layouts`).toBe(true);
     // THE PLATEAU, found in the level's terrain FIRST (the west rim's strip x −53…−39.5, the ground over 91.5 m, from 20 m south
     // to 60 m north of the curtain's south face): it must exist, and its distance from the tier is the layout's
     const hf = new Heightfield(L.terrain); let cells = 0, near = Infinity, nx = 0, nz = 0, z0 = Infinity, z1 = -Infinity;
-    for (let x = -53; x <= -39.5; x += 0.5) for (let z = c - 20; z <= c + 60; z += 0.5) if (hf.height(x, z) > 91.5) {
+    for (let x = -53; x <= -39.5; x += 0.5) for (let z = c - 20; z <= c + 60; z += 0.5) if (hf.height(x, z) > 91.5 + U) {
       cells++; z0 = Math.min(z0, z); z1 = Math.max(z1, z); const d = Math.hypot(x - lx, z - lz); if (d < near) { near = d; nx = x; nz = z; } }
     expect(cells, 'the west rim plateau is in the level where the row looks for it').toBeGreaterThan(20);
     if (stretched) expect(near).toBeGreaterThanOrEqual(53);
@@ -359,7 +364,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
       if (jt >= 0) { if (i === jt + 36) pr.push('jump'); if (i === jt + 40) pr.push('dodge'); if (i === jt + 5 || i === jt + 35) pr.push('ability3'); }
       sim.step(inp({ yaw, down: ['forward', 'sprint', ...(pr.includes('jump') || (!p.motor.grounded && p.vel.y > 0) ? ['jump'] as Action[] : []), ...(pr.includes('dodge') ? ['dodge'] as Action[] : [])], pressed: pr }), FIXED_DT);
       if (p.motor.mode === 'ledgeHang') sim.step(inp({ yaw, down: ['forward'], pressed: ['jump'] }), FIXED_DT);
-      hit = p.motor.grounded && p.pos.x < -39.5 && p.pos.x > -53 && p.pos.z >= z0 - 0.5 && p.pos.z <= z1 + 0.5 && p.pos.y > 91.5; }
+      hit = p.motor.grounded && p.pos.x < -39.5 && p.pos.x > -53 && p.pos.z >= z0 - 0.5 && p.pos.z <= z1 + 0.5 && p.pos.y > 91.5 + U; }
     expect(jt, 'the leap was taken').toBeGreaterThanOrEqual(0);
     // THE LANDING, its own expectation per layout (not derived from the distance above)
     if (stretched) expect(hit, `stretched: the plateau is ${near.toFixed(1)} m away — no landing`).toBe(false);
@@ -371,9 +376,9 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     // (the plateau's south face is FOUND, not assumed: the ground on the line x −50 is over 90 m at it and under 90 m just south)
     const hf = new Heightfield(shut(1).terrain);
     expect(s, 'the west rim plateau is found south of the curtain').toBeGreaterThan(c - 119);
-    expect(hf.height(-50, s)).toBeGreaterThan(90);
-    expect(hf.height(-50, s - 1)).toBeLessThanOrEqual(90);
-    for (const [x, z, yaw] of [[-46, s - 9, 0], [-56, s - 11, 0], [-62, s - 14, 0]] as [number, number, number][]) n += NEG(null, sim, p, x, z, 100, yaw, true, 20, (_x, y, z2, g) => g && y > 90 && z2 > s - 5 && z2 < c + 46);
+    expect(hf.height(-50, s)).toBeGreaterThan(90 + U);
+    expect(hf.height(-50, s - 1)).toBeLessThanOrEqual(90 + U);
+    for (const [x, z, yaw] of [[-46, s - 9, 0], [-56, s - 11, 0], [-62, s - 14, 0]] as [number, number, number][]) n += NEG(null, sim, p, x, z, 100 + U, yaw, true, 20, (_x, y, z2, g) => g && y > 90 + U && z2 > s - 5 && z2 < c + 46);
     expect(n).toBe(0);
   }, 300_000);
   it('(R2-D) today’s layout, seed 1: the hillside launch (−33, 84.1, 177) by the Ronin’s fort is not reached (Phase)', () => {

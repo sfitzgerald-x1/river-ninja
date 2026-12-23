@@ -30,7 +30,7 @@ export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>,
 }
 /** The bandit lieutenant takes no more shurikens until the sword has cut him (`deflect.swordOnly`): the spark is any guard's, so the line says it, for so
  *  long (s), in the place of the gate's if that is there. Read once it has stood for `HINT_READ`: whoever falls before that is told again. */
-export const SWORD_HINT = ["Shurikens won't get through his guard.", 'Use your sword.'];
+export const SWORD_HINT = ['His guard turns your shurikens.', 'Use your sword.'];
 export const HINT_TIME = 5, HINT_READ = 2;
 const NO_GATE: Keepers = { gateId: -1, total: 0, fallen: 0, living: [], open: false };
 /** A kind without its text does not pass the type check; should one come all the same, nothing is said rather than something wrong. */
@@ -73,16 +73,17 @@ export function bearing(project: ScreenProjector, from: Vec3, to: Vec3): number 
 
 /** Touch: what its buttons take of the screen, as they really lie there (any phone, notch and all). The action buttons fill the
  *  corner right of `left` and below `top`; `bar` = the left edge of the menu buttons beside the clock. */
-interface Taken { left: number; top: number; bar: number; /** every button, and the word under the pause button: left, top, right, bottom */ all: number[][] }
-function taken(): Taken {
-  const t: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] }; if (typeof document === 'undefined') return t;
+interface Taken { left: number; top: number; bar: number; menuBottom: number; /** every button, and the word under the pause button: left, top, right, bottom */ all: number[][] }
+export function taken(): Taken {
+  const t: Taken = { left: Infinity, top: Infinity, bar: Infinity, menuBottom: 110, all: [] }; if (typeof document === 'undefined') return t;
   for (const [what, menu] of [['.rn-touch button', false], ['.rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen', true]] as const) for (const el of document.querySelectorAll(what)) {
     const b = el.getBoundingClientRect(); if (!b.width) continue; t.all.push([b.left - 4, b.top - 4, b.right + 4, b.bottom + 4]);
+    if (menu) t.menuBottom = Math.max(t.menuBottom, b.bottom + 4);
     if (!menu) { t.left = Math.min(t.left, b.left); t.top = Math.min(t.top, b.top); } else if (b.top < 40) t.bar = Math.min(t.bar, b.left);
   }
   return t;
 }
-const FREE: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] };
+const FREE: Taken = { left: Infinity, top: Infinity, bar: Infinity, menuBottom: 110, all: [] };
 /** How far along the way from the middle of the screen to (dx, dy) one can go before the corner right of `l` and below `t` (0..1). */
 function reach(dx: number, dy: number, l: number, t: number) {
   if ((l > 0 && dx <= 0) || (t > 0 && dy <= 0)) return 1; const k = Math.max(l > 0 ? l / dx : 0, t > 0 ? t / dy : 0);
@@ -95,7 +96,7 @@ interface Block { rows: string[]; wide: number; all: number; fit: number; x: num
 /** The letters never get smaller than this (of 23 px); what does not fit even so is not drawn. */
 const SMALLEST = 0.42;
 /** What is free of `rects` between the heights `t` and `b`: the widest stretch across the screen. */
-function gap(w: number, t: number, b: number, rects: readonly number[][]): [number, number] {
+export function gap(w: number, t: number, b: number, rects: readonly number[][]): [number, number] {
   let best: [number, number] = [0, 0], from = 0;
   for (const r of rects.filter(q => q[1] < b && q[3] > t).sort((p, q) => p[0] - q[0])) { if (r[0] - from > best[1] - best[0]) best = [from, r[0]]; from = Math.max(from, r[2]); }
   return w - from > best[1] - best[0] ? [from, w] : best;

@@ -33,7 +33,7 @@ function rig(key = 'test.keepers') {
     const v = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player: { id: 1, kind: 'player', pos: eye.me, vel: v3(), anim: 'idle', hp: 4, grounded: true }, ...(k === undefined ? {} : { keepers: k }), ...o } as unknown as HudView;
     hud.update(dt, v); hud.draw(c, w, h, 0, eye.project);
     // (each pointed seal: its tip, then its own disc)
-    const said = rows.filter(q => /well|drink/.test(q.t)); return { /** how far the red stroke under the well's line has been pulled (px) */ stroke: Math.max(0, ...reds.filter(q => said.length && q.y > said.at(-1)!.y && q.y < said.at(-1)!.y + 26 && q.from > said[0].x - 12 && q.from < said[0].x + 160).map(q => q.long)), rows: rows.filter(q => /gate|Defeat|^\d+ left|well|drink|hunts|guard|guard\b|guard\.|sword/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
+    const said = rows.filter(q => /well|drink/.test(q.t)); return { phase: rows.filter(q => q.t.includes('Phase')), /** how far the red stroke under the well's line has been pulled (px) */ stroke: Math.max(0, ...reds.filter(q => said.length && q.y > said.at(-1)!.y && q.y < said.at(-1)!.y + 26 && q.from > said[0].x - 12 && q.from < said[0].x + 160).map(q => q.long)), rows: rows.filter(q => /gate|Defeat|^\d+ left|well|drink|hunts|guard|guard\b|guard\.|sword/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
   };
   return { show, bus, hud, rigged };
 }
@@ -91,15 +91,20 @@ describe('the gatekeepers', () => {
     const el = (left: number, top: number, s = 48) => ({ getBoundingClientRect: () => ({ left, top, width: s, height: s, right: left + s, bottom: top + s }) });
     // (as touch lies there: the action buttons at the lower right; the menu buttons beside the clock when the phone lies on its side, else below it)
     const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
+    screens.push([320, 568, [el(136, 338), el(136, 393), el(190, 386, 57), el(248, 441, 61)], [el(208, 90), el(263, 90), el(262, 130, 21)]]);
     try {
-      for (const [w, h, buttons, menu] of screens) for (const k of [court(50), court(7), boss('the Dragon Empress'), boss('the Bandit King'), keepers({ total: 3 })]) {
+      for (const [w, h, buttons, menu] of screens) for (const k of [undefined, court(50), court(7), boss('the Dragon Empress'), boss('the Bandit King'), keepers({ total: 3 })]) {
         vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? menu : buttons ?? []) });
-        const { rows } = rig().show(k, view(), 0.3, (buttons ? { touchControls: true } : {}) as Partial<HudView>, w, h), at = `${w}x${h} "${rows.map(q => q.t).join(' / ')}"`; expect(rows.length, at).toBeGreaterThan(0); expect(rows.length, at).toBeLessThan(3);
+        const r = rig();
+        if (!k) r.bus.emit('hint', { id: 3, stage: 2 });
+        const frame = r.show(k, view(), 0.3, { touchControls: !!buttons } as Partial<HudView>, w, h);
+        const player = !k && w < h ? [el(w / 4, h * 0.48, w / 3)] : [];
+        const rows = k ? frame.rows : frame.phase, at = `${w}x${h} "${rows.map(q => q.t).join(' / ')}"`; expect(rows.length, at).toBeGreaterThan(0); expect(rows.length, at).toBeLessThan(3);
         const top = Math.min(1.3, Math.max(0.78, Math.min(h / 660, w / 480)));
         for (const q of rows) {
-          const x0 = q.x - 38 * q.size / 23, up = q.y - q.size, down = q.y + 0.4 * q.size; expect(x0, at).toBeGreaterThanOrEqual(0); expect(q.end, at).toBeLessThanOrEqual(w); expect(q.size, at).toBeGreaterThan(k.says ? 12.4 : 10);
+          const x0 = k ? q.x - 38 * q.size / 23 : q.x, up = q.y - q.size, down = q.y + 0.4 * q.size; expect(x0, at).toBeGreaterThanOrEqual(0); expect(q.end, at).toBeLessThanOrEqual(w); expect(q.size, at).toBeGreaterThan(k?.says ? 12.4 : 10);
           if (up < 100 * top) { expect(x0, at).toBeGreaterThanOrEqual(17 + 262 * top - 1); expect(q.end, at).toBeLessThanOrEqual(w - (17 + 262 * top) + 1); }
-          for (const b of [...menu, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button at ${c.left},${c.top}`).toBe(false); }
+          for (const b of [...menu, ...player, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button at ${c.left},${c.top}`).toBe(false); }
         }
       }
     } finally { vi.unstubAllGlobals(); }
@@ -245,7 +250,7 @@ describe('the lieutenant takes only the sword now (`deflect.swordOnly`)', () => 
   const saves = () => { const kept = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }); };
   const says = (r: { words: string[] }) => r.words.join(' ').includes(SWORD_HINT[1]);
   it('says so in these very words, for some seconds, and goes; once in a save, and again in another', () => {
-    expect(text).toBe("Shurikens won't get through his guard. Use your sword."); saves(); const { show, bus } = rig('a'); expect(says(show(null))).toBe(false);
+    expect(text).toBe('His guard turns your shurikens. Use your sword.'); saves(); const { show, bus } = rig('a'); expect(says(show(null))).toBe(false);
     bus.emit('deflect', spark()); let n = 0; for (let t = 0; t < HINT_TIME + 2; t += 0.1) { const r = show(null, view(), 0.1); if (says(r)) { n++; expect(r.words.join(' ')).toContain(text); } } expect(n * 0.1).toBeGreaterThan(HINT_TIME - 0.3); expect(n * 0.1).toBeLessThan(HINT_TIME + 0.5);
     bus.emit('deflect', spark()); expect(says(show(null))).toBe(false); const again = rig('a'); again.show(null); again.bus.emit('deflect', spark()); expect(says(again.show(null)), 'the same save, loaded again').toBe(false);
     const other = rig('b'); other.show(null); other.bus.emit('deflect', spark()); expect(says(other.show(null))).toBe(true); vi.unstubAllGlobals();

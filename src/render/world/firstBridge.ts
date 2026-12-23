@@ -9,7 +9,7 @@ const slats = ['#865033','#995d3c',cedar,'#8e583c'];
 const midX = ({box:b}: Solid) => (b.min.x+b.max.x)/2;
 
 // Separate vertices at the folds, so the ink outline picks up the cut edges.
-class Faces {
+export class Faces {
   private p:number[]=[];
   private rgb:number[]=[];
   private indices:number[]=[];
@@ -153,7 +153,7 @@ export function firstBridge(solids:readonly Solid[]) {
     const pitch=(length+gap)/count;
     for(let i=0;i<count;i++) {
       const z=min.z+i*pitch;
-      timber.block(min.x,max.x,min.y,max.y,z,z+pitch-gap,rng.pick(slats));
+      timber.block(min.x,max.x,b.y,max.y,z,z+pitch-gap,rng.pick(slats));
     }
     const side=Math.sign(line-midX(spans[0])), width=max.x-min.x;
     const low=max.y+.008, high=max.y+.14;
@@ -164,9 +164,9 @@ export function firstBridge(solids:readonly Solid[]) {
     const bays=Math.max(1,Math.round((end-start)/2.2));
     // The deep bow is fascia on the river face only, never over the deck.
     const trim=line+side*(width/2+.024);
-    // Follow the *board's* underside, not the lower deck next to it.
-    // Leave room for the 48 mm trim even at the diagonal end corners.
-    const bottom=(t:number)=>min.y-.14+.125*arch(t);
+    // The rail solid can extend below the deck to keep swimmers out.
+    // Anchor the visible joinery to the walking surface in both layouts.
+    const bottom=(t:number)=>b.y-.14+.125*arch(t);
     const depth=(t:number)=>beam(t)-bottom(t);
     for(const z of [start,end-.32]) timber.block(min.x,max.x,sillBottom,b.y,z,z+.32,cedar);
     const ropeX=line-side*(width/2-.012);
@@ -184,7 +184,7 @@ export function firstBridge(solids:readonly Solid[]) {
       const top=Math.min(y+.035,max.y+.098);
       const band=(base:number,h:number,pad:number,color:string)=>timber.block(
         min.x-pad,max.x+pad,base,base+h,at-.09-pad,at+.09+pad,color);
-      band(min.y,top-min.y-.08,.005,cedar);
+      band(b.y,top-b.y-.08,.005,cedar);
       band(top-.09,.09,.019,ink);
       band(top-.11,.03,.017,brass);
       for(const d of [.19,.24,.29,.56,.61]) band(y-d,.043,.02,hemp);

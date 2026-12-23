@@ -59,11 +59,32 @@ function foe(id: number, p: Vec3, level: Level = flatLevel(), pos: Vec3 = at(0, 
 const tells = (w: W, b: BanditActor) => w.events('enemyTelegraph', (e) => e.enemyId === b.id);
 const blows = (w: W, b: BanditActor) => w.events('swipe', (e) => e.ownerId === b.id);
 
-describe('the shared rule\'s optional question', () => {
+describe('the shared rule\'s optional questions', () => {
   // (`turnsStar`, shared/enemy.ts, asked before anything else: a yes means that no star ever lands. The lieutenant once had a method of his own by that name. The types refuse a
   //  private one; this row is for a public one that happens to fit)
   it('no class of the bandits\' answers `turnsStar`', () => {
     for (const c of [BanditActor, LieutenantActor, BanditKing]) expect('turnsStar' in c.prototype, c.name).toBe(false);
+  });
+  // (`starWasted`, told of each star that did nothing: the lieutenant's hint, and nobody else's)
+  it('only the lieutenant has a `starWasted`', () => {
+    expect([BanditActor, LieutenantActor, BanditKing].filter((c) => 'starWasted' in c.prototype)).toEqual([LieutenantActor]);
+  });
+  it('one who says that it is time to tell the player still dodges as he did: the event keeps its `by`, `swordOnly` is only added', () => {
+    const event = (tells: boolean, z: number) => {
+      const { w, b } = foe(301, at(0, 0, z));
+      if (tells) (b as unknown as { starWasted(): boolean }).starWasted = () => true;
+      expect(star(w, b).applied, 'the first lands').toBe(true);
+      hold(w, at(0, 0, z), steps(0.1)); // (before he begins a blow of his own: into that one it would land)
+      expect(star(w, b).deflected, 'the second does not').toBe(true);
+      const { pos: _, dir: __, ...e } = w.events('deflect', (q) => q.targetId === b.id).at(-1)!.p as Record<string, unknown>;
+      return e;
+    };
+    for (const z of [2, 20]) {
+      const plain = event(false, z);
+      expect(plain.by, `${z} m`).toBe(z === 2 ? 'step' : 'duck');
+      expect(plain.swordOnly).toBeUndefined();
+      expect(event(true, z)).toEqual({ ...plain, swordOnly: true });
+    }
   });
 });
 

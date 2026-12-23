@@ -78,6 +78,7 @@ export const LIEUTENANT = {
   stars: {
     walkIn: 4, // m/s behind it on land (in water: his full wading speed)
     most: 32, // health the player's stars may take from him: then they glance off his guard until the player's sword has cut him
+    useless: 6, // stars in a row that did nothing to him, whatever turned them: the last of them says that only the sword helps, as the limit does (the captain: a pouch and one)
     walkBack: 5.5, // …after a thrower who backs away (at 4 one who walked backwards killed him, a star every 3.2 s)
   },
   /** s after his attack before he attacks again: his men's turn while one lives, else a breath. */
@@ -412,6 +413,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     // (his limit is reached: receiveHit answers, not the guard of 3 s, or one who throws all the time would never be told that only the sword helps now)
     return this.starsSpent() || super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
   }
+  /** Stars in a row that did nothing to him. */
+  private useless = 0;
+  /** (told by deliverHit after each of them, whatever turned it: it changes nothing but the hint) */
+  starWasted(): boolean {
+    return ++this.useless >= LIEUTENANT.stars.useless;
+  }
   private starsSpent(): boolean {
     return this.starsTaken >= LIEUTENANT.stars.most - 1e-9 && this.health.hp < this.health.max;
   }
@@ -428,14 +435,17 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (!p || hit.attackerId !== p.id || !underStarRule(this)) return this.takeHit(hit, ctx);
     if (hit.kind !== 'shuriken') {
       const r = this.takeHit(hit, ctx);
-      if (r.applied && r.damage > 0 && SWORD.has(hit.kind) && !isThrownHit(hit)) this.starsTaken = 0;
+      if (r.applied && r.damage > 0 && SWORD.has(hit.kind) && !isThrownHit(hit)) this.starsTaken = this.useless = 0;
       return r;
     }
     if (this.health.hp >= this.health.max) this.starsTaken = 0; // (whole again: a new fight)
     const left = LIEUTENANT.stars.most - this.starsTaken;
     if (left <= 1e-9 && this.alive()) return this.overLimit(hit, ctx, p);
     const r = this.takeHit(hit.damage > left ? { ...hit, damage: left } : hit, ctx);
-    if (r.applied) this.starsTaken += r.damage;
+    if (r.applied) {
+      this.starsTaken += r.damage;
+      this.useless = 0;
+    }
     return r;
   }
   /** A star over his limit: it glances off his guard, which is up toward the thrower from now on as after any other. */
@@ -508,6 +518,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.aware === 'unaware') {
       // (the fight is over, by the player's death too: nothing of it is remembered)
       this.stepSpot = this.thrownFromUp = null;
+      this.useless = 0;
       this.leftBelow();
     }
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);

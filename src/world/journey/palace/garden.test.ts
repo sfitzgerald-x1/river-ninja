@@ -11,6 +11,7 @@ import { buildJourney } from '../../ascent/journey';
 import { longForm } from '../mode';
 import { GARDEN, GARDEN_COURT, HALL_ROOF } from './garden';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
+import { asBuilt } from './lift.testkit';
 import { arrivalList, buried, centreIn, ladder, palaceSolids, slots, waysUp } from './stage.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
@@ -19,7 +20,7 @@ const T = { timeout: 3_600_000 };
 describe('the garden, the moat and the hall (I-1 (iii))', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L: Level = buildJourney(seed);
+      const L: Level = asBuilt(() => buildJourney(seed));
       const G = GARDEN;
       const { mine } = palaceSolids(L);
       // (A) THE GARDEN's LADDER: its barriers (the hall's walls, its south wall, the x 62 wall) ≥ 8.2 m over its highest standable
@@ -74,7 +75,7 @@ describe('the garden, the moat and the hall (I-1 (iii))', () => {
 
   for (const seed of [1, 2, 3])
     it(`the moat's north stair ends on a landing: no slot behind its top tread (seed ${seed})`, T, () => {
-      const L = buildJourney(seed), landing = L.solids.filter((s) => s.tag === 'moat-landing');
+      const L = asBuilt(() => buildJourney(seed)), landing = L.solids.filter((s) => s.tag === 'moat-landing');
       expect(landing.length).toBe(1);
       const holes = (ph: PhysicsWorld) => {
         const out: string[] = [];

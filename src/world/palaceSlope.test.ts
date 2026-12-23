@@ -19,6 +19,7 @@ import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { HILLSIDE } from './journey/palace/hillsideReturn';
+import { asBuilt } from './journey/palace/lift.testkit';
 import { PALACE_SLOPE as S, PALACE_SLOPE_OF, PALACE_SLOPE_ON, slopeLimit } from './palaceSlope';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
 
@@ -38,7 +39,7 @@ function stands(hf: Heightfield, x: number, z: number): boolean {
 const built = (seed: number, on: boolean): Level => {
   PALACE_SLOPE_ON.on = on;
   try {
-    return buildJourney(seed);
+    return asBuilt(() => buildJourney(seed)); // (the heights here are the palace's own: that the valley raises it as one piece is `lift.test.ts`)
   } finally {
     PALACE_SLOPE_ON.on = true;
   }
@@ -97,6 +98,8 @@ describe("the strip outside the palace's west walls", () => {
           starts.push({ x, y: hf.height(x, z), z });
           top = Math.max(top, hf.height(x, z));
         }
+      // (345 to 382 on seeds 1 to 12: with none the search below looks at nothing and is green, as it was on the raised valley)
+      if (starts.length < 300) note(`only ${starts.length} places to start from on the hillside: this row has looked at too little`);
       // (1) THE GATES (he comes here with Phase, from the Ronin: with it and without it are both his own kit)
       // WITHOUT THE RETURN ZONES: the model makes no place inside one, so with them in the level every start out here is gone and the search looks at
       // nothing (the test budget coder's find, 2026-12-23: green for nothing since the zones came in with #487). The walls and the ground have to hold alone
@@ -335,6 +338,7 @@ describe("the hillside outside the palace's west walls", () => {
       if (!falls) note('the real player was let fall nowhere: the row has tested nothing');
       if (landed < falls / 2) note(`only ${landed} of ${falls} falls came down on the hillside: the row has tested nothing`);
       console.log(`SLOPE WALLS seed ${seed}: ${grown.join('; ') || 'none changed'}`);
+      if (!falls) note('the real player was let fall nowhere: this row has looked at nothing');
       expect(bad).toEqual([]);
     }, 1_200_000);
 });

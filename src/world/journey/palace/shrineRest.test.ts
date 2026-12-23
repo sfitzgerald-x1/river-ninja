@@ -15,11 +15,13 @@ import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
+import { palaceLift } from './graph';
+import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
 const RUNS = 20, REST = 60;
 const REDS = 513, WHITES = 514, STAIR = 512;
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 type Foe = Actor & { groupId?: number };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
@@ -78,7 +80,7 @@ describe('the Forecourt shrine: 60 s of rest, 20 of 20', () => {
     // he walks in by the west gap past the stair's dead squad and stops at the shrine; for the dead reds, they fall while he rests there
     // (a player who kills them on his feet in the court has his fight at once: the whites rise, as they should)
     'he comes to it and rests': (n, dead) => {
-      const w = dead ? world(cp.pos, facing(n), [REDS, WHITES]) : world({ x: -25, y: 78.2, z: 910.5 }, Math.PI / 2, [REDS, WHITES]);
+      const w = dead ? world(cp.pos, facing(n), [REDS, WHITES]) : world({ x: -25, y: 78.2 + palaceLift(BUILT), z: 910.5 }, Math.PI / 2, [REDS, WHITES]);
       w.wait(phase(n));
       if (dead) w.slay(REDS);
       else expect(driveRoute(w.sim, w.player, [{ x: -25, z: 910.5 }, { x: -20.5, z: 910.3 }, { x: cp.pos.x, z: cp.pos.z }], { legTimeout: 10, arrive: 0.4 }).failure).toBeNull();

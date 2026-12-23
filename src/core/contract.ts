@@ -552,6 +552,11 @@ export interface EnemySpawn {
      *  nearest valid point (inside `leash` when set). Its strikes follow with their ordinary tells. Let go or re-armed after a
      *  respawn, it is absent again. Absent field = visible while it waits, as for any ambush. */
     unseen?: boolean;
+    /** HE GUARDS, HE DOES NOT WATCH. If set, every ambush-marked spawn of this `groupId` must set it. While the group lies
+     *  in wait it notices nobody by itself, however near or loud: only its circle, a hit or its other authored cues wake
+     *  it. For the white who guards the sakura maze's hidden shuriken (the user knows and likes him so). Absent: it looks
+     *  and listens as every waiting white does. */
+    guardOnly?: boolean;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
@@ -609,6 +614,19 @@ export interface EnemySpawn {
      *  `Level.paths` entry with at least 2 points. Pursuit validation reports any violation, and at run time a
      *  violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
     pursuePath?: string | string[];
+    /** THE PURSUIT'S AREA: closed boxes, judged in XZ (their union; Y is ignored). If present, every ambush-marked spawn of the
+     *  `groupId` must set `pursue: true` and name the same boxes; any other use is reported by pursuit validation and ignored.
+     *  It changes a pursuit in these points and in nothing else:
+     *   - it replaces end (c), the 25 m corridor: the pursuit ends when the player's feet have been outside every box for at
+     *     least 3 sim seconds within the trailing 10 s of this pursuit;
+     *   - no member appears, lands or walks outside it;
+     *   - a hit by the player on a waiting member starts the PURSUIT too, not a leashed ambush, if his feet are inside the
+     *     area (for a throw: where it was let go) and the slot is free;
+     *   - a hit by the player from outside the area counts once and wakes nobody: a member that survives it vanishes and stays
+     *     away, untargetable, while he is outside;
+     *   - on every end but his death (e) the living members go home with full health.
+     *  `pursuePath` is still required: it places arrivals ahead of a runner. Absent = the 25 m corridor, exactly as today. */
+    pursueArea?: Box3[];
     /** HUNTER: belongs to the `Level.hunts` entry with this id (see Hunt, MEMBERSHIP). In a valid hunt group `at`,
      *  `radius`, `pursue` and `pursuePath` are ignored: only the hunt's controller springs it. Absent = not a hunter. */
     hunt?: number;
@@ -978,6 +996,13 @@ export interface Crossing {
    *  bottom is at the water's surface and its top at least 8 m above the upper face of both. VALIDATION: ordinary movement
    *  cannot get past it, and a safe return exists on either approach. Absent: the gap alone is the crossing. */
   curtain?: Box3;
+  /** Jumps that make up one bridge in one direction (a pillar between its halves), in travel order: crossings with the same `chain`
+   *  count their falls together, and only the last one's `landing` or `beyond` sets them back to zero. Their hint shows on the
+   *  first one's `near` alone. Absent = a crossing of its own. */
+  chain?: number;
+  /** Falls before the hint's line shows (user: "If the player falls 3 times, add a reminder cue"). With it set there is no ghost.
+   *  Absent = the line at once and the ghost after two falls. */
+  lineAfter?: number;
 }
 
 export interface Checkpoint {
@@ -1439,6 +1464,9 @@ export interface CharacterView {
   /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
    *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
   telegraphCommitted?: boolean;
+  /** Enemies, from the beginning of an attack's warning until its blow (a charge's run too, when `telegraph` is no longer set): he is inside the
+   *  picture, but his warning can't be read from the player's camera, because his chest or head, or his weapon, is covered. The mark hangs at his place. Absent = false. */
+  signHidden?: boolean;
   /** Phase of the current attack, when the producer knows it: renderers time anticipation / follow-through on it. */
   attackPhase?: 'startup' | 'active' | 'recovery';
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
@@ -1890,8 +1918,8 @@ export interface GameEvents {
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
     kind?: HitKind;
-    /** Set when the target takes no more shurikens until the player's SWORD has cut it (the bandit lieutenant's limit), not on an ordinary
-     *  guard's spark: the HUD's one-time hint. */
+    /** Tell the player to use his SWORD (the HUD's one-time hint). Either the target takes no more shurikens until his sword has cut it (the bandit
+     *  lieutenant's limit), or this was the sixth in a row that did nothing to it, whichever rule turned them; never on a single ordinary guard's spark. */
     swordOnly?: true;
     /** How a thrown weapon was turned away at the moment of contact: by his own move ('roll', 'step', 'duck', 'vanish', 'drift', 'parry') or by his guard.
      *  Absent = armour or an edge. The renderer picks the spark by this, never by his pose at the end of the frame. */
@@ -2212,6 +2240,8 @@ export interface GameEvents {
    *    2  the line and the ghost: the power is unlocked and at least two falls are counted, crossed before or not.
    *    1  the line, with his own key for the power: not crossed yet.
    *    0  otherwise.
+   *  With `Crossing.lineAfter` stage 1 shows from that many falls on instead, crossed before or not, and there is never a
+   *  stage 2; a `Crossing.chain` counts its jumps' falls together and shows on its first `near` alone.
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
    *  A FALL is one `playerReturned` ('water' or 'hazard') during a flight that began from `near`, by a jump or by stepping

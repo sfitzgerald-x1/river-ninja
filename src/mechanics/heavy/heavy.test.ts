@@ -281,6 +281,15 @@ describe('the RIPOSTE (HEAVY-GUARD: replaces the anti-spam shove)', () => {
     expect(heavyHits(c.w, c.h)).toHaveLength(1);
   });
 
+  // (at 0.4 s of warning the shove landed on the very step he rolled: nobody that slow could answer it)
+  it('a shove leaves time to answer: a roll begun only 0.4 s after its warning opened gets through', () => {
+    const { w, h } = duel(1.8, true);
+    h.debugStartAttack('shove', w.ctx());
+    let i = 0;
+    w.run(TELL.shove.t + TELL.shove.active + 0.2, () => (i++ === steps(0.4) ? scriptedInput(['forward'], ['dodge']) : undefined));
+    expect(heavyHits(w, h)).toHaveLength(0);
+  });
+
   it('not triggered by a spin that breaks poise, never during a stagger', () => {
     const { w, h } = duel(2.2);
     hitHeavy(w, h, { kind: 'swipe', damage: 10, poise: 8 });

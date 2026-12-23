@@ -7,10 +7,10 @@ import { ThirdPersonCamera } from '../../core/camera';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
-import { at, setupReal, TESTKIT } from './testkit';
+import { at as flat, setupReal, TESTKIT, upOf } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const L = buildJourney(1), GATE = L.barredGates!.find((g) => g.id === 2)!, WHITES = L.spawns.enemies.filter((e) => e.groupId === 502);
+const L = buildJourney(1), UP = upOf(L), at = (x: number, y: number, z: number) => flat(x, y + UP, z), GATE = L.barredGates!.find((g) => g.id === 2)!, WHITES = L.spawns.enemies.filter((e) => e.groupId === 502);
 const DECK = at(-32.75, 70.501, 789.25), usual = TESTKIT.activation;
 afterEach(() => void (TESTKIT.activation = usual));
 
@@ -31,7 +31,7 @@ function stand(how: 'held' | 'free' | 'step' | 'up') {
     w.step(i);
     gates.step();
   };
-  const put = () => (Object.assign(p.pos, DECK), Object.assign(p.vel, at(0, 0, 0)));
+  const put = () => (Object.assign(p.pos, DECK), Object.assign(p.vel, flat(0, 0, 0)));
   step();
   if (how !== 'step') w.phantoms[0].notice(w.ctx(), { ...p.pos }, 'group');
   if (how === 'up') {

@@ -8,6 +8,7 @@ import { PhysicsWorld } from '../../../core/physics';
 import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { PALACE_BY } from './kit';
+import { asBuilt } from './lift.testkit';
 
 const T = { timeout: 1_800_000 };
 const R = 0.35, H = 1.7, LIP = 0.05, MOVED = 0.05;
@@ -15,7 +16,7 @@ const R = 0.35, H = 1.7, LIP = 0.05, MOVED = 0.05;
 describe('no proud lip on the palace’s pieces', () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}`, T, () => {
-      const L = buildJourney(seed), ph = new PhysicsWorld(L);
+      const L = asBuilt(() => buildJourney(seed)), ph = new PhysicsWorld(L);
       const mine = new Set((STRETCH_OF.get(L)!.replaced ?? []).filter((r) => r.kind === 'solid' && r.by === PALACE_BY && !r.removed).map((r) => r.id));
       const bad: string[] = [];
       let tried = 0;

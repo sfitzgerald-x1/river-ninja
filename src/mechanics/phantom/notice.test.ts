@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, BarredGate, EnemySpawn, InputState, Level, Zone } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { boxCenter, box3, distXZ, Rng, wrapAngle, yawOf } from '../../core/math';
+import { boxCenter, box3, distXZ, Rng, wrapAngle, yawOf, type Vec3 } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { assassinationGeometry, canSee, findAssassinationTarget, stealthOf } from '../shared/perception';
 import { NINJA, STEALTH } from '../shared/tuning';
@@ -772,13 +772,18 @@ describe('a white ninja who lies in wait looks and listens', () => {
   // u. Row t's other side (the Mechanics Lead): whoever notices nobody there could be walked up to and killed. A group moved this near to
   //    a shrine or a boss's exit turns this red: then it must stand by there instead (row p), not be blind.
   it('u. on the built journey no waiting white has its post within reach of a shrine\'s or a boss\'s exit\'s ground', () => {
+    // (a hunter is none of them: it notices nobody by itself, its hunt does. A level may have no waiting white at all, as the valley's while its
+    //  hunters are off: so the reckoning is also asked about a post 1 m beyond a shrine's ground, which it must report)
     const l = buildJourney(1), rest = l.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
-    const posts = l.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush && !e.ambush.leash && !e.ambush.unseen).map((e) => ({ id: e.id, beyond: Math.min(...rest.map((c) => distXZ(c.pos, e.pos) - (c.shrine ? PHANTOM_AI.noticeShrine : PHANTOM_AI.noticeBossExit))) }));
-    const nearest = posts.reduce((x, y) => (y.beyond < x.beyond ? y : x));
-    console.log(`[notice] u. ${posts.length} waiting whites, ${rest.length} places to rest or come out; the nearest post, #${nearest.id}, lies ${nearest.beyond.toFixed(1)} m beyond their ground`);
-    expect(posts.length).toBeGreaterThanOrEqual(12);
+    const beyond = (pos: Vec3) => Math.min(...rest.map((c) => distXZ(c.pos, pos) - (c.shrine ? PHANTOM_AI.noticeShrine : PHANTOM_AI.noticeBossExit)));
+    const tooNear = (x: { beyond: number }) => x.beyond < PHANTOM_AI.ambushFound + 0.5;
+    const posts = l.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush && e.ambush.hunt === undefined && !e.ambush.leash && !e.ambush.unseen).map((e) => ({ id: e.id, beyond: beyond(e.pos) }));
+    const nearest = [...posts].sort((x, y) => x.beyond - y.beyond)[0], shrine = rest.find((c) => c.shrine)!;
+    const wrong = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => at(shrine.pos.x + Math.sin((i * Math.PI) / 4) * (PHANTOM_AI.noticeShrine + 1), shrine.pos.y, shrine.pos.z + Math.cos((i * Math.PI) / 4) * (PHANTOM_AI.noticeShrine + 1)));
+    console.log(`[notice] u. ${posts.length} waiting whites, ${rest.length} places to rest or come out${nearest ? `; the nearest post, #${nearest.id}, lies ${nearest.beyond.toFixed(1)} m beyond their ground` : ': NOBODY WAITS ON THIS LEVEL, only the made-up post is measured'}`);
     expect(rest.some((c) => c.shrine) && rest.some((c) => c.bossExit !== undefined)).toBe(true);
-    expect(posts.filter((x) => x.beyond < PHANTOM_AI.ambushFound + 0.5)).toEqual([]);
+    expect(wrong.every((pos) => tooNear({ beyond: beyond(pos) }))).toBe(true);
+    expect(posts.filter(tooNear)).toEqual([]);
   }, T);
 
   // v. A hop out of a run is as loud as the run. Without it he makes no noise but on the one step he lands on: whoever hops past behind it is
@@ -1187,4 +1192,26 @@ describe('a white ninja who lies in wait looks and listens', () => {
     console.log(`[notice] j. ${got.join(' ')}`);
     expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4, 4, 0.5, 15, 25, 1.5, 8, 12]);
   });
+
+  // (the sakura maze's hidden shuriken: the user knows and likes him as he was before #644, and the captain gave him the switch)
+  it('hh. one who only guards (`guardOnly`): no runner or sprinter past him wakes him, on 20 lines all round; his circle does, and a hit', () => {
+    const woken = (gait: Gait, amb: Partial<Amb>) => SEEDS.filter((i) => {
+      const l = seeded(i), w = rig([white(101, 0, 0, amb)]);
+      put(w, l.x, l.z);
+      go(w, gait, l.yaw, 4, () => void heal(w));
+      return cues(w) > 0;
+    }).length;
+    const run = woken('run', { guardOnly: true }), sprint = woken('sprint', { guardOnly: true }), other = woken('run', {});
+    const c = rig([white(101, 0, 0, { guardOnly: true, at: at(0, 0, 12) })]);
+    put(c, 0, 20);
+    go(c, 'run', Math.PI, 1.5);
+    const h = rig([white(101, 0, 0, { guardOnly: true })]);
+    put(h, 0, -8);
+    deliverHit(h.ctx(), h.phantoms[0], makeHit(h.player, h.phantoms[0], { kind: 'shuriken', damage: 6, poiseDamage: 4, heavy: false, knockback: 0 }));
+    h.run(0.5);
+    console.log(`[notice] hh: the guard is woken by ${run} of 20 runners and ${sprint} of 20 sprinters; one without the switch by ${other} of 20 runners; his circle ${cues(c)} cue, a hit: ${h.phantoms[0].aware}`);
+    expect([run, sprint, other]).toEqual([0, 0, 20]);
+    expect(cues(c)).toBe(1);
+    expect(h.phantoms[0].aware).not.toBe('unaware');
+  }, T);
 });

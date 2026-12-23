@@ -43,6 +43,13 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     news: 'The autumn woods across the river have grown thick, and more ninjas wait at the thousand gates.',
     changed: { groups: [234, 236, 237, 238] },
   },
+  {
+    edition: 4,
+    news: 'The forest before the fortress is now a snowy valley, and four guardians hold its gate.',
+    // the four gatekeepers (270), and the old forest's squads that are gone; the palace only stands 12 m higher and keeps its dead
+    // (a run saved at one of the palace's shrines goes on there, past their gate: see `carryOver`)
+    changed: { groups: [260, 261, 262, 263, 270, 301, 302] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
@@ -68,6 +75,8 @@ export function unseenEditions(save: Pick<RunSave, 'edition'> | null, editions: 
  * id used again later can never remove the wrong one. `counted` is kept whole: no kill counts twice.
  * The resume point is chosen as at every load (`resumeAt`): his shrine where it stands today, or what stands for a retired one;
  * where that has no safe place to stand or is past a boss he has not beaten, the latest he reached that has neither fault.
+ * Nothing else puts a run back. A gate that came with a newer edition is no boss: whoever was past it on the old map stays past it,
+ * and it stays shut behind him with its keepers alive (the captain, 2026-12-23, for gate 20 and its four; mapEditionValley.test.ts).
  */
 export function carryOver(save: RunSave, unseen: readonly MapEdition[], level: Pick<Level, 'spawns' | 'checkpoints' | 'retiredShrines'>, route: RouteFacts): RunSave {
   if (!unseen.length) return save;

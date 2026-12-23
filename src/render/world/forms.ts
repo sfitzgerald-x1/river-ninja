@@ -7,6 +7,8 @@ import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/ma
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { crestRock } from './crestRock';
+import { masonry } from './collapsedBridge';
+import { snowCrag } from './snowCrag';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
@@ -28,17 +30,30 @@ export function ghostProp(d:Decor,walls:readonly Solid[],bounds:T.Box3) {
     max.y>Math.max(a.y,d.pos.y+.12)&&min.y<b.y);
 }
 
-/** Keep the collision staircase out of both the wood batch and the baked
- * ground washes. A legacy single-box crossing still uses the ordinary kit. */
-export function gateBridge({paths,solids}: Pick<Level,'paths'|'solids'>) {
-  const deck=paths?.find(p=>p.id==='stream-bridge' && p.surface==='boards' && p.leg===3);
+/** Match proxies in each road's own frame. Earlier fork layouts shared
+ * bridge-rail with the stream. The old unsliced stream keeps its plank kit. */
+export function gateBridge({paths,solids}: Pick<Level,'paths'|'solids'>, id:'stream-bridge'|'fork-footbridge'='stream-bridge') {
+  const deck=paths?.find(p=>p.id===id && p.surface==='boards' && p.leg===3);
   if(!deck || deck.points.length!==2) return;
-  const isSlice=(s:Solid)=>s.leg===3 && s.tag==='bridge-slice';
-  const slice=solids.find(isSlice);
+  const [a,b]=deck.points, span=distXZ(a,b);
+  if(!span) return;
+  const dx=(b.x-a.x)/span, dz=(b.z-a.z)/span, fork=id==='fork-footbridge';
+  const parts=new Set<Solid>();
+  let slice:Solid|undefined, sill=false;
+  for(const s of solids) {
+    const rail=s.tag==='bridge-rail' || (fork && s.tag==='fork-rail');
+    if(s.leg!==3 || (!rail && (fork ? s.tag!=='bridge' : s.tag!=='bridge-slice' && s.tag!=='bridge-sill'))) continue;
+    const {min,max}=s.box;
+    const x=(min.x+max.x-a.x-b.x)/2, z=(min.z+max.z-a.z-b.z)/2;
+    const along=Math.abs(x*dx+z*dz), across=Math.abs(x*dz-z*dx);
+    if(along>span/2+(s.tag==='bridge-sill'?1.1:.2) || across>deck.width/2+.4) continue;
+    if(s.tag==='bridge' && (along>.01 || across>.01 || Math.abs(max.y-a.y)>.01)) continue;
+    if(s.tag==='bridge-sill') sill=true;
+    else if(!rail) slice??=s;
+    parts.add(s);
+  }
   if(!slice) return;
-  const sill=solids.some(s=>s.leg===3 && s.tag==='bridge-sill');
-  return {deck,slice,sill,solids:solids.filter(s=>s.leg!==3 ||
-    (s.tag!=='bridge-slice' && s.tag!=='bridge-rail' && s.tag!=='bridge-sill'))};
+  return {deck,slice,sill,solids:solids.filter(s=>!parts.has(s))};
 }
 
 /** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
@@ -234,7 +249,8 @@ export class Forms extends TollKit {
     if(this.points.length===start || (decor&&!propKind(decor))) return;
     const box=new T.Box3(),p=new T.Vector3();
     for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
-    if(!decor||ghostProp(decor,walls,box)) this.props.push(new Occluder(box,start/3,this.points.length/3));
+    if(!decor||ghostProp(decor,walls,box))
+      this.props.push(new Occluder(box,start/3,this.points.length/3,decor?.kind==='stoneLantern'));
   }
   protected scale = 1;
 
@@ -257,7 +273,7 @@ export class Forms extends TollKit {
       else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
       else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
-        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
+        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),rim ? finish+16*rim.getX(i) : finish);
       // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
       else this.colors.push(red,green,blue,rim ? finish+16*rim.getX(i) : finish);
     }
@@ -557,6 +573,15 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  gorgeStone(s:Solid, direction:-1|0|1) {
+    const {min,max}=s.box;
+    this.origin.set((min.x+max.x)/2,min.y,(min.z+max.z)/2);
+    this.scale=1; this.yaw=0;
+    const g=masonry(s,direction);
+    this.add(g,basalt,0,0,0,1,1,1);
+    g.dispose();
+  }
+
   private readonly loose=new LooseSpans();
   solid(s: Solid, ground?:Heightfield) {
     const start=this.points.length/3;
@@ -675,11 +700,15 @@ export class Forms extends TollKit {
       this.add(g,basalt,0,0,0,1,1,1);g.dispose();
       return;
     }
-    if(s.leg===2 && s.tag==='bridge' && s.material==='wood') {
+    // The bridge at the forest gorge (group 9640) runs along X, even
+    // where only a plank or two survive between the bank and the break.
+    const gorgeSpan=s.leg===4 && s.tag==='bridge-span' && s.group===9640;
+    if((gorgeSpan || s.leg===2 && s.tag==='bridge') && s.material==='wood') {
       // Warm replacement timbers on the brook and court crossings. Sink
       // the pitch bed, but leave each board flush with the walking plane.
-      if(w>d) this.yaw=Math.PI/2;
-      const span=Math.max(w,d),width=Math.min(w,d),n=Math.ceil(span/.35),step=span/n;
+      const alongX=gorgeSpan || w>d;
+      if(alongX) this.yaw=Math.PI/2;
+      const span=alongX?w:d,width=alongX?d:w,n=Math.ceil(span/.35),step=span/n;
       const bed=h-.012;
       this.box(ink,0,bed/2,0,width-.026,bed,span-.018);
       for(let i=0;i<n;i++) {
@@ -717,7 +746,7 @@ export class Forms extends TollKit {
         this.add(g,cut,0,0,0,1,1,1);g.dispose();
       } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
-      if(s.tag==='ledge-cap' && s.slideTop) {
+      if(s.tag==='rock-face-cap' || s.tag==='gorge-cap' || (s.tag==='ledge-cap' && s.slideTop)) {
         const g=crestRock(w,h,d,s.id);
         this.add(g,scarp,0,0,0,1,1,1);g.dispose();return;
       }
@@ -1128,6 +1157,14 @@ export class Forms extends TollKit {
     this.add(g,moss,0,0,0,1,1,1);g.dispose();
   }
 
+  snowOutcrop(group:readonly Solid[]) {
+    this.origin.set(0,0,0); this.scale=1; this.yaw=0;
+    const g=snowCrag(group);
+    // The overhang is tall: use slope-based snow on this crag, not the
+    // boulder cap that whitens the upper third even on sheer sides.
+    this.add(g,forestBank,0,0,0,1,1,1); g.dispose();
+  }
+
   /** Scarp and talus are ink only, never a solid or a second ground. */
   escarpment(face:Scarp,field:Heightfield) {
     this.origin.set(0,0,0); this.scale=1; this.yaw=0;
@@ -1387,7 +1424,17 @@ export class Forms extends TollKit {
     if(d.kind==='campfire' && d.tag==='brazier' && posts.some(({tag,box:{min,max}})=>tag==='brazier' &&
       Math.abs((min.x+max.x)/2-d.pos.x)<.005 && Math.abs((min.z+max.z)/2-d.pos.z)<.005 &&
       d.pos.y>=min.y && d.pos.y<=max.y)) return;
-    if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
+    if (toll && this.tollDecor(d)) return;
+    const start = this.colors.length;
+    if (this.ornament(d)) {
+      // Tag just the glass in a lit forest lantern, not its frame, the blue
+      // Ronin lights or other gold details that share the lamp finish.
+      if (d.kind === 'stoneLantern' && d.tag === 'forest-lantern-lit') {
+        for (let i = start + 3; i < this.colors.length; i += 4)
+          if (this.colors[i] === 5) this.colors[i] = 64; // above the bank-stone range (32–36)
+      }
+      return;
+    }
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
@@ -1481,6 +1528,32 @@ export class Forms extends TollKit {
         if (count > 1) this.box(ink, 0, 17.55, 0, .18, 4.2, .18); break;
       }
       case 'fence': case 'bridge':
+        if(d.kind==='bridge' && d.tag==='broken-bridge-hanging') {
+          // No stub or coping on the landing side. The rock slopes out
+          // slightly below the rim: drape the remnants over the actual cut.
+          const start=this.points.length;
+          for(const [x,length] of [[-1.52,3.82],[-.36,2.43],[1.28,4.8]]) {
+            this.box('#978065',x,-.21-length/2,.12,.054,length,.054);
+            for(let i=0;i<3;i++) {
+              const u=x+(i-1)*.25, h=length*(.41+.17*((i+Math.round(length))%3));
+              this.box(boards[i],u,-.52-h*.5,.07,.224,h,.107,.02*(i-1));
+              this.box('#b08258',u-.064,-.53-h,.075,.069,.35,.069,.04);
+              this.box(ink,u,-.76,.135,.065,.072,.063);
+            }
+          }
+          const dx=Math.sin(d.yaw),dz=Math.cos(d.yaw);
+          if(ground) for(let i=start;i<this.points.length;i+=3) {
+            const px=this.points[i],pz=this.points[i+2],y=this.points[i+1];
+            const depth=(px-d.pos.x)*dx+(pz-d.pos.z)*dz;
+            let lo=0,hi=1.4;
+            for(let j=0;j<7;j++) {
+              const t=(lo+hi)/2;
+              if(ground.height(px+(t-depth)*dx,pz+(t-depth)*dz)>y)lo=t;else hi=t;
+            }
+            this.points[i]+=hi*dx;this.points[i+2]+=hi*dz;
+          }
+          break;
+        }
         for (const x of [-2, 0, 2]) this.box(timber, x, .58, 0, .14, 1.16, .14);
         for (const y of [.4, .91]) this.box(timber, 0, y, 0, 4.3, .12, .14);
         if (d.kind === 'bridge') this.box(timber, 0, 0, .7, 4.5, .2, 1.4);

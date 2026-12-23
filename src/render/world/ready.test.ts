@@ -315,3 +315,42 @@ it.each(['dispose','reinit'])('settles captured readiness on %s without waiting 
   await expect(world.ready).resolves.toBeUndefined();
   await load.late();
 });
+
+it('replaces only the tagged den post, keeping the lens fade and the passage to its east clear',async()=>{
+  const level=makeTestLevel(), scene=new T.Scene();
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>4);
+  level.zones=[];level.forts=[];level.rivers=[];level.paths=[];
+  // Same dimensions and cultivar at both locations. Only the tag distinguishes them.
+  level.decor=[-8,8].map((x,id)=>({id,kind:'maple',tag:id?'den-maple':'',pos:{x,y:4,z:3},scale:3,seed:48,yaw:0}));
+  level.solids=level.decor.map(({id,pos:{x}})=>({id,material:'wood',tag:'trunk',shape:'cylinder',
+    cameraTag:'duel-tree',box:box3(x-1.5,3.4,1.5,x+1.5,16,4.5)}));
+  const original=structuredClone(level.solids);
+  await stubForestAssets();
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  await world.ready;
+  expect(level.solids).toEqual(original);
+  expect(scene.getObjectsByProperty('name','Den maple')).toHaveLength(1);
+  const tree=scene.getObjectByName('Den maple') as T.Mesh;
+  expect((tree.material as T.Material).defines?.INK_TREE_DOOR).toBe(1);
+  expect((scene.getObjectByName('hardwood-near') as T.InstancedMesh).instanceMatrix.count).toBe(1);
+  const p=tree.geometry.attributes.position;
+  let roots=0, fork=0, foot=0, waist=0;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i)-8, z=p.getZ(i)-3, y=p.getY(i)-4, r=Math.hypot(x,z);
+    if(y<2.3 && r>1.501) {
+      expect(y).toBeLessThan(.1);
+      expect(x>1.5 && Math.abs(z)<1.2).toBe(false);
+      if(y>0 && r>2.5) roots++;
+    }
+    if(y>5 && y<12 && r>4) fork++;
+    if(y<.2 && r<1.501) foot=Math.max(foot,r);
+    if(y>1.4 && y<1.8) waist=Math.max(waist,r);
+  }
+  expect(foot).toBeCloseTo(1.5,2);
+  expect(waist).toBeGreaterThan(1.2);
+  expect(foot-waist).toBeGreaterThan(.1);
+  expect(roots).toBeGreaterThan(5);
+  expect(fork).toBeGreaterThan(20);
+  const released=vi.fn(); tree.geometry.addEventListener('dispose',released);
+  world.dispose();expect(released).toHaveBeenCalledOnce();
+});

@@ -37,6 +37,10 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     const hf = new Heightfield(L.terrain);
     const shell = L.solids.filter((s) => TAGS.test(s.tag ?? ''));
     const tag = (t: string) => shell.filter((s) => s.tag === t);
+    // (the curtain's top as it stands on this level: the higher ground raised it with everything else)
+    const wallTop = () => ozDeep(FORTRESS.curtain, L).top;
+    /** a slide-off cap lies over this ground: no place to stand, however level the ground under it */
+    const capped = (x: number, z: number, y: number) => L.solids.some((s) => s.slideTop && x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.min.y <= y && s.box.max.y > y + 0.1);
     // (a wall under a coping — `palace/copings.ts`, and the outer wall's, `fortressCap.ts` — is as high as before: its own box ends 0.3 m lower and the coping carries its top)
     // (only a coping that slides him off: without its flag he could stand on it)
     const caps = new Map([...(COPINGS_OF.get(L) ?? []), ...(FORTRESS_CAPS_OF.get(L) ?? [])].flatMap(([cap, wall]) => {
@@ -91,6 +95,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
         if (z > C.z0 - 0.01 && z < C.z1 + 0.01) continue;
         if (hf.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) continue;
         const h = hf.height(x, z);
+        if (capped(x, z, h)) continue; // (the rock face's crest, under its cap stones)
         if (h > worst) { worst = h; at = `(${x}, ${z})`; }
       }
       console.log(`FORTRESS 2a seed ${seed}: the curtain x ${xw} … ${xe}; the highest standable ground within ${REACH} m ${worst.toFixed(2)} at ${at}: slack ${(C.top - worst - KIT_LIP).toFixed(2)} m`);
@@ -98,9 +103,12 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     });
 
     it(`seed ${seed}: EVERY NEW TOP IS A STANDING PLACE — each below the curtain keeps ≥ 1.5 m of lip slack to every protected top within ${REACH} m; every existing standing top near the curtain and G0 reported`, () => {
-      const prot = shell.filter((s) => topOf(s) >= FORTRESS.curtain.top);
+      const prot = shell.filter((s) => topOf(s) >= wallTop());
+      // (both kinds present, so that a height read wrongly cannot leave this row with nothing to check)
+      expect(prot.length).toBeGreaterThan(0);
+      expect(prot.length).toBeLessThan(shell.length);
       const rows: string[] = [];
-      for (const s of shell.filter((s) => topOf(s) < FORTRESS.curtain.top)) {
+      for (const s of shell.filter((s) => topOf(s) < wallTop())) {
         const near = prot.filter((p) => plan(p.box, s.box) <= REACH);
         if (!near.length) continue;
         const slack = Math.min(...near.map(topOf)) - (topOf(s) + KIT_LIP);
@@ -108,8 +116,8 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
         expect(slack).toBeGreaterThanOrEqual(1.5);
       }
       // (the existing solids within REACH m of the curtain's and G0's tops, as standing places, for the report)
-      const old = L.solids.filter((s) => !shell.includes(s) && above(s) > 0.3 && s.box.max.y < FORTRESS.curtain.top && prot.some((p) => plan(p.box, s.box) <= REACH));
-      const worst = old.sort((a, b) => b.box.max.y - a.box.max.y).slice(0, 4).map((s) => `${s.id} ${s.tag} top ${s.box.max.y.toFixed(2)} (slack ${(FORTRESS.curtain.top - s.box.max.y - KIT_LIP).toFixed(2)})`);
+      const old = L.solids.filter((s) => !shell.includes(s) && above(s) > 0.3 && s.box.max.y < wallTop() && prot.some((p) => plan(p.box, s.box) <= REACH));
+      const worst = old.sort((a, b) => b.box.max.y - a.box.max.y).slice(0, 4).map((s) => `${s.id} ${s.tag} top ${s.box.max.y.toFixed(2)} (slack ${(wallTop() - s.box.max.y - KIT_LIP).toFixed(2)})`);
       console.log(`FORTRESS 2a seed ${seed}: new tops — ${rows.join('; ')}\n  the highest existing tops within ${REACH} m: ${worst.join('; ') || 'none'}`);
     });
 
@@ -143,8 +151,8 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
       // any post top; the highest stood within 6 m of the curtain's line 70.05, 10 m under its lip: no raise.)
       const chimneyExempt = (a: Solid, b: Solid) => {
         const house = a.tag === 'curtain' && /^(farm-thatch|village-roof)$/.test(b.tag ?? '') ? b : b.tag === 'curtain' && /^(farm-thatch|village-roof)$/.test(a.tag ?? '') ? a : null;
-        if (house) return FORTRESS.curtain.top - house.box.max.y - KIT_LIP >= 1.5;
-        if (a.tag === 'barbican-wall' && b.tag === 'barbican-wall' && Math.abs(a.box.min.x - b.box.min.x) < 1e-6) return FORTRESS.curtain.top - a.box.max.y - KIT_LIP >= 1.5;
+        if (house) return wallTop() - house.box.max.y - KIT_LIP >= 1.5;
+        if (a.tag === 'barbican-wall' && b.tag === 'barbican-wall' && Math.abs(a.box.min.x - b.box.min.x) < 1e-6) return wallTop() - a.box.max.y - KIT_LIP >= 1.5;
         return false;
       };
       for (const a of shell) for (const b of L.solids) {

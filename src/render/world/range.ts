@@ -24,7 +24,8 @@ export class ViewPlanes {
 // Ground fog hides distant stands. Above the playable heights a survey
 // camera thins that fog, so its bark and crowns must use the full frustum.
 export const forestReach=448;
-export const surveyView=(eye:Vec3,overview?:boolean)=>overview===true||eye.y>100;
+// Leave headroom for the chase camera over a double jump in the raised palace.
+export const surveyView=(eye:Vec3,overview?:boolean)=>overview===true||eye.y>115;
 
 /** Cells select CPU work only, never GPU batches. Build keys once (including
  * negative world coordinates). Keep four metres of slack around the last

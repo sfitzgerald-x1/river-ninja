@@ -16,8 +16,9 @@ import { arena, archerSpawn, at, flatLevel, solid, type Arena } from './testkit'
 const N = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.JOURNEY_LONG ? 20 : 3;
 const T = { timeout: 1_800_000 };
 const ONE = COMBAT.shurikenDamage;
-const ARCHERS = [124, 125, 2008, 2101, 2209, 3012, 3013, 3014, 113, 114, 115] as const;
 const L = buildJourney(1);
+/** (those of them this journey has: on the valley's map 2209 is gone) */
+const ARCHERS = [124, 125, 2008, 2101, 2209, 3012, 3013, 3014, 113, 114, 115].filter((id) => L.spawns.enemies.some((e) => e.id === id));
 const spawnOf = (id: number) => L.spawns.enemies.find((e) => e.id === id)!;
 const say = (s: string) => console.log(`[hidden] ${s}`);
 /** (without the field `shortBows`: for the control at the King's fort) */
@@ -68,6 +69,8 @@ function places(id: number, n: number, line: boolean, lo: number, hi: number): V
 afterEach(() => STAR_RULE_OFF.clear());
 
 describe('a hidden thrower', () => {
+  it('is played at ten real posts or more', () => expect(ARCHERS.length, `${ARCHERS}`).toBeGreaterThanOrEqual(10));
+
   it('from hiding, no line: a star every 9 s and every 3.2 s for a minute: 16 lost, and she lives; without the rule she dies (the control)', T, () => {
     for (const id of ARCHERS) {
       const all = places(id, N, false, 20, 40);

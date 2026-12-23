@@ -11,6 +11,7 @@ import { airReachContain, lipContain } from '../../airReach';
 import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
+import { asBuilt } from './lift.testkit';
 import { PALACE, PALACE_BY } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 8, 9, 10, 11, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
@@ -29,7 +30,7 @@ const inReach = (d: number, rise: number, phase: boolean) => rise <= MAX_RISE &&
 describe("K9: the seed-3 chain's first link is gone, for good", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L: Level = buildJourney(seed);
+      const L: Level = asBuilt(() => buildJourney(seed));
       const ph = new PhysicsWorld(L);
       const K = PALACE.k9;
       const inR = (r: { x0: number; z0: number; x1: number; z1: number }, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;

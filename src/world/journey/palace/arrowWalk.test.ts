@@ -4,6 +4,7 @@ import type { Level } from '../../../core/contract';
 import { buildJourney } from '../../ascent/journey';
 import { longForm } from '../mode';
 import { ARROW_WALK } from './arrowWalk';
+import { asBuilt } from './lift.testkit';
 import { MAIN_WAY } from './palace';
 import { buried, centreIn, ladder, palaceSolids, slots, waysUp } from './stage.testkit';
 
@@ -13,7 +14,7 @@ const T = { timeout: 3_600_000 };
 describe('the Arrow Walk (I-1 (ii))', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L: Level = buildJourney(seed);
+      const L: Level = asBuilt(() => buildJourney(seed));
       const A = ARROW_WALK;
       const { mine } = palaceSolids(L);
       const court = { x0: A.lane.x0, z0: A.lane.z0, x1: A.lane.x1, z1: A.w3.z1 };

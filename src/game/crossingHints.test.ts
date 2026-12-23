@@ -205,6 +205,156 @@ describe('the hint at a crossing', () => {
   });
 });
 
+describe('a bridge of two jumps with a pillar between its halves (Crossing.chain, lineAfter)', () => {
+  // the near half z ≤ 0, the pillar z 14 … 19, the far half z ≥ 33; 1 and 2 going out, 3 and 4 coming back
+  const HALF = box3(-3, -0.5, -10, 3, 3, 0), PILLAR = box3(-3, -0.5, 14, 3, 3, 19), FAR = box3(-3, -0.5, 33, 3, 3, 43);
+  const jump = (id: number, near: Crossing['near'], landing: Crossing['landing'], z0: number, z1: number, more: Partial<Crossing>): Crossing => ({
+    id, power: 'phase', near, landing, lipY: 0, rise: [{ x: 0, y: 0, z: z0 }, { x: 0, y: 3, z: (z0 + z1) / 2 }], step: { from: { x: 0, y: 3, z: (z0 + z1) / 2 }, to: { x: 0, y: 3, z: z1 } }, ...more,
+  });
+  const OUT = { chain: 1, lineAfter: 3 }, BACK = { chain: 2, lineAfter: 3 };
+  const bridge = [jump(1, HALF, PILLAR, -0.3, 15, OUT), jump(2, PILLAR, FAR, 18.7, 34, OUT), jump(3, FAR, PILLAR, 33.3, 18, BACK), jump(4, PILLAR, HALF, 14.3, -1, BACK)];
+  function two(defs: Crossing[] = bridge) {
+    const bus = new EventBus<GameEvents>();
+    const said: string[] = [];
+    bus.on('hint', (e) => said.push(`${e.id}:${e.stage}${e.lacksPower ? ' lacks' : ''}${e.firstFall ? ' first' : ''}`));
+    const hints = new CrossingHints(defs, bus);
+    const p = { pos: { x: 0, y: 0, z: -5 }, alive: true, grounded: true, swimming: false, power: true };
+    const put = (z: number, grounded = true, y = 0) => {
+      p.pos = { x: 0, y, z };
+      p.grounded = grounded;
+      hints.step({ ...p, pursued: () => false, has: () => p.power });
+    };
+    /** From the ground at `from` into the water before `z`, and set down again at `home`. */
+    const fall = (from: number, z: number, home: number) => {
+      put(from);
+      put(z, false, 2);
+      bus.emit('playerReturned', { pos: { x: 0, y: 0, z: home }, reason: 'water' });
+      put(home, false);
+      put(home);
+    };
+    const go = (from: number, to: number) => (put(from), put((from + to) / 2, false, 3), put(to));
+    /** Falls at the first or the second jump, starting from the near half (out) or from the far one. */
+    const out = { first: () => fall(-1, 7, -2), second: () => (go(-1, 16), fall(18, 25, -2)) };
+    const home = { first: () => fall(34, 25, 35), second: () => (go(34, 17), fall(15, 7, 35)) };
+    /** What shows after it, standing on that half: the last word on the crossing `id`, 0 when nothing was said. */
+    const shows = (id: number) => Number(said.filter((q) => q.startsWith(`${id}:`)).pop()?.[2] ?? 0);
+    return { bus, hints, p, put, fall, go, out, home, shows, take: () => said.splice(0) };
+  }
+
+  it('nothing before the third fall; three at the second jump alone bring the line, on the half he starts from, and never a ghost', () => {
+    const r = two();
+    r.put(-5);
+    expect(r.take()).toEqual([]);
+    r.out.second();
+    r.out.second();
+    expect(r.take()).toEqual(['1:0 first']);
+    r.out.second();
+    expect(r.take()).toEqual(['1:1']);
+    r.go(-1, 16); // (on the pillar: no line there)
+    expect(r.take()).toEqual(['1:0']);
+    r.fall(18, 25, -2);
+    r.out.first();
+    r.out.first();
+    expect(r.take().filter((q) => q.includes(':2'))).toEqual([]);
+  });
+
+  it('one fall at the first jump and two at the second are three', () => {
+    const r = two();
+    r.out.first();
+    r.out.second();
+    expect(r.shows(1)).toBe(0);
+    r.out.second();
+    expect(r.shows(1)).toBe(1);
+  });
+
+  it('reaching the pillar resets nothing, its edge included; reaching the far half does', () => {
+    const r = two();
+    r.out.first();
+    r.out.first();
+    r.go(-1, 13.7); // he comes down with his middle still short of the pillar
+    r.put(16);
+    r.fall(18, 25, -2);
+    expect(r.shows(1)).toBe(1);
+    r.go(-1, 16);
+    r.go(18, 35);
+    r.take();
+    r.go(34, 17); // back again, without a fall
+    r.go(15, -5);
+    expect([r.shows(1), r.shows(3)]).toEqual([0, 0]);
+    r.out.second();
+    r.out.first();
+    expect(r.shows(1)).toBe(0);
+    r.out.second();
+    expect(r.shows(1)).toBe(1);
+  });
+
+  it('each direction on its own: a fall from the pillar counts for the way he came', () => {
+    const r = two();
+    r.out.second();
+    r.out.second();
+    r.go(-1, 16);
+    r.go(18, 35);
+    expect(r.take()).toEqual(['1:0 first']);
+    r.home.second(); // the first of the way back, not the third
+    r.home.first();
+    expect(r.take()).toEqual([]);
+    r.home.second();
+    expect(r.take()).toEqual(['3:1']);
+    r.go(34, 17);
+    r.go(15, -5);
+    expect(r.take()).toEqual(['3:0']); // and none of them counts for the way out
+    r.out.first();
+    r.out.first();
+    expect(r.shows(1)).toBe(0);
+    r.out.first();
+    expect(r.shows(1)).toBe(1);
+  });
+
+  it('set down on the pillar without having come over a jump, he is on neither way: a fall from it counts for none', () => {
+    const r = two();
+    for (let i = 0; i < 4; i++) r.fall(16, 25, 16);
+    r.put(-5);
+    r.put(35);
+    expect(r.take()).toEqual([]);
+  });
+
+  it('a death keeps the count and ends the way; without the power the line says so', () => {
+    const r = two();
+    r.out.second();
+    r.out.second();
+    r.go(-1, 16);
+    r.p.alive = false;
+    r.put(16);
+    r.p.alive = true;
+    r.p.power = false;
+    r.take();
+    r.out.first();
+    expect(r.take()).toEqual(['1:1 lacks']);
+  });
+
+  it('a crossing without the two fields hears nothing of a bridge beside it: word for word what it says alone', () => {
+    const play = (defs: Crossing[]) => {
+      const r = two(defs);
+      const alone = { near: -5, over: 7 };
+      const walk = () => {
+        r.put(alone.near);
+        for (let i = 0; i < 2; i++) r.fall(-1, alone.over, -2);
+        r.go(-1, 16);
+        r.fall(-1, alone.over, -2);
+        r.fall(-1, alone.over, -2);
+      };
+      walk();
+      r.put(200);
+      return r.take().filter((q) => q.startsWith('9:'));
+    };
+    const own = jump(9, HALF, PILLAR, -0.3, 15, {});
+    const alone = play([own]);
+    expect(alone).toEqual(['9:1', '9:0', '9:0 first', '9:1', '9:0', '9:2', '9:0', '9:2', '9:0']);
+    // (`firstFall` is one notice a run, on the first crossing in the list that saw the fall)
+    expect(play([own, ...bridge])).toEqual(alone);
+  });
+});
+
 describe('with the real player and real water', () => {
   it('two runs off the edge: the water returns him, the line comes back, then the ghost; the power’s owner lands and is done', () => {
     // near ground z ≤ 0, a 14 m gap of boundary water, the far ground from z 14

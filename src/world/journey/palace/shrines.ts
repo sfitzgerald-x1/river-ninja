@@ -81,7 +81,7 @@ export function placeShrines(level: Level): void {
     const yaw = r3(yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z }));
     const lx = r3(s.x + s.lantern[0]), lz = r3(s.z + s.lantern[1]);
     b.addDecor({ kind: 'stoneLantern', tag: 'resume-shrine', pos: { x: lx, y: ground(lx, lz, y), z: lz }, yaw, scale: 1, seed: s.id });
-    return { id: s.id, leg: 4, shrine: true, name: s.name, yaw, pos: { x: s.x, y: ground(s.x, s.z, y), z: s.z }, ...(s.zones.length ? { activateZones: s.zones } : {}) };
+    return { id: s.id, leg: 4, shrine: true, name: s.name, yaw, pos: { x: s.x, y: ground(s.x, s.z, y), z: s.z }, ...(s.zones.length ? { activateZones: structuredClone(s.zones) } : {}) }; // (a copy: what is done to a finished level, the valley's lift, must not reach the constants)
   });
   // (before the Temple walk shrine, the last on the level; were it ever gone, at the end)
   const temple = level.checkpoints.findIndex((c) => c.shrine && c.name === 'Temple walk shrine');

@@ -10,6 +10,7 @@ import type {
 import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
+import { forestScarf } from '../ink/forest';
 import { Brush, model, type Costume } from './model';
 import { butcher } from './brute';
 import { Pelt } from './pelt';
@@ -23,6 +24,7 @@ import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
+import { FootPlants, type SnowContact } from './snowContacts';
 import { WandererLight } from './wandererLight';
 import { spectralPaint, vapor } from './paperVow';
 
@@ -77,6 +79,7 @@ class ActorInk {
   rig: Rig;
   readonly weapon?: WeaponTip;
   readonly cleavers?: CleaverTips;
+  plants?: FootPlants;
   empressCut?: number;
   readonly scarf?: Scarf;
   private readonly traces?: Traces;
@@ -137,8 +140,8 @@ class ActorInk {
     if (this.bodyLine) this.bodyLine.visible = detail > 0;
     return this.distant ? 4 : d2 > 35 * 35 ? 2 : 1;
   }
-  // Only quiet, grounded poses are eligible. Forget eligibility while a
-  // cue is active so its last frame can't linger when the cue clears.
+  // Only quiet, grounded poses are eligible for holds. Return true only
+  // for a fresh, foot-bearing pose: held or floating rigs must not stamp.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
     const wisp = this.rig.wisp;
@@ -242,6 +245,7 @@ class ActorInk {
     // slow frame leaves enough debt to defeat the next four-frame cadence.
     if (this.distant && quiet) this.clothDebt = Math.min(this.clothDebt, FIXED_DT);
     this.update(v, elapsed, time, clothDt);
+    return true;
   }
   constructor(
     readonly kind: CharacterKind,
@@ -582,6 +586,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private actors = new Map<number, ActorInk>();
   private readonly weaponTips = new Map<number, WeaponTip>();
   private readonly cleaverTips = new Map<number, CleaverTips>();
+  private readonly snowContacts = new Map<number, readonly SnowContact[]>();
   private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
   // Avoid rebuilding a Set (and destructuring a Map entry per enemy)
@@ -691,9 +696,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
     }
   }
   init(scene: T.Scene) {
+    this.publishScarf();
     this.scene = scene;
     scene.userData.weaponTips = this.weaponTips;
     scene.userData.cleaverTips = this.cleaverTips;
+    scene.userData.snowContacts = this.snowContacts;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
@@ -725,7 +732,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
     // Unbeaten groups can be replaced between syncs with the same spawn IDs.
     this.offRespawn = events.on('playerRespawn', () => {
       this.cleaverTips.clear();
+      this.snowContacts.clear();
       for (const [id, actor] of this.actors) {
+        actor.plants?.reset();
         if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
         actor.dispose();
         this.actors.delete(id);
@@ -772,6 +781,15 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private clearBlade() {
     if (this.scene?.userData.masterBlade === this.masterBlade) this.scene.userData.masterBlade = undefined;
   }
+  // World reads after sync. Borrow the live chain; only change the binding
+  // when the displayed scarf changes (including the blank beat of a Step).
+  private publishedScarf?: Scarf;
+  private publishScarf(scarf?: Scarf) {
+    if (scarf === this.publishedScarf) return;
+    if (scarf) forestScarf.set(this.scene, { points: scarf.points, halfWidth: scarf.mesh.material.uniforms.width.value });
+    else if (forestScarf.get(this.scene)?.points === this.publishedScarf?.points) forestScarf.delete(this.scene);
+    this.publishedScarf = scarf;
+  }
   private offSorcererReset?: () => void;
   private readonly palms = new Map<number, T.Vector3>();
   private readonly sorcererTips = new Map<number, T.Vector3>();
@@ -781,11 +799,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.palms.clear();
     this.sorcererTips.clear();
     this.cleaverTips.clear();
+    this.snowContacts.clear();
     this.clearBlade();
     if (!this.library) return;
     this.stamp++;
     if (dt > 0) this.lodFrame++;
     let player: CharacterView | undefined;
+    let scarf: Scarf | undefined;
     for (let i = 0; i < views.length; i++) {
       if (views[i].kind === 'player') {
         player = views[i];
@@ -831,7 +851,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.groundSampler = this.sample;
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
-      actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      const posed = actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
       if (actor.rig.sorcerer) {
         const data = this.scene.userData;
         data.sorcererPalette = 'ochre';
@@ -846,6 +866,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
         }
         continue;
       }
+      if (dt > 0) {
+        if (!actor.root.visible) actor.plants?.reset();
+        else if (posed) (actor.plants ??= new FootPlants()).sample(v, time, actor.root, actor.rig, this.snowContacts);
+      }
+      if (v === player && actor.scarf?.mesh.visible) scarf = actor.scarf;
       if (v.boss === 'shogun' && actor.root.visible) {
         const { quaternion, position } = actor.root;
         const { sword, offhand } = actor.rig.parts;
@@ -881,6 +906,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
           (v.anim === 'rush' || (v.anim === 'windup' && v.telegraph === 'rush')) &&
           actor.cleavers.sample(actor, time)) this.cleaverTips.set(v.id, actor.cleavers);
     }
+    this.publishScarf(scarf);
     if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
   syncProjectiles(ps: readonly ProjectileView[], _dt: number, time: number) {
@@ -942,6 +968,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
   }
   dispose() {
+    this.publishScarf();
     this.clearBlade();
     this.offFire?.();
     this.offStep?.();
@@ -956,6 +983,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
       delete this.scene.userData.sorcererPalette;
     }
     this.offRespawn?.();
+    this.snowContacts.clear();
+    if (this.scene?.userData.snowContacts === this.snowContacts) delete this.scene.userData.snowContacts;
     this.cleaverTips.clear();
     if (this.scene?.userData.cleaverTips === this.cleaverTips) delete this.scene.userData.cleaverTips;
     this.weaponTips.clear();

@@ -14,7 +14,7 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
-import { fortGraph } from './graph';
+import { fortGraph, palaceLift } from './graph';
 import { PALACE_BY } from './kit';
 import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
 import { PALACE_SHRINES, placeShrines } from './shrines';
@@ -23,6 +23,8 @@ import { WEST } from './westWing';
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
 const NEW = PALACE_SHRINES.map((s) => s.name);
+/** the shrine before the palace's: the new valley's stables have taken the village's place, and its shrine their name (`stables.ts`) */
+const village = (L: Level): string => L.checkpoints.find((c) => c.shrine && /^(Village|Stables) shrine$/.test(c.name ?? ''))!.name!;
 
 /** the palace's garrison as the level has it: groups 500 and up, the re-posted landing blade among them */
 const postsOf = (L: Level) => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId < 600);
@@ -40,11 +42,11 @@ function journey(seed: number): Level {
 }
 const at = (L: Level, name: string): Checkpoint => L.checkpoints.find((c) => c.shrine && c.name === name)!;
 
-/** the real player along `route`, the game's tracker stepped each fixed step; the shrines armed, in order, with where */
+/** the real player along `route`, the game's tracker stepped each fixed step; the shrines armed, in order, with where (`y0`: as the palace is built) */
 function walk(L: Level, route: [number, number][], y0?: number): { failure: string | null; armed: { name: string; x: number; z: number }[] } {
   const sim = new Sim(L);
   const [x0, z0] = route[0];
-  const p = createPlayer({ spawn: { x: x0, y: sim.physics.groundHeight(x0, z0, y0 ?? sim.physics.terrainHeight(x0, z0) + 1).y, z: z0 }, yaw: 0 });
+  const p = createPlayer({ spawn: { x: x0, y: sim.physics.groundHeight(x0, z0, y0 === undefined ? sim.physics.terrainHeight(x0, z0) + 1 : y0 + palaceLift(L)).y, z: z0 }, yaw: 0 });
   sim.add(p);
   const tracker = new ShrineTracker(shrinesOf(L), sim.physics);
   const armed: { name: string; x: number; z: number }[] = [];
@@ -70,11 +72,12 @@ describe("the palace's shrines", () => {
       const L = journey(seed);
       // (the exits, `Checkpoint.bossExit`, have fixed ids of their own: journey/bossExits.ts)
       const built = L.checkpoints.filter((c) => c.bossExit === undefined && !NEW.includes(c.name ?? ''));
-      expect(built.map((c) => c.id)).toEqual(built.map((_, i) => i + 1));
-      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [3, 'Fort shrine'], [8, 'Hamlet shrine'], [10, 'Spur shrine'], [13, 'Waystation shrine'], [15, 'Gorge shrine'], [18, 'Village shrine'], [21, 'Temple walk shrine']]);
+      // (13 was the Waystation shrine's: it is gone, its number unused)
+      expect(built.map((c) => c.id)).toEqual(built.map((_, i) => (i + 1 < 13 ? i + 1 : i + 2)));
+      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [3, 'Fort shrine'], [8, 'Hamlet shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [18, village(L)], [21, 'Temple walk shrine']]);
       expect(NEW.map((n) => at(L, n).id)).toEqual([22, 23, 24, 25]);
-      expect(shrinesOf(L).slice(-6).map((c) => c.name)).toEqual(['Village shrine', ...NEW, 'Temple walk shrine']);
-      NEW.forEach((n, i) => expect(previousShrinePos(L, at(L, n).id)).toEqual(at(L, i ? NEW[i - 1] : 'Village shrine').pos));
+      expect(shrinesOf(L).slice(-6).map((c) => c.name)).toEqual([village(L), ...NEW, 'Temple walk shrine']);
+      NEW.forEach((n, i) => expect(previousShrinePos(L, at(L, n).id)).toEqual(at(L, i ? NEW[i - 1] : village(L)).pos));
       const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'checkpoint' && r.by === PALACE_BY);
       expect(rec.map((r) => [r.id, r.added])).toEqual([22, 23, 24, 25].map((id) => [id, true]));
       const n = [L.checkpoints.length, L.decor.length];
@@ -278,8 +281,8 @@ describe("the palace's shrines", () => {
       console.log(`PALACE SHRINES seed ${seed} the Forecourt shrine's far sides: ${fc.map((p) => `${p.dist.toFixed(3)} m, ${p.dy.toFixed(1)} m, ${p.area.toFixed(0)} m2 at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}) by ${p.by}`).join('; ')}`);
       expect(fc.filter((p) => p.counts)).toEqual([]);
       const nearest = (ok: (p: { x: number; y: number; z: number }) => boolean) => Math.min(...fc.filter((p) => ok(p.at)).map((p) => p.dist));
-      expect(nearest((p) => p.x < -22 && Math.abs(p.y - WEST.terrace) < 0.5), "the stairwell's floor").toBeCloseTo(5.052, 2);
-      expect(nearest((p) => p.z < 906 && p.y < 70), "the garden's floor").toBeCloseTo(5.05, 2);
+      expect(nearest((p) => p.x < -22 && Math.abs(p.y - WEST.terrace - palaceLift(L)) < 0.5), "the stairwell's floor").toBeCloseTo(5.052, 2);
+      expect(nearest((p) => p.z < 906 && p.y < 70 + palaceLift(L)), "the garden's floor").toBeCloseTo(5.05, 2);
       // every standing place in S4's stairwell, its floor, flights and landings (more than he can reach)
       const c = at(L, 'Forecourt shrine'), S = WEST.s4, old = { pos: { x: -20, y: c.pos.y, z: 909.75 } };
       let cells = 0, byDistance = 0;
@@ -305,13 +308,14 @@ describe("the palace's shrines", () => {
       // which comes into it from his court. (They are this 25 cm grid's share of one small area: the arena audit's 5 cm grid finds 300
       // places in it, all at 78.1, x -22.25 … -21.55, z 909.40 … 910.95: the landing's end and the gap itself. The one-jump climb onto
       // the landing past the flights is closed by the stair's partition; nothing here rests on that.)
-      expect(took).toEqual(['(-22.1, 78.1, 909.35)', '(-22.1, 78.1, 909.6)', '(-22.1, 78.1, 909.85)']);
+      const y78 = 78.1 + palaceLift(L);
+      expect(took).toEqual([909.35, 909.6, 909.85].map((z) => `(-22.1, ${y78.toFixed(1)}, ${z})`));
       for (const z of [909.35, 909.6, 909.85]) {
-        const p = { x: -22.1, y: 78.1, z };
+        const p = { x: -22.1, y: y78, z };
         expect(shrineInReach(p, c, ph), `(${p.x}, ${z}) in a clear line`).toBe(true);
         for (let t = 0; t <= 1; t += 0.05) {
           const x = p.x + (c.pos.x - p.x) * t, zz = z + (c.pos.z - z) * t;
-          expect(Math.abs(ph.groundHeight(x, zz, 79).y - c.pos.y), `level ground at (${x.toFixed(2)}, ${zz.toFixed(2)})`).toBeLessThan(0.15);
+          expect(Math.abs(ph.groundHeight(x, zz, 79 + palaceLift(L)).y - c.pos.y), `level ground at (${x.toFixed(2)}, ${zz.toFixed(2)})`).toBeLessThan(0.15);
         }
       }
       expect(byDistance, 'the old spot was taken from the bottom').toBeGreaterThan(0);

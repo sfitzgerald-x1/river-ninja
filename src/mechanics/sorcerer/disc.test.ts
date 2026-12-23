@@ -1,6 +1,6 @@
 // WHERE HIS THROWN FIRE WILL BURN IS SHOWN AS IT LEAVES HIM (groundTell 'fireDisc'). The user: a small flame means it will burn
 // right there, no flame means it is safe. One `it` for each rule, with its figures printed. REAL player and REAL combat kit.
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { Action, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -10,6 +10,11 @@ import { makeHit } from '../shared/damage';
 import { chestOf } from '../shared/targeting';
 import { CLOSE, SORCERER, type Fire } from './spells';
 import { arena, at, flat, solid, spawn, type Arena, type Logged } from './testkit';
+
+// (this file is about the bolts: they are cast at one who stands as well. The ring he gets in a duel has ring.test.ts)
+const inDuel = SORCERER.ringFor as { on: boolean };
+beforeAll(() => void (inDuel.on = false));
+afterAll(() => void (inDuel.on = true));
 
 vi.setConfig({ testTimeout: 600_000 });
 const HIM = 301;

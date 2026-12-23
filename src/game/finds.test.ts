@@ -11,7 +11,7 @@ import { terrainFromFn } from '../core/terrain';
 import { buildJourney } from '../world';
 import type { Player } from '../mechanics/player';
 import { COMBAT } from '../mechanics/shared/tuning';
-import { Finds, JOURNEY_SECRETS, OLD_RUN_SHURIKENS, findProblems } from './finds';
+import { FIND_BELOW, Finds, JOURNEY_SECRETS, OLD_RUN_SHURIKENS, findProblems } from './finds';
 import { MAP_EDITIONS, carryOver } from './mapEdition';
 import { PICKUP_HEIGHT, PICKUP_RADIUS, Pickups } from './pickups';
 import { components } from './registry';
@@ -127,9 +127,9 @@ describe('taking a find', () => {
     };
     none(v(0, 0, 5), false);
     none(v(0, 0, 5 + PICKUP_HEIGHT + 0.1));
-    none(v(0, 0, 5 - PICKUP_HEIGHT - 0.1));
+    none(v(0, 0, 5 - FIND_BELOW - 0.1)); // (from below only half as far as a pip: he comes up to it)
     none(v(PICKUP_RADIUS + 0.1, 0, 5));
-    for (const dy of [PICKUP_HEIGHT - 0.1, 0.1 - PICKUP_HEIGHT]) expect(touch(list, v(0, 0, 5 + dy)).any).toBe(true);
+    for (const dy of [PICKUP_HEIGHT - 0.1, 0.1 - FIND_BELOW]) expect(touch(list, v(0, 0, 5 + dy)).any).toBe(true);
   });
 
   it('two in one step: each counts, each with its own events', () => {
@@ -202,10 +202,16 @@ describe('never through a wall or a floor', () => {
     expect([takes(v(0.5, 0, 1.24)), takes(v(0, 0, 1.24)), takes(v(0.6, 0), CROUCH_HEIGHT)]).toEqual([false, false, true]);
   });
 
-  it('on a stone: his from the ground beside it, also where only his head is over it', () => {
+  it('on a stone: his from the ground beside it, up to 1 m', () => {
     const stone = (top: number) => box3(-0.2, 0, -0.2, 0.2, top, 0.2);
     expect(takes(stone(0.4), v(0, 0, 0.4), v(0.6, 0))).toBe(true);
-    expect(takes(stone(1.5), v(0, 0, 1.5), v(0.6, 0))).toBe(true);
+    expect(takes(stone(0.95), v(0, 0, 0.95), v(0.6, 0))).toBe(true);
+    expect(takes(stone(1.5), v(0, 0, 1.5), v(0.6, 0))).toBe(false); // (over 1 m: he has to get up to it, FIND_BELOW)
+  });
+
+  it('behind a low wall that only his head sees over: his; behind a higher one: nothing', () => {
+    const wall = (top: number) => box3(0.25, 0, -3, 0.35, top, 3);
+    expect([takes(wall(0.75), HOME, v(0.6, 0)), takes(wall(1.2), HOME, v(0.6, 0))]).toEqual([true, false]);
   });
 
   it('a shut barred gate between them: nothing; once it is open: his', () => {
@@ -281,6 +287,34 @@ describe('it is his for the rest of the run', () => {
       expect(p.hand()).toEqual([3 + id, 3 + id]);
     }
     expect(JSON.parse(p.disk()!)).toMatchObject({ finds: [1, 2, 3, 4], startShurikens: 3 });
+  });
+
+  it('the valleys bring the four in any order: whoever began with 5 ends at 7, never above; with 3 he gets there with the last (the captain)', () => {
+    const orders = (left: number[]): number[][] => (left.length ? left.flatMap((id) => orders(left.filter((o) => o !== id)).map((rest) => [id, ...rest])) : [[]]);
+    for (const [start, hands] of [[5, [5, 6, 7, 7, 7]], [3, [3, 4, 5, 6, 7]], [undefined, [5, 6, 7, 7, 7]]] as const)
+      for (const order of orders([1, 2, 3, 4])) {
+        // (each valley a new map: the run is saved on the one before and loaded on this one, which hides one more)
+        const seen: number[] = [Finds.of({}, { startShurikens: start }, 1).max];
+        for (let n = 1; n <= 4; n++) {
+          const id = order[n - 1], on = Finds.of(makeLevel([find(id, PLACES[id])]), { startShurikens: start, finds: order.slice(0, n - 1) }, n);
+          on.step(stand(PLACES[id]), FREE, quiet);
+          seen.push(on.max);
+        }
+        expect(seen, `began with ${start ?? 'an old save'}, in the order ${order}`).toEqual(hands);
+      }
+  });
+
+  it('the day a new run begins with fewer, one that goes on keeps what it has; an old save too (the captain)', () => {
+    const began = page();
+    began.go(PLACES[2]);
+    const has = began.hand(), disk = began.disk(), today = COMBAT as { shurikenMax: number }, was = today.shurikenMax;
+    try {
+      today.shurikenMax = 3;
+      expect([has, page(disk).hand()]).toEqual([[was + 1, was + 1], [was + 1, was + 1]]);
+      expect([page(save()).hand(), page(save({ finds: [1] })).hand()], 'an old save').toEqual([[OLD_RUN_SHURIKENS, OLD_RUN_SHURIKENS], [OLD_RUN_SHURIKENS + 1, OLD_RUN_SHURIKENS + 1]]);
+    } finally {
+      today.shurikenMax = was;
+    }
   });
 
   it('a new run: no finds, everything in its place, and it writes down what it began with', () => {
@@ -362,14 +396,15 @@ describe('the level check', () => {
 });
 
 describe('the pause menu\u2019s count', () => {
-  it('what he has found of the finished journey\u2019s, also where the level does not hold them all yet; nothing where it hides none', () => {
+  it('what he has found of those this map hides; nothing where it hides none', () => {
     const f = Finds.of(makeLevel([find(1, PLACES[1]), find(2, PLACES[2])]), null, 2);
     const before = f.secrets();
-    expect(before).toEqual([{ kind: 'shuriken', found: 0, total: 4 }]);
+    expect(before).toEqual([{ kind: 'shuriken', found: 0, total: 2 }]);
     f.step(stand(HOME), FREE, quiet);
     expect(f.secrets()).toBe(before);
     f.step(stand(PLACES[1]), FREE, quiet);
-    expect(f.secrets()).toEqual([{ kind: 'shuriken', found: 1, total: 4 }]);
+    expect(f.secrets()).toEqual([{ kind: 'shuriken', found: 1, total: 2 }]);
+    expect(Finds.of(makeLevel([find(1, PLACES[1])]), null, 1).secrets(), 'the first valley with one').toEqual([{ kind: 'shuriken', found: 0, total: 1 }]);
     expect(Finds.of(makeLevel([]), null, 0).secrets()).toEqual([]);
   });
 
@@ -386,9 +421,9 @@ describe('the pause menu\u2019s count', () => {
     expect(Finds.of(makeLevel([]), null, 0).secrets(2)).toEqual([row('wellspring', 2)]);
   });
 
-  it('kept by the save, also for one this map no longer has; an old run counts its finds and not its shurikens; never more than the total', () => {
+  it('kept by the save; one from another map is not counted as one of this map\u2019s; an old run counts its finds and not its shurikens', () => {
     const count = (taken: number[]) => Finds.of(makeLevel(), { finds: taken }, 4).secrets()[0].found; // (no `startShurikens`: an old run)
-    expect([count([]), count([2]), count([2, 99]), count([1, 2, 3, 4, 99])]).toEqual([0, 1, 2, 4]);
+    expect([count([]), count([2]), count([2, 99]), count([1, 2, 3, 4, 99])]).toEqual([0, 1, 1, 4]);
   });
 
   it('all four taken: 4 of 4, and still after a reload; a level that hides none has no row, also with finds in the save', () => {

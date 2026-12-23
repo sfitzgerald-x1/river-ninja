@@ -12,6 +12,7 @@ import { PhysicsWorld } from '../../../core/physics';
 import { buildJourney } from '../../ascent/journey';
 import { pagodaRoofs, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 import { BARRIER_TAGS } from './stage.testkit';
 
@@ -22,11 +23,11 @@ const pagoda = (L: Level): Solid[] => L.solids.filter((s) => s.tag === 'pagoda')
 describe("the pagoda: main's, its roofs above the ring slide-off", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L = buildJourney(seed);
+      const L = asBuilt(() => buildJourney(seed));
       const was = PALACE_STAGES.pagoda;
       PALACE_STAGES.pagoda = false;
       let O: Level;
-      try { O = buildJourney(seed); } finally { PALACE_STAGES.pagoda = was; }
+      try { O = asBuilt(() => buildJourney(seed)); } finally { PALACE_STAGES.pagoda = was; }
       // main's records: the same pieces and boxes, the flag the only change, on exactly roofs 2–5 and the finial
       const P = pagoda(L), Q = pagoda(O);
       expect(P.map((s) => [s.id, s.tag, s.material, s.box])).toEqual(Q.map((s) => [s.id, s.tag, s.material, s.box]));

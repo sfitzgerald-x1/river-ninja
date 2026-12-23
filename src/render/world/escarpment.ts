@@ -4,18 +4,21 @@ import { Rng, type Vec3 } from '../../core/math';
 import { riverSample } from '../../core/physics';
 import type { Heightfield } from '../../core/terrain';
 import type { WalkingPaths } from './paths';
+import { forestCliff, forestStep } from './forestCliff';
 
 export interface Scarp extends Vec3 {
   // Origin is the foot. Local +Z points out into the valley.
   nx:number; nz:number; rise:number; seed:number;
 }
 
-/** Only authored arena exits. Wash both sides of a turn, but place at
+/** Authored arena exits and the hunters’ valley. Wash both sides of a turn, but place at
  * most one cluster per lip, on the steeper of its tagged faces. */
 export function escarpments(level:Level, paths:WalkingPaths) {
   const {cols,originX,originZ,cellSize:c,heights:h,arenaEdges}=level.terrain;
-  const faces:Scarp[]=[],falls=level.falls;
-  if(!arenaEdges?.length || !falls?.length) return {faces};
+  const faces:Scarp[]=[],falls=level.falls??[];
+  const step=forestStep(level), gorge=step?.gorge??[];
+  const forest=step?forestCliff(level,step):[];
+  if((!arenaEdges?.length || !falls.length) && !forest.length && !gorge.length) return {faces};
   const mask=new Uint8Array(h.length);
   const openings=level.solids.filter(s=>s.climbable || s.tag?.startsWith('gate') ||
     s.tag==='stairs' || s.tag==='seal' || s.tag==='runnable').map(s=>s.box);
@@ -26,8 +29,9 @@ export function escarpments(level:Level, paths:WalkingPaths) {
   }
   const threshold=Math.max(3,c*Math.tan(70*Math.PI/180));
   const steps=new Map<number,number>();
-  for(let k=0;k<arenaEdges.length;k+=2) {
-    const i=arenaEdges[k],low=arenaEdges[k+1];
+  const edges=arenaEdges??[];
+  for(let k=0;k<edges.length;k+=2) {
+    const i=edges[k],low=edges[k+1];
     if(h[i]-h[low]<threshold) continue;
     const x=originX+(low%cols)*c,z=originZ+Math.floor(low/cols)*c;
     // Stay on the waterfall tiers, not their continuation up the mountains.
@@ -36,6 +40,31 @@ export function escarpments(level:Level, paths:WalkingPaths) {
     // The wash spans the whole face, including the gaps between stones.
     mask[i]=mask[low]=255;
     if(h[low]<h[steps.get(i)??i]) steps.set(i,low);
+  }
+  // The cutting rises well above the waterfall and bends away from its
+  // level. Keep both faces on the same wash, including gaps in the talus.
+  for(let k=0;k<forest.length;k+=2) {
+    const i=forest[k],low=forest[k+1];
+    mask[i]=mask[low]=255;
+    if(h[low]<h[steps.get(i)??i]) steps.set(i,low);
+  }
+  // Draw the gorge on the cut itself, including the transverse faces at
+  // each offset in the rim. Never stamp projecting rock on the run-ups.
+  const ridge=level.solids.filter(s=>s.tag==='rock-face-cap'||s.tag==='gorge-cap').map(s=>s.box);
+  // Sloped shoulders extend 5 m from each crest. Don't paint over the
+  // flatter snow in the yard, the landing or the two run-ups.
+  for(const boxes of [gorge,ridge]) for(const {min,max} of boxes) {
+    const crest=boxes===ridge;
+    const pad=crest?Math.ceil(5/c):1;
+    const x0=Math.max(0,Math.floor((min.x-originX)/c)-pad);
+    const x1=Math.min(cols-2,Math.ceil((max.x-originX)/c)+pad);
+    const z0=Math.max(0,Math.floor((min.z-originZ)/c)-pad);
+    const z1=Math.min(h.length/cols-2,Math.ceil((max.z-originZ)/c)+pad);
+    for(let j=z0;j<=z1;j++) for(let k=x0;k<=x1;k++) {
+      const i=j*cols+k;
+      for(const other of [i+1,i+cols]) if(Math.abs(h[i]-h[other])>=(crest?c:threshold))
+        mask[i]=mask[other]=255;
+    }
   }
   for(const [i,low] of steps) {
     const rise=h[i]-h[low];
@@ -46,6 +75,9 @@ export function escarpments(level:Level, paths:WalkingPaths) {
     // catch more splinters; don't erect a second continuous parapet.
     if(!new Rng(seed).chance(Math.min(.77,.21+.031*rise))) continue;
     const u=x-nx*c*.5,v=z-nz*c*.5,pad=c*.5+3;
+    // Allow for the whole projecting fan. Keep the narrow east ridge
+    // and the two bridge run-ups bare even where a cheek meets the rim.
+    if(gorge.some(({min,max})=>u>=min.x-7 && u<=max.x+10 && v>=min.z-7 && v<=max.z+7)) continue;
     if(paths.overlaps(u,v,pad) || openings.some(({min,max})=>u>=min.x-pad && u<=max.x+pad && v>=min.z-pad && v<=max.z+pad)) continue;
     if(falls.some(({lip,foot,halfWidth})=>Math.hypot(u-lip.x,v-lip.z)<halfWidth+pad+Math.hypot(foot.x-lip.x,foot.z-lip.z))) continue;
     if(level.rivers.some(r=>{

@@ -7,6 +7,7 @@
 //  - the margins: the watchtower archer beyond every ground within 38 m by 0.8 m (Phase's lip; a level fix's pin), the pit →
 //    the far deck against Phase's lip, the entry deck and stair top beyond Phase's air reach of the annex and court;
 //  - ONE chain crossing per slot gorge (leg 3: two kicks; leg 4: two kicks from the west face's start).
+import { barnArcherProblem, isRoadShrine, towerStands } from './stablesView';
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -20,6 +21,8 @@ import { composeLeg2, composeLeg3, composeLeg4 } from './compose';
 import { LEG3_GORGE } from './leg3';
 import { setFinishedMode } from './mode';
 import { journeyProblems } from './validate';
+import { floodFrom } from './forestHunt';
+import { PhysicsWorld } from '../../core/physics';
 import { ozDeep } from './stretch.testkit';
 
 setFinishedMode(true, 1);
@@ -49,22 +52,29 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     const C = composeLeg4(1);
     const J = ozDeep(LEG4_JOURNEY, C.level); // (the layout in OLD coordinates, read on the stretched level)
     const G = J.gorge;
-    const archer = C.structures.squads.find((s) => s.key === 'tower')!.members[0];
+    const tower = towerStands(C.level); // (the new valley: gone for the rock face, on record; its archer's post is the barn's board)
+    if (!tower) expect(barnArcherProblem(C.level)).toBeNull();
+    const archer = C.structures.squads.find((s) => s.key === 'tower')?.members[0];
     const phys = new Sim(structuredClone(C.level)).physics;
     let worst = Infinity;
     const TW = J.village.tower;
-    for (let dx = -42; dx <= 42; dx++)
+    const shrine = C.level.checkpoints.find(isRoadShrine)!;
+    const walked = floodFrom(phys.terrain, new PhysicsWorld({ terrain: C.level.terrain, solids: [], zones: [], rivers: [...C.level.rivers] } as unknown as Level), shrine.pos.x, shrine.pos.z);
+    if (tower && archer) for (let dx = -42; dx <= 42; dx++)
       for (let dz = -42; dz <= 42; dz++) {
         const x = archer.pos.x + dx;
         const z = archer.pos.z + dz;
         const d = Math.hypot(Math.max(0, TW.x0 - x, x - TW.x1), Math.max(0, TW.z0 - z, z - TW.z1));
-        if (d <= 38) worst = Math.min(worst, archer.pos.y - (phys.terrain.height(x, z) + KIT_PHASE.lip(d)));
+        // (ground a player REACHES only: walkable and joined to the village by walkable ground — the spur's crest and the east
+        // wall's rim are no ground anybody stands on)
+        if (d <= 38 && walked(x, z)) worst = Math.min(worst, archer.pos.y - (phys.terrain.height(x, z) + KIT_PHASE.lip(d)));
       }
     const floor = Math.max(...[G.x - 1.5, G.x, G.x + 1.5].map((x) => phys.terrain.height(x, G.far.z0 - 2.5)));
     const pit = G.far.y - floor - KIT_PHASE.lip(1);
     const entry: Box3 = { min: { x: G.entry.x0, y: 0, z: G.stair.z1 - 2 }, max: { x: G.entry.x1, y: G.entry.y, z: G.entry.z1 } };
     const reach = [J.a4.annex[0], J.a4.pad].map((r) => boxBoxD(entry, { min: { x: r.x0, y: 0, z: r.z0 }, max: { x: r.x1, y: J.Y, z: r.z1 } }));
     console.log(`FINISHED margins seed 1: the watchtower archer ${worst.toFixed(2)} m (> 0.8); the pit → the far deck ${pit.toFixed(2)} m (≥ 1.0); the entry deck → the annex ${reach[0].toFixed(1)} m, the court ${reach[1].toFixed(1)} m (> ${KIT_PHASE.airMax.toFixed(2)})`);
+    if (tower) expect(worst < Infinity, 'the tower stands, so its margin was measured').toBe(true);
     expect(worst).toBeGreaterThan(0.8);
     expect(pit).toBeGreaterThanOrEqual(1.0);
     for (const d of reach) expect(d).toBeGreaterThan(KIT_PHASE.airMax);

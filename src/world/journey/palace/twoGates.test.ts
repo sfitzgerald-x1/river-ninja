@@ -11,8 +11,9 @@ import { WAYS_HOP } from '../../../core/walkAreas';
 import { GateKeepers } from '../../../game/gateKeepers';
 import { components } from '../../../game/registry';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 const ALL = BUILT.barredGates ?? [];
 const same = (a: BarredGate, b: BarredGate) => [...a.groups].sort().join() === [...b.groups].sort().join();
 const COURTS = ALL.filter((g, i) => ALL.findIndex((o) => same(g, o)) === i).map((g) => ALL.filter((o) => same(g, o))).filter((c) => c.length > 1);

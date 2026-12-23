@@ -25,10 +25,19 @@ interface Bus {
   on<K extends keyof GameEvents>(type: K, fn: (e: GameEvents[K]) => void): () => void;
   emit<K extends keyof GameEvents>(type: K, payload: GameEvents[K]): void;
 }
+/** One bridge in one direction: the crossings of a `chain` in travel order, or one crossing of its own. */
+interface Way {
+  jumps: State[];
+  /** Since he last stood past the last jump. */
+  falls: number;
+  /** The jump he has come to on this way, from the first one's near ground, landing by landing. The pillar between two halves
+   *  is near ground both ways: only the way he is on counts a fall from it. */
+  at: number;
+}
 interface State {
   def: Crossing;
+  way: Way;
   crossed: boolean;
-  falls: number;
   /** He stands on `near`; he is in a flight that began there (by a jump or a step off), which a landing, a return, a death
    *  or a swim ends. */
   from: 'no' | 'near' | 'flight';
@@ -65,7 +74,14 @@ export class CrossingHints {
   private readonly fell = new Set<State>();
 
   constructor(crossings: readonly Crossing[], private readonly bus: Bus, saved: readonly number[] = []) {
-    this.all = crossings.map((def) => ({ def, crossed: saved.includes(def.id), falls: 0, from: 'no', stage: 0, lacks: false }));
+    const chains = new Map<number, Way>();
+    this.all = crossings.map((def) => {
+      const way: Way = (def.chain !== undefined && chains.get(def.chain)) || { jumps: [], falls: 0, at: 0 };
+      if (def.chain !== undefined) chains.set(def.chain, way);
+      const c: State = { def, way, crossed: saved.includes(def.id), from: 'no', stage: 0, lacks: false };
+      way.jumps.push(c);
+      return c;
+    });
     this.unknown = [...new Set(saved)].filter((id) => !crossings.some((c) => c.id === id));
     // (comes from inside the sim step: `from` is still that of the flight the return ends)
     bus.on('playerReturned', (e) => {
@@ -74,8 +90,8 @@ export class CrossingHints {
         const fell = c.from === 'flight';
         c.from = 'no';
         if (!fell) continue;
-        c.falls++;
-        this.fell.add(c);
+        c.way.falls++;
+        this.fell.add(c.way.jumps[0]);
       }
     });
   }
@@ -89,7 +105,14 @@ export class CrossingHints {
   step(p: CrossingFacts): boolean {
     let news = false;
     for (const c of this.all) {
-      const near = p.alive && p.grounded && inside(p.pos, c.def.near);
+      const { way } = c;
+      const nth = way.jumps.indexOf(c);
+      const first = nth === 0;
+      const last = way.jumps[way.jumps.length - 1];
+      // (a landing on the pillar, his middle still past its edge or not, brings him to the next jump)
+      if (p.alive && p.grounded && c.from === 'flight' && c !== last && inside(p.pos, c.def.landing, EDGE)) way.at = nth + 1;
+      const near = p.alive && p.grounded && inside(p.pos, c.def.near) && (first || way.at === nth);
+      if (!p.alive || (first && near)) way.at = 0;
       if (!p.alive || p.swimming) c.from = 'no';
       else if (p.grounded) c.from = near || (c.from === 'near' && inside(p.pos, c.def.near, EDGE)) ? 'near' : 'no';
       else if (c.from === 'near') c.from = 'flight'; // (a take-off and a return within one step are not seen: one fall more)
@@ -97,10 +120,13 @@ export class CrossingHints {
       if (p.alive && p.grounded && (inside(p.pos, c.def.landing) || c.def.beyond?.some((b) => inside(p.pos, b)))) {
         news ||= !c.crossed;
         c.crossed = true;
-        c.falls = 0;
+        if (c === last) way.falls = way.at = 0;
       }
       const lacks = !p.has(c.def.power);
-      const stage = !near || p.pursued() ? 0 : c.falls >= GHOST_FALLS && !lacks ? 2 : c.crossed ? 0 : 1;
+      const { lineAfter } = c.def;
+      const stage = !first || !near || p.pursued() ? 0
+        : lineAfter !== undefined ? (way.falls >= lineAfter ? 1 : 0)
+        : way.falls >= GHOST_FALLS && !lacks ? 2 : last.crossed ? 0 : 1;
       const firstFall = this.fell.has(c) && !this.fellBefore;
       if (firstFall) this.fellBefore = true;
       const lacksShown = stage > 0 && lacks;

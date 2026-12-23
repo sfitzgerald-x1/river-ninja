@@ -10,6 +10,7 @@ import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { longForm } from '../mode';
+import { asBuilt } from './lift.testkit';
 import { MAIN_WAY, WEST_WAY } from './palace';
 import { WEST } from './westWing';
 import { barrierTop, ladder, palaceSolids, slots } from './stage.testkit';
@@ -35,7 +36,7 @@ function walk(L: Level, route: [number, number][], seed: number, what: string): 
 describe('the west wing (I-1 (iv))', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L: Level = buildJourney(seed);
+      const L: Level = asBuilt(() => buildJourney(seed));
       const { mine } = palaceSolids(L);
       const W = WEST;
       // (A) THE LADDER: K6 (with the NW yard) and S4's stairwell — every barrier ≥ 8.2 m over the court's highest standable top
