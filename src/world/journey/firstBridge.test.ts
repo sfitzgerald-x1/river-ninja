@@ -1,0 +1,500 @@
+// THE GAME's FIRST BRIDGE (./firstBridge.ts): it looks nicer, and nothing about playing changes. Seeds 1-3; 1-12 in the long form.
+//  a. only its own pieces are new; everything else is the level without it, ids and order too, but that the old side boards shed him;
+//  b. the shape: no step over 0.05 m, flush ends, no gap, no two faces in one plane; the railings on the old boards, whose ends stay bare;
+//  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed;
+//  d. along the railings: over them only by a jump, never stopped; nobody rests on a top or is held in a corner (with a control that holds him);
+//  e. dropped into the water beside it, he gets out;
+//  f. the real enemies near it cross as they did;
+//  g. what the enemies near it see of the way: every line that opens or closes is printed, and none may on the approach.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { FIXED_DT, type Actor, type EnemySpawn, type Level, type Solid } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { box3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { components } from '../../game/registry';
+import { inp, type InputSpec } from '../../mechanics/player/testkit';
+import { isEnemyActor } from '../../mechanics/shared/enemy';
+import { MOVE } from '../../mechanics/shared/tuning';
+import { buildJourney } from '../ascent/journey';
+import { ascentWaterRunProblems, bridgeDecks, bridgeProblems, coplanarFaces } from '../ascent/validate';
+import { inShort, levelDiff } from '../featureOnly.testkit';
+import { realPlayer } from '../realTries.testkit';
+import { slideTopProblems } from '../slideTop';
+import { STRETCH_OF } from '../stretch';
+import { FIRST_BRIDGE, FIRST_BRIDGE_OF, FIRST_BRIDGE_ON, firstBridgeParts, type FirstBridge } from './firstBridge';
+import { longForm } from './mode';
+
+const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
+const T = 1_800_000;
+const E = 1e-6;
+const DEG = Math.PI / 180;
+/** m: the highest step of the way; half his width */
+const STEP = 0.05, R = 0.35;
+const GAITS = ['walk', 'run', 'sprint'] as const;
+type Gait = (typeof GAITS)[number];
+
+const make = (seed: number, on: boolean): Level => {
+  const was = FIRST_BRIDGE_ON.on;
+  FIRST_BRIDGE_ON.on = on;
+  try {
+    return buildJourney(seed);
+  } finally {
+    FIRST_BRIDGE_ON.on = was;
+  }
+};
+/** forward with this gait's keys; `t`: for how long the sprint key has been down. (Walk: 0.45, well under the half stick at which he begins to run;
+ *  at 0.5 itself the rounding of a turned stick chose his pace) */
+const keys = (gait: Gait, yaw: number, t: number): InputSpec =>
+  gait === 'walk' ? { yaw, down: ['forward'], move: { x: 0, y: 0.45 } } : gait === 'run' ? { yaw, down: ['forward'] } : { yaw, down: ['forward', 'sprint'], held: { sprint: t } };
+/** the same with a jump at the start of every `every` ticks, held for its rise */
+const hopping = (s: InputSpec, k: number, every: number): InputSpec =>
+  k % every < 20 ? { ...s, down: [...(s.down ?? []), 'jump'], pressed: k % every === 0 ? ['jump'] : [] } : s;
+const at = (q: Vec3) => `(${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`;
+const flat = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
+/** spread evenly over 0 … 1, the same on every run */
+const spread = (i: number, step = 0.618034) => (i * step) % 1;
+/** from `a` to `b`, both included, at most `step` apart */
+const line = (a: number, b: number, step: number): number[] => {
+  const n = Math.max(1, Math.ceil((b - a) / step - E));
+  return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
+};
+
+/** the real player on a level, and what the rows do with him */
+function walker(level: Level, home: Vec3) {
+  const sim = new Sim(level);
+  const { p } = realPlayer(sim);
+  const speed = (): number => Math.hypot(p.vel.x, p.vel.z);
+  /** how often the game has put him back, stuck or out of a hazard */
+  const returns = (): number => p.unstuckReturns + p.hazardReturns;
+  const step = (s: InputSpec = {}): void => void sim.step(inp(s), FIXED_DT);
+  /** a start on the ground; false: the game set him down somewhere else, so nothing may be read from what follows */
+  const put = (q: Vec3, settleFor = 20): boolean => {
+    p.respawn(q, sim.context(inp(), FIXED_DT));
+    const ok = flat(p.pos, q) < 0.05 && Math.abs(p.pos.y - q.y) < 0.3;
+    for (let k = 0; k < settleFor; k++) step();
+    return ok;
+  };
+  /** onto a top that sheds him: `respawn` would set him down beside it, so he stands on the deck first and is then moved */
+  const place = (q: Vec3): void => {
+    put(home, 5);
+    Object.assign(p.pos, q);
+    Object.assign(p.vel, { x: 0, y: 0, z: 0 });
+  };
+  const swims = (): boolean => p.body.mode === 'swim';
+  const stands = (): boolean => p.body.grounded && p.body.mode === 'ground' && speed() < 1;
+  return { sim, p, speed, returns, step, put, place, swims, stands };
+}
+type Walker = ReturnType<typeof walker>;
+
+for (const seed of SEEDS)
+  describe(`the game's first bridge, seed ${seed}`, () => {
+    let on: Level;
+    let off: Level;
+    let B: FirstBridge;
+    let mine: Solid[];
+    /** its tops that shed him */
+    let caps: Solid[];
+    let deck: Solid;
+    let boards: Solid[];
+    /** the deck's middle line, its two ends, half its width, its top; the boards' outer faces' distance from the middle */
+    let x0 = 0, south = 0, north = 0, hw = 0, top = 0, out = 0;
+    let home: Vec3;
+    /** the road's middle at `z` */
+    const roadX = (z: number): number => {
+      let best = x0, d = Infinity;
+      for (const path of on.paths ?? [])
+        for (let k = 1; k < path.points.length; k++) {
+          const [a, b] = [path.points[k - 1], path.points[k]];
+          if ((a.z - z) * (b.z - z) > 0 || a.z === b.z) continue;
+          const x = a.x + ((b.x - a.x) * (z - a.z)) / (b.z - a.z);
+          if (Math.abs(x - x0) < d) (d = Math.abs(x - x0)), (best = x);
+        }
+      return best;
+    };
+    beforeAll(() => {
+      on = make(seed, true);
+      off = make(seed, false);
+      B = FIRST_BRIDGE_OF.get(on)!;
+      const ids = new Set(B.ids);
+      mine = on.solids.filter((s) => ids.has(s.id));
+      caps = mine.filter((s) => s.slideTop);
+      ({ deck, boards } = firstBridgeParts(off));
+      const b = deck.box;
+      [x0, south, north, hw, top] = [(b.min.x + b.max.x) / 2, b.min.z, b.max.z, (b.max.x - b.min.x) / 2, b.max.y];
+      out = Math.max(...boards.map((s) => Math.max(s.box.max.x - x0, x0 - s.box.min.x)));
+      home = { x: x0, y: top + FIRST_BRIDGE.crown + 0.02, z: (south + north) / 2 };
+    }, T);
+
+    it('a. only its own pieces are new; the two old boards shed him; every other record is the same', () => {
+      expect(FIRST_BRIDGE_OF.has(off)).toBe(false);
+      expect([B.treads.length, B.rails.length, B.posts.length]).toEqual([26, 8, 4]);
+      const d = levelDiff(off, on);
+      expect(Object.keys(d), inShort(d).join(' | ')).toEqual(['solids']);
+      expect(d.solids).toEqual({ added: mine, removed: [], changed: boards.map((s) => [s.id, ['slideTop']]) });
+      expect(boards.map((s) => on.solids.find((q) => q.id === s.id)!.slideTop)).toEqual([true, true]);
+      expect(mine.map((s) => s.id)).toEqual(mine.map((_, i) => FIRST_BRIDGE.id - i));
+      for (const s of mine) expect([s.group, s.leg, s.material]).toEqual([FIRST_BRIDGE.group, 1, 'wood']);
+      for (const s of caps) expect([s.slideTop, s.climbable]).toEqual([true, false]);
+      expect(caps.length).toBe(B.rails.length + B.posts.length);
+      // (right behind its own group; the level's last solid stays the last)
+      const behind = off.solids.map((s) => s.group).lastIndexOf(FIRST_BRIDGE.group) + 1;
+      expect(on.solids.slice(behind, behind + mine.length)).toEqual(mine);
+      expect(on.solids[on.solids.length - 1]).toEqual(off.solids[off.solids.length - 1]);
+      const [a, b] = [STRETCH_OF.get(on)!.replaced ?? [], STRETCH_OF.get(off)!.replaced ?? []];
+      const by = 'the first bridge';
+      expect(a.filter((q) => q.by === by)).toEqual([...boards.map((s) => ({ kind: 'solid', id: s.id, by })), ...mine.map((s) => ({ kind: 'solid', id: s.id, by, added: true }))]);
+      expect(a.filter((q) => q.by !== by)).toEqual(b);
+      // (the level's own checks say nothing they do not say without it, and see one bridge)
+      const checks = (l: Level) => { const ph = new PhysicsWorld(l); return [...bridgeProblems(l, ph), ...ascentWaterRunProblems(l, ph), ...slideTopProblems(l)]; };
+      const [now, was] = [checks(on), new Set(checks(off))];
+      expect(now.filter((q) => !was.has(q))).toEqual([]);
+      expect(bridgeDecks(on).filter((q) => q.group === FIRST_BRIDGE.group).map((q) => q.ids.length)).toEqual([1 + B.treads.length]);
+      console.log(`FIRST BRIDGE a seed ${seed}: ${B.treads.length} treads, ${B.rails.length} railings, ${B.posts.length} posts, ids ${B.ids[0]} … ${B.ids[B.ids.length - 1]}; ${off.solids.length} other solids as before; the checks: ${was.size} old remarks, no new one`);
+    }, T);
+
+    it('b. the shape: no step over 0.05 m, flush ends, no gap, no shared plane, a railing on each board but at its two ends', () => {
+      const bad: string[] = [];
+      const [now, was] = [new PhysicsWorld(on), new PhysicsWorld(off)];
+      let [step, samples] = [0, 0];
+      for (const x of [x0 - hw + 0.5, x0, x0 + hw - 0.5]) {
+        let prev: [number, number] | null = null;
+        for (const z of line(south - 2, north + 2, 0.05)) {
+          const y = [now, was].map((ph, i) => ph.groundHeight(x, z, (prev ? prev[i] : top) + 0.5).y) as [number, number];
+          samples++;
+          if (prev) {
+            const [d, d0] = [Math.abs(y[0] - prev[0]), Math.abs(y[1] - prev[1])];
+            if (z > south && z < north) step = Math.max(step, d);
+            if (d > STEP + E && d0 <= STEP + E) bad.push(`a step of ${d.toFixed(3)} m at (${x.toFixed(2)}, ${z.toFixed(2)}), ${d0.toFixed(3)} without the arch`);
+          }
+          if (y[0] < y[1] - E) bad.push(`lower than before at (${x.toFixed(2)}, ${z.toFixed(2)})`);
+          prev = y;
+        }
+        for (const z of [south + 0.05, north - 0.05]) if (Math.abs(now.groundHeight(x, z, top + 1).y - top) > E) bad.push(`not flush at (${x.toFixed(2)}, ${z.toFixed(2)})`);
+      }
+      const near = (a: number, b: number) => Math.abs(a - b) < E;
+      B.treads.forEach((t, i) => {
+        if (!near(t.min.x, deck.box.min.x) || !near(t.max.x, deck.box.max.x)) bad.push(`tread ${i} is not as wide as the deck`);
+        if (i && !near(t.min.z, B.treads[i - 1].max.z)) bad.push(`a gap before tread ${i}`);
+        if (t.min.y > top + E) bad.push(`tread ${i} hangs over the deck`);
+      });
+      const crown = Math.max(...B.treads.map((t) => t.max.y)) - top;
+      if (Math.abs(crown - FIRST_BRIDGE.crown) > 0.002) bad.push(`the arch is ${crown.toFixed(3)} m high`);
+      boards.forEach((s, side) => {
+        const b = s.box;
+        const n = B.rails.length / 2, rails = B.rails.slice(side * n, (side + 1) * n), end = (b.max.z - b.min.z) / FIRST_BRIDGE.rails;
+        const near3 = (u: number, v: number) => Math.abs(u - v) < 0.002;
+        rails.forEach((r, i) => {
+          if (!near(r.min.x, b.min.x) || !near(r.max.x, b.max.x) || !(i ? near(r.min.z, rails[i - 1].max.z) : near3(r.min.z, b.min.z + end))) bad.push(`railing ${side}/${i} does not begin where it should`);
+          if (r.min.y > b.max.y + E || r.max.y < b.max.y + FIRST_BRIDGE.railLeast - E) bad.push(`railing ${side}/${i} does not cover the board's top`);
+          const plank = Math.max(top, ...B.treads.filter((t) => t.max.z > r.min.z + E && t.min.z < r.max.z - E).map((t) => t.max.y));
+          if (r.max.y < plank + 0.9 - E) bad.push(`railing ${side}/${i} is only ${(r.max.y - plank).toFixed(3)} m high`);
+        });
+        if (!near3(rails[rails.length - 1].max.z, b.max.z - end)) bad.push(`railing ${side} ends at ${rails[rails.length - 1].max.z}`);
+        if (new Set(rails.map((r) => r.max.y)).size !== 2) bad.push(`railing ${side}: heights ${rails.map((r) => r.max.y).join(', ')}`);
+        const [p, q] = B.posts.slice(2 * side, 2 * side + 2);
+        if (!near(p.max.z, b.min.z) || !near(q.min.z, b.max.z)) bad.push(`the posts of side ${side} do not touch the board's ends`);
+        for (const o of [p, q]) for (const x of line(o.min.x, o.max.x, 0.1)) for (const z of line(o.min.z, o.max.z, 0.1)) if (o.min.y > now.terrainHeight(x, z) - 0.29) bad.push(`a post's foot shows at (${x.toFixed(2)}, ${z.toFixed(2)})`);
+      });
+      const round = on.solids.filter((s) => s.box.max.x > x0 - 10 && s.box.min.x < x0 + 10 && s.box.max.z > south - 5 && s.box.min.z < north + 5);
+      const ids = new Set(B.ids);
+      for (const q of coplanarFaces({ ...on, solids: round })) if (ids.has(q.a) || ids.has(q.b)) bad.push(`#${q.a} and #${q.b} share a plane, ${q.axis} ${q.at}`);
+      console.log(`FIRST BRIDGE b seed ${seed}: ${samples} samples, greatest step on it ${(step * 100).toFixed(1)} cm; treads ${B.treads.map((t) => `${t.min.z}…${t.max.z}: ${t.max.y}`).join(' | ')}`);
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('c. he crosses it on his feet and at full speed, 100 each way: walking, running, sprinting', () => {
+      const w = walker(on, home);
+      const bad: string[] = [];
+      // (what each gait's keys give him on the flat road: the level deck of the bridge as it was)
+      const flatSpeed = {} as Record<Gait, number>;
+      const before = walker(off, { ...home, y: top + 0.01 });
+      for (const g of GAITS) {
+        before.put({ x: x0, y: top + 0.01, z: south + 1 });
+        for (let k = 0; k < 45; k++) before.step(keys(g, 0, k * FIXED_DT));
+        flatSpeed[g] = before.speed();
+      }
+      expect(flatSpeed.run).toBeCloseTo(MOVE.runSpeed, 1);
+      expect(flatSpeed.sprint).toBeCloseTo(MOVE.sprintSpeed, 1);
+      expect(flatSpeed.walk).toBeGreaterThan(1);
+      const done = { walk: 0, run: 0, sprint: 0 };
+      const share = { walk: Infinity, run: Infinity, sprint: Infinity };
+      let air = 0;
+      for (const way of [1, -1]) for (let i = 0; i < 100; i++) {
+        const gait = GAITS[i % 3];
+        const [start, end] = way > 0 ? [south - 3, north] : [north + 3, south];
+        const x = x0 - 1.6 + 3.2 * spread(i);
+        // (every fifth straight; the others up to 15° off, turned back before the railing: along it is row d)
+        let turn = i % 5 ? (spread(i, 0.381966) * 30 - 15) * DEG : 0;
+        const base = way > 0 ? 0 : Math.PI;
+        const name = `${gait} ${way > 0 ? 'north' : 'south'} from x ${x.toFixed(2)}, ${(turn / DEG).toFixed(0)}°`;
+        if (!w.put({ x, y: w.sim.physics.groundHeight(x, start, top + 1).y + 0.01, z: start })) bad.push(`${name}: no clear start`);
+        const back = w.returns();
+        let run = 0, longest = 0, full = NaN, least = Infinity, where = '', arrived = false;
+        for (let k = 0; k < 1200 && !arrived; k++) {
+          const dx = w.p.pos.x - x0;
+          if (Math.abs(dx) > hw - 0.7 && dx * Math.sin(base + turn) > 0) turn = -turn;
+          w.step(keys(gait, base + turn, k * FIXED_DT));
+          const { z } = w.p.pos;
+          run = w.p.body.grounded ? 0 : run + 1;
+          longest = Math.max(longest, run);
+          if (Number.isNaN(full) && w.speed() >= 0.98 * flatSpeed[gait]) full = z;
+          if (Math.abs(z - full) >= 1 && (end - z) * way > 0 && w.speed() < least) (least = w.speed()), (where = at(w.p.pos));
+          arrived = (z - end) * way > 1;
+        }
+        air = Math.max(air, longest);
+        const faults = [
+          !arrived && `not across: ${at(w.p.pos)}`,
+          longest > 6 && `${longest} ticks in the air`,
+          w.returns() > back && 'the game put him back',
+          !(least < Infinity) && 'never at full speed',
+          least < 0.9 * flatSpeed[gait] && `down to ${least.toFixed(2)} m/s of ${flatSpeed[gait].toFixed(2)} at ${where}`,
+        ].filter(Boolean);
+        if (faults.length) bad.push(`${name}: ${faults.join('; ')}`);
+        else done[gait]++;
+        share[gait] = Math.min(share[gait], least / flatSpeed[gait]);
+      }
+      console.log(`FIRST BRIDGE c seed ${seed}: across ${GAITS.map((g) => `${g} ${done[g]} (at least ${share[g].toFixed(2)} of ${flatSpeed[g].toFixed(2)} m/s)`).join(', ')} of 200; at most ${air} ticks in the air`);
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('d. along and into the railings: he slides on; over them only by a jump', () => {
+      const w = walker(on, home);
+      const bad: string[] = [];
+      const [r0, r1] = [boards[0].box.min.z, boards[0].box.max.z];
+      let [slid, halt, jumps, over] = [0, 0, 0, 0];
+      for (const side of [1, -1]) for (const jump of [false, true]) for (let i = 0; i < (jump ? 20 : 40); i++) {
+        const way = i % 4 < 2 ? 1 : -1;
+        const gait = i % 2 ? 'sprint' : 'run';
+        const deg = 5 + (35 * i) / (jump ? 19 : 39);
+        const yaw = (way > 0 ? 0 : Math.PI) + way * side * deg * DEG;
+        const q = { x: x0 + side * (hw - 0.4 - 0.8 * spread(i)), y: 0, z: way > 0 ? r0 + 0.5 : r1 - 0.5 };
+        const name = `${jump ? 'jump, ' : ''}${gait} ${way > 0 ? 'north' : 'south'} at ${deg.toFixed(0)}° into the ${side > 0 ? '+x' : '-x'} railing`;
+        if (!w.put({ ...q, y: w.sim.physics.groundHeight(q.x, q.z, top + 0.8).y + 0.01 })) { bad.push(`${name}: no clear start`); continue; }
+        const back = w.returns();
+        const beyond = () => (w.p.pos.x - x0) * side > hw + 0.05;
+        if (jump) {
+          jumps++;
+          for (let k = 0; k < 90; k++) w.step(k < 14 ? keys(gait, yaw, k * FIXED_DT) : hopping(keys(gait, yaw, k * FIXED_DT), k - 14, 90));
+          if (beyond()) over++;
+          for (let k = 0; k < 240 && !w.stands() && !w.swims(); k++) w.step();
+          if (!w.stands() && !w.swims()) bad.push(`${name}: not on the ground after 4 s: ${at(w.p.pos)} ${w.p.body.mode}`);
+        } else {
+          let still = 0, worst = 0, through = false, crossed = '';
+          for (let k = 0; k < 360 && !through && !crossed; k++) {
+            w.step(keys(gait, yaw, k * FIXED_DT));
+            still = w.speed() < 0.2 ? still + 1 : 0;
+            worst = Math.max(worst, still);
+            if (beyond()) crossed = at(w.p.pos);
+            through = way > 0 ? w.p.pos.z > north : w.p.pos.z < south;
+          }
+          halt = Math.max(halt, worst);
+          if (crossed) bad.push(`${name}: over the side without a jump at ${crossed}`);
+          else if (!through) bad.push(`${name}: not along it in 6 s: ${at(w.p.pos)}`);
+          else if (worst > 30) bad.push(`${name}: stopped for ${worst} ticks`);
+          else slid++;
+        }
+        if (w.returns() > back) bad.push(`${name}: the game put him back`);
+      }
+      console.log(`FIRST BRIDGE d seed ${seed}: ${slid} of 80 slide along the railings, stopped for at most ${halt} ticks; of ${jumps} jumps at them ${over} go over`);
+      expect(bad).toEqual([]);
+    }, T);
+
+    /** From `q`, 4 s with the forward key towards `yaw` (null: no key), then without a key: '' or what holds him. A swimmer is not held (row e
+     *  gets him out); once he is on the ground 2.5 m from the bridge, he is free. */
+    const heldAt = (w: Walker, q: Vec3, yaw: number | null): string => {
+      w.place(q);
+      const back = w.returns();
+      const foot = () => w.p.body.grounded || w.swims();
+      const trail: { pos: Vec3; foot: boolean }[] = [];
+      let air = 0, stood = false;
+      for (let k = 0; k < 240; k++) {
+        w.step(yaw === null ? {} : keys('run', yaw, 0));
+        const { pos } = w.p;
+        const f = foot();
+        stood ||= f;
+        air = f ? 0 : air + 1;
+        trail.push({ pos: { ...pos }, foot: f });
+        const s = w.p.body.grounded ? w.p.body.groundSolid : null;
+        if (w.returns() > back) return `the game put him back from ${at(trail[Math.max(0, k - 1)].pos)}`;
+        if (s?.slideTop) return `on his feet on #${s.id} at ${at(pos)}`;
+        if (air >= 120) return `2 s without ground at ${at(pos)} ${w.p.body.mode}`;
+        if (k >= 120 && Math.hypot(flat(pos, trail[k - 120].pos), pos.y - trail[k - 120].pos.y) < 0.1 && trail.slice(-120).filter((t) => !t.foot).length > 60) return `2 s in one place, off the ground, at ${at(pos)}`;
+        if (f && (yaw === null || Math.abs(pos.x - x0) > out + 2.5 || pos.z < south - 2.5 || pos.z > north + 2.5)) break;
+      }
+      if (!stood) return `never off it: ${at(w.p.pos)}`;
+      for (let k = 0; k < 120 && !w.stands() && !w.swims(); k++) w.step();
+      if (w.returns() > back) return 'the game put him back once he let go';
+      return w.stands() || w.swims() ? '' : `not standing 2 s after he let go: ${at(w.p.pos)} ${w.p.body.mode}`;
+    };
+
+    it('d. nobody rests on a railing, a post or an old board, and nobody is held in a corner', () => {
+      const w = walker(on, home);
+      const ph = w.sim.physics;
+      const bad: string[] = [];
+      let [tries, blocked] = [0, 0];
+      const spots: { x: number; z: number }[] = [];
+      // (the old boards too: they shed him, and their ends stand bare)
+      const tops = [...caps, ...boards];
+      for (const s of tops) {
+        const { min, max } = s.box;
+        const x = (min.x + max.x) / 2;
+        // (every 0.25 m; and right in the corner before each higher neighbour)
+        const corners = s.tag === FIRST_BRIDGE.railTag ? [min.z + R + 0.01, max.z - R - 0.01] : [];
+        for (const z of [...line(min.z + 0.01, max.z - 0.01, 0.25), ...corners]) spots.push({ x, z });
+      }
+      for (const { x, z } of spots) {
+        // (the highest top under his whole body carries him)
+        const y = Math.max(...tops.filter((s) => s.box.max.x > x - R && s.box.min.x < x + R && s.box.max.z > z - R && s.box.min.z < z + R).map((s) => s.box.max.y));
+        for (const drop of [0.01, 2]) {
+          const q = { x, y: y + drop, z };
+          if (!ph.isFree(box3(x - R, q.y, z - R, x + R, q.y + 1.8, z + R))) { blocked++; continue; }
+          for (const yaw of [null, ...Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8)]) {
+            tries++;
+            const fault = heldAt(w, q, yaw);
+            if (fault) bad.push(`${drop > 1 ? 'dropped on' : 'put on'} ${at({ x, y, z })}, ${yaw === null ? 'no key' : `forward at ${(yaw / DEG).toFixed(0)}°`}: ${fault}`);
+          }
+        }
+      }
+      if (blocked) bad.push(`${blocked} of ${2 * spots.length} places over a top are not free: not tested`);
+      // THE CONTROL: a pit 0.8 m wide, closed on all sides, on the middle of a railing. Every try in it must be a fault
+      const b = B.rails[1];
+      const c = { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 };
+      const wall = (k: number, ax: number, az: number, bx: number, bz: number): Solid => ({ id: 9_900_000 + k, material: 'stone', climbable: false, box: box3(c.x + ax, c.y - 1.2, c.z + az, c.x + bx, c.y + 9, c.z + bz) });
+      const pit = [wall(0, -0.8, -0.8, -0.4, 0.8), wall(1, 0.4, -0.8, 0.8, 0.8), wall(2, -0.4, -0.8, 0.4, -0.4), wall(3, -0.4, 0.4, 0.4, 0.8)];
+      const trap = walker({ ...on, solids: [...on.solids, ...pit] }, home);
+      const free: string[] = [];
+      for (const drop of [0.01, 2]) for (const yaw of [null, ...Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8)]) if (!heldAt(trap, { ...c, y: c.y + drop }, yaw)) free.push(`${drop} m, ${yaw}`);
+      console.log(`FIRST BRIDGE d seed ${seed}: ${tries} tries from ${spots.length} places on its tops, ${bad.length} faults; the control holds him in ${34 - free.length} of 34`);
+      expect(free, 'the control: tries in the closed pit that found nothing').toEqual([]);
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('e. dropped into the water beside it, he is out within 10 s', () => {
+      const w = walker(on, home);
+      const ph = w.sim.physics;
+      const bad: string[] = [];
+      let [drops, wet, slowest] = [0, 0, 0];
+      const body = (q: Vec3) => box3(q.x - R, q.y + 0.02, q.z - R, q.x + R, q.y + 1.8, q.z + R);
+      /** dry, walkable, free ground in plain sight, the nearest first, at least 3 m from each other */
+      const banks = (q: Vec3): Vec3[] => {
+        const found: Vec3[] = [];
+        for (let r = 1; r <= 12; r += 0.5) for (let b = 0; b < 24; b++) {
+          const [x, z] = [q.x + Math.sin((b * Math.PI) / 12) * r, q.z + Math.cos((b * Math.PI) / 12) * r];
+          const p = { x, y: ph.terrainHeight(x, z), z };
+          if (ph.waterAt(x, z) || ph.terrain.slopeDeg(x, z) > 40 || !ph.isFree(body({ ...p, y: p.y + 0.3 })) || found.some((f) => flat(f, p) < 3)) continue;
+          if (ph.lineOfSight({ ...q, y: q.y + 1 }, { ...p, y: p.y + 1 })) found.push(p);
+        }
+        return found;
+      };
+      const dry = () => { const u = ph.waterAt(w.p.pos.x, w.p.pos.z); return w.p.body.grounded && w.p.body.mode === 'ground' && (!u || w.p.pos.y > u.surfaceY + 0.02); };
+      for (const side of [1, -1]) for (const z of line(south + 0.6, north - 0.6, 0.5)) {
+        const x = x0 + side * (out + 0.5);
+        const u = ph.waterAt(x, z);
+        const name = `the ${side > 0 ? '+x' : '-x'} side, z ${z.toFixed(1)}`;
+        const start = { x, y: (u ? u.surfaceY : ph.terrainHeight(x, z)) + 3, z };
+        if (!w.put(start, 0)) { bad.push(`${name}: no clear start`); continue; }
+        drops++;
+        if (u) wet++;
+        const back = w.returns();
+        for (let k = 0; k < 90 && !w.p.body.grounded && !w.swims(); k++) w.step();
+        // (the banks he sees; then the ground beside the bridge's two ends)
+        const ways = [...banks(w.p.pos), ...[south - 1, north + 1].map((e) => ({ x, y: ph.terrainHeight(x, e), z: e }))];
+        let go = 0, still = 0, k = 0, up = 0, mark = { ...w.p.pos };
+        // (up: on dry ground, or on the bridge, for ten ticks together)
+        for (; k < 600 && up < 10; k++) {
+          const q = w.p.pos, to = ways[go % ways.length];
+          w.step(up ? {} : hopping({ yaw: Math.atan2(to.x - q.x, to.z - q.z), down: ['forward'] }, k, 45));
+          up = dry() ? up + 1 : 0;
+          if (k % 60 === 59) {
+            const moved = Math.hypot(flat(q, mark), q.y - mark.y);
+            still = moved < 0.1 ? still + 1 : 0;
+            if (moved < 0.5 || flat(q, to) < 0.5) go++; // (no way on there: the next one)
+            if (still >= 2 && !up) break;
+            mark = { ...q };
+          }
+        }
+        slowest = Math.max(slowest, k);
+        if (up < 10) bad.push(`${name}: ${still >= 2 ? 'held' : 'not out after 10 s'} at ${at(w.p.pos)} ${w.p.body.mode}`);
+        else if (w.returns() > back) bad.push(`${name}: the game put him back`);
+      }
+      console.log(`FIRST BRIDGE e seed ${seed}: ${drops} drops beside it, ${wet} into water, out after at most ${(slowest * FIXED_DT).toFixed(1)} s; ${bad.length} faults`);
+      expect(wet).toBeGreaterThan(10);
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('f. the enemies near it cross as before: 2300 and 2301 northward, 101 southward', () => {
+      const bad: string[] = [];
+      const rows: string[] = [];
+      /** s until he is over the far end; `by`: how he passed the middle */
+      const cross = (level: Level, id: number, way: 1 | -1, dx: number): { t: number; by: string; end: string } => {
+        // (himself, from his own post, but not lying in wait: a hidden one is deaf until the player steps into his circle, south of the bridge)
+        const { ambush: _hidden, ...post } = level.spawns.enemies.find((e) => e.id === id)!;
+        const one: EnemySpawn = post;
+        const l: Level = { ...level, spawns: { ...level.spawns, enemies: [one] } };
+        const sim = new Sim(l);
+        const player = components.createPlayer(sim, l) as unknown as Actor & { health: { invuln: number; hp: number; max: number } };
+        components.spawnEnemies(sim, l);
+        const foe = sim.actors.filter(isEnemyActor).find((a) => a.id === id)!;
+        const z = way > 0 ? north + 15 : south - 15;
+        const x = roadX(z) + dx;
+        const bait = { x, y: sim.physics.groundHeight(x, z, top + 6).y + 0.01, z };
+        let by = 'not at the middle';
+        for (let k = 0; k < 60 / FIXED_DT; k++) {
+          Object.assign(player.pos, bait);
+          Object.assign(player.vel, { x: 0, y: 0, z: 0 });
+          player.health.invuln = 5;
+          player.health.hp = player.health.max;
+          // (told again every second where he is, as by a comrade who sees him)
+          if (k % 60 === 1) foe.notice(sim.context(emptyInput(), FIXED_DT), { ...bait }, 'boss');
+          const was = foe.pos.z;
+          sim.step(emptyInput(), FIXED_DT);
+          if ((was - home.z) * (foe.pos.z - home.z) <= 0) by = Math.abs(foe.pos.x - x0) < hw && foe.pos.y > top - 0.05 ? 'over the deck' : `beside it at ${at(foe.pos)}`;
+          if ((foe.pos.z - (way > 0 ? north : south)) * way > 0.5) return { t: k * FIXED_DT, by, end: at(foe.pos) };
+        }
+        return { t: Infinity, by, end: at(foe.pos) };
+      };
+      for (const [id, way] of [[2300, 1], [2301, 1], [101, -1]] as const) {
+        // (one run is chance: five places to run to, and the means are compared)
+        const five = (l: Level) => [-3, -1.5, 0, 1.5, 3].map((dx) => cross(l, id, way, dx));
+        const mean = (r: { t: number; by: string; end: string }[]) => ({ t: r.reduce((m, q) => m + q.t, 0) / r.length, by: r[2].by, end: r.find((q) => q.t === Infinity)?.end ?? '' });
+        const [a, b] = [mean(five(on)), mean(five(off))];
+        rows.push(`#${id} ${a.t.toFixed(1)} s ${a.by} (without it ${b.t.toFixed(1)} s ${b.by})`);
+        if (a.t === Infinity) bad.push(`#${id} does not get across: ${a.end}`);
+        if (b.t === Infinity) bad.push(`#${id} does not get across the old bridge either, so the row tests nothing: ${b.end}`);
+        else if (a.t > b.t + 0.5) bad.push(`#${id} takes ${(a.t - b.t).toFixed(1)} s longer`);
+      }
+      console.log(`FIRST BRIDGE f seed ${seed}: ${rows.join('; ')}`);
+      expect(bad).toEqual([]);
+    }, T);
+
+    // (the arch is 0.35 m high: right at the foot of it, a crouching man is hidden from the bandits beyond. That and no more)
+    it('g. what the enemies near it see of the way: on the approach nobody sees more, and less only crouching in the last 1.5 m; those on the bridge are printed', () => {
+      const [now, was] = [new PhysicsWorld(on), new PhysicsWorld(off)];
+      const approach: string[] = [];
+      const bridge: string[] = [];
+      let [lines, opened, closed] = [0, 0, 0];
+      const foes = on.spawns.enemies.filter((e) => flat(e.pos, home) <= 45);
+      for (const e of foes) {
+        const eye = { x: e.pos.x, y: now.groundHeight(e.pos.x, e.pos.z, e.pos.y + 0.5).y + 1.6, z: e.pos.z };
+        for (const z of line(south - 10, north + 10, 1)) {
+          const onIt = z >= south && z <= north;
+          const x = onIt ? x0 : roadX(z);
+          for (const [name, h] of [['standing', 1.6], ['crouching', 0.9]] as const) {
+            // (he stands on the arch, or on the flat deck without it)
+            const sees = (ph: PhysicsWorld) => ph.lineOfSight(eye, { x, y: ph.groundHeight(x, z, top + 1.5).y + h, z });
+            const [a, b] = [sees(now), sees(was)];
+            lines++;
+            if (a === b) continue;
+            if (a) opened++;
+            else closed++;
+            const foot = !a && name === 'crouching' && Math.min(Math.abs(z - south), Math.abs(z - north)) <= 1.5;
+            (onIt || foot ? bridge : approach).push(`#${e.id} ${a ? 'now sees' : 'no longer sees'} him ${name} at (${x.toFixed(1)}, ${z.toFixed(1)})`);
+          }
+        }
+      }
+      console.log(`FIRST BRIDGE g seed ${seed}: ${foes.length} enemies within 45 m (${foes.map((e) => e.id).join(', ')}), ${lines} lines: ${opened} open, ${closed} close; on the approach: ${approach.join('; ') || 'none'}; on the bridge: ${bridge.join('; ') || 'none'}`);
+      expect(foes.length).toBeGreaterThan(0);
+      expect(approach).toEqual([]);
+    }, T);
+  });

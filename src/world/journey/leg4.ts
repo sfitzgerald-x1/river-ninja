@@ -30,6 +30,7 @@ import { bossExitsAfterStretch } from './bossExits';
 import { addPostStretch } from './postStretch';
 import { palaceAfterStretch } from './palace/palace';
 import { pondCrossingAfterStretch } from './pondCrossing';
+import { firstBridgeAfterStretch } from './firstBridge';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -651,6 +652,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, palaceAfterStretch);
   // THE POND'S STONE BRIDGE (pondCrossing.ts), after the palace; its pieces bring ids of their own, so no other id moves
   addPostStretch(P.out, pondCrossingAfterStretch);
+  // THE GAME's FIRST BRIDGE (leg 1's; firstBridge.ts): its arch, railings and lantern posts, with ids below zero, so no other id moves
+  addPostStretch(P.out, firstBridgeAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);
