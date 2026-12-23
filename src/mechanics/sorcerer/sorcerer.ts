@@ -438,6 +438,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.meter = 0;
     }
     this.fire.clear(ctx);
+    this.playerShots.clear(); // (one that ends in the air is never heard of again)
   }
 
   // ---------------------------------------------------------------- awareness
@@ -1125,12 +1126,13 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         return this.go(null, 0);
       }
       this.dartUntil = -Infinity; // (a dash that met an edge is over: what follows is not flown at its speed)
+      if (this.act !== 'charge' && G.bank(ctx, this.pos.x, this.pos.z)) return this.takeWay(ctx, P, d, S.fly);
       if (d < CLOSE.keepMin) return this.giveGround(ctx, P, d);
       this.endGive(ctx);
       if (this.act === 'charge') return this.go(null, 0);
     }
     const clear = this.sees(ctx, this.pos.x, this.pos.z, P);
-    if (d >= band.keepMin && d <= band.keepMax && clear) {
+    if (d >= band.keepMin && d <= band.keepMax && clear && !this.ground!.bank(ctx, this.pos.x, this.pos.z)) {
       // (crowded by the other one, he drifts to the side that leads away from him)
       if (this.crowd(ctx, this.pos.x, this.pos.z) > 0) {
         const t = { x: (this.pos.z - P.z) / d, z: -(this.pos.x - P.x) / d };
@@ -1156,9 +1158,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const S = SORCERER.close ? CLOSE : SORCERER;
     if (ctx.time < this.planAt && this.heading && G.reach(ctx, this.pos, this.heading, 0.8) >= 0.8 - 1e-6) return this.go(this.heading, speed);
     this.planAt = ctx.time + SORCERER_AI.replan;
+    // (off a bank he should not be over he goes first of all, and down: every way that ends lower gains)
+    const banked = G.bank(ctx, this.pos.x, this.pos.z);
+    const here = G.top(ctx, this.pos.x, this.pos.z);
     const cost = (x: number, z: number): number => {
       const q = Math.hypot(x - P.x, z - P.z);
-      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + this.crowd(ctx, x, z) * 1.5;
+      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + (G.bank(ctx, x, z) ? 8 + 2 * (G.top(ctx, x, z) - here) : 0) + this.crowd(ctx, x, z) * 1.5;
     };
     let best: { x: number; z: number } | null = null;
     let least = Infinity;
@@ -1175,7 +1180,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       best = { x: f.x, z: f.z };
     }
     // (with the player near, the best way is taken even when it gains nothing: along the edge of his ground, not hanging at it)
-    if (best && (d < S.keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, speed);
+    if (best && (banked || d < S.keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, speed);
     else this.go(null, 0);
   }
   /** One committed dart to wherever, within its reach, leaves the player farthest behind. */

@@ -4,10 +4,11 @@
 //  - passes over anything taller than LOW (walls, roofs, tree trunks, eaves, lintels), with a body's room to spare;
 //  - crosses a gate (open or shut), an arena seal or a barred gate, or a court's edge from either side;
 //  - crosses water (SORCERER.overWater: he may), a hazard or a cliff's edge;
+//  - backs away up a bank the player cannot climb after him (single terrace steps he crosses);
 //  - hangs in dense growth, where the player could not see him.
 // With EnemySpawn.fightAt his ground lies round THAT point, and `Crossing` is the one way between it and where he waits.
 import type { Level, SimContext, Solid } from '../../core/contract';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ, lerp } from '../../core/math';
 import { bodyBox } from '../../core/physics';
@@ -22,6 +23,8 @@ export const FLIGHT = {
   tree: 2.0, // … and from a trunk or a cane: among trees he could not be seen
   gate: 1.0, // m kept from a gate's, seal's or bar's box
   cliff: 1.0, // m the ground may rise or fall over one probe
+  bank3: 3 * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180), // m the ground may rise or fall over 3 m: as steep as a player can stand on
+  level: 0.2, // m per m: from such a bank he may still go any way that climbs no more than this
   follow: 2.0, // m: a player who stands this much higher than the ground under him (a rock, a crate, up a slope) raises him by as much, so that he is as far out of a sword's reach and as well in view as from level ground; from higher up (a roof) he can be got at
   probe: 0.5, // m between probes along a way
   inside: 2.0, // m past the first open, dry point of his fighting ground: there a crossing ends
@@ -86,10 +89,15 @@ export class Ground {
   /** Is the ground at x / z a face, a brink or its foot (it changes by more than 2 m within 1 m)? Judged by the place, never by his step:
    *  by short steps, or going along it, he crept over a cliff's edge and found no way back. Water hides what lies under it. */
   private sheer(ctx: SimContext, x: number, z: number): boolean {
-    const ph = ctx.physics;
-    const r = FLIGHT.probe;
-    const steep = (h: (x: number, z: number) => number) => Math.hypot(h(x + r, z) - h(x - r, z), h(x, z + r) - h(x, z - r)) > 2 * FLIGHT.cliff;
-    return steep((a, b) => ph.terrainHeight(a, b)) && steep((a, b) => this.top(ctx, a, b));
+    return this.steep(ctx, x, z, FLIGHT.probe, 2 * FLIGHT.cliff);
+  }
+  /** Does x / z lie on a bank steeper, over 3 m, than a player can stand on (or at its brink or foot)? Up there no sword would reach him. */
+  bank(ctx: SimContext, x: number, z: number): boolean {
+    return this.steep(ctx, x, z, 1.5, FLIGHT.bank3);
+  }
+  private steep(ctx: SimContext, x: number, z: number, r: number, most: number): boolean {
+    const over = (h: (x: number, z: number) => number) => Math.hypot(h(x + r, z) - h(x - r, z), h(x, z + r) - h(x, z - r)) > most;
+    return over((a, b) => ctx.physics.terrainHeight(a, b)) && over((a, b) => this.top(ctx, a, b));
   }
   /** What stands or hangs over x / z, `n` m round it, between a crate's height and the highest he may ever be there. */
   private above(ctx: SimContext, x: number, z: number, t: number, n: number): Solid[] {
@@ -104,8 +112,8 @@ export class Ground {
       if (q.tag !== 'trunk' && q.tag !== 'cane' && q.box.min.y > t + FLIGHT.low && inXZ(q.box, x, z, FLIGHT.side)) room = Math.min(room, q.box.min.y - t);
     return room;
   }
-  /** The height of the ground he would hover over at x / z, or null when he may not be there. */
-  at(ctx: SimContext, x: number, z: number): number | null {
+  /** The height of the ground he would hover over at x / z, or null when he may not be there. `leaving`: he comes off a bank. */
+  at(ctx: SimContext, x: number, z: number, leaving = false): number | null {
     if (Math.hypot(x - this.post.x, z - this.post.z) > SORCERER.leash) return null;
     const lb = ctx.level.bounds;
     if (!inXZ(lb, x, z, -1)) return null;
@@ -114,7 +122,7 @@ export class Ground {
     const ph = ctx.physics;
     const s = FLIGHT.side;
     const t = this.top(ctx, x, z);
-    if (this.sheer(ctx, x, z)) return null;
+    if (this.sheer(ctx, x, z) || (!leaving && this.bank(ctx, x, z))) return null;
     if (SORCERER.overWater) {
       if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
     } else {
@@ -151,9 +159,14 @@ export class Ground {
   reach(ctx: SimContext, from: Vec3, dir: { x: number; z: number }, want: number): number {
     let y = this.top(ctx, from.x, from.z);
     let ok = 0;
+    // (on a bank already, as with a post there: any way that does not climb is open, until he is off it)
+    let leaving = this.bank(ctx, from.x, from.z);
     for (let d = Math.min(FLIGHT.probe, want); ; d = Math.min(d + FLIGHT.probe, want)) {
-      const g = this.at(ctx, from.x + dir.x * d, from.z + dir.z * d);
+      const [x, z] = [from.x + dir.x * d, from.z + dir.z * d];
+      const g = this.at(ctx, x, z, leaving);
       if (g === null || Math.abs(g - y) > FLIGHT.cliff) return ok;
+      if (leaving && !this.bank(ctx, x, z)) leaving = false;
+      if (leaving && g - y > FLIGHT.level * (d - ok) + 1e-9) return ok;
       y = g;
       ok = d;
       if (d >= want - 1e-9) return ok;

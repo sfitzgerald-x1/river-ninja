@@ -52,6 +52,8 @@ export const SORCERER = {
   // direction all the time: react: s after the throw he may change his course; late: s after it they land, at least `after` s behind the
   // middle one. (At a fixed 20 degrees to each side they passed just as far beside him as one step or one roll takes him: of 420 clear
   // dodges at 8 to 12 m, 131 ended in one of them; fan.test.ts)
+  // KNOWN, and left so by the lead: who turns his camera away and runs in a straight line escapes them (after 1.35 s that line is 4 m from the
+  // arc). Five bolts, and three aimed by how he moves at the throw, were measured: neither met every runner
   fan: { bolts: 3, react: 0.33, late: 1.35, after: 0.4, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
   patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6, astray: 0.4 }, // astray: m: a bolt that comes down farther than this from where it was to land lights nothing
@@ -412,7 +414,19 @@ export class Fire {
       const x = centre.x + Math.cos(a) * R.outer;
       const z = centre.z + Math.sin(a) * R.outer;
       const h = ctx.physics.raycast(from, { x, y: ctx.physics.terrainHeight(x, z) + 1, z });
-      reach.push(h ? h.t * R.outer : R.outer);
+      // (and only as far as the ground stays where feetTouch lets it burn: no flame is shown on a slope where nothing hurts)
+      let to = h ? h.t * R.outer : R.outer;
+      for (let d = 0, last = false; !last; ) {
+        const q = Math.min(d + 0.1, to);
+        last = q >= to;
+        const t = ctx.physics.terrainHeight(centre.x + Math.cos(a) * q, centre.z + Math.sin(a) * q);
+        if (t < centre.y - FIRE.below || t > centre.y + FIRE.height) {
+          to = d;
+          break;
+        }
+        d = q;
+      }
+      reach.push(to);
     }
     const tellId = nextTellId(ctx, this.ownerId);
     this.ring = { centre: { ...centre }, tellId, reach, litAt: null, hit: new Set() };
@@ -460,7 +474,9 @@ export class Fire {
   /** The centre of his feet inside the published band, inside its reach, and low: a jump clears it. */
   private feetTouch(ctx: SimContext, r: Ring, a: Actor, now: number): boolean {
     const d = distXZ(a.pos, r.centre);
-    if (Math.abs(d - now) > RING_HALF || d > this.reachAt(r, a.pos) + 1e-6 || wet(ctx, a.pos)) return false;
+    const reach = this.reachAt(r, a.pos) + 1e-6;
+    // (`now`: beside a wall the flame is not there before the ring has closed to it, however near he stands)
+    if (Math.abs(d - now) > RING_HALF || now > reach || d > reach || wet(ctx, a.pos)) return false;
     const t = ctx.physics.terrainHeight(a.pos.x, a.pos.z);
     return a.pos.y - t <= SORCERER.patch.hurtHeight + 1e-6 && t >= r.centre.y - FIRE.below && t <= r.centre.y + FIRE.height;
   }
