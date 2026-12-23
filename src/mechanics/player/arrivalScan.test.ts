@@ -61,6 +61,7 @@ const TABLE: Record<string, Row> = {
   'empress/empress.ts::resetFight': { n: 1, cats: ["gate-B"], why: "capArrive2.test.ts › GROUP › the Empress (she comes down where she hovered; her integrate runs moveAndCollide the next tick)" },
   'empress/empress.ts::startAirStun': { n: 1, cats: ["clears-grounded"] },
   'empress/empress.ts::update': { n: 1, cats: ["never-grounds"], why: "the air stun: she hovers 1 m up" },
+  'enemies/edge.ts::keepOnSide': { n: 3, cats: ["physics-copy", "restore"], why: "enemies/ninja.ts::keepOnSide for a body of any class: the step physics made, held on its side of the edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's physics decides" },
   'enemies/ninja.ts::applyPush': { n: 3, cats: ["physics-copy"] },
   'enemies/ninja.ts::commitLink': { n: 5, cats: ["gate-B", "clears-grounded"], why: "capArrive2.test.ts › GROUP › blade (put at the climb's foot ungrounded; physics the next tick)" },
   'enemies/ninja.ts::constructor': { n: 1, cats: ["constructor"] },
