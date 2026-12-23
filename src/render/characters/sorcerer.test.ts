@@ -251,7 +251,7 @@ describe('Sorcerer', () => {
     renderer.sync([v], FIXED_DT, (time += FIXED_DT));
     expect(point(hood).y).toBeLessThan(0.4);
   });
-  it('keeps the shaft clear of the torn skirt through stride, rise, release and shuriken hits', () => {
+  it('keeps the shaft clear of the open coat through stride, rise, release and shuriken hits', () => {
     const v = mage(),
       rig = settle(v);
     const geometry = (actors.get(v.id)!.root.children[0] as T.Mesh).geometry;
@@ -292,6 +292,66 @@ describe('Sorcerer', () => {
     expect(low).toBeLessThan(0.14);
     expect(wave).toBeGreaterThan(0.45);
     expect(clearance).toBeGreaterThan(0.065); // shaft radius + crooked centreline + ink
+  });
+  it('unfolds behind a glide, hangs heavily at rest and keeps both charge patterns clear', () => {
+    const v = mage();
+    v.grounded = false;
+    v.anim = 'levitate';
+    const rig = settle(v);
+    const { hips, bow, thighL, thighR, shinL, shinR, bootL, bootR } = rig.parts;
+    const g = (actors.get(v.id)!.root.children[0] as T.Mesh).geometry;
+    const { swatch, position } = g.attributes;
+    const hem = joints.indexOf('topString');
+    const cloth = Array.from({ length: position.count }, (_, i) => i).filter((i) => swatch.getX(i) === hem);
+    const p = new T.Vector3(), q = new T.Vector3(), near = new T.Vector3();
+    let thigh = Infinity, shin = Infinity, tip = Infinity;
+    const sample = () => {
+      const centre = point(hips), flame = new T.Vector3(0.03, 0.62, 0).applyMatrix4(bow.matrixWorld);
+      const legs = [
+        new T.Line3(point(thighL), point(shinL)),
+        new T.Line3(point(thighR), point(shinR)),
+        new T.Line3(point(shinL), point(bootL)),
+        new T.Line3(point(shinR), point(bootR)),
+      ];
+      let trail = 0, drop = 0;
+      for (const i of cloth) {
+        clothPoint(g, rig, i, p, q);
+        trail = Math.max(trail, centre.z - p.z);
+        drop = Math.max(drop, centre.y - p.y);
+        tip = Math.min(tip, p.distanceTo(flame));
+        if (v.castPhase && position.getY(i) < -0.1) {
+          for (let j = 0; j < legs.length; j++) {
+            const d = legs[j].closestPointToPoint(p, true, near).distanceTo(p);
+            if (j < 2) thigh = Math.min(thigh, d);
+            else shin = Math.min(shin, d);
+          }
+        }
+      }
+      return { trail, drop };
+    };
+    const rest = sample();
+    v.vel.z = 6;
+    settle(v);
+    const glide = sample();
+    for (const pattern of ['fan', 'ring'] as const) {
+      v.castPattern = pattern;
+      v.castPhase = 'charge';
+      for (let i = 0; i <= 90; i++) {
+        v.castT = i / 90;
+        v.telegraph = i > 50 ? 'fire' : undefined;
+        v.vel.z = i < 30 ? 6 : i < 60 ? -8 : 0;
+        v.vel.x = i < 60 ? (pattern === 'fan' ? 3 : -3) : 0;
+        v.animTime += FIXED_DT;
+        renderer.sync([v], FIXED_DT, (time += FIXED_DT));
+        if (i % 3 === 0) sample();
+      }
+    }
+    expect(glide.trail).toBeGreaterThan(1.1);
+    expect(rest.trail).toBeLessThan(0.65);
+    expect(rest.drop).toBeGreaterThan(glide.drop + 0.08);
+    expect(tip).toBeGreaterThan(0.45);
+    expect(thigh).toBeGreaterThan(0.125);
+    expect(shin).toBeGreaterThan(0.083);
   });
   it('keeps all seam links inextensible and clear of the legs and spell hand through flight and death', () => {
     const v = mage();
@@ -389,6 +449,32 @@ describe('Sorcerer', () => {
     expect(back(moving).distanceTo(back(still))).toBeLessThan(0.02);
     for (let i = 2 * hz; i < 3 * hz; i++) frame(i, 0, -5);
     expect(back(moving).y).toBeGreaterThan(back(still).y + 0.09);
+  });
+  it('keeps the hovering train alive but drops old momentum after a time jump or death', () => {
+    const v = mage();
+    v.grounded = false;
+    v.anim = 'levitate';
+    const { robe } = settle(v).sorcerer!;
+    const sample = () => robe.offsets.flatMap((o) => o.toArray());
+    const rest = sample();
+    settle(v);
+    expect(sample()).not.toEqual(rest);
+    const resetPose = () => robe.advance(v, 0.5, 2, 0.8, 0);
+    resetPose();
+    const onReturn = sample();
+    v.vel.z = 18;
+    settle(v);
+    expect(sample()).not.toEqual(onReturn);
+    v.vel.z = 0;
+    resetPose();
+    expect(sample()).toEqual(onReturn);
+    v.anim = 'dead';
+    v.hp = 0;
+    settle(v);
+    v.hp = 4;
+    v.anim = 'levitate';
+    robe.advance(v, FIXED_DT, 2, 0.8, 0);
+    expect(sample()).toEqual(onReturn);
   });
   it('rests out of range, wakes with fresh seams and drops an old run on respawn', () => {
     const bus = new EventBus<GameEvents>();

@@ -8,8 +8,42 @@ import { Robe } from './robe';
 const up = new T.Vector3(0, 1, 0);
 const upperBody = ['chest', 'neck', 'hood', 'upperR', 'upperL', 'armR', 'armL', 'sword', 'offhand'] as const;
 
-/** The robe, exposed hands and blackthorn share the regular ninja's UAL rig.
- * The spare archery sockets carry the crook and the swinging hem. */
+// Keep the shared angular springs and sleeve weights, but cut the train
+// differently from the closed robe. The heavy panels barely stir in a
+// stationary hover. As the rear seam lifts, the tucked length pays out
+// behind the hips. Rebuild from guide points (not last frame's offsets)
+// so a zero-dt socket refresh cannot advance the cloth a second time.
+class Coat extends Robe {
+  private fallen = false;
+
+  override advance(v: CharacterView, dt: number, clock: number, lift: number, power: number, pull = 0) {
+    const fallen = v.hp === 0 || v.anim === 'dead';
+    if (this.fallen && !fallen) this.reset();
+    this.fallen = fallen;
+    const speed = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
+    const air = clamp(lift * 1.25, 0, 1);
+    const wind = air * clamp(0.15 + speed * 0.24 + Math.abs(v.vel.y) * 0.11 + power * 0.47, 0, 1);
+    super.advance(v, dt, clock, wind * 0.8, power * 0.65, pull * 0.6);
+    const back = this.seams[6].points;
+    for (let j = 1; j < back.length; j++) {
+      const t = j / (back.length - 1), drop = t * 0.74;
+      const reach = smoothstep(0.42, 0.91, (back[0].z - back[j].z) / t);
+      for (let i = 0; i < 12; i++) {
+        const { x, z, points, length } = this.seams[i];
+        const train = reach * (1 - Math.max(0, z)) * t;
+        const scale = (0.762 + wind * (length - 0.762)) / length;
+        const p = points[j];
+        this.offsets[i * points.length + j].set(
+          (p.x - points[0].x) * scale - x * drop * 0.305,
+          p.y * scale + drop,
+          (p.z - points[0].z) * scale - z * drop * 0.305 - train * 0.48,
+        );
+      }
+    }
+  }
+}
+
+/** The spare archery sockets carry the staff and the swinging hem. */
 export class Sorcerer {
   readonly palm = new T.Vector3();
   readonly tip = new T.Vector3();
@@ -20,7 +54,7 @@ export class Sorcerer {
   private readonly across = new T.Vector3();
   private readonly staffRotation = new T.Quaternion();
   private readonly gripRotation = new T.Quaternion();
-  readonly robe = new Robe();
+  readonly robe = new Coat();
   resting = false;
   lift = 0;
   ember = 0;

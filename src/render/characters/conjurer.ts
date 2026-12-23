@@ -23,7 +23,7 @@ function straightHood(b: Brush) {
   // Round the crown above the straight temple folds without rounding
   // the cut of the opening.
   b.loft(charcoal, [
-    [0, 0.09, 0.006, 0.155, 0.127], [0, 0.135, 0.006, 0.158, 0.137],
+    [0, 0.09, 0.006, 0.155, 0.127], [0, 0.135, 0.006, 0.158, 0.128],
     [0, 0.167, 0.006, 0.131, 0.127], [0, 0.187, 0.006, 0.079, 0.092],
     [0, 0.191, 0.006, 0.001],
   ], 18, 0.004);
@@ -79,19 +79,21 @@ function mantle(b: Brush) {
     18,
     0.005,
   );
-  // A high wrap closes under the jaw. The taller point on the casting
-  // side picks up a single broad stroke of violet, even in silhouette.
+  // The high wrap closes under the jaw. Turn up both lapels to frame
+  // the hood with a continuous stroke of violet.
   b.loft(fold, [[0, 0.294, 0, 0.154], [0, 0.376, 0, 0.219, 0.198],
     [0, 0.442, 0, 0.207, 0.193], [0, 0.463, 0, 0.128]], 20, 0.005);
   for (const s of [-1, 1]) {
-    const x = s < 0 ? -0.438 : 0.296, y = s < 0 ? 0.646 : 0.457;
+    const x = s * 0.379, y = 0.604;
     b.loft(charcoal, [
-      [x, y, -0.083, 0.002], [s * 0.259, 0.373, 0.038, 0.085, 0.112],
+      [x, y, -0.083, 0.004], [s * 0.276, 0.452, -0.038, 0.074, 0.122],
+      [s * 0.259, 0.373, 0.038, 0.085, 0.112],
       [s * 0.139, 0.302, 0.131, 0.087, 0.075], [0, 0.218, 0.158, 0.074, 0.04],
       [-s * 0.119, -0.024, 0.109, 0.013],
     ], 10, 0.004, [0, 1, 0]);
     b.loft(edge, [
-      [x, y, -0.073, 0.002], [s * 0.266, 0.425, 0.091, 0.048, 0.055],
+      [x, y, -0.073, 0.002], [s * 0.273, 0.484, 0.027, 0.066, 0.062],
+      [s * 0.266, 0.425, 0.091, 0.048, 0.055],
       [s * 0.151, 0.347, 0.176, 0.05, 0.044], [0, 0.254, 0.193, 0.038, 0.027],
       [-s * 0.103, 0.048, 0.13, 0.006],
     ], 10, 0, [0, 1, 0]);
@@ -104,57 +106,44 @@ function mantle(b: Brush) {
   clasp(b, 0, 0.218, 0.22, 0.044);
 }
 
+// Open the front around both legs. Each overlapping gore has an ink
+// face and a narrower, inset lining. All three layers (including the gold
+// piping) bind to the same two guide seams in bindRobe.
+function coat(b: Brush) {
+  b.joint = 'topString';
+  for (let i = 2; i <= 10; i++) {
+    const a = (i * PI) / 6, x = sin(a), z = cos(a);
+    const front = i === 2 || i === 10;
+    const length = front ? 0.51 : 0.685 - 0.042 * cos(3 * a) + 0.018 * sin(4 * a);
+    const face: Ring[] = [], lining: Ring[] = [], seam: Ring[] = [];
+    for (const [t, width] of [[-0.1, 0.076], [0.07, 0.093], [0.32, 0.107],
+      [0.62, 0.122], [0.85, 0.131], [0.96, 0.08], [1, 0.002]]) {
+      const y = -length * t, radius = 0.211 - 0.32 * y;
+      const u = x * radius, v = z * radius * 0.89;
+      // Roll away from the opening; keep a flash of violet at either edge.
+      const roll = front ? Math.sign(x) * -0.026 : 0;
+      face.push([u, y, v, width, 0.018]);
+      // Start under the sash, taper short of the tip and keep matching
+      // cross-sections: mismatched diagonals can poke through on a hard bend.
+      if (t > 0 && t < 1)
+        lining.push([u - x * 0.027 + roll * z, y, v - z * 0.027 - roll * x, width * 0.94, 0.009]);
+      if (front || i === 4 || i === 8) {
+        const selvedge = -Math.sign(x) * width * 0.9;
+        seam.push([u + selvedge * z + 0.016 * x, y, v - selvedge * x + 0.016 * z, t === 1 ? 0.001 : 0.007]);
+      }
+    }
+    b.loft(i % 2 ? fold : robe, face, 6, 0.004, [z, 0, -x], true);
+    b.loft(edge, lining, 6, 0, [z, 0, -x], true);
+    if (seam.length) b.loft(gilt, seam, 3, 0, [z, 0, -x]);
+  }
+}
+
 export function conjurer(b: Brush) {
   straightHood(b);
   mantle(b);
-  // The under-robe closes the gaps between the torn outer panels.
-  b.joint = 'topString';
-  b.loft(
-    fold,
-    [
-      [0, 0.154, 0, 0.142, 0.108],
-      [0, -0.034, 0, 0.201, 0.174],
-      [0, -0.33, 0, 0.305, 0.29],
-      [0, -0.568, 0, 0.343, 0.291],
-      [0, -0.597, 0, 0.345, 0.302],
-    ],
-    18,
-    0.004,
-  );
-  // A separate inward-facing loft returns up the inside. Negative depth
-  // reverses the winding, so we see ink, not the empty back of the hull.
-  b.loft(
-    fold,
-    [
-      [0, -0.597, 0, 0.345, -0.302],
-      [0, -0.335, 0, 0.298, -0.281],
-      [0, -0.142, 0, 0.235, -0.209],
-    ],
-    18,
-    0.004,
-  );
-  for (let i = 0; i < 12; i++) {
-    const a = (i * PI) / 6,
-      x = sin(a),
-      z = cos(a),
-      length = 0.64 + 0.043 * cos(5 * a) + 0.015 * sin(3 * a);
-    b.loft(
-      i % 4 === 2 ? fold : robe,
-      [
-        [x * 0.127, 0.109, z * 0.112, 0.08, 0.022],
-        [x * 0.21, -0.034, z * 0.187, 0.081, 0.018],
-        [x * 0.297, -0.267, z * 0.284, 0.103, 0.028],
-        [x * 0.317, -0.479, z * 0.296, 0.117, 0.043],
-        [x * 0.372, -length + 0.063, z * 0.328, 0.121, 0.03],
-        [x * 0.39 + 0.021 * z, -length + 0.02, z * 0.345, 0.079, 0.019],
-        [x * 0.405 + 0.085 * z, -length - 0.047, z * 0.363, 0.002],
-      ],
-      9,
-      0.004,
-      [z, 0, -x],
-    );
-  }
+  coat(b);
   b.joint = 'hips';
+  b.oval(fold, 0, -0.049, 0, 0.189, 0.135, 0.152, 0.002);
   for (let i = 0; i < 2; i++) {
     const path: Ring[] = [];
     for (let j = 0; j <= 24; j++) {
