@@ -29,7 +29,7 @@ it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s stud
   expect(crowns.length).toBeGreaterThan(0);
   for(const m of crowns) {
     const material=m.material as T.Material;
-    expect(!!material.defines?.INK_TREE_DOOR).toBe(kind!=='bamboo');
+    expect(material.defines?.INK_TREE_DOOR).toBe(1);
     expect(m.customDepthMaterial?.defines?.INK_TREE_DOOR).toBeUndefined();
   }
   if(kind==='blossom') expect(level.decor.filter(d=>d.kind==='maple')).toHaveLength(0);
@@ -125,7 +125,7 @@ it('leans slope bamboo downhill without new blockers and keeps the summer tag',(
   level.terrain=terrainFromFn(0,0,1,11,11,x=>x*2);
   level.solids=[];level.zones=[];
   const pos={x:4,y:8,z:3};
-  level.decor=[{id:1,kind:'bamboo',tag:'slope',pos,seed:71,scale:1,yaw:0},
+  level.decor=[{id:1,kind:'bamboo',tag:'slope',pos,seed:1,scale:1,yaw:0},
     {id:2,kind:'maple',tag:'slope summer',pos:{x:5,y:10,z:3},seed:42,scale:1,yaw:0}];
   const grove=new Grove(level);
   expect(level.solids).toHaveLength(0);
@@ -136,6 +136,18 @@ it('leans slope bamboo downhill without new blockers and keeps the summer tag',(
   expect(grove.meshes.some(m=>m.name.includes('summer'))).toBe(true);
   grove.update(new T.Vector3(4,10,5));
   expect(stem.transform.equals(start)).toBe(true);
+  release(grove);
+});
+
+it('beds slope canes in the final ground and leaves only brush on rock faces',()=>{
+  const level=makeTestLevel();
+  level.solids=[]; level.zones=[]; level.paths=[];
+  level.terrain=terrainFromFn(0,0,1,15,15,x=>x<7 ? 1.5*x : 10.5+3*(x-7));
+  level.decor=[4,10].map(x=>({id:x,kind:'bamboo',tag:'slope',pos:{x,y:30,z:5},seed:1,scale:1,yaw:0}));
+  const grove=new Grove(level);
+  expect(grove.stems).toHaveLength(1);
+  expect(grove.stems[0].transform.elements[13]).toBeCloseTo(6-.6);
+  expect(grove.meshes.some(m=>m.name.startsWith('bush-'))).toBe(true);
   release(grove);
 });
 

@@ -26,6 +26,7 @@ import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { groundTopY, type GroundTop } from '../enemies/steer';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { justArrived } from '../shared/arrival';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -1975,6 +1976,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  shot book and among its landings. The same function admits a fort-volley bid and a draw (tryDraw). */
   private drawAdmits(ctx: SimContext, bow: Vec3, chest: Vec3): boolean {
     if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
+    if (justArrived(ctx)) return false; // he has just come back (a death, a load, a boss's exit): not before he moves 3 m or attacks
     if (!this.zoneAllows(ctx, false)) {
       this.zoneStats.refused++;
       return false;

@@ -3,36 +3,43 @@
 //
 //   node scripts/test-suites.mjs fast [--shard=N/M] [--budget] [exact test paths]
 //   node scripts/test-suites.mjs slow [--shard=N/M] [exact test paths]     the whole roster, whatever changed
-//   node scripts/test-suites.mjs pr   [--shard=N/M]                        the "pr" and "nightly" rows this pull request touches,
-//                                                                          every "pr" one, "nightly" as far as they fit (packPr)
-//   node scripts/test-suites.mjs pr-long                                   the "pr-long" row, if this pull request touches it
-//   node scripts/test-suites.mjs plan-pr                                   prints the CI jobs for both as JSON (see planPr), and
-//                                                                          on stderr the "nightly" rows that don't fit; fails
-//                                                                          if a "pr" row doesn't
-//   node scripts/test-suites.mjs guards                                    checks that the "pr" and "pr-long" rows watch what their
-//                                                                          tests import (fast does it too, on its first shard)
-//   all but plan-pr and guards also take --list (print the paths, run nothing) and --maxWorkers=N
+//   node scripts/test-suites.mjs pr [--shard=N/M]                          exact "pr" rows touched by the pull request
+//   node scripts/test-suites.mjs pr-long                                   the "pr-long" row when touched
+//   node scripts/test-suites.mjs plan-pr                                   prints the required slow job matrix as JSON
+//   node scripts/test-suites.mjs plan-ci                                   prints both slow and sentinel matrices, names optional omissions
+//   node scripts/test-suites.mjs sentinel movement|world-geometry          runs only the named short cases
+//   node scripts/test-suites.mjs guards                                    validates critical watches (also on fast shard 1)
+//   node scripts/test-suites.mjs list-case [--journey-long] <file> '<full case name>'  pins a passing guarded case
+//   execution commands also take --list (no execution) and --maxWorkers=N
 //
 // The pr commands need HEAD to be GitHub's merge commit of the pull request, fetched with its parents (fetch-depth: 2).
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, lstatSync, readFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
+import { mechanicOf, writeReport } from './slow-report.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const MANIFEST = 'scripts/slow-tests.tsv';
+const PROOF_CASES = 'scripts/proof-cases.json';
+const readCases = () => JSON.parse(readFileSync(resolve(ROOT, PROOF_CASES), 'utf8'));
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
 const BUDGET_MS = 60_000; // PR hard limit; keep warning at 30 s, even on slower GitHub runners
-const MAX_PR_JOBS = 3; // the slow machines of a pull request...
-const MAX_CRITICAL_JOBS = 8; // ...and as many as this when its "pr" and "pr-long" tests need them
+const MAX_CRITICAL_JOBS = 8; // maximum required slow jobs; the two short sentinel jobs are separate
 // Nine minutes of estimated wall time per regular PR shard. Files run in parallel: observed throughput is about 2.7
 // roster seconds per wall-clock second. CI allows 30 minutes to accommodate slower runners and setup.
 const PR_SHARD_SECONDS = 9 * 60 * 2.7;
-const TIERS = ['pr', 'nightly', 'pr-long']; // all of them are slow, and run on a pull request that touches them
+const TIERS = ['pr', 'nightly', 'pr-long']; // all run in integration; only pr and pr-long can be required on a PR
 // Exact opt-in diagnostics only; no exemption for a critical row or for a failing diagnostic.
 const MEASUREMENT_ONLY = new Map([
   ['src/mechanics/bandit/lieutenant.measure.test.ts', 'the lieutenant timing rows run only when MEASURE is set'],
 ]);
+// The fast save files are proofs, not opt-in diagnostics. The full gate-press run must exercise all 12 gates,
+// the count and the mutation control; the short movement form intentionally executes only named cases.
+const ALWAYS_ACTIVE = new Set(['runSave', 'resume', 'shrineResume', 'mapEdition', 'mapEditionPalace'].map((name) => `src/game/${name}.test.ts`));
+const GATE_PRESS = 'src/world/journey/palace/gatePress.test.ts';
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // code units: the same order on every machine
 const stat = (path) => lstatSync(resolve(ROOT, path), { throwIfNoEntry: false });
@@ -41,7 +48,7 @@ const cleanPath = (path) =>
   !/[\s\\*?]/.test(path) && path.replace(/\/$/, '').split('/').every((part) => part && part !== '.' && part !== '..');
 
 /** The slow roster: [{ test, seconds, guards, tier }]. Any bad row fails every command, also those that wouldn't select it. */
-function loadManifest() {
+export function loadManifest() {
   const entries = [];
   const problems = [];
   const seen = new Set();
@@ -49,27 +56,31 @@ function loadManifest() {
     if (!line || line.startsWith('#')) continue;
     const bad = (why) => problems.push(`${MANIFEST}:${i + 1}: ${why}`);
     const columns = line.split('\t');
-    if (columns.length !== 4) {
-      bad(`expected 4 tab-separated columns, found ${columns.length}: ${line}`);
+    if (columns.length !== 4 && columns.length !== 5) {
+      bad(`expected 4 or 5 tab-separated columns, found ${columns.length}: ${line}`);
       continue;
     }
-    const [test, seconds, watched, tier] = columns;
+    const [test, seconds, watched, tier, mechanic] = columns;
     const guards = watched.split(' ');
     if (!/^src\/.+\.test\.ts$/.test(test) || !cleanPath(test)) bad(`not a src/….test.ts path: "${test}"`);
     else if (!stat(test)?.isFile()) bad(`no such test file: ${test}`);
     if (seen.has(test)) bad(`listed twice: ${test}`);
     seen.add(test);
     if (!/^[1-9]\d*$/.test(seconds)) bad(`${test}: seconds must be a positive integer, not "${seconds}"`);
-    if (!TIERS.includes(tier)) bad(`${test}: the last column must be pr, nightly or pr-long, not "${tier}"`);
+    if (!TIERS.includes(tier)) bad(`${test}: the fourth column must be pr, nightly or pr-long, not "${tier}"`);
     if (tier === 'pr-long' && entries.some((entry) => entry.tier === tier)) bad(`${test}: only one row may be pr-long`);
+    if ((tier !== 'nightly' || mechanic !== undefined) && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(mechanic ?? '')) bad(`${test}: expected a mechanic label`);
     for (const guard of guards) {
       const found = cleanPath(guard) ? stat(guard) : undefined;
+      if (tier !== 'nightly' && guard.endsWith('/')) bad(`${test}: critical watches must be exact, not ${guard}`);
       if (!cleanPath(guard)) bad(`${test}: not a watched path: "${guard}" (one space between paths, none at the ends)`);
       else if (found && found.isDirectory() !== guard.endsWith('/')) bad(`${test}: a folder ends in "/", a file doesn't: ${guard}`);
-      // not an error: a pull request may delete or rename a watched file, and that must still select the test
+      // A rename must update the critical watch in the same PR. Renames/deletions are compared on both sides of the merge.
+      else if (!found && tier !== 'nightly') bad(`${test}: critical watch ${guard} does not exist; update the watch if moving the source`);
       else if (!found) log(`warning: ${MANIFEST}:${i + 1}: ${test} watches ${guard}, which doesn't exist`);
     }
-    entries.push({ test, seconds: Number(seconds), guards, tier });
+    if (tier !== 'nightly' && new Set(guards).size !== guards.length) bad(`${test}: duplicate watch`);
+    entries.push({ test, seconds: Number(seconds), guards, tier, mechanic });
   }
   if (!entries.length && !problems.length) problems.push(`${MANIFEST} has no entries`);
   if (problems.length) throw new Error(problems.join('\n'));
@@ -82,7 +93,7 @@ const folderCovers = (guard, file) =>
 
 /**
  * How strongly a pull request asks for a slow test, 0 first; undefined = not at all. A watched file that changed itself counts
- * before a watched folder with a change somewhere below it. Only the nightly tests compete by it: the critical ones all run.
+ * before a watched folder with a change somewhere below it. Only optional rows can match a folder.
  */
 function priorityOf({ test, guards }, changed) {
   if (changed.includes(test)) return 0;
@@ -91,83 +102,84 @@ function priorityOf({ test, guards }, changed) {
   return undefined;
 }
 
-/**
- * Fails when a critical test ("pr", "pr-long") imports a file below src/ that its row doesn't watch: a change to that file
- * wouldn't run the test on the pull request. Follow literal imports through test kits, fixtures and harnesses recursively,
- * but stop at production modules: their explicit ownership/assembly guards belong in the manifest.
- */
-async function checkGuards(manifest) {
-  const { default: ts } = await import('typescript');
-  const { config, error } = ts.readConfigFile(resolve(ROOT, 'tsconfig.json'), ts.sys.readFile);
-  if (error) throw new Error(`tsconfig.json: ${ts.flattenDiagnosticMessageText(error.messageText, ' ')}`);
-  const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, ROOT);
-
-  const importsOf = (test) => {
-    const source = ts.createSourceFile(test, readFileSync(resolve(ROOT, test), 'utf8'), ts.ScriptTarget.Latest);
-    const found = [];
-    const visit = (node) => {
-      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) found.push(node.moduleSpecifier);
-      else if (ts.isImportTypeNode(node)) found.push(node.argument.literal);
-      else if (ts.isExternalModuleReference(node)) found.push(node.expression);
-      else if (ts.isCallExpression(node)) {
-        const [first] = node.arguments;
-        if (node.expression.kind === ts.SyntaxKind.ImportKeyword) found.push(first);
-        else if (first && node.expression.getText(source) === 'import.meta.glob') {
-          found.push(...(ts.isArrayLiteralExpression(first) ? first.elements : [first]));
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-    return new Set(found.filter((node) => node && ts.isStringLiteralLike(node)).map(({ text }) => text));
-  };
-  /** The repository path an import names (a folder, with its "/", for a wildcard), or undefined if it finds nothing. */
-  const pathOfImport = (name, test) => {
-    const local = /^\.{0,2}\//.test(name); // ./ and ../, or / for Vite's root
-    const [plain] = name.split('?'); // without ?raw and the like
-    const path = name.startsWith('/') ? plain.slice(1) : relative(ROOT, resolve(ROOT, dirname(test), plain));
-    if (local && path.includes('*')) return path.replace(/[^/]*\*.*$/, '');
-    if (local && stat(path)?.isFile()) return path; // spelled in full, such as a .json file
-    const { resolvedModule } = ts.resolveModuleName(plain, resolve(ROOT, test), options, ts.sys);
-    return resolvedModule && relative(ROOT, resolvedModule.resolvedFileName);
-  };
-
-  const problems = [];
-  const critical = manifest.filter(({ tier }) => tier !== 'nightly');
-  const fixture = /(?:^|\/)(?:[^/]*(?:testkit|fixture|harness)[^/]*|(?:fixtures?|testkits?|harness(?:es)?)\/.+)\.ts$/i;
-  for (const { test, guards } of critical) {
-    const seen = new Set([test]);
-    const files = [test];
-    for (const file of files) for (const name of importsOf(file)) {
-      if (name.startsWith('!')) continue; // what a glob leaves out
-      const path = pathOfImport(name, file)?.replaceAll('\\', '/');
-      const from = file === test ? '' : ` via ${file}`;
-      if (path === undefined && /^[./]/.test(name)) problems.push(`${test} imports ${name}${from}, which can't be found`);
-      if (!path?.startsWith('src/') || seen.has(path)) continue; // a package, not game code, or already followed
-      seen.add(path);
-      if (!guards.some((guard) => guard === path || folderCovers(guard, path))) {
-        problems.push(`${test} imports ${path}${from}, which its row in ${MANIFEST} doesn't watch`);
-      }
-      if (fixture.test(path)) files.push(path);
+/** Mechanical invariants, not an import-closure check: importing a fixture does not make it the mechanic under test. */
+function checkGuards(manifest) {
+  validatePlayerMovementCoverage(git('ls-files', '-z', '--', 'src/mechanics/player/').split('\0'));
+  for (const source of new Set([...movement, ...Object.keys(requiredWatches)])) {
+    if (!stat(source)?.isFile()) throw new Error(`required proof trigger does not exist: ${source}`);
+  }
+  for (const path of ALWAYS_ACTIVE) {
+    if (!stat(path)?.isFile() || manifest.some(({ test }) => test === path)) throw new Error(`required save proof must stay in the fast suite: ${path}`);
+  }
+  validateRequiredWatches(manifest, Object.keys(requiredWatches));
+  const contract = readCases();
+  const policies = fileCasePolicies(contract);
+  const caseName = (name) => typeof name === 'string' && name.trim() && !/[\r\n]/.test(name);
+  for (const path of new Set([...ALWAYS_ACTIVE, ...Object.values(requiredWatches).flat(), ...Object.keys(policies)])) {
+    const names = policies[path]?.required;
+    if (!stat(path)?.isFile() || !Array.isArray(names) || !names.length || !names.every(caseName) || new Set(names).size !== names.length) {
+      throw new Error(`required proof must have a valid named case policy: ${path}`);
     }
   }
-  if (problems.length) throw new Error(problems.join('\n'));
-  log(`the ${critical.length} critical slow tests watch all direct and test-helper imports in src/`);
+  const long = fileCasePolicies(contract, { longSearch: true });
+  for (const file of Object.keys(contract.journeyLong ?? {})) {
+    const names = long[file].required;
+    if (!file.startsWith('src/world/journey/') || !names.every(caseName) || new Set(names).size !== names.length
+      || names.some((name) => Object.hasOwn(long[file].optional, name))) throw new Error(`invalid Journey long policy: ${file}`);
+  }
+  log(`${manifest.filter(({ tier }) => tier !== 'nightly').length} critical proofs have exact watches and the required save/gate floors`);
 }
 
-/** The candidates: every entry whose own file or watched paths differ between the target branch and the pull request's merge. */
-function selectForPr(entries) {
-  const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+
+/** The PR's change against its target, even when git detects a rename (both exact paths matter). */
+function changedInMerge() {
   const parents = git('rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ').slice(1);
   if (parents.length !== 2) {
     throw new Error(`HEAD must be the pull request's merge commit with both parents fetched; it has ${parents.length} parent(s)`);
   }
-  const changed = git('diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD').split('\0').filter(Boolean);
-  const selected = entries
-    .map((entry) => ({ ...entry, priority: priorityOf(entry, changed) }))
-    .filter(({ priority }) => priority !== undefined);
-  log(`${changed.length} changed files select ${selected.length} of ${entries.length} slow test files`);
-  return selected;
+  return git('diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD').split('\0').filter(Boolean);
+}
+
+/** Shared by the CI planner, the actual sharded worker and the historical replay. */
+export function makePrPlan(entries, changed, { previous, runtimeContract = true } = {}) {
+  validateRequiredWatches(entries, changed);
+  const byFile = new Map(entries.map((entry) => [entry.test, entry]));
+  const keep = new Map();
+  // Adding a required proof must run it even if the PR only moves it out of fast CI or promotes it from nightly.
+  // A standalone watch query without a baseline is not a roster migration.
+  if (previous) {
+    const previouslyRequired = new Set(previous.filter(({ tier }) => tier !== 'nightly').map(({ test }) => test));
+    for (const { test, tier } of entries) {
+      if (tier !== 'nightly' && !previouslyRequired.has(test)) keep.set(test, tier);
+    }
+  }
+  for (const old of previous ?? []) {
+    if (old.tier === 'nightly') continue;
+    const current = byFile.get(old.test);
+    if (!current) throw new Error(`required proof ${old.test} was removed; keep it in the roster so this PR can prove the change`);
+    // #594 is the migration from broad legacy watches. Modern watch edits must exercise the affected proof once.
+    const changedWatch = old.mechanic && (old.guards.length !== current.guards.length
+      || old.guards.some((path) => !current.guards.includes(path)));
+    const samePrMatch = old.mechanic && priorityOf(old, changed) !== undefined;
+    if (current.tier !== old.tier || changedWatch || samePrMatch) {
+      keep.set(old.test, current.tier === 'nightly' || old.tier === 'pr-long' ? old.tier : current.tier);
+    }
+  }
+  const touched = entries.map((entry) => keep.has(entry.test)
+    ? { ...entry, tier: keep.get(entry.test), priority: 0 }
+    : { ...entry, priority: priorityOf(entry, changed) }).filter(({ priority }) => priority !== undefined);
+  const optional = touched.filter(({ tier }) => tier === 'nightly');
+  const required = touched.filter(({ tier }) => tier !== 'nightly');
+  const long = required.filter(({ tier }) => tier === 'pr-long');
+  if (long.length > 1) throw new Error(`keep at most one extended proof in this PR: ${long.map(({ test }) => test).join(', ')}`);
+  const shards = packPr(required);
+  const cases = readCases().sentinels;
+  const sentinels = selectSentinels(runtimeContract ? changed : changed.filter((path) => path !== contractPath), cases);
+  const selected = new Set(required.map(({ test }) => test));
+  const notSelected = entries.filter(({ test }) => !selected.has(test)).map(({ test }) => test);
+  const partial = [...new Set(sentinels.flatMap((name) => Object.keys(cases[name])))];
+  return { required, optional, shards, long, jobs: planPr(shards, long.length > 0), sentinels, notSelected, partial };
 }
 
 const emptyShards = (count) => Array.from({ length: count }, () => ({ seconds: 0, tests: [] }));
@@ -181,20 +193,10 @@ function fillShards(shards, entries) {
   });
 }
 
-/**
- * The regular (not pr-long) candidates packed into shards: { shards: [{ seconds, tests }], deferred }. Both plan-pr and pr call
- * this, so they agree. No shard is empty.
- * The critical tests are packed first and by themselves, into as few shards as hold them all. If MAX_CRITICAL_JOBS don't, it
- * throws. The nightly ones then get the room that is left, and more shards only while the pull request, with its pr-long test,
- * stays within MAX_PR_JOBS. `deferred` holds those that fit nowhere: never a critical one.
- */
+/** As few machines as fit the critical tests. Nightly entries never enter a required PR job. */
 function packPr(selected) {
-  const bySize = (a, b) => b.seconds - a.seconds || byName(a.test, b.test);
-  const critical = selected.filter(({ tier }) => tier === 'pr').sort(bySize);
-  const optional = selected.filter(({ tier }) => tier === 'nightly').sort((a, b) => a.priority - b.priority || bySize(a, b));
-  // a test over the budget only fits an empty shard: seat the first such test before the others, or it could never run
-  const big = optional.findIndex(({ seconds }) => seconds > PR_SHARD_SECONDS);
-  if (big > 0) optional.unshift(...optional.splice(big, 1));
+  const critical = selected.filter(({ tier }) => tier === 'pr')
+    .sort((a, b) => b.seconds - a.seconds || byName(a.test, b.test));
 
   let base = [];
   for (let left = fillShards(base, critical); left.length; left = fillShards(base, critical)) {
@@ -207,13 +209,7 @@ function packPr(selected) {
     base = emptyShards(base.length + 1);
   }
 
-  const long = selected.some(({ tier }) => tier === 'pr-long') ? 1 : 0;
-  const most = Math.max(base.length, MAX_PR_JOBS - long);
-  for (let count = base.length; ; count++) {
-    const shards = [...structuredClone(base), ...emptyShards(count - base.length)];
-    const deferred = fillShards(shards, optional);
-    if (!deferred.length || count === most) return { shards, deferred };
-  }
+  return base;
 }
 
 /**
@@ -237,14 +233,11 @@ function summarize(heading, intro, items) {
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${heading}\n\n${intro}:\n\n${items.map((item) => `- ${item}\n`).join('')}\n`);
 }
 
-/** Names every nightly candidate that this pull request won't run: in the log, and on the run's summary page. Never on stdout. */
-function reportDeferred(deferred) {
-  if (!deferred.length) return;
-  const title = `${deferred.length} slow test file(s) match this pull request but don't fit its machines; run them on demand`;
-  log(`DEFERRED ${title}:`);
-  for (const { test, seconds } of deferred) log(`DEFERRED ${test} (${seconds} s)`);
-  if (process.env.GITHUB_ACTIONS === 'true') console.error(`::warning title=Slow tests deferred::${title} (listed in the log)`);
-  summarize('Slow tests deferred', title, deferred.map(({ test, seconds }) => `\`${test}\` (${seconds} s)`));
+function reportOptional(entries) {
+  if (!entries.length) return;
+  const title = `${entries.length} matching optional slow test file(s) did not enter the required PR jobs; use Tests on demand with the exact path(s)`;
+  for (const { test, seconds } of entries) log(`OPTIONAL ${test} (${seconds} s)`);
+  summarize('Optional slow tests', title, entries.map(({ test, seconds }) => `\`${test}\` (${seconds} s)`));
 }
 
 /** Names every file that ran no test, including required slow files that will fail the run. */
@@ -280,34 +273,56 @@ function parseShard(text) {
 }
 
 /** Runs exactly these specifications. Sets process.exitCode on any failure, and never back to 0. */
-async function run(vitest, specs, { budget, slowTiers }) {
+async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part, manifest, longSearch }) {
   await vitest.standalone(); // initializes the reporters
   const { unhandledErrors } = await vitest.runTestSpecifications(specs);
   const problems = [];
   const idle = [];
   const overruns = [];
-  if (unhandledErrors.length) problems.push(`${unhandledErrors.length} unhandled error(s), printed above`);
+  const files = [];
+  const failures = [];
+  const unlistedCases = Object.create(null);
+  const failure = (file, reason, cases = []) => {
+    problems.push(`${file}: ${reason}`);
+    failures.push({ file, mechanic: mechanicOf(file, manifest), reason, cases });
+  };
+  if (unhandledErrors.length) {
+    const reason = `${unhandledErrors.length} unhandled error(s), printed above`;
+    problems.push(reason);
+    failures.push({ reason });
+  }
   for (const spec of specs) {
     const path = pathOf(vitest, spec);
     const module = spec.testModule;
     if (!module) {
-      problems.push(`${path}: no result was reported`);
+      failure(path, 'no result was reported');
       continue;
     }
     const state = module.state();
-    if (!module.ok() || (state !== 'passed' && state !== 'skipped')) problems.push(`${path}: ${state}`);
+    const cases = [...module.children.allTests()].map((test) => ({ name: test.fullName, state: test.result().state }));
+    if (casePolicy?.[path]) {
+      const { problems, unlisted } = checkCases(cases, casePolicy[path]);
+      if (problems.length) failure(path, problems.join('\n'), problems);
+      if (unlisted.length) (unlistedCases[path] ??= []).push(...unlisted);
+    }
+    if (slowTiers && path === GATE_PRESS && (cases.length < 14 || cases.some(({ state }) => state === 'skipped'))) {
+      failure(path, 'the full gate proof must run all 12 gate cases, the count and the control');
+    }
+    if (!module.ok() || (state !== 'passed' && state !== 'skipped')) failure(path, state,
+      cases.filter(({ state }) => state === 'failed').map(({ name }) => name));
     // Not `state`: a file whose tests skip themselves while running counts as passed in Vitest.
-    else if (![...module.children.allTests()].some((test) => test.result().state === 'passed')) {
+    else if (!cases.some(({ state }) => state === 'passed')) {
       idle.push(path);
       if (slowTiers) {
         const reason = slowTiers.get(path) === 'nightly' && MEASUREMENT_ONLY.get(path);
         if (reason) log(`NOTHING RAN allowed for ${path}: ${reason}`);
-        else problems.push(`${path}: no test ran in a selected slow file`);
-      }
+        else failure(path, 'no test ran in a selected slow file');
+      } else if (ALWAYS_ACTIVE.has(path)) failure(path, 'no test ran in a required save proof');
     }
     // `duration` starts after the import, so the three don't overlap; collect holds the level builds done at import
     const { setupDuration, collectDuration, duration } = module.diagnostic();
     const ms = setupDuration + collectDuration + duration;
+    files.push({ file: path, mechanic: mechanicOf(path, manifest), state, elapsedMs: Number.isFinite(ms) ? Math.ceil(ms) : null });
     if (budget && ms > BUDGET_TARGET_MS) {
       const result = `${path}: took ${Math.ceil(ms)} ms`;
       const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
@@ -323,6 +338,13 @@ async function run(vitest, specs, { budget, slowTiers }) {
   }
   if (overruns.length) summarize('Fast files over the 30-second target', 'Shrink these files or move them into the slow roster', overruns);
   reportIdle(idle);
+  const inventory = unlistedCaseSummary(unlistedCases, { long: longSearch });
+  if (inventory) {
+    log(inventory);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${inventory}\n`);
+  }
+  if (report) writeReport(report, { version: 1, sha: process.env.GITHUB_SHA || git('rev-parse', 'HEAD').trim(),
+    shard: `${part.index}/${part.count}`, files, failures, unlistedCases });
   if (problems.length) throw new Error(problems.join('\n'));
 }
 
@@ -336,32 +358,64 @@ async function main() {
       maxWorkers: { type: 'string' },
       list: { type: 'boolean' },
       budget: { type: 'boolean' },
+      'journey-long': { type: 'boolean' },
     },
   });
   const [command, ...only] = positionals;
-  if (!['fast', 'slow', 'pr', 'pr-long', 'plan-pr', 'guards'].includes(command)) {
-    throw new Error(`expected fast, slow, pr, pr-long, plan-pr or guards, not "${command ?? ''}"`);
+  if (command === 'list-case') {
+    const [file, name] = only;
+    if (Object.keys(values).some((key) => key !== 'journey-long') || only.length !== 2 || !name.trim() || /[\r\n]/.test(name)) {
+      throw new Error("expected list-case <file> '<full case name>'");
+    }
+    const contract = readCases();
+    if (!Object.hasOwn(contract.required, file)) throw new Error(`not a guarded proof: ${file}`);
+    const long = values['journey-long'];
+    if (long && !file.startsWith('src/world/journey/')) throw new Error(`not a Journey long proof: ${file}`);
+    if (fileCasePolicies(contract, { longSearch: long })[file].required.includes(name)) return;
+    if (Object.hasOwn(contract.optional?.[file] ?? {}, name)) throw new Error(`already listed as optional: ${name}`);
+    const required = long ? ((contract.journeyLong ??= {})[file] ??= []) : contract.required[file];
+    required.push(name);
+    writeFileSync(resolve(ROOT, PROOF_CASES), `${JSON.stringify(contract, null, 2)}\n`);
+    log(`listed as required in ${file}: ${name}`);
+    return;
   }
-  if ((command === 'plan-pr' || command === 'guards') && Object.keys(values).length) throw new Error(`${command} takes no options`);
-  if (command === 'pr-long' && values.shard !== undefined) throw new Error('pr-long is one test file: it takes no --shard');
-  if (only.length && command !== 'fast' && command !== 'slow') throw new Error(`${command} takes no paths`);
+  if (values['journey-long']) throw new Error('--journey-long is only for list-case');
+  const planning = command === 'plan-pr' || command === 'plan-ci';
+  const sentinel = command === 'sentinel';
+  if (!planning && !sentinel && !['fast', 'slow', 'pr', 'pr-long', 'guards'].includes(command)) {
+    throw new Error(`expected fast, slow, pr, pr-long, plan-pr, plan-ci, sentinel or guards, not "${command ?? ''}"`);
+  }
+  if ((planning || command === 'guards') && Object.keys(values).length) throw new Error(`${command} takes no options`);
+  if ((sentinel || command === 'pr-long') && values.shard !== undefined) throw new Error(`${command} takes no --shard`);
+  if (sentinel ? only.length !== 1 || !['movement', 'world-geometry'].includes(only[0]) : only.length && !['fast', 'slow'].includes(command)) {
+    throw new Error(sentinel ? 'expected sentinel movement or sentinel world-geometry' : `${command} takes no paths`);
+  }
   if (values.budget && command !== 'fast') throw new Error('--budget is only for fast');
   if (values.maxWorkers !== undefined && !/^[1-9]\d*$/.test(values.maxWorkers)) throw new Error('--maxWorkers must be a positive integer');
   const shard = parseShard(values.shard);
 
   process.chdir(ROOT); // vite.config.ts resolves its paths from the current folder
   const manifest = loadManifest();
-  if (command === 'guards' || (command === 'fast' && (shard?.index ?? 1) === 1)) await checkGuards(manifest); // once per CI run
+  const fast = command === 'fast';
+  if (command === 'guards' || (fast && (shard?.index ?? 1) === 1)) checkGuards(manifest);
   if (command === 'guards') return;
   let roster = manifest;
   let planned; // the shards of pr
-  if (command === 'plan-pr' || command === 'pr' || command === 'pr-long') {
-    const selected = selectForPr(manifest);
-    const long = selected.filter(({ tier }) => tier === 'pr-long');
-    const { shards, deferred } = packPr(selected);
-    if (command === 'plan-pr') {
-      reportDeferred(deferred);
-      console.log(JSON.stringify(planPr(shards, long.length > 0)));
+  if (planning || command === 'pr' || command === 'pr-long') {
+    const changed = changedInMerge();
+    const previous = git('show', `HEAD^1:${MANIFEST}`).split(/\r?\n/).filter((line) => line && !line.startsWith('#')).map((line) => {
+      const [test, , watched, tier, mechanic] = line.split('\t');
+      return { test, guards: watched.split(' '), tier, mechanic };
+    });
+    const runtimeContract = changed.includes(contractPath)
+      && contractRuntimeChanged(git('show', `HEAD^1:${contractPath}`), readFileSync(contractPath, 'utf8'));
+    const { required, optional, shards, long, jobs, sentinels, notSelected, partial } = makePrPlan(manifest, changed, { previous, runtimeContract });
+    log(`${changed.length} changed files select ${required.length} required slow files and ${sentinels.length} sentinel sets`);
+    if (planning) {
+      reportOptional(optional);
+      if (command === 'plan-ci') summarize('Required PR proofs', 'Selected by their exact watches or a short sentinel trigger',
+        [...required.map(({ test, mechanic }) => `\`${test}\` — ${mechanic}`), ...sentinels.map((name) => `sentinel: ${name}`)]);
+      console.log(JSON.stringify(command === 'plan-ci' ? { jobs, sentinels, optional: optional.map(({ test }) => test), notSelected, partial } : jobs));
       return;
     }
     if (command === 'pr') {
@@ -369,8 +423,22 @@ async function main() {
         throw new Error(`--shard=${values.shard} doesn't match the plan of ${shards.length} shard(s)`);
       }
       planned = shards.map(({ tests }) => tests);
-      roster = selected.filter(({ test }) => planned.flat().includes(test));
+      roster = required.filter(({ tier }) => tier === 'pr');
     } else roster = long;
+  }
+  const shogunDiagnostics = command === 'slow' && process.env.RN_SHOGUN_DIAGNOSTICS === '1';
+  if (!fast) {
+    // Measurements cannot be shortened without changing the case title (e.g. CHASES or FIGHT_FROM).
+    for (const key of ['CHASES', 'CHASE_FREE', 'FIGHTS', 'FIGHT_FROM']) delete process.env[key];
+    if (sentinel || command === 'pr' || command === 'pr-long') delete process.env.GATE_TRIES;
+    if (shogunDiagnostics) process.env.SHOGUN_ROWS = '1';
+    else delete process.env.SHOGUN_ROWS;
+  }
+  const contract = readCases();
+  const sentinelCases = sentinel ? contract.sentinels[only[0]] : undefined;
+  if (sentinel) {
+    if (process.env.JOURNEY_LONG || process.env.PALACE_GATE_SEARCH === '1') throw new Error('sentinels require the default form');
+    roster = Object.keys(sentinelCases).map((test) => ({ test }));
   }
 
   // what vitest's own command line sets before it creates an instance
@@ -390,24 +458,35 @@ async function main() {
     if (lost.length) throw new Error(lost.map(({ test }) => `${MANIFEST}: vitest doesn't discover ${test}`).join('\n'));
 
     const slow = new Set(manifest.map(({ test }) => test));
-    const fast = command === 'fast';
     let tier = fast ? [...specs.keys()].filter((test) => !slow.has(test)).map((test) => ({ test })) : roster;
-    const strangers = only.filter((path) => !tier.some(({ test }) => test === path));
+    const paths = sentinel ? [] : only;
+    const strangers = paths.filter((path) => !tier.some(({ test }) => test === path));
     if (strangers.length) throw new Error(strangers.map((path) => `not a ${command} test file: ${path}`).join('\n'));
-    if (only.length) tier = tier.filter(({ test }) => only.includes(test));
+    if (paths.length) tier = tier.filter(({ test }) => paths.includes(test));
 
     const part = shard ?? { index: 1, count: 1 };
     let tests;
-    if (fast) tests = dealShard(tier.map(({ test }) => test), part);
+    if (fast || sentinel) tests = dealShard(tier.map(({ test }) => test), part);
     else if (planned) tests = shard ? planned[shard.index - 1] : planned.flat();
     else tests = balanceShard(tier, part);
     log(`${command} ${part.index}/${part.count}: ${tests.length} of ${tier.length} test files`);
     if (!tests.length) throw new Error('no test file is selected: this is not a pass');
+    const absent = tests.filter((test) => !specs.has(test));
+    if (absent.length) throw new Error(`vitest didn't discover selected files: ${absent.join(', ')}`);
     if (values.list) console.log(tests.sort(byName).join('\n'));
-    else await run(vitest, tests.flatMap((test) => specs.get(test)), {
-      budget: values.budget,
-      slowTiers: fast ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
-    });
+    else {
+      const longSearch = !fast && process.env.PALACE_GATE_SEARCH === '1';
+      const casePolicy = sentinel ? Object.fromEntries(Object.entries(sentinelCases).map(([file, policy]) => [
+        file, { ...policy, filtered: true },
+      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics });
+      const picked = tests.flatMap((test) => specs.get(test));
+      if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
+      await run(vitest, picked, {
+        budget: values.budget, casePolicy, manifest, part, longSearch,
+        slowTiers: fast || sentinel ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
+        report: command === 'slow' ? process.env.RN_SLOW_REPORT : undefined,
+      });
+    }
   } catch (error) {
     fail(error); // before closing, so that a hanging close can't hide it
   } finally {
@@ -420,4 +499,6 @@ function fail(error) {
   for (const line of String(error?.message ?? error).split('\n')) log(`FAILED ${line}`);
 }
 
-await main().catch(fail);
+// Node resolves symlinks in import.meta.url, but argv[1] can still name e.g. macOS's /tmp alias.
+const entry = process.argv[1];
+if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)) await main().catch(fail);
