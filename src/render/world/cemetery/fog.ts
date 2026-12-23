@@ -330,13 +330,15 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
   },update(eye:Vec3,time:number,actors?:readonly Pick<CharacterView,'pos'|'hp'>[]) {
     const u=material.uniforms;
     if(time<clock) reset();
+    const dt=Math.min(.1,Math.max(0,time-clock));
     clock=time;
     const snow=tree ? (1-T.MathUtils.smoothstep(Math.hypot(eye.x-101,eye.z-563),23,35))*(1-T.MathUtils.smoothstep(eye.y-tree.y,5,16)) : 0;
     u.weight.value=court?shrineWeight(eye):0;
     u.snowBank.value=0;
     if(winter && wind && drift && snow>u.weight.value) {
       mesh.geometry=winter.layers;u.weight.value=snow;u.snowBank.value=1;
-      windAt(time,wind); drift.set(wind.driftX*.32,wind.driftZ*.32);
+      // (how far the air has come: this wind gives its speed alone)
+      windAt(time,wind); drift.set(drift.x+wind.x*dt*.32,drift.y+wind.z*dt*.32);
     } else if(shrine) mesh.geometry=shrine.layers;
     u.time.value=time;
     mesh.visible=u.weight.value>0 && time>overflow;

@@ -938,7 +938,7 @@ const loop = new Loop({
     if (battles.any) {
       const list = battles.list();
       world.setBattles?.(list);
-      vfx.setBattles?.(list); // (a well found open after a load glows as well)
+      vfx?.setBattles?.(list); // (a well found open after a load glows as well)
     }
     world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
