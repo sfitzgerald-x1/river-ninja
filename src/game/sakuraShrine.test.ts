@@ -188,6 +188,9 @@ describe('3. no step to the wall, no slot', () => {
     // (the shrine is where he stands and its lantern: 1 m round both, and on to the wall's face, which stands back beside the gate's masonry)
     const spots = [c, ...level.decor.filter((d) => d.tag === SHRINE.markerTag && flat(d.pos, c) < 4).map((d) => d.pos)], xs = spots.map((q) => q.x), zs = spots.map((q) => q.z);
     const strip = { x0: Math.min(...xs) - 1, x1: 32 - KING_WALL.thick / 2 - R, z0: Math.min(...zs) - 1, z1: Math.max(...zs) + 1 };
+    // (by his footprint: on the railing's edge his middle hangs beside it)
+    const planks = level.solids.filter((q) => q.tag === 'bridge' || q.tag === 'beam');
+    const onBridge = (q: Vec3) => planks.some(({ box: b }) => Math.abs(q.y - b.max.y) < 0.1 && q.x > b.min.x - R && q.x < b.max.x + R && q.z > b.min.z - R && q.z < b.max.z + R);
     const back: string[] = [], faults: string[] = [], WAYS = ['no input', 'sprinting', 'attacking'];
     sim.events.on('playerReturned', (e) => back.push(`${e.reason} to ${where(e.pos)}`));
     let [drops, unplaced, gone, highest, turn] = [0, 0, 0, -Infinity, 0];
@@ -220,14 +223,14 @@ describe('3. no step to the wall, no slot', () => {
             left = true;
             // (up the bank or onto the bridge is no climb: only what is no ground to walk on, or high over it)
             const g = ph.groundHeight(q.x, q.z, q.y + 0.3);
-            if (q.y > start.y + 0.3 && (g.solid?.slideTop || q.y - g.y > 1.2)) faults.push(`${what}: leaves it higher than he came, at ${where(q)}`);
+            if (q.y > start.y + 0.3 && !onBridge(q) && (g.solid?.slideTop || q.y - g.y > 1.2)) faults.push(`${what}: leaves it higher than he came, at ${where(q)}`);
             break;
           }
           rest = !keys && p.body.grounded ? rest + 1 : 0;
         }
         if (left) { gone++; return; }
         // (on the bridge's deck or its railing he is on the bridge, whatever the river's bed lies under it)
-        const on = ph.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1).solid, over = on?.tag === 'bridge' || on?.tag === 'beam' ? 0 : p.pos.y - ph.terrainHeight(p.pos.x, p.pos.z);
+        const over = onBridge(p.pos) ? 0 : p.pos.y - ph.terrainHeight(p.pos.x, p.pos.z);
         highest = Math.max(highest, over);
         if (over > 1.2) faults.push(`${what}: ends ${over.toFixed(2)} m over the ground at ${where(p.pos)}, ${p.body.mode}`);
       });
