@@ -10,6 +10,9 @@ import { Batch, Stamp } from './ink';
 // to be flamed, then the little warning flames should appear". So nothing is outlined, filled or banded. Until it can hurt, small flames
 // and embers stand wherever it will burn, and nowhere else, lighting the stone under them; then it burns there (lowFire.ts), at most as high
 // as it hurts. No flame means safe: none past the edge, behind a wall or over deep water.
+/** How high over the ground (m) a fire looks past cover: hers and her ring's; the Shogun's line's. As mechanics tests it: `lineOfSight` in empress.ts
+ *  and master.ts. */
+const HIGH_COVER = 1, LOW_COVER = 0.5;
 const soot = new T.Color('#240f17'), steam = new T.Color('#e9e4da');
 
 /** Water deeper than this (m) puts the Empress's fire out (`empress.ts`: no fire damage there). */
@@ -73,7 +76,8 @@ export class FireTell {
   /** Its owner's `groundTellEnd` (the step it can no longer hurt): drawn on the frame that carries it, gone on the next. */
   private endSeen = false; private endDone = false; private struck = NaN;
   /** Per edge, this frame: the nearest wall limit over its live pieces (a ring's band never paints past it). */
-  private edgeLim = new Float64Array(maxEdges);
+  /** The shortest and the longest of the stretches of one edge that burn. */
+  private edgeLim = new Float64Array(maxEdges); private edgeTop = new Float64Array(maxEdges);
   // Per frame: which edges are whole and live in an unbounded run (they pair into two-edge segments).
   /** Per edge, this frame: how much is live, its live span (lo..hi), its run(s) (A, rarely B), and whether it lies over
    *  water deeper than 5 cm where her fire does not burn (quenched). */
@@ -95,7 +99,8 @@ export class FireTell {
   private pieceEdge = new Int32Array(2 * maxEdges);
   private pieceT0 = new Float64Array(2 * maxEdges);
   private pieceT1 = new Float64Array(2 * maxEdges);
-  private pieceLimit = new Float64Array(2 * maxEdges);
+  /** How far out it burns there, and up to which radius the ring's middle still hurts there. */
+  private pieceLimit = new Float64Array(2 * maxEdges); private pieceUntil = new Float64Array(2 * maxEdges);
   // Each piece's angles (rad, from +X towards +Z) and, per frame, the angular span of the live
   // run it belongs to: the GPU clips every stamp of a bounded run to exactly that span.
   private pieceA0 = new Float64Array(2 * maxEdges);
@@ -164,7 +169,7 @@ export class FireTell {
       if (!(radius > 0)) return;
       this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
       this.diameter = halfWidth > 0 ? 2 * (halfWidth + FIRE_GRACE) : 0.36; this.wide = radius + this.diameter / 2;
-      this.clip(e.reach);
+      this.clip(this.published = e.reach);
       const middle = this.probe(a.x, a.z), centreY = this.fy; this.centreNormal.copy(this.fn);
       for (let i = 0; i < this.edges; i++) {
         const angle = i * Math.PI * 2 / this.edges;
@@ -231,29 +236,53 @@ export class FireTell {
     this.shelters(); return true;
   }
   /** How far from its middle it burns towards each edge (0..1): a wall alongside shelters what is behind it, by the very line of sight that
-   *  spares him (chest height over the ground at both ends, `lightLine` in empress.ts). */
+   *  spares him (`lightLine` in empress.ts; the line's `clear` in master.ts). */
   private shelters() {
     const { endA: a, lineDir: dir } = this;
     for (let i = 0; i < this.edges; i++) {
       const p = this.points[i], u = Math.min(this.lineLength, Math.max(0, (p.x - a.x) * dir.x + (p.z - a.z) * dir.z)), x = a.x + dir.x * u, z = a.z + dir.z * u; if (!this.clearTo) { this.open[i] = 1; continue; }
-      this.probe(x, z); this.open[i] = this.clearTo({ x, y: this.fy + 1, z }, { x: p.x, y: p.y + 0.936, z: p.z });
+      // (hers looks at chest height over the ground at both ends; the Shogun's low, from his line's own height: a wall that shelters him from one may not from the other)
+      if (this.flatEnds) { this.open[i] = this.clearTo({ x, y: a.y + LOW_COVER, z }, { x: p.x, y: p.y - 0.064 + LOW_COVER, z: p.z }); continue; }
+      this.probe(x, z); this.open[i] = this.clearTo({ x, y: this.fy + HIGH_COVER, z }, { x: p.x, y: p.y - 0.064 + HIGH_COVER, z: p.z });
     }
   }
 
+  /** A ring whose owner's damage asks for cover as it stands (the Empress's), as it lights: what has closed since her release shelters too; what
+   *  has opened never widens it. Lengths alone (the captain): each direction burns as far as the longest of the three, its own and its two
+   *  neighbours'. So a post cuts nothing away beside it, behind a broad wall all three end at the wall, and it errs by one direction at most, to
+   *  the side of more fire. Between two that are both cut short seven more are measured: a slit there is as long as it is (12 cm at 7.85 m was missed with two). */
+  private recover() {
+    if (!this.clearTo) return;
+    const was = this.published, given = !!was && was.length >= 4, n = given ? was!.length : 96, step = Math.PI * 2 / n, c = this.centre, from = { x: c.x, y: c.y + HIGH_COVER, z: c.z }, raw = this.found, now = this.cover; raw.length = now.length = n;
+    const far = (k: number) => { const r = given ? was![k % n] : Infinity; return Math.min(this.radius + this.diameter, Number.isFinite(r) && r >= 0 ? r : Infinity); };
+    /** How far out it is clear at angle `a`, `r` m at most. */
+    const clear = (a: number, r: number) => { const x = c.x + r * Math.cos(a), z = c.z + r * Math.sin(a); this.probe(x, z); return this.clearTo!(from, { x, y: this.fy + HIGH_COVER, z }) * r; };
+    let cut = false; for (let k = 0; k < n; k++) { raw[k] = clear(k * step, far(k)); cut ||= raw[k] < far(k) - 1e-3; }
+    if (!cut) return;
+    for (let k = 0; k < n; k++) now[k] = Math.max(raw[(k + n - 1) % n], raw[k], raw[(k + 1) % n]);
+    for (let k = 0; k < n; k++) {
+      const q = (k + 1) % n, r = Math.min(far(k), far(q)); if (raw[k] >= r - 1e-3 || raw[q] >= r - 1e-3) continue;
+      let between = 0; for (let i = 1; i < 8; i++) between = Math.max(between, clear((k + i / 8) * step, r)); now[k] = Math.max(now[k], between); now[q] = Math.max(now[q], between);
+    }
+    this.clip(now, was);
+  }
+  private published?: readonly number[]; private readonly found: number[] = []; private readonly cover: number[] = [];
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
    * live only while r <= min(reach[k], reach[k + 1]), and exactly on a ray while r <= reach[k].
-   * Each edge is cut where that limit changes. Once per release, never per frame. */
-  private clip(reach?: readonly number[]) {
+   * Each edge is cut where that limit changes. Once per release, never per frame.
+   *  `until`: the reach she published, where `reach` is the cover as it stands now. She hurts while the ring's middle is within that, and the
+   *  whole width of its band does: so where a wall stands close behind him the band burns up to the wall before its middle is through it. */
+  private clip(reach?: readonly number[], until = reach) {
     this.pieces = 0;
     const n = reach?.length ?? 0, rays = this.diameter && reach && n >= 4 ? n : 0;
     if (this.pieceT0.length < this.edges + rays) {
       const size = this.edges + rays + maxEdges;
       this.pieceEdge = new Int32Array(size); this.pieceT0 = new Float64Array(size);
-      this.pieceT1 = new Float64Array(size); this.pieceLimit = new Float64Array(size);
+      this.pieceT1 = new Float64Array(size); this.pieceLimit = new Float64Array(size); this.pieceUntil = new Float64Array(size);
       this.pieceA0 = new Float64Array(size); this.pieceA1 = new Float64Array(size);
       this.runStart = new Float64Array(size); this.runSpan = new Float64Array(size);
     }
-    const clear = (k: number) => { const r = reach![k % rays]; return Number.isFinite(r) && r >= 0 ? r : Infinity; };
+    const at = (of: readonly number[] | undefined, k: number) => { const r = of?.[k % rays] ?? Infinity; return Number.isFinite(r) && r >= 0 ? r : Infinity; }, both = (of: readonly number[] | undefined, k: number) => Math.min(at(of, k), at(of, k + 1));
     const wedge = Math.PI * 2 / this.edges;
     for (let i = 0; i < this.edges; i++) {
       if (!rays) { this.piece(i, 0, 1, Infinity, i * wedge, (i + 1) * wedge); continue; }
@@ -264,28 +293,28 @@ export class FireTell {
         const from = Math.max(a0, k * Math.PI * 2 / rays), to = Math.min(a1, (k + 1) * Math.PI * 2 / rays);
         if (to <= from) continue;
         // A ray exactly on the edge's start is in the interval that begins there.
-        this.piece(i, chord(from - a0, wedge), chord(to - a0, wedge), Math.min(clear(k), clear(k + 1)), from, to);
+        this.piece(i, chord(from - a0, wedge), chord(to - a0, wedge), both(reach, k), from, to, both(until, k));
       }
     }
     this.edgeMin.fill(Infinity, 0, this.edges);
     for (let j = 0; j < this.pieces; j++) this.edgeMin[this.pieceEdge[j]] = Math.min(this.edgeMin[this.pieceEdge[j]], this.pieceLimit[j]);
     this.pieceFirst.fill(-1); for (let j = 0; j < this.pieces; j++) if (this.pieceFirst[this.pieceEdge[j]] < 0) this.pieceFirst[this.pieceEdge[j]] = j;
   }
-  private piece(edge: number, t0: number, t1: number, limit: number, a0: number, a1: number) {
+  private piece(edge: number, t0: number, t1: number, limit: number, a0: number, a1: number, until = limit) {
     const j = this.pieces - 1;
-    if (j >= 0 && this.pieceEdge[j] === edge && this.pieceLimit[j] === limit) { this.pieceT1[j] = t1; this.pieceA1[j] = a1; return; }
+    if (j >= 0 && this.pieceEdge[j] === edge && this.pieceLimit[j] === limit && this.pieceUntil[j] === until) { this.pieceT1[j] = t1; this.pieceA1[j] = a1; return; }
     const k = this.pieces++;
-    this.pieceEdge[k] = edge; this.pieceT0[k] = t0; this.pieceT1[k] = t1; this.pieceLimit[k] = limit;
+    this.pieceEdge[k] = edge; this.pieceT0[k] = t0; this.pieceT1[k] = t1; this.pieceLimit[k] = limit; this.pieceUntil[k] = until;
     this.pieceA0[k] = a0; this.pieceA1[k] = a1;
   }
   /** Per frame: the angular span of each live run between dark pieces (span 0: unbounded). */
   private runs(ringRadius: number) {
     let dark = -1;
-    for (let j = 0; j < this.pieces; j++) if (!(ringRadius <= this.pieceLimit[j])) { dark = j; break; }
+    for (let j = 0; j < this.pieces; j++) if (!(ringRadius <= this.pieceUntil[j])) { dark = j; break; }
     if (dark < 0) { this.runSpan.fill(0, 0, this.pieces); this.runStart.fill(0, 0, this.pieces); return; }
     let first = -1;
     for (let k = 1; k <= this.pieces; k++) {
-      const j = (dark + k) % this.pieces, live = k < this.pieces && ringRadius <= this.pieceLimit[j];
+      const j = (dark + k) % this.pieces, live = k < this.pieces && ringRadius <= this.pieceUntil[j];
       if (live && first < 0) first = k;
       if (!live && first >= 0) {
         // Close the run [first, k − 1]: from the first piece's start to the last piece's end.
@@ -325,12 +354,14 @@ export class FireTell {
   /** Its owner's `groundTellEnd`: it can no longer hurt. Drawn on this frame (the one carrying that last step), gone after. */
   ended() { if (this.announced && this.litSeen) this.endSeen = true; }
   /** `a`, `b`: a line's ends as it really lights, clipped again on that tick; walls beside it are measured again in any case. */
-  lit(time: number, a?: Vec3, b?: Vec3) {
+  /** `live`: its owner's damage asks for cover as it stands on each step, so a ring of his is clipped again now. Without it the whole published ring
+   *  burns, as it does for the sorcerer, who hurts by its published reach alone. */
+  lit(time: number, a?: Vec3, b?: Vec3, live = false) {
     if (!this.announced || this.litSeen || this.dropAt === this.dropAt) return;
     this.litSeen = true;
     if (!this.diameter) {
       const far = this.lineLength; if (a && b && (Math.hypot(a.x - this.endA.x, a.z - this.endA.z) > 0.01 || Math.hypot(b.x - this.endA.x - this.lineDir.x * far, b.z - this.endA.z - this.lineDir.z * far) > 0.01)) this.lane(a, b, true); else this.shelters();
-    }
+    } else if (live) this.recover();
     // Its lit life is anchored to the event's own time (with or without a startTime): however long the render frame
     // that carries it, the frame after shows it lit for what is left of its flare.
     this.endTime = time + this.duration;
@@ -398,12 +429,12 @@ export class FireTell {
     // Each edge's live part this frame: how much of it is live, its live span, and the run (the arc between walls) it
     // lies in (rarely two). An edge is drawn WHOLE, clipped to its run's wedge (the clip is exact at the wall), so a
     // ring a wall clips costs no more than an open one; whole neighbours in one run pair into two-edge segments.
-    this.edgeCover.fill(0, 0, this.edges); this.edgeRuns.fill(0, 0, this.edges); this.edgeLim.fill(Infinity, 0, this.edges);
+    this.edgeCover.fill(0, 0, this.edges); this.edgeRuns.fill(0, 0, this.edges); this.edgeLim.fill(Infinity, 0, this.edges); this.edgeTop.fill(0, 0, this.edges);
     for (let j = 0; j < this.pieces; j++) {
-      if (!(ringRadius <= this.pieceLimit[j])) continue;
+      if (!(ringRadius <= this.pieceUntil[j])) continue;
       const i = this.pieceEdge[j], t0 = this.pieceT0[j], t1 = this.pieceT1[j];
       this.edgeCover[i] += t1 - t0;
-      if (this.pieceLimit[j] < this.edgeLim[i]) this.edgeLim[i] = this.pieceLimit[j];
+      if (this.pieceLimit[j] < this.edgeLim[i]) this.edgeLim[i] = this.pieceLimit[j]; if (this.pieceLimit[j] > this.edgeTop[i]) this.edgeTop[i] = this.pieceLimit[j];
       const start = this.runStart[j], span = this.runSpan[j], n = this.edgeRuns[i];
       if (n === 0) { this.runA0[i] = start; this.runA1[i] = span; this.edgeLo[i] = t0; this.edgeHi[i] = t1; this.edgeRuns[i] = 1; continue; }
       this.edgeLo[i] = Math.min(this.edgeLo[i], t0); this.edgeHi[i] = Math.max(this.edgeHi[i], t1);
@@ -494,7 +525,7 @@ export class FireTell {
   private sector(x: number, z: number, ringRadius: number) {
     this.roomL = this.roomR = 99; const dx = x - this.centre.x, dz = z - this.centre.z, r = Math.hypot(dx, dz), turn = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn * this.edges / (Math.PI * 2)));
     let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
-    const free = (q: number) => ringRadius <= this.pieceLimit[q] && r <= this.pieceLimit[q] + 1e-6; if (j < 0 || !free(j)) return false;
+    const free = (q: number) => ringRadius <= this.pieceUntil[q] && r <= this.pieceLimit[q] + 1e-6; if (j < 0 || !free(j)) return false;
     this.round(dx, dz, this.pieceLimit[j]);
     for (let way = -1; way <= 1; way += 2) for (let k = j, n = 0; n < this.pieces; n++) {
       const edge = way > 0 ? this.pieceA1[k] : this.pieceA0[k], off = ((edge - turn) * way + Math.PI * 4) % (Math.PI * 2); if (off * r > 1.3 || off > 1.5) break;
@@ -573,7 +604,7 @@ export class FireTell {
       if (!this.edgeRuns[i]) continue; // (where water or a slope puts it out is asked of each flame's own spot)
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = a.distanceTo(b); if (len < 0.02) continue;
       this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
-      const outer = ring ? Math.min(hb, this.edgeLim[i] - ringRadius - 0.05) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, wide = outer - inner, lo = this.edgeLo[i], hi = this.edgeHi[i]; if (wide <= 0) continue;
+      const outer = ring ? Math.min(hb, this.edgeTop[i] - ringRadius - 0.05) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, wide = outer - inner, lo = this.edgeLo[i], hi = this.edgeHi[i]; if (wide <= 0) continue;
       { // the ground: scorched, and lit by what burns on it
         this.normal.addVectors(this.normals[i], this.normals[next]).normalize(); const nx = this.normal.x, ny = this.normal.y, nz = this.normal.z;
         for (let k = 0; k < Math.max(1, Math.round(len * 2.4)); k++) {
@@ -592,7 +623,7 @@ export class FireTell {
         // (in by as much of its own half width as reaches over the edge from here: what is seen is what hurts)
         const stray = 0.04 + 0.47 * w * Math.abs(across) + 0.14 * hash(s + 1), d = row === 0 ? outer - stray : row === 1 ? inner + stray : inner + wide * (0.2 + 0.6 * hash(s + 1));
         let x = this.p.x + this.out.x * d, z = this.p.z + this.out.z * d; this.roomL = this.roomR = 99; if (ring && !this.sector(x, z, ringRadius)) continue;
-        if (ring) { this.round(x - this.centre.x, z - this.centre.z, ringRadius + Math.min(hb, this.edgeLim[i] - ringRadius)); this.bound(-this.out.x, -this.out.z, d - inner); }
+        if (ring) { this.round(x - this.centre.x, z - this.centre.z, ringRadius + Math.min(hb, this.edgeTop[i] - ringRadius)); this.bound(-this.out.x, -this.out.z, d - inner); }
         if (this.flatEnds) { // (a wall stops it there: no flame's width past either end)
           const u = (x - this.endA.x) * this.lineDir.x + (z - this.endA.z) * this.lineDir.z, half = Math.min(this.lineLength / 2, 0.04 + 0.47 * w * Math.abs(this.right.x * this.lineDir.x + this.right.z * this.lineDir.z)), by = Math.min(this.lineLength - half, Math.max(half, u)) - u; x += this.lineDir.x * by; z += this.lineDir.z * by;
           this.bound(-this.lineDir.x, -this.lineDir.z, u + by); this.bound(this.lineDir.x, this.lineDir.z, this.lineLength - u - by);
