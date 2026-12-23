@@ -51,6 +51,34 @@ describe('hidden blades',()=>{
     expect(index).toEqual(after);
   });
 
+  it('faces the clearing entrance with bright metal and leaves a long red fold on the moss after collection',()=>{
+    const find:Find={...finds[0],pos:v3(35.5,7,-81.6)};
+    const stone:Solid={...solids[0],tag:'find-stone',box:box3(35.25,5.89,-81.85,35.75,7,-81.35)};
+    const live=build([find],[stone],[]), gone=build([],[stone],[]);
+    const {position:p,color:c}=live.g.attributes, n=gone.g.attributes.position.count;
+    const blade=new T.Box3(), red=new T.Box3(), rock=new T.Box3();
+    for(let i=24;i<p.count;i++) {
+      const v=new T.Vector3().fromBufferAttribute(p,i).sub(find.pos);
+      if(i>=n) blade.expandByPoint(v);
+      else if(c.getX(i)>.35 && c.getY(i)<.1) red.expandByPoint(v);
+      else if(c.getW(i)===0) rock.expandByPoint(v);
+    }
+    expect(blade.max.x-blade.min.x).toBeGreaterThan(.75);
+    expect(blade.max.z-blade.min.z).toBeLessThan(.1);
+    expect(blade.min.y).toBeLessThan(0);
+    expect(red.max.x-red.min.x).toBeGreaterThan(.3);
+    expect(red.min.y).toBeLessThan(-.3);
+    expect(red.max.z).toBeGreaterThan(rock.max.z);
+    expect(rock.max.y).toBeCloseTo(0,4);
+    expect(rock.min.x).toBeGreaterThanOrEqual(-.25);
+    expect(rock.max.x).toBeLessThanOrEqual(.25);
+    expect(p.array.every(Number.isFinite)).toBe(true);
+    live.events.emit('findTaken',find);
+    expect(live.index.slice(0,gone.index.length)).toEqual(gone.index);
+    expect(live.index.slice(gone.index.length).every(i=>i===0)).toBe(true);
+    expect(live.art.any).toBe(false);
+  });
+
   it('has nothing to do per frame once the last find is taken, or where there is none',()=>{
     const {events,art}=build(finds);
     expect(art.any).toBe(true);

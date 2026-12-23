@@ -4,7 +4,7 @@
 // item, solid and zone that does not stand on a cell an edit changed (a cell any of whose four vertices moved) is identical
 // by count and position (decor: kind, tag, position, scale, yaw, leg; solids: id, material, tag, box; zones: all of it).
 // Default: seed 1; the long form (`JOURNEY_LONG=1`): seeds 1–3.
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { buildJourney, JOURNEY_PARTS } from './ascent/journey';
@@ -17,10 +17,19 @@ import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
 import { RELIEF_OF } from './ascent/build';
 import { RONIN_LEDGE } from './roninLedge';
 import { JOURNEY_STRETCH } from './stretch';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { CAMPFIRE_ON } from './journey/campfire';
+import { CAMP_WOODS_ON } from './journey/campWoods';
+import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 
 // (the late edits are proven in the OLD coordinates, on the unstretched build: the stretch moves each block rigidly —
 // `stretch.test.ts` proves it record by record — and checks the stretched level's own far fields, sight lines and edges)
 JOURNEY_STRETCH.on = false;
+// (the sakura maze off, and its ground, a late edit with a switch of its own, judged without it: the maze is planted on that ground, so without the
+// edits it is another wood altogether)
+const mazeWas = SAKURA_MAZE_ON.on;
+SAKURA_MAZE_ON.on = false;
+afterAll(() => { SAKURA_MAZE_ON.on = mazeWas; });
 
 // (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
 // `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)
@@ -32,13 +41,15 @@ const loopRecords = (lv: Level): LoopRecords => LOOP_KIT?.loopRecords?.(lv) ?? N
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 /** the late woods, by the decor tag of their trees: their trunks' ids may shift, nothing else about them */
 const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods', 'summer summer-wood empress-woods'];
+const EDITS = LATE_EDITS;
 const withEdits = <T>(on: boolean, f: () => T): T => {
-  const was = LATE_EDITS.map((q) => q.on);
-  LATE_EDITS.forEach((q) => (q.on = on));
+  const was = EDITS.map((q) => q.on);
+  // (the campfire's ring only with its clearing: otherwise the camp woods, whose place that takes, would be planted on it. By itself: the last row)
+  EDITS.forEach((q) => (q.on = on && (q !== CAMPFIRE_GROUND_ON || CAMPFIRE_ON.on)));
   try {
     return f();
   } finally {
-    LATE_EDITS.forEach((q, i) => (q.on = was[i]));
+    EDITS.forEach((q, i) => (q.on = was[i]));
   }
 };
 /** THE FORK IN THE THOUSAND GATES and the run on the gate tops (leg 3's late structures, after the far bank), by the build's own record of the ids each was
@@ -362,5 +373,24 @@ describe('the late ground edits change nothing outside their own cells', () => {
         expect(d.zones, 'zones outside the edited cells').toEqual([]);
         expect([...farBankIdFaults(off), ...farBankIdFaults(on)], "the far bank's zone ids").toEqual([]);
         expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
+      }, 2_400_000);
+});
+
+describe("the campfire's ring by itself (campfireGround.ts): no wood stands there in either build, every other switch as it is", () => {
+  for (const seed of SEEDS)
+    for (const [path, build] of PATHS)
+      it(`${path}, seed ${seed}: nothing outside its own cells changes`, () => {
+        const was = [CAMP_WOODS_ON.on, CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on];
+        try {
+          [CAMP_WOODS_ON.on, CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on] = [false, false, false];
+          const off = build(seed);
+          CAMPFIRE_GROUND_ON.on = true;
+          const on = build(seed), d = outsideDiff(off.level, on.level);
+          console.log(`CAMPFIRE RING ${path} seed ${seed}: ${d.cells} vertices | decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}, grounded ${d.grounded.length} ${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].slice(0, 6).join(' ; ')}`);
+          expect(d.cells, 'the ring was levelled').toBeGreaterThan(0);
+          expect([d.decor, d.solids, d.zones, d.grounded]).toEqual([[], [], [], []]);
+        } finally {
+          [CAMP_WOODS_ON.on, CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on] = was;
+        }
       }, 2_400_000);
 });

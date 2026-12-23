@@ -22,6 +22,7 @@ export class Stem {
   forked=false;
   profile=0; // 0: original sleeve; 1: upright, 2: S-curve, 3: old
   soil=0;    // height of the ground in normalized instance space
+  sightline=false; // taller contact band on the 2.2 m cherry columns
   seed=0;
   readonly climbable:boolean;
   readonly detailDistanceSq: number;
@@ -34,17 +35,23 @@ export class Stem {
 
   // One deterministic profile per planted tree. Paint and shadow compaction
   // may change its instance index every frame, never its posture.
-  grow(seed:number, ground:number, yaw:number, scale:number) {
+  grow(seed:number, ground:number, yaw:number, scale:number, tag?:string) {
     const {min,max}=this.box;
     this.seed=seed;
-    // On legacy maps keep the contact sleeve on climbables and tall solids.
-    if(this.climbable || (this.collidable && max.y-ground>TRUNK_COLUMN_HEIGHT+.002)) return;
+    // Only the maze raises a short post to 2.2 m to screen a sightline.
+    // Legacy valley cherries can have the same height at the crown base.
+    if(this.climbable) return;
+    if(this.collidable && max.y-ground>TRUNK_COLUMN_HEIGHT+.002) {
+      if(!this.forked || this.bark!==2 || (tag!=='sakura-trail' && tag!=='sakura-wall') ||
+        Math.abs(max.y-ground-2.2)>.002) return;
+      this.sightline=true;
+    }
     this.profile=1+trunkVariantIndex(seed);
     if(!this.forked) this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
     const m=this.transform.elements;
     // Cover the thin cut on the pine kit until it widens at 3.4×. Sugi
     // starts at 2.9×. Broadleaf grafts use our top, not a model socket.
-    const rise=this.forked ? Math.max(2.49,2.61*scale)+(this.profile===3 ? 0 : .16) :
+    const rise=this.forked ? Math.max(this.sightline ? 2.55 : 2.49,2.61*scale)+(this.profile===3 ? 0 : .16) :
       this.bark===2 ? 3.5 : Math.max(2.21,(this.bark===3 ? 3.16 : 3.48)*scale);
     m[5]=ground-min.y+rise;
     this.soil=(ground-min.y)/m[5];
@@ -315,7 +322,8 @@ export class StemBatches {
         const target = this.bark[slot * 2 + (stem.detailed ? 0 : 1)];
         // Positive green is reserved for Sight. Keep trunk profiles negative
         // so the shared wash always keeps this batch in its opaque pass.
-        target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.soil);
+        // A negative blue encodes a taller shoulder in the same hardwood draw.
+        target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.sightline ? -1-stem.soil : stem.soil);
         target.setMatrixAt(target.count++,stem.transform);
       }
       // Do not use the view frustum for shadows; light can enter from behind.

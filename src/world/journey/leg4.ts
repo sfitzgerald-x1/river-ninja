@@ -6,6 +6,7 @@
 // SLOT GORGE (x 50: two faces 4.0 m apart over a 46 m dry pit; Phase in the kit), the far deck and the resume shrine on its
 // walk. Frame: +Y up, −X is EAST. Everything from the terrain coder's `LEG4_JOURNEY` (relief.ts) and `LEG4_ROAD`.
 import type { Level } from '../../core/contract';
+import { journeySakuraMaze, SAKURA_MAZE, SAKURA_MAZE_ON } from './sakuraMaze';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
@@ -25,6 +26,7 @@ import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
 import { journeyStreamDeck, STREAM_DECK_ON } from './streamDeck';
+import { CAMPFIRE_ON, journeyCampfire } from './campfire';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import { FORTRESS, journeyFortress } from './fortress';
@@ -648,7 +650,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   const gatesWood = journeyGatesWood(ctx);
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: gatesWood, ninja: 0, group: 0 }];
   // THE WOODS BEHIND THE BANDIT CAMP (leg 1's; campWoods.ts): planting only, after the gates' wood, so nothing already built renumbers
-  if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
+  // (or, in their place, the wood round the hidden clearing: campfire.ts)
+  if (CAMPFIRE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampfire(ctx), ninja: 0, group: 0 }];
+  else if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
   // THE WOODS ROUND THE DRAGON EMPRESS's CASTLE (leg 2's; empressWoods.ts): planting only, after both
   // (laid out also when it is switched off, as the gates' wood: the den keeps clear of its trunks either way)
   const empressWoods = journeyEmpressWoods(ctx, gatesWood.solids);
@@ -665,7 +669,11 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];
-  // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all, after the den too: no id moves (summerTown.ts)
+  // THE SAKURA MAZE (leg 1's: the user's "sakura tree maze that then switches back to the bandit arena"), after the den: what
+  // stands before it keeps its number; what the build adds after the legs gets another one, with the same shape (601 solids on ground 1; no save names
+  // a solid). Its last step is `finishSakuraMaze` (sakuraMaze.ts)
+  if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.lieutenant.ids[0], group: SAKURA_MAZE.camps.lieutenant.group }];
+  // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all, after the den and the sakura maze too: no id moves (summerTown.ts)
   if (SUMMER_TOWN_ON.on) {
     const town = journeySummerTown(ctx);
     P.out.late = [...(P.out.late ?? []), { structures: town, ninja: 0, group: 205 }];
