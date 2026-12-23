@@ -99,10 +99,11 @@ export class Battles {
       const { spec, report, coven } = run;
       if (!spec.ground || report.state === 'won' || asleep === (report.state === 'asleep')) continue;
       if (this.over(ctx, run)) continue; // (the last one fell in this very step: it is won below, not put to sleep)
-      if (report.state === 'fighting') {
-        coven?.end(ctx, true);
-        out.reset.push(spec.groupId);
-      }
+      // (also one not begun yet of which somebody has fallen or is hurt in this step: restart() forgets who has fallen, and nobody would bring
+      // him back. The battle would then miss him as one who left alive; the game shell's reader, bb528631)
+      const touched = report.state === 'fighting' || ctx.actors.some((a) => run.ids.has(a.id) && ((m: Member) => (m.hp ? m.hp() <= 0 || (!!m.maxHp && m.hp() < m.maxHp()) : !m.alive()))(a as Member));
+      if (report.state === 'fighting') coven?.end(ctx, true);
+      if (touched) out.reset.push(spec.groupId);
       this.restart(spec.groupId);
       if (asleep) report.state = 'asleep';
       setBattleAsleep(ctx.physics, spec.groupId, asleep);
