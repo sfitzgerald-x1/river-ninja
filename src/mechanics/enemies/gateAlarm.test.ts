@@ -119,25 +119,53 @@ describe("a gate's alarm", () => {
     expect(told, 'they attack him').toBeGreaterThan(0);
     if (hits.length) expect(w.events('enemyTelegraph')[0].time, 'no blow before the first warning').toBeLessThan(hits[0].time);
   });
-  it('once: a second crossing calls nobody; after his death it is armed again', () => {
-    // GUARDS ninja.ts: `gateSpent`, and its reset in standDown()
+  it('on every visit: called again once they are back at the fire and calm, not before; and after his death', () => {
+    // GUARDS ninja.ts gateCrossed(): `gateSpent`, armed again at home (the captain, 7875a050); its reset in standDown()
     const w = setupReal(pair(), at(0, 0, -5), wideFlat());
     const again = () => { Object.assign(w.player.pos, at(0, 0, -5)); w.run(0.1); return cross(w, () => scriptedInput(['forward'])).alert.map((t) => t > 0); };
+    const said = () => w.events('gateAlarm').length;
     w.run(0.2);
     expect(again()).toEqual([true, true]);
     vanish(w);
+    w.run(1);
+    again();
+    expect(said(), 'while they are still on their way to it').toBe(1);
+    vanish(w);
     w.run(45);
     expect(states(w)).toEqual(['unaware', 'unaware']);
-    expect(again(), 'the second time').toEqual([false, false]);
+    expect(w.ninjas.map((n) => distXZ(n.pos, at(0, 0, FIRE)) < 3), 'home').toEqual([true, true]);
+    expect(again(), 'the second visit').toEqual([true, true]);
+    expect(said()).toBe(2);
     vanish(w);
     w.run(2);
     w.sim.events.emit('playerDied', { pos: { ...w.player.pos } });
     w.run(1);
     w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } });
     w.run(1);
-    expect(w.events('gateAlarm').length, 'said once so far').toBe(1);
-    expect(again(), 'after a death').toEqual([true, true]);
-    expect(w.events('gateAlarm').length).toBe(2);
+    expect(again(), 'after a death, wherever they are').toEqual([true, true]);
+    expect(said()).toBe(3);
+  });
+  it('one is back at the fire, the other still walking home: only the first is called, one event, and it points to him', () => {
+    // GUARDS ninja.ts gateCrossed(): `!this.returning`; gateCall(): `!(m instanceof NinjaActor && m.gateSpent)`
+    const alarm = { alarm: { gates: [GATE] } }, near = at(0, 0, 25), far = at(0, 0, 90);
+    const w = setupReal([spawn(2000, near, 0, alarm), spawn(2001, far, 0, alarm)], at(0, 0, -5), wideFlat());
+    w.run(0.2);
+    expect(cross(w, () => scriptedInput(['forward'])).alert.every((t) => t > 0)).toBe(true);
+    vanish(w);
+    const [a, b] = w.ninjas;
+    for (let i = 0; i < 120 * 60 && !(a.awareness() === 'unaware' && distXZ(a.pos, near) < 0.2); i++) w.step(emptyInput());
+    // (he had the longer way there: he is let walk on until he is out of earshot of the gate, or he would simply hear and see him come)
+    for (let i = 0; i < 60 * 60 && b.pos.z < 45; i++) w.step(emptyInput());
+    expect([a.awareness(), b.awareness()]).toEqual(['unaware', 'unaware']);
+    expect(distXZ(a.pos, near), 'the one is home').toBeLessThan(0.5);
+    expect(distXZ(b.pos, far), 'the other still on his way').toBeGreaterThan(10);
+    Object.assign(w.player.pos, at(0, 0, -5));
+    w.run(0.1);
+    expect(cross(w, () => scriptedInput(['forward'])).alert.map((t) => t > 0)).toEqual([true, false]);
+    expect(w.events('awareness', (e) => e.enemyId === 2001 && e.level === 'alert').length, 'only the first time').toBe(1);
+    const said = w.events('gateAlarm');
+    expect(said.length).toBe(2);
+    expect((said[1].p.from as Vec3).z, 'where he sat').toBeCloseTo(near.z, 0);
   });
   it('from the other side, out through the gate: called all the same', () => {
     const w = setupReal(pair(), at(0, 0, 5), wideFlat(), Math.PI);
@@ -210,7 +238,7 @@ describe("a gate's alarm", () => {
     }
   });
   it('he crosses while they are still after him but have lost him: they learn of the gate; while they see him nothing is used up', () => {
-    // GUARDS ninja.ts gateCall(): `this.aware === 'alert' && this.seen`
+    // GUARDS ninja.ts gateCall(): the first line about the group, `m.sawAt` (not `seen`: it is cleared before the gate is asked)
     const w = setupReal(pair(), at(0, 0, -30), wideFlat());
     w.run(0.2);
     for (const n of w.ninjas) n.notice(w.ctx(), at(8, 0, FIRE + 6), 'group'); // (a wrong track, away from the gate)
@@ -230,6 +258,45 @@ describe("a gate's alarm", () => {
     v.step(emptyInput());
     v.step(emptyInput());
     expect(v.events('gateAlarm').length, 'it sees him').toBe(0);
+  });
+  it('he runs out through the gate with both behind him: it says nothing; they lose him and go home, he comes back at a run: called, once', () => {
+    // GUARDS ninja.ts gateCall(): `m.sawAt` (the Summer maze coder, 95db0711: the strips fluttered in the middle of the fight, and nobody came the second time)
+    const w = setupReal(pair(), at(0, 0, 20), wideFlat());
+    const whole = () => { (w.player as unknown as { health: { invuln: number } }).health.invuln = 5; };
+    w.run(0.2);
+    for (const n of w.ninjas) n.notice(w.ctx(), { ...w.player.pos }, 'group');
+    w.run(1, emptyInput(), whole);
+    expect(states(w)).toEqual(['alert', 'alert']);
+    for (let z = 20; z > -8; z -= 6 / 60) {
+      Object.assign(w.player.pos, at(0, 0, z));
+      whole();
+      w.step(emptyInput());
+    }
+    expect(states(w), 'they are after him').toEqual(['alert', 'alert']);
+    expect(w.events('gateAlarm').length, 'in the middle of the fight').toBe(0);
+    vanish(w);
+    w.run(45);
+    expect(w.ninjas.map((n) => distXZ(n.pos, at(0, 0, FIRE)) < 3), 'home again').toEqual([true, true]);
+    expect(states(w)).toEqual(['unaware', 'unaware']);
+    Object.assign(w.player.pos, at(0, 0, -5));
+    w.run(0.1);
+    expect(cross(w, () => scriptedInput(['forward'])).alert.every((t) => t > 0), 'both come').toBe(true);
+    expect(w.events('gateAlarm').length).toBe(1);
+  });
+  it('one of the two sees him, the other is too far off to: nobody is called', () => {
+    // GUARDS ninja.ts gateCall(): that it asks the whole group and not only itself
+    const alarm = { alarm: { gates: [GATE] } };
+    const w = setupReal([spawn(2000, at(0, 0, 12), Math.PI, alarm), spawn(2001, at(0, 0, 90), Math.PI, alarm)], at(0, 0, 3), wideFlat());
+    const whole = () => { (w.player as unknown as { health: { invuln: number } }).health.invuln = 5; };
+    w.run(0.1);
+    for (const n of w.ninjas) n.notice(w.ctx(), { ...w.player.pos }, 'group');
+    w.run(2, emptyInput(), whole);
+    expect(states(w)).toEqual(['alert', 'alert']);
+    expect(w.ninjas[1].pos.z, 'far off').toBeGreaterThan(50);
+    Object.assign(w.player.pos, at(0, 0, 0));
+    w.step(emptyInput());
+    w.step(emptyInput());
+    expect(w.events('gateAlarm').length).toBe(0);
   });
   it('an old fight in which he was out of their reach does not cancel the call', () => {
     // GUARDS ninja.ts gateCall(): `this.unreachable = false`

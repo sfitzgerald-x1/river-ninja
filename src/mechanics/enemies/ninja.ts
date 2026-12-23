@@ -389,6 +389,8 @@ export class NinjaActor implements EnemyActor {
   private playerId: number | null = null;
   private meter = 0;
   private seen = false;
+  /** When it last really saw him (`seen` is cleared as each step's perception begins; a call or a shout is no sight). */
+  private sawAt = -Infinity;
   private heard = false;
   private sighting: Sighting | null = null;
   private sinceSeen = Infinity;
@@ -779,6 +781,7 @@ export class NinjaActor implements EnemyActor {
     this.gateSpent = false; // (armed again)
     this.sighting = null;
     this.seen = false;
+    this.sawAt = -Infinity;
     this.heard = false;
     this.sinceSeen = Infinity;
     this.lostToStealth = false;
@@ -1454,6 +1457,7 @@ export class NinjaActor implements EnemyActor {
     }
     if (s.seen) {
       this.seen = true;
+      this.sawAt = ctx.time;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       // REAPPEARANCE (v4.1 S5b): an alert blade that had LOST him to his STEALTH (phased / hidden, beyond the tracking
       // grace) reacts as to a fresh detection — the same 'alerted' reaction becomeAlert plays — before any new wind-up;
@@ -2230,6 +2234,8 @@ export class NinjaActor implements EnemyActor {
   private gateCrossed(ctx: SimContext): boolean {
     const p = ctx.player;
     if (this.gateAt) return true;
+    // (back at its post and calm, by itself: the gate can call it again, on every visit; one still on its way home it cannot)
+    if (this.gateSpent && this.aware === 'unaware' && !this.returning) this.gateSpent = false;
     if (this.gateSpent || !p || !p.alive() || this.dead) return false;
     const a = this.gateFrom, b = this.gateTo;
     if (this.gateAsked !== ctx.time) {
@@ -2263,7 +2269,8 @@ export class NinjaActor implements EnemyActor {
     if (!this.gateCrossed(ctx)) return;
     const at = this.gateAt!;
     this.gateAt = null;
-    if (this.aware === 'alert' && this.seen) return; // (it sees him: it needs no call, and none is used up)
+    // (one of them is after him with him in sight, or was a moment ago: nobody needs a call, the gate says nothing, and none is used up)
+    for (const m of this.squad?.members.values() ?? []) if (m instanceof NinjaActor && m.alive() && m.aware === 'alert' && ctx.time - m.sawAt <= NINJA.trackGrace) return;
     // (what an earlier fight left behind: he was out of its reach then)
     this.unreachable = false;
     this.resetProgress();
@@ -2276,7 +2283,7 @@ export class NinjaActor implements EnemyActor {
       sq.gateAlarmAt = ctx.time;
       const from = { x: 0, y: 0, z: 0 };
       let n = 0;
-      for (const m of sq.members.values()) if (m.alive()) {
+      for (const m of sq.members.values()) if (m.alive() && (m === this || !(m instanceof NinjaActor && m.gateSpent))) { // (those it calls now)
         from.x += m.pos.x;
         from.y += m.pos.y;
         from.z += m.pos.z;
