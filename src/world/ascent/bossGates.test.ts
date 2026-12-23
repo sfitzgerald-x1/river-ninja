@@ -52,6 +52,7 @@ describe("the three bosses' gates over the ground before their doors", () => {
       expect(change(lower)).toHaveLength(1);
       expect(change((s) => ({ ...lower(s), slideTop: undefined }))).toHaveLength(1);
       const S = l.forts.find((f) => f.id === 1)!.seal!.at(-1)!;
-      expect(change((s) => s, [{ id: 99_901, box: box3(S.min.x - 1, 4, S.min.z - 9, S.min.x, 16, S.min.z - 5), material: 'stone', tag: 'test-wall' }])).toHaveLength(1);
+      // (he could stand on that wall as well, so it may be named twice)
+      expect(change((s) => s, [{ id: 99_901, box: box3(S.min.x - 1, 4, S.min.z - 9, S.min.x, 16, S.min.z - 5), material: 'stone', tag: 'test-wall' }])).toContainEqual(expect.stringContaining('a plain wall stands beside it'));
     });
 });
