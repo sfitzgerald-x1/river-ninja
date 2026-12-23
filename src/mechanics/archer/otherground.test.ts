@@ -8,10 +8,11 @@ import type { Vec3 } from '../../core/math';
 
 import { box3, Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
+import { placeGarrison } from '../../world/journey/palace/garrison';
 import { alongYaw } from '../bandit/botkit';
 import { deliverHit, makeHit } from '../shared/damage';
 import { ARCHER } from '../shared/tuning';
-import { ARCHER_AI, onGround, otherGrounds, type ArcherActor } from './archer';
+import { ARCHER_AI, ArcherActor, onGround, otherGrounds } from './archer';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid, type Arena } from './testkit';
 
 const G = ARCHER_AI.otherGround;
@@ -290,6 +291,39 @@ describe('a fight lasts a moment longer than its last step within 15 m', () => {
     console.log(`[other-ground] 20 fights parted: first draws after ${Math.min(...all).toFixed(2)} to ${Math.max(...all).toFixed(2)} s`);
     expect(Math.min(...all)).toBeGreaterThanOrEqual(G.linger - 1e-6);
     expect(all.filter((t) => t < G.linger + 4).length).toBeGreaterThanOrEqual(18);
+  });
+});
+
+describe('on the journey: archer 3012 over the Arrow Walk', () => {
+  it('where she may not shoot from afar she steps up to within 30 m and shoots, as before the 40 m bow; with her reach at 40 m there she stood, was refused, and never shot', { timeout: 600_000 }, () => {
+    const L = buildJourney(1);
+    placeGarrison(L);
+    const her = L.spawns.enemies.find((e) => e.id === 3012)!;
+    const play = (x: number) => {
+      const probe = arena([her], her.pos, { level: L, player: 'stub' }).sim.physics;
+      const w = arena([structuredClone(her)], { x, y: probe.groundHeight(x, 825.8, 68.6).y, z: 825.8 }, { level: L });
+      let from = Infinity;
+      w.sim.events.on('enemyTelegraph', (t) => {
+        const a = w.archers[0].pos, m = w.player.pos;
+        if (t.kind === 'shoot' && t.enemyId === her.id && from === Infinity) from = Math.hypot(a.x - m.x, a.y + 1.35 - m.y - 1.02, a.z - m.z);
+      });
+      w.alertAll();
+      w.run(10, undefined, () => from < Infinity);
+      return from;
+    };
+    const places = [30, 33, 36, 38]; // (the four she lost)
+    const now = places.map(play);
+    const P = ArcherActor.prototype as unknown as { reachNow(c: unknown): number }, cured = P.reachNow;
+    P.reachNow = () => ARCHER.maxRange; // (the control: as it was in the package)
+    let before: number[];
+    try {
+      before = places.map(play);
+    } finally {
+      P.reachNow = cured;
+    }
+    console.log(`[other-ground] 3012 over the Arrow Walk, he at x ${places.join(', ')}: her first draw from ${now.map((d) => d.toFixed(1)).join(', ')} m; without the cure ${before.map((d) => (d === Infinity ? 'none' : `${d.toFixed(1)} m`)).join(', ')}`);
+    for (const d of now) expect(d).toBeLessThanOrEqual(G.beyond + 0.5); // (her bow is 0.45 m in front of her)
+    expect(before.every((d) => d === Infinity), 'the control never shoots').toBe(true);
   });
 });
 

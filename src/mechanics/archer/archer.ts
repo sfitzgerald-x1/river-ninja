@@ -634,6 +634,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private otherGroundAt = -Infinity;
   /** The other group last within `otherGround.fight` m of him, and when. */
   private fightOf = { groupId: -1, at: -Infinity };
+  /** Her reach on this step (reachNow). */
+  private reach: number = ARCHER.maxRange;
+  private reachAt = -Infinity;
   private drawIsAnswer = false;
   /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
   private engageSeen = 0;
@@ -2082,7 +2085,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** A FORT's OWN ARCHERS IN THEIR BOSS's FIGHT (113, 114 and 115 in the Bandit King's): for as long as it runs they shoot, see and choose their
    *  place with the reach they had when it was accepted (30 m, 34 m), so that it is played as it was. Everywhere else: ARCHER's own numbers. */
   private reachNow(ctx: SimContext): number {
-    return this.fortVolleyLive(ctx) ? ARCHER_AI.fortFight.maxRange : ARCHER.maxRange;
+    if (this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.maxRange;
+    // WHERE SHE MAY NOT SHOOT FROM AFAR (closedFight) her reach is what it was, for the choice of her place too: she steps up to within 30 m and
+    // shoots, as before the 40 m bow. (Thinking him in reach she stood where she was, was refused, and never shot: 3012 over the Arrow Walk.)
+    if (this.reachAt !== ctx.time) {
+      this.reachAt = ctx.time;
+      this.reach = this.closedFight(ctx, Infinity) ? ARCHER_AI.otherGround.beyond : ARCHER.maxRange;
+    }
+    return this.reach;
   }
   private sightNow(ctx: SimContext): number {
     return this.fortVolleyLive(ctx) ? ARCHER_AI.fortFight.sight : ARCHER.visionRangeAlert;
