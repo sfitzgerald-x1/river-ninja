@@ -80,7 +80,12 @@ function one(base: Level, heavyId: number, post: readonly [number, number], mode
       if (knight.hp() <= 0) { o.end = 'won'; break; }
       if (!player.alive()) { o.end = 'died'; break; }
       const d = Math.hypot(knight.pos.x - player.pos.x, knight.pos.z - player.pos.z), awake = knight.awareness() !== 'unaware' && d < NEAR;
-      let input = awake ? him.decide(senseFor(sim, player, foes, events)) : null;
+      const s = awake ? senseFor(sim, player, foes, events) : null;
+      let input = s ? him.decide(s) : null;
+      if (mode !== 'noBerserk' && s && input && d < 4) {
+        const b = s.abilities?.find((a) => a.id === 'berserk');
+        if (b?.unlocked && b.cooldown <= 1e-6 && !(b.active && b.active > 0)) { input.pressed.ability1 = true; input.down.ability1 = true; }
+      }
       if (!awake) input = scriptedInput(['forward'], [], [], Math.atan2(knight.pos.x - player.pos.x, knight.pos.z - player.pos.z));
       queue.push(input);
       events = [];
@@ -139,6 +144,7 @@ it.runIf(env.HBERSERK === '1')('blue knight Berserk Respect count', () => {
     const offGround = all.filter((f) => f.offGroundSteps > 0 || f.deepWater).length;
     const outPicB = all.filter((f) => f.maxOutOfPicBerserk > 1).length, outPicAll = all.filter((f) => f.maxOutOfPicAll > 1).length;
     say(`${mode}: WON ${won.length} of ${all.length}, died ${all.filter((f) => f.end === 'died').length} | hearts lost med ${med(all.map((f) => f.lost))}, worst ${Math.max(...all.map((f) => f.lost))} | secs med ${med(all.map((f) => f.secs))} | Berserk uses ${uses.length}: killed from full ${killed} of ${all.length}, hp lost % med ${pcts.length ? med(pcts).toFixed(1) : '-'} (range ${pcts.length ? `${Math.min(...pcts)}-${Math.max(...pcts)}` : '-'}) | bad tells (in/0.5s after): ${badFights} | off ground/water: ${offGround} (max from post ${Math.max(...all.map((f) => f.maxFromPost))} m) | out of picture >1s: during Berserk ${outPicB} (max ${Math.max(...all.map((f) => f.maxOutOfPicBerserk))} s), whole fight ${outPicAll} (max ${Math.max(...all.map((f) => f.maxOutOfPicAll))} s)`);
+    if (mode !== 'noBerserk') expect(uses.length, `${mode} must actually use Berserk`).toBeGreaterThan(0);
   }
   say(`warnings not in his table: ${[...unknown].join(', ') || 'none'}`);
   expect(true).toBe(true);
