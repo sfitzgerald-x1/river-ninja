@@ -323,6 +323,45 @@ it('up a stair a place keeps its word too, above all where a streak begins: who 
   }
 });
 
+// (Sol's two throws, exactly: the bolt stops on the edge of a step, nothing burns there, and the far half of its landing place lies on the tread behind)
+it('where a bolt ends on the edge of a step, who stands on any place of its landing is harmed: none is marked on the tread behind, where it never comes', { timeout: 300_000 }, () => {
+  const level = flat({ solids: Array.from({ length: 12 }, (_, k) => solid(box3(-40, 0, k === 11 ? -40 : -7 - k, 40, 0.3 * (k + 1), -6 - k))) });
+  for (const [x, z, n] of [[-1.0541878817602992, -11.997361846733838, 0], [0.4804707756265998, -10.167082970030606, 1]]) {
+    const thrown = () => {
+      const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at(x, 0, z), { level, yaw: 0, maxHp: 500 });
+      w.player.pos.y = w.sim.physics.groundHeight(x, z, 10).y;
+      w.step();
+      w.alertAll();
+      expect(w.run(20, () => facing(w), () => w.sorcerers[0].stats.casts.fan === 1)).toBe(true);
+      const t = discs(w)[n];
+      const q = t.p.places as number[];
+      const a = centre(t);
+      return { w, t, on: Array.from({ length: q.length / 3 }, (_, i) => ({ x: q[3 * i], y: q[3 * i + 1], z: q[3 * i + 2] })).filter((p) => distXZ(p, a) <= (t.p.radius as number)) };
+    };
+    const first = thrown();
+    expect(first.t.p.burns).toBe(false);
+    let [stood, pushed] = [0, 0];
+    const spared: string[] = [];
+    for (let i = 0; i < first.on.length; i++) {
+      const { w, on } = thrown();
+      const p = on[i];
+      Object.assign(w.player.pos, p);
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      let harmed = false;
+      let moved = 0;
+      w.sim.events.on('hit', (e) => void (e.targetId === w.player.id && e.attackerId === HIM && (harmed = true)));
+      w.run(2, () => facing(w), () => (harmed ? true : ((moved = Math.max(moved, distXZ(w.player.pos, p))), false)));
+      // (where he cannot stand, against the next step, the step pushes him off it)
+      if (moved > 0.05) pushed++;
+      else if (harmed) stood++;
+      else spared.push(`${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`);
+    }
+    console.log(`[edge] he starts at ${x.toFixed(2)}, ${z.toFixed(2)}, bolt ${n + 1}: ${first.on.length} places in its landing; ${stood} who stood on one were harmed, ${pushed} were pushed off by the step, spared ${spared.length}${spared.length ? ': ' + spared.slice(0, 6).join('; ') : ''}`);
+    expect.soft(stood).toBeGreaterThan(5);
+    expect.soft(spared).toEqual([]);
+  }
+});
+
 it('the places of a mark are the same whether every river of the level is asked or only those near it', () => {
   const bend = (): Level => flat({
     height: (x, z) => (Math.abs(z - 6 * Math.sin(x / 9)) < 4 ? -0.9 : 0),

@@ -33,7 +33,9 @@ export interface Mark {
   b?: Vec3;
   halfWidth?: number;
   since: number;
-  /** its real way from over `b` on to where it ends, step by step (absent: straight from a body's height over `b` to `a`) */
+  /** the ground takes fire there: who stands on its disc burns, whether the bolt itself touches him or not */
+  burns?: boolean;
+  /** its real way from over `b` on (without a streak: its last metres) to where it ends, step by step (absent: straight from a body's height over `b` to `a`) */
   flown?: readonly Vec3[];
   /** x, y, z one after the other. While it flies they may become fewer (`fewer`), never more */
   places: number[];
@@ -49,14 +51,44 @@ function way(m: Mark, x: number, z: number, ahead = 0): Vec3 {
 }
 /** How high it flies `on` m after the streak's beginning. (Its real way, not a line from the floor under `b`: on a stair that floor may be a step lower than
  *  the one it is first low enough over, and places a hand under it promised a hit that never came.) */
-function heightAt(m: Mark, on: number, l: number): number {
+const heightAt = (m: Mark, on: number, l: number): number => (m.flown && m.flown.length > 1 ? heightOn(m.flown, on) : m.a.y + (1 - on / l) * (m.b!.y + MARK.reach - m.a.y));
+/** The height `on` m along a real way, seen from above. (It covers the same ground in every step but the first and the last: so the step is reckoned, not
+ *  looked for) */
+function heightOn(q: readonly Vec3[], on: number): number {
+  const last = q.length - 1;
+  const first = distXZ(q[0], q[1]);
+  const step = last > 1 ? distXZ(q[1], q[2]) || first : first;
+  let i = on <= first ? 1 : Math.min(last, 2 + Math.floor((on - first) / (step || 1)));
+  while (i < last && distXZ(q[0], q[i]) < on - 1e-9) i++;
+  const [s, t] = [distXZ(q[0], q[i - 1]), distXZ(q[0], q[i])];
+  return on >= t ? q[i].y : q[i - 1].y + (q[i].y - q[i - 1].y) * (t > s ? Math.max(0, on - s) / (t - s) : 1);
+}
+/** THE PROJECTILE'S OWN QUESTION (combat/shuriken.ts `earliestBody`): does it, on its real way to where it ends, meet the body of one who stands at x / z
+ *  on `y`, his box made wider by its radius on every side? A hand less, so that who stands there a little beside is touched too. Where it ends on the edge
+ *  of a step the far half of its landing place lies on the step above, and nothing of it comes there. */
+function meets(world: PhysicsWorld, m: Mark, x: number, y: number, z: number): boolean {
   const q = m.flown;
-  if (!q || q.length < 2) return m.a.y + (1 - on / l) * (m.b!.y + MARK.reach - m.a.y);
-  for (let i = 1; i < q.length; i++) {
-    const [s, t] = [distXZ(q[0], q[i - 1]), distXZ(q[0], q[i])];
-    if (t >= on) return q[i - 1].y + (q[i].y - q[i - 1].y) * (t > s ? (on - s) / (t - s) : 1);
+  if (!q || q.length < 2) return true;
+  const e = q[q.length - 1];
+  const l = distXZ(q[0], e);
+  const by = BODY_SIZE.player.radius + 0.25 - MARK.inside;
+  let [from, to] = [0, l];
+  for (const [p, d, at] of [[q[0].x, e.x - q[0].x, x], [q[0].z, e.z - q[0].z, z]]) {
+    if (Math.abs(d) < 1e-6) {
+      if (Math.abs(p - at) > by) return false;
+      continue;
+    }
+    const [s, t] = [((at - by - p) / d) * l, ((at + by - p) / d) * l];
+    [from, to] = [Math.max(from, Math.min(s, t)), Math.min(to, Math.max(s, t))];
   }
-  return q[q.length - 1].y;
+  if (from > to || heightOn(q, to) > y + MARK.reach) return false;
+  const h = heightOn(q, from);
+  if (h >= y + 0.02) return true;
+  if (h < y - 0.25) return false;
+  // (it comes to him lower than his feet, up a slope or against the edge of the step he stands on: as the projectile does, only with a free line to him)
+  const r = BODY_SIZE.player.radius;
+  const [px, pz] = [q[0].x + ((e.x - q[0].x) * from) / (l || 1), q[0].z + ((e.z - q[0].z) * from) / (l || 1)];
+  return world.lineOfSight({ x: px, y: h, z: pz }, { x: Math.min(x + r, Math.max(x - r, px)), y: y, z: Math.min(z + r, Math.max(z - r, pz)) });
 }
 /** What one stands on at x / z, the highest at or under `from`: ground, a floor, or water's surface. `near`: the river segments that can reach there. */
 const floorAt = (world: PhysicsWorld, x: number, z: number, from: number, near?: RiverSegments): number => Math.max(world.groundHeight(x, z, from).y, waterAtNear(world, x, z, near)?.surfaceY ?? -Infinity);
@@ -105,6 +137,7 @@ export function placesOf(world: PhysicsWorld, m: Mark, all = false): number[] {
         break;
       }
     }
+    if (!(m.burns && Math.hypot(x - m.a.x, z - m.a.z) <= m.radius) && !meets(world, m, x, y, z)) return;
     out.push(x, y, z);
   };
   add(m.a.x, m.a.z);
