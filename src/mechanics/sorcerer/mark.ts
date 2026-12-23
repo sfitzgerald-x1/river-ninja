@@ -4,6 +4,7 @@ import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
+import { riverSegmentsBuffer, riverSegmentsNear, waterAtNear, type RiverSegments } from '../bandit/common';
 
 export const MARK = {
   /** m over a floor: a bolt that flies no higher touches who stands there (his height and its own radius) */
@@ -40,8 +41,10 @@ function way(m: Mark, x: number, z: number): Vec3 {
   const k = Math.min(1, Math.max(0, ((x - m.b.x) * dx + (z - m.b.z) * dz) / (dx * dx + dz * dz || 1)));
   return { x: m.b.x + dx * k, y: m.a.y + (1 - k) * (m.b.y + MARK.reach - m.a.y), z: m.b.z + dz * k };
 }
-/** What one stands on at x / z, the highest at or under `from`: ground, a floor, or water's surface. */
-const floorAt = (world: PhysicsWorld, x: number, z: number, from: number): number => Math.max(world.groundHeight(x, z, from).y, world.waterAt(x, z)?.surfaceY ?? -Infinity);
+/** What one stands on at x / z, the highest at or under `from`: ground, a floor, or water's surface. `near`: the river segments that can reach there. */
+const floorAt = (world: PhysicsWorld, x: number, z: number, from: number, near?: RiverSegments): number => Math.max(world.groundHeight(x, z, from).y, waterAtNear(world, x, z, near)?.surfaceY ?? -Infinity);
+/** One buffer a world for those segments. */
+const RIVERS = new WeakMap<PhysicsWorld, RiverSegments>();
 /** Does anything solid stand by the mark? If not, nobody on it needs a line of sight: that is most marks, and nearly all the time this takes. */
 function walled(world: PhysicsWorld, m: Mark): boolean {
   const b = m.b ?? m.a;
@@ -49,20 +52,25 @@ function walled(world: PhysicsWorld, m: Mark): boolean {
   return world.querySolids({ min: { x: Math.min(m.a.x, b.x) - 1.1, y: low - 0.5, z: Math.min(m.a.z, b.z) - 1.1 }, max: { x: Math.max(m.a.x, b.x) + 1.1, y: high + MARK.reach + 1, z: Math.max(m.a.z, b.z) + 1.1 } }).length > 0;
 }
 /** Nothing solid between its way and who stands at x / z on `floor`, on the level. */
-function clear(world: PhysicsWorld, w: Vec3, x: number, z: number, floor: number): boolean {
+function clear(world: PhysicsWorld, w: Vec3, x: number, z: number, floor: number, near?: RiverSegments): boolean {
   if (Math.hypot(x - w.x, z - w.z) < 1e-3) return true;
-  const y = Math.max(w.y, floor + 0.5, floorAt(world, w.x, w.z, w.y + MARK.ledge) + 0.5);
+  const y = Math.max(w.y, floor + 0.5, floorAt(world, w.x, w.z, w.y + MARK.ledge, near) + 0.5);
   return world.lineOfSight({ x: w.x, y, z: w.z }, { x, y, z });
 }
 
-/** Every place of the mark on which it harms who stands there. */
-export function placesOf(world: PhysicsWorld, m: Mark): number[] {
+/** Every place of the mark on which it harms who stands there. (perf: `waterAt` asks every river segment of the level, at each of some 150 places; so the few
+ *  that can reach the mark are picked out once. `all`: ask them all, for the test that holds the two against each other.) */
+export function placesOf(world: PhysicsWorld, m: Mark, all = false): number[] {
   const out: number[] = [];
   const walls = walled(world, m);
+  const b = m.b ?? m.a;
+  let buffer = RIVERS.get(world);
+  if (!buffer) RIVERS.set(world, (buffer = riverSegmentsBuffer(world)));
+  const near = (!all && riverSegmentsNear(world, Math.min(m.a.x, b.x) - 1.1, Math.min(m.a.z, b.z) - 1.1, Math.max(m.a.x, b.x) + 1.1, Math.max(m.a.z, b.z) + 1.1, buffer)) || undefined;
   const add = (x: number, z: number) => {
     const w = way(m, x, z);
-    const y = floorAt(world, x, z, w.y + MARK.ledge);
-    if (w.y - y > MARK.reach + MARK.slack || y > w.y + MARK.ledge || (walls && !clear(world, w, x, z, y))) return;
+    const y = floorAt(world, x, z, w.y + MARK.ledge, near);
+    if (w.y - y > MARK.reach + MARK.slack || y > w.y + MARK.ledge || (walls && !clear(world, w, x, z, y, near))) return;
     out.push(x, y, z);
   };
   add(m.a.x, m.a.z);

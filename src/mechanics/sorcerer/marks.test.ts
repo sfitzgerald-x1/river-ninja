@@ -6,7 +6,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, distXZ, Rng } from '../../core/math';
-import { MARK } from './mark';
+import { MARK, placesOf, type Mark } from './mark';
 import { SORCERER } from './spells';
 import { arena, at, flat, solid, spawn, type Arena, type Logged } from './testkit';
 
@@ -241,4 +241,24 @@ it('a bolt spent on somebody before it lands: where nothing would burn its mark 
       expect(Math.abs(ends[0].time - tell.time - (tell.p.dangerStart as number))).toBeLessThan(0.05);
     }
   }
+});
+
+it('the places of a mark are the same whether every river of the level is asked or only those near it', () => {
+  const bend = (): Level => flat({
+    height: (x, z) => (Math.abs(z - 6 * Math.sin(x / 9)) < 4 ? -0.9 : 0),
+    extra: { rivers: [0, 60, -60].map((dz) => ({ points: Array.from({ length: 21 }, (_, i) => ({ x: -100 + i * 10, y: dz + 6 * Math.sin((-100 + i * 10) / 9) })), widths: Array.from({ length: 21 }, (_, i) => 6 + (i % 3)), surfaceY: Array.from({ length: 21 }, () => -0.25), flow: 0 })) as never },
+  });
+  const world = arena([spawn(HIM, at(0, 0, 40), Math.PI)], at(0, 0, 50), { level: bend(), yaw: 0 }).sim.physics;
+  const rng = new Rng(81);
+  let [wet, dry] = [0, 0];
+  for (let k = 0; k < 300; k++) {
+    const [x, z, turn, l] = [(rng.next() - 0.5) * 120, (rng.next() - 0.5) * 40, rng.next() * Math.PI * 2, 1 + 3 * rng.next()];
+    const stand = (u: number, v: number): Vec3 => ({ x: u, y: Math.max(world.groundHeight(u, v, 50).y, world.waterAt(u, v)?.surfaceY ?? -Infinity), z: v });
+    const m: Mark = { a: stand(x, z), radius: k % 2 ? 0.6 : 0.75, b: stand(x + Math.cos(turn) * l, z + Math.sin(turn) * l), halfWidth: 0.6, since: 0, places: [] };
+    const near = placesOf(world, m);
+    expect(near).toEqual(placesOf(world, m, true));
+    for (let i = 1; i < near.length; i += 3) if (near[i] < -0.1) wet++; else dry++;
+  }
+  expect(wet).toBeGreaterThan(500);
+  expect(dry).toBeGreaterThan(500);
 });

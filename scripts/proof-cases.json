@@ -381,7 +381,8 @@
       "who jumps outside every mark while a fan is in the air is not hit, right under a bolt's way too: it goes out on him",
       "who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there",
       "nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit",
-      "a bolt spent on somebody before it lands: where nothing would burn its mark goes on that very step, where it burns it stays till it is due"
+      "a bolt spent on somebody before it lands: where nothing would burn its mark goes on that very step, where it burns it stays till it is due",
+      "the places of a mark are the same whether every river of the level is asked or only those near it"
     ],
     "src/mechanics/sorcerer/schedule.test.ts": [
       "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
