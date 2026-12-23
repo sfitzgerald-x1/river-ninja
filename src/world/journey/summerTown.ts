@@ -23,8 +23,8 @@ import type { Solid, SolidMaterial } from '../../core/contract';
 import { Parts } from './kit';
 import { HOUSE_GROUPS, townFights } from './summerFights';
 import { BROOK_ARCH, brookTop, TOWN_ROAD } from './summerRoad';
-import { FALLS_HILL_ON } from '../fallsHill';
-import { RING_GROUND_ON } from '../ringGround';
+import { FALLS_HILL_LAST, FALLS_HILL_ON } from '../fallsHill';
+import { RING_GROUND_LAST, RING_GROUND_ON } from '../ringGround';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
@@ -134,6 +134,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     const off = [RING_GROUND_ON.on ? '' : 'RING_GROUND_ON', FALLS_HILL_ON.on ? '' : 'FALLS_HILL_ON'].filter(Boolean).join(' and ');
     throw new Error(`half a village: SUMMER_TOWN_ON is on, ${off} off; set them together (summerSwitches, summerWood.ts)`);
   }
+  // (and both edits must have RUN: a merge once dropped their calls while the switches stayed on, and the wall stood beside uncut ground. World Terrain, 2026-12-23)
+  if (SUMMER_TOWN_ON.on && !(RING_GROUND_LAST.cells && FALLS_HILL_LAST.cells)) throw new Error('half a village: its ground edits are switched on but have not run (relief.ts: applyRingGround, applyFallsHill)');
   const S = SUMMER_TOWN;
   const P = new Parts(ctx.terrain, 2, HOUSE_GROUPS[0]); // (its groups are the three houses': the drawing sorts roofs by them)
   const g = 590; // one group for the whole ring, so the renderers can treat it as one structure
