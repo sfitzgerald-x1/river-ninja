@@ -1212,7 +1212,10 @@ export class BanditKing implements BossActor {
     if (-dy > K.walkMaxDrop) {
       if (this.perceived && this.decideIn <= 0 && this.grounded && d >= KING_AI.leapDownMin && this.leapLanding(ctx, at, true) && this.startAttack(ctx, 'chop', at)) return;
       if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
-      this.repositionForThrow(ctx, at, d);
+      if (this.repositionForThrow(ctx, at, d) || this.campTarget || KING_TEST.legacyCamp) return;
+      // OPEN CAMP: nowhere on his own floor to throw from, or a spot he does not get to (the fort's wall between them): he comes down to the player by the planner's route, as he comes up to a perched one
+      const down = this.planWaypoint(ctx, at);
+      if (down) this.walkOpen(ctx, down, 0.5, this.pursuitSpeed(d));
       return;
     }
     // a DETOUR has priority over a strike with no clear lane to the player (the reviewer's west-wall loop: a charge into
@@ -1888,8 +1891,11 @@ export class BanditKing implements BossActor {
     const below = at.y < this.pos.y - KING_AI.perchDy;
     return [below ? KING_AI.belowThrowMin : KING_AI.perchBand[0] - 1, KING_AI.perchBand[1]];
   }
-  /** Walk to a point inside the throw band with a clear cleaver lane to the perched target (kept ≈ 1 s). */
-  private repositionForThrow(ctx: SimContext, at: Vec3, d: number): void {
+  /** Where he stood when he last got on toward a throwing spot, and when; until when he gives such spots up. */
+  private spotFrom: { at: Vec3; t: number; seen: number } | null = null;
+  private spotGivenUp = -Infinity;
+  /** Walk to a point inside the throw band with a clear cleaver lane to the perched target (kept ≈ 1 s). False: there is none. */
+  private repositionForThrow(ctx: SimContext, at: Vec3, d: number): boolean {
     this.wantYaw = yawToward(this.pos, at);
     const chest = this.targetChest(ctx, at);
     const [lo, hi] = this.throwBand(at);
@@ -1898,28 +1904,43 @@ export class BanditKing implements BossActor {
       const dd = distXZ(p, at);
       return dd >= lo && dd <= hi && ctx.physics.lineOfSight(this.releaseOrigin(p, at), chest);
     };
-    if (this.perchLeapOwed && ctx.time < this.throwReadyAt + 1.5) {
+    const givenUp = !this.campTarget && ctx.time < this.spotGivenUp;
+    if (!givenUp && this.perchLeapOwed && ctx.time < this.throwReadyAt + 1.5) {
       // a leap is owed: get within leaping reach of a landing on the perch (from a spot that also has a cleaver lane
       // when one exists); if no such spot can be found he keeps throwing from where he is
-      if (this.perceived && this.leapLanding(ctx, at, true)) return; // in reach: the next decision leaps
+      if (this.perceived && this.leapLanding(ctx, at, true)) return true; // in reach: the next decision leaps
       if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
         this.perchSpot = this.findSpot(ctx, at, [6, 8, 9.5], (q) => !!this.leapLanding(ctx, at, true, q));
         this.perchSpotUntil = ctx.time + 1;
       }
       if (this.perchSpot) {
         this.walkTo(ctx, this.perchSpot, 0.5);
-        return;
+        return true;
       }
     }
     if (good(this.pos)) {
       this.perchSpot = null;
-      return; // in place: wait for the throw
+      return true; // in place: wait for the throw
     }
+    if (givenUp) return false;
     if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
       this.perchSpot = this.findSpot(ctx, at, lo < 4 ? [2, 3, 4.5, 6, 8] : [7, 9, 11, 5.5], good);
       this.perchSpotUntil = ctx.time + 1;
     }
-    if (this.perchSpot) this.walkTo(ctx, this.perchSpot, 0.5);
+    if (!this.perchSpot) return false;
+    // OPEN CAMP: a spot behind the wall, too near for the planner: not half a metre in a second of walking to it, and he gives such spots up for a while
+    const w = this.spotFrom;
+    if (!w || ctx.time - w.seen > 2.5 * ctx.dt || distXZ(w.at, this.pos) >= 0.5) this.spotFrom = { at: { ...this.pos }, t: ctx.time, seen: ctx.time };
+    else {
+      w.seen = ctx.time;
+      if (!this.campTarget && ctx.time - w.t >= 1) {
+        this.spotFrom = this.perchSpot = null;
+        this.spotGivenUp = ctx.time + KING_AI.stallTime;
+        return false;
+      }
+    }
+    this.walkTo(ctx, this.perchSpot, 0.5);
+    return true;
   }
   /** The nearest standable spot on his own floor at one of `radii` round `at` that passes `ok` (tested nearest first). */
   private findSpot(ctx: SimContext, at: Vec3, radii: number[], ok: (q: Vec3) => boolean): Vec3 | null {
