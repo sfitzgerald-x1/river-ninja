@@ -4,8 +4,8 @@
 //  "Before it" is 12 m on the arena's side between the posts. Not here: places further off (the walls of the King's fort: flown, 5.0 m left on the plain gate of 19.0 m),
 //  round pieces, trunks, and what stands behind the gate.
 import { describe, expect, it } from 'vitest';
-import type { Box3, Level, Solid } from '../../core/contract';
-import { box3 } from '../../core/math';
+import type { Level, Solid } from '../../core/contract';
+import { box3, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { beyondSeal } from './closure';
 import { buildJourney } from './journey';
