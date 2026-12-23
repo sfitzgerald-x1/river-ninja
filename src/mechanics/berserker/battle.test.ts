@@ -677,9 +677,10 @@ describe('the player crosses the edge 0.2 s into a warning', () => {
     expect(f.tells(b.id)).toHaveLength(1);
     clean(f);
   });
-  it('a low gate turns the first step of a diagonal rush aside and over the edge: called off, not an opening', () => {
+  it.each([1, 1.4])('a gate %s m high turns the first step of a diagonal rush aside and over the edge: called off, not an opening', (high) => {
     // (the ground goes on beyond z 0 only from x 0.1. His step ends on that strip; the gate stops it in x alone, so it ends beside the strip.
-    //  Fails if the edge is asked about only of a step that was not turned aside: put back, never lit, and yet a recovery)
+    //  Fails if the edge is asked about only of a step that was not turned aside: put back, never lit, and yet a recovery.
+    //  The tall gate fails if the wall is asked about before the edge: stunned, though he never ran)
     const strip = [...ground, box3(0.1, 0, -1, 14, 0, 0)];
     const f = build([sp(BID, 0, 0.1, 'berserker')], { ground: strip }, P(6, -5.9)), b = f.ber[0], { physics } = f.w.sim;
     const n = () => (['groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel'] as const).map((type) => f.w.events(type, (p) => p.ownerId === b.id).length);
@@ -688,7 +689,8 @@ describe('the player crosses the edge 0.2 s into a warning', () => {
     expect(f.run(1, () => b.debug().action === 'rush')).toBe(true);
     expect(n(), 'warned of, not yet lit').toEqual([1, 0, 0, 0]);
     setBattleWon(physics, G, false);
-    physics.setDynamicSolids([solid(box3(0.43, 0, -2, 0.7, 1, 2))]); // (too high to step onto, too low to stun him)
+    physics.setDynamicSolids([solid(box3(0.43, 0, -2, 0.7, high, 2))]); // (both too high to step onto; only the tall one could stun him)
+    expect(high >= AI.rushWall).toBe(high === 1.4);
 
     // THE STEP ITSELF, made by a body like his: meant for the ground, turned aside, and off it
     const start = { ...b.pos }, lane = f.w.events('groundTell', (p) => p.ownerId === b.id)[0].p as { a: Vec3; b: Vec3 };
@@ -713,8 +715,28 @@ describe('the player crosses the edge 0.2 s into a warning', () => {
     expect(n()).toEqual([1, 0, 0, 1]);
     expect(b.attacking()).toBe(false);
     expect(f.turn().current()).toBeNull();
+    expect(f.w.events('wallContact', (p) => p.id === b.id)).toEqual([]);
+    expect(b.stats.wallStuns).toBe(0);
     expect(hits(f)).toEqual([]);
     expect(f.tells(b.id)).toHaveLength(1);
+    clean(f);
+  });
+  it.each([true, false])('the control: the same tall gate on the same first step, but no edge crossed (battle won: %s): it stuns him', (won) => {
+    // (won, the edge is open; not won, the ground lies on both sides of it. Fails if every stop before the lane lights is called off)
+    const whole = [box3(-14, 0, -14, 14, 0, 40)];
+    const f = build([sp(BID, 0, 0.1, 'berserker')], { ground: won ? [...ground, box3(0.1, 0, -1, 14, 0, 0)] : whole }, P(6, -5.9)), b = f.ber[0], { physics } = f.w.sim;
+    setBattleWon(physics, G, true);
+    expect(f.tries(b, 'rush')).toBe(true);
+    expect(f.run(1, () => b.debug().action === 'rush')).toBe(true);
+    if (!won) setBattleWon(physics, G, false);
+    physics.setDynamicSolids([solid(box3(0.43, 0, -2, 0.7, 1.4, 2))]);
+    f.step();
+    expect(b.debug().action).toBe('stun');
+    expect(b.isOpen()).toBe(true);
+    expect(b.stats.wallStuns).toBe(1);
+    expect(f.w.events('wallContact', (p) => p.id === b.id)).toHaveLength(1);
+    expect(f.w.events('groundTellLit', (p) => p.ownerId === b.id), 'stopped before it lit, as at the edge').toEqual([]);
+    expect(f.turn().current()).toBeNull();
     clean(f);
   });
 });
