@@ -48,6 +48,7 @@ import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
+import { isShoot, youngCane, mixedDrifts } from './youngCane';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
@@ -337,7 +338,14 @@ export class InkWorldRenderer implements WorldRenderer {
     },true);
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
-    const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
+    // The young shoots are decor, not adult spring canes. Keep their narrow
+    // silhouettes and leaf drifts in the existing near-ground batches.
+    const shoots=level.decor.filter(isShoot);
+    for(const d of shoots) batch(d.pos,f=>f.litter(youngCane(d,terrain),true),true);
+    if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
+      batch(drift.pos,f=>f.litter(drift.geometry,true),true);
+    const planted=court||shoots.length?{...level,decor:level.decor.filter(d=>
+      !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
     // The three dedicated trees already include their exact trunk columns.
     const forest=memorials?{...planted,solids:planted.solids.filter(s=>!memorials.has(s))}:planted;
     // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
