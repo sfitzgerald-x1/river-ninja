@@ -583,8 +583,8 @@ function entranceView(v: CharacterView, p: number): CharacterView {
   return { ...v, anim: 'land', animTime: (p - to) * s, animProgress: share(p, to, landed) };
 }
 
-/** Does InkHud draw HudView.bossEntrance itself? Set to true (and drop drawEntranceBanner) when VFX's lettering is on main. */
-const HUD_DRAWS_ENTRANCE: boolean = false;
+/** Does InkHud draw HudView.bossEntrance itself? True once VFX's lettering (63242a77) is merged. */
+const HUD_DRAWS_ENTRANCE: boolean = true;
 /** Stand-in lettering: a pale brush stroke, the name in ink written from left to right, and a red seal. */
 function drawEntranceBanner(ctx: CanvasRenderingContext2D, e: NonNullable<HudView['bossEntrance']>): void {
   const alpha = smoothstep(0.1, 0.24, e.progress) * (1 - smoothstep(0.84, 0.97, e.progress));
