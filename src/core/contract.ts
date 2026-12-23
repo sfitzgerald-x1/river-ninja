@@ -1446,6 +1446,9 @@ export interface CharacterView {
   /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
    *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
   telegraphCommitted?: boolean;
+  /** Enemies, from the beginning of an attack's warning until its blow (a charge's run too, when `telegraph` is no longer set): he is inside the
+   *  picture, but his warning can't be read from the player's camera, because his chest or head, or his weapon, is covered. The mark hangs at his place. Absent = false. */
+  signHidden?: boolean;
   /** Phase of the current attack, when the producer knows it: renderers time anticipation / follow-through on it. */
   attackPhase?: 'startup' | 'active' | 'recovery';
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
