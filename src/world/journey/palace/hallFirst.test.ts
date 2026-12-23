@@ -1,9 +1,10 @@
 // THE AUDIENCE HALL BEFORE THE ARROW WALK (`hallFirst.ts`, `HALL_FIRST_ON`): drill yard, G-D, hall, lane.
 //  - AS THE GAME SHIPS the switch is off and nothing of it stands; WITH IT ON every listed piece stands exactly once and no other solid changes;
 //  - THE GATES: gate 5 closes the hall's new way out, gate 14 is gone, every other bar is where it was;
-//  - ON FOOT he gets from the drill yard through the hall into the lane and back; gate 5's bar and the wall across the hall hold him in;
+//  - ON FOOT he gets from the drill yard through the hall into the lane and back. With gate 5's bar down he gets no further: the wall across the hall keeps
+//    him from the stair to the terrace, the wall across the lane from walking past the hall, straight from gate 2 into the lane (each taken away: he does);
 //  - AN ENEMY finds the hall, the lane and the room before the stair to be three floors, and the first two one once gate 5 is lifted.
-// Seed 1.
+// Seed 1; that the hall can be built, with the same gate, on seeds 2 and 3 as well.
 import { describe, expect, it } from 'vitest';
 import { courtFloor } from '../../../core/barredGates';
 import { FIXED_DT, type Level, type Solid } from '../../../core/contract';
@@ -26,9 +27,9 @@ import { HALL_WAY } from './palace';
 const T = 3_600_000;
 /** as the game ships: read before any `built` switches it */
 const SHIPPED = HALL_FIRST_ON.on;
-function built(on: boolean): Level {
+function built(on: boolean, seed = 1): Level {
   HALL_FIRST_ON.on = on;
-  try { return buildJourney(1); } finally { HALL_FIRST_ON.on = SHIPPED; }
+  try { return buildJourney(seed); } finally { HALL_FIRST_ON.on = SHIPPED; }
 }
 const near = (a: number, b: number) => Math.abs(a - b) <= H.near;
 const on = (L: Level, q: HallPlan) => L.solids.filter((s) => onPlan(s, q));
@@ -53,7 +54,7 @@ function gated(L: Level, down: (id: number) => boolean): Level {
 type XZ = { x: number; z: number };
 type Way = [name: string, points: XZ[]];
 const show = (p: Vec3) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
-/** past gate 5 or past the wall across the hall */
+/** in the lane (past gate 5, or past the wall across the lane), or past the wall across the hall */
 const isOut = (p: Vec3) => (p.x > H.laneFrom && p.z > H.mark.z[0] && p.z < H.wayOut.z[0]) || p.z > H.stairHall[1];
 /** ten starts for each way, round its first point; walked by the real player, who has to end on the floor of its last. `out`: how many came past `isOut` */
 function walk(l: Level, ways: Way[]): { runs: number; out: number; longest: number; jumps: number; bad: string[] } {
@@ -78,7 +79,7 @@ function walk(l: Level, ways: Way[]): { runs: number; out: number; longest: numb
 }
 const told = (r: ReturnType<typeof walk>) => `${r.runs - r.bad.length} of ${r.runs}, the longest ${(r.longest * FIXED_DT).toFixed(1)} s, ${r.jumps} jumps, ${r.out} came out${r.bad.length ? `; not: ${r.bad.slice(0, 3).join(' | ')}` : ''}`;
 
-describe('the audience hall before the lane, seed 1', () => {
+describe('the audience hall before the lane', () => {
   const off = built(false), L = built(true);
 
   it('as the game ships the switch is off, and no piece of it stands', () => {
@@ -148,6 +149,10 @@ describe('the audience hall before the lane, seed 1', () => {
     expect(Math.hypot(red.pos.x - heavy.pos.x, red.pos.z - heavy.pos.z)).toBeGreaterThan(7);
     expect([heavy.ambush!.leash!.max.z, was.get(heavy.id)!.ambush!.leash!.max.z]).toEqual([z1, 869]);
     expect([red.guardBox, was.get(red.id)!.guardBox]).toEqual([box3(x0, 60, z0, x1, 90, z1), undefined]);
+    // (he looks at the new way in, the red neither at it nor away from it)
+    const door = Math.atan2((H.wayIn.x[0] + H.wayIn.x[1]) / 2 - heavy.pos.x, H.hall[1] - heavy.pos.z);
+    expect(Math.abs(heavy.yaw - door)).toBeLessThan(0.1);
+    expect(Math.abs(Math.cos(red.yaw))).toBeLessThan(0.1);
     expect([...now.keys()]).toEqual([...was.keys()]);
     for (const [id, e] of now) if (id !== heavy.id && id !== red.id) expect(e, `enemy ${id}`).toEqual(was.get(id));
   }, T);
@@ -165,18 +170,22 @@ describe('the audience hall before the lane, seed 1', () => {
     expect(r.jumps).toBe(0);
   }, T);
 
-  it('with gate 5\'s bar down he does not get out of the hall, neither to the lane nor to the stair; without the wall across the hall the stair is open', () => {
-    const shut = gated(L, (id) => id === 5), r = walk(shut, [['to the lane', way], ['to the stair', stairs]]);
+  /** from gate 2's passage straight on into the lane, past the hall */
+  const past: XZ[] = [{ x: -34, z: 825.8 }, { x: -28.4, z: 825.4 }, { x: -12, z: 825.8 }];
+
+  it('with gate 5\'s bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane', () => {
+    const shut = gated(L, (id) => id === 5), r = walk(shut, [['to the lane', way], ['to the stair', stairs], ['past the hall', past]]);
     console.log(`HALL FIRST: gate 5 shut: ${told(r)}`);
-    expect([r.runs, r.bad.length, r.out]).toEqual([20, 20, 0]);
-    // THE CONTROL: the wall and its coping taken away
-    const cross = H.added.find((q) => q.name === 'wall across the hall')!, plan = { x: cross.x, z: cross.z };
-    const bare = { ...shut, solids: shut.solids.filter((s) => !onPlan(s, { ...plan, tag: cross.tag }) && !onPlan(s, { ...plan, tag: COPING.tag })) };
-    expect(shut.solids.length - bare.solids.length).toBe(2);
-    const c = walk(bare, [['to the stair', stairs]]);
-    console.log(`HALL FIRST: without the wall across the hall: ${told(c)}`);
-    expect([c.runs, c.out]).toEqual([10, 10]);
-    expect(c.bad).toEqual([]);
+    expect([r.runs, r.bad.length, r.out]).toEqual([30, 30, 0]);
+    // THE CONTROLS: one wall and its coping taken away, and he walks the way it closes
+    for (const [name, to] of [['wall across the hall', stairs], ['wall across the lane', past]] as const) {
+      const { x, z, tag } = H.added.find((q) => q.name === name)!;
+      const bare = { ...shut, solids: shut.solids.filter((s) => !onPlan(s, { x, z, tag }) && !onPlan(s, { x, z, tag: COPING.tag })) };
+      expect(shut.solids.length - bare.solids.length, name).toBe(2);
+      const c = walk(bare, [[`without the ${name}`, to]]);
+      console.log(`HALL FIRST: without the ${name}: ${told(c)}`);
+      expect([c.runs, c.out, c.bad], name).toEqual([10, 10, []]);
+    }
   }, T);
 
   it('for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted', () => {
@@ -192,5 +201,14 @@ describe('the audience hall before the lane, seed 1', () => {
     console.log(`HALL FIRST: floors, every bar down ${JSON.stringify(shut)}; gate 5 lifted ${JSON.stringify(lifted)}`);
     expect(shut).toEqual({ found: true, hallLane: false, hallRoom: false, laneRoom: false });
     expect(lifted).toEqual({ found: true, hallLane: true, hallRoom: false, laneRoom: false });
+  }, T);
+
+  it.each([2, 3])('seed %i: it is built there too, every piece once, gate 5 in the same door', (seed) => {
+    const l = built(true, seed), five = (q: Level) => q.barredGates!.find((g) => g.id === 5)!.bar;
+    expect(hallIsFirst(l)).toBe(true);
+    // (by plan and top: a foot goes down to that seed's ground)
+    expect(PARTS.filter((q) => on(l, { ...q, top: q.coped ? q.top - COPING.high : q.top }).length !== 1).map((q) => q.name)).toEqual([]);
+    expect(five(l)).toEqual(five(L));
+    expect(slideTopProblems(l)).toEqual([]);
   }, T);
 });

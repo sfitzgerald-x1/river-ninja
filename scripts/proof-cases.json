@@ -559,6 +559,18 @@
       "the barred gates (I-2) > (5) opened one at a time, the main way walks to each next gate",
       "the barred gates (I-2) > (7) the hidden whites can always be made to rise after a respawn, every bar shut"
     ],
+    "src/world/journey/palace/hallFirst.test.ts": [
+      "the audience hall before the lane > as the game ships the switch is off, and no piece of it stands",
+      "the audience hall before the lane > with it on every piece of the list stands exactly once, what goes is gone, every other solid is as it was, and the rules for slide-off tops hold",
+      "the audience hall before the lane > the ground in the way in is level with both floors, to a step",
+      "the audience hall before the lane > the gates: 5 closes the new way out and ends the hall's court, 14 is gone, every other bar is where it was",
+      "the audience hall before the lane > its two: the heavy reaches all of the floor from his post, his ground ends at the wall across it; the red looks across it and keeps to it; everybody else is as before",
+      "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
+      "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
+      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
+      "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
+    ],
     "src/world/journey/palace/lowLanding.test.ts": [
       "the low landing before gate 11, seed 1 > along the wall walk past the bowl, both ways, 20 of 20, gate shut and gate open, and he stays up on the deck",
       "the low landing before gate 11, seed 1 > along the wall with his shoulder to it he goes down into the bowl and up again, both ways, gate shut and open, without a jump; pressed against the wall he stops at the shut door's jamb where he did with the old landing, and walks on once he turns off it",
