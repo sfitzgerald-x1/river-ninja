@@ -12,8 +12,6 @@
 // OFF by default (`DEN_FIGHT_ON`), and nothing without the place (`DEN_ON`): the level is then exactly as without this code.
 //
 // STILL MISSING before it can be switched on:
-//  - the classes 'wanderer' and 'sorcerer' (contract `NinjaClass`, their factories in game/registry.ts, their looks). Until then the game
-//    makes a red blade of each (`byClass`);
 //  - the three classes' own part in battles (`BATTLE_READY` in mechanics/shared/battle.ts: only 'blade' is in it);
 //  - the game running the battles at all (`Battles` in mechanics/enemies/battle.ts: nothing in src/game makes one yet), and with it the
 //    waiting ronin, the start over after 10 s outside, the victory, the well and its place in the save;
@@ -38,9 +36,8 @@ import { EMPRESS_WOODS } from './empressWoods';
 import { feet } from './leg2';
 
 type P2 = readonly [number, number];
-type DenClass = 'wanderer' | 'sorcerer' | 'berserker' | 'blade';
 /** `faces`: the point he looks at from his post */
-interface Post { id: number; class: DenClass; at: P2; faces: P2 }
+interface Post { id: number; class: NinjaClass; at: P2; faces: P2 }
 
 export const DEN_FIGHT_ON = { on: false };
 
@@ -122,8 +119,7 @@ export const denFightAfterStretch: PostStretchJob = (level: Level, _parts, stret
       id: p.id,
       leg: 2,
       kind: 'ninja',
-      // (the one cast: 'wanderer' and 'sorcerer' are not in `NinjaClass` yet. It goes when they are, and `DenClass` with it)
-      class: p.class as NinjaClass,
+      class: p.class,
       pos: on(p.at),
       yaw: yawOf({ x: p.faces[0] - p.at[0], y: 0, z: p.faces[1] - p.at[1] }),
       groupId,
