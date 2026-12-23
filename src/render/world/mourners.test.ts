@@ -149,14 +149,22 @@ it('switches the mist geometry without drawing the other region or changing the 
   expect(snow).not.toBe(courtBanks);
   expect(snow.instanceCount*snow.index!.count/3).toBeLessThan(15000);
   const {anchor,shape}=snow.attributes;
-  let approach=0,roots=0,graves=0;
+  let approach=0,roots=0,graves=0,hollow=0;
+  // Paired gusts must reach each exposed arc, not just the original inner oval.
+  const ring=[[98,548],[89,553],[87,562],[87,571],[91,579],[98,579]];
+  const cover=ring.map(()=>0);
   for(let i=0;i<anchor.count;i++) {
     const x=anchor.getX(i),z=anchor.getZ(i),height=shape.getY(i);
     if(x>109 && x<113.2){graves++;expect(height).toBeLessThan(1.7);}
-    if(z>571 && x<107 && height>1.15){approach++;expect(height).toBeLessThan(1.7);}
+    if(z>571 && x>=99 && x<107 && height>1.15){approach++;expect(height).toBeLessThan(1.7);}
     if(Math.hypot(x-tree.x,z-tree.z)<4 && height>1.65)roots++;
+    if(height>1.7) {
+      if(x>114)hollow++;
+      ring.forEach(([a,b],j)=>{if(Math.hypot(x-a,z-b)<3) cover[j]++;});
+    }
   }
-  expect(Math.min(approach,roots,graves)).toBeGreaterThan(3);
+  expect(Math.min(...cover)).toBeGreaterThanOrEqual(2);
+  expect(Math.min(approach,roots,graves,hollow)).toBeGreaterThan(3);
   expect(fog.mesh.material.uniforms.snowBank.value).toBe(1);
   fog.update({x:35,y:55,z:490},2);
   expect(fog.mesh.geometry).toBe(courtBanks);

@@ -27,7 +27,9 @@ describe('The Hollow Ronin — full-field memorials',()=>{
   });
   it('keeps pooled wash under the tells and protects live bodies, including full court diagonals',()=>{
     const level=buildJourney(1), terrain=new Heightfield(level.terrain), field=new T.Texture();
-    expect(shrineFog({...level,solids:[]},terrain,field)).toBeUndefined();
+    // The winter tree requests its own banks even without any court solids.
+    const decor=level.decor.filter(d=>d.tag!=='mourners-tree');
+    expect(shrineFog({...level,solids:[],decor},terrain,field)).toBeUndefined();
     const events=new EventBus<GameEvents>();
     const fog=shrineFog(level,terrain,field,events)!;
     const {mesh}=fog, {guards,count}=mesh.material.uniforms;

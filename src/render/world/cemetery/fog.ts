@@ -56,8 +56,8 @@ function banks(terrain:Heightfield, court:Level['forts'][number]|undefined, snow
         anchors.push(x,y-.08,z);
         const tail=i===1 && !deep;
         shapes.push(dense?rng.range(2.9,4.2):rng.range(4.5,6.1),
-          deep?rng.range(1.66,2.21)*(x>113?.66:.92):tail?rng.range(.66,.96):rng.range(1.16,1.69),
-          phase+i*Math.PI,deep?(x>113?.72:.86):tail?.64:dense?.62:.81);
+          deep?rng.range(1.78,2.32):tail?rng.range(.83,1.15):rng.range(1.36,1.69),
+          phase+i*Math.PI,deep?.88:tail?.68:dense?.73:.84);
       }
     };
     for(const [x,z] of [[-3.8,2.6],[-2,4.1],[0,1.8],[1.4,-1],[-1.4,-2.6],[-5,-1.2],[3.9,1.5],[2.6,4.8]])
@@ -67,12 +67,15 @@ function banks(terrain:Heightfield, court:Level['forts'][number]|undefined, snow
       veil(x-.6,z,true);veil(x+1.9,z+1.1,true);
       if(z>=556 && z<=568){veil(x+4.9,z,true);veil(x+6.6,z+1.1,true);}
     }
-    // Light the entrance as well as the sheltered pockets under the tree.
-    for(let z=551;z<=577;z+=4.1) for(let x=89;x<=110;x+=4.7) {
-      if(Math.hypot((x-98)/12,(z-563)/17)<1.05) veil(x+rng.range(-1,1),z,false);
-    }
+    // Follow the outer graves past the old oval, all the way round the
+    // bamboo edge to the path. Keep the opening lower than the ring.
+    for(const [x,z] of [[104,552],[99,549],[94,549],[90,552],[88,556],[88,561],
+      [87,566],[87,571],[88,576],[92,579],[98,578]]) veil(x,z,true);
+    for(const [x,z] of [[95,554],[100,553],[105,556],[108,561],[103,563],[92,562],
+      [91,568],[96,567],[100,566],[105,568],[109,570],[91,573],[96,572],[101,571],
+      [100,574],[105,573],[97,576],[102,576],[105,578]]) veil(x,z,false);
   }
-  // 128 winter banks × 14 × 4 quads = 14,336 triangles on a flat field.
+  // Keep within 128 winter banks × 14 × 4 quads = 14,336 triangles.
   // Keep the original court grid; its close stair silhouettes need that pitch.
   const g=new T.PlaneGeometry(2,2,snow?14:16,snow?4:5), layers=new T.InstancedBufferGeometry();
   layers.setIndex(g.index);
@@ -249,9 +252,12 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
             vec3 delta=rel-along*dir;
             float grid=min(.72,.078*shape.x*along/max(.4,depth));
             float dist=length(delta*vec3(1.,1.18,1.));
-            float spread=top.w>1.?1.32:.25;
-            float cut=smoothstep(top.w+.43*grid,top.w+grid+spread,dist);
-            clear=min(clear,mix(top.w>1.?.018:.055,1.,cut));
+            // Only nearby lettering needs a window. Carving out the whole
+            // row at a distance would erase the drift between the stones.
+            float spread=top.w>1.?.84:.23;
+            float cut=smoothstep(top.w+.38*grid,top.w+grid+spread,dist);
+            float veil=top.w>1.?.48:top.w<.3?mix(.055,.79,smoothstep(7.,17.,along)):.018;
+            clear=min(clear,mix(veil,1.,cut));
           }
         #endif
         #if LEDGES > 0
@@ -295,8 +301,10 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
         float edge=1.-smoothstep(.55,1.,max(abs(p.x),abs(p.y)));
         vec3 colour=mix(vec3(.064,.115,.192),vec3(.77,.91,.94),.19+.76*paper-.18*rim);
         if(snowBank>0.) {
-          float billow=smoothstep(-.34,.68,.19+p.y+grain+.34*paper);
-          colour=mix(vec3(.53,.58,.63),vec3(1.,.99,.975),billow);
+          // Cool shadows beneath silver crests distinguish the moving banks
+          // from the white ground without darkening the snow itself.
+          float billow=smoothstep(-.44,.86,p.y+.78*grain+.19*paper+.12*sin(wash.z*3.));
+          colour=mix(vec3(.21,.28,.36),vec3(.91,.95,.99),billow);
           ink=.98*smoothstep(-.42,.38,mass-.19*split);
         }
         gl_FragColor=vec4(colour,ink*edge*wash.w);
