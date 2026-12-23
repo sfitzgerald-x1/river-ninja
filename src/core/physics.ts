@@ -245,6 +245,9 @@ export class PhysicsWorld {
    *  and of how many cells a query spans (tie-breaks between equally near faces must not depend on grid traversal). */
   private order = new WeakMap<Solid, number>();
   private nextOrder = 0;
+  /** Some solid was filed more than once, or came to one list twice because two of its squares share a key: a square may
+   *  then hold it twice, or out of insertion order, so the one-square short paths (queryInto, anyOverlap) are off for good. */
+  private repeats = false;
 
   constructor(level: Level) {
     this.level = level;
@@ -257,13 +260,16 @@ export class PhysicsWorld {
   }
 
   private insert(s: Solid): void {
-    if (!this.order.has(s)) this.order.set(s, this.nextOrder++);
+    if (this.order.has(s)) this.repeats = true;
+    else this.order.set(s, this.nextOrder++);
     const b = s.box;
     for (let cx = Math.floor(b.min.x / CELL); cx <= Math.floor(b.max.x / CELL); cx++)
       for (let cz = Math.floor(b.min.z / CELL); cz <= Math.floor(b.max.z / CELL); cz++) {
         const k = this.key(cx, cz);
         let arr = this.grid.get(k);
         if (!arr) this.grid.set(k, (arr = []));
+        // two far-apart squares can share a key, so one solid can come to the same list twice (then it is the last in it)
+        else if (arr[arr.length - 1] === s) this.repeats = true;
         arr.push(s);
       }
   }
@@ -328,10 +334,22 @@ export class PhysicsWorld {
 
   /** querySolids into the first n entries of `out` (later entries are stale: never read them); returns n. */
   private queryInto(b: Box3, out: Solid[]): number {
+    const x0 = Math.floor(b.min.x / CELL);
+    const x1 = Math.floor(b.max.x / CELL);
+    const z0 = Math.floor(b.min.z / CELL);
+    const z1 = Math.floor(b.max.z / CELL);
     let n = 0;
+    // one square holds each of its solids once, already in insertion order (unless `repeats`): no marks, no sort
+    if (x0 === x1 && z0 === z1 && !this.repeats) {
+      const arr = this.grid.get(this.key(x0, z0));
+      if (arr) for (let i = 0; i < arr.length; i++) if (solidOverlaps(arr[i], b)) out[n++] = arr[i];
+      const dyn = this.dynamic;
+      for (let i = 0; i < dyn.length; i++) if (solidOverlaps(dyn[i], b)) out[n++] = dyn[i];
+      return n;
+    }
     const st = ++this.stamp;
-    for (let cx = Math.floor(b.min.x / CELL); cx <= Math.floor(b.max.x / CELL); cx++)
-      for (let cz = Math.floor(b.min.z / CELL); cz <= Math.floor(b.max.z / CELL); cz++) {
+    for (let cx = x0; cx <= x1; cx++)
+      for (let cz = z0; cz <= z1; cz++) {
         const arr = this.grid.get(this.key(cx, cz));
         if (!arr) continue;
         for (const s of arr) {
@@ -362,9 +380,21 @@ export class PhysicsWorld {
 
   /** Does any solid (static or dynamic) overlap `b`? (= querySolids(b).length > 0, without building the list) */
   private anyOverlap(b: Box3): boolean {
+    const x0 = Math.floor(b.min.x / CELL);
+    const x1 = Math.floor(b.max.x / CELL);
+    const z0 = Math.floor(b.min.z / CELL);
+    const z1 = Math.floor(b.max.z / CELL);
+    // one square: nothing to mark (as in queryInto)
+    if (x0 === x1 && z0 === z1 && !this.repeats) {
+      const arr = this.grid.get(this.key(x0, z0));
+      if (arr) for (let i = 0; i < arr.length; i++) if (solidOverlaps(arr[i], b)) return true;
+      const dyn = this.dynamic;
+      for (let i = 0; i < dyn.length; i++) if (solidOverlaps(dyn[i], b)) return true;
+      return false;
+    }
     const st = ++this.stamp;
-    for (let cx = Math.floor(b.min.x / CELL); cx <= Math.floor(b.max.x / CELL); cx++)
-      for (let cz = Math.floor(b.min.z / CELL); cz <= Math.floor(b.max.z / CELL); cz++) {
+    for (let cx = x0; cx <= x1; cx++)
+      for (let cz = z0; cz <= z1; cz++) {
         const arr = this.grid.get(this.key(cx, cz));
         if (!arr) continue;
         for (const s of arr) {

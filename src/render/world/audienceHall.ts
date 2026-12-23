@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
-import { Rng } from '../../core/math';
+import { type Box3, Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
@@ -20,6 +20,8 @@ class Hall {
   private rgb: number[] = [];
   private uv: number[] = [];
   private triangles: number[] = [];
+
+  constructor(private readonly edge?: Box3) {}
 
   private stamp(shape: T.BufferGeometry, tile: Tile, colour: string, matrix: T.Matrix4) {
     const { position, normal, uv } = shape.attributes;
@@ -46,11 +48,18 @@ class Hall {
   }
 
   floor(tile: Tile, field: Heightfield, x: number, z: number, w: number, d: number) {
+    const edge = tile === cedar ? this.edge : undefined;
     // Keep the paint clear of the ground even along the unrecessed threshold
     // and in the outside ash patch. The ground sampler still owns foot height.
     const plane = new T.PlaneGeometry(w, d, Math.ceil(w), Math.ceil(d)).rotateX(-Math.PI / 2);
     const p = plane.attributes.position;
-    for (let i = 0; i < p.count; ++i) p.setY(i, field.height(x + p.getX(i), z + p.getZ(i)));
+    for (let i = 0; i < p.count; ++i) {
+      const px = x + p.getX(i), pz = z + p.getZ(i);
+      // Carry the last level board across the sunken strip, not down the moat slope.
+      // Include the row under the landing: the strip begins halfway through a quad.
+      const across = edge && px > edge.min.x && px <= edge.max.x && pz >= Math.floor(edge.min.z) && pz <= edge.max.z;
+      p.setY(i, field.height(across ? edge.min.x : px, pz));
+    }
     this.stamp(plane, tile, '#fff', new T.Matrix4().makeTranslation(x, .012, z));
     plane.dispose();
   }
@@ -177,7 +186,7 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
       p.setY(k, p.getY(k) - .05);
     }
   }
-  const art = new Hall();
+  const art = new Hall(level.solids.find(s => s.tag === 'hall-edge')?.box);
   art.box(soot, x, min.y + .57, z, w, .46, d);
   for (let i = 0; i < 10; ++i) art.box(umber, x, min.y + .18, min.z + .27 + i * 1.91, w, .36, .29);
   art.floor(cedar, field, x, z, w, d);

@@ -65,9 +65,33 @@ it('packs every forest lip and both faces in bamboo and leaves the new road clea
     if(hf.normal(x,z).y<.88 || paths.overlaps(x,z,1.15)) continue;
     expect(shelf.some(p=>Math.hypot(p.x-x,p.z-z)<3),`bare shelf at ${x},${z}`).toBe(true);
   }
-  const WAITERS=new Set([3020,3030]); // the palace's two waiting heavies: they stand in plain sight, they do not hide
-  const hides=level.spawns.enemies.filter(e=>e.leg===4 && e.ambush && !WAITERS.has(e.id) && e.ambush.at.x<0 && e.ambush.at.z>607);
+  const hides=level.spawns.enemies.filter(e=>e.leg===4 && e.ambush && e.class!=='heavy' && e.ambush.at.x<0 && e.ambush.at.z>607);
   expect(hides.length).toBeGreaterThanOrEqual(9);
   for(const e of hides) expect(screens.some(p=>p.distanceTo(e.pos)<1.2)).toBe(true);
   console.log({triangles,probes,route:route.length,shelf:shelf.length,screens:screens.length});
+});
+
+it('removes only the audience hall heavy’s screen (3020), preserving every other planting exactly',()=>{
+  const level=buildJourney(1), hf=new Heightfield(level.terrain), paths=new WalkingPaths(level.paths,level.solids);
+  const {enemies}=level.spawns;
+  type Plant=Parameters<Parameters<typeof loopGrove>[3]>;
+  function placements(spawns:typeof enemies) {
+    const result:Plant[]=[];
+    loopGrove({...level,spawns:{...level.spawns,enemies:spawns}},hf,paths,(...args)=>result.push(args));
+    return result;
+  }
+  // Replay the old, class-blind rule at the same posts, including the raised stair (3030).
+  const before=placements(enemies.map(e=>e.class==='heavy'?{...e,class:'blade' as const}:e));
+  const after=placements(enemies);
+  const waiters=enemies.filter(e=>e.class==='heavy' && e.ambush);
+  const removed=new Set<number>();
+  const kept=before.filter(([kind,p])=>{
+    if(kind!=='thicket') return true;
+    const waiter=waiters.find(e=>new T.Vector3().copy(p).distanceTo(e.pos)<1.2);
+    if(waiter) removed.add(waiter.id);
+    return !waiter;
+  });
+  expect([...removed]).toEqual([3020]);
+  expect(after).toEqual(kept); // Includes position, size, yaw and seed, in planting order.
+  console.log({removed:[...removed],screensRemoved:before.length-after.length,unchanged:kept.length});
 });

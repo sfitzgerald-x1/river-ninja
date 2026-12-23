@@ -19,6 +19,7 @@ export class WandererLight {
   private readonly start = new T.Vector3();
   private readonly tip = new T.Vector3();
   private readonly cue = new T.Vector4();
+  private catchNumber?: number;
   private fixed = false;
   private age = 0;
   readonly mesh = new T.Mesh(new T.PlaneGeometry(1, 1, 16, 1), new T.ShaderMaterial({
@@ -81,6 +82,22 @@ export class WandererLight {
   }
 
   update(v: CharacterView & { commitAt?: number }, rig: Rig, dt: number, fade: number) {
+    if (!rig.wanderer) {
+      // An owed parry can start at n=0. A new star during a catch
+      // brightens the steel again without rewinding the skeleton.
+      const n = rig.starCatch === undefined ? undefined : v.starEvade?.n;
+      const repeat = this.catchNumber !== undefined && n !== this.catchNumber;
+      this.age = this.catchNumber === undefined ? Infinity : repeat ? 0 : this.age + dt;
+      this.catchNumber = n;
+      const t = rig.starCatch === undefined ? 1 : Math.min(rig.starCatch, this.age / 0.35);
+      this.mesh.visible = t < 0.5 && fade > 0 && !v.hidden;
+      if (!this.mesh.visible) return;
+      const sword = rig.parts.sword.matrixWorld;
+      this.start.set(0, 0, 0.154).applyMatrix4(sword);
+      this.tip.set(0, 0.122, 1.059).applyMatrix4(sword);
+      this.cue.set(1, 0, fade * (1 - smoothstep(0.24, 0.5, t)), -1);
+      return;
+    }
     const settle = v.anim === 'windup' && v.telegraph === 'rush';
     const fixed = settle && !!v.telegraphCommitted;
     this.age = fixed && this.fixed && !rig.wanderer?.discontinuous ? this.age + dt : 0;

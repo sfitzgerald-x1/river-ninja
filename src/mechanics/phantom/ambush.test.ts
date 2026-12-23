@@ -1,5 +1,6 @@
 // THE PHANTOM AMBUSH (EnemySpawn.ambush, the contract's semantics; the journey's snowy bamboo forest): hidden and passive
-// until its group springs — the road trigger (`at`, `radius`, |dy| ≤ 3 m) or a hit on an ambusher; ONE 'ambush' event
+// until its group springs — the road trigger (`at`, `radius`, |dy| ≤ 3 m), a hit on an ambusher, or one of them seeing or
+// hearing him (notice.test); ONE 'ambush' event
 // (≥ 0.6 s tell); no strike before 0.8 s; a player within 2 m of a still-hidden one has FOUND it (passive, assassinable,
 // kept while within 3 m). A phantom without the flag is unchanged.
 import { describe, expect, it } from 'vitest';
@@ -49,10 +50,10 @@ describe('the phantom ambush (EnemySpawn.ambush)', () => {
   });
 
   it('discovery: within 2 m of a hidden one he has FOUND it — passive and assassinable; the spring leaves it passive while he stays within 3 m', () => {
-    const w = setup(trio(), at(-6, 0, 1.5), flatLevel(), 0); // 2.5 m behind 501, outside the road trigger
+    const w = setup(trio(), at(-6, 0, 6.5), flatLevel(), 0); // 2.5 m behind 501 (it faces −z, and one in its view it now notices), outside the road trigger
     w.run(0.5);
     const found = w.phantoms.find((ph) => ph.id === 501)!;
-    (w.player as B).pos.z = 2.4; // 1.6 m from it
+    (w.player as B).pos.z = 5.6; // 1.6 m from it
     w.run(0.3);
     expect(found.awareness()).toBe('unaware');
     expect(w.events('ambush')).toHaveLength(0);

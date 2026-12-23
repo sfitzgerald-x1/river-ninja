@@ -19,11 +19,16 @@ export const LADDER = {
   /** the court-to-court barriers: 80 / 81 near the pagoda, 86.2 within reach of the gorge's spine, 89.2 by his court */
   barrier: 80,
   barrierPagoda: 81,
+  /** THE LANE's SOUTH WALL with G-D's gatehouse, and the drill yard's WEST WALL beside the stable (the Mechanics Lead, 2026-12-23): a wall that closes something shut stands 10.8 m over every footing of his
+   *  within a flight of it, 7.3 m for his best one, two bounces off a launched enemy in it, and 3.5 to spare. The yard's highest are the stable's roof, 71.8, and
+   *  W2's merlons, 71.7; the Movement Audit's player came to 78.94 from that roof (at 80 1.1 m under the
+   *  top). The west wall shuts off the hillside, whose return zone sets him back, but behind its north corner lies the lane */
+  barrierLane: 83,
   barrierSpine: 86.2,
   barrierCourt: 89.2,
   /** the THICK gatehouse tops (over 1.5 m: too wide for a slide-off coping, so he could stand on them) stand higher than the walls
-   *  beside them: G-D's by 1 m, G3's by 0.6 m (the lead's heights) */
-  thickGd: 81,
+   *  beside them: G3's by 0.6 m, G-D's by 1 m (the lead's heights): level with them he walked onto it from the west wall's end, and from there down into the lane */
+  thickGd: 84,
   thickG3: 86.8,
   /** a barrier stands at least this far over the highest standable top of the court before it */
   margin: 8.2,
@@ -131,6 +136,13 @@ export class PalaceBuilder {
       this.record(q.id, false, 'solid', true);
     }
     return gone;
+  }
+  /** take a built piece away (its id left unused) */
+  remove(s: Solid): void {
+    const i = this.level.solids.indexOf(s);
+    if (i < 0) throw new Error(`solid ${s.id} is not in the level`);
+    this.level.solids.splice(i, 1);
+    this.record(s.id, false, 'solid', true);
   }
   /** change a built piece IN PLACE (its id, tag and material kept) */
   reshape(s: Solid, box: Box3): void {

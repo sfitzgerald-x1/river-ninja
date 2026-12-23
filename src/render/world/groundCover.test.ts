@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {expect,it} from 'vitest';
-import type {CharacterView} from '../../core/contract';
+import type {CharacterView, GameEvents} from '../../core/contract';
+import {EventBus} from '../../core/events';
 import {makeTestLevel} from '../../core/testLevel';
 import {box3} from '../../core/math';
 import {Sight} from '../ink/sight';
@@ -51,6 +52,128 @@ it('preserves a moving ground stamp when a stronger stamp crosses two metres ove
   for(let i=0;i<60;i++) field.update(eye,1/60,[b]);
   expect(lean()).toBe(0);
   field.pressure.dispose();
+});
+
+it('presses a distant fire streak through its rim without repeating into the actor field',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3();
+  const a=new T.Vector3(-28,2,-2), b=new T.Vector3(-22,2,2);
+  const mark={a,b,radius:.8,strength:1};
+  const pressed={count:0,list:[mark,{...mark,a:eye,b:eye}]};
+  cover.update(eye,1/60,[],pressed);
+  expect(cover.fireMap.value).toBeNull();
+  pressed.count=1;
+  for(let i=0;i<15;i++) cover.update(eye,1/60,[],pressed);
+  const map=cover.fireMap.value!, {data,width}=map.image;
+  const value=(x:number,z:number)=>T.DataUtils.fromHalfFloat(data![2*((2*x+width)%width+width*((2*z+width)%width))]);
+  for(const [x,z] of [[-28,-2],[-25,0],[-22,2],[-25.5,.5]]) expect(value(x,z)).toBeGreaterThan(.98);
+  expect(value(-25,3)).toBe(0);
+  expect(value(4,-2)).toBe(0);
+  expect(cover.fireBounds.z).toBeLessThan(0);
+  expect(cover.pressure.image.data!.every(n=>!n)).toBe(true);
+  // Stop receiving marks. The old record is reused immediately by VFX.
+  a.x=4;pressed.count=0;
+  for(let i=0;i<30;i++) cover.update(eye,1/60,[],pressed);
+  expect(value(-25,0)).toBeCloseTo(.067,2);
+  for(let i=0;i<30;i++) cover.update(eye,1/60,[]);
+  expect(cover.fireMap.value).toBeNull();
+  const version=map.version;
+  cover.update(eye,1/60,[],pressed);
+  expect(map.version).toBe(version);
+  cover.dispose();
+});
+
+it('extends fire 1.25 m towards the camera only, respecting floor and easing as it turns',()=>{
+  const cover=new GroundCover({height:(x,z)=>x===1&&z===2?4:2});
+  const eye=new T.Vector3(0,3,12), actors=[actor(0,'player')];
+  const mark={a:new T.Vector3(-2,2,0),b:new T.Vector3(2,2,0),radius:.75,strength:1};
+  const pressed={count:1,list:[mark]};
+  cover.update(eye,.2,actors,pressed);
+  const {data,width}=cover.fireMap.value!.image;
+  const value=(x:number,z:number)=>T.DataUtils.fromHalfFloat(data![2*(2*x+width*((2*z+width)%width))]);
+  expect(value(0,2)).toBe(value(0,0));
+  expect(value(1,2)).toBe(0); // raised ground in front
+  expect(value(0,-2)).toBe(0);
+  expect(value(4,0)).toBe(0);
+  expect(value(0,3)).toBeCloseTo(1-T.MathUtils.smoothstep(3-1.25,1.15,1.8),3);
+  eye.z=-12;
+  const held=value(0,2);
+  cover.update(eye,.1,actors,pressed);
+  expect(value(0,2)).toBeCloseTo(held*Math.exp(-.54),3);
+  expect(value(0,-2)).toBeCloseTo(1-Math.exp(-2.5),3);
+  expect(value(0,0)).toBeGreaterThan(.99);
+  cover.dispose();
+});
+
+it('keeps the old fire pressure around a waiting enemy, even on arrival and during recovery',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3(0,3,12);
+  const mark={a:new T.Vector3(-4,2,0),b:new T.Vector3(4,2,0),radius:.75,strength:1};
+  const pressed={count:1,list:[mark]};
+  const enemy=actor(0,'ninja');enemy.pos.z=2;enemy.awareness='unaware';
+  cover.update(eye,.2,[],pressed);
+  const {data,width}=cover.fireMap.value!.image;
+  const value=(x:number,z:number)=>T.DataUtils.fromHalfFloat(data![2*(2*x+width*((2*z+width)%width))]);
+  expect(value(0,2)).toBeGreaterThan(.99);
+  cover.update(eye,1/60,[enemy],pressed);
+  // The rear rim is an unextended reference, including its feather and easing.
+  for(const z of [1,1.5,2,2.5,3]) expect(value(0,z)).toBe(value(0,-z));
+  expect(value(0,1.5)).toBeGreaterThan(.4);
+  expect(value(0,2)).toBe(0);
+  expect(value(4,2)).toBeGreaterThan(.99); // same streak, clear at the other end
+  enemy.awareness='alert';
+  cover.update(eye,.2,[enemy],pressed);
+  expect(value(0,2)).toBeGreaterThan(.99);
+  enemy.awareness='unaware';
+  cover.update(eye,1/60,[enemy]);
+  expect(value(0,2)).toBe(0);
+  expect(value(0,1.5)).toBe(value(0,-1.5));
+  expect(value(4,2)).toBeGreaterThan(.8);
+  cover.dispose();
+});
+
+it('holds the fire field unchanged during ordinary pause, even during recovery',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3(0,2,0);
+  cover.update(eye,.2,[],{count:1,list:[{a:eye,b:eye,radius:.75,strength:1}]});
+  cover.update(eye,.1,[]);
+  const map=cover.fireMap.value!, version=map.version, bounds=cover.fireBounds.clone();
+  cover.update(eye,0,[]);
+  expect(cover.fireMap.value).toBe(map);
+  expect(map.version).toBe(version);
+  expect(cover.fireBounds).toEqual(bounds);
+  cover.dispose();
+});
+
+it.each(['playerRespawn','runEnd'] as const)('clears fire immediately on %s',event=>{
+  const events=new EventBus<GameEvents>(), cover=new GroundCover({height:()=>2},events);
+  const eye=new T.Vector3(0,2,0);
+  const pressed={count:1,list:[{a:eye,b:eye,radius:.75,strength:1}]};
+  cover.update(eye,.2,[],pressed);
+  expect(cover.fireMap.value).not.toBeNull();
+  pressed.count=0;
+  if(event==='playerRespawn') events.emit(event,{pos:eye});
+  else events.emit(event,{result:{time:1,kills:0,bosses:4,completed:true,at:1},rank:null});
+  expect(cover.fireMap.value).toBeNull();
+  expect(cover.fireBounds.x).toBeGreaterThan(cover.fireBounds.z);
+  cover.update(eye,event==='runEnd'?0:1/60,[],pressed);
+  expect(cover.fireMap.value).toBeNull();
+  cover.dispose();
+});
+
+it('respects floor height and strength, including overlapping point warnings and a teleport',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3();
+  const mark=(y:number,strength:number)=>{
+    const a=new T.Vector3(0,y,0);
+    return {a,b:a,radius:.75,strength};
+  };
+  const list=[mark(4,1),mark(2,.5),mark(2,.25)];
+  cover.update(eye,.25,[],{count:1,list});
+  expect(cover.fireMap.value).toBeNull();
+  cover.update(eye,.25,[],{count:3,list});
+  const map=cover.fireMap.value!;
+  expect(T.DataUtils.fromHalfFloat(map.image.data![0])).toBeCloseTo(.5,2);
+  eye.x=map.image.width*.5;
+  cover.update(eye,.016,[],{count:3,list});
+  expect(cover.fireMap.value).toBeNull();
+  cover.dispose();
 });
 
 it('keeps every low species in the near pass across the chest ray, including draped stealth grass',()=>{
