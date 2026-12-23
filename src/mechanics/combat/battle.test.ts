@@ -555,6 +555,30 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     expect(hits(w)).toEqual([]);
   });
 
+  it('Sol repro: E on locked 26 m outsider, cross edge and Q-lock an allowed member before release — throws along bare crosshair, not new lock', () => {
+    const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
+    // outsider 50 at 26 m / 15°; allowed battle member 51 inside AHEAD at 8 m / -27° (would bend >17 m/s sideways if asked at release)
+    const w = build([{ deg: 15, r: 26, member: false }, { deg: -27, r: 8, member: true }], battle([AHEAD]));
+    idle(w, 2);
+    press(w, 'lock', 0.05);
+    expect(lockId(w), 'outside AHEAD: Q locks outsider 50 (member 51 is across the edge)').toBe(50);
+    w.clear();
+    // press E while locked on outsider 50, then step into AHEAD on tick 2 (edge clears lock 50)
+    w.step(look(w, w.input([], ['throw'])));
+    w.p.pos.z = 1.0;
+    w.step(look(w, w.input()));
+    expect(lockId(w), 'edge cleared lock 50 before release').toBeNull();
+    // press Q onto allowed member 51 STILL during throwStartup (before release at 0.1 s = 6 ticks)
+    w.step(look(w, w.input([], ['lock'])));
+    expect(lockId(w), 'Q locked allowed member 51 before release').toBe(51);
+    expect(w.sim.projectiles, 'still in wind-up before release').toHaveLength(0);
+    idle(w, stepAt(0.25));
+    const p = w.sim.projectiles[0];
+    expect(p).toBeDefined();
+    expect(Math.abs(p.view().vel.x), 'must aim with bare crosshair (+z), not bend toward new lock 51').toBeLessThan(0.5);
+    expect(hits(w)).toEqual([]);
+  });
+
   it('mid-dive crossing into a battle ground stops tracking the protected outsider and goes down where it was heading', () => {
     const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
     // start 8 m up outside AHEAD (z = 0), non-member outsider at (HOME.x, 0, 1.5)

@@ -2949,14 +2949,18 @@ export class PlayerCombat implements PlayerCombatModule {
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
     // Only a still-bodied, present, unprotected auto pick is re-led. If a battle edge now protects the pressed auto
-    // target (or the lock that gave th.dir at press), stop following it and throw straight where the player looks.
+    // target (or the lock that gave th.dir at press), aim with the bare crosshair before asking any lock at release.
     const edgeBlocked = (!!th.target && hitCrossesEdge(ctx, th.target, self.id)) || (!!th.lockTarget && hitCrossesEdge(ctx, th.lockTarget, self.id));
-    const auto = !edgeBlocked && th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
-    const lockOwns = !!lt && (this.lockUnseen || !!this.throwLock(ctx));
-    let dir = lockOwns || auto || edgeBlocked ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
-    // T1.5 rule 3: an auto target is met by the re-led vector or the committed one, else counted; T1.5.1: a pressed
-    // auto target lost at the release keeps the press's line (as before) and is counted too
-    if (!lockOwns && th.target && !edgeBlocked && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
+    let dir: Vec3;
+    if (edgeBlocked) dir = throwAim(ctx, chest, input, null, null);
+    else {
+      const auto = th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
+      const lockOwns = !!lt && (this.lockUnseen || !!this.throwLock(ctx));
+      dir = lockOwns || auto ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
+      // T1.5 rule 3: an auto target is met by the re-led vector or the committed one, else counted; T1.5.1: a pressed
+      // auto target lost at the release keeps the press's line (as before) and is counted too
+      if (!lockOwns && th.target && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
+    }
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -3243,7 +3247,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const t0 = c.target;
     const edgeBlocked = !!t0 && hitCrossesEdge(ctx, t0, self.id);
     const seen = !edgeBlocked && !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
-    let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : edgeBlocked ? this.boltDir(ctx, chest, ctx.input, null) : c.dir;
+    let dir = edgeBlocked ? throwAim(ctx, chest, ctx.input, null, null, F.boltSpeed) : seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
     // T1.5 rule 3: the pressed target is met by the re-led vector or the committed one, else counted (never the lock's)
     // (T1.5.1: a pressed target lost at the release — vanished, dead, or out of sight — keeps the press's line, counted)
     if (t0 && !edgeBlocked && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, seen ? dir : null, c.dir);
