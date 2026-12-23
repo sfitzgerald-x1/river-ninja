@@ -95,13 +95,24 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
   }, T);
 
   it('from the maze’s path, the camp and the tower neither the white nor the find can be seen', () => {
-    // (drawn: a wall cherry's blossom from 1.4 m over its foot, a trail cherry's from 3.7 m, to 7 m, 2.6 m round, times its scale; a shrub 0.55 m high and 0.26 m round, times its scale: the woods artist)
-    const bodies = level.decor.filter((d) => Math.hypot(d.pos.x - cx, d.pos.z - cz) < 34 && (d.kind === 'blossom' || d.tag === 'shrub')).map((d) => (d.kind === 'blossom'
-      ? { x: d.pos.x, z: d.pos.z, r: 2.6 * d.scale, y0: d.pos.y + (d.tag === 'sakura-trail' ? 3.7 : 1.4), y1: d.pos.y + 7 * d.scale } : { x: d.pos.x, z: d.pos.z, r: 0.26 * d.scale, y0: d.pos.y, y1: d.pos.y + 0.55 * d.scale }));
+    // (drawn: a wall cherry's blossom from 1.4 m over its foot, a trail cherry's from 3.7 m, to 7 m, 2.6 m round, times its scale, and sprays at the foot of both, 1.2 m to either side along the row, to
+    //  0.9 m up: sakura.ts; a shrub 0.55 m high and 0.26 m round, times its scale, and none at all within 1.8 x its scale of a worn path's edge: grove.ts)
+    const trail = sakuraTrail(), drawn = (d: Level['decor'][number]) => Math.min(lineD(trail, d.pos.x, d.pos.z) - S.width / 2, lineD(way, d.pos.x, d.pos.z) - H.width / 2) > 1.8 * d.scale;
+    const bodies = level.decor.filter((d) => Math.hypot(d.pos.x - cx, d.pos.z - cz) < 34 && (d.kind === 'blossom' || (d.tag === 'shrub' && drawn(d)))).flatMap((d) => (d.kind === 'blossom'
+      ? [...[-1.2, 1.2].map((m) => ({ x: d.pos.x + m * d.scale * Math.cos(d.yaw ?? 0), z: d.pos.z - m * d.scale * Math.sin(d.yaw ?? 0), r: d.scale, y0: d.pos.y, y1: d.pos.y + 0.9 * d.scale })), { x: d.pos.x, z: d.pos.z, r: 2.6 * d.scale, y0: d.pos.y + (d.tag === 'sakura-trail' ? 3.7 : 1.4), y1: d.pos.y + 7 * d.scale }] : [{ x: d.pos.x, z: d.pos.z, r: 0.26 * d.scale, y0: d.pos.y, y1: d.pos.y + 0.55 * d.scale }]));
     const roof = level.solids.filter((s) => s.tag === 'camp-watch-roof').map((s) => s.box), t = S.watch.tower, up = roof[0].max.y, seen: string[] = [], thin = new Map<string, number>();
     const from: [string, number, number, number][] = [];
     // (the camp is the valley's floor: on seeds 5 and 11 its northern edge is already the rock, and the shelf on top of it, y 21, is no place of the camp's)
     for (let x = 48.5; x < 64; x += 1.5) for (let z = -76; z < -63; z += 1.5) if (h(x, z) < H.wood.foot && !level.solids.some((s) => s.tag?.startsWith('camp-watch') && x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z)) from.push(['the camp', x, h(x, z) + 1.6, z], ['the camp, his camera', x, h(x, z) + 2.6, z]);
+    // (and along the inside of the camp's fence, 0.8 m from it, as near as 2.5 m to the clearing)
+    let along = 0;
+    for (const s of level.solids) {
+      const [x, z] = mid(s);
+      if (s.tag !== 'camp-watch-palisade' || z > -77 || x > 53) continue;
+      const [a, b] = trail.reduce((p, q) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(p[0] - x, p[1] - z) ? q : p)), l = Math.hypot(x - a, z - b), px = x + ((x - a) / l) * 0.8, pz = z + ((z - b) / l) * 0.8;
+      if (Math.hypot(px - cx, pz - cz) > cr + 2.5) { along++; from.push(['the fence’s inside', px, h(px, pz) + 1.6, pz], ['the fence’s inside, his camera', px, h(px, pz) + 2.6, pz]); }
+    }
+    expect(along).toBeGreaterThan(5);
     for (let x = t.x0 + 0.4; x < t.x1; x += 1.1) for (let z = t.z0 + 0.4; z < t.z1; z += 1.1) from.push(['the tower’s floor', x, up - S.watch.roof.top + 1.6, z], ['the tower’s roof', x, up + 1.6, z], ['the tower’s roof, his camera', x, up + 2.8, z]);
     for (const [x, z] of sakuraTrail()) if (z > -112 && Math.hypot(x - cx, z - cz) < 34) from.push(['the maze’s path', x, h(x, z) + 1.6, z], ['the maze’s path, his camera', x, h(x, z) + 2.8, z]);
     for (const [name, x, y, z] of from) for (const [what, to] of [['the white', { ...white.pos, y: white.pos.y + 0.4 }], ['the white', { ...white.pos, y: white.pos.y + 1.6 }], ['the find', { ...find.pos, y: find.pos.y + 0.2 }]] as const) {

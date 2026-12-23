@@ -15,6 +15,8 @@ type P2 = readonly [number, number];
 export const SAKURA_HIDDEN = {
   /** the two trees behind the fire, as the user photographed them: they stand on every seed, their crowns over the way in */
   gate: [[45.9, -70.3], [46.1, -66.8]] as P2[],
+  /** two that close the wedge between the clearing and the camp's fence, where the wood's own spacing finds no room: without them he who slips along the inside of the fence sees in */
+  fence: [[43.7, -79.6], [46.3, -78.1]] as P2[],
   /** (no farther north: on seeds 5 and 11 the rock's foot lies at z -67.8) */
   way: [[48.6, -69], [46.8, -68.5], [45.2, -68.5], [43.2, -68.8], [40.8, -69.1], [38.4, -69.2], [36.5, -70], [35.6, -71.4], [35.5, -72.4]] as P2[],
   /** the worn earth, and how far from its middle nothing stands */
@@ -79,7 +81,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   const goes = new Set(P.out.decor.filter((d) => d.kind !== 'campfire' && d.kind !== 'stoneLantern' && ((own(d.tag) ? wayD(way, d.pos.x, d.pos.z) < W.path + 0.5 || ringD(d.pos.x, d.pos.z) < W.ring + 0.6
     // (the maze's own here face the camp and are bare below 3.7 m: they hide nothing, and stand in the screen's place)
     || screens(d.pos.x, d.pos.z) : open(d.pos.x, d.pos.z, 0.3))
-    || (own(d.tag) && H.gate.some(([x, z]) => Math.hypot(d.pos.x - x, d.pos.z - z) < W.space)))));
+    || (own(d.tag) && [...H.gate, ...H.fence].some(([x, z]) => Math.hypot(d.pos.x - x, d.pos.z - z) < W.space)))));
   P.out.decor = P.out.decor.filter((d) => !goes.has(d));
   const bare = new Set([...goes].filter((d) => own(d.tag)).map((d) => `${d.pos.x},${d.pos.z}`));
   P.out.solids = P.out.solids.filter((s) => { if (s.tag !== 'trunk') return true; const [x, z] = mid(s.box); return ![...bare].some((k) => { const [a, b] = k.split(',').map(Number); return Math.hypot(a - x, b - z) < 0.02; }); });
@@ -99,6 +101,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
     stand.push([x, z, r]);
   };
   for (const [x, z] of H.gate) cherry(x, z, 1.22, true);
+  H.fence.forEach(([x, z], k) => cherry(x, z, 1.2, false, g.seed * 31 + 71 + k));
   /** room for a trunk: on gentle ground at the valley's floor, and no gap beside it that would hold a body (a metre and more, or none) */
   const steep = (x: number, z: number, m: number) => Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6).some((a) => g.slope(x + Math.cos(a) * m, z + Math.sin(a) * m) > 50);
   const fits = (x: number, z: number, r: number) => x > W.x0 && x < W.x1 && z > W.z0 && z < W.z1 && h(x, z) < W.foot && g.slope(x, z) < W.slope && !steep(x, z, r + 0.6) && !steep(x, z, r + W.bark)
