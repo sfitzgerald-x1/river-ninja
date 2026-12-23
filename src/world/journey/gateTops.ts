@@ -1,8 +1,8 @@
 // THE RUN ON THE GATE TOPS (leg 3's late structure; the user, 2026-12-22: a hidden shuriken "somewhere else up the mountain"; on the run
 // from gate to gate along the tops of the thousand gates: "Yes, build it ... yeah thats a dope idea").
 //
-// Up by two crates at the waystation's end, then back toward the red bridge from beam to beam; the find lies on the last one, which every
-// player has walked under. The tunnel goes on from its last five gates to the waystation's own torii, and on this stretch alone the TOP
+// Up by two crates just before the waystation's square, then back toward the red bridge from beam to beam; the find lies on the last one, which
+// every player has walked under. The tunnel goes on for three gates after its last five, and on this stretch alone the TOP
 // beams are solid, across their whole width and no deeper than they are drawn (everywhere else a gate's beams are only drawn).
 // Running, he needs one jump: a gate is left out near the start. A miss drops him on the road, unhurt.
 import { box3 } from '../../core/math';
@@ -16,15 +16,16 @@ export const GATE_TOPS_ON = { on: true };
 export const GATE_TOPS = {
   /** the tunnel's last five gates as leg 3 builds them, from the red bridge on (x, z; gateTops.test.ts holds them to the built ones) */
   old: { yaw: 0.559, at: [[36.558, 346.494], [37.406, 347.85], [38.254, 349.207], [39.102, 350.564], [39.95, 351.921]] as [number, number][] },
-  /** the new ones on up the road, one every 1.6 m from (40, 352); the sixth is left out: the one real jump (and the shrine's lantern stands there) */
-  road: { from: [40, 352], to: [46, 364], every: 1.6, at: [1, 2, 3, 4, 5, 7, 8] },
+  /** the new ones on up the road, one every 1.6 m from (40, 352); the second is left out: the one real jump. None beyond the fourth: he starts again at the
+   *  waystation's shrine (43.5, 361), and nothing solid may stand within 3 m of it (journeyA4.test.ts); its square stays free of gates */
+  road: { from: [40, 352], to: [46, 364], every: 1.6, at: [1, 3, 4] },
   /** World Art's top beam (its `sweep`): its top in the middle, its width, how its tips rise (`lift` × (2v / width)⁴) */
   beam: { top: 5.08, width: 7.24, lift: 0.48 },
   /** its collision: round pieces as deep as the drawn beam (0.69 m), this far apart, out to `v` m from the middle. No axis-aligned box can
    *  follow a turned beam; round ones leave its edge straight to 6 cm. The tag is what the camera looks past (the movement coder) */
   piece: { r: 0.345, every: 0.4, v: 3.4, thick: 0.2, tag: 'torii-top' },
   /** the way up, at the last gate by the waystation, on the side away from the well: [off the road's line, along it, size, on the one before] */
-  crates: [[3.2, 0.5, 1.25, false], [3.15, 0.45, 1, true], [3.9, 1.35, 1.1, false]] as [number, number, number, boolean][],
+  crates: [[3.2, -0.3, 1.25, false], [3.15, -0.35, 1, true], [3.9, 0.55, 1.1, false]] as [number, number, number, boolean][],
   /** THE HIDDEN SHURIKEN, in the middle of the last beam. Its id is fixed for good (a save keeps it); the marker is what World Art lays its
    *  cloth by, and stays when he has taken it */
   find: { id: 703, marker: 'find-beam' },
