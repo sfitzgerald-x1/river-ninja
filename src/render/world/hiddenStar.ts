@@ -4,10 +4,10 @@ import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import { Forms } from './forms';
 
-// Keep the eye open: two fine brass rims, a blue-black face and a silver
-// bevel. The lower point bites into the stone (or timber) below the knot.
+// Two brass rims, a silver bevel and a blue-black face (pale steel against
+// Sakura’s dark hedge). The lower point bites into the support below the knot.
 class FindForms extends Forms {
-  blade() {
+  blade(sakura=false) {
     const face=new T.Shape();
     for(let i=0;i<4;i++) {
       const a=i*Math.PI/2,c=Math.cos(a),s=Math.sin(a);
@@ -18,7 +18,7 @@ class FindForms extends Forms {
     face.closePath();
     face.holes.push(new T.Path().absarc(0,0,.037,0,Math.PI*2,true));
     const bevel=new T.ExtrudeGeometry(face,{depth:.013,bevelSegments:1,bevelSize:.014,bevelThickness:.007,curveSegments:7});
-    const p=bevel.attributes.position, light=new T.Color('#e4f7ff'), steel=new T.Color('#263144');
+    const p=bevel.attributes.position, light=new T.Color('#e4f7ff'), steel=new T.Color(sakura?'#accfe1':'#263144');
     const wash=new T.BufferAttribute(new Float32Array(p.count*3),3);
     for(let i=0;i<p.count;i++) {
       const c=Math.abs(p.getZ(i)-.0065)>.012?steel:light;
@@ -30,6 +30,30 @@ class FindForms extends Forms {
     const eye=new T.TorusGeometry(.042,.007,4,16);
     for(const side of [-1,1]) this.add(eye,'#deb372',0,.203,side*.015,1,1,1);
     eye.dispose();
+    return this.geometry();
+  }
+
+  // The clearing is first seen from across the guard's circle. Carry a
+  // broad vermilion fold over the near lip so it reads even between flashes.
+  sash() {
+    const rows=[ // centre x, height, depth, half-width
+      [0,.012,-.18,.139],[0,.018,.12,.178],[.018,.006,.235,.17],[.032,-.068,.264,.16],
+      [.018,-.22,.258,.151],[-.042,-.375,.272,.133],
+    ];
+    const g=new T.PlaneGeometry(1,1,4,rows.length-1), p=g.attributes.position;
+    const tint=new T.BufferAttribute(new Float32Array(p.count*3),3);
+    for(let i=0;i<p.count;i++) {
+      const j=Math.floor(i/5), k=i%5, u=k/2-1;
+      const [x,y,z,w]=rows[j], fold=[0,.019,-.003,.012,0][k];
+      p.setXYZ(i,x+w*u,y+(j<3?fold:0)+(j===rows.length-1?.065*u:0),z+(j>=3?fold:0));
+      const c=new T.Color(['#a30e15','#ff4322','#ed1611','#ff381b','#b51418'][k]);
+      tint.setXYZ(i,c.r,c.g,c.b);
+    }
+    g.setAttribute('patina',tint);
+    this.add(g,'#ff3820',0,0,0,1,1,1);
+    g.dispose();
+    this.box('#ae1411',-.01,.059,.038,.24,.077,.113,-.18);
+    this.box('#ff4527',-.042,.077,.044,.085,.103,.14,.12);
     return this.geometry();
   }
 
@@ -46,11 +70,14 @@ class FindForms extends Forms {
   }
 }
 
+const clearing=(s:Solid)=>s.leg===1 && s.tag==='find-stone';
+
 // The visible front of the winter shelf is only the last 60 cm. Run the
 // stone right back into the cliff but centre the cloth on that front part.
 function support(s:Solid) {
   const {min:a,max:b}=s.box, winter=s.leg===4;
   const pos={x:winter?b.x-.3:(a.x+b.x)/2,y:b.y,z:(a.z+b.z)/2};
+  if(clearing(s)) return {pos,yaw:0,sakura:true};
   const yaw=winter?Math.PI/2:s.tag==='cave-stone'?Math.atan2(-1.5,-1.8):Math.atan2(-10,-5);
   return {pos,yaw};
 }
@@ -106,6 +133,27 @@ function gardenPagoda(d:Decor) {
   return g.scale(k,k,k).rotateY(d.yaw).translate(d.pos.x,d.pos.y,d.pos.z);
 }
 
+// Broad, chipped shoulders with moss spilling from the top down one side.
+// Keep the blade seat level and the buried foot inside the collision box.
+function clearingStone({box:{min:a,max:b}}:Solid) {
+  const g=new T.CylinderGeometry(1,1,1,20,6), p=g.attributes.position;
+  const tint=new T.BufferAttribute(new Float32Array(p.count*3),3);
+  const moss=new T.Color('#b1bb50'), c=new T.Color();
+  for(let i=0;i<p.count;i++) {
+    const j=Math.round((.5-p.getY(i))*6), u=p.getX(i), v=p.getZ(i);
+    const wear=Math.sin(7*u+11*v+j)*Math.cos(5*v-j);
+    const radius=[.77,.94,.99,.88,.98,.9,.8][j]*(.96+.04*wear);
+    const r=radius/Math.max(.8,Math.abs(u),Math.abs(v));
+    const drop=[0,.06,.116,.178,.32,.47,b.y-a.y][j];
+    p.setXYZ(i,(a.x+b.x+u*r*(b.x-a.x))/2,b.y-drop+(j&&j<6?.024*wear:0),(a.z+b.z+v*r*(b.z-a.z))/2);
+    c.set(['#ddd5b5','#bfbda1','#918983','#655f59','#96978c','#736f61','#56504c'][j]);
+    c.lerp(moss,T.MathUtils.clamp(.8+.76*u-.28*j+.64*wear,0,1)).multiplyScalar(.83+.27*wear);
+    tint.setXYZ(i,c.r,c.g,c.b);
+  }
+  g.setAttribute('patina',tint);
+  return g;
+}
+
 function stone({box:{min:a,max:b}}:Solid) {
   const g=new T.CylinderGeometry(1,1,1,8,3), p=g.attributes.position;
   const c=new T.Color(), colors=new T.BufferAttribute(new Float32Array(p.count*3),3);
@@ -134,13 +182,13 @@ function flashShape() {
 }
 
 type Placement={pos:Vec3; yaw:number};
-type Blade={find:Find; glint:T.Mesh; index?:T.BufferAttribute; start:number; count:number};
+type Blade={find:Find; glint:T.Mesh; hint?:T.Mesh; index?:T.BufferAttribute; start:number; count:number};
 type Batch=(p:Vec3, draw:(f:Forms)=>void)=>void;
 
 /** The level drops taken finds on reload. Read permanent cloth from the
  * supports, never from the presence of a live find or an ordinary torii. */
 export class FindStones {
-  private readonly rests:Placement[]=[];
+  private readonly rests:Array<Placement & {sakura?:boolean}>=[];
   private readonly stones:Solid[]=[];
   private readonly pagodas:Decor[]=[];
   private readonly live=new Map<number,Blade>();
@@ -149,7 +197,7 @@ export class FindStones {
   private readonly pending:Blade[]=[];
   private readonly off?:()=>void;
 
-  constructor(level:Pick<Level,'finds'|'solids'|'decor'>,events?:EventBus<GameEvents>) {
+  constructor(level:Pick<Level,'finds'|'solids'|'decor'|'paths'>,events?:EventBus<GameEvents>) {
     for(const s of level.solids) {
       if(s.tag==='find-stone') this.stones.push(s);
       if(s.tag==='find-stone'||s.tag==='cave-stone') this.rests.push(support(s));
@@ -164,6 +212,19 @@ export class FindStones {
       const glint=new T.Mesh(flash,white);
       glint.visible=false; glint.renderOrder=1;
       const item:Blade={find,glint,start:0,count:0};
+      // The bend hides the blade from the fork. Echo just its flash,
+      // never the blade, cloth, or a second pickup, on the inbound path.
+      if(find.id===702) {
+        const [a,b]=level.paths?.find(p=>p.id==='left-find')?.points??[];
+        const span=a&&b?Math.hypot(b.x-a.x,b.z-a.z):0;
+        if(span>0) {
+          const hint=item.hint=new T.Mesh(flash,new T.MeshBasicMaterial({
+            color:0xe5f7ff,transparent:true,opacity:.8,depthWrite:false,
+          }));
+          hint.visible=false; hint.renderOrder=1;
+          hint.position.lerpVectors(a,b,Math.min(1,3.7/span)).y+=1.1;
+        }
+      }
       this.live.set(find.id,item);
       this.glints.push(item);
     }
@@ -177,6 +238,7 @@ export class FindStones {
         index.needsUpdate=true;
       }
       item.glint.visible=false;
+      if(item.hint) item.hint.visible=false;
       this.live.delete(id);
       this.glints.splice(this.glints.indexOf(item),1);
     });
@@ -184,19 +246,21 @@ export class FindStones {
 
   /** Queue last, so only the metal occupies the tail of each wall cell. */
   queue(batch:Batch,root:T.Group) {
-    for(const s of this.stones) batch(s.box.min,f=>f.litter(s.leg===4?winterShelf(s):stone(s)));
+    for(const s of this.stones) batch(s.box.min,f=>f.litter(clearing(s)?clearingStone(s):s.leg===4?winterShelf(s):stone(s)));
     for(const d of this.pagodas) batch(d.pos,f=>f.litter(gardenPagoda(d)));
-    for(const {pos,yaw} of this.rests) batch(pos,f=>{
-      f.litter(new FindForms().cloth().rotateY(yaw).translate(pos.x,pos.y,pos.z),true);
+    for(const {pos,yaw,sakura} of this.rests) batch(pos,f=>{
+      const folds=new FindForms();
+      f.litter((sakura?folds.sash():folds.cloth()).rotateY(yaw).translate(pos.x,pos.y,pos.z),true);
     });
     for(const item of this.live.values()) {
       const {find:{pos},glint}=item;
       const rest=this.rests.find(({pos:p})=>Math.hypot(p.x-pos.x,p.y-pos.y,p.z-pos.z)<.02);
-      const yaw=rest?.yaw??.65;
-      glint.position.set(.052,.475,.018).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(pos);
+      const yaw=rest?.yaw??.65, scale=rest?.sakura?1.45:1;
+      glint.position.set(.052,.475,.018).multiplyScalar(scale).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(pos);
       root.add(glint);
+      if(item.hint) root.add(item.hint);
       batch(pos,f=>{
-        const g=new FindForms().blade().rotateY(yaw).translate(pos.x,pos.y,pos.z);
+        const g=new FindForms().blade(rest?.sakura).scale(scale,scale,scale).rotateY(yaw).translate(pos.x,pos.y,pos.z);
         item.count=g.index!.count;
         this.pending.push(item);
         f.litter(g,true);
@@ -218,18 +282,23 @@ export class FindStones {
 
   update(camera:T.Camera,time:number) {
     for(let i=0;i<this.glints.length;i++) {
-      const {find:{id},glint}=this.glints[i];
-      const phase=(time+id*.37)%5.7, d2=camera.position.distanceToSquared(glint.position);
-      // The summer fork is 35 m from the blade, but the chase camera can
-      // sit another 12 m behind the player. Other finds stay close-range.
-      const summer=id===702, range=summer?48:38;
-      glint.visible=d2<range*range && phase<.32;
-      if(!glint.visible) continue;
-      const s=phase/.32, distance=Math.sqrt(d2);
-      const reach=summer?1+T.MathUtils.smoothstep(distance,15,35):1;
-      glint.scale.setScalar((.104+.006*distance)*4*s*(1-s)*reach);
-      glint.quaternion.copy(camera.quaternion);
+      const {find:{id},glint,hint}=this.glints[i];
+      const phase=(time+id*.37)%5.7;
+      this.flash(camera,glint,phase,id===702?48:38,id===702);
+      // The camera can be another 12 m back from the fork. Cull the two
+      // glints independently: the blade can be out of range at the split.
+      if(hint) this.flash(camera,hint,phase,22,false);
     }
+  }
+
+  private flash(camera:T.Camera,glint:T.Mesh,phase:number,range:number,enlarge:boolean) {
+    const d2=camera.position.distanceToSquared(glint.position);
+    glint.visible=phase<.32 && d2<range*range;
+    if(!glint.visible) return;
+    const s=phase/.32, distance=Math.sqrt(d2);
+    const reach=enlarge?1+T.MathUtils.smoothstep(distance,15,35):1;
+    glint.scale.setScalar((.104+.006*distance)*4*s*(1-s)*reach);
+    glint.quaternion.copy(camera.quaternion);
   }
 
   // The renderer disposes the glints with the rest of its root meshes.

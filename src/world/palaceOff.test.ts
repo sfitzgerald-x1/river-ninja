@@ -28,6 +28,7 @@ import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
+import { CAMPFIRES_OPEN } from './journey/campfiresOn';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
@@ -38,11 +39,15 @@ import { PALACE_STAGES } from './journey/palace/palace';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
+import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
+import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
 import { COVE_RIM_ON } from './coveRim';
+import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
 const T = { timeout: 3_600_000 };
@@ -63,12 +68,16 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it; its own row is below)
+// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it; its own row is below. The sakura maze's hidden path and its second
+//  flight of steps are built only with the maze: off with it)
 // (one switch to a line, in alphabetical order, so that two level changes do not meet here)
 const LATER: Record<string, { on: boolean }> = {
   AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,
+  CLEAR_CROWNS_ON,
+  CAMPFIRES_OPEN,
   COVE_RIM_ON,
+  MAUSOLEUM_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
@@ -78,6 +87,8 @@ const LATER: Record<string, { on: boolean }> = {
   LESSON_GONE,
   POND_CROSSING_ON,
   RING_GROUND_ON,
+  SAKURA_GROUND_ON,
+  SAKURA_MAZE_ON,
   WAYSTATION_SHRINE_GONE,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */

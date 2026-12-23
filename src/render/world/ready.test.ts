@@ -272,6 +272,51 @@ it('opens both great cherries from bole through every streamed branch and blosso
   }
 });
 
+it('grafts the campfire cherry to one camera-aware trunk, with only low roots outside the column',async()=>{
+  const level=makeTestLevel(), scene=new T.Scene(), radius=1.35;
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>6);
+  level.zones=[]; level.forts=[]; level.rivers=[]; level.paths=[];
+  level.decor=[{id:2,kind:'blossom',tag:'campfire-cherry',scale:2.3,seed:53393,yaw:2.356,pos:{x:0,y:6,z:0}}];
+  level.solids=[{id:1,material:'wood',tag:'trunk',shape:'cylinder',
+    box:box3(-radius,5.4,-radius,radius,12,radius)}];
+  await stubForestAssets();
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  await world.ready;
+  const camera=new T.PerspectiveCamera(60,1.6,.1,500);
+  camera.position.set(0,8,-5); camera.lookAt(0,7,1);
+  world.update(camera,1,1/60,[{kind:'player',height:1.8,pos:{x:0,y:6,z:2}} as CharacterView]);
+  expect(scene.getObjectByName('bark-near')).toBeUndefined();
+  const tree=scene.getObjectByName('Campfire cherry') as T.Mesh<T.BufferGeometry,T.Material>;
+  expect(tree.material.defines?.INK_TREE_DOOR).toBe(1);
+  const p=tree.geometry.attributes.position;
+  let roots=0, fork=0, sprays=0, triangles=tree.geometry.index!.count/3, overhang=0;
+  for(let i=0;i<p.count;i++) {
+    const h=p.getY(i)-6, r=Math.hypot(p.getX(i),p.getZ(i));
+    if(h>.5 && h<=6) overhang=Math.max(overhang,r-radius);
+    if(h>.02 && h<.5 && r>2) roots++;
+    if(h>6 && r>3) fork++;
+  }
+  expect(overhang).toBeLessThan(.0001);
+  expect(roots).toBeGreaterThan(30);
+  expect(fork).toBeGreaterThan(30);
+  const ray=new T.Raycaster(), dir=new T.Vector3();
+  let gap=0;
+  for(const h of [.5,1.6,2.2,3.5,5.8]) for(let i=0;i<48;i++) {
+    dir.set(Math.sin(i*Math.PI/24),0,Math.cos(i*Math.PI/24));
+    ray.set(dir.clone().multiplyScalar(-2).setY(6+h),dir);
+    const hit=ray.intersectObject(tree)[0];
+    gap=Math.max(gap,hit.distance-(2-radius));
+  }
+  expect(gap).toBeLessThan(.02);
+  scene.traverseVisible(m=>{
+    if(!(m instanceof T.InstancedMesh) || !m.name.startsWith('CherryBlossom_') || !m.name.endsWith('-near')) return;
+    triangles+=m.geometry.index!.count*m.count/3;
+    if(m.material.alphaTest) sprays+=m.count;
+  });
+  expect(sprays).toBe(3);
+  expect(triangles).toBeLessThanOrEqual(20_000);
+});
+
 function stalledForest(fetchOnly = false) {
   vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -326,10 +371,34 @@ it('replaces only the tagged den post, keeping the lens fade and the passage to 
     cameraTag:'duel-tree',box:box3(x-1.5,3.4,1.5,x+1.5,16,4.5)}));
   const original=structuredClone(level.solids);
   await stubForestAssets();
+  // Count the actual leaf impressions without requiring a browser canvas.
+  let stamps=0;
+  const ctx={setTransform(){},stroke(){},fill(){},drawImage(){stamps++;}};
+  vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
   world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
   await world.ready;
+  expect(stamps).toBeGreaterThan(12000);
+  const floor=scene.getObjectsByProperty('isMesh',true).map(m=>(m as T.Mesh).material as T.ShaderMaterial)
+    .find(m=>m.uniforms?.denCarpet)!;
+  const map=floor.uniforms.denCarpet.value as T.CanvasTexture;
+  const releasePrint=vi.fn();map.addEventListener('dispose',releasePrint);
   expect(level.solids).toEqual(original);
   expect(scene.getObjectsByProperty('name','Den maple')).toHaveLength(1);
+  const crowns=[new T.Box3(),new T.Box3()];
+  for(const {near,rows} of world['grove']!['forest']!['batches']) for(const mesh of near.meshes) {
+    if(Array.isArray(mesh.material) || !mesh.material.alphaTest) continue;
+    expect(mesh.material.defines?.INK_TREE_DOOR).toBe(1);
+    const p=mesh.geometry.attributes.position, v=new T.Vector3();
+    for(const {matrix,anchor} of rows) for(let i=0;i<p.count;i++) {
+      crowns[Number(anchor.elements[12]>0)].expandByPoint(v.fromBufferAttribute(p,i).applyMatrix4(matrix));
+    }
+  }
+  const [plain,den]=crowns.map(c=>c.getSize(new T.Vector3()));
+  expect(crowns[1].max.y).toBeCloseTo(crowns[0].max.y,5);
+  for(const axis of ['x','z'] as const) {
+    expect(den[axis]/plain[axis]).toBeGreaterThan(1.39);
+    expect(den[axis]/plain[axis]).toBeLessThan(1.6);
+  }
   const tree=scene.getObjectByName('Den maple') as T.Mesh;
   expect((tree.material as T.Material).defines?.INK_TREE_DOOR).toBe(1);
   expect((scene.getObjectByName('hardwood-near') as T.InstancedMesh).instanceMatrix.count).toBe(1);
@@ -352,5 +421,5 @@ it('replaces only the tagged den post, keeping the lens fade and the passage to 
   expect(roots).toBeGreaterThan(5);
   expect(fork).toBeGreaterThan(20);
   const released=vi.fn(); tree.geometry.addEventListener('dispose',released);
-  world.dispose();expect(released).toHaveBeenCalledOnce();
+  world.dispose();expect(released).toHaveBeenCalledOnce();expect(releasePrint).toHaveBeenCalledOnce();
 });

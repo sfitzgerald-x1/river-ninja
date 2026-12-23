@@ -12,6 +12,7 @@ import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { LEG_BUDGET, legBudgetProblems } from '../relief';
 import { CAMP_WOODS, CAMP_WOODS_ON, inCampWoods } from './campWoods';
 import { longForm } from './mode';
+import { CLEAR_CROWNS_ON } from './sakuraBlend';
 import { expectCaught, lateOwn, within, without } from './latePieces.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
@@ -33,14 +34,18 @@ const PARAPET: Rect = { x0: -24, z0: -162, x1: -22, z1: -118 };
 const SHELF_Y = 16.5;
 
 function build(seed: number) {
-  CAMP_WOODS_ON.on = false;
-  let off: Level;
+  // (without the rule that no cane stands in a cherry's crown: these cherries clear a cane or two just outside their wood, and that rule has a test of its own, sakuraBlend.test.ts)
+  const crowns = CLEAR_CROWNS_ON.on;
+  let off: Level, on: Level;
   try {
+    CLEAR_CROWNS_ON.on = CAMP_WOODS_ON.on = false;
     off = buildJourney(seed);
+    CAMP_WOODS_ON.on = true;
+    on = buildJourney(seed);
   } finally {
     CAMP_WOODS_ON.on = true;
+    CLEAR_CROWNS_ON.on = crowns;
   }
-  const on = buildJourney(seed);
   // (its own pieces by the ids it was given, not by being last: other plantings are built after it — latePieces.testkit.ts)
   const ids = lateOwn(on, (q) => q.decor.some((d) => d.tag === 'camp-woods'), 'camp woods');
   return { off, on, ids, trunks: on.solids.filter((q) => within(q, ids.solids)), plants: on.decor.filter((q) => within(q, ids.decor)), growth: on.zones.filter((q) => within(q, ids.zones)) };
