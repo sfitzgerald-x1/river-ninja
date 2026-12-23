@@ -23,7 +23,11 @@ const PLACES = [
   { name: "the upper ward's north-east corner", y: 78, falls: [55, 60.5, 951, 963], starts: [55, 59.4, 949.5, 953], at: [[59.7, 954.6], [59.6, 954.2], [59.6, 956], [59, 955]] },
 ] as const;
 
-function held(seed: number, closed: boolean): { bad: Record<string, string[]>; tries: Record<string, number>; level: ReturnType<typeof buildJourney> } {
+/** falls; runs from a start he really stood on; those that got to the crease (within 1.5 m of what he runs at) */
+type Count = { falls: number; runs: number; there: number };
+const told = (n: Count) => `${n.falls} falls, ${n.runs} runs, ${n.there} of them up to it`;
+
+function held(seed: number, closed: boolean): { bad: Record<string, string[]>; tries: Record<string, Count>; level: ReturnType<typeof buildJourney> } {
   PALACE_CREASE_ON.on = PALACE_RIM_ON.on = closed;
   let L: ReturnType<typeof buildJourney>;
   try {
@@ -44,10 +48,10 @@ function held(seed: number, closed: boolean): { bad: Record<string, string[]>; t
     sim.step(input, FIXED_DT);
   };
   const bad: Record<string, string[]> = {};
-  const tries: Record<string, number> = {};
+  const tries: Record<string, Count> = {};
   for (const P of PLACES) {
     const out: string[] = (bad[P.name] = []);
-    tries[P.name] = 0;
+    const count: Count = (tries[P.name] = { falls: 0, runs: 0, there: 0 });
     const free = (x: number, y: number, z: number) => !L.solids.some(({ box: b }) => b.max.y > y + 0.3 && b.min.y < y + 1.8 && x > b.min.x - 0.36 && x < b.max.x + 0.36 && z > b.min.z - 0.36 && z < b.max.z + 0.36);
     /** from where he is: back into the court, 3 m within 3 s (south; if something stands there, west or east of it) */
     const leaves = (what: string, was: number) => {
@@ -68,7 +72,7 @@ function held(seed: number, closed: boolean): { bad: Record<string, string[]>; t
         if (y > P.y + 32 || !free(x, y, z)) continue;
         p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT));
         if (Math.hypot(p.pos.x - x, p.pos.z - z) > 0.01) continue;
-        tries[P.name]++;
+        count.falls++;
         const was = back;
         for (let k = 0; k < 90 && back === was; k++) sim.step(emptyInput(), FIXED_DT);
         leaves(`let fall at (${x}, ${z})`, was);
@@ -81,10 +85,18 @@ function held(seed: number, closed: boolean): { bad: Record<string, string[]>; t
             const y = hf.height(x, z);
             if (Math.abs(y - P.y) > 0.9 || !free(x, y, z)) continue;
             p.respawn({ x, y: y + 0.05, z }, sim.context(emptyInput(), FIXED_DT));
-            tries[P.name]++;
+            if (Math.hypot(p.pos.x - x, p.pos.z - z) > 0.01) continue;
             const was = back;
             const yaw = Math.atan2(tx - x, tz - z);
-            for (let k = 0; k < 110 && back === was; k++) step(yaw, k, how);
+            let [stood, near] = [false, Infinity];
+            for (let k = 0; k < 110 && back === was; k++) {
+              step(yaw, k, how);
+              // (the first ticks: on his feet, on the floor he was put on; every jump comes later)
+              if (k < 4 && p.body.grounded && Math.abs(p.pos.y - y) < 0.3) stood = true;
+              near = Math.min(near, Math.hypot(p.pos.x - tx, p.pos.z - tz));
+            }
+            if (stood) count.runs++;
+            if (stood && near <= 1.5) count.there++;
             leaves(`${how} from (${x.toFixed(1)}, ${z.toFixed(1)}) at (${tx}, ${tz})`, was);
           }
   }
@@ -118,14 +130,17 @@ describe("the creases in the palace's courts", () => {
       for (let x = W.x0; x <= W.x1; x += 0.25) if (hf.height(x, W.z) > hf.height(x, W.like) + 0.3) high.push(`the ward's row at x ${x}: ${hf.height(x, W.z).toFixed(2)} over ${hf.height(x, W.like).toFixed(2)}`);
       // (up to 100: over that it is the mountain's top, out of anybody's reach)
       for (let z = N.z + 0.5; z <= N.z + 8; z += 0.12) for (let x = N.x0; x <= N.x1 + 1.9; x += 0.12) if (hf.height(x, z) > 79 && hf.height(x, z) < 100 && hf.slopeDeg(x, z) <= 60) high.push(`the face at (${x.toFixed(2)}, ${z.toFixed(2)}): ${hf.slopeDeg(x, z).toFixed(0)}°`);
-      for (const P of PLACES) console.log(`PALACE CREASE seed ${seed}, ${P.name}: ${tries[P.name]} falls and runs, ${bad[P.name].length} held or put back`);
+      for (const P of PLACES) console.log(`PALACE CREASE seed ${seed}, ${P.name}: ${told(tries[P.name])}, ${bad[P.name].length} held or put back`);
       expect(high.slice(0, 8), 'new high ground').toEqual([]);
       const left = notch(level);
       console.log(`PALACE CREASE seed ${seed}, the notch behind the face: ${left.length} places to stand, lowest ground ${notchFloor(level).toFixed(1)}`);
       expect(left.slice(0, 8), 'the notch behind the face').toEqual([]);
       expect(notchFloor(level), 'the notch is filled').toBeGreaterThan(100);
       for (const P of PLACES) {
-        expect(tries[P.name]).toBeGreaterThan(300);
+        // (525 falls and 720 runs at the ward's crease, 912 and 480 at the corner, on every seed)
+        expect(tries[P.name].falls, `${P.name}: falls`).toBeGreaterThan(400);
+        expect(tries[P.name].runs, `${P.name}: runs from where he stood`).toBeGreaterThan(300);
+        expect(tries[P.name].there, `${P.name}: runs that got to it`).toBeGreaterThan(150);
         expect(bad[P.name].slice(0, 12), P.name).toEqual([]);
       }
     }, 1_200_000);
@@ -139,7 +154,22 @@ describe("the creases in the palace's courts", () => {
     console.log(`PALACE CREASE CONTROL seed 1, the notch behind the face: ${notch(level).length} places to stand, lowest ground ${notchFloor(level).toFixed(1)}`);
     expect(notch(level).length).toBeGreaterThan(0);
     expect(notchFloor(level)).toBeLessThan(80);
-    for (const P of PLACES) console.log(`PALACE CREASE CONTROL seed 1, ${P.name}: ${tries[P.name]} falls and runs, ${bad[P.name].length} held or put back: ${bad[P.name].slice(0, 4).join('; ')}`);
+    for (const P of PLACES) console.log(`PALACE CREASE CONTROL seed 1, ${P.name}: ${told(tries[P.name])}, ${bad[P.name].length} held or put back: ${bad[P.name].slice(0, 4).join('; ')}`);
     for (const P of PLACES) expect(bad[P.name].length, P.name).toBeGreaterThan(0);
+  }, 1_200_000);
+
+  // (the first cure ended at z 976, and the notch went on behind the face: the rows above have to see that)
+  it('the control, seed 1: with the corner filled only to z 976, as at first, the notch behind the face is open', () => {
+    const { z1 } = PALACE_RIM.ward;
+    PALACE_RIM.ward.z1 = 976;
+    let L: ReturnType<typeof buildJourney>;
+    try {
+      L = buildJourney(1);
+    } finally {
+      PALACE_RIM.ward.z1 = z1;
+    }
+    console.log(`PALACE CREASE CONTROL seed 1, filled to z 976: ${notch(L).length} places to stand, lowest ground ${notchFloor(L).toFixed(1)}`);
+    expect(notch(L).length).toBeGreaterThan(0);
+    expect(notchFloor(L)).toBeLessThan(100);
   }, 1_200_000);
 });

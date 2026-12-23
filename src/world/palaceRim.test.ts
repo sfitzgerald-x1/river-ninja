@@ -163,21 +163,28 @@ describe("the slot gorge's rim", () => {
       sim.events.on('playerReturned', () => back++);
       const ends: Record<string, number> = {};
       let [falls, cracks] = [0, 0];
-      const spots: [number, number][] = [];
-      for (let z = 864.25; z <= 914; z += 0.5) for (let x = 47; x <= 50; x += 0.5) spots.push([x, z]);
-      for (let z = 878.25; z <= 899; z += 0.5) for (let x = 60; x <= 64; x += 0.5) spots.push([x, z]);
-      for (let z = 840.25; z <= 877; z += 0.5) for (const x of [67.2, 67.7, 68, 68.3, 68.8]) spots.push([x, z]);
-      for (const [x, z] of spots) {
-        const y = Math.max(...[-BODY, 0, BODY].flatMap((a) => [-BODY, 0, BODY].map((b) => hf.height(x + a, z + b)))) + 1.2;
+      // (each face by itself: 365, 156 and 25 falls on every seed; `least`: how many must start there, and as many must touch the rock they start over)
+      const regions = { west: { least: 300, falls: 0, touched: 0 }, east: { least: 120, falls: 0, touched: 0 }, ridge: { least: 20, falls: 0, touched: 0 } };
+      const spots: [number, number, keyof typeof regions][] = [];
+      for (let z = 864.25; z <= 914; z += 0.5) for (let x = 47; x <= 50; x += 0.5) spots.push([x, z, 'west']);
+      for (let z = 878.25; z <= 899; z += 0.5) for (let x = 60; x <= 64; x += 0.5) spots.push([x, z, 'east']);
+      for (let z = 840.25; z <= 877; z += 0.5) for (const x of [67.2, 67.7, 68, 68.3, 68.8]) spots.push([x, z, 'ridge']);
+      const under = (x: number, z: number) => Math.max(...[-BODY, 0, BODY].flatMap((a) => [-BODY, 0, BODY].map((b) => hf.height(x + a, z + b))));
+      for (const [x, z, face] of spots) {
+        const y = under(x, z) + 1.2;
         if (y > P.limit + 1.2) continue;
         p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT));
         if (Math.hypot(p.pos.x - x, p.pos.z - z) > 0.01) continue;
         falls++;
+        regions[face].falls++;
+        let touched = false;
         const b0 = back;
         // (10 s: two of 2,064 falls slide along the rock and its fill for up to 6.25 s before he stands. At rest for half a second he is done)
         for (let k = 0, feet = 0; k < 600 && back === b0 && !(k >= 240 && feet >= 30); k++) {
           sim.step(emptyInput(), FIXED_DT);
           feet = p.body.grounded ? feet + 1 : 0;
+          // (down on the face itself, over the rocks' tops: 86.5)
+          if (!touched && p.pos.y > 86.7 && p.pos.y <= under(p.pos.x, p.pos.z) + 0.1) (touched = true), regions[face].touched++;
           if (p.body.grounded && p.pos.y > 87.4 && p.pos.y < P.limit) {
             note(`let fall at (${x}, ${z}) he is on his feet on the rim at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
             break;
@@ -203,6 +210,11 @@ describe("the slot gorge's rim", () => {
           if (phase) expect(r.far.stepped, 'Phase really stepped').toBeGreaterThan(r.far.tries / 3);
         }
       console.log(`PALACE RIM seed ${seed}: ${n} vertices raised by ≤ ${up.toFixed(1)}, tops ≤ ${highest.toFixed(1)}; standable under ${P.limit}: ${open}${open ? ` (lowest ${least.toFixed(1)})` : ''}, the named shelf ${shelf}; ${falls} falls end in ${JSON.stringify(ends)}`);
+      console.log(`PALACE RIM FALLS seed ${seed}: ${Object.entries(regions).map(([k, r]) => `${k} ${r.falls} falls, ${r.touched} touch the rock`).join('; ')}`);
+      for (const [k, r] of Object.entries(regions)) {
+        expect(r.falls, `${k}: falls`).toBeGreaterThanOrEqual(r.least);
+        expect(r.touched, `${k}: falls that touch the rock`).toBeGreaterThanOrEqual(r.least);
+      }
       console.log(`PALACE RIM TRIES seed ${seed}: footholds ${lines.join('; ')}`);
       console.log(`PALACE RIM PIECES seed ${seed}: standing differently: ${other.join(', ') || 'none'}; gone: ${gone.join(', ') || 'none'}`);
       expect(bad).toEqual([]);

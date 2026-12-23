@@ -7,8 +7,8 @@
 //  - THE REAL PLAYER, let fall on it every 2 m from 1.5 m over whatever is highest under him: his feet come down nowhere over the rule.
 //  - THE GATES (the lead): in each of three states (gate 1 open; 1 and 2; 1 to 3) the reach model, started all over the hillside, gets into no
 //    court, yard or wall-walk;
-//  - NOBODY IS TRAPPED: on foot there is no way off the strip, so the palace's own late build lays a return over it (`STRIP`, `deepWater`: no
-//    harm). Tried here in the test's own copy of the level: from every place he is back where he came from within 2 s.
+//  - NOBODY IS TRAPPED: on foot there is no way off the strip, so the palace's own late build lays a return over it: `hillsideReturn.test.ts`
+//    tries those zones from every place (back in the court he came from, unhurt). Here they are taken out.
 // Seeds 1 – 3; JOURNEY_LONG=1: 1 – 12.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, MAX_WALK_SLOPE_DEG } from '../core/contract';
@@ -48,14 +48,6 @@ const built = (seed: number, on: boolean): Level => {
 const face = (z: number) => (z >= 869 ? -58 : z >= 833 ? -42 : z >= 823.5 ? -41 : -40.5);
 const outside = (x: number, z: number) => x < face(z) && !S.walls.some((w) => x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1);
 
-/** THE RETURN over the strip, from the walls' outer faces to the rock: the boxes the palace owner lays (y 60 … 76: over the highest ground he can
- *  walk to out there, under every coping) */
-const STRIP: [string, [number, number, number, number], [number, number, number]][] = [
-  ['beside the drill yard', [-90, 788.6, -40.5, 822], [-36, 68, 806]],
-  ['beside the lane', [-90, 822, -41, 833], [-36, 68, 827]],
-  ['beside the hall', [-90, 833, -42, 869], [-36, 68, 850]],
-  ['beside the alleys and the north-west yard', [-90, 869, -58, 935], [-52, 72.5, 890]],
-];
 /** the level without the zones that give him back out there */
 const withoutReturn = (level: Level): Level => {
   const zones = level.zones.filter((z) => z.tag !== HILLSIDE.tag);
@@ -88,7 +80,7 @@ describe("the strip outside the palace's west walls", () => {
     }
   }, 1_200_000);
   for (const seed of SEEDS)
-    it(`seed ${seed}: shut gates stay shut, and he is brought back`, () => {
+    it(`seed ${seed}: shut gates stay shut`, () => {
       const on = built(seed, true);
       const hf = new Heightfield(on.terrain);
       const bad: string[] = [];
@@ -117,6 +109,7 @@ describe("the strip outside the palace's west walls", () => {
       // to nothing beyond them)
       const beyond = (q: { x: number; y: number; z: number }) => q.x < -90 || q.z < 786 || q.z > 936;
       let out = 0;
+      let taken = Infinity;
       // (345 to 382 on seeds 1 to 12. With none, 0 places from 0 starts would pass the check in the loop: the palace owner found that on the raised valley)
       if (starts.length < 300) note(`only ${starts.length} places to start from on the hillside: this row has looked at too little`);
       for (const open of [[1], [1, 2], [1, 2, 3]]) {
@@ -127,6 +120,11 @@ describe("the strip outside the palace's west walls", () => {
             const c = reachClosure(dry, { x0: -100, z0: 770, x1: 40, z1: 960 }, starts, bars);
             const places = c.reached.filter(Boolean).length;
             if (places < starts.length) note(`gates ${open.join(', ')} open${phase === 'always' ? ', with Phase' : ''}: the search got to ${places} places from ${starts.length} starts: it has looked at nothing`);
+            // (the search takes for a start whatever place it has in that metre, or none, without a word: counted are the places it began at that are
+            // the hillside's own ground, each once, in the metre of a start of ours: its point there lies up to 1.2 m off, on ground of 50° at most)
+            const began = c.nodes.filter((n, i) => c.reached[i] && c.parent[i] < 0);
+            const real = began.filter((n) => !n.solid && outside(n.x, n.z) && Math.abs(n.y - hf.height(n.x, n.z)) <= 0.3 && starts.some((q) => Math.hypot(q.x - n.x, q.z - n.z) <= 1.25 && Math.abs(q.y - n.y) <= 1.6));
+            taken = Math.min(taken, real.length);
             const stray = c.nodes.filter((n, i) => c.reached[i] && c.parent[i] < 0 && n.y > 77);
             if (stray.length) note(`${stray.length} starts not on the ground: (${stray[0].x}, ${stray[0].y}, ${stray[0].z})`);
             const inside = c.nodes.filter((n, i) => c.reached[i] && inCourt(n));
@@ -138,6 +136,7 @@ describe("the strip outside the palace's west walls", () => {
           }
         }
       }
+      if (taken < 300) note(`the search began at only ${taken} places on the hillside, of ${starts.length} asked for`);
       if (out) note(`the model leaves the strip: ${out} places beyond its sides`);
       // (and the other way: from everywhere before gate 1, all gates shut, nothing on the strip or on the rock round it)
       const before = [...on.checkpoints.map((c) => c.pos)].filter((q) => q.z > 690 && q.z < 786 && q.x > -100 && q.x < 100);
@@ -155,31 +154,7 @@ describe("the strip outside the palace's west walls", () => {
         CLOSURE_OPTS.phase = 'auto';
       }
       }
-      // (2) THE RETURN
-      const id = Math.max(...on.zones.map((q) => q.id));
-      const zones = [...on.zones, ...STRIP.map(([, [x0, z0, x1, z1]], i) => ({ id: id + 1 + i, kind: 'deepWater', tag: 'test-strip', box: { min: { x: x0, y: 60, z: z0 }, max: { x: x1, y: 76, z: z1 } } }) as Level['zones'][number])];
-      const sim = new Sim({ ...on, zones, spawns: { ...on.spawns, enemies: [] } });
-      const { p } = realPlayer(sim);
-      let slowest = 0;
-      let tried = 0;
-      for (const q of starts) {
-        const [name, , home] = STRIP.find(([, [x0, z0, x1, z1]]) => q.x >= x0 && q.x <= x1 && q.z >= z0 && q.z <= z1) ?? STRIP[3];
-        const from = { x: home[0], y: sim.physics.groundHeight(home[0], home[2], home[1] + 1).y + 0.02, z: home[2] };
-        p.respawn(from, sim.context(emptyInput(), FIXED_DT));
-        for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
-        const hp = p.health.hp;
-        // (he comes over the wall: put into the air over the strip, his last safe ground is where he stood)
-        Object.assign(p.pos, { x: q.x, y: q.y + 6, z: q.z });
-        Object.assign(p.body.vel, { x: 0, y: -4, z: 0 });
-        tried++;
-        let k = 0;
-        for (; k < 240 && Math.hypot(p.pos.x - from.x, p.pos.z - from.z) > 3; k++) sim.step(emptyInput(), FIXED_DT);
-        // (from the touch: the 6 m he falls first take about 0.8 s)
-        slowest = Math.max(slowest, k);
-        if (k >= 170) note(`${name}: from (${q.x}, ${q.y.toFixed(1)}, ${q.z}) he is not back after ${(k / 60).toFixed(1)} s: (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
-        if (p.health.hp < hp) note(`${name}: the return from (${q.x}, ${q.z}) cost him health`);
-      }
-      console.log(`SLOPE STRIP seed ${seed}: ${starts.length} places to stand out there, the highest ${top.toFixed(1)}; courts reached with gates open ${got.join('; ')}; ${tried} brought back, the slowest ${(slowest / 60).toFixed(2)} s with the fall`);
+      console.log(`SLOPE STRIP seed ${seed}: ${starts.length} places to stand out there, the highest ${top.toFixed(1)}; courts reached with gates open ${got.join('; ')}; the search began at ${taken} of them at least`);
       expect(bad).toEqual([]);
     }, 1_200_000);
 });
@@ -206,14 +181,21 @@ describe('the two flights over the west walls', () => {
         for (const q of [...P].sort((a, b) => coping - a.y + 0.35 * Math.hypot(a.x - tx, a.z - tz) - (coping - b.y + 0.35 * Math.hypot(b.x - tx, b.z - tz)))) if (from.length < 40 && from.every((o) => Math.hypot(o.x - q.x, o.z - q.z) >= 2)) from.push(q);
         let highest = -Infinity;
         let into = 0;
+        let [stood, left] = [0, 0];
+        expect(from.length, `${name}: places to leap from`).toBe(40);
         for (let n = 0; n < 5000; n++) {
           const q = from[n % from.length];
           const [, ...rest] = CHAINS[Math.floor(n / from.length) % CHAINS.length];
           const yaw = Math.atan2(tx - q.x, tz - q.z) + (((n * 7) % 17) - 8) * 0.04;
           p.respawn({ x: q.x, y: q.y + 0.05, z: q.z }, sim.context(emptyInput(), FIXED_DT));
           Object.assign(p.body.vel, { x: Math.sin(yaw) * 12.5, y: 0, z: Math.cos(yaw) * 12.5 });
+          const run = 1 + ((n * 5) % 20);
+          let [on0, off0] = [false, false];
           for (let k = 0; k < 300; k++) {
-            chainStep(sim, p, yaw, k, [1 + ((n * 5) % 20), ...rest]);
+            chainStep(sim, p, yaw, k, [run, ...rest]);
+            // (on the hillside's own ground when he starts to run, and off it with his jump)
+            if (k < run && p.body.grounded && Math.hypot(p.pos.x - q.x, p.pos.z - q.z) < 0.5 && Math.abs(p.pos.y - q.y) < 0.6) on0 = true;
+            if (on0 && !off0 && k >= run && k <= run + 3 && !p.body.grounded && p.body.vel.y > 3) off0 = true;
             if (!outside(p.pos.x, p.pos.z)) {
               if (p.body.grounded || p.pos.y < coping - 4) {
                 into++;
@@ -223,7 +205,11 @@ describe('the two flights over the west walls', () => {
             } else if (p.pos.x > -50) highest = Math.max(highest, p.pos.y);
             if (k > 60 && p.body.grounded) break;
           }
+          if (on0) stood++;
+          if (off0) left++;
         }
+        console.log(`SLOPE FLIGHTS STARTS seed ${seed}: ${name}: on his feet at the start ${stood} of 5000, really off with a jump ${left}`);
+        if (left < 2500) bad.push(`${name}: he really took off in ${left} of 5000 leaps only (on his feet in ${stood})`);
         console.log(`SLOPE FLIGHTS seed ${seed}: ${name}: 5000 leaps from ${from.length} places (the highest ${Math.max(...from.map((q) => q.y)).toFixed(1)}), ${into} get in; before the wall his feet get to ${highest.toFixed(1)}, its coping ${coping}; ${airSpins()} spins in the air`);
       }
       expect(bad).toEqual([]);
