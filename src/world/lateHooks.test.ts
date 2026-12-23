@@ -44,7 +44,7 @@ afterAll(() => EDITS.forEach((e, i) => (e.on.on = were[i])));
 /** the level's ground with every edit on but `off` */
 function ground(off?: { on: boolean }): TerrainData {
   for (const e of EDITS) e.on.on = e.on !== off;
-  // (the two guards of the fortress's main gate move no ground, and without the fortress's there is no such gate: the build throws)
+  // (the guards of the fortress's main gate move no ground, and without the fortress's there is no such gate: the build throws)
   const guards = GATEKEEPERS_ON.on;
   if (off === FORTRESS_GROUND_ON) GATEKEEPERS_ON.on = false;
   try { return buildJourney(1).terrain; } finally { GATEKEEPERS_ON.on = guards; }
