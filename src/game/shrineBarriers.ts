@@ -15,7 +15,7 @@
 // THE PLACES are those of a grid of CELL. For an activation zone they are more: the zone's own, much finer, and, where the grid alone
 // finds no short enough way from one of them, places along the edges of every solid between the zone and the shrine too, all in one flood
 // (`shrineZoneProblems`): a corridor hardly wider than he is leads through between the grid's points.
-import type { Level, Solid } from '../core/contract';
+import type { Checkpoint, Level, Solid } from '../core/contract';
 import { CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
@@ -26,6 +26,14 @@ import { fortGroups } from './runSave';
 
 /** No standing place on the far side of a barrier within this of a shrine (m, horizontal). */
 export const BARRIER_CLEAR = 5;
+/** THE ONE EXCEPTION: the Fort shrine behind the sakura maze's toll gate, on this spot and no other (`within` m, in plan). The
+ *  way crosses a strip only 4 m wide there, between the King's wall and the river: off it he would run past the shrine without
+ *  saving (the Mechanics Lead 18f7cc59, the captain 2799295e). Never under `clear`: the reach is 4 m (SHRINE_RADIUS), and any
+ *  nearer he could save through the bars. Without the maze it stands at the bridge head and keeps the whole rule. */
+const BY_THE_TOLL_GATE = { name: 'Fort shrine', x: 29, z: -148.6, within: 0.1, clear: 4.05 } as const;
+/** What a shrine keeps from the far side of a barrier (m). */
+const clearOf = (s: Pick<Checkpoint, 'name' | 'pos'>): number =>
+  s.name === BY_THE_TOLL_GATE.name && Math.hypot(s.pos.x - BY_THE_TOLL_GATE.x, s.pos.z - BY_THE_TOLL_GATE.z) <= BY_THE_TOLL_GATE.within ? BY_THE_TOLL_GATE.clear : BARRIER_CLEAR;
 /** The ground looked at around the shrine (m each way), its grid (m), an easy hop up (m) and across (cells),
  *  and how far out a fall may carry him (cells: 2.5 m). */
 const FLOOD_R = 14, CELL = 0.25, HOP = 1.25, STRIDE = 4, FALL = 10;
@@ -288,8 +296,8 @@ export function farPatches(level: Level, radius = BARRIER_CLEAR): FarPatch[] {
 }
 
 /** One far patch as the level rule reports it. */
-export const farPatchProblem = (p: FarPatch): string =>
-  `shrine ${p.shrineId} '${p.shrine}': the far side of a ${p.kind} (${p.by}) is ${p.dist.toFixed(1)} m away at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}), ${p.dy >= 0 ? '+' : ''}${p.dy.toFixed(1)} m (≥ ${BARRIER_CLEAR})`;
+export const farPatchProblem = (p: FarPatch, clear: number = BARRIER_CLEAR): string =>
+  `shrine ${p.shrineId} '${p.shrine}': the far side of a ${p.kind} (${p.by}) is ${p.dist.toFixed(1)} m away at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}), ${p.dy >= 0 ? '+' : ''}${p.dy.toFixed(1)} m (≥ ${clear})`;
 
 /** Where to look for places in the box `z`, in plan. With `regular` (a zone): every ZONE_FINE and on its very edges. Always, so that no
  *  place between those is missed however narrow, and no way between the grid's points: at the CRITICAL COORDINATES of the solids near it. The
@@ -388,10 +396,12 @@ export function shrineZoneProblems(level: Level): string[] {
   return out;
 }
 
-/** THE LEVEL RULE: no resume shrine within BARRIER_CLEAR m of the far side of a barrier, and no activation zone reaching to
- *  the far side of one (every gate shut). */
+/** THE LEVEL RULE: no resume shrine within BARRIER_CLEAR m of the far side of a barrier (one exception: BY_THE_TOLL_GATE), and
+ *  no activation zone reaching to the far side of one (every gate shut). */
 export function shrineBarrierProblems(level: Level): string[] {
-  return [...farPatches(level).map(farPatchProblem), ...shrineZoneProblems(level)];
+  const clear = new Map(shrinesOf(level).map((s) => [s.id, clearOf(s)]));
+  const near = farPatches(level).flatMap((p) => { const m = clear.get(p.shrineId)!; return m === BARRIER_CLEAR || p.dist < m ? [farPatchProblem(p, m)] : []; });
+  return [...near, ...shrineZoneProblems(level)];
 }
 
 /** m clear of a gate leaf's sweep: a body's radius and a hand. */

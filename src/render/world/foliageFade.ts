@@ -1,7 +1,8 @@
-import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type BufferGeometry, type Material, type Matrix4, type Object3D, type PerspectiveCamera } from 'three';
+import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type BufferGeometry, type Material, type Matrix4, type Object3D, type PerspectiveCamera, type Sphere } from 'three';
 import type { CharacterView } from '../../core/contract';
 import { caneFlex } from './bamboo';
 import { guardRadius } from './looseCover';
+import type { Stem } from './stems';
 import { forestReach, Range } from './range';
 
 // Metres from the camera, not from the player or the centre of a tile.
@@ -25,8 +26,28 @@ const screenDoor = `
 export const treeSight = screenDoor + `
   uniform vec4 groveChest;
   uniform float groveFringe;
+  #if defined(INK_SAKURA) || (defined(INK_TREE_DOOR) && defined(WELDED))
+    uniform vec4 cherryScreen;
+  #endif
   float treeCoverage(vec3 ray) {
     float d2=dot(ray,ray);
+    #if defined(INK_SAKURA) || (defined(INK_TREE_DOOR) && defined(WELDED))
+      // The palisade pushes the camera into the cherry screen. On rays
+      // towards the hidden disk stop the opening at the runner, not 2 m
+      // beyond the lens. Keep the usual cut elsewhere, including shrubs.
+      if(d2<4. && cherryScreen.w>0. && vGroveBand.y>0.) {
+        float t=max(1.,dot(ray.xz,cherryScreen.xy)/max(.00001,dot(ray.xz,ray.xz)));
+        float mask=clamp(cherryScreen.z-length(t*ray.xz-cherryScreen.xy),0.,1.);
+        if(mask>0.) {
+          vec3 target=groveChest.xyz-cameraPosition;
+          float side=length(target.xz);
+          float left=min(dot(target-ray,target)/max(.001,length(target)),
+            side-dot(ray.xz,target.xz)/max(.001,side));
+          float lens=1.-smoothstep(.72,1.35,sqrt(d2));
+          return mask*cherryScreen.w*(1.-lens*smoothstep(0.,.32,left));
+        }
+      }
+    #endif
     if(d2<4.) return 0.;
     vec3 target=groveChest.xyz-cameraPosition;
     float reach2=dot(target,target);
@@ -96,6 +117,11 @@ const screens=64, openings=32, lensFirst=[true,false] as const;
 export class CaneScreens {
   readonly count={value:0};
   private readonly rigs=Array.from({length:screens},()=>new Vector4());
+  protects(x:number,z:number,radius:number,bottom:number,top:number) {
+    if(this.count.value<0) return true;
+    for(let i=0;i<this.count.value;i++) if(screensRig(this.rigs[i],x,z,radius,bottom,top)) return true;
+    return false;
+  }
   private readonly canes=new Range<{shaft:Matrix4; crown?:Matrix4; snow:boolean}>(20);
   private sprays?:BufferGeometry;
   private flags=new Uint8Array(0);
@@ -276,20 +302,107 @@ const caneSight = `
     return 1.;
   }`;
 
+// Only the low maze cherries have a single graft. Match its actual matrix
+// and the separate bark matrix after each draw has compacted its own slots.
+const cherrySlots=16;
+class CherryScreens {
+  readonly count={value:0};
+  readonly roots={value:Array.from({length:cherrySlots},()=>new Vector4())};
+  readonly forks={value:Array.from({length:cherrySlots},()=>new Vector4())};
+  private readonly trees=new Range<{stem:Stem; graft:Matrix4}>(20);
+  plant(stem:Stem,graft:Matrix4) {
+    const m=stem.transform.elements;
+    this.trees.add({stem,graft},m[12],m[14]);
+  }
+  private readonly secret=new Vector4();
+  update(eye:Vector3,chest:Vector4,guards:CaneScreens,clearing?:Sphere) {
+    this.count.value=0;
+    const trees=this.trees;
+    if(!trees.nearby.length || guards.count.value<0) return;
+    const dx=chest.x-eye.x,dy=chest.y-eye.y,dz=chest.z-eye.z;
+    const d2=dx*dx+dz*dz, side=Math.sqrt(d2);
+    if(side<.001) return;
+    let screen=1;
+    if(clearing) {
+      const c=clearing.center;
+      this.secret.set(c.x-eye.x,c.y-eye.y,c.z-eye.z,clearing.radius);
+      // Preserve cover within bow range of the entire disk. A distant
+      // clearing entering the frustum must not snap a foreground tree shut.
+      screen=MathUtils.smoothstep(Math.hypot(c.x-chest.x,c.z-chest.z)-clearing.radius,40,45);
+    }
+    trees.pick(eye);
+    for(let i=0;i<trees.count;i++) {
+      const {stem,graft}=trees.nearby[i],m=stem.transform.elements,g=graft.elements;
+      const x=m[12]-eye.x,z=m[14]-eye.z,t=(x*dx+z*dz)/d2;
+      // Fade across the chase segment, never simply by proximity to a fork.
+      // The feather crosses the lens but stops at the runner's ground plane.
+      if(t*side< -1 || t>=1) continue;
+      const y=t*dy+eye.y, above=Math.max(0,y-stem.top,m[13]-y);
+      const radius=(stem.box.max.x-stem.box.min.x)*.5;
+      const edge=Math.sqrt((x-t*dx)**2+(z-t*dz)**2+above*above)-radius;
+      let cut=(1-MathUtils.smoothstep(edge,.74,1.34))*MathUtils.smoothstep(t*side,-1,0)*MathUtils.smoothstep((1-t)*side,0,.45);
+      if(!cut) continue;
+      const {center:c,radius:r}=stem.bounds;
+      // Keep the entire tree when even its outer petals could screen the find.
+      if(screen<1 && screensRig(this.secret,c.x-eye.x,c.z-eye.z,r,c.y-eye.y-r,c.y-eye.y+r)) cut*=screen;
+      if(!cut) continue;
+      if(guards.count.value) {
+        // Never widen the existing player hole across a waiting rig. Keep
+        // the full bend and fork inside the veto, not just the solid column.
+        const reach=stem.elbow.length()+radius*1.6;
+        if(guards.protects(x,z,reach,m[13]-eye.y,stem.top-eye.y)) continue;
+        if(guards.protects(c.x-eye.x,c.z-eye.z,r,c.y-eye.y-r,c.y-eye.y+r)) {
+          // The former crown fade already exposed this much, but no more.
+          const span=Math.hypot(g[0],g[2]);
+          const range=Math.hypot(x+stem.elbow.x,stem.top-.08-eye.y,z+stem.elbow.z);
+          cut=Math.min(cut,1-MathUtils.smoothstep(range,.26*span,.37*span));
+        }
+      }
+      if(!cut) continue;
+      const k=this.count.value++;
+      this.roots.value[k].set(m[12],m[13],m[14],1-cut);
+      this.forks.value[k].set(g[12],g[13],g[14],1-cut);
+      if(this.count.value===cherrySlots) break;
+    }
+  }
+}
+
+const cherrySight=`
+  uniform int cherryCount;
+  uniform vec4 openCherry[${cherrySlots}];
+  float cherryCoverage(vec3 root) {
+    vec2 d=root.xz-cameraPosition.xz;
+    if(dot(d,d)<24.*24.) for(int i=0;i<cherryCount;i++) {
+      if(all(equal(root,openCherry[i].xyz))) return openCherry[i].w;
+    }
+    return 1.;
+  }`;
+
 /** Attach once at build time. No instance uploads for the fade.
  * Detail uses the stand's 3D radius; the outer forest uses the CPU's XZ cylinder.
  * Survey cameras keep the full forest, but still transition to silhouette cards. */
 export class FoliageFade {
   readonly survey = { value: false };
   readonly screens = new CaneScreens();
+  readonly cherries = new CherryScreens();
   readonly chest = { value: new Vector4(0,0,0,0) };
   readonly fringe = { value: 0 };
-  updateFringe(eye:Vector3,actors:readonly CharacterView[]) {
+  readonly cherryScreen = { value: new Vector4(0,0,0,0) };
+  updateFringe(eye:Vector3,actors:readonly CharacterView[],clearing?:Sphere) {
     // Bound the optional opening by the nearest ray touching a waiting rig,
     // including scarf and weapon. A sentry behind the lens needn't narrow it.
     const p=this.chest.value, dx=p.x-eye.x,dy=p.y-eye.y,dz=p.z-eye.z;
     const reach=Math.hypot(dx,dy,dz);
+    // The stone's clearing is screened even after its guard leaves. Its
+    // bounding sphere includes one extra metre around the authored disk.
     let edge=1;
+    if(clearing) {
+      const d=Math.hypot(p.x-clearing.center.x,p.z-clearing.center.z)-clearing.radius;
+      // Match CherryScreens at bow range; a distant disk must not close
+      // the foreground all the way down the valley.
+      edge=1-MathUtils.smoothstep(d,-1.7,-1)+MathUtils.smoothstep(d,40,45);
+      this.cherryScreen.value.set(clearing.center.x-eye.x,clearing.center.z-eye.z,clearing.radius,1-edge);
+    } else this.cherryScreen.value.w=0;
     for(let i=0;edge && i<actors.length;i++) {
       const a=actors[i];
       if(a.kind==='player' || a.hp<=0 || a.presence===0 || a.awareness==='alert') continue;
@@ -331,7 +444,15 @@ export class FoliageFade {
       shader.uniforms.groveFar = { value: far };
       shader.uniforms.groveSurvey = this.survey;
       if (depth) shader.uniforms.brushEye = this.brushEye;
+      const tree=material.defines?.INK_TREE_DOOR;
+      const cherry=tree && (material.defines?.WELDED || material.defines?.INK_SAKURA);
+      if(cherry) {
+        shader.uniforms.cherryScreen=this.cherryScreen;
+        shader.uniforms.cherryCount=this.cherries.count;
+        shader.uniforms.openCherry=material.defines?.WELDED ? this.cherries.roots : this.cherries.forks;
+      }
       shader.vertexShader = `
+        ${cherry ? cherrySight : ''}
         #ifdef INK_BRUSH_LOD
           attribute vec4 brushDetail;
           ${depth ? 'uniform vec3 brushEye;' : ''}
@@ -354,6 +475,17 @@ export class FoliageFade {
               // (trunks/canes, as in pigment.ts) belong to the forest.
               if (abs(color.a*255.-6.5) < 1.) vGroveBand.x = outerBand;
             #endif
+            ${cherry ? `
+              // Preserve the player opening even if a guard vetoes a wider cut.
+              #ifdef INK_SAKURA
+                if(cherryCount>0) vGroveBand.x=min(vGroveBand.x,cherryCoverage(instanceMatrix[3].xyz));
+              #elif defined(USE_COLOR_ALPHA) && defined(USE_INSTANCING_COLOR)
+                // Welded trunks never use horizon cards; the spare band
+                // marks cherry bark so nearby pines keep the full lens cut.
+                vGroveBand.y=instanceColor.r==2. ? 1. : 0.;
+                if(cherryCount>0 && vGroveBand.y>0. && abs(color.a*255.-6.)<.5)
+                  vGroveBand.x=min(vGroveBand.x,cherryCoverage(instanceMatrix[3].xyz));
+              #endif` : ''}
           #endif`);
       if(brush) {
         // Only the base casts. Keep that full frond in shadow while colour
@@ -367,7 +499,6 @@ export class FoliageFade {
         // still needs the sight opening. Never cut its shadow or fold twice.
         if(depth || !material.defines?.INK_TREE_DOOR) return;
       }
-      const tree=material.defines?.INK_TREE_DOOR;
       if(tree) {
         shader.uniforms.groveChest=this.chest;
         shader.uniforms.groveFringe=this.fringe;

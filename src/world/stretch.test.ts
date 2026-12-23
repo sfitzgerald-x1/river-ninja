@@ -395,8 +395,8 @@ const SEEDS12 = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const SEEDS3 = longForm() ? [1, 2, 3] : [1];
 /** every field of `Level`, classified: a key not listed here FAILS the invariant (a field added later is never forgotten) */
 const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far' | 'post'> = {
-  name: 'same', preview: 'same', backdrop: 'same', retiredShrines: 'same',
-  solids: 'records', zones: 'records', decor: 'records', checkpoints: 'records', forts: 'records', falls: 'records', sections: 'records', routes: 'records', pickups: 'records', finds: 'records', hunts: 'records',
+  name: 'same', preview: 'same', backdrop: 'same', retiredShrines: 'same', // (the last: numbers only, no place)
+  solids: 'records', zones: 'records', decor: 'records', checkpoints: 'records', forts: 'records', falls: 'records', sections: 'records', routes: 'records', pickups: 'records', finds: 'records', hunts: 'records', growths: 'records', barredGates: 'records',
   // (the heart battles: their ground's boxes and the well move with their block, as whole records. The den's job runs without the stretch too, so main's
   // level has it as well, and it is no 'post')
   battles: 'records',
@@ -404,7 +404,7 @@ const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'ri
   // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)
   terrain: 'ground', farTerrain: 'far',
   // (the palace's own, authored in stretched coordinates by its post-stretch job: main's level has none to compare)
-  drawn: 'post', barredGates: 'post',
+  drawn: 'post',
 };
 const isDirKey = (k: string) => /dir|normal|facing|forward|heading/i.test(k);
 /** a deep copy with every point's z and every box's z moved by `d` (directions never move) */
@@ -500,6 +500,8 @@ describe("the stretch's one rule: every field of the level classified; every rec
           const oldKeys = new Set(As.map((x, i) => x.id ?? `#${i}`));
           Bs.forEach((r, i) => {
             const id = r.id ?? `#${i}`;
+            // (barred gates: the sakura maze's stands before the stretch and moves like any record; the palace's are authored after it, in stretched coordinates, so they are new, and only beyond the first cut)
+            if (k === 'barredGates' && !oldKeys.has(id) && (r as unknown as NonNullable<Level['barredGates']>[number]).bar.every((b) => b.min.z > cuts[0].z)) return;
             if (!oldKeys.has(id) && !addedIds.has(r.id as number) && !re.has(`${kind}:${id}`)) note(`${k} ${id}: new, and no job names it`);
           });
         } else if (cls === 'spawns') {
