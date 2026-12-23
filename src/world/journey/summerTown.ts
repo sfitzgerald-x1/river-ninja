@@ -162,6 +162,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     // (a gateway's side ends flush at its opening, not half a wall's thickness into it)
     const b1 = key === 'river-corner' ? S.main.z1 : key === 'exit-north' ? S.exit.z1 : b;
     const d1 = key === 'river-1' ? S.main.z0 : d;
+    // (EACH PIECE OF THE WALL IS ONE SOLID THAT SHEDS HIM, and must stay so: he cannot run on its side, kick off it or grab it. A plain wall with a coping of
+    // its own would give him about 2 m more. Measured so, with a bandit beside him on the bridge: 4.52 m under the top, the bar is 3.5: the Movement Audit, 2026-12-23)
     slide(box3(a, low(a, b1, c, d1) - S.foot, b1, c, top, d1), 'stone', 'town-wall', `town-${key}`);
     clearRound(a, b1, c, d1);
   }
