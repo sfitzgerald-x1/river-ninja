@@ -429,6 +429,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     runLive = true;
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
+    else if (store.refused) readerNotice('unsupported'); // (his "Continue" could not be stored: a full storage)
     hideBootVeil();
     menu.startCount(); // the live count joins once the game is running, never during the load
   }
