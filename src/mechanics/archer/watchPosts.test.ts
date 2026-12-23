@@ -77,21 +77,29 @@ for (const who of ['upper', 'lower'] as const)
       expect(seen).toBeGreaterThan(0);
     });
 
-    it('no draw at a player on the first flight of the stair', { timeout: 600_000 }, () => {
-      const treads = watchTreads();
-      const lowTop = WATCH.floor.low;
-      const drawn: string[] = [];
-      for (const t of treads.filter((q) => q.top < lowTop)) {
-        const [x, z] = watchAt(t.a, 5.8);
-        const base = rig(far);
-        const at = { x, y: base.ph.groundHeight(x, z, base.meadow + t.top + 0.3).y, z };
-        const { w } = rig(at);
-        w.run(0.1);
-        w.alertAll();
-        w.run(4, w.input(), () => { Object.assign(w.player.pos, at); });
-        if (w.events('enemyTelegraph', (p) => p.enemyId === 9001 && p.kind === 'shoot').length) drawn.push(`${t.a.toFixed(0)}° at ${t.top.toFixed(1)} m`);
+    // THE FIRST FLIGHT (the lead): the tower's stone hides it from the upper archer altogether, and from the lower one up to the 16th of its 25
+    // treads (the pier beside him, his post). Wider than that, and he shoots down a stair on which nobody can step aside
+    const SEES_FROM = who === 'upper' ? Infinity : 17;
+    it(`the first flight of the stair: ${who === 'upper' ? 'no draw at a player anywhere on it' : `a draw only at a player on treads ${SEES_FROM} to ${WATCH.stair.one.n}`}`, { timeout: 900_000 }, () => {
+      const drawn: number[] = [];
+      const first = watchTreads().slice(0, WATCH.stair.one.n);
+      for (const [i, t] of first.entries()) {
+        // (near its inner and its outer edge, and in the middle)
+        for (const r of [5.3, 5.8, 6.4]) {
+          const [x, z] = watchAt(t.a, r);
+          const base = rig(far);
+          const at = { x, y: base.ph.groundHeight(x, z, base.meadow + t.top + 0.3).y, z };
+          const { w } = rig(at);
+          w.run(0.1);
+          w.alertAll();
+          w.run(4, w.input(), () => { Object.assign(w.player.pos, at); });
+          if (!w.events('enemyTelegraph', (p) => p.enemyId === 9001 && p.kind === 'shoot').length) continue;
+          drawn.push(i + 1);
+          break;
+        }
       }
-      console.log(`[watch-posts] ${who}: treads of the first flight it draws at: ${drawn.length ? drawn.join(', ') : 'none'} (of ${treads.filter((q) => q.top < lowTop).length})`);
-      expect(drawn).toEqual([]);
+      console.log(`[watch-posts] ${who}: treads of the first flight it draws at: ${drawn.length ? drawn.join(', ') : 'none'} (of ${first.length}, counted from the ground)`);
+      expect(drawn.filter((n) => n < SEES_FROM), 'a tread the stone should hide').toEqual([]);
+      if (who === 'lower') expect(drawn.length, 'he does see the last ones').toBeGreaterThan(0);
     });
   });
