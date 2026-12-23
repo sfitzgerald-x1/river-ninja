@@ -63,7 +63,7 @@ function net(seed, make): string[] {
   }
   return lines;
 }
-function water(seed, make): string[] {
+function water(seed, make, walkAway = false): string[] {
   const lines = [], say = (s) => { lines.push(...s.split('\n').filter(Boolean)); };
   {
     let s = 77 + seed; const rnd = () => ((s = (s * 48271) % 2147483647) / 2147483647);
@@ -84,7 +84,9 @@ function water(seed, make): string[] {
       for (let k = 0; k < 260 && !got; k++) { const pr: Action[] = []; if (k === jump || k === jump + second) pr.push('jump'); if (k === step) pr.push('ability3'); at = { ...p.pos }; sim.step(inp({ yaw: aim, down: ['forward', ...(sprint ? ['sprint'] as Action[] : []), ...(jump >= 0 && p.vel.y > 0 ? ['jump'] as Action[] : [])], pressed: pr }), FIXED_DT); if (p.hazardReturns > n0) got = true; if (!p.alive()) break; }
       if (!got) { none++; continue; }
       const f = (v: { x: number; y: number; z: number }) => [v.x, v.y, v.z].map((n) => n.toFixed(2)).join(' ');
-      out.push(`seed ${seed} ${z.kind} ${zi} try ${i} from ${f(from)} fell ${f(at)} | ${f(p.pos)}`);
+      const back = { ...p.pos }; let away = 0;
+      if (walkAway) for (let q = 0; q < 8 && away < 1; q++) { const y0 = (q * Math.PI) / 4; for (let k = 0; k < 40; k++) sim.step(inp({ yaw: y0, down: ['forward'] }), FIXED_DT); away = Math.max(away, Math.hypot(p.pos.x - back.x, p.pos.z - back.z)); }
+      out.push(`seed ${seed} ${z.kind} ${zi} try ${i} from ${f(from)} fell ${f(at)} | ${f(back)}${walkAway ? ` walked ${away.toFixed(2)}` : ''}`);
     }
     say(out.join('\n') + `\nseed ${seed}: ${tries} tries at ${haz.length} waters and pits, ${out.length} returns, ${none} without one\n`);
   }
@@ -153,22 +155,25 @@ export function compareWater(seed: number): void {
   for (const k of dif.slice(0, 100)) say(`WATER DIFFERENT || main ${ma.get(k) ?? 'none'} || third net ${mb.get(k) ?? 'none'}`);
   expect(ma.size, 'returns on main').toBeGreaterThan(50);
 }
-/** MAIN BY ITSELF (the captain and the Lead, 11:02): every return from water and pits by main's player: does it land behind something shut? */
-export function mainWater(seed: number): void {
-  const l = water(seed, VERSIONS.main), J = judge(seed), say = (s: string) => console.log(`MAINWATER seed ${seed} ${s}`);
+/** MAIN (or the return fix) BY ITSELF: every return from water and pits: behind something shut? farther than a death? standing free, and can he walk away? */
+export function mainWater(seed: number, who: 'main' | 'fix' = 'main'): void {
+  const l = water(seed, who === 'main' ? VERSIONS.main : VERSIONS.third, true), J = judge(seed), say = (s: string) => console.log(`${who === 'main' ? 'MAINWATER' : 'FIXWATER'} seed ${seed} ${s}`);
   const vec = (q: string) => { const [x, y, z] = q.trim().split(' ').map(Number); return { x, y, z }; };
-  const n: Record<string, number> = { all: 0, shut: 0, cost: 0, stand: 0 }, by: Record<string, number> = {};
+  const n: Record<string, number> = { all: 0, shut: 0, new: 0, cost: 0, stand: 0, held: 0, down: 0 };
   for (const x of l) {
     if (!x.includes(' fell ')) continue;
     const [p0, p1] = x.split(' fell '), [from, to] = p1.split(' | '), start = vec(p0.split(' from ')[1]), r = J.ask({ from: vec(from), to: vec(to), start });
     n.all++;
-    const zone = p0.split(' try ')[0].replace(`seed ${seed} `, '');
-    by[zone] = (by[zone] ?? 0) + 1;
-    // (behind something shut that he was not behind where he BEGAN either: he stood there with the gates as they are)
-    const had = new Set(J.K.inside(start));
-    for (const k of ['shut', 'cost', 'stand'] as const) if (r[k].length) { n[k]++; say(`${k}: ${x} -> ${r[k].join(', ')}${k === 'shut' ? ` | not there at the start either: ${r[k].filter((i) => !had.has(i)).join(', ') || 'he began there'}` : ''}`); }
+    const had = J.K.inside(start), fresh = r.shut.filter((i) => !had.includes(i)), moved = Number(to.split(' walked ')[1]), T = vec(to);
+    if (r.shut.length) n.shut++;
+    if (fresh.length) { n.new++; say(`new: ${x} -> ${fresh.join(', ')}`); }
+    if (r.cost.length) n.cost++;
+    if (r.stand.length) n.stand++;
+    if (moved < 1) { n.held++; say(`held: ${x}`); }
+    if (T.y < start.y - 3 && Math.hypot(T.x - start.x, T.z - start.z) < 20) { n.down++; say(`down: ${x} | ${(start.y - T.y).toFixed(1)} m under where he began`); }
+    say(`all: ${x}`);
   }
-  say(`${l.at(-1)} | ${n.all} landings asked: ${n.shut} behind something shut, ${n.cost} farther than a death and over 20 m, ${n.stand} not standing free or over 1 m higher | by water: ${JSON.stringify(by)}`);
+  say(`${l.at(-1)} | ${n.all} landings: ${n.shut} in a locked space he did not fall from, ${n.new} of them in one he did not BEGIN in; ${n.cost} farther than a death and over 20 m; ${n.stand} not standing free or over 1 m higher by the strict measure; ${n.held} cannot walk 1 m away; ${n.down} over 3 m under where he began`);
   expect(J.K.inside({ x: 61.1, y: 70.5, z: 789 }).length, 'control: the wall walk behind gate 1 is known').toBeGreaterThan(0);
   expect(n.all).toBeGreaterThan(50);
 }
