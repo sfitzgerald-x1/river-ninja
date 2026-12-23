@@ -7,6 +7,7 @@
 import type { Level } from '../../core/contract';
 import { box3, yawOf, type Box3 } from '../../core/math';
 import { keepersOn, SUMMER_KEEPERS, SUMMER_WOOD_ON, townRoster, townShrine } from './summerFights';
+import { campAlarm } from './summerAlarm';
 import { SUMMER_TOWN } from './summerTown';
 import type { LegStructures } from './types';
 
@@ -109,6 +110,7 @@ export function townRoad(level: Level, leg2?: LegStructures): void {
     return g;
   };
   townRoster(level, h);
+  campAlarm(level); // (before the leg's records are copied)
   if (keepersOn()) {
     gateBar(level);
     noPerches(level);
