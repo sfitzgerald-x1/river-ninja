@@ -47,7 +47,11 @@ const chaseOff = () => void ((W.chase as { on: boolean }).on = false);
 /** After how many s of looking away he may draw unseen (view.unseen); Infinity: never. Back to its own value after every test. */
 const UNSEEN: number = W.view.unseen;
 const setUnseen = (s: number) => void ((W.view as { unseen: number }).unseen = s);
+/** The cure for cover kept between them (W.trunk). Back to its own values after every test. */
+const TRUNK = { ...W.trunk };
+const setTrunk = (o: Partial<{ after: number; clear: number }>) => void Object.assign(W.trunk, o);
 afterEach(() => {
+  setTrunk(TRUNK);
   (W.chase as { on: boolean }).on = true;
   setUnseen(UNSEEN);
 });
@@ -1920,6 +1924,7 @@ describe('the basics', () => {
           const s = cheat(`heavy, ${name} after ${at} s`, { ...o, heavy: true, at });
           expect.soft(s.won, `${at} s: fights won`).toBeLessThanOrEqual(open.won);
           expect.soft(s.unhurt, `${at} s: won unhurt`).toBe(0);
+          if ('trunk' in o) expect.soft(s.won, `${at} s, a trunk: fights won`).toBe(0);
           expect.soft(s.begun, 'the recipe was played').toBeGreaterThan(0);
         }
       }, 240_000);
@@ -2785,10 +2790,13 @@ describe('the basics', () => {
         expect.soft(marks, 'on guard and hidden he does draw, with the mark').toBeGreaterThan(0);
       }
     }, 120_000);
-    it('A TRUNK KEPT BETWEEN THEM, heavy ones at him within 2.6 m, 20 fights of 60 s: no step with nothing to see (KNOWN, older than the mark: long stretches in which they land and he begins no attack)', () => {
-      // (his health is made whole on every step, so that each fight lasts its minute)
-      const sum = { strikes: 0, begun: 0, hits: 0, bad: 0 };
-      let longest = 0;
+    /** A TRUNK KEPT BETWEEN THEM: 20 fights of 60 s. The player stays behind a thin trunk as the ronin sees it and strikes heavy within 2.6 m.
+     *  Both are kept whole, so that each fight lasts its minute; `won` counts those in which the ronin would have lost all his health before
+     *  the player four hearts. `longest` = s without an attack begun while a blow of the player's has landed within the last 5 s. */
+    const kept = (name: string, clear: number) => {
+      setTrunk({ clear });
+      const sum = { longest: 0, over: 0, strikes: 0, begun: 0, hits: 0, bad: [] as string[], stray: 0, won: 0, lost: 0 };
+      const each: number[] = [];
       for (let n = 0; n < 20; n++) {
         const w = mk([ronin(100 + n * 7, P(0, 7))], P(0.9, -1.2), flatLevel([solid(box3(-0.3, 0, -0.3, 0.3, 6, 0.3))]), false);
         manyHearts(w);
@@ -2798,7 +2806,12 @@ describe('the basics', () => {
         const eyes = watcher(w, r);
         let was = act(r);
         let quiet = 0; // s since he last began an attack
-        let hit = false; // a blow of the player's has landed since then
+        let sinceHit = Infinity; // s since a blow of the player's last landed on him
+        let longest = 0;
+        let dealt = 0;
+        let settled = false;
+        let hp = w.player.hp();
+        let lost = 0; // hearts, added up (they grow back)
         let seen = w.log.length;
         for (let k = 0; k < 3600; k++) {
           r.health.hp = r.health.max;
@@ -2806,7 +2819,6 @@ describe('the basics', () => {
           const yaw = yawToward(p, r.pos);
           w.setCamera(yaw);
           const i = w.input([], k % 14 === 0 && gapOf(w, r) <= 2.6 ? ['heavy'] : []);
-          // behind the trunk as the ronin sees it
           const a = yawToward(r.pos, P(0, 0));
           const x = Math.sin(a) * 1.1 - p.x;
           const z = Math.cos(a) * 1.1 - p.z;
@@ -2816,29 +2828,98 @@ describe('the basics', () => {
           eye.see(i);
           w.step(i);
           eyes.step(i);
+          dealt += r.health.max - r.hp();
+          lost += Math.max(0, hp - w.player.hp());
+          hp = w.player.hp();
+          if (!settled && (dealt >= r.health.max || lost >= 4)) {
+            settled = true;
+            if (lost < 4) sum.won++;
+          }
           const now = act(r);
           if (now !== was && (now === 'lunge' || now === 'cut')) sum.strikes++;
           quiet += 1 / 60;
+          sinceHit += 1 / 60;
           if (now !== was && now.endsWith('Tell')) {
             sum.begun++;
             quiet = 0;
-            hit = false;
           }
           for (const e of w.log.slice(seen)) {
             if (e.type !== 'hit' || e.p.targetId !== r.id || e.p.attackerId !== w.player.id) continue;
             sum.hits++;
-            hit = true;
+            sinceHit = 0;
           }
           seen = w.log.length;
-          if (hit) longest = Math.max(longest, quiet);
+          if (sinceHit <= 5 + 1e-9) longest = Math.max(longest, quiet);
           was = now;
         }
-        sum.bad += eyes.bad.length + eyes.stray;
+        each.push(longest);
+        sum.lost += lost;
+        sum.bad.push(...eyes.bad.map((b) => `fight ${n}, ${b}`));
+        sum.stray += eyes.stray;
       }
-      console.log(`A TRUNK KEPT BETWEEN THEM: ${(sum.strikes / 20).toFixed(1)} strikes a minute of ${(sum.begun / 20).toFixed(1)} begun, ${(sum.hits / 20).toFixed(1)} blows of the player's landed; ${longest.toFixed(1)} s at most without an attack of his while they did; ${sum.bad} steps with nothing to see, or with the mark for nothing`);
-      expect.soft(sum.hits, 'the trick was played').toBeGreaterThan(20);
-      // (`longest` is to come under 10 s in a change of its own: 53.9 s before the mark, 56.1 s with it)
-      expect.soft(sum.bad, 'steps with nothing to see, or with the mark for nothing').toBe(0);
+      sum.longest = Math.max(...each);
+      sum.over = each.filter((s) => s >= 10).length;
+      console.log(`A TRUNK KEPT BETWEEN THEM, ${name}: ${sum.longest.toFixed(1)} s at most without an attack while blows land (within 5 s), 10 s or more in ${sum.over} of 20 fights; player wins ${sum.won} of 20, ${(sum.lost / 20).toFixed(1)} hearts lost a minute, ${(sum.hits / 20).toFixed(1)} blows landed; ${(sum.strikes / 20).toFixed(1)} strikes of ${(sum.begun / 20).toFixed(1)} begun; ${sum.bad.length} steps with nothing to see, ${sum.stray} stray`);
+      return sum;
+    };
+    it('A TRUNK KEPT BETWEEN THEM, heavy ones at him within 2.6 m, 20 fights of 60 s: never 10 s without an attack while blows land, 0 player wins, and no step with nothing to see', () => {
+      // (fails without trunk.clear: the control below)
+      const s = kept('with trunk.clear', TRUNK.clear);
+      expect.soft(s.hits, 'the trick was played').toBeGreaterThan(20);
+      expect.soft(s.won, 'player wins').toBe(0);
+      expect.soft(s.longest, 's without an attack while blows land').toBeLessThan(10);
+      expect.soft(s.bad, 'steps with nothing to see').toEqual([]);
+      expect.soft(s.stray, 'steps with the mark for nothing').toBe(0);
+    }, 240_000);
+    it('A TRUNK KEPT BETWEEN THEM, a control with the cure off: 10 s and more without an attack, and the player wins', () => {
+      const s = kept('cure off', 0);
+      expect(s.longest).toBeGreaterThanOrEqual(10);
+      expect(s.won).toBeGreaterThan(0);
+    }, 240_000);
+    it('A PLAYER WHO USES NO COVER notices nothing of the cure: six kinds of player, the same duel step for step with it on and off', () => {
+      // (`after` 0: it may start with the first blow that lands, which is stricter than the game. Fails if it asks for less than something solid)
+      type Move = { x: number; y: number; press?: 'attack' | 'heavy' | 'throw'; turn?: number };
+      const KINDS: Record<string, (k: number, d: number) => Move> = {
+        'light blows, in and out': (k) => ({ x: 0, y: k % 90 < 15 ? 1 : 0, press: k % 40 === 1 ? 'attack' : undefined }),
+        'heavy ones, always at him': (k, d) => ({ x: 0, y: d > 1.8 ? 1 : 0, press: k % 14 === 0 && d <= 2.6 ? 'heavy' : undefined }),
+        'circles him and strikes': (k, d) => ({ x: 0.7, y: d > 2.2 ? 0.7 : 0, press: k % 45 === 0 ? 'heavy' : undefined }),
+        'backs away and strikes': (k, d) => ({ x: 0, y: -0.45, press: k % 14 === 0 && d <= 2.6 ? 'heavy' : undefined }),
+        'shurikens from afar': (k, d) => ({ x: k % 240 < 120 ? 0.7 : -0.7, y: d < 6 ? -0.7 : 0, press: k % 50 === 0 ? 'throw' : undefined }),
+        'heavy ones, half looking past him': (k, d) => ({ x: 0, y: d > 1.8 ? 1 : 0, press: k % 14 === 0 && d <= 2.6 ? 'heavy' : undefined, turn: 0.75 * Math.sin(k / 40) }),
+      };
+      let ready = 0; // steps on which the cure might have begun but for the cover
+      for (const [kind, plays] of Object.entries(KINDS)) {
+        const run = (on: boolean) => {
+          setTrunk(on ? { after: 0, clear: TRUNK.clear || 3.5 } : { after: 0, clear: 0 });
+          const out: string[] = [];
+          let begun = 0;
+          for (const id of [50, 57, 64]) {
+            const w = mk([ronin(id, P(0, 6))], P(0, 0), undefined, false);
+            manyHearts(w);
+            const r = w.r[0];
+            const his = r as unknown as { stalled: (c: unknown, at: Vec3) => boolean };
+            const eye = new GameEye(w.sim.physics, w.player, 0);
+            w.alertAll();
+            for (let k = 1; k <= 1500; k++) {
+              r.health.hp = r.health.max;
+              const q = plays(k, gapOf(w, r));
+              w.setCamera(yawToward(w.player.pos, r.pos) + (q.turn ?? 0));
+              const i = w.input([], q.press ? [q.press] : []);
+              i.move = { x: q.x, y: q.y };
+              w.step(eye.see(i));
+              if (on && his.stalled(w.ctx(), w.player.pos)) ready++;
+              out.push(`${r.pos.x} ${r.pos.z} ${r.yaw} ${act(r)} ${r.guard()} ${r.hp()} ${w.player.pos.x} ${w.player.pos.z} ${w.player.hp()}`);
+            }
+            begun += r.stats.draws + r.stats.cuts + r.stats.throws;
+          }
+          return { out, begun };
+        };
+        const on = run(true);
+        const off = run(false);
+        expect.soft(on.begun, `${kind}: they did fight`).toBeGreaterThan(3);
+        expect.soft(on.out.findIndex((x, k) => x !== off.out[k]), `${kind}: the first step that differs`).toBe(-1);
+      }
+      expect.soft(ready, 'steps on which a blow had landed and he had begun nothing since').toBeGreaterThan(100);
     }, 240_000);
     it('begins no draw unseen while a 4th other enemy is alert (his arrow is not certain); with three he does', () => {
       for (const others of [3, 4]) {
