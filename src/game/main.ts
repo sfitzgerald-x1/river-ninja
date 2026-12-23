@@ -634,6 +634,14 @@ function resumeAfterDeath(si: SimContext['input']): void {
   saveDue = true;
 }
 
+/** Five seconds in stone and his net found no place: back as a death puts him back, but unhurt and with no death counted. */
+function freeFromStone(si: SimContext['input']): void {
+  const hp = player.hp();
+  comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+  player.keepHearts?.(hp); // (the way back fills them: he gains none by it)
+  toast(shrineTracker.last !== null ? 'Freed. Back at the shrine.' : 'Freed. Back at the start.');
+}
+
 // dev / ?debug only: drive a death and read the save from a headless check (window.__rnRun.kill() / .save())
 if (DEBUG_UI)
   (window as unknown as { __rnRun?: unknown }).__rnRun = {
@@ -822,6 +830,7 @@ const loop = new Loop({
     stepSavedNote(FIXED_DT);
     // (a boss who fell in this very step: the gates' step and the save point come before the world goes back)
     if (run.takeResume()) comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+    else if (!runEnded && player.stuckInStone) freeFromStone(si);
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands

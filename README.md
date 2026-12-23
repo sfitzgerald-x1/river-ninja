@@ -52,9 +52,10 @@ them. Both commands need Node 22.18 or newer.
   Part of a path works too. Without `paths` it runs the whole suite (add `-f shards=8`), which is rarely needed.
 
 A new test file is fast unless a reviewed row in `scripts/slow-tests.tsv` says otherwise. A fast file over **30 s**
-(import, setup, tests and hooks) is named in the GitHub log and job summary. This fails pull request CI only over **60 s**,
-allowing for runner variation. On pushes to `main`, timings only warn; test failures still fail CI. Follow up on every
-file over the target: make it faster or add a slow-roster row. The default per-test timeout is **120 s** on GitHub Actions
+(import, setup, tests and hooks) is named in the GitHub log and job summary, with an explicit warning over **60 s**.
+Timing warnings never fail CI; test failures still do. The *Slow proof report* ranks the 30 slowest files in the
+nightly default roster by measured time. Follow up on files over the target: make them faster or add a slow-roster row.
+The default per-test timeout is **120 s** on GitHub Actions
 and **30 s** locally; explicit test timeouts still apply. The roster has four tab-separated columns plus an optional mechanic label (required for critical rows):
 
 ```

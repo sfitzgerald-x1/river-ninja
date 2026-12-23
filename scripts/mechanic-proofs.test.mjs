@@ -397,7 +397,7 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
     required: { 'src/game/worldReset.test.ts': ['same-tick save and gate lift'] } }));
   for (const [i, file] of roster.entries()) {
     writeReport(join(dir, `proof-artifacts/slow-shard-${i + 1}/slow.json`), {
-      version: 1, sha, shard: `${i + 1}/4`, files: [{ file }], failures: [],
+      version: 1, sha, shard: `${i + 1}/4`, files: [{ file, elapsedMs: [2345, 65432, 12345, null][i] }], failures: [],
     });
   }
   const entry = join(dir, 'report.mjs');
@@ -408,6 +408,9 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
       LAST_GREEN: '', JOB_RESULT: 'success', GITHUB_STEP_SUMMARY: '',
     } });
     assert.equal(result.status, fullLong ? 1 : 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /Slowest files — default slow roster/);
+    const timings = result.stdout.split('\n').filter((line) => /^- \d+\.\d+ s —/.test(line));
+    assert.deepEqual(timings, ['- 65.43 s — `src/gate-2.test.ts`', '- 12.35 s — `src/gate-3.test.ts`', '- 2.35 s — `src/gate-1.test.ts`']);
     const report = JSON.parse(readFileSync(join(dir, 'slow-verdict.json'), 'utf8'));
     assert.equal(report.sha, sha);
     assert.equal(report.fullLong, fullLong);
