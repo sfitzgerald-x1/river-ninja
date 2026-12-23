@@ -421,7 +421,7 @@ export class Player implements PlayerActor {
     this.noise = 0;
   }
 
-  respawn(pos: Vec3, ctx: SimContext, checkpoint?: Vec3): void {
+  respawn(pos: Vec3, ctx: SimContext): void {
     this.passThrough.clear();
     this.insideT = this.stoneT = 0;
     this.waterRetryT = 0;
@@ -432,7 +432,7 @@ export class Player implements PlayerActor {
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
     // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
     this.lastPhysics = ctx.physics;
-    this.resetHazardReturnAnchors(checkpoint);
+    this.resetHazardReturnAnchors();
     this.deadTime = 0;
     this.regenT = 0;
     this.unengagedT = Infinity;
@@ -469,16 +469,17 @@ export class Player implements PlayerActor {
    *   called before the next step does not work — the pending reset runs at the start of that step, BEFORE the pending
    *   spawn places him — so call it after the step that placed him (or use `respawn`, which does it itself).
    */
-  resetHazardReturnAnchors(checkpoint?: Vec3): void {
+  resetHazardReturnAnchors(): void {
     if (!this.alive()) return;
     const ph = this.lastPhysics;
     if (!ph) {
       this.pendingAnchorReset = true;
-      this.pendingCheckpoint = checkpoint;
       return;
     }
     this.pendingAnchorReset = false;
-    this.respawnPoint = { ...this.body.resetReturnAnchors(ph, checkpoint) };
+    const pose = this.body.resetReturnAnchors(ph);
+    if (!pose) return;
+    this.respawnPoint = { ...pose };
     // (review S2: a spawn-style baseline — no plain checkpoint is "current" any more, so the next one he reaches, the
     //  same id he held before included, takes over and emits its id once; this call itself emits nothing — but while he
     //  REACHES the current one — its radius or one of its activateZones, the arming predicate — it stays current, so a
@@ -488,9 +489,6 @@ export class Player implements PlayerActor {
   }
   private lastPhysics: SimContext['physics'] | null = null;
   private pendingAnchorReset = false;
-  private pendingCheckpoint: Vec3 | undefined = undefined;
-  /** Returns made while his anchors are an unproven placement (Motor.anchorsUnproven): where and when. */
-  private readonly unprovenReturns: { x: number; z: number; t: number }[] = [];
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
@@ -623,7 +621,7 @@ export class Player implements PlayerActor {
     this.nudgeNext = null;
     this.nudgedNow = !!nudge && this.alive();
     m.gateNudge = null;
-    if (this.pendingAnchorReset) this.resetHazardReturnAnchors(this.pendingCheckpoint);
+    if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
       const e = this.pendingSpawn;
@@ -932,16 +930,7 @@ export class Player implements PlayerActor {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
     // (M-RETURN 6: a living body standing on an AUTHORED anchor never makes the hazard lethal)
-    const safe = m.safeReturn(ctx.physics, Infinity, true);
-    // (put where no valid ground was near, and he has stood nowhere safe since: a return can never loop. After two to one
-    //  spot within 3 s the next goes to the checkpoint)
-    const log = this.unprovenReturns;
-    if (!m.anchorsUnproven) log.length = 0;
-    else if (safe) {
-      if (log.filter((r) => ctx.time - r.t <= 3 && Math.hypot(r.x - safe.x, r.z - safe.z) < 0.5).length >= 2) return m.safeReturn(ctx.physics, Infinity, true, true) ?? safe;
-      log.push({ x: safe.x, z: safe.z, t: ctx.time });
-    }
-    return safe;
+    return m.safeReturn(ctx.physics, Infinity, true);
   }
 
 
