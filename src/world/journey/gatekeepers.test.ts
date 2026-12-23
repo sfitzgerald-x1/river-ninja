@@ -193,6 +193,9 @@ for (const seed of [1, 2, 3])
         expect(p!.box.max.y).toBeGreaterThanOrEqual(leaf.max.y);
       }
       expect(a.max.x).toBe(b.min.x);
+      // (solid it is one bar over both, so that no seam stands open in the middle: `gateJoints.ts`)
+      const bar = levelOf('on').barredGates!.find((g) => g.id === G.gate.id)!.bar;
+      expect(bar).toEqual([{ min: a.min, max: b.max }]);
       for (let x = a.min.x; x <= b.max.x + 1e-9; x += 0.25) for (const z of [a.min.z, a.max.z]) expect(hf.height(x, z)).toBeGreaterThan(a.min.y);
     });
 

@@ -40,7 +40,7 @@ export const GATEKEEPERS = {
   /** nobody within `quiet` m of the shrine; the ronin `ronin` m off in a clear line, or hidden from it (a shuriken from its edge still hit
    *  him at 30 m, charged Fire at 33) */
   shrine: { quiet: 16, ronin: 36 },
-  /** the gate: two leaves in the main gate's opening, from the floor to the lintel; the court the lock counts over: the yard and every post.
+  /** the gate: one bar across the main gate's opening, drawn as two leaves, from the floor to the lintel; the court the lock counts over: the yard and every post.
    *  `lock`: the drawn lock's middle, as a share of the leaves' height, and how far it stands off their south face (the gates' artist) */
   gate: { id: 20, z0: 750, z1: 750.7, lock: { up: 0.46, off: 0.145 } },
   court: { x0: -14, x1: 52, z0: 694, z1: 748.5 },
@@ -52,7 +52,8 @@ export function mainGate(level: Level): { x0: number; x1: number; top: number } 
   if (!lintel) throw new Error('the gatekeepers: no main gate on this level');
   return { x0: lintel.box.min.x, x1: lintel.box.max.x, top: lintel.box.min.y };
 }
-/** The shut leaves (`BarredGate.bar`; the artist draws them): they meet in the middle, let into the floor and up to the lintel. */
+/** The shut leaves as they are drawn: they meet in the middle, let into the floor and up to the lintel. The gate's `bar` is ONE box over both:
+ *  a bar's sides must meet the gatehouse itself (`gateJoints.ts`), and a seam between two bars meets nothing. */
 export function gateLeaves(level: Level, ground: (x: number, z: number) => number): [Box3, Box3] {
   const O = mainGate(level);
   const { z0, z1 } = GATEKEEPERS.gate;
@@ -113,12 +114,13 @@ export function addGatekeepers(level: Level, stretch?: StretchRecord): void {
 
   // THE GATE. Its court's floor band (floor - 0.5 ... floor + 3) is taken over the fight's floor, the four posts and the gate's sill: the
   // yard slopes, and the court's rectangle also holds the rock face, which is no floor of it
-  const bar = gateLeaves(level, ground);
-  const floors = [G.floor, { x0: bar[0].min.x, x1: bar[1].max.x, z0: G.gate.z0 - 1, z1: G.gate.z0 }, ...Object.values(G.posts).map(({ at: [x, z] }) => ({ x0: x, x1: x, z0: z, z1: z }))].map(range);
+  const [west, east] = gateLeaves(level, ground);
+  const bar = box3(west.min.x, west.min.y, west.min.z, east.max.x, east.max.y, east.max.z);
+  const floors = [G.floor, { x0: bar.min.x, x1: bar.max.x, z0: G.gate.z0 - 1, z1: G.gate.z0 }, ...Object.values(G.posts).map(({ at: [x, z] }) => ({ x0: x, x1: x, z0: z, z1: z }))].map(range);
   const C = G.court;
   const gate: BarredGate = {
     id: G.gate.id,
-    bar,
+    bar: [bar],
     court: box3(C.x0, lowest(floors) - 0.5, C.z0, C.x1, highest(floors) + 3, C.z1),
     groups: [G.group],
     keepers: true,
