@@ -21,6 +21,9 @@ export const FIRST_BRIDGE = {
   tread: 0.5,
   /** m: how far the arch's middle stands over the deck: seen, but run over without noticing */
   crown: 0.35,
+  /** so many more treads left out at each end: there he runs on the old deck itself. The road comes DOWN to the bridge; sprinting he was not yet settled
+   *  on the deck when he met the first tread's front, 3 cm high, and it stopped him like a wall (12.5 to 3.2 m/s; 77 of 1428 sprints) */
+  flat: 1,
   /** m: a tread less than this over the deck is left out: its top would shimmer in the deck's */
   least: 0.01,
   /** m: how far treads and railings go into what they lie on. NONE: they are exactly as wide as the deck and the boards, so with any depth at all
@@ -73,7 +76,7 @@ function treadsOn(deck: Box3): Box3[] {
   const at = (i: number) => (i === n ? deck.max.z : r3(deck.min.z + i * C.tread));
   const out: Box3[] = [];
   for (let i = 0; i < n; i++) {
-    const rise = C.crown * Math.sin((Math.PI * i) / (n - 1));
+    const rise = i < C.flat || i > n - 1 - C.flat ? 0 : C.crown * Math.sin((Math.PI * (i - C.flat)) / (n - 1 - 2 * C.flat));
     if (rise >= C.least) out.push(box3(deck.min.x, r3(deck.max.y - C.bite), at(i), deck.max.x, r3(deck.max.y + rise), at(i + 1)));
   }
   return out;

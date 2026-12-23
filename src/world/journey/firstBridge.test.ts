@@ -1,7 +1,8 @@
 // THE GAME's FIRST BRIDGE (./firstBridge.ts): it looks nicer, and nothing about playing changes. Seeds 1-3; 1-12 in the long form.
 //  a. only its own pieces are new; everything else is the level without it, ids and order too, but that the old side boards shed him;
 //  b. the shape: no step over 0.05 m, flush ends, no gap, no two faces in one plane; the railings on the old boards, whose ends stay bare;
-//  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed;
+//  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed; and 1428 sprints onto it at every angle, none
+//     stopped by a tread's edge (with the arch's old beginning as a control);
 //  d. along the railings: over them only by a jump, never stopped; nobody rests on a top or is held in a corner (with a control that holds him);
 //  e. dropped into the water beside it, he gets out;
 //  f. the real enemies near it cross as they did;
@@ -131,7 +132,7 @@ for (const seed of SEEDS)
 
     it('a. only its own pieces are new; the two old boards shed him; every other record is the same', () => {
       expect(FIRST_BRIDGE_OF.has(off)).toBe(false);
-      expect([B.treads.length, B.rails.length, B.posts.length]).toEqual([26, 8, 4]);
+      expect([B.treads.length, B.rails.length, B.posts.length]).toEqual([24, 8, 4]);
       const d = levelDiff(off, on);
       expect(Object.keys(d), inShort(d).join(' | ')).toEqual(['solids']);
       expect(d.solids).toEqual({ added: mine, removed: [], changed: boards.map((s) => [s.id, ['slideTop']]) });
@@ -173,7 +174,7 @@ for (const seed of SEEDS)
           if (y[0] < y[1] - E) bad.push(`lower than before at (${x.toFixed(2)}, ${z.toFixed(2)})`);
           prev = y;
         }
-        for (const z of [south + 0.05, north - 0.05]) if (Math.abs(now.groundHeight(x, z, top + 1).y - top) > E) bad.push(`not flush at (${x.toFixed(2)}, ${z.toFixed(2)})`);
+        for (const z of [south + 0.05, north - 0.05]) if (Math.abs(now.groundHeight(x, z, top + 1).y - was.groundHeight(x, z, top + 1).y) > E) bad.push(`not flush at (${x.toFixed(2)}, ${z.toFixed(2)})`);
       }
       const near = (a: number, b: number) => Math.abs(a - b) < E;
       B.treads.forEach((t, i) => {
@@ -259,6 +260,41 @@ for (const seed of SEEDS)
       }
       console.log(`FIRST BRIDGE c seed ${seed}: across ${GAITS.map((g) => `${g} ${done[g]} (at least ${share[g].toFixed(2)} of ${flatSpeed[g].toFixed(2)} m/s)`).join(', ')} of 200; at most ${air} ticks in the air`);
       expect(bad).toEqual([]);
+    }, T);
+
+    // (THE FIRST SHAPE HAD THIS: the road comes down to the bridge from the south, and a sprinting man not yet settled on the deck met the first
+    //  tread's front, 3 cm high, as a wall: from 12.5 to 3.2 m/s in one tick. One of the 200 above found it by luck; so: every angle, every place)
+    it('c. sprinting onto it at every angle and from every place, no edge stops him; the arch begun one tread earlier does', () => {
+      const slowed = (l: Level): string[] => {
+        const w = walker(l, home);
+        const out: string[] = [];
+        for (const way of [1, -1]) for (let deg = -20; deg <= 20; deg += 2.5) for (let k = 0; k <= 20; k++) for (const from of [3, 4.1]) {
+          const x = x0 - 1.6 + 0.16 * k, z = way > 0 ? south - from : north + from;
+          const base = way > 0 ? 0 : Math.PI;
+          let turn = deg * DEG, full = false, least = Infinity, where = '';
+          w.put({ x, y: w.sim.physics.groundHeight(x, z, top + 1).y + 0.01, z });
+          for (let t = 0; t < 260 && (w.p.pos.z - z) * way < 18; t++) {
+            const dx = w.p.pos.x - x0;
+            if (Math.abs(dx) > hw - 0.7 && dx * Math.sin(base + turn) > 0) turn = -turn;
+            w.step(keys('sprint', base + turn, t * FIXED_DT));
+            if (w.speed() >= 0.98 * MOVE.sprintSpeed) full = true;
+            else if (full && (w.p.pos.z - z) * way < 17 && w.speed() < least) (least = w.speed()), (where = at(w.p.pos));
+          }
+          if (!full || least < 0.9 * MOVE.sprintSpeed) out.push(`${way > 0 ? 'north' : 'south'} from x ${x.toFixed(2)}, ${deg}°: ${full ? `down to ${least.toFixed(2)} m/s at ${where}` : 'never at full speed'}`);
+        }
+        return out;
+      };
+      const bad = slowed(on);
+      console.log(`FIRST BRIDGE c seed ${seed}: 1428 sprints onto it at every angle, ${bad.length} slowed`);
+      expect(bad).toEqual([]);
+      if (seed !== SEEDS[0]) return;
+      const flat = FIRST_BRIDGE.flat;
+      let early: Level;
+      FIRST_BRIDGE.flat = 0;
+      try { early = make(seed, true); } finally { FIRST_BRIDGE.flat = flat; }
+      const caught = slowed(early).length;
+      console.log(`FIRST BRIDGE c the control, the arch begun one tread earlier: ${caught} slowed`);
+      expect(caught).toBeGreaterThan(20);
     }, T);
 
     it('d. along and into the railings: he slides on; over them only by a jump', () => {
@@ -458,11 +494,13 @@ for (const seed of SEEDS)
         return { t: Infinity, by, end: at(foe.pos) };
       };
       for (const [id, way] of [[2300, 1], [2301, 1], [101, -1]] as const) {
-        // (one run is chance: five places to run to, and the means are compared)
-        const five = (l: Level) => [-3, -1.5, 0, 1.5, 3].map((dx) => cross(l, id, way, dx));
-        const mean = (r: { t: number; by: string; end: string }[]) => ({ t: r.reduce((m, q) => m + q.t, 0) / r.length, by: r[2].by, end: r.find((q) => q.t === Infinity)?.end ?? '' });
-        const [a, b] = [mean(five(on)), mean(five(off))];
-        rows.push(`#${id} ${a.t.toFixed(1)} s ${a.by} (without it ${b.t.toFixed(1)} s ${b.by})`);
+        // (one run is chance, and five were too: a blade that touches a side board loses 3 s, on either bridge. 31 places to run to, their means compared)
+        const many = (l: Level) => line(-3, 3, 0.2).map((dx) => cross(l, id, way, dx));
+        const mean = (r: { t: number; by: string; end: string }[]) => ({ t: r.reduce((m, q) => m + q.t, 0) / r.length, by: r[15].by, end: r.find((q) => q.t === Infinity)?.end ?? '' });
+        const [now, was] = [many(on), many(off)];
+        const [a, b] = [mean(now), mean(was)];
+        const worst = (r: { t: number }[]) => Math.max(...r.map((q) => q.t)).toFixed(1);
+        rows.push(`#${id} ${a.t.toFixed(2)} s ${a.by} (without it ${b.t.toFixed(2)} s ${b.by}); the slowest ${worst(now)} s (${worst(was)} s)`);
         if (a.t === Infinity) bad.push(`#${id} does not get across: ${a.end}`);
         if (b.t === Infinity) bad.push(`#${id} does not get across the old bridge either, so the row tests nothing: ${b.end}`);
         else if (a.t > b.t + 0.5) bad.push(`#${id} takes ${(a.t - b.t).toFixed(1)} s longer`);
