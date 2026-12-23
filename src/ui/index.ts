@@ -499,7 +499,7 @@ export class InkHud implements Hud {
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
     this.card.draw(c, width, height);
-    this.keepers.draw(c, width, height, time, project, v.keepers, v.player?.pos, scale, this.run.touch);
+    this.keepers.draw(c, width, height, time, project, v.keepers, v.player?.pos, scale, this.run.touch, this.card.standing(width, height));
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {

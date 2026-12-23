@@ -1,5 +1,6 @@
 // JOURNEY LEGS (lead 2d5426b3, step 1): the leg origins are a parameter of the relief, the per-leg passes equal the
 // whole-map ones, and a leg's planting is its own (seed, leg, pass) — the same level at the old offsets.
+// Required in slow PR CI whenever the terrain dependencies listed in scripts/slow-tests.tsv change.
 import { describe, expect, it } from 'vitest';
 import { Rng } from '../core/math';
 import { ascentLegs, ascentRelief, benchRoads, buildAscentPreview, gatePostRims, gradeWalk, legBand, legOfZ, rimRoll, shiftLegs, type ReliefInfo } from './relief';
