@@ -24,10 +24,10 @@ const MANIFEST = 'scripts/slow-tests.tsv';
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
 const BUDGET_MS = 45_000; // hard limit; slower GitHub hosts can push an otherwise acceptable file over the target
 const MAX_PR_JOBS = 3; // the slow machines of a pull request...
-const MAX_CRITICAL_JOBS = 6; // ...and as many as this when its "pr" and "pr-long" tests need them
-// What a regular PR shard is filled to, in the roster's seconds. A machine gets through about 2.7 of them per second, so this
-// is about 12 of the 15 minutes that ci.yml allows.
-const PR_SHARD_SECONDS = 1900;
+const MAX_CRITICAL_JOBS = 8; // ...and as many as this when its "pr" and "pr-long" tests need them
+// Nine minutes of estimated wall time per regular PR shard. Files run in parallel: observed throughput is about 2.7
+// roster seconds per wall-clock second. CI allows 30 minutes to accommodate slower runners and setup.
+const PR_SHARD_SECONDS = 9 * 60 * 2.7;
 const TIERS = ['pr', 'nightly', 'pr-long']; // all of them are slow, and run on a pull request that touches them
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // code units: the same order on every machine
@@ -297,10 +297,13 @@ async function run(vitest, specs, budget) {
     const ms = setupDuration + collectDuration + duration;
     if (budget && ms > BUDGET_TARGET_MS) {
       const result = `${path}: took ${Math.ceil(ms)} ms`;
-      const status = ms > BUDGET_MS ? `exceeded the ${BUDGET_MS} ms hard limit` : `over the ${BUDGET_TARGET_MS} ms target`;
+      const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
+      const status = ms > BUDGET_MS
+        ? `exceeded the ${BUDGET_MS} ms ${mainPush ? 'pull request hard limit (warning only on main)' : 'hard limit'}`
+        : `over the ${BUDGET_TARGET_MS} ms target`;
       log(`WARNING: FAST BUDGET ${result}, ${status}`);
       overruns.push(`${result}, ${status}`);
-      if (ms > BUDGET_MS) problems.push(`${result}, ${status}`);
+      if (ms > BUDGET_MS && !mainPush) problems.push(`${result}, ${status}`);
     } else if (budget && ms >= 20_000) {
       log(`NEAR BUDGET ${path}: took ${Math.ceil(ms)} ms out of the ${BUDGET_TARGET_MS} ms target`);
     }

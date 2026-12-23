@@ -12,7 +12,7 @@
 import type { BarredGate, Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
 import { trunkHalfWidth, trunkRise } from '../../metrics';
-import { PalaceBuilder } from './kit';
+import { gateStands, PalaceBuilder } from './kit';
 
 export const FORECOURT = {
   floor: 78,
@@ -156,7 +156,7 @@ export function buildForecourt(level: Level): Solid[] {
   // before the walls and the lintel and into the two wall posts instead of meeting them at an edge only; never nearer to his own doors)
   const lap = 0.08;
   const gate: BarredGate = { id: g.id, bar: [box3(g.bar.x0 - lap, g.bar.y0, g.bar.z0, g.bar.x1 + lap, g.bar.y1 + lap, g.bar.z1)], court: box3(g.court.x0, g.court.y0, g.court.z0, g.court.x1, g.court.y1, g.court.z1), groups: [...g.groups], look: 'doors', heal: box3(F.heal.x0, F.heal.y0, F.heal.z0, F.heal.x1, F.heal.y1, F.heal.z1) };
-  (level.barredGates ??= []).push(gate);
+  if (!gateStands(level, "G8, his doors' beam,", g.id, g.groups, gate.bar[0])) (level.barredGates ??= []).push(gate);
   return b.added;
 }
 

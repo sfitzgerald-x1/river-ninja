@@ -3,6 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
 import { cemeterySolids } from '../render/world/cemetery';
+import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
@@ -16,6 +17,7 @@ import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
+import { pauseLayout } from '../ui/controls';
 import { createTouchControls } from '../ui/touch';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
@@ -31,6 +33,8 @@ import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
+import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
+import { ascendingLine } from './ascendingLine';
 /** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
@@ -117,6 +121,8 @@ const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
 const route = routeFacts(level, sim.physics);
 const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, route);
+// The world already draws behind the boot veil, before playerSpawn restores the run clock.
+windStartsAt(saved?.time ?? 0);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
 const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
@@ -432,6 +438,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
+    ascending?.start(); // the live count joins once the game is running, never during the load
   }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
@@ -683,6 +690,27 @@ moreGamesLink.innerHTML = '<span class="rn-moregames-arrow" aria-hidden="true">â
 moreGamesLink.hidden = true;
 document.body.appendChild(moreGamesLink);
 
+// The live count (pause screen, top right): "12 ninjas ascending", the pages that have the game open and in view right
+// now, this one included (ascending.ts). Only a build told where a counter is (VITE_ASCENDING_URL, an address relative
+// to the page) asks for it; any other build opens no socket and shows no line. Plain ink text, not a pill: it is no button.
+const ascendingUrl = counterUrl(import.meta.env.VITE_ASCENDING_URL as string | undefined, location.href);
+const ascending = ascendingUrl && typeof WebSocket === 'function'
+  ? new AscendingCount(ascendingUrl, {
+      open: (url) => new WebSocket(url) as unknown as CounterSocket,
+      visible: () => document.visibilityState === 'visible',
+      now: () => performance.now(),
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (h) => window.clearTimeout(h as number),
+      random: () => Math.random(),
+    })
+  : null;
+const ascendingWords = ascendingLine(document);
+document.body.appendChild(ascendingWords.el);
+if (ascending) {
+  document.addEventListener('visibilitychange', () => ascending.visibilityChanged());
+  window.addEventListener('pagehide', () => ascending.stop());
+}
+
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 
@@ -856,17 +884,15 @@ const loop = new Loop({
     if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
     const showMoreGames = paused && !runEnded;
     if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
+    // the live count, beside it on the same screen: shown only while a count is known; its words are written, and set
+    // level with the touch layer's resume button, only when it appears or the number changes (ascendingLine.ts)
+    ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch.active);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (showNewRun) {
-      // Touch: keep the button on one line (left:50% would halve its shrink-to-fit width) and between the pause sheet's
-      // two lists on tall layouts (matching its stacked threshold), so it covers no instruction. Desktop unchanged.
-      if (touch.active && !newRunBtn.style.width) {
-        newRunBtn.style.width = 'max-content';
-        newRunBtn.style.maxWidth = '95vw';
-      }
-      const bottom = !touch.active ? '14%' : stage.width < 0.97 * stage.height ? 'calc(50% - 16px)' : '10%';
-      if (newRunBtn.style.bottom !== bottom) newRunBtn.style.bottom = bottom;
+      // Centred in the gap the pause sheet leaves for it. Whole px, so the strings compare equal: written only on change.
+      const top = `${Math.round(pauseLayout(stage.width, stage.height, touch.active, hv.secrets).newRunY)}px`;
+      if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
     }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;

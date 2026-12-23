@@ -33,9 +33,11 @@ function fit(ground: Heightfield, x: number, z: number, r: number, y: number, tr
   return { x: -dx, y: 1, z: -dz };
 }
 
-/** Reject the full swept footprint, not just the landing point. The wind
- * shader drifts from -2.6 m in X to zero, with .57/.64 m of flutter.
- * Test the interval on each deck axis once, before uploading the cards. */
+// Shader travel bounds, in metres from the fixed landing. The wind can
+// approach the bridge from any direction over the course of a run.
+export const leafReach = 3.25, campReach = 6.2;
+
+/** Reject the whole wind-swept disc against both deck axes before upload. */
 export function bridgeWindGap(level: Level) {
   const deck = level.paths?.find(p => p.id === 'stream-bridge' && p.surface === 'boards' && p.leg === 3);
   // The original plank bridge has the very same path. Only the new
@@ -45,11 +47,11 @@ export function bridgeWindGap(level: Level) {
   const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
   const sill = 1;
   return (card: number[]) => {
-    const air = card[1] > 0, r = card[0] * 1.1;
-    const x = card[12] - a.x - (air ? 1.3 : 0), z = card[14] - a.z;
-    const rx = air ? 1.3 + .57 : 0, rz = air ? .64 : 0;
-    return Math.abs(x * dx + z * dz - length / 2) <= length / 2 + sill + r + rx * Math.abs(dx) + rz * Math.abs(dz) &&
-      Math.abs(x * dz - z * dx) <= deck.width / 2 + r + rx * Math.abs(dz) + rz * Math.abs(dx);
+    const reach = card[1] > 0 ? (card[7] ? campReach : leafReach) : 0;
+    const r = card[0] * 1.1 + reach;
+    const x = card[12] - a.x, z = card[14] - a.z;
+    return Math.abs(x * dx + z * dz - length / 2) <= length / 2 + sill + r &&
+      Math.abs(x * dz - z * dx) <= deck.width / 2 + r;
   };
 }
 

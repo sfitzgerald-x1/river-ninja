@@ -4,6 +4,7 @@
 // his collision off — gives main's trace, byte for byte (MAIN pinned from origin/main a1ff734b with this same file;
 // 84cbaf80, which refused him there, diverges). `RONIN_Q_SIX=1` runs
 // the six reference fights (decent / skilled × seeds 1–3, 180 s) with Q pressed at tick 30 and every 4 s after.
+import { AUTO } from './autoTarget';
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { Rng, type Vec3 } from '../../core/math';
@@ -76,7 +77,9 @@ const MAIN_Q30 = ENV.RONIN_Q30_MAIN ?? '9d365087';
 
 describe("the Hollow Ronin's lock window (main's lock rule, not noBodyContact)", () => {
   it('decent seed 1, Q at tick 30 and every 4 s for 30 s: his trace equals main\u2019s (the Q at tick 750 meets him with his collision off)', { timeout: 900_000 }, () => {
+    AUTO.on = false; // (main's trace: attacks picked as they were then)
     const f = fight('decent', 1, 30, 240);
+    AUTO.on = true;
     console.log(`RONINQ30 #${f.h} ticks ${f.n} lock@30 ${f.lockAt30}`);
     expect(f.h).toBe(MAIN_Q30);
   });

@@ -25,8 +25,12 @@ function rig(king = false) {
 const thrown = (r: ReturnType<typeof rig>, fps: number, from = 0, to = 1) => { let n = 0; const seen = new Set<Fleck>(), n0 = Math.round(0.65 * fps); for (let i = 0; i <= n0; i++) { const p = i / n0; if (p < from || p > to) continue; r.wind(p, 1 / fps); for (const f of r.sparks()) if (f.age <= 1 / fps + 1e-6 && !seen.has(f)) n++; } return n; };
 
 describe('a charger’s steel says that he comes, nothing on the ground does', () => {
-  it('the berserker’s dragged tips spark from a quarter to three quarters of his wind-up, thrown behind him', () => {
-    const r = rig(); for (let i = 0; i < 10; i++) r.wind(i * 0.024); expect(r.sparks()).toHaveLength(0); for (let i = 0; i < 12; i++) r.wind(0.3 + i * 0.03);
+  it('the berserker’s tips spark from the moment they touch the ground, however early in his wind-up, and not before', () => {
+    const r = rig(); r.left.y = r.right.y = 0.6; for (let i = 0; i < 4; i++) r.wind(i * 0.025); expect(r.sparks()).toHaveLength(0); expect(r.dirt()).toHaveLength(0);
+    r.left.y = r.right.y = 0.03; for (let i = 0; i < 3; i++) r.wind(0.1 + i * 0.025); expect(r.sparks().length).toBeGreaterThan(0); // (0.1 s in, within three frames)
+  });
+  it('they spark until three quarters of it, thrown behind him', () => {
+    const r = rig(); for (let i = 0; i < 12; i++) r.wind(0.3 + i * 0.03);
     const f = r.sparks(); expect(f.length).toBeGreaterThan(12); const z = f.reduce((a, s) => a + s.vel.z, 0) / f.length; expect(z).toBeLessThan(-0.8);
     expect(f.some(s => s.pos.x < 2)).toBe(true); expect(f.some(s => s.pos.x > 2)).toBe(true); for (let i = 0; i < 60; i++) r.wind(0.8); expect(r.sparks()).toHaveLength(0);
   });

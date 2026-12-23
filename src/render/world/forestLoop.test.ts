@@ -70,4 +70,4 @@ it('packs every forest lip and both faces in bamboo and leaves the new road clea
   expect(hides.length).toBeGreaterThanOrEqual(9);
   for(const e of hides) expect(screens.some(p=>p.distanceTo(e.pos)<1.2)).toBe(true);
   console.log({triangles,probes,route:route.length,shelf:shelf.length,screens:screens.length});
-},30_000);
+});
