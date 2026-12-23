@@ -53,11 +53,20 @@ const CAM_MAX = 9.5; // (m from his feet: the rig's 6.5 + its shoulder height + 
 // A new forest changes this block and nothing below it. The rest reads only MAP (and the hunt's own bounds and glade from it).
 const MAP = (() => {
   const level = buildJourney(1) as Level;
-  const hunt = level.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
   const hunters = level.spawns.enemies.filter((e) => (e.ambush as B)?.hunt === FOREST_HUNT.id);
-  // (a place this block names must be on the map — unless the forest has no hunters yet: then nothing below is run)
+  // (a forest with no hunters posted: nothing below is played and nothing of its map is read, so no change to it can break this file)
+  if (!hunters.length) return bare(level) as unknown as ReturnType<typeof drawn>;
+  return drawn(level, hunters);
+})();
+function bare(level: Level) {
+  const o = { x: 0, y: 0, z: 0 };
+  return { level, hunt: { id: FOREST_HUNT.id, bounds: [] }, hunters: [], glade: { pos: o, radius: 0 }, trail: [], hunterCount: 0, nestSize: 0, entry: o, entryAbove: 0, gladeApproach: { at: o, yaw: 0 }, wakeWay: [], sprints: [], south: [], north: [] };
+}
+function drawn(level: Level, hunters: Level['spawns']['enemies']) {
+  const hunt = level.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
+  // (a place this block names must be on the map)
   const node = (id: string) => {
-    const n = FOREST_DESIGN.nodes.find((q) => q.id === id) ?? (hunters.length ? undefined : FOREST_DESIGN.nodes[0]);
+    const n = FOREST_DESIGN.nodes.find((q) => q.id === id);
     if (!n) throw new Error(`huntforestlive: the forest has ${hunters.length} hunters but no node ${id}: this file's MAP block must be redrawn for it`);
     return n;
   };
@@ -96,13 +105,13 @@ const MAP = (() => {
       { name: 'entry to the north-west', from: node('S0'), to: node('J13'), long: false },
       { name: 'entry to the crossing\'s side', from: node('S0'), to: node('J17'), long: false },
       { name: 'up the west side', from: node('J2'), to: node('J13'), long: true },
-      { name: 'up the east side', from: node('D2'), to: node('J18'), long: true },
+      { name: 'up the east side', from: node('J4'), to: node('J18'), long: true },
     ],
     /** the ends of the random sprints: the west bank's places in the hunt's south and in its north */
     south: west.filter((n) => n.z < 600),
     north: west.filter((n) => n.z > 640),
   };
-})();
+}
 // ====================================================================================================== (the map ends) ===
 const { level: L, hunt: HUNT_OF, glade: GLADE, hunters: HUNTERS, entry: S0, trail: LIT } = MAP;
 /** the forest's own roster: the same level, only the hunt's members spawned (the rest of the journey is far from it) */
