@@ -1,6 +1,7 @@
 import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
 import { CombatHints, type TouchHud } from './hints';
 import { touchDisplay } from './fullscreen';
+import { drinkButton } from './drink';
 import { ringOffset, throwPips, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
@@ -12,6 +13,8 @@ export interface TouchControls {
   readonly active: boolean;
   /** Call alongside HUD updates. Unchanged frames do no DOM work. */
   update(hud: TouchHud, views?: readonly CharacterView[]): void;
+  /** True once per tap on the well's button. Call each fixed step; the game times and breaks off the draught. */
+  takeDrinkTap(): boolean;
   dispose(): void;
 }
 
@@ -49,7 +52,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   layer.innerHTML = `<div class="stick"><svg viewBox="0 0 64 64">${ring}</svg><div class="knob"></div></div>
     <div class="cluster">${buttons.map((b, i) =>
       `<button type="button" tabindex="-1" data-action="${b}" aria-label="${labels[b]}">${seal(b, i * 109)}</button>`
-    ).join('')}</div>`;
+    ).join('')}<button type="button" tabindex="-1" data-action="drink" aria-label="Tap to drink">${seal('drink', buttons.length * 109)}</button></div>`;
   const stick = layer.querySelector<HTMLElement>('.stick')!;
   const knob = layer.querySelector<HTMLElement>('.knob')!;
   stick.style.width = stick.style.height = `${RADIUS * 2}px`;
@@ -124,6 +127,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       }
     };
   });
+  const drinkKey = layer.querySelector<HTMLButtonElement>('[data-action="drink"]')!;
+  const drink = drinkButton(drinkKey);
   const coarse = matchMedia('(pointer: coarse)');
   let active = coarse.matches, disabled = false, ended = false, locked = false, pipThrow = false, pipFire = false;
   layer.hidden = !active;
@@ -172,6 +177,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   }
   function reset() {
     gestures.reset();
+    drink.reset();
     paint();
   }
   function handle(e: TouchEvent) {
@@ -210,6 +216,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         // charge, or cooling down) still takes the press as ITSELF, never melee: combat refuses it (abilityDenied), so
         // the dial and the button say "no" as the desktop key does.
         if (button?.hidden) continue;
+        // The well's button counts on touch-down and owns no gesture: this finger never strikes, looks or steers.
+        if (button === drinkKey) { drink.tap(); continue; }
         if (button?.getAttribute('aria-disabled') === 'true' && !button.classList.contains('ability')) continue;
         const role = button?.dataset.action as Button | undefined;
         if (role === 'throw' || role === 'heavy') hints.used(role);
@@ -260,6 +268,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         if (layer.hidden) clearDenied();
       }
       updateDisplay?.(hud, views);
+      drink.update(active && !hide ? hud.keepers : null);
       if (!active || hide) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
@@ -273,10 +282,12 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         keys.lock.setAttribute('aria-pressed', String(locked));
       }
     },
+    takeDrinkTap: drink.takeDrinkTap,
     dispose() {
       if (deniedKeys === myKeys) { deniedKeys = null; deniedLayer = null; }
       events.abort();
       gestures.reset();
+      drink.reset();
       layer.remove(); pause.remove();
       active = false;
     },
