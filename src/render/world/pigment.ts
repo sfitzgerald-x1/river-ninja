@@ -113,7 +113,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       varying float finish;
       ${sightVertex}
       #if defined(FROST) && defined(WELDED)
-        varying float rimHeight,plank;
+        varying float rimHeight,plank,fineEdge;
       #endif
       #ifdef TERRAIN
         #ifdef LAKE_ICE
@@ -190,11 +190,18 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               if(abs(finish-7.)<.5 && instanceColor.b>.5) finish=7.25;
             #endif
           #endif
-          if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
           finish=0.;
+        #endif
+        #if defined(FROST) && defined(WELDED)
+          // Bit 6 selects a lighter nib without changing the cap's snow rim.
+          fineEdge=step(63.5,finish)*step(finish,95.5);
+          finish-=64.*fineEdge;
+        #endif
+        #ifdef USE_COLOR_ALPHA
+          if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
         #endif
         #if defined(FROST) && defined(WELDED)
           rimHeight=step(15.5,finish);
@@ -224,7 +231,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
-          varying float rimHeight,plank;
+          varying float rimHeight,plank,fineEdge;
+          uniform bool inkPass;
         #endif
       #endif
       #ifdef TERRAIN
@@ -1062,6 +1070,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             depth=max(depth,.97*snow*lip*step(0.,N.y));
             if(finish>8.5) depth*=.78+.16*drift;
             depth*=1.-.46*plank; // foot-worn planks
+            if(inkPass) nib*=1.-.82*fineEdge;
             if(rimHeight>.5 && abs(finish-5.)<.5) depth=0.; // hot brazier grate
           #endif
           #ifdef DRIFT_LEDGE
@@ -1234,6 +1243,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
   }
   const band=snowBand(b);
   if(band) {
+    if(!terrain) withNib(material);
     material.defines.FROST=1;
     material.uniforms.snowBand={value:band};
   }
