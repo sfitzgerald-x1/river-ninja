@@ -6,6 +6,40 @@ import { riverSample } from '../../core/physics';
 import { Rng } from '../../core/math';
 import type { WalkingPaths } from './paths';
 import { Strokes } from './trees';
+import { BANDIT_MOAT_STRIPS } from '../../world/banditMoatWater';
+
+/** THE MOAT'S SOUTHERN MOUTH, the one bay where still water opens like a fan into a river that bends past it: baked over its own box, R = how far the
+ *  river's blue has reached up the arm (0 … 1 over 12 m), G = the way the water goes there, from the arm's into the bend's (-180° … 0°). */
+const FAN={x0:2,x1:42,z0:-188,z1:-148};
+const FAN_STEPS=6;
+const opensLikeAFan=(pond:River)=>{
+  const ring=BANDIT_MOAT_STRIPS.ring;
+  return pond.points.length===ring.length && ring.every(([x,z],i)=>pond.points[i].x===x && pond.points[i].y===z);
+};
+function fanMap(river:River) {
+  const n=160,data=new Uint8Array(n*n*4),way:number[][]=[];
+  for(let k=1;k<river.points.length;k++) {
+    const a=river.points[k-1],b=river.points[k],dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz),steps=Math.ceil(len);
+    for(let i=0;i<steps;i++) {
+      const t=(i+.5)/steps;
+      way.push([a.x+t*dx,a.y+t*dz,dx/steps,dz/steps,.5*T.MathUtils.lerp(river.widths[k-1],river.widths[k],t)]);
+    }
+  }
+  for(let j=0;j<n;j++) for(let i=0;i<n;i++) {
+    const x=FAN.x0+(i+.5)/n*(FAN.x1-FAN.x0),z=FAN.z0+(j+.5)/n*(FAN.z1-FAN.z0);
+    let into=-99,vx=0,vz=0;
+    for(const [px,pz,dx,dz,half] of way) {
+      const d=Math.hypot(x-px,z-pz),near=Math.exp(-d*d/40);
+      into=Math.max(into,half-d); vx+=near*dx; vz+=near*dz;
+    }
+    const bend=vx||vz ? Math.atan2(vz,vx)*Math.sign(river.flow||1) : 0;
+    const angle=T.MathUtils.lerp(-.14,bend,T.MathUtils.smoothstep(into,-9,2.5));
+    data.set([255*T.MathUtils.smoothstep(into,-12,-.4),255*T.MathUtils.clamp(angle/Math.PI+1,0,1),0,255],4*(j*n+i));
+  }
+  const map=new T.DataTexture(data,n,n);
+  map.magFilter=map.minFilter=T.LinearFilter; map.needsUpdate=true;
+  return {fanMap:{value:map},fanUV:{value:new T.Vector4(FAN.x0,FAN.z0,1/(FAN.x1-FAN.x0),1/(FAN.z1-FAN.z0))}};
+}
 
 // Distances in metres into each footprint, not distance to either centre.
 // In particular the island has a shoreline, the line across the mouth does not.
@@ -59,7 +93,8 @@ export function confluence(pond:River,rivers:readonly River[],terrain:Heightfiel
   const end=approach?.points.at(-1);
   const roll=spill && end ? new T.Vector2(Math.hypot(end.x-spill.lip.x,end.y-spill.lip.z)+.3,spill.halfWidth+.3) : new T.Vector2();
   const wetUV=new T.Vector4(bounds.min.x,bounds.min.y,1/(dx*n),1/(dz*n));
-  return {streams,y,spill,uniforms:{outlet:{value:outlet},roll:{value:roll},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir}}};
+  const fan=opensLikeAFan(pond);
+  return {streams,y,spill,fan,uniforms:{outlet:{value:outlet},roll:{value:roll},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir},...(fan?fanMap(streams[0]):undefined)}};
 }
 
 /** Broken sprays on the actual waterline. Reject dry shelves, deep water,
@@ -104,14 +139,16 @@ export function riverMouths(r:River,ponds:readonly {mouth?:Mouth}[]) {
 // Constant sampler indices are required by WebGL. Keep the original single
 // map shader for ponds and the common zero/one-mouth rivers.
 export function riverWash(mouths:readonly Mouth[]) {
-  if(mouths.length<=1) return {uniforms:mouths[0]?.uniforms,shader:mouthWash};
+  const fan=mouths.findIndex(m=>m.fan);
+  if(mouths.length<=1) return {uniforms:mouths[0]?.uniforms,shader:fan<0?mouthWash:fanWash};
   const uniforms:Record<string,T.IUniform>={};
   for(const key of ['wetMap','wetUV','outlet','drift','roll'] as const)
     uniforms[key.startsWith('wet')?key:key+'s']={value:mouths.map(m=>m.uniforms[key].value)};
-  return {uniforms,shader:mouthShader(mouths.length)};
+  if(fan>=0) Object.assign(uniforms,{fanMap:mouths[fan].uniforms.fanMap,fanUV:mouths[fan].uniforms.fanUV});
+  return {uniforms,shader:mouthShader(mouths.length,fan)};
 }
 
-function mouthShader(n:number) {
+function mouthShader(n:number,fan=-1) {
   const sample=n===1 ? `
       vec2 uv=(pos-wetUV.xy)*wetUV.zw;
       if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) return color;
@@ -128,6 +165,24 @@ function mouthShader(n:number) {
       if(wet.r< -8.) return color;
       vec4 outlet=outlets[best];
       vec2 drift=drifts[best],roll=rolls[best];`;
+  // Two brushes at fixed angles, never one that rotates: far from the origin a
+  // turning frame shears the strokes. The even brush changes its angle only
+  // where the odd one covers it, and the other way round.
+  const strokes=fan<0 ? `
+      vec2 q=vec2(dot(pos,drift)-time*1.28,dot(pos,vec2(-drift.y,drift.x)));
+      q.y+=.29*sin(q.x*.5+q.y*.38)+.11*sin(q.y*1.1-q.x*.89);
+      vec3 load=texture2D(field,q*vec2(.051,.18)).rgb;
+      vec3 tip=texture2D(field,q*vec2(.082,.63)+.049*load.r).rgb;` : `
+      vec2 bay=(pos-fanUV.xy)*fanUV.zw;
+      bool fan=${n===1?'':`best==${fan} && `}all(greaterThan(bay,vec2(0.))) && all(lessThan(bay,vec2(1.)));
+      vec2 way=texture2D(fanMap,bay).rg;
+      float turn=way.g*${FAN_STEPS}.;
+      float odd=2.*floor(turn*.5)+1.;
+      vec3 load,tip,load1,tip1;
+      brush(pos,fan ? heading(2.*floor((turn+1.)*.5)) : drift,load,tip);
+      brush(pos,heading(odd),load1,tip1);
+      float over=fan ? smoothstep(.2,.8,1.-abs(turn-odd)) : 0.;
+      load=mix(load,load1,over); tip=mix(tip,tip1,over);`;
   return `
   #ifdef MOUTH
     ${n===1 ? `uniform sampler2D wetMap;
@@ -135,16 +190,24 @@ function mouthShader(n:number) {
     uniform vec2 drift,roll;` : `uniform sampler2D wetMap[${n}];
     uniform vec4 wetUV[${n}],outlets[${n}];
     uniform vec2 drifts[${n}],rolls[${n}];`}
+${fan<0?'':`
+    uniform sampler2D fanMap;
+    uniform vec4 fanUV;
+    vec2 heading(float k){ float a=(k/${FAN_STEPS}.-1.)*3.14159265; return vec2(cos(a),sin(a)); }
+    void brush(vec2 pos,vec2 along,out vec3 load,out vec3 tip){
+      vec2 q=vec2(dot(pos,along)-time*1.28,dot(pos,vec2(-along.y,along.x)));
+      q.y+=.29*sin(q.x*.5+q.y*.38)+.11*sin(q.y*1.1-q.x*.89);
+      load=texture2D(field,q*vec2(.051,.18)).rgb;
+      tip=texture2D(field,q*vec2(.082,.63)+.049*load.r).rgb;
+    }`}
     vec3 confluence(vec3 color,vec2 pos,bool still,inout float nib){
       ${sample}
-      vec2 q=vec2(dot(pos,drift)-time*1.28,dot(pos,vec2(-drift.y,drift.x)));
-      q.y+=.29*sin(q.x*.5+q.y*.38)+.11*sin(q.y*1.1-q.x*.89);
-      vec3 load=texture2D(field,q*vec2(.051,.18)).rgb;
-      vec3 tip=texture2D(field,q*vec2(.082,.63)+.049*load.r).rgb;
+      ${strokes.trimStart()}
       float comb=load.r-.5+.52*(tip.g-.5);
       // Carry split blue bristles a few metres into the quiet reflection.
       float reach=still?wet.g:wet.r;
-      float w=smoothstep(-5.8,-.22,reach+min(.0,reach+.22)*comb*1.15);
+      float w=smoothstep(-5.8,-.22,reach+min(.0,reach+.22)*comb*1.15);${fan<0?'':`
+      if(fan && still) w=smoothstep(.03,.97,way.r+4.*way.r*(1.-way.r)*comb*.85);`}
       vec3 blue=mix(vec3(.123,.255,.335),vec3(.6,.74,.785),smoothstep(-.29,.31,comb+.024));
       blue+=vec3(.48,.5,.46)*smoothstep(.53,.94,tip.b+.38*load.b);
       float calm=smoothstep(-.57,4.4,wet.r+.84*comb);
@@ -170,3 +233,4 @@ function mouthShader(n:number) {
 `;
 }
 export const mouthWash=mouthShader(1);
+export const fanWash=mouthShader(1,0);
