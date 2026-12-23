@@ -250,3 +250,23 @@ describe('his fire says where it will burn, and nothing else does (Sol on caea3f
     const v = him({ pos: v3(0, 1.5, -30), castPhase: 'charge', castT: 1, telegraph: 'fire' }), x = vfx as unknown as { charges: object[]; farSigns: object[] }; frame([v]); const [a, b] = [x.charges[0], x.farSigns[0]]; expect(a && b).toBeTruthy(); asked = 0; frame([v]); expect(x.charges[0]).toBe(a); expect(x.farSigns[0]).toBe(b); expect(asked).toBe(1);
   });
 });
+describe('where the plants must lie flat for his flames to be seen (`scene.userData.pressed`, World Art\'s groundCover.ts)', () => {
+  type Flat = { count: number; list: { a: T.Vector3; b: T.Vector3; radius: number; strength: number }[] };
+  it('from the throw until it is out: the spot and its strip, then the ground that burns; nothing before, nothing after', () => {
+    const { bus, vfx, scene, frame } = rig(), flat = () => scene.userData.pressed as Flat, a = v3(2, 0, -5), b = v3(1, 0, -8.2); vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) })); frame([him()]); expect(flat().count).toBe(0);
+    bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a, b, halfWidth: 0.85, radius: 0.75, duration: 0.5, dangerStart: 0.5, tellId: 3, litEvent: true } as GameEvents['groundTell']);
+    for (let i = 0; i < 29; i++) { frame([him()]); expect(flat().count).toBe(1); const p = flat().list[0]; expect([p.a.x, p.a.z, p.b.x, p.b.z, p.radius, p.strength]).toEqual([2, -5, 1, -8.2, 0.85, 1]); }
+    bus.emit('groundTellLit', { ownerId: 5, tellId: 3 } as GameEvents['groundTellLit']); bus.emit('fireZone', { id: 70, ownerId: 5, faction: 'enemy', pos: a, radius: 0.75, duration: 1 } as GameEvents['fireZone']); bus.emit('groundTellEnd', { ownerId: 5, tellId: 3 } as GameEvents['groundTellEnd']);
+    frame([him()]); expect(flat().count).toBe(1); expect(flat().list[0].b.z).toBe(-5); expect(flat().list[0].radius).toBe(0.75); for (let i = 0; i < 70; i++) frame([him()]); expect(flat().count).toBe(0);
+    bus.emit('fireZone', { id: 71, ownerId: 1, faction: 'player', pos: a, radius: 2, duration: 1 } as GameEvents['fireZone']); frame([him()]); expect(flat().count, 'his own fire warns nobody').toBe(0);
+  });
+  it.each(['playerRespawn', 'runEnd', 'runStart'] as const)('%s empties it at once, before any further frame, and it stays empty', what => {
+    const { bus, vfx, scene, frame } = rig(), flat = () => scene.userData.pressed as Flat; vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) })); frame([him()]);
+    bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(2, 0, -5), radius: 0.75, duration: 1, dangerStart: 1, tellId: 3, litEvent: true } as GameEvents['groundTell']); bus.emit('fireZone', { id: 70, ownerId: 5, faction: 'enemy', pos: v3(-2, 0, -5), radius: 0.75, duration: 3 } as GameEvents['fireZone']);
+    frame([him()]); expect(flat().count).toBe(2); bus.emit(what, { pos: v3(), at: 0, result: {}, rank: null } as never); expect(flat().count).toBe(0); for (let i = 0; i < 5; i++) { frame([him()]); expect(flat().count).toBe(0); }
+  });
+  it('the 24 nearest to him and no more, in the same records from frame to frame', () => {
+    const { bus, vfx, scene, frame } = rig(), flat = () => scene.userData.pressed as Flat; vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) })); frame([him()]);
+    for (let i = 0; i < 40; i++) bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(0, 0, -50 + i), radius: 0.75, duration: 2, dangerStart: 2, tellId: i, litEvent: true } as GameEvents['groundTell']); frame([him()]); const list = flat().list, first = list[0]; expect(flat().count).toBe(24); expect(Math.min(...list.slice(0, 24).map(p => p.a.z))).toBe(-34); frame([him()]); expect(flat().list[0]).toBe(first); expect(list).toHaveLength(24);
+  });
+});
