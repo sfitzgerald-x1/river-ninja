@@ -15,7 +15,7 @@ const F = 15;
 const watch = [at(0, 1.2, 0)];
 const defaults = [at(13.5, 10, -12.5), at(-19.5, 6, 0), at(11.5, 7.5, 12.5)];
 type King = ReturnType<typeof makeBanditKing>;
-function prep(o: { posts: Vec3[]; bossAt: Vec3; narrowThird?: boolean; engaged?: boolean; extra?: ReturnType<typeof solid>[]; start?: Vec3 }) {
+function prep(o: { posts: Vec3[]; bossAt: Vec3; narrowThird?: boolean; engaged?: boolean; kept?: boolean; extra?: ReturnType<typeof solid>[]; start?: Vec3 }) {
   const home = { ...o.bossAt };
   const solids = o.posts.map((p, i) => {
     const r = o.narrowThird && i === 2 ? 0.4 : 1.5;
@@ -34,9 +34,9 @@ function prep(o: { posts: Vec3[]; bossAt: Vec3; narrowThird?: boolean; engaged?:
       Object.assign(w.player.pos, p);
       Object.assign(w.player.vel, at(0, 0, 0));
     }
-    // (he sways on one spot under their arrows for up to a minute: kept alive, or he would die, come back there and never be 3 m from it, and
-    //  nobody draws at a man who has just come back: shared/arrival.ts)
-    (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
+    // (`kept`: he sways on one spot under their arrows for up to a minute: kept alive, or he would die, come back there and never be 3 m from
+    //  it, and nobody draws at a man who has just come back: shared/arrival.ts)
+    if (o.kept) (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
     w.step(w.input([]));
   };
   step();
@@ -58,7 +58,7 @@ const runTo = (fn: () => boolean, step: () => void, seconds = 12) => {
 };
 
 it('the King in a post\'s lane: the other two keep alternating every 4.9 s; when its lane clears it joins the queue behind them', () => {
-  const { w, king, home, step } = prep({ posts: [...defaults.slice(0, 2), at(0, 0.55, -24)], bossAt: at(0, 0, -12), narrowThird: true });
+  const { w, king, home, step } = prep({ posts: [...defaults.slice(0, 2), at(0, 0.55, -24)], bossAt: at(0, 0, -12), narrowThird: true, kept: true });
   // the King updates before the posts (the reviewer's order)
   w.sim.actors.splice(w.sim.actors.indexOf(king), 1);
   w.sim.actors.splice(1, 0, king);
@@ -150,10 +150,13 @@ describe('the duel radius counts only a player on the King\'s level', () => {
 describe('his whole fort knows when he engages', () => {
   // two blinds: posts 111 (west) and 112 (south-east) cannot see the player at the origin; 110 can
   const blinds = [solid(box3(-14, 0, -3, -13, 20, 3)), solid(box3(2, 0, 4, 12, 20, 5))];
-  it('all three alert on that step; the two without sight draw only once they see him; after he disengages they calm down', () => {
+  /** All three alerted by his engagement, 111 and 112 blinded for 15 s, then every line open: who draws in the next 25 s? The player is kept
+   *  alive (this row once passed for both only because he died in it: the King's new engagement alerted the whole fort a second time). */
+  const blinded = () => {
     // (the player starts 70 m off, out of everyone's sight: nobody is engaged or alert; then he walks in — set at the
     // origin — and the King, 12 m off: outside the duel radius and in no post's lane, engages)
-    const { w, king, home, step } = prep({ posts: defaults, bossAt: at(0, 0, -12), engaged: false, start: at(0, 0, 70) });
+    const q = prep({ posts: defaults, bossAt: at(0, 0, -12), engaged: false, start: at(0, 0, 70), kept: true });
+    const { w, king, step } = q;
     w.sim.physics.setDynamicSolids(blinds);
     for (let i = 0; i < 5; i++) step(at(0, 0, 70));
     expect(king.engaged).toBe(false);
@@ -163,23 +166,26 @@ describe('his whole fort knows when he engages', () => {
     expect(king.engaged).toBe(true);
     step();
     expect(w.archers.map((a) => a.awareness())).toEqual(['alert', 'alert', 'alert']);
+    const drew = (from: number) => w.events('enemyTelegraph', (p) => p.kind === 'shoot').filter((e) => e.time >= from).map((e) => e.p.enemyId);
     // 15 s blinded: only 110 draws
     const t0 = w.sim.time;
     for (let i = 0; i < Math.round(15 / FIXED_DT); i++) step();
-    const by = w.events('enemyTelegraph', (p) => p.kind === 'shoot').filter((e) => e.time >= t0).map((e) => e.p.enemyId);
+    const by = drew(t0);
     expect(king.engaged).toBe(true);
     expect(by.length).toBeGreaterThan(0);
     expect(by.every((id) => id === 110)).toBe(true);
-    // the blinds come down: the other two draw once they see him
+    // the blinds come down
     w.sim.physics.setDynamicSolids([]);
     const t1 = w.sim.time;
-    const drawnSince = () => new Set(w.events('enemyTelegraph', (p) => p.kind === 'shoot').filter((e) => e.time >= t1).map((e) => e.p.enemyId));
-    // (until both have drawn, at most 25 s — the player stands at the origin, alive)
-    for (let i = 0; i < Math.round(25 / FIXED_DT) && !(drawnSince().has(111) && drawnSince().has(112)); i++) step(at(0, 0, 0));
-    expect(w.player.alive()).toBe(true);
-    const by2 = drawnSince();
-    console.log(`[fort-alert] blinded 15 s: draws by ${[...new Set(by)].join(',')}; lines open 25 s: draws by ${[...by2].join(',')}`);
-    expect(by2.has(111) && by2.has(112)).toBe(true);
+    for (let i = 0; i < Math.round(25 / FIXED_DT) && !(drew(t1).includes(111) && drew(t1).includes(112)); i++) step(at(0, 0, 0));
+    expect(w.events('playerDied'), 'he lives through it').toHaveLength(0);
+    const by2 = new Set(drew(t1));
+    console.log(`[fort-alert] blinded 15 s: draws by ${[...new Set(by)].join(',')}; lines open 25 s: draws by ${[...by2].join(',')}; ${w.archers.map((a) => `${a.id} ${a.awareness()}`).join(', ')}`);
+    return { ...q, by2 };
+  };
+  it('all three alert on that step; 111, blinded, draws again only once it sees him; after he disengages they calm down', () => {
+    const { w, king, home, step, by2 } = blinded();
+    expect(by2.has(111)).toBe(true);
     // he disengages; the player hides from every post: they calm down by their ordinary timers (none stays alert)
     home.z = -60; // (he goes home, out of sight: no fresh engagement)
     (king as unknown as { disengage(ctx: unknown): void }).disengage(w.ctx());
@@ -188,5 +194,11 @@ describe('his whole fort knows when he engages', () => {
     for (let i = 0; i < Math.round(60 / FIXED_DT); i++) step();
     console.log(`[fort-alert] after disengage, hidden 60 s: ${w.archers.map((a) => a.awareness()).join(', ')}`);
     expect(w.archers.every((a) => a.awareness() !== 'alert')).toBe(true);
+  });
+  // KNOWN FAULT, expected to fail (found 2026-12-23, the lead's word: cured as a change of its own after the 40 m bows, "112 finds him again"):
+  // 112 goes on searching for the whole 25 s and never sees him, with nothing between them. When that change lands this row turns red here:
+  // make it a plain `it` then.
+  it.fails('KNOWN FAULT: 112, blinded for 15 s, draws again too once its line is open', () => {
+    expect(blinded().by2.has(112)).toBe(true);
   });
 });

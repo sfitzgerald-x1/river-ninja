@@ -89,28 +89,45 @@ describe('JUST APPEARED: no draw begins at him', () => {
 });
 
 describe('JUST APPEARED on the journey (seed 1)', () => {
-  it('at every shrine and every mini-boss’s exit an archer could see within 44 m: 20 arrivals each, no draw before he moves', () => {
+  // The one real place where the rule decides: archer 124 sees the ground beside the Bandit King's exit, 1.2 m from where he appears and 27.6 m
+  // from her. DO NOT ADD THE OTHER PLACES BACK: at the Hamlet, Waystation, Sanmon, Garden gate and Terrace shrines and on the exit's own spot
+  // no archer saw him on a single step, and at a shrine none may draw at him anyway (ARCHER_AI.noDraw): 20 arrivals there prove nothing.
+  it('the Bandit King’s exit: he takes a step into archer 124’s view and stands there: 20 arrivals, no draw; the same with a stroke of his: she draws', () => {
     const L = buildJourney(1);
-    const archers = L.spawns.enemies.filter((e) => e.class === 'archer');
-    const rows: string[] = [];
-    for (const c of L.checkpoints) {
-      if (!c.shrine && c.bossExit === undefined) continue;
-      const near = archers.filter((a) => Math.hypot(a.pos.x - c.pos.x, a.pos.y - c.pos.y, a.pos.z - c.pos.z) <= 44);
-      if (!near.length) continue;
-      const w = arena(near, { ...c.pos }, { level: L });
-      w.run(0.05);
-      let seen = 0;
+    const c = L.checkpoints.find((k) => k.bossExit !== undefined && Math.hypot(k.pos.x + 42, k.pos.z + 115) < 3)!;
+    const her = L.spawns.enemies.find((e) => e.id === 124)!;
+    const run = (strikes: boolean) => {
+      let seen = 0, steps = 0, drew = 0;
       for (let i = 0; i < 20; i++) {
+        const w = arena([her], { ...c.pos }, { level: L, player: 'real' });
+        w.run(0.05 + i * 0.21);
         w.player.respawn({ ...c.pos }, w.ctx());
-        w.run(4, emptyInput(), () => {
+        const x = -40.8, z = -114.7;
+        const place = { x, y: w.sim.physics.groundHeight(x, z, c.pos.y + 0.6).y, z };
+        expect(Math.hypot(place.x - c.pos.x, place.y - c.pos.y, place.z - c.pos.z)).toBeLessThan(ARRIVAL_MOVE - 0.5);
+        const stand = () => {
+          Object.assign(w.player.pos, place);
+          Object.assign(w.player.vel, at(0, 0, 0));
+          (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
           w.alertAll();
-          if (w.archers.some((a) => (a as unknown as { seen: boolean }).seen)) seen++;
-        });
+          steps++;
+          if ((w.archers[0] as unknown as { seen: boolean }).seen) seen++;
+        };
+        stand();
+        if (strikes) {
+          w.step(w.input([], ['attack']));
+          w.step(w.input([], [], ['attack']));
+        }
+        w.run(6, emptyInput(), stand);
+        if (draws(w)) drew++;
       }
-      rows.push(`${c.shrine ? 'shrine' : 'boss exit'} ${c.name ?? c.id} (${c.pos.x.toFixed(0)}, ${c.pos.z.toFixed(0)}): archers ${near.map((a) => a.id).join(', ')}; he was in view on ${seen} of 4800 steps; draws ${draws(w)}`);
-      expect(draws(w), rows[rows.length - 1]).toBe(0);
-    }
-    for (const r of rows) console.log(`[arrival] ${r}`);
-    expect(rows.length).toBeGreaterThan(0);
+      return { drew, view: seen / steps };
+    };
+    const still = run(false), struck = run(true);
+    const say = (r: { drew: number; view: number }) => `she drew in ${r.drew} of 20, he in her view ${(100 * r.view).toFixed(0)} % of the time`;
+    console.log(`[arrival] ${c.name}: he stands in 124's view: ${say(still)}; he strikes first: ${say(struck)}`);
+    expect(still.view).toBeGreaterThan(0.8);
+    expect(still.drew).toBe(0);
+    expect(struck.drew).toBe(20);
   }, 300_000);
 });
