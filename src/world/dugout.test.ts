@@ -585,7 +585,7 @@ for (const seed of SEEDS)
       const finds = (on as unknown as WithFinds).finds?.filter((f) => f.id === 704) ?? [];
       const stone = solidOf(on, rec.stone).box;
       expect(finds).toEqual([{ id: 704, kind: 'shuriken', pos: { x: -69.7, y: stone.max.y, z: 648 } }]);
-      expect(rec.candles.map((id) => on.decor.find((d) => d.id === id)?.tag)).toEqual(['mourners-candle', 'mourners-candle']);
+      expect(rec.candles.map((id) => on.decor.find((d) => d.id === id)?.tag)).toEqual(['dugout-candle', 'dugout-candle']); // (never 'mourners-candle': those are the offerings in the Mourners' battle)
       say(seed, '3', `the knight #${e.id}, group ${e.groupId}; left standing: ${left.join(', ') || 'nothing'}`);
       expect(left).toEqual([]);
     }, T);
