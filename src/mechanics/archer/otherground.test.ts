@@ -79,7 +79,7 @@ describe("another group's ground, beyond 30 m", () => {
 
   it('a hit that was not thrown at her changes nothing, nor does another player’s ground: an ambush stays closed at any distance', T, () => {
     const w = over(36, [post7]);
-    deliverHit(w.ctx(), w.archers[0], makeHit(w.player, w.archers[0], { kind: 'slash', damage: 1, knockback: 0, lift: 0 }));
+    deliverHit(w.ctx(), w.archers[0], makeHit(w.player, w.archers[0], { kind: 'swipe', damage: 1, knockback: 0, lift: 0 }));
     watched(w, 36, 6);
     expect(draws(w)).toBe(0);
     const trap = { ...post7, ambush: { at: at(4, 0, 0), radius: 3 } } as EnemySpawn;
