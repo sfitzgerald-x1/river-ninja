@@ -61,6 +61,30 @@ it.each([1,2,3])('fits all four spans to the saved walking surfaces, rails and l
       }
     }
     expect(error,spec.name).toBeLessThan(.15);
+    // Probe both banks through the submerged courses and up to the timber.
+    if(spec.rise) for(const s of group.filter(s=>s.tag===tag.rail)) {
+      const {min:a,max:b}=s.box,side=a.x<old.box.min.x?-1:1;
+      const x=side<0?a.x:b.x,probe=new Raycaster(new Vector3(),new Vector3(-side,0,0),0,1.15);
+      for(const u of [.01,.5,.99]) for(let y=a.y+.015;y<b.y-spec.rail!.height-.15;y+=.1) {
+        probe.ray.origin.set(x+side,y,a.z+u*(b.z-a.z));
+        const hit=probe.intersectObject(wood)[0];
+        if(!hit || Math.abs(hit.distance-1)>.15) throw Error(`Open ${spec.name} footing at ${probe.ray.origin.toArray()}`);
+      }
+    }
+    // The centre of each vault must read as a recess, not a stone dam.
+    // The King's flat span, on the other hand, stays open between the piles.
+    const mid=(old.box.min[axis]+old.box.max[axis])/2+.037;
+    const y=Math.max(...deck.map(t=>t.box.max.y))-.62;
+    for(const side of [-1,1]) {
+      const probe=new Raycaster(new Vector3(),new Vector3(),0,1.15);
+      probe.ray.origin[axis]=mid;
+      probe.ray.origin[across]=(side<0?old.box.min:old.box.max)[across]+side*(1+spec.rail!.width);
+      probe.ray.origin.y=y;
+      probe.ray.direction[across]=-side;
+      const hit=probe.intersectObject(wood)[0];
+      if(spec.rise) expect(hit?.distance,spec.name).toBeCloseTo(1.11,3);
+      else expect(hit,spec.name).toBeUndefined();
+    }
     if(seed===1) console.log(spec.name,{worst,inside,error});
   }
   expect([...parts].every(s=>s.group===2001 || WOOD_BRIDGES.some(spec=>spec.group===s.group||spec.match(s)))).toBe(true);

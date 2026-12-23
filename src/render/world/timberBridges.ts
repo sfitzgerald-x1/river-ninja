@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { EMPRESS_COURT_BRIDGE, KING_FORT_BRIDGE, SNOW_BROOK_BRIDGE, WOOD_BRIDGES, WOOD_BRIDGE_TAGS as tag, type WoodBridgeSpec } from '../../world/journey/woodBridge';
+import { EMPRESS_COURT_BRIDGE, HAMLET_BROOK_BRIDGE, KING_FORT_BRIDGE, SNOW_BROOK_BRIDGE, WOOD_BRIDGES, WOOD_BRIDGE_TAGS as tag, type WoodBridgeSpec } from '../../world/journey/woodBridge';
 import { Faces, lamplight } from './firstBridge';
 
 type Point=[number,number,number];
@@ -65,7 +65,41 @@ function corner(g:Frame,paper:Frame,lights:Point[],post:Solid,y:number,red:strin
   band(.063,h+.597,h+.61,ink);finial(g,x,h+.61,z,.42);
 }
 
-function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[]) {
+// A blind vault on each water face. The stream meets a dark recess just
+// 11 cm inside the solid; the stone ring and its soffit hide the join.
+function abutments(g:Frame,rails:Solid[],midX:number,midZ:number,half:number,height:(z:number)=>number,rng:Rng,shallow:boolean) {
+  // The mill brook nearly reaches the deck. Give it a thinner sill and
+  // a flatter arch so the centre of the mouth clears the waterline.
+  const crown=height(midZ)-(shallow?.31:.49);
+  const rise=half*(shallow?.39:.52), stone=shallow?.105:.155;
+  const arch=(z:number)=>crown-rise*((z-midZ)/half)**2;
+  for(const {box:{min:a,max:b}} of rails) {
+    const side=a.x<midX?-1:1,x=side<0?a.x:b.x, back=x-side*.11;
+    const top=Math.min(height(a.z),height(b.z))-(shallow?.115:.2);
+    if(top<=a.y) continue;
+    const point=(z:number,y:number,inset=.013):Point=>[x-side*inset,Math.max(a.y,y),z];
+    const u=a.z,v=b.z;
+    // Each course stops on this particular piece's surveyed bed, including
+    // the shadow at the back of the arch. No added surface across the water.
+    g.quad([back,a.y,u],[back,a.y,v],[back,top,v],[back,top,u],'#100f15');
+    const left=arch(u),right=arch(v);
+    const low=Math.max(a.y,Math.min(left,right)+stone);
+    const n=Math.max(1,Math.round((top-low)/.31));
+    const course=(h:number,j:number)=>top+(Math.max(a.y,h+stone)-top)*j/n;
+    for(let j=0;j<n;j++) {
+      const color=rng.pick(['#625c56','#726e67','#776f65','#5f5f5e']);
+      g.quad(point(u+.006,course(left,j)-.009),point(v-.006,course(right,j)-.009),
+        point(v-.006,course(right,j+1)),point(u+.006,course(left,j+1)),color);
+    }
+    if(Math.max(left,right)+stone<a.y) continue;
+    const lip=(z:number)=>point(z,arch(z),-.025);
+    const rim=(z:number)=>point(z+.036*(z-midZ)/half,arch(z)+stone,-.025);
+    g.quad(lip(u),lip(v),point(v,right,.11),point(u,left,.11),'#332b28');
+    g.quad(lip(u+.007),lip(v-.007),rim(v-.007),rim(u+.007),rng.pick(['#aba193','#a2957e','#8c8479']));
+  }
+}
+
+function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[],rails:Solid[]) {
   const east=spec.axis==='x', fort=spec===KING_FORT_BRIDGE, cold=spec===SNOW_BROOK_BRIDGE, court=spec===EMPRESS_COURT_BRIDGE;
   const g=new Frame(east),paper=new Frame(east),lights:Point[]=[],rng=new Rng(spec.group);
   const along=spec.axis,across=east?'z':'x';
@@ -82,7 +116,8 @@ function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[]) 
     return a+(deck[Math.ceil(t)].box.max.y-a)*(t-i);
   }
   const count=Math.round(length/(fort?.365:.28)),pitch=length/count;
-  const depth=fort?base-first.min.y:.32, rail=spec.rail!, post=spec.posts!;
+  const shallow=spec===HAMLET_BROOK_BRIDGE;
+  const depth=fort?base-first.min.y:shallow?.19:.32, rail=spec.rail!, post=spec.posts!;
   for(let i=0;i<count;i++) {
     const u=start+i*pitch,v=start+(i+1)*pitch,y=height(u),h=height(v),k=rng.range(.78,1.21);
     const strip=(a:number,b:number,c:number,d:number,tone:string,tint:number,dy=0)=>{
@@ -131,9 +166,12 @@ function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[]) 
     }
   }
   for(const {box:{min:a,max:b}} of piers) pier((a.z+b.z)/2,(a.x+b.x)/2,(b.z-a.z)/2,a.y,b.y);
-  if(court) for(const t of [.25,.75]) {
-    const z=start+length*t;
-    for(const x of [l+.29,r-.29]) pier(x,z,.32,deck[Math.floor(deck.length*t)].box.min.y,height(z)-.26);
+  if(!fort) {
+    for(const {box:{min:a,max:b}} of deck) {
+      const top=Math.min(height(a.z),height(b.z))-(shallow?.115:.2);
+      if(top>a.y) g.block(a.x,b.x,a.y,top,a.z,b.z,'#343237');
+    }
+    abutments(g,rails,(l+r)/2,(start+end)/2,length*.265,height,rng,shallow);
   }
   const bays=fort?6:court?8:4,span=(length-post.side)/bays;
   for(const side of [-1,1]) {
@@ -192,7 +230,7 @@ export function timberBridges(solids:readonly Solid[]) {
     const piers=spec===KING_FORT_BRIDGE?solids.filter(s=>s.group===old.group&&s.tag==='pillar'):[];
     const buried=spec.oldRails?solids.filter(spec.oldRails):[];
     for(const s of [old,...deck,...posts,...rails,...piers,...buried]) parts.add(s);
-    spans.push(crossing(spec,deck,posts,piers));
+    spans.push(crossing(spec,deck,posts,piers,rails));
   }
   return {parts,spans};
 }
