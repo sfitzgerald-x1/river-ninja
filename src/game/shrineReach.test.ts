@@ -1,6 +1,7 @@
 // The resume shrines of today's journey against the reach rule (`shrineInReach`) and the barrier rule (`shrineBarrierProblems`):
 //   - the REAL player who simply walks up to a shrine reaches it, from every side with a straight way in;
-//   - so does the real player who only sprints past on the road, at full sprint, for every shrine, by its reach or by a zone across the road;
+//   - so does the real player who only sprints past on the road, at full sprint, for every shrine, by its reach or by a zone across the road
+//     (which roads, and which way, is pinned: ROAD_RUNS, LEFT_OUT);
 //   - no shrine stands within 5 m of the far side of a wall, a gate, a floor or a cliff, and the finder finds planted ones.
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, Level, Solid } from '../core/contract';
@@ -27,6 +28,37 @@ const SPRINTING = 0.9 * MOVE.sprintSpeed;
  *  there to the sprint at sprintAccel (2.33 m); and half a metre, for the road is looked at by half metres, so he can come into
  *  the reach that much before the point found. 3.4 m in all. (He has 90 % of it after 2.1 m: the rest is his margin.) */
 const RUN_UP = MOVE.runSpeed ** 2 / (2 * MOVE.groundAccel) + (MOVE.sprintSpeed ** 2 - MOVE.runSpeed ** 2) / (2 * MOVE.sprintAccel) + 0.5;
+
+/** THE RUNS THAT MUST BE MADE, the same for every seed: for each shrine, each main road and direction (`<road id> <as drawn|reversed>`, in
+ *  alphabetical order) on which the player who sprints past takes it, by its reach and by its zones. The test compares the whole table with
+ *  what it really ran, so a shrine, a road or a direction that drops out fails it, and so does a new one: look at it, then pin it here.
+ *  (The failure prints the table as it was run, ready to paste.) */
+const ROAD_RUNS: Record<string, { reach: string[]; zone: string[] }> = {
+  'Sakura shrine': { reach: ['grove as drawn', 'grove reversed'], zone: [] },
+  'Fort shrine': { reach: ['toll-road as drawn', 'toll-road reversed'], zone: [] },
+  'Hamlet shrine': { reach: ['forest-flight-2 as drawn', 'forest-flight-2 reversed', 'village-road as drawn', 'village-road reversed'], zone: [] },
+  'Spur shrine': { reach: ['spur-top as drawn', 'spur-top reversed'], zone: [] },
+  'Waystation shrine': { reach: ['waystation-road as drawn', 'waystation-road reversed'], zone: [] },
+  'Gorge shrine': { reach: ['far-deck reversed'], zone: [] },
+  'Village shrine': { reach: [], zone: ['village-road as drawn', 'village-road reversed'] },
+  'Sanmon shrine': { reach: ['temple-forecourt as drawn', 'temple-forecourt reversed'], zone: [] },
+  'Garden gate shrine': { reach: ['palace-island-loop reversed'], zone: ['temple-forecourt as drawn', 'temple-forecourt reversed'] },
+  'Terrace shrine': { reach: [], zone: ['palace-west as drawn', 'palace-west reversed'] },
+  'Forecourt shrine': { reach: ['palace-west as drawn', 'palace-west reversed'], zone: [] },
+  'Temple walk shrine': { reach: [], zone: ['gorge-far reversed'] },
+};
+/** THE ONLY RUNS LEFT OUT, each for want of a run-up (RUN_UP), and why there is none. One more fails the test, and so does one of these
+ *  that can be run after all. */
+const LEFT_OUT: { shrine: string; run: string; why: string }[] = [
+  { shrine: 'Gorge shrine', run: 'far-deck as drawn', why: 'he arrives over the gorge by wall kicks: no road before it' },
+  { shrine: 'Garden gate shrine', run: 'palace-island-loop as drawn', why: 'the loop begins at the shrine' },
+  { shrine: 'Temple walk shrine', run: 'gorge-far as drawn', why: 'he arrives across the gorge' },
+];
+/** A table of runs in the form of ROAD_RUNS, whole. */
+const asTable = (t: typeof ROAD_RUNS): string => {
+  const list = (runs: string[]) => `[${runs.map((r) => `'${r}'`).join(', ')}]`;
+  return Object.entries(t).map(([name, r]) => `  '${name}': { reach: ${list(r.reach)}, zone: ${list(r.zone)} },`).join('\n');
+};
 
 /** A road by half metres (or less), and how far along it (m) each point is. */
 function byHalfMetres(pts: readonly Vec3[]): { line: Vec3[]; along: number[] } {
@@ -86,10 +118,10 @@ describe('the journey: every resume shrine', () => {
     });
 
     it(`seed ${seed}: the REAL player who sprints past on the road, either way, gets every shrine he passes, by its reach or by its zones`, T, () => {
-      const L = journey(seed), missed: string[] = [];
-      const ran: Record<string, { reach: number; zone: number; slowest: number; short: string[]; left: string[] }> = {};
+      const L = journey(seed), missed: string[] = [], left: string[] = [];
+      const ran: Record<string, { reach: string[]; zone: string[]; slowest: number; short: string[]; left: string[] }> = {};
       for (const s of shrinesOf(L)) {
-        const R = (ran[s.name!] = { reach: 0, zone: 0, slowest: Infinity, short: [] as string[], left: [] as string[] });
+        const R = (ran[s.name!] ??= { reach: [], zone: [], slowest: Infinity, short: [], left: [] }); // (two of one name: each run twice, so it shows)
         const inZone = (q: Vec3, up = 0) => (s.activateZones ?? []).some((b) => q.x >= b.min.x && q.x <= b.max.x && q.z >= b.min.z && q.z <= b.max.z && q.y >= b.min.y - up && q.y <= b.max.y + up);
         for (const road of (L.paths ?? []).filter((p) => p.main))
           for (const way of ['as drawn', 'reversed'] as const) {
@@ -115,19 +147,20 @@ describe('the journey: every resume shrine', () => {
               nearest += by; at += by; enter += by;
               while (enter > 0 && inReach(line[enter - 1])) enter--; // (the piece before may come within the reach already)
             }
-            if (along[enter] < RUN_UP) { R.left.push(`${run}: ${along[enter].toFixed(1)} m of road before it`); continue; }
+            if (along[enter] < RUN_UP) { R.left.push(`${run}: ${along[enter].toFixed(1)} m of road before it`); left.push(`${s.name}, ${run}`); continue; }
             // from 30 points before (15 m where they are half a metre apart), or farther back if that leaves less than the run-up, to 10 m past
             let from = Math.max(0, at - 30);
             while (from > 0 && along[enter] - along[from] < RUN_UP) from--;
-            const to = Math.min(line.length - 1, at + 20), end = line[to], before = line[to - 1], sim = new Sim(L);
+            const to = Math.min(line.length - 1, at + 20), end = line[to], last = line[to - 1], sim = new Sim(L);
             const p = createPlayer({ spawn: { ...line[from], y: sim.physics.groundHeight(line[from].x, line[from].z, line[from].y + 1.5).y }, yaw: 0 });
             sim.add(p);
             const t = new ShrineTracker([reach ? { ...s, activateZones: undefined } : s], sim.physics); // (its zones off: the reach itself)
             // (7 s, or as long as a mere run takes where the stretch is longer; until he has passed its last point, so a road that ends at the shrine is run to its end)
             const steps = Math.max(420, Math.ceil((along[to] - along[from]) / MOVE.runSpeed / FIXED_DT));
-            const past = () => (p.pos.x - end.x) * (end.x - before.x) + (p.pos.z - end.z) * (end.z - before.z) >= 0;
+            const past = () => (p.pos.x - end.x) * (end.x - last.x) + (p.pos.z - end.z) * (end.z - last.z) >= 0;
             let i = from, near = 0, speed: number | null = null;
-            for (let step = 0; step < steps && !(i === to && past()); step++) {
+            const ended = () => i === to && past();
+            for (let step = 0; step < steps && !ended(); step++) {
               while (i < to && Math.hypot(line[i].x - p.pos.x, line[i].z - p.pos.z) < 2) i++;
               const input = scriptedInput(['forward', 'sprint'], step === 0 ? ['sprint'] : [], [], Math.atan2(line[i].x - p.pos.x, line[i].z - p.pos.z));
               input.held.sprint = 1;
@@ -137,8 +170,12 @@ describe('the journey: every resume shrine', () => {
               if (t.step({ pos: p.pos, alive: p.alive(), grounded: on }, false)) speed = Math.hypot(p.vel.x, p.vel.z);
             }
             const stopped = `stopped at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${d(p.pos).toFixed(1)} m off`;
-            if (near) R[reach ? 'reach' : 'zone']++;
-            else { R.short.push(`${run}: ${stopped}`); missed.push(`${s.name} on ${run}: never came near it, ${stopped}`); }
+            // (taken, not merely run: a run that misses the shrine is in `missed`, and missing in the table)
+            if (speed !== null) R[reach ? 'reach' : 'zone'].push(run);
+            if (!near) { R.short.push(`${run}: ${stopped}`); missed.push(`${s.name} on ${run}: never came near it, ${stopped}`); }
+            // he runs on to the end of the stretch, 10 m past it or where the road ends: out of steps before that, something stopped him
+            const come = Math.max(0, along[i] - along[from] - Math.hypot(line[i].x - p.pos.x, line[i].z - p.pos.z));
+            if (!ended()) missed.push(`${s.name} on ${run}: ${speed === null ? 'not taken, and he' : 'taken, but he'} never came to the end of the run, ${stopped}, after ${come.toFixed(1)} of ${(along[to] - along[from]).toFixed(1)} m (${steps} steps)`);
             if (near && speed === null) missed.push(`${s.name} on ${run}: ${near} steps in its ${reach ? 'reach' : 'zone'}, never taken`);
             if (speed !== null) {
               R.slowest = Math.min(R.slowest, speed);
@@ -146,9 +183,13 @@ describe('the journey: every resume shrine', () => {
             }
           }
       }
-      console.log(`SHRINE ROADS seed ${seed}: ${Object.entries(ran).map(([n, k]) => `${n}: ${k.reach} by reach, ${k.zone} by zone${k.reach + k.zone ? `, slowest ${k.slowest.toFixed(1)} m/s` : ''}${k.short.length ? `, NOT RUN ${k.short.join('; ')}` : ''}${k.left.length ? `, LEFT OUT (under ${RUN_UP.toFixed(1)} m of run-up) ${k.left.join('; ')}` : ''}`).join(' | ')}`);
-      expect(missed).toEqual([]);
-      for (const [name, r] of Object.entries(ran)) expect(r.reach + r.zone, `${name}: runs past it`).toBeGreaterThan(0);
+      console.log(`SHRINE ROADS seed ${seed}: ${Object.entries(ran).map(([n, k]) => `${n}: ${k.reach.length} by reach, ${k.zone.length} by zone${k.reach.length + k.zone.length ? `, slowest ${k.slowest.toFixed(1)} m/s` : ''}${k.short.length ? `, NOT RUN ${k.short.join('; ')}` : ''}${k.left.length ? `, LEFT OUT (under ${RUN_UP.toFixed(1)} m of run-up) ${k.left.join('; ')}` : ''}`).join(' | ')}`);
+      const table = Object.fromEntries(Object.entries(ran).map(([n, k]) => [n, { reach: [...k.reach].sort(), zone: [...k.zone].sort() }]));
+      // (each is told, whatever the others say)
+      expect.soft(missed).toEqual([]);
+      expect.soft(left.sort(), `seed ${seed}: left out for want of ${RUN_UP.toFixed(1)} m of run-up: ${left.join('; ') || 'none'}\nLEFT_OUT has: ${LEFT_OUT.map((e) => `${e.shrine}, ${e.run} (${e.why})`).join('; ')}\n`).toEqual(LEFT_OUT.map((e) => `${e.shrine}, ${e.run}`).sort());
+      expect.soft(table, `seed ${seed}: the runs that took a shrine are not those of ROAD_RUNS. They were:\n${asTable(table)}\n`).toEqual(ROAD_RUNS);
+      for (const [name, r] of Object.entries(table)) expect.soft(r.reach.length + r.zone.length, `${name}: runs past it`).toBeGreaterThan(0);
     });
 
     it(`seed ${seed}: none within 5 m of the far side of a barrier`, T, () => {

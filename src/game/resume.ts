@@ -1,9 +1,9 @@
 // Resume points (Checkpoint.shrine) and the resume pose. Owned by the captain. Pure (physics in, poses out).
 // Rules (Mechanics Lead):
 //   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, less than
-//     SHRINE_DY m above or below it and with at least one clear lane of sight to it (`shrineInReach`; a tree, a prop or a
-//     rise in the ground does not hide it; that no shrine can be taken from the far side of a barrier is the level check's
-//     job, shrineBarriers.ts);
+//     SHRINE_DY m above or below it and with at least one clear lane of sight to it (`shrineInReach` looks along
+//     several, so something slim between them mostly leaves one; that no shrine can be taken from the far side of a barrier
+//     is the level check's job, shrineBarriers.ts);
 //     or with his feet inside one of its `activateZones` (no line needed); outside any boss fight. Each shrine is reached
 //     once; the most recent one is the resume point.
 //   - A death (after the death beat) or a page reload resumes at the last shrine reached — its pos, facing its `yaw` or
