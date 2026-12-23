@@ -33,7 +33,10 @@ export function copable(level: Level): Solid[] {
 export const COPINGS_OF = new WeakMap<Level, Map<number, number>>();
 
 export function copeWalls(level: Level, which: (s: Solid) => boolean = () => true): void {
-  const walls = copable(level).filter(which);
+  cope(level, copable(level).filter(which));
+}
+/** the last `COPING.high` of each of these walls becomes its coping */
+function cope(level: Level, walls: readonly Solid[]): void {
   if (!walls.length) return;
   const b = new PalaceBuilder(level);
   const rec = STRETCH_OF.get(level);
@@ -49,6 +52,20 @@ export function copeWalls(level: Level, which: (s: Solid) => boolean = () => tru
     of.set(cap.id, w.id);
   }
   COPINGS_OF.set(level, of);
+}
+
+// THE LOW YARD WALL BESIDE GATE 1 (the Movement Audit, 2026-12-23; the captain's order and the lead's ruling): the water yard's east wall, top 71.5,
+// runs up to the drill yard's walls (80). He got onto it from the ground outside, 1.9 m below, and from its end his hands came within 0.3 m of that
+// wall's coping. So its top is no place to stand either: a coping like the others', the same outline, its faces to climb and run along as before.
+// He still gets across it with a jump. Built last of all, so no id moves; `lowWall.test.ts`.
+export const LOW_WALL = { x0: 61.5, x1: 62.5, z0: 752, z1: 788.6, top: 71.5 };
+export function lowWall(level: Level): Solid | undefined {
+  const W = LOW_WALL, near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  return level.solids.find((s) => s.tag === 'yard-wall' && !s.slideTop && near(s.box.min.x, W.x0) && near(s.box.max.x, W.x1) && near(s.box.min.z, W.z0) && near(s.box.max.z, W.z1) && near(s.box.max.y, W.top));
+}
+export function copeLowWall(level: Level): void {
+  const w = lowWall(level);
+  if (w) cope(level, [w]);
 }
 
 // GATE 1's TOP (the lead, f45be53b; the palace owner's yes): the sanmon's lintel, wall end to wall end, and its four round posts end in a slide-off

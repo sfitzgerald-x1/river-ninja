@@ -1,0 +1,71 @@
+// Integration test for the slow runner's exit status, not Vitest's own green summary.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const runtimeSkip = 'src/runtime-skip.test.ts';
+const declaredSkip = 'src/declared-skip.test.ts';
+const partial = 'src/partial.test.ts';
+const measurement = 'src/mechanics/bandit/lieutenant.measure.test.ts';
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, contents, options) => {
+    const file = join(root, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, contents, options);
+  };
+  const row = (path, tier) => `${path}\t1\t${path}\t${tier}\n`;
+  put('scripts/slow-tests.tsv', row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
+    + row(partial, 'pr') + row(measurement, 'nightly'));
+  put('vite.config.mjs', 'export default { test: { include: ["src/**/*.test.ts"] } };\n');
+  put(runtimeSkip, 'import { it } from "vitest"; it("skips during execution", (ctx) => ctx.skip());\n');
+  put(declaredSkip, 'import { it } from "vitest"; it.skip("skipped at declaration", () => {});\n');
+  put(partial, 'import { it, expect } from "vitest"; it.skip("optional", () => {}); it("passes", () => expect(true).toBe(true));\n');
+  put(measurement, 'import { it } from "vitest"; it.runIf(process.env.MEASURE === "1")("rows", () => { throw Error("measurement failed"); });\n');
+  // Supply only the merge-parent and changed-path facts used by the planner. Tests execute in real Vitest.
+  put('bin/git', `#!${process.execPath}\nconst args = process.argv.slice(2).join(' ');
+if (args === 'rev-list --parents -n 1 HEAD') console.log('merge base head');
+else if (args === 'diff --name-only --no-renames -z HEAD^1 HEAD') process.stdout.write(${JSON.stringify([runtimeSkip, declaredSkip, partial].join('\0') + '\0')});
+else process.exit(2);
+`, { mode: 0o755 });
+  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
+  copyFileSync(new URL('./test-suites.mjs', import.meta.url), join(root, 'scripts/test-suites.mjs'));
+  return (args, measure = '') => {
+    const { status, stdout, stderr, error } = spawnSync(process.execPath,
+      [join(root, 'scripts/test-suites.mjs'), ...args, '--maxWorkers=1'], {
+        cwd: root, encoding: 'utf8', timeout: 30_000,
+        env: { ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`, MEASURE: measure,
+          GITHUB_STEP_SUMMARY: '', FORCE_COLOR: '0' },
+      });
+    assert.ifError(error);
+    return { status, log: stdout + stderr };
+  };
+}
+
+test('every selected slow file must run a test, not just every shard', (t) => {
+  const run = fixture(t);
+  const regular = run(['pr', '--shard=1/1']);
+  assert.equal(regular.status, 1, regular.log);
+  assert.ok(regular.log.includes(`FAILED ${runtimeSkip}: no test ran in a selected slow file`), regular.log);
+  assert.ok(!regular.log.includes(`FAILED ${partial}`), regular.log);
+  const extended = run(['pr-long']);
+  assert.equal(extended.status, 1, extended.log);
+  assert.ok(extended.log.includes(`FAILED ${declaredSkip}: no test ran in a selected slow file`), extended.log);
+  const nightly = run(['slow', '--shard=1/1']);
+  assert.equal(nightly.status, 1, nightly.log);
+  for (const path of [runtimeSkip, declaredSkip]) {
+    assert.ok(nightly.log.includes(`FAILED ${path}: no test ran in a selected slow file`), nightly.log);
+  }
+  const allowed = run(['slow', partial, measurement]);
+  assert.equal(allowed.status, 0, allowed.log);
+  assert.ok(allowed.log.includes(`NOTHING RAN allowed for ${measurement}:`), allowed.log);
+  const failing = run(['slow', measurement], '1');
+  assert.equal(failing.status, 1, failing.log);
+  assert.ok(failing.log.includes('measurement failed'), failing.log);
+});

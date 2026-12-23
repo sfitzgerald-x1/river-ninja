@@ -33,8 +33,8 @@ export const VALLEY_GORGE = {
    *  rim to x1, eased into the hillside by x2; whole from the climb's top to z1, eased by z2 to the fortress wall's foot.
    *  (≤ 3.7: its rim then still stands 9.5 m over the water) */
   near: { drop: 0, x1: 116, x2: 130, z1: 732, z2: 746 },
-  /** THE SHRINE's PAD on the near bank (the trail coder's shrine 3 at (110.3, 690.3)): cut level into the hillside at the bank's own
-   *  height, the hill behind it a face */
+  /** THE LEVEL PAD on the near bank, round (110, 690): cut into the hillside at the bank's own height, the hill behind it a face. It is the
+   *  approach to the broken bridge, played and approved as it is (first cut for a shrine, which by the user's rule never came) */
   pad: { on: true, x0: 106, x1: 114, z0: 686, z1: 694, y: 74.8 },
   /** the banks at the broken bridge's two ends, flat for its run-up (the lower deck's height + the lift): `flat` m back from the
    *  rim, then down or up to the ground as it is over `ease` m */

@@ -1,22 +1,28 @@
 // A TRAIL's LINE AS A WALKER WEARS IT (the user, on the bamboo valley: "path could be a bit smoother here"): one flowing curve
-// through a hand-drawn polyline, no kink, no turn tighter than `radius`. Give it a WHOLE way, not its pieces: the corners the
+// through a hand-drawn polyline, its corners eased toward `radius`. Give it a WHOLE way, not its pieces: the corners the
 // user saw stood where two pieces met, each smooth on its own.
+//
+// WHAT IT DOES NOT PROMISE (Sol's review of #513): `radius` is what it works toward, not a floor. A line under about 2 m comes back
+// with its corners; the last 1.5 m at each end and the join of a pinned stretch with a free one can turn tighter (the far bank's
+// trail: 2.5 m where it meets the ronin's straight); and it stops after 4000 rounds, tight or not. Where a turn matters, measure the
+// result with `turnRadius`.
 //
 // Use it on the points you put in `Level.paths`: the painter, the canes, the slow growth and the hunt's trail test all read
 // those points, so what he sees is what the rules use.
 //   const line = smoothWay(points);                              // the default: right for a trail 3–4 m wide
-//   const line = smoothWay(points, { pin: (x, z) => onDeck });   // a stretch that must not move (a bridge, a gate, a stair)
-// The ends never move. The inside edge of a bend is round while `radius` exceeds half the trail's width: keep ≥ 2 m more.
+//   const line = smoothWay(points, { pin: (x, z) => onDeck });   // a stretch to keep in place (a bridge, a gate, a stair)
+// The ends never move. A pinned stretch keeps its line, not its points: the points returned are spaced afresh every `step`, so they
+// can pass over a pinned point and cut a corner drawn inside the stretch by a little. Draw pinned stretches straight. The inside edge of a bend is round while `radius` exceeds half the trail's width: keep ≥ 2 m more.
 type XZ = readonly [number, number];
 
 export interface SmoothOptions {
-  /** m: the tightest turn of the centre line */
+  /** m: the turn it eases tighter ones toward (not guaranteed: see above) */
   radius?: number;
   /** m between the points returned */
   step?: number;
   /** m: how far a corner's rounding reaches along the line */
   reach?: number;
-  /** points that stay on the drawn line */
+  /** points held while the rest is smoothed (the line is spaced afresh afterwards: see above) */
   pin?: (x: number, z: number) => boolean;
 }
 

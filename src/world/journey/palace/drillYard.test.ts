@@ -7,6 +7,7 @@ import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
+import { LOW_WALL } from './copings';
 import { LADDER, PALACE_BY } from './kit';
 import { asBuilt } from './lift.testkit';
 import { arrivalList, barrierTop } from './stage.testkit';
@@ -21,6 +22,10 @@ describe('the drill yard (I-1 (i))', () => {
       const L: Level = asBuilt(() => buildJourney(seed));
       const ph = new PhysicsWorld(L);
       const ours = new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === PALACE_BY && r.kind === 'solid' && !r.removed).map((r) => r.id as number));
+      // (the low wall before gate 1 is the shell's, 71.5 high, no barrier of this yard: listed only since its last 0.3 m is a coping; `lowWall.test.ts`)
+      const lowWallHere = L.solids.filter((s) => (['x', 'z'] as const).every((a) => Math.abs(s.box.min[a] - LOW_WALL[`${a}0`]) < 0.05 && Math.abs(s.box.max[a] - LOW_WALL[`${a}1`]) < 0.05) && s.box.max.y < LOW_WALL.top + 0.05);
+      expect(lowWallHere.length, 'the low wall and its coping').toBe(2);
+      for (const s of lowWallHere) ours.delete(s.id);
       const mine = L.solids.filter((s) => ours.has(s.id));
       expect(mine.length).toBeGreaterThan(40);
       const F = DRILL_YARD.floor;
