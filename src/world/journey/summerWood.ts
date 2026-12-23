@@ -67,6 +67,26 @@ export const SUMMER_WOOD = {
   /** THE MEADOW south of it, left of the footbridge [x0, z0, x1, z1]: planted like the rest (the user: "as many trees"). Its own seed:
    *  switching it off moves no other tree; its slow ground is `dense` */
   meadow: { on: true as boolean, box: [1, -42, 28, -12], dense: [[1, -42, 28, -24], [1, -26, 28, -11]] },
+  /** BY THE FALLS' POOL (the user, 2026-12-23: "extend the summer trees into this region"): the wood goes on over the meadow west and south
+   *  of it, up to the rock and the pool. Thrown last, from a seed of its own: no other tree moves. Open: the bank, the trail, the way
+   *  from its end to the pool, and the line on which the road at the red gate sees the falls. No slow ground: nothing lies behind it */
+  pool: { on: true as boolean, box: [-86, -25, -38, 4], top: 25, bank: 3, trail: 2.4, open: [[[-66, -20], [-84, -28], 3.5], [[-31, -16], [-88, -29], 2.2]] },
+  /** THE GREEN TERRACE east of the pond, south of the meadow (the user, 2026-12-23: "fill this region out more with a mix of sakura and summer
+   *  trees"), up to the drop. Its mound [x, z, radius] and the pond's bank stay open */
+  terrace: { box: [3, -58, 49, -42], top: 25, bank: 3, mound: [12, -60, 5] },
+  /** ... a MIX on both (the user, 2026-12-23: "fill this region out more with a mix of sakura and summer trees"): the share of cherries grows from
+   *  `from` beside the wood to `to` at `over` metres from it. They stand `space` from every other tree: room for a full crown */
+  mix: { from: 0.15, to: 0.8, over: 22, terrace: 12, space: 3.15, scale: [0.88, 1.25], slope: 30 },
+  /** ... and THE FALLS SEEN FROM THE TOP OF THE POND STAIRS, over the camp: nothing grows between the eye and the sheet's two edges (`pad` m beside them) */
+  sheet: { eye: [-38, -78], edges: [[-90, -38.5], [-90, -21.5]], pad: 2.5 },
+  /** THE CHERRIES ROUND THE FISHERMAN'S HUT at the pond camp (the user, 2026-12-23: "add more dense sakura trees around this structure -
+   *  dont block the camp for the ninjas"), after the sakura maze's own recipe. `open` [x0, z0, x1, z1]: the two men's fighting ground, the
+   *  hut and its eaves, the bank before the camp, and the men's way out to the road */
+  grove: {
+    on: true as boolean, box: [-87, -70, -48, -41], top: 25,
+    open: [[-75.2, -62, -58, -44], [-79, -58.5, -70, -46.5], [-74, -47, -54, -38], [-59, -56, -47, -50]],
+    fire: [-66.5, -52.5], space: 3.15, clear: 1.7, water: 1.6, front: 4, scale: [0.88, 1.25], under: 1.5,
+  },
   /** its dead end, with a find: one more shuriken for the rest of the run (the user, 2026-12-22); the pickup lies at its last point */
   find: [[5, 59], [16, 63], [28, 66], [38, 71]],
   /** the find's id (`Find.id`), FIXED FOR GOOD: the save keeps it; never counted, never changed, never given to another find
@@ -243,15 +263,34 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const far = (x: number, z: number) => farWoodAt(x, z) && x > farShore(z) + W.bank && th(x, z) < W.far.top;
   const M = W.meadow;
   const meadow = (x: number, z: number) => M.on && x > M.box[0] && z > M.box[1] && x < M.box[2] && z < M.box[3] && th(x, z) < W.far.top;
-  const grows = (x: number, z: number) => near(x, z) || far(x, z) || meadow(x, z);
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => !!phys.waterAt(x + dx, z + dz));
   const off = (x: number, z: number) => Math.min(segD(x, z, OUTSIDE), segD(x, z, LEFT_PATH));
+  const inside = (x: number, z: number, [x0, z0, x1, z1]: Rect) => x > x0 && x < x1 && z > z0 && z < z1;
+  const sheet = (x: number, z: number) => {
+    const { eye: [ex, ez], edges: [a, b], pad } = W.sheet;
+    const side = ([px, pz]: XZ) => (px - ex) * (z - ez) - (pz - ez) * (x - ex);
+    return side(a) * side(b) < 0 || segD(x, z, [W.sheet.eye, a]) < pad || segD(x, z, [W.sheet.eye, b]) < pad;
+  };
+  const pool = (x: number, z: number) => W.pool.on && inside(x, z, W.pool.box) && !near(x, z) && th(x, z) < W.pool.top && segD(x, z, W.falls) > W.pool.trail
+    && W.pool.open.every(([a, b, r]) => segD(x, z, [a, b]) > r) && !W.clear.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r) && !wet(x, z, W.pool.bank) && !sheet(x, z);
+  const terrace = (x: number, z: number) => W.pool.on && inside(x, z, W.terrace.box) && !meadow(x, z) && th(x, z) < W.terrace.top
+    && Math.hypot(x - W.terrace.mound[0], z - W.terrace.mound[1]) > W.terrace.mound[2] && !wet(x, z, W.terrace.bank);
+  const grove = (x: number, z: number) => W.grove.on && inside(x, z, W.grove.box) && th(x, z) < W.grove.top && !W.grove.open.some((o) => inside(x, z, o)) && !sheet(x, z);
+  const grows = (x: number, z: number) => near(x, z) || far(x, z) || meadow(x, z) || pool(x, z) || terrace(x, z);
   const hides = (x: number, z: number) => {
     const a = (Math.atan2(x - W.sight.from[0], z - W.sight.from[1]) * 180) / Math.PI;
     return a > W.sight.a0 && a < W.sight.a1 && x < W.sight.x1;
   };
   const slope = (x: number, z: number) => (Math.atan(Math.hypot(th(x + 1, z) - th(x - 1, z), th(x, z + 1) - th(x, z - 1)) / 2) * 180) / Math.PI;
-  const solids = [...ctx.ground.solids, ...town.solids].filter((s) => s.box.max.x > -95 && s.box.min.x < 62 && s.box.max.z > -45 && s.box.min.z < 150);
+  const solids = [...ctx.ground.solids, ...town.solids].filter((s) => s.box.max.x > -95 && s.box.min.x < 62 && s.box.max.z > -80 && s.box.min.z < 150);
+
+  /** room for a whole crown (the woods artist: no tree squeezed against rock): within `reach` nothing stands 2 m over the trunk's foot, ground or solid */
+  const roomy = (x: number, z: number, reach: number) => {
+    const y = th(x, z) + 2;
+    for (const k of [0.5, 1]) for (let a = 0; a < 16; a++) if (th(x + Math.sin((a * Math.PI) / 8) * reach * k, z + Math.cos((a * Math.PI) / 8) * reach * k) > y) return false;
+    return !solids.some((s) => s.box.max.y > y && s.box.min.y < y + 6 && Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < reach);
+  };
+  const reachOf = (pink: boolean, scale: number) => (pink ? 4.2 : 4.8) * scale + 0.7;
 
   // (the left path's four, when they are on: the first sentry's strip and the archer's second pile stand free. A tree there is left out
   //  AFTER it has taken its place among the others, so no other tree moves)
@@ -265,7 +304,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
 
   // ---- the trees: thrown over the plan alone, in an order drawn from the seed; then each is kept or dropped on its own ground
   const throws: { x: number; z: number; k: number; seed: number; b: number }[] = [];
-  for (const [salt, x0, x1, z0, z1, here] of [[0x50a3e, -73, -10, W.z0, W.z1, near], [0x71c5b, -34, 58, W.z0, W.far.z1, far], [0x3d2f7, M.box[0], M.box[2], M.box[1], M.box[3], meadow]] as const) {
+  for (const [salt, x0, x1, z0, z1, here] of [[0x50a3e, -73, -10, W.z0, W.z1, near], [0x71c5b, -34, 58, W.z0, W.far.z1, far], [0x3d2f7, M.box[0], M.box[2], M.box[1], M.box[3], meadow], [0x5e9d1, W.pool.box[0], W.pool.box[2], W.pool.box[1], W.pool.box[3], pool], [0x1f7a3, W.terrace.box[0], W.terrace.box[2], W.terrace.box[1], W.terrace.box[3], terrace]] as const) {
    const rng = new Rng((Math.imul(ctx.seed, 73856093) ^ salt) >>> 0 || 1);
    const from = throws.length;
    for (let z: number = z0; z < z1; z += 0.9)
@@ -281,14 +320,21 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const scale = r3(W.tree.scale[0] + (W.tree.scale[1] - W.tree.scale[0]) * t.b);
     let seed = t.seed; // (two of World Art's six maples: fewer kinds, fewer draws)
     while (((Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0) >>> 7) % 6 >= 2) seed++;
-    const r = trunkBaseRadius('maple', scale, seed) as number;
-    if (kept.some((q) => Math.hypot(q[0] - x, q[1] - z) < Math.max(W.tree.space, q[2] + r + W.tree.gap + 0.05))) continue;
+    // (by the pool: a cherry or a maple; the share of cherries grows away from the wood, whose edge is the line z0 and the hill's foot)
+    const [byPool, onTerrace] = [pool(x, z), terrace(x, z)];
+    const away = byPool ? Math.hypot(Math.max(0, W.z0 - z), Math.max(0, W.hill[0][1] - x)) : onTerrace ? ((M.box[1] - z) * W.mix.over) / W.mix.terrace : 0;
+    const pink = (byPool || onTerrace) && ((t.seed >>> 9) % 1000) / 1000 < W.mix.from + (W.mix.to - W.mix.from) * Math.min(1, away / W.mix.over);
+    const pk = r3(W.mix.scale[0] + (W.mix.scale[1] - W.mix.scale[0]) * t.b);
+    const r = pink ? r3(0.382 * (0.9 + 0.13 * pk) + 0.023 * (t.seed % 3)) : (trunkBaseRadius('maple', scale, seed) as number);
+    if (kept.some((q) => Math.hypot(q[0] - x, q[1] - z) < Math.max(byPool || onTerrace ? W.mix.space : W.tree.space, q[2] + r + W.tree.gap + 0.05))) continue;
     kept.push([x, z, r]);
     if (isBare(x, z, r)) continue;
-    if (slope(x, z) > W.tree.slope || wet(x, z, W.tree.water)) continue;
+    if (slope(x, z) > (byPool || onTerrace ? W.mix.slope : W.tree.slope) || wet(x, z, W.tree.water)) continue;
+    if ((byPool || onTerrace) && !roomy(x, z, reachOf(pink, pink ? pk : scale))) continue;
     if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.tree.gap + r)) continue;
     const y = th(x, z);
-    P.decor('maple', x, z, { y, scale, seed, yaw: r3(t.b * Math.PI * 2), tag: 'summer summer-wood' }); // (a list of words: World Art draws `summer-wood` with its two light crowns)
+    if (pink) P.decor('blossom', x, z, { y, scale: pk, seed: t.seed, yaw: r3(t.k * Math.PI * 2), tag: 'sakura-trail' });
+    else P.decor('maple', x, z, { y, scale, seed, yaw: r3(t.b * Math.PI * 2), tag: 'summer summer-wood' }); // (a list of words: World Art draws `summer-wood` with its two light crowns)
     Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
   }
 
@@ -296,8 +342,8 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   // (none on the straight line from the trail's mouth to the find, 1.3 m off the trail at its last bend: the glint is seen from the path)
   const glint: readonly XZ[] = [W.find[0], W.find[W.find.length - 1]];
   const C = W.under.cell;
-  for (let j = Math.floor((M.on ? M.box[1] : W.z0) / C); j * C < W.z1; j++)
-    for (let i = Math.floor(-73 / C); i * C < 58; i++) {
+  for (let j = Math.floor(W.terrace.box[1] / C); j * C < W.z1; j++)
+    for (let i = Math.floor(W.pool.box[0] / C); i * C < 58; i++) {
       const q = new Rng((Math.imul(ctx.seed, 73856093) ^ Math.imul(i * 7 + 7919, 19349663) ^ Math.imul(j, 83492791)) >>> 0 || 1);
       const x = r3((i + q.next()) * C);
       const z = r3((j + q.next()) * C);
@@ -307,6 +353,36 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
       const k = d < W.under.low ? 1 : q.next();
       P.decor('grass', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(k < 0.5 ? q.range(0.8, 1.25) : q.range(0.7, 1.1)), tag: k < 0.5 ? 'bush' : 'fern' });
     }
+
+  // ---- the cherries round the fisherman's hut: full crowns to the ground's edge, turned to the fire; shrubs and ferns under them
+  if (W.grove.on) {
+    const { box: [x0, z0, x1, z1], space, clear, water, front, fire, scale, under, open } = W.grove;
+    const rng = new Rng((Math.imul(ctx.seed, 73856093) ^ 0x2c8b5) >>> 0 || 1);
+    const spots = (step: number) => {
+      const out: [number, number, number][] = [];
+      for (let z = z0; z < z1; z += step) for (let x = x0; x < x1; x += step) out.push([r3(x + rng.range(0, step)), r3(z + rng.range(0, step)), rng.next()]);
+      return out.sort((a, b) => a[2] - b[2]);
+    };
+    const free = (x: number, z: number, gap: number) => !solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < gap);
+    const cherries: XZ[] = [];
+    for (const [x, z] of spots(0.8)) {
+      if (!grove(x, z) || slope(x, z) > W.mix.slope || wet(x, z, water) || cherries.some(([a, b]) => Math.hypot(a - x, b - z) < space)) continue;
+      const first = open.some(([a, b, c, d]) => Math.max(a - x, x - c, b - z, z - d) < front); // (the fuller tree in the first row, the cheaper one behind)
+      const k = r3(rng.range(scale[0], scale[1]));
+      const seed = rng.int(1, 1 << 30);
+      const r = r3((first ? 0.382 : 0.48) * (0.9 + 0.13 * k) + 0.023 * (seed % 3)); // (World Art 2's trunk under a full cherry, as in sakuraMaze.ts)
+      if (!free(x, z, clear + r) || !roomy(x, z, reachOf(true, k))) continue;
+      cherries.push([x, z]);
+      const y = th(x, z);
+      P.decor('blossom', x, z, { y, scale: k, seed, yaw: r3(Math.atan2(fire[0] - x, fire[1] - z)), tag: first ? 'sakura-trail' : 'sakura-wall' });
+      Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
+    }
+    for (const [x, z] of spots(under)) {
+      if (!grove(x, z) || slope(x, z) > 45 || wet(x, z, 0.5) || !free(x, z, 0.4)) continue;
+      const shrub = rng.chance(0.55);
+      P.decor('grass', x, z, { scale: r3(shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4)), seed: rng.int(1, 1 << 30), yaw: r3(rng.range(0, Math.PI * 2)), tag: shrub ? 'shrub' : 'fern' });
+    }
+  }
 
   // ---- the reed beds, and the path to the falls
   const beds = W.reeds.beds.map(([z0, z1]) => {
