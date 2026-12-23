@@ -495,6 +495,8 @@ export class PhantomActor implements EnemyActor {
    *  nothing, and cannot be found or assassinated (but by a phased one) — and when it last saw or heard him. */
   private standsBy = false;
   private standsBySensed = 0;
+  /** (lying in wait) it sees or hears him on this look. Apart from the clock above, which a let-go starts without either. */
+  private senses = false;
   /** (on patrol) s it has heard him LOUD, and s since it last did (PHANTOM_AI.noticeHeard / noticeHeardGap) */
   private heardFor = 0;
   private heardGap = 0;
@@ -857,6 +859,7 @@ export class PhantomActor implements EnemyActor {
     let sensed = false;
     for (const a of group) {
       a.noticing = false;
+      a.senses = false;
       if (a.aware !== 'unaware' || !a.noticesPassers(ctx, sq)) {
         a.standsBy = false;
         continue;
@@ -864,7 +867,8 @@ export class PhantomActor implements EnemyActor {
       const s = perceivable && distXZ(a.pos, p.pos) <= WAITING_EYES.range ? canSee(ctx, a, p, a.standsBy ? STANDBY_EYES : WAITING_EYES) : null;
       const sees = !!s && s.seen;
       const hears = loud && hearsWithin(a.pos, p, radius);
-      sensed ||= sees || hears;
+      a.senses = sees || hears;
+      sensed ||= a.senses;
       if (s && sees && !rearm) a.meter = Math.min(1, a.meter + detectionRate(s, p, NINJA) * (loud ? PHANTOM_AI.noticeLoudMul : 1) * dt);
       else a.meter = Math.max(0, a.meter - NINJA.detectDrain * dt);
       a.noticing = !rearm && (hears || (sees && a.meter >= 1 - 1e-9));
@@ -909,7 +913,7 @@ export class PhantomActor implements EnemyActor {
     }
     // (it keeps facing him while it sees or hears him; one who is phased, hidden or behind a wall it cannot follow: it stays turned to where
     //  it last knew him)
-    for (const a of group) if (a.standsBy && a.standsBySensed === ctx.time && distXZ(a.pos, p.pos) > 0.3) a.wantYaw = yawToward(a.pos, p.pos);
+    for (const a of group) if (a.standsBy && a.senses && distXZ(a.pos, p.pos) > 0.3) a.wantYaw = yawToward(a.pos, p.pos);
   }
   /** (the Mechanics Lead) He is at a shrine, or where the game goes on after a boss: only its circle or his hit wakes a waiting one there. */
   private atRestPlace(ctx: SimContext, p: Actor): boolean {
@@ -1123,15 +1127,13 @@ export class PhantomActor implements EnemyActor {
   private letGoGroup(ctx: SimContext, group: PhantomActor[]): void {
     const sq = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
-    const st = p && stealthOf(p);
     for (const a of group) {
       if (a.seq !== 'none') a.cancelSequence(ctx, 'blocked');
       if (a.aware !== 'unaware') ctx.events.emit('teleport', { actorId: a.id, phase: 'vanish', from: { ...a.pos }, to: { ...a.post }, duration: PHANTOM.vanishTime });
       a.rehide(ctx);
       if (!p || distXZ(p.pos, a.post) > PHANTOM_AI.noticeClose || !a.noticesPassers(ctx, sq)) continue;
       a.standsBy = true;
-      a.standsBySensed = ctx.time;
-      if (!st!.hidden && !st!.phased && distXZ(p.pos, a.post) > 0.3) a.wantYaw = yawToward(a.post, p.pos);
+      a.standsBySensed = ctx.time; // (no turn yet: its next look turns it to him if it sees or hears him)
     }
     sq.ambushAt = null;
     AMBUSH_REARM.set(sq, 'check');

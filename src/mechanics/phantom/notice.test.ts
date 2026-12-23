@@ -1114,6 +1114,72 @@ describe('a white ninja who lies in wait looks and listens', () => {
     expect(heard).toBe(0);
   }, T);
 
+  // ff. (the Mechanics Lead) The price of noticeIdle: a group that is up and could not get at him for longer holds nobody back. (One he only
+  //     hides from strikes at where it lost him, and is not idle: so he is out of its reach here.) When the next one rises, the first must
+  //     be out of it, though he runs about in the view of both: one group's three, one warning at a time. Half the groups pursue.
+  it('ff. two groups 18 m apart (as F1 and F3 are), the first up and without him for more than noticeIdle; the second sees him, then both: only ever one group is up, and no two warnings at once', () => {
+    const ROAD = { id: 'road', points: [at(0, 0, -58), at(0, 0, 58)], width: 4, surface: 'earth' as const, main: true };
+    let most = 0, both = 0, rose = 0, home = 0, told = 0, close = Infinity;
+    for (const i of SEEDS) {
+      const rng = new Rng(59_001 + i * 73), amb: Partial<Amb> = i % 2 ? { at: at(0, 0, 50), radius: 5, pursue: true, pursuePath: 'road' } : { at: OVERHEAD };
+      const three = (id: number, x: number, g: number) => [-2.5, 0, 2.5].map((dz, k) => white(id + k, x + (k === 1 ? 1 : 0), dz, amb, g));
+      const sp = [...three(501, -12, 5), ...three(601, 6, 6)], w = rig(sp, authored(sp, { paths: [ROAD] })), all = w.phantoms as B[];
+      // (away beyond the 30 m it keeps to its posts; then before the second one, within its 16 m and beyond the 24 m an alert one sees from its post)
+      const x = 5 * rng.next() - 2.5, z = 8 + 3 * rng.next(), x0 = 13 + rng.next(), z0 = 11 + rng.next(), away = -46 - 4 * rng.next();
+      put(w, away, z0);
+      all[0].receiveHit(makeHit(w.player, all[0], { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
+      go(w, 'stand', 0, PHANTOM_AI.noticeIdle + 1 + rng.next(), () => void put(w, away, z0));
+      expect([i, all[0].squad.ambushAt !== null, cues(w, 5), cues(w, 6)]).toEqual([i, true, 1, 0]); // (up all the while)
+      const t0 = w.sim.time, up = (g: number) => all.filter((a) => a.groupId === g && a.awareness() !== 'unaware').length;
+      const count = () => {
+        const a = up(5), b = up(6);
+        most = Math.max(most, a + b);
+        if (a && b) both++;
+      };
+      go(w, 'stand', 0, 2.5, () => (put(w, x0, z0), count()));
+      if (cues(w, 6) === 1) rose++;
+      if (up(5) === 0) home++;
+      go(w, 'run', 0, 12, () => {
+        // (round about between them)
+        if (Math.hypot(w.player.pos.x, w.player.pos.z - 8) > 5) put(w, x, z);
+        count();
+      });
+      const tells = w.events('enemyTelegraph').filter((e: B) => e.time >= t0).map((e: B) => e.time as number);
+      told += tells.length;
+      for (let k = 1; k < tells.length; k++) close = Math.min(close, tells[k] - tells[k - 1]);
+    }
+    console.log(`[notice] ff. two groups 18 m apart, the first up and out of reach of him for over 12 s: the second rose in ${rose} of 20, the first had gone home in ${home}; at most ${most} up at once, both groups ${both} steps; ${told} warnings, the closest two ${close.toFixed(2)} s apart`);
+    expect([rose, home]).toEqual([20, 20]); // (else the row says nothing)
+    expect(both).toBeLessThanOrEqual(20); // (the step of the change itself: the second is up, the first goes home in the same update)
+    expect(most).toBeLessThanOrEqual(3);
+    expect(told).toBeGreaterThan(40);
+    expect(close).toBeGreaterThanOrEqual(0.8);
+  }, T);
+
+  // gg. (the reviewer) Row dd for the let-go: the standing by it begins with is no sight of him. With the turn made in letGoGroup it faced him through the stone.
+  it('gg. it lets go while he is quiet behind a wall near its post: it stands by there, facing its post\'s way; without the wall it turns to him', () => {
+    const turn = (i: number, walled: boolean) => {
+      const rng = new Rng(63_001 + i * 79), x = 3 * rng.next() - 1.5, z = -(4.5 + 2 * rng.next()), sp = [white(501, 0, 0, { at: at(0, 0, 21), radius: 4 })];
+      const w = rig(sp, authored(sp, { solids: walled ? [solid(box3(-7, -1, -2.6, 7, 6, -2.2))] : [] })), a = w.phantoms[0];
+      put(w, 0, 21);
+      go(w, 'stand', 0, 1, () => cues(w) > 0);
+      go(w, 'stand', 0, 6, () => (put(w, x, z), a.squad.ambushAt === null));
+      expect([i, walled, a.standsBy, a.squad.ambushAt]).toEqual([i, walled, true, null]);
+      let most = 0, stood = 0;
+      go(w, 'stand', 0, 1.5, () => {
+        put(w, x, z);
+        if (a.standsBy) stood++;
+        most = Math.max(most, Math.abs(wrapAngle(a.yaw - a.postYaw)), Math.abs(wrapAngle(a.wantYaw - a.postYaw)));
+      });
+      expect([i, walled, stood, cues(w)]).toEqual([i, walled, 90, 1]);
+      return most;
+    };
+    const stone = SEEDS.map((i) => turn(i, true)), open = SEEDS.map((i) => turn(i, false));
+    console.log(`[notice] gg. let go with him behind a wall: turned at most ${Math.max(...stone).toFixed(3)} rad off its post's way; in the open ${Math.min(...open).toFixed(2)} or more`);
+    expect(Math.max(...stone)).toBeLessThan(0.001);
+    expect(Math.min(...open)).toBeGreaterThan(1.5);
+  }, T);
+
   // j. Pins the numbers; it shows nothing about what is done with them.
   it('j. the numbers', () => {
     const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, noticeRearmMax, noticeNearer, noticeShrine, noticeBossExit, noticeAirFor, noticeClose, noticeIdle } = PHANTOM_AI;
