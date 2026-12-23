@@ -3,6 +3,7 @@
 //  - THE REAL PLAYER, let fall over both on a 25 cm grid, walking, sprinting, rolling and jumping into them, is never put back by the game and never held:
 //    from wherever he ends he walks 3 m away again within 3 s;
 //  - NO NEW HIGH GROUND: the ward's row stands as high as the floor in front of it; in the notch there is nowhere to stand;
+//  - THE NOTCH went on behind the rock, north to the map's edge (z 977 – 989, where the combat coder's falls were still held): nowhere to stand in it;
 //  - THE CONTROL (seed 1): with the creases as they were, the same falls and jumps are held at both, or this test would prove nothing.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../core/contract';
@@ -90,6 +91,22 @@ function held(seed: number, closed: boolean): { bad: Record<string, string[]>; t
   return { bad, tries, level: L };
 }
 
+/** THE NOTCH BEHIND THE FACE'S NORTH END (x 60, z 977 to the map's edge, floor 77): every place there under the mountain's top flat enough to stand on, with 3° to spare */
+const notch = (L: ReturnType<typeof buildJourney>): string[] => {
+  const hf = new Heightfield(L.terrain);
+  const out: string[] = [];
+  for (let z = 977; z <= 989; z += 0.125) for (let x = 50; x <= 61.5; x += 0.125) if (hf.height(x, z) < 104 && hf.slopeDeg(x, z) <= 53.7) out.push(`(${x}, ${hf.height(x, z).toFixed(1)}, ${z})`);
+  return out;
+};
+
+/** its lowest ground, z 978 to 988: a groove narrower than he is holds him without a place to stand in it */
+const notchFloor = (L: ReturnType<typeof buildJourney>): number => {
+  const hf = new Heightfield(L.terrain);
+  let low = Infinity;
+  for (let z = 978; z <= 988; z += 0.25) for (let x = 50; x <= 61.5; x += 0.25) low = Math.min(low, hf.height(x, z));
+  return low;
+};
+
 describe("the creases in the palace's courts", () => {
   for (const seed of longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3])
     it(`seed ${seed}: nobody is held or put back`, () => {
@@ -103,6 +120,10 @@ describe("the creases in the palace's courts", () => {
       for (let z = N.z + 0.5; z <= N.z + 8; z += 0.12) for (let x = N.x0; x <= N.x1 + 1.9; x += 0.12) if (hf.height(x, z) > 79 && hf.height(x, z) < 100 && hf.slopeDeg(x, z) <= 60) high.push(`the face at (${x.toFixed(2)}, ${z.toFixed(2)}): ${hf.slopeDeg(x, z).toFixed(0)}°`);
       for (const P of PLACES) console.log(`PALACE CREASE seed ${seed}, ${P.name}: ${tries[P.name]} falls and runs, ${bad[P.name].length} held or put back`);
       expect(high.slice(0, 8), 'new high ground').toEqual([]);
+      const left = notch(level);
+      console.log(`PALACE CREASE seed ${seed}, the notch behind the face: ${left.length} places to stand, lowest ground ${notchFloor(level).toFixed(1)}`);
+      expect(left.slice(0, 8), 'the notch behind the face').toEqual([]);
+      expect(notchFloor(level), 'the notch is filled').toBeGreaterThan(100);
       for (const P of PLACES) {
         expect(tries[P.name]).toBeGreaterThan(300);
         expect(bad[P.name].slice(0, 12), P.name).toEqual([]);
@@ -110,7 +131,10 @@ describe("the creases in the palace's courts", () => {
     }, 1_200_000);
 
   it('the control, seed 1: as they were, both hold him', () => {
-    const { bad, tries } = held(1, false);
+    const { bad, tries, level } = held(1, false);
+    console.log(`PALACE CREASE CONTROL seed 1, the notch behind the face: ${notch(level).length} places to stand, lowest ground ${notchFloor(level).toFixed(1)}`);
+    expect(notch(level).length).toBeGreaterThan(0);
+    expect(notchFloor(level)).toBeLessThan(80);
     for (const P of PLACES) console.log(`PALACE CREASE CONTROL seed 1, ${P.name}: ${tries[P.name]} falls and runs, ${bad[P.name].length} held or put back: ${bad[P.name].slice(0, 4).join('; ')}`);
     for (const P of PLACES) expect(bad[P.name].length, P.name).toBeGreaterThan(0);
   }, 1_200_000);

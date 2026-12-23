@@ -56,6 +56,9 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
   const feet: string[] = [];
   const garden: string[] = [];
   let [got, highest, phased] = [0, -Infinity, 0];
+  // (a real step has a place it goes to; the vanish on the spot has none)
+  let made = 0;
+  sim.events.on('abilityUsed', (e) => void (e.id === 'phase' && e.to && made++));
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
   for (let n = 0; n < total; n++) {
@@ -72,11 +75,13 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
     Object.assign(p.body.vel, { x: Math.sin(yaw) * 12.5, y: 0, z: Math.cos(yaw) * 12.5 });
     let [jump, dash] = [p.body.airJumpAvailable, p.body.airDashAvailable];
     let hit = false;
+    made = 0;
+    // (pressed from tick `at` on until the game lets him, for one step or for both he has in the air: pressed for one tick only it was refused in three tries of four)
+    const steps = n % 2 ? 1 : 2;
     for (let k = 0; k < 200; k++) {
-      ask = phase && k === at;
-      const [ax, az] = [p.pos.x, p.pos.z];
+      ask = phase && k >= at && made < steps;
+      const ax = p.pos.x;
       chainStep(through, p, yaw, k, [1, ...rest]);
-      if (ask && Math.hypot(p.pos.x - ax, p.pos.z - az) > 1.5) phased++;
       const q = p.pos;
       // (ACROSS the west block into the hall's garden. Back round its south end, to the garden the stair starts from, and on into the upper ward are his own ways)
       if (ax >= 43 && q.x < 43 && q.z > 863 && q.z < 914 && garden.length < 6) garden.push(`from (${x.toFixed(1)}, ${z.toFixed(1)}) he crosses the west block at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
@@ -97,6 +102,7 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
       if (k > 60 && p.body.grounded) break;
     }
     if (hit) got++;
+    if (made) phased++;
   }
   return { feet, got, highest, phased, garden };
 }
@@ -176,9 +182,9 @@ describe("the slot gorge's rim", () => {
       for (const side of ['west', 'east'] as const)
         for (const phase of [false, true]) {
           const r = tries(on, side, phase, total);
-          lines.push(`${side}${phase ? ` with Phase (${r.phased} steps made)` : ''}: ${r.got} of ${total}, feet up to ${r.highest.toFixed(1)}`);
+          lines.push(`${side}${phase ? ` with Phase (a step really made in ${r.phased})` : ''}: ${r.got} of ${total}, feet up to ${r.highest.toFixed(1)}`);
           for (const s of [...r.feet, ...r.garden]) note(s);
-          if (phase) expect(r.phased, 'Phase really stepped').toBeGreaterThan(total / 10);
+          if (phase) expect(r.phased, 'Phase really stepped').toBeGreaterThan(total / 3);
         }
       console.log(`PALACE RIM seed ${seed}: ${n} vertices raised by ≤ ${up.toFixed(1)}, tops ≤ ${highest.toFixed(1)}; standable under ${P.limit}: ${open}${open ? ` (lowest ${least.toFixed(1)})` : ''}, the named shelf ${shelf}; ${falls} falls end in ${JSON.stringify(ends)}`);
       console.log(`PALACE RIM TRIES seed ${seed}: footholds ${lines.join('; ')}`);
