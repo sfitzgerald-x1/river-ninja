@@ -3,6 +3,7 @@ import type { CharacterView } from '../../core/contract';
 import { masterPointZ } from './dimensions';
 import type { Rig } from './pose';
 import { wispPoint } from './paperVow';
+import { wandererBlade } from './wandererLight';
 
 // A borrowed sample of the displayed weapon, not the gameplay wedge. The
 // costume shader uses actor-local matrices; the root hasn't rendered yet.
@@ -16,7 +17,10 @@ export class WeaponTip {
     if (!root.visible || v.hidden || v.anim === 'dead') return false;
     const { sword, offhand, arrow, handR } = rig.parts;
     const { grip, tip } = this;
-    if (v.ninjaClass === 'archer') {
+    if (rig.wanderer) {
+      if (!wandererBlade(rig, grip, tip, v.anim === 'windup' && v.telegraph === 'rush')) return false;
+      this.weapon = 0;
+    } else if (v.ninjaClass === 'archer') {
       // The bow stays in the left hand. The jab has no dagger mesh: follow
       // the striking wrist and knuckle, never the bow limb or nocked arrow.
       if (v.anim !== 'attack' && v.anim !== 'recover' && !(v.anim === 'windup' && v.telegraph === 'slash'))
@@ -41,7 +45,7 @@ export class WeaponTip {
       } else if (v.ninjaClass === 'berserker') {
         if (v.comboIndex % 2) blade = offhand;
         tip.set(0, 0.312, 1.031);
-      } else if (v.ninjaClass === 'bandit') tip.set(0, 0.292, 1.106);
+      } else if (v.ninjaClass === 'bandit' || v.ninjaClass === 'lieutenant') tip.set(0, 0.292, 1.106);
       else if (v.kind === 'shogun' && v.boss !== 'hollowRonin') tip.set(0, 0, masterPointZ);
       else tip.set(0, 0.122, 1.059);
       // Thrown and sheathed blades are collapsed by their pose. The

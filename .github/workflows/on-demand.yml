@@ -1,0 +1,127 @@
+name: Tests on demand
+# Tests for any pushed commit, without a pull request: the whole suite, or only the test files whose path contains one of
+# the given filters. Always started from main (`--ref main`) with the commit as an input, so that it works for branches
+# that don't have this file yet, and so that its results never mix with a pull request's own checks.
+# It RUNS the code of that commit: only start it for commits of our own branches. It has a read-only token, keeps no
+# credentials in the checkout and uses no shared cache, so a branch can't leave anything behind for main.
+# Green means: the types are clean, and for every filter at least one test really ran. Files in which nothing ran are named.
+run-name: "on demand [${{ inputs.tag }}] ${{ inputs.sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA to test (must be pushed)
+        required: true
+        type: string
+      paths:
+        description: Path filters separated by spaces (empty = the whole suite)
+        required: false
+        default: ''
+        type: string
+      shards:
+        description: How many machines share the tests
+        required: false
+        default: '1'
+        type: choice
+        options: ['1', '2', '4', '8']
+      long:
+        description: Run the long form (JOURNEY_LONG=1)
+        required: false
+        default: false
+        type: boolean
+      tag:
+        description: A short name to find this run by
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  SHA: ${{ inputs.sha }}
+jobs:
+  tests:
+    name: on demand, tests ${{ matrix.shard }}/${{ inputs.shards }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards == '8' && '[1,2,3,4,5,6,7,8]' || inputs.shards == '4' && '[1,2,3,4]' || inputs.shards == '2' && '[1,2]' || '[1]') }}
+    env:
+      PATHS: ${{ inputs.paths }}
+      SHARD: ${{ matrix.shard }}/${{ inputs.shards }}
+      LONG: ${{ inputs.long }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: It must be exactly the commit that was asked for
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit SHA: $SHA"; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "checked out $(git rev-parse HEAD), asked for $SHA"; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Every filter must name test files that vitest collects
+        run: |
+          read -ra filters <<< "$(tr -s '[:space:]' ' ' <<< "$PATHS")" # line breaks count as spaces
+          for f in "${filters[@]}"; do
+            [[ "$f" =~ ^[A-Za-z0-9_./][A-Za-z0-9_./-]*$ ]] || { echo "not a path filter: $f"; exit 1; }
+            # spelled exactly as in the repository (no ./, same case): the verdict compares the same text
+            git ls-files '*.test.ts' | grep -qF -- "$f" || { echo "no test file is spelled like $f"; exit 1; }
+            n=$(npx vitest list --filesOnly "$f" | grep -c '\.test\.ts' || true)
+            echo "$f: $n test files"
+            [ "$n" -gt 0 ] || { echo "no test file matches $f"; exit 1; }
+          done
+      - name: vitest
+        run: |
+          read -ra filters <<< "$(tr -s '[:space:]' ' ' <<< "$PATHS")" # line breaks count as spaces
+          [ "$LONG" = true ] && export JOURNEY_LONG=1
+          # with few files a machine may get none: the verdict below counts what really ran on all of them
+          extra=(); [ ${#filters[@]} -gt 0 ] && extra=(--passWithNoTests)
+          npx vitest run "${filters[@]}" --shard="$SHARD" "${extra[@]}" --reporter=default --reporter=json --outputFile.json=ran.json
+      - name: typecheck (on the first machine only)
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: npx tsc --noEmit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ran-${{ matrix.shard }}
+          path: ran.json
+          if-no-files-found: ignore
+          retention-days: 3
+  verdict:
+    name: on demand, verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [tests]
+    if: always()
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: ran
+        continue-on-error: true
+      - name: At least one test must have run
+        env:
+          TESTS: ${{ needs.tests.result }}
+          PATHS: ${{ inputs.paths }}
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path");
+            const files = fs.existsSync("ran") ? fs.readdirSync("ran").map((d) => path.join("ran", d, "ran.json")).filter((f) => fs.existsSync(f)) : [];
+            let ran = 0, skipped = 0; const idle = [], busy = [];
+            for (const f of files) for (const t of JSON.parse(fs.readFileSync(f, "utf8")).testResults) {
+              const n = t.assertionResults.filter((a) => a.status === "passed" || a.status === "failed").length;
+              ran += n; skipped += t.assertionResults.length - n;
+              (n ? busy : idle).push(t.name.replace(/^.*?\/src\//, "src/"));
+            }
+            console.log(`tests that ran: ${ran}, skipped: ${skipped}, reports: ${files.length}`);
+            for (const f of idle) console.log(`NOTHING RAN in ${f} (long form only?)`);
+            const { TESTS, PATHS } = process.env;
+            const empty = PATHS.split(/\s+/).filter((f) => f && !busy.some((b) => b.includes(f)));
+            for (const f of empty) console.log(`no test ran for the filter ${f}: this is not a pass`);
+            console.log(`tests and typecheck: ${TESTS}`);
+            if (!ran) console.log("no test ran: this is not a pass");
+            process.exit(ran > 0 && !empty.length && TESTS === "success" ? 0 : 1);
+          '

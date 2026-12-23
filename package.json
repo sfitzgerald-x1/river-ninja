@@ -10,7 +10,9 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "tsc --noEmit && vitest run && vite build",
+    "test:fast": "node scripts/test-suites.mjs fast",
+    "test:slow": "node scripts/test-suites.mjs slow",
+    "check": "tsc --noEmit && npm run test:fast && vite build",
     "shot": "node scripts/shot.mjs",
     "build:single": "node scripts/single-file.mjs dist/river-ninja.html --param debug"
   },

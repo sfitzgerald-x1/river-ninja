@@ -2,10 +2,23 @@
 import { expect, it } from 'vitest';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { jz } from '../stretch';
+import { PALACE_GROUND_ON } from '../palaceGround';
+import { PALACE_STAGES } from './palace/palace';
 import { expectCaught, lateFaults, lateOwn } from './latePieces.testkit';
 
+/** The level without the palace: the one planting north of a cut is the stable yard's, and the palace rebuilds that yard's walls. */
+function plain(): ReturnType<typeof buildJourney> {
+  const stages = PALACE_STAGES as Record<string, boolean>, keys = Object.keys(stages);
+  PALACE_GROUND_ON.on = false;
+  for (const k of keys) stages[k] = false;
+  try { return buildJourney(1); } finally {
+    PALACE_GROUND_ON.on = true;
+    for (const k of keys) stages[k] = true;
+  }
+}
+
 it('a planting north of a cut stands as planted, and one of its pieces changed, in place or not, is caught', () => {
-  const on = buildJourney(1);
+  const on = plain();
   const late = JOURNEY_PARTS.get(on)!.legs.flatMap((l) => l.late ?? []).map((a) => a.structures);
   const rows = late.map((s, i) => {
     const own = lateOwn(on, (q) => q === s);

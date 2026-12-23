@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Decor } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { windAt } from '../vfx/wind';
 
 /** Find the signal fire and its tree together. The second great cherry on
  * the island has no fire, and ordinary camps don't get a blossom drift. */
@@ -37,11 +38,23 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
   geometry.setAttribute('position', new T.Float32BufferAttribute(points,3));
   geometry.setAttribute('stroke', new T.Float32BufferAttribute(strokes,3));
   geometry.setIndex(index);
+  const air = windAt(0);
   const material = new T.ShaderMaterial({
     transparent:true, depthWrite:false, side:T.DoubleSide, forceSinglePass:true,
-    uniforms:{time:{value:0}, field:{value:field}},
+    uniforms:{time:{value:0}, field:{value:field}, wind:{value:new T.Vector2(air.x,air.z)}},
     vertexShader:`
       uniform float time;
+      uniform vec2 wind;
+      // Smooth, uneven knots travel up the brush, never swinging the whole plume.
+      float knot(float n){
+        float h=fract(n*.1031);
+        h*=h+33.33;
+        return 2.*fract(h*(h+h))-1.;
+      }
+      float roll(float u){
+        float n=floor(u);
+        return mix(knot(n),knot(n+1.),smoothstep(0.,1.,fract(u)));
+      }
       attribute vec3 stroke;
       varying vec3 brush;
       varying float fade;
@@ -54,27 +67,20 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
         brush=stroke;
         vec3 right=vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x);
         if(k<0.){
-          float wave=15.*t-clock*1.47;
-          float curl=sin(wave)+.42*sin(2.27*wave+1.3);
-          float strand=sin(5.*k+wave*.36)+.53*cos(2.*k-wave);
-          float beacon=step(15.,instanceMatrix[1].y);
+          float rise=instanceMatrix[1].y*t, beacon=step(15.,instanceMatrix[1].y);
+          float trail=(5.+3.*beacon)*t-.75*clock;
+          float curl=roll(trail)+.33*roll(2.3*trail+19.);
+          float strand=.79*roll(trail+17.*k)+.34*roll(1.75*trail-8.*k);
           float w=(.21+(1.06+1.49*beacon)*t)*(1.-smoothstep(.68,1.,t));
-          p=vec3((3.9-1.7*beacon)*t*t+(.054+t*(.63+.7*beacon))*curl, .69+instanceMatrix[1].y*t,
-            .69*t+5.7*beacon*t*t+(.045+.45*t)*sin(wave*1.23));
-          float width=k< -7.5?1.36:(k< -5.5?.64:.13+.06*sin(k));
-          // Unwind the signal plume in broad alternating S strokes rather
-          // than drawing a straight bundle of dark bristles over the tree.
+          // Fire lifts it almost straight at the root. Only the shared wind sets the lean.
+          p=vec3(0.,.69+rise,0.);
+          p.xz=wind*rise*(.16+.61*t);
+          p.xz+=normalize(vec2(-wind.y,wind.x))*(.05*rise*curl);
+          float width=k< -7.5?1.36:(k< -5.5?.64:.13+.06*knot(k));
           if(beacon>0.) {
-            float eddy=sin(25.*t-clock*.91);
-            p.xz+=vec2(.82*curl-.4*eddy,1.05*eddy)*smoothstep(0.,.23,t);
-            w*=1.27+.34*eddy;
+            w*=1.27+.29*curl;
             width*=k< -5.5 ? 1.13 : .74;
-          } else if(instanceMatrix[1].y>14.) {
-            // Carry the cook smoke across the stockade in the same wind
-            // as the banner tails. Leave the fight clear below the drift.
-            p.z+=t*t*4.6+.72*t*curl;
-            w*=1.+.67*t;
-          }
+          } else if(instanceMatrix[1].y>14.) w*=1.+.67*t;
           p+=right*(w*(x*width+(k< -7.5?0.:strand)));
           // Hold the broad wash and dark key line at the far overlook;
           // ordinary cooking fires and braziers still fade locally.
@@ -144,6 +150,8 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
   let nearest = sites.find(d=>d.tag!=='kitchen');
   return { mesh, lamp, update(camera: Vec3,time: number) {
     material.uniforms.time.value=time;
+    windAt(time,air);
+    material.uniforms.wind.value.set(air.x,air.z);
     if (eye.distanceToSquared(camera)>1) {
       eye.copy(camera);
       let count=0, best=Infinity;
