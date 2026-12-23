@@ -35,9 +35,6 @@ export const SAKURA_BLEND = {
   look: { from: [66.3, -215.2] as P2, reach: 30, beside: 0.8, clear: 7 },
   /** ferns and shrubs; no spot is left with nothing but ferns within `reach`. (A shrub is not drawn within 1.8 x its scale of a worn path's edge, grove.ts: there it is planted smaller) */
   under: { step: 2.2, space: 1.5, scale: [0.5, 1.1] as P2, shrubs: 0.5, clear: 1.85, reach: 4.2 },
-  /** THE HIDING PLACE beside the path, the first past the ford's three (the Mechanics Lead 2a6af405): the canes that hid him there are gone, so tall grass does, and only while he crouches.
-   *  `at`: where it was; the grass lies as near to that as the path and the trunks let it. half: of its side; off: from the path's edge; high: over the ground */
-  hide: { at: [60.4, -216.9] as P2, within: 3.5, half: 1.3, off: 0.3, high: 1.2 },
   /** bare: from the path's edge to a cane's middle, a plant's or a trunk's bark. trunk: from a trunk to every other solid, box to box (the validator's figure; a body needs 1 m) */
   bare: 1.02,
   trunk: 1.21,
@@ -246,24 +243,9 @@ export function plantBlend(P: Parts, g: BlendGround): void {
 
   // --- ferns and shrubs between them, and a shrub wherever nothing else would stand
   const plants: P2[] = [], shrubs: P2[] = [], canes = [...valley, ...groups, ...young];
-  // (first the tall grass he can crouch in: no trunk, cane or water in it, and off the path)
-  const H = B.hide, ring = [-1, -0.5, 0, 0.5, 1], inGrass = (x: number, z: number, [a, b]: P2, m: number) => Math.abs(x - a) < H.half + m && Math.abs(z - b) < H.half + m;
-  let hide: P2 | null = null;
-  for (let a = -H.within; a <= H.within; a += 0.1) for (let b = -H.within; b <= H.within; b += 0.1) {
-    const q: P2 = [mm(H.at[0] + a), mm(H.at[1] + b)];
-    if (Math.hypot(a, b) > H.within || (hide && Math.hypot(a, b) >= dist(hide[0], hide[1], H.at))) continue;
-    if (ring.some((i) => ring.some((j) => { const x = q[0] + i * H.half, z = q[1] + j * H.half; return way(x, z) < H.off || g.slope(x, z) >= B.slope || g.wet(x, z, 0.2); }))) continue;
-    if (canes.some(([x, z]) => inGrass(x, z, q, 0.2)) || solids.some((s) => { const [x, z] = middle(s.box); return s.box.max.y > P.hf.height(x, z) + 0.3 && inGrass(x, z, q, (s.box.max.x - s.box.min.x) / 2 + 0.2); })
-      || P.out.solids.some((s) => { const [x, z] = middle(s.box); return s.tag === 'trunk' && inGrass(x, z, q, (s.box.max.x - s.box.min.x) / 2 + 0.2); })) continue;
-    hide = q;
-  }
-  if (hide) {
-    const [x, z] = hide, y = P.range(x - H.half, z - H.half, x + H.half, z + H.half);
-    P.out.zones.push({ kind: 'grass', box: box3(x - H.half, y.min - 0.05, z - H.half, x + H.half, y.max + H.high, z + H.half), tag: 'sakura-maze' });
-  }
   const plant = (x: number, z: number, shrub: boolean) => {
     const size = rng.range(...B.under.scale), scale = shrub ? Math.min(size, way(x, z) / B.under.clear) : size;
-    if (scale < B.under.scale[0] || !grows(x, z) || !off(canes, x, z, 0.5) || (hide && inGrass(x, z, hide, 0.4))) return;
+    if (scale < B.under.scale[0] || !grows(x, z) || !off(canes, x, z, 0.5)) return;
     P.decor('grass', x, z, { scale, seed: rng.int(1, 1 << 30), yaw: turned(), tag: shrub ? 'shrub' : 'fern' });
     plants.push([x, z]);
     if (shrub) shrubs.push([x, z]);
