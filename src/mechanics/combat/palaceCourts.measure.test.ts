@@ -146,7 +146,7 @@ COURTS.stair = { name: "THE LAST STAIR (512), 519 LOOSE BEHIND HIM", behind: COU
 // (the stair by itself: the yard's squad left out, he starts in front of G6)
 COURTS.stairalone = { ...COURTS.stair, name: 'THE LAST STAIR (512) ALONE', behind: [...COURTS.alleys.behind, 510, 511, 519], warm: undefined, way: [[-38, 916.8], ...WEST_WAY.slice(18, 29)] };
 // (the optional yard behind the alleys, 519's heavy and blade: in by its door from the north alley, both open)
-COURTS.nwyard = { name: 'NORTH-WEST YARD', behind: [...COURTS.alleys.behind, 510, 511, 512], first: [519], second: [], over: [], gate: 0, way: [[-48.5, 914], [-48.5, 917], [-48.5, 921.5], [-48.5, 926]], floorNear: 72.5 };
+COURTS.nwyard = { name: 'NORTH-WEST YARD', behind: [...COURTS.alleys.behind, 510, 511, 512], first: [519], second: [], over: [], gate: 0, way: [[-53.5, 916.8], [-48.5, 916.8], [-48.5, 921.5], [-48.5, 926]], floorNear: 72.5 };
 // (the climb itself, from the floor of each drop)
 COURTS.drop1 = { ...COURTS.stairalone, name: 'OUT OF THE DROP BY THE LANDING', way: [[-28, 929.5], ...WEST_WAY.slice(22, 29)] };
 COURTS.drop2 = { ...COURTS.stairalone, name: 'OUT OF THE DROP BEHIND THE YARD', way: [[-49, 933.2], [-48.5, 921], ...COURTS.stairalone.way], floorNear: 70.5 };
