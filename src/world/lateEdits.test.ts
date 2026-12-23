@@ -29,7 +29,7 @@ const loopRecords = (lv: Level): LoopRecords => LOOP_KIT?.loopRecords?.(lv) ?? N
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 /** the late woods, by the decor tag of their trees: their trunks' ids may shift, nothing else about them */
-const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods'];
+const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods', 'summer summer-wood empress-woods'];
 const withEdits = <T>(on: boolean, f: () => T): T => {
   const was = LATE_EDITS.map((q) => q.on);
   LATE_EDITS.forEach((q) => (q.on = on));
@@ -92,7 +92,7 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   const isBridge = (so: Level['solids'][number]) => so.leg === 3 && /^bridge-(slice|sill|rail)$/.test(so.tag ?? '');
   const idFree = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_ROOF.tag || isBridge(so) || isWood(lv, so);
   const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !idFree(lv, so)) && !(loopOn.solid(so) && !idFree(lv, so))).map((so) => `${idFree(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}${so.slideTop ? '|slide-off' : ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
-  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'camp woods' ? { ...z, id: 0 } : z)); // (the camp's dense growth is late too: all but its ids)
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'camp woods' || z.tag === 'empress woods' ? { ...z, id: 0 } : z)); // (the camp's and the Empress's dense growth is late too: all but its ids)
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
   // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
