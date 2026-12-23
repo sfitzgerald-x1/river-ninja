@@ -89,9 +89,7 @@ for (const seed of SEEDS)
       // (what is named was what its rule says: maples, trunks and round boulders, nothing else)
       for (const s of off.solids) if (goneSolids.has(s.id)) expect(s.tag === 'trunk' || (s.tag === 'rock' && s.shape === 'cylinder'), `solid ${s.id} ${s.tag}`).toBe(true);
       for (const d of off.decor) if (goneDecor.has(d.id)) expect([d.kind, d.tag === 'shrub'], `decor ${d.id}`).toEqual(['maple', false]);
-      // (the last structure of all, and each piece as planted)
-      expect(Math.max(...on.solids.map((q) => q.id))).toBe(own.solids[1] - 1);
-      expect(Math.max(...on.decor.map((q) => q.id))).toBe(own.decor[1] - 1);
+      // (the palace is built after it, so its pieces move up by the den's count: `without` allows for that and for nothing else. Each piece as planted)
       expect(lateFaults(on, own)).toEqual([]);
       expect(legBudgetProblems(on)).toEqual(legBudgetProblems(off));
     }, T);
@@ -126,7 +124,7 @@ for (const seed of SEEDS)
       expect(inIt.map((s) => `${s.tag} ${s.id} ${at(mid(s))}`)).toEqual([]);
     }, T);
 
-    it('in the lane to its crown stands no maple and no boulder, old or new; each maple taken has its summer tree within 25 m, or stood in a wood that is thick without it', () => {
+    it('in the lane to its crown stands no maple and no boulder, old or new; each maple taken has its summer tree elsewhere in the wood, or stood where it is thick without it', () => {
       const R = rec();
       const inLane = on.decor.filter((d) => d.kind === 'maple' && d.tag !== 'shrub' && d.scale > DEN.grown && apart(place(d), TREE) > DEN.lane.near && inCrownLane(h, d.pos.x, d.pos.y, d.pos.z, d.scale));
       expect(inLane.map((d) => `#${d.id} ${at(place(d))} ${d.tag ?? ''}`)).toEqual([]);
@@ -233,7 +231,9 @@ for (const seed of SEEDS)
         for (let k = 0; k < 8 && best < 3; k++) {
           p.body.reset(end, sim.physics, 0, true);
           const go = inp({ yaw: (k * Math.PI) / 4, down: ['forward'] });
-          for (let i = 0; i < 90 && best < 3; i++) { run(1, go); best = Math.max(best, Math.hypot(p.pos.x - end.x, p.pos.z - end.z)); }
+          // (pushing at walls all round, he is put back by the game in the end: that takes him 3 m away, but he did not walk)
+          const back = p.unstuckReturns;
+          for (let i = 0; i < 90 && best < 3; i++) { run(1, go); if (p.unstuckReturns !== back) break; best = Math.max(best, Math.hypot(p.pos.x - end.x, p.pos.z - end.z)); }
         }
         return best < 3 ? `held at ${at([end.x, end.z])}, ${best.toFixed(1)} m at most` : null;
       };
