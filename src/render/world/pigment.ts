@@ -369,6 +369,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             cutBank=max(cutBank,rim);
           #endif
           float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
+          #ifdef MOAT_BANKS
+            // The moat cut is 59 degrees, shallower than the valley cliffs.
+            // Keep the ink on the actual slope, even at smoothed corners.
+            float moat=surfaceMix.a*(1.-smoothstep(.56,.67,plane.y))
+              *step(abs(p.x+6.),25.)*step(abs(p.z+144.),30.);
+            cliff=max(cliff,moat);
+            slope=max(slope,moat);
+          #endif
           float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
           float cliff=1.-step(.5,abs(finish-13.));
@@ -997,6 +1005,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float fern=smoothstep(.49,.76,vein.g+.24*grain+.25*damp-.14*fault);
               vec3 moss=vec3(.125,.174,.061)*(.29+.53*level+.54*grain+.42*ledge);
               paperInk=mix(paperInk*mix(vec3(1.),vec3(1.24,1.08,.91),cliff),moss,cliff*fern*recess*.78);
+              #ifdef MOAT_BANKS
+                // Dark slate under the walls. Moss takes the broken lips;
+                // capillary stains climb unevenly out of the water.
+                float tide=1.-smoothstep(3.38,4.13,p.y+.44*(vein.g-.5)+.22*grain);
+                vec3 slate=mix(vec3(.018,.027,.034),vec3(.119,.143,.142),recess*(.16+.48*split+.36*fault));
+                slate*=.71+.47*grain+.39*cleft.r;
+                slate+=vec3(.125,.109,.077)*rim*(1.-4.*width);
+                float tuft=smoothstep(.55,.83,vein.g+.29*grain+.16*lip+.24*ledge-.22*fault);
+                slate=mix(slate,moss,tuft*recess*.87);
+                paperInk=mix(paperInk,(slate*.76+paperInk*.24)*(1.-.52*tide),moat);
+              #endif
             }
           #ifndef TERRAIN
           }

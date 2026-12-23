@@ -17,6 +17,7 @@ import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
+import { moatBanks } from './moatBanks';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
@@ -171,8 +172,10 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
     }
     const scarps = escarpments(level, paths);
+    const moat=moatBanks(level.terrain,scarps.mask);
+    if(moat) wash.defines.MOAT_BANKS=1;
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, moat??scarps.mask,
       mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
