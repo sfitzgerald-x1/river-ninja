@@ -67,8 +67,22 @@ export function sakuraWatch(s: Solid) {
         board(tone,u+gap/2,top,z,span-gap,.104,d);
         if(gap) board(tar,left+gap/2,top,z,gap,.104,d);
         for(const sign of [-1,1]) {
-          board(wood(),u,mid,z+sign*(d/2-.018),span-.012,depth,.032);
+          board(wood(),u,mid,z+sign*(d/2-.025),span-.012,depth,.032);
           board(iron,u,top,z+sign*(d/2-.006),.064,.041,.012);
+        }
+      }
+      // Brace the tall outside wall without crossing the collision face.
+      // The last, deeper piece turns back behind the steps.
+      if(d<1.5) {
+        if(!tread || s.id%3===0) for(const at of tread?[x]:[a.x+.12,b.x-.12]) {
+          board(tar,at,mid,b.z-.012,.163,depth,.019);
+          for(const drop of [.28,1.97]) if(drop<h-.08)
+            board(iron,at,b.y-drop,b.z-.005,.19,.14,.01);
+        }
+        if(!tread) {
+          const run=w-.25, rise=Math.min(1.7,h-.72);
+          board('#a2704b',x,b.y-.3-rise/2,b.z-.007,Math.hypot(run,rise),.16,.012,Math.atan2(rise,run));
+          for(const drop of [.28,.3+rise]) board(tar,x,b.y-drop,b.z-.015,w-.02,.136,.019);
         }
       }
       // Close the ends with upright boards and a pair of recessed straps.
