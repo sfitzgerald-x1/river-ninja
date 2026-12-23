@@ -148,21 +148,25 @@ function standard(seed:number) {
 /** These details are welded at build time. The base class supplies the
  * same box, slope and winter conventions as the other architecture. */
 export abstract class TollKit extends Architecture {
+  // Hang the soot-black rice pot from a forked cedar tripod. Retain
+  // the ordinary hearth stones, ember light and wind-driven smoke.
+  protected ricePot() {
+    const yaw=this.yaw;
+    for(let i=0;i<3;i++) {
+      this.yaw=yaw+i*Math.PI*2/3;
+      this.add(shaft,wood,.35,.94,0,.086,2.33,.083,.46);
+    }
+    this.yaw=yaw;
+    this.add(shaft,ink,0,1.32,0,.033,.91,.033);
+    for(const y of [1.65,1.71,1.77]) this.add(shaft,straw,0,y,0,.24,.046,.24);
+    this.add(kettle,ink,0,.61,0,1,1,1);
+    this.add(shaft,'#944625',0,1.017,0,.55,.012,.55);
+    for(const side of [-1,1]) this.box(ink,.18*side,1.17,0,.044,.49,.052,side*.84);
+  }
+
   protected tollDecor(d:Decor) {
     if(d.kind==='campfire' && d.tag!=='brazier') {
-      // Hang the soot-black rice pot from a forked cedar tripod. Retain
-      // the ordinary hearth stones, ember light and wind-driven smoke.
-      const yaw=this.yaw;
-      for(let i=0;i<3;i++) {
-        this.yaw=yaw+i*Math.PI*2/3;
-        this.add(shaft,wood,.35,.94,0,.086,2.33,.083,.46);
-      }
-      this.yaw=yaw;
-      this.add(shaft,ink,0,1.32,0,.033,.91,.033);
-      for(const y of [1.65,1.71,1.77]) this.add(shaft,straw,0,y,0,.24,.046,.24);
-      this.add(kettle,ink,0,.61,0,1,1,1);
-      this.add(shaft,'#944625',0,1.017,0,.55,.012,.55);
-      for(const side of [-1,1]) this.box(ink,.18*side,1.17,0,.044,.49,.052,side*.84);
+      this.ricePot();
       return false;
     } else if(d.kind==='banner') {
       this.add(shaft,ink,0,2.76,0,.107,5.52,.107);

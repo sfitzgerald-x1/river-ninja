@@ -10,6 +10,8 @@ import { crestRock } from './crestRock';
 import { masonry } from './collapsedBridge';
 import { snowCrag } from './snowCrag';
 import { shrineStage, stele } from './sunken';
+import { logPile } from './logPile';
+import { watchCloth, watchHem } from './watchCloth';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
 import { portalPosts } from './portal';
@@ -570,6 +572,50 @@ export class Forms extends TollKit {
   }
 
   private readonly loose=new LooseSpans();
+
+  private hunterStand(span: number, h: number, r: Rng) {
+    const edge = span / 2, post = edge - .151; // include the tilt of the lashings
+    const oak = [timber, wood, '#685047', '#765a47', '#594039', '#69584e'];
+    // Close the skirting behind the planks. The seams across the top are
+    // flush ink strips, not slots in the archer’s walkable surface.
+    this.box(ink, 0, (h - .13) / 2, 0, span - .23, h - .13, span - .23);
+    const seam = .013;
+    let start = -edge;
+    for (let i = 0; i < 9; i++) {
+      const end = i === 8 ? edge : span * ((i + 1) / 9 - .5) + r.range(-.048, .048);
+      const left = i ? start + seam : start;
+      if (i) this.box(ink, 0, h - .065, start + seam / 2, span, .13, seam);
+      this.box(r.pick(oak), 0, h - .065, (left + end) / 2, span, .13, end - left);
+      start = end;
+    }
+    const rise = h - .91, run = span - .49;
+    for (let side = 0; side < 4; side++) {
+      this.yaw = side * Math.PI / 2;
+      this.add(log, timber, post, (h - .13) / 2, post, .148, h - .13, .148);
+      for (const y of [h - .365, .73]) {
+        for (let i = -1; i <= 1; i++)
+          this.add(log, i ? '#987652' : '#bc9766', post, y + i * .042, post, .149, .039, .149, i * .046);
+        this.box('#73543e', post, y - .078, edge - .02, .047, .216, .037, .14);
+      }
+      this.box(timber, 0, h - .215, edge - .116, span - .38, .167, .15);
+      const high = h - .29, count = Math.round(high / .235);
+      let bottom = 0;
+      for (let i = 1; i <= count; i++) {
+        const y = i === count ? high : high * i / count + r.range(-.043, .043);
+        const z = edge - r.range(.084, .105);
+        this.box(r.pick(oak), 0, (y + bottom) / 2, z, span - .39, y - bottom - .013, .084);
+        this.box('#382e2c', r.range(-.4, .4), y - .04, z + .045, r.range(.22, .9), .012, .006, r.range(-.024, .024));
+        bottom = y;
+      }
+      this.box(timber, 0, .49 + rise / 2, edge - .037, Math.hypot(run, rise), .127, .071, Math.atan2(rise, run));
+      for (let i = 0; i < 18; i++) {
+        this.add(stone, i % 3 ? '#55613a' : '#828249', r.range(-.82, .82), r.range(.38, .605),
+          edge - .053, r.range(.09, .31), r.range(.06, .23), .096, r.range(-.38, .38));
+      }
+    }
+    this.yaw = 0;
+  }
+
   solid(s: Solid, ground?:Heightfield) {
     const start=this.points.length/3;
     this.drawSolid(s,ground);
@@ -590,6 +636,29 @@ export class Forms extends TollKit {
     const foot=s.material==='stone' ? 0 : lift; // stone foot fitted in rockJoints
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
     this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
+    // Authored keys don't survive the bake. Limit this to the fork and
+    // rice camp (the latter moved when the keepers arrived).
+    if (s.tag === 'lookout-deck' && s.material === 'wood' && s.leg === 2 &&
+        Math.abs(w - 2.2) < .001 && Math.abs(d - w) < .001) {
+      const at = (x: number, z: number) => Math.hypot(this.origin.x - x, this.origin.z - z) < .01;
+      if (at(11.4, 40.6) || at(-15.5, 96) || at(-16, 103.6)) return this.hunterStand(w, h, r);
+    }
+    if (s.tag === 'log-pile') {
+      const length = Math.max(w, d), depth = Math.min(w, d);
+      this.yaw = w < d ? Math.PI / 2 : 0;
+      const logs = logPile(length, h, depth, r);
+      this.add(logs, ink, 0, 0, 0, 1, 1, 1);
+      logs.dispose();
+      this.box(ink, 0, (h - .15) / 2, 0, length - .09, h - .15, depth * .54);
+      for (const side of [-1, 1]) for (const end of [-1, 1]) {
+        const x = end * length * .327, z = side * (depth / 2 - .064), high = h - r.range(.35, .59);
+        this.box(timber, x, high / 2, z, .155, high, .128);
+        this.box('#bd9768', x, high, z, .151, .018, .126);
+        for (const drop of [.14, .19, .24]) this.box('#96734a', x, high - drop, z - side * .011, .18, .038, .15);
+      }
+      this.yaw = 0;
+      return;
+    }
     if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d, s.material === 'roof');
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
@@ -726,7 +795,9 @@ export class Forms extends TollKit {
     // The shrine's end piers stand 6 cm proud plus 3 cm of stone relief.
     // Recess the black rails behind that face instead of drawing 9 cm of trim.
     else if (s.tag === 'shrine-wall') this.dwelling(0, w, h, d, .12);
-    else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
+    else if (s.tag === 'house' || (s.material === 'plaster' && (s.tag === 'woodshed' || s.tag === 'tower'))) this.dwelling(0, w, h, d);
+    // Plaster alone doesn't imply a building: screens have no doors or windows.
+    else if (s.material === 'plaster') this.box(ivory, 0, h / 2, 0, w, h, d);
     else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
       if(cutWall(s)) {
         const g=cutRock(w,h,d,s.id);
@@ -1381,6 +1452,150 @@ export class Forms extends TollKit {
     this.roots(d.pos.x,d.pos.z,radius,d.seed,ground,glade ? 2.5 : 1.35);
   }
 
+  // Three red-bound spears and a sheathed sword on an open cedar trestle.
+  private watchRack() {
+    for (const x of [-.64, .64]) {
+      this.box(timber,x,.07,0,.17,.16,.62);
+      this.box(wood,x,.57,0,.10,1.1,.12);
+      this.box(ink,x,1.1,0,.117,.10,.14);
+    }
+    for (const y of [.19,.91]) this.box(timber,0,y,0,1.51,.104,.106);
+    const tip = new T.OctahedronGeometry(1);
+    for (const i of [-1,0,1]) {
+      const x = .38*i, h = i ? 1.43 : 1.61;
+      this.add(log,'#98603a',x,h/2,0,.034,h,.034);
+      this.add(tip,'#c8d4de',x,h+.124,0,.09,.22,.036);
+      this.add(log,ink,x,h-.07,0,.055,.16,.055);
+      this.add(log,'#c42e1c',x,h-.15,0,.06,.11,.06);
+      this.box('#af2819',x+.061,h-.29,0,.076,.30,.04,.40);
+      this.add(log,'#ddaf63',x,h-.08,0,.058,.036,.058);
+    }
+    tip.dispose();
+    for (const x of [-.64,.64]) this.box(wood,x,.49,.11,.065,.06,.24);
+    this.box(ink,-.15,.57,.135,1.14,.088,.068);
+    this.box('#bf8e44',.42,.57,.135,.042,.215,.18);
+    this.box('#a62720',.59,.57,.135,.32,.076,.066);
+    for (const x of [.47,.56,.65,.74]) this.box(ink,x,.57,.135,.029,.085,.073,.27);
+  }
+
+  // The watch is on the far side of the fire, away from the east road.
+  private gateCamp(d: Decor, ground?: Heightfield) {
+    this.scale = 1;
+    const place = (side: number, forward: number) => {
+      const c = Math.cos(d.yaw), s = Math.sin(d.yaw);
+      const x = d.pos.x + c*side + s*forward, z = d.pos.z - s*side + c*forward;
+      this.origin.set(x, ground?.height(x,z) ?? d.pos.y, z);
+    };
+    // Leave a metre between the rear hem and the maple at the cliff.
+    place(3, -3.68);
+    const cloth = watchCloth();
+    this.add(cloth, '#ffffff', 0, 0, 0, 1, 1, 1);
+    cloth.dispose();
+    for (const side of [-1,1]) {
+      const x = side*1.78;
+      for (const end of [-1,1]) {
+        const h = end > 0 ? watchHem.front : watchHem.back, z = end*1.12;
+        this.add(log, timber, x, h/2, z, .07, h+.35, .07);
+        for (const offset of [.04,.09]) this.add(log, '#d0a268', x, h+offset, z, .091, .045, .091);
+      }
+      // Tied red pennants fall outside the opening, not across the guards.
+      this.box('#962c1d', x, 1.88, 1.28, .32, 1.13, .032);
+      for (const y of [1.39,1.46]) this.box('#efc983', x, y, 1.28, .324, .032, .043);
+      for (const i of [-1,0,1]) this.box(ivory, x+i*.069, 1.85+i*.04, 1.30, .042, .22, .014, -.35);
+    }
+    // Each sleeping mat runs out from the cliff, with a quilt rolled at the foot.
+    const roll = new T.CylinderGeometry(.5,.5,1,14).rotateZ(Math.PI/2);
+    for (const side of [-1,1]) {
+      place(2.78+side*.64, -3.62);
+      this.box('#b58e57',0,.026,0,1.05,.086,2.08);
+      this.box(side > 0 ? '#5e7686' : '#935244',0,.096,.08,.97,.083,1.52);
+      this.add(roll,'#dec48e',0,.17,-.819,.81,.22,.32);
+      this.add(roll,'#365470',0,.263,.79,1.03,.39,.45);
+      for (const edge of [-1,1]) {
+        this.box('#672f25',edge*.5,.074,0,.058,.045,2.08);
+        this.add(roll,'#d8ae6a',edge*.29,.263,.79,.058,.40,.46);
+        this.add(roll,'#223141',edge*.517,.263,.79,.013,.29,.35);
+      }
+    }
+    roll.dispose();
+    // A short cedar writing table: three boards, folded map, rolled ends,
+    // an ink well and two small lacquer cups.
+    place(2.05, -1.87);
+    this.yaw = d.yaw - .28;
+    for (const x of [-.59,.59]) for (const z of [-.25,.25]) this.box(timber,x,.13,z,.105,.53,.105);
+    for (const i of [-1,0,1]) this.box(i ? '#935333' : '#ae6a40',0,.42,i*.262,1.52,.095,.255);
+    this.box('#e7d3a4',-.07,.476,0,.71,.015,.46);
+    for (const x of [-.42,.28]) this.box('#c79d65',x,.503,0,.072,.072,.54);
+    for (const x of [-.56,.55]) {
+      this.add(log,'#8c3022',x,.547,.1,.076,.154,.057,Math.PI);
+      this.add(log,ink,x,.625,.1,.071,.009,.071);
+    }
+    this.add(stone,ink,.44,.498,-.19,.19,.094,.135);
+
+    place(4.75, -.95);
+    this.yaw = d.yaw - .72;
+    this.watchRack();
+    const rng = new Rng(d.seed);
+    for (const [side,forward] of [[.6,-1.74],[1.80,-.36]]) {
+      place(side,forward);
+      this.yaw = d.yaw - Math.atan2(side,-forward);
+      const seat = logPile(1.01,.45,.55,rng,1);
+      this.add(seat, ink, 0, -.063, 0, 1, 1, 1);
+      seat.dispose();
+    }
+    this.origin.copy(d.pos);
+    this.scale = d.scale;
+    this.yaw = d.yaw;
+  }
+
+  // A half-circle of bedding and supplies behind the cookfire. Work in
+  // metres, not flame scale, and drape the low pieces over the actual grade.
+  private woodlandCamp(d: Decor, ground?: Heightfield) {
+    const feet = this.points.length;
+    this.scale = .74;
+    this.ricePot();
+    this.scale = 1;
+    const start = this.points.length;
+    const seat = logPile(1.76, .45, .55, new Rng(d.seed), 1);
+    this.add(seat, ink, 0, -.063, -1.74, 1, 1, 1);
+    seat.dispose();
+
+    // A folded straw mat, with a faded indigo quilt lashed across its head.
+    this.yaw = d.yaw + 1.03;
+    const r = -1.73;
+    this.box('#b48d58', 0, .018, r, 1.45, .061, .68);
+    for (const side of [-1, 1]) {
+      this.box('#733221', 0, .03, r + side * .327, 1.47, .061, .044);
+      for (const x of [.59, .66]) this.box('#824032', side * x, .052, r, .035, .014, .61);
+    }
+    const roll = new T.CylinderGeometry(.5,.5,1,16).rotateX(Math.PI/2);
+    this.add(roll, '#446581', -.52, .19, r, .38, .32, .77);
+    for (const side of [-1, 1]) {
+      this.add(roll, '#d7bb7e', -.52, .19, r + side * .22, .4, .34, .054);
+      this.add(roll, '#243947', -.52, .19, r + side * .39, .285, .23, .018);
+      this.add(roll, '#87a7ac', -.52, .19, r + side * .403, .17, .135, .012);
+    }
+    roll.dispose();
+
+    // Gather the ochre canvas under a short dark cord at the neck.
+    this.yaw = d.yaw - 1.02;
+    const sack = new T.LatheGeometry([[0,-.03],[.19,-.02],[.25,.1],[.225,.2],[.14,.275],
+      [.056,.303],[.1,.375],[0,.343]].map(([x,y])=>new T.Vector2(x,y)), 12);
+    for (const side of [-1, 1]) {
+      const x = .29 * side, z = r + .096 * side;
+      this.add(sack, side > 0 ? '#cc955b' : '#e8c58e', x, 0, z, 1.15, 1, .94, .052 * side);
+      this.add(log, '#542e25', x - .016 * side, .303, z, .092, .032, .086);
+    }
+    sack.dispose();
+    if (ground) for (let i=feet; i<this.points.length; i+=3) {
+      // Only the feet of the tripod follow the slope; keep the pot upright.
+      if (i < start && this.points[i+1] > d.pos.y) continue;
+      this.points[i+1] += ground.height(this.points[i],this.points[i+2]) - d.pos.y;
+    }
+    this.scale = d.scale;
+    this.yaw = d.yaw;
+  }
+
   decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {
     // Legacy levels supplied a portal without solids. Only fill missing posts;
     // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
@@ -1474,6 +1689,8 @@ export class Forms extends TollKit {
         break;
       }
       case 'campfire': {
+        if (!toll && d.tag === 'camp-bandit') this.woodlandCamp(d, ground);
+        if (!toll && d.tag === 'camp-ninja') this.gateCamp(d, ground);
         const r=new Rng(d.seed);
         this.add(stone,ink,0,-.04,0,1.51,.21,1.46);
         for(let i=0;i<13;i++) {

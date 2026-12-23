@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { CalledMark } from './calledMark';
 import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
 import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
@@ -395,7 +396,7 @@ export class InkVfx implements VfxSystem {
     this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
-    this.squads.clear(); this.roninSquads.clear();
+    this.squads.clear(); this.roninSquads.clear(); this.called.setTrees(level.decor);
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
@@ -475,6 +476,9 @@ export class InkVfx implements VfxSystem {
   /** How every battle stands, each frame from the first one after a load. */
   setBattles(list: readonly BattleView[]) { this.wells.setBattles(list); }
   private readonly heart: Vec3 = { x: 0, y: 0, z: 0 };
+  /** A gate has called its guards, and he does not see them (see calledMark.ts). */
+  readonly called = (() => { const m = new CalledMark(); m.groupOf = id => this.squads.get(id); return m; })();
+  private readonly calledSight = (a: Vec3, b: Vec3) => (this.physics ?? this.levelPhysics())?.lineOfSight(a, b) ?? true;
   private frameDt = 0;
   /** The Empress's meteors in flight (two at most at once). */
   private meteors = [new MeteorTell(), new MeteorTell()];
@@ -488,7 +492,7 @@ export class InkVfx implements VfxSystem {
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
     for (const b of this.boltMarks) b.id = -1;
-    this.offscreen.clear();
+    this.offscreen.clear(); this.called.clear();
     this.encounters?.clear();
     this.wards?.clear(); this.masterSwipe?.clear();
     this.launched.clear();
@@ -1301,6 +1305,7 @@ export class InkVfx implements VfxSystem {
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
       bus.on('battleReset', e => { for (const at of e.posts) this.stroke('anew', at, 0.6); }),
+      ...this.called.attach(bus),
       bus.on('runStart', () => { this.clear(); this.huntMarks.reset(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
       // The boss ward rises over the gate's swing and is released when the gate opens again.
@@ -2887,7 +2892,7 @@ export class InkVfx implements VfxSystem {
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
     // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
     if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
-    this.offscreen.update(simDt, views); this.frameDt = dt;
+    this.offscreen.update(simDt, views); this.called.update(simDt, views, this.camera, this.calledSight); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
     const boss = this.bossActor >= 0 ? this.actor(this.bossActor) : undefined;
@@ -3153,7 +3158,7 @@ export class InkVfx implements VfxSystem {
     if (this.camera) {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
-      this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
+      this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt); this.called.draw(c, w, h, this.camera, player, this.offscreen);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
     if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
