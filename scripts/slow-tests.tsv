@@ -250,7 +250,7 @@ src/world/nwYard.test.ts	191	src/core/physics.ts src/mechanics/player/ src/world
 src/world/palaceCreases.test.ts	146	src/world/palaceGround.ts src/world/palaceRim.ts	nightly
 src/world/palaceBank.test.ts	180	src/world/journey/palace/drillYard.ts src/world/palaceBank.ts src/world/palaceGround.ts	pr	palace-east-bank
 src/world/palaceGround.test.ts	84	src/world/palaceGround.ts src/world/palaceSlope.ts src/world/relief.ts src/world/stretch.ts	nightly
-src/world/palaceOff.test.ts	165	src/world/journey/palace/ src/world/journey/palace/palace.ts src/world/palaceRim.ts src/world/palaceSlope.ts src/world/relief.ts src/world/stretch.ts	nightly
+src/world/palaceOff.test.ts	188	src/world/ascent/ src/world/journey/ src/world/kingRock.ts src/world/palaceRim.ts src/world/palaceSlope.ts src/world/relief.ts src/world/stretch.ts	nightly
 src/world/palaceRim.test.ts	462	src/world/palaceRim.ts	nightly
 src/world/palaceSlope.test.ts	620	src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/journey/palace/copings.ts src/world/journey/palace/gates.ts src/world/journey/palace/hillsideReturn.ts src/world/journey/palace/palace.ts src/world/palaceGround.ts src/world/palaceRim.ts src/world/palaceSlope.ts src/world/slideTop.ts src/world/stretch.ts src/world/wallReach.ts	pr	palace-west-slope
 src/world/pursuitValidate.test.ts	41	src/world/validate.ts	nightly
