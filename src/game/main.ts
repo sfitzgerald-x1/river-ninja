@@ -637,7 +637,7 @@ function freeFromStone(si: SimContext['input']): void {
   const hp = player.hp();
   comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
   player.keepHearts?.(hp); // (the way back fills them: he gains none by it)
-  toast(shrineTracker.last !== null ? 'Freed. Back at the shrine.' : 'Freed. Back at the start.');
+  toast(shrineTracker.last !== null ? 'You were stuck · back at the last shrine' : 'You were stuck · back at the start');
 }
 
 // dev / ?debug only: drive a death and read the save from a headless check (window.__rnRun.kill() / .save())
