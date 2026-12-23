@@ -450,13 +450,16 @@ export class Disciplines {
       // Trail both blades low behind his forward lean until the late lift.
       // Ring the irons overhead, then drag them back behind him. The run
       // has no fixed duration, so release by clip seconds, not progress.
-      const crown = preparing ? smoothstep(0, 0.24, p) : a === 'rush' ? 1 - smoothstep(0.055, 0.21, v.animTime) : 0;
-      const rise = preparing ? smoothstep(0.48, 0.87, p) : 1;
+      const exit = rig.king!.exitWeight;
+      const winding = preparing || exit > 0;
+      const windP = exit ? rig.king!.lastWind : p;
+      const crown = winding ? smoothstep(0, 0.24, windP) * (exit || 1) : a === 'rush' ? 1 - smoothstep(0.055, 0.21, v.animTime) : 0;
+      const rise = winding ? smoothstep(0.48, 0.87, windP) : 1;
       // Open outward first, before the backswing can cross his face.
-      const ring = preparing ? smoothstep(0.67, 1, p) ** 3 : 1 - smoothstep(0.055, 0.13, v.animTime);
+      const ring = winding ? smoothstep(0.67, 1, windP) ** 3 : 1 - smoothstep(0.055, 0.13, v.animTime);
       // Only blend the blade back once the edges are wide. Earlier, the
       // two possible arcs to the trailing guard swap shortest paths mid-turn.
-      const lift = preparing ? crown : 1 - smoothstep(0.13, 0.21, v.animTime);
+      const lift = winding ? crown : 1 - smoothstep(0.13, 0.21, v.animTime);
       const landing = a === 'recover' && this.landed ? 1 - smoothstep(0.14, 0.62, p) : 0;
       const crush = a === 'slam' ? smoothstep(0.58, 0.96, p) : landing;
       const overhead = a === 'slam' || a === 'jump' ? 1 : v.telegraph === 'slam' ? wind : landing;

@@ -53,6 +53,45 @@ export class KingStep {
   drive = 0;
   private clock = 0;
   private released = false;
+  private simTime?: number;
+  private windup = false;
+  private exitAge = 0;
+  private low = new T.Vector3();
+  private back = new T.Quaternion();
+  private neck = new T.Quaternion();
+  exitWeight = 0;
+  lastWind = 0;
+
+  // Capture before restoring the torso. Even the death clip starts from the
+  // unposed skeleton, and the render delta keeps ticking during hit-stop.
+  beforePose(v: CharacterView, r: Rig, dt: number, time?: number) {
+    const elapsed = time === undefined || this.simTime === undefined ? dt : time - this.simTime;
+    this.simTime = time;
+    const preparing = v.anim === 'windup' && v.telegraph === 'rush';
+    if (preparing || v.anim === 'rush' || elapsed < 0 || this.released) {
+      this.exitWeight = 0;
+    } else if (this.windup || this.exitWeight) {
+      if (this.windup) {
+        this.low.copy(r.scene.position);
+        this.back.copy(r.parts.chest.parent!.quaternion);
+        this.neck.copy(r.parts.hood.parent!.quaternion);
+        this.exitAge = 0;
+      }
+      this.exitAge += elapsed;
+      // A constant rate also bounds the longer rise into the death clip.
+      this.exitWeight = Math.max(0, 1 - this.exitAge / 0.115);
+    }
+    if (preparing) this.lastWind = v.animProgress;
+    this.windup = preparing;
+  }
+
+  softenExit(r: Rig) {
+    if (!this.exitWeight) return;
+    r.scene.position.lerp(this.low, this.exitWeight);
+    r.parts.chest.parent!.quaternion.slerp(this.back, this.exitWeight);
+    r.parts.hood.parent!.quaternion.slerp(this.neck, this.exitWeight);
+    r.scene.updateMatrixWorld(true);
+  }
 
   releaseFootLocks() {
     this.released = true;
@@ -168,6 +207,7 @@ export class KingStep {
     } else r.scene.position.y += 0.873 - hips[13];
     r.scene.updateMatrixWorld(true);
     if (!v.grounded) {
+      this.softenExit(r);
       const fold = Math.sin(Math.PI * p);
       for (let i = 0; i < 2; i++) {
         const sign = i ? -1 : 1;
@@ -366,6 +406,7 @@ export class KingStep {
       }
     }
     this.support.applyAxisAngle(up, yaw);
+    this.softenExit(r); // before IK so the boots stay planted
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         foot = (i ? r.parts.footR : r.parts.footL).parent!;
