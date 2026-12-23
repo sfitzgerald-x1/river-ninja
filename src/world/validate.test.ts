@@ -10,7 +10,7 @@ import { crate, house, lowWall } from './structures';
 import { GROVE_DATA, tree } from './forest';
 import { TREE, trunkHalfWidth } from './metrics';
 import { rectXZ, TerrainComposer } from './terrain';
-import { validateLevel, vineProblems } from './validate';
+import { duplicateIds, validateLevel, vineProblems } from './validate';
 import { buildRiverValley } from './riverValley';
 import { PhysicsWorld } from '../core/physics';
 
@@ -349,6 +349,10 @@ describe('validateLevel', () => {
   it('ids: unique per kind, enemy ids in 2…9999', () => {
     expectProblem((l) => (l.solids[1].id = l.solids[0].id), /solid: duplicate id/);
     expectProblem((l) => (l.decor.push({ ...l.decor[0] })), /decor: duplicate id/);
+    // (two barred gates of one number, whichever is placed first; two numbers are no fault)
+    const box = box3(0, 0, 0, 1, 1, 1), gate = (id: number, group: number) => ({ id, bar: [box], court: box, groups: [group] });
+    for (const pair of [[gate(21, 901), gate(21, 902)], [gate(21, 902), gate(21, 901)]]) expectProblem((l) => (l.barredGates = pair), /barred gate: duplicate id 21/);
+    expect(duplicateIds({ ...mini(), barredGates: [gate(21, 901), gate(22, 902)] })).toEqual([]);
     expectProblem((l) => (l.spawns.enemies[0].id = 1), /id must be an integer in 2…9999/);
     expectProblem((l) => (l.spawns.enemies[0].id = 12000), /id must be an integer in 2…9999/);
   });
