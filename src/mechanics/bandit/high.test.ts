@@ -293,6 +293,35 @@ describe('home from the rim of the roof', () => {
     expect(home).toBeLessThan(40);
   });
 });
+describe('a queue on the stair', () => {
+  type Queue = { mateAhead(ctx: unknown, p: Vec3): boolean };
+  const crowd = (n: number, side: number) => {
+    const w = setupReal(Array.from({ length: n }, (_, i) => spawn(900 + i, at((i % side) * 1.3 - 20, 0, Math.floor(i / side) * 0.95 - 20), 0)), at(50, 0, 50), flatLevel(), 0, { autoRespawn: false });
+    w.step();
+    return w;
+  };
+  it.each([8, 16, 32, 64])('%i climbers: each looks only at those near him', (n) => {
+    const w = crowd(n, 4);
+    let looked = 0;
+    for (const b of w.bandits()) { const was = b.alive.bind(b); b.alive = () => { looked++; return was(); }; }
+    const ctx = w.ctx();
+    for (const b of w.bandits()) (b as unknown as Queue).mateAhead(ctx, at(b.pos.x, 0, b.pos.z + 5));
+    console.log(`[queue] ${n} climbers looked at ${looked} others in one step (all of them: ${n * (n - 1)})`);
+    expect(looked).toBeLessThanOrEqual(n * 16);
+  });
+  it('and finds the same one before him as a look through all of them', () => {
+    const w = crowd(40, 8), ctx = w.ctx();
+    let yes = 0;
+    for (const b of w.bandits()) for (let k = 0; k < 8; k++) {
+      const dir = (k * Math.PI) / 4, p = at(b.pos.x + 4 * Math.sin(dir), 0, b.pos.z + 4 * Math.cos(dir));
+      // (some of them pushed together, so that there is somebody to find)
+      const all = w.bandits().some((a) => { const x = a.pos.x - b.pos.x, z = a.pos.z - b.pos.z, d = Math.hypot(x, z); return a !== b && a.alive() && d < 1.1 && x * (p.x - b.pos.x) + z * (p.z - b.pos.z) > 0.3 * d * 4; });
+      expect((b as unknown as Queue).mateAhead(ctx, p)).toBe(all);
+      if (all) yes++;
+    }
+    expect(yes).toBeGreaterThan(0);
+  });
+});
 describe('thrown off a roof marked for it (Solid.throwOff)', () => {
   const HEAVY = { kind: 'heavy', damage: 1, knockback: 9, heavy: true }, RUSH = { kind: 'rush', damage: 1, knockback: 9 };
   const SIDES: [string, Vec3, Vec3][] = [['west', at(0.1, ROOF, -2), at(1.4, ROOF, -2)], ['south', at(1, ROOF, -3), at(1, ROOF, -1.7)], ['east', at(2.1, ROOF, -3.1), at(0.8, ROOF, -3.1)], ['north', at(0.4, ROOF, -0.9), at(0.4, ROOF, -2.2)]];
@@ -322,6 +351,19 @@ describe('thrown off a roof marked for it (Solid.throwOff)', () => {
   });
   it.each([['a light swing', { kind: 'swipe', damage: 1, knockback: 9 }], ['the launcher', { kind: 'launcher', damage: 1, knockback: 9 }], ['the sprint attack', { kind: 'sprintSlash', damage: 1, knockback: 9 }], ['Fire', { kind: 'fire', damage: 1, knockback: 14, heavy: true }], ['a shuriken', { kind: 'shuriken', damage: 1, knockback: 9, heavy: true }]])('%s never does', (_name, hit) => {
     for (const [, him, q] of SIDES) expect(strike(marked(tower(true)), him, q, hit).low).toBeGreaterThan(ROOF - 0.35);
+  });
+  it('a leg sweep after a heavy blow: it is the sweep that counts, and that carries nobody over the rim', () => {
+    const him = at(1, ROOF, -3), q = at(1, ROOF, -1.7), s = stage(marked(tower(true)), [him], q), b = s.bs[0];
+    for (let i = 0; i < 20; i++) { Object.assign(b.pos, him); s.step(q); }
+    // (the heavy blow leaves him where he is: only its permission could stay behind)
+    deliverHit(s.w.ctx(), b, makeHit(s.w.player, b, { kind: 'heavy', damage: 1, knockback: 0.1, heavy: true } as never));
+    for (let i = 0; i < 90; i++) { Object.assign(b.pos, him); s.step(q); }
+    const r = deliverHit(s.w.ctx(), b, makeHit(s.w.player, b, { kind: 'legSweep', damage: 1, knockback: 9 } as never)), did = (b as unknown as { action: string }).action;
+    let low = Infinity;
+    for (let i = 0; i < 90; i++) { s.step(q); low = Math.min(low, b.pos.y); }
+    console.log(`[sweep] applied ${r.applied}, ${did}: lowest ${low.toFixed(2)}, at (${b.pos.x.toFixed(1)}, ${b.pos.z.toFixed(1)})`);
+    expect(did).toBe('down');
+    expect(low).toBeGreaterThan(ROOF - 0.35);
   });
   it('a roof without the mark holds him, as before', () => {
     for (const [, him, q] of SIDES) expect(strike(tower(true), him, q, HEAVY).low).toBeGreaterThan(ROOF - 0.35);

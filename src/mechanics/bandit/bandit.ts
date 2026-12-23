@@ -15,7 +15,7 @@ import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, L
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox, type Body, type WallContact } from '../../core/physics';
+import { bodyBox, type Body, type PhysicsWorld, type WallContact } from '../../core/physics';
 import { groundTopY } from '../enemies/steer';
 import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
 import { gentlePlanner, GRID, GroundPlanner, isPartial, PENDING, warmUpSearch } from './groundPath';
@@ -223,6 +223,37 @@ interface WayPoint extends Vec3 {
   corner?: true;
 }
 /** A route it is walking: up to a player above its reach, or home. */
+/** The enemies of a world by place, sorted ONCE a step however many ask (a queue of climbers looked through all of them each). They move on within the
+ *  step, a tenth of a metre at most: `near.reach` has room for that, and whoever asks measures again. */
+const NEAR = { cell: 3, reach: 1.1 + 0.5 } as const; // m
+interface Near {
+  time: number;
+  of: readonly Actor[];
+  n: number;
+  cells: Map<number, Actor[]>;
+}
+const nearBy = new WeakMap<PhysicsWorld, Near>();
+const nearKey = (i: number, j: number): number => (i + 32768) * 65536 + (j + 32768);
+/** Every enemy within NEAR.reach of `p` in plan, and a few beyond. */
+function enemiesRound(ctx: SimContext, p: Readonly<Vec3>): Actor[] {
+  let g = nearBy.get(ctx.physics);
+  if (!g || g.time !== ctx.time || g.of !== ctx.actors || g.n !== ctx.actors.length) {
+    g = { time: ctx.time, of: ctx.actors, n: ctx.actors.length, cells: new Map() };
+    for (const a of ctx.actors) {
+      if (!isEnemyActor(a)) continue;
+      const k = nearKey(Math.floor(a.pos.x / NEAR.cell), Math.floor(a.pos.z / NEAR.cell));
+      const c = g.cells.get(k);
+      if (c) c.push(a);
+      else g.cells.set(k, [a]);
+    }
+    nearBy.set(ctx.physics, g);
+  }
+  const out: Actor[] = [];
+  for (let i = Math.floor((p.x - NEAR.reach) / NEAR.cell); i <= Math.floor((p.x + NEAR.reach) / NEAR.cell); i++)
+    for (let j = Math.floor((p.z - NEAR.reach) / NEAR.cell); j <= Math.floor((p.z + NEAR.reach) / NEAR.cell); j++) out.push(...(g.cells.get(nearKey(i, j)) ?? []));
+  return out;
+}
+
 /** The cells round its own knownFloor looks at: the eight directions, 1 to 4 cells out, then those between them, 2 and 3 out (from a
  *  platform's corner a post may stand in all eight). */
 const SEEK_ROUND: readonly (readonly [number, number])[] = (() => {
@@ -733,7 +764,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.setAction('down', KNOCKDOWN.down);
       this.vel.x = hit.knockback.x;
       this.vel.z = hit.knockback.z;
-      this.pushing = true;
+      this.shove(false);
       return { applied: true, damage: r.damage, killed: false, staggered: true };
     }
     // a heavy hit or a hard push (sprint slash, fire burst, finisher, spin, drop) always interrupts: a stagger / flinch
@@ -748,10 +779,15 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.flourish = 0;
     this.setAction(hit.heavy ? 'stagger' : 'hurt', hit.heavy ? NINJA.staggerTime : NINJA.hurtTime);
     this.vel = { x: hit.knockback.x, y: Math.max(this.vel.y, Math.min(hit.knockback.y, 4)), z: hit.knockback.z };
-    this.pushing = true;
-    this.hurled = !isThrownHit(hit) && (hit.kind === 'rush' || hit.kind === 'heavy' || (!!hit.heavy && MELEE_THROWS.has(hit.kind)));
+    this.shove(!isThrownHit(hit) && (hit.kind === 'rush' || hit.kind === 'heavy' || (!!hit.heavy && MELEE_THROWS.has(hit.kind))));
     this.pushedAt = ctx.time;
     return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
+  }
+
+  /** Every push begins here: whether it may carry him over the rim of a roof is this hit's own, never one before it. */
+  private shove(hurled: boolean): void {
+    this.pushing = true;
+    this.hurled = hurled;
   }
 
   protected die(silent: boolean, hit: HitInfo | null): void {
@@ -764,7 +800,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.shoutIn = null;
     if (hit) {
       this.vel = { x: hit.knockback.x * 0.6, y: 0, z: hit.knockback.z * 0.6 };
-      this.pushing = true;
+      this.shove(false);
     } else this.vel = { x: 0, y: 0, z: 0 };
   }
 
@@ -2523,8 +2559,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Does another enemy stand right before it, on the way to `p`? */
   private mateAhead(ctx: SimContext, p: Readonly<Vec3>): boolean {
     const l = Math.max(distXZ(this.pos, p), 1e-3);
-    for (const a of ctx.actors) {
-      if (a === this || !a.alive() || !isEnemyActor(a) || Math.abs(a.pos.y - this.pos.y) > 1.2) continue;
+    for (const a of enemiesRound(ctx, this.pos)) {
+      if (a === this || !a.alive() || Math.abs(a.pos.y - this.pos.y) > 1.2) continue;
       const x = a.pos.x - this.pos.x;
       const z = a.pos.z - this.pos.z;
       const d = Math.hypot(x, z);
@@ -3513,7 +3549,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Tests: a knockback push of `vel` (m/s) right now, as a hit would give it. */
   debugPush(vel: Vec3): void {
     this.vel = { ...vel };
-    this.pushing = true;
+    this.shove(false);
   }
 
   /** Tests / POC: alert and start a swing at the player now (squad rules still apply; returns whether it started). */
