@@ -2,6 +2,7 @@
 // exactly its heights, what must stay stays, and the rock closes the court in the east. Seed 1; the long form 1 to 3.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
+import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON, templeCourtHeight } from './palaceGround';
@@ -35,6 +36,21 @@ describe("the temple court's ground", () => {
       // the forecourt with its shrine, the terrace strip, the audience hall's ground
       for (const [name, x, z, y] of [['the shrine in the forecourt', -18, 908, 78], ['the forecourt beside the cut', 10, 908, 78], ['the forecourt beside the cut', -10, 908, 78], ['the forecourt at the head of the stair', 0, 916, 78], ['the terrace strip', -30, 880, 72.5], ['the audience hall', -32, 850, 68]] as const)
         if (Math.abs(t.heights[at(x, z)] - y) > 0.05) bad.push(`${name}: (${x}, ${z}) at ${t.heights[at(x, z)].toFixed(2)}`);
+      // level at 68: barracks (17..41, 877..885), berserker yard (15.5..41, 857.5..876), pagoda (-25.9..-7.1, 842..858), sorceress duel (-2.5..13.5, 853.5..866.5), west wall (x = -28)
+      const hf = new Heightfield(t);
+      for (const [name, x0, x1, z0, z1] of [
+        ['barracks', 17, 41, 877, 885],
+        ['berserker yard', 15.5, 41, 857.5, 876],
+        ['pagoda', -25.9, -7.1, 842, 858],
+        ['sorceress duel', -2.5, 13.5, 853.5, 866.5],
+        ['west wall line', -28, -28, 856, 888],
+      ] as const) {
+        for (let x = x0; x <= x1 + 1e-6; x += 0.5)
+          for (let z = z0; z <= z1 + 1e-6; z += 0.5) {
+            const y = hf.height(Math.min(x, x1), Math.min(z, z1));
+            if (Math.abs(y - 68) > 1e-4) bad.push(`${name}: (${Math.min(x, x1).toFixed(1)}, ${Math.min(z, z1).toFixed(1)}) at ${y.toFixed(3)}, wanted 68`);
+          }
+      }
       // the rock in the east, all along the court's north half
       let least = Infinity;
       for (let z = 864; z <= G.rock.z1; z += t.cellSize) least = Math.min(least, t.heights[at(G.rock.x, z)]);
