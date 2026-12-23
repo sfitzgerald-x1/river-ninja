@@ -478,6 +478,10 @@ describe('the broken shelves', () => {
       }
     return out;
   };
+  // THE RIB CLOSES THE WAY OVER THE TOP ONLY. What closes the shelf is row (e): from below nobody gets onto it. Set down on it, he still gets round the rib's
+  // east end into the upper valley, 4, 11 and 4 times in 3,000 on seeds 1, 2 and 3, with two Phase steps. The lead accepts that (2026-12-23): whoever stands
+  // there is already past the climb. ROW (e) HAS TO RUN AGAIN whenever anything new comes within reach of the shelf from below: a post, a boulder, a trunk.
+  // If his feet ever come within 3 m of the shelf there, the east end is closed then.
   for (const seed of SEEDS)
     it(`seed ${seed}: g. the rib behind the second shelf stands ${RIB.over} m over it`, () => {
       const { off, on } = levels(seed);
