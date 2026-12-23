@@ -164,6 +164,29 @@ export const bodyBox = (b: { pos: Vec3; radius: number; height: number }): Box3 
   max: { x: b.pos.x + b.radius, y: b.pos.y + b.height, z: b.pos.z + b.radius },
 });
 
+/** Does a square footprint of half width `r`, moved in a straight line from (x0, z0) by (dx, dz), touch the solid's plan? Exact for a box (the
+ *  line against the box grown by r); a round stem is asked for its circle: the distance to the square is convex along the way. */
+function sweptOver(s: Solid, x0: number, z0: number, dx: number, dz: number, r: number): boolean {
+  const b = s.box;
+  let t0 = 0, t1 = 1;
+  for (const [p, d, lo, hi] of [[x0, dx, b.min.x - r, b.max.x + r], [z0, dz, b.min.z - r, b.max.z + r]]) {
+    if (Math.abs(d) < 1e-12) { if (p <= lo || p >= hi) return false; continue; }
+    const u = (lo - p) / d, v = (hi - p) / d;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+  }
+  if (t0 >= t1) return false;
+  if (s.shape !== 'cylinder') return true;
+  const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2, R = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+  const off = (t: number): number => hypot2(Math.max(0, Math.abs(cx - x0 - dx * t) - r), Math.max(0, Math.abs(cz - z0 - dz * t) - r));
+  let lo = t0, hi = t1;
+  for (let k = 0; k < 24; k++) {
+    const a = lo + (hi - lo) / 3, c = hi - (hi - lo) / 3;
+    if (off(a) <= off(c)) hi = c; else lo = a;
+  }
+  return off((lo + hi) / 2) < R;
+}
+
 /** bodyBox into `out` (feet at `y`): the same arithmetic, no allocation. */
 function fillBodyBox(out: Box3, b: { pos: Vec3; radius: number; height: number }, y: number): Box3 {
   out.min.x = b.pos.x - b.radius;
@@ -828,28 +851,29 @@ export class PhysicsWorld {
   }
 
   /**
-   * A push out of a round stem, from where the step began to where the body stands now: is the WHOLE way clear? (Sol: from deep inside a thick
-   * trunk it came out beyond a thin ward it never touched.) It never crosses the middle of a box it was in already, however short the push.
-   * What it was not in can only be passed by a push longer than its own width: then nothing else may stand in the box round the whole way.
+   * A push out of a round stem, from where the step began to where the body stands now, however short: is its REAL way clear? The footprint it
+   * sweeps on that straight line (not the box round it: a clean slide round a corner stays one) may touch nothing but the stem and what it
+   * was in already, and it crosses the middle of no box it was in. (Sol: out of a thick trunk past a thin ward; then past a ward's free end,
+   * on a diagonal shorter than the body is wide, both ends of the way free.)
    */
   private clearRound(body: Body, x0: number, z0: number, stem: Solid): boolean {
     const { x, z } = body.pos;
     body.pos.x = x0;
     body.pos.z = z0;
-    const inside = this.around(body);
-    const over = inside.some((s) => this.crosses(body, 'x', x, s) || this.crosses(body, 'z', z, s));
-    const r = fillBodyBox(this.bFree, body, body.pos.y);
+    const over = this.around(body).some((s) => this.crosses(body, 'x', x, s) || this.crosses(body, 'z', z, s));
+    const from = fillBodyBox(this.bFree, body, body.pos.y);
     body.pos.x = x;
     body.pos.z = z;
     if (over) return false;
-    if (hypot2(x - x0, z - z0) <= 2 * body.radius) return true;
-    r.min.x = Math.min(x0, x) - body.radius + EPS;
-    r.max.x = Math.max(x0, x) + body.radius - EPS;
-    r.min.z = Math.min(z0, z) - body.radius + EPS;
-    r.max.z = Math.max(z0, z) + body.radius - EPS;
-    r.min.y += EPS;
-    r.max.y -= EPS;
-    return this.querySolids(r).every((s) => s === stem || inside.includes(s));
+    for (const k of ['x', 'y', 'z'] as const) { from.min[k] += EPS; from.max[k] -= EPS; }
+    const way = this.bPush, dx = x - x0, dz = z - z0;
+    way.min.x = from.min.x + Math.min(0, dx);
+    way.max.x = from.max.x + Math.max(0, dx);
+    way.min.y = from.min.y;
+    way.max.y = from.max.y;
+    way.min.z = from.min.z + Math.min(0, dz);
+    way.max.z = from.max.z + Math.max(0, dz);
+    return this.querySolids(way).every((s) => s === stem || solidOverlaps(s, from) || !sweptOver(s, x0, z0, dx, dz, body.radius - EPS));
   }
 
   /** Would the body cross the middle of `s` on its way to `to` along `ax`, or end ON it (from there either side would be its own: Sol)? Not one

@@ -410,6 +410,48 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
     expect(tried).toBeGreaterThan(1000);
     expect(over).toEqual([]);
   });
+  it("past a ward's free end on a short diagonal, both ends of the way free: not pushed through it (Sol)", () => {
+    const w = world(0, [{ ...S(1, -1.05, -1, -1.05, 1.05, 4, 1.05), shape: 'cylinder' }]);
+    w.setDynamicSolids([{ ...S(2, 1.02, -1, 0.78, 2.5, 4, 0.83), tag: 'ward' }]);
+    const b = body(0.6, 0.75);
+    Object.assign(b.vel, { x: 3, y: -1, z: 0 });
+    w.moveAndCollide(b, DT, { wasGrounded: true });
+    expect([b.pos.x, b.pos.z], 'not at (0.981, 1.191)').not.toEqual([expect.closeTo(0.9806, 3), expect.closeTo(1.1908, 3)]);
+    expect(b.pos.z, 'on its own side').toBeLessThan(0.805);
+  });
+  it('short wards and trunks at random round a trunk: no push sweeps the body through one it was not in', () => {
+    let seed = 11, tried = 0, long = 0;
+    const rnd = (a: number, b: number): number => a + (b - a) * ((seed = (seed * 48271) % 2147483647) / 2147483647), through: string[] = [];
+    for (let n = 0; n < 20000; n++) {
+      const R = rnd(0.3, 1.5), a = rnd(0, 2 * Math.PI), d = R + rnd(-0.6, 0.8), cx = Math.cos(a) * d, cz = Math.sin(a) * d, flat = rnd(0, 1) < 0.5;
+      const long2 = rnd(0.1, 1), thin = rnd(0.02, 0.15), hx = flat ? long2 : thin, hz = flat ? thin : long2, round = n % 5 === 4;
+      const other: Solid = round ? { ...S(2, cx - thin * 2, -1, cz - thin * 2, cx + thin * 2, 4, cz + thin * 2), shape: 'cylinder' } : { ...S(2, cx - hx, -1, cz - hz, cx + hx, 4, cz + hz), tag: 'ward' };
+      const w = world(0, [{ ...S(1, -R, -1, -R, R, 4, R), shape: 'cylinder' }]);
+      w.setDynamicSolids([other]);
+      const g = a + rnd(-0.8, 0.8), e = rnd(0, R + 0.45), b = body(Math.cos(g) * e, Math.sin(g) * e), h = rnd(0, 2 * Math.PI);
+      /** The other solid, asked with the body `less` smaller on every side. */
+      const hits = (x: number, z: number, less: number): boolean => {
+        const r = 0.35 - less;
+        if (!round) return x + r > other.box.min.x && x - r < other.box.max.x && z + r > other.box.min.z && z - r < other.box.max.z;
+        return Math.hypot(Math.max(0, Math.abs(cx - x) - r), Math.max(0, Math.abs(cz - z) - r)) < thin * 2;
+      };
+      if (hits(b.pos.x, b.pos.z, 0)) continue;
+      tried++;
+      for (let k = 0; k < 4; k++) {
+        const { x, z } = b.pos;
+        Object.assign(b.vel, { x: 3 * Math.cos(h), y: -1, z: 3 * Math.sin(h) });
+        w.moveAndCollide(b, DT, { wasGrounded: true });
+        const dx = b.pos.x - x, dz = b.pos.z - z;
+        if (Math.hypot(dx, dz) < 0.2) continue; // (a step of its own is 5 cm: this one was pushed)
+        long++;
+        // (6 cm of grace: the step itself goes along x, then z, and may cut a corner by that much)
+        for (let q = 1; q < 40; q++) if (hits(x + (dx * q) / 40, z + (dz * q) / 40, 0.06)) { through.push(`trunk ${R.toFixed(2)}, ${round ? 'stem' : 'ward'} at ${cx.toFixed(2)}, ${cz.toFixed(2)}: ${x.toFixed(3)}, ${z.toFixed(3)} to ${b.pos.x.toFixed(3)}, ${b.pos.z.toFixed(3)}`); break; }
+      }
+    }
+    console.log(`SWEPT: ${tried} tried, ${long} pushes over 0.2 m, ${through.length} through${through.length ? ` | ${through.slice(0, 4).join(' | ')}` : ''}`);
+    expect(long).toBeGreaterThan(500);
+    expect(through).toEqual([]);
+  });
   it('a thin ward he never touched, just past the near face of the gate he is in: not pushed through it (Sol)', () => {
     const w = world(0, []);
     w.setDynamicSolids([{ ...S(1, -2, -1, -3, 1, 4, 3), tag: 'gate' }, { ...S(2, 0.41, -1, -4, 0.51, 4, 4), tag: 'ward' }]);
