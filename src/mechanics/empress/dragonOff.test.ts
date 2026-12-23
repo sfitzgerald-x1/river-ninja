@@ -1,5 +1,5 @@
 // THE HUNTING DRAGON SWITCHED OFF CHANGES NOTHING: her fights in her real court, every step hashed (every actor's place, facing, life, every
-// projectile and every patch), against the hashes recorded before a line of hers was touched (rn/empress-dragon @ 8f8ab1f4c). Half of them start with her
+// projectile and every patch), against the hashes recorded before a line of hers was touched (3e4803d4, on the test machine). Half of them start with her
 // at 55 % health, so her second phase, the only one that may ever cast it, is covered.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, Level } from '../../core/contract';
@@ -17,7 +17,13 @@ function court(): Level {
 }
 const mix = (h: number, n: number): number => Math.imul(h ^ (Math.round(n * 1e4) | 0), 16777619) >>> 0;
 
-const RECORDED: Record<string, string> = {};
+// (a change to her, her guards, the player or her court that is meant to move her fights records these anew: the lines are printed)
+const RECORDED: Record<string, string> = {
+  'decent 1': 'e2488f00',
+  'skilled 2': '78bc34e',
+  'decent 3, phase 2': 'c7fb7e3d',
+  'skilled 4, phase 2': '717a426a',
+};
 
 describe('the hunting dragon, off', () => {
   for (const [kind, seed, half] of [['decent', 1, false], ['skilled', 2, false], ['decent', 3, true], ['skilled', 4, true]] as [BotKind, number, boolean][]) {
@@ -37,7 +43,7 @@ describe('the hunting dragon, off', () => {
       console.log(`[dragon-off] ${name}: ${h.toString(16)} over ${steps} steps, her health ${r.empressHp}, casts ${r.casts}, pips lost ${r.pipsLost}`);
       expect(steps).toBeGreaterThan(300);
       expect(r.casts).toBeGreaterThan(1);
-      if (RECORDED[name] !== undefined) expect(h.toString(16)).toBe(RECORDED[name]);
+      expect(h.toString(16)).toBe(RECORDED[name]);
     });
   }
 });

@@ -77,7 +77,9 @@ function rig(at: { x: number; z: number } = SPOT, guards = true, build?: { solid
     L.solids = [...L.solids, ...build.solids({ ...spawn })];
     spawn.y += build.up ?? 0;
   }
-  const w = court({ level: L, gates: 'swing', playerAt: { x: at.x, y, z: at.z }, playerYaw: 0 });
+  // (her gate shuts at once: these rows cast on the first steps of the fight, and through leaves still swinging he could run out of it;
+  //  in the game it is long shut when her second phase begins)
+  const w = court({ level: L, gates: true, playerAt: { x: at.x, y, z: at.z }, playerYaw: 0 });
   const hits: { t: number; kind: string }[] = [];
   w.sim.events.on('hit', (e) => {
     if (e.targetId === w.player.id && e.attackerId === w.empress.id && e.damage > 0) hits.push({ t: w.sim.time, kind: e.kind });
@@ -368,6 +370,7 @@ describe('the hunting dragon, her cast', () => {
       expect(hits.length).toBe(n0);
       expect(moved).toBeLessThan(0.1);
       if (what === 'it hits him') expect(w.empress.stats.dragonEnds).toEqual({ hit: 1 });
+      else expect(w.empress.stats.dragonEnds.owner ?? 0, 'she did not take it back').toBe(0);
       expect(w.events('huntDragonEnd').map((e) => e.p.by), 'told once').toEqual(Object.keys(w.empress.stats.dragonEnds));
     });
 
@@ -488,6 +491,7 @@ describe('the hunting dragon, her cast', () => {
     console.log(`[her-dragon] 6 bar 4: ${allowed} of 30 places allowed, ${30 - allowed} refused ${JSON.stringify(refused)}; ends ${JSON.stringify(ends)}; hit ${hit.length}${hit.length ? ` from ${hit.join(' ')}` : ''}`);
     expect(allowed, 'the bar was played').toBeGreaterThan(0);
     expect(ends.none ?? 0, 'every one ended').toBe(0);
+    expect(ends.owner ?? 0, 'and hunted to its own end: she took none back').toBe(0);
     expect(hit).toEqual([]);
   });
 

@@ -54,7 +54,7 @@ describe.runIf(longForm())('the hunting dragon: how much room he needs', () => {
         const [home, me] = [spot(), spot()];
         if (distXZ(home, me) < HUNT_DRAGON.minBirth + 1.2) continue;
         const start = (): Court => {
-          const w = court({ level: level(home), gates: 'swing', playerAt: me, playerYaw: 0 });
+          const w = court({ level: level(home), gates: true, playerAt: me, playerYaw: 0 }); // (shut at once: he cannot run out through leaves still swinging)
           w.run(0.05);
           w.engage();
           const E = w.empress as unknown as Her;
@@ -85,6 +85,7 @@ describe.runIf(longForm())('the hunting dragon: how much room he needs', () => {
       }
       console.log(`[dragon-ways] ${ways} m: ${allowed} places from ${drawn} drawn, refused ${JSON.stringify(refused)}; runs at once: hit ${hit['at once'].length}, ends ${JSON.stringify(ends)}; 0.4 s late: hit ${hit['0.4 s late'].length}${hit['at once'].length ? `; hit from ${hit['at once'].join(' | ')}` : ''}`);
       expect(drawn).toBeGreaterThan(0);
+      expect(ends.owner ?? 0, 'every dragon hunted to its own end').toBe(0);
     });
 
   for (const otherFire of [AS_SHIPPED.otherFire, 1.5])
