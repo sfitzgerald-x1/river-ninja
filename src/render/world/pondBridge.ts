@@ -1,13 +1,14 @@
 import * as T from 'three';
 import type { Level, Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { POND_CROSSING, POND_CROSSING_OF } from '../../world/journey/pondCrossing';
+import { POND_CROSSING } from '../../world/journey/pondCrossing';
 
 /** Only dress the old shore and stepping stones when the new way is present.
- * The build record isn't serialized; the slab tags are. */
+ * Found by the slabs' tag in the level itself: the public page reads the level
+ * from a file, and what a build keeps beside it isn't in there. */
 export function pondBridge(level: Level) {
   const slab = (s: Solid) => s.tag === POND_CROSSING.tag && s.leg === 2;
-  if (!POND_CROSSING_OF.has(level) && !level.solids.some(slab)) return;
+  if (!level.solids.some(slab)) return;
   return (s: Solid) => slab(s) || (s.group === POND_CROSSING.group &&
     (s.tag === 'stepping-stone' || s.tag === 'temple-step'));
 }

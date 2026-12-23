@@ -5,12 +5,17 @@ import { FIXED_DT, type EnemySpawn, type InputState } from '../../core/contract'
 import { scriptedInput } from '../../core/input';
 import { dist3, distXZ, forwardFromYaw, norm3, sub3, yawOf, type Vec3 } from '../../core/math';
 import { createShuriken } from '../combat';
+import { squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
 import { chestOf } from '../shared/targeting';
 import { BANDIT, COMBAT } from '../shared/tuning';
 import { BANDIT_AI, type BanditActor } from './bandit';
-import { at, setup, setupReal, spawn, type World } from './testkit';
+import { KING_OF_SQUAD, type SquadKing } from './common';
+import { at, setup, setupReal, spawn as plainSpawn, type World } from './testkit';
+
+/** Everybody here has a border, one that is never passed: only then are these rules for him (bandit.ts `bordered`). */
+const spawn: typeof plainSpawn = (id, pos, yaw, extra, kind) => plainSpawn(id, pos, yaw, { letGo: { post: 1000, gap: 1000 }, ...extra }, kind);
 
 const CAP = 24;
 const THROW = COMBAT.shurikenDamage;
@@ -22,8 +27,8 @@ const put = (w: World, p: Vec3): void => {
   Object.assign(w.player.vel, at(0, 0, 0));
 };
 /** A thrown hit delivered now, as the shuriken delivers it (`from` null: a hit that does not say where it was thrown). */
-const struck = (w: World, b: BanditActor, from: Vec3 | null, damage: number = THROW) =>
-  deliverHit(w.ctx(), b, { ...makeHit(w.player, b, { kind: 'shuriken', damage, knockback: 0 }), ...(from ? { thrownFrom: from } : {}) });
+const struck = (w: World, b: BanditActor, from: Vec3 | null, damage: number = THROW, knockback = 0) =>
+  deliverHit(w.ctx(), b, { ...makeHit(w.player, b, { kind: 'shuriken', damage, knockback }), ...(from ? { thrownFrom: from } : {}) });
 const turned = (w: World, b: BanditActor) => w.events('deflect', (p) => p.targetId === b.id && p.guard === true).length;
 
 /** Aimed by hand from his own chest: at where `foe` will be, as much above it as the shuriken falls on the way. (GameEye's camera
@@ -194,7 +199,26 @@ describe('throws from beyond his sight cost him at most 24', () => {
     for (let k = 0; k < 5; k++) struck(w, b, chestOf(w.player));
     expect(BANDIT.hp - b.hp()).toBe(cost);
   });
-  it('past 24 a throw is turned: no damage, no flinch, no push, the spark of a guard; and it still tells him the place', () => {
+  it('the lieutenant, unaware, under throws from 27 m: they cost him 24 and no more until he sees the player', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0, {}, 'lieutenant')], at(0, 0, -27));
+    w.run(0.2);
+    const l = by(w, 900);
+    expect([l.awareness(), seen(l)]).toEqual(['unaware', false]);
+    for (let k = 0; k < 5; k++) struck(w, l, chestOf(w.player));
+    let thrown = 5;
+    let i = 0;
+    for (; i < 5 * 60 && !seen(l); i++) {
+      if (i % 15 === 0) {
+        struck(w, l, chestOf(w.player));
+        thrown++;
+      }
+      w.step();
+    }
+    console.log(`[far] the lieutenant: ${thrown} throws from 27 m cost him ${l.maxHp() - l.hp()} before he sees the player, after ${(i * FIXED_DT).toFixed(1)} s`);
+    expect(seen(l), 'he comes and sees him').toBe(true);
+    expect(l.maxHp() - l.hp()).toBe(CAP);
+  });
+  it('past 24 a throw that would push him at 9 m/s is turned: no damage, no flinch, no push, the spark of a guard; and it still tells him the place', () => {
     const w = setup([spawn(901, at(0, 0, 20), 0)], FAR);
     w.run(0.2);
     const b = by(w, 901);
@@ -202,7 +226,7 @@ describe('throws from beyond his sight cost him at most 24', () => {
     expect(struck(w, b, at(0, 1, -20), 2 * THROW), 'what is left of the 24').toMatchObject({ applied: true, damage: 8 });
     w.run(1);
     const vel = { ...b.vel };
-    expect(struck(w, b, at(-20, 1, -10))).toMatchObject({ applied: false, damage: 0, killed: false, deflected: true });
+    expect(struck(w, b, at(-20, 1, -10), THROW, 9)).toMatchObject({ applied: false, damage: 0, killed: false, deflected: true });
     expect(b.hp()).toBe(BANDIT.hp - CAP);
     expect(b.debug().action).toBe('none');
     expect(b.vel).toEqual(vel);
@@ -276,6 +300,57 @@ describe('unchanged while he sees the player', () => {
     expect(seen(b)).toBe(true);
     for (let k = 0; k < 3; k++) expect(struck(w, b, chestOf(w.player))).toMatchObject({ applied: true, damage: THROW });
     expect(b.hp()).toBe(BANDIT.hp - 5 * THROW);
+  });
+});
+
+describe('a Bandit King\'s man: neither half is for him', () => {
+  const ai = BANDIT_AI as { throwTellsWhere: boolean; unseenCap: boolean };
+  /** Runs `scene` with both halves on or off. */
+  const having = <T,>(on: boolean, scene: () => T): T => {
+    try {
+      ai.throwTellsWhere = ai.unseenCap = on;
+      return scene();
+    } finally {
+      ai.throwTellsWhere = ai.unseenCap = true;
+    }
+  };
+  const crown = (w: World, pursuing: boolean): void => {
+    const king: SquadKing = { id: 1, alive: () => true, inOpening: () => false, pursuing: () => pursuing, cannotReach: () => false, campWaypoint: (_c, _from, to) => to };
+    KING_OF_SQUAD.set(squadFor(w.sim.physics, 1), king);
+  };
+  it.each([false, true])('five throws from 27 m cost him what they cost with the cap off, and tell him only the place they struck (the King pursues: %s)', (pursuing) => {
+    const hits = (king: boolean) => () => {
+      const w = setup([spawn(901, at(0, 0, 0), 0)], at(0, 0, -27));
+      w.run(0.2);
+      if (king) crown(w, pursuing);
+      const b = by(w, 901);
+      for (let k = 0; k < 5; k++) struck(w, b, chestOf(w.player));
+      return { cost: BANDIT.hp - b.hp(), off: distXZ(b.debug().lastKnown!, b.pos) };
+    };
+    const on = having(true, hits(true)), off = having(false, hits(true)), other = having(true, hits(false));
+    console.log(`[king] five throws from 27 m: his man loses ${on.cost}, with both halves off ${off.cost}; a man of no King ${other.cost}`);
+    expect(on).toEqual(off);
+    expect(on.cost).toBe(5 * THROW);
+    expect(on.off).toBeLessThan(0.6);
+    expect(other.cost).toBe(CAP);
+  });
+  it('told by a mate of a place 1.5 m before him, nobody there: he swings at it when he would with the switch off; a man of no King does not', () => {
+    const swings = (king: boolean) => () => {
+      const w = setup([spawn(902, at(0, 0, -18.5), Math.PI)], at(30, 0, -45));
+      w.run(0.2);
+      if (king) crown(w, false);
+      const b = by(w, 902);
+      for (let i = 0; i < 3 * 60; i++) {
+        if (i % 15 === 0) b.relay(w.ctx(), at(0, 0, -20), w.sim.time);
+        w.step();
+      }
+      return w.events('enemyTelegraph').map((e) => +e.time.toFixed(3));
+    };
+    const on = having(true, swings(true)), off = having(false, swings(true)), other = having(true, swings(false));
+    console.log(`[king] swings at the empty place at ${on.join(', ')} s; with the switch off ${off.join(', ')} s; a man of no King: ${other.length}`);
+    expect(on.length).toBeGreaterThan(0);
+    expect(on).toEqual(off);
+    expect(other).toEqual([]);
   });
 });
 

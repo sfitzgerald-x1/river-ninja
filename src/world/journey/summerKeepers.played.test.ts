@@ -32,12 +32,17 @@ type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type XZ = readonly [number, number];
 const T = 3_600_000;
 const LONG = longForm();
+// (to measure another gap for both camps' border, or another seed: KEPT_GAP=6 KEPT_SEED=8)
+const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+const GAP = Number(ENV.KEPT_GAP ?? NaN);
+const SEED = Number(ENV.KEPT_SEED ?? 1);
+if (Number.isFinite(GAP)) (K.lieutenant.letGo as { gap: number }).gap = GAP;
 const N = LONG ? 20 : 2;
 const GATE = SUMMER_TOWN.gates.main;
 const [L, H] = [K.lieutenant.id, K.knight.id];
 const MEN = [2040, 2042];
 const SECOND = SUMMER_WOOD.quiet.second.id;
-const KEY = { level: 'journey', seed: 1 };
+const KEY = { level: 'journey', seed: SEED };
 
 const keep = K as { on: boolean };
 const quiet = SUMMER_WOOD.quiet as { on: boolean };
@@ -49,7 +54,7 @@ let FOUR: Level;
 let OLD: Level;
 beforeAll(() => {
   back = summerSwitches(true);
-  const build = (on: boolean, four: boolean) => { keep.on = on; quiet.on = four; return buildJourney(1); };
+  const build = (on: boolean, four: boolean) => { keep.on = on; quiet.on = four; return buildJourney(SEED); };
   OLD = build(false, false);
   FOUR = build(true, true);
   PLAIN = build(true, false);
@@ -244,10 +249,99 @@ describe('wood camp 1, its men by their fire', () => {
     return l;
   };
   const from = TOWN_ROAD.findIndex(([, z]) => z > -4);
+  /** the same without their border (`letGo`) */
+  const free = (): Level => {
+    const l = structuredClone(PLAIN);
+    for (const e of l.spawns.enemies) if (MEN1.includes(e.id)) delete e.letGo;
+    return l;
+  };
 
-  it('the fight, before and after, 4 hearts and 3 shurikens', async () => {
+  // HE RUNS PAST THEM (the Mechanics Lead, 2026-12-23): three seconds after he gets to the second camp none of the three is still after him, each is home or on his
+  // way, in at least 18 of 20 at a run and at a sprint; and later all are home and whole. (With a gap of 8 m one man came along at a run in 6 of 20)
+  it('a player who runs or sprints through: at the second camp none of them is still after him; they go home', async () => {
+    const start = TOWN_ROAD.findIndex(([, z]) => z > -16);
+    const end = TOWN_ROAD.findIndex(([, z]) => z > 46);
+    const bad: string[] = [];
+    for (const [what, l] of [['without the border', free()], ['NOW', PLAIN]] as const) for (const sprint of [false, true]) {
+      const [near, most, home]: number[][] = [[], [], []];
+      let [there, woke, along, most1] = [0, 0, 0, 0];
+      const stray: string[] = [];
+      for (let seed = 1; seed <= 20; seed++) {
+        const rng = new Rng(0x2e07 + seed * 131);
+        const aside = rng.range(-1, 1);
+        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, TOWN_ROAD[start][0] + aside, TOWN_ROAD[start][1]), 0, 99);
+        const post = (id: number) => w.spawns.find((e) => e.id === id)!.pos;
+        let [awake, away] = [false, 0];
+        const look = () => { for (const id of MEN1) { awake ||= w.by(id).awareness() === 'alert'; away = Math.max(away, far(w.by(id).pos, post(id))); } };
+        if (run(w, TOWN_ROAD.slice(start + 1, end + 1).map(([x, z]): XZ => [x + aside * 0.6, z]), sprint, 90, look).there) there++;
+        // (three seconds later: when a sprinter gets there they are hardly past their 20 m, and the rule gives them a second before they turn)
+        wait(w, 3, look);
+        const after = MEN1.filter((id) => w.by(id).awareness() === 'alert' && !(w.by(id) as unknown as { goingHome: boolean }).goingHome);
+        if (after.length) along++;
+        most1 = Math.max(most1, after.length);
+        // (he stands at the second camp for ten seconds: does one of them come?)
+        let best = Infinity;
+        wait(w, 10, () => { look(); best = Math.min(best, ...MEN1.map((id) => far(w.by(id).pos, w.player.pos))); });
+        near.push(best); most.push(away); if (awake) woke++;
+        const t0 = w.sim.time;
+        const calm = (id: number) => far(w.by(id).pos, post(id)) < 2 && w.by(id).awareness() === 'unaware' && w.by(id).hp() >= w.by(id).health.max;
+        wait(w, 90, () => MEN1.every(calm));
+        if (MEN1.every(calm)) home.push(w.sim.time - t0); else stray.push(`#${seed} ${MEN1.filter((id) => !calm(id)).map((id) => `${id} at ${say(w.by(id).pos)}, ${w.by(id).awareness()}, ${w.by(id).hp()} health`).join(', ')}`);
+        await breathe();
+      }
+      const close = near.filter((q) => q <= 20).length;
+      console.log(`KEPT past camp 1 at a ${sprint ? 'sprint' : 'run'}, ${what}: there in ${there} of 20, they woke in ${woke}; still after him there in ${along}, at most ${most1} of the three; the nearest of them at the second camp ${med(near).toFixed(0)} m off at the median, ${Math.min(...near).toFixed(0)} at the least, within 20 m in ${close}; at most ${Math.max(...most).toFixed(0)} m from their posts; home, calm and whole in ${home.length}, after ${med(home).toFixed(0)} s at the median; not: ${stray.slice(0, 3).join('; ') || 'none'}`);
+      if (what === 'NOW' && (there < 20 || woke < 20 || along > 2 || home.length < 18)) bad.push(`${sprint ? 'sprint' : 'run'}: there ${there}, woke ${woke}, still after him ${along} (${most1}), home ${home.length}`);
+    }
+    expect(bad).toEqual([]);
+  }, T);
+
+  it('printed only: other distances for their border: who is still after him when he comes to the second camp', async () => {
+    const start = TOWN_ROAD.findIndex(([, z]) => z > -16);
+    const end = TOWN_ROAD.findIndex(([, z]) => z > 46);
+    for (const [post, gap] of [[20, 8], [15, 8], [20, 4], [15, 4], [20, 2], [15, 2], [20, 0], [25, 0]] as const) for (const sprint of [false, true]) {
+      const l = structuredClone(PLAIN);
+      for (const e of l.spawns.enemies) if (MEN1.includes(e.id)) e.letGo = { post, gap };
+      const [away, struck, close]: number[][] = [[], [], []];
+      const who: number[] = [];
+      const near0: number[] = [];
+      const trail: string[] = [];
+      const kinds: string[] = [];
+      let runs = 0;
+      for (let seed = 1; seed <= 20; seed++) {
+        const rng = new Rng(0x2e07 + seed * 131);
+        const aside = rng.range(-1, 1);
+        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, TOWN_ROAD[start][0] + aside, TOWN_ROAD[start][1]), 0, 99);
+        const post_ = (id: number) => w.spawns.find((e) => e.id === id)!.pos;
+        let most = 0;
+        const past = new Map<number, number>(); // (when each was first more than 20 m from his post)
+        run(w, TOWN_ROAD.slice(start + 1, end + 1).map(([x, z]): XZ => [x + aside * 0.6, z]), sprint, 90, () => { for (const id of MEN1) { const q = far(w.by(id).pos, post_(id)); most = Math.max(most, q); if (q > 20 && !past.has(id)) past.set(id, w.sim.time); } });
+        const gap0 = Math.min(...MEN1.map((id) => far(w.by(id).pos, w.player.pos)));
+        near0.push(gap0);
+        wait(w, 3);
+        const after = MEN1.filter((id) => w.by(id).awareness() === 'alert' && !(w.by(id) as unknown as { goingHome: boolean }).goingHome);
+        if (after.length) { runs++; who.push(...after); close.push(Math.min(...after.map((id) => far(w.by(id).pos, w.player.pos)))); }
+        // THE MAN WHO COMES ALONG (the Mechanics Lead): from 20 m off his post to the second camp, what does he do?
+        for (const id of after) {
+          const t0 = past.get(id) ?? w.sim.time;
+          const his = w.log.filter((e) => e.time >= t0 && (e.p.enemyId === id || e.p.attackerId === id || e.p.sourceId === id));
+          const begun = his.filter((e) => e.type === 'enemyTelegraph').length;
+          const hits = his.filter((e) => e.type === 'hit' || e.type === 'playerDamaged').length;
+          trail.push(`#${seed} ${id}: ${(w.sim.time - t0).toFixed(1)} s, ${begun} begun, ${hits} hit`);
+          kinds.push(...his.map((e) => e.type));
+        }
+        away.push(most);
+        struck.push(w.log.filter((e) => e.type === 'playerDamaged').length);
+        await breathe();
+      }
+      const n = (id: number) => who.filter((q) => q === id).length;
+      console.log(`KEPT camp 1's border ${post} / ${gap}, at a ${sprint ? 'sprint' : 'run'}: three seconds after he has come to the second camp somebody is still after him in ${runs} of 20 (${MEN1.map((id) => `${id} ${n(id)}`).join(', ')}), ${close.length ? `the nearest ${Math.min(...close).toFixed(1)} to ${Math.max(...close).toFixed(1)} m from him` : 'nobody'}; when he came the nearest was ${Math.min(...near0).toFixed(1)} to ${Math.max(...near0).toFixed(1)} m behind him; at most ${Math.max(...away).toFixed(0)} m from their posts; struck on the way ${med(struck)} times at the median, ${Math.max(...struck)} at most; those who came along, past 20 m: ${trail.join(' | ') || 'none'} (events: ${[...new Set(kinds)].map((k) => `${k} ${kinds.filter((q) => q === k).length}`).join(', ') || 'none'})`);
+    }
+  }, T);
+
+  it('the fight, before and after, with their border and without, 4 hearts and 3 shurikens', async () => {
     const got: Record<string, ReturnType<typeof row>> = {};
-    for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE', before()], ['NOW', PLAIN]] as const) {
+    for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE', before()], ['WITHOUT', free()], ['NOW', PLAIN]] as const) {
       const rs: Fight[] = [];
       for (let seed = 1; seed <= 20; seed++) {
         const rng = new Rng(0x1c41 + seed * 131);
@@ -279,9 +373,9 @@ describe('wood camp 1, its men by their fire', () => {
       got[`${who} ${what}`] = row(rs);
       console.log(`KEPT camp 1, ${who}, ${what}: ${row(rs).text}`);
     }
-    for (const who of ['decent', 'ordinary']) {
-      expect(Math.abs(got[`${who} NOW`].won - got[`${who} BEFORE`].won), `${who}: fights won, before and now`).toBeLessThanOrEqual(3);
-      expect(Math.abs(got[`${who} NOW`].lost - got[`${who} BEFORE`].lost), `${who}: hearts lost at the median`).toBeLessThanOrEqual(1);
+    for (const who of ['decent', 'ordinary']) for (const then of ['BEFORE', 'WITHOUT']) {
+      expect(Math.abs(got[`${who} NOW`].won - got[`${who} ${then}`].won), `${who}: fights won, ${then} and now`).toBeLessThanOrEqual(3);
+      expect(Math.abs(got[`${who} NOW`].lost - got[`${who} ${then}`].lost), `${who}: hearts lost at the median, ${then} and now`).toBeLessThanOrEqual(1);
     }
   }, T);
 
@@ -515,6 +609,146 @@ describe('the lieutenant over the river (printed only)', () => {
     }
     console.log(`KEPT the player who takes him along on purpose, printed only: the lieutenant's nearest to the knight's post ${nearest.map((q) => q.toFixed(0)).join(' ')} m`);
     expect(nearest.length).toBe(N);
+  }, T);
+});
+
+// ---------------------------------------------------------------------------------------------------------------- the edge of the border
+// WHAT THE GAP DOES THERE (the Mechanics Lead and the captain, 2026-12-23), printed: the table that chooses it compares KEPT_GAP=8, 6 and 4
+describe('beyond the border', () => {
+  const GAPS = K.lieutenant.letGo;
+  const homeward = (a: Actor): boolean => (a as unknown as { goingHome: boolean }).goingHome;
+  /** Each man, and the road away from him: the lieutenant's back toward the first camp, 2043's on toward the second */
+  const away = (id: number): XZ[] => {
+    const post = PLAIN.spawns.enemies.find((e) => e.id === id)!.pos;
+    const k = TOWN_ROAD.reduce((m, q, j) => (far(xz(q as XZ), post) < far(xz(TOWN_ROAD[m] as XZ), post) ? j : m), 0);
+    const pts = (id === L ? TOWN_ROAD.slice(0, k + 1).reverse() : TOWN_ROAD.slice(k)) as readonly XZ[];
+    return pts.filter((q) => far(xz(q), post) > 4 && far(xz(q), post) < 60);
+  };
+  const toward = (w: World, x: number, z: number, sprint = false): InputState => {
+    const inp = emptyInput();
+    inp.cameraYaw = Math.atan2(x - w.player.pos.x, z - w.player.pos.z);
+    inp.move = { x: 0, y: 1 };
+    inp.down.forward = true;
+    if (sprint) { inp.down.sprint = true; inp.held.sprint = 1; }
+    return inp;
+  };
+  /** He draws the man after him along the road, never more than 4.5 m ahead, until the man is 23 m from his post */
+  const drawOut = (id: number, seed: number, men: readonly number[] = []) => {
+    const pts = away(id);
+    const rng = new Rng(0x3f19 + seed * 131);
+    const [x, z] = pts[0];
+    const w = world(PLAIN, (e) => e.id === id || men.includes(e.id), onGround(PLAIN, x + rng.range(-0.8, 0.8), z + rng.range(-0.8, 0.8)), 0, 99);
+    const one = w.by(id);
+    const post = { ...w.spawns.find((e) => e.id === id)!.pos };
+    w.step(emptyInput());
+    for (const q of [id, ...men]) w.wake(q);
+    let i = 1;
+    for (let n = 0; n < 90 / FIXED_DT && far(one.pos, post) < 23 && i < pts.length; n++) {
+      if (far(w.player.pos, xz(pts[i])) < 1.2) { i++; continue; }
+      w.step(far(one.pos, w.player.pos) < 4.5 ? toward(w, ...pts[i]) : emptyInput());
+    }
+    return { w, one, post, pts, i, rng, out: far(one.pos, post) >= 23 };
+  };
+
+  for (const [id, what] of [[L, 'the lieutenant'], [2043, 'a bandit of the first camp']] as const) it(`HE FOLLOWS HIM HOME, ${what}, a metre more than the gap behind him, and goes for him on arrival`, async () => {
+    let [out, went, onWay, free, turned, never] = [0, 0, 0, 0, 0, 0];
+    for (let seed = 1; seed <= N; seed++) {
+      const { w, one, post, pts, i, out: ok } = drawOut(id, seed);
+      if (ok) out++;
+      for (let n = 0, k = i; n < 12 / FIXED_DT && !homeward(one) && k < pts.length; n++) { if (far(w.player.pos, xz(pts[k])) < 1.2) { k++; continue; } w.step(toward(w, ...pts[k], true)); }
+      wait(w, 6, () => homeward(one));
+      if (!homeward(one)) { never++; continue; }
+      went++;
+      let met = false;
+      for (let n = 0; n < 60 / FIXED_DT && far(one.pos, post) > 2.5; n++) {
+        if (!homeward(one) && one.awareness() === 'alert') { met = true; break; }
+        w.step(far(one.pos, w.player.pos) > GAPS.gap + 1 ? toward(w, one.pos.x, one.pos.z) : emptyInput());
+      }
+      if (met) { onWay++; continue; }
+      let end = '';
+      for (let n = 0; n < 15 / FIXED_DT && !end; n++) {
+        if (one.awareness() === 'unaware' && far(one.pos, w.player.pos) < 2.5) end = 'free';
+        else if (!homeward(one) && one.awareness() === 'alert') end = 'turned';
+        else w.step(toward(w, one.pos.x, one.pos.z));
+      }
+      if (end === 'free') free++; else if (end === 'turned') turned++; else never++;
+      await breathe();
+    }
+    console.log(`KEPT follows home, ${what}, gap ${GAPS.gap}, seed ${SEED}: drawn out ${out} of ${N}, let go ${went}; noticed him on the way ${onWay}, turned on him on arrival ${turned}, UNAWARE WITH HIM IN REACH ${free} (asked: never), neither ${never}`);
+    expect(out + went).toBeGreaterThan(0);
+  }, T);
+
+  it('HE HOLDS THE LINE: a minute exactly the gap away from the lieutenant beyond his border, throwing', async () => {
+    const [begun, turns, stars, behind, lost, near]: number[][] = [[], [], [], [], [], []];
+    for (let seed = 1; seed <= N; seed++) {
+      const { w, one, rng } = drawOut(L, seed);
+      const eye = new GameEye(w.sim.physics, w.player, Math.atan2(one.pos.x - w.player.pos.x, one.pos.z - w.player.pos.z));
+      const [t0, hp0, n0] = [w.sim.time, one.hp(), w.log.length];
+      let [seen, next, was, flips, star, back, sum, steps] = [n0, w.sim.time + rng.range(0, 1), homeward(one), 0, 0, 0, 0, 0];
+      while (w.sim.time - t0 < 60 && one.hp() > 0) {
+        const s = senseFor(w.sim, w.player, [one], w.log.slice(seen));
+        seen = w.log.length;
+        const mark = s.enemies[0];
+        const go = !!mark && s.t >= next && s.ammo > 0;
+        if (go) next = s.t + 3.2;
+        const inp = mark ? s.aim(s.chest(mark), [], go ? ['throw'] : []) : emptyInput();
+        const d = far(one.pos, w.player.pos);
+        const want = GAPS.gap + 0.1;
+        inp.move = { x: 0, y: d < want - 0.15 ? -1 : d > want + 0.25 ? 1 : 0 };
+        w.step(eye.see(inp));
+        sum += d; steps++;
+        for (const e of w.log.slice(seen)) if (e.type === 'hit' && e.p.targetId === L && e.p.kind === 'shuriken' && (e.p.damage as number) > 0) {
+          star++;
+          const facing = Math.sin(one.yaw) * (w.player.pos.x - one.pos.x) + Math.cos(one.yaw) * (w.player.pos.z - one.pos.z);
+          if (facing < 0) back++;
+        }
+        if (homeward(one) !== was) { was = homeward(one); flips++; }
+      }
+      begun.push(w.log.slice(n0).filter((e) => e.type === 'enemyTelegraph' && e.p.enemyId === L).length);
+      turns.push(flips); stars.push(star); behind.push(back); lost.push(hp0 - one.hp()); near.push(sum / Math.max(1, steps));
+      await breathe();
+    }
+    console.log(`KEPT holds the line, gap ${GAPS.gap}, seed ${SEED}: ${N} runs of a minute, on average ${med(near).toFixed(1)} m off; attacks he begins ${med(begun)} at the median (${Math.min(...begun)} to ${Math.max(...begun)}); he turns round ${med(turns)} times; stars that hurt him ${med(stars)}, in the back ${med(behind)} (at most ${Math.max(...behind)}); health lost ${med(lost)} at the median, ${Math.max(...lost)} at most`);
+    expect(begun.length).toBe(N);
+  }, T);
+
+  for (const who of ['decent', 'ordinary'] as const) it(`AN HONEST FIGHT with the lieutenant and his two men 23 m from his post, the ${who} player, who steps back as he does everywhere`, async () => {
+    // (his men too: one who waits for his turn stands 4.6 to 4.75 m off, the bandits' coder)
+    const rs: Fight[] = [];
+    const left: number[] = [];
+    const gave: number[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const { w, one } = drawOut(L, seed, MEN);
+      const { sim, player, log } = w;
+      const foes = [one, ...MEN.map((q) => w.by(q))];
+      player.health.max = player.health.hp = 4;
+      const eye = new GameEye(sim.physics, player, Math.atan2(one.pos.x - player.pos.x, one.pos.z - player.pos.z));
+      const him = stretchPlayerV2(who, { eye, seed, physics: sim.physics, view: viewOf(foes) });
+      const lag = lagFrames(seed);
+      const queue: (InputState | null)[] = [];
+      const [t0, n0] = [sim.time, log.length];
+      const was = new Map(foes.map((f) => [f.id, homeward(f)]));
+      let [seen, moved, goes, longest, end] = [n0, sim.time, 0, 0, null as Fight['end'] | null];
+      while (!end) {
+        const events = log.slice(seen);
+        seen = log.length;
+        if (events.some((e) => e.type === 'hit' && (e.p.damage as number) > 0)) moved = sim.time;
+        if (!player.alive()) end = 'died';
+        else if (foes.every((f) => f.hp() <= 0)) end = 'won';
+        else if (sim.time - moved > 60 || sim.time - t0 > 300) end = 'stuck';
+        else {
+          queue.push(him.decide(senseFor(sim, player, foes, events)));
+          w.step(eye.see(queue.length > lag ? queue.shift()! : null));
+          for (const f of foes) { const h = f.hp() > 0 && homeward(f); if (h && !was.get(f.id)) goes++; was.set(f.id, h); }
+          longest = Math.max(longest, far(one.pos, player.pos));
+        }
+      }
+      rs.push({ end, secs: sim.time - t0, joined: '', lost: log.slice(n0).filter((e) => e.type === 'playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0) });
+      left.push(longest); gave.push(goes);
+      await breathe();
+    }
+    console.log(`KEPT an honest fight beyond the border, ${who}, gap ${GAPS.gap}, seed ${SEED}: ${row(rs).text}; ONE OF THE THREE GAVE UP in the middle of it in ${gave.filter((q) => q > 0).length} of ${N} (${gave.reduce((a, q) => a + q, 0)} times in all); the two at most ${med(left).toFixed(1)} m apart at the median, ${Math.max(...left).toFixed(1)} at the most`);
+    expect(rs.length).toBe(N);
   }, T);
 });
 

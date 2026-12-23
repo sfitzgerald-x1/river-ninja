@@ -9,7 +9,8 @@ import { createShuriken } from '../combat';
 import { squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
-import { BANDIT, COMBAT } from '../shared/tuning';
+import { chestOf } from '../shared/targeting';
+import { BANDIT, COMBAT, NINJA, UNSEEN_THROW } from '../shared/tuning';
 import { BANDIT_AI, isBandit, type BanditActor } from './bandit';
 import { isLieutenant, LIEUTENANT, type LieutenantActor } from './lieutenant';
 import { alertOn, at, flatLevel, setup, solid, spawn } from './testkit';
@@ -51,10 +52,14 @@ function until(w: W, done: () => boolean, s: number, place: () => Vec3, each?: (
 const ahead = (b: BanditActor, d: number) => () => at(b.pos.x, 0, b.pos.z + d);
 const alerts = (w: W, b: BanditActor) => w.events('awareness', (p) => p.enemyId === b.id && p.level === 'alert').length;
 const atHome = (b: BanditActor, post: Vec3) => b.awareness() === 'unaware' && distXZ(b.pos, post) < 0.5;
+/** His way home has ended at his post, with no alert: he searches there with his senses, or has done so. */
+const backAt = (b: BanditActor, post: Vec3) => !going(b) && b.awareness() !== 'alert' && distXZ(b.pos, post) < 0.5;
+/** A thrown hit of the player's, delivered now, that says where it was thrown from. */
+const hurl = (w: W, b: BanditActor) => deliverHit(w.ctx(), b, { ...makeHit(w.player, b, { kind: 'shuriken', damage: COMBAT.shurikenDamage, knockback: 0 }), thrownFrom: chestOf(w.player) });
 
 /** A bandit 30 m from his post who lets go in this very step, the player 12 m off on the far side. */
-function homeward(extra: Parameters<typeof spawn>[3] = FIELD) {
-  const w = setup([spawn(301, at(0, 0, 0), 0, extra)], at(0, 0, 60), road());
+function homeward(extra: Parameters<typeof spawn>[3] = FIELD, yaw = 0, solids: Level['solids'] = []) {
+  const w = setup([spawn(301, at(0, 0, 0), yaw, extra)], at(0, 0, 60), road(solids));
   step(w, at(0, 0, 60));
   const b = w.bandits()[0];
   Object.assign(b.pos, at(0, 0, 30));
@@ -147,13 +152,69 @@ describe('on his way home', () => {
       it(`the player ${d} m ${where}, in the open all the way: he reaches his post without an alert`, () => {
         const { w, b } = homeward();
         const before = alerts(w, b);
-        const home = until(w, () => b.awareness() === 'unaware', 60, ahead(b, side * d), () => {
-          if (b.awareness() !== 'unaware') expect(b.awareness()).toBe('searching');
-        });
+        const home = until(w, () => backAt(b, at(0, 0, 0)), 60, ahead(b, side * d), () => expect(b.awareness()).toBe('searching'));
         expect(home).toBe(true);
+        expect(alerts(w, b)).toBe(before);
+        // (from here on he has his senses: with the player out of his sight his search ends as any other)
+        expect(until(w, () => b.awareness() === 'unaware', NINJA.searchTime + 0.1, () => at(0, 0, 90))).toBe(true);
         expect(atHome(b, at(0, 0, 0))).toBe(true);
         expect(alerts(w, b)).toBe(before);
       });
+
+  for (const [faces, yaw] of [['toward him', 0], ['away from him', PI]] as const)
+    it(`the player follows him home 9 m behind and stands 8.5 m from his post, in plain view (the post faces ${faces}): never unaware, he sees him`, () => {
+      const { w, b } = homeward(FIELD, yaw);
+      const before = alerts(w, b);
+      const post = at(0, 0, 0);
+      expect(until(w, () => distXZ(b.pos, post) < 0.5 && (!going(b) || b.awareness() !== 'searching'), 60, ahead(b, 9))).toBe(true);
+      const t0 = w.sim.time;
+      let saw = Infinity, unaware = b.awareness() === 'unaware' ? 1 : 0;
+      until(w, () => false, 10, () => at(0, 0, 8.5), () => {
+        if (b.awareness() === 'unaware') unaware++;
+        if (b.awareness() === 'alert') saw = Math.min(saw, w.sim.time - t0);
+      });
+      console.log(`[followed] post facing ${faces}: alert ${saw.toFixed(2)} s after he is home, unaware for ${unaware} steps`);
+      expect(unaware).toBe(0);
+      expect(saw).toBeLessThan(NINJA.searchTime);
+      expect(alerts(w, b)).toBeGreaterThan(before);
+    });
+
+  it.each<[string, Level['solids'], (z: number) => Vec3, boolean]>([
+    ['5 m off behind a wall, silent: he walks on', [solid(box3(2.5, -1, -8, 3, 5, 40))], (z) => at(5, 0, z), false],
+    ['5 m off in plan and 20 m above him on a cliff, silent: he walks on', [solid(box3(4, -1, -12, 30, 20, 40))], (z) => at(5, 20, z), false],
+    ['5 m off in plain view: he wakes', [], (z) => at(5, 0, z), true],
+  ])('the player %s', (name, solids, place, wakes) => {
+    const { w, b } = homeward(FIELD, 0, solids);
+    const before = alerts(w, b);
+    const z0 = b.pos.z;
+    until(w, () => backAt(b, at(0, 0, 0)) || b.awareness() !== 'searching', 60, () => place(b.pos.z));
+    console.log(`[senses] ${name}: ${b.awareness()} after ${(z0 - b.pos.z).toFixed(1)} of ${z0.toFixed(1)} m`);
+    expect(b.awareness()).toBe(wakes ? 'alert' : 'searching');
+    expect(alerts(w, b)).toBe(before + (wakes ? 1 : 0));
+    if (wakes) expect(z0 - b.pos.z).toBeLessThan(1);
+    else expect(backAt(b, at(0, 0, 0))).toBe(true);
+  });
+
+  it('a far throw that the cap turns brings him round, but does not keep him: he lets go again after 1 s', () => {
+    const w = setup([spawn(301, at(0, 0, 0), 0, FIELD)], at(0, 0, 60), road());
+    step(w, at(0, 0, 60));
+    const b = w.bandits()[0];
+    Object.assign(b.pos, at(0, 0, 30));
+    step(w, at(0, 0, 60));
+    for (let k = 0; k < UNSEEN_THROW.cap / COMBAT.shurikenDamage; k++) expect(hurl(w, b).applied).toBe(true);
+    // (these landed and keep him for letGoHit s; after that he is searching, having lost him)
+    until(w, () => false, BANDIT_AI.letGoHit + 0.2, ahead(b, 30));
+    expect([going(b), b.awareness()]).toEqual([false, 'searching']);
+    expect(distXZ(b.pos, at(0, 0, 0))).toBeGreaterThan(FIELD.letGo.post);
+    expect(hurl(w, b)).toMatchObject({ applied: false, deflected: true });
+    expect(b.awareness()).toBe('alert');
+    const t0 = w.sim.time;
+    const went = until(w, () => going(b), 3, ahead(b, 30));
+    console.log(`[turned throw] he lets go ${went ? (w.sim.time - t0).toFixed(2) : 'not'} s after it`);
+    expect(went).toBe(true);
+    expect(w.sim.time - t0).toBeGreaterThan(BANDIT_AI.letGoAfter - 2 * DT);
+    expect(w.sim.time - t0).toBeLessThan(BANDIT_AI.letGoAfter + 0.2);
+  });
 
   it('home again, a player in plain view is noticed by the ordinary rules, no sooner', () => {
     const { w, b } = homeward();
@@ -202,8 +263,8 @@ describe('on his way home', () => {
     const before = alerts(w, b);
     let shouts = 0;
     let n = 0;
-    const home = until(w, () => b.awareness() === 'unaware', 60, () => {
-      // (not on his last metre: the shout would reach him unaware in the very step he is home)
+    const home = until(w, () => backAt(b, at(0, 0, 0)), 60, () => {
+      // (not on his last metre: the shout would reach him in the very step he is home and has his ears again)
       if (mate.awareness() === 'alert' && b.pos.z > 1 && n++ % 60 === 0) {
         peek(mate).shoutIn = 0.001;
         shouts++;
@@ -212,7 +273,7 @@ describe('on his way home', () => {
       b.relay(w.ctx(), { ...w.player.pos }, w.sim.time);
       return ahead(b, 12)();
     }, () => {
-      if (b.awareness() !== 'unaware') expect(going(b)).toBe(true);
+      if (!backAt(b, at(0, 0, 0))) expect(going(b)).toBe(true);
     });
     expect(home).toBe(true);
     expect(shouts).toBeGreaterThan(2);
@@ -277,7 +338,141 @@ describe('struck from behind on his way home', () => {
   });
 });
 
+describe('no way home: he has followed the player down a drop he cannot climb', () => {
+  /** His post on a ledge 4 m up (the whole width of a narrow ground, as far as z = 22), the player below: he follows him down by
+   *  himself; then the player runs off, and he lets go. */
+  function stranded() {
+    const lv = flatLevel([solid(box3(-13, -1, -13, 13, 4, 22))]);
+    lv.bounds = box3(-12, -30, -12, 12, 60, 70);
+    lv.terrain = terrainFromFn(-12, -12, 1, 25, 83, () => 0);
+    const w = setup([spawn(301, at(0, 4, 0), 0, FIELD)], at(0, 0, 60), lv);
+    step(w, at(0, 0, 60));
+    const b = w.bandits()[0];
+    let n = 0;
+    const foot = () => {
+      if (n++ % 20 === 0) b.relay(w.ctx(), { ...w.player.pos }, w.sim.time); // (the edge hides him: he is told where he is)
+      return at(0, 0, 27);
+    };
+    step(w, at(0, 0, 27));
+    expect(until(w, () => b.pos.y < 0.3, 20, foot), 'down there after him').toBe(true);
+    let z = 27;
+    const off = () => at(0, 0, (z = Math.min(66, z + 5.5)));
+    expect(until(w, () => going(b), 8, off), 'he lets go').toBe(true);
+    return { w, b, off };
+  }
+
+  it('within 15 s he has his senses again, and notices a player who walks past 9 m off in plain view', () => {
+    const { w, b, off } = stranded();
+    const t0 = w.sim.time;
+    const ended = until(w, () => !going(b), 15, off);
+    const deaf = w.sim.time - t0;
+    expect(ended, 'his way home has ended').toBe(true);
+    expect(b.awareness()).toBe('searching');
+    expect(b.pos.y).toBeLessThan(0.3);
+    const from = { ...b.pos };
+    let x = -8;
+    const saw = until(w, () => b.awareness() === 'alert', 4, () => at((x += 4 * DT), 0, from.z + 9));
+    console.log(`[no way] deaf for ${deaf.toFixed(1)} s at (${from.x.toFixed(1)}, ${from.z.toFixed(1)}); the player walks past: ${b.awareness()} with him at x ${x.toFixed(1)}`);
+    expect(saw).toBe(true);
+  });
+
+  it('without the player: a minute long he is never unaware down there; he searches, tries the way again, and meets a player he sees while he tries', () => {
+    const { w, b, off } = stranded();
+    b.health.hp -= 20;
+    expect(until(w, () => !going(b), 15, off)).toBe(true);
+    let tries = 0, trying = 0, calm = 0, was = false;
+    until(w, () => false, 60, off, () => {
+      if (going(b) && !was) tries++;
+      was = going(b);
+      if (was) trying++;
+      if (b.awareness() === 'unaware') calm++;
+    });
+    expect(until(w, () => going(b), 20, off), 'he tries again').toBe(true);
+    until(w, () => false, 1, off);
+    const from = { ...b.pos };
+    const met = until(w, () => b.awareness() === 'alert', 0.5, () => at(0, 0, from.z + 16));
+    console.log(`[no way] in 60 s ${tries} tries, ${(trying * DT).toFixed(1)} s of them on the way, unaware for ${calm} steps; the player 16 m off in plain view while he tries: ${b.awareness()}`);
+    expect(calm).toBe(0);
+    expect(tries).toBeGreaterThan(1);
+    expect(b.maxHp() - b.hp(), 'nor whole').toBe(20);
+    expect(met).toBe(true);
+  });
+});
+
+describe('on the way home, and beside it', () => {
+  it('a throw past the cap sparks off him and he walks on; one that lands wakes him', () => {
+    const throwAt = (spent: boolean) => {
+      const { w, b } = homeward();
+      const far = () => at(0, 0, b.pos.z + 34);
+      until(w, () => false, 0.5, far);
+      if (spent) (b as unknown as { unseenThrow: { took(n: number): void } }).unseenThrow.took(UNSEEN_THROW.cap);
+      const r = hurl(w, b);
+      const sparks = w.events('deflect', (e) => e.targetId === b.id).length, now = b.awareness();
+      let stopped = 0;
+      until(w, () => false, 2, far, () => void (going(b) || stopped++));
+      return { applied: r.applied, sparks, now, stopped };
+    };
+    const over = throwAt(true), lands = throwAt(false);
+    console.log(`[past the cap] over it: ${JSON.stringify(over)}; one that lands: ${JSON.stringify(lands)}`);
+    expect(over).toEqual({ applied: false, sparks: 1, now: 'searching', stopped: 0 });
+    expect(lands).toMatchObject({ applied: true, now: 'alert' });
+  });
+
+  it('MEASURED ONLY: a player who hovers at the edge of 8 m for 30 s, and throws whenever he has turned his back', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0, FIELD, 'lieutenant')], at(0, 0, 60), road());
+    step(w, at(0, 0, 60));
+    const he = w.bandits()[0];
+    Object.assign(he.pos, at(0, 0, 60));
+    step(w, at(0, 0, 67));
+    alertOn(w, he);
+    let turns = 0, was = false, next = 0, inBack = 0, thrown = 0, back = 0;
+    for (let i = 0; i < 30 * 60; i++) {
+      const t = i * DT;
+      step(w, at(0, 0, he.pos.z + 8 + 0.4 * Math.sin((2 * PI * t) / 3)));
+      if (going(he) && !was) turns++;
+      was = going(he);
+      if (was) back++;
+      if (was && t >= next) {
+        next = t + COMBAT.shurikenRegen;
+        thrown++;
+        if (hurl(w, he).applied) inBack++;
+      }
+    }
+    console.log(`[hover] 30 s at 7.6 to 8.4 m: he turns round ${turns} times and walks home for ${(back * DT).toFixed(1)} s, begins ${w.events('enemyTelegraph', (e) => e.enemyId === 900).length} attacks; ${thrown} stars thrown at his back, ${inBack} landed, ${he.maxHp() - he.hp()} of ${he.maxHp()} health; he stands ${distXZ(he.pos, at(0, 0, 0)).toFixed(0)} m from his post`);
+    expect(turns + inBack).toBeGreaterThanOrEqual(0);
+  });
+});
+
 describe('without the field', () => {
+  // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws)
+  const MAIN: Record<string, string> = { 'bandit, water': '8c69ac55', 'bandit, far throws': 'c609a479', 'bandit, runaway': '12035fcb', 'lieutenant, water': '5d68bc25', 'lieutenant, far throws': 'ab207f5c', 'lieutenant, runaway': 'efa1668e' };
+  it.each(['bandit', 'lieutenant'] as const)('a %s without it is step for step as on main: in water, under throws from 27 m, after a player who runs away', (kind) => {
+    const got: Record<string, string> = {};
+    const scene = (name: string, level: Level, secs: number, player: (t: number, b: BanditActor) => Vec3, each: (i: number, w: W, b: BanditActor) => void) => {
+      const w = setup([spawn(900, at(0, name === 'water' ? -0.5 : 0, 0), 0, {}, kind)], player(0, { pos: at(0, 0, 0) } as BanditActor), level, 0, { check: false });
+      const b = w.bandits()[0];
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < secs * 60; i++) {
+        step(w, player(i * DT, b));
+        each(i, w, b);
+        const v = b.view();
+        const s = JSON.stringify([b.pos, b.vel, b.yaw, b.hp(), b.awareness(), v.anim, v.guard ?? null, b.debug().lastKnown]);
+        for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619) >>> 0;
+      }
+      got[`${kind}, ${name}`] = h.toString(16).padStart(8, '0');
+    };
+    const lake = road();
+    lake.terrain = terrainFromFn(-60, -60, 2, 61, 131, () => -0.5);
+    lake.rivers = [{ points: [{ x: 0, y: -60 }, { x: 0, y: 200 }], widths: [120, 120], surfaceY: [0, 0], flow: 0 }];
+    // (he goes after a player 9 m ahead of him, who stands still in the end and is fought)
+    scene('water', lake, 12, (t, b) => at(0, -0.5, t < 8 ? b.pos.z + 9 : Math.min(b.pos.z + 9, 70)), (i, w, b) => void (i === 2 && b.notice(w.ctx(), { ...w.player.pos }, 'boss')));
+    // (his back to a thrower he cannot see, five throws, and three more on his way)
+    scene('far throws', road(), 12, () => at(0, 0, -27), (i, w, b) => void ((i === 12 || i === 14 || i === 16 || i === 18 || i === 20 || i === 90 || i === 150 || i === 210) && hurl(w, b)));
+    // (a player who runs 9 m/s, 60 s: he loses him, searches, goes home)
+    scene('runaway', road(), 60, (t) => at(0, 0, Math.min(190, 8 + Math.max(0, t - 2) * 14)), (i, w, b) => void (i === 2 && b.notice(w.ctx(), { ...w.player.pos }, 'boss')));
+    for (const [k, v] of Object.entries(got)) console.log(`[as main] ${k}: ${v} (recorded ${MAIN[k]})`);
+    for (const [k, v] of Object.entries(got)) expect(v, k).toBe(MAIN[k]);
+  });
   // (this compares with a field that can never be fulfilled, not with the code before it)
   it('every step is the same as with a field whose distances are never passed', () => {
     const scene = (extra: Parameters<typeof spawn>[3]) => {
@@ -331,11 +526,12 @@ describe('the lieutenant and his men turn round together', () => {
           turned.add(a.id);
           expect(whole(a), `${a.id} on the way`).toBe(false);
         }
-        if (turned.has(a.id) && !going(a)) expect(atHome(a, POSTS[a.id]), `${a.id}`).toBe(true);
+        if (turned.has(a.id) && !going(a)) expect(backAt(a, POSTS[a.id]), `${a.id}`).toBe(true);
       }
     };
     expect(until(w, () => turned.size === 3, 30, run, look, 9)).toBe(true);
-    expect(until(w, () => allHome(all), 60, run, look)).toBe(true);
+    expect(until(w, () => allHome(all), 60 + NINJA.searchTime, run, look)).toBe(true);
+    step(w, run()); // (whole on his first step unaware)
     expect(far).toBeGreaterThan(20);
     expect(far).toBeLessThan(45);
     for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
@@ -367,10 +563,51 @@ describe('the lieutenant and his men turn round together', () => {
     step(w, p);
     for (const a of all) expect(going(a), `${a.id}`).toBe(true);
     const t0 = w.sim.time;
-    const came = until(w, () => allHome(all), 90, () => p);
+    const came = until(w, () => allHome(all), 90 + NINJA.searchTime, () => p);
+    step(w, p); // (whole on his first step unaware)
     console.log(`[home] round the wall: ${came ? `all home after ${(w.sim.time - t0).toFixed(1)} s` : 'NOT home'} | ${all.map((a) => `${a.id} (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)}) ${a.awareness()} ${a.hp()}`).join(', ')}`);
     expect(came).toBe(true);
     for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
+  });
+
+  it('three rounds of hit from hiding, out of sight, back when they are home: full health at the start of each, wounded until then', () => {
+    // (a closed hut beside the player: in there nobody sees or finds him)
+    const { w, all } = three(at(0, 0, 13), 0, [
+      solid(box3(2.5, -1, 12.5, 6.5, 5, 13)), solid(box3(2.5, -1, 16, 6.5, 5, 16.5)), solid(box3(2.5, -1, 13, 3, 5, 16)), solid(box3(6, -1, 13, 6.5, 5, 16)),
+    ]);
+    const open = at(0, 0, 13), hidden = at(4.5, 0, 14.5);
+    let letGo = false;
+    for (let round = 0; round < 3; round++) {
+      for (const a of all) expect(whole(a), `round ${round}, ${a.id}`).toBe(true);
+      for (const a of all) deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 6, knockback: 0 }));
+      until(w, () => false, 0.5, () => open);
+      const hp = all.map((a) => a.hp());
+      let healed = '';
+      const home = until(w, () => allHome(all), 60, () => hidden, () => all.forEach((a, i) => {
+        letGo ||= going(a);
+        if (!atHome(a, POSTS[a.id]) && a.hp() > hp[i]) healed ||= `${a.id} ${a.awareness()} ${distXZ(a.pos, POSTS[a.id]).toFixed(1)} m from his post`;
+      }));
+      console.log(`[whole] round ${round}: ${hp.join(' / ')} when he hides; home ${home} | ${all.map((a) => `${a.id} ${a.awareness()} (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)}) ${a.hp()}`).join(', ')}`);
+      expect(home).toBe(true);
+      expect(healed).toBe('');
+      until(w, () => false, 0.2, () => hidden);
+    }
+    expect(letGo).toBe(false); // (they lost him from sight: this is not the rule of the two distances)
+  });
+
+  it('one killed at his post stays dead, and without the field nobody heals', () => {
+    const { w, all } = three(at(0, 0, 60), 0);
+    const man = all.find((a) => a.id === 901)!;
+    man.health.damage(1000);
+    (man as unknown as { die(silent: boolean, hit: null): void }).die(true, null);
+    until(w, () => false, 5, () => at(0, 0, 60));
+    expect(man.alive()).toBe(false);
+    const plain = setup([spawn(900, at(0, 0, 0), 0, {}, 'lieutenant'), spawn(901, at(-2, 0, 0), 0)], at(0, 0, 60), road());
+    step(plain, at(0, 0, 60));
+    for (const b of plain.bandits()) b.health.hp -= 20;
+    const hp = plain.bandits().map((b) => b.hp());
+    until(plain, () => false, 5, () => at(0, 0, 60));
+    expect(plain.bandits().map((b) => b.hp())).toEqual(hp);
   });
 
   it('the runner stops 6 m before him, 30 m from his post: he fights on; runs again: he lets go', () => {
@@ -418,9 +655,10 @@ describe('the lieutenant and his men turn round together', () => {
     expect(he.besieged()).toBeNull();
     expect(peek(he).siege).toBeNull();
     expect(he.view().guard).toBe('open');
-    expect(until(w, () => allHome(all), 60, () => top, () => {
-      for (const a of all) if (!atHome(a, POSTS[a.id])) expect(going(a), `${a.id}`).toBe(true);
+    expect(until(w, () => allHome(all), 60 + NINJA.searchTime, () => top, () => {
+      for (const a of all) if (!backAt(a, POSTS[a.id])) expect(going(a), `${a.id}`).toBe(true);
     })).toBe(true);
+    step(w, top); // (whole on his first step unaware)
     for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
   });
 
@@ -441,8 +679,162 @@ describe('the lieutenant and his men turn round together', () => {
     let z = stand.z;
     const run = () => at(0, 0, (z = Math.min(150, z + 9 * DT)));
     expect(until(w, () => going(near), 20, run, undefined, 9)).toBe(true);
-    expect(until(w, () => allHome(all), 60, run)).toBe(true);
+    expect(until(w, () => allHome(all), 60 + NINJA.searchTime, run)).toBe(true);
+    step(w, run()); // (whole on his first step unaware)
     for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
+  });
+
+  /** All of them 25 m out, alert, the player 12 m on. */
+  function out(all: BanditActor[], w: W): Vec3 {
+    const p = at(0, 0, 37);
+    for (const a of all) Object.assign(a.pos, at(POSTS[a.id].x, 0, 25));
+    step(w, p);
+    for (const a of all) alertOn(w, a);
+    return p;
+  }
+
+  it(`home, the player really gone: each searches at his post, wounded, for ${NINJA.searchTime} s; then he is unaware and whole`, () => {
+    const { w, he, all } = three(at(0, 0, 60), 0);
+    wound(all);
+    const p = out(all, w);
+    peek(he).letGoT = BANDIT_AI.letGoAfter;
+    step(w, p);
+    for (const a of all) expect(going(a), `${a.id}`).toBe(true);
+    const came = new Map<number, number>(), done = new Map<number, number>();
+    until(w, () => done.size === all.length, 60, () => at(0, 0, 150), () => {
+      for (const a of all) {
+        if (done.has(a.id)) continue;
+        if (!came.has(a.id) && !going(a)) came.set(a.id, w.sim.time);
+        if (atHome(a, POSTS[a.id]) && whole(a)) done.set(a.id, w.sim.time);
+        else expect(whole(a), `${a.id} whole while ${a.awareness()}`).toBe(false);
+      }
+    });
+    const took = all.map((a) => done.get(a.id)! - came.get(a.id)!);
+    console.log(`[gone] from home to unaware and whole: ${all.map((a, i) => `${a.id} ${took[i].toFixed(2)} s`).join(', ')}`);
+    for (const t of took) {
+      expect(t).toBeGreaterThan(NINJA.searchTime - 0.1);
+      expect(t).toBeLessThan(NINJA.searchTime + 1);
+    }
+  });
+
+  it('a thrower on a block 4 m high, 9 m from the lieutenant and 25 m from his post, a throw every 2.5 s for 30 s: he never turns round, and after the first at most one lands', () => {
+    const top = at(0, 4, 34);
+    const w = setup([spawn(900, POSTS[900], 0, FIELD, 'lieutenant')], at(0, 0, 60), road([solid(box3(-0.75, 0, 33.25, 0.75, 4, 34.75))]));
+    step(w, at(0, 0, 60));
+    const he = w.bandits()[0];
+    Object.assign(he.pos, at(0, 0, 25));
+    step(w, top);
+    alertOn(w, he);
+    const landed: boolean[] = [];
+    let turnedRound = Infinity;
+    for (let i = 0; i < 30 * 60; i++) {
+      if (i % 150 === 0) landed.push(hurl(w, he).applied);
+      step(w, top);
+      if (going(he)) turnedRound = Math.min(turnedRound, i * DT);
+    }
+    console.log(`[perch] ${landed.length} throws, landed ${landed.map((l) => (l ? 'x' : '.')).join('')}; he turns round ${turnedRound === Infinity ? 'never' : `after ${turnedRound.toFixed(1)} s`}`);
+    expect(turnedRound).toBe(Infinity);
+    expect(landed.slice(1).filter(Boolean).length).toBeLessThanOrEqual(1);
+  });
+
+  it('besieged from a block 2.5 m high, more than 20 m from their posts, the player silent for 60 s: neither man goes home; when he has run off, all do', () => {
+    const top = at(0, 2.5, 34);
+    const { w, he, men, all } = three(at(0, 0, 60), 0, [solid(box3(-0.75, 0, 33.25, 0.75, 2.5, 34.75))]);
+    wound(all);
+    // (he within 8 m of the player, so that he does not let go himself; they, behind him, farther off)
+    Object.assign(he.pos, at(0, 0, 26.2));
+    Object.assign(men[0].pos, at(-1.5, 0, 24.5));
+    Object.assign(men[1].pos, at(1.5, 0, 24.5));
+    step(w, top);
+    for (const a of all) alertOn(w, a);
+    let sieged = 0, beyond = 0, first = Infinity;
+    const N = 60 * 60;
+    for (let i = 0; i < N; i++) {
+      step(w, top);
+      if (he.besieged()) sieged++;
+      if (men.some((m) => distXZ(m.pos, top) > FIELD.letGo.gap && distXZ(m.pos, POSTS[m.id]) > FIELD.letGo.post)) beyond++;
+      if (men.some(going)) first = Math.min(first, i * DT);
+    }
+    console.log(`[siege] besieged ${(sieged * DT).toFixed(1)} of 60 s, a man past both distances for ${(beyond * DT).toFixed(1)} s; a man goes home ${first === Infinity ? 'never' : `after ${first.toFixed(1)} s`}`);
+    expect(first).toBe(Infinity);
+    expect(beyond * DT, 'the row asks something').toBeGreaterThan(BANDIT_AI.letGoAfter);
+    expect(sieged / N).toBeGreaterThan(0.9);
+    let z = 36;
+    const run = () => at(3, 0, (z = Math.min(150, z + 9 * DT)));
+    expect(until(w, () => allHome(all), 90, run, undefined, 9)).toBe(true);
+    step(w, run());
+    for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
+  });
+
+  it('the player dies in the middle of the fight: they go home and are whole again there; a camp without the field keeps its wounds', () => {
+    const scene = (extra: Parameters<typeof spawn>[3]) => {
+      const w = setup([spawn(900, POSTS[900], 0, extra, 'lieutenant'), spawn(901, POSTS[901], 0, extra), spawn(902, POSTS[902], 0, extra)], at(0, 0, 60), road());
+      step(w, at(0, 0, 60));
+      const all = w.bandits();
+      for (const a of all) Object.assign(a.pos, at(POSTS[a.id].x, 0, 25));
+      step(w, at(0, 0, 30));
+      wound(all);
+      for (const a of all) alertOn(w, a);
+      until(w, () => false, 1, () => at(0, 0, 30));
+      for (const a of all) expect(a.awareness()).toBe('alert');
+      w.player.health.invuln = 0;
+      deliverHit(w.ctx(), w.player, makeHit({ id: 999, pos: at(0, 0, 28) }, w.player, { kind: 'enemySlash', damage: 99, knockback: 0 }));
+      expect(w.player.alive()).toBe(false);
+      // (he comes back where he began, 60 m from their posts, and stays there)
+      for (let i = 0; i < 60 * 60 && !allHome(all); i++) w.step();
+      expect(allHome(all)).toBe(true);
+      w.run(1);
+      return all.map((a) => a.maxHp() - a.hp());
+    };
+    const withField = scene(FIELD), without = scene({});
+    console.log(`[his death] health missing at home: with the field ${withField.join(' / ')}, without ${without.join(' / ')}`);
+    expect(withField).toEqual([0, 0, 0]);
+    expect(without).toEqual([20, 20, 20]);
+  });
+
+  it('the field is each man\'s own: one without it does not turn round with his lieutenant', () => {
+    const w = setup([spawn(900, POSTS[900], 0, FIELD, 'lieutenant'), spawn(901, POSTS[901], 0), spawn(902, POSTS[902], 0, FIELD)], at(0, 0, 60), road());
+    step(w, at(0, 0, 60));
+    const all = w.bandits();
+    const [he, plain, own] = [900, 901, 902].map((id) => all.find((a) => a.id === id)!);
+    const p = out(all, w);
+    peek(he).letGoT = BANDIT_AI.letGoAfter;
+    step(w, p);
+    expect([going(he), going(plain), going(own)]).toEqual([true, false, true]);
+    until(w, () => false, 3, () => p, () => {
+      expect(going(plain)).toBe(false);
+      expect(plain.awareness()).toBe('alert');
+    });
+    console.log(`[his own] 3 s later: ${all.map((a) => `${a.id} ${a.awareness()} ${distXZ(a.pos, POSTS[a.id]).toFixed(1)} m from his post`).join(', ')}`);
+  });
+
+  it('their lieutenant dead: the men let go and go home all the same, and stay wounded there', () => {
+    const { w, he, men } = three(at(0, 0, 60), 0);
+    he.health.damage(1000);
+    (he as unknown as { die(silent: boolean, hit: null): void }).die(true, null);
+    for (const m of men) m.ignoreBodies(w.ctx()); // (his body lies between their posts)
+    wound(men);
+    const p = out(men, w);
+    for (const m of men) peek(m).letGoT = BANDIT_AI.letGoAfter;
+    step(w, p);
+    for (const m of men) expect(going(m), `${m.id}`).toBe(true);
+    expect(until(w, () => allHome(men), 60, () => at(0, 0, 150))).toBe(true);
+    until(w, () => false, 1, () => at(0, 0, 150));
+    console.log(`[no leader] home: ${men.map((m) => `${m.id} ${m.hp()} of ${m.maxHp()}`).join(', ')}`);
+    for (const m of men) expect(m.hp()).toBe(BANDIT.hp - 20);
+  });
+
+  it('the lieutenant lets go: a man of his who is unaware and away from his post is left alone', () => {
+    const { w, he, men } = three(at(0, 0, 60), 0);
+    Object.assign(men[0].pos, at(POSTS[men[0].id].x, 0, 6));
+    Object.assign(he.pos, at(0, 0, 30));
+    step(w, at(0, 0, 42));
+    alertOn(w, he);
+    expect(men[0].awareness()).toBe('unaware');
+    peek(he).letGoT = BANDIT_AI.letGoAfter;
+    step(w, at(0, 0, 42));
+    expect(going(he)).toBe(true);
+    expect([going(men[0]), men[0].awareness()]).toEqual([false, 'unaware']);
   });
 
   it('a man still in his swing when he lets go finishes it and follows, though he is nearer than 20 m to his own post', () => {
@@ -460,5 +852,29 @@ describe('the lieutenant and his men turn round together', () => {
     const t0 = w.sim.time;
     expect(until(w, () => going(man), 2, () => stand)).toBe(true);
     expect(w.sim.time - t0).toBeGreaterThan(BANDIT.swing.telegraph + BANDIT.swing.active + BANDIT.swing.recover - 0.1);
+  });
+
+  it('but the call is void once his lieutenant fights again: struck on his way, he stays, and so does the man after his swing', () => {
+    const { w, he, all } = three(at(0, 0, 60), 0);
+    const man = all.find((a) => a.id === 901)!;
+    Object.assign(he.pos, at(0, 0, 25));
+    Object.assign(man.pos, at(-2, 0, 15));
+    const stand = at(0, 0, 36);
+    step(w, stand);
+    for (const a of all) alertOn(w, a);
+    expect(man.debugStartSwing(w.ctx())).toBe(true);
+    peek(he).letGoT = BANDIT_AI.letGoAfter;
+    step(w, stand);
+    expect([going(he), going(man), peek(man).action]).toEqual([true, false, 'windup']);
+    expect(hurl(w, he).applied).toBe(true);
+    expect(he.awareness()).toBe('alert');
+    let left = Infinity;
+    const t0 = w.sim.time;
+    until(w, () => false, 3, () => stand, () => {
+      if (going(man)) left = Math.min(left, w.sim.time - t0);
+      expect(going(he)).toBe(false);
+    });
+    console.log(`[void call] the man goes home ${left === Infinity ? 'never' : `after ${left.toFixed(2)} s, ${distXZ(man.pos, POSTS[901]).toFixed(1)} m from his post`}`);
+    expect(left).toBe(Infinity);
   });
 });

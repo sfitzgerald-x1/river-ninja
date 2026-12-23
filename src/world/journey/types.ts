@@ -86,6 +86,9 @@ export interface LegStructures {
   late?: { structures: LegStructures; ninja: number; group: number }[];
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
   applied?: { solids: [number, number]; decor: [number, number]; groups: Record<string, number> };
+  /** Pieces of this leg that every pass of the build still sees but the finished level does not have (each is also in `solids` /
+   *  `decor` / `routes`): taken off LAST, their ids left unused, so removing them moves nothing else (leg 3's lesson: ./lesson.ts). */
+  gone?: { solids: SolidSpec[]; decor: LegStructures['decor']; routes: LegStructures['routes'] };
   /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
    *  number of anything already built moves): leg 1's two ambushers before the Bandit King (ninjas 2300 / 2301, group 300),
    *  carried by leg 4 because only `buildJourney` applies it (today's layout cannot change). */

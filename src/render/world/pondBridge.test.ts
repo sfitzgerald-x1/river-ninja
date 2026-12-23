@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
+import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world/ascent/journey';
 import { POND_CROSSING_OF, pondStones } from '../../world/journey/pondCrossing';
 import { pondBridge, pondStone } from './pondBridge';
@@ -10,8 +11,11 @@ const ids=POND_CROSSING_OF.get(level)!.ids;
 const slabs=level.solids.filter(s=>ids.includes(s.id));
 const parts=[...stones,...slabs,landing];
 
-it('picks just the laid bridge, even without build-time bookkeeping',()=>{
-  const saved={...level,solids:level.solids.map(s=>({...s}))};
+it('picks just the laid bridge, in the built level and in the public page\'s, read from its file',()=>{
+  // (the page's own way: written to the file and read back, so without any record of the build)
+  const saved=parsePrebuilt(prebuiltJson(level));
+  expect(parts.length).toBe(stones.length+ids.length+1);
+  expect(saved.solids.filter(s=>parts.some(p=>p.id===s.id))).toEqual(level.solids.filter(s=>parts.includes(s)));
   expect(POND_CROSSING_OF.has(saved)).toBe(false);
   for(const map of [level,saved]) {
     expect(new Set(map.solids.filter(pondBridge(map)!).map(s=>s.id))).toEqual(new Set(parts.map(s=>s.id)));

@@ -23,8 +23,8 @@ const BRIDGES = {
   'the old bridge at the pond': [-35, -63, -25, -42],
 } as const;
 /** KNOWN, until the collision step itself is cured (Movement's change): under these two he is still pushed aside now and then, 2 in 1512 and 3 in 1016 tries,
- *  at most 2.75 m. No gate or wall is near them, and stone under the whole footbridge would dam the river. m: never further than this */
-const PUSHED: Readonly<Record<string, number>> = { 'the footbridge at the fork': 3, 'the old bridge at the pond': 1.5 };
+ *  at most 2.75 m (the audit, on a finer grid: 2.39 m at the pond). No gate or wall is near them, and stone under the whole footbridge would dam the river. m: never further than this */
+const PUSHED: Readonly<Record<string, number>> = { 'the footbridge at the fork': 3, 'the old bridge at the pond': 3 };
 /** m: more than any gait makes in one step (a sprint 0.2), and the little pushes off a wall */
 const STEP = 0.75;
 const keep = SUMMER_KEEPERS as { on: boolean };

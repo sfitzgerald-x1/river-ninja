@@ -652,12 +652,18 @@ describe('squad fairness', () => {
     const members0 = sq.members.size;
     let aborted = 0;
     for (let i = 0; i < 40; i++) {
-      w.run(4, undefined, () => a.view().anim === 'bowDraw');
+      // (he stands there for 40 draws, the blade at him: kept alive, or he would come back on his spot, and nobody draws at a man who has
+      //  just come back and has not moved: shared/arrival.ts)
+      w.run(4, undefined, () => {
+        (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
+        return a.view().anim === 'bowDraw';
+      });
       if (a.view().anim !== 'bowDraw') break;
       deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 0, knockback: 0 }));
       aborted++;
       w.step();
     }
+    expect(w.events('playerDied').length, 'he lived through it').toBe(0);
     expect(aborted).toBe(40);
     expect(a.placeholderCount()).toBeLessThanOrEqual(1);
     expect(sq.members.size).toBeLessThanOrEqual(members0 + 1);

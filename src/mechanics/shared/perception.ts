@@ -1,7 +1,8 @@
 // Perception + stealth API (3D): what enemies may know about the player, and the assassination rule.
 // Owned by the mechanics lead. Ninjas and the shogun sense the player ONLY through these helpers, and player
 // combat finds assassination targets ONLY through findAssassinationTarget(), so stealth rules live in one place.
-import type { Actor, Awareness, SimContext } from '../../core/contract';
+import { edgeBetween, hitCrossesEdge, standsBy } from './battle';
+import type { Actor, Awareness, InputState, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
 import { denseDepth, denseSpeed, denseTouched } from './growth';
@@ -77,6 +78,31 @@ export function inPlayerView(ctx: SimContext, player: Actor & { yaw?: number }, 
   return ctx.physics.lineOfSight(from, point);
 }
 
+/** Half the angle (degrees, level) of what counts as in the picture where no projection is published: just inside 60° at 16 : 9. */
+export const VIEW_HALF_DEG = 42;
+/**
+ * Is `point` inside the picture the player has on his screen, whatever stands between? By the projection the game publishes (InputState.fovY /
+ * aspect: a phone held upright shows 15° to each side, a wide screen 46°), else the contract's 60° high at 16 : 9. `scale` 0.97: 3 % inside
+ * its edge; 1.03: 3 % beyond it.
+ */
+export function inFrame(input: InputState, point: Vec3, scale = 1): boolean {
+  const { fovY, aspect, cameraPos: c, aimDir: a } = input;
+  const al = Math.hypot(a.x, a.y, a.z) || 1, fx = a.x / al, fy = a.y / al, fz = a.z / al, flat = Math.hypot(fx, fz);
+  if (flat < 1e-6) return false; // (straight up or down: he watches nobody)
+  const rx = fz / flat, rz = -fx / flat, ex = point.x - c.x, ey = point.y - c.y, ez = point.z - c.z;
+  const depth = ex * fx + ey * fy + ez * fz, side = ex * rx + ez * rz, up = ex * -rz * fy + ey * (rz * fx - rx * fz) + ez * rx * fy;
+  const tan = Math.tan((fovY! > 0 ? fovY! : Math.PI / 3) / 2) * scale;
+  return depth > 0.1 && Math.abs(side) <= depth * tan * (aspect! > 0 ? aspect! : 16 / 9) && Math.abs(up) <= depth * tan;
+}
+/**
+ * IN HIS VIEW, the one meaning of it: in the picture (inFrame) and with a clear line from the camera. Where no projection is published
+ * (scripted inputs, whose camera may stand anywhere): inPlayerView with VIEW_HALF_DEG. A whole figure: ask for his head and his feet.
+ */
+export function inPicture(ctx: SimContext, point: Vec3, scale = 1): boolean {
+  if (!(ctx.input.aspect! > 0)) return !!ctx.player && inPlayerView(ctx, ctx.player, point, VIEW_HALF_DEG);
+  return inFrame(ctx.input, point, scale) && ctx.physics.lineOfSight(ctx.input.cameraPos, point);
+}
+
 export const LOUD: Readonly<StealthProfile> = Object.freeze({ sneaking: false, hidden: false, noiseRadius: STEALTH.noiseRun });
 
 /** Stealth profile of any actor: the player's own, or "plainly visible" for everything else. */
@@ -136,7 +162,7 @@ export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, ta
   if (ctx.physics.inZone(tb, 'shadow')) range *= STEALTH.shadowRangeMul;
   if (st.hidden) range = Math.min(range, st.hiddenRange ?? STEALTH.hiddenRevealRange);
   const out: Sighting = { seen: false, dist, range };
-  if (!target.alive() || st.untargetable || dist > range) return out;
+  if (!target.alive() || st.untargetable || dist > range || edgeBetween(ctx, observer, target)) return out;
   const flat = Math.hypot(dx, dz);
   if (flat > 0.3) {
     const f = forwardFromYaw(observer.yaw);
@@ -321,7 +347,7 @@ export function findAssassinationTarget(ctx: SimContext, attacker: Actor): Assas
   // 'above' openings are also tested from the attacker's head: on a crate or wall top the chest-level line is cut by the edge
   const ah = { x: ac.x, y: ab.max.y - 0.1, z: ac.z };
   for (const t of ctx.actors) {
-    if (t === attacker || t.faction === attacker.faction || !t.alive() || isMajorEnemy(t) || !t.canBeAssassinatedBy?.(attacker)) continue;
+    if (t === attacker || t.faction === attacker.faction || !t.alive() || isMajorEnemy(t) || !t.canBeAssassinatedBy?.(attacker) || hitCrossesEdge(ctx, t, attacker.id) || standsBy(ctx.physics, t)) continue;
     const kind = assassinationOpening(attacker, t);
     if (!kind) continue;
     const tb = t.bounds();

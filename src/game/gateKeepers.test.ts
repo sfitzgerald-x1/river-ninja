@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AWAY_S, BarredGates, LIFT_CLEAR_S, memberIds, OUT_S, SHUT_TIME_S } from '../core/barredGates';
 import type { Actor, BarredGate, CharacterView, EnemySpawn, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -254,6 +254,25 @@ describe('a court without keepers', () => {
     expect([says(r), r.shut()]).toEqual([[{ kind: 'all', left: 0 }, [], true], false]);
     r.run(OPEN_S + 0.1);
     expect(says(r)).toBeNull();
+  });
+
+  it('an emptied court, in the second before its gate lifts, does not cover the next gate’s line; that it is open is told all the same (Sol)', () => {
+    const l = makeLevel(3, COURT);
+    l.barredGates!.push({ ...COURT, id: 8, bar: [box3(8, 0, 50, 12, 4, 50.5)], groups: [78] });
+    l.spawns.enemies.push({ id: 191, kind: 'ninja', pos: { x: 30, y: 0, z: 0 }, yaw: 0, groupId: 78 });
+    const r = rig(null, l);
+    const line = () => { const v = r.keepers.view([]); return v && [v.gateId, v.open ? 'open' : v.says?.kind === 'all' && v.says.left]; };
+    r.at(3, 40); // (nearer to 7 than to 8, both reached)
+    expect([line(), r.keepers.reachedIds()]).toEqual([[7, 3], [7, 8]]);
+    r.kill(101); r.kill(102); r.kill(103);
+    r.run(LIFT_CLEAR_S / 2);
+    expect([line(), r.shut()]).toEqual([[8, 1], true]);
+    r.run(LIFT_CLEAR_S / 2 + 0.1);
+    expect([line(), r.shut()]).toEqual([[8, 1], false]);
+    r.at(120, -120);
+    expect(line()).toEqual([7, 'open']);
+    r.run(OPEN_S);
+    expect(line()).toBeNull();
   });
 
   it('the last one in hiding keeps his ambush for HIDDEN_S, then he is marked; at once when he shows himself; without a body never', () => {
@@ -553,7 +572,7 @@ describe('the number told at once, when only those in hiding are left', () => {
     for (const s of says(COURT)) expect(Object.keys(s!)).toEqual(['kind', 'left']);
   });
 
-  it('the wait for the last one, in hiding: HIDDEN_S in the court; afresh when he steps out or dies; it stands still while anybody near him is on alert', () => {
+  it('the wait for the last one, in hiding: HIDDEN_S in the court; afresh when he steps out or dies, and after anybody near him was on alert (Sol)', () => {
     /** At the gate, 105 the only one left; somebody of no court stands by, on alert or not. */
     const last = () => {
       const r = start();
@@ -585,12 +604,12 @@ describe('the number told at once, when only those in hiding are left', () => {
     expect(b.line()).toEqual(MARK);
 
     const c = last();
-    c.run(HIDDEN_S - 0.5);
+    c.run(HIDDEN_S - 0.1);
     c.other.mood = 'alert';
-    c.run(10);
+    c.run(1);
     expect(c.line()).toEqual(NOT);
     c.other.mood = 'suspicious';
-    c.run(0.4);
+    c.run(HIDDEN_S - 0.1);
     expect(c.line()).toEqual(NOT);
     c.run(0.2);
     expect(c.line()).toEqual(MARK);
@@ -732,6 +751,64 @@ describe('the mark over one who holds the gate from outside its court', () => {
     expect(r.line()).toEqual([7, 1, [102]]);
     r.far();
     expect(r.line()).toEqual([7, 1, [102]]);
+  });
+
+  it('the last one, in hiding out there, no gate ever reached: marked by the wait alone, he stays so when the player leaves to look for him (Sol)', () => {
+    const r = start();
+    r.him.inAmbush = () => true;
+    r.kill(101);
+    r.kill(103);
+    r.at(0, 0);
+    r.run(HIDDEN_S - 0.2);
+    expect(r.line()).toBeNull();
+    r.run(0.4);
+    expect([r.line(), r.keepers.reachedIds()]).toEqual([[7, 1, [102]], []]);
+    r.far();
+    r.run(5);
+    expect(r.line()).toEqual([7, 1, [102]]);
+    r.kill(102);
+    r.run();
+    expect(r.line()).toBeNull();
+  });
+
+  it('marked by the wait alone, he comes out of hiding with the player away: the mark ends there, no gate ever reached (Sol)', () => {
+    const r = start();
+    r.him.inAmbush = () => true;
+    r.kill(101);
+    r.kill(103);
+    r.at(0, 0);
+    r.run(HIDDEN_S + 0.2);
+    r.far();
+    expect([r.line(), r.keepers.reachedIds()]).toEqual([[7, 1, [102]], []]);
+    r.him.inAmbush = () => false;
+    r.run();
+    expect(r.line()).toBeNull();
+    r.run(2);
+    expect(r.line()).toBeNull();
+    r.at(0, 40); // (at the gate now: marked in plain sight, and that mark stays)
+    expect(r.line()).toEqual([7, 1, [102]]);
+    r.far();
+    r.run(2);
+    expect(r.line()).toEqual([7, 1, [102]]);
+  });
+
+  it('nothing is built anew per step while nobody falls, comes in or leaves (Sol)', () => {
+    const r = start();
+    let built = 0;
+    const holders = [r.him] as Man[];
+    for (const f of ['filter', 'map', 'slice', 'concat'] as const) Object.assign(holders, { [f]: (...a: unknown[]) => { built++; return (Array.prototype[f] as unknown as (...q: unknown[]) => unknown).apply(holders, a); } });
+    const g = { ...r.barred.facts()[0], open: false, shut: true, holders, outsiders: new Set([102]) };
+    const k = new GateKeepers([g], () => r.sim.actors, { lineOfSight: () => true });
+    const step = (n: number) => { for (let i = 0; i < n; i++) k.step({ pos: { x: 0, y: 0, z: 40 }, alive: true }, FIXED_DT); };
+    step(1);
+    const Real = Set;
+    vi.stubGlobal('Set', class<T> extends Real<T> { constructor(q?: Iterable<T> | null) { super(q); built++; } });
+    try {
+      step(60);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect([built, r.line(k)]).toEqual([0, [7, 1, [102]]]);
   });
 
   it('marked in plain sight, he goes into hiding out there: the mark is gone, and with it the line', () => {
