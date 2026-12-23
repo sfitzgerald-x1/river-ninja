@@ -10,6 +10,8 @@ import { denseDepth } from '../../mechanics/shared/growth';
 import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
 import { FAR_BANK, FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
+import { GATES_FORK_ON } from './gatesFork';
+import { GATE_TOPS_ON } from './gateTops';
 import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
@@ -69,27 +71,32 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
 }
 
 const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefined, 'far-bank');
-/** the journey without the far bank, and with it */
+/** the journey without the far bank, and with it; both without the fork that is built on it (gatesFork.ts: it opens paths through this
+ *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts) */
 function both(seed: number): [Level, Level] {
-  FAR_BANK_ON.on = false;
-  let off: Level;
+  GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
   try {
-    off = buildJourney(seed);
-  } finally {
+    const off = buildJourney(seed);
     FAR_BANK_ON.on = true;
+    return [off, buildJourney(seed)];
+  } finally {
+    GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
   }
-  return [off, buildJourney(seed)];
 }
 
 for (const seed of longForm() ? [1, 2, 3] : [1])
   describe(`the far bank, seed ${seed}`, () => {
     let off: Level;
+    /** the far bank alone, for the comparisons */
+    let alone: Level;
+    /** the level as it ships */
     let on: Level;
     let sim: Sim;
     let own: LateOwn;
     beforeAll(() => {
-      [off, on] = both(seed);
-      own = farBankOwn(on);
+      [off, alone] = both(seed);
+      on = buildJourney(seed);
+      own = farBankOwn(alone);
       sim = new Sim(on);
     }, T);
     // (its own pieces by the ids it was given: the next wood is built after it — latePieces.testkit.ts)
@@ -97,15 +104,15 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     const depth = (x: number, z: number) => denseDepth(sim, { x, y: sim.physics.groundHeight(x, z).y, z });
 
     it('only adds: every solid, zone, decor item and enemy without it stays, in its place', () => {
-      expect(without(on.solids, own.solids)).toEqual(off.solids);
-      expect(without(on.zones, own.zones)).toEqual(off.zones);
-      expect(without(on.decor, own.decor)).toEqual(off.decor);
+      expect(without(alone.solids, own.solids)).toEqual(off.solids);
+      expect(without(alone.zones, own.zones)).toEqual(off.zones);
+      expect(without(alone.decor, own.decor)).toEqual(off.decor);
       const reds = new Set(own.structure.squads.flatMap((q) => q.members.map((m) => (m as { id?: number }).id)));
-      expect(on.spawns.enemies.filter((e) => !reds.has(e.id))).toEqual(off.spawns.enemies);
-      expect(on.terrain).toEqual(off.terrain);
+      expect(alone.spawns.enemies.filter((e) => !reds.has(e.id))).toEqual(off.spawns.enemies);
+      expect(alone.terrain).toEqual(off.terrain);
     });
 
-    it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(on, own));
+    it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(alone, own));
 
     it('a body passes between any two trunks (≥ 1.6 m), and none can be climbed or stood on', () => {
       const trunks = added('solids');

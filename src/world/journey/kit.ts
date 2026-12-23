@@ -56,8 +56,8 @@ export class Parts {
     if (o.tag) d.tag = o.tag;
     this.out.decor.push(d);
   }
-  clear(x0: number, z0: number, x1: number, z1: number, what: { trees?: boolean; undergrowth?: boolean; zones?: boolean; rocks?: boolean; outcrops?: boolean } = {}): void {
-    this.out.clear.push({ box: box3(x0, -1e4, z0, x1, 1e4, z1), trees: what.trees ?? true, undergrowth: what.undergrowth ?? true, zones: what.zones ?? true, ...(what.rocks ? { rocks: true } : {}), ...(what.outcrops ? { outcrops: true } : {}) });
+  clear(x0: number, z0: number, x1: number, z1: number, what: { trees?: boolean; undergrowth?: boolean; zones?: boolean; rocks?: boolean; outcrops?: boolean; gates?: boolean } = {}): void {
+    this.out.clear.push({ box: box3(x0, -1e4, z0, x1, 1e4, z1), trees: what.trees ?? true, undergrowth: what.undergrowth ?? true, zones: what.zones ?? true, ...(what.rocks ? { rocks: true } : {}), ...(what.outcrops ? { outcrops: true } : {}), ...(what.gates ? { gates: true } : {}) });
   }
 
   /**
