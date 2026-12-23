@@ -76,6 +76,8 @@ export const TEMPLE_COURT_GROUND = {
   },
   /** the cut for the great stair into the terrace (78): built steps cover it, unchanged behind the inner wall */
   stair: { x0: -8, x1: 8, z0: 902, z1: 914, y: 67.4 },
+  /** behind the inner wall east of x 42 (x 42..62, z 898..914): lower the leftover 89-91 m rock stump below the 79 m inner wall */
+  stump: { x0: 42, x1: 62, z0: 898, z1: 914, cap: 75 },
   /** behind the east wall (x >= 64): one natural snowy slope into the mountains (begins behind the berserker's yard) */
   eastSlope: { x0: 64, x1: 128, z0: 836, z1: 900 },
   /** @deprecated no longer applied (both slabs and the x = 44 rule are removed) */
@@ -89,8 +91,8 @@ const smooth = (a: number, b: number, v: number) => {
 const snowRough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.21 + z * 0.13) * Math.cos(z * 0.17 - x * 0.11 + 0.4);
 
 /** what the temple garden sets a vertex to; null: not its */
-export function templeCourtHeight(x: number, z: number, _was: number): number | null {
-  const { court: Q, lake: L, shallow: Sh, berserkerYard: BY, stair: S, eastSlope: E } = TEMPLE_COURT_GROUND;
+export function templeCourtHeight(x: number, z: number, was: number): number | null {
+  const { court: Q, lake: L, shallow: Sh, berserkerYard: BY, stair: S, stump: St, eastSlope: E } = TEMPLE_COURT_GROUND;
   const inside = (r: { x0: number; x1: number; z0: number; z1: number }) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
   if (inside(S)) return S.y;
   // Frozen great lake: plain ground at L.ice (66.9), 1.1 m under floor, gentle walkable bank all round
@@ -101,6 +103,8 @@ export function templeCourtHeight(x: number, z: number, _was: number): number | 
   if (us < 1) return us <= 0.62 ? Sh.bed : Sh.bed + (Q.y - Sh.bed) * smooth(0.62, 1, us);
   // Level garden floor up to and under the walls, plus the berserker's yard behind the east wall (x 62..76, z 860..874)
   if (inside(Q) || inside(BY)) return Q.y;
+  // Lower the leftover 89-91 m rock stump behind the inner wall (x 42..62, z 898..914) below the 79 m inner wall
+  if (inside(St)) return was > St.cap ? St.cap : null;
   // Natural snowy mountain slope behind the east wall (x 64..128, z 836..900) — begins behind the berserker's yard, tapers smoothly around it
   if (inside(E)) {
     const fx = smooth(62, 102, x);
@@ -193,6 +197,18 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       const u = Math.hypot((X(i % C) - L.x) / L.rx, (Z(Math.floor(i / C)) - L.z) / L.rz);
       if (u <= 0.78) t.paint[i] = 5;
     }
+  }
+  // Still open-water surface for the spring corner's small lake (northLift lifts level.rivers along with the palace)
+  if (TEMPLE_COURT_GROUND_ON.on) {
+    const Sh = TEMPLE_COURT_GROUND.shallow;
+    const half = Math.max(0.1, Sh.rx - Sh.rz);
+    level.rivers.push({
+      leg: 4,
+      points: [{ x: Sh.x - half, y: Sh.z }, { x: Sh.x + half, y: Sh.z }],
+      widths: [Sh.rz * 2, Sh.rz * 2],
+      surfaceY: [Sh.surface, Sh.surface],
+      flow: 0,
+    });
   }
   const onCell = (x: number, z: number) => {
     const c = Math.floor((x - t.originX) / cs);
