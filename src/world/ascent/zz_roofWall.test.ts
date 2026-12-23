@@ -121,21 +121,28 @@ function watcher() {
 const isLoose = (p: RealPlayer) => !p.body.grounded && !['swim', 'ledgeHang', 'mantle', 'climb'].includes(p.body.mode);
 
 /** Many tries with one player: let go at `start`, a direction held (or none) for 6 s, then nothing for 0.5 s. */
-function holds(L: Level) {
+function holds(L: Level, sheds: readonly Solid[] = []) {
   const sim = new Sim(alone(L)), { p } = realPlayer(sim);
   let back = 0;
   sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') back++; });
-  const sum = { tries: 0, hangs: 0, shakes: 0, notFree: 0, returned: 0, faults: [] as string[], hang: { ticks: 0, what: 'none' }, shake: { turns: 0, what: 'none' } };
+  const sum = { touched: 0, tops: new Map<number, number>(), tries: 0, hangs: 0, shakes: 0, notFree: 0, returned: 0, faults: [] as string[], hang: { ticks: 0, what: 'none' }, shake: { turns: 0, what: 'none' } };
   const go = (start: P3, yaw: number | null, sprint: boolean) => {
     const what = `from ${show(start)} ${yaw === null ? 'no direction' : `${((yaw * 180) / Math.PI).toFixed(0)}° ${sprint ? 'sprinting' : 'on foot'}`}`;
-    p.respawn(start, sim.context(emptyInput(), FIXED_DT));
-    const w = watcher(), was = back;
+    // (NOT `respawn(start)`: close over a top that sheds him the game sets him down beside it, and he never touches it (the Garrison's find). From firm ground,
+    //  so that the net for a stuck player knows a way back, and then into the air)
+    p.respawn({ x: X - 20, y: Y, z: Z }, sim.context(emptyInput(), FIXED_DT));
+    for (let k = 0; k < 40; k++) sim.step(emptyInput(), FIXED_DT);
+    Object.assign(p.pos, start);
+    Object.assign(p.vel, { x: 0, y: 0, z: 0 });
+    (p.body as unknown as { kickBaseY: number }).kickBaseY = start.y;
+    const w = watcher(), was = back, on = new Set<number>();
     let down = 0, gone = false, last = { ...start };
     for (let k = 0; k < 360 && !gone && back === was; k++) {
       const i = { ...emptyInput(), cameraYaw: yaw ?? 0 };
       if (yaw !== null) (i.move = { x: 0, y: 1 }), (i.down = { ...i.down, forward: true, sprint }), (i.held = { ...i.held, sprint: sprint ? 1 : 0 });
       sim.step(i, FIXED_DT);
       w.see(p.pos, isLoose(p));
+      for (const q of sheds) if (Math.abs(p.pos.y - q.box.max.y) < 0.08 && p.pos.x > q.box.min.x - 0.36 && p.pos.x < q.box.max.x + 0.36 && p.pos.z > q.box.min.z - 0.36 && p.pos.z < q.box.max.z + 0.36) on.add(q.id);
       if (back === was) last = { ...p.pos };
       // (off the stub and half a second on lower ground, or in the river: this try is over)
       down = p.body.grounded && p.pos.y < STUB.top - 0.5 ? down + 1 : 0;
@@ -148,6 +155,8 @@ function holds(L: Level) {
       free = !isLoose(p) || Math.hypot(p.pos.x - at.x, p.pos.y - at.y, p.pos.z - at.z) >= 0.3;
     }
     sum.tries++;
+    if (on.size) sum.touched++;
+    for (const q of on) sum.tops.set(q, (sum.tops.get(q) ?? 0) + 1);
     const said = [w.out.hang >= 120 ? 'hangs' : '', w.out.shake >= 4 ? 'shakes' : '', free ? '' : 'not free after letting go', back > was ? 'the game put him back' : ''].filter(Boolean);
     if (w.out.hang >= 120) sum.hangs++;
     if (w.out.shake >= 4) sum.shakes++;
@@ -159,7 +168,7 @@ function holds(L: Level) {
   };
   return { go, sum };
 }
-const tell = (s: ReturnType<typeof holds>['sum']) => `${s.tries} tries: ${s.hangs} hang, ${s.shakes} shake, ${s.notFree} not free 0.5 s after letting go, ${s.returned} put back; worst: ${(s.hang.ticks * FIXED_DT).toFixed(2)} s without ground ${s.hang.what}, ${s.shake.turns} turns in a second ${s.shake.what}`;
+const tell = (s: ReturnType<typeof holds>['sum']) => `${s.tries} tries, ${s.touched} touched a shedding top (each of them: ${[...s.tops].sort((a, b) => b[0] - a[0]).map(([q, n]) => `${-9000 - q}: ${n}`).join(', ')}): ${s.hangs} hang, ${s.shakes} shake, ${s.notFree} not free 0.5 s after letting go, ${s.returned} put back; worst: ${(s.hang.ticks * FIXED_DT).toFixed(2)} s without ground ${s.hang.what}, ${s.shake.turns} turns in a second ${s.shake.what}`;
 const YAWS = Array.from({ length: 24 }, (_, k) => (k * Math.PI) / 12);
 
 const Y = 300, X = 0, Z = -300;
@@ -168,6 +177,11 @@ const cases: Record<string, { pieces: Piece[]; top: number; over: [number, numbe
   // [x0, y0, z0, x1, y1, z1] over the floor
   'Q the barracks as built: 1.5 / 1.5 / 1 + 1 / 1.5 / 1.5 m, 0.35 m a step, the eave 1 m from a wall 17 m high': { top: 5.5, over: [-1, 0, 8, 24], step: 1, pieces: [{ b: [0, 0, 0, 1.5, 4.8, 24], sheds: true }, { b: [1.5, 0, 0, 3, 5.15, 24], sheds: true }, { b: [3, 0, 0, 4, 5.5, 24], sheds: true }, { b: [4, 0, 0, 5, 5.5, 24], sheds: true }, { b: [5, 0, 0, 6.5, 5.15, 24], sheds: true }, { b: [6.5, 0, 0, 8, 4.8, 24], sheds: true }, { b: [-2.5, 0, -10, -1, 17, 34] }] },
   'P strips stepping down 0.4 m each from a ridge to both sides, 9 m wide, free': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [0, 0, 0, 1.75, 4.7, 24], sheds: true }, { b: [1.75, 0, 0, 3.5, 5.1, 24], sheds: true }, { b: [3.5, 0, 0, 5.5, 5.5, 24], sheds: true }, { b: [5.5, 0, 0, 7.25, 5.1, 24], sheds: true }, { b: [7.25, 0, 0, 9, 4.7, 24], sheds: true }] },
+  'S the storehouse as built: 1.9 / 1.5 / 1.5 m, 0.35 m a step, highest at the wall': { top: 5.5, over: [0, 0, 4.9, 12], step: 0.5, pieces: [{ b: [0, 0, 0, 1.9, 5.5, 24], sheds: true }, { b: [1.9, 0, 0, 3.4, 5.15, 24], sheds: true }, { b: [3.4, 0, 0, 4.9, 4.8, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16, 34] }] },
+  "D the corner of a railing on a deck": { top: 6.1, over: [-0.3, -0.3, 3, 3], step: 0.25, pieces: [{ b: [0, 0, 0, 12, 4.8, 12] }, { b: [0, 4.8, 0, 12, 6.1, 0.3], sheds: true }, { b: [0, 4.8, 0.3, 0.3, 6.1, 12], sheds: true }] },
+  "I the pagoda's lowest eave, 2.0 m of overhang": { top: 4.765, over: [0, 0, 16.52, 13.6], step: 0.75, pieces: [{ b: [2.34, 0, 1.95, 14.18, 4.27, 11.65] }, { b: [0, 4.272, 0, 16.52, 4.765, 13.6], sheds: true }, { b: [2, 4.765, 2, 14.52, 9.39, 11.6] }, { b: [0.74, 9.39, 0.61, 15.78, 9.885, 12.99], sheds: true }] },
+  'M one roof 3.2 m wide, free': { top: 5.5, over: [0, 0, 3.2, 24], step: 0.8, pieces: [{ b: [0, 0, 0, 3.2, 5.5, 24], sheds: true }] },
+  'N one roof 1.9 m wide against a wall': { top: 5.5, over: [0, 0, 1.9, 24], step: 0.475, pieces: [{ b: [0, 0, 0, 1.9, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
   'R the control: one level roof 9 m wide against a wall': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [0, 0, 0, 9, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
 };
 describe('a shedding top beside something higher', () => {
@@ -177,11 +191,12 @@ describe('a shedding top beside something higher', () => {
       const mk = (p: Piece, i: number): Solid => ({ id: -9000 - i, box: box3(X + p.b[0], Y + p.b[1], Z + p.b[2], X + p.b[3], Y + p.b[4], Z + p.b[5]), material: 'stone', tag: 'test', ...(p.sheds ? { slideTop: true } : {}) });
       const floor: Piece = { b: [-60, -2, -60, 80, 0, 90] };
       const L: Level = { ...base, solids: [...base.solids, ...[floor, ...c.pieces].map(mk)] };
-      STUB.top = Y + c.top;
-      const h = holds(L), ph = new PhysicsWorld(L);
+      STUB.top = Math.min(...c.pieces.filter((q) => q.sheds).map((q) => Y + q.b[4])) + 0.2; // (a try is over once he stands under the LOWEST shedding top)
+      const sheds = L.solids.filter((q) => q.id <= -9000 && q.slideTop);
+      const h = holds(L, sheds), ph = new PhysicsWorld(L);
       let starts = 0;
       for (let x = c.over[0]; x <= c.over[2] + 1e-6; x += c.step) for (let z = c.over[1]; z <= c.over[3] + 1e-6; z += c.step) {
-        const at = { x: X + x, y: Y + c.top + 1.2, z: Z + z };
+        const at = { x: X + x, y: Y + c.top + 2.5, z: Z + z };
         if (!ph.isFree({ min: { x: at.x - 0.35, y: at.y, z: at.z - 0.35 }, max: { x: at.x + 0.35, y: at.y + 1.75, z: at.z + 0.35 } })) continue;
         starts++;
         h.go(at, null, false);
@@ -189,5 +204,6 @@ describe('a shedding top beside something higher', () => {
       }
       console.log(`ROOF ${name}: ${starts} starts, ${tell(h.sum)}${h.sum.faults.length ? `; ${h.sum.faults.slice(0, 6).join(' | ')}` : ''}`);
       expect(starts).toBeGreaterThan(20);
+      expect(h.sum.touched, 'he really touches a shedding top').toBeGreaterThan(200);
     }, T);
 });
