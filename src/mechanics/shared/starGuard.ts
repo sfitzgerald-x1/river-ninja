@@ -3,6 +3,9 @@
 //  1. `readonly starGuard = makeStarGuard('<class>')` on the actor. A class without it is step for step as before. Bosses never take it.
 //  2. `starBusy(ctx)`: true from the first step of his own warning to the end of that attack's recovery, and while staggered, down, getting
 //     up, launched or airborne. NOT in a star's own flinch, or in a mere cooldown. (The 0.5 s after a cut of the sword are added here.)
+//     Nor in a stagger or a fall that a star caused, where no further star lands: answer 'star'. Nor in the rise a star woke him into, where
+//     one more does: answer 'rise'. The rest only spark on him, he does not move, until he is free and evades; the count is kept here. A hit
+//     that is not the player's star ends such a state (from then on the answer is true, or false).
 //  3. `evadeStar(ctx, star)`: `star.landed` = one has just struck him: remember it, begin to move within STAR.react s once the flinch is over,
 //     return null. Otherwise he evades NOW: turn to `star.from` as after a hit (`notice`), start the move, return its kind and its length in s
 //     (STAR.evade at most). `star.near`: answer in place, do not leave the sword's reach. WHERE THE MOVE MAY NOT GO: over a battle's edge or out of
@@ -46,17 +49,20 @@ export interface StarGuard {
   until: number;
   /** When the player's sword last hit him. */
   swordAt: number;
+  /** In the rise a star woke him into: the one more star that may land has landed. */
+  extra: boolean;
   /** Stars evaded so far. Never set back: the drawing restarts whenever it changes. */
   n: number;
   /** The last evasion, a new object for each evaded star; null once a hit or a reset has ended it. */
   last: { n: number; kind: StarKind; fromYaw: number; at: number; time: number } | null;
 }
 
-export const makeStarGuard = (cls: string): StarGuard => ({ cls, until: -Infinity, swordAt: -Infinity, n: 0, last: null });
+export const makeStarGuard = (cls: string): StarGuard => ({ cls, until: -Infinity, swordAt: -Infinity, extra: false, n: 0, last: null });
 
 export function clearStarGuard(g: StarGuard): void {
   g.until = -Infinity;
   g.swordAt = -Infinity;
+  g.extra = false;
   g.last = null;
 }
 
@@ -91,11 +97,26 @@ function starThrow(ctx: SimContext, him: Actor, hit: MechanicsHitInfo, landed: b
   return { from, fromYaw, near: dist3(from, boxCenter(him.bounds())) <= STAR.near, landed, hit };
 }
 
-/** deliverHit asks before the hit is given: is this a star he evades? If so he is already evading it, and the hit must not reach him. */
+/** deliverHit asks before the hit is given: is this a star he evades? If so he is already evading it, and the hit must not reach him. (Or one
+ *  too many in a state a star caused: it only sparks.) */
 export function evadesStar(ctx: SimContext, him: Ruled, hit: MechanicsHitInfo): boolean {
   const g = him.starGuard;
-  if (!isHisStar(ctx, hit) || !him.alive() || !onStarGuard(g, ctx.time)) return false;
-  if (ctx.time - g.swordAt <= STAR.afterSword + EPS || him.starBusy(ctx)) return false;
+  if (!isHisStar(ctx, hit) || !him.alive()) return false;
+  if (!onStarGuard(g, ctx.time)) {
+    g.extra = false; // (the first star, it lands: if he rises from it, one more may)
+    return false;
+  }
+  if (ctx.time - g.swordAt <= STAR.afterSword + EPS) return false;
+  const busy = him.starBusy(ctx);
+  if (busy === 'star' || (busy === 'rise' && g.extra)) {
+    g.until = ctx.time + STAR.guard;
+    return true; // (it only sparks: he is in no state to move, and `n` counts evasions)
+  }
+  if (busy) {
+    g.extra = busy === 'rise'; // (this one lands; in a state of his own making, or the sword's, every one does)
+    return false;
+  }
+  g.extra = false;
   const star = starThrow(ctx, him, hit, false);
   const how: StarEvasion = him.evadeStar(ctx, star) ?? { kind: 'guard', time: STAR.evade };
   g.until = ctx.time + STAR.guard;

@@ -14,11 +14,11 @@ import { STAR } from './tuning';
 /** An enemy that has taken the rule: it writes down what it is asked and told. */
 class Ruled extends TrainingDummy {
   readonly starGuard = makeStarGuard('dummy');
-  busy = false;
+  busy: boolean | 'star' | 'rise' = false;
   time = 0.35;
   readonly evaded: StarThrow[] = [];
   readonly struck: StarThrow[] = [];
-  starBusy(): boolean {
+  starBusy(): boolean | 'star' | 'rise' {
     return this.busy;
   }
   evadeStar(_ctx: SimContext, star: StarThrow): StarEvasion | null {
@@ -96,6 +96,48 @@ describe('a class that has taken the rule', () => {
     s.foe.busy = false;
     s.wait(STAR.guard - 0.1); // (3.9 s after the first, 2.9 s after the second)
     expect(s.give('shuriken').applied).toBe(false);
+  });
+
+  it("in a stagger or a fall a star caused no further star lands, in the rise a star woke him into one more does; the rest only spark, until he is free and evades (the lead, bfa3ad3d)", () => {
+    for (const [state, more] of [['star', 0], ['rise', 1]] as const) {
+      const s = ruled();
+      for (let round = 0; round < 2; round++) {
+        // (the first star knocks him off his feet, or wakes him; twice over: the count begins anew with each such state)
+        expect(s.give('shuriken').applied, `${state}: the first`).toBe(true);
+        s.foe.busy = state;
+        for (let i = 0; i < more; i++) {
+          s.wait(0.1);
+          expect(s.give('shuriken').applied, `${state}: one more`).toBe(true);
+        }
+        const hp = s.foe.hp(), n = s.foe.starGuard.n, asked = s.foe.evaded.length, sparks = s.count('deflect');
+        for (let i = 0; i < 5; i++) {
+          s.wait(0.3);
+          expect(s.give('shuriken').applied, `${state}: no further`).toBe(false);
+        }
+        expect([s.foe.hp(), s.foe.starGuard.n, s.foe.evaded.length, s.count('deflect')], 'unhurt, not moved, not counted, a spark each').toEqual([hp, n, asked, sparks + 5]);
+        expect(starEvadeView(s.foe.starGuard, s.sim.time)).toBeUndefined();
+        s.foe.busy = false;
+        s.wait(0.2);
+        expect(s.give('shuriken').applied, 'free: he evades').toBe(false);
+        expect(s.foe.starGuard.n).toBe(n + 1);
+        s.wait(STAR.guard + 0.1);
+      }
+    }
+  });
+
+  it('his own attack stays open to every star; a star that staggers him out of it is the last; a cut opens him again', () => {
+    const s = ruled();
+    s.give('shuriken');
+    s.foe.busy = true;
+    for (let i = 0; i < 4; i++) {
+      s.wait(0.3);
+      expect(s.give('shuriken').applied).toBe(true);
+    }
+    s.foe.busy = 'star'; // (the fourth was a heavy one, from Phase)
+    for (let i = 0; i < 3; i++) expect(s.give('shuriken').applied, 'three plain ones at once').toBe(false);
+    expect(s.give('swipe').applied, 'the next cut lands').toBe(true);
+    s.wait(0.2);
+    expect(s.give('shuriken').applied, 'and opens him').toBe(true);
   });
 
   it('for 0.5 s after a hit of the sword a star lands; after that it is evaded. A bolt of Ink Fire is no cut', () => {
