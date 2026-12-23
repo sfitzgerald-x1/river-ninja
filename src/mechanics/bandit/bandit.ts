@@ -396,7 +396,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   protected wish = { x: 0, z: 0 };
   protected jumpWish = false;
   /** COMING DOWN: the deepest drop this step's own walk may take (moveTo sets it; every update starts at maxDrop). */
-  private dropLimit: number = BANDIT_AI.maxDrop;
+  protected dropLimit: number = BANDIT_AI.maxDrop;
   /** It last stood on a solid's top (a block, a deck), not on terrain. */
   private onSolid = false;
   /** The height its feet last STOOD at: how far below it he is never counts its own jump. */
@@ -404,7 +404,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** s it has stood above him without a break; on a ledge (trackLedge). */
   private ledgeT = 0;
   private ledged = false;
-  private pushing = false;
+  protected pushing = false;
   /** …by a blow that may carry it over the rim of a roof marked for it (Solid.throwOff), and the solid it last stood on. */
   private hurled = false;
   private stoodOn: Solid | null = null;
@@ -521,7 +521,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Edge-follow state (B2): the goal it is for, the committed side, time without progress, side flips. */
   private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
   /** LETS GO (EnemySpawn.letGo): the distances; null: he never does, and nothing below is ever touched. */
-  private readonly letGo: { readonly post: number; readonly gap: number } | null;
+  protected readonly letGo: { readonly post: number; readonly gap: number } | null;
   /** He has let go and is on his way to his post ('searching' to everybody else): ended by whatever changes his awareness. */
   private goingHome = false;
   /** CUT OFF: where he found no way home. Until he is home he is never unaware (nor whole): he searches, tries the way again, and searches; and on his
@@ -2031,7 +2031,7 @@ export class BanditActor implements EnemyActor, HoldMember {
    * On its feet in WATER it is as slow as the player (water.ts); growth in the water: the lower of the two, as for him.
    * (Only one with a border: bordered.)
    */
-  private pace(ctx: SimContext, speed: number): number {
+  protected pace(ctx: SimContext, speed: number): number {
     const k = this.variance.speed;
     const wade = this.grounded && this.bordered() ? wadeSpeed(ctx.physics, this.pos) : 1;
     if (wade < 1) return Math.min(this.dryPace(ctx, speed), speed * k * wade);
