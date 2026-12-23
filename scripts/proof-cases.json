@@ -1,200 +1,99 @@
 {
-  "default": {
-    "src/world/journey/palace/fullWalk.test.ts": {
-      "exact": true,
-      "required": [
-        "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
-        "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 48 enemies, and every gate is still shut 2 s after the start",
-        "the palace, from the gate box to inside the Shogun’s doors > the first gate alone: he clears the gate box, the portcullis lifts, and he walks into the drill yard",
-        "the palace, from the gate box to inside the Shogun’s doors > G-D (the drill yard): the first squad's last member dies while he stands at the gate, and he waits there",
-        "the palace, from the gate box to inside the Shogun’s doors > G5, the drawbridge (the garden): the first squad's last member dies while he stands at the gate, and he waits there",
-        "the palace, from the gate box to inside the Shogun’s doors > the Shogun's doors (the forecourt): the first squad's last member dies while he stands at the gate, and he waits there",
-        "the palace, from the gate box to inside the Shogun’s doors > every opening the palace map gives these three courts has a place in the list",
-        "the palace, from the gate box to inside the Shogun’s doors > a side way out, the postern's threshold: he is not held there, and walking back into the court raises the whites with their full warning",
-        "the palace, from the gate box to inside the Shogun’s doors > a side way out, the terrace face's top: he is not held there, and walking back into the court raises the whites with their full warning",
-        "the palace, from the gate box to inside the Shogun’s doors > a side way out, the gorge stair's foot: he is not held there, and walking back into the court raises the whites with their full warning",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on the sanmon's passage",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, west",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's rubble ramp",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's stair at x 6",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, east",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's stair at x 50",
-        "the palace, from the gate box to inside the Shogun’s doors > KNOWN GAP, only once he comes down: the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's walk",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's rubble ramp",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's stair at x 52",
-        "the palace, from the gate box to inside the Shogun’s doors > KNOWN GAP, only once he comes down: the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's walk at its door",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on G-D's approach",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on G3's passage",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk, east",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's east flight",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's west flight",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk at its door",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the drawbridge approach",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's floor",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's north flight",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the west gap",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on S4's top landing",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the east doorway",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the doors' approach",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-west corner",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-east corner",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the lee of the bell",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the lee of the west screen",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on just inside the east doorway",
-        "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the farthest place, the south-east plinth",
-        "the palace, from the gate box to inside the Shogun’s doors > the whole walk: each gate holds, lifts when its squads fall, second waves rise in turn, and a hurt player is healed at his doors",
-        "the palace, from the gate box to inside the Shogun’s doors > no trap: he dies before each gate past a shrine, resumes at that shrine with everyone he killed since alive again, and still finishes",
-        "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at SANMON (the save's kills and lifted gates) opens the way to the next gate and through it",
-        "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at GARDEN GATE (the save's kills and lifted gates) opens the way to the next gate and through it",
-        "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at TERRACE (the save's kills and lifted gates) opens the way to the next gate and through it",
-        "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at FORECOURT (the save's kills and lifted gates) opens the way to the next gate and through it",
-        "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the drill yard (502): nothing he does wakes, moves or hits them before they rise",
-        "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the garden (507): nothing he does wakes, moves or hits them before they rise",
-        "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the upper ward (517): nothing he does wakes, moves or hits them before they rise",
-        "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the front route, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the east route, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the west route, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the w1Door route, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > …and that check bites: without the wall across the east ward’s strip, the east route reaches the garden",
-        "the palace, from the gate box to inside the Shogun’s doors > the drill yard’s whites withdraw while he stands where they can’t reach him, come back as he comes down, and hold their gate all the while",
-        "the palace, from the gate box to inside the Shogun’s doors > the whites on W1 with him hold their gate",
-        "the palace, from the gate box to inside the Shogun’s doors > the whites down in the moat with him hold their gate",
-        "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: from its floor, its flights and its middle landing nothing but the stair puts him on the top landing, and without the wall it does",
-        "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: its waiting heavy is in sight from where its two reds are fought",
-        "the palace, from the gate box to inside the Shogun’s doors > the last stair’s squad forgets him within 15 s of his leaving over the stair, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x -11.5, as the second red dies: the whites rise and stay out",
-        "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x 17, as the second red dies: the whites rise and stay out",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at SANMON, standing 10 s and wandering 3 m round it, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at GARDEN GATE, standing 10 s and wandering 3 m round it, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at TERRACE, standing 10 s and wandering 3 m round it, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at FORECOURT, standing 10 s and wandering 3 m round it, 20 of 20",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a death",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a page reload",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a death",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a page reload",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a death",
-        "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a page reload",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-SANMON (the gate box) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-SANMON (the gate box) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-D (the drill yard) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-D (the drill yard) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G3 (the Arrow Walk) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G3 (the Arrow Walk) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G5, the drawbridge (the garden) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G5, the drawbridge (the garden) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-H, the barricade (the hall) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-H, the barricade (the hall) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G6 (the alleys) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G6 (the alleys) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep the Shogun's doors (the forecourt) shut",
-        "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep the Shogun's doors (the forecourt) shut"
-      ],
-      "skipped": [
-        "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred — PALACE_GATE_SEARCH=1 runs the search",
-        "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred — PALACE_GATE_SEARCH=1 runs the search",
-        "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred — PALACE_GATE_SEARCH=1 runs the search",
-        "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred — PALACE_GATE_SEARCH=1 runs the search",
-        "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred — PALACE_GATE_SEARCH=1 runs the search",
-        "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred — PALACE_GATE_SEARCH=1 runs the search",
-        "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred — PALACE_GATE_SEARCH=1 runs the search"
-      ]
-    },
-    "src/world/journey/palace/shogunFight.test.ts": {
-      "exact": true,
-      "required": [
-        "the Shogun on the palace level > from the basin to his fall: the doors shut behind the player, nobody joins, he breaks at 374 and falls at 420, the doors open",
-        "the Shogun on the palace level > from the basin to the player’s death: the doors open, the Shogun goes home whole, nobody joins",
-        "the Shogun on the palace level > wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again, and only then do his doors heal",
-        "the Shogun on the palace level > from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep, no red off its ground",
-        "the Shogun on the palace level > the risen heavy of the last stair leaves the forecourt’s five to their fight, unless it is within 14 m of his post; never more than five at once"
-      ],
-      "skipped": [
-        "the Shogun on the palace level > decent, no powers: 20 fights at 7 hearts",
-        "the Shogun on the palace level > decent, all three powers: 20 fights at 7 hearts",
-        "the Shogun on the palace level > skilled, no powers: 20 fights at 7 hearts",
-        "the Shogun on the palace level > skilled, all three powers: 20 fights at 7 hearts"
-      ]
-    }
-  },
-  "longSearch": {
+  "required": {
     "src/world/journey/palace/fullWalk.test.ts": [
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred: jumps, climbs, wall runs and Phase included",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred: jumps, climbs, wall runs and Phase included",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred: jumps, climbs, wall runs and Phase included",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred: jumps, climbs, wall runs and Phase included",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred: jumps, climbs, wall runs and Phase included"
-    ]
-  },
-  "nightlyDiagnostics": [
-    "src/world/journey/palace/shogunFight.test.ts"
-  ],
-  "sentinels": {
-    "movement": {
-      "src/mechanics/player/doorline.battery.test.ts": {
-        "required": [
-          "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress lip — stand [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
-          "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress W wall: a hang, then the narrow ledge on the line [A: sealed within 4.0 s, no loop back]"
-        ]
-      },
-      "src/poc/world/sealJumps.test.ts": {
-        "required": [
-          "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 0 (49.40, 134.00), jitter 7: lands neither on the line nor beyond it",
-          "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 1 (49.40, 134.60), jitter 7: lands neither on the line nor beyond it"
-        ]
-      },
-      "src/world/ascent/arena4.test.ts": {
-        "required": [
-          "arena 4: containment, doors shut > the REAL player, whole kit + Phase (two air steps): 30 tries at each wall stretch and the shut doors — never outside the hall",
-          "arena 4: containment, doors shut > the tries can fail: with the doors OPEN, runs at the doorway leave the hall"
-        ]
-      },
-      "src/world/journey/palace/gatePress.test.ts": {
-        "required": [
-          "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
-          "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
-        ]
-      },
-      "src/mechanics/player/longJumpAudit.test.ts": {
-        "required": [
-          "the long-jump audit (journey seed 1 unless named) > (A) his hall with the door shut: nothing gets onto the roof or out, with or without Phase",
-          "the long-jump audit (journey seed 1 unless named) > (B) his sealed court (gate shut, wards up): nothing onto the gatehouse or out"
-        ]
-      },
-      "src/world/ascent/reachTable.test.ts": {
-        "required": [
-          "the reach table > WITHOUT Phase the closure reach is exactly the old one (legs 1–3 cannot move): the fixture never exceeds the shared table × the slack",
-          "the reach table > WITH Phase the closure reach is at least the shared Phase row and the fixture, × the slack where the shared row governs",
-          "the reach table > UNDER A ROOF HE CROUCHES (Sol's re-reads of #451): the real player sneaks under a roof 1.65 m over the ground on a flat floor, crouched; the closure has that floor and reaches it, and not past a wall to the roof or under a roof too low to crouch under"
-        ]
-      },
-      "src/poc/world/kingSeal.movement.test.ts": {
-        "required": [
-          "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
-        ]
-      }
-    },
-    "world-geometry": {
-      "src/world/ascent/arenaRecords.test.ts": {
-        "required": [
-          "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it"
-        ]
-      },
-      "src/world/journey/bossExits.test.ts": {
-        "required": [
-          "the bosses' exits > seed 1: one after each mini-boss, sound, in route order; no other checkpoint, solid or enemy moves"
-        ]
-      },
-      "src/world/journey/palace/gates.test.ts": {
-        "required": [
-          "the barred gates (I-2) > (1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side",
-          "the barred gates (I-2) > (2) no trap: every approach, every shrine and every place he can stand leads to a court still to clear, crossing no bar"
-        ]
-      }
-    }
-  },
-  "deciding": {
+      "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
+      "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 48 enemies, and every gate is still shut 2 s after the start",
+      "the palace, from the gate box to inside the Shogun’s doors > the first gate alone: he clears the gate box, the portcullis lifts, and he walks into the drill yard",
+      "the palace, from the gate box to inside the Shogun’s doors > G-D (the drill yard): the first squad's last member dies while he stands at the gate, and he waits there",
+      "the palace, from the gate box to inside the Shogun’s doors > G5, the drawbridge (the garden): the first squad's last member dies while he stands at the gate, and he waits there",
+      "the palace, from the gate box to inside the Shogun’s doors > the Shogun's doors (the forecourt): the first squad's last member dies while he stands at the gate, and he waits there",
+      "the palace, from the gate box to inside the Shogun’s doors > every opening the palace map gives these three courts has a place in the list",
+      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the postern's threshold: he is not held there, and walking back into the court raises the whites with their full warning",
+      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the terrace face's top: he is not held there, and walking back into the court raises the whites with their full warning",
+      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the gorge stair's foot: he is not held there, and walking back into the court raises the whites with their full warning",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on the sanmon's passage",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, west",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's rubble ramp",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's stair at x 6",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, east",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's stair at x 50",
+      "the palace, from the gate box to inside the Shogun’s doors > KNOWN GAP, only once he comes down: the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's walk",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's rubble ramp",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's stair at x 52",
+      "the palace, from the gate box to inside the Shogun’s doors > KNOWN GAP, only once he comes down: the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's walk at its door",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on G-D's approach",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on G3's passage",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk, east",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's east flight",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's west flight",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk at its door",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the drawbridge approach",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's floor",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's north flight",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the west gap",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on S4's top landing",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the east doorway",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the doors' approach",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-west corner",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-east corner",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the lee of the bell",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the lee of the west screen",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on just inside the east doorway",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the farthest place, the south-east plinth",
+      "the palace, from the gate box to inside the Shogun’s doors > the whole walk: each gate holds, lifts when its squads fall, second waves rise in turn, and a hurt player is healed at his doors",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: he dies before each gate past a shrine, resumes at that shrine with everyone he killed since alive again, and still finishes",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at SANMON (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at GARDEN GATE (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at TERRACE (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at FORECOURT (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the drill yard (502): nothing he does wakes, moves or hits them before they rise",
+      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the garden (507): nothing he does wakes, moves or hits them before they rise",
+      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the upper ward (517): nothing he does wakes, moves or hits them before they rise",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the front route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the east route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the west route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the w1Door route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > …and that check bites: without the wall across the east ward’s strip, the east route reaches the garden",
+      "the palace, from the gate box to inside the Shogun’s doors > the drill yard’s whites withdraw while he stands where they can’t reach him, come back as he comes down, and hold their gate all the while",
+      "the palace, from the gate box to inside the Shogun’s doors > the whites on W1 with him hold their gate",
+      "the palace, from the gate box to inside the Shogun’s doors > the whites down in the moat with him hold their gate",
+      "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: from its floor, its flights and its middle landing nothing but the stair puts him on the top landing, and without the wall it does",
+      "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: its waiting heavy is in sight from where its two reds are fought",
+      "the palace, from the gate box to inside the Shogun’s doors > the last stair’s squad forgets him within 15 s of his leaving over the stair, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x -11.5, as the second red dies: the whites rise and stay out",
+      "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x 17, as the second red dies: the whites rise and stay out",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at SANMON, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at GARDEN GATE, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at TERRACE, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at FORECOURT, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a death",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a page reload",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a death",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a page reload",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a death",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a page reload",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-SANMON (the gate box) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-SANMON (the gate box) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-D (the drill yard) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-D (the drill yard) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G3 (the Arrow Walk) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G3 (the Arrow Walk) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G5, the drawbridge (the garden) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G5, the drawbridge (the garden) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-H, the barricade (the hall) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-H, the barricade (the hall) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G6 (the alleys) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G6 (the alleys) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep the Shogun's doors (the forecourt) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep the Shogun's doors (the forecourt) shut"
+    ],
+    "src/world/journey/palace/shogunFight.test.ts": [
+      "the Shogun on the palace level > from the basin to his fall: the doors shut behind the player, nobody joins, he breaks at 374 and falls at 420, the doors open",
+      "the Shogun on the palace level > from the basin to the player’s death: the doors open, the Shogun goes home whole, nobody joins",
+      "the Shogun on the palace level > wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again, and only then do his doors heal",
+      "the Shogun on the palace level > from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep, no red off its ground",
+      "the Shogun on the palace level > the risen heavy of the last stair leaves the forecourt’s five to their fight, unless it is within 14 m of his post; never more than five at once"
+    ],
     "src/core/barredGates.shuts.test.ts": [
       "a gate that shuts behind him > starts open; the way out starts shut; it shuts once he is well inside, with a swing that is not solid",
       "a gate that shuts behind him > never with him outside, or dead: running back out as it swings opens it, and so does dying",
@@ -675,5 +574,100 @@
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 15",
       "the ways on foot between the palace’s courts, searched once at the load > with every bar down no court is open to another; with all lifted each is joined to the next; and how long the search takes"
     ]
+  },
+  "optional": {
+    "src/world/journey/palace/fullWalk.test.ts": {
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders."
+    },
+    "src/world/journey/palace/shogunFight.test.ts": {
+      "the Shogun on the palace level > decent, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
+      "the Shogun on the palace level > decent, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
+      "the Shogun on the palace level > skilled, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
+      "the Shogun on the palace level > skilled, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests."
+    }
+  },
+  "longSearch": {
+    "src/world/journey/palace/fullWalk.test.ts": [
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred: jumps, climbs, wall runs and Phase included"
+    ]
+  },
+  "nightlyDiagnostics": [
+    "src/world/journey/palace/shogunFight.test.ts"
+  ],
+  "sentinels": {
+    "movement": {
+      "src/mechanics/player/doorline.battery.test.ts": {
+        "required": [
+          "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress lip — stand [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+          "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress W wall: a hang, then the narrow ledge on the line [A: sealed within 4.0 s, no loop back]"
+        ]
+      },
+      "src/poc/world/sealJumps.test.ts": {
+        "required": [
+          "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 0 (49.40, 134.00), jitter 7: lands neither on the line nor beyond it",
+          "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 1 (49.40, 134.60), jitter 7: lands neither on the line nor beyond it"
+        ]
+      },
+      "src/world/ascent/arena4.test.ts": {
+        "required": [
+          "arena 4: containment, doors shut > the REAL player, whole kit + Phase (two air steps): 30 tries at each wall stretch and the shut doors — never outside the hall",
+          "arena 4: containment, doors shut > the tries can fail: with the doors OPEN, runs at the doorway leave the hall"
+        ]
+      },
+      "src/world/journey/palace/gatePress.test.ts": {
+        "required": [
+          "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
+          "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
+        ]
+      },
+      "src/mechanics/player/longJumpAudit.test.ts": {
+        "required": [
+          "the long-jump audit (journey seed 1 unless named) > (A) his hall with the door shut: nothing gets onto the roof or out, with or without Phase",
+          "the long-jump audit (journey seed 1 unless named) > (B) his sealed court (gate shut, wards up): nothing onto the gatehouse or out"
+        ]
+      },
+      "src/world/ascent/reachTable.test.ts": {
+        "required": [
+          "the reach table > WITHOUT Phase the closure reach is exactly the old one (legs 1–3 cannot move): the fixture never exceeds the shared table × the slack",
+          "the reach table > WITH Phase the closure reach is at least the shared Phase row and the fixture, × the slack where the shared row governs",
+          "the reach table > UNDER A ROOF HE CROUCHES (Sol's re-reads of #451): the real player sneaks under a roof 1.65 m over the ground on a flat floor, crouched; the closure has that floor and reaches it, and not past a wall to the roof or under a roof too low to crouch under"
+        ]
+      },
+      "src/poc/world/kingSeal.movement.test.ts": {
+        "required": [
+          "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
+        ]
+      }
+    },
+    "world-geometry": {
+      "src/world/ascent/arenaRecords.test.ts": {
+        "required": [
+          "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it"
+        ]
+      },
+      "src/world/journey/bossExits.test.ts": {
+        "required": [
+          "the bosses' exits > seed 1: one after each mini-boss, sound, in route order; no other checkpoint, solid or enemy moves"
+        ]
+      },
+      "src/world/journey/palace/gates.test.ts": {
+        "required": [
+          "the barred gates (I-2) > (1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side",
+          "the barred gates (I-2) > (2) no trap: every approach, every shrine and every place he can stand leads to a court still to clear, crossing no bar"
+        ]
+      }
+    }
   }
 }

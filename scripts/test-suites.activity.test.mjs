@@ -1,7 +1,7 @@
 // Integration test for the slow runner's exit status, not Vitest's own green summary.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +18,10 @@ const worldReset = 'src/game/worldReset.test.ts';
 const rewindSuite = 'a death takes the world back to the last save point, exactly as a reload does';
 const decidingCase = 'a boss falls in the very step in which he comes back, and a gate’s lift is due in it: it lifts first, as for a reload (Sol)';
 const decidingName = `${rewindSuite} > ${decidingCase}`;
+const newGate = "a keeper's new gate case";
+const newGateName = `${rewindSuite} > ${newGate}`;
 
-function fixture(t, { rewind } = {}) {
+function fixture(t, { rewind, extraGate, optional = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -43,6 +45,7 @@ function fixture(t, { rewind } = {}) {
   if (rewind) put(worldReset, `import { describe, it } from 'vitest';
     describe(${JSON.stringify(rewindSuite)}, () => {
       it('ordinary respawn', () => {});
+      ${extraGate ? `it${extraGate === 'skipped' ? '.skip' : ''}(${JSON.stringify(newGate)}, () => {});` : ''}
       ${rewind === 'missing' ? '' : `it${rewind === 'skipped' ? '.skip' : ''}(${JSON.stringify(decidingCase)}, () => {});`}
     });
   `);
@@ -59,24 +62,28 @@ else process.exit(2);
   }
   const sentinel = 'src/short-proof.test.ts';
   put(sentinel, 'import { describe, it } from "vitest"; describe("fort", () => { it("holds", () => {}); it("unselected", () => { throw Error("this must not run"); }); });');
-  put('scripts/proof-cases.json', JSON.stringify({ default: {}, longSearch: {}, nightlyDiagnostics: [],
-    deciding: rewind ? { [worldReset]: [decidingName] } : {}, sentinels: {
+  put('scripts/proof-cases.json', JSON.stringify({ longSearch: {}, nightlyDiagnostics: [],
+    required: rewind ? { [worldReset]: [`${rewindSuite} > ordinary respawn`, decidingName] } : {}, optional, sentinels: {
     movement: { [sentinel]: { required: ['fort > holds'] } },
     'world-geometry': { [sentinel]: { required: ['fort > wrong gate'] } },
   } }));
   // Exercise an aliased script path on every platform (e.g. macOS's /tmp versus /private/tmp).
   const viaAlias = join(root, 'script-alias');
   symlinkSync(join(root, 'scripts'), viaAlias, 'dir');
-  return (args, measure = '') => {
+  const summaryPath = join(root, 'summary.md');
+  const run = (args, measure = '') => {
+    rmSync(summaryPath, { force: true });
     const { status, stdout, stderr, error } = spawnSync(process.execPath,
       [join(viaAlias, 'test-suites.mjs'), ...args, '--maxWorkers=1'], {
         cwd: root, encoding: 'utf8', timeout: 30_000,
         env: { ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`, MEASURE: measure,
-          GITHUB_STEP_SUMMARY: '', FORCE_COLOR: '0' },
+          GITHUB_STEP_SUMMARY: summaryPath, FORCE_COLOR: '0' },
       });
     assert.ifError(error);
-    return { status, log: stdout + stderr };
+    return { status, log: stdout + stderr, summary: existsSync(summaryPath) ? readFileSync(summaryPath, 'utf8') : '' };
   };
+  run.pin = (command) => spawnSync('bash', ['-c', command], { cwd: root, encoding: 'utf8' });
+  return run;
 }
 
 test('every selected slow file must run a test, not just every shard', (t) => {
@@ -113,6 +120,33 @@ test('a passing respawn cannot hide a missing or skipped same-tick save and gate
     assert.equal(result.status, rewind === 'active' ? 0 : 1, result.log);
     if (rewind !== 'active') assert.ok(result.log.includes(`required case ${rewind}: ${decidingName}`), result.log);
   }
+});
+
+test('a new unlisted skipped gate case fails even when all listed cases pass', (t) => {
+  const result = fixture(t, { rewind: 'active', extraGate: 'skipped' })(['pr']);
+  assert.equal(result.status, 1, result.log);
+  assert.ok(result.log.includes(`unexpected case skipped: ${newGateName}`), result.log);
+  const allowed = fixture(t, { rewind: 'active', extraGate: 'skipped', optional: { [worldReset]: {
+    [newGateName]: 'Runs only in the long simulation.',
+  } } })(['pr']);
+  assert.equal(allowed.status, 0, allowed.log);
+  assert.ok(!allowed.summary.includes(newGate));
+});
+
+test('a new passing gate case is named in the summary and its command pins it', (t) => {
+  const run = fixture(t, { rewind: 'active', extraGate: 'passing' });
+  const result = run(['pr']);
+  assert.equal(result.status, 0, result.log);
+  assert.ok(result.summary.includes(`${worldReset}** — not on the list yet:`), result.summary);
+  const command = result.summary.split('\n').find((line) => line.trimStart().startsWith('node scripts/test-suites.mjs list-case'));
+  assert.ok(command?.includes('new gate case'), result.summary);
+  const pin = run.pin(command.trim());
+  assert.ifError(pin.error);
+  assert.equal(pin.status, 0, pin.stderr);
+  assert.ok(pin.stderr.includes(newGateName), pin.stderr);
+  const pinned = run(['pr']);
+  assert.equal(pinned.status, 0, pinned.log);
+  assert.ok(!pinned.summary.includes('not on the list yet'), pinned.summary);
 });
 
 test('sentinel executes only the exact named case and fails for a different gate case', (t) => {

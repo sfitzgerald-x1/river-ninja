@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { caseProblems, fileCasePolicies } from './mechanic-proofs.mjs';
+import { checkCases, fileCasePolicies, unlistedCaseSummary } from './mechanic-proofs.mjs';
 
 export function writeReport(path, report) {
   mkdirSync(dirname(path), { recursive: true });
@@ -14,7 +14,11 @@ export function writeReport(path, report) {
 export const mechanicOf = (path, roster) => roster.find(({ test }) => test === path)?.mechanic
   ?? path.split('/').slice(1, -1).join('/');
 
-function rawLongFailures(report, roster, longCases) {
+function collectUnlisted(target, entries) {
+  for (const [file, names] of Object.entries(entries ?? {})) (target[file] ??= []).push(...names);
+}
+
+function rawLongFailures(report, roster, longCases, unlisted) {
   const failures = [];
   for (const module of report.testResults) {
     const file = module.name.replace(/^.*?\/src\//, 'src/');
@@ -25,8 +29,9 @@ function rawLongFailures(report, roster, longCases) {
         name: [...(ancestorTitles[0]?.endsWith('.test.ts') ? ancestorTitles.slice(1) : ancestorTitles), title].join(' > '),
         state: status === 'pending' || status === 'todo' ? 'skipped' : status,
       }));
-      const invalid = caseProblems(states, longCases[file]);
-      if (invalid.length) failures.push({ suite: 'journey-long', file, mechanic: mechanicOf(file, roster), cases: invalid, reason: 'unexpected case inventory' });
+      const result = checkCases(states, longCases[file]);
+      if (result.problems.length) failures.push({ suite: 'journey-long', file, mechanic: mechanicOf(file, roster), cases: result.problems, reason: 'unexpected case inventory' });
+      if (result.unlisted.length) collectUnlisted(unlisted, { [file]: result.unlisted });
     }
     if (module.status === 'failed' || cases.length) {
       failures.push({ suite: 'journey-long', file, mechanic: mechanicOf(file, roster), cases, reason: module.message || 'assertion failed' });
@@ -42,6 +47,8 @@ export function summarizeShards({ inputs, shardCount, long, sha, roster, jobResu
   const files = [];
   const failures = [];
   const longFiles = new Map();
+  const unlistedCases = Object.create(null);
+  const unlistedLongCases = Object.create(null);
   for (let shard = 1; shard <= shardCount; shard++) {
     const path = resolve(inputs, `slow-shard-${shard}/slow.json`);
     if (existsSync(path)) {
@@ -49,6 +56,7 @@ export function summarizeShards({ inputs, shardCount, long, sha, roster, jobResu
       if (report.version !== 1 || report.sha !== sha || report.shard !== `${shard}/${shardCount}` || !Array.isArray(report.files)
         || !report.files.length || !Array.isArray(report.failures)) throw new Error(`wrong or incomplete report: ${path}`);
       files.push(...report.files);
+      collectUnlisted(unlistedCases, report.unlistedCases);
       failures.push(...report.failures.map((failure) => ({ suite: 'slow-default', shard, ...failure })));
     } else failures.push({ suite: 'slow-default', shard, reason: 'missing result (setup, cancellation, timeout or runner failure)' });
     if (long) {
@@ -59,7 +67,7 @@ export function summarizeShards({ inputs, shardCount, long, sha, roster, jobResu
           const file = name.replace(/^.*?\/src\//, 'src/');
           longFiles.set(file, (longFiles.get(file) ?? 0) + 1);
         }
-        failures.push(...rawLongFailures(report, roster, longCases).map((failure) => ({ shard, ...failure })));
+        failures.push(...rawLongFailures(report, roster, longCases, unlistedLongCases).map((failure) => ({ shard, ...failure })));
       } else failures.push({ suite: 'journey-long', shard, reason: 'missing result (setup, cancellation, timeout or runner failure)' });
     }
   }
@@ -72,7 +80,12 @@ export function summarizeShards({ inputs, shardCount, long, sha, roster, jobResu
     failures.push({ suite: 'journey-long', file, mechanic: mechanicOf(file, roster), reason: 'the expected file did not report exactly once' });
   }
   if (jobResult !== 'success' && !failures.length) failures.push({ suite: 'workflow', reason: `test jobs: ${jobResult || 'unknown'}` });
-  return { files, failures };
+  for (const [file, names] of Object.entries(unlistedLongCases)) {
+    const baseline = new Set(unlistedCases[file]);
+    unlistedLongCases[file] = names.filter((name) => !baseline.has(name));
+    if (!unlistedLongCases[file].length) delete unlistedLongCases[file];
+  }
+  return { files, failures, unlistedCases, unlistedLongCases };
 }
 
 function main() {
@@ -132,6 +145,7 @@ function main() {
       : [`${results.files.length} roster files reported.`]),
     '', `Changes since last green (${LAST_GREEN || 'unknown'}):`, '',
     ...(changes ? [...changes.commits.map((commit) => `- ${commit}`), `- ${changes.files.length} changed paths in slow-verdict.json`] : ['- Unknown; no verifiable green ancestor.']),
+    '', unlistedCaseSummary(results.unlistedCases ?? {}), unlistedCaseSummary(results.unlistedLongCases ?? {}, { long: true }),
   ].join('\n');
   console.log(summary);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, `${summary}\n`);

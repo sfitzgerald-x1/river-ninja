@@ -83,8 +83,11 @@ slow roster and the long form on four shards, with **270 minutes** per combined 
 - **`nightly` candidates never enter the required PR jobs.** The closing check lists each matching optional test by name as not run. Use *Tests on demand* to run any of them before merging.
 - **Two short sentinel sets run on the PR without waiting for `ready`.** Exact movement and collision files trigger seed-one live containment and reach checks. Any non-test TypeScript file under `src/world/` triggers just the seed-one assembled all-seals and boss-exit cases by directory. A newly added geometry file is covered without a roster edit. Neither short set replaces the full proof when its own mechanic changes.
 
-`scripts/proof-cases.json` names the deciding cases of the required save, boss door, and gate proofs. A named case
-that is missing or skipped fails the check even if an unrelated case passed. Other cases still run normally.
+`scripts/proof-cases.json` names the deciding cases of the required save, boss door, and gate proofs. In these full-file
+runs, a missing listed case or any skip fails the check unless the skip is explicitly optional with a reason in the same
+file's `optional` map. A new passing case is green; the job summary shows it by file as **not on the list yet**, with a
+copyable `node scripts/test-suites.mjs list-case <file> '<full case name>'` command to pin it as required. Short sentinels
+still run only their selected cases.
 
 If all tests in a file are skipped, the log (`NOTHING RAN`) and the run's summary page name it. This fails selected slow
 files on PRs (including `pr-long`), in Nightly's slow roster, and in required fast proofs. Other fast files still warn. The only opt-in exemption is

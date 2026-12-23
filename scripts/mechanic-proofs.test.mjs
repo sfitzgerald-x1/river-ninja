@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { caseProblems, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
 import { summarizeShards, writeReport } from './slow-report.mjs';
 import { loadManifest, makePrPlan } from './test-suites.mjs';
 
@@ -139,16 +139,23 @@ test('the real closing shell names optional omissions but never accepts a cancel
   assert.match(readFileSync(summary, 'utf8'), /selected cases only[\s\S]+gatePress\.test\.ts[\s\S]+not selected in full[\s\S]+fullWalk\.test\.ts/);
 });
 
-test('exact case contracts reject missing, additional, duplicate and wrongly active cases', () => {
-  const contract = { required: ['normal > keeper'], skipped: ['long > search'], exact: true };
+test('full case contracts reject missing, unapproved skips and duplicates, but name new passing cases', () => {
+  const contract = { required: ['normal > keeper'], optional: { 'long > search': 'Extended search' } };
   const active = { name: 'normal > keeper', state: 'passed' };
   const skipped = { name: 'long > search', state: 'skipped' };
-  assert.deepEqual(caseProblems([active, skipped], contract), []);
-  assert.deepEqual(caseProblems([skipped], contract), ['required case missing: normal > keeper']);
-  assert.deepEqual(caseProblems([{ ...active, state: 'skipped' }, skipped], contract), ['required case skipped: normal > keeper']);
-  assert.deepEqual(caseProblems([active, { ...skipped, state: 'passed' }], contract), ['long-only case must be skipped here (passed): long > search']);
-  assert.deepEqual(caseProblems([active, skipped, { name: 'new todo', state: 'skipped' }], contract), ['unexpected case skipped: new todo']);
-  assert.deepEqual(caseProblems([active, skipped, active], contract), ['duplicate case normal > keeper']);
+  const check = (...cases) => checkCases(cases, contract);
+  assert.deepEqual(check(active, skipped).problems, []);
+  assert.deepEqual(check(skipped).problems, ['required case missing: normal > keeper']);
+  assert.deepEqual(check(active).problems, ['optional case missing: long > search']);
+  assert.deepEqual(check({ ...active, state: 'skipped' }, skipped).problems, ['required case skipped: normal > keeper']);
+  assert.deepEqual(check(active, { ...skipped, state: 'passed' }).problems, []);
+  assert.deepEqual(check(active, skipped, { name: 'new todo', state: 'skipped' }).problems, ['unexpected case skipped: new todo']);
+  assert.deepEqual(check(active, skipped, active).problems, ['duplicate case normal > keeper']);
+  assert.deepEqual(check(active, skipped, { name: 'new proof', state: 'passed' }), { problems: [], unlisted: ['new proof'] });
+  const file = 'src/example.test.ts';
+  const invalid = (name, reason) => fileCasePolicies({ required: { [file]: contract.required }, optional: { [file]: { [name]: reason } } });
+  assert.throws(() => invalid('long > search', ''), /each name needs a reason/);
+  assert.throws(() => invalid(active.name, 'Not allowed in both lists'), /cannot be required/);
 });
 
 test('the policy pins the same-tick save regression and the full palace gate controls', () => {
@@ -168,11 +175,11 @@ test('Palace long mode replaces only its seven search placeholders and nightly a
   const baseline = fileCasePolicies(contract);
   const long = fileCasePolicies(contract, { longSearch: true });
   const nightly = fileCasePolicies(contract, { shogunDiagnostics: true });
-  assert.equal(baseline[walk].skipped.length, 7);
-  assert.equal(baseline[shogun].skipped.length, 4);
+  assert.equal(Object.keys(baseline[walk].optional).length, 7);
+  assert.equal(Object.keys(baseline[shogun].optional).length, 4);
   assert.deepEqual(long[walk].required, [...baseline[walk].required, ...contract.longSearch[walk]]);
   assert.deepEqual(long[shogun], baseline[shogun]);
-  assert.deepEqual(nightly[shogun].required, [...baseline[shogun].required, ...baseline[shogun].skipped]);
+  assert.deepEqual(nightly[shogun].required, [...baseline[shogun].required, ...Object.keys(baseline[shogun].optional)]);
   assert.deepEqual(nightly[walk], baseline[walk]);
 });
 
@@ -191,14 +198,22 @@ test('scheduled verdict attributes failures to mechanic and refuses partial/othe
   writeReport(path, { ...run, failures: [] });
   assert.equal(summarizeShards({ ...input, jobResult: 'success' }).failures.length, 0);
   assert.equal(summarizeShards({ ...input, jobResult: 'success', long: true }).failures[0].suite, 'journey-long');
-  const long = { ...input, jobResult: 'success', long: true, longCases: { [file]: { exact: true, required: ['gate > search'] } } };
-  const writeLong = (status) => writeReport(join(dir, 'slow-shard-1', 'long.json'), { success: true, testResults: [{
-    name: `/workspace/${file}`, status: 'passed', assertionResults: [{ ancestorTitles: [file, 'gate'], title: 'search', status }],
+  const long = { ...input, jobResult: 'success', long: true, longCases: { [file]: { required: ['gate > search'] } } };
+  const writeLong = (status, newStatus = 'passed') => writeReport(join(dir, 'slow-shard-1', 'long.json'), { success: true, testResults: [{
+    name: `/workspace/${file}`, status: 'passed', assertionResults: [
+      { ancestorTitles: [file, 'gate'], title: 'search', status },
+      { ancestorTitles: [file, 'gate'], title: 'new long check', status: newStatus },
+    ],
   }] });
   writeLong('passed');
-  assert.deepEqual(summarizeShards(long).failures, []);
+  const green = summarizeShards(long);
+  assert.deepEqual(green.failures, []);
+  assert.deepEqual(green.unlistedLongCases[file], ['gate > new long check']);
+  writeLong('passed', 'pending');
+  assert.deepEqual(summarizeShards(long).failures[0].cases, ['unexpected case skipped: gate > new long check']);
   writeLong('pending');
   assert.deepEqual(summarizeShards(long).failures[0].cases, ['required case skipped: gate > search']);
+  writeLong('pending', 'pending');
   assert.equal(summarizeShards({ ...long, longCases: {} }).failures[0].reason, 'no test ran in a selected long file');
 });
 
@@ -236,8 +251,8 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
   const roster = Array.from({ length: 4 }, (_, i) => `src/gate-${i + 1}.test.ts`);
   mkdirSync(join(dir, 'scripts'));
   writeFileSync(join(dir, 'scripts/slow-tests.tsv'), roster.map((file) => `${file}\t1\t${file}\tpr\tgate`).join('\n'));
-  writeFileSync(join(dir, 'scripts/proof-cases.json'), JSON.stringify({ default: {}, longSearch: {},
-    deciding: { 'src/game/worldReset.test.ts': ['same-tick save and gate lift'] } }));
+  writeFileSync(join(dir, 'scripts/proof-cases.json'), JSON.stringify({ longSearch: {},
+    required: { 'src/game/worldReset.test.ts': ['same-tick save and gate lift'] } }));
   for (const [i, file] of roster.entries()) {
     writeReport(join(dir, `proof-artifacts/slow-shard-${i + 1}/slow.json`), {
       version: 1, sha, shard: `${i + 1}/4`, files: [{ file }], failures: [],

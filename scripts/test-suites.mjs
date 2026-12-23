@@ -9,15 +9,16 @@
 //   node scripts/test-suites.mjs plan-ci                                   prints both slow and sentinel matrices, names optional omissions
 //   node scripts/test-suites.mjs sentinel movement|world-geometry          runs only the named short cases
 //   node scripts/test-suites.mjs guards                                    validates critical watches (also on fast shard 1)
+//   node scripts/test-suites.mjs list-case [--journey-long] <file> '<full case name>'  pins a passing guarded case
 //   execution commands also take --list (no execution) and --maxWorkers=N
 //
 // The pr commands need HEAD to be GitHub's merge commit of the pull request, fetched with its parents (fetch-depth: 2).
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { caseProblems, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, validateRequiredWatches } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, unlistedCaseSummary, validateRequiredWatches } from './mechanic-proofs.mjs';
 import { mechanicOf, writeReport } from './slow-report.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -112,12 +113,18 @@ function checkGuards(manifest) {
   validateRequiredWatches(manifest, Object.keys(requiredWatches));
   const contract = readCases();
   const policies = fileCasePolicies(contract);
+  const caseName = (name) => typeof name === 'string' && name.trim() && !/[\r\n]/.test(name);
   for (const path of new Set([...ALWAYS_ACTIVE, ...Object.values(requiredWatches).flat(), ...Object.keys(policies)])) {
     const names = policies[path]?.required;
-    if (!stat(path)?.isFile() || !Array.isArray(names) || !names.length || names.some((name) => typeof name !== 'string' || !name.trim())
-      || new Set(names).size !== names.length || (Object.hasOwn(contract.default, path) && Object.hasOwn(contract.deciding ?? {}, path))) {
+    if (!stat(path)?.isFile() || !Array.isArray(names) || !names.length || !names.every(caseName) || new Set(names).size !== names.length) {
       throw new Error(`required proof must have a valid named case policy: ${path}`);
     }
+  }
+  const long = fileCasePolicies(contract, { longSearch: true });
+  for (const file of Object.keys(contract.journeyLong ?? {})) {
+    const names = long[file].required;
+    if (!file.startsWith('src/world/journey/') || !names.every(caseName) || new Set(names).size !== names.length
+      || names.some((name) => Object.hasOwn(long[file].optional, name))) throw new Error(`invalid Journey long policy: ${file}`);
   }
   log(`${manifest.filter(({ tier }) => tier !== 'nightly').length} critical proofs have exact watches and the required save/gate floors`);
 }
@@ -257,7 +264,7 @@ function parseShard(text) {
 }
 
 /** Runs exactly these specifications. Sets process.exitCode on any failure, and never back to 0. */
-async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part, manifest }) {
+async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part, manifest, longSearch }) {
   await vitest.standalone(); // initializes the reporters
   const { unhandledErrors } = await vitest.runTestSpecifications(specs);
   const problems = [];
@@ -265,6 +272,7 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
   const overruns = [];
   const files = [];
   const failures = [];
+  const unlistedCases = Object.create(null);
   const failure = (file, reason, cases = []) => {
     problems.push(`${file}: ${reason}`);
     failures.push({ file, mechanic: mechanicOf(file, manifest), reason, cases });
@@ -284,8 +292,9 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
     const state = module.state();
     const cases = [...module.children.allTests()].map((test) => ({ name: test.fullName, state: test.result().state }));
     if (casePolicy?.[path]) {
-      const invalid = caseProblems(cases, casePolicy[path]);
-      if (invalid.length) failure(path, invalid.join('\n'), invalid);
+      const { problems, unlisted } = checkCases(cases, casePolicy[path]);
+      if (problems.length) failure(path, problems.join('\n'), problems);
+      if (unlisted.length) (unlistedCases[path] ??= []).push(...unlisted);
     }
     if (slowTiers && path === GATE_PRESS && (cases.length < 14 || cases.some(({ state }) => state === 'skipped'))) {
       failure(path, 'the full gate proof must run all 12 gate cases, the count and the control');
@@ -320,8 +329,13 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
   }
   if (overruns.length) summarize('Fast files over the 30-second target', 'Shrink these files or move them into the slow roster', overruns);
   reportIdle(idle);
+  const inventory = unlistedCaseSummary(unlistedCases, { long: longSearch });
+  if (inventory) {
+    log(inventory);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${inventory}\n`);
+  }
   if (report) writeReport(report, { version: 1, sha: process.env.GITHUB_SHA || git('rev-parse', 'HEAD').trim(),
-    shard: `${part.index}/${part.count}`, files, failures });
+    shard: `${part.index}/${part.count}`, files, failures, unlistedCases });
   if (problems.length) throw new Error(problems.join('\n'));
 }
 
@@ -335,9 +349,28 @@ async function main() {
       maxWorkers: { type: 'string' },
       list: { type: 'boolean' },
       budget: { type: 'boolean' },
+      'journey-long': { type: 'boolean' },
     },
   });
   const [command, ...only] = positionals;
+  if (command === 'list-case') {
+    const [file, name] = only;
+    if (Object.keys(values).some((key) => key !== 'journey-long') || only.length !== 2 || !name.trim() || /[\r\n]/.test(name)) {
+      throw new Error("expected list-case <file> '<full case name>'");
+    }
+    const contract = readCases();
+    if (!Object.hasOwn(contract.required, file)) throw new Error(`not a guarded proof: ${file}`);
+    const long = values['journey-long'];
+    if (long && !file.startsWith('src/world/journey/')) throw new Error(`not a Journey long proof: ${file}`);
+    if (fileCasePolicies(contract, { longSearch: long })[file].required.includes(name)) return;
+    if (Object.hasOwn(contract.optional?.[file] ?? {}, name)) throw new Error(`already listed as optional: ${name}`);
+    const required = long ? ((contract.journeyLong ??= {})[file] ??= []) : contract.required[file];
+    required.push(name);
+    writeFileSync(resolve(ROOT, PROOF_CASES), `${JSON.stringify(contract, null, 2)}\n`);
+    log(`listed as required in ${file}: ${name}`);
+    return;
+  }
+  if (values['journey-long']) throw new Error('--journey-long is only for list-case');
   const planning = command === 'plan-pr' || command === 'plan-ci';
   const sentinel = command === 'sentinel';
   if (!planning && !sentinel && !['fast', 'slow', 'pr', 'pr-long', 'guards'].includes(command)) {
@@ -433,13 +466,14 @@ async function main() {
     if (absent.length) throw new Error(`vitest didn't discover selected files: ${absent.join(', ')}`);
     if (values.list) console.log(tests.sort(byName).join('\n'));
     else {
-      const casePolicy = sentinelCases ?? fileCasePolicies(contract, {
-        longSearch: !fast && process.env.PALACE_GATE_SEARCH === '1', shogunDiagnostics,
-      });
+      const longSearch = !fast && process.env.PALACE_GATE_SEARCH === '1';
+      const casePolicy = sentinel ? Object.fromEntries(Object.entries(sentinelCases).map(([file, policy]) => [
+        file, { ...policy, filtered: true },
+      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics });
       const picked = tests.flatMap((test) => specs.get(test));
       if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
       await run(vitest, picked, {
-        budget: values.budget, casePolicy, manifest, part,
+        budget: values.budget, casePolicy, manifest, part, longSearch,
         slowTiers: fast || sentinel ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
         report: command === 'slow' ? process.env.RN_SLOW_REPORT : undefined,
       });

@@ -80,41 +80,64 @@ export function validateRequiredWatches(roster, changed) {
   }
 }
 
-// Full-file proofs must pass every deciding case; their unrelated diagnostics may still run or skip.
-// The Palace's exact contracts also check inventory; long variants turn on diagnostics or replace search placeholders.
+// Full-file guards allow new cases to pass, but only a named optional case may be skipped.
+// Long variants promote diagnostics or replace the search placeholders with the actual searches.
 export function fileCasePolicies(contract, { longSearch = false, shogunDiagnostics = false } = {}) {
-  const policies = { ...Object.fromEntries(Object.entries(contract.deciding ?? {}).map(([file, required]) => [
-    file, { required, allowOtherCases: true },
-  ])), ...contract.default };
+  for (const [file, optional] of Object.entries(contract.optional ?? {})) {
+    const names = contract.required[file];
+    if (!Array.isArray(names) || !optional || typeof optional !== 'object' || Array.isArray(optional)
+      || Object.entries(optional).some(([name, reason]) => !name.trim() || names.includes(name)
+        || typeof reason !== 'string' || !reason.trim())) throw new Error(`invalid optional case policy: ${file} (each name needs a reason and cannot be required)`);
+  }
+  const policies = Object.fromEntries(Object.entries(contract.required).map(([file, names]) => [
+    file, { required: names, optional: contract.optional?.[file] ?? {} },
+  ]));
   if (longSearch) for (const [file, searches] of Object.entries(contract.longSearch)) {
-    const baseline = policies[file];
-    policies[file] = { ...baseline, required: [...baseline.required, ...searches], skipped: [] };
+    policies[file] = { required: [...policies[file].required, ...searches], optional: {} };
+  }
+  if (longSearch) for (const [file, names] of Object.entries(contract.journeyLong ?? {})) {
+    policies[file].required = [...policies[file].required, ...names];
   }
   if (shogunDiagnostics) for (const file of contract.nightlyDiagnostics) {
     const baseline = policies[file];
-    policies[file] = { ...baseline, required: [...baseline.required, ...baseline.skipped], skipped: [] };
+    policies[file] = { required: [...baseline.required, ...Object.keys(baseline.optional)], optional: {} };
   }
   return policies;
 }
 
-// Selected = expected to execute to completion, not just collected. In exact mode, declaring a new case (even
-// it.todo) also requires a decision. Compare full names, not counts or substrings, and reject duplicate names.
-export function caseProblems(cases, { required, skipped = [], exact = false, allowOtherCases = false }) {
+// Short sentinels intentionally filter out all other cases. Do not confuse those skips with a skip in a full file.
+export function checkCases(cases, { required, optional = {}, filtered = false }) {
   const actual = new Map();
   const problems = [];
-  const expected = new Set([...required, ...skipped]);
+  const unlisted = [];
   for (const { name, state } of cases) {
-    if (actual.has(name) && (!allowOtherCases || expected.has(name))) problems.push(`duplicate case ${name}`);
+    if (actual.has(name)) problems.push(`duplicate case ${name}`);
     actual.set(name, state);
   }
   for (const name of required) if (actual.get(name) !== 'passed') {
     problems.push(`required case ${actual.get(name) ?? 'missing'}: ${name}`);
   }
-  for (const name of skipped) if (actual.get(name) !== 'skipped') {
-    problems.push(`long-only case must be skipped here (${actual.get(name) ?? 'missing'}): ${name}`);
+  for (const name of Object.keys(optional)) {
+    const state = actual.get(name);
+    if (state !== 'passed' && state !== 'skipped') problems.push(`optional case ${state ?? 'missing'}: ${name}`);
   }
-  for (const [name, state] of actual) if (!allowOtherCases && !expected.has(name) && (exact || state !== 'skipped')) {
-    problems.push(`unexpected case ${state}: ${name}`);
+  const listed = new Set([...required, ...Object.keys(optional)]);
+  for (const [name, state] of actual) if (!listed.has(name)) {
+    if (filtered && state === 'skipped') continue;
+    if (!filtered && state === 'passed') unlisted.push(name);
+    else problems.push(`unexpected case ${state}: ${name}`);
   }
-  return problems;
+  return { problems, unlisted };
+}
+
+export function unlistedCaseSummary(byFile, { long = false } = {}) {
+  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+  const commands = Object.entries(byFile).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .flatMap(([file, cases]) => [
+      '', `**${file}** — not on the list yet:`, '',
+      ...[...new Set(cases)].sort().map((name) =>
+        `    node scripts/test-suites.mjs list-case${long ? ' --journey-long' : ''} -- ${quote(file)} ${quote(name)}`),
+    ]);
+  return commands.length ? [`### Passing guarded cases not on the list yet${long ? ' (Journey long)' : ''}`, '',
+    'To pin a case as required, run its command:', ...commands, ''].join('\n') : '';
 }
