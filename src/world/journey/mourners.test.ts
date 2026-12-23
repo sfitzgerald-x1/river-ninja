@@ -29,7 +29,7 @@ const STONES: readonly (readonly [x: number, z: number, h: number, faces: number
   [102.5, 550.6, 0.72, 44], [102.8, 552.8, 0.64, 50], [102.9, 555.3, 0.78, 61], [104.9, 551.7, 0.68, 39], [105.3, 554.3, 0.75, 48], [107.3, 555.6, 0.62, 44],
   [107.4, 553.0, 0.7, 32], [109.3, 554.4, 0.72, 24], [109.3, 556.9, 0.64, 38], [111.4, 555.1, 0.78, 6], [113.5, 556.5, 0.68, 339], [113.8, 566.5, 0.75, 196],
   [113.8, 568.9, 0.62, 192], [115.7, 567.6, 0.7, 207], [115.8, 560.0, 0.72, 276], [116.1, 557.9, 0.64, 301], [116.2, 565.0, 0.78, 222], [118.0, 559.0, 1.2, 283],
-  [118.0, 561.3, 1.05, 261], [118.3, 563.6, 1.16, 243], [118.3, 565.9, 0.98, 229], [120.2, 562.6, 1.12, 255], [120.4, 560.3, 1.02, 271],
+  [118.0, 561.3, 1.05, 261], [118.3, 563.6, 1.16, 243], [120.2, 562.6, 1.12, 255], [120.4, 560.3, 1.02, 271],
 ];
 /** the ring along the clearing's edge: every one low */
 const EDGE: typeof STONES = [
@@ -202,8 +202,8 @@ for (const seed of SEEDS)
       expect([end(off, 'J19-D9'), end(off, 'J19-D10')]).toEqual([[95, 586], [102, 567]]);
       expect([end(L, 'J19-D9'), end(L, 'J19-D10')]).toEqual([undefined, [106, 578]]);
       const hunt = (l: Level) => l.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
-      // (17 discs and one dead end less: the way in takes the place of the other)
-      expect(hunt(L).clearings!.length - hunt(off).clearings!.length).toBe(16);
+      // (19 discs and one dead end less: the way in takes the place of the other)
+      expect(hunt(L).clearings!.length - hunt(off).clearings!.length).toBe(18);
       expect(hunt(off).clearings!.filter((c) => c.pos.x > 85 && c.pos.z < 590).map((c) => [Math.round(c.pos.x), Math.round(c.pos.z)])).toEqual([[95, 586], [102, 567]]);
       const [h, w] = [new Heightfield(off.terrain), new PhysicsWorld(off)];
       expect(denseDepth({ level: off, physics: w }, { x: 92, y: h.height(92, 571), z: 571 }), 'bamboo over the clearing').toBeGreaterThan(1.5);
@@ -464,7 +464,11 @@ for (const seed of SEEDS)
       expect(r.touched).toBeGreaterThan(r.drops / 2);
     }, T);
 
-    it('8d. no way up: from the ground beside every stone near the rock, no chain of moves brings him to stand or hang on the rock', () => {
+    // (THE ROCK'S FOOT: in its inner corners his feet rest up to 1.59 m over the floor, on the highest ground under his whole width, with no
+    // stone near (`valleyRecess.test.ts`). FOOT is that and 0.2 m; over it the rock goes on sheer. So this is no foothold, unless he gets on
+    // from there: from every high place he reached all the chains are tried once more)
+    it('8d. no way up: from the ground beside every stone near the rock, and again from the highest places reached, he never stands or hangs over the foot of the rock', () => {
+      const FOOT = 1.8;
       const { sim, p, ev } = playerOn(L);
       // (north and south of the hollow x 110 is no longer the clearing: there its last row counts)
       const floor = (z: number) => hf.height(110, Math.max(552, Math.min(574, z)));
@@ -481,6 +485,8 @@ for (const seed of SEEDS)
       const near = L.solids.filter((s) => planDist(s, 112, 562) < 24);
       const bad: string[] = [];
       let [stones, tries, jumps, returned, highest] = [0, 0, 0, 0, -Infinity];
+      /** the high places he came to rest on, one for each 0.4 m */
+      const high = new Map<string, { x: number; y: number; z: number }>();
       sim.events.on('jump', () => void jumps++);
       for (const id of [...R.stones.slice(0, STONES.length), R.headstone]) {
         const [x, z] = mid(solid(id));
@@ -513,11 +519,38 @@ for (const seed of SEEDS)
                 const stays = p.body.grounded || p.body.mode === 'ledgeHang';
                 const up = p.pos.y - floor(p.pos.z);
                 if (stays) highest = Math.max(highest, up);
-                if (stays && up > 1.6) return void bad.push(`${what}: ${p.body.grounded ? 'on his feet' : 'hanging'} at (${p.pos.x.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${up.toFixed(2)} m over the floor`);
+                if (stays && up > 1.2) high.set(`${Math.round(p.pos.x / 0.4)},${Math.round(p.pos.z / 0.4)}`, { ...p.pos });
+                if (stays && up > FOOT) return void bad.push(`${what}: ${p.body.grounded ? 'on his feet' : 'hanging'} at (${p.pos.x.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${up.toFixed(2)} m over the floor`);
                 rest = stays && k > chain[0] + 70 ? rest + 1 : 0;
               }
             });
       }
+      // (once more from up there: on his feet first, then every chain in eight directions)
+      let [again, stood, second] = [0, 0, -Infinity];
+      for (const from of [...high.values()])
+        for (let turn = 0; turn < 8; turn++)
+          for (const [c, chain] of CHAINS.entries()) {
+            const yaw = (turn * Math.PI) / 4;
+            p.respawn({ x: from.x, y: from.y + 0.02, z: from.z }, sim.context(emptyInput(), FIXED_DT));
+            sim.step(emptyInput(), FIXED_DT);
+            again++;
+            if (p.body.grounded && p.pos.y - floor(p.pos.z) > 1) stood++;
+            ev.returned = '';
+            for (let k = 0; k < chain[0] + 150; k++) {
+              chainStep(sim, p, yaw, k, chain);
+              if (ev.returned) { returned++; break; }
+              if (p.pos.x < 100 || (p.pos.x < 110 && (p.pos.z < 546 || p.pos.z > 580))) break;
+              if (!p.body.grounded && p.body.mode !== 'ledgeHang') continue;
+              const up = p.pos.y - floor(p.pos.z);
+              second = Math.max(second, up);
+              if (up <= FOOT) continue;
+              bad.push(`again from (${from.x.toFixed(1)}, ${from.z.toFixed(1)}), ${turn * 45} degrees, chain ${c + 1}: ${p.body.grounded ? 'on his feet' : 'hanging'} at (${p.pos.x.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${up.toFixed(2)} m over the floor`);
+              break;
+            }
+          }
+      console.log(`MOURNERS seed ${seed} no way up, once more: from ${high.size} high places ${again} tries, ${stood} of them on his feet up there first; the highest then ${second.toFixed(2)} m over the floor`);
+      // (at most of them he cannot stand at all, he only came across: set down there he is on the ground at once)
+      if (high.size) expect(stood, 'from some of them he really started on his feet up there').toBeGreaterThan(0);
       console.log(`MOURNERS seed ${seed} no way up: ${stones} stones within 4 m of the rock, ${tries} tries, ${jumps} jumps, ${returned} put back by the game; the highest he stood or hung ${highest.toFixed(2)} m over the floor; ${bad.length} faults`);
       expect(stones).toBeGreaterThan(0);
       expect(jumps).toBeGreaterThan(tries / 2);

@@ -34,8 +34,8 @@ const ATTACK_DISTANCE = HEAVY_AI.closeRange;
 /** the middle he walks back toward, and the end of the way in */
 const MIDDLE: XZ = [98, 563];
 const WAY_IN: XZ = [105.5, 578];
-/** the six tall stones at the back of the hollow */
-const BACK_ROW: readonly XZ[] = [[118.0, 559.0], [118.0, 561.3], [118.3, 563.6], [118.3, 565.9], [120.2, 562.6], [120.4, 560.3]];
+/** the five tall stones at the back of the hollow */
+const BACK_ROW: readonly XZ[] = [[118.0, 559.0], [118.0, 561.3], [118.3, 563.6], [120.2, 562.6], [120.4, 560.3]];
 /** where the player stands for the white ninja: open floor, both sides of the tree, between trunk and well, among the graves, behind the back row */
 const STANDS: readonly XZ[] = [[98, 571], [92, 568], [90, 562.8], [91.5, 557], [98.5, 553], [96.55, 561.7], [100.5, 560], [104, 558], [110.5, 570], [111, 557], [117, 562.5], [120.6, 564.6]];
 /** the hollow's floor, row by row: [z, the farthest x] */
@@ -279,7 +279,7 @@ for (const seed of SEEDS)
       expect([pairs.length, noticed, walked, came], 'pairs, noticed, walked, reached').toEqual([20, 20, 20, 20]);
     }, T);
 
-    it('2. he gets round the back row: to a player crouching behind each of the six tall stones within 4 s of starting to walk', () => {
+    it('2. he gets round the back row: to a player crouching behind each of the five tall stones within 4 s of starting to walk', () => {
       const q = playerOn(L);
       untouched(q);
       const bad: string[] = [];
@@ -504,7 +504,7 @@ for (const seed of SEEDS)
       expect(w.out, 'knocks that threw him off the ground').toBeGreaterThanOrEqual(10);
     }, T);
 
-    it('5. the arrivals of the white ninja: at 12 places, none ends in or on a solid, in the trunk, or where a body does not fit', () => {
+    it('5. the arrivals of the white ninja: at 12 places, none ends in or on a solid, in the trunk, or where a body does not fit; and nowhere is the player rid of him', () => {
       const q = playerOn(L);
       untouched(q);
       const { sim, p } = q;
@@ -529,6 +529,8 @@ for (const seed of SEEDS)
       const bad: string[] = [];
       const short: string[] = [];
       let [arrivals, marks, again, putBack] = [0, 0, 0, 0];
+      /** his strikes at each place, out of a portal and on foot: where no portal fits he comes on foot, and that counts as well */
+      const strikes: string[] = [];
       for (const at of STANDS) {
         const him = `he at ${say(at)}`;
         if (!setDown(q, at)) {
@@ -538,7 +540,7 @@ for (const seed of SEEDS)
         const id = ids++;
         const g = createPhantom({ id, kind: 'ninja', class: 'phantom', pos: feet([post.x, post.z]), yaw: post.yaw, groupId: id }, sim.level, { shuriken: createCombatKit().shuriken }) as PhantomActor;
         sim.add(g);
-        let [n, portal, was] = [0, false, 'none'];
+        let [n, foot, portal, was] = [0, 0, false, 'none'];
         const report = (c: { x: number; y: number; z: number }, standing: boolean, what: string) => {
           const why = wrong(c, standing);
           if (why) bad.push(`${him}, arrival ${n + 1}, ${what} (${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}): ${why}`);
@@ -568,6 +570,7 @@ for (const seed of SEEDS)
             g.notice(ctxOf(sim), { ...p.pos }, 'group');
           }
           // (where the leap ended, and where he stood when his recovery was over; the leap on foot, without a portal, is no arrival)
+          if (!portal && d.seq === 'recover' && was !== 'recover') foot++;
           if (portal && d.seq === 'recover' && was !== 'recover') report(g.pos, false, 'the end of his leap');
           if (portal && d.seq !== 'recover' && was === 'recover') {
             report(last, true, 'where he stood');
@@ -579,11 +582,13 @@ for (const seed of SEEDS)
         }
         unlisten();
         arrivals += n;
+        strikes.push(`${say(at)} ${n} + ${foot}`);
+        if (n + foot < 3) bad.push(`${him}: only ${n + foot} strikes in 90 s, the player is rid of him there (${g.debug().seq}, at ${say([g.pos.x, g.pos.z])})`);
         if (n < 5) short.push(`${n} at ${say(at)} (${g.debug().seq}, at ${say([g.pos.x, g.pos.z])})`);
         const i = sim.actors.indexOf(g);
         if (i >= 0) sim.actors.splice(i, 1);
       }
-      console.log(`MOURNERS FIGHT seed ${seed} the white ninja: ${arrivals} arrivals of ${marks} marks at ${STANDS.length} places, ${bad.length} faults; fewer than five in 90 s: ${short.join(', ') || 'none'}; told again ${again} times, the player put back ${putBack} times`);
+      console.log(`MOURNERS FIGHT seed ${seed} the white ninja: ${arrivals} arrivals of ${marks} marks at ${STANDS.length} places, ${bad.length} faults; strikes out of a portal + on foot: ${strikes.join(', ')}; fewer than five arrivals in 90 s: ${short.join(', ') || 'none'}; told again ${again} times, the player put back ${putBack} times`);
       expect(bad.slice(0, 20)).toEqual([]);
       expect(arrivals).toBeGreaterThanOrEqual(40);
     }, T);

@@ -92,11 +92,10 @@ export const MOURNERS = {
       stone(115.8, 560.0, 0.72, 276),
       stone(116.1, 557.9, 0.64, 301),
       stone(116.2, 565.0, 0.78, 222),
-      // (at the back of the hollow, higher)
+      // (at the back of the hollow, higher. None in its corner by (118, 566): it stood half on the rock's foot, with no room behind it)
       stone(118.0, 559.0, 1.2, 283),
       stone(118.0, 561.3, 1.05, 261),
       stone(118.3, 563.6, 1.16, 243),
-      stone(118.3, 565.9, 0.98, 229),
       stone(120.2, 562.6, 1.12, 255),
       stone(120.4, 560.3, 1.02, 271),
       // THE RING along the clearing's edge, from the hollow behind the tree to the way in; the last six stand in the bamboo's own edge beside
