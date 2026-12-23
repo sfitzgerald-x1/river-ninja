@@ -288,6 +288,19 @@ if (SPOTS) {
   S.stand = function (this: B, phys: B, q: B) { const r = stand.call(this, phys, q); tell('squad.stand', { ...q, y: this.center.y }, r ? `ok, feet ${p3(r)}` : 'refused'); return r; };
   N.spotOnSurface = function (this: B, ctx: B, q: B) { const r = spot.call(this, ctx, q); tell(`${this.id} spotOnSurface`, q, r ? 'ok' : 'refused'); return r; };
 }
+/** PC_BEHIND=1: how many of the places the enemies' code accepts beside the player (a flank point, a squad's slot) have a solid between him and
+ *  the place, 1 m above the floor all the way: a wall, but also a post or a trunk (the id names it). It only listens. */
+const behind = { on: ENV.PC_BEHIND === '1', phys: null as B, him: null as B, now: () => 0, asked: { flank: 0, slot: 0 }, hits: [] as string[] };
+if (behind.on) {
+  const S = Squad.prototype as B, N = NinjaActor.prototype as B, stand = S.stand, spot = N.spotOnSurface;
+  const look = (kind: 'flank' | 'slot', who: string, q: B) => {
+    behind.asked[kind]++;
+    const h = behind.phys.raycast({ x: behind.him.pos.x, y: behind.him.pos.y + 1, z: behind.him.pos.z }, { x: q.x, y: behind.him.pos.y + 1, z: q.z });
+    if (h) behind.hits.push(`${kind} ${Math.round(behind.now() * 60)} ${who} (${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)}) he ${p1(behind.him.pos)} behind ${h.solid ? `solid ${h.solid.id} x ${h.solid.box.min.x.toFixed(1)}…${h.solid.box.max.x.toFixed(1)} z ${h.solid.box.min.z.toFixed(1)}…${h.solid.box.max.z.toFixed(1)}` : 'the ground'}`);
+  };
+  S.stand = function (this: B, phys: B, q: B) { const r = stand.call(this, phys, q); if (r) look('slot', 'squad', r); return r; };
+  N.spotOnSurface = function (this: B, ctx: B, q: B) { const r = spot.call(this, ctx, q); if (r) look('flank', String(this.id), q); return r; };
+}
 let built: Level | null = null;
 const copy = (): Level => structuredClone((built ??= buildJourney(1)));
 const gone = (a: Actor) => a.hp() <= 0;
@@ -526,6 +539,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
     digest.push((k >>> 0).toString(36));
   };
   const blind = blindCount(sim, player);
+  if (behind.on) { behind.phys = sim.physics; behind.him = player; behind.now = () => sim.time; behind.asked = { flank: 0, slot: 0 }; behind.hits.length = 0; }
   if (zoneWho.on) { zoneWho.now = () => sim.time; zoneWho.him = () => p1(player.pos); zoneWho.dropped.length = 0; zoneWho.hits.clear(); zoneWho.nearest.clear(); }
   const hills = zoneWho.on ? L.zones.filter((z) => z.tag === HILL).map((z) => z.box) : [];
   const nearHill = () => { for (const a of [player as Body, ...grp]) if (a.hp() > 0) { const b = a.bounds(); for (const h of hills) { const d = Math.hypot(Math.max(h.min.x - b.max.x, 0, b.min.x - h.max.x), Math.max(h.min.y - b.max.y, 0, b.min.y - h.max.y), Math.max(h.min.z - b.max.z, 0, b.min.z - h.max.z)), k = a === player ? 'the player' : `${a.id}`; zoneWho.nearest.set(k, Math.min(zoneWho.nearest.get(k) ?? Infinity, d)); if (d < 0.98 && trace) console.log(`PCN ${court0.name} | seed ${seed} | step ${Math.round(sim.time * 60)} | ${k} at (${a.pos.x.toFixed(3)}, ${a.pos.y.toFixed(3)}, ${a.pos.z.toFixed(3)}), body x ${b.min.x.toFixed(3)}…${b.max.x.toFixed(3)} y ${b.min.y.toFixed(2)}…${b.max.y.toFixed(2)} z ${b.min.z.toFixed(3)}…${b.max.z.toFixed(3)}, ${d.toFixed(3)} m from the zone, ${(a as B).view().anim}, speed ${(a as B).vel ? `(${(a as B).vel.x.toFixed(2)}, ${(a as B).vel.z.toFixed(2)})` : '-'}, middle in a solid ${!sim.physics.isFree({ min: { x: a.pos.x - 0.05, y: a.pos.y + 0.7, z: a.pos.z - 0.05 }, max: { x: a.pos.x + 0.05, y: a.pos.y + 0.8, z: a.pos.z + 0.05 } })}`); } } };
@@ -799,6 +813,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   if (ENV.PC_INVIEW !== undefined) console.log(`PCV ${court0.name} | seed ${seed} | in view ${ARRIVAL!.inView}, lift ${UP}, started at ${p1(L.spawns.player)} | strikes opened ${ARRIVAL!.marks}, by the switch's rules without a place in view ${ARRIVAL!.fallbacks} | whites it governs: ${grp.filter((a) => (a as B).arrivesInView === true).length} of ${grp.filter((a) => a instanceof PhantomActor).length}`);
   if (zoneWho.on) console.log(`PCZ ${court0.name} | seed ${seed} | nearest body, m: ${[...zoneWho.nearest].map(([k, q]) => `${k} ${q.toFixed(2)}`).join(', ')} | told of a zone: ${[...zoneWho.hits].sort((a, b) => a[1].first - b[1].first).map(([k, q]) => `[${k}] ×${q.n} first at step ${q.first}, ${q.box}`).join('; ') || 'nobody'} | his attack step or spin dropped ×${zoneWho.dropped.length}${zoneWho.dropped.map((q) => `; step ${q}`).join('')}`);
   // (one short line a fight, for a log that can't carry them all: the hash of every step's hash)
+  if (behind.on) console.log(`PCB ${court0.name} | seed ${seed} | accepted: flank ${behind.asked.flank}, slot ${behind.asked.slot} | behind something: ${behind.hits.length} | ${behind.hits.join(' ; ')}`);
   if (digest.length) { let k = 2166136261; for (const q of digest.join(' ')) k = Math.imul(k ^ q.charCodeAt(0), 16777619); console.log(`PCH ${court0.name} | ${hp} | ${seed} | ${digest.length} steps | ${(k >>> 0).toString(36)}`); }
   // (a recording handed over by the file that runs this row, `<court>|<hearts>|<seed>` → the hash of the whole fight, then three letters of each
   //  step's own: is this the same fight, and if not, from which step?)
