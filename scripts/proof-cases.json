@@ -403,7 +403,8 @@
       "who stops on an outer bolt's place had seen its flames, or the arrow to it, for half a second, on a wide screen and on an upright phone",
       "who is hit had seen the mark of that bolt for half a second: on open ground, in water, on planks, on steps and right under him, on both screens",
       "where a small flame stands who stands there is harmed, and who is hit has a small flame at his feet, on every kind of ground",
-      "a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt"
+      "a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt",
+      "a gate that shuts right across the place where a bolt lands: on the step after, a live flame stands behind the leaf only where a place is left, and on planks none is"
     ],
     "src/poc/world/kingSeal.movement.test.ts": [
       "seed 1: the real player reaches the King's exit but cannot cross its closed seal"

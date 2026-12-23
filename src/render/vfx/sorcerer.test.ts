@@ -135,6 +135,11 @@ describe('the sorcerer\'s fire', () => {
         r.bus.emit('groundTellPlaces', { ownerId: 5, tellId: 8, places: all }); for (let i = 0; i < 8; i++) r.frame([v]); expect(behind()).toBeGreaterThan(4);
         r.bus.emit('groundTellPlaces', { ownerId: 5, tellId: 8, places: [] }); r.frame([v]); expect(r.there()).toHaveLength(0); }
     });
+    it('a thin leaf shuts right across the spot where it lands, close behind the last places left: no flame stands past it, by not so much as a hand (Sol on 1fba6aee)', () => {
+      for (const burns of [true, false]) { const r = stage(), b = v3(2, 0, -8.2), radius = burns ? 0.75 : 0.6, all = placesOf(v3(2, 0, -5), b, radius, 0.6, () => 0), leaf = burns ? -5.66 : -5.61, some = all.filter((_, k) => all[k - (k % 3) + 2] < leaf); expect(some.length).toBeGreaterThan(30); expect(Math.max(...some.filter((_, k) => k % 3 === 2))).toBeCloseTo(leaf - 0.04, 6); expect(all.length).toBeGreaterThan(some.length);
+        r.bus.emit('groundTell', tell({ b, halfWidth: 0.6, radius, places: all, ...(burns ? {} : { burns }) })); for (let i = 0; i < 7; i++) r.frame([v]); r.bus.emit('groundTellPlaces', { ownerId: 5, tellId: 8, places: some });
+        for (let i = 0; i < 40; i++) { r.frame([v]); const now = [...r.small(f.small), ...r.small(f.spark)]; expect(now.length, `frame ${i}`).toBeGreaterThan(4); expect(Math.max(...now.map(q => q.z)), `burns ${burns}, frame ${i}`).toBeLessThan(leaf + 1e-6); } }
+    });
     describe('and its slant: the strip on which it hits as it comes in (`b`, `halfWidth`; the captain has approved its look)', () => {
       const a = v3(2, 0, -5), H = 0.6, slants: [string, ReturnType<typeof v3>][] = [['short', v3(2.6, 0, -6.1)], ['as mostly', v3(1, 0, -8.2)], ['the longest', v3(-3, 0, -10.7)]];
       const strip = (b: ReturnType<typeof v3>, o: object = {}) => tell({ a, b, halfWidth: H, ...o }), flames = (r: ReturnType<typeof rig>, top?: number) => [...r.small(f.small, 0, 0, 99, top), ...r.small(f.spark, 0, 0, 99, top)];

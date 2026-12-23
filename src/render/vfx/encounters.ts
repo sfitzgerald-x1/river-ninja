@@ -499,7 +499,7 @@ export class Encounters {
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, edge = zone.spots[o + 3] >= 0; if (edge && k % 2) continue;
       const j = shown++; if (part < 1 && Math.floor((j + 1) * part + 1e-9) === Math.floor(j * part + 1e-9)) continue; // (more at once than there is room for: each keeps its part, all over it)
-      const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (zone.tint ? 1.35 : 1) * (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
+      const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (zone.tint ? 1.35 : 1) * (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge && !zone.places ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1; // (a sorcerer's places keep off the edge themselves: drawn inward, a flame could cross a gate that shut between them)
       const p = this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.06 + 0.3 * u ** 1.5, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
       if (edge && this.within(p.x, p.z, zone.pos)) continue; // (only along the rim of them all)
       // (his outer bolts land far off to the side: from 9 m off the camera on, all of it at 16, his small flames stand taller and in a deeper colour, so

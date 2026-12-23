@@ -534,12 +534,14 @@ export class Fire {
   private lessen(ctx: SimContext, bolt: number): void {
     const [s, m, b] = [this.spots.get(bolt)!, this.marks.get(bolt), this.bolts.get(bolt)];
     if (!m?.places.length || !b) return; // (spent already: a place that burns is lit when it is due)
-    // where does its way end now? (what stands right at its landing place does not stop it short: onImpact)
+    // where does its way end now? (a leaf a little before its landing place: the place burns all the same, onImpact, so its flames are true. Where nothing
+    // burns nothing comes behind the leaf at all)
+    const short = s.burns ? SORCERER.patch.astray : 0.05;
     let stops: Vec3 | null = null;
     let from = b.view().pos;
     for (let i = Math.max(1, Math.floor((ctx.time - m.since) / FIXED_DT + 1e-3) + 1); i < s.path.length && !stops; from = s.path[i++]) {
       const h = ctx.physics.raycast(from, s.path[i]);
-      if (h && dist3(h.point, s.lands) > SORCERER.patch.astray) stops = { ...h.point };
+      if (h && dist3(h.point, s.lands) > short) stops = { ...h.point };
     }
     const places = fewer(ctx.physics, m, stops);
     if (places.length === m.places.length) return;
