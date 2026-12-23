@@ -397,6 +397,36 @@ describe('one fight on one ground', () => {
       expect(w.events('enemyTelegraph', (e) => e.enemyId === 7802).filter((e) => e.time > t).length, 'he attacks').toBeGreaterThan(0);
     }
   });
+  it('two fall at once and one of two standers is due for it: he joins, the other goes on waiting; with a ground and without', () => {
+    // GUARDS battle.ts rules(): that `left.every(...)` is asked after all who are due have joined (Sol on 4860d949)
+    for (const ground of [true, false]) for (const [first, second] of [[3, 2], [2, 3]]) {
+      const l = level(ground);
+      l.battles![0].standBy = [{ id: 7803, fallen: first }, { id: 7804, fallen: second }];
+      const w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(2, 0, 7), PI, { groupId: 78 }), spawn(7803, at(3, 0, 10), PI, { groupId: 78 }), spawn(7804, at(-3, 0, 10), PI, { groupId: 78 })], at(0, 0, 4), l);
+      const b = new Battles(l), standing = () => w.ninjas.filter((n) => n.alive() && standsBy(w.sim.physics, n)).map((n) => n.id);
+      for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+      stand(w, 4, 1, () => void b.step(w.ctx()));
+      expect(standing()).toEqual([7803, 7804]);
+      for (const n of w.ninjas.slice(0, 2)) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      stand(w, 4, 2, () => void b.step(w.ctx()));
+      expect(standing(), `${ground ? 'on a ground' : 'without one'}, due at ${first} and ${second}`).toEqual([first === 3 ? 7803 : 7804]);
+    }
+  });
+  it('its only member falls before it has begun, in the very step a boss begins: won all the same; with a wisp to come it sleeps', () => {
+    // GUARDS battle.ts over(): the line about 'waiting' (Sol on 4860d949)
+    for (const wisps of [false, true]) {
+      const l = level();
+      if (wisps) l.battles![0].wisps = { from: at(0, 0, 18) };
+      const w = world([spawn(7801, at(0, 0, 11), 0, { groupId: 78 })], at(0, 0, 1), l), b = new Battles(l), boss = { on: false }, king = kingOf(w, boss), n = w.ninjas[0];
+      const step = () => { w.step(emptyInput()); return b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never); };
+      for (let i = 0; i < 5; i++) step();
+      expect(b.reports()[0].state).toBe('waiting');
+      deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: 999, knockback: 0 }));
+      boss.on = true;
+      const r = step();
+      expect([r.won, r.reset, b.reports()[0].state], wisps ? 'a wisp to come' : 'nobody left').toEqual(wisps ? [[], [], 'asleep'] : [[78], [], 'won']);
+    }
+  });
   it('a boss begins in the very step the last one falls: won; with one still alive, or a wisp still to come, it sleeps and starts over', () => {
     // GUARDS battle.ts step(): `this.over(...)`
     for (const [name, kills, wisps] of [['all down', 2, false], ['one alive', 1, false], ['a wisp to come', 2, true]] as const) {
