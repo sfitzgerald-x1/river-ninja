@@ -17,6 +17,10 @@
 //             he stands on its surface within perchBreak. CORNERED (no ≥ 1 m retreat, player within jabRange): a
 //             telegraphed dagger jab (melee token + squad slash spacing).
 //
+//   EVADE     (docs/mechanics/star-guard.md, shared/starGuard.ts) struck by a shuriken of the player's she moves as soon as the flinch lets her, and
+//             for 3 s evades every further one that finds her free: a step out of the throw's line, or a duck in place. No draw and no jab
+//             begins while it runs; one she has begun is never touched by it: from its first step to the end of its recovery stars land.
+//
 // It acts ONLY on perceived positions (sight, hearing, the squad's shared sightings); it shoots only while it sees.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
@@ -27,14 +31,16 @@ import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steer
 import { groundTopY, type GroundTop } from '../enemies/steer';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { justArrived } from '../shared/arrival';
+import { closedGround } from '../shared/battle';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
-import { applySeparation } from '../shared/separation';
+import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { chestOf, yawToward } from '../shared/targeting';
-import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
@@ -161,7 +167,8 @@ const SUPPORTED = new Set<string>(['climb', 'ledgeHang', 'shimmy', 'mantle']);
  *    alerted to the player's position (a post already alert has it refreshed) and of the draws under way only the
  *    earliest survives; on the step he dies, disengages or resets the record is cleared;
  *  - THE FORT's DRAW UNDER WAY is released on the step its owner did not update (culled), died, retired or ended it;
- *  - THE QUEUE: a post that bid this step keeps its place, or joins at the back; one that did not, leaves it;
+ *  - THE QUEUE: a post that bid this step keeps its place, or joins at the back; one that did not, leaves it (but for the half
+ *    second in which she evades a star: that costs her no place);
  *  - THE AWARD: when no draw is under way and ARCHER_AI.fortVolleyGap has passed since the fort's last release, the
  *    bidder first in the queue (ties: the longest since its own last release, then the lower id) draws, on this step.
  */
@@ -196,7 +203,7 @@ function settleVolley(v: FortVolley): void {
   const d = v.drawing;
   if (d && (!d.alive() || d.isRetired() || v.stamp.get(d.id) !== v.now || d.drawStartedAt() === null)) v.drawing = null;
   const bidIds = new Set(bids.map((b) => b.a.id));
-  for (const id of [...v.queue.keys()]) if (!bidIds.has(id)) v.queue.delete(id);
+  for (const id of [...v.queue.keys()]) if (!bidIds.has(id) && ![...v.members].some((m) => m.id === id && m.evadesNow())) v.queue.delete(id);
   for (const b of bids) if (!v.queue.has(b.a.id)) v.queue.set(b.a.id, v.now);
   if (v.drawing || v.now - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return;
   const q = (b: (typeof bids)[number]) => v.queue.get(b.a.id) ?? v.now;
@@ -336,6 +343,11 @@ export const ARCHER_AI = {
   fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
+  /** EVADING A STAR (the rule's own numbers: STAR). `reach`: m of a step where there is room (a little over STAR.step); `min`: m, with less
+   *  room than this in every direction she ducks; `stepMin`: s, the shortest step; `duck`: s; `goesOn`: s, a step with at least this much
+   *  left answers the next star too; `sample`: m between the places judged along the way; `bearingDeg`: between the directions tried;
+   *  `wade`: m of water she may stand in. */
+  star: { reach: STAR.step + 0.1, min: 0.6, stepMin: 0.3, duck: 0.35, goesOn: 0.25, sample: 0.15, bearingDeg: 15, wade: 0.9 },
   // --- the cornered jab ---
   jabRadius: 1.9,
   jabArcDeg: 70,
@@ -374,6 +386,23 @@ const FINISHER_KIND = 'finisher';
 const FINISHED_ANIM = 'finished' as AnimState;
 
 export type ArcherRole = 'guard' | 'sit' | 'patrol' | 'return' | 'investigate' | 'search' | 'hold' | 'reposition' | 'retreat' | 'cornered' | 'perch' | 'seek' | 'shoot';
+
+/** An evasion of hers under way: a step of `len` m along `dir`, or a duck (`len` 0). */
+interface Evasion {
+  kind: 'step' | 'duck';
+  /** s it has run, and its length. */
+  t: number;
+  time: number;
+  dir: Vec3;
+  len: number;
+  /** Where the star was let go from. */
+  from: Vec3;
+  /** She began it within ARCHER_AI.postRadius of her post, or on a lookout's post surface: it does not take her off either. */
+  held: boolean;
+  kept: boolean;
+  /** She was waiting for a turn to draw as the star came: her waiting age goes on after it. */
+  waited: boolean;
+}
 
 interface Landing {
   key: 'draw' | 'arrow' | 'jab';
@@ -472,6 +501,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Where the level posted it (never moved, unlike `post`): which courts' ambush ground holds it (zonesOf). */
   private readonly authoredPost: Vec3;
   readonly health = new Health(ARCHER.hp);
+  /** STRUCK BY A STAR, SHE MOVES (shared/starGuard.ts): the rule's state, the evasion under way, and the move she owes after a star that landed. */
+  readonly starGuard = makeStarGuard('archer');
+  private evasion: Evasion | null = null;
+  private starMove: { from: Vec3; fromYaw: number; near: boolean; by: number } | null = null;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -1192,6 +1225,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.updateAnim(0); // the 'finished' pose from this very tick
       return { applied: true, damage: r.damage, killed: true, executed: true };
     }
+    this.evasion = null; // (whatever strikes her ends it: she is open throughout)
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // NO-DRAW ZONES: a hit by the player that damaged it earns one answer (a draw at him even in a zone) for answerFor s
@@ -1244,15 +1278,158 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.flourish = 0;
     this.standT = 0;
     this.sitting = false;
+    if (r.damage > 0 && ctx.player && ctx.player.id === hit.attackerId && (hit as MechanicsHitInfo).thrownFrom) this.thrownAt = true; // (he may be answered at any range now, until she loses him)
+    this.learnFromHit(ctx, hit);
+    return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' || this.react === 'launched' };
+  }
+  /** What a hit, or a star she evades, tells her: who is at her, or where it came from. */
+  private learnFromHit(ctx: SimContext, hit: HitInfo): void {
     const p = ctx.player;
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= ARCHER_AI.hitRevealRange;
     // THROWN AT from farther off: she turns to the place it was let go from, not to where it struck her (she looked at her own feet, and a
     // bow of 40 m answered nobody). She learns that place, not where he is now; a hit that carries none is as it always was.
     const from = p && p.id === hit.attackerId ? (hit as MechanicsHitInfo).thrownFrom : undefined;
-    if (from && r.damage > 0) this.thrownAt = true; // (he may be answered at any range now, until she loses him)
     const thrown = from && { x: from.x, y: from.y - (chestOf(p!).y - p!.pos.y), z: from.z }; // (it leaves his chest: his feet were below)
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : (thrown ?? { x: hit.pos.x, y: this.pos.y, z: hit.pos.z }));
-    return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' || this.react === 'launched' };
+  }
+
+  // ---------------------------------------------------------------- struck by a star, she moves (shared/starGuard.ts)
+  /** A star lands on her now: in a draw or a jab from its first step to the end of its recovery (not in the cooldown between shots), reeling
+   *  from a heavy hit, down, getting up, launched or in the air. An ordinary flinch is none of these, nor the hair's breadth it lifts her. */
+  starBusy(): boolean {
+    if (this.shot !== 'none' || (this.react !== 'none' && this.react !== 'hurt')) return true;
+    return !this.grounded && Math.abs(this.pos.y - this.supportY) > MOVE.stepHeight; // (nor the few steps off the ground as she steps down on uneven ground)
+  }
+  evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
+    if (star.landed) {
+      this.starMove = { from: star.from, fromYaw: star.fromYaw, near: star.near, by: ctx.time + STAR.react };
+      return null;
+    }
+    // (no hit: it earns her no answer in a no-draw zone and no leave beyond 30 m, answerHits / thrownAt; it only tells her where he threw from)
+    this.learnFromHit(ctx, star.hit);
+    this.flourish = 0;
+    this.standT = 0;
+    this.sitting = false;
+    if (this.react === 'hurt') this.react = 'none'; // (thrown faster than a flinch lasts: she goes straight from it into the evasion)
+    this.starMove = null;
+    const e = this.evasion;
+    if (e && e.kind === 'step' && !star.near && e.time - e.t >= ARCHER_AI.star.goesOn) return { kind: 'step', time: e.time - e.t };
+    return this.beginEvasion(ctx, star, e ? e.waited : this.elig.eligibleAt >= ctx.time - ctx.dt - 1e-6);
+  }
+  private beginEvasion(ctx: SimContext, star: Pick<StarThrow, 'from' | 'fromYaw' | 'near'>, waited: boolean): StarEvasion {
+    const A = ARCHER_AI.star;
+    const held = !this.route && !this.anchorPending && distXZ(this.pos, this.post) <= ARCHER_AI.postRadius;
+    const kept = this.keepsPost();
+    const way = star.near ? null : this.starWay(ctx, star, held);
+    // (a shorter way takes less time, at the same acceleration)
+    const time = way ? Math.min(STAR.evade, Math.max(A.stepMin, STAR.evade * Math.sqrt(way.len / A.reach))) : A.duck;
+    this.evasion = { kind: way ? 'step' : 'duck', t: 0, time, dir: way ? way.dir : { x: 0, y: 0, z: 0 }, len: way ? way.len : 0, from: star.from, held, kept, waited };
+    return { kind: this.evasion.kind, time };
+  }
+  /** The best way out of the throw's line: across it before along it, away from him before toward him, behind cover if there is any, on in the
+   *  direction she is going, near her post. Null: nowhere ARCHER_AI.star.min m of room. */
+  private starWay(ctx: SimContext, star: Pick<StarThrow, 'from' | 'fromYaw'>, held: boolean): { dir: Vec3; len: number } | null {
+    const A = ARCHER_AI.star;
+    const away = star.fromYaw + Math.PI;
+    const side = this.id % 2 ? 1 : -1; // (of two equal ways not always the same one)
+    let best: { dir: Vec3; len: number } | null = null;
+    let bestScore = -Infinity;
+    for (let b = 0; b <= 180; b += A.bearingDeg)
+      for (const s of b % 180 ? [side, -side] : [1]) {
+        const dir = forwardFromYaw(away + deg(b * s));
+        const len = this.starRoom(ctx, dir, A.reach, held);
+        if (len < A.min) continue;
+        const x = this.pos.x + dir.x * len;
+        const z = this.pos.z + dir.z * len;
+        const hidden = !ctx.physics.lineOfSight(star.from, { x, y: this.supportY + H * 0.6, z });
+        const score = len * (0.25 + 0.75 * Math.sin(deg(b))) + 0.3 * Math.cos(deg(b)) + (hidden ? 0.5 : 0) + 0.06 * (dir.x * this.vel.x + dir.z * this.vel.z) - 0.05 * Math.hypot(x - this.post.x, z - this.post.z);
+        if (score > bestScore + 1e-9) {
+          bestScore = score;
+          best = { dir, len };
+        }
+      }
+    return best;
+  }
+  /** How far (≤ maxLen) she may step along `dir`: walkLen's surface, and stricter than a walk she chooses: no hop up and no step down a ledge,
+   *  her leading edge over no drop, no water deeper than she may stand in, nobody's body, no battle's edge, and not out of her post's circle. */
+  private starRoom(ctx: SimContext, dir: Vec3, maxLen: number, held: boolean): number {
+    const phys = ctx.physics;
+    const from = { x: this.pos.x, y: this.supportY, z: this.pos.z };
+    const most = this.walkLen(phys, from, dir, maxLen);
+    const closed = closedGround(phys, this);
+    const st = ARCHER_AI.star.sample;
+    let y = from.y;
+    let ok = 0;
+    for (let i = 1; i * st <= most + 1e-6; i++) {
+      const x = from.x + dir.x * i * st;
+      const z = from.z + dir.z * i * st;
+      const g = groundTopY(phys, x, z, y + MOVE.stepHeight + 0.05);
+      if (Math.abs(g - y) > MOVE.stepHeight || Math.abs(g - from.y) > ARCHER_AI.stepDown) break;
+      if (g - phys.groundHeight(x + dir.x * R, z + dir.z * R, g + MOVE.stepHeight + 0.05).y > ARCHER_AI.stepDown) break;
+      if (onCapAt(phys, x, g, z, R, H) || closed?.(from, x, z)) break;
+      const w = phys.waterAt(x, z);
+      if (w && w.surfaceY - g > ARCHER_AI.star.wade) break;
+      if (held && Math.hypot(x - this.post.x, z - this.post.z) > ARCHER_AI.postRadius) break;
+      y = g;
+      ok = i * st;
+    }
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
+      const b = a.bounds();
+      if (b.max.y <= Math.min(from.y, y) || b.min.y >= Math.max(from.y, y) + H) continue;
+      const dx = a.pos.x - from.x;
+      const dz = a.pos.z - from.z;
+      const along = dx * dir.x + dz * dir.z;
+      const off = Math.abs(dx * dir.z - dz * dir.x);
+      const apart = R + (b.max.x - b.min.x) / 2 + 0.05;
+      if (along <= 0 || off >= apart) continue; // (behind her, or beside her way)
+      ok = Math.min(ok, Math.max(0, along - Math.sqrt(apart * apart - off * off)));
+    }
+    return ok;
+  }
+  /** (every step of the way: what pushes or carries her off the line she judged does not take her off her surface) */
+  private starFooting(phys: PhysicsWorld, e: Evasion, x: number, z: number): boolean {
+    if (!this.footingOk(phys, x, z)) return false;
+    if (e.held && Math.hypot(x - this.post.x, z - this.post.z) > ARCHER_AI.postRadius) return false;
+    return !e.kept || this.onPostSurface(phys, { x, y: groundTopY(phys, x, z, this.supportY + MOVE.stepHeight + 0.05), z });
+  }
+  /** Does an evasion have this step? Then nothing else of hers does: no draw, no jab, no bid for a turn, no walk. */
+  private evading(ctx: SimContext): boolean {
+    const m = this.starMove;
+    if (m) {
+      // the move she owes since a star landed; held by something heavier than its flinch past STAR.react, she lets it be
+      this.starMove = null;
+      if (ctx.time <= m.by + 1e-9) this.beginEvasion(ctx, m, false);
+    }
+    const e = this.evasion;
+    if (!e) return false;
+    if (e.t >= e.time - 1e-9) {
+      this.evasion = null; // over: this step is her own again, and where she goes from here is for her own rules
+      this.nextPlan = 0;
+      if (e.waited) this.elig.eligibleAt = ctx.time - ctx.dt; // (it was no lapse of hers: pressure.ts stampEligible)
+      return false;
+    }
+    const t0 = e.t;
+    e.t = Math.min(e.time, e.t + ctx.dt);
+    this.role = e.kind === 'step' ? 'reposition' : 'hold';
+    if (e.len > 0 && ctx.dt > 0) {
+      // from rest to rest: a half wave of speed, within her own acceleration
+      const d = (e.len * (Math.cos((Math.PI * t0) / e.time) - Math.cos((Math.PI * e.t) / e.time))) / 2;
+      if (this.starFooting(ctx.physics, e, this.pos.x + e.dir.x * d, this.pos.z + e.dir.z * d)) this.wish = { x: (e.dir.x * d) / ctx.dt, z: (e.dir.z * d) / ctx.dt };
+      else e.len = 0; // (the end of her room: she stands the rest of it)
+    }
+    this.wantYaw = yawToward(this.pos, this.lastKnown ?? e.from);
+    return true;
+  }
+  /** FORT VOLLEY (settleVolley): evading a star, she does not bid and yet keeps her place in the fort's queue. */
+  evadesNow(): boolean {
+    return this.evasion !== null && this.alive();
+  }
+  /** Her death, `retire`, a reset, his respawn: nothing of it is left. */
+  private clearStars(): void {
+    clearStarGuard(this.starGuard);
+    this.evasion = null;
+    this.starMove = null;
   }
 
   private die(ctx: SimContext, silent: boolean): void {
@@ -1263,6 +1440,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.assassinated = silent;
     this.shoutIn = null;
     this.react = 'none';
+    this.clearStars();
     for (const u of this.unlisten ?? []) u();
     this.unlisten = null;
     void ctx;
@@ -1378,7 +1556,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     else if (this.shot === 'draw' && ctx.player && this.farFight(ctx, dist3(this.bowAt(this.pos, this.yaw), this.chestAt(ctx.player.pos)))) this.abortShot('zone'); // he ran into another group's fight, far off: the same (their bare ground does not do it: a free switch)
     else if (this.shot === 'draw' && this.inBossDuel(ctx)) this.abortShot('duel');
     else if (this.shot !== 'none') this.runShot(ctx);
-    else if (this.standT > 0) {
+    else if (this.evading(ctx)) {
+      // a star: out of its line or under it, and nothing else meanwhile
+    } else if (this.standT > 0) {
       // standing up from 'sit': rooted
     } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
@@ -1432,7 +1612,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.prevPlayerPos = { ...p.pos };
     // a hazard return is a respawn for everything of the archer's: its arrow loosed before it is cut (as on his death and
     // a shrine resume — the respawn event's stand-down does that) and the arrow's landing reservation cleared
-    if (returned) this.cutArrowInFlight();
+    if (returned) {
+      this.cutArrowInFlight();
+      this.clearStars();
+    }
     if (this.respawned || returned || jumped) {
       this.respawned = false;
       if (this.aware === 'alert') this.becomeSearching(ctx);
@@ -2576,6 +2759,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    this.clearStars();
     for (const u of this.unlisten ?? []) u();
     this.unlisten = null;
     const reg = LIVE_ARCHERS.get(ctx.physics);
@@ -2694,6 +2878,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private standDownForResume(ctx: SimContext): void {
     if (this.dead || this.retired) return;
     this.cutArrow();
+    this.clearStars();
     this.shoutIn = null;
     this.distraction = null;
     this.prevPlayerPos = null;
@@ -2968,6 +3153,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const fv = v as CharacterView & { finishable?: boolean; wounded?: boolean };
     fv.finishable = this.finishable();
     fv.wounded = this.wounded();
+    const starEvade = this.lastCtx && starEvadeView(this.starGuard, this.lastCtx.time);
+    if (starEvade) v.starEvade = starEvade;
     return v;
   }
 }
