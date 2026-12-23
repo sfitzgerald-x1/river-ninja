@@ -14,6 +14,8 @@ const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 
 export const WAY = {
+  asksAfter: 2, // s he stands against something on his STRAIGHT way home before he asks (the give-up time of every other walk stays 6 s)
+  held: 0.1, // m: nearer than this to one spot all that time is standing
   waits: [20, 40, 60] as readonly number[], // s he stands before each new try; the last one again and again
   asks: 2, // times he asks once more from a point he could not get on from
   askMax: 40, // s one question may stay open before it counts as 'unproven' (15 new cells a step, shared by all who can wait; he stands meanwhile)
