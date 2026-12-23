@@ -1125,7 +1125,12 @@ describe('the basics', () => {
         a += turn / 60;
         const d = line ? 1.9 : 1.35;
         Object.assign(w.player.pos, { x: r.pos.x + Math.sin(a) * d, z: r.pos.z + Math.cos(a) * d });
-        w.step();
+        // (the camera where the game has it, behind him: from his own eyes at this distance the hilt is under the picture's edge)
+        w.setCamera(yawToward(w.player.pos, r.pos));
+        const look = w.input();
+        look.cameraPos = { x: w.player.pos.x + Math.sin(a) * 5, y: 2.2, z: w.player.pos.z + Math.cos(a) * 5 };
+        look.aimDir = { x: -Math.sin(a), y: 0, z: -Math.cos(a) };
+        w.step(look);
       }
       expect(line, 'he showed it').not.toBeNull();
       expect(struck, 'and cut').toBe(true);
@@ -1482,7 +1487,8 @@ describe('the basics', () => {
         return { x: at.x + Math.sin(yaw) * ahead - Math.cos(yaw) * right, y: at.y + up, z: at.z + Math.cos(yaw) * ahead + Math.sin(yaw) * right };
       });
     };
-    const cueShows = (w: World, i: ReturnType<World['input']>, kind: 'draw' | 'cut', at: Vec3, yaw: number, t: number) => cuePoints(kind, at, yaw, t).every((q) => pointShows(w, i, q));
+    /** (The cut's hilt must only not be covered; that his figure is in the picture is asked besides.) */
+    const cueShows = (w: World, i: ReturnType<World['input']>, kind: 'draw' | 'cut', at: Vec3, yaw: number, t: number) => cuePoints(kind, at, yaw, t).every((q) => (kind === 'cut' ? w.sim.physics.lineOfSight(place(w, i, q).eye, q) : pointShows(w, i, q)));
     /** THE RUNNERS who turn to face him at the worst moments: 40, or 20 when the view BREAKS after a tell has begun (`breaks`): the
      *  camera swings 120 degrees away, or a trunk stands between it and him, for a third of a second. There the sign is the SUM of
      *  the time in view (for the cut without his feet, as his own rule has it), else the unbroken stretch before the strike. With the
@@ -1701,11 +1707,39 @@ describe('the basics', () => {
       // written, 0.7 before the warning had to be seen; if he ever seems passive there, he should walk round to see, not strike unseen)
       expect.soft(count('2 s behind a trunk, 1 s beside it', (t, n) => ({ swing: 0, hide: (t + n * 0.13) % 3 < 2 }), true), '2 s behind it, 1 s beside it').toBeGreaterThan(0);
     }, 240_000);
+    it('a player with his back to a wall, or with the camera at its closest zoom, is no safer from him than one in the open', () => {
+      const cuts = (wall: boolean, aspect: number, closest = false) => {
+        let hits = 0;
+        for (let n = 0; n < 10; n++) {
+          const w = mk([ronin(50 + n * 7, P(0, 2))], P(0, 0), wall ? flatLevel([solid(box3(-12, 0, -1.4, 12, 6, -0.5))]) : undefined, false);
+          manyHearts(w);
+          const eye = new GameEye(w.sim.physics, w.player, 0);
+          if (closest) eye.cam.distance = eye.cam.minDistance;
+          w.alertAll();
+          for (let k = 0; k < 1800; k++) {
+            // (he stays at the wall and goes after nobody; the ronin has to come)
+            Object.assign(w.player.pos, { x: w.player.pos.x, z: 0 });
+            w.setCamera(yawToward(w.player.pos, w.r[0].pos));
+            const i = eye.see(w.input());
+            i.aspect = aspect;
+            w.step(i);
+          }
+          hits += hurts(w).filter((e) => e.p.attackerId === w.r[0].id).length;
+        }
+        console.log(`${wall ? 'back to a wall' : 'in the open'}, aspect ${aspect.toFixed(2)}${closest ? ', the closest zoom' : ''}: struck ${(hits / 5).toFixed(1)} times a minute`);
+        return hits;
+      };
+      for (const aspect of [16 / 9, 9 / 19.5]) {
+        const open = cuts(false, aspect);
+        expect.soft(cuts(true, aspect), 'back to a wall').toBeGreaterThanOrEqual(open / 2);
+        expect.soft(cuts(false, aspect, true), 'the closest zoom').toBeGreaterThanOrEqual(open / 2);
+      }
+    }, 120_000);
     /** SOL'S RECIPE: 20 fights at 4 hearts, 60 s each at most. The player goes to about 2 m and looks at him, hits him on the first step of
      *  every close cut's warning and breaks the view 0.17 s later until it is over; on a draw's he only breaks the view. `trunk`: he keeps
      *  beside a thin trunk and steps behind it, else he swings the camera 150 degrees away. */
-    const cheat = (name: string, o: { aspect?: number; closest?: boolean; trunk?: boolean; throws?: boolean } = {}) => {
-      const sum = { won: 0, died: 0, lost: 0, time: 0, begun: 0, hit: 0, cutShort: 0, guarded: 0, draws: 0, stars: 0, starHits: 0, drawHits: 0 };
+    const cheat = (name: string, o: { aspect?: number; closest?: boolean; trunk?: boolean; throws?: boolean; heavy?: boolean; at?: number } = {}) => {
+      const sum = { won: 0, died: 0, lost: 0, time: 0, begun: 0, hit: 0, cutShort: 0, guarded: 0, left: 0, draws: 0, stars: 0, starHits: 0, drawHits: 0, unhurt: 0 };
       for (let n = 0; n < 20; n++) {
         const w = mk([ronin(50 + n * 7, P(0, 7))], o.trunk ? P(0.9, -1.2) : P(0, 0), o.trunk ? flatLevel([solid(box3(-0.3, 0, -0.3, 0.3, 6, 0.3))]) : undefined, false);
         const h = (w.player as unknown as { health: { hp: number; max: number } }).health;
@@ -1723,12 +1757,12 @@ describe('the basics', () => {
           const p = w.player.pos;
           const before = act(r);
           const tell = before === 'cutTell' || before === 'drawTell';
-          const away = tell && w.sim.time - tellAt >= 0.17 - 1e-9;
+          const away = tell && w.sim.time - tellAt >= (o.at ?? 0.17) - 1e-9;
           const d = Math.max(gapOf(w, r), 0.5);
           // (the camera sits 0.45 m to his right: turned by this much, it has the ronin in the middle of the picture)
           const yaw = yawToward(p, r.pos) + Math.asin(0.45 / d) + (away && !o.trunk ? (150 * Math.PI) / 180 : 0);
           w.setCamera(yaw);
-          const i = w.input([], first ? (before === 'cutTell' ? ['attack'] : o.throws ? ['throw'] : []) : []);
+          const i = w.input([], first ? (before === 'cutTell' ? [o.heavy ? 'heavy' : 'attack'] : o.throws ? ['throw'] : []) : []);
           let to: Vec3 | null = !tell && d > 2.1 ? r.pos : null;
           if (o.throws) {
             // (he keeps the distance at which the draw comes, 5 to 7 m, round the middle of the ground; never out of shurikens)
@@ -1778,11 +1812,13 @@ describe('the basics', () => {
           if (over) break;
         }
         if (!r.alive()) sum.won++;
+        sum.left += Math.max(0, r.hp());
+        if (!r.alive() && w.player.hp() >= 4) sum.unhurt++;
         if (!w.player.alive()) sum.died++;
         sum.lost += 4 - Math.max(0, w.player.hp());
       }
       if (o.throws) console.log(`${name}: ${sum.draws} draws begun, ${sum.stars} shurikens thrown into their warnings, ${sum.starHits} hurt him, ${sum.drawHits} draws hit the player`);
-      console.log(`${name}: the player wins ${sum.won} of 20, dies in ${sum.died}; ${(sum.lost / 20).toFixed(1)} hearts lost and ${(sum.time / 20).toFixed(1)} s a fight; ${sum.begun} warnings of the cut begun in view (${sum.guarded} behind the blade), ${sum.hit} ended in a cut that hit him, ${sum.cutShort} cut short by a death or the end`);
+      console.log(`${name}: the player wins ${sum.won} of 20 (${sum.unhurt} unhurt), dies in ${sum.died}; ${(sum.lost / 20).toFixed(1)} hearts lost and ${(sum.time / 20).toFixed(1)} s a fight, his health at the end ${(sum.left / 20).toFixed(0)}; ${sum.begun} warnings of the cut begun in view (${sum.guarded} behind the blade), ${sum.hit} ended in a cut that hit him, ${sum.cutShort} cut short by a death or the end`);
       return sum;
     };
     for (const [name, o] of [['a phone held upright, the closest zoom', { aspect: 9 / 19.5, closest: true }], ['a 16:9 screen, the normal zoom', {}]] as const)
@@ -1797,6 +1833,17 @@ describe('the basics', () => {
       expect.soft(s.won, 'fights won').toBeLessThanOrEqual(2);
       expect.soft(s.begun, 'the recipe was played').toBeGreaterThan(0);
     }, 240_000);
+    // (Sol on 51b2520c: the heavy landed on every step he stood there, and the cut was taken back each time: 20 of 20, unhurt)
+    for (const [name, o] of [['swings the camera away, a phone held upright at the closest zoom', { aspect: 9 / 19.5, closest: true }], ['swings the camera away, a 16:9 screen', {}], ['steps behind a thin trunk', { trunk: true }]] as const)
+      it(`a HEAVY as the cut's warning starts does not beat him for one who then ${name}: no better than for one who keeps looking, and never unhurt`, () => {
+        const open = cheat(`heavy, keeps looking (${name})`, { ...o, heavy: true, at: Infinity });
+        for (const at of [0.08, 0.17]) {
+          const s = cheat(`heavy, ${name} after ${at} s`, { ...o, heavy: true, at });
+          expect.soft(s.won, `${at} s: fights won`).toBeLessThanOrEqual(open.won);
+          expect.soft(s.unhurt, `${at} s: won unhurt`).toBe(0);
+          expect.soft(s.begun, 'the recipe was played').toBeGreaterThan(0);
+        }
+      }, 240_000);
     for (const [name, o] of [['swinging the camera away', {}], ['stepping behind a thin trunk', { trunk: true }]] as const)
       it(`a shuriken as the draw's warning starts, then ${name}, does not beat him either: 20 fights`, () => {
         const s = cheat(`throws at the draw, ${name}`, { ...o, throws: true });
