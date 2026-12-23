@@ -125,7 +125,8 @@ export const SAKURA_MAZE = {
   growth: {
     trailHalf: 1.9,
     bounds: [[58, -203.5], [80, -207], [80, -190], [72, -180], [78, -168], [108, -166], [112, -150], [104, -132], [84, -118], [76, -104], [74, -84], [72, -64], [25.5, -64], [25.5, -82], [29.5, -86], [29.5, -102], [33.5, -106], [33.5, -157], [39, -157], [39, -171], [34.8, -176.5], [37.5, -181], [46, -189.5], [50.5, -194.5], [55, -199]] as P2[],
-    clear: [[48.2, -150.6, 1.6], [45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [55.5, -70.8, 9.4], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
+    // (the watchtower's, 8.85: as far as its plants stand off, so they all stand in the growth, and the screen of the hidden path stays tall)
+    clear: [[48.2, -150.6, 1.6], [45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [55.5, -70.8, 8.85], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
   },
   /** ground kept open whatever the wood does: room for the chase camera east of the berserker's court, the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
   open: [[47, -145.5, 7], [45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
@@ -524,11 +525,14 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     cherry(x, z, rng.range(S.cherry.scale[0], S.cherry.scale[1]), e < S.cherry.first);
   }
   // --- the undergrowth: dark and thick beside the path
+  /** ground without growth: `finishSakuraMaze` enters it so */
+  const onOpen = (x: number, z: number) => S.growth.clear.some(([a, b, r]) => Math.hypot(a - x, b - z) <= r) || lineD(trail, x, z) <= S.growth.trailHalf || sides.some((l) => lineD(l, x, z) <= S.growth.trailHalf);
   for (const [x, z] of points(S.under.step)) {
     const e = edge(x, z);
     if (z < S.from || e < S.under.near || e > S.under.far || !plantable(x, z) || wet(x, z, 0.4) || !clearOf(x, z, 0.4) || !offWatch(x, z, S.watch.free)) continue;
-    const shrub = rng.chance(0.55);
-    P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
+    // (what would hide a man stands in the growth, never on ground the level calls open: there a fern, by the same dice, or the hidden path's white strikes out of the leaves, the Mechanics Lead 103724ee)
+    const tall = rng.chance(0.55), size = tall ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), low = tall && onOpen(x, z);
+    P.decor('grass', x, z, { scale: low ? 0.9 + (size - 1.5) / 2 : size, seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: tall && !low ? 'shrub' : 'fern' });
   }
   if (flight.length) {
     const near = (x: number, z: number, m: number) => flight.some((q) => boxD(q.box, x, z) <= m), tree = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';

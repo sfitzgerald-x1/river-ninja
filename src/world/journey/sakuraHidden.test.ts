@@ -51,6 +51,17 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
     expect(validateLevel(level).filter((q) => !known.has(q.replace(/\d+/g, '#')))).toEqual([]);
   }, T);
 
+  it('no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes', () => {
+    // (the Mechanics Lead 103724ee; the growth as `Level.growths` defines it: inside its bounds, off its trails and clearings)
+    const growth = level.growths!.find((g) => g.trails.includes('sakura-maze'))!, lines = growth.trails.map((id) => level.paths!.find((p) => p.id === id)!.points.map((p): P2 => [p.x, p.z]));
+    const open = (x: number, z: number) => lines.some((l) => lineD(l, x, z) <= growth.trailHalf!) || growth.clearings!.some((c) => Math.hypot(c.pos.x - x, c.pos.z - z) <= c.radius);
+    const tall = level.decor.filter((d) => d.kind === 'grass' && d.tag === 'shrub' && d.scale >= 1.45 && d.pos.x > 26 && d.pos.x < 116 && d.pos.z > -203 && d.pos.z < -60);
+    const bad = tall.filter((d) => open(d.pos.x, d.pos.z)).map((d) => `${d.tag} x ${d.scale.toFixed(1)} at ${at(d.pos.x, d.pos.z)}`);
+    console.log(`HIDDEN seed ${seed}: ${tall.length} tall plants in the maze, ${bad.length} of them on open ground`);
+    expect(tall.length).toBeGreaterThan(200);
+    expect(bad).toEqual([]);
+  });
+
   it('no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own', () => {
     const beside = level.solids.filter((s) => s.tag === 'trunk' && mid(s)[0] > 24 && mid(s)[1] > -205 && mid(s)[1] < -62).filter((s) => KING_WALL.runs.some(({ run: [a, b, c, d] }) => segD(...mid(s), [a, b], [c, d]) < 4));
     expect(beside.map((s) => `${s.id} at ${at(...mid(s))}`)).toEqual([]);
