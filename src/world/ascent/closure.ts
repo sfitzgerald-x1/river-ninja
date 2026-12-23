@@ -213,7 +213,7 @@ const inFlight = (s: Solid, x: number, z: number): boolean => { const { min, max
  *  no air move back, but he may touch it in flight and go on with what he has not spent: all he flies from the first such top to the next
  *  ground is together no more than ONE flight's reach, in distance and in height. 'stand', the upper bound: a standing place like any other (the game does not allow
  *  it). 'none', the lower: no place at all (too strict: it leaves out the touch-and-go flights). */
-export const CLOSURE_OPTS: { trunkTopsStandable: boolean; slideTops: 'stand' | 'none' | 'touch'; phase: 'auto' | 'never' | 'always'; crouch: boolean; enemies: boolean } = { trunkTopsStandable: false, slideTops: 'touch', phase: 'auto', enemies: false, crouch: true };
+export const CLOSURE_OPTS: { trunkTopsStandable: boolean; slideTops: 'stand' | 'none' | 'touch'; phase: 'auto' | 'never' | 'always'; crouch: boolean; enemies: boolean; /** (a probe's question) tops of this kind are nothing to him, by tag */ untouched?: string } = { trunkTopsStandable: false, slideTops: 'touch', phase: 'auto', enemies: false, crouch: true };
 /** the body's height ON THE GROUND (m over the feet): crouched, or the parent's standing allowance with `crouch` off */
 const groundBody = (standing: number) => (CLOSURE_OPTS.crouch ? CROUCH_HEIGHT : standing);
 /** `mode.exact` (the order check): only launches that are truly the same share one wall run. Without it launches within 0.5 m of
@@ -279,7 +279,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     if (s.tag === 'trunk' && !CLOSURE_OPTS.trunkTopsStandable) continue; // a tree's top is no standing place (the motor's 'trunk' stem)
     const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
     if (w < 0.12) continue;
-    if ((s as Solid & { slideTop?: boolean }).slideTop && CLOSURE_OPTS.slideTops === 'none') continue; // (he slides off it: no place to take off from)
+    if ((s as Solid & { slideTop?: boolean }).slideTop && (CLOSURE_OPTS.slideTops === 'none' || (CLOSURE_OPTS.untouched !== undefined && s.tag === CLOSURE_OPTS.untouched))) continue; // (he slides off it: no place to take off from)
     const y = s.box.max.y;
     const pts: [number, number][] = [[(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]];
     for (let x = Math.ceil(s.box.min.x - 0.5) + 0.5; x < s.box.max.x; x += C) for (let z = Math.ceil(s.box.min.z - 0.5) + 0.5; z < s.box.max.z; z += C) pts.push([x, z]);

@@ -5,7 +5,7 @@ import { CLOSURE_OPTS, reachClosure } from '../../ascent/closure';
 import { buildJourney } from '../../ascent/journey';
 import { wayPatches } from '../../ascent/validate';
 import { fortGraph } from './graph';
-it('the hillside', { timeout: 7_200_000 }, () => {
+it('the palace, touch and go, without one kind of top', { timeout: 7_200_000 }, () => {
   for (const seed of [1, 2, 3]) {
     const L = buildJourney(seed), B = L.bounds, ph = new PhysicsWorld(L), g = fortGraph(L), gates = L.barredGates;
     const open = [1, 2, 3], shut = gates.filter((q) => !open.some((i) => gates.find((m) => m.id === i).groups.join() === q.groups.join()));
@@ -13,7 +13,8 @@ it('the hillside', { timeout: 7_200_000 }, () => {
     console.log(`GUARD seed ${seed}: the level's bounds x ${B.min.x}…${B.max.x}, z ${B.min.z}…${B.max.z}; the audience hall x ${hall.min.x}…${hall.max.x}, z ${hall.min.z}…${hall.max.z}; bars shut: ${shut.map((q) => q.id).join(', ')}`);
     const starts = [[28, 755], [56, 947]].map(([x, z]) => ({ x, z, y: ph.groundHeight(x, z, 85).y }));
     const base = new Set();
-    for (const slide of ['none', 'touch', 'stand']) {
+    for (const [slide, untouched] of [['none', undefined], ['touch', 'pagoda'], ['touch', 'court-coping']]) {
+      CLOSURE_OPTS.untouched = untouched;
       CLOSURE_OPTS.phase = 'always'; CLOSURE_OPTS.slideTops = slide;
       const t0 = Date.now(), cl = reachClosure(L, { x0: B.min.x, z0: 690, x1: B.max.x, z1: B.max.z }, starts, shut.flatMap((q) => q.bar), { exact: true });
       CLOSURE_OPTS.phase = 'auto'; CLOSURE_OPTS.slideTops = 'touch';
@@ -23,7 +24,7 @@ it('the hillside', { timeout: 7_200_000 }, () => {
       const hill = cl.nodes.map((n, i) => ({ n, i })).filter(({ n }) => !n.solid && !inS(n).length && ((n.y > 74 && n.x < hall.max.x && off(n) < 60) || (n.x < -40.5 && n.z > 788.6 && n.z < 870)));
       const got = hill.filter(({ i }) => cl.reached[i]);
       const P = (q) => wayPatches(q.map(({ n }) => ({ x: n.x, y: n.y, z: n.z, on: null }))).sort((a, b) => b.n - a.n).slice(0, 10).map((w) => `${w.n} at x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}`).join('; ');
-      console.log(`GUARD seed ${seed}, slide-off tops ${slide === 'none' ? 'nothing to him (lower bound)' : slide === 'touch' ? 'TOUCHED IN FLIGHT (the answer)' : 'STOOD ON (upper bound)'}: ${cl.reached.reduce((a, v) => a + v, 0)} places, ${((Date.now() - t0) / 1000).toFixed(0)} s; spaces ${[...spaces].sort().join(' ')}; hall ${spaces.has('HALL') ? 'REACHED' : 'not reached'}`);
+      console.log(`GUARD seed ${seed}, slide-off tops ${slide === 'none' ? 'nothing to him (lower bound)' : slide === 'touch' ? `TOUCHED IN FLIGHT, but for every ${untouched}` : 'STOOD ON (upper bound)'}: ${cl.reached.reduce((a, v) => a + v, 0)} places, ${((Date.now() - t0) / 1000).toFixed(0)} s; spaces ${[...spaces].sort().join(' ')}; hall ${spaces.has('HALL') ? 'REACHED' : 'not reached'}`);
       console.log(`GUARD    hillside (over 74 m within 60 m of the hall, and all ground west of x -40.5, z 788.6 to 870): ${hill.length} standing places, ${got.length} REACHED; all: ${P(hill)}`);
       if (got.length) {
         console.log(`GUARD    reached: ${P(got)}`);
@@ -45,4 +46,5 @@ it('the hillside', { timeout: 7_200_000 }, () => {
       if (h0 >= 0) console.log(`GUARD    into the hall: ${cl.route(h0).map((n) => `(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})${n.solid ? ` #${n.solid.id} ${n.solid.tag}` : ''}`).join(' → ')}`);
     }
   }
+  CLOSURE_OPTS.untouched = undefined;
 });
