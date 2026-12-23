@@ -252,6 +252,22 @@ describe('two tabs and the store', () => {
     void store.acquire();
     expect([await kept, mem.map.get(saveKey(KEY)) === newer, conflict.mock.calls.length]).toEqual([false, true, 1]);
   });
+  it('… with the lock, but a storage that takes the small test write and refuses the run (full): said, never passed over in silence (Sol)', async () => {
+    const p = early(), mem = memory(), l = level();
+    mem.map.set(saveKey(KEY), p.before);
+    const full: SaveStorage = { ...mem, setItem: (k, v) => { if (k === saveKey(KEY)) throw new Error('QuotaExceededError'); mem.map.set(k, v); } };
+    const store = new RunStore(full, KEY, false, oneLock()), read = store.load()!, kept = store.keep(carryOver(read, unseenEditions(read, EDITIONS), l, facts(l)));
+    void store.acquire();
+    expect([await kept, store.role, store.refused, mem.map.get(saveKey(KEY)) === p.before]).toEqual([false, 'writer', true, true]);
+    expect(mainText).toMatch(/else if \(store\.refused\) readerNotice\('unsupported'\);/);
+    const start = mainText.indexOf("if (reason === 'start') {"), said = mainText.indexOf('store.refused');
+    expect([start > 0 && said > start && said < mainText.indexOf('hideBootVeil();', start), mainText.split('store.refused').length], 'as he appears, once').toEqual([true, 2]);
+    p.press();
+    void p.store.acquire();
+    p.answer({});
+    await turns();
+    expect([p.kept(), p.store.refused], 'a stored answer').toEqual([true, false]);
+  });
   it('… and no answer about the lock at all: nobody is held up for good, and a late one does not write the old answer', async () => {
     vi.useFakeTimers();
     try {
@@ -292,8 +308,9 @@ describe('two tabs and the store', () => {
 describe('the card', () => {
   /** As much of a page as the card touches. */
   const stage = () => {
-    const node = () => ({ disabled: false, textContent: '', on: {} as Record<string, () => void>, setAttribute() {}, focus() {}, addEventListener(t: string, f: () => void) { this.on[t] = f; } });
+    const node = () => ({ disabled: false, textContent: '', marks: [] as string[], classList: { add: (_: string): void => undefined }, on: {} as Record<string, () => void>, setAttribute() {}, focus() {}, addEventListener(t: string, f: () => void) { this.on[t] = f; } });
     const parts: Record<string, ReturnType<typeof node>> = { '#rn-update-news': node(), '.rn-update-fresh': node(), '.rn-update-continue': node() };
+    for (const part of Object.values(parts)) part.classList.add = (m) => void part.marks.push(m);
     const card = { ...node(), shown: false, querySelector: (q: string) => parts[q], remove() { card.shown = false; } };
     const keys = new Set<unknown>();
     vi.stubGlobal('document', { createElement: () => card, body: { appendChild: () => (card.shown = true) }, activeElement: null });
@@ -312,6 +329,7 @@ describe('the card', () => {
         s.fresh.on.click();
         for (let i = 0; i < 5; i++) await Promise.resolve();
         expect([keep.mock.calls.length, s.card.shown, s.go.disabled, s.fresh.disabled, s.keys.size, done]).toEqual([1, true, true, true, 1, false]);
+        expect([s.go.marks, s.fresh.marks], 'the one he pressed is marked').toEqual([['rn-update-taken'], []]);
         stored();
         for (let i = 0; i < 5; i++) await Promise.resolve();
         expect([s.card.shown, s.keys.size, done]).toEqual([false, 0, true]);
