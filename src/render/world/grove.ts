@@ -614,7 +614,8 @@ export class Grove {
       if((chest.x-eye.x)**2+(chest.y-eye.y)**2+(chest.z-eye.z)**2>256) chest.w=0;
       break;
     }
-    if(chest.w && camera) this.fade.screens.update(camera,actors);
+    if(chest.w && camera) this.fade.screens.update(camera,actors,dt);
+    else this.fade.screens.resetStrikes();
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
     // A motionless camera can still see a runner or a recovering stalk.

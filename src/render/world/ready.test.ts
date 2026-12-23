@@ -98,7 +98,7 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   camera.position.set(0,2,-5); camera.lookAt(0,1,1);
   const player={id:1,kind:'player',height:1.8,hp:1,awareness:'unaware',pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:0}} as CharacterView;
   world.update(camera,1,1/60,[player]);
-  const screenCounts:T.IUniform<number>[]=[];
+  const screenCounts:T.IUniform<number>[]=[], strikes:T.IUniform<T.Vector4[]>[]=[];
   scene.traverse(mesh=>{
     if(!(mesh instanceof T.InstancedMesh) || !/^(canes-|bamboo-)/.test(mesh.name)) return;
     const material=mesh.material as T.Material;
@@ -122,6 +122,7 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
     expect(shader.fragmentShader).toContain(shaft?'caneCoverage(p-cameraPosition)':'caneCoverage(-vViewPosition');
     screenCounts.push(shader.uniforms.screenCount);
+    strikes.push(shader.uniforms.strikeChest);
     expect(shader.uniforms.screenCount.value).toBe(0);
     expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
     if(mesh.name.endsWith('-near')) {
@@ -146,6 +147,11 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     world.update(camera,1,1/60,[player,...enemies]);
     for(const uniform of screenCounts) expect(uniform.value).toBe(count);
   }
+  // A crouching ambusher keeps his veto even during an active attack on his sightline.
+  const bandit:CharacterView={...red,id:4,ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active'};
+  world.update(camera,1,1/60,[player,red,bandit]);
+  for(const uniform of screenCounts) expect(uniform.value).toBe(1);
+  for(const uniform of strikes) expect(uniform.value[0].w).toBeGreaterThan(0);
 });
 
 it('opens both great cherries from bole through every streamed branch and blossom between the lens and player',async()=>{
