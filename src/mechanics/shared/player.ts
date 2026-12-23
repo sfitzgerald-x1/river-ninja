@@ -269,6 +269,8 @@ export interface CombatHud {
   prompt: string | null;
   /** Chest position of the lock-on target (HUD reticle), else null. */
   lockOn: Vec3 | null;
+  /** The lock-on target is beyond the reach of a thrown shuriken (HudView.lockOutOfReach); absent otherwise. */
+  lockOutOfReach?: boolean;
   /** Combat's control cues this step: attack, charge, throw, lockOn, switchTarget, assassinate, plunge, cutArrow, dodge. */
   affordances?: ControlCue[];
   /**

@@ -4,6 +4,7 @@ import type { Actor, Solid, ZoneKind } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
+import { STAR_RULE_OFF } from '../shared/starGuard';
 import { NINJA } from '../shared/tuning';
 import { stubShuriken } from '../shared/testing/stubs';
 import { CLIMB, createNinja, NINJA_AI, NinjaActor, squadFor } from './index';
@@ -329,7 +330,14 @@ describe('B — the flinch rule (anti-stunlock)', () => {
     return { w, n: w.ninjas[0] };
   };
   // light hits by shuriken: the base flinch rule (a sword hit may trigger the TACTICS back-step instead)
-  const light = (w: W, n: NinjaActor, dmg = 1) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: dmg, knockback: 0 }));
+  const light = (w: W, n: NinjaActor, dmg = 1) => {
+    STAR_RULE_OFF.add('blade'); // (a second star so soon is evaded: starGuard.test.ts. Here they stand for any light hit)
+    try {
+      return deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: dmg, knockback: 0 }));
+    } finally {
+      STAR_RULE_OFF.delete('blade');
+    }
+  };
   const heavy = (w: W, n: NinjaActor) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0, heavy: true }));
   const hurtFrames = (w: W, n: NinjaActor) => {
     let f = 0;
