@@ -182,10 +182,13 @@ const RONIN_PINS: Record<number, string> = { 1: '92d2480b4668da29:9414', 2: 'c8e
  *  THE ROCK NORTH OF THE KING'S ROAD cut back (`kingRock.ts`, 2026-12-23): with it 155 / 145 / 174 of those surfaces go and 151 / 138 / 168 come on seeds
  *  1 / 2 / 3, every one of them on the cut ground or within 1.4 m of it (x -32.5 to -13.5, z -108.5 to -91); switched off, the values before it.
  *  ITS RIDGE LOWERED, so that it is no blade (`crest` and `trim`): 30 / 29 / 30 of them lie at another height or beside where they were, all on the ridge or
- *  within 1.4 m of it, and the counts stay; with the heights before it, the values before it. */
+ *  within 1.4 m of it, and the counts stay; with the heights before it, the values before it.
+ *  THE SAKURA MAZE before the King's fort (2026-12-23): `journey/sakuraMaze.reach.test.ts` proves it place by place against the level without it. Every place that
+ *  goes lies under a piece of the maze's, on ground it changes or on a solid it takes away; every one that comes stands on its own pieces, on that ground, where a solid
+ *  gave way, or on a top that sheds the real player, where this search still stands. Nothing is left over, standing or crouched; switched off, the values before it. */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '1c17076c678ff5fe:18649', 2: '1f19bae35932eb65:18709', 3: '276d1d2d559f8163:18665' },
-  crouched: { 1: '68c600ab35ff2d91:18653', 2: 'a233b63e81ae59c8:18713', 3: 'cfeb7104a9d419da:18669' },
+  standing: { 1: 'bedacdd880eb7106:18293', 2: '2ca5b95d41d4b6c3:18335', 3: 'b87c3668e948befa:18250' },
+  crouched: { 1: '43cf64a5aa292197:18298', 2: 'd548569ff5b9a8b5:18340', 3: '8aba7bdbf2c1343d:18255' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six

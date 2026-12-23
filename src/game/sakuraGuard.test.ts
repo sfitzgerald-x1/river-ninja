@@ -21,19 +21,24 @@ const GAITS: Record<string, Action[]> = { run: ['forward'], sprint: ['forward', 
 const [WX, WZ] = H.white.at, [TX, TZ] = H.trigger.at;
 
 /** He goes through `by`, round the white's side to his back (only from there the game offers it), then at him, and presses attack whenever the game offers the assassination. `woke`: s till the ambush springs; `killed`: s till he has him */
-const comeUp = (level: Level, from: P2, by: readonly P2[], gait: string, seed: number) => {
-  const r = new Rng(seed * 6151 + 11), side = seed % 2 ? 1 : -1, way: P2[] = [...by, [WX + side * r.range(1.1, 1.7), WZ - r.range(0, 0.5)], [WX + side * r.range(0, 0.3), WZ - r.range(0.9, 1.1)]];
-  const sim = new Sim(level), p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: { x: from[0], y: sim.physics.groundHeight(from[0], from[1]).y + 0.01, z: from[1] }, playerYaw: 0 } });
+const comeUp = (level: Level, from: P2, by: readonly P2[], gait: string, seed: number, jump?: { y: number; at: 'him' | 'find' }) => {
+  const r = new Rng(seed * 6151 + 11), side = seed % 2 ? 1 : -1, way: P2[] = jump ? (jump.at === 'find' ? [H.find.at] : []) : [...by, [WX + side * r.range(1.1, 1.7), WZ - r.range(0, 0.5)], [WX + side * r.range(0, 0.3), WZ - r.range(0.9, 1.1)]];
+  const sim = new Sim(level), p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: { x: from[0], y: jump ? jump.y : sim.physics.groundHeight(from[0], from[1]).y + 0.01, z: from[1] }, playerYaw: 0 } });
   components.spawnSome(sim, level, level.spawns.enemies.filter((e) => e.id === H.white.id));
-  const he = sim.actors.find((a) => a.id === H.white.id)!, o = { woke: Infinity, killed: Infinity, near: Infinity };
+  const he = sim.actors.find((a) => a.id === H.white.id)!, o = { woke: Infinity, killed: Infinity, near: Infinity, find: Infinity, hit: Infinity };
   let t = 0, next = 0;
   sim.events.on('ambush', (e) => { if (e.groupId === H.white.group) o.woke = Math.min(o.woke, t); });
   sim.events.on('assassinate', (e) => { if (e.targetId === H.white.id) o.killed = Math.min(o.killed, t); });
+  sim.events.on('hit', (e) => { if (e.targetId === H.white.id) o.hit = Math.min(o.hit, t); });
   for (; t < 14 && p.alive() && he.alive() && !Number.isFinite(o.woke) && !Number.isFinite(o.killed); t += FIXED_DT) {
     const q = way[next] ?? [he.pos.x, he.pos.z], d = Math.hypot(q[0] - p.pos.x, q[1] - p.pos.z);
     o.near = Math.min(o.near, Math.hypot(he.pos.x - p.pos.x, he.pos.z - p.pos.z));
+    // (within reach of the shuriken: generous, he takes it from nearer)
+    if (Math.hypot(H.find.at[0] - p.pos.x, H.find.at[1] - p.pos.z) < 2) o.find = Math.min(o.find, t);
     if (next < way.length && d < (next === way.length - 1 ? 0.35 : 0.6)) next++;
-    sim.step(scriptedInput(GAITS[gait], (p as unknown as { hud(): { prompt: string | null } }).hud().prompt === 'Assassinate' ? ['attack'] : [], [], Math.atan2(q[0] - p.pos.x, q[1] - p.pos.z)), FIXED_DT);
+    // (out of a jump he also dives at him, as soon as he is over the ground and near enough)
+    const dive = !!jump && jump.at === 'him' && !p.view().grounded && d < 4;
+    sim.step(scriptedInput(GAITS[gait], dive || (p as unknown as { hud(): { prompt: string | null } }).hud().prompt === 'Assassinate' ? ['attack'] : [], [], Math.atan2(q[0] - p.pos.x, q[1] - p.pos.z)), FIXED_DT);
   }
   return o;
 };
@@ -70,6 +75,16 @@ describe.each(SEEDS)('the guard of the hidden shuriken, seed %i', (seed) => {
     const r = places.map((q, n) => comeUp(level, q, [], 'sneak', n + 1));
     if (r.length) tell('from growth inside the circle', r); else console.log(`GUARD seed ${seed}: no growth reaches inside his circle`);
     expect(places.filter((_, i) => had(r[i]))).toEqual([]);
+  }, 600_000);
+
+  // (the Mechanics Lead 14d19ad9: a hard jump over the wedge of trunks and stones into the clearing's south-east edge may stay. The movement audit's two landing places, b8459f68: the second in the air)
+  it.each([[42.8, 6.7, -78.2], [42.2, 9.5, -79.9]])('who jumps into the clearing at (%f, %f, %f) wakes him before he can kill him, dive at him or reach the shuriken', (x, y, z) => {
+    for (const at of ['him', 'find'] as const) {
+      const r = Array.from({ length: RUNS }, (_, n) => { const k = new Rng(n * 97 + 3); return comeUp(level, [x + k.range(-0.15, 0.15), z + k.range(-0.15, 0.15)], [], 'sprint', n + 1, { y: y + 0.05, at }); });
+      tell(`out of a jump at (${x}, ${y}, ${z}), at ${at}`, r);
+      expect(r.filter((q) => Number.isFinite(q.woke)).length, 'he wakes').toBe(RUNS);
+      expect(r.filter((q) => had(q) || q.hit <= q.woke || q.find <= q.woke).length, 'killed, hit or passed before he woke').toBe(0);
+    }
   }, 600_000);
 
   it('CONTROL: with a circle of half a metre the same players assassinate him', () => {
