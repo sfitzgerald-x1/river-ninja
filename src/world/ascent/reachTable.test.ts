@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed] });
+        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], ...FORK_PINS[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed] });
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], ...FORK_PINS[seed] });
         }
       }
     } finally {
@@ -169,7 +169,13 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // far bank alone → 14894 / 14951 / 14950 with both woods on
 // seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
 // THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
-const WOOD_PINS: Record<number, string> = { 1: 'e1e519a08558b936:14894', 2: '8a5b9c6a159d3338:14951', 3: '6d763e99c48c5ef7:14950' };
+// (leg 3's FORK in the thousand gates, gatesFork.ts, on top of both — World Construction's yes, 2026-12-23: 14894 / 14951 / 14950 before it. It takes
+// three gates and some trees away and adds one gate: 18 / 15 / 13 places come and 15 / 13 / 11 go, each where one of those stood or stands, none inside
+// her fort: gatesFork.test.ts holds that on seed 1)
+const WOOD_PINS: Record<number, string> = { 1: '2803d2aa2ba9ea9c:14897', 2: '7f23749530f24bab:14953', 3: 'c22a814755ffc9cd:14952' };
+/** THE FORK round the journey's fort 3, standing and crouched: on seed 1 one place, (63.5, 429.5), lies 0.35 m aside of where it was, at the same height;
+ *  seeds 2 and 3 are the tables' own */
+const FORK_PINS: Record<number, Record<number, string>> = { 1: { 3: '07cdf73423beb71e:9428' } };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)
