@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
-import { windAt } from './wind';
+import { WindDrift } from './wind';
 
 /** Most flakes ever drawn; `intensity` scales the instance count, not the alpha. */
 export const SNOW_CAP = 2000;
@@ -109,7 +109,6 @@ const fragment = /* glsl */ `
     gl_FragColor = vec4(color, alpha);
   }`;
 
-const wind = windAt(0);
 interface Look { name: string; cap: number; box: T.Vector3; pollen: boolean; core: string; rim: string; roofed?: boolean }
 
 /** Whatever the roof mask reads: the solids overlapping a box (the VFX's live physics world, or one built from the level). */
@@ -197,6 +196,7 @@ export class RoofMask {
 
 /** A pooled field of painted motes around the camera: one instanced draw, no per-frame allocation. */
 class Field {
+  private readonly air = new WindDrift();
   readonly mesh: T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
   protected uniforms = {
     time: { value: 0 }, eye: { value: new T.Vector3() }, box: { value: new T.Vector3() }, drift: { value: new T.Vector2() },
@@ -244,7 +244,7 @@ class Field {
     u.time.value = time; u.eye.value.setFromMatrixPosition(camera.matrixWorld);
     const e = u.eye.value;
     this.roof?.update(world, e.x, e.y, e.z, time);
-    windAt(time, wind); u.drift.value.set(wind.driftX, wind.driftZ);
+    this.air.to(time); u.drift.value.set(this.air.x, this.air.z);
     // Fade with the scene's own mist (FogExp2 density), a little stronger: motes are small.
     u.fog.value = fog && 'density' in fog ? fog.density * 9 : 0.05;
   }

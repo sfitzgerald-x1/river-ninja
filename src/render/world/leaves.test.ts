@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { makeTestLevel } from '../../core/testLevel';
 import { terrainFromFn } from '../../core/terrain';
 import { mapleLeaves } from './leaves';
-import { windAt } from '../vfx/wind';
+import { WindDrift } from '../vfx/wind';
 import { cultivar } from './nature';
 
 it('sheds from dense crowns across cell seams, not from isolated trees or the cliff above',()=>{
@@ -46,12 +46,11 @@ it('follows shared drift to each landing without moving the carpet or reuploadin
   expect(table.length).toBeGreaterThanOrEqual(2*(1+Math.ceil(1/.044)));
   for(const t of [0,20,40,60,80,100,120.25,0]) {
     update(eye,t);
-    const now=windAt(t);
     expect(mesh.material.uniforms.before.value).toBe(table);
     for (const s of [0,1,7,13,23]) {
-      const end=windAt(t+s);
-      expect(table[2*s]).toBeCloseTo(now.driftX-end.driftX,5);
-      expect(table[2*s+1]).toBeCloseTo(now.driftZ-end.driftZ,5);
+      const way=new WindDrift();way.to(t);way.to(t+s);
+      expect(table[2*s]).toBeCloseTo(-way.x,5);
+      expect(table[2*s+1]).toBeCloseTo(-way.z,5);
     }
   }
   expect(mesh.instanceMatrix.version).toBe(version);

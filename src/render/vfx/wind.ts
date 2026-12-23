@@ -5,15 +5,12 @@
 // everyone who reads it agrees without being wired together. A run taken up again blows on from where it was (`windStartsAt`). Its direction is a smoothed random walk: it wanders over minutes, repeats nothing and never
 // snaps back. Its strength is calm, with a soft gust now and then.
 //
-// MOVE THINGS BY `drift`, never by velocity × time: `drift` is the way the air has really come, added up. (Velocity × clock moves
+// MOVE THINGS BY A `WindDrift` of their own, never by velocity × time: it is the way the air has really come, added up. (Velocity × clock moves
 // everything at once when the wind changes, and by more the longer the game has run.)
 
 export interface Wind {
   /** Velocity of the air (m/s, world XZ), its speed, and how much of that is a gust (0 calm … 1). */
   x: number; z: number; speed: number; gust: number;
-  /** The way the air has come (m, world XZ), from an origin of no meaning: use its change. It runs on without a jump for as long as anyone
-   *  asks at least every half minute; a longer time that nobody watched is left out. */
-  driftX: number; driftZ: number;
 }
 
 /** Seconds between the turns of the walk, and the most it turns from one to the next (rad). */
@@ -38,57 +35,55 @@ const velocity = (time: number, out: { x: number; z: number; speed: number; gust
   out.x = Math.sin(heading) * speed; out.z = Math.cos(heading) * speed; out.speed = speed; out.gust = gust;
 };
 
-// The way come at each whole second, for the last KEEP of them (a fixed store: nothing grows as it draws), each second in four Simpson steps;
-// within one, the curve that meets both velocities. A gap of more than SKIP seconds is skipped, never caught up in one frame.
-const KEEP = 64, SKIP = 32, way = new Float64Array(2 * KEEP), pace = new Float64Array(2 * KEEP), v = { x: 0, z: 0, speed: 0, gust: 0 };
-// The ring reaches into the future for falling leaves. Only a real frame advances the drift anchor.
-let origin = 0, first = 0, last = -1, drawn = 0, driftX = 0, driftZ = 0;
-const put = (s: number, x: number, z: number) => { const i = 2 * (s % KEEP); velocity(origin + s, v); way[i] = x; way[i + 1] = z; pace[i] = v.x; pace[i + 1] = v.z; last = s; first = Math.max(first, s - KEEP + 1); };
-const known = (s: number) => {
-  while (last <= s) {
-    const from = last; let x = 0, z = 0; for (let k = 0; k <= 8; k++) { velocity(origin + from + k / 8, v); const w = k === 0 || k === 8 ? 1 : k % 2 ? 4 : 2; x += v.x * w; z += v.z * w; }
-    const i = 2 * (from % KEEP); put(from + 1, way[i] + x / 24, way[i + 1] + z / 24);
-  }
+// How far the air comes in one whole second of the wind's course, and its velocity at both ends: a pure function of that second, kept for the
+// last SEGS asked for (a fixed store: nothing grows as it draws). Within a second, the curve that meets both velocities. Whoever asks can at
+// most push another's seconds out of the store, to be worked out again: never change them.
+const SEGS = 64, seg = new Float64Array(6 * SEGS), segOf = new Float64Array(SEGS).fill(-1), v = { x: 0, z: 0, speed: 0, gust: 0 };
+const second = (s: number) => {
+  const slot = s % SEGS, i = 6 * slot; if (segOf[slot] === s) return i;
+  let x = 0, z = 0; for (let k = 0; k <= 8; k++) { velocity(s + k / 8, v); if (k % 8 === 0) { seg[i + 2 + k / 4] = v.x; seg[i + 3 + k / 4] = v.z; } const w = k === 0 || k === 8 ? 1 : k % 2 ? 4 : 2; x += v.x * w; z += v.z * w; }
+  seg[i] = x / 24; seg[i + 1] = z / 24; segOf[slot] = s; return i;
 };
-const come = (t: number, axis: 0 | 1) => {
-  const s = Math.floor(t), u = t - s; known(s);
-  const i = 2 * (s % KEEP) + axis, j = 2 * ((s + 1) % KEEP) + axis, u2 = u * u, u3 = u2 * u;
-  return way[i] * (2 * u3 - 3 * u2 + 1) + pace[i] * (u3 - 2 * u2 + u) + way[j] * (3 * u2 - 2 * u3) + pace[j] * (u3 - u2);
+/** How far it has come `u` (0..1) into the second `s`. */
+const within = (s: number, u: number, axis: 0 | 1) => { const i = second(s) + axis, u2 = u * u, u3 = u2 * u; return seg[i] * (3 * u2 - 2 * u3) + seg[i + 2] * (u3 - 2 * u2 + u) + seg[i + 4] * (u3 - u2); };
+const between = (a: number, b: number, axis: 0 | 1): number => {
+  if (b < a) return -between(b, a, axis);
+  const from = Math.floor(a), to = Math.floor(b); let d = within(to, b - to, axis) - within(from, a - from, axis);
+  for (let s = from; s < to; s++) d += seg[second(s) + axis];
+  return d;
 };
 
 // Bound both clocks independently. Even finite save data can be so large that adding 1 never advances.
 const seconds = (t: number) => t >= 0 && t <= 0x7fffffff ? t : 0;
-let start = 0;
+let start = 0, course = 0;
 /** Where in its course the wind is at game time 0 (s): the time a saved run had come to, so that a reload does not turn it. */
-export function windStartsAt(time: number) {
-  start = seconds(time);
-  last = -1;
-}
+export function windStartsAt(time: number) { start = seconds(time); course++; }
 
-function frame(time: number) {
-  const t = start + seconds(time);
-  if (last < 0 || t - origin < first || t > drawn + SKIP) {
-    origin = t;
-    first = 0;
-    put(0, driftX, driftZ);
+/** The wind at game time `time` (s), written into `out`. It only reads: whoever asks, on whatever clock, changes nothing for anyone else. */
+export function windAt(time: number, out: Wind = { x: 0, z: 0, speed: 0, gust: 0 }): Wind { velocity(start + seconds(time), out); return out; }
+
+/** A stretch of time longer than this (s) that nobody watched is left out, never caught up in one frame. */
+const SKIP = 32;
+/** THE WAY THE AIR HAS COME (m, world XZ), from an origin of no meaning: move a field of things by it. Each field keeps its own, so no other
+ *  clock (a portrait's, a preview's) can move it. An older time gives what it was then, and coming back gives the same again. */
+export class WindDrift {
+  x = 0; z = 0;
+  private at = 0; private of = -1;
+  /** Bring it to game time `time` (s). */
+  to(time: number) {
+    const t = start + seconds(time);
+    if (this.of === course && Math.abs(t - this.at) <= SKIP) { this.x += between(this.at, t, 0); this.z += between(this.at, t, 1); }
+    this.at = t; this.of = course; return this;
   }
-  drawn = t;
-  driftX = come(t - origin, 0);
-  driftZ = come(t - origin, 1);
-  return t;
-}
-
-/** The wind at game time `time` (s), written into `out`. */
-export function windAt(time: number, out: Wind = { x: 0, z: 0, speed: 0, gust: 0, driftX: 0, driftZ: 0 }): Wind {
-  velocity(frame(time), out);
-  out.driftX = driftX; out.driftZ = driftZ;
-  return out;
 }
 
 /** For things that must come down on a fixed spot: `out[2k], out[2k+1]` (k up to 60) = where (XZ, from its landing spot) a thing is now that lands in
- *  k seconds. Between whole seconds interpolate linearly. It rides the true wind and is exactly 0 as it lands. */
+ *  k seconds. Between whole seconds interpolate linearly. It rides the true wind and is exactly 0 as it lands. Pure, like the wind itself. */
 export function windBeforeLanding(time: number, out: Float32Array): Float32Array {
-  const t = frame(time) - origin;
-  for (let k = 0; k < out.length / 2; k++) { out[2 * k] = driftX - come(t + k, 0); out[2 * k + 1] = driftZ - come(t + k, 1); }
+  const t = start + seconds(time), s = Math.floor(t), u = t - s, x0 = within(s, u, 0), z0 = within(s, u, 1);
+  for (let k = 0, x = 0, z = 0; k < out.length / 2; k++) {
+    out[2 * k] = x0 - (x + within(s + k, u, 0)); out[2 * k + 1] = z0 - (z + within(s + k, u, 1));
+    const i = second(s + k); x += seg[i]; z += seg[i + 1];
+  }
   return out;
 }
