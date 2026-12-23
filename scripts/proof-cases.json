@@ -377,6 +377,9 @@
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Shogun: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]"
     ],
+    "src/mechanics/sorcerer/schedule.test.ts": [
+      "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
+    ],
     "src/poc/world/kingSeal.movement.test.ts": [
       "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
     ],
@@ -559,6 +562,27 @@
       "the barred gates (I-2) > (5) opened one at a time, the main way walks to each next gate",
       "the barred gates (I-2) > (7) the hidden whites can always be made to rise after a respawn, every bar shut"
     ],
+    "src/world/journey/palace/hallFirst.test.ts": [
+      "the audience hall before the lane > as the game ships the switch is off, and no piece of it stands",
+      "the audience hall before the lane > with it on every piece of the list stands exactly once, what goes is gone, every other solid is as it was, and the rules for slide-off tops hold",
+      "the audience hall before the lane > the ground in the way in is level with both floors, to a step",
+      "the audience hall before the lane > the gates: 5 closes the new way out and ends the hall's court, 14 is gone, every other bar is where it was",
+      "the audience hall before the lane > its two: the heavy reaches all of the floor from his post, his ground ends at the wall across it; the red looks across it and keeps to it; everybody else is as before",
+      "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
+      "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
+      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
+      "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
+    ],
+    "src/world/journey/palace/lowLanding.test.ts": [
+      "the low landing before gate 11, seed 1 > along the wall walk past the bowl, both ways, 20 of 20, gate shut and gate open, and he stays up on the deck",
+      "the low landing before gate 11, seed 1 > along the wall with his shoulder to it he goes down into the bowl and up again, both ways, gate shut and open, without a jump; pressed against the wall he stops at the shut door's jamb where he did with the old landing, and walks on once he turns off it",
+      "the low landing before gate 11, seed 1 > an enemy finds the ways on foot too (`courtFloor`, no step higher than a stair's): along the walk past the bowl, and with the gate open down to the landing",
+      "the low landing before gate 11, seed 1 > gate open: in from the court, up the stair, through the door and onto the walk, and out again, 20 of 20, without a jump",
+      "the low landing before gate 11, seed 1 > nobody is held in the doorway, on the treads or anywhere in the bowl, its sides included: set down there he stands within 2 s and walks out; the shut bar is never passed",
+      "the low landing before gate 11, seed 1 > the bar reaches the new sill, 68.9 to 73.5, jamb to jamb; before it nothing to stand on is higher than the landing",
+      "the low landing before gate 11, seed 1 > the rule, on paper: before the drill yard's south wall and outside its east wall nothing to stand on is higher than 69.0 (or it is a wall of 79 and more, or let off by name); with both changes off there is"
+    ],
     "src/world/journey/palace/reach.test.ts": [
       "what his highest jump opens in the palace > with each gate opened in turn he reaches what the design lets him, and no further"
     ],
@@ -596,6 +620,13 @@
       "her real ring, and cover that shuts while it warns > a broad wall does: he is not hit, and nothing burns round him",
       "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 587)",
       "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 3)"
+    ],
+    "src/world/kingRock.test.ts": [
+      "the rock north of the Bandit King’s road > the one-stage level, built right after a journey, has neither the cut nor its faces",
+      "the rock north of the Bandit King’s road > seed 1: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 2: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 3: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 1: the real player stays 3 m under it, and would get up if it were lower"
     ]
   },
   "optional": {

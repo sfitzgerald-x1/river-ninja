@@ -132,6 +132,13 @@ export class PalaceBuilder {
     }
     return gone;
   }
+  /** take a built piece away (its id left unused) */
+  remove(s: Solid): void {
+    const i = this.level.solids.indexOf(s);
+    if (i < 0) throw new Error(`solid ${s.id} is not in the level`);
+    this.level.solids.splice(i, 1);
+    this.record(s.id, false, 'solid', true);
+  }
   /** change a built piece IN PLACE (its id, tag and material kept) */
   reshape(s: Solid, box: Box3): void {
     s.box = box;

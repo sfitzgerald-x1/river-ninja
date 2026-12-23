@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import { Stem } from './stems';
 import { trunkBaseRadius } from '../../world/trunks';
 import { pack, type Sight } from '../ink/sight';
@@ -15,7 +16,7 @@ import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
-import { GroundCover } from './groundCover';
+import { GroundCover, type Pressed } from './groundCover';
 import { BRUSH, COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
@@ -314,7 +315,7 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight, events?:EventBus<GameEvents>) {
     this.sun=new T.Vector3().copy(level.backdrop.sunDir).normalize();
     this.rim=crestPines(level);
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
@@ -520,8 +521,8 @@ export class Grove {
         }
         if(key==='cover'||key==='frostedCover') {
           if(!this.cover) {
-            const cover=this.cover=new GroundCover(terrain);
-            material.addEventListener('dispose',()=>cover.pressure.dispose());
+            const cover=this.cover=new GroundCover(terrain,events);
+            material.addEventListener('dispose',()=>cover.dispose());
           }
           this.cover.bind(material);
         }
@@ -595,11 +596,11 @@ export class Grove {
 
   reflect(visitor:Parameters<Forest['reflect']>[0]) { this.forest?.reflect(visitor); }
 
-  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
+  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt, pressed?:Pressed) {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
     const horizonDistance=this.fade.horizon;
-    this.cover?.update(eye,dt,actors);
+    this.cover?.update(eye,dt,actors,pressed);
     const bending = this.springs.update(eye,actors,dt,simDt);
     const survey=surveyView(eye,camera?.userData.overview);
     // Track the runner even on frames which reuse the last visibility list.
@@ -613,7 +614,8 @@ export class Grove {
       if((chest.x-eye.x)**2+(chest.y-eye.y)**2+(chest.z-eye.z)**2>256) chest.w=0;
       break;
     }
-    if(chest.w && camera) this.fade.screens.update(camera,actors);
+    if(chest.w && camera) this.fade.screens.update(camera,actors,dt);
+    else this.fade.screens.resetStrikes();
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
     // A motionless camera can still see a runner or a recovering stalk.
