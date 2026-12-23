@@ -113,6 +113,26 @@ it('matches the yard and trail cover, including round ricks, to the footprint ra
   }
 });
 
+it('lets only freestanding crates and bales open, never a building, cart, rail or the snow beneath', () => {
+  const [yard, trail] = stableGeometry(pieces, plain);
+  const props = [...only('stable-crates'), ...only('stable-hay')];
+  const count = (g: T.BufferGeometry) => {
+    const { loose, position } = g.attributes;
+    expect(loose.count).toBe(position.count);
+    let n = 0;
+    for (let i = 0; i < loose.count; i++) n += loose.getX(i);
+    return n;
+  };
+  const stamps = stableGeometry(new Set(props), plain)[0];
+  expect(count(yard)).toBe(stamps.attributes.position.count);
+  expect(count(yard)).toBeGreaterThan(0);
+  expect(count(trail)).toBe(0);
+  for (const s of props) {
+    const [g] = stableGeometry(new Set([s]), plain);
+    expect(count(g)).toBe(g.attributes.position.count);
+  }
+});
+
 it('keeps the trail heaps in a separate draw and rounds off their non-walkable tops', () => {
   const cover = [...pieces].filter((s) => s.slideTop && (s.tag === 'stable-cart' || s.tag === 'stable-hay'));
   expect(cover.map((s) => s.tag)).toEqual(['stable-cart']);
@@ -148,6 +168,7 @@ it('copies the existing snow triangles instead of creating a raised slab and fre
   await yard.ready;
   expect(mesh.geometry.drawRange.count).toBe(Infinity);
   expect(mesh.geometry.attributes.position.array.slice(-9)).toEqual(new Float32Array(points));
+  expect(mesh.geometry.attributes.loose.array.slice(-3)).toEqual(new Uint8Array(3));
   // The road at x=23 still samples the same cart tracks after moving the barn.
   expect(mesh.geometry.attributes.uv.getX(mesh.geometry.attributes.uv.count - 3)).toBeCloseTo((23 + 6) / 54 * 1536 / 2048);
   expect(yard.meshes.every((m) => m.material === mesh.material)).toBe(true);
