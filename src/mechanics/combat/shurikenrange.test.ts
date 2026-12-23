@@ -343,6 +343,67 @@ describe('a locked enemy: the throw hits him exactly when the HUD does not say h
     expect(off(24.1)).toBeGreaterThan(1e-6);
     expect(off(24.1)).toBeLessThan(D(0.05));
   });
+
+  it('a moving enemy at 36–45 m running away or toward him at 3 m/s: the mark and the throw agree at release', () => {
+    const bad: string[] = [];
+    let awayHits = 0;
+    let awayMisses = 0;
+    let towardHits = 0;
+    let towardMisses = 0;
+    for (const vz of [3, -3] as const) {
+      for (let d = 36; d <= 45; d++) {
+        const { w, pitch } = lockedOn(d);
+        const foe = w.ds[0];
+        foe.vel = { x: 0, y: 0, z: vz };
+        // (step once with vel set so lockOutOfReach reflects the led aim before E is pressed)
+        w.step(look(w, pitch));
+        if (vz === 3 && d === 38) expect(outOfReach(w), 'Sol repro: 38 m running away at 3 m/s must be out of reach').toBe(true);
+        const out = outOfReach(w);
+        const p = release(w, pitch);
+        foe.update = (ctx) => {
+          foe.pos.z += vz * ctx.dt;
+        };
+        while (p.alive() && !p.view().stuck) w.step(look(w, pitch));
+        const hit = foe.log.length > 0;
+        if (vz === 3) {
+          if (hit) awayHits++;
+          else awayMisses++;
+        } else {
+          if (hit) towardHits++;
+          else towardMisses++;
+        }
+        if (hit === out) bad.push(`vz ${vz}, ${d} m: hit ${hit}, lockOutOfReach ${out}`);
+      }
+    }
+    expect(bad).toEqual([]);
+    expect(awayHits).toBeGreaterThan(0);
+    expect(awayMisses).toBeGreaterThan(0);
+    expect(towardHits).toBeGreaterThan(0);
+    expect(towardMisses).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('at the reach edge: oscillating ±0.1 m does not flicker lockOutOfReach (0.5 m margin on the out-of-reach side)', () => {
+    const { w, pitch } = lockedOn(40.2);
+    const foe = w.ds[0];
+    let changes = 0;
+    let prev = outOfReach(w);
+    // oscillate across the ~40.3 m edge every 6 steps for 2 s (120 steps)
+    for (let k = 0; k < 120; k++) {
+      foe.pos.z = 40.35 + (Math.floor(k / 6) % 2 === 0 ? 0.1 : -0.1);
+      w.step(look(w, pitch));
+      const now = outOfReach(w);
+      if (now !== prev) {
+        changes++;
+        prev = now;
+      }
+    }
+    expect(changes, 'edge oscillations should flip at most once into out-of-reach').toBeLessThanOrEqual(1);
+    expect(prev, 'stays on the out-of-reach side').toBe(true);
+    // moving > 0.5 m inside reach cleanly flips back to in-reach
+    foe.pos.z = 39.5;
+    w.step(look(w, pitch));
+    expect(outOfReach(w)).toBe(false);
+  });
 });
 
 describe('Ink Fire at a locked enemy beyond the bolt', () => {
@@ -420,6 +481,38 @@ describe('Ink Fire at a locked enemy beyond the bolt', () => {
     });
     expect(out).toEqual(out.map((_, n) => n < half));
     thrown(w, 'walked in');
+  });
+
+  it('Sol repro: hold R on a visible lock at 35 m, step behind a wall before lock expires, release: still denied and 0 charges spent', () => {
+    const w = makeArena(real, AT(-20, 0), 0, [dummy(50, AT(-20, 35))], (l) => {
+      l.solids.push(wall(9002, -19, 0, 5, -15, 5, 6));
+    });
+    for (const d of w.ds) d.update = () => {};
+    w.settle();
+    w.clear();
+    grant(w);
+    w.step(look(w, 0, ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    expect(w.sim.physics.lineOfSight(w.m.center(), chestOf(w.ds[0]))).toBe(true);
+    // hold R while visible: out of reach from step 1
+    for (let n = 0; n < 30; n++) {
+      w.step(fire(w, true, n === 0));
+      expect(outOfReach(w), `visible step ${n}`).toBe(true);
+    }
+    // step sideways behind the wall (lock survives up to COMBAT.lockLoseSight = 2 s)
+    w.p.pos.x = -17;
+    expect(w.sim.physics.lineOfSight(w.m.center(), chestOf(w.ds[0]))).toBe(false);
+    for (let n = 0; n < 30; n++) {
+      w.step(fire(w, true));
+      expect(w.kit.combat.lock.target?.id, 'lock still held behind wall').toBe(50);
+      expect(outOfReach(w), `occluded step ${n}`).toBe(true);
+    }
+    w.step(fire(w, false));
+    w.step(fire(w, false), 15);
+    expect(bolts(w)).toBe(0);
+    expect(w.sim.projectiles).toHaveLength(0);
+    expect(charges(w)).toBe(ABILITY.fire.charges);
+    expect(w.events('abilityDenied')).toEqual([{ ability: 'fire', reason: 'state' }]);
   });
 });
 

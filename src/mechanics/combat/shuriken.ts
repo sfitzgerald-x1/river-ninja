@@ -156,7 +156,8 @@ export class Shuriken implements Cuttable {
   /**
    * The coming step's flight, without mutating anything: the step length (clipped to the remaining life), the velocity
    * after this step's gravity and the position delta. Null when its life is spent. Shared by update() and the sword's
-   * cut preview so the two can never diverge.
+   * cut preview so the two can never diverge. Note: playerCombat.ts `flightReaches` mirrors these steps, and
+   * shurikenrange.test.ts's `hit === !lockOutOfReach` row holds both together if flight rules ever change.
    */
   flightStep(stepDt: number): { dt: number; vel: Vec3; d: Vec3 } | null {
     if (this.spentLeft !== null) {
