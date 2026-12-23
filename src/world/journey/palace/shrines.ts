@@ -102,6 +102,8 @@ export function placeShrines(level: Level): void {
   // (before the Temple walk shrine, the last on the level; were it ever gone, at the end)
   const temple = level.checkpoints.findIndex((c) => c.shrine && c.name === 'Temple walk shrine');
   level.checkpoints.splice(temple < 0 ? level.checkpoints.length : temple, 0, ...made);
+  // (with the temple's court the Terrace shrine is gone: a run saved there starts at the covered way's, before the court; its number is never given again)
+  if (courtStands(level)) level.retiredShrines = [...(level.retiredShrines ?? []), { id: 24, to: ENTRANCE_SHRINE.id }];
   const rec = STRETCH_OF.get(level);
   if (rec) for (const c of made) (rec.replaced ??= []).push({ kind: 'checkpoint', id: c.id, by: PALACE_BY, added: true });
 }
