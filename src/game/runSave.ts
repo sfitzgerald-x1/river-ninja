@@ -8,7 +8,8 @@
 //   - practice starts (?at=…) never read or write it (RunStore with practice = true is inert);
 //   - a victory clears it, and so does "New run" (?newrun or the pause-screen button);
 //   - escorts of a boss that is NOT beaten are never persisted as dead (Mechanics Lead amendment): the whole group comes
-//     back fresh on every resume until the boss falls, then the whole group stays dead for good.
+//     back fresh on every resume until the boss falls, then the whole group stays dead for good;
+//   - so are the members of a heart battle (Level.battles) that is not won, by the same rule.
 import type { EnemySpawn, AbilityId, BossId, Level } from '../core/contract';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 
@@ -78,6 +79,12 @@ export interface RunSave {
   finds?: number[];
   /** The shurikens this run began with (finds.ts). Absent = an old run (OLD_RUN_SHURIKENS). */
   startShurikens?: number;
+  /** Heart battles won (Battle.groupId), ascending: from the step each is won, so no part of the save point. Absent = none. */
+  battles?: number[];
+  /** Those whose well he has drunk from, ascending (battles.ts): each is one heart more. Absent = none. */
+  wells?: number[];
+  /** The hearts he had from kills, wells not counted: the least this run ever has (hearts.ts). Absent = by its counted kills. */
+  hearts?: number;
 }
 
 const shapes = new WeakMap<Level['terrain'], string>();
@@ -176,6 +183,9 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const opened = nums(o.opened); // optional: a missing or malformed list means none (never a reason to lose the run)
   const crossed = nums(o.crossed); // optional: missing or damaged = none, never a reason to lose the run
   const finds = nums(o.finds); // optional: missing or damaged = none, never a reason to lose the run
+  const battles = nums(o.battles); // optional, as `finds`
+  const wells = nums(o.wells); // optional, as `finds`
+  const hearts = fin(o.hearts) && Number.isInteger(o.hearts) && o.hearts > 0 ? o.hearts : null; // (else by its counted kills)
   const start = fin(o.startShurikens) && Number.isInteger(o.startShurikens) && o.startShurikens > 0 ? o.startShurikens : null; // (else an old run)
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
@@ -215,6 +225,9 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     ...(fin(o.edition) ? { edition: o.edition } : {}),
     ...(finds ? { finds } : {}),
     ...(start !== null ? { startShurikens: start } : {}),
+    ...(battles ? { battles } : {}),
+    ...(wells ? { wells } : {}),
+    ...(hearts !== null ? { hearts } : {}),
   };
 }
 
@@ -574,42 +587,62 @@ export interface FortGroup {
 
 /** By the level's data alone: a man who changes squads in the fight (the King sends bandits standing outside his arena to a squad
  *  of their own) stays the boss's, comes back with him, and is gone with him once he is beaten. On purpose: a reload can only know
- *  the data, and a death must do the same. */
-export function fortGroups(level: Pick<Level, 'forts' | 'spawns'>, spawns = level.spawns.enemies): FortGroup[] {
+ *  the data, and a death must do the same. A heart battle's members are its own, also inside a fort's walls: they neither come back
+ *  with the boss nor go with him. */
+export function fortGroups(level: Pick<Level, 'forts' | 'spawns' | 'battles'>, spawns = level.spawns.enemies): FortGroup[] {
+  const own = new Set(level.battles?.map((b) => b.groupId));
   return level.forts.map((f) => {
     const boss = spawns.find((s) => s.id === f.bossSpawnId);
     const gid = boss ? boss.groupId : null;
-    const ids = new Set(spawns.filter((s) => s.id === f.bossSpawnId || s.fortId === f.id || (gid !== null && s.groupId === gid)).map((s) => s.id));
+    const ids = new Set(spawns.filter((s) => s.id === f.bossSpawnId || (!own.has(s.groupId) && (s.fortId === f.id || (gid !== null && s.groupId === gid)))).map((s) => s.id));
     return { fortId: f.id, bossSpawnId: f.bossSpawnId, groupId: gid, ids };
   });
 }
 
-/** The killed spawn ids worth persisting: never a member of an unbeaten fort's group (they come back fresh). */
-export function persistableKilled(killed: Iterable<number>, groups: readonly FortGroup[], beatenFortIds: ReadonlySet<number>): number[] {
+/** The heart battles of a level, as `standing` and `persistableKilled` ask about them: like a fort, a battle that is won has its whole
+ *  group dead, and one that is not has none of it dead. */
+export interface HeldBattles {
+  /** Each battle's members (spawn ids) by its groupId. */
+  groups: ReadonlyMap<number, ReadonlySet<number>>;
+  /** The battles won. Also ids this map does not have: they touch nothing. */
+  won: ReadonlySet<number>;
+}
+export const NO_BATTLES: HeldBattles = { groups: new Map(), won: new Set() };
+export const heldBattles = (level: Pick<Level, 'battles' | 'spawns'>, won: ReadonlySet<number>): HeldBattles => ({
+  groups: new Map((level.battles ?? []).map((b) => [b.groupId, new Set(level.spawns.enemies.filter((e) => e.groupId === b.groupId).map((e) => e.id))])),
+  won,
+});
+/** The battles a save has won: one whose well is drunk counts as won too. */
+export const wonBattles = (save: Pick<RunSave, 'battles' | 'wells'> | null): Set<number> => new Set([...(save?.battles ?? []), ...(save?.wells ?? [])]);
+
+/** The killed spawn ids worth persisting: never a member of an unbeaten fort's group or of a battle not won (they come back fresh). */
+export function persistableKilled(killed: Iterable<number>, groups: readonly FortGroup[], beatenFortIds: ReadonlySet<number>, battles: HeldBattles = NO_BATTLES): number[] {
   const pending = new Set<number>();
   for (const g of groups) if (!beatenFortIds.has(g.fortId)) for (const id of g.ids) pending.add(id);
+  for (const [groupId, ids] of battles.groups) if (!battles.won.has(groupId)) for (const id of ids) pending.add(id);
   const out: number[] = [];
   for (const id of killed) if (!pending.has(id)) out.push(id);
   return out.sort((a, b) => a - b);
 }
 
-/** The spawns that stand in the world: all but the dead and the whole group of every beaten fort. A load and a death both ask
+/** The spawns that stand in the world: all but the dead and the whole group of every beaten fort and every battle won. A load and a death both ask
  *  this, so they agree. An unbeaten fort's people always stand again, also those an older save lists as killed: they may have
- *  joined the fort since. */
-export function standing(spawns: readonly EnemySpawn[], groups: readonly FortGroup[], beaten: ReadonlySet<number>, killed: Iterable<number>): EnemySpawn[] {
-  const dead = new Set(persistableKilled(killed, groups, beaten));
+ *  joined the fort since. The same for a battle not won. */
+export function standing(spawns: readonly EnemySpawn[], groups: readonly FortGroup[], beaten: ReadonlySet<number>, killed: Iterable<number>, battles: HeldBattles = NO_BATTLES): EnemySpawn[] {
+  const dead = new Set(persistableKilled(killed, groups, beaten, battles));
   for (const g of groups) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
+  for (const [groupId, ids] of battles.groups) if (battles.won.has(groupId)) for (const id of ids) dead.add(id);
   return spawns.filter((s) => !dead.has(s.id));
 }
 
 /**
  * Apply a save to the level BEFORE the player, enemies, GateController and renderers exist (like applyDebugStart): drop
- * the spawns that stay dead (killed ids, and the WHOLE group of every beaten fort), open beaten forts' exit seals, and
+ * the spawns that stay dead (killed ids, and the WHOLE group of every beaten fort and every battle won), open beaten forts' exit seals, and
  * remove spent pickups and the finds he has. Returns the spawn ids removed.
  */
-export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent' | 'finds'>): number[] {
+export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent' | 'finds' | 'battles' | 'wells'>): number[] {
   const beaten = new Set(save.beaten.map((b) => b.fortId));
-  const left = standing(level.spawns.enemies, fortGroups(level), beaten, save.killed);
+  const left = standing(level.spawns.enemies, fortGroups(level), beaten, save.killed, heldBattles(level, wonBattles(save)));
   for (const f of level.forts) if (beaten.has(f.id)) f.seal = undefined;
   const removed = level.spawns.enemies.filter((e) => !left.includes(e)).map((e) => e.id);
   level.spawns.enemies = left;

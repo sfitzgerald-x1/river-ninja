@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EventBus } from '../core/events';
-import type { GameEvents } from '../core/contract';
+import type { GameEvents, Level } from '../core/contract';
 import { PLAYER } from '../mechanics/shared/tuning';
-import { HeartTracker, nextPipAt, pipsForKills, type HeartsConfig } from './hearts';
+import { HEARTS_MAX, HeartTracker, KILLS_GIVE_HEARTS, nextPipAt, pipsForKills, type HeartsConfig } from './hearts';
 import { RUNTIME_ID_BASE, RunTracker } from './run';
 
 /** The game's own table, never a copy; the numbers expected below are written out, so changing the table shows here. */
@@ -58,5 +58,62 @@ describe('heart pips from unique kills (user: start 4, +1 at 10 / 25 / 60, 7 at 
     expect(seen).toEqual([]);
     kill(200); // the 10th unique kill
     expect(seen).toEqual([{ maxHp: 5, kills: 10, nextAt: 25, prevAt: 10, gained: true }]);
+  });
+});
+
+const WITH = { battles: [{ groupId: 78, gap: 0.4 }] } as Pick<Level, 'battles'>, WITHOUT: Pick<Level, 'battles'> = {};
+const ids = (n: number) => Array.from({ length: n }, (_, i) => 100 + i);
+/** A run with so many wells drunk; `save`: what it is loaded from. */
+const tracker = (killsGive: boolean, save: Parameters<typeof HeartTracker.of>[2] = null, wells = 0, level = WITH) => {
+  const drunk = { n: wells };
+  return { h: HeartTracker.of(CFG, level, save, () => drunk.n, killsGive), drunk };
+};
+
+describe('hearts from kills and from wells together', () => {
+  it('kills give them until the four battles are in the game', () => expect(KILLS_GIVE_HEARTS).toBe(true));
+
+  it('kills on: one more for each well, eight at most, and no next one is promised at eight', () => {
+    const { h, drunk } = tracker(true);
+    drunk.n = 1;
+    expect(h.onWell(3)).toEqual({ maxHp: 5, kills: 3, nextAt: 10, prevAt: 0, gained: true });
+    expect(h.onKills(10)).toEqual({ maxHp: 6, kills: 10, nextAt: 25, prevAt: 10, gained: true });
+    expect(h.onKills(25)?.maxHp).toBe(7);
+    drunk.n = 2;
+    expect(h.onWell(25)).toEqual({ maxHp: HEARTS_MAX, kills: 25, nextAt: null, prevAt: 25, gained: true });
+    expect(h.onKills(60), 'the kills count on, but he has eight').toBeNull();
+    drunk.n = 3;
+    expect(h.onWell(60)).toMatchObject({ maxHp: HEARTS_MAX, gained: false });
+    expect([h.sync(60).maxHp, h.saved()]).toEqual([HEARTS_MAX, { hearts: 7 }]);
+  });
+
+  it('kills off: a new run has four and its wells, whatever he kills; no next one, and the save says four', () => {
+    const { h, drunk } = tracker(false);
+    expect(h.sync(0)).toEqual({ maxHp: 4, kills: 0, nextAt: null, prevAt: 0, gained: false });
+    expect([h.onKills(10), h.onKills(60)]).toEqual([null, null]);
+    for (let n = 1; n <= 4; n++) {
+      drunk.n = n;
+      expect(h.onWell(60)).toMatchObject({ maxHp: 4 + n, gained: true });
+    }
+    expect(h.saved()).toEqual({ hearts: 4 });
+    // (loaded again, its sixty kills are not taken for an old run's)
+    expect(tracker(false, { ...h.saved(), counted: ids(60) }, 4).h.sync(60).maxHp).toBe(8);
+  });
+
+  it('a run in progress keeps what kills gave it: by its save, or by today’s table where that does not say, on or off', () => {
+    for (const killsGive of [true, false]) {
+      expect(tracker(killsGive, { counted: ids(30) }).h.sync(30).maxHp).toBe(6);
+      expect(tracker(killsGive, { counted: ids(30) }, 1).h.sync(30).maxHp).toBe(7);
+      const { h } = tracker(killsGive, { counted: ids(12), hearts: 6 });
+      expect([h.sync(12).maxHp, h.sync(12).nextAt, h.saved()]).toEqual([6, killsGive ? 60 : null, { hearts: 6 }]);
+      expect(h.onKills(25), 'no second heart for what he has').toBeNull();
+    }
+  });
+
+  it('the save says it only where it matters: with battles, with kills off, or once it did', () => {
+    expect(tracker(true, null, 0, WITHOUT).h.saved()).toEqual({});
+    expect(tracker(true, { counted: ids(30) }, 0, WITHOUT).h.saved()).toEqual({});
+    expect(tracker(true, { counted: [], hearts: 5 }, 0, WITHOUT).h.saved()).toEqual({ hearts: 5 });
+    expect(tracker(false, null, 0, WITHOUT).h.saved()).toEqual({ hearts: 4 });
+    expect(tracker(true).h.saved()).toEqual({ hearts: 4 });
   });
 });

@@ -26,6 +26,7 @@ import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
+import { HeartBattles } from './battles';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -125,11 +126,13 @@ const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
 const shrineTracker = new ShrineTracker(resumePointsOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
+// the heart battles and their wells (Level.battles): before the save takes the members of a battle he has won out of the level
+const battles = new HeartBattles(level, saved, { sim, spawn: (spawns) => components.spawnSome(sim, level, spawns), placed: (id) => prevPos.delete(id) });
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
 let resumedAt: number | null = null; // the resume point `resumePose` belongs to
-let point = pointOf(saved); // the world at the last save point: what the save says of it, and where a death takes it back to
+let point = pointOf(saved, battles.held); // the world at the last save point: what the save says of it, and where a death takes it back to
 let pointDue = false; // a save point was reached in this step: the world as the step leaves it
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
@@ -140,7 +143,7 @@ if (saved) {
     beaten.push(b);
     fights.defeat(b.fortId);
   }
-  for (const id of persistableKilled(saved.killed, groups, fights.beaten)) killedIds.add(id); // (as applySaveToLevel reads it)
+  for (const id of persistableKilled(saved.killed, groups, fights.beaten, battles.held)) killedIds.add(id); // (as applySaveToLevel reads it)
   for (const id of saved.spent) spentIds.add(id);
   shrineTracker.restore(resumeAt(level, saved, route), reachedToday(level, saved.shrines), saved.beaten); // (the same choice with and without a card)
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
@@ -221,7 +224,8 @@ document.body.appendChild(againBtn);
 // kill-earned heart pips (user: start 4, +1 at 10 / 25 / 60 unique kills, 7 at most): the count is the run's unique kills
 // (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
 // `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
-const hearts = new HeartTracker(PLAYER.hearts);
+// (one more from each well he has drunk from, and once those are all in the game none from kills: KILLS_GIVE_HEARTS)
+const hearts = HeartTracker.of(PLAYER.hearts, level, saved, () => battles.hearts);
 // ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned, all of them full
 const priorKills = debugStart ? Math.max(0, Math.floor(Number(params.get('kills'))) || 0) : 0;
 sim.events.on('hit', (e) => {
@@ -469,7 +473,7 @@ sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker cou
 function takePoint(): void {
   if (!pointDue) return;
   pointDue = false;
-  point = takeWorldPoint(sim.actors, [...killedIds, ...keepers.fallenIds()], groups, fights.beaten, barred?.openedIds() ?? [], spentIds);
+  point = takeWorldPoint(sim.actors, [...killedIds, ...keepers.fallenIds()], groups, fights.beaten, barred?.openedIds() ?? [], spentIds, battles.held);
 }
 
 function buildSave(): RunSave {
@@ -499,6 +503,8 @@ function buildSave(): RunSave {
     edition: currentEdition(editions),
     ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
     ...finds.saved(), // (as they are now, not as at the save point)
+    ...battles.saved(), // (the same)
+    ...hearts.saved(),
   };
 }
 function writeSave(): void {
@@ -574,12 +580,13 @@ function rewind(si: SimContext['input']): void {
       fire.clear(sim.context(si, FIXED_DT)); // nor does its burning ground
       prevPos.clear(); // (drawn at their posts at once, not sliding there)
       keepers.forget(); // (a court's last one, hidden again, has his ten seconds again)
+      battles.rewind(); // every battle not won starts anew
     },
     shut: (opened) => barred?.reset(opened) ?? [],
     refill: (spent) => pickups.reset(spent),
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
     settle: () => barred?.restore(),
-  });
+  }, battles.held);
   components.forgetKills(back); // a stealth kill or a finisher on one who came back heals him again (score and hearts: never twice)
   killedIds.clear();
   for (const id of point.killed) killedIds.add(id);
@@ -784,15 +791,19 @@ const loop = new Loop({
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
+      if (battles.any) Object.assign(si, { fovY: i.fovY, aspect: i.aspect }); // (a battle opens by who is on his screen)
     }
     stepDt = FIXED_DT * scale;
     sim.step(si, stepDt);
+    if (battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     const couldCarry = finds.max;
     if (finds.step(player, sim.physics, sim.events)) {
       saveDue = true; // hidden shurikens: saved in this very step
       if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
     }
+    // a well emptied: one heart more, saved in this very step (the key itself, not `si`: he must let go of it before the next)
+    if (battles.any && battles.drink(player, i, stepDt, spawnT <= 0 && !run.falling, () => hearts.onWell(run.uniqueKills + priorKills))) saveDue = true;
     powers.step(player, () => sim.context(si, FIXED_DT * scale)); // a mini-boss fell this step: his ability + full hearts
     run.step(FIXED_DT * scale);
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
@@ -825,6 +836,8 @@ const loop = new Loop({
       const v = a.view();
       const p = prevPos.get(a.id);
       if (p && !paused && !runEnded) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+      const mourning = battles.any ? battles.mourning(a.id) : undefined;
+      if (mourning !== undefined) v.mourning = mourning;
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
@@ -839,12 +852,14 @@ const loop = new Loop({
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
     vfx?.update(dt, views, t, projectiles, fire.views());
+    if (battles.any) world.setBattles?.(battles.list());
     world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
-    hv.secrets = finds.secrets(); // (the pause menu's count)
+    hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
     if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
+    if (battles.any && !runEnded) hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons

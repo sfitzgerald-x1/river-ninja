@@ -43,12 +43,13 @@ type Taker = Pick<Actor, 'pos' | 'alive' | 'bounds'>;
 /** The height of what a find lies on. (Asked from just above it: the highest surface of all may be a roof over it.) */
 const surfaceUnder = (ground: Ground, { x, y, z }: Vec3): number => ground.groundHeight(x, z, y + SURFACE_BAND).y;
 
-/** Is nothing solid between him and the find: a free line from the middle of his body, or from just under the top of his head?
- *  (By his body as it is now: crouched under a low deck, his head is under it too. The
- *  find's point is over the surface it lies on, not over its `pos`: that may be 0.3 m lower, under a thin deck.) */
-function reaches(sight: Sight, player: Taker, find: Find): boolean {
+/** Is nothing solid between him and the find? (The find's point is over the surface it lies on, not over its `pos`: that may be
+ *  0.3 m lower, under a thin deck.) */
+const reaches = (sight: Sight, player: Taker, { pos }: Find): boolean => clearTo(sight, player, { x: pos.x, y: surfaceUnder(sight, pos) + FIND_LIFT, z: pos.z });
+/** A free line to `to` from the middle of his body, or from just under the top of his head? (By his body as it is now: crouched
+ *  under a low deck, his head is under it too.) */
+export function clearTo(sight: Pick<Sight, 'lineOfSight'>, player: Pick<Taker, 'pos' | 'bounds'>, to: Vec3): boolean {
   const { min, max } = player.bounds();
-  const to = { x: find.pos.x, y: surfaceUnder(sight, find.pos) + FIND_LIFT, z: find.pos.z };
   const from = (y: number): Vec3 => ({ x: player.pos.x, y, z: player.pos.z });
   return sight.lineOfSight(from((min.y + max.y) / 2), to) || sight.lineOfSight(from(max.y - HEAD_DROP), to);
 }
@@ -57,6 +58,8 @@ export class Finds {
   /** Also ids this map does not have (a save from another edition): they count, and stay in the save. */
   private readonly taken: Set<number>;
   private counted: readonly SecretCount[] | null = null;
+  /** The wells `counted` was made with. */
+  private countedWells: number | null = null;
 
   /** `list`: the finds still to be had. `start`: the shurikens this run began with. `hidden`: how many finds the level hides as
    *  built, those he has included (a loaded level no longer holds them, so `list` cannot tell). */
@@ -83,10 +86,13 @@ export class Finds {
   }
 
   /** How many he has found in this run, and of how many. Empty where the level as built hides none: nobody should look for what
-   *  is not there yet. Still there once he has them all. The same array until he finds another. */
-  secrets(): readonly SecretCount[] {
-    const total = JOURNEY_SECRETS.shuriken;
-    return (this.counted ??= this.hidden > 0 ? [{ kind: 'shuriken', found: Math.min(total, this.taken.size), total }] : []);
+   *  is not there yet. Still there once he has them all. The same array until he finds another. `wells`: how many he has drunk from
+   *  (battles.ts, `wellsFound`), null where the level has none; they come first. */
+  secrets(wells: number | null = null): readonly SecretCount[] {
+    if (this.counted && this.countedWells === wells) return this.counted;
+    this.countedWells = wells;
+    const row = (kind: SecretCount['kind'], found: number): SecretCount => ({ kind, found: Math.min(JOURNEY_SECRETS[kind], found), total: JOURNEY_SECRETS[kind] });
+    return (this.counted = [...(wells !== null ? [row('wellspring', wells)] : []), ...(this.hidden > 0 ? [row('shuriken', this.taken.size)] : [])]);
   }
 
   /** Ascending, for the save. */

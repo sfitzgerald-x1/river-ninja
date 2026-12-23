@@ -13,7 +13,10 @@ import {
   levelShape,
   parseSave,
   resumePoseOf,
+  heldBattles,
   persistableKilled,
+  standing,
+  wonBattles,
   provenWins,
   saveKey,
   serializeSave,
@@ -763,6 +766,17 @@ describe('run save', () => {
     expect(parseSave(JSON.stringify({ ...sample(), crossed: 'x' }), KEY)).toMatchObject({ time: sample().time });
   });
 
+  it('won battles, drunk wells and the hearts from kills survive a reload; absent or damaged = none, and the rest loads', () => {
+    const three = (o: object) => { const s = parseSave(JSON.stringify({ ...sample(), ...o }), KEY)!; return [s.battles, s.wells, s.hearts, s.time]; };
+    const { time } = sample();
+    expect(three({ battles: [78, 90], wells: [90], hearts: 6 })).toEqual([[78, 90], [90], 6, time]);
+    expect(three({})).toEqual([undefined, undefined, undefined, time]);
+    for (const bad of ['x', [1, 'x'], {}, null]) expect(three({ battles: bad, wells: bad, hearts: bad })).toEqual([undefined, undefined, undefined, time]);
+    for (const hearts of [0, -1, 5.5]) expect(three({ hearts })[2]).toBeUndefined();
+    for (const key of ['battles', 'wells', 'hearts']) expect(parseSave(serializeSave(sample()), KEY)).not.toHaveProperty(key);
+    expect([...wonBattles({ wells: [90] })], 'a drunk one was won').toEqual([90]);
+  });
+
   it('a save without `rung`, or with a damaged one, still loads', () => {
     const { rung: _gone, ...without } = sample();
     expect(parseSave(JSON.stringify(without), KEY)).toMatchObject({ rung: [], time: sample().time });
@@ -778,6 +792,26 @@ describe('run save', () => {
     expect(level.forts[0].seal).toBeUndefined();
     expect(level.forts[1].seal).toBeDefined();
     expect(level.pickups!.map((p) => p.id)).toEqual([4]);
+  });
+
+  it('a battle is won with its whole group or not at all, also inside a fort, whose fall changes nothing about it', () => {
+    const make = (): Level => {
+      const l = fortLevel();
+      l.spawns.enemies.push(spawn(701, 70, { fortId: 1 }), spawn(702, 70, { fortId: 1 }));
+      l.battles = [{ groupId: 70, gap: 0.4 }];
+      return l;
+    };
+    const level = make(), groups = fortGroups(level), killed = [101, 501, 701];
+    expect([...groups[0].ids], 'they are not the King’s').toEqual([500, 501, 502]);
+    for (const beaten of [new Set<number>(), new Set([1])]) for (const won of [new Set<number>(), new Set([70, 99])]) {
+      const held = heldBattles(level, won), kings = beaten.size > 0, theirs = won.size > 0;
+      expect(persistableKilled(killed, groups, beaten, held)).toEqual([101, ...(kings ? [501] : []), ...(theirs ? [701] : [])]);
+      const left = [102, ...(kings ? [] : [500, 501, 502]), 600, 601, ...(theirs ? [] : [701, 702])];
+      expect(standing(level.spawns.enemies, groups, beaten, killed, held).map((e) => e.id)).toEqual(left);
+      const loaded = make();
+      applySaveToLevel(loaded, { beaten: [...beaten].map((fortId) => ({ fortId })), killed, spent: [], battles: [...won] });
+      expect(loaded.spawns.enemies.map((e) => e.id), 'a load says the same').toEqual(left);
+    }
   });
 
   it('escort ids are not persisted while their boss is unbeaten; once beaten the group is dead for good', () => {

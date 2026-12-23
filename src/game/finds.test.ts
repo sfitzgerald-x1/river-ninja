@@ -365,6 +365,19 @@ describe('the pause menu\u2019s count', () => {
     expect(Finds.of(makeLevel([]), null, 0).secrets()).toEqual([]);
   });
 
+  it('the wells he has drunk from come first, where the level has any; the same list until either number changes', () => {
+    const f = Finds.of(makeLevel(), null, 4);
+    const row = (kind: string, found: number) => ({ kind, found, total: 4 });
+    const none = f.secrets(0);
+    expect(none).toEqual([row('wellspring', 0), row('shuriken', 0)]);
+    expect(f.secrets(0)).toBe(none);
+    expect(f.secrets(1)).toEqual([row('wellspring', 1), row('shuriken', 0)]);
+    f.step(stand(PLACES[1]), FREE, quiet);
+    expect(f.secrets(5), 'never more than the total').toEqual([row('wellspring', 4), row('shuriken', 1)]);
+    expect(f.secrets(null)).toEqual([row('shuriken', 1)]);
+    expect(Finds.of(makeLevel([]), null, 0).secrets(2)).toEqual([row('wellspring', 2)]);
+  });
+
   it('kept by the save, also for one this map no longer has; an old run counts its finds and not its shurikens; never more than the total', () => {
     const count = (taken: number[]) => Finds.of(makeLevel(), { finds: taken }, 4).secrets()[0].found; // (no `startShurikens`: an old run)
     expect([count([]), count([2]), count([2, 99]), count([1, 2, 3, 4, 99])]).toEqual([0, 1, 2, 4]);
