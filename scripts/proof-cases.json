@@ -50,6 +50,41 @@
     }
   },
   "required": {
+    "src/game/sakuraTower.test.ts": [
+      "the watchtower camp in the sakura maze > passing by on the path, at any pace, he is no business of hers",
+      "the watchtower camp in the sakura maze > the planner finds a way on foot from the fire to the middle of the floor",
+      "the watchtower camp in the sakura maze > the tower is no perch: each bandit by himself walks up to him and strikes, and down again to him at the fire; both together too",
+      "the watchtower camp in the sakura maze > he walks up her stair to her, without a jump",
+      "the watchtower camp in the sakura maze > a shuriken from the open ground of the clearing reaches her, from most places on it; where one does not, he sees why",
+      "the watchtower camp in the sakura maze > her roof carries him: set down on it at 13 places, he stands there 3 s later",
+      "the watchtower camp in the sakura maze > and he walks up there without a jump: her stair, the landing, the second flight, the place to turn, the roof; and down again",
+      "the watchtower camp in the sakura maze > he gets up there by himself, from her stair",
+      "the watchtower camp in the sakura maze > from her roof and her floor nobody gets up to the shelf behind it, which leads past the Bandit King, with Phase or without",
+      "the watchtower camp in the sakura maze > nor over the King’s wall or the toll gate: off the roof to the west, with everything he has; and over a wall moved nearer he does get",
+      "the watchtower camp in the sakura maze > she can be had from her roof: he jumps off its front edge, turns and strikes on the way down"
+    ],
+    "src/world/journey/sakuraRules.test.ts": [
+      "the sakura maze's exceptions, seed 1 > the Fort shrine: 1.5 m of open ground where the maze puts it, 3 m anywhere else",
+      "the sakura maze's exceptions, seed 1 > with the maze off nothing changes: the shrine passes at the bridge head, and 1.6 m is not enough there",
+      "the sakura maze's exceptions, seed 1 > the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built",
+      "the sakura maze's exceptions, seed 1 > … nor a boulder the maze has made a slide-off top",
+      "the sakura maze's exceptions, seed 1 > the wide boulder by the lieutenant’s camp: the entry is for that one stone; wider, elsewhere or half a metre on it is reported; and it sheds him from everywhere",
+      "the sakura maze's exceptions, seed 1 > without the King’s wall on them the four are reported again",
+      "the sakura maze's exceptions, seed 2 > the Fort shrine: 1.5 m of open ground where the maze puts it, 3 m anywhere else",
+      "the sakura maze's exceptions, seed 2 > with the maze off nothing changes: the shrine passes at the bridge head, and 1.6 m is not enough there",
+      "the sakura maze's exceptions, seed 2 > the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built",
+      "the sakura maze's exceptions, seed 2 > … nor a boulder the maze has made a slide-off top",
+      "the sakura maze's exceptions, seed 2 > without the King’s wall on them the four are reported again",
+      "the sakura maze's exceptions, seed 3 > the Fort shrine: 1.5 m of open ground where the maze puts it, 3 m anywhere else",
+      "the sakura maze's exceptions, seed 3 > with the maze off nothing changes: the shrine passes at the bridge head, and 1.6 m is not enough there",
+      "the sakura maze's exceptions, seed 3 > the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built",
+      "the sakura maze's exceptions, seed 3 > … nor a boulder the maze has made a slide-off top",
+      "the sakura maze's exceptions, seed 3 > without the King’s wall on them the four are reported again",
+      "the real player let go on the four wide tops, seed 1 > all over them, on both sides of the wall (`capDrops`): no foothold, no rest, never put back",
+      "the real player let go on the four wide tops, seed 1 > the inner corners, where the toll gate’s thick masonry meets the thin wall: 40 drops within 0.6 m of each",
+      "the real player let go on the four wide tops, seed 1 > … and with his double jump unspent, pressed right after the touch, in eight directions (World Construction)",
+      "the real player let go on the four wide tops, seed 1 > off the water gate he comes down free, into the stream or beside it: where, and how deep it is there (printed)"
+    ],
     "src/game/sakuraSave.test.ts": [
       "a run saved before the sakura maze > the two shrines: the old map’s Fort shrine has the number that leads back now, the new one its own",
       "a run saved before the sakura maze > saved at the old Fort shrine, the King alive (asked, he goes on): he starts before the maze and the gate is shut",
