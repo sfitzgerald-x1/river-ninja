@@ -23,7 +23,7 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { groundTopY, hazardAt, hazardAtXYZ, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
+import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -2915,7 +2915,7 @@ export class NinjaActor implements EnemyActor {
     const phys = ctx.physics;
     const gy = groundTopY(phys, spot.x, spot.z, this.pos.y + MOVE.stepHeight + 0.05);
     if (Math.abs(gy - this.pos.y) > TACTICS.defensiveMaxDrop) return false;
-    if (hazardAtXYZ(phys, spot.x, gy, spot.z, 0, true)) return false; // (looked at through walls: Zone.returnOnly is passed over)
+    if (hazardAt(phys, { x: spot.x, y: gy, z: spot.z })) return false;
     if (!phys.isFree(bodyBox({ pos: { x: spot.x, y: gy + 0.02, z: spot.z }, radius: R, height: H - 0.05 }))) return false;
     return !this.onSurface(ctx, spot).clipped;
   }

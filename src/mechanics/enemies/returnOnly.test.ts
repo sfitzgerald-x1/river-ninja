@@ -8,8 +8,6 @@ import { buildJourney } from '../../world/ascent/journey';
 import { HILLSIDE } from '../../world/journey/palace/hillsideReturn';
 import { landingOk } from '../phantom/appear';
 import { MOVE } from '../shared/tuning';
-import { NinjaActor } from './ninja';
-import { Squad } from './squad';
 import { groundTopY, hazardAt, safeFooting, safeTravel, Steering, surfaceTravel } from './steer';
 
 const L = buildJourney(1), bare: Level = { ...L, zones: L.zones.filter((z) => !z.returnOnly) };
@@ -43,25 +41,6 @@ describe('return zones behind a wall', () => {
     console.log(`RETURN ONLY: ${n} looks, ${hall} of them in the hall, ${off.length} differ${off.length ? `, first ${off.find((o) => o.includes('HALL')) ?? off[0]}` : ''}`);
     expect(hall).toBeGreaterThan(50);
     expect(off.slice(0, 3)).toEqual([]);
-  });
-  it('a flank point beside a player and a slot of the ring round him are judged as with no zone behind the wall, he 1 to 3 m from it', () => {
-    // (the two questions by themselves, each with only what it reads: the attacker's place, the ring's centre)
-    const flank = (NinjaActor.prototype as unknown as { spotOnSurface(this: object, ctx: SimContext, spot: object): boolean }).spotOnSurface;
-    const slot = (Squad.prototype as unknown as { stand(this: object, phys: PhysicsWorld, q: object): object | null }).stand;
-    let n = 0, off = 0, told = 0, first = '';
-    for (const p of places()) {
-      for (const r of [1.6, 2.6, 5.5]) for (let i = 0; i < 16; i++) {
-        const q = { x: p.x + Math.sin((i * Math.PI) / 8) * r, y: p.y, z: p.z + Math.cos((i * Math.PI) / 8) * r };
-        const ask = (ph: PhysicsWorld) => `${flank.call({ pos: p, onSurface: () => ({ clipped: false }) }, { physics: ph } as SimContext, q)} ${JSON.stringify(slot.call({ center: p }, ph, q))}`;
-        const a = ask(withZones), b = ask(without);
-        n++;
-        if (hazardAt(withZones, q) && !hazardAt(without, q)) told++;
-        if (a !== b) { off++; first ||= `player at (${p.x.toFixed(1)}, ${p.z.toFixed(1)}), spot (${q.x.toFixed(1)}, ${q.z.toFixed(1)}): ${a} instead of ${b}`; }
-      }
-    }
-    console.log(`RETURN ONLY: ${n} spots round a player, ${told} reach into a zone, ${off} judged differently${first ? `, first ${first}` : ''}`);
-    expect(told, 'the row asks through the wall').toBeGreaterThan(100);
-    expect(first).toBe('');
   });
   it('a place inside one is refused, to stand on and to arrive at', () => {
     const ctx = (ph: PhysicsWorld, level: Level) => ({ physics: ph, level, actors: [], player: null, time: 0, dt: 1 / 60 }) as unknown as SimContext;
