@@ -210,9 +210,11 @@ const inFlight = (s: Solid, x: number, z: number): boolean => { const { min, max
  *  flight's ceilings and its free band) it stands, 1.7 m; a run-up or a wall run is a standing action (1.6 m, the parent's,
  *  0.1 m generous: it never under-reaches). Off: the parent's heights everywhere (the first three stretches' pin). */
 /** `slideTops`: WHAT A TOP THAT SHEDS HIM (`Solid.slideTop`) IS TO THE SEARCH. 'touch', the search's own answer: he never stands on it and it gives
- *  no air move back, but he may touch it in flight and go on with what he has not spent: all he flies from the first such top to the next
- *  ground is together no more than ONE flight's reach, in distance and in height. 'stand', the upper bound: a standing place like any other (the game does not allow
- *  it). 'none', the lower: no place at all (too strict: it leaves out the touch-and-go flights). */
+ *  no air move back, but he may touch it in flight and go on with what he has not spent: all he flies from the ground he took off from to the next
+ *  ground, over however many such tops, must fit into ONE flight the search allows from that take-off, in distance and in height. 'stand', the upper
+ *  bound: a standing place like any other (the game does not allow it; but on a top too narrow for a run-up he would stop there and go on from
+ *  standing, where 'touch' lets him keep the run-up he came with). 'none', the lower: no place at all (too strict: it leaves out the
+ *  touch-and-go flights). */
 export const CLOSURE_OPTS: { trunkTopsStandable: boolean; slideTops: 'stand' | 'none' | 'touch'; phase: 'auto' | 'never' | 'always'; crouch: boolean; enemies: boolean } = { trunkTopsStandable: false, slideTops: 'touch', phase: 'auto', enemies: false, crouch: true };
 /** the body's height ON THE GROUND (m over the feet): crouched, or the parent's standing allowance with `crouch` off */
 const groundBody = (standing: number) => (CLOSURE_OPTS.crouch ? CROUCH_HEIGHT : standing);
@@ -319,10 +321,16 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     for (const i of followed) if (up > nearEnemy[i]) nearEnemy[i] = up;
   }
   const reached = new Uint8Array(nodes.length);
-  /** for each cap the smallest share of ONE flight's reach he has used since the first cap he touched after leaving the ground (0 … 1; Infinity: never touched) */
-  const spent = new Float32Array(nodes.length).fill(Infinity);
+  /** WHAT A CAP REMEMBERS OF A FLIGHT THAT TOUCHED IT: the length flown since the take-off (edge to edge), and the take-off's height, run-up (0 or
+   *  `REACH.runMin`: the limits ask no more), Phase and near enemy. `flown`: he has been flown on from it already. */
+  interface Label { d: number; y0: number; run: number; ph: boolean; foe: number; flown: boolean }
+  /** for each cap its labels, none as good as another in every field (undefined: never touched) */
+  const spent: (Label[] | undefined)[] = new Array(nodes.length);
+  const anyCap = cap.includes(1);
   const parent = new Int32Array(nodes.length).fill(-1);
   const queue: number[] = [];
+  /** (caps wait until no ground is left to search from, the first one first: by then most of a cap's labels are there, and it is searched from fewer times) */
+  const capQueue: number[] = [];
   for (const st of starts) {
     const k = idx(st.x, st.z);
     const i = k < 0 ? -1 : standAt(k, st.y); // (no start on a cap)
@@ -761,29 +769,58 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     }
     return false;
   };
-  /** is coming to v with `at` of the flight spent any news? A place he stands on is reached once; a cap counts again with less spent. */
-  const news = (vi: number, at: number): boolean => (cap[vi] ? at < spent[vi] - 1e-6 : !reached[vi]);
-  /** He comes to v from u (`run`: 1 + the wall run's line, 0 by air). A CAP's PARENT IS SET THE FIRST TIME IT IS TOUCHED AND NEVER OVERWRITTEN: touched
-   *  again with less spent, from ground that was itself reached over this cap, it would close a circle (ground → cap → ground), and `route` and
-   *  `chain` would never end. (So the way shown to a place past a cap is one that was found, not always the one that spends least.) */
-  const arrive = (ui: number, vi: number, at: number, run: number) => {
-    if (!cap[vi] || spent[vi] === Infinity) {
+  // SO THAT THE LABELS COME TO AN END: `d` is kept rounded DOWN and `y0` rounded UP to half a metre, and a cap keeps at most MAX_LABELS. Both only ever
+  // help him: the search may find too much, never too little. (Which labels are merged depends on the order they come in, with `exact` too.)
+  const MAX_LABELS = 12;
+  const halfDown = (q: number): number => Math.floor(q * 2) / 2;
+  const halfUp = (q: number): number => Math.ceil(q * 2) / 2;
+  /** is label a at least as good for him as b in every field? */
+  const covers = (a: Label, b: Label): boolean => a.d <= b.d && a.y0 >= b.y0 && a.run >= b.run && (a.ph || !b.ph) && a.foe >= b.foe;
+  /** is this label any news at cap vi? */
+  const news = (vi: number, L: Label): boolean => !spent[vi]?.some((q) => covers(q, L));
+  /** cap vi keeps this label, and drops those it covers; one too many is merged with the one nearest to it, into the better value of each field */
+  const keep = (vi: number, L: Label) => {
+    let best = L;
+    let left = (spent[vi] ?? []).filter((q) => !covers(L, q));
+    if (left.length >= MAX_LABELS) {
+      const off = (q: Label) => Math.abs(q.d - L.d) + Math.abs(q.y0 - L.y0) + (q.run === L.run ? 0 : 20) + (q.ph === L.ph ? 0 : 20) + 20 * Math.abs(q.foe - L.foe);
+      const q = left.reduce((a, b) => (off(b) < off(a) ? b : a));
+      best = { d: Math.min(q.d, L.d), y0: Math.max(q.y0, L.y0), run: Math.max(q.run, L.run), ph: q.ph || L.ph, foe: Math.max(q.foe, L.foe), flown: false };
+      left = left.filter((p) => !covers(best, p));
+    }
+    spent[vi] = [...left, best];
+  };
+  /** He comes to v from u (`run`: 1 + the wall run's line, 0 by air); to a cap with the label L. A CAP's PARENT IS SET THE FIRST TIME IT IS TOUCHED AND
+   *  NEVER OVERWRITTEN: touched again with a new label, from ground that was itself reached over this cap, it would close a circle (ground → cap →
+   *  ground), and `route` and `chain` would never end. (So the way shown to a place past a cap is one that was found, not always the one that
+   *  spends least.) */
+  const arrive = (ui: number, vi: number, run: number, L?: Label) => {
+    if (!cap[vi] || !spent[vi]) {
       parent[vi] = ui;
       wall[vi] = run;
     }
-    if (cap[vi]) spent[vi] = at;
-    else reached[vi] = 1;
-    queue.push(vi);
+    if (L) {
+      keep(vi, L);
+      capQueue.push(vi);
+    } else {
+      reached[vi] = 1;
+      queue.push(vi);
+    }
   };
+  /** the run-up at node i as a label keeps it */
+  const runOf = (i: number): number => (anyRun(i) >= REACH.runMin ? REACH.runMin : 0);
   const wallFrom = (ui: number, li: number) => {
     const q = runAt(ui, li);
     if (!q) return;
-    const key = runKey(li, q, !!mode.exact);
+    // (the labels it leaves on caps carry this launch's run-up, Phase and near enemy: with `exact` only launches alike in these too share a run)
+    const key = runKey(li, q, !!mode.exact) + (anyCap && mode.exact ? `|${runOf(ui)}|${nodes[ui].z > pz}|${nearEnemy[ui]}` : '');
     if (wallSeen.has(key)) return;
     wallSeen.add(key);
-    // (off a cap as off the ground, and a cap it lands on is touched with nothing spent: the generous side)
-    scanRun(q, (vi) => !news(vi, 0), (vi) => {
-      arrive(ui, vi, 0, li + 1);
+    // WALL RUNS STAY ON THE GENEROUS SIDE: off a cap he runs as off the ground, whatever he has spent; and a cap a run brings him to starts afresh, with
+    // nothing flown and its own height for the take-off's, the run-up and near enemy of the place the run started from, and Phase if either place has it.
+    const afresh = (vi: number): Label => ({ d: 0, y0: halfUp(nodes[vi].y), run: runOf(ui), ph: nodes[ui].z > pz || nodes[vi].z > pz, foe: nearEnemy[ui], flown: false });
+    scanRun(q, (vi) => (cap[vi] ? !news(vi, afresh(vi)) : !!reached[vi]), (vi) => {
+      arrive(ui, vi, li + 1, cap[vi] ? afresh(vi) : undefined);
       return false;
     });
   };
@@ -793,76 +830,91 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     for (let k = 1; k < n; k++) if (phys.terrainHeight(u.x + ((v.x - u.x) * k) / n, u.z + ((v.z - u.z) * k) / n) < u.y - 0.5) return false;
     return true;
   };
-  /** a hop by air (a jump, a drop, a step, a ledge grab, a climb) from u to v: it depends on the two places alone. −1: there is none; else THE SHARE OF
-   *  THE FLIGHT's REACH IT USES, 0 … 1: its distance over the limit that let it pass (a climb: 0; a kick ladder, or bare earth from its foot: 1) */
-  const airShare = (ui: number, vi: number): number => {
+  /** a thin stem: landed on, but no edge to grab */
+  const thin = (s: Solid): boolean => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) < REACH.stem;
+  /** a climbable face is climbed from its foot, whatever its height (vines, climbable trunks) */
+  const climbs = (u: CNode, v: CNode): boolean => !!v.solid?.climbable && Math.hypot(v.x - u.x, v.z - u.z) <= 3 && u.y >= v.solid.box.min.y - 1 && u.y <= v.solid.box.max.y;
+  /** THE LONGEST FLIGHT (edge to edge) onto v, `dy` m up (`lifted`), from a take-off with this run-up and Phase; −1: none. An air edge: the measured reach
+   *  for the run-up, or standing where that is more. Higher: only a solid's edge, a ledge grab within the rise-4 air reach (over `REACH.grab`:
+   *  `highGrab`), no thin stem; bare earth a little higher than the tables go: only as far as he has really been seen to land on it. */
+  const reachFor = (run: number, dy: number, v: CNode, ph: boolean): number => {
+    const onto = v.solid ? 'solid' : 'terrain';
+    if (dy <= REACH.airRise) return Math.max(airAcross(0, dy, onto, ph), airAcross(run, dy, onto, ph));
+    if (!v.solid) {
+      const earth = airAcross(run, dy, 'terrain', ph);
+      return earth > 0 ? earth : -1;
+    }
+    if (thin(v.solid)) return -1;
+    return dy <= REACH.grab ? airAcross(run, REACH.airRise, 'solid', ph) : highGrab(run, ph);
+  };
+  /** … and what needs no flight, over `REACH.airRise`: a kick ladder beside a solid's face, or bare earth climbed from its own foot */
+  const byFace = (u: CNode, v: CNode, dy: number, he: number): boolean =>
+    dy > REACH.airRise && (v.solid ? !thin(v.solid) && he <= REACH.wallAcross : dy <= realEarthRise() && he <= EARTH_FOOT && footed(u, v));
+  /** WHAT HE BRINGS TO A CAP AND KEEPS: he is not stopped there, so the hop from it has the run-up, Phase and near enemy of the flight's take-off where they
+   *  are better than the cap's own (a narrow cap has no run-up of its own). The best of all these labels, field by field. Off the ground: nothing. */
+  type Gear = Pick<Label, 'run' | 'ph' | 'foe'>;
+  const NO_GEAR: Gear = { run: 0, ph: false, foe: 0 };
+  const gear = (ui: number, from: readonly Label[]): Gear => (cap[ui] ? from.reduce((g, L) => ({ run: Math.max(g.run, L.run), ph: g.ph || L.ph, foe: Math.max(g.foe, L.foe) }), NO_GEAR) : NO_GEAR);
+  /** a hop by air (a jump, a drop, a step, a ledge grab, a climb) from u to v, legal on its own: it depends on the two places and, off a cap, on what he brings */
+  const airHop = (ui: number, vi: number, g: Gear = NO_GEAR): boolean => {
     const u = nodes[ui];
     const v = nodes[vi];
-    const ph = u.z > pz;
-    const up = ph ? REACH.upPhase : REACH.up;
-    const search = ph ? SEARCH_PHASE : SEARCH;
-    const h = Math.hypot(v.x - u.x, v.z - u.z);
+    if (climbs(u, v)) return true;
+    const ph = u.z > pz || g.ph;
     const real = v.y - u.y;
-    const dy = lifted(real, nearEnemy[ui]);
+    if (real > (ph ? REACH.upPhase : REACH.up)) return false;
+    if (Math.hypot(v.x - u.x, v.z - u.z) > (ph ? SEARCH_PHASE : SEARCH)) return false;
+    const dy = lifted(real, Math.max(nearEnemy[ui], g.foe));
     const he = gapEdge(u, v); // (edge to edge: S2)
-    // a climbable face is climbed from its foot, whatever its height (vines, climbable trunks)
-    const climb = !!v.solid?.climbable && h <= 3 && u.y >= v.solid.box.min.y - 1 && u.y <= v.solid.box.max.y;
-    if (climb) return 0;
-    if (real > up) return -1;
-    if (h > search) return -1;
-    let limit = -1; // (−1: a way that has no such limit, and takes the whole flight)
-    const stem = !!v.solid && Math.min(v.solid.box.max.x - v.solid.box.min.x, v.solid.box.max.z - v.solid.box.min.z) < REACH.stem;
-    if (dy <= REACH.airRise) {
-      // an air edge: the measured reach for this run-up, rise and landing
-      const onto = v.solid ? 'solid' : 'terrain';
-      if (he > airAcross(14, dy, onto, ph)) return -1; // (the best case first: cheap)
-      const still = airAcross(0, dy, onto, ph);
-      if (he > still && he > airAcross(anyRun(ui), dy, onto, ph)) return -1;
-      limit = still;
-    } else {
-      // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
-      // run-up / kick ladder beside it
-      if (stem) return -1;
-      if (!v.solid) {
-        // (bare earth a little higher than the tables go: only as far as he has really been seen to land on it)
-        const earth = airAcross(anyRun(ui), dy, 'terrain', ph);
-        if (earth > 0 && he <= earth) limit = earth;
-        else if (!(dy <= realEarthRise() && he <= EARTH_FOOT && footed(u, v))) return -1;
-      } else {
-        const grab = dy <= REACH.grab ? airAcross(anyRun(ui), REACH.airRise, 'solid', ph) : highGrab(anyRun(ui), ph);
-        if (he <= grab) limit = grab;
-        else if (!(he <= REACH.wallAcross)) return -1;
-      }
-    }
-    if (!clear(u, v, Math.max(3.5, real) + 1)) return -1;
-    // (the LARGER of the two limits, also where he needs no run-up: over the shorter one the share would come out larger than he may have used)
-    if (dy <= REACH.airRise) limit = Math.max(limit, airAcross(anyRun(ui), dy, v.solid ? 'solid' : 'terrain', ph));
-    return limit < 0 ? 1 : he <= 0 ? 0 : Math.min(1, he / limit); // (no way across uses nothing, also of a limit of 0)
+    if (dy <= REACH.airRise && he > airAcross(14, dy, v.solid ? 'solid' : 'terrain', ph)) return false; // (the best case first: cheap)
+    if (he > reachFor(Math.max(anyRun(ui), g.run), dy, v, ph) && !byFace(u, v, dy, he)) return false;
+    return clear(u, v, Math.max(3.5, real) + 1);
   };
-  const airHop = (ui: number, vi: number): boolean => airShare(ui, vi) >= 0;
-  /** … and with what he has left: the share of the flight that is spent when he comes to v, or −1 if he does not. From the ground 0: he may come to his
-   *  first cap with both air moves unspent (the generous side). Along the solid he is touching he slides: that costs nothing. */
-  const flies = (ui: number, vi: number): number => {
-    if (!cap[ui]) return airHop(ui, vi) ? 0 : -1;
-    const share = airShare(ui, vi);
-    if (share < 0) return -1;
-    // (HEIGHT costs as well: from a cap only the double jump lifts him, once. Without this, caps close over one another were a free ladder)
-    const rise = Math.max(0, nodes[vi].y - nodes[ui].y) / (nodes[ui].z > pz ? REACH.upPhase : REACH.up);
-    const sum = spent[ui] + (nodes[ui].solid === nodes[vi].solid ? 0 : Math.max(share, rise));
-    return sum <= 1 + 1e-9 ? sum : -1;
+  /** the label of a flight that starts at ground i */
+  const takeOff = (i: number): Label => ({ d: 0, y0: nodes[i].y, run: runOf(i), ph: nodes[i].z > pz, foe: nearEnemy[i], flown: false });
+  /** along the solid he is touching he slides: that costs nothing */
+  const slides = (ui: number, vi: number): boolean => !!cap[ui] && nodes[ui].solid === nodes[vi].solid;
+  /** the label he brings to cap v from u, where he had L. A CLIMB costs neither length nor height: he holds on to the face, so his height counts from its top. */
+  const brings = (L: Label, ui: number, vi: number): Label => {
+    const u = nodes[ui];
+    const v = nodes[vi];
+    if (slides(ui, vi)) return { ...L, flown: false };
+    const climb = climbs(u, v);
+    return { d: halfDown(L.d + (climb ? 0 : gapEdge(u, v))), y0: halfUp(climb ? Math.max(L.y0, v.y) : L.y0), run: L.run, ph: L.ph || u.z > pz, foe: Math.max(L.foe, nearEnemy[ui]), flown: false };
   };
-  const scanned = new Float32Array(nodes.length).fill(Infinity); // (what was spent at a cap when it was last flown on from: queued twice before its turn, it is searched once)
-  while (queue.length) {
-    const ui = queue.pop()!;
-    if (cap[ui]) {
-      if (scanned[ui] === spent[ui]) continue;
-      scanned[ui] = spent[ui];
-    }
+  /** does the WHOLE flight, from L's take-off over u to v, fit into one the search allows from there? Its length against the limit for its height (shares of
+   *  different limits are never added up: a short hop up and a long drop can be one legal flight). */
+  const fitsOne = (L: Label, ui: number, vi: number): boolean => {
+    const u = nodes[ui];
+    const v = nodes[vi];
+    if (slides(ui, vi) || climbs(u, v)) return true;
+    const real = v.y - L.y0;
+    const ph = L.ph || u.z > pz; // (he may have come to where he has Phase in this flight)
+    if (real > (ph ? REACH.upPhase : REACH.up)) return false;
+    const he = gapEdge(u, v);
+    const d = L.d + he - 1e-9;
+    const dy = lifted(real, Math.max(L.foe, nearEnemy[ui]));
+    if (d <= reachFor(L.run, dy, v, ph)) return true;
+    // (a whole no longer than a kick ladder is wide is one from the take-off as well)
+    if (v.solid && !thin(v.solid) && d <= REACH.wallAcross) return true;
+    // from the cap up a face: by a kick ladder as far as the grab limit at its longest, on bare earth from its foot whatever he has flown
+    return byFace(u, v, lifted(v.y - u.y, nearEnemy[ui]), he) && (!v.solid || d <= airAcross(L.run, REACH.airRise, 'solid', ph));
+  };
+  /** does he come from u to v by air? From the ground: by a legal hop. From a cap: the hop must be legal on its own, and with one of these labels the whole
+   *  flight since the take-off must fit into one. */
+  const flies = (ui: number, vi: number, from: readonly Label[]): boolean => (!cap[ui] || from.some((L) => fitsOne(L, ui, vi))) && airHop(ui, vi, gear(ui, from));
+  let capAt = 0; // (the next in `capQueue`)
+  while (queue.length || capAt < capQueue.length) {
+    const ui = queue.length ? queue.pop()! : capQueue[capAt++];
+    // what he flies on with: from a cap the labels not yet flown on from (none: it was queued twice before its turn); from the ground a new flight
+    const from = cap[ui] ? spent[ui]!.filter((L) => !L.flown) : anyCap ? [takeOff(ui)] : [];
+    if (cap[ui] && !from.length) continue;
+    for (const L of from) L.flown = true;
+    const brought = gear(ui, from);
     const u = nodes[ui];
     const cu = Math.floor((u.x - dom.x0) / C);
     const ru = Math.floor((u.z - dom.z0) / C);
-    const ph = u.z > pz;
-    const R = ph ? RP : R0;
+    const R = u.z > pz || brought.ph ? RP : R0;
     for (let dr = -R; dr <= R; dr++) {
       const rr = ru + dr;
       if (rr < 0 || rr >= nz) continue;
@@ -871,9 +923,17 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         if (cc < 0 || cc >= nx) continue;
         if (dc * dc + dr * dr > R * R) continue;
         for (const vi of cell[rr * nx + cc]) {
-          if (!news(vi, cap[ui] ? spent[ui] : 0)) continue; // (the least he can come with: cheap)
-          const at = flies(ui, vi);
-          if (at >= 0 && news(vi, at)) arrive(ui, vi, at, 0);
+          if (!cap[vi]) {
+            if (!reached[vi] && flies(ui, vi, from)) arrive(ui, vi, 0);
+            continue;
+          }
+          let legal: boolean | undefined; // (the hop itself is tested once, and only for a label that is news)
+          for (const L of from) {
+            const to = brings(L, ui, vi);
+            if (!news(vi, to) || !fitsOne(L, ui, vi)) continue;
+            if (!(legal ??= airHop(ui, vi, brought))) break;
+            arrive(ui, vi, 0, to);
+          }
         }
       }
     }
@@ -884,7 +944,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     phaseZ: pz,
     nodes,
     reached,
-    touched: Uint8Array.from(spent, (q) => (q < Infinity ? 1 : 0)),
+    touched: Uint8Array.from(nodes, (_, i) => (spent[i] ? 1 : 0)),
     cap,
     parent,
     wall,
@@ -907,7 +967,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       };
       const out = new Set<number>();
       // (a touched cap over the line is a landing too: what is reached from it has its parent past the line already)
-      nodes.forEach((n, i) => { if ((reached[i] || spent[i] < Infinity) && parent[i] >= 0 && !near(n) && stays(parent[i])) out.add(parent[i]); });
+      nodes.forEach((n, i) => { if ((reached[i] || spent[i]) && parent[i] >= 0 && !near(n) && stays(parent[i])) out.add(parent[i]); });
       return [...out].map((i) => nodes[i]);
     },
     hopsOver(near: (n: CNode) => boolean) {
@@ -928,13 +988,13 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       const runs = new Map<string, boolean>(); // (the same launch, the same answer)
       const byAir = (ui: number): boolean => {
         const u = nodes[ui];
-        const R = u.z > pz ? RP : R0;
+        const R = u.z > pz || gear(ui, spent[ui] ?? []).ph ? RP : R0;
         if (!within(u.x, u.z, R + 1)) return false;
         const cu = Math.floor((u.x - dom.x0) / C);
         const ru = Math.floor((u.z - dom.z0) / C);
         for (let rr = Math.max(0, ru - R); rr <= Math.min(nz - 1, ru + R); rr++) for (let cc = Math.max(0, cu - R); cc <= Math.min(nx - 1, cu + R); cc++) {
           if ((cc - cu) ** 2 + (rr - ru) ** 2 > R * R) continue;
-          for (const vi of cell[rr * nx + cc]) if (past[vi] && flies(ui, vi) >= 0) return true;
+          for (const vi of cell[rr * nx + cc]) if (past[vi] && flies(ui, vi, spent[ui] ?? [])) return true;
         }
         return false;
       };
@@ -953,7 +1013,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         return false;
       };
       const out: number[] = [];
-      for (let i = 0; i < nodes.length; i++) if ((reached[i] || spent[i] < Infinity) && !past[i] && (byAir(i) || byRun(i))) out.push(i);
+      for (let i = 0; i < nodes.length; i++) if ((reached[i] || spent[i]) && !past[i] && (byAir(i) || byRun(i))) out.push(i);
       return out;
     },
     chain(i: number) {
