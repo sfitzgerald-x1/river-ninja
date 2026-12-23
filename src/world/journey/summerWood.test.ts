@@ -97,7 +97,15 @@ for (const seed of [1, 8])
       expect(Math.max(...banks.map(Math.abs))).toBeLessThan(0.12);
       expect(Math.max(...steps)).toBeLessThan(0.12);
       expect(LEFT_PATH.filter(([x, z]) => x > -18 && x < 0.3 && z > 0 && z < 8).every(([, z]) => z === 3)).toBe(true);
-      expect(zones.length).toBe(SUMMER_WOOD_DENSE.length + SUMMER_WOOD.reeds.beds.length + (SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense.length : 0));
+      // (a box that reached into a camp is cut round it, so it can be several: those are counted apart, the rest are what was planned)
+      const open = SUMMER_WOOD.camp.slow;
+      const atFire = (x0: number, z0: number, x1: number, z1: number) => SUMMER_WOOD.camps.some(({ fire: [x, z] }) => x0 < x + open && x1 > x - open && z0 < z + open && z1 > z - open);
+      const planned = [...SUMMER_WOOD_DENSE, ...(SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense : [])];
+      const cut = planned.filter(([x0, z0, x1, z1]) => atFire(x0, z0, x1, z1));
+      const pieces = zones.filter(({ box: q }) => cut.some(([x0, z0, x1, z1]) => q.min.x > x0 - 0.6 && q.max.x < x1 + 0.6 && q.min.z > z0 - 0.6 && q.max.z < z1 + 0.6));
+      console.log(`SUMMER WOOD seed ${seed}, slow growth: ${planned.length} boxes planned, ${cut.length} of them cut round a fire into ${pieces.length}`);
+      expect(zones.length - pieces.length).toBe(planned.length - cut.length + SUMMER_WOOD.reeds.beds.length);
+      expect(zones.filter(({ box: q }) => atFire(q.min.x + 1e-3, q.min.z + 1e-3, q.max.x - 1e-3, q.max.z - 1e-3)).length, 'slow growth at a fire').toBe(0);
       expect(trunks.length).toBeGreaterThan(120);
       expect(tight).toEqual([]);
       // the meadow by the falls is SUMMER wood, up to the pool: a cherry here and there; the terrace east of the pond is the mix (the user's two pictures)

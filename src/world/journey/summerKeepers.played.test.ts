@@ -285,17 +285,26 @@ describe('wood camp 1, its men by their fire', () => {
     }
   }, T);
 
-  it('printed only: how near he is when the first of them notices him, up the road at a run and sneaking', async () => {
+  it('how near he is when the first of them notices him, up the road from out of sight: at a run at 10 m at the latest', async () => {
+    // (he starts where nobody can see him and never stops: a player who stands and waits is seen meanwhile, and the men are at him before he runs)
+    const start = TOWN_ROAD.findIndex(([, z]) => z > -16);
     for (const sneak of [false, true]) for (const [what, l] of [['BEFORE', before()], ['NOW', PLAIN]] as const) {
       const at: number[] = [];
-      let unseen = 0;
-      for (let seed = 1; seed <= 10; seed++) {
-        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, ...(TOWN_ROAD[from] as XZ)), 0, 99);
-        wait(w, seed * 0.4);
+      const said: string[] = [];
+      let [unseen, early] = [0, 0];
+      for (let seed = 1; seed <= 20; seed++) {
+        const rng = new Rng(0x51d3 + seed * 131);
+        const aside = rng.range(-1, 1);
+        const [x0, z0] = TOWN_ROAD[start];
+        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, x0 + aside, z0), 0, 99);
         const foes = MEN1.map((id) => w.by(id));
+        const near = () => Math.min(...foes.map((f) => far(f.pos, w.player.pos)));
+        const up = () => foes.filter((f) => f.awareness() !== 'unaware');
+        wait(w, 0.2);
+        if (up().length) early++;
         let first = -1;
-        for (let i = from + 1, k = 0; i < TOWN_ROAD.length && TOWN_ROAD[i][1] < 26 && first < 0 && k < 60 / FIXED_DT; k++) {
-          const [dx, dz] = [TOWN_ROAD[i][0] - w.player.pos.x, TOWN_ROAD[i][1] - w.player.pos.z];
+        for (let i = start + 1, k = 0; i < TOWN_ROAD.length && TOWN_ROAD[i][1] < 26 && first < 0 && k < 60 / FIXED_DT; k++) {
+          const [dx, dz] = [TOWN_ROAD[i][0] + aside - w.player.pos.x, TOWN_ROAD[i][1] - w.player.pos.z];
           if (Math.hypot(dx, dz) < 1.2) { i++; continue; }
           const inp = emptyInput();
           inp.cameraYaw = Math.atan2(dx, dz);
@@ -303,15 +312,19 @@ describe('wood camp 1, its men by their fire', () => {
           inp.down.forward = true;
           if (sneak) inp.down.sneak = true;
           w.step(inp);
-          const up = foes.filter((f) => f.awareness() !== 'unaware');
-          if (up.length) first = Math.min(...up.map((f) => far(f.pos, w.player.pos)));
+          if (up().length) {
+            first = near();
+            said.push(`${up().map((f) => f.id).join('+')} ${first.toFixed(1)} m, he at (${w.player.pos.x.toFixed(1)}, ${w.player.pos.z.toFixed(1)})`);
+          }
         }
         if (first < 0) unseen++; else at.push(first);
         await breathe();
       }
-      console.log(`KEPT camp 1 notices him ${sneak ? 'sneaking' : 'at a run'}, ${what}: ${at.length ? `at ${med(at).toFixed(1)} m at the median, ${Math.min(...at).toFixed(1)} to ${Math.max(...at).toFixed(1)}` : 'never'}; past them unseen in ${unseen} of 10`);
+      const late = at.filter((q) => q < 10).length;
+      console.log(`KEPT camp 1 notices him ${sneak ? 'sneaking' : 'at a run'}, ${what}: the nearest man ${at.length ? `${med(at).toFixed(1)} m off at the median, ${Math.min(...at).toFixed(1)} to ${Math.max(...at).toFixed(1)}` : 'never'}; nearer than 10 m in ${late} of 20, never in ${unseen}; seen before he set off in ${early}; ${said.slice(0, 6).join(' | ')}`);
+      expect(early, 'he starts out of sight').toBe(0);
+      if (!sneak && what === 'NOW') expect(late + unseen, "a runner is noticed at 10 m at the latest, 20 of 20 (the captain's bar)").toBe(0);
     }
-    expect(true).toBe(true);
   }, T);
 });
 

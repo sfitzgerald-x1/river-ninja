@@ -11069,8 +11069,10 @@ export const LEG_BUDGET = {
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
   // crowding in one spot is what costs during play. Need more? Bring a load measurement)
-  // (RAISED AGAIN 2026-12-23, the captain on Performance's proposal, for the summer woods and the village: decor 34,000, was 30,000; solids 5,200, was 4,200)
-  map: { decor: 34000, canes: 6000, solids: 5200, zones: 600 },
+  // (decor: 34,000, was 30,000 — the captain on Performance's proposal, 2026-12-23, for the summer woods and the village)
+  // 5,600 solids, was 4,200 (the captain, on the performance worker's measurement, 2026-12-23). The total protects loading, not the step: with 1,632 tree
+  // trunks instead of 44, the footing check over trunks cost no more. The loading is timed again when all the woods are joined.
+  map: { decor: 34000, canes: 6000, solids: 5600, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed

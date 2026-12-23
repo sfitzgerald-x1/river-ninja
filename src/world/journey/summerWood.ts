@@ -638,7 +638,8 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const c = W.camp.slow;
   const cut = W.camps.reduce<Rect[]>((bs, { fire: [cx, cz] }) => bs.flatMap((b) => around(b, [cx - c, cz - c, cx + c, cz + c])), slow);
   for (const [x0, z0, x1, z1] of W.quiet.on ? [...cut.flatMap((b) => around(b, W.quiet.first.open)), ...W.quiet.archer.strip] : cut) {
-    const g = P.range(x0, z0, x1, z1);
+    // (over the whole metres round it: a piece cut round a fire has edges between them, and its highest corner lay between two samples)
+    const g = P.range(Math.floor(x0), Math.floor(z0), Math.ceil(x1), Math.ceil(z1));
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + W.top.rock) : m), g.max + W.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(g.min - 1), z0, x1, r3(top), z1), tag: 'summer-wood', dense: true });
   }
