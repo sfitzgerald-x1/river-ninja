@@ -24,6 +24,7 @@ import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
 import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
 import { fortGraph, palaceLift } from './graph';
+import { DRILL_YARD } from './drillYard';
 import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -342,6 +343,8 @@ describe('the barred gates (I-2)', () => {
     for (const q of gates) {
       for (const s of L.solids) {
         if (s.tag !== 'walk-deck' && !(s.tag === 'pagoda' && s.material === 'roof')) continue;
+        // (the landing before W1's door, 1.6 m under the walks, is no walk: it belongs to the first court, `courtBox`. This one deck only)
+        if (s.tag === 'walk-deck' && Math.abs(s.box.max.y - DRILL_YARD.w1Door.landing - UP) < E && s.box.max.x === DRILL_YARD.w1Door.x1) continue;
         const top = s.box.max.y;
         if (top >= q.court.min.y && top <= q.court.max.y && crosses({ min: { ...s.box.min, y: 0 }, max: { ...s.box.max, y: 1 } }, { min: { ...q.court.min, y: 0 }, max: { ...q.court.max, y: 1 } })) out.push(`${nameOf(q.id)}: #${s.id} ${s.tag} top ${top} inside its court`);
       }

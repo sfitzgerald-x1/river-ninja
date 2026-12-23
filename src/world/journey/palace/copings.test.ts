@@ -26,6 +26,7 @@ function built(seed: number, on: boolean): Level {
   PALACE_STAGES.outerWall = false; // (and the outer wall's: `fortressCap.test.ts`)
   PALACE_STAGES.gate1Tops = false; // (and gate 1's top five pieces: `gate1Top.test.ts`)
   PALACE_STAGES.lowWall = false; // (and the low yard wall's: `lowWall.test.ts`)
+  PALACE_STAGES.barbicanWall = false; // (and the barbican wall's: `barbicanWall.test.ts`)
   try {
     return asBuilt(() => buildJourney(seed));
   } finally {
@@ -33,6 +34,7 @@ function built(seed: number, on: boolean): Level {
     PALACE_STAGES.hallRoof = true;
     PALACE_STAGES.gate1Tops = true;
     PALACE_STAGES.lowWall = true;
+    PALACE_STAGES.barbicanWall = true;
     PALACE_STAGES.gorgeFill = true;
     PALACE_STAGES.outerWall = true;
   }

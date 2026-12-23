@@ -106,7 +106,7 @@ function fixedLinks(): FortLink[] {
     L('K0', 'K1', 'door', band(13.5, 768.5, 14.6, 771.5, 62.5, 66.5), { note: "W0's west gate (optional yard)" }),
     L('K0', 'K2', 'door', band(37.4, 768.5, 38.5, 771.5, 62.5, 66.5), { note: "W0's east gate (optional yard)" }),
     L('K0', 'KD', 'gate', band(24.98, 787.8, 31.02, 790.6, 67.5, D.sanmon.lintel), { ...gate('G-SANMON', 'K0'), note: 'the sanmon: a portcullis' }),
-    L('K0', 'W1', 'door', band(D.w1Door.x0, 785.8, D.w1Door.x1, 788.6, deck - 0.2, D.w1Door.head), { ...gate('W1-DOOR', 'K0'), note: "W1's tower door, up the stair in K0 (x 17 … 22) to its landing; lifts with G-SANMON" }),
+    L('K0', 'W1', 'door', band(D.w1Door.x0, 785.8, D.w1Door.x1, 788.6, D.w1Door.landing - 0.2, D.w1Door.head), { ...gate('W1-DOOR', 'K0'), note: "W1's tower door, up the stair in K0 (x 17 … 22) to its landing; lifts with G-SANMON" }),
     L('KD', 'EW', 'door', band(D.eastWall.x0, D.eastWall.postern.z0, D.eastWall.x1, D.eastWall.postern.z1, 67.5, D.eastWall.postern.head), { ...gate('POSTERN', 'K0'), note: "the east ward's postern; lifts with G-SANMON" }),
     L('KD', 'K3', 'gate', band(D.gd.passage[0], D.gd.z0, D.gd.passage[1], D.gd.z1, 67.5, D.gd.head), { ...gate('G-D', 'KD'), note: "G-D, the drill gatehouse's portcullis" }),
     L('W2', 'K3', 'door', band(D.gd.passage[0], D.gd.w2Door[0], D.gd.x1, D.gd.z1, fl - 0.5, D.gd.doorHead), { ...gate('W2-DOOR', 'KD'), note: "W2's door through G-D's east jamb (x −32 … −31, z 819 … 821, at the deck) onto its passage, and the passage north to the lane; lifts with G-D" }),
@@ -131,8 +131,9 @@ function fixedLinks(): FortLink[] {
 const WAY_TAGS = new Set(['walk-stair', 'rubble']);
 
 /** Every built way up onto a wall-walk: the clusters of steps (`walk-stair`, `rubble`) that touch a deck in plan at its height and
- *  descend from it, each linked to the space its lowest step stands in. */
-function walkLinks(level: Level, all: FortSpace[], lift: number): FortLink[] {
+ *  descend from it, each linked to the space its lowest step stands in. `fixed`: a flight whose foot is a barred door's own sill is that door's way, not
+ *  one of its own that would lead past the bar (the bowl of steps behind W1's door). */
+function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[], lift: number): FortLink[] {
   const deck = LADDER.deck + lift, out: FortLink[] = [];
   // (a step reaches the deck at most; a broad rubble mass is a fill, not a step: the drill yard's pocket fill, 3 × 5 m at the deck)
   const area = (b: Box3) => (b.max.x - b.min.x) * (b.max.z - b.min.z);
@@ -159,6 +160,7 @@ function walkLinks(level: Level, all: FortSpace[], lift: number): FortLink[] {
     const fx = (lo.box.min.x + lo.box.max.x) / 2, fz = (lo.box.min.z + lo.box.max.z) / 2;
     const hx = (hi.box.min.x + hi.box.max.x) / 2, hz = (hi.box.min.z + hi.box.max.z) / 2;
     const d = Math.hypot(fx - hx, fz - hz) || 1, px = fx + ((fx - hx) / d) * 1.0, pz = fz + ((fz - hz) / d) * 1.0;
+    if (fixed.some((l) => l.barred && inside(l.at, px, lo.box.max.y, pz))) continue;
     const foot = all.find((s) => s.kind !== 'walk' && inside(s.box, px, lo.box.min.y + 0.7, pz)) ?? all.find((s) => s.kind !== 'walk' && inside(s.box, fx, lo.box.max.y, fz));
     if (!foot) continue;
     const at = band(Math.min(...c.map((s) => s.box.min.x)), Math.min(...c.map((s) => s.box.min.z)), Math.max(...c.map((s) => s.box.max.x)), Math.max(...c.map((s) => s.box.max.z)), Math.min(...c.map((s) => s.box.min.y)), deck);
@@ -169,11 +171,12 @@ function walkLinks(level: Level, all: FortSpace[], lift: number): FortLink[] {
 
 const raised = (b: Box3, dy: number): Box3 => box3(b.min.x, b.min.y + dy, b.min.z, b.max.x, b.max.y + dy, b.max.z);
 /** How far the level stands over the heights the palace was built at: 0 without the new valley and during the build. Read from what is built (every
- *  wall-walk's deck is built at `LADDER.deck`), not from the lift's own record: a copied level has lost that record, and every height would be the
- *  old one without anybody noticing. */
+ *  wall-walk's deck is built at `LADDER.deck`, the landing before gate 11's door lower: so the highest of them), not from the lift's own record: a
+ *  copied level has lost that record, and every height would be the old one without anybody noticing. */
 export function palaceLift(level: Level): number {
-  const deck = level.solids.find((s) => s.tag === 'walk-deck');
-  return deck ? Math.round((deck.box.max.y - LADDER.deck) * 1000) / 1000 : 0;
+  let top = -Infinity;
+  for (const s of level.solids) if (s.tag === 'walk-deck') top = Math.max(top, s.box.max.y);
+  return top > -Infinity ? Math.round((top - LADDER.deck) * 1000) / 1000 : 0;
 }
 
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
@@ -184,7 +187,7 @@ export function fortGraph(level: Level): FortGraph {
   const fixed = lift ? fixedLinks().map((l) => ({ ...l, at: raised(l.at, lift) })) : fixedLinks();
   return {
     spaces: all,
-    links: [...fixed, ...walkLinks(level, all, lift)],
+    links: [...fixed, ...walkLinks(level, all, fixed, lift)],
     ways: {
       main: ['K0', 'KD', 'K3', 'K5', 'HALL', 'S3', 'K6', 'K7', 'K8'],
       walks: ['W1', 'W2', 'W3', 'W4', 'W5'],
