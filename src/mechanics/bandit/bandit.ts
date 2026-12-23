@@ -32,6 +32,7 @@ import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '..
 import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { wadeSpeed } from './water';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -1789,8 +1790,15 @@ export class BanditActor implements EnemyActor, HoldMember {
    * The speed it really makes when it asks for `speed`: its own variance, then — LAST, so nothing is multiplied on after
    * it — dense growth's limit for the gait it asked for (walkerSpeed's gait rule). A quick bandit never outruns the limit;
    * a slow one is as much slower than it as it is in the open. Clear of dense growth: speed × variance, as ever.
+   * On its feet in WATER it is as slow as the player (water.ts); growth in the water: the lower of the two, as for him.
    */
   private pace(ctx: SimContext, speed: number): number {
+    const k = this.variance.speed;
+    const wade = this.grounded ? wadeSpeed(ctx.physics, this.pos) : 1;
+    if (wade < 1) return Math.min(this.dryPace(ctx, speed), speed * k * wade);
+    return this.dryPace(ctx, speed);
+  }
+  private dryPace(ctx: SimContext, speed: number): number {
     const k = this.variance.speed;
     if (k <= 1) return walkerSpeed(ctx, this.pos, speed) * k;
     const depth = denseDepth(ctx, this.pos);
