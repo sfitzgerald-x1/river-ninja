@@ -5,6 +5,7 @@ import { box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BANDIT_KING } from '../shared/tuning';
 import { GRID, GroundPlanner, PENDING, type PathResult } from './groundPath';
+import { fortBenchLevel } from './fortBench';
 import { flatLevel } from './testkit';
 
 const K = BANDIT_KING;
@@ -78,4 +79,59 @@ describe('groundPath: the King-sized ground planner', () => {
     p.path({ x: 0.4, y: 0, z: -8 }, { x: 0.4, y: 0, z: 8 });
     expect(p.stats().sampled - n).toBeLessThanOrEqual(Math.ceil((2 * GRID.margin) / GRID.cell) * 4); // only the window's rim beyond the disc
   });
+});
+
+// He stands on the highest ground under his footprint, not on that under his middle: on ground that falls away to one side a wide body has room where the test from
+// under its middle finds none. Only the King's own planner looks a second time (`footing`).
+describe('groundPath: the second look at his real footing', () => {
+  const planner = (lv: ReturnType<typeof flatLevel>, footing: boolean) => new GroundPlanner(new PhysicsWorld(lv), K.radius, K.height, K.walkMaxDrop, K.pursuit.wadeDepth, GRID.deckAbove, footing);
+  const both = (lv: ReturnType<typeof flatLevel>) => [planner(lv, false), planner(lv, true)] as const;
+  /** a bank across his way, `sx` and `sz` m up per m along x and z, between flat ground at 0 and at 4 m */
+  const bank = (sx: number, sz: number) => flatLevel([], [], (x, z) => Math.max(0, Math.min(4, sx * x + sz * z)));
+  const feet = (p: PhysicsWorld, x: number, z: number) => Math.max(...[[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([i, j]) => p.terrainHeight(x + i * K.radius * 0.9, z + j * K.radius * 0.9)));
+  const LOW: Vec3 = { x: -12, y: 0, z: 0 }, HIGH: Vec3 = { x: 15, y: 4, z: 0 };
+
+  it('a bank of 37 degrees that falls away sideways: no way without it, up and down with it', () => {
+    // (0.595: past the level's edge the ground goes on level along z, and there too it is too steep for a body measured from under its middle: no way round)
+    const [today, his] = both(bank(0.595, 0.45));
+    expect(Array.isArray(today.path(LOW, HIGH, 1.2))).toBe(false);
+    expect(Array.isArray(his.path(LOW, HIGH, 1.2))).toBe(true);
+    expect(Array.isArray(his.path(HIGH, LOW, 1.2))).toBe(true);
+  });
+  it('a way that begins on the bank is the same from where his feet stand as from the ground under his middle', () => {
+    const lv = bank(0.55, 0.45), ph = new PhysicsWorld(lv), his = planner(lv, true);
+    for (const [x, z] of [[3, 1.5], [4.5, 0], [1.5, 3]]) {
+      const y = ph.terrainHeight(x, z), up = feet(ph, x, z);
+      expect(up - y).toBeGreaterThan(0.6);
+      const ground = his.path({ x, y, z }, LOW, 1.2);
+      expect(Array.isArray(ground)).toBe(true);
+      expect(his.path({ x, y: up, z }, LOW, 1.2), `from (${x}, ${z})`).toEqual(ground);
+    }
+  });
+  it('a longer step may rise more, as steep as before: straight up a bank that rises between the axes', () => {
+    const route = planner(bank(0.4, 0.4), true).path({ x: -9, y: 0, z: -9 }, { x: 12, y: 4, z: 12 }, 1.2) as Vec3[];
+    expect(Array.isArray(route)).toBe(true);
+    const rises = route.slice(1).map((q, i) => q.y - route[i].y);
+    expect(Math.max(...rises)).toBeGreaterThan(GRID.maxRise);
+    expect(Math.max(...rises)).toBeLessThanOrEqual(GRID.maxRise * Math.SQRT2 + 1e-6);
+  });
+  it('beside a cliff he stands on the ground before it, not up on it: every place there as without it', () => {
+    const [today, his] = both(flatLevel([], [], (_x, z) => (z > 0 ? 6 : 0)));
+    for (let i = -8; i <= 8; i++) for (let j = -6; j <= 6; j++) {
+      for (const p of [today, his]) p.cell(i, j); // (the first answer is unrounded, later ones come from the store)
+      expect({ ...his.cell(i, j), foot: undefined }, `cell ${i}, ${j}`).toEqual({ ...today.cell(i, j), foot: undefined });
+    }
+  });
+  it('at his own fort it only adds places: each one of today stands as it did', () => {
+    const [today, his] = both(fortBenchLevel());
+    let added = 0;
+    const changed: string[] = [];
+    for (let i = -40; i <= 40; i++) for (let j = -40; j <= 40; j++) {
+      for (const p of [today, his]) p.cell(i, j);
+      const a = today.cell(i, j), b = his.cell(i, j);
+      if (!a.ok) { if (b.ok) added++; } else if (!b.ok || a.x !== b.x || a.y !== b.y || a.z !== b.z) changed.push(`${i}, ${j}`);
+    }
+    expect(changed).toEqual([]);
+    expect(added).toBeGreaterThan(0);
+  }, 60_000);
 });
