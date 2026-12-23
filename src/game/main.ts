@@ -413,7 +413,7 @@ function hideBootVeil(): void {
   if (!v) return;
   v.style.opacity = '0';
   v.style.pointerEvents = 'none';
-  setTimeout(() => v.remove(), 850);
+  setTimeout(() => v.remove(), 700);
 }
 let awaitingStart = true; // until the character models have loaded: hold input, keep the player invisible
 function playerSpawn(reason: 'start' | 'respawn'): void {

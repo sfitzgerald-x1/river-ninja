@@ -37,13 +37,13 @@
     <canvas id="game"></canvas>
     <!-- Painted with the HTML, before the module runs: the level build (about 2–3 s for the ascent) and the asset
          warm-up happen behind it. main.ts fades it out as the player steps out of the ink swipe. -->
-    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .75s ease-out">
-      <!-- The scene behind the title (style.css .rn-boot-*, src/game/loadingScenes.ts): a drawn ink picture at once; the
-           script below adds the scene's own images and the leaves. -->
+    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
+      <!-- The scene behind the title (style.css .rn-boot-*, src/game/loadingScenes.ts): quiet paper, mist and distant
+           hills at once; the script below fades in the scene's rendered layers and places the leaves. -->
       <div id="boot-scene" aria-hidden="true">
         <div id="boot-frame" class="rn-boot-frame">
           <div class="rn-boot-ink rn-boot-ink-bg"></div>
-          <div id="boot-crown" class="rn-boot-crown"><div class="rn-boot-ink rn-boot-ink-crown"></div></div>
+          <div id="boot-crown" class="rn-boot-crown"></div>
         </div>
         <div class="rn-boot-leaves">
           <div id="boot-gust-0" class="rn-boot-gust rn-boot-gust-0"></div>
