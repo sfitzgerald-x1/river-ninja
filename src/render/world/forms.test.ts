@@ -70,6 +70,39 @@ describe('collidable ink architecture', () => {
     }
   });
 
+  it('lightens just the five treads and side returns behind gate 11 without moving the mesh',()=>{
+    const door=box3(15,68.9,787.95,17,73.5,788.45);
+    const stairs: Solid[]=[];
+    for(let k=1;k<=5;k++) {
+      const near=.3*(k-1), far=.3*k, top=68.9+1.6*k/6;
+      const add=(x:number,z:number,x1:number,z1:number)=>stairs.push({id:stairs.length,tag:'walk-stair',
+        material:'stone',box:box3(x,67,z,x1,top,z1)});
+      add(15-far,788.6+near,17+far,788.6+far);
+      if(k>1) {
+        add(15-far,788.6,15-near,788.6+near);
+        add(17+near,788.6,17+far,788.6+near);
+      }
+    }
+    const approach={...stairs[0],box:box3(17,67,785.8,17.3,68.9,787.8)};
+    const deck={...stairs[0],tag:'walk-deck'};
+    const draw=(fine:boolean)=>{
+      const f=new Forms(true);
+      if(fine) f.wallWalkDoor=door;
+      f.solid(approach); f.solid(deck);
+      const neighbours=f.geometry();
+      for(const s of stairs) f.solid(s);
+      return [neighbours,f.geometry()];
+    };
+    const [old,base]=draw(false),[next,bowl]=draw(true);
+    expect(next.attributes.color.array).toEqual(old.attributes.color.array);
+    expect(bowl.attributes.position.array).toEqual(base.attributes.position.array);
+    expect(bowl.index!.array).toEqual(base.index!.array);
+    const code=bowl.attributes.color.array, before=base.attributes.color.array;
+    expect(code.some((v,i)=>i%4===3 && (v&16)!==0)).toBe(true);
+    expect(code.every((v,i)=>i%4!==3 || v===(before[i]|64))).toBe(true);
+    for(const g of [old,next,base,bowl]) g.dispose();
+  });
+
   it('butts both ends of a low slot segment to its higher neighbors without moving collision',()=>{
     const cuts:Solid[]=[9,8,10].map((h,i)=>({id:i,tag:'runnable',material:'rock',group:9101,
       box:box3(i*4,0,0,i*4+4.05,h,3)}));

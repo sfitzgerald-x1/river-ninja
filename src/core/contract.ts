@@ -1912,7 +1912,10 @@ export interface GameEvents {
   throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3; kind?: ProjectileView['kind'] };
   /** level / radius / reach: an Ink Fire BURST only — the bolt's level, the burst radius (m) and its reach per sector (m,
    *  clipped by cover from the burst point; VFX draws the flame to it). */
-  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[] };
+  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[];
+    /** With `onEntity`: it met a body and did it NO harm, and is gone (a sorcerer's bolt that meets a player where no mark on the ground told him of
+     *  it: in a jump, over an edge, on a wall). There is no `hit` and no `deflect`. Draw it going out on him, so that it does not look like a hit. */
+    harmless?: true };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
@@ -1971,9 +1974,10 @@ export interface GameEvents {
    *  on the retirement tick, after any damage checks and application on that tick, including if stopped early.
    *  Never cancel a lit lane. Light only on `groundTellLit` and draw it lit through the frame carrying
    *  `groundTellEnd`, then drop it. Gameplay never reads the tell.
-   *  'fireDisc' is a spot that WILL burn: the landing point of a thrown fire (a caster's fire bolts). Publish it on the
+   *  'fireDisc' is the landing point of a thrown fire (a caster's fire bolts): a spot that WILL burn, or, with
+   *  `burns: false`, one where it comes down and hits but sets nothing alight (see there). Publish it on the
    *  tick its point is fixed, at the latest on the tick of the throw, one per bolt: `a` = the centre of the burning
-   *  ground on its floor, `radius` = exactly the radius it will burn with, `dangerStart` = `duration` = seconds from cast
+   *  ground on its floor, `radius` = exactly the radius it will burn with (`burns: false`: as far as it hits who stands there), `dangerStart` = `duration` = seconds from cast
    *  to the scheduled landing, `startTime`, a `tellId` of its own and `litEvent: true`; `hurtHeight` and `reach` (as for
    *  'fireRing') only where the burning ground itself has them. On the tick the ground there is lit, emit
    *  `groundTellLit`, then `fireZone`, then `groundTellEnd`: from there on the burning patch is drawn, not the tell. If
@@ -1982,7 +1986,11 @@ export interface GameEvents {
    *  FIRE FOOTPRINTS (fireLine / fireRing / fireDisc / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
-   *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
+   *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. For a 'fireDisc' this
+   *  is the FIRE on the ground. The thrown fire itself is a projectile and meets a body: it may harm one whose feet are
+   *  up to 0.25 m from one of the published `places` (his body still stands in its flame), once they have been shown for
+   *  0.5 s, with no wall between by then. Anybody else it
+   *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -2042,6 +2050,21 @@ export interface GameEvents {
      *  draw the legacy uncapped burn. The impact is separate: it reaches up to 2 m above the footprint and is not capped
      *  by `hurtHeight`. */
     hurtHeight?: number;
+    /** 'fireDisc' only. false: the thrown fire comes down and hits here, but sets nothing alight (water, a wooden or stone floor,
+     *  beside a shrine, right under the caster). Marked like any other; on water `a` lies on the surface. On the tick it lands emit
+     *  `groundTellLit`, then `groundTellEnd`, and no `fireZone`. Absent = the ground burns afterwards, as before.
+     *  THE LANDING AND THE FIRST HIT ARE TWO THINGS: it may meet somebody on its way, before that tick. Spent on him, nothing comes down here any more:
+     *  emit `groundTellCancel` on that very tick (one that burns still lights its place when it is due).
+     *
+     *  THE STREAK (`b` and `halfWidth` on a 'fireDisc'): A thrown fire comes in at a slant and hits who stands under its last metres before it is
+     *  down: from `b`, on the ground (or the surface) under the place from which on it can touch a standing body, to `a`, `halfWidth`
+     *  metres to each side. Shown with the disc, by the same small flames, from the throw on, and gone when the tell is settled: only the disc
+     *  itself burns afterwards, if `burns` allows it. Both absent = it comes down steeply enough for the disc to cover it. */
+    burns?: false;
+    /** 'fireDisc' only: x, y, z of every place on its mark where it harms who stands there, one after the other, on a grid of at most 0.2 m (`y` = what he
+     *  stands on: ground, water's surface, stair, deck, ledge). Worked out once, by the rule that decides the hit. It harms nobody who is not beside one of
+     *  them; the renderer sets its small flames on these places and nowhere else. Absent = the whole mark, on the ground. */
+    places?: readonly number[];
     /** ANNOUNCED lighting. Set `litEvent: true` only on a tell that includes both `tellId` and `dangerStart`. The owner
      *  must emit exactly one settlement event for the same (`ownerId`, `tellId`): on the simulation tick it admits the
      *  attack and the shape can first hurt, it marks the tell settled and emits `groundTellLit` BEFORE applying any
@@ -2068,6 +2091,9 @@ export interface GameEvents {
    *  matching tell as a harmless warning with no further lit or flash rendering of it, even if a clock-driven renderer
    *  had already started lighting it. `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
+  /** The places of an announced 'fireDisc' (`groundTell.places`) have become fewer while it stands: a gate has shut. The whole list as it is now, never
+   *  with a place that was not in the first one; empty = none is left. The renderer's small flames go from every other place at once. */
+  groundTellPlaces: { ownerId: number; tellId: number; places: readonly number[] };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is

@@ -432,6 +432,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(fittings,patio.glow);
     }
     if (palace.length) {
+      forms.wallWalkDoor = level.barredGates?.find(g => g.id === 11)?.bar[0];
       this.bars = new CourtBars([...palace], field, events, eventTime);
       this.root.add(this.bars.mesh);
     }
