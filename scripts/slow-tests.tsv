@@ -51,7 +51,7 @@ src/mechanics/empress/sol440.test.ts	20	src/mechanics/empress/ src/mechanics/emp
 src/mechanics/empress/sol440d.test.ts	27	src/core/contract.ts src/core/input.ts src/core/math.ts src/mechanics/empress/ src/mechanics/shared/fire.ts src/mechanics/shared/tuning.ts src/world/ascent/arena2.ts src/world/ascent/journey.ts	nightly
 src/mechanics/empress/ward.test.ts	34	src/mechanics/empress/court.ts src/mechanics/empress/empress.ts src/world/ascent/arena2.ts src/world/ascent/arenaKit.ts	pr	empress-ward
 src/mechanics/enemies/footFirstK3.test.ts	37	src/core/contract.ts src/core/input.ts src/core/math.ts src/core/physics.ts src/mechanics/enemies/ src/world/ascent/journey.ts src/world/journey/leg3.ts	nightly
-src/mechanics/enemies/guardBoxStair.test.ts	22	src/mechanics/enemies/	nightly
+src/mechanics/enemies/guardBoxStair.test.ts	22	src/mechanics/enemies/ src/world/ascent/journey.ts src/world/northLift.ts	nightly
 src/mechanics/enemies/pursuit.test.ts	26	src/core/testLevel.ts src/mechanics/enemies/ src/mechanics/enemies/fixtures/heronGate.ts src/mechanics/enemies/fixtures/terraces.ts src/mechanics/enemies/fixtures/villageRoofs.ts src/mechanics/enemies/nav.ts src/mechanics/enemies/steer.ts src/mechanics/shared/damage.ts src/mechanics/shared/separation.ts src/mechanics/shared/testing/frozenLevel.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/enemies/sleep.test.ts	28	src/core/ src/mechanics/archer/ src/mechanics/boss/ src/mechanics/enemies/ src/mechanics/heavy/ src/mechanics/shared/damage.ts src/mechanics/shared/fire.ts src/mechanics/shared/testing/stubs.ts	nightly
 src/mechanics/enemies/v4.test.ts	57	src/mechanics/enemies/ src/mechanics/enemies/tactics.ts src/mechanics/shared/damage.ts src/mechanics/shared/testing/stubs.ts src/mechanics/shared/tuning.ts	nightly
@@ -266,7 +266,7 @@ src/world/lateEdits.test.ts	188	src/world/ascent/roninRoof.ts src/world/relief.t
 src/world/lineReport.test.ts	47	src/world/relief.draft.ts src/world/relief.ts	nightly
 src/world/northLift.reach.test.ts	106	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyShelf.ts	pr	north-lift
 src/world/northLift.test.ts	54	src/world/newValley.ts src/world/northLift.ts src/world/valleyShelf.ts	pr	north-lift
-src/world/nwYard.test.ts	191	src/core/physics.ts src/mechanics/player/ src/world/ascent/journey.ts src/world/palaceGround.ts src/world/validate.ts	nightly
+src/world/nwYard.test.ts	191	src/core/physics.ts src/mechanics/player/ src/world/ascent/journey.ts src/world/northLift.ts src/world/palaceGround.ts src/world/validate.ts	nightly
 src/world/palaceCreases.test.ts	146	src/world/palaceGround.ts src/world/palaceRim.ts	nightly
 src/world/palaceGround.test.ts	84	src/world/palaceGround.ts src/world/palaceSlope.ts src/world/relief.ts src/world/stretch.ts	nightly
 src/world/palaceOff.test.ts	165	src/world/journey/palace/ src/world/journey/palace/palace.ts src/world/palaceRim.ts src/world/palaceSlope.ts src/world/relief.ts src/world/stretch.ts	nightly
