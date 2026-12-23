@@ -13,6 +13,7 @@ import { createPlayer } from '../../mechanics/player';
 import { longJump } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { journeyProblems } from '../journey/validate';
+import { duplicateIds } from '../validate';
 import { buildJourney, JOURNEY_CUT, JOURNEY_NAME, JOURNEY_PARTS } from './journey';
 import { ASCENT_ROUTE } from './route';
 import { ascentOrder, fortProblems, teachingHeavyProblems } from './validate';
@@ -45,6 +46,7 @@ describe('the thin journey (preview)', () => {
       const f4 = l.forts.find((f) => f.id === 4)!;
       expect(fortProblems(l, phys)).toEqual([]);
       expect(teachingHeavyProblems(l, phys)).toEqual([]);
+      expect(duplicateIds(l)).toEqual([]); // (the barred gates' numbers too: a saved run knows its open gates by them)
       // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's exit): nothing past one without passing it
       const o = ascentOrder(l);
       expect(o.problems).toEqual([]);

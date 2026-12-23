@@ -12,6 +12,48 @@ function draw(tag:string,w:number,h:number,d:number) {
   return forms.mesh(new T.MeshBasicMaterial());
 }
 
+// Probe the baked triangles, not just the solid bounds. At a lap there must
+// be only one outward face within 8 mm of the first hit.
+function exposed(mesh:T.Mesh, origin:T.Vector3, dir:T.Vector3) {
+  const hits=new T.Raycaster(origin,dir).intersectObject(mesh);
+  expect(hits.length).toBeGreaterThan(0);
+  expect(hits.filter(h=>h.distance-hits[0].distance<.008)).toHaveLength(1);
+  return hits[0].point;
+}
+
+it('keeps a random mortar joint off the sanmon and rotated granary end faces',()=>{
+  // These IDs put a full-depth joint less than half a millimetre from the end.
+  const forms=new Forms(true);
+  forms.solid({id:70,material:'stone',tag:'lintel',box:box3(24.23,72.9,787.8,31.78,80,790.6)});
+  forms.solid({id:736,material:'stone',tag:'granary',box:box3(-57,72,898,-51,80,910)});
+  const mesh=forms.mesh(new T.MeshBasicMaterial());
+  expect(exposed(mesh,new T.Vector3(33,75.02,789.48),new T.Vector3(-1,0,0)).x).toBeCloseTo(31.78,4);
+  expect(exposed(mesh,new T.Vector3(-55.25,74.77,897),new T.Vector3(0,0,1)).z).toBeCloseTo(898,4);
+});
+
+it('separates the outer gatehouse facing from both posts on both sides and on top',()=>{
+  const forms=new Forms(true);
+  for(const x of [-3,3]) forms.solid({id:1,tag:'g0-gatehouse',material:'stone',box:box3(x-1,-7.5,-1.7,x+1,10.5,1.7)});
+  forms.solid({id:2,tag:'g0-gatehouse-lintel',material:'stone',box:box3(-2,0,-1.7,2,10.5,1.7)});
+  const mesh=forms.mesh(new T.MeshBasicMaterial());
+  for(const side of [-1,1]) for(const face of [-1,1]) {
+    const z=face*1.727;
+    for(const y of [.31,5.1]) exposed(mesh,new T.Vector3(side*5,y,z),new T.Vector3(-side,0,0));
+    exposed(mesh,new T.Vector3(side*3.77,10.7,z),new T.Vector3(0,-1,0));
+  }
+});
+
+it('keeps the arrow walk jamb distinct from the wall and the lintel it laps',()=>{
+  const forms=new Forms(true);
+  forms.solid({id:1,tag:'court-wall',material:'stone',box:box3(24,67,831.5,28,86.2,833)});
+  forms.solid({id:2,tag:'gatehouse',material:'stone',box:box3(28,67,831.5,30,86.8,836.5)});
+  forms.solid({id:3,tag:'lintel',material:'stone',box:box3(30,72.5,831.5,34,86.8,836.5)});
+  const mesh=forms.mesh(new T.MeshBasicMaterial());
+  for(const x of [27.98,30.02]) exposed(mesh,new T.Vector3(x,79.09,830),new T.Vector3(0,0,1));
+  exposed(mesh,new T.Vector3(30.02,72.54,837),new T.Vector3(0,0,-1));
+  exposed(mesh,new T.Vector3(29.99,88,836.31),new T.Vector3(0,-1,0));
+});
+
 it.each([
   ['curtain',37,18,3],['curtain-tower',3.5,18,5.5],['barbican-wall',1,7,16.5],
   ['yard-wall',23,6,.8],['yard-wall',1,7,36.6],['g0-gatehouse',2,18,3.4],['g0-gatehouse-lintel',4,10.5,3.4],
