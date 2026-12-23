@@ -9,7 +9,7 @@ export function courtFloor(level: Level, terrain: T.ShaderMaterial, forms: T.Sha
   const slab = level.solids.find(s => s.tag === 'temple-hall');
   if (!slab) return;
   const { min, max } = slab.box;
-  fortressSnow(level, min.z, terrain, forms);
+  const projectSnow = fortressSnow(level, min.z, terrain, forms);
   const half = new T.Vector2((max.x - min.x) / 2, (max.z - min.z) / 2);
   const ceiling = new T.Vector3(min.x + half.x, min.y, min.z + half.y);
   // Opposite fascias are symmetric about the slab. Each pair overlaps the
@@ -25,7 +25,7 @@ export function courtFloor(level: Level, terrain: T.ShaderMaterial, forms: T.Sha
     material.uniforms.hallPorch = { value: porch };
     material.uniforms.hallGilt = { value: gilt };
   }
-  return { ends, sides, porch, gilt };
+  return { ends, sides, porch, gilt, projectSnow };
 }
 
 export const hallWash = `

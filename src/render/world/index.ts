@@ -485,8 +485,9 @@ export class InkWorldRenderer implements WorldRenderer {
     const wellMarks=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='heart-well');
     const formMaterial = this.formMaterial = wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    const hallFloor = formMaterial ? courtFloor(level, wash, formMaterial) : undefined;
     if(formMaterial) {
-      forms.hallEaves = courtFloor(level, wash, formMaterial);
+      forms.hallEaves = hallFloor;
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
@@ -635,6 +636,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
     // Forms, including the last instanced roofs, have now recorded their eaves.
     if (b.snow) {
+      hallFloor?.projectSnow?.(this.cover);
       this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined,
         this.cover, audience?.bare);
       this.root.add(this.tracks.mesh);
