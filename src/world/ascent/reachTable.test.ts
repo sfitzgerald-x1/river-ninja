@@ -159,7 +159,9 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
  *  set): its trunks stand on 43 / 45 / 47 of the parent's 1 m surfaces on seeds 1 / 2 / 3. Nothing new is reached, and no surface
  *  is cut off: every lost one is a cell whose footing a trunk blocks, with at least 4 of its 8 neighbours still reached. (By exact
  *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
-// (leg 3's FAR BANK, farBank.ts, on top of it — the Mechanics Lead's yes, 2026-12-22: 15108 / 15157 / 15155 → 15062 / 15113 / 15104 on
+/** (since the woods round the Empress's castle: their trunks stand on some of these places; `journey/empressWoods.reach.test.ts` proves it
+ *  cell by cell, nothing new is reached and nothing is cut off) */
+// (leg 3's FAR BANK, farBank.ts, on top of it — the Mechanics Lead's yes, 2026-12-22: BOTH TOGETHER: PINS TO BE COUNTED on
 // seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
 // THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
 const WOOD_PINS: Record<number, string> = { 1: '4061cbb1e167182f:15062', 2: '1378b0f21eb74034:15113', 3: '701fa9889bba7a62:15104' };

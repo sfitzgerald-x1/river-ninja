@@ -2,6 +2,7 @@ import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
+import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -69,6 +70,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
   private bars?: CourtBars;
+  private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
   private rites?: FortRites;
   private unbindCaches?: () => void;
@@ -246,6 +248,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
+      if(s.tag==='find-stone') continue;
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -267,6 +270,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
     const paved=(p:Vec3)=>court && p.x>court.min.x && p.x<court.max.x && p.z>court.min.z && p.z<court.min.z+30;
     for (const d of level.decor) {
+      if(d.kind==='pagoda' && d.tag==='garden-pagoda') continue; // carved in FindStones
       if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
       if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {
@@ -276,6 +280,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(d.pos,f=>f.cherry(d,radius,terrain,d===camp?.tree),true);
       }
       if (d.kind==='routeMarker') {
+        if(d.tag==='find-beam') continue;
         if (d.scale>0 && (d.tag==='banner' || d.tag==='flags' || d.tag==='chalk')) batch(d.pos, f=>f.marker(d, walls));
         continue;
       }
@@ -327,6 +332,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.leaves = mapleLeaves(level, paths, camp);
       this.root.add(this.leaves.mesh);
     }
+    const finds=this.finds=new FindStones(level,events);
+    finds.queue(batch,this.root);
     const hasRites = level.forts.some(f => f.seal?.length);
     const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
@@ -412,6 +419,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
+      finds.bind(mesh.geometry);
       this.sight.staticBatch(mesh,forms.props);
       forms.props=[];
       // Write the fort and village silhouettes before shading the ground behind them.
@@ -497,6 +505,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.bars?.update(time);
+    if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
@@ -538,6 +547,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.ready = Promise.resolve();
     this.root.removeFromParent();
     this.bars?.dispose(); this.bars = undefined;
+    this.finds?.dispose(); this.finds = undefined;
     this.patio?.off?.(); this.patio = undefined;
     this.rites = undefined;
     this.rustle?.off(); this.rustle = undefined;

@@ -163,6 +163,8 @@ src/world/journey/campWoods.reach.test.ts	186	src/world/ascent/closure.ts src/wo
 src/world/journey/campWoods.test.ts	48	src/mechanics/shared/growth.ts src/world/journey/campWoods.ts src/world/journey/latePieces.testkit.ts src/world/relief.ts	nightly
 src/world/journey/cemetery.test.ts	44	src/world/journey/cemetery.ts src/world/journey/lateOrder.ts	nightly
 src/world/journey/cemeterySurvey.test.ts	45	src/world/bodySurvey.ts src/world/journey/cemetery.ts	nightly
+src/world/journey/empressWoods.reach.test.ts	149	src/world/ascent/closure.ts src/world/ascent/reachPins.testkit.ts src/world/journey/empressWoods.ts src/world/journey/latePieces.testkit.ts src/world/journey/woodReach.testkit.ts	nightly
+src/world/journey/empressWoods.test.ts	92	src/mechanics/shared/growth.ts src/world/featureOnly.testkit.ts src/world/journey/empressWoods.ts src/world/journey/latePieces.testkit.ts src/world/relief.ts	nightly
 src/world/journey/farBank.lines.test.ts	98	src/world/journey/farBank.ts src/world/journey/smoothWay.ts	nightly
 src/world/journey/farBank.only.test.ts	58	src/world/journey/farBank.ts src/world/journey/smoothWay.ts src/world/featureOnly.testkit.ts src/world/journey/latePieces.testkit.ts	nightly
 src/world/journey/farBank.test.ts	218	src/world/journey/farBank.ts src/world/journey/smoothWay.ts src/world/journey/latePieces.testkit.ts src/world/journey/quickWay.testkit.ts src/mechanics/shared/growth.ts	nightly
