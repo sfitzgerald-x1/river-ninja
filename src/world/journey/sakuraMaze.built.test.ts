@@ -315,6 +315,8 @@ for (const seed of SEEDS)
 
     // --- the cave behind the watchtower: a level of its own, with its floor dug and its stones up (every row above stands without them)
     describe('the cave behind the watchtower', () => {
+      /** the middle of its mouth, between the inner sides */
+      const MID = (S.cave.sides[1][3] + S.cave.sides[2][1]) / 2;
       const C = S.cave, tags = ['roof', 'side', 'boulder', 'stone'] as const;
       let cave: Level, phys: PhysicsWorld;
       beforeAll(() => {
@@ -358,7 +360,7 @@ for (const seed of SEEDS)
       }, T);
 
       it('the archer cannot see him at the find; from the mouth he sees her chest and her head', () => {
-        const she = cave.spawns.enemies.find((e) => e.id === 2509)!.pos, [x, z] = C.find.at, mouth = over(70.4, -70, 1.6);
+        const she = cave.spawns.enemies.find((e) => e.id === 2509)!.pos, [x, z] = C.find.at, mouth = over(70.4, MID, 1.6);
         // (wherever he can stand to take it, and any part of him)
         const shot: string[] = [];
         let places = 0;
@@ -382,7 +384,7 @@ for (const seed of SEEDS)
           if (x < S.watch.tower.x1) continue; // (from the tower's back on)
           for (let s = -0.7; s <= 0.7 + 1e-6; s += 0.1) { const p = x + ((b[1] - a[1]) * s) / l, q = z - ((b[0] - a[0]) * s) / l; if (!open(p, q)) { bad.push(`${text(p, q)}, ${Math.abs(s).toFixed(1)} m beside the trail at ${text(x, z)}`); break; } }
         }
-        for (let x = 70; x < C.find.at[0]; x += 0.1) for (let s = -1.1; s <= 1.1 + 1e-6; s += 0.1) if (!open(x, -70 + s)) { bad.push(`in the cave at ${text(x, -70 + s)}`); break; }
+        for (let x = 70; x < C.find.at[0]; x += 0.1) for (let s = -1.1; s <= 1.1 + 1e-6; s += 0.1) if (!open(x, MID + s)) { bad.push(`in the cave at ${text(x, MID + s)}`); break; }
         expect(bad).toEqual([]);
       });
 

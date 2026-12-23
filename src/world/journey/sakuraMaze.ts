@@ -45,7 +45,7 @@ export const SAKURA_MAZE = {
     // (the ronin's place once. The user: "a camp of bandits where the ronin is with an archer tower platform to introduce the concept before the
     // bandit king arena": two at a fire, and an archer over them on the watchtower, `watch`)
     hollow: { keeper: false, group: 343, ids: [2507, 2508, 2509], class: 'bandit', fire: [50.4, -69], men: [{ at: [48.9, -67.6], face: [50.4, -69], rest: 'sit' }, { at: [51.4, -70.9], face: [50.4, -69], rest: 'sit' },
-      { class: 'archer', at: [60.3, -67.4], face: [54, -77], on: 'tower' }] },
+      { class: 'archer', at: [61.7, -69.1], face: [54, -77], on: 'tower' }] },
   } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit' | 'berserker' | 'lieutenant'; fire?: P2; tent?: P2; men: { class?: 'bandit' | 'archer'; at: P2; face: P2; rest?: 'sit'; /** he stands on the watchtower's floor, not on the ground */ on?: 'tower' }[] }>,
   /** THE WATCHTOWER CAMP in the hollow. He sees the tower and her over a palisade from the path; she cannot see him before he steps through its one
    *  opening. Heights are over the ground under each piece */
@@ -85,19 +85,20 @@ export const SAKURA_MAZE = {
    *  floor, where the archer stood, a candle over some boulders. It stands only with its floor dug (`CAVE_GROUND_ON`, caveGround.ts). Heights are
    *  absolute: the ground there differs by at most 0.4 m from seed to seed */
   cave: {
-    /** strips side by side, each narrow enough for the slide-off rule (1.5 m), rising with the slope behind; the third a little under the fourth:
-     *  level with it, a body on the last one had no clear way off (World Terrain) */
-    roof: [[70.0, -74, 71.4, -66, 9.0, 9.5], [71.4, -74, 72.8, -66, 9.0, 10.8], [72.8, -74, 74.2, -66, 9.0, 12.37], [74.2, -74, 75.6, -66, 9.0, 12.4]] as B6[],
+    /** strips side by side, each narrow enough for the slide-off rule (1.5 m), rising with the slope behind by a clear step each:
+     *  with the last two all but level (3 cm) the slope held a body on the last one (sakuraCave.test.ts) */
+    roof: [[70.0, -74, 71.4, -66, 9.0, 9.5], [71.4, -74, 72.8, -66, 9.0, 10.6], [72.8, -74, 74.2, -66, 9.0, 11.6], [74.2, -74, 75.6, -66, 9.0, 12.4]] as B6[],
     /** … the north one's inner strip stands only at the mouth: behind it is a niche, and there lies the find, out of the archer's sight */
-    sides: [[70.0, -74.0, 75.6, -72.6, 5.6, 9.0], [70.0, -72.6, 75.6, -71.2, 5.6, 9.0], [70.0, -68.8, 71.5, -67.4, 5.6, 9.0], [70.0, -67.4, 75.6, -66.0, 5.6, 9.0]] as B6[],
-    /** they hide the mouth from the clearing; the way in is round their north end */
-    boulders: [[66.4, -74.6, 67.6, -67.6, 5.8, 8.7], [67.6, -74.6, 70.2, -73.2, 5.8, 8.7]] as B6[],
+    sides: [[70.0, -74.0, 75.6, -72.6, 5.6, 9.0], [70.0, -72.6, 75.6, -71.7, 5.6, 9.0], [70.0, -69.4, 71.5, -67.4, 5.6, 9.0], [70.0, -67.4, 75.6, -66.0, 5.6, 9.0]] as B6[],
+    /** they hide the mouth from the clearing; the way in is round their north end. (Their south faces flush with the cave's: the short one standing out 0.6 m
+     *  made a pocket with the side and the slope) */
+    boulders: [[66.4, -74.0, 67.6, -67.6, 5.8, 8.7], [67.6, -74.0, 70.2, -73.0, 5.8, 8.7]] as B6[],
     /** the find, spring's of the four hidden shurikens (701 to 704, fixed for good: runs save them), on a stone of its own: its middle, the stone's side, and its height over the ground under it */
     find: { id: 701, at: [73.0, -68.2] as P2, side: 0.5, high: 0.5 },
     /** drawn only (an artist's, by its tag), `up` over the floor */
-    candle: { at: [70.7, -70.8] as P2, up: 1.1 },
+    candle: { at: [70.7, -71.3] as P2, up: 1.1 },
     /** (its bends are tight: between boulder and cave there are 2.4 m, and it keeps to their middle) */
-    way: [[60.6, -71.5], [63.7, -70.5], [64.8, -67.9], [66.4, -66], [68.2, -66.2], [68.7, -67.6], [68.6, -69.3], [69.4, -70], [71.2, -70]] as P2[],
+    way: [[60.6, -71.5], [63.7, -70.5], [64.8, -67.9], [66.4, -65.9], [68.3, -66], [68.9, -67.4], [68.7, -69.5], [69.4, -70.5], [71.2, -70.5]] as P2[],
     bend: 0.8,
     wayWidth: 1.1,
     /** kept free round the stones and the trail: of plants, and of a trunk's bark (`trunk`: the thickest one's radius) */
