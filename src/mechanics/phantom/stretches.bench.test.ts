@@ -19,7 +19,7 @@
 // FROM OUTSIDE: a row file may set (globalThis as any).STRETCH_ROW (`Stretch` below) before it loads this one; STRETCH=row plays it. It can have
 // a road of its own, groups dead at the start, and FIGHTS HE MUST WIN (`must`): he does not end the stretch while one of them lives, does not
 // leave them, and turns back for them. One he can neither reach nor throw at for 60 s ends the attempt as `unreachable`: a failed attempt,
-// printed apart from the deaths, and no failure of the test.
+// printed apart from the deaths, and no failure of the test. More that only such a row has: `mustIds` to `report` in `Stretch` (summer.bench.test.ts).
 //
 // On GitHub (on-demand.yml passes no settings) a row is a small file in stretchrows/ that sets these and loads this one.
 // Run: STRETCH=empress|opening|king1|king2|row [ST_PLAYER=own|weak|decent|sdecent|sordinary (version 2)|sdecent1|sordinary1] [ST_KIT=half|nothing|all] [ST_N=40] [ST_FROM=1] [ST_MID=1 the shrine on the way heals and saves, 0 it is
@@ -28,6 +28,7 @@ import { describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import * as CAMERA from '../../core/camera';
+import { BarredGates } from '../../core/barredGates';
 import { GateController } from '../../core/gates';
 import { scriptedInput } from '../../core/input';
 import { rightFromYaw, type Vec3 } from '../../core/math';
@@ -63,11 +64,11 @@ if (!NO_WAIT) throw new Error('hearts by waiting cannot be switched off on this 
 if ('regenByWaiting' in RULES) RULES.regenByWaiting = false;
 else RULES.regenDelay = Infinity;
 
-interface Stretch {
+export interface Stretch {
   title: string;
   /** a fort whose fall is the start, with the point he returns to after it (shrine-table.md, measured on seed 1, accepted by the Lead), a
    *  shrine, or the run's spawn */
-  from: { fort?: number; at: readonly [x: number, y: number, z: number] } | { shrine: number } | 'spawn';
+  from: { fort?: number; at: readonly [x: number, y: number, z: number]; yaw?: number } | { shrine: number } | 'spawn';
   to: number;
   /** a shrine on the way: ST_MID=1 heals him to full once and is where he resumes; 0: it is not there */
   mid?: number;
@@ -87,6 +88,21 @@ interface Stretch {
   passable?: number[];
   /** called once, before the level is built */
   prepare?: () => void;
+  /** called once with the finished level, before anything else of the row is read: it may fill the row in from it */
+  built?: (L: Level) => void;
+  /** of the groups in `must` only these enemies have to fall */
+  mustIds?: number[];
+  /** the road comes back over itself: at road point `i` he turns round, once enemy `id` is dead and not before. In the order of the road; after each the
+   *  road leads back the way it came. His place is looked for between two turns only, and near where he was */
+  turns?: { i: number; id: number }[];
+  /** the barred gate across the road, run by the game's own controller; he waits before it. Shut 20 s after the last of `must`: `gate shut` */
+  gate?: { id: number; x: number; z: number };
+  /** hurt, and nobody to fight: he goes aside this far (m) for an ink cache */
+  aside?: number;
+  /** called as an attempt begins; what it returns is called after every step */
+  watch?: (run: { sim: Sim; player: Actor; all: readonly Actor[] }) => () => void;
+  /** prints the row's own lines, after the bench's */
+  report?: (runs: readonly Try[], from: number) => void;
 }
 const STRETCHES: Record<string, Stretch> = {
   empress: { title: "Empress's exit -> Gorge shrine", from: { fort: 2, at: [-11, 30, 246] }, to: 15, mid: 13, groups: [230, 231, 233, 232], kits: { nothing: [4, 3], half: [5, 4], all: [6, 5] }, powers: ['berserk', 'fire'], beaten: [1, 2] },
@@ -139,6 +155,7 @@ function journey(): { L: Level; ch: ChainPt[]; gap: B } {
     const row = ROW ? STRETCHES.row : null;
     row?.prepare?.();
     const L = buildJourney(1);
+    row?.built?.(L);
     base = { L, ch: row?.road ? roadOf(row, L) : chainOf(chainOfLevel(L) as { x: number; y: number; z: number }[]), gap: (JOURNEY_PARTS.get(L) as B)?.legs?.[0]?.checks?.gap ?? null };
   }
   return base;
@@ -209,8 +226,8 @@ function planOf(st: Stretch): Plan {
   return { s0, s1, before };
 }
 
-interface Try {
-  end: 'arrived' | 'died' | 'stuck' | 'timeout' | 'unreachable';
+export interface Try {
+  end: 'arrived' | 'died' | 'stuck' | 'timeout' | 'unreachable' | 'gate shut';
   secs: number;
   left: number;
   max: number;
@@ -272,13 +289,20 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   const probe = new PhysicsWorld(L);
   const s0 = plan.s0;
   const line = chainAt(ch, s0), own = typeof st.from === 'object' && 'at' in st.from ? st.from.at : null;
-  const a0 = own ? { x: own[0], z: own[2], yaw: Math.atan2(chainAt(ch, s0 + 6).x - own[0], chainAt(ch, s0 + 6).z - own[2]) } : line;
+  const ownYaw = typeof st.from === 'object' && 'at' in st.from ? st.from.yaw : undefined;
+  const a0 = own ? { x: own[0], z: own[2], yaw: ownYaw ?? Math.atan2(chainAt(ch, s0 + 6).x - own[0], chainAt(ch, s0 + 6).z - own[2]) } : line;
   const yAt = (s: number) => { const k = ch.findIndex((q) => q.s >= s); return ch[k < 0 ? ch.length - 1 : k].y; };
   L.spawns.player = { x: a0.x, y: probe.groundHeight(a0.x, a0.z, (own ? own[1] : yAt(s0)) + 2).y + 0.02, z: a0.z };
   L.spawns.playerYaw = a0.yaw;
 
+  if (st.gate) L.barredGates = (L.barredGates ?? []).filter((g) => g.id === st.gate!.id);
   const sim = new Sim(L, { activation: true });
-  const gates = new GateController(sim);
+  // (composed as in the game, main.ts: one owner of the dynamic solids)
+  const barred = st.gate ? new BarredGates(sim, { warn: (m) => console.log(`[stretch]   #${seed} ${sim.time.toFixed(1)} s: ${m}`) }) : null;
+  const gates = new GateController(sim, barred ? { extraSolids: () => barred.solids() } : {});
+  barred?.composeWith(() => gates.refresh());
+  if (barred && !barred.stateOf(st.gate!.id)) throw new Error(`no barred gate ${st.gate!.id} on this level`);
+  const gateOpen = () => !barred || barred.isOpen(st.gate!.id);
   const player = components.createPlayer(sim, L) as B;
   if (WHO.powers) for (const p of st.powers) player.grantAbility(p);
   components.spawnSome(sim, L, L.spawns.enemies);
@@ -312,7 +336,8 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   const gone = (a: Actor) => a.hp() <= 0;
   const members = new Map<string, Actor[]>();
   for (const a of all) members.set(nameOf(a.id), [...(members.get(nameOf(a.id)) ?? []), a]);
-  const isMust = (a: Actor) => must.has(groupOf.get(a.id) ?? -1);
+  const mustId = (id: number) => must.has(groupOf.get(id) ?? -1) && (!st.mustIds || st.mustIds.includes(id));
+  const isMust = (a: Actor) => mustId(a.id);
   /** who still lives of the fights he must win, or of one of them */
   const living = (g?: number): Actor[] => (must.size ? all.filter((a) => isMust(a) && (g === undefined || groupOf.get(a.id) === g) && !gone(a) && !a.gone?.()) : []);
   const awake = (a: Actor) => !gone(a) && (a as B).awareness() !== 'unaware';
@@ -323,6 +348,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   /** version 2: who was outside the picture, one set a step (step k begins at k * FIXED_DT) */
   const pictures: Set<number>[] = [];
   const raw = sim.step.bind(sim);
+  const watched = st.watch?.({ sim, player, all });
   // ONE STEP OF THE GAME: every driver goes through it, the jump scripts too
   (sim as B).step = (i: InputState | null, dt: number) => {
     events = [];
@@ -333,6 +359,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
       pictures.push(new Set(all.filter((a) => offScreen(v, a.pos)).map((a) => a.id)));
     }
     gates.step();
+    barred?.step();
     caches.step(player, sim.events);
     const now = player.hp();
     if (now < hp) {
@@ -358,7 +385,8 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
       o.midHealed = healAtShrine(player, sim.events as B); // (the game's own rule, #531)
       hp = player.hp();
     }
-    if (must.size ? !living().length && lastShrine.step(him, false) : cp && cp.id === st.to) arrived = true;
+    if (must.size ? !living().length && gateOpen() && lastShrine.step(him, false) : cp && cp.id === st.to) arrived = true;
+    watched?.();
     return c;
   };
   player.health.max = player.health.hp = HEARTS;
@@ -404,7 +432,30 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   const nearestYet = new Map<number, number>(), tries = new Map<number, { d: number; t: number; seen: number }>(), looked = new Set<number>();
   let hunt: { id: number; since: number; away: number } | null = null, spot: { id: number; at: number; p: Vec3 | null } | null = null;
   const endAt = L.checkpoints.find((c) => c.id === st.to)!.pos;
-  const lastPost = new Map([...must].map((g) => [g, Math.max(...[...posts].filter(([id]) => groupOf.get(id) === g).map(([, p]) => along(ch, p)))]));
+  const lastPost = new Map([...must].map((g) => [g, Math.max(...[...posts].filter(([id]) => groupOf.get(id) === g && mustId(id)).map(([, p]) => along(ch, p)))]));
+  // A ROAD THAT COMES BACK OVER ITSELF (`turns`; without them there is one lap without ends, and nothing here changes a number)
+  const turns = (st.turns ?? []).map((t) => ({ id: t.id, s: st.road!.slice(1, t.i + 1).reduce((a, q, k) => a + Math.hypot(q.x - st.road![k].x, q.z - st.road![k].z), 0) }));
+  for (const t of turns) if (!posts.has(t.id)) throw new Error(`he is to turn at enemy ${t.id}, who is not there`);
+  let lap = 0;
+  const lapFrom = () => (lap ? turns[lap - 1].s : -Infinity), lapTo = () => turns[lap]?.s ?? Infinity;
+  const placeNow = (): number => {
+    if (!turns.length) return along(ch, player.pos, o.s - 30, o.s + 30);
+    const off = (s: number) => dist(chainAt(ch, s)), turn = turns[lap];
+    // his keeper dead, he turns where he is, if the way back runs here too; else he walks on until it does
+    if (turn && all.every((a) => a.id !== turn.id || gone(a))) {
+      const back = Math.max(turn.s, along(ch, player.pos, turn.s, Math.min(turns[lap + 1]?.s ?? Infinity, 2 * turn.s - o.s + 4)));
+      if (off(back) < off(o.s) + 0.5) {
+        lap++;
+        say(`turns round: ${turn.id} is dead`);
+        return back;
+      }
+    }
+    const near = (w: number) => Math.max(lapFrom(), Math.min(lapTo(), along(ch, player.pos, Math.max(lapFrom(), o.s - w), Math.min(lapTo(), o.s + w))));
+    const s = near(6);
+    return off(s) > 5 ? near(30) : s; // (a fight has led him off the road)
+  };
+  const gateS = st.gate ? along(ch, st.gate) : Infinity;
+  let keptAt = 0; // when one of `must` last lived
   /** his sword can get at him */
   const inReach = (a: Actor) => dist(a.pos) < 3.5 && Math.abs(a.pos.y - player.pos.y) < 2 && sees(a);
   /** Does he go for one who has not noticed him? One of a fight he must win from 26 m, one in his way from 8 m; never one in hiding, unless he
@@ -416,7 +467,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   };
   /** along the line, either way, then straight; never back over a jump */
   const toward = (p: { x: number; z: number }): InputState | null => {
-    const g = along(ch, p);
+    const g = along(ch, p, lapFrom(), lapTo());
     if (Math.abs(g - o.s) < 3 || dist(p) < 6) return dist(p) > 1.5 ? go(p.x, p.z) : null;
     if (mineJumps.some((j) => (j.s - o.s) * (j.s - g) < 0)) return null;
     const t = chainAt(ch, g > o.s ? Math.min(g, o.s + 3.5) : Math.max(g, o.s - 3.5));
@@ -506,7 +557,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
         }
       }
     }
-    o.s = along(ch, player.pos, o.s - 30, o.s + 30);
+    o.s = placeNow();
     const j = mineJumps.find((q) => !q.done && o.s > q.s - 14);
     if (must.size) {
       if (fight !== null && !living(fight).length) {
@@ -517,7 +568,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
       if (fight === null) {
         // it begins as he goes for one of them; or he is 12 m past the last post, or at the road's end, or before a jump he could not come back over
         const met = foes.find(isMust);
-        const g = met ? groupOf.get(met.id) : [...must].find((q) => living(q).length > 0 && (o.s > lastPost.get(q)! + 12 || o.s > plan.s1 - 2 || (j !== undefined && lastPost.get(q)! < j.s)));
+        const g = met ? groupOf.get(met.id) : [...must].find((q) => living(q).length > 0 && (o.s > lastPost.get(q)! + 12 || o.s > plan.s1 - 2 || (o.s > lapTo() - 2 && groupOf.get(turns[lap].id) === q) || (j !== undefined && lastPost.get(q)! < j.s)));
         if (g !== undefined) {
           fight = g;
           hopeAt = sim.time;
@@ -541,10 +592,16 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
         }
       }
     }
+    if (!gateOpen()) {
+      if (living().length) keptAt = sim.time;
+      else if (sim.time - keptAt > 20) { o.end = 'gate shut'; break; }
+    }
     if (!foes.length) {
+      const cache = st.aside && player.hp() < player.maxHp() ? L.pickups?.find((k) => !caches.isSpent(k.id) && dist(k.pos) < st.aside!) : undefined;
       // where he has to go other than on: to who is left of a fight he must win; and, those won, to an end he has already come to
       const goal = fight !== null ? lookFor(living(fight)) : must.size && !living().length && o.s > plan.s1 - 3 ? endAt : null;
-      if (goal && !mineJumps.some((q) => !q.done && q.s < along(ch, goal))) input = toward(goal);
+      if (cache) input = go(cache.pos.x, cache.pos.z);
+      else if (goal && !mineJumps.some((q) => !q.done && q.s < along(ch, goal))) input = toward(goal);
       else if (j) {
         if (j.over()) { j.done = true; continue; }
         if (dist(j.run) > 0.9) input = go(j.run.x, j.run.z);
@@ -562,8 +619,8 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
           continue;
         }
       } else {
-        const t = chainAt(ch, o.s + 3.5);
-        input = go(t.x, t.z);
+        const t = chainAt(ch, Math.min(o.s + 3.5, lapTo()));
+        input = !gateOpen() && o.s > gateS - 4 ? null : go(t.x, t.z);
       }
     }
     // held up by something low: he hops, then tries to one side and the other
@@ -631,7 +688,7 @@ describe('stretches between shrines, measured', () => {
     const gave = first.flatMap((r) => r.gaveUp);
     if (gave.length) console.log(`[stretch]   GAVE UP on enemies out of his reach (the bench's rule: after 10 s, the second time for good): ${[...new Set(gave.map((g) => g.id))].map((id) => { const q = gave.filter((g) => g.id === id); return `${id} of ${q[0].group}: in ${first.filter((r) => r.gaveUp.some((g) => g.id === id)).length} of ${n} attempts, ${(q.reduce((a, g) => a + g.secs, 0) / n).toFixed(1)} s an attempt within her fire, ${q.reduce((a, g) => a + g.lost, 0)} hearts lost meanwhile in all`; }).join('; ')}`);
     if (odd) console.log(`[stretch]   UNKNOWN WARNINGS, answered like a bandit's swing: ${[...unknownWarnings].join(', ')}`);
-    console.log(`[stretch] attempts that succeed ${won.length} of ${n} (${((100 * won.length) / n).toFixed(0)}%) | hearts left in those: median ${med(won.map((r) => r.left))}, worst ${won.length ? Math.min(...won.map((r) => r.left)) : '-'} (of ${[...new Set(first.map((r) => r.max))].join('/')}) | ended ${['died', 'stuck', 'timeout'].map((e) => `${e} ${first.filter((r) => r.end === e).length}`).join(', ')}${st.must?.length ? `; apart from these, unreachable ${first.filter((r) => r.end === 'unreachable').length}` : ''} | time of those that succeed: median ${med(times).toFixed(0)} s, slowest ${times.length ? times[times.length - 1].toFixed(0) : '-'} s, over 4 minutes ${times.filter((t) => t > 240).length}`);
+    console.log(`[stretch] attempts that succeed ${won.length} of ${n} (${((100 * won.length) / n).toFixed(0)}%) | hearts left in those: median ${med(won.map((r) => r.left))}, worst ${won.length ? Math.min(...won.map((r) => r.left)) : '-'} (of ${[...new Set(first.map((r) => r.max))].join('/')}) | ended ${['died', 'stuck', 'timeout'].map((e) => `${e} ${first.filter((r) => r.end === e).length}`).join(', ')}${st.must?.length ? `; apart from these, unreachable ${first.filter((r) => r.end === 'unreachable').length}` : ''}${st.gate ? `, gate shut ${first.filter((r) => r.end === 'gate shut').length}` : ''} | time of those that succeed: median ${med(times).toFixed(0)} s, slowest ${times.length ? times[times.length - 1].toFixed(0) : '-'} s, over 4 minutes ${times.filter((t) => t > 240).length}`);
     console.log(`[stretch]   every success, s: ${times.map((t) => t.toFixed(0)).join(' ')}`);
     if (st.mid !== undefined && MID) console.log(`[stretch]   reached shrine ${st.mid} ${first.filter((r) => r.midAt !== null).length} of ${n}, and from it the end ${won.filter((r) => r.midAt !== null).length} of those`);
     console.log(`[stretch]   used, median an attempt: powers ${med(first.map((r) => r.powers))}, shurikens ${med(first.map((r) => r.throws))}, finishers ${med(first.map((r) => r.finishers))} | never: ${WHO.version ? 'Phase in a fight, the charged circle, a stealth kill, a retreat, hiding, a throw at anyone farther than 24 m (their habit, whatever the shuriken reaches)' : WHO.make ? 'Phase in a fight, the heavy stroke, the charged circle, a stealth kill, a retreat, hiding, answering an arrow' : 'see PLAYERS'}`);
@@ -655,6 +712,7 @@ describe('stretches between shrines, measured', () => {
     console.log(`[stretch]   others woken: ${others.length ? [...new Set(others)].map((g) => `${g} (${others.filter((q) => q === g).length})`).join(', ') : 'nobody'}; hearts lost to no blow ${first.reduce((a, r) => a + r.other, 0)}, deaths to it ${first.filter((r) => r.killer === 'the ground').length}; healed on the way ${first.reduce((a, r) => a + r.healed, 0)} (${['finisher', 'assassination', 'ink cache'].map((k) => `${k} ${first.reduce((a, r) => a + (r.healedBy[k] ?? 0), 0)}`).join(', ')}), at the shrine ${first.reduce((a, r) => a + r.midHealed, 0)}; falls ${first.reduce((a, r) => a + r.falls, 0)}`);
     for (const [k, r] of first.entries()) if (r.end === 'stuck' || r.end === 'timeout') console.log(`[stretch]   #${from + k} ${r.end.toUpperCase()} after ${r.secs} s, ${r.s} m on, at ${r.where}`);
     for (const [k, r] of first.entries()) if (r.end === 'unreachable') console.log(`[stretch]   #${from + k} UNREACHABLE after ${r.secs} s, ${r.s} m on: ${r.lost}, he at ${r.where}`);
+    st.report?.(first, from);
     // THE BENCH's own guards: a run that ends stuck is no result, and he had the hearts he should
     expect(first.filter((r) => r.end === 'stuck' || r.end === 'timeout').length, 'runs that ended stuck').toBe(0);
     expect(first.length).toBe(n);
