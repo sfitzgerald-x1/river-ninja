@@ -664,6 +664,7 @@ for (const seed of SEEDS)
       const five = G.spawns.enemies.slice(n);
       expect(five.map((e) => String(e.class))).toEqual(['sorcerer', 'heavy', 'phantom', 'wanderer', 'sorcerer']);
       expect(five.map((e) => e.id)).toEqual(g.ids);
+      expect(g.ids, 'fixed for good: a saved run knows them by these').toEqual([7711, 7712, 7713, 7714, 7715]);
       expect(new Set(G.spawns.enemies.map((e) => e.id)).size, 'every id once').toBe(n + 5);
       expect(Math.max(...g.ids)).toBeLessThan(10_000);
       expect(five.every((e) => e.groupId === g.group)).toBe(true);
@@ -676,6 +677,15 @@ for (const seed of SEEDS)
         expect([e.pos.x, e.pos.z], `the ${i + 1}. of the five`).toEqual([FIVE[i][1], FIVE[i][2]]);
         expect(Math.abs(e.pos.y - hf.height(p.x, p.z))).toBeLessThanOrEqual(0.01);
       });
+      // the ronin's own ground, and nobody else's: round his post, and his floor, the larger one, to whose middle he goes in a straight line
+      expect(five.map((e) => e.ground?.length)).toEqual([undefined, undefined, undefined, 2, undefined]);
+      const [own, wide] = five[3].ground!.map((b) => [b.min.x, b.max.x, b.min.z, b.max.z]);
+      expect([own, wide]).toEqual([[104.5, 110.5, 561, 567], [FLOOR.x0, FLOOR.x1, FLOOR.z0, FLOOR.z1]]);
+      for (let k = 0; k <= 60; k++) {
+        const [x, z] = [five[3].pos.x + ((97 - five[3].pos.x) * k) / 60, five[3].pos.z + ((571.5 - five[3].pos.z) * k) / 60];
+        expect([own, wide].some(([x0, x1, z0, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1), `his way at (${x.toFixed(1)}, ${z.toFixed(1)}) lies on his ground`).toBe(true);
+        expect(Math.min(...G.solids.filter((s) => s.box.max.y > hf.height(x, z) + 0.4 && s.box.min.y < hf.height(x, z) + 2).map((s) => planDist(s, x, z))), `a solid on his way at (${x.toFixed(1)}, ${z.toFixed(1)})`).toBeGreaterThan(0.6);
+      }
       // (the place itself is the same with them)
       expect(JSON.stringify([G.solids, G.decor, G.hunts]) === JSON.stringify([L.solids, L.decor, L.hunts])).toBe(true);
     }, T);

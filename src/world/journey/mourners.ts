@@ -51,14 +51,16 @@ export const MOURNERS = {
   /** where the wisps rise */
   wisps: { x: 114.9, z: 558.9 },
   /** close together round the fresh grave, each with his face to its middle. THE ORDER IS FIXED: the southern sorcerer (the smaller z) first, the
-   *  northern one last (plain names: 'sorcerer' and 'wanderer' are in no `NinjaClass` on this base) */
+   *  northern one last. `id`: his own for good, as a saved run and the map's editions know him: never change, swap or give one again. `ground`: where
+   *  the ronin fights (his coder: exactly two boxes that touch, [x0, x1, z0, z1]): round his post, and the larger one, his floor, to whose
+   *  middle he goes as the fight begins */
   five: [
-    { name: 'sorcerer', x: 108.3, z: 559.8, yaw: deg(81) },
-    { name: 'heavy', x: 112.7, z: 563.8, yaw: deg(192) },
-    { name: 'phantom', x: 111.2, z: 562.4, yaw: deg(158) },
-    { name: 'wanderer', x: 109.3, z: 562.5, yaw: deg(128) },
-    { name: 'sorcerer', x: 115.2, z: 562.3, yaw: deg(239) },
-  ] as readonly { readonly name: string; readonly x: number; readonly z: number; readonly yaw: number }[],
+    { id: 7711, name: 'sorcerer', x: 108.3, z: 559.8, yaw: deg(81) },
+    { id: 7712, name: 'heavy', x: 112.7, z: 563.8, yaw: deg(192) },
+    { id: 7713, name: 'phantom', x: 111.2, z: 562.4, yaw: deg(158) },
+    { id: 7714, name: 'wanderer', x: 109.3, z: 562.5, yaw: deg(128), ground: [[104.5, 110.5, 561, 567], [88, 106, 565.5, 577.5]] },
+    { id: 7715, name: 'sorcerer', x: 115.2, z: 562.3, yaw: deg(239) },
+  ] as readonly { readonly id: number; readonly name: string; readonly x: number; readonly z: number; readonly yaw: number; readonly ground?: readonly (readonly [x0: number, x1: number, z0: number, z1: number])[] }[],
   /** the great tree. `seed` 3: the smallest whose drawn trunk is the old, thick one (`trunkVariantIndex` 2). NEVER the tag
    *  'snow-sakura': the palace's renderer looks for its own tree by that tag on the whole level */
   tree: { x: 97.8, z: 560, height: 21, seed: 3, tag: 'mourners-tree', trunk: { r: 1.32, y0: -0.6, y1: 12 } },
@@ -311,9 +313,12 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
   // THE FIVE: at their posts, no patrol and no `ambush`: most of them stand on the hunt's ground, and only a spawn that names the
   // hunt belongs to it
   if (M.guards) {
-    const enemyId = fresh('enemy', level.spawns.enemies);
     const group = M.group;
-    const five = M.five.map((p): EnemySpawn => ({ leg: 4, id: enemyId(), kind: 'ninja', class: p.name as NinjaClass, pos: feet(p.x, p.z), yaw: p.yaw, groupId: group }));
+    const five = M.five.map((p): EnemySpawn => ({
+      leg: 4, id: p.id, kind: 'ninja', class: p.name as NinjaClass, pos: feet(p.x, p.z), yaw: p.yaw, groupId: group,
+      // (their heights do not count: well under and over the floor, which lies at 62)
+      ...(p.ground ? { ground: p.ground.map(([x0, x1, z0, z1]) => box3(x0, 58, z0, x1, 70, z1)) } : {}),
+    }));
     level.spawns.enemies.push(...five);
     for (const e of five) list('enemy', e.id, 'added');
     rec.guards = { ids: five.map((e) => e.id), group };
