@@ -61,10 +61,14 @@ const collector = (): { n: number; texts: string[]; note: (s: string) => void } 
 };
 
 const build = (seed: number, on: boolean): Level => {
+  // (the bare hollow: with the graveyard on, its graves, well and tree stand in it. Whether he gets round those is the graveyard's own test)
+  const bare = MOURNERS.bare;
+  MOURNERS.bare = true;
   VALLEY_RECESS.on = on;
   try {
     return buildJourney(seed);
   } finally {
+    MOURNERS.bare = bare;
     VALLEY_RECESS.on = null;
   }
 };

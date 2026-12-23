@@ -34,7 +34,8 @@ export const MOURNERS = {
   set on(v: boolean) {
     GRAVEYARD.on = v;
   },
-  /** for this file's own test: the clearing, the hollow and the way in, without the pieces that stand there */
+  /** for tests only (this file's own, and World Terrain's of the bare hollow, `valleyRecess.test.ts`): the clearing, the hollow and the way in,
+   *  without the pieces that stand there */
   bare: false,
   /** the five enemies, separate from the place (only with `on`) */
   guards: false,
