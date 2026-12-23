@@ -16,7 +16,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxCenter, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, standable, supportedAt } from '../bandit/common';
@@ -40,6 +40,8 @@ const R = B.radius;
 const H = B.height;
 const CHEST = 1.25;
 const deg = (d: number) => (d * Math.PI) / 180;
+/** s without news of the player after which an alert one starts to search. */
+const LOSE_AFTER = NINJA.trackGrace + NINJA.loseSightTime;
 /** The chop's published reach: every feet position the strike can hit (the King's CHOP_REACH rule). */
 export const BERSERKER_CHOP_REACH = B.chop.radius + BODY_SIZE.player.radius * Math.SQRT2;
 
@@ -115,6 +117,9 @@ export class BerserkerActor implements EnemyActor {
   private seen = false;
   /** What throws from beyond his alerted sight have taken since he last really saw the player. */
   private readonly unseenThrow = new UnseenThrow();
+  /** The last such throw: where it was released and when it struck. He turns that way (`farYaw`) and does nothing else about
+   *  it: it is no news of where the player is, and any such news ends it (`know`). */
+  private farThrow: { from: Vec3; time: number } | null = null;
   private heard = false;
   private sinceSeen = Infinity;
   private lastKnown: Vec3 | null = null;
@@ -338,6 +343,7 @@ export class BerserkerActor implements EnemyActor {
     if (time < this.lastKnownTime) return;
     this.lastKnown = { ...at };
     this.lastKnownTime = time;
+    this.farThrow = null;
   }
   private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     this.stim = { ...at };
@@ -348,13 +354,16 @@ export class BerserkerActor implements EnemyActor {
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'suspicious', reason);
   }
+  /** `at` null: roused without learning where the player is; what he knew before stays as old as it is. */
   private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, time = ctx.time): void {
-    if (at) this.know(at, time);
+    if (at) {
+      this.know(at, time);
+      this.sinceSeen = 0;
+    }
     this.meter = 1;
-    this.sinceSeen = 0;
     if (this.aware === 'alert') return;
     if (this.action === 'none') this.flourish = AI.alertFlourish;
-    if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+    if (at && this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     this.setAwareness(ctx, 'alert', reason);
     this.stim = null;
     this.bodyAt = null;
@@ -374,6 +383,7 @@ export class BerserkerActor implements EnemyActor {
     this.meter = 0;
     this.stim = null;
     this.bodyAt = null;
+    this.farThrow = null;
     this.waiting = false;
     this.setAwareness(ctx, 'unaware', 'sight');
   }
@@ -455,7 +465,7 @@ export class BerserkerActor implements EnemyActor {
           this.know(p.pos, ctx.time);
           this.sinceSeen = Math.min(this.sinceSeen, NINJA.trackGrace);
         }
-        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && this.action === 'none') this.becomeSearching(ctx);
+        if (Math.min(this.sinceSeen, this.farThrow ? ctx.time - this.farThrow.time : Infinity) >= LOSE_AFTER && this.action === 'none') this.becomeSearching(ctx);
         break;
       case 'searching':
         if (this.seen) this.becomeAlert(ctx, 'sight', p.pos);
@@ -485,8 +495,10 @@ export class BerserkerActor implements EnemyActor {
   }
   private shout(ctx: SimContext): void {
     this.shoutIn = null;
-    const at = this.lastKnown ?? this.pos;
-    this.squad?.share(at, this.lastKnown ? this.lastKnownTime : ctx.time, 0);
+    // (roused only by a throw from beyond his sight, he calls them to himself: neither its release nor old news is passed on)
+    const known = !this.farThrow || this.sinceSeen < LOSE_AFTER ? this.lastKnown : null;
+    const at = known ?? this.pos;
+    this.squad?.share(at, known ? this.lastKnownTime : ctx.time, 0);
     for (const a of ctx.actors) if (a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId && dist3(a.pos, this.pos) <= NINJA.groupAlertRange) a.notice(ctx, at, 'group');
   }
 
@@ -516,22 +528,24 @@ export class BerserkerActor implements EnemyActor {
     const mul = (this.action === 'stun' ? B.stunDamageMul : open ? 1 : armourMul(hit, B.guardedTakenMul)) * (ambushed ? AMBUSH.damageMul : 1);
     let amount = silent ? Math.max(hit.damage, this.health.hp) : hit.damage * mul;
     // THROWN FROM BEYOND HIS SIGHT: whether he sees the player is judged as it lands (`seen` is his last update's, and counts
-    // a player he only feels); the distance is the throw's, measured as canSee does (eye to body centre, or to the
-    // release), from his standing eye against his ALERTED range even while he is unaware or seated
-    let capped = false;
-    if (byPlayer && p.alive() && isThrownHit(hit)) {
+    // a player he only feels); the distance is the throw's own, from his standing eye to the recorded release, against his
+    // ALERTED range even while he is unaware or seated. A hit that names no release is an ordinary one. The player's death
+    // (he sees no dead player) changes none of this for what is still in the air.
+    let far: Vec3 | null = null;
+    if (byPlayer && isThrownHit(hit)) {
+      const release = (hit as MechanicsHitInfo).thrownFrom;
       if (this.sightOf(ctx, p).seen) this.unseenThrow.saw();
-      else capped = isFarThrow(hit, { x: this.pos.x, y: this.pos.y + AI.eyeHeight, z: this.pos.z }, boxCenter(p.bounds()), AI.visionRangeAlert, dist3);
+      else if (release && isFarThrow(release, { x: this.pos.x, y: this.pos.y + AI.eyeHeight, z: this.pos.z }, AI.visionRangeAlert, dist3)) far = release;
     }
-    if (capped) {
-      amount = this.unseenThrow.allows(hit, amount);
+    if (far) {
+      amount = this.unseenThrow.allows(amount);
       if (amount <= 0) {
-        this.alertByHit(ctx, hit); // turned aside, but he knows where it struck
+        if (p?.alive()) this.alertByFarThrow(ctx, far); // turned aside, but he knows which way it came
         return { applied: false, damage: 0, killed: false, deflected: true };
       }
     }
     const r = this.health.damage(amount);
-    if (capped) this.unseenThrow.took(r.damage);
+    if (far) this.unseenThrow.took(r.damage);
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, hit);
@@ -539,7 +553,8 @@ export class BerserkerActor implements EnemyActor {
     }
     const done: HitResultEx = { applied: true, damage: r.damage, killed: false };
     if (!p || !p.alive()) return done;
-    this.alertByHit(ctx, hit);
+    if (far) this.alertByFarThrow(ctx, far);
+    else this.alertByHit(ctx, hit);
     // a strike, an opening, a leap down, the ground: damage only — nothing cuts an opening short or stretches it
     if (this.striking() || this.isOpen() || this.action === 'hop' || this.action === 'down' || this.action === 'getUp') return done;
     const telling = this.action === 'tell' || this.action === 'retell';
@@ -563,6 +578,19 @@ export class BerserkerActor implements EnemyActor {
     const p = ctx.player;
     this.seated = false;
     this.becomeAlert(ctx, 'hit', p && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+  }
+  /** A throw from beyond his sight rouses him and turns him toward its release: he learns no place to go to or to strike. */
+  private alertByFarThrow(ctx: SimContext, release: Vec3): void {
+    this.seated = false;
+    this.farThrow = { from: { ...release }, time: ctx.time };
+    this.becomeAlert(ctx, 'hit', null);
+  }
+  /** The yaw toward the release of the last such throw, for as long as he stays alert to it: while he stands, walks or
+   *  flinches, never in an attack or its opening. */
+  private farYaw(time: number): number | null {
+    const t = this.farThrow;
+    if (!t || time - t.time >= LOSE_AFTER) return null;
+    return this.action === 'none' || this.action === 'hurt' || this.action === 'stagger' || this.action === 'standUp' ? yawToward(this.pos, t.from) : null;
   }
   private die(silent: boolean, hit: HitInfo | null): void {
     this.dropAttack();
@@ -619,6 +647,7 @@ export class BerserkerActor implements EnemyActor {
     else if (this.aware === 'suspicious') this.investigate(ctx);
     else if (this.aware === 'searching') this.search(ctx);
     else this.combat(ctx);
+    this.wantYaw = this.farYaw(ctx.time) ?? this.wantYaw; // (whatever the above looked at; his legs go on as they were)
     if (this.action !== 'rush' && this.action !== 'leap' && this.action !== 'hop') this.integrate(ctx);
     if (!this.dead && (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2)) {
       this.health.damage(this.health.hp);
@@ -694,6 +723,7 @@ export class BerserkerActor implements EnemyActor {
   private search(ctx: SimContext): void {
     this.searchT += ctx.dt;
     if (this.arrived) this.lookAround(ctx.dt);
+    else if (this.farThrow) this.startLook(); // he knows a direction and no place: he looks round from where he stands
     else if (this.go(ctx, this.lastKnown ?? this.post, NINJA.investigateSpeed, 0.8) !== 'moving') this.startLook();
     if (this.searchT >= NINJA.searchTime) this.becomeUnaware(ctx);
   }
@@ -724,7 +754,8 @@ export class BerserkerActor implements EnemyActor {
         this.go(ctx, this.cover.spot, B.chaseSpeed, 0.4);
         return;
       }
-      if (this.lastKnown) this.go(ctx, this.lastKnown, B.chaseSpeed, 0.8);
+      // (news too old to chase: he is alert only to a throw from beyond his sight, and stays where he is)
+      if (this.lastKnown && (!this.farThrow || this.sinceSeen < LOSE_AFTER)) this.go(ctx, this.lastKnown, B.chaseSpeed, 0.8);
       return;
     }
     const d = distXZ(this.pos, at);
@@ -1469,7 +1500,7 @@ export class BerserkerActor implements EnemyActor {
       this.vel.x = this.vel.z = 0;
       this.pushing = false;
     }
-    if (!this.dead && !this.seated && !this.locked && (this.action === 'none' || stepping)) {
+    if (!this.dead && !this.seated && !this.locked && (this.action === 'none' || stepping || this.farYaw(ctx.time) !== null)) {
       const rate = !stepping ? B.turnRate : this.attack === 'rush' ? B.rush.turnRate : this.attack === 'chop' ? AI.chopTurn : AI.comboTurn;
       this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -rate * dt, rate * dt));
     }

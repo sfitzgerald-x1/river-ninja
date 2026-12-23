@@ -1,10 +1,12 @@
 // THE BERSERKER: what throws from beyond his alerted sight may take from him while he cannot see the player (UNSEEN_THROW).
 import { describe, expect, it, vi } from 'vitest';
-import type { Level } from '../../core/contract';
-import { boxCenter, dist3, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
+import type { Action, InputState, Level } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { angleDiff, dist3, distXZ, forwardFromYaw, norm3, sub3, yawOf, type Vec3 } from '../../core/math';
 import { squadFor } from '../enemies';
-import { deliverHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
-import { UNSEEN_THROW } from '../shared/tuning';
+import { deliverHit, isThrownHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { chestOf, yawToward } from '../shared/targeting';
+import { COMBAT, UNSEEN_THROW } from '../shared/tuning';
 import { BERSERKER as B, BERSERKER_AI as AI, type BerserkerActor } from './index';
 import { alert, at, flat, setup, solid, spawn, type World } from './testkit';
 
@@ -16,6 +18,7 @@ const FAR = 44;
 interface Inner {
   seen: boolean;
   lastKnown: Vec3 | null;
+  lastKnownTime: number;
 }
 const inner = (b: BerserkerActor): Inner => b as unknown as Inner;
 
@@ -26,11 +29,14 @@ function world(z = FAR, level: Level = flat()) {
   expect(b.awareness()).toBe('unaware');
   return { w, b };
 }
-/** The player's hit on him through deliverHit, struck on the side of him that faces the player. */
+/** The player's hit on him through deliverHit, struck on the side of him that faces the player. A thrown one is released at the
+ *  player's chest, as the real shuriken and Fire bolt are, unless `extra` says otherwise (`thrownFrom: undefined`: it names none). */
 function hit(w: World, b: BerserkerActor, damage: number, extra: Partial<MechanicsHitInfo> = {}): HitResultEx {
   const d = distXZ(w.player.pos, b.pos);
   const pos = at(b.pos.x + ((w.player.pos.x - b.pos.x) / d) * B.radius, b.pos.y + 1.2, b.pos.z + ((w.player.pos.z - b.pos.z) / d) * B.radius);
-  return deliverHit(w.ctx(), b, { ...makeHit(w.player, b, { kind: 'shuriken', damage, knockback: 0, pos }), ...extra });
+  const made: MechanicsHitInfo = { ...makeHit(w.player, b, { kind: 'shuriken', damage, knockback: 0, pos }), ...extra };
+  if (isThrownHit(made) && !('thrownFrom' in extra)) made.thrownFrom = chestOf(w.player);
+  return deliverHit(w.ctx(), b, made);
 }
 const fire: Partial<MechanicsHitInfo> = { kind: 'fire', thrown: true };
 /** Released at `p`, wherever the player is as it lands. */
@@ -152,15 +158,30 @@ describe('only throws from farther than his alerted sight range', () => {
     expect(hit(w, b, 8, from(up))).toEqual(TURNED);
   });
 
-  it('to the release itself when the hit carries it, else to the middle of the player\'s body', () => {
+  it('to the release itself, not to the player as it lands', () => {
     const { w, b } = world();
-    const up = { ...ahead(b, -22), y: b.pos.y + 15 }; // his feet are inside the range there, his middle is past it
+    const up = { ...ahead(b, -22), y: b.pos.y + 15 }; // that point is inside the range, his chest there is past it
     put(w, up);
     expect(dist3(eye(b), up)).toBeLessThan(AI.visionRangeAlert);
-    expect(dist3(eye(b), boxCenter(w.player.bounds()))).toBeGreaterThan(AI.visionRangeAlert);
+    expect(dist3(eye(b), chestOf(w.player))).toBeGreaterThan(AI.visionRangeAlert);
     spend(w, b);
     expect(hit(w, b, 30, from(up))).toMatchObject({ applied: true, damage: 30 });
     expect(hit(w, b, 8)).toEqual(TURNED);
+  });
+
+  it('a hit that names no release is an ordinary one, wherever the player is: in full, spending nothing, before and after', () => {
+    for (const d of [-12, FAR]) {
+      const { w, b } = world();
+      put(w, ahead(b, d));
+      const none = { thrownFrom: undefined };
+      for (const extra of [none, { ...fire, ...none }]) expect(hit(w, b, 30, extra)).toMatchObject({ applied: true, damage: 30 });
+      expect(distXZ(inner(b).lastKnown!, b.pos)).toBeCloseTo(B.radius, 5); // and he learns the place it struck
+      put(w, at(0, 0, 0));
+      spend(w, b);
+      put(w, ahead(b, d));
+      for (const extra of [none, { ...fire, ...none }]) expect(hit(w, b, 30, extra)).toMatchObject({ applied: true, damage: 30 });
+      expect(b.hp()).toBe(B.hp - 120 - CAP);
+    }
   });
 
   it('it is his ALERTED range, from his standing eye, even while he is unaware, or sits', () => {
@@ -182,19 +203,19 @@ describe('only throws from farther than his alerted sight range', () => {
     const { w, b } = world();
     put(w, ahead(b, -12));
     spend(w, b, from(at(0, 0, 0)));
-    expect(distXZ(inner(b).lastKnown!, b.pos)).toBeCloseTo(B.radius, 5); // where it struck
+    expect(inner(b).lastKnown).toBeNull();
   });
 
   it('measured from the release: a thrower who has since run off is not capped', () => {
     const { w, b } = world();
     spend(w, b);
     expect(hit(w, b, 30, from(ahead(b, -12)))).toMatchObject({ applied: true, damage: 30 });
-    expect(hit(w, b, 8)).toEqual(TURNED); // no release on the hit: from where he is
+    expect(hit(w, b, 8)).toEqual(TURNED); // (released where he is now)
   });
 });
 
 describe('a throw turned aside', () => {
-  it('rouses him toward where it struck and does nothing else to him; time and calming down give nothing back', () => {
+  it('rouses him and does nothing else to him; time and calming down give nothing back', () => {
     const { w, b } = world();
     spend(w, b);
     for (let i = 0; i < 60 * 40 && b.awareness() !== 'unaware'; i++) w.step();
@@ -207,7 +228,7 @@ describe('a throw turned aside', () => {
     expect(hit(w, b, 8, { heavy: true, knockback: at(0, 0, 20) })).toEqual(TURNED);
     expect(b.awareness()).toBe('alert');
     expect(w.events('awareness').slice(before).map((e) => [e.p.level, e.p.reason])).toEqual([['alert', 'hit']]);
-    expect(distXZ(inner(b).lastKnown!, b.pos)).toBeCloseTo(B.radius, 5); // the place it struck, not the thrower's
+    expect(inner(b).lastKnown).toBeNull(); // neither the place it struck nor the thrower's
     expect(b.debug().action).toBe(action);
     expect(b.vel).toEqual(vel);
     expect(b.health.flash01).toBe(0);
@@ -217,15 +238,16 @@ describe('a throw turned aside', () => {
 });
 
 describe('what is not sight gives nothing back', () => {
-  it('a fight against the empty place where the throws land', () => {
+  it('throws that go on landing: he stands and starts no attack', () => {
     const { w, b } = world();
+    const start = { ...b.pos };
     for (let i = 0; i < 60 * 8; i++) {
       if (i % 15 === 0) hit(w, b, 8);
       w.step();
-      expect(distXZ(b.pos, w.player.pos)).toBeGreaterThan(AI.visionRangeAlert);
+      expect(distXZ(b.pos, start)).toBeLessThan(0.1);
     }
     expect(b.awareness()).toBe('alert');
-    expect(w.events('enemyTelegraph').length).toBeGreaterThan(0);
+    expect(w.events('enemyTelegraph')).toEqual([]);
     expect(b.hp()).toBe(B.hp - CAP);
   });
 
@@ -348,5 +370,220 @@ describe('everything else is as it was', () => {
     others();
     expect(hit(w, b, 8)).toEqual(TURNED);
     expect(b.hp()).toBe(B.hp - 2 * 63 - CAP);
+  });
+});
+
+/** How far (radians) he is turned from `p`. */
+const off = (b: BerserkerActor, p: Vec3): number => Math.abs(angleDiff(b.yaw, yawToward(b.pos, p)));
+const begun = (b: BerserkerActor): number => b.stats.rush + b.stats.chop + b.stats.combo;
+
+describe('he turns toward the release, and does no more', () => {
+  it('from the first throw on, spent or not, whichever side the next one comes from; the place it struck counts for nothing', () => {
+    const { w, b } = world();
+    const start = { ...b.pos };
+    for (let k = 0; k < 8; k++) {
+      const side = k % 2 ? -1 : 1;
+      const release = at(start.x + side * 30, 1, start.z);
+      const pos = at(b.pos.x - side * B.radius, b.pos.y + 1.2, b.pos.z); // it strikes him on the other side
+      const r = hit(w, b, 8, { ...from(release), pos });
+      if (k < 3) expect(r).toMatchObject({ applied: true, damage: 8 });
+      else expect(r).toEqual(TURNED);
+      expect(off(b, release)).toBeGreaterThan(1);
+      w.run(0.5);
+      expect(off(b, release)).toBeLessThan(0.05);
+      expect(inner(b).lastKnown).toBeNull();
+    }
+    w.run(12); // he looks round, calms down
+    expect(b.awareness()).toBe('unaware');
+    expect(distXZ(b.pos, start)).toBeLessThan(0.1);
+    expect(off(b, at(0, 0, 0))).toBeLessThan(0.05); // as he stood at first
+    expect(begun(b)).toBe(0);
+  });
+
+  it.each([
+    ['stagger', { heavy: true }],
+    ['hurt', { knockback: at(0, 0, 10) }],
+  ] as const)('already in the flinch (%s)', (action, extra) => {
+    const { w, b } = world();
+    const release = at(30, 1, FAR);
+    hit(w, b, 8, { ...from(release), ...extra });
+    expect(b.debug().action).toBe(action);
+    w.run(0.1);
+    expect(b.debug().action).toBe(action);
+    expect(off(b, release)).toBeLessThan(0.7);
+    w.run(0.4);
+    expect(off(b, release)).toBeLessThan(0.05);
+  });
+
+  it('what he knew of the player from before stays as old as it was, and takes him nowhere', () => {
+    const { w, b } = world();
+    const post = { ...b.pos };
+    b.notice(w.ctx(), at(6, 0, FAR), 'boss');
+    w.step();
+    for (let i = 0; i < 60 * 60 && !(b.awareness() === 'unaware' && distXZ(b.pos, post) < 0.5); i++) w.step();
+    expect(b.awareness()).toBe('unaware');
+    w.run(1);
+    const [known, time, attacks, start] = [{ ...inner(b).lastKnown! }, inner(b).lastKnownTime, begun(b), { ...b.pos }];
+    expect(distXZ(known, start)).toBeGreaterThan(4);
+    const release = at(-30, 1, FAR);
+    hit(w, b, 8, from(release));
+    for (let i = 0; i < 60 * 8; i++) {
+      w.step();
+      expect(distXZ(b.pos, start)).toBeLessThan(0.6); // (his own post is that near)
+      if (i === 30) expect(off(b, release)).toBeLessThan(0.05);
+    }
+    expect(inner(b).lastKnown).toEqual(known);
+    expect(inner(b).lastKnownTime).toBe(time);
+    expect(begun(b)).toBe(attacks);
+  });
+
+  it('he calls his squad to himself: the release is not passed on', () => {
+    const { w, b } = world();
+    const share = vi.spyOn(squadFor(w.sim.physics, 71), 'share');
+    hit(w, b, 8, from(at(30, 1, FAR)));
+    w.run(2);
+    expect(share).toHaveBeenCalled();
+    for (const [pos] of share.mock.calls) expect(distXZ(pos, b.pos)).toBeLessThan(0.05);
+  });
+
+  it('an attack under way at a player he had found for himself goes on', () => {
+    const { w, b } = world(8);
+    expect(b.debugStart(w.ctx(), 'rush')).toBe(true);
+    w.player.stealth = () => ({ sneaking: false, hidden: true, noiseRadius: 0, phased: true, untargetable: true });
+    expect(hit(w, b, 8, from(at(35, 1, 8)))).toMatchObject({ applied: true, damage: 8 });
+    w.run(0.3);
+    expect(b.debug()).toMatchObject({ action: 'tell', attack: 'rush' });
+    expect(off(b, w.player.pos)).toBeLessThan(0.1);
+  });
+
+  it('turning so, he may really see the player: then he goes for him as ever', () => {
+    const { w, b } = world();
+    put(w, at(22, 0, FAR)); // (closed in since the throw; off to his side)
+    w.step();
+    expect(b.awareness()).toBe('unaware');
+    spend(w, b, from(at(30, 1, FAR)));
+    expect(inner(b).lastKnown).toBeNull();
+    w.run(1);
+    expect(distXZ(inner(b).lastKnown!, w.player.pos)).toBeLessThan(0.1);
+    w.run(4);
+    expect(distXZ(b.pos, w.player.pos)).toBeLessThan(15);
+    expect(begun(b)).toBeGreaterThan(0);
+  });
+});
+
+/** The real player with a real kit, `z` m from him, at rest; every hit he is dealt and his answer. */
+function realWorld(z: number) {
+  const w = setup([spawn(701, at(0, 0, z))], at(0, 0, 0), flat(), { real: true, powers: ['berserk', 'fire'] });
+  const b = w.berserkers()[0];
+  w.run(0.5);
+  expect(b.awareness()).toBe('unaware');
+  const got: { hit: MechanicsHitInfo; res: HitResultEx }[] = [];
+  const receive = b.receiveHit.bind(b);
+  b.receiveHit = (h, ctx) => {
+    const res = receive(h, ctx);
+    got.push({ hit: h, res });
+    return res;
+  };
+  return { w, b, got };
+}
+/** The camera just behind the player's chest, its middle on `q`. */
+function aimAt(w: World, q: Vec3, pressed: Action[] = []): InputState {
+  const c = chestOf(w.player);
+  const u = norm3(sub3(q, c));
+  const i = scriptedInput([], pressed, [], yawOf(u));
+  i.cameraPos = { x: c.x - u.x * 0.5, y: c.y - u.y * 0.5, z: c.z - u.z * 0.5 };
+  i.aimDir = u;
+  i.cameraPitch = Math.asin(u.y);
+  return i;
+}
+/** Press, and step until it leaves his hand: the point its `throw` event gives. */
+function launch(w: World, q: Vec3, action: Action, kind: string): Vec3 {
+  const mine = () => w.events('throw', (p) => p.ownerId === w.player.id && (p.kind ?? 'shuriken') === kind);
+  const had = mine().length;
+  w.step(aimAt(w, q, [action]));
+  for (let i = 0; i < 60 && mine().length === had; i++) w.step(aimAt(w, q));
+  expect(mine()).toHaveLength(had + 1);
+  return { ...(mine()[had].p.pos as Vec3) };
+}
+const castFire = (w: World, b: BerserkerActor): Vec3 => launch(w, at(b.pos.x, chestOf(w.player).y, b.pos.z), 'ability2', 'fireBolt');
+/** (aimed higher by its fall on the way) */
+function throwOne(w: World, b: BerserkerActor): Vec3 {
+  const c = chestOf(b);
+  const t = Math.max(0, dist3(chestOf(w.player), c) / COMBAT.shurikenSpeed - COMBAT.shurikenFlatTime);
+  return launch(w, { ...c, y: c.y + (COMBAT.shurikenGravity * t * t) / 2 }, 'throw', 'shuriken');
+}
+
+describe('the real things', () => {
+  // the bolt flies 26 m from the chest: at 26.4 m it still meets his body; at 28 m it bursts in the air in front of him
+  it.each([
+    ['direct', 26.4],
+    ['splash', 28],
+  ] as const)("a level-one Fire bolt's %s hit from %s m names its release, and is turned aside once it is spent", (how, z) => {
+    const { w, b, got } = realWorld(z);
+    spend(w, b);
+    got.length = 0;
+    const hp = b.hp();
+    const turned = w.events('deflect').length;
+    const release = castFire(w, b);
+    expect(dist3(eye(b), release)).toBeGreaterThan(AI.visionRangeAlert);
+    expect(got).toHaveLength(0); // in flight
+    w.player.pos.z -= 5;
+    w.run(1.5);
+    expect(distXZ(w.player.pos, release)).toBeGreaterThan(4);
+    expect(got).toHaveLength(1);
+    expect(got[0].hit).toMatchObject({ kind: 'fire', thrown: true, level: 1 });
+    expect(got[0].hit.splash === true).toBe(how === 'splash');
+    expect(got[0].hit.thrownFrom).toEqual(release);
+    expect(got[0].res).toEqual(TURNED);
+    expect(b.hp()).toBe(hp);
+    expect(w.events('deflect').slice(turned).map((e) => [e.p.targetId, e.p.kind, e.p.guard])).toEqual([[701, 'fire', true]]);
+  });
+
+  it('a shuriken names its release too: it lands while there is budget, then is turned aside', () => {
+    const { w, b, got } = realWorld(30);
+    const first = throwOne(w, b);
+    w.player.pos.x += 3;
+    w.run(1.2);
+    expect(got).toHaveLength(1);
+    expect(got[0].hit.thrownFrom).toEqual(first);
+    expect(got[0].res).toMatchObject({ applied: true, damage: COMBAT.shurikenDamage * COMBAT.shurikenSneakMul });
+    hit(w, b, CAP);
+    const hp = b.hp();
+    got.length = 0;
+    const second = throwOne(w, b);
+    w.run(1.2);
+    expect(got).toHaveLength(1);
+    expect(got[0].hit.thrownFrom).toEqual(second);
+    expect(got[0].res).toEqual(TURNED);
+    expect(hp).toBe(B.hp - CAP);
+    expect(b.hp()).toBe(hp);
+  });
+
+  it.each([
+    ['all of it is spent', CAP, 0],
+    ['4 of it are left', CAP - 4, 4],
+  ] as const)('a shuriken still in the air as the player dies, when %s: capped as before, and it does not rouse him', (_, spent, left) => {
+    const { w, b, got } = realWorld(30);
+    hit(w, b, spent);
+    got.length = 0;
+    const release = throwOne(w, b);
+    deliverHit(w.ctx(), w.player, makeHit({ id: 999, pos: at(0, 0, -1) }, w.player, { kind: 'enemySlash', damage: 99, knockback: 0 }));
+    expect(w.player.alive()).toBe(false);
+    expect(got).toHaveLength(0); // in flight
+    w.step();
+    expect(b.awareness()).toBe('unaware'); // the fight is over for him
+    const changes = w.events('awareness').length;
+    w.run(1.2);
+    expect(got).toHaveLength(1);
+    expect(got[0].hit.thrownFrom).toEqual(release);
+    if (left === 0) expect(got[0].res).toEqual(TURNED);
+    else expect(got[0].res).toMatchObject({ applied: true, damage: left });
+    expect(hit(w, b, 8)).toEqual(TURNED); // his death gave nothing back
+    w.run(2);
+    expect(b.hp()).toBe(B.hp - CAP);
+    expect(w.events('awareness')).toHaveLength(changes);
+    expect(b.awareness()).toBe('unaware');
+    expect(inner(b).lastKnown).toBeNull();
+    expect(begun(b)).toBe(0);
   });
 });

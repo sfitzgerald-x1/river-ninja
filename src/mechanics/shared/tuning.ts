@@ -1095,8 +1095,8 @@ export const AMBUSH = {
  * THROWS FROM BEYOND SIGHT (shared/unseenThrow.ts): the HP the player's thrown hits, released farther away than an enemy's
  * ALERTED sight range, may take from him in all since he last SAW that player; what is over is turned aside (a ricochet).
  * Without it, eight throwing stands ~44 m from the Berserker's post in Sakura's maze killed him within a minute for no
- * hearts: a far hit tells him only where it landed. 24 = three plain shurikens, or one doubled ambush opener and one
- * plain throw: the opener pays, a whole fight does not.
+ * hearts. The Berserker faces a far throw's release without pursuing it. 24 = three plain shurikens, or one doubled
+ * ambush opener and one plain throw: the opener pays, a whole fight does not.
  */
 export const UNSEEN_THROW = { cap: 24 } as const;
 
