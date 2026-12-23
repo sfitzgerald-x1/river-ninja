@@ -21,6 +21,7 @@ import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
+import { firstBridge } from './firstBridge';
 import { Pond, stillWater } from './pond';
 import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
@@ -235,6 +236,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
+    const crossingArt=firstBridge(walls);
+    if(crossingArt) this.root.add(...crossingArt.meshes);
     const fitted=rockJoints(walls);
     const memorials=cemeterySolids(walls);
     if(memorials) {
@@ -262,6 +265,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
       }
+      if(crossingArt?.parts.has(s)) continue;
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
@@ -392,6 +396,11 @@ export class InkWorldRenderer implements WorldRenderer {
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const yard = drillYard(level.solids, terrain);
     if (yard) {
+      if (yard.lamps) for (const material of [wash, formMaterial]) {
+        if (!material) continue;
+        material.defines.YARD_LAMPS = 1;
+        material.uniforms.yardLamps = { value: yard.lamps };
+      }
       this.root.add(yard.mesh);
       this.rubble.push(yard.mesh);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
@@ -408,6 +417,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(fittings,patio.glow);
     }
     if (level.barredGates?.length) {
+      forms.wallWalkDoor = level.barredGates.find(g => g.id === 11)?.bar[0];
       this.bars = new CourtBars(level.barredGates, field, events, eventTime);
       this.root.add(this.bars.mesh);
     }

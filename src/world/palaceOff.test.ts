@@ -55,7 +55,9 @@ function digest(l: Level): Promise<string> {
   // (since the pins the stair-foot watch, group 13, belongs to the King's fort: that one field, which has no switch, is left out; fort.test.ts holds it)
   for (const e of l.spawns.enemies) h.push(JSON.stringify(e.groupId === 13 && e.fortId === 1 ? { ...e, fortId: undefined } : e));
   for (const c of l.checkpoints) h.push(JSON.stringify(c));
-  for (const x of l.forts ?? []) h.push(JSON.stringify(x));
+  // (since the pins the King's fort says that its archers keep the old bow, `shortBows` (ascent/arena1.ts, with the 40 m bows): one more field without a
+  //  switch, left out. The exception goes when the field does: when the King's archers get their 40 m)
+  for (const x of l.forts ?? []) h.push(JSON.stringify({ ...x, shortBows: undefined }));
   h.push(Array.from(l.terrain.heights, f).join(','));
   return short(h);
 }
