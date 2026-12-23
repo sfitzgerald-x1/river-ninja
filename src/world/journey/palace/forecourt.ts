@@ -110,8 +110,8 @@ export function buildForecourt(level: Level): Solid[] {
   const y0 = F.floor - 0.6;
   const tall = (x0: number, z0: number, x1: number, z1: number, top: number, tag: string, extra: Partial<Solid> = {}) => b.solid(box3(x0, y0, z0, x1, top, z1), 'stone', tag, { slideTop: true, ...extra });
   const low = (x0: number, z0: number, x1: number, z1: number, top: number, tag: string) => b.solid(box3(x0, y0, z0, x1, top, z1), 'stone', tag);
-  for (const s of F.screens) tall(s.x0, s.z0, s.x1, s.z1, s.top, s.tag);
-  for (const p of F.piers) tall(p.x0, p.z0, p.x1, p.z1, p.top, p.tag);
+  for (const s of F.screens) Object.assign(tall(s.x0, s.z0, s.x1, s.z1, s.top, s.tag), { runSide: true });
+  for (const p of F.piers) Object.assign(tall(p.x0, p.z0, p.x1, p.z1, p.top, p.tag), { runSide: true });
   low(F.lintel.x0, F.lintel.z0, F.lintel.x1, F.lintel.z1, F.lintel.top, 'forecourt-lintel');
   const B = F.bell;
   b.solid(box3(B.x - B.r, y0, B.z - B.r, B.x + B.r, B.top, B.z + B.r), 'wood', BELL_TAG, { shape: 'cylinder', slideTop: true });
@@ -138,7 +138,10 @@ export function buildForecourt(level: Level): Solid[] {
   // K8's walls and posts take the flag in place (#370 … #373, the west wall's south piece, #449 … #454 on seed 1)
   const C = F.court;
   for (const s of level.solids)
-    if ((s.tag === 'temple-wall' || s.tag === 'wall-post') && s.box.max.y < 81.5 && s.box.max.x > C.x0 - 0.2 && s.box.min.x < C.x1 + 0.2 && s.box.max.z > C.z0 - 0.2 && s.box.min.z < C.z1 + 0.2) b.flag(s);
+    if ((s.tag === 'temple-wall' || s.tag === 'wall-post') && s.box.max.y < 81.5 && s.box.max.x > C.x0 - 0.2 && s.box.min.x < C.x1 + 0.2 && s.box.max.z > C.z0 - 0.2 && s.box.min.z < C.z1 + 0.2) {
+      b.flag(s);
+      if (s.tag === 'temple-wall') Object.assign(s, { runSide: true });
+    }
   // the stairwell's closer beside his south-west corner post (0.7 m wide, 89.2 high): no place to stand, and no far side of a wall for
   // the shrine's 5 m rule
   for (const s of level.solids)
