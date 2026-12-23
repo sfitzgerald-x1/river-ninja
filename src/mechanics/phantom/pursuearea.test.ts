@@ -77,6 +77,13 @@ function lead(w: B, way: Way, s: number, o: { each?: (k: number) => void; input?
   }
 }
 const stay = (x: number, z: number, y = 0): Way => () => at(x, y, z);
+/** his camera behind him, looking where he runs (standing: north), as the game's */
+const behind = (w: B) => (q: Vec3): InputState => {
+  const v = w.player.vel, a = Math.atan2(v.x, v.z), inp = scriptedInput([], [], [], a);
+  inp.cameraPos = at(q.x - Math.sin(a) * 6.3, q.y + 2.6, q.z - Math.cos(a) * 6.3);
+  inp.aimDir = at(Math.sin(a) * 0.99, -0.15, Math.cos(a) * 0.99);
+  return inp;
+};
 /** one throw of his: `from`: where it was let go (nothing in the game says so on a hit yet; without it, where he stands counts) */
 const throwAt = (w: B, h: B, damage: number, from?: Vec3): boolean =>
   deliverHit(w.ctx(), h, { ...makeHit(w.player, h, { kind: 'shuriken', damage, poiseDamage: 0, heavy: false, knockback: 0 }), ...(from ? { thrownFrom: from } : {}) } as B).applied;
@@ -121,25 +128,27 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
 
   // (without the rule: 42 m east is 18 m from the path, inside the 25 m corridor: 3 s out would end nothing, and an end would send him
   // home with the health he has)
-  it('b. he runs from the clearing into the camp and stays: struck there; 2 s out and back: it goes on; 3 s out: over, home, whole', () => {
-    const w = rig(), h = w.phantoms[0], way = [START, ...LANE, at(38, 0, 8)];
-    lead(w, along(way, 8.5), lengthOf(way) / 8.5);
+  for (const inView of [false, true])
+  it(`b. he runs from the clearing into the camp and stays: struck there; 2 s out and back: it goes on; 3 s out: over, home, whole (inView ${inView})`, () => {
+    WHITE_ARRIVAL.inView = inView;
+    const w = rig(), h = w.phantoms[0], way = [START, ...LANE, at(38, 0, 8)], input = behind(w);
+    lead(w, along(way, 8.5), lengthOf(way) / 8.5, { input });
     const t0 = w.sim.time;
-    lead(w, stay(38, 8), 12);
+    lead(w, stay(38, 8), 12, { input });
     const inCamp = cuts(w, h, t0);
-    lead(w, stay(42, 8), 2);
+    lead(w, stay(42, 8), 2, { input });
     const after2 = h.pursuingNow, t1 = w.sim.time;
-    lead(w, stay(38, 8), 11); // (its 10 s window is empty again)
+    lead(w, stay(38, 8), 11, { input }); // (its 10 s window is empty again)
     const again = cuts(w, h, t1);
     let hurt = false;
-    lead(w, stay(38, 8), 12, { each: () => void (hurt ||= throwAt(w, h, 5)) });
+    lead(w, stay(38, 8), 12, { input, each: () => void (hurt ||= throwAt(w, h, 5)) });
     const low = h.health.hp;
-    lead(w, stay(42, 8), 2.9);
+    lead(w, stay(42, 8), 2.9, { input });
     const at29 = h.pursuingNow;
-    lead(w, stay(42, 8), 0.3);
+    lead(w, stay(42, 8), 0.3, { input });
     const over = !h.pursuingNow, whole = h.health.hp;
-    lead(w, stay(42, 8), 2);
-    console.log(`[area] b. in the camp ${inCamp} cuts in 12 s; 2 s out: ${after2 ? 'goes on' : 'over'}, ${again} cuts after; hurt to ${low}; out 2.9 s ${at29 ? 'on' : 'over'}, 3.2 s ${over ? 'over' : 'on'}, health ${whole}, ${h.awareness()} at (${h.pos.x.toFixed(1)}, ${h.pos.z.toFixed(1)})`);
+    lead(w, stay(42, 8), 2, { input });
+    console.log(`[area] b (inView ${inView}). in the camp ${inCamp} cuts in 12 s; 2 s out: ${after2 ? 'goes on' : 'over'}, ${again} cuts after; hurt to ${low}; out 2.9 s ${at29 ? 'on' : 'over'}, 3.2 s ${over ? 'over' : 'on'}, health ${whole}, ${h.awareness()} at (${h.pos.x.toFixed(1)}, ${h.pos.z.toFixed(1)})`);
     expect(inCamp).toBeGreaterThan(0);
     expect(after2).toBe(true);
     expect(again).toBeGreaterThan(0);
@@ -167,12 +176,7 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
       });
       const go = along(loop, speed), T = lengthOf(loop) / speed;
       lead(w, (t) => go(t % T), 45, {
-        input: (q) => {
-          const v = w.player.vel, a = Math.atan2(v.x, v.z), inp = scriptedInput([], [], [], a);
-          inp.cameraPos = at(q.x - Math.sin(a) * 6.3, q.y + 2.6, q.z - Math.cos(a) * 6.3);
-          inp.aimDir = at(Math.sin(a) * 0.99, -0.15, Math.cos(a) * 0.99);
-          return inp;
-        },
+        input: behind(w),
         each: () => {
           if (was === 'leap' && h.seq !== 'leap') {
             landings++;
@@ -217,7 +221,7 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
 
   // (without the rule the first throw at the one that waits wakes a leashed ambush, and either is thrown at until it is dead or gone:
   // the run without the field is printed)
-  it('e. 60 s of throwing from outside, at the one that waits and at the one that fights: one hit’s worth lost, no kill, no pursuit started', () => {
+  it('e. 60 s of throwing from outside, at the one that waits and at the one that fights: ONE hit, and it stays away as long as he is outside; no pursuit started', () => {
     const OUT = at(-13, 0, -38), DMG = 8;
     const run = (area: Box3[] | null, fighting: boolean) => {
       const w = rig([white(area)]), h = w.phantoms[0];
@@ -233,18 +237,23 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
           low = Math.min(low, h.health.hp);
         },
       });
-      return { woken, hits, low, max: h.health.max as number, dead: h.dead as boolean, started: springs(w) - woken };
+      const gone = h.view().untargetable as boolean, wakes = springs(w) - woken;
+      // (inside again: the one that waited is back at its post, hidden and whole)
+      lead(w, stay(-8, -44), 0.2);
+      return { woken, hits, low, gone, max: h.health.max as number, dead: h.dead as boolean, started: wakes, back: !h.view().untargetable && h.awareness() === 'unaware', hp: h.health.hp as number };
     };
     const rows = { waits: run(AREA, false), fights: run(AREA, true), 'waits, no field': run(null, false), 'fights, no field': run(null, true) };
     console.log(`[area] e. ${Object.entries(rows).map(([k, r]) => `${k}: ${r.hits} hits, lowest ${r.low} of ${r.max}${r.dead ? ', DEAD' : ''}, ${r.started} started`).join('; ')}`);
     expect(rows.waits.woken).toBe(0);
     expect(rows.fights.woken).toBe(1);
     for (const r of [rows.waits, rows.fights]) {
-      expect(r.hits).toBeGreaterThan(1); // (it is hit again and again, and heals: not merely out of reach)
       expect(r.low).toBe(r.max - DMG);
+      expect(r.gone, 'away to the end').toBe(true);
       expect(r.dead).toBe(false);
       expect(r.started).toBe(0);
     }
+    expect(rows.waits.hits).toBe(1);
+    expect([rows.waits.back, rows.waits.hp], 'he is inside: at its post, whole').toEqual([true, rows.waits.max]);
   }, 120_000);
 
   // (without the rule he is struck only by a strike that opens in his picture: in the ten runs where no place in it is ever free, never;
@@ -254,7 +263,7 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
     const run = (seed: number, noneInView: boolean) => {
       const r = new Rng(seed), speed = r.range(6.5, 12.5), side = r.range(-1.2, 1.2), way = [START, ...LANE].map((p) => at(p.x + side, 0, p.z));
       const w = rig(), h = w.phantoms[0], strikes: { k: number; seen: boolean }[] = [], said: boolean[] = [], seq: string[] = [];
-      let a = 0, k = 0, inp = scriptedInput();
+      let a = 0, k = 0, inp = scriptedInput(), tOut = Infinity; // (tOut: when he is 12 m from the trigger's centre, on the path)
       const seen = (q: Vec3) => arrivalRank(w.sim.context(inp, FIXED_DT), w.player, q) !== null;
       if (noneInView) {
         // (where it may ARRIVE only: its landing beside him is asked of appearFilter, and stays free)
@@ -275,6 +284,7 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
         each: () => {
           said.push(h.view().arrivesInView === true);
           seq.push(h.seq);
+          if (tOut === Infinity && Math.hypot(w.player.pos.x - TRIGGER.x, w.player.pos.z - TRIGGER.z) > 12) tOut = w.sim.time;
           k++;
         },
       });
@@ -287,11 +297,11 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
         if (!s.seen && told) warned++;
         if (!s.seen && !told) silent++;
       }
-      return { struck: cuts(w, h) > 0, strikes: strikes.length, warned, silent };
+      return { struck: cuts(w, h) > 0, later: cuts(w, h, tOut) > 0, strikes: strikes.length, warned, silent };
     };
     const rows = Array.from({ length: 20 }, (_, i) => run(i + 1, i % 2 === 1));
     const struck = rows.filter((x) => x.struck).length, n = (k: 'strikes' | 'warned' | 'silent') => rows.reduce((s, x) => s + x[k], 0);
-    console.log(`[area] f. struck in ${struck} of 20 (${rows.filter((x, i) => i % 2 === 1 && x.struck).length} of the 10 with no place in his picture); ${n('strikes')} strikes, ${n('warned')} out of his picture and warned of, ${n('silent')} silent`);
+    console.log(`[area] f. struck in ${struck} of 20, on the path or in the camp in ${rows.filter((x) => x.later).length} (${rows.filter((x, i) => i % 2 === 1 && x.struck).length} of the 10 with no place in his picture); ${n('strikes')} strikes, ${n('warned')} out of his picture and warned of, ${n('silent')} silent`);
     expect(struck).toBeGreaterThanOrEqual(16);
     expect(n('warned')).toBeGreaterThan(0);
     expect(n('silent')).toBe(0);
@@ -303,6 +313,7 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
    *  every `period` s; `throws`: once each time he is out he throws. An end of the pursuit does not end his bout: he goes back to the
    *  trigger and begins the next. */
   function bout(seed: number, edge?: { out: number; period: number; throws?: boolean }): Bout {
+    WHITE_ARRIVAL.inView = true; // (as the game will run it; put back after each row)
     const r = new Rng(seed * 31 + 7), s = white(AREA, { id: 101 + seed * 10 }), start = at(r.range(-1.5, 1.5), 0, -42 + r.range(-1.5, 1.5));
     const w = setupReal([s], start, ground([s]), 0) as B, p = w.player, h = w.phantoms[0], foes = [h];
     const eye = new GameEye(w.sim.physics, p, 0), bot = fighterBot({ eye, seed, physics: w.sim.physics, view: viewOf(foes), notice: onLaunch });
@@ -352,6 +363,7 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
     const fair = inClearing(), dance = SEEDS.map((s) => bout(s, { out: 0.3, period: 1.2 }));
     console.log(`[area] g. in the clearing: ${sayBouts(fair)}; at the edge: ${sayBouts(dance)}`);
     expect(median(dance.map((b) => b.outside))).toBeGreaterThan(0.1); // (he does step out)
+    expect(fair.filter((b) => b.won).length, 'the measure: he does win in the clearing').toBeGreaterThan(0);
     expect(dance.filter((b) => b.won).length).toBeLessThanOrEqual(fair.filter((b) => b.won).length);
     expect(median(dance.map((b) => b.hearts))).toBeGreaterThanOrEqual(median(fair.map((b) => b.hearts)));
   }, 900_000);
@@ -490,11 +502,125 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
     const fair = inClearing(), rows = [1, 2, 4].map((period) => ({ period, l: SEEDS.map((s) => bout(s, { out: 1, period, throws: true })) }));
     console.log(`[area] k. it fights: in the clearing ${sayBouts(fair)}; ${rows.map((r) => `${r.period} s: ${sayBouts(r.l)}, median ${median(r.l.map((b) => b.thrown))} thrown`).join('; ')}`);
     const won = (l: Bout[]) => l.filter((b) => b.won).length;
+    expect(won(fair), 'the measure: he does win in the clearing').toBeGreaterThan(0);
     for (const r of rows) {
       expect(median(r.l.map((b) => b.thrown))).toBeGreaterThan(0);
       expect(won(r.l), `${r.period} s`).toBeLessThanOrEqual(won(fair));
     }
   }, 1_800_000);
+
+  // (without "it knows whom it chases" a sprinter is out of its notice at the bend: its strike is called off, its whole cooldown starts
+  // again, and only the 5 s clock ends it: about 12 s of peace)
+  it('l. 20 sprints out of the clearing into the camp: no 7 s without a strike begun or an arrival, in 18 or more', () => {
+    WHITE_ARRIVAL.inView = true;
+    const run = (seed: number) => {
+      const r = new Rng(seed * 13), speed = r.range(8.5, 12.5), side = r.range(-1, 1), way = [START, ...LANE].map((p) => at(p.x + side, 0, p.z)), T = lengthOf(way) / speed;
+      const w = rig(), h = w.phantoms[0], marks: number[] = [];
+      let left = NaN, camp = NaN, inCamp = 0;
+      w.sim.events.on('enemyTelegraph', (e: B) => void (e.enemyId === h.id && marks.push(w.sim.time)));
+      w.sim.events.on('teleport', (e: B) => void (e.phase === 'appear' && e.actorId === h.id && marks.push(w.sim.time)));
+      const go = along(way, speed), turn = (t: number) => at(24 + side + Math.sin(t) * 2, 0, 14 + (1 - Math.cos(t)) * 2);
+      lead(w, (t) => (t < T ? go(t) : turn(t - T)), T + 14, {
+        input: behind(w),
+        each: () => {
+          if (Number.isNaN(left) && Math.hypot(w.player.pos.x - TRIGGER.x, w.player.pos.z - TRIGGER.z) > 6) left = w.sim.time;
+          if (Number.isNaN(camp) && w.player.pos.z > -14) camp = w.sim.time;
+          if (inside(h.pos, [CAMP]) && !h.view().untargetable) inCamp += FIXED_DT;
+        },
+      });
+      const stops = [left, ...marks.filter((t) => t > left), w.sim.time];
+      return { gap: Math.max(...stops.slice(1).map((t, i) => t - stops[i])), first: (marks.find((t) => t > camp) ?? Infinity) - camp, inCamp, on: h.pursuingNow as boolean };
+    };
+    const rows = Array.from({ length: 20 }, (_, i) => run(i + 1)), ok = rows.filter((x) => x.gap <= 7 && x.on).length;
+    console.log(`[area] l. no gap over 7 s in ${ok} of 20; longest gap each: ${rows.map((x) => x.gap.toFixed(1)).join(' ')}; first strike or arrival after he is in the camp: ${rows.map((x) => x.first.toFixed(1)).join(' ')} s; the white stands in the camp ${rows.map((x) => x.inCamp.toFixed(0)).join(' ')} s of 14`);
+    expect(ok).toBeGreaterThanOrEqual(18);
+  }, 300_000);
+
+  // (a pursuer that knew him hidden too would strike one who has earned his quiet)
+  it('m. the same 20 with one who hides and sneaks out: it begins no strike once he has been hidden for 2 s, in 18 or more; seen again, it does', () => {
+    WHITE_ARRIVAL.inView = true;
+    const run = (seed: number) => {
+      const r = new Rng(seed * 17), side = r.range(-1, 1), way = [START, ...LANE].map((p) => at(p.x + side, 0, p.z));
+      const w = rig(), h = w.phantoms[0], own = w.player.stealth.bind(w.player), tells: number[] = [], input = behind(w), go = along(way, 8.5);
+      w.sim.events.on('enemyTelegraph', (e: B) => void (e.enemyId === h.id && tells.push(w.sim.time)));
+      lead(w, go, 2.5, { input }); // (out of the clearing)
+      const from = w.sim.time, p0 = { ...w.player.pos };
+      w.player.stealth = () => ({ ...own(), sneaking: true, hidden: true, noiseRadius: 0 });
+      lead(w, along([p0, at(side, 0, -12), at(24 + side, 0, -6), at(24 + side, 0, 14)], 2.5), 20, { input });
+      const to = w.sim.time, hidden = tells.filter((t) => t > from + 2 && t <= to).length;
+      w.player.stealth = own;
+      const p1 = { ...w.player.pos };
+      lead(w, stay(p1.x, p1.z), 10, { input });
+      return { hidden, seen: tells.filter((t) => t > to).length };
+    };
+    const rows = Array.from({ length: 20 }, (_, i) => run(i + 1));
+    console.log(`[area] m. hidden 20 s: strikes begun ${rows.map((x) => x.hidden).join(' ')}; seen again 10 s: ${rows.map((x) => x.seen).join(' ')}`);
+    expect(rows.filter((x) => x.hidden === 0).length).toBeGreaterThanOrEqual(18);
+    expect(rows.filter((x) => x.seen > 0).length).toBeGreaterThanOrEqual(18);
+  }, 300_000);
+
+  // (without it he comes back to a white each time weaker by one hit)
+  it('n. three rounds of hit, shrine, back again: whole at the start of each; after his death it keeps what it has; a barred gate\u2019s court over the area ends nothing', () => {
+    const court = { id: 1, bar: [], court: box3(-60, -5, -60, 60, 30, 60), groups: [] }; // (as the maze's toll gate's lies over the real area)
+    const run = (area: Box3[] | null) => {
+      const w = rig([white(area)], START, { checkpoints: [{ id: 9, pos: at(30, 0, 14), shrine: true, name: 'test shrine' }], barredGates: [court] } as B), h = w.phantoms[0], start: number[] = [], after: number[] = [];
+      let chased = true;
+      for (let round = 0; round < 3; round++) {
+        const back = [{ ...w.player.pos }, at(0, 0, -12), at(0, 0, -30), START];
+        lead(w, along(back, 8.5), lengthOf(back) / 8.5 + 0.1);
+        lead(w, along([START, TRIGGER], 6), 1.5);
+        start.push(h.health.hp);
+        let hurt = false;
+        for (let k = 0; k < 600 && !hurt; k++) lead(w, stay(0, -42), 1 / 60, { each: () => void (hurt ||= throwAt(w, h, 6)) });
+        after.push(h.health.hp);
+        lead(w, along([at(0, 0, -42), at(0, 0, -12), at(20, 0, -4)], 8.5), 6.2);
+        chased &&= h.pursuingNow;
+        lead(w, along([at(20, 0, -4), at(28, 0, 13)], 8.5), 3);
+        chased &&= !h.pursuingNow;
+      }
+      return { start, after, chased, max: h.health.max as number };
+    };
+    const r = run(AREA), old = run(null);
+    // (his death)
+    const w = rig(), h = w.phantoms[0];
+    lead(w, along([START, TRIGGER], 6), 3);
+    let hurt = false;
+    lead(w, stay(0, -42), 8, { each: () => void (hurt ||= throwAt(w, h, 6)) });
+    const low = h.health.hp;
+    w.player.health.hp = 0;
+    w.sim.events.emit('playerDied', { pos: { ...w.player.pos } });
+    w.run(0.5);
+    console.log(`[area] n. at the start of each round ${r.start.join(', ')} of ${r.max}, after his hit ${r.after.join(', ')}; without the field ${old.start.join(', ')}; after his death ${h.health.hp} of ${h.health.max} (was ${low})`);
+    expect(r.chased, 'chased as far as the shrine, and no farther, every time').toBe(true);
+    expect(r.start).toEqual([r.max, r.max, r.max]);
+    expect(r.after.every((x) => x < r.max)).toBe(true);
+    expect(old.start[2]).toBeLessThan(old.max);
+    expect(low).toBeLessThan(h.health.max);
+    expect(h.health.hp).toBe(low);
+  }, 120_000);
+
+  // (without it a light throw from a step outside swats away a leap that nothing light may stop)
+  it('o. a light hit from outside in its leap: the leap goes on and strikes, then it is gone; a second one meanwhile does nothing; a heavy one stops it', () => {
+    const run = (heavy: boolean) => {
+      const w = rig(), h = w.phantoms[0], IN = at(-8.5, 0, -40), OUT = at(-9.5, 0, -40), swipes: number[] = [];
+      w.sim.events.on('swipe', (e: B) => void (e.ownerId === h.id && swipes.push(w.sim.time)));
+      lead(w, along([START, at(0, 0, -44), IN], 8), 3);
+      for (let k = 0; k < 1800 && h.seq !== 'leap'; k++) lead(w, stay(IN.x, IN.z), 1 / 60);
+      const was = h.seq, t0 = w.sim.time, hp0 = h.health.hp;
+      Object.assign(w.player.pos, OUT);
+      const hit = (d: number) => deliverHit(w.ctx(), h, { ...makeHit(w.player, h, { kind: 'shuriken', damage: d, poiseDamage: 0, heavy, knockback: 0 }), thrownFrom: OUT } as B).applied as boolean;
+      const first = hit(4), second = hit(4), lost = hp0 - h.health.hp;
+      lead(w, stay(OUT.x, OUT.z), 1);
+      const struck = swipes.some((t) => t >= t0), gone = h.view().untargetable as boolean;
+      lead(w, stay(OUT.x, OUT.z), 1);
+      lead(w, stay(IN.x, IN.z), 6);
+      return { was, first, second, lost, struck, gone, back: h.pursuingNow && !h.dead };
+    };
+    const light = run(false), hard = run(true);
+    console.log(`[area] o. in its leap, from outside: a light hit ${JSON.stringify(light)}; a heavy one ${JSON.stringify(hard)}`);
+    expect(light).toEqual({ was: 'leap', first: true, second: false, lost: 4, struck: true, gone: true, back: true });
+    expect([hard.was, hard.first, hard.struck, hard.gone]).toEqual(['leap', true, false, true]);
+  }, 60_000);
 
   it('the number: 5 s without a place in his picture', () => {
     expect(PHANTOM_AI.areaBlindAfter).toBe(5);
