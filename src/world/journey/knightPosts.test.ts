@@ -2,13 +2,14 @@
 // cannot walk to. Every post within 26 m of his ground sheds whoever lands on it; the hidden run along the other gates' tops stays.
 // The limits are written out here, not read from `LEG3.knight`.
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, MAX_WALK_SLOPE_DEG, type Action } from '../../core/contract';
+import { FIXED_DT, MAX_WALK_SLOPE_DEG, type Action, type Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { inp } from '../../mechanics/player/testkit';
 import { TORII } from '../ascent/kit';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { capStops } from '../realTries.testkit';
 import { journeyGatesFork } from './gatesFork';
 import { GATE_TOPS, gateTopsRow } from './gateTops';
 import { longForm } from './mode';
@@ -57,8 +58,8 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     const name = (q: XZ) => `(${q.x.toFixed(1)}, ${q.z.toFixed(1)})`;
     /** the player in the air at a place. He is made on the ground and then moved there: one made over a post that sheds is put down
      *  beside it before his first step (the motor's placement) and would never touch it */
-    const inAir = (ground: XZ, at: XZ & { y: number }, yaw: number, speed: number) => {
-      const sim = new Sim(L);
+    const inAir = (ground: XZ, at: XZ & { y: number }, yaw: number, speed: number, level: Level = L) => {
+      const sim = new Sim(level);
       const p = createPlayer({ spawn: { x: ground.x, y: h(ground.x, ground.z), z: ground.z }, yaw, autoRespawn: false });
       sim.add(p);
       for (let t = 0; t < 10; t++) sim.step(inp({ yaw }), FIXED_DT);
@@ -130,16 +131,91 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(hurt).toEqual([]);
     });
 
-    it('THE ROW IS BROKEN: along the posts at 7 m/s with jumps, dashes or both he never stands on one, and is down within 14 m', () => {
-      const AHEAD = 14;
-      const rng = new Rng(50 + seed);
-      const stood: string[] = [];
-      const far: Record<string, number> = {};
-      let [n, touched, fewest] = [0, 0, Infinity];
-      for (const [way, keys] of [['jumping', ['jump']], ['dashing', ['dodge']], ['both', ['jump', 'dodge']]] as [string, Action[]][])
+    /** the level without the posts that shed: the same solids in the same order, else nothing changed (THE CONTROL of the row below) */
+    const without: Level = { ...L, solids: L.solids.filter((q) => !(q.tag === 'torii-post' && q.slideTop)) };
+
+    it('THE ROW GIVES HIM NOTHING: along the posts at 7 m/s with jumps, dashes or both he never stands on one, and no top helps him on', () => {
+      // (the lead's rule: how far he comes is his own jump and dash; the posts must not add to it)
+      const ON_ONE = 0.6; // s on a top with jumps alone or dashes alone …
+      const ON_MIX = 1.0; // … and with both
+      const PER_TOUCH = 0.5; // m farther than without the posts, for each touch
+      const AHEAD = 14; // (this only chooses the starts: so far ahead every post is one that sheds)
+      type Start = { q: Post; next: Post; line: Post[]; s: number[]; i: number };
+      /** one touch of a top: ticks on it without a break, his height as it stopped him, and his highest after it until a move of his own */
+      type Touch = { post: Post; ticks: number; last: number; came: number; high: number; own: boolean };
+
+      /** one try. The keys come from its own generator and the tick alone, so with and without the posts he presses the same at the same time */
+      const fly = (level: Level, keys: Action[], dir: number, { q, next, line, s, i }: Start, seedOfTry: number) => {
+        const rng = new Rng(seedOfTry);
+        let yaw = Math.atan2(next.x - q.x, next.z - q.z);
+        const { sim, p } = inAir(gates[i], { x: q.x, y: q.y + 0.3, z: q.z }, yaw, 7, level);
+        const stops = capStops(sim, p);
+        let used = { ground: false, double: false, dash: false };
+        sim.events.on('jump', (e) => {
+          if (e.id !== p.id) return;
+          if (e.kind === 'double') used.double = true;
+          else if (e.kind === 'ground') used.ground = true;
+        });
+        sim.events.on('dodge', (e) => { if (e.id === p.id) used.dash = true; });
+        /** what he has left in the air, from the motor itself */
+        const left = () => ({ jump: p.body.airJumpAvailable, dash: p.body.airDashAvailable, steps: p.body.airPhaseLeft });
+        const wait = Object.fromEntries(keys.map((a) => [a, rng.int(0, 14)])) as Record<string, number>;
+        const touches: Touch[] = [];
+        const given: string[] = [];
+        const beside = new Set<string>(); // (the posts whose side he came against)
+        let stood: Post | undefined;
+        let far = 0;
+        for (let t = 0; t < 300; t++) {
+          const me = nearest(line, p.pos.x, p.pos.z).s;
+          const ahead = line.filter((_, j) => (s[j] - me) * dir > 0.3);
+          const aim = dir > 0 ? ahead[0] : ahead.at(-1);
+          if (aim) yaw = Math.atan2(aim.x - p.pos.x, aim.z - p.pos.z);
+          const pressed = keys.filter((a) => wait[a]-- <= 0);
+          for (const a of pressed) wait[a] = rng.int(7, 15);
+          const had = left();
+          used = { ground: false, double: false, dash: false };
+          sim.step(inp({ yaw, down: keys.includes('jump') ? ['forward', 'jump'] : ['forward'], pressed }), FIXED_DT);
+          stood = stands(p);
+          const road = nearest(gates, p.pos.x, p.pos.z);
+          if (p.pos.y > h(road.x, road.z) + 3) far = Math.max(far, (nearest(line, p.pos.x, p.pos.z).s - s[i]) * dir);
+          // (down: on the ground, or in the water, he gets his moves back by right)
+          if (stood || p.body.grounded || p.body.mode === 'swim') break;
+          for (const o of shed)
+            if (p.pos.y < o.y - 0.02 && Math.hypot(Math.max(0, Math.abs(p.pos.x - o.x) - 0.35), Math.max(0, Math.abs(p.pos.z - o.z) - 0.35)) < o.r + 0.02) beside.add(name(o));
+          if (used.ground || used.double || used.dash) for (const c of touches) c.own = true;
+          const caps = stops();
+          for (const post of shed) {
+            if (!caps.includes(post.q.box)) continue;
+            const c = touches.find((o) => o.post === post && o.last === t - 1);
+            if (c) (c.ticks++, (c.last = t));
+            else touches.push({ post, ticks: 1, last: t, came: p.pos.y, high: p.pos.y, own: false });
+          }
+          for (const c of touches) if (!c.own) c.high = Math.max(c.high, p.pos.y);
+          const at = touches.at(-1);
+          if (!at) continue;
+          // (a move spent in this very tick must be gone at its end: one he still has was given back at once)
+          const now = left();
+          const back = [
+            ...(now.jump && (!had.jump || used.double) ? ['his double jump'] : []),
+            ...(now.dash && (!had.dash || used.dash) ? ['his dash'] : []),
+            ...(now.steps > had.steps ? ['an air step'] : []),
+            ...(used.ground ? ['a jump as from the ground'] : []),
+          ];
+          for (const b of back) given.push(`${b}, ${t - at.last} ticks after post ${name(at.post)} (${p.body.mode})`);
+        }
+        return { far, touches, given, beside, stood };
+      };
+
+      const [stood, given, lifted, long, farther, unlike]: string[][] = [[], [], [], [], [], []];
+      const far: Record<string, { on: number; off: number }> = {};
+      const longest = { single: 0, mix: 0 };
+      let most = { gain: -Infinity, touches: 0 };
+      let [n, touched, clear] = [0, 0, 0];
+      for (const [way, keys] of [['jumping', ['jump']], ['dashing', ['dodge']], ['both', ['jump', 'dodge']]] as [string, Action[]][]) {
+        far[way] = { on: 0, off: 0 };
         for (const dir of [1, -1]) {
           // (a start has its next post close by, and every post he could reach ahead of it is one that sheds)
-          const starts = sides.flatMap((line) => {
+          const starts = sides.flatMap((line): Start[] => {
             const s = line.map((q) => nearest(line, q.x, q.z).s);
             return line.flatMap((q, i) => {
               const next = line[i + dir];
@@ -147,35 +223,50 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
               return line.every((o, j) => o.sheds || (s[j] - s[i]) * dir <= 0 || (s[j] - s[i]) * dir > AHEAD) ? [{ q, next, line, s, i }] : [];
             });
           });
-          fewest = Math.min(fewest, starts.length);
           expect(starts.length).toBeGreaterThanOrEqual(8);
           for (let k = 0; k < 8; k++, n++) {
-            const { q, next, line, s, i } = starts[Math.floor(((k + 0.5) * starts.length) / 8)];
-            let yaw = Math.atan2(next.x - q.x, next.z - q.z);
-            const { sim, p } = inAir(gates[i], { x: q.x, y: q.y + 0.3, z: q.z }, yaw, 7);
-            const wait = Object.fromEntries(keys.map((a) => [a, rng.int(0, 14)])) as Record<string, number>;
-            let hit = false;
-            for (let t = 0; t < 300; t++) {
-              const me = nearest(line, p.pos.x, p.pos.z).s;
-              const ahead = line.filter((_, j) => (s[j] - me) * dir > 0.3);
-              const aim = dir > 0 ? ahead[0] : ahead.at(-1);
-              if (aim) yaw = Math.atan2(aim.x - p.pos.x, aim.z - p.pos.z);
-              const pressed = keys.filter((a) => wait[a]-- <= 0);
-              for (const a of pressed) wait[a] = rng.int(7, 15);
-              sim.step(inp({ yaw, down: keys.includes('jump') ? ['forward', 'jump'] : ['forward'], pressed }), FIXED_DT);
-              if (over(p, 0.02)) hit = true;
-              const on = stands(p);
-              if (on) stood.push(`${way} from ${name(q)}: on ${name(on)}`);
-              const road = nearest(gates, p.pos.x, p.pos.z);
-              if (p.pos.y > h(road.x, road.z) + 3) far[way] = Math.max(far[way] ?? 0, (nearest(line, p.pos.x, p.pos.z).s - s[i]) * dir);
-              if (on || p.body.grounded) break;
+            const start = starts[Math.floor(((k + 0.5) * starts.length) / 8)];
+            const seedOfTry = (50 + seed) * 1000 + n;
+            const a = fly(L, keys, dir, start, seedOfTry);
+            const b = fly(without, keys, dir, start, seedOfTry);
+            const who = `try ${n}, ${way}, ${dir > 0 ? 'on' : 'back'} from ${name(start.q)}`;
+            if (a.stood) stood.push(`${who}: on ${name(a.stood)}`);
+            for (const g of a.given) given.push(`${who}: ${g}`);
+            const kind = keys.length > 1 ? 'mix' : 'single';
+            const limit = kind === 'mix' ? ON_MIX : ON_ONE;
+            for (const c of a.touches) {
+              if (c.high > c.came + 0.05) lifted.push(`${who}: ${(c.high - c.came).toFixed(2)} m up after post ${name(c.post)}`);
+              const secs = c.ticks * FIXED_DT;
+              longest[kind] = Math.max(longest[kind], secs);
+              if (secs > limit + 1e-9) long.push(`${who}: ${secs.toFixed(2)} s on post ${name(c.post)}, at most ${limit}`);
             }
-            if (hit) touched++;
+            const hits = a.touches.length;
+            touched += hits;
+            far[way].on = Math.max(far[way].on, a.far);
+            far[way].off = Math.max(far[way].off, b.far);
+            const gain = a.far - b.far;
+            if (gain > most.gain) most = { gain, touches: hits };
+            const both = `${a.far.toFixed(2)} m with the posts, ${b.far.toFixed(2)} m without`;
+            if (gain > PER_TOUCH * hits + 1e-9) farther.push(`${who}: ${both}, ${hits} touches: ${a.touches.map((c) => name(c.post)).join(' ') || 'none'}`);
+            // (the posts' SIDES are gone from the control too, and they only stop him: the two must be alike where he touched neither top nor side)
+            if (hits === 0 && !a.beside.size) {
+              clear++;
+              if (Math.abs(gain) > 0.01) unlike.push(`${who}: ${both}, no post touched`);
+            }
           }
         }
-      console.log(`POSTS row, seed ${seed}: ${n} starts (of at least ${fewest} places a way), touched a top ${touched}, stood on a post ${stood.length}; farthest along the row above 3 m: ${Object.entries(far).map(([w, m]) => `${w} ${m.toFixed(1)} m`).join(', ')}`);
-      expect(stood).toEqual([]);
-      for (const [way, m] of Object.entries(far)) expect(m, way).toBeLessThanOrEqual(14); // (12.5 m on seed 1 with jumps and dashes together, and never on his feet)
+      }
+      const pair = (way: string) => `${way} ${far[way].on.toFixed(1)} / ${far[way].off.toFixed(1)}`;
+      console.log(`POSTS row, seed ${seed}: ${n} starts, ${touched} touches, given back ${given.length}, longest on a top ${longest.single.toFixed(2)} s (single) / ${longest.mix.toFixed(2)} s (mix); farthest over 3 m with the posts / without: ${['jumping', 'dashing', 'both'].map(pair).join(', ')}; most gained by a try: ${most.gain.toFixed(2)} m over ${most.touches} touches`);
+      expect(n).toBe(48);
+      expect(touched).toBeGreaterThan(0); // (else the row has tested nothing)
+      expect(stood, 'stood on a post').toEqual([]);
+      expect(given, 'a touch gave a move back').toEqual([]);
+      expect(lifted, 'higher after a touch than he came, with no move of his own').toEqual([]);
+      expect(long, 'too long on a top').toEqual([]);
+      expect(farther, `more than ${PER_TOUCH} m a touch farther than without the posts`).toEqual([]);
+      expect(clear, 'tries that touched no post: they prove the control').toBeGreaterThan(0);
+      expect(unlike, 'no post touched, yet not as without them').toEqual([]);
     });
 
     it('FROM THE HIDDEN RUN: off its last beam toward the knight, sprinting, jumps and a dash: never on a post that sheds', () => {
