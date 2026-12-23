@@ -568,6 +568,7 @@ describe('her other rules', () => {
     /** A minute of stars at her from `at(a)`: one every 3.2 s, or a hand of seven as fast as he throws and then as it fills. */
     const minute = (level: Level, id: number, k: number, o: { seen: boolean; fast?: boolean; where: 'shrine' | 'ring'; every?: number }) => {
       const { w, a } = post(level, id);
+      if (level === LONG_BOWS) a.starsNeedLine = false; // (the control: neither of the two rules)
       w.run(0.05 * k);
       if (o.seen) a.notice(w.ctx(), { ...w.player.pos }, 'group');
       const max = a.maxHp();

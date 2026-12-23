@@ -38,7 +38,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
-import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
+import { clearStarGuard, makeStarGuard, onStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { chestOf, yawToward } from '../shared/targeting';
 import { tooDeep, WADES } from '../shared/water';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
@@ -348,7 +348,7 @@ export const ARCHER_AI = {
    *  room than this in every direction she ducks; `stepMin`: s, the shortest step; `duck`: s; `goesOn`: s, a step with at least this much
    *  left answers the next star too; `sample`: m between the places judged along the way; `bearingDeg`: between the directions tried;
    *  `wade`: m of water she may stand in. */
-  star: { reach: STAR.step + 0.1, min: 0.6, stepMin: 0.3, duck: 0.35, goesOn: 0.25, sample: 0.15, wetSample: 0.03, bearingDeg: 15 },
+  star: { reach: STAR.step + 0.1, min: 0.6, stepMin: 0.3, duck: 0.35, goesOn: 0.25, sample: 0.15, wetSample: 0.03, bearingDeg: 15, wary: 30 },
   // --- the cornered jab ---
   jabRadius: 1.9,
   jabArcDeg: 70,
@@ -506,8 +506,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   readonly starGuard = makeStarGuard('archer');
   /** Was she sent reeling by a star of his (a heavy one, out of Phase), and has no other hit reached her since? */
   private starReel = false;
-  /** Has he had his opening from beyond her short bow (turnsStar)? */
-  private farOpened = false;
+  /** Struck by a star of his, she is wary until this sim time: ARCHER_AI.star.wary s after she has lost him (turnsStar). */
+  private waryUntil = -Infinity;
+  /** Tests only: false = a star from a thrower she has no line to is as any other (as before the rule). */
+  starsNeedLine = true;
   private evasion: Evasion | null = null;
   private starMove: { from: Vec3; fromYaw: number; near: boolean; by: number } | null = null;
   pos: Vec3;
@@ -1313,21 +1315,26 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (this.shot !== 'none' || (this.react !== 'none' && this.react !== 'hurt')) return true;
     return !this.grounded && Math.abs(this.pos.y - this.supportY) > MOVE.stepHeight; // (nor the few steps off the ground as she steps down on uneven ground)
   }
-  /** AT A FORT WITH `shortBows` a star thrown from beyond her bow only sparks on her (the lead): his flies 40 m, hers 30, and what she cannot answer he
-   *  may not kill her with, one patient star after another, from a shrine too. The opening from hiding still lands, with its double, but ONCE: she
-   *  forgets him after 8 s, and a second opening for a little patience would kill her (until he has died or she is reset: clearStars). It goes when the
-   *  fort gets its long bows. */
+  /** WHERE SHE HAS NO ANSWER his stars do not kill her (the lead): she cannot walk to the thrower as a red does. Once a star has landed on her she is
+   *  wary, and a further one only sparks if she has no line to where it was thrown from, or does not see him, until ARCHER_AI.star.wary s after she has
+   *  lost him. (In a shot of hers, just cut, or thrown at from the sword's reach, she has her answer.) His opening
+   *  from hiding lands. At a fort with `shortBows` every star from beyond her bow is such a one, the first too if she knows of him (his flies 40 m,
+   *  hers 30; that goes when the fort gets its long bows). Free to move, she evades it as any other. */
   turnsStar(ctx: SimContext, star: StarThrow): boolean {
-    if (!this.shortBow(ctx) || dist3(this.bowAt(this.pos, yawToward(this.pos, star.from)), star.from) <= ARCHER_AI.fortFight.maxRange) return false;
-    if (this.aware === 'unaware' && !this.farOpened) {
-      this.farOpened = true;
-      return false;
-    }
+    const bow = this.bowAt(this.pos, yawToward(this.pos, star.from));
+    const wary = ctx.time < this.waryUntil;
+    const far = this.shortBow(ctx) && dist3(bow, star.from) > ARCHER_AI.fortFight.maxRange;
+    const cut = ctx.time - this.starGuard.swordAt <= STAR.afterSword + 1e-6;
+    const answers = this.shot !== 'none' || cut || star.near || (this.seen && ctx.physics.lineOfSight(bow, star.from));
+    if (!far && (answers || !wary || !this.starsNeedLine)) return false;
+    if (this.aware === 'unaware' && !wary) return false;
+    if (onStarGuard(this.starGuard, ctx.time) && !cut && !this.starBusy()) return false; // (evadesStar: she evades it)
     this.learnFromHit(ctx, star.hit);
     return true;
   }
   evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
     if (star.landed) {
+      this.waryUntil = ctx.time + ARCHER_AI.star.wary;
       this.starMove = { from: star.from, fromYaw: star.fromYaw, near: star.near, by: ctx.time + STAR.react };
       return null;
     }
@@ -1470,7 +1477,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Her death, `retire`, a reset, his respawn: nothing of it is left. */
   private clearStars(): void {
     clearStarGuard(this.starGuard);
-    this.farOpened = false;
+    this.waryUntil = -Infinity;
     this.evasion = null;
     this.starMove = null;
   }
@@ -1536,6 +1543,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.book = shotBookFor(this.squad);
     }
     this.squad.join(this);
+    if (this.aware !== 'unaware' && ctx.time < this.waryUntil) this.waryUntil = ctx.time + ARCHER_AI.star.wary; // (it runs from when she has lost him)
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
@@ -1657,7 +1665,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // a shrine resume — the respawn event's stand-down does that) and the arrow's landing reservation cleared
     if (returned) {
       this.cutArrowInFlight();
+      const wary = this.waryUntil;
       this.clearStars();
+      this.waryUntil = wary; // (but a dip in the water does not make her forget that he throws: only his death does. Sol)
     }
     if (this.respawned || returned || jumped) {
       this.respawned = false;
