@@ -126,9 +126,9 @@ function trailDensity(level:Level,hunt:Hunt) {
  * the same cells. A running fractional remainder crosses plot boundaries,
  * so a ragged verge isn't rounded down on every row. The most two adjacent
  * candidates can approach each other is 1 - 2*.33 = .34 m. */
-export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, paths:WalkingPaths):{area:number;roots:Float32Array} {
+export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, paths:WalkingPaths, elder?:Vec3):{area:number;roots:Float32Array} {
   if('plots' in hunt) {
-    const stands=hunt.plots.map(h=>plantFloor(level,h,terrain,paths));
+    const stands=hunt.plots.map(h=>plantFloor(level,h,terrain,paths,elder));
     const roots=new Float32Array(stands.reduce((n,s)=>n+s.roots.length,0));
     let area=0,offset=0;
     for(const stand of stands) {
@@ -168,6 +168,9 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
   const sample={dist:0,halfWidth:0,surfaceY:0,along:0}, normal={x:0,y:0,z:0};
   const minNormal=Math.cos(35*Math.PI/180);
   const densityAt=trailDensity(level,hunt);
+  // Screen the warm hillside on the south and river-side rim without
+  // changing the placement sequence for the existing forest.
+  const screen=elder?new Rng(52495):undefined,extra:number[]|undefined=elder?[]:undefined;
   let quarters=0, omitted=0;
   for(let pz=z0;pz<z1;pz+=8) for(let px=x0;px<x1;px+=8) {
     const endX=Math.min(px+8,x1), endZ=Math.min(pz+8,z1);
@@ -211,7 +214,16 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
       // neither the fractional remainder nor any later cane moves.
       if(y>ceiling) { omitted++; continue; }
       rows.push(bestX,y,bestZ,upright(bestX,bestZ,seed));
+      if(elder && screen && extra && x>elder.x-18 && x<elder.x+14 && z>=elder.z-18 && z<elder.z+15 &&
+        (z<elder.z-8 || x<elder.x-10)) {
+        for(const a of [x+.22,x+.78]) {
+          const b=z+(bestZ>z+.5?.19:.81);
+          if(Math.hypot(a-bestX,b-bestZ)<.36 || weight(a,b)<1)continue;
+          const h=terrain.height(a,b);
+          if(h<=ceiling) extra.push(a,h,b,upright(a,b,screen.next()));
+        }
+      }
     }
   }
-  return {area:quarters/4-omitted, roots:new Float32Array(rows)};
+  return {area:(quarters+(extra?.length??0))/4-omitted, roots:new Float32Array(extra?.length?rows.concat(extra):rows)};
 }
