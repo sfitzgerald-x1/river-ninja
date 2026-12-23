@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT, type EnemySpawn, type InputState, type Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
+import { denseDepth } from '../shared/growth';
 import { PHANTOM } from '../shared/tuning';
 import { arrivalRank, WHITE_ARRIVAL } from './appear';
 import { PHANTOM_AI } from './phantom';
@@ -19,8 +20,8 @@ const LANE = [at(0, 0, -42), at(0, 0, -12), at(24, 0, -6), at(24, 0, 14)];
 const TRIGGER = at(0, 0, -42), POST = at(0, 0, -36), START = at(0, 0, -48), FIND = at(0, 0, -34.3);
 const white = (area: Box3[] | null = AREA, ambush: B = {}): EnemySpawn =>
   spawn(101, POST, Math.PI, 'phantom', { groupId: 1, ambush: { at: TRIGGER, radius: 4, pursue: true, pursuePath: 'lane', ...(area ? { pursueArea: area } : {}), ...ambush } });
-const rig = (spawns: EnemySpawn[] = [white()], start = START): B => {
-  const l = flatLevel(), level: Level = { ...l, paths: [{ id: 'lane', points: LANE, width: 3, surface: 'earth' }], spawns: { ...l.spawns, enemies: spawns } };
+const rig = (spawns: EnemySpawn[] = [white()], start = START, extra: Partial<Level> = {}): B => {
+  const l = flatLevel(), level: Level = { ...l, paths: [{ id: 'lane', points: LANE, width: 3, surface: 'earth' }], spawns: { ...l.spawns, enemies: spawns }, ...extra };
   const w = setup(spawns, start, level, 0) as B;
   w.run(0.3);
   return w;
@@ -61,8 +62,8 @@ const take = (w: B, pos: Vec3 = FIND) => w.sim.events.emit('findTaken', { id: 70
 
 // ---------------------------------------------------------------- the grab
 /** He has woken the white, seen his first cut, gone round him to the find, and stands at it while the white's cooldown runs. */
-function atTheFind(seed: number) {
-  const r = new Rng(seed * 19), speed = r.range(11, 12.5), side = r.range(-0.4, 0.4), w = rig(), h = w.phantoms[0], round = [TRIGGER, at(1.8, 0, -38), FIND];
+function atTheFind(seed: number, extra: Partial<Level> = {}) {
+  const r = new Rng(seed * 19), speed = r.range(11, 12.5), side = r.range(-0.4, 0.4), w = rig([white()], START, extra), h = w.phantoms[0], round = [TRIGGER, at(1.8, 0, -38), FIND];
   lead(w, along([START, TRIGGER], 6), 1);
   for (let k = 0; k < 1200 && h.seq !== 'recover'; k++) lead(w, stay(TRIGGER), 1 / 60);
   lead(w, along(round, 8), lengthOf(round) / 8 + r.range(0, 1));
@@ -238,6 +239,58 @@ describe('the white who guards a find', () => {
     }
   }, 60_000);
 
+  // (the Mechanics Lead: he opened his strike among the cherries' sprays, 1.8 m beside a path that is open to 1.9 m, and only its flash was
+  // seen. Without the rule places at the very edge of the open ground show here)
+  it('w. growth round the lane, the clearing and the camp: every strike of 20 sprints opens at least 0.9 m inside the open ground', () => {
+    WHITE_ARRIVAL.inView = true;
+    const growths = [{ id: 1, bounds: [[-30, -70], [60, -70], [60, 50], [-30, 50]].map(([x, z]) => ({ x, z })), trails: ['lane'], trailHalf: 1.9, clearings: [{ pos: at(0, 0, -40), radius: 7.5 }, { pos: at(24, 0, 12), radius: 8 }] }];
+    let off = 0; // (marks called off because he was standing there as its body turned solid: a flash and nothing after it)
+    const opened: Vec3[] = [], runs = SEEDS.map((n) => {
+      const g = atTheFind(n, { growths });
+      g.w.sim.events.on('enemyTelegraph', (e: B) => void (e.enemyId === g.h.id && opened.push({ ...e.pos })));
+      g.w.sim.events.on('teleportCancelled', (e: B) => void (e.actorId === g.h.id && e.reason === 'blocked' && off++));
+      return sprint(g.w, g.h, g.way, g.speed, true);
+    });
+    const w = rig([white()], START, { growths }), ctx = w.ctx(), ring = Array.from({ length: 16 }, (_, i) => (i * Math.PI) / 8);
+    const inside = (q: Vec3) => [0.3, 0.6, 0.85].every((e) => ring.every((a) => denseDepth(ctx, at(q.x + Math.sin(a) * e, 0, q.z + Math.cos(a) * e)) === 0));
+    const good = opened.filter(inside).length, two = runs.filter((s) => s.length >= 2).length;
+    console.log(`[guard] w. ${opened.length} strikes, ${good} of them 0.85 m or more inside the open ground; two or more in ${two} of 20 sprints; ${off} called off before his feet`);
+    expect(denseDepth(ctx, at(3, 0, -20)), 'there is growth beside the lane').toBeGreaterThan(0);
+    expect(good).toBe(opened.length);
+    expect(off).toBe(0);
+    expect(two).toBeGreaterThanOrEqual(18);
+  }, 300_000);
+
+  // (the Mechanics Lead: a mark taken back is no free opening and no false alarm he pays for. He steps onto it on purpose, before its body
+  // is solid. Without the vanish and the time out of sight in between, the next could open at once)
+  it('y. a mark is called off because he stands on it: nothing follows it for at least 0.5 s', () => {
+    WHITE_ARRIVAL.inView = true;
+    const gaps = SEEDS.map((n) => {
+      const g = atTheFind(n), base = along(g.way, g.speed);
+      let mark = null as Vec3 | null, off = NaN, next = NaN, here: Vec3 = { ...FIND };
+      const follows = (id: number) => void (id === g.h.id && !Number.isNaN(off) && Number.isNaN(next) && (next = g.w.sim.time - off));
+      g.w.sim.events.on('enemyTelegraph', (e: B) => { follows(e.enemyId); if (e.enemyId === g.h.id) mark ??= { ...e.pos }; });
+      g.w.sim.events.on('swipe', (e: B) => follows(e.ownerId));
+      g.w.sim.events.on('teleportCancelled', (e: B) => { if (e.actorId === g.h.id && e.reason === 'blocked' && Number.isNaN(off)) off = g.w.sim.time; });
+      take(g.w);
+      // (a step of more than 6 m counts as a respawn: he goes there in steps of 5)
+      const been: Vec3[] = []; // (`lead` asks for a place twice)
+      lead(g.w, (t) => {
+        for (const k = Math.round(t * 60); been.length <= k; ) {
+          const to = mark ?? base(been.length / 60), d = Math.hypot(to.x - here.x, to.z - here.z), f = d > 5 ? 5 / d : 1;
+          been.push((here = at(here.x + (to.x - here.x) * f, 0, here.z + (to.z - here.z) * f)));
+        }
+        return { ...been[Math.round(t * 60)] };
+      }, 7);
+      return { off, next };
+    });
+    const called = gaps.filter((x) => !Number.isNaN(x.off)), after = called.filter((x) => !Number.isNaN(x.next)).map((x) => x.next);
+    console.log(`[guard] y. called off ${called.length} of 20; the next mark or cut ${after.length ? Math.min(...after).toFixed(2) : '-'} s later at the soonest (${after.length})`);
+    expect(called.length).toBeGreaterThanOrEqual(15);
+    expect(after.length).toBeGreaterThanOrEqual(10);
+    expect(Math.min(...after)).toBeGreaterThanOrEqual(0.5);
+  }, 300_000);
+
   // (the captain: on for him, off for every other white, whose fights were measured without it. Without the first half his strikes differ
   // with the switch off; a rule for all whites would show in the second)
   it('v. the switch for all whites off: he arrives in the picture all the same, strike for strike; a white without the field never says so', () => {
@@ -265,6 +318,7 @@ describe('the white who guards a find', () => {
   it('u. the numbers', () => {
     const A = PHANTOM_AI;
     console.log(`[guard] u. lead ${A.areaLeadCap} m, short recovery ${A.areaRunRecover} s past ${A.areaRunPast} m, blind after ${A.areaBlindAfter} s`);
+    expect([A.areaOpen, A.areaSolidClear]).toEqual([0.9, 1.2]);
     expect([A.areaBlindAfter, A.areaLeadCap, A.areaRunRecover, A.areaRunPast, A.areaPathNear, A.areaCrossDeg, A.areaBesideDeg, A.leadMinSpeed, A.leadCap, PHANTOM.vanishTime, PHANTOM.unseenTime, PHANTOM.appearTell, PHANTOM.leapTime, PHANTOM.recover]).toEqual([5, 22, 0.3, 4, 4, 80, 70, 8.5, 14, 0.35, 0.5, 0.5, 0.3, 1.1]);
   });
 });
