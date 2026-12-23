@@ -365,6 +365,52 @@ describe("the temple's court (seed 1)", () => {
   // THE CEILING OF HIS JUMPS BESIDE A PLAIN WALL: 6.33 m over where he last stood, 7.21 beside a blade he launches (highest found, no proven limit): the
   // Movement Audit's rows, commit 252299ed on rn/movement-audit-ceiling (ceiling.test.ts WORLD=wall, bounceWall.test.ts ROW=flat FOE=launch); the Lead plans with 7.3
   // and asks 3.5 m of air beside something shut. ONLY FROM A FLOOR HE STANDS ON: what a glide along a shedding roof adds is the audit's to measure
+  // EVERY PLAIN FACE THAT RUNS TOWARD THE INNER WALL, from the solids and at every height: along one of 12 m or more he keeps his height over 40 m and more (the
+  // Lead's rule, from the Movement Audit's curve). A solid that sheds him (`slideTop`) carries nobody. Open means: a body's width of air before it, in the court
+  const plainFaces = (l: Level, least = 12): { x: number; side: string; y: number[]; z: number[]; parts: string }[] => {
+    const all = l.solids.filter((q) => q.box.max.x > -31 && q.box.min.x < 45 && q.box.max.z > 832 && q.box.min.z < 899 && q.box.max.y > 68), of = TEMPLE_COURT_OF.get(l)!.partOf;
+    const rows = new Map<string, Map<number, string>>();
+    for (const q of all) {
+      if (q.slideTop) continue;
+      for (const side of [-1, 1]) {
+        const x = side > 0 ? q.box.max.x : q.box.min.x, out = x + side * 0.35;
+        if (out < -28 || out > 42) continue;
+        for (let y = 68.5; y < 86; y += 1) {
+          if (y <= q.box.min.y || y >= q.box.max.y) continue;
+          for (let k = Math.ceil(Math.max(q.box.min.z, 833) * 2); k <= Math.min(q.box.max.z, 897) * 2; k++) {
+            // (nothing right before it, not even a thin front, nor a body's width out)
+            if (all.some((o) => o !== q && (holds(o, x + side * 0.02, y, k / 2) || holds(o, out, y, k / 2)))) continue;
+            const key = `${x.toFixed(2)}|${side}|${y}`, row = rows.get(key) ?? new Map<number, string>();
+            rows.set(key, row.set(k, of.get(q.id) ?? q.tag ?? q.material));
+          }
+        }
+      }
+    }
+    const found = new Map<string, { x: number; side: string; y: number[]; z: number[]; parts: Set<string> }>();
+    for (const [key, row] of rows) {
+      const [x, side, y] = key.split('|').map(Number), ks = [...row.keys()].sort((p, q) => p - q);
+      for (let i = 0; i < ks.length; ) {
+        let j = i;
+        while (j + 1 < ks.length && ks[j + 1] === ks[j] + 1) j++;
+        if ((ks[j] - ks[i]) / 2 >= least) {
+          const at = `${x}|${side}`, was = found.get(at) ?? { x, side: side > 0 ? 'east' : 'west', y: [y, y], z: [Infinity, -Infinity], parts: new Set<string>() };
+          was.y = [Math.min(was.y[0], y), Math.max(was.y[1], y)];
+          was.z = [Math.min(was.z[0], ks[i] / 2), Math.max(was.z[1], ks[j] / 2)];
+          for (let k = i; k <= j; k++) was.parts.add(row.get(ks[k])!);
+          found.set(at, was);
+        }
+        i = j + 1;
+      }
+    }
+    return [...found.values()].map((q) => ({ ...q, parts: [...q.parts].join(', ') }));
+  };
+  it('the plain faces of 12 m or more toward the inner wall', () => {
+    const faces = plainFaces(L);
+    for (const q of faces) console.log(`PLAIN FACE x ${q.x} ${q.side}, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}: ${q.parts}`);
+    // (the six known ones, while the walls still hold him: the west side, the barracks' front and back, the storehouse's front, the east wall, the stand's west side)
+    for (const [x, side] of [[-28, 'east'], [-19, 'east'], [-27, 'west'], [37.1, 'west'], [42, 'west'], [-25.5, 'west']] as [number, string][]) expect(faces.some((q) => Math.abs(q.x - x) < 0.01 && q.side === side), `the face at x ${x}`).toBe(true);
+  });
+
   it('no floor within 10 m of the inner wall is high enough to bring him near its top', () => {
     let high = -Infinity, at = '';
     for (let x = COURT.inner.west[0] + 0.5; x < COURT.east.x0; x += 0.5) for (let z = COURT.inner.z0 - 10; z < COURT.gatehouse.z0 - 0.4; z += 0.5) {
