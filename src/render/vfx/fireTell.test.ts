@@ -85,7 +85,7 @@ describe('over water deeper than 5 cm her fire does not burn', () => {
   it('her ring: only steam over the deep part, before and after it lights; on a film it burns', () => {
     const before = look(begin(ring(), deep), 0.4), after = look(begin(ring(), deep), 1);
     expect(before.small.filter(f => f.x > 3.3)).toHaveLength(0); expect(after.burn.filter(f => f.x > 3.3)).toHaveLength(0); expect(before.light.filter(q => q.x > 3.3).length).toBeGreaterThan(0);
-    expect(before.small.filter(f => f.x < -6.5).length).toBeGreaterThan(20); expect(after.burn.filter(f => f.x < -5).length).toBeGreaterThan(5);
+    expect(before.small.filter(f => f.x < -6.5).length).toBeGreaterThan(20); expect(after.burn.filter(f => f.x < -5).length).toBeGreaterThan(5); expect(after.burn.filter(f => f.x < -6.2).length, 'on the film itself').toBeGreaterThan(5);
   });
   it('her line over it is quenched; the Shogun\'s, which water does not stop, burns on', () => {
     const across = { a: { x: -10, y: 0, z: 0 }, b: { x: 12, y: 0, z: 0 }, halfWidth: 1.4 };
