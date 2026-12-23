@@ -34,7 +34,7 @@ describe("the palace's archers (seed 1)", () => {
         expect(s.draws()[0].p.duration).toBe(ARCHER.drawTelegraph);
       }
       console.log(`PALACE ARCHERS: ${id} draws at ${drew} of ${lane.length} places in the lane`);
-      expect(drew, `${id}`).toBeGreaterThanOrEqual(least);
+      expect.soft(drew, `${id}`).toBeGreaterThanOrEqual(least); // (soft: both are judged, neither hides behind the other)
     }
   });
 
