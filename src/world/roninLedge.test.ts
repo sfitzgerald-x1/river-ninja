@@ -23,6 +23,7 @@ import { Heightfield } from '../core/terrain';
 import { roninFight, shrineArena } from '../mechanics/ronin/bots';
 import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
+import { reachStarts } from './ascent/reachPins.testkit';
 import { longForm } from './journey/mode';
 import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
 import { crestRock } from '../render/world/crestRock';
@@ -75,7 +76,7 @@ const reached = (L: Level) => {
   const f = L.forts.find((q) => q.id === 3)!;
   const b = f.bounds;
   const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
-  const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((q) => q.x >= dom.x0 && q.x <= dom.x1 && q.z >= dom.z0 && q.z <= dom.z1).map((q) => ({ x: q.x, y: q.y, z: q.z }));
+  const starts = reachStarts(L, dom); // (never the Ronin's own exit: it lies behind the seal this proves nobody gets round)
   CLOSURE_OPTS.phase = 'never';
   try {
     const c = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);

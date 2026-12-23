@@ -15,6 +15,7 @@ import { inp } from '../../mechanics/player/testkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { reachStarts } from '../ascent/reachPins.testkit';
 import { GATES_WOOD_ON, LEG3_GORGE } from './leg3';
 import { longForm } from './mode';
 
@@ -47,7 +48,7 @@ const at = (p: P2) => `(${p.x.toFixed(3)}, ${p.z.toFixed(3)})`;
 function reachedCells(L: Level, id: number, nameOf = (s: Solid) => `${s.id}`): Set<string> {
   const f = L.forts.find((q) => q.id === id)!;
   const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
-  const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
+  const starts = reachStarts(L, dom);
   const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
   return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid ? nameOf(n.solid as Solid) : -1}`));
 }
