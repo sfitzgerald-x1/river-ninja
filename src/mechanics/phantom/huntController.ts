@@ -297,8 +297,8 @@ export class HuntController {
         if (h.huntTelling()) h.huntQuietStrike(ctx); // (one already a shadow too: its warning may still be open)
       }
     for (const h of this.away)
-      if (!h.huntLiving()) this.away.delete(h);
-      else if (h.huntRole() !== 'asleep') h.huntLeave(ctx, true); // (asleep: the hunt ended as he left its bounds; it is home, and still away)
+      if (h.huntLiving() && h.huntRole() !== 'asleep') h.huntLeave(ctx, true);
+      else this.away.delete(h); // CONTROL: the unrepaired draft
     if (!this.quietHeld(ctx.time)) this.away.clear(); // (a shadow as any other from now on)
     for (const h of living) {
       const q = h.huntRole() === 'asleep' ? null : h.huntStandsAt();
@@ -609,7 +609,7 @@ export class HuntController {
         this.phase = 'wave';
         this.waveStarts = 0;
         this.queued.clear();
-        if (reason !== 'left') this.away.clear(); // (he may stand in a quiet place BEYOND the bounds: those his hits sent away stay out of his reach, at home too)
+        this.away.clear(); // CONTROL: the unrepaired draft
         this.stoodIn.clear();
         this.stats.ends++;
         ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'ended', reason, awake: 0 });
