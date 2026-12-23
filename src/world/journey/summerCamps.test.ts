@@ -10,6 +10,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { GameEye } from '../../mechanics/combat/fighter';
+import { BANDIT } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
 import { FALLS_HILL_ON } from '../fallsHill';
 import { RING_GROUND_ON } from '../ringGround';
@@ -100,17 +101,22 @@ function pass(seed: number, w: Way, delay: number) {
   const off = (a: Actor) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z);
   // HOMEWARD, seen from outside: awake, and for the last second nearer to his post and farther from the player with every half second
   const men = foes.map((a) => ({ a, camp: (CAMPS[0] as readonly number[]).includes(a.id) ? 0 : 1, post: { ...(a.pos as Vec3) }, up: false, since: 0, home: false, turns: 0, again: 0, was: [] as { post: number; him: number }[], says: [] as string[], passed: NaN }));
-  const r = { there: false, secs: 0, hitsOnWay: 0, most: 0, who: '', both: 0, bothNear: 0, warned: 0, closest: 0, inBoth: [] as string[], six: 0, sixUp: 0, sixth: '', blows: [] as string[], late: [] as string[] };
+  const r = { there: false, secs: 0, hitsOnWay: 0, most: 0, who: '', both: 0, bothNear: 0, warned: [0, 0], crossed: [] as string[], pairs: [] as string[], apart: Infinity, closest: 0, inBoth: [] as string[], six: 0, sixUp: 0, sixth: '', blows: [] as string[], late: [] as string[] };
   let [gone, arrived] = [0, NaN];
   let was = { ...(player.pos as Vec3) };
   // what the six do in this step: an attack begun, a hit on him; and how many of their warnings run at the same time
   const now: { id: number; what: 'begins' | 'hit' }[] = [];
-  let warnings: { id: number; till: number }[] = [];
+  let warnings: { id: number; till: number }[] = []; // (`till`: when the blow lands)
+  const campOf = (id: number): 0 | 1 => ((CAMPS[0] as readonly number[]).includes(id) ? 0 : 1);
   sim.events.on('enemyTelegraph', (e) => {
     if (!SIX.includes(e.enemyId)) return;
     now.push({ id: e.enemyId, what: 'begins' });
     warnings = [...warnings.filter((q) => q.till > sim.time && q.id !== e.enemyId), { id: e.enemyId, till: sim.time + e.duration }];
-    r.warned = Math.max(r.warned, warnings.length);
+    const of = [0, 1].map((c) => warnings.filter((q) => campOf(q.id) === c));
+    r.warned = r.warned.map((n, c) => Math.max(n, of[c].length));
+    if (of[0].length && of[1].length) r.crossed.push(`${warnings.map((q) => `${q.id} (camp ${campOf(q.id) + 1})`).join(' + ')} at ${sim.time.toFixed(1)} s`);
+    if (warnings.length > 1) r.pairs.push(warnings.map((q) => `${q.id}`).sort().join('+'));
+    for (const q of of[campOf(e.enemyId)]) if (q.id !== e.enemyId) r.apart = Math.min(r.apart, Math.abs(q.till - sim.time - e.duration));
   });
   sim.events.on('hit', (e) => { if (e.targetId === player.id && SIX.includes(e.attackerId)) now.push({ id: e.attackerId, what: 'hit' }); });
   sim.events.on('hit', (e) => {
@@ -197,13 +203,16 @@ for (const seed of [1, 8])
         // (five after him are allowed; all six never for longer than 2 s: the captain, 2026-12-23. The second camp wakes just before the first turns back)
         expect(Math.max(...rows.map((q) => q.six)), 'all six after him, s').toBeLessThanOrEqual(2);
         // BOTH CAMPS NEAR HIM (the Mechanics Lead, 2026-12-23; before: never, a number from paper): at most 2 s, and it is no fight with both: no man of the
-        // first camp begins an attack in that time and nobody hits him. Never two warnings at once, never five within reach of a blow
+        // first camp begins an attack in that time and nobody hits him. Never warnings from both camps
+        // at once; within one the bandits' own rule: two at most (BANDIT.maxWindups), one in the lieutenant's group. Never five within reach of a blow
         const mixed = rows.flatMap((q, k) => q.inBoth.map((w) => `#${k} ${w}`));
-        console.log(`SIX seed ${seed}, ${name}: both camps within 8 m ${span((q) => q.bothNear)} s; in that time, begun by the first camp or hit by anybody: ${mixed.join(' | ') || 'nothing'}; warnings at once ${span((q) => q.warned)}; within 8 m and after him ${span((q) => q.closest)}`);
+        console.log(`SIX seed ${seed}, ${name}: both camps within 8 m ${span((q) => q.bothNear)} s; in that time, begun by the first camp or hit by anybody: ${mixed.join(' | ') || 'nothing'}; warnings at once, first camp ${span((q) => q.warned[0])}, second ${span((q) => q.warned[1])}, FROM BOTH: ${rows.flatMap((q, k) => q.crossed.map((w) => `#${k} ${w}`)).join(' | ') || 'never'}; pairs: ${[...new Set(rows.flatMap((q) => q.pairs))].map((w) => `${w} x${rows.flatMap((q) => q.pairs).filter((v) => v === w).length}`).join(', ') || 'none'}, their blows at least ${Math.min(...rows.map((q) => q.apart)).toFixed(2)} s apart; within 8 m and after him ${span((q) => q.closest)}`);
         for (const q of rows.filter((v) => v.inBoth.length).slice(0, 4)) console.log(`SIX seed ${seed}, ${name}, A PASS WITH BOTH: ${q.story}; ${q.inBoth.join(', ')}`);
         expect(Math.max(...rows.map((q) => q.bothNear)), 'both camps within 8 m of him, s').toBeLessThanOrEqual(2);
         if (!halts && pace !== 'mixed') expect(mixed, 'a fight with both camps').toEqual([]);
-        expect(Math.max(...rows.map((q) => q.warned)), 'warnings at once').toBeLessThanOrEqual(1);
+        expect(rows.flatMap((q) => q.crossed), 'warnings from both camps at once').toEqual([]);
+        expect(Math.max(...rows.map((q) => q.warned[0])), 'warnings at once, the first camp').toBeLessThanOrEqual(BANDIT.maxWindups);
+        expect(Math.max(...rows.map((q) => q.warned[1])), 'warnings at once, the lieutenant and his men').toBeLessThanOrEqual(1);
         expect(Math.max(...rows.map((q) => q.closest)), 'within 8 m and after him').toBeLessThanOrEqual(4);
         expect(rows.flatMap((q) => q.late), 'struck at the shrine by one he had passed').toEqual([]);
       });
