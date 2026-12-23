@@ -128,6 +128,15 @@ for (const seed of SEEDS)
       expect(inIt(b.plants)).toEqual([]);
       const [gx, gz] = EMPRESS_WOODS.glade.at;
       console.log(`EMPRESS WOODS seed ${seed}: older maples in the lane to the glade: ${inIt(b.off.decor.filter((d) => (d.scale ?? 1) > 0.7 && Math.hypot(d.pos.x - gx, d.pos.z - gz) > 11)).join(', ') || 'none'}`);
+      if (seed === 1) {
+        const trees = b.plants.filter((d) => d.kind === 'maple');
+        for (const { from: [fx, fz], to: [tx, tz] } of EMPRESS_WOODS.bendMoves) {
+          expect(trees.some((d) => Math.hypot(d.pos.x - fx, d.pos.z - fz) < 0.5), `old bend tree (${fx}, ${fz}) cleared`).toBe(false);
+          const moved = trees.find((d) => Math.hypot(d.pos.x - tx, d.pos.z - tz) < 0.05);
+          expect(moved, `moved bend tree at (${tx}, ${tz})`).toBeDefined();
+          expect(b.trunks.some((s) => Math.hypot(mid(s).x - tx, mid(s).z - tz) < 0.05), `moved trunk at (${tx}, ${tz})`).toBe(true);
+        }
+      }
     }, T);
 
     it('where the growth slows him something grows, and beside the road, the trail and the glade the ground is as open as it looks', () => {

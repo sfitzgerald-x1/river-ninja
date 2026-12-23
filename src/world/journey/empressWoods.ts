@@ -60,6 +60,13 @@ export const EMPRESS_WOODS = {
   under: { step: 3.4, clear: 0.4, near: 3 },
   /** `edge`: it begins so many m from the open ground, where the large shrubs do: what slows and hides him is what he sees */
   growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 2 },
+  /** Two seed-1 trees on the trail bend moved across the river so the den's great maple and waterfall show from (36, 220)
+   *  (Captain 6d6e7113; World Art 2 verified). Moved in place after planting so counts, ids and all other trees stay unchanged.
+   *  (At (20.7, 225.9) scale 1.419 clips `inCrownLane` from the trail start by ~0.04 m; capping to 1.38 clears it.) */
+  bendMoves: [
+    { from: [35.74, 224.857] as P2, to: [20.7, 225.9] as P2, maxScale: 1.38 },
+    { from: [38.698, 228.727] as P2, to: [30.2, 239.2] as P2, maxScale: Infinity },
+  ],
 } as const;
 
 /** m from a point to a line */
@@ -194,6 +201,19 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     const k = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
     cell.set(k, [...(cell.get(k) ?? []), [x, z]]);
     summerTree(P, x, z, look);
+  }
+  for (const { from: [fx, fz], to: [tx, tz], maxScale } of W.bendMoves) {
+    const i = P.out.decor.findIndex((d) => Math.hypot(d.pos.x - fx, d.pos.z - fz) < 0.05);
+    if (i < 0) continue;
+    const d = P.out.decor[i], s = P.out.solids[i];
+    const look = { scale: Math.min(d.scale!, maxScale), seed: d.seed!, yaw: d.yaw! };
+    if (tooNear(tx, tz, W.tree.space) || !treeAt(tx, tz) || !treeFits(tx, tz, look)) continue;
+    const y = P.hf.height(tx, tz), r = trunkBaseRadius('maple', look.scale, look.seed) as number;
+    d.pos = { x: tx, y, z: tz };
+    d.scale = look.scale;
+    s.box = box3(tx - r, y - 0.6, tz - r, tx + r, y + 1.8, tz + r);
+    const k = `${Math.floor(tx / 6)},${Math.floor(tz / 6)}`;
+    cell.set(k, [...(cell.get(k) ?? []), [tx, tz]]);
   }
   // the undergrowth
   for (const [x, z, u] of points(W.under.step)) {
