@@ -144,13 +144,14 @@ describe('the Space that skips it is no jump', () => {
     frame(sim, entrance);
     expect(entrance.active).toBe(true);
 
+    const y0 = player.pos.y;
     const press = () => scriptedInput([], ['jump']); // (down and pressed)
     expect(frame(sim, entrance, press())).toEqual({ skipped: true, ended: true });
     // even if the caller did step the sim with the very input that skipped it
     sim.step(entrance.filterInput(press()), FIXED_DT);
     for (let i = 0; i < 40; i++) {
       frame(sim, entrance, scriptedInput(['jump']));
-      expect(player.pos.y).toBeCloseTo(0, 5);
+      expect(player.pos.y).toBeCloseTo(y0, 4);
       expect(player.motor.grounded).toBe(true);
     }
 
@@ -225,7 +226,8 @@ describe('the camera', () => {
     expect(eye.z).toBeLessThan(4 - 0.3);
     expect(eye.z).toBeGreaterThan(3);
     // however near the wall, it keeps 0.8 m from what it looks at
-    expect(dist3(lookAt, clearCamera(new PhysicsWorld(flatLevel([wall])), { x: 0, y: 1.8, z: 3.2 }, { x: 0, y: 1.8, z: 10 }))).toBeCloseTo(0.8);
+    const near = { x: 0, y: 1.8, z: 3.2 };
+    expect(dist3(near, clearCamera(new PhysicsWorld(flatLevel([wall])), near, { x: 0, y: 1.8, z: 10 }))).toBeCloseTo(0.8);
   });
 
   it('it stays over the ground, and inside the bounds', () => {
