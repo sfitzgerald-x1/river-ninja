@@ -8,6 +8,7 @@ import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { STRETCH_OF } from '../../stretch';
 import { fortGraph } from './graph';
+import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';
 
 const N = 0, E = Math.PI / 2, S = Math.PI, W = -Math.PI / 2;
@@ -110,6 +111,13 @@ export const GARRISON: readonly GarrisonPost[] = [
   { id: 3049, space: 'EW', group: 520, class: 'blade', at: [90, 69.4, 829], yaw: S, rest: 'sit' },
 ];
 
+/** The posts of THIS level: with the hall before the lane its heavy stands at the far end, away from the new way in. */
+export function garrisonOf(level: Level): readonly GarrisonPost[] {
+  if (!hallIsFirst(level)) return GARRISON;
+  const { id, at, yaw } = HALL_FIRST.heavy;
+  return GARRISON.map((p) => (p.id === id ? { ...p, at, yaw } : p));
+}
+
 /** The white assassins' four groups: each rises the step its court's first squad is dead (`armAfter`), wherever he stands on the
  *  court's floor (`radius` covers it), and is held to that floor (`leash`; 507's runs on west over the
  *  drawbridge's approach. 502's takes in wall-walk W1 over its south side and 507's W4 over its own: a last red killed from any of
@@ -184,7 +192,7 @@ export function placeGarrison(level: Level): void {
   // (in place in the list; its old patrol on the landing goes with its old post)
   const blade = spawnOf(ph, REPOSTED), i = es.findIndex((e) => e.id === REPOSTED.id);
   if (i >= 0) { es[i] = blade; record(blade.id); } else { es.push(blade); record(blade.id, { added: true }); }
-  for (const p of GARRISON) { es.push(spawnOf(ph, p)); record(p.id, { added: true }); }
+  for (const p of garrisonOf(level)) { es.push(spawnOf(ph, p)); record(p.id, { added: true }); }
   // THE SHOGUN: a tenth more health in his armoured first stage, on the palace's level only (the user's); nothing else of his moves
   const boss = es.find((e) => e.kind === 'shogun' && (e.boss ?? 'shogun') === 'shogun' && level.forts.some((f) => f.bossSpawnId === e.id));
   if (boss) { boss.stage1HpMul = STAGE1_HP_MUL; record(boss.id); }
