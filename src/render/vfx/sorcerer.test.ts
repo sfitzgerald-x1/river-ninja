@@ -121,6 +121,14 @@ describe('the sorcerer\'s fire', () => {
           for (let k = 0; k < places.length; k += 3) expect(Math.min(...all.map(q => Math.hypot(places[k] - q.x, places[k + 2] - q.z))), `frame ${i}`).toBeLessThan(0.45); } expect(n).toBeGreaterThan(100); }
       const none = stage(); none.bus.emit('groundTell', tell({ places: [] })); for (let i = 0; i < 10; i++) { none.frame([v]); expect(none.there()).toHaveLength(0); }
     });
+    it('a gate shuts in the throw (`groundTellPlaces`): on that very frame no flame is left behind it, all before it stay; it opens again and they are back; another mark keeps its own', () => {
+      for (const burns of [true, false]) { const r = stage(), b = v3(2, 0, -8.2), radius = burns ? 0.75 : 0.6, all = placesOf(v3(2, 0, -5), b, radius, 0.6, () => 0), some = all.filter((_, k) => all[k - (k % 3)] < 2.1), seen = () => [...r.small(f.small), ...r.small(f.spark)], behind = () => seen().filter(q => q.x > 2.1).length;
+        r.bus.emit('groundTell', tell({ b, halfWidth: 0.6, radius, places: all, ...(burns ? {} : { burns }) })); for (let i = 0; i < 20; i++) r.frame([v]); expect(behind()).toBeGreaterThan(4);
+        r.bus.emit('groundTellPlaces', { ownerId: 5, tellId: 99, places: [] }); r.frame([v]); expect(behind(), 'not its own').toBeGreaterThan(4);
+        r.bus.emit('groundTellPlaces', { ownerId: 5, tellId: 8, places: some }); for (let i = 0; i < 12; i++) { r.frame([v]); expect(behind(), `frame ${i + 1}`).toBe(0); expect(seen().length).toBeGreaterThan(8); }
+        r.bus.emit('groundTellPlaces', { ownerId: 5, tellId: 8, places: all }); for (let i = 0; i < 8; i++) r.frame([v]); expect(behind()).toBeGreaterThan(4);
+        r.bus.emit('groundTellPlaces', { ownerId: 5, tellId: 8, places: [] }); r.frame([v]); expect(r.there()).toHaveLength(0); }
+    });
     describe('and its slant: the strip on which it hits as it comes in (`b`, `halfWidth`; the captain has approved its look)', () => {
       const a = v3(2, 0, -5), H = 0.6, slants: [string, ReturnType<typeof v3>][] = [['short', v3(2.6, 0, -6.1)], ['as mostly', v3(1, 0, -8.2)], ['the longest', v3(-3, 0, -10.7)]];
       const strip = (b: ReturnType<typeof v3>, o: object = {}) => tell({ a, b, halfWidth: H, ...o }), flames = (r: ReturnType<typeof rig>, top?: number) => [...r.small(f.small, 0, 0, 99, top), ...r.small(f.spark, 0, 0, 99, top)];
