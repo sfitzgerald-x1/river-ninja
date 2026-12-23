@@ -602,10 +602,10 @@ function rig(o: { wells?: Vec3[]; won?: number[]; solids?: Solid[]; extra?: Part
     pos: him.pos, alive: () => him.up, hp: () => him.hp, maxHp: () => 4, heal: () => 0, view: () => ({ grounded: him.grounded }),
     bounds: () => box3(him.pos.x - 0.35, him.pos.y, him.pos.z - 0.35, him.pos.x + 0.35, him.pos.y + 1.7, him.pos.z + 0.35),
   } as unknown as Parameters<HeartBattles['drink']>[0];
-  /** `steps` with this input; how many wells he emptied. */
-  const drink = (steps: number, input: InputState = holdV(), free = true) => {
+  /** `steps` with this input, a tap in the first of them if asked; how many wells he emptied. */
+  const drink = (steps: number, input: InputState = holdV(), free = true, tap = false) => {
     let n = 0;
-    for (let i = 0; i < steps; i++) if (battles.drink(body, input, FIXED_DT, free, () => hearts.grown(0, 'well') ?? hearts.sync(0))) n++;
+    for (let i = 0; i < steps; i++) if (battles.drink(body, input, FIXED_DT, free, () => hearts.grown(0, 'well') ?? hearts.sync(0), tap && i === 0)) n++;
     return n;
   };
   const near = (metres: number, hp = 1, awareness = 'alert') => sim.actors.push({ id: 900, faction: 'enemy', pos: v(him.pos.x + metres, him.pos.z), hp: () => hp, awareness: () => awareness } as unknown as Actor);
@@ -641,6 +641,44 @@ describe('drinking', () => {
     r.drink(FULL - 2);
     r.him.pos.x += DRINK_STILL_M - 0.01;
     expect(r.drink(2)).toBe(1);
+  });
+
+  it('one tap on a touch screen: he drinks by himself, a whole second; a second tap meanwhile changes nothing', () => {
+    const r = rig(), tap = (steps: number) => r.drink(steps, emptyInput(), true, true), wait = (steps: number) => r.drink(steps, emptyInput());
+    expect([tap(1), wait(FULL - 3), tap(1), wait(1), r.said]).toEqual([0, 0, 0, 1, ['true', 'wellDrunk']]);
+    expect([tap(2 * FULL), r.battles.saved().wells], 'it is empty').toEqual([0, [G]]);
+  });
+
+  it('a tap: whatever breaks it off ends it for good, also in the step of the tap itself; only another tap begins it again', () => {
+    type Rig = ReturnType<typeof rig>;
+    const press = (a: Action): InputState => { const i = emptyInput(); i.pressed[a] = true; return i; };
+    const one = (r: Rig, input: InputState, tap: boolean) => r.drink(1, input, true, tap);
+    const breaks: Record<string, (r: Rig, tap: boolean) => void> = {
+      'the stick': (r, tap) => void one(r, scriptedInput(['left']), tap),
+      'a hit': (r, tap) => { r.sim.events.emit('playerDamaged', { hp: 3, maxHp: 4, amount: 1 }); one(r, emptyInput(), tap); },
+      'no will of his own': (r, tap) => void r.drink(1, emptyInput(), false, tap),
+      'off the ground': (r, tap) => { r.him.grounded = false; one(r, emptyInput(), tap); r.him.grounded = true; },
+      'one alert near him': (r, tap) => { r.near(5); one(r, emptyInput(), tap); r.sim.actors.pop(); },
+      ...Object.fromEntries((['jump', 'dodge', 'attack', 'heavy', 'throw', 'interact', 'ability1', 'ability2', 'ability3'] as const).map((a) => [a, (r: Rig, tap: boolean) => void one(r, press(a), tap)])),
+    };
+    for (const [name, happens] of Object.entries(breaks)) for (const atOnce of [false, true]) {
+      const r = rig();
+      if (!atOnce) r.drink(FULL - 2, emptyInput(), true, true);
+      happens(r, atOnce);
+      expect([r.drink(3 * FULL, emptyInput()), r.said], `${name}${atOnce ? ', in the step of the tap' : ''}`).toEqual([0, []]);
+      expect(r.drink(FULL, emptyInput(), true, true), `${name}: another tap`).toBe(1);
+    }
+  });
+
+  it('a tap where there is nothing to drink is not remembered; the key still works as ever after a tap that was broken off', () => {
+    const r = rig();
+    r.him.pos.z = WELL.z - WELL_M - 1;
+    r.drink(1, emptyInput(), true, true);
+    r.him.pos.z = BY_WELL.z;
+    expect(r.drink(2 * FULL, emptyInput())).toBe(0);
+    r.drink(5, emptyInput(), true, true);
+    r.drink(1, scriptedInput(['left']));
+    expect([r.drink(FULL - 1), r.drink(1)]).toEqual([0, 1]);
   });
 
   it('what forbids it', () => {
