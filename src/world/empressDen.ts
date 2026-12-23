@@ -4,6 +4,7 @@
 //  - HIGH GROUND IS NEVER RAMPED: on most seeds the thousand gates' cliff (41.5, the ground beyond the Empress) comes right up to the circle. There the
 //    floor ends at one sheer face; a point left halfway up it, or standing out of it like a nose, would be a step and goes down to the floor too.
 //  - THE RIVER's BANK (x 48 and less) and the ground north of z 262 stay; from z 256 on nothing rises (the cliff's foot).
+import type { TerrainData } from '../core/contract';
 import type { Box3 } from '../core/math';
 import type { LevelBuilder } from './builder';
 
@@ -51,15 +52,27 @@ export function shapeEmpressDen(H: Heights, g: Grid): Uint8Array {
 
 /** What `clearEditedCells` (relief.ts) does: passed in, so this file reads nothing of the relief's. */
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>) => { decor: number; solids: { id: number }[]; structures: number[] };
-/** The last build's edit: for the tests; and for the Empress's woods, which decide by the place as it was, `moved` (each vertex the edit changed, its
- *  height before and after; journey/empressWoods.ts checks that they match the ground it is given) and `gone` (the trunks and rocks it took away). */
-export const EMPRESS_DEN_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null; moved: { i: number; was: number; now: number }[]; gone: { box: Box3 }[] } = { cells: 0, cleared: null, moved: [], gone: [] };
+/** The last build's edit: `terrain`, the ground it was cut into (null: none was); `moved`, each vertex it changed, with its height before and after; `gone`,
+ *  the trunks and rocks it took away. For the tests; a build asks by its own ground, `empressDenOn`. */
+export const EMPRESS_DEN_LAST: { terrain: TerrainData | null; cells: number; cleared: ReturnType<ClearEdited> | null; moved: { i: number; was: number; now: number }[]; gone: { box: Box3 }[] } = { terrain: null, cells: 0, cleared: null, moved: [], gone: [] };
+
+/** What the clearing moved and took away on the ground `t` (the Empress's woods decide by the place as it was): nothing if it was cut into another ground, or
+ *  into none. The ground's own object decides, not its heights. They may have been rounded since; one that has moved further is an error, for whoever asks
+ *  would plant by a place that never was. */
+export function empressDenOn(t: TerrainData): Pick<typeof EMPRESS_DEN_LAST, 'moved' | 'gone'> {
+  const { terrain, moved, gone } = EMPRESS_DEN_LAST;
+  if (terrain !== t) return { moved: [], gone: [] };
+  const off = moved.find((m) => Math.abs(t.heights[m.i] - m.now) >= 0.002);
+  if (off) throw new Error(`the den's clearing: vertex ${off.i} stood at ${off.now.toFixed(3)} when it was cut and has moved since, to ${t.heights[off.i].toFixed(3)}`);
+  return { moved, gone };
+}
 
 export function applyEmpressDen(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
-  Object.assign(EMPRESS_DEN_LAST, { cells: 0, cleared: null, moved: [], gone: [] });
+  Object.assign(EMPRESS_DEN_LAST, { terrain: null, cells: 0, cleared: null, moved: [], gone: [] });
   if (!EMPRESS_DEN_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const changed = shapeEmpressDen(b.terrain.heights, b.terrain);
+  EMPRESS_DEN_LAST.terrain = b.terrain;
   EMPRESS_DEN_LAST.cells = changed.reduce((n, v) => n + v, 0);
   changed.forEach((c, i) => { if (c) EMPRESS_DEN_LAST.moved.push({ i, was: before[i], now: b.terrain.heights[i] }); });
   const boxes = new Map(b.solids.map((s) => [s.id, structuredClone(s.box)]));

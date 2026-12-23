@@ -16,7 +16,6 @@
 //  - outside this file: `battles` in `LEVEL_FIELDS` (../stretch.test.ts names every field of a level).
 //  - the owed rows below;
 //  - the clearing's steep faces declared to the level's validator, with a row over the whole map: 8 to 13 a seed are not (World Terrain, ../empressDen.ts);
-//  - the Empress's woods take the clearing's old ground (`EMPRESS_DEN_LAST.moved`) by the ground's own grid, not by matching its heights (empressWoods.ts);
 //  - denDrops.test.ts once more on main as it is then, in its long form too, and lateEdits.test.ts in the long form;
 //  - an edition of the map, proven with old saves; and the three switches in ONE change: `DEN_ON`, `EMPRESS_DEN_ON` (../empressDen.ts), `DEN_FIGHT_ON`.
 //    The same change puts all three on the list `LATER` in ../palaceOff.test.ts (not before: its rows switch on whatever is on it).

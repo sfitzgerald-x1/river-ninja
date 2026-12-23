@@ -10,7 +10,7 @@
 import type { Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
-import { EMPRESS_DEN_LAST } from '../empressDen';
+import { empressDenOn } from '../empressDen';
 import { trunkBaseRadius } from '../trunks';
 import { denseCover } from './denseCover';
 import { Parts } from './kit';
@@ -165,11 +165,11 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
   // more or fewer would move the ids of all that is built later, up to the palace, and the thickets are laid one by one, each by those before it
   // (empressDen.test.ts, lateEdits.test.ts). Without the clearing `moved` is empty, and this is the ground itself
   const T = ctx.terrain;
-  const moved = EMPRESS_DEN_LAST.moved.every((m) => Math.abs(T.heights[m.i] - m.now) < 0.002) ? EMPRESS_DEN_LAST.moved : [];
+  const { moved, gone: taken } = empressDenOn(T);
   const heights = moved.length ? Array.from(T.heights) : T.heights;
   for (const m of moved) heights[m.i] = mm(m.was);
   // (only their boxes are asked: no piece of the level, so no id of it)
-  const gone = EMPRESS_DEN_LAST.gone.map(({ box }): Solid => ({ id: -1, box, material: 'wood', tag: 'trunk' }));
+  const gone = taken.map(({ box }): Solid => ({ id: -1, box, material: 'wood', tag: 'trunk' }));
   const { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits } = empressGround(moved.length ? { ...ctx, terrain: { ...T, heights }, ground: { ...ctx.ground, solids: [...ctx.ground.solids, ...gone] } } : ctx, late);
   const rng = new Rng(ctx.seed * 7727 + 41);
   // (each with its own four numbers, 0 … 1)

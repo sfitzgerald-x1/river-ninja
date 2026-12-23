@@ -6,7 +6,7 @@ import type { Level, Solid } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
-import { EMPRESS_DEN as D, EMPRESS_DEN_LAST as LAST, EMPRESS_DEN_ON } from './empressDen';
+import { EMPRESS_DEN as D, EMPRESS_DEN_LAST as LAST, EMPRESS_DEN_ON, empressDenOn } from './empressDen';
 import { longForm } from './journey/mode';
 
 // (in the short form the players' seed, and two on which later ids once moved: 2, where the woods found room for more trees on the lowered ground, and 6,
@@ -96,7 +96,18 @@ describe("the den's clearing", () => {
     console.log(`DEN seed ${seed}: ${cells} vertices, down ≤ ${down.toFixed(1)}, up ≤ ${up.toFixed(1)}; steepest within 13 m, off the bank, ${steep.toFixed(1)}°; new places to stand over the cliff's foot: ${fresh}; ${gone.length} trees and rocks and ${LAST.cleared?.decor ?? 0} plants gone`);
     // THE EMPRESS's WOODS lay their thickets one by one, each by those before it: with the clearing on, those that keep off it are the same; and with it
     // off again, all of them are as if it had never been built (its record belongs to the last level built)
+    // (the record belongs to the ground it was cut into: any other, a copy too, has none; and a height moved since is an error, not a record dropped)
+    const ground = LAST.terrain!;
+    const { moved, gone: taken } = empressDenOn(ground);
+    expect([moved.length, taken.length], 'its record').toEqual([LAST.cells, LAST.cleared!.solids.length]);
+    expect(moved.length).toBeGreaterThan(200);
+    expect(empressDenOn({ ...ground }), 'another ground').toEqual({ moved: [], gone: [] });
+    const { i: at } = moved[moved.length - 1];
+    const y = ground.heights[at];
+    ground.heights[at] = y + 0.01;
+    try { expect(() => empressDenOn(ground)).toThrow(/has moved since/); } finally { ground.heights[at] = y; }
     const again = build(seed, false);
+    expect([LAST.terrain, empressDenOn(ground).moved.length], 'with it off again there is no record').toEqual([null, 0]);
     const thickets = (l: Level) => l.zones.filter((q) => q.tag === 'empress woods').map((q) => q.box);
     const offIt = (l: Level) => thickets(l).filter(({ min: p, max: q }) => Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > 22);
     expect(offIt(off).length, 'thickets off the clearing').toBeGreaterThan(10);
