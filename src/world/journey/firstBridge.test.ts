@@ -1,13 +1,12 @@
 // THE GAME's FIRST BRIDGE (./firstBridge.ts): it looks nicer, and nothing about playing changes. Seeds 1-3; 1-12 in the long form.
-//  a. only its own pieces are new; everything else is the level without it, ids and order too, but that the old side boards shed him;
-//  b. the shape: the way over it exactly as high as without it; the railings on the old boards, equally high, the boards' ends bare; the posts;
-//     no two faces in one plane;
+//  a. only its four lantern posts are new; everything else is the level without it, ids, order and flags too: deck and side boards are solid as they were;
+//  b. the way over it exactly as high as without it; the posts beside the boards' ends, 0.25 m further out, in nobody's way;
 //  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed; 1428 sprints onto it at every angle, none
-//     slowed; and jumps, double jumps and dashes at every place of the way, none stopped dead. The control of the last two: the 24 planks of the
-//     arch it once had, laid back on by `stepped`;
-//  d. along the railings: over them only by a jump, never stopped; nobody rests on a top or is held in a corner (with a control that holds him);
+//     slowed; and jumps, double jumps and dashes at every place of the way, straight and up to 20 degrees off, none stopped dead. The control of the last
+//     two: the 24 planks of an arch it once had, laid back on by `stepped`;
+//  d. along the side boards he gets on as on the old bridge, try by try; nobody rests on a post or is held beside one (with a control that holds him);
 //  e. dropped into the water beside it, he gets out;
-//  f. the real enemies near it cross as they did; and the two hidden blades fight a man on its deck as they did;
+//  f. the real enemies near it cross as they did; and the two hidden blades fight a man on its deck as they did: as often, with no longer a pause;
 //  g. what the enemies near it see of the way: every line that opens or closes is printed, and none may on the approach;
 //  h. the drawing finds every piece of it, in the built level and in the public page's, read from its file.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -111,7 +110,7 @@ for (const seed of SEEDS)
     let off: Level;
     let B: FirstBridge;
     let mine: Solid[];
-    /** its tops that shed him */
+    /** its tops, which shed him: the posts' */
     let caps: Solid[];
     let deck: Solid;
     let boards: Solid[];
@@ -144,34 +143,33 @@ for (const seed of SEEDS)
       home = { x: x0, y: top + 0.02, z: (south + north) / 2 };
     }, T);
 
-    it('a. only its own pieces are new; the two old boards shed him; every other record is the same', () => {
+    it('a. only its four posts are new; every other record is the same, the deck and the side boards too', () => {
       expect(FIRST_BRIDGE_OF.has(off)).toBe(false);
-      expect([B.rails.length, B.posts.length]).toEqual([8, 4]);
+      expect(B.posts.length).toBe(4);
       const d = levelDiff(off, on);
       expect(Object.keys(d), inShort(d).join(' | ')).toEqual(['solids']);
-      expect(d.solids).toEqual({ added: mine, removed: [], changed: boards.map((s) => [s.id, ['slideTop']]) });
-      expect(boards.map((s) => on.solids.find((q) => q.id === s.id)!.slideTop)).toEqual([true, true]);
+      expect(d.solids).toEqual({ added: mine, removed: [], changed: [] });
       expect(mine.map((s) => s.id)).toEqual(mine.map((_, i) => FIRST_BRIDGE.id - i));
       for (const s of mine) expect([s.group, s.leg, s.material]).toEqual([FIRST_BRIDGE.group, 1, 'wood']);
       for (const s of caps) expect([s.slideTop, s.climbable]).toEqual([true, false]);
-      expect(caps.length).toBe(B.rails.length + B.posts.length);
+      expect(caps.length).toBe(4);
       // (right behind its own group; the level's last solid stays the last)
       const behind = off.solids.map((s) => s.group).lastIndexOf(FIRST_BRIDGE.group) + 1;
       expect(on.solids.slice(behind, behind + mine.length)).toEqual(mine);
       expect(on.solids[on.solids.length - 1]).toEqual(off.solids[off.solids.length - 1]);
       const [a, b] = [STRETCH_OF.get(on)!.replaced ?? [], STRETCH_OF.get(off)!.replaced ?? []];
       const by = 'the first bridge';
-      expect(a.filter((q) => q.by === by)).toEqual([...boards.map((s) => ({ kind: 'solid', id: s.id, by })), ...mine.map((s) => ({ kind: 'solid', id: s.id, by, added: true }))]);
+      expect(a.filter((q) => q.by === by)).toEqual(mine.map((s) => ({ kind: 'solid', id: s.id, by, added: true })));
       expect(a.filter((q) => q.by !== by)).toEqual(b);
       // (the level's own checks say nothing they do not say without it, and see one bridge)
       const checks = (l: Level) => { const ph = new PhysicsWorld(l); return [...bridgeProblems(l, ph), ...ascentWaterRunProblems(l, ph), ...slideTopProblems(l)]; };
       const [now, was] = [checks(on), new Set(checks(off))];
       expect(now.filter((q) => !was.has(q))).toEqual([]);
       expect(bridgeDecks(on).filter((q) => q.group === FIRST_BRIDGE.group).map((q) => q.ids.length)).toEqual([1]);
-      console.log(`FIRST BRIDGE a seed ${seed}: ${B.rails.length} railings, ${B.posts.length} posts, ids ${B.ids[0]} … ${B.ids[B.ids.length - 1]}; ${off.solids.length} other solids as before; the checks: ${was.size} old remarks, no new one`);
+      console.log(`FIRST BRIDGE a seed ${seed}: ${B.posts.length} posts, ids ${B.ids[0]} … ${B.ids[B.ids.length - 1]}; ${off.solids.length} other solids as before; the checks: ${was.size} old remarks, no new one`);
     }, T);
 
-    it('b. the shape: the way exactly as high as without it, no shared plane, equally high railings on each board but at its two ends', () => {
+    it('b. the shape: the way exactly as high as without it, no shared plane, the posts beside the boards\' ends', () => {
       const bad: string[] = [];
       const [now, was] = [new PhysicsWorld(on), new PhysicsWorld(off)];
       let samples = 0;
@@ -187,23 +185,21 @@ for (const seed of SEEDS)
       const near = (a: number, b: number) => Math.abs(a - b) < E;
       boards.forEach((s, side) => {
         const b = s.box;
-        const n = B.rails.length / 2, rails = B.rails.slice(side * n, (side + 1) * n);
         const near3 = (u: number, v: number) => Math.abs(u - v) < 0.002;
-        rails.forEach((r, i) => {
-          if (!near(r.min.x, b.min.x) || !near(r.max.x, b.max.x) || !(i ? near(r.min.z, rails[i - 1].max.z) : near3(r.min.z, b.min.z + 4.27))) bad.push(`railing ${side}/${i} does not begin where it should`);
-          if (r.min.y > b.max.y + E || r.max.y < b.max.y + FIRST_BRIDGE.railLeast - E) bad.push(`railing ${side}/${i} does not cover the board's top`);
-          if (r.max.y < top + 0.9 - E) bad.push(`railing ${side}/${i} is only ${(r.max.y - top).toFixed(3)} m high`);
-          if (!near(r.max.y, rails[0].max.y)) bad.push(`railing ${side}/${i} is not as high as the first: ${r.max.y}, ${rails[0].max.y}`);
-        });
-        if (!near3(rails[rails.length - 1].max.z, b.max.z - 2.13)) bad.push(`railing ${side} ends at ${rails[rails.length - 1].max.z}`);
         const [p, q] = B.posts.slice(2 * side, 2 * side + 2);
-        if (!near(p.max.z, b.min.z) || !near(q.min.z, b.max.z)) bad.push(`the posts of side ${side} do not touch the board's ends`);
+        if (!near(p.max.z, b.min.z) || !near(q.min.z, b.max.z)) bad.push(`the posts of side ${side} do not stand at the board's ends`);
+        // (0.25 m further out than the board, so that he flies past them in a jump at an angle: row c; and nothing else stands there)
+        const away = Math.sign(b.min.x + b.max.x - 2 * x0);
+        for (const o of [p, q]) {
+          if (!near3(o.min.x, b.min.x + 0.25 * away) || !near3(o.max.x, b.max.x + 0.25 * away)) bad.push(`a post of side ${side} at x ${o.min.x} … ${o.max.x}, the board at ${b.min.x} … ${b.max.x}`);
+          for (const w of off.solids) if (w.group !== FIRST_BRIDGE.group && w.box.min.x < o.max.x && w.box.max.x > o.min.x && w.box.min.y < o.max.y && w.box.max.y > o.min.y && w.box.min.z < o.max.z && w.box.max.z > o.min.z) bad.push(`a post of side ${side} stands in ${w.tag ?? w.material} #${w.id}`);
+        }
         for (const o of [p, q]) for (const x of line(o.min.x, o.max.x, 0.1)) for (const z of line(o.min.z, o.max.z, 0.1)) if (o.min.y > now.terrainHeight(x, z) - 0.29) bad.push(`a post's foot shows at (${x.toFixed(2)}, ${z.toFixed(2)})`);
       });
       const round = on.solids.filter((s) => s.box.max.x > x0 - 10 && s.box.min.x < x0 + 10 && s.box.max.z > south - 5 && s.box.min.z < north + 5);
       const ids = new Set(B.ids);
       for (const q of coplanarFaces({ ...on, solids: round })) if (ids.has(q.a) || ids.has(q.b)) bad.push(`#${q.a} and #${q.b} share a plane, ${q.axis} ${q.at}`);
-      console.log(`FIRST BRIDGE b seed ${seed}: ${samples} samples of the way; the railings' tops ${B.rails.map((r) => r.max.y).join(', ')}`);
+      console.log(`FIRST BRIDGE b seed ${seed}: ${samples} samples of the way; the posts at x ${B.posts.map((o) => `${o.min.x} … ${o.max.x}`).join(', ')}`);
       expect(bad).toEqual([]);
     }, T);
 
@@ -228,7 +224,7 @@ for (const seed of SEEDS)
         const gait = GAITS[i % 3];
         const [start, end] = way > 0 ? [south - 3, north] : [north + 3, south];
         const x = x0 - 1.6 + 3.2 * spread(i);
-        // (every fifth straight; the others up to 15° off, turned back before the railing: along it is row d)
+        // (every fifth straight; the others up to 15° off, turned back before the side board: along it is row d)
         let turn = i % 5 ? (spread(i, 0.381966) * 30 - 15) * DEG : 0;
         const base = way > 0 ? 0 : Math.PI;
         const name = `${gait} ${way > 0 ? 'north' : 'south'} from x ${x.toFixed(2)}, ${(turn / DEG).toFixed(0)}°`;
@@ -351,55 +347,56 @@ for (const seed of SEEDS)
       console.log(`FIRST BRIDGE c seed ${seed}: stopped dead in a jump: ${now.text}`);
       expect(now.bad).toEqual([]);
       expect(now.void_, 'tries that test nothing').toEqual([]);
-      if (seed !== SEEDS[0]) return;
-      const was = stopped(off, ANGLES);
-      console.log(`FIRST BRIDGE c the same on the old bridge: ${was.text}`);
+      const was = stopped(off, seed === SEEDS[0] ? ANGLES : [0]);
+      console.log(`FIRST BRIDGE c seed ${seed}: the same on the old bridge${seed === SEEDS[0] ? '' : ', straight on'}: ${was.text}`);
       expect(was.bad, 'on the old bridge').toEqual([]);
       expect(was.void_, 'on the old bridge, tries that test nothing').toEqual([]);
+      if (seed !== SEEDS[0]) return;
       const old = stopped(stepped(on, 1), [0]);
       console.log(`FIRST BRIDGE c the control, the old arch, straight on: ${old.text}`);
       expect(old.bad.length).toBeGreaterThan(20);
     }, T);
 
-    it('d. along and into the railings: he slides on; over them only by a jump', () => {
-      const w = walker(on, home);
-      const bad: string[] = [];
+    it('d. along and into the side boards he gets on as on the old bridge, try by try', () => {
       const [r0, r1] = [boards[0].box.min.z, boards[0].box.max.z];
-      let [slid, halt, jumps, over] = [0, 0, 0, 0];
-      for (const side of [1, -1]) for (const jump of [false, true]) for (let i = 0; i < (jump ? 20 : 40); i++) {
-        const way = i % 4 < 2 ? 1 : -1;
-        const gait = i % 2 ? 'sprint' : 'run';
-        const deg = 5 + (35 * i) / (jump ? 19 : 39);
-        const yaw = (way > 0 ? 0 : Math.PI) + way * side * deg * DEG;
-        const q = { x: x0 + side * (hw - 0.4 - 0.8 * spread(i)), y: 0, z: way > 0 ? r0 + 0.5 : r1 - 0.5 };
-        const name = `${jump ? 'jump, ' : ''}${gait} ${way > 0 ? 'north' : 'south'} at ${deg.toFixed(0)}° into the ${side > 0 ? '+x' : '-x'} railing`;
-        if (!w.put({ ...q, y: w.sim.physics.groundHeight(q.x, q.z, top + 0.8).y + 0.01 })) { bad.push(`${name}: no clear start`); continue; }
-        const back = w.returns();
-        const beyond = () => (w.p.pos.x - x0) * side > hw + 0.05;
-        if (jump) {
-          jumps++;
-          for (let k = 0; k < 90; k++) w.step(k < 14 ? keys(gait, yaw, k * FIXED_DT) : hopping(keys(gait, yaw, k * FIXED_DT), k - 14, 90));
-          if (beyond()) over++;
-          for (let k = 0; k < 240 && !w.stands() && !w.swims(); k++) w.step();
-          if (!w.stands() && !w.swims()) bad.push(`${name}: not on the ground after 4 s: ${at(w.p.pos)} ${w.p.body.mode}`);
-        } else {
-          let still = 0, worst = 0, through = false, crossed = '';
-          for (let k = 0; k < 360 && !through && !crossed; k++) {
-            w.step(keys(gait, yaw, k * FIXED_DT));
+      const tries = (l: Level) => {
+        const w = walker(l, home);
+        const got: { name: string; how: string; halt: number; back: boolean }[] = [];
+        for (const side of [1, -1]) for (const jump of [false, true]) for (let i = 0; i < (jump ? 20 : 40); i++) {
+          const way = i % 4 < 2 ? 1 : -1;
+          const gait = i % 2 ? 'sprint' : 'run';
+          const deg = 5 + (35 * i) / (jump ? 19 : 39);
+          const yaw = (way > 0 ? 0 : Math.PI) + way * side * deg * DEG;
+          const q = { x: x0 + side * (hw - 0.4 - 0.8 * spread(i)), y: 0, z: way > 0 ? r0 + 0.5 : r1 - 0.5 };
+          const name = `${jump ? 'jump, ' : ''}${gait} ${way > 0 ? 'north' : 'south'} at ${deg.toFixed(0)}° into the ${side > 0 ? '+x' : '-x'} board`;
+          if (!w.put({ ...q, y: w.sim.physics.groundHeight(q.x, q.z, top + 0.8).y + 0.01 })) { got.push({ name, how: 'no clear start', halt: 0, back: false }); continue; }
+          const back = w.returns();
+          const beyond = () => (w.p.pos.x - x0) * side > hw + 0.05;
+          let how = 'held', still = 0, halt = 0;
+          for (let k = 0; k < 360 && how === 'held'; k++) {
+            w.step(jump && k >= 14 && k < 90 ? hopping(keys(gait, yaw, k * FIXED_DT), k - 14, 90) : keys(gait, yaw, k * FIXED_DT));
             still = w.speed() < 0.2 ? still + 1 : 0;
-            worst = Math.max(worst, still);
-            if (beyond()) crossed = at(w.p.pos);
-            through = way > 0 ? w.p.pos.z > north : w.p.pos.z < south;
+            halt = Math.max(halt, still);
+            if (beyond()) how = 'over the side';
+            else if (way > 0 ? w.p.pos.z > north : w.p.pos.z < south) how = 'along it';
           }
-          halt = Math.max(halt, worst);
-          if (crossed) bad.push(`${name}: over the side without a jump at ${crossed}`);
-          else if (!through) bad.push(`${name}: not along it in 6 s: ${at(w.p.pos)}`);
-          else if (worst > 30) bad.push(`${name}: stopped for ${worst} ticks`);
-          else slid++;
+          for (let k = 0; k < 240 && !w.stands() && !w.swims(); k++) w.step();
+          if (!w.stands() && !w.swims()) how = 'held';
+          got.push({ name, how, halt, back: w.returns() > back });
         }
-        if (w.returns() > back) bad.push(`${name}: the game put him back`);
-      }
-      console.log(`FIRST BRIDGE d seed ${seed}: ${slid} of 80 slide along the railings, stopped for at most ${halt} ticks; of ${jumps} jumps at them ${over} go over`);
+        return got;
+      };
+      const [now, was] = [tries(on), tries(off)];
+      const bad = now.flatMap((a, i) => {
+        const b = was[i];
+        return [
+          a.how !== b.how && ['held', 'no clear start'].includes(a.how) && `${a.how}, ${b.how} on the old bridge`,
+          a.halt > b.halt + 5 && `stopped for ${a.halt} ticks, ${b.halt} on the old bridge`,
+          a.back && !b.back && 'the game put him back',
+        ].filter(Boolean).map((why) => `${a.name}: ${why}`);
+      });
+      const say = (r: typeof now) => ['along it', 'over the side', 'held', 'no clear start'].map((how) => `${r.filter((q) => q.how === how).length} ${how}`).join(', ');
+      console.log(`FIRST BRIDGE d seed ${seed}: into the side boards: ${say(now)}; on the old bridge: ${say(was)}`);
       expect(bad).toEqual([]);
     }, T);
 
@@ -431,21 +428,14 @@ for (const seed of SEEDS)
       return w.stands() || w.swims() ? '' : `not standing 2 s after he let go: ${at(w.p.pos)} ${w.p.body.mode}`;
     };
 
-    it('d. nobody rests on a railing, a post or an old board, and nobody is held in a corner', () => {
+    it('d. nobody rests on a lantern post, and nobody is held between a post and a side board', () => {
       const w = walker(on, home);
       const ph = w.sim.physics;
       const bad: string[] = [];
       let [tries, blocked] = [0, 0];
-      const spots: { x: number; z: number }[] = [];
-      // (the old boards too: they shed him, and their ends stand bare)
       const tops = [...caps, ...boards];
-      for (const s of tops) {
-        const { min, max } = s.box;
-        const x = (min.x + max.x) / 2;
-        // (every 0.25 m; and right at each railing's two ends, where a higher neighbour would make a corner)
-        const corners = s.tag === FIRST_BRIDGE.railTag ? [min.z + R + 0.01, max.z - R - 0.01] : [];
-        for (const z of [...line(min.z + 0.01, max.z - 0.01, 0.25), ...corners]) spots.push({ x, z });
-      }
+      // (over each post and round it, every 0.2 m, 0.4 m out from it on each side: the gap to the board's end is in there)
+      const spots = caps.flatMap(({ box: { min, max } }) => line(min.x - 0.4, max.x + 0.4, 0.2).flatMap((x) => line(min.z - 0.4, max.z + 0.4, 0.2).map((z) => ({ x, z }))));
       for (const { x, z } of spots) {
         // (the highest top under his whole body carries him)
         const y = Math.max(...tops.filter((s) => s.box.max.x > x - R && s.box.min.x < x + R && s.box.max.z > z - R && s.box.min.z < z + R).map((s) => s.box.max.y));
@@ -460,8 +450,8 @@ for (const seed of SEEDS)
         }
       }
       if (blocked) bad.push(`${blocked} of ${2 * spots.length} places over a top are not free: not tested`);
-      // THE CONTROL: a pit 0.8 m wide, closed on all sides, on the middle of a railing. Every try in it must be a fault
-      const b = B.rails[1];
+      // THE CONTROL: a pit 0.8 m wide, closed on all sides, round a post's top. Every try in it must be a fault
+      const b = B.posts[1];
       const c = { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 };
       const wall = (k: number, ax: number, az: number, bx: number, bz: number): Solid => ({ id: 9_900_000 + k, material: 'stone', climbable: false, box: box3(c.x + ax, c.y - 1.2, c.z + az, c.x + bx, c.y + 9, c.z + bz) });
       const pit = [wall(0, -0.8, -0.8, -0.4, 0.8), wall(1, 0.4, -0.8, 0.8, 0.8), wall(2, -0.4, -0.8, 0.4, -0.4), wall(3, -0.4, 0.4, 0.4, 0.8)];
@@ -573,12 +563,13 @@ for (const seed of SEEDS)
       expect(bad).toEqual([]);
     }, T);
 
-    it('f. the two hidden blades fight a man on its deck as before: 2300 and 2301 together', () => {
+    // (seeds 1 to 3 only, in the long form too: 60 fights a seed, and the ground here is the same on all)
+    (seed <= 3 ? it : it.skip)('f. the two hidden blades fight a man on its deck as before: 2300 and 2301 together, as often and with no longer a pause', () => {
       const IDS = [2300, 2301];
-      const RUNS = 10, SECONDS = 25;
-      /** their warnings, their hits on him, and the share of the ticks in which either is on a climb */
+      const RUNS = 30, SECONDS = 25;
+      /** their warnings, their hits on him, and s: the first warning on average, and the longest time without one (from the start and to the end too) */
       const fight = (level: Level) => {
-        let [warnings, hits, climbing, ticks] = [0, 0, 0, 0];
+        let [warnings, hits, first, pause] = [0, 0, 0, 0];
         for (let i = 0; i < RUNS; i++) {
           // (not lying in wait, as above)
           const both = level.spawns.enemies.filter((e) => IDS.includes(e.id)).map(({ ambush: _hidden, ...post }): EnemySpawn => post);
@@ -588,29 +579,37 @@ for (const seed of SEEDS)
           components.spawnEnemies(sim, l);
           const foes = sim.actors.filter(isEnemyActor).filter((a) => IDS.includes(a.id));
           expect(foes.map((a) => a.id).sort()).toEqual(IDS);
-          sim.events.on('enemyTelegraph', (e) => { if (IDS.includes(e.enemyId)) warnings++; });
+          let last = 0, seen = 0;
+          sim.events.on('enemyTelegraph', (e) => {
+            if (!IDS.includes(e.enemyId)) return;
+            warnings++;
+            if (!seen++) first += sim.time / RUNS;
+            pause = Math.max(pause, sim.time - last);
+            last = sim.time;
+          });
           sim.events.on('hit', (e) => { if (IDS.includes(e.attackerId) && e.targetId === player.id) hits++; });
           // (up to 1 m from the deck's middle, along and across)
           const [x, z] = [x0 + 2 * spread(i, 0.754878) - 1, home.z + 2 * spread(i, 0.56984) - 1];
-          const post = { x, y: sim.physics.groundHeight(x, z, top + 0.5).y + 0.01, z };
+          const post = { x, y: sim.physics.groundHeight(x, z, top + 0.5).y + 0.001, z };
           for (let k = 0; k < SECONDS / FIXED_DT; k++) {
-            Object.assign(player.pos, post);
-            Object.assign(player.vel, { x: 0, y: 0, z: 0 });
+            // (he really stands: held 1 cm over the deck on every tick he was in the air for the game, which kept putting him back)
+            Object.assign(player.pos, { x, z }, k === 0 || Math.abs(player.pos.y - post.y) > 0.3 ? { y: post.y } : {});
+            Object.assign(player.vel, { x: 0, z: 0 });
             // (full health, but NOT the row above's `invuln`: with it no blow would land, and there would be no hit to count)
             player.health.hp = player.health.max;
             if (k % 60 === 1) for (const foe of foes) foe.notice(sim.context(emptyInput(), FIXED_DT), { ...post }, 'boss');
             sim.step(emptyInput(), FIXED_DT);
-            ticks++;
-            if (foes.some((a) => (a as unknown as { debug(): { role: string } }).debug().role === 'climb')) climbing++;
           }
+          pause = Math.max(pause, sim.time - last);
         }
-        return { warnings, hits, climb: climbing / ticks };
+        return { warnings, hits, first, pause };
       };
       const [now, was] = [fight(on), fight(off)];
-      const say = (r: typeof now) => `${r.warnings} warnings, ${r.hits} hits, on a climb in ${(100 * r.climb).toFixed(1)} % of the ticks`;
+      const say = (r: typeof now) => `${r.warnings} warnings, ${r.hits} hits, the first warning after ${r.first.toFixed(1)} s, the longest pause ${r.pause.toFixed(1)} s`;
       console.log(`FIRST BRIDGE f seed ${seed}: the two blades against a man on the deck, ${RUNS} times ${SECONDS} s: ${say(now)}; on the old bridge: ${say(was)}`);
-      expect(was.warnings, 'on the old bridge they do not fight either, so the row tests nothing').toBeGreaterThan(0);
-      expect(now.warnings).toBeGreaterThanOrEqual(0.75 * was.warnings);
+      expect(was.warnings, 'on the old bridge they do not fight either, so the row tests nothing').toBeGreaterThan(RUNS);
+      expect(now.warnings).toBeGreaterThanOrEqual(0.9 * was.warnings);
+      expect(now.pause).toBeLessThanOrEqual(was.pause + 2);
     }, T);
 
     it('h. the drawing finds all of it in the public page\'s level too, which is read from a file; without it the old bridge keeps its old look', () => {
@@ -622,8 +621,7 @@ for (const seed of SEEDS)
       expect(firstBridge(off.solids)).toBeUndefined();
     }, T);
 
-    // (the last 1.5 m: allowed for the arch, at whose foot a crouching man was hidden. The deck is flat again; what still uses it is printed)
-    it('g. what the enemies near it see of the way: on the approach nobody sees more, and less only crouching in the last 1.5 m; those on the bridge are printed', () => {
+    it('g. what the enemies near it see of the way: on the approach exactly as much as before; what changes on the bridge is printed', () => {
       const [now, was] = [new PhysicsWorld(on), new PhysicsWorld(off)];
       const approach: string[] = [];
       const bridge: string[] = [];
@@ -641,8 +639,7 @@ for (const seed of SEEDS)
             if (a === b) continue;
             if (a) opened++;
             else closed++;
-            const foot = !a && name === 'crouching' && Math.min(Math.abs(z - south), Math.abs(z - north)) <= 1.5;
-            (onIt || foot ? bridge : approach).push(`#${e.id} ${a ? 'now sees' : 'no longer sees'} him ${name} at (${x.toFixed(1)}, ${z.toFixed(1)})`);
+            (onIt ? bridge : approach).push(`#${e.id} ${a ? 'now sees' : 'no longer sees'} him ${name} at (${x.toFixed(1)}, ${z.toFixed(1)})`);
           }
         }
       }
