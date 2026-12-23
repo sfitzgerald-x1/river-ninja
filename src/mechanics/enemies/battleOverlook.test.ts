@@ -161,9 +161,9 @@ describe('named, not refused: nothing holds him', () => {
     expect(battleWarnings(level('bandit', at(0, 0, -FOLLOWS - 5)))).toEqual([]);
     expect(battleWarnings(level('bandit', at(0, 0, -35), { guardBox: box3(-2, 0, -37, 2, 4, -33) }))).toEqual([]);
     expect(battleWarnings(level('bandit', at(0, 0, -20), {}, WALL))).toHaveLength(1);
-    expect(battleWarnings(level('archer', at(0, 0, -20), { watch: [at(0, 0, 0)] }, WALL))).toEqual([]);
-    // (she sees 44 m, and moves a little when alarmed: named to 5 m beyond her reach)
-    expect(battleWarnings(level('archer', at(0, 0, -47), {}, WALL))).toHaveLength(1);
+    // (archer is now in BATTLE_READY and keeps to the edge, so she is never warned about)
+    expect(battleWarnings(level('archer', at(0, 0, -20), {}, WALL))).toEqual([]);
+    expect(battleWarnings(level('archer', at(0, 0, -47), {}, WALL))).toEqual([]);
     expect(battleWarnings(level('bandit', at(0, 0, -47), {}, WALL))).toEqual([]);
   });
   it('a boss whose post has a clear line to the ground: his fight would put the battle to sleep; never refused', () => {
