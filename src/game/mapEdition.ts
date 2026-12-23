@@ -58,6 +58,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   },
   {
     edition: 6,
+    news: 'The glade beneath the great red maple beside the Empress’s castle is open, guarded by three keepers round a heart well.',
+    // the den's three keepers (271) and the two trail scouts (272, 273)
+    changed: { groups: [271, 272, 273] },
+  },
+  {
+    edition: 7,
     news: 'A barred gate closes the top of the autumn woods, and two keepers hold it — a blue knight by the gates and a ronin across the river.',
     // the two gatekeepers (239, 240) and the two ninjas who moved out of their clearings (2100 in 230, 2108 in 234)
     changed: { groups: [230, 234, 239, 240] },
