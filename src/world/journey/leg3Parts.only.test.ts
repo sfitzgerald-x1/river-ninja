@@ -53,6 +53,7 @@ function make(seed: number, state: State): Level {
 const OWN = {
   fork: (l: Level) => lateOwn(l, (s) => s.checks.stones.some((q) => q.name === "the fork's stones")),
   tops: (l: Level) => lateOwn(l, (s) => s.solids.some((q) => q.tag === GATE_TOPS.piece.tag)),
+  bank: (l: Level) => lateOwn(l, (s) => s.zones.some((q) => q.tag === 'far-bank')),
 };
 const FORK_PATHS = ['fork-footbridge', 'gates-fork-left', 'gates-fork-link', 'gates-fork-paving', 'gates-fork-top'];
 const pathIds = (l: Level, mine: (id: string) => boolean) => (l.paths ?? []).map((p) => p.id).filter(mine).sort();
@@ -179,10 +180,10 @@ function controls(on: Level, kept: Level, from: From, left: (l: Level) => string
 }
 
 /** A PART THAT IS BUILT LAST OF ALL, over the same level: `off` less what its clears take is `on` less its own */
-function onlyAdds(on: Level, off: Level, own: LateOwn, paths: readonly string[], find?: number) {
+function onlyAdds(on: Level, off: Level, own: LateOwn, paths: readonly string[], find?: number, sooner?: Partial<From>) {
   const mine = (id: string) => paths.includes(id);
-  // (it has no zones of its own: every zone keeps its id)
-  const from: From = { solids: own.solids[0], decor: own.decor[0], zones: Infinity };
+  // (it has no zones of its own: every zone keeps its id, unless something before it changes too: `sooner`)
+  const from: From = { solids: own.solids[0], decor: own.decor[0], zones: Infinity, ...sooner };
   const taken = takes(own.structure.clear, off);
   const was = bare(off, { parts: [], paths: () => false, clears: own.structure.clear });
   // (its own hidden find goes too; a level without any has no such list)
@@ -227,7 +228,14 @@ for (const seed of [1, 2, 3])
     it('THE FORK: its own pieces and five paths; it takes what its clears take, and nothing else differs', T, () => {
       const [off, on] = [level('bank'), level('fork')];
       const own = OWN.fork(on);
-      const c = onlyAdds(on, off, own, FORK_PATHS);
+      // (the far bank asks the fork's switch how to lay its reeds and its thick growth, farBank.ts: these two, by name, go out of both levels. With the
+      // fork off they are main's: palaceOff.test.ts)
+      const bank = { off: OWN.bank(off), on: OWN.bank(on) };
+      const laid = (l: Level, b: LateOwn): Level => ({ ...l, zones: l.zones.filter((q) => !within(q, b.zones)), decor: l.decor.filter((d) => !(d.kind === 'reeds' && within(d, b.decor))) });
+      const reeds = (l: Level, b: LateOwn) => l.decor.filter((d) => d.kind === 'reeds' && within(d, b.decor)).map((d) => d.id);
+      const plain = onlyAdds(laid(on, bank.on), laid(off, bank.off), own, FORK_PATHS, undefined, { decor: Math.min(...reeds(off, bank.off), ...reeds(on, bank.on)), zones: bank.off.zones[0] });
+      const c = { ...plain, left: (l: Level) => [...twice(l), ...plain.left(laid(l, bank.on))], kept: (l: Level) => plain.kept(laid(l, bank.on)) };
+      expect(same(bank.off.structure.zones, bank.on.structure.zones), 'the bank is laid out in two ways').toBe(false);
       const stones = forkStones(own);
       console.log(`ONLY fork seed ${seed}: added ${tally(names(pieces(on, own)))} (stones: ${stones.left.built.length} on the left path, ${stones.link.built.length} on the link), paths ${c.paths.join(' ')}; taken away ${tally(names(c.taken))}; else ${c.left(on).join(' | ') || 'no difference'}`);
       expect(c.left(on)).toEqual([]);

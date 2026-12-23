@@ -25,6 +25,7 @@ import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
+import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
@@ -38,11 +39,13 @@ const MAIN = {
   ascent: ['49524b1b601ec4fd ecee2ab21b36cd6e', '35202f9102b4d7db 053f6c01813a5a95', '6a3e3fe3985840ef 16a81a29f5285cfb'],
   journey: ['d69d1b79b4b77215 3dcb3b3f11f71bd1', '0815b7116272b00a 5444fc088d215171', 'ca8e9613785b11fb 4f2cbefad4348b68'],
 };
+/** main's own level with the far bank and without anything later, on 7ab9e5bd, the last main without leg 3's fork: what `GATES_FORK_ON` off gives back */
+const BANK = ['5cbc66464d71e26f a516afe8c440884c', '6e556bfdc9d36082 e6695343ffa7dc80', 'e08b143519e4e8db 910f9500db843b92'];
 const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90afa30e337f', 'b7701ac456dbaa5f 69096c6ea5f48a7b'];
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it)
+// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it; its own row is below)
 const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, GATE_TOPS_ON, KING_ROCK_ON, KNIGHT_POSTS_ON, LESSON_GONE, POND_CROSSING_ON };
 
 const f = (v: number) => v.toFixed(5);
@@ -100,6 +103,17 @@ describe('with every palace switch off, nothing of the palace is left', () => {
       expect(await both(l)).toBe(STRETCHED[seed - 1]);
     });
   }
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: the far bank on, the fork in the thousand gates off — the journey is main's from before the fork, every field`, T, async () => {
+      set(true, false, false);
+      GATES_FORK_ON.on = false;
+      FAR_BANK_ON.on = true;
+      try {
+        expect(await both(buildJourney(seed))).toBe(BANK[seed - 1]);
+      } finally {
+        GATES_FORK_ON.on = true;
+      }
+    });
   it('seed 1: the switches are read at build time — off and on again in one process gives the palace back unchanged', T, async () => {
     set(true, true);
     const first = await both(buildJourney(1));

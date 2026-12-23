@@ -6,8 +6,9 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { gateBridge } from '../../render/world/forms';
-import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
+import { CLOSURE_OPTS } from '../ascent/closure';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { reachFrom } from '../ascent/reachPins.testkit';
 import { farBankTrail } from './farBank';
 import { GATES_FORK, GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { GATE_TOPS_ON } from './gateTops';
@@ -277,8 +278,8 @@ describe('the fork in the thousand gates', () => {
     const f = on.forts.find((q) => q.id === 2)!;
     const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
     const cells = (L: Level) => {
-      const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
-      const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+      // (from outside only: never from her exit behind the seal, and red if it begins nowhere — reachPins.testkit.ts, `reachFrom`)
+      const cl = reachFrom(L, dom, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
       return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
     };
     const was = { ...CLOSURE_OPTS };
