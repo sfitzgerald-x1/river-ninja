@@ -2119,13 +2119,20 @@ export class BanditKing implements BossActor {
   }
   /**
    * His clearance box with feet at `feetY`: the SAME head height as bounds() (feet + KING_H); only the floor is lifted
-   * by a small tolerance, so the ground he stands on never counts (K8b.7).
+   * by a small tolerance, so the ground he stands on never counts (K8b.7). Pass `out` to have it filled and returned
+   * instead of a new box (allocation-free: the flight checks one every half step).
    */
-  private clearanceBox(x: number, feetY: number, z: number): Box3 {
+  private clearanceBox(x: number, feetY: number, z: number, out: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }): Box3 {
     // at the height that will be PUBLISHED: the support plus the physics' ground skin (core EPS, 1 mm) the grounding
     // step adds — so an exact fit is a wall, never a 1 mm overlap (K8b.8)
-    const b = bodyBox({ pos: { x, y: feetY + GROUND_SKIN, z }, radius: KING_R, height: KING_H });
-    return { min: { x: b.min.x, y: b.min.y + 0.02, z: b.min.z }, max: { ...b.max } };
+    const y = feetY + GROUND_SKIN;
+    out.min.x = x - KING_R;
+    out.min.y = y + 0.02;
+    out.min.z = z - KING_R;
+    out.max.x = x + KING_R;
+    out.max.y = y + KING_H;
+    out.max.z = z + KING_R;
+    return out;
   }
   /** Where the obstacle that stopped him is: its nearest point at his chest / head height (or the riser's top edge). */
   private noteWallPoint(ctx: SimContext, at: Vec3, f: Vec3, box: Box3 | null, riseY: number): void {
@@ -2592,19 +2599,29 @@ export class BanditKing implements BossActor {
   private tooDeep(ctx: SimContext, spot: Vec3): boolean {
     return !KING_TEST.legacyCamp && this.waterDepth(ctx, spot.x, spot.z, spot.y) > K.pursuit.wadeDepth;
   }
-  private arcPoint(a: Vec3, b: Vec3, f: number): Vec3 {
+  private arcPoint(a: Vec3, b: Vec3, f: number, out: Vec3 = { x: 0, y: 0, z: 0 }): Vec3 {
     const top = Math.max(a.y, b.y) + KING_AI.leapApex;
     // a parabola through a (f 0), b (f 1) with its apex at `top`
     const y = (1 - f) * (1 - f) * a.y + 2 * f * (1 - f) * (2 * top - (a.y + b.y) / 2) + f * f * b.y;
-    return { x: a.x + (b.x - a.x) * f, y, z: a.z + (b.z - a.z) * f };
+    out.x = a.x + (b.x - a.x) * f;
+    out.y = y;
+    out.z = a.z + (b.z - a.z) * f;
+    return out;
+  }
+  /** Scratch of arcFree: isFree reads the box at once and keeps no reference. */
+  private readonly arcAt: Vec3 = { x: 0, y: 0, z: 0 };
+  private readonly arcBox: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+  /** Is his whole body clear of solids at `f` of the arc a → b? THE one test of a leap's path, at take-off (arcClear) and
+   *  in flight (runLeap), at the same points of the arc while every step is as long as the take-off's: what the first let
+   *  pass then stops him in the second only if it moved. No allocation. */
+  private arcFree(ctx: SimContext, a: Vec3, b: Vec3, f: number): boolean {
+    const p = this.arcPoint(a, b, f, this.arcAt);
+    return ctx.physics.isFree(this.clearanceBox(p.x, p.y, p.z, this.arcBox));
   }
   private arcClear(ctx: SimContext, a: Vec3, b: Vec3): boolean {
-    // every frame of the flight (the body follows arcPoint exactly), with its full footprint
+    // every frame of the flight (the body follows arcPoint exactly) and halfway between them, with its full footprint
     const n = Math.ceil(KING_AI.leapFlight / ctx.dt) * 2;
-    for (let k = 1; k <= n; k++) {
-      const p = this.arcPoint(a, b, k / n);
-      if (!ctx.physics.isFree(this.clearanceBox(p.x, p.y, p.z))) return false;
-    }
+    for (let k = 1; k <= n; k++) if (!this.arcFree(ctx, a, b, k / n)) return false;
     if (hazardFor(ctx.physics, b, KING_R, KING_H)) return false;
     return true;
   }
@@ -2670,16 +2687,24 @@ export class BanditKing implements BossActor {
     const a = this.leapFrom!;
     const b = this.leapTo!;
     const f = clamp(this.stateTime / this.stateLen, 0, 1);
-    const prev = { ...this.pos };
-    this.pos = this.arcPoint(a, b, f);
-    this.vel = { x: (this.pos.x - prev.x) / ctx.dt, y: (this.pos.y - prev.y) / ctx.dt, z: (this.pos.z - prev.z) / ctx.dt };
-    if (f < 1 - 1e-9) return;
-    this.pos = { ...b };
+    const landing = f >= 1 - 1e-9;
+    // the way was clear at take-off, but a gate leaf or a bar may have moved into it since: the next place, and halfway to
+    // it, are asked again before he is put there. Blocked, he stays where the last step left him
+    const f0 = clamp((this.stateTime - ctx.dt) / this.stateLen, 0, 1);
+    const blocked = !this.arcFree(ctx, a, b, (f0 + f) / 2) || !this.arcFree(ctx, a, b, landing ? 1 : f);
+    if (!blocked) {
+      const prev = { ...this.pos };
+      this.pos = this.arcPoint(a, b, f);
+      this.vel = { x: (this.pos.x - prev.x) / ctx.dt, y: (this.pos.y - prev.y) / ctx.dt, z: (this.pos.z - prev.z) / ctx.dt };
+      if (!landing) return;
+      this.pos = { ...b };
+    }
     this.vel = { x: 0, y: 0, z: 0 };
     // (#470 gate B) the landing is on a slideTop cap (one moved under it after take-off): HANDED OFF — not grounded, no
     // `land`, no chop (its tell settles as called off, no strike), no ring; he falls from here and his NOTREE shed (the
-    // shared exit, home if boxed in) takes him; a hop goes on home, a chop to its recover
-    if (arriveOnCap(ctx.physics, b.x, b.y, b.z, KING_R, KING_H)) {
+    // shared exit, home if boxed in) takes him; a hop goes on home, a chop to its recover.
+    // BLOCKED in flight (or the landing itself filled): the same hand-over, from the last free place of the arc
+    if (blocked || arriveOnCap(ctx.physics, b.x, b.y, b.z, KING_R, KING_H)) {
       this.grounded = false;
       this.cancelChopTell();
       this.leapFrom = this.leapTo = null;
