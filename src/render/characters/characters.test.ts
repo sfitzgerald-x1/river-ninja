@@ -99,6 +99,72 @@ describe('Red star evasion', () => {
     }
   });
 
+  it.each([23, 28, 30, 37, 44])('brakes a full chase on the incoming shoe after %i running ticks', (ticks) => {
+    const rig = new Rig(library, 'ninja');
+    const v: CharacterView = { ...hero(), kind: 'ninja', awareness: 'alert', anim: 'run' };
+    const point = (joint: T.Object3D) => new T.Vector3().setFromMatrixPosition(joint.matrixWorld).add(v.pos);
+    for (let i = 0; i < ticks; i++) {
+      v.vel.z = Math.min(7.5, (7 + i) * 40 * FIXED_DT);
+      v.animTime = i * FIXED_DT;
+      v.pos.z += v.vel.z * FIXED_DT;
+      rig.pose(v, FIXED_DT);
+    }
+    const { footL, footR, hood, sword } = rig.parts;
+    const l = point(footL), r = point(footR);
+    const support = (Math.min(l.y, r.y) < 0.06 ? l.y < r.y : l.z > r.z) ? footL : footR;
+    const last = point(support);
+    v.pos.z += v.vel.z * FIXED_DT;
+    v.vel.z = 0;
+    v.anim = 'recoil';
+    let plant = 0, head = 0;
+    for (let i = 0; i < 21; i++) {
+      v.animTime = i * FIXED_DT;
+      v.animProgress = i / 21;
+      // The next star restarts the wrist flick while the support is lifted.
+      v.starEvade = { n: i < 12 ? 1 : 2, kind: 'parry', fromYaw: 0, t: i < 12 ? v.animProgress : (i - 12) / 9 };
+      rig.pose(v, FIXED_DT);
+      const shoe = point(support);
+      if (i === 0) {
+        plant = shoe.z;
+        head = point(hood).z;
+        if (last.y < 0.035) expect(plant).toBeCloseTo(last.z, 3);
+        expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld).x).toBeGreaterThan(0.04);
+      }
+      if (i <= 6) {
+        expect(shoe.z).toBeCloseTo(plant, 3);
+        expect(head - point(hood).z).toBeLessThan(0.1);
+      }
+      if (i < 11) expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld).y).toBeLessThan(1.35);
+      if (i === 6) expect(shoe.y).toBeLessThan(0.035);
+      if (i === 12) expect(shoe.y).toBeGreaterThan(0.08);
+      if (i >= 18) {
+        expect(point(footL).y).toBeLessThan(0.035);
+        expect(point(footR).y).toBeLessThan(0.035);
+      }
+    }
+    rig.dispose();
+  });
+
+  it('leaves standing catches alone and drops the braking plant on a hit', () => {
+    const rig = new Rig(library, 'ninja');
+    const v: CharacterView = { ...hero(), kind: 'ninja', awareness: 'alert' };
+    for (const run of [false, true]) {
+      v.anim = run ? 'run' : 'idle';
+      v.vel.z = run ? 7.5 : 0;
+      rig.pose(v, FIXED_DT);
+      v.anim = 'recoil';
+      v.vel.z = 0;
+      v.starEvade = { n: 1, kind: 'parry', fromYaw: 0, t: 0 };
+      rig.pose(v, FIXED_DT);
+      expect(!!rig['braceFoot']).toBe(run);
+      v.anim = 'hurt';
+      v.starEvade = undefined;
+      rig.pose(v, FIXED_DT);
+      expect(rig['braceFoot']).toBeUndefined();
+    }
+    rig.dispose();
+  });
+
   it('holds both shoe plants as the roll turns back to face the thrower', () => {
     const rig = new Rig(library, 'ninja');
     const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'dodge' };
