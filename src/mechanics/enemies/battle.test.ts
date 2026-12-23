@@ -433,8 +433,15 @@ describe('one fight on one ground', () => {
       stand(w, 5, 1.5, () => void won.push(...b.step(w.ctx()).won));
       deliverHit(w.ctx(), old, makeHit(w.player, old, { kind: 'swipe', damage: 999, knockback: 0 }));
       b.restart(78);
-      const fresh = world(sp, at(0, 0, 5), level()).ninjas[0];
-      for (let i = 0; i < 5; i++) won.push(...b.step({ ...w.ctx(), actors: [w.player, ...(order ? [fresh, old] : [old, fresh])] } as never).won);
+      // (the fresh one is after him: only a battle that has begun can be won at all. Sol on 87f138a7: unaware, he let this row pass without its guard)
+      const other = world(sp, at(0, 0, 5), level()), fresh = other.ninjas[0];
+      other.run(0.1);
+      fresh.notice(other.ctx(), other.player.pos, 'group');
+      expect(fresh.awareness()).toBe('alert');
+      for (let i = 0; i < 5; i++) {
+        won.push(...b.step({ ...w.ctx(), actors: [w.player, ...(order ? [fresh, old] : [old, fresh])] } as never).won);
+        expect(b.reports()[0].state, 'both are there').toBe('fighting');
+      }
       for (let i = 0; i < 5; i++) won.push(...b.step({ ...w.ctx(), actors: [w.player, fresh] } as never).won);
       expect(won, order ? 'the fresh one first' : 'the old one first').toEqual([]);
       deliverHit(w.ctx(), fresh, makeHit(w.player, fresh, { kind: 'swipe', damage: 999, knockback: 0 }));
