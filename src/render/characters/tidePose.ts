@@ -42,6 +42,7 @@ export class TideMirror {
   private ring = 0;
   private slip = 0;
   private flinch = 0;
+  private cuffLag = 0;
   private broken = 0;
   private fall = 0;
   lean = 0;
@@ -66,8 +67,12 @@ export class TideMirror {
     const burst = spell === 'burst';
     const p = release ? 1 - smoothstep(.6, 1, t) : charging ? t : 0;
     const warn = ward === 'mirror' || v.telegraph === 'fire';
-    const recoil = smoothstep(0, .26, v.animProgress) * (1 - smoothstep(.4, 1, v.animProgress));
+    const hit = v.animProgress;
+    const recoil = smoothstep(0, .26, hit) * (1 - smoothstep(.4, 1, hit));
     this.flinch = v.anim === 'hurt' ? recoil : 0;
+    // As the wrists snap back the long hems stay forward, then swing past
+    // vertical on the return. Sample the hit clock, not the rewound spell.
+    this.cuffLag = v.anim === 'hurt' ? .32 * recoil - .37 * smoothstep(.3,.72,hit) * (1-smoothstep(.72,1,hit)) : 0;
     this.broken = v.anim === 'stagger' ? recoil : 0;
     this.fall = v.anim === 'dead' ? smoothstep(0,.64,v.animTime) : 0;
     this.slip = slip === undefined ? 0 : Math.sin(Math.PI * slip);
@@ -78,8 +83,8 @@ export class TideMirror {
     // A light hit can move progress backwards, including across the warning.
     // Ease the base grip across that edge independently of the short dip.
     this.lift += (full - this.lift) * (this.lastYaw === undefined ? 1 : 1-Math.exp(-24 * dt));
-    this.lean = .11*this.cross - .14*this.spread - .24*this.broken + .34*this.slip + .82*this.fall;
-    this.gaze = -.56*this.lean + .13*this.flinch + .56*this.fall;
+    this.lean = .11*this.cross - .14*this.spread - .31*this.flinch - .24*this.broken + .34*this.slip + .82*this.fall;
+    this.gaze = -.56*this.lean - .24*this.flinch + .56*this.fall;
   }
 
   reset() {
@@ -118,11 +123,14 @@ export class TideMirror {
       const { handL, handR, armL, armR, sword, offhand, bottomString, arrow } = r.parts;
       const hand = left ? handL : handR, arm = left ? armL : armR;
       const w = this.target;
-      if (left) w.set(.53 - .17*lift, 1.14 + .88*lift - .39*flinch, .24 - .125*lift);
+      if (left) w.set(.53 - .17*lift, 1.14 + .88*lift, .24 - .125*lift);
       else w.set(-.53 - .09*lift + .24*ring, 1.29 + .13*lift + .38*ring, .33 - .14*ring);
       w.y += .02*pulse;
       w.lerp(this.normal.set(-s*.18, left ? 1.33 : 1.22, left ? .43 : .28), cross);
       w.lerp(this.normal.set(s*.86, 1.51, .13), spread);
+      // The empty hand braces close to the cheek. Only a stagger drops
+      // both hands below her waist and leaves the chest open.
+      if (flinch) w.lerp(this.normal.set(left ? .68 : -.32, left ? 1.66 : 1.47, left ? -.18 : .26), flinch);
       w.lerp(this.normal.set(s*.31, .99, -.33), slip);
       w.lerp(this.normal.set(s*.59, .82, -.12), broken);
       w.lerp(this.normal.set(s*.27, .62, .49), fall);
@@ -136,12 +144,13 @@ export class TideMirror {
         .scale(this.scale.set(1,1,length/.29)).setPosition(this.elbow);
       // Each heavy cuff follows its own side of a turn. The transition is
       // around the wrist; the silver hem has the longest lever.
-      (left ? arrow : bottomString).matrixWorld.makeRotationX(-s * .45 * this.trail).setPosition(w);
+      (left ? arrow : bottomString).matrixWorld.makeRotationX(-s * .45 * this.trail - this.cuffLag).setPosition(w);
       if (left) {
         // Cant outwards, never through her eyes. The folded close-burst
         // brings the mirror across the body; a break turns it face down.
-        const cant = -.22*lift + 1.36*cross - .94*spread - .59*flinch - 1.82*broken - 1.26*fall;
-        offhand.matrixWorld.makeRotationZ(cant).multiply(this.rotation.makeRotationX(.85*fall)).setPosition(w);
+        const cant = -.22*lift + 1.36*cross - .94*spread - 1.82*broken - 1.26*fall;
+        offhand.matrixWorld.makeRotationZ(cant + (-1.18-cant)*flinch)
+          .multiply(this.rotation.makeRotationX(.85*fall - .69*flinch)).setPosition(w);
         bow.matrixWorld.copy(offhand.matrixWorld);
       } else sword.matrixWorld.makeRotationY(-.83 + 1.77*cross).setPosition(w);
     }
