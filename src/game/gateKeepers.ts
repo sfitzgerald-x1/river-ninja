@@ -60,6 +60,10 @@ function sees(sight: Sight, pos: Vec3, bar: readonly Box3[]): boolean {
   });
 }
 
+/** Does a boss's seal say whose it is? While it bars the way and no boss is in his fight: then his bar on the screen says enough. (The
+ *  game and the test of the real seals ask this one function.) */
+export const sealSpeaks = (sealed: (fortId: number) => boolean, fights: { readonly engaged: { readonly size: number } }) => (fortId: number): boolean => sealed(fortId) && !fights.engaged.size;
+
 /** A mini-boss's way onward, shut until he falls (Fort.seal). */
 export interface Seal {
   fortId: number;
