@@ -36,7 +36,7 @@ function ruleOff<X>(play: () => X): X {
 }
 
 // ---------------------------------------------------------------- the bench
-type Inner = { throwCooldown: number; startThrow(ctx: unknown, p: unknown): void };
+type Inner = { starLast: number; throwCooldown: number; startThrow(ctx: unknown, p: unknown): void };
 const inner = (a: NinjaActor): Inner => a as unknown as Inner;
 const action = (a: NinjaActor): string => a.debug().action;
 const evades = (a: NinjaActor): boolean => action(a) === 'starRoll' || action(a) === 'starParry';
@@ -127,7 +127,8 @@ function spam(n: number, d: number, k: number, unaware = false) {
     if (a.starGuard.n === seen) return;
     seen = a.starGuard.n;
     const v = a.view();
-    if (!v.starEvade || v.starEvade.n !== seen || (v.anim !== 'dodge' && v.anim !== 'recoil')) unseen++;
+    // (past the 0.5 s of a volley's evasions he goes on, and the star only glances off: kind 'guard', no pose)
+    if (!v.starEvade || v.starEvade.n !== seen || (v.starEvade.kind !== 'guard' && v.anim !== 'dodge' && v.anim !== 'recoil')) unseen++;
   };
   for (let s = 0; s < 8 / FIXED_DT && thrown(w) < n; s++) {
     step(w, look(w, a, [], ['throw']));
@@ -368,6 +369,7 @@ function allRound(w: Arena, home: Vec3, d: number, wrong: (a: NinjaActor, p0: Ve
     put();
     const b = (2 * PI * k) / 20, p0 = { ...a.pos }, n = a.starGuard.n;
     guard(w, a);
+    inner(a).starLast = -Infinity; // (each a throw of its own, no volley)
     star(w, a, { x: p0.x + Math.sin(b) * d, y: p0.y + 1, z: p0.z + Math.cos(b) * d });
     if (a.starGuard.n === n) {
       out.turned++; // (thrown across a battle's edge)

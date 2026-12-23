@@ -90,6 +90,11 @@ export const TACTICS = {
   starRollAcross: STAR.step + 0.1, // m across the throw's line that a roll aims at
   starRollMax: 2.6, // m: the longest slanting roll
   starRollMin: 0.6, // m: a shorter way, even behind cover, is no roll
+  /** What he may do once a volley's evasions are over (STAR.evade s in all, then stars only spark off him). 'waits': he closes in, and begins an attack only
+   *  starHold s after the last star. 'through': he strikes at once; one more star lands in that attack without breaking it off, the rest spark. 'waits' is
+   *  the Lead's word for the user's first try (a4d07c42); which of the two stays is the user's. */
+  starChain: 'waits' as 'waits' | 'through',
+  starHold: 0.4, // s
   starGoesOn: 0.2, // s: a roll with this much left answers the next star too
   starBearingDeg: 15, // between the directions tried
   starSample: 0.15, // m between the places judged for box, edge and water
