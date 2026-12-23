@@ -38,6 +38,7 @@ import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
 import { winterBridges } from './winterBridges';
+import { timberBridges } from './timberBridges';
 import { Pond, stillWater } from './pond';
 import { pondBridge, pondStone } from './pondBridge';
 import { cobbleBridges } from './cobbleBridge';
@@ -345,6 +346,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const crossingArt=firstBridge(walls);
     if(crossingArt) this.root.add(...crossingArt.meshes);
+    const timber=timberBridges(walls);
+    for(const span of timber.spans) this.root.add(...span.meshes);
     const winter=winterBridges(walls,terrain,level.rivers);
     if(winter) this.root.add(...winter.meshes);
     const fitted=rockJoints(walls);
@@ -397,7 +400,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
       }
-      if(crossingArt?.parts.has(s) || winter?.parts.has(s)) continue;
+      if(crossingArt?.parts.has(s) || winter?.parts.has(s) || timber.parts.has(s)) continue;
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
