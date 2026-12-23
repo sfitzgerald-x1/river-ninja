@@ -66,8 +66,8 @@ import * as sightGround from '../world/sakuraGround';
 }
 
 // ---------------------------------------------------------------- in the page: one run
-// `plain`: nothing is sampled or photographed. `bare`: the cherries carry no blossom.
-function setUp({ plan, run, plain, bare }) {
+// `plain`: nothing is sampled or photographed. `bare`: the cherries carry no blossom. `board`: while a sample is taken, a board stands half way between the camera and him.
+function setUp({ plan, run, plain, bare, board }) {
   const { sim, level, player, cam, loop, stage, chars, vfx, world, post, THREE: T, Rng, hiddenWay, sakuraTrail, on } = window.sightGame;
   const { renderer, camera, scene } = stage, DT = 1 / 60;
   if (!on.maze || !on.ground || !on.hidden || on.steps) throw Error(`The switches of the maze are wrong: ${JSON.stringify(on)}`);
@@ -198,6 +198,7 @@ function setUp({ plan, run, plain, bare }) {
       for (const [o, base] of own) o.material = base;
     }
   }
+  let plank = null;
   const state = () => [sim.time, player.pos.x, player.pos.y, player.pos.z, white.pos.x, white.pos.y, white.pos.z, cam.position.x, cam.position.y, cam.position.z];
   function sample() {
     // The library takes the ids of new materials from Math.random, and the dice of the page must not notice that.
@@ -208,8 +209,15 @@ function setUp({ plan, run, plain, bare }) {
       chest.set(white.pos.x, white.pos.y + 1.2, white.pos.z).project(camera);
       const inside = chest.z < 1 && Math.abs(chest.x) <= 1 && Math.abs(chest.y) <= 1;
       const mark = !inside && vfx.offscreen.shown > 0 && vfx.offscreen.tells.some((t) => t.live && t.id === plan.white && t.alpha > 0 && Number.isFinite(t.at));
+      if (board) {
+        plank ??= new T.Mesh(new T.PlaneGeometry(6, 6), new T.MeshBasicMaterial({ color: 0, side: T.DoubleSide }));
+        plank.position.set(white.pos.x, white.pos.y + 1, white.pos.z).lerp(camera.position, 0.5);
+        plank.lookAt(camera.position);
+        scene.add(plank);
+      }
       return { inside, mark, ...figure() };
     } finally {
+      if (plank) scene.remove(plank);
       Math.random = dice;
       if (state().join() !== before) throw Error('The world moved while it was held');
     }
@@ -301,7 +309,7 @@ const failures = [];
 const server = await createServer({ server: { host: '127.0.0.1', port, strictPort: true, hmr: false }, plugins: [{ name: 'white-sight', enforce: 'pre', transform: hook }], logLevel: 'error' });
 let browser;
 
-async function play(run, { plain = false, bare = false } = {}) {
+async function play(run, { plain = false, bare = false, board = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } }), errors = [];
   const check = () => { if (broken ?? errors[0]) throw broken ?? errors[0]; };
   page.on('pageerror', (e) => errors.push(e));
@@ -317,7 +325,7 @@ async function play(run, { plain = false, bare = false } = {}) {
     }
     check();
     if (patched.size !== 4) throw Error(`The hook reached only ${[...patched].join(', ')}`);
-    await page.evaluate(setUp, { plan: PLAN, run, plain, bare });
+    await page.evaluate(setUp, { plan: PLAN, run, plain, bare, board });
     const photos = [];
     for (let stop; (stop = await page.evaluate(() => window.sightRun.go())); check()) (photos[stop.warning] ??= [])[stop.photo] = await page.screenshot({ timeout: 120000 });
     check();
@@ -394,7 +402,17 @@ try {
       console.log(`CONTROL without the blossom, ${where}: visible ${two(was)} s -> ${two(is)} s, ${ink(w)} -> ${ink(twin)} px${rose ? '' : ', so something solid hides him there'}`);
       if (rose) break;
     }
-    if (!rose) failures.push('without the blossom none of the five worst is seen clearly longer, so this measures something else');
+    // Where no blossom hides him any more (so it is since the wood by the fence was thickened and the cherries before the camera open as whole trees), it cannot show that this count sees a screen at all.
+    // Then a board does: the same run with one between him and the camera, and not a pixel of him may be left.
+    if (!rose && cuts.length) {
+      const w = [...cuts].sort(worse)[0], shut = await play(w.run, { board: true }), other = difference({ trace: traces.get(w.run) }, shut), twin = shut.warnings[w.nth - 1];
+      if (other || !twin) failures.push(`the control with the board is not the same run ${w.run} (${other ?? 'the warning is missing'})`);
+      else {
+        const ink = (q) => q.samples.reduce((sum, v) => sum + v.visible, 0);
+        console.log(`CONTROL no blossom hides him in the five worst; with a board before him, run ${w.run}, warning ${w.nth}: ${ink(w)} -> ${ink(twin)} px`);
+        if (!ink(w) || ink(twin)) failures.push('a board between him and the camera does not hide him, so this measures something else');
+      }
+    }
 
     const short = cuts.filter((w) => !full(w));
     if (!cuts.length) failures.push('no warning ended in a cut, so the bar was not tested');
