@@ -10,7 +10,7 @@ import { InkCharacterRenderer } from '../render/characters';
 import { createShogun, createShogunMaster } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
 import { createArcher } from '../mechanics/archer';
-import { createBandit, createBanditKing } from '../mechanics/bandit';
+import { createBandit, createLieutenant, createBanditKing } from '../mechanics/bandit';
 import { createBerserker } from '../mechanics/berserker';
 import { createNinja } from '../mechanics/enemies';
 import { createHeavy } from '../mechanics/heavy';
@@ -67,7 +67,7 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
 
 /** The creator of every ninja class a level may author ('wisp' is a runtime actor and is rejected). A Record over the
  *  contract's class ids: a new id without its creator fails to compile, instead of spawning a red ninja unseen. */
-export const NINJA_FACTORIES: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, sorcerer: createSorcerer };
+export const NINJA_FACTORIES: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, lieutenant: createLieutenant, sorcerer: createSorcerer };
 
 /**
  * TEST LINK ONLY (the captain's yes, 2026-12-22): `?at=<place>&berserker=1` puts the Berserker 12 m in front of a practice
