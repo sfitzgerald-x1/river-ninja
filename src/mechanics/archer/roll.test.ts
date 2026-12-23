@@ -382,6 +382,13 @@ describe("what he does after the roll (Sol's read of f94f2a52)", () => {
     expect(before.filter((q) => q.end === 'hit').length, 'the control').toBeGreaterThan(on.filter((q) => q.end === 'hit').length);
   });
 
+  it('he runs across, rolls away and runs on, 27 deg off her line: missed, as without the rule (at 25 deg she hit him 4.7 m past the place he left)', T, () => {
+    const one = (ran: 1 | -1) => rollThen({ id: 23598, d: 12, ran, t: 0.71, deg: 180, then: [ran, 0], sprint: true }).end;
+    const ends = [one(1), one(-1)];
+    console.log(`[roll] rolls away 27 deg off her line and runs on: ${ends.join(', ')}`);
+    expect(ends).toEqual(['missed', 'missed']);
+  });
+
   it('he sprints on the way he rolled, toward her or slantwise past her: it misses, and she does not lose sight of him over it', T, () => {
     let id = 21_000;
     const bad: string[] = [];

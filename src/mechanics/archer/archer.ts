@@ -296,7 +296,9 @@ export const ARCHER_AI = {
   // --- the shot ---
   sightLossAbort: 0.3, // s without sight during a draw → abort
   // --- a roll on her warning (rollAims) ---
-  rollLineDeg: 25, // a roll within this of her line (toward her or away) keeps him in it: that shot goes past his side
+  // a roll within this of her line (toward her or away) keeps him in it: that shot goes past his side. (6,237 shots, 7 to 35 m: 1,146 hit him without the
+  // rule, 317 at 25 deg, 297 at 35. KNOWN: who turns back along his own roll is hit in 15 % of those shots, 9 % without the rule)
+  rollLineDeg: 35,
   rollHand: 0.1, // m between his body and the arrow that goes past him
   rollAsideMaxDeg: 45, // the farthest she turns the shot aside for it (he is on top of her then); inside her view cone, or she would lose him
   rollRanMin: 1, // m/s across her line before the roll: from here on the arrow passes on the side he came from
