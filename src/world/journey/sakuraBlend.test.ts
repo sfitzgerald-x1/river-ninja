@@ -179,7 +179,9 @@ describe.each(SEEDS)('where the bamboo ends and the cherries begin, seed %i', (s
 
   it('the validator finds nothing new; the way stays clear; every tree has its trunk and every trunk its metre', () => {
     const shape = (q: string) => q.replace(/\d+/g, '#'), before = validateLevel(off), after = validateLevel(on), known = new Set(before.map(shape));
-    const news = after.filter((q) => !known.has(shape(q)));
+    // (it names at most four faults of a kind: where the blend cures one by the ford, an old one far off moves up into the list, on seed 5 two pairs of clumps at z 562. Out there nothing has changed, the row above)
+    const faraway = (q: string) => { const spots = [...q.matchAll(/\((-?\d+\.\d+), (-?\d+\.\d+)\)/g)].map((m): P2 => [Number(m[1]), Number(m[2])]); return spots.length > 0 && spots.every(([x, z]) => !inStrip(x, z)); };
+    const news = after.filter((q) => !known.has(shape(q)) && !faraway(q));
     if (news.length) console.log(`BLEND seed ${seed}: the validator found ${before.length} before and ${after.length} now; before:\n  ${before.join('\n  ')}\nnow:\n  ${after.join('\n  ')}`);
     expect(news).toEqual([]);
     const faults: string[] = [], trunks = on.solids.filter((s) => s.tag === 'trunk' && inStrip(...mid(s)));
