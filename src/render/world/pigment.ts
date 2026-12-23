@@ -421,6 +421,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           uniform vec3 courtCentre;
           uniform sampler2D courtSeal;
         #endif
+        #ifdef DEN_MAPLE
+          uniform vec3 denRoot;
+          uniform sampler2D denCarpet;
+        #endif
         #ifdef GLADE
           uniform vec4 glade;
         #endif
@@ -634,6 +638,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
+          #ifdef DEN_MAPLE
+            vec3 litter=p-denRoot;
+            if(dot(litter,litter)<289.) {
+              vec4 print=texture2D(denCarpet,.5+litter.xz/34.);
+              float dry=1.-smoothstep(.12,.68,abs(litter.y));
+              paperInk=mix(paperInk,print.rgb*(.62+.54*level+.32*grain),print.a*dry);
+            }
+          #endif
           #ifdef GLADE
             // A broken wash of spent petals; folds in the turf catch the
             // same long bands as the loose petals in the wind buffer.
