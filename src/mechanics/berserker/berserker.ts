@@ -1438,7 +1438,7 @@ export class BerserkerActor implements EnemyActor {
     // he never slides out of his lane: a glance off something hard ends the run where he last stood on the line
     const aside = Math.abs((this.pos.x - start.x) * f.z - (this.pos.z - start.z) * f.x);
     // (nor a hair's breadth over a battle's edge: what he hurts below he hurts from here)
-    const overEdge = aside <= 0.02 && !!this.steer.closed?.(start, this.pos.x, this.pos.z);
+    const overEdge = !!this.steer.closed?.(start, this.pos.x, this.pos.z);
     if (aside > 0.02 || overEdge) this.pos = { ...start };
     const went = (this.pos.x - start.x) * f.x + (this.pos.z - start.z) * f.z;
     // he can hurt from the first step that takes him anywhere: one blocked outright (a gate shut against him) never lights

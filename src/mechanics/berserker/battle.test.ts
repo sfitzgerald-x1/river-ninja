@@ -11,12 +11,12 @@ import { terrainFromFn } from '../../core/terrain';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { battleProblems, setBattleWon, standsBy } from '../shared/battle';
+import { battleProblems, onGround, setBattleWon, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { findAssassinationTarget, inPlayerView, isMajorEnemy } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
-import { AMBUSH } from '../shared/tuning';
+import { AMBUSH, MOVE } from '../shared/tuning';
 import { SharedTurn } from '../shared/turn';
 import { BERSERKER as B, BERSERKER_AI as AI, BerserkerActor, type BerserkerAttack } from './index';
 
@@ -673,6 +673,46 @@ describe('the player crosses the edge 0.2 s into a warning', () => {
     expect(f.turn().current()).toBeNull();
     f.run(1, () => expect(b.isOpen()).toBe(false));
     expect(n()).toEqual([1, 0, 0, 1]);
+    expect(hits(f)).toEqual([]);
+    expect(f.tells(b.id)).toHaveLength(1);
+    clean(f);
+  });
+  it('a low gate turns the first step of a diagonal rush aside and over the edge: called off, not an opening', () => {
+    // (the ground goes on beyond z 0 only from x 0.1. His step ends on that strip; the gate stops it in x alone, so it ends beside the strip.
+    //  Fails if the edge is asked about only of a step that was not turned aside: put back, never lit, and yet a recovery)
+    const strip = [...ground, box3(0.1, 0, -1, 14, 0, 0)];
+    const f = build([sp(BID, 0, 0.1, 'berserker')], { ground: strip }, P(6, -5.9)), b = f.ber[0], { physics } = f.w.sim;
+    const n = () => (['groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel'] as const).map((type) => f.w.events(type, (p) => p.ownerId === b.id).length);
+    setBattleWon(physics, G, true);
+    expect(f.tries(b, 'rush')).toBe(true);
+    expect(f.run(1, () => b.debug().action === 'rush')).toBe(true);
+    expect(n(), 'warned of, not yet lit').toEqual([1, 0, 0, 0]);
+    setBattleWon(physics, G, false);
+    physics.setDynamicSolids([solid(box3(0.43, 0, -2, 0.7, 1, 2))]); // (too high to step onto, too low to stun him)
+
+    // THE STEP ITSELF, made by a body like his: meant for the ground, turned aside, and off it
+    const start = { ...b.pos }, lane = f.w.events('groundTell', (p) => p.ownerId === b.id)[0].p as { a: Vec3; b: Vec3 };
+    const yaw = yawToward(lane.a, lane.b), dir = { x: Math.sin(yaw), z: Math.cos(yaw) }, step = B.rush.speed * FIXED_DT;
+    expect(onGround(strip, start.x, start.z), 'he starts on it').toBe(true);
+    expect(onGround(strip, start.x + dir.x * step, start.z + dir.z * step), 'the step is meant to end on it').toBe(true);
+    const body = { pos: { ...start }, vel: { x: dir.x * B.rush.speed, y: -0.5, z: dir.z * B.rush.speed }, radius: B.radius, height: B.height };
+    physics.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    expect(Math.abs((body.pos.x - start.x) * dir.z - (body.pos.z - start.z) * dir.x), 'turned aside').toBeGreaterThan(0.02);
+    expect(onGround(strip, body.pos.x, body.pos.z), 'and over the edge').toBe(false);
+
+    f.step();
+    expect(b.isOpen()).toBe(false);
+    expect(n()).toEqual([1, 0, 0, 1]);
+    expect(distXZ(b.pos, start), 'put back where he stood').toBeLessThan(1e-6);
+    expect(b.attacking()).toBe(false);
+    expect(f.turn().current()).toBeNull();
+    f.run(1, () => {
+      expect(b.isOpen()).toBe(false);
+      expect(onGround(strip, b.pos.x, b.pos.z)).toBe(true);
+    });
+    expect(n()).toEqual([1, 0, 0, 1]);
+    expect(b.attacking()).toBe(false);
+    expect(f.turn().current()).toBeNull();
     expect(hits(f)).toEqual([]);
     expect(f.tells(b.id)).toHaveLength(1);
     clean(f);
