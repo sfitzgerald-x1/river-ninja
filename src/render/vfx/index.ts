@@ -7,7 +7,7 @@ import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
-import { Encounters, empressPalm } from './encounters';
+import { Encounters, empressPalm, SMALL_FLAMES } from './encounters';
 import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
@@ -96,8 +96,9 @@ const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-/** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and a ring that hurts must be drawn. */
-const WARNING_STAMPS = 3600;
+/** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and what will hurt must be seen. The rings and lanes have
+ *  `GREAT_FIRES` between them (two rings of 8 m whole; more are thinned evenly, each keeping its part), the places where fire lands their own. */
+const GREAT_FIRES = 3800, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
 type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
@@ -2788,9 +2789,10 @@ export class InkVfx implements VfxSystem {
       if (v.kind === 'player' || v.hp <= 0 || !v.telegraph) continue;
       enc.tells[enc.tellCount].set(v.pos.x, v.pos.y + v.height * 0.6, v.pos.z); enc.tellSize[enc.tellCount++] = v.height * 0.6;
     }
+    let great = 0; for (const w of this.warnings) if (w.remaining) great += w.wants; const share = Math.min(1, GREAT_FIRES / Math.max(1, great)); this.stamps.held = SMALL_FLAMES;
     for (const w of this.warnings) {
       if (!w.remaining) continue;
-      const caster = this.actor(w.owner);
+      const caster = this.actor(w.owner); w.share = share;
       // A dead caster's warning goes now; a LIT tell may have hurt on an earlier step of this frame: drawn, then gone.
       if (caster && caster.hp <= 0) { if (w.litAt(time)) this.litAfter.add(w); else { w.remaining = 0; continue; } }
       // Fallback for a tell published without a `tellId` (so no `groundTellCancel` can name it): a warning whose cast was
@@ -2849,7 +2851,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf);
+    this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;

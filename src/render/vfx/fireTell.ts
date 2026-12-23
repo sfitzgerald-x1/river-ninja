@@ -170,7 +170,7 @@ export class FireTell {
     const { a, b, radius = 0, halfWidth = 0 } = e;
     if (!(e.duration > 0)) return;
     this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
-    this.sampler = sample; this.surface = water; this.clearTo = clearTo; this.baseY = a.y; this.flatEnds = false; if (this.flameTint !== tint) { this.flameTint = tint; this.hue = tint ? huesOf(tint) : WARM; }
+    this.drawn = 0; this.sampler = sample; this.surface = water; this.clearTo = clearTo; this.baseY = a.y; this.flatEnds = false; if (this.flameTint !== tint) { this.flameTint = tint; this.hue = tint ? huesOf(tint) : WARM; }
     if (e.kind === 'fireRing') {
       if (!(radius > 0)) return;
       this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
@@ -406,7 +406,8 @@ export class FireTell {
     this.dropAt = time; this.warnUntil = Infinity; this.warnLeft = Infinity;
   }
 
-  draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
+  draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) { this.asked = 0; this.paint(time, simDt, camera, stamps); this.drawn = this.asked; }
+  private paint(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
     if (this.endDone) {
       // A line strikes on one step: its flames sink from there into the embers of the patches it leaves (they burn next, in the same place).
       const since = time - this.struck; if (!this.diameter && since >= 0 && since < 0.22) { this.remaining = 1e-9; this.right.set(1, 0, 0).applyQuaternion(camera.quaternion); this.ablaze(stamps, time, since, 0, 1 - since / 0.22); return; }
@@ -757,8 +758,13 @@ export class FireTell {
       this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, alpha, Stamp.Bead, size);
     }
   }
+  /** Too many great fires at once: each is drawn with this part of its strokes, thinned evenly all over it. 1 but for that. */
+  share = 1; private asked = 0; private drawn = 0;
+  /** How many strokes it wants (as last drawn; before that, at most what a ring or a lane of its size takes). */
+  get wants() { return this.drawn || (this.diameter > 0 ? 240 * this.radius : 30 * this.lineLength); }
   private add(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number) {
     if (color !== steam && !this.floor(this.p.x, this.p.z)) return;
+    const k = this.asked++; if (this.share < 1 && Math.floor((k + 1) * this.share) === Math.floor(k * this.share)) return;
     let x = this.centre.x, z = this.centre.z, start = this.clipStart, span = this.clipSpan;
     if (this.flatEnds) {
       const u = (this.p.x - this.endA.x) * this.lineDir.x + (this.p.z - this.endA.z) * this.lineDir.z;

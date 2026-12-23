@@ -62,6 +62,8 @@ export const catchingLeft = (patch: Pick<FireZoneView, 'dangerStart' | 'age' | '
 
 /** An enemy's patch burns in at most this many places (a 2.2 m one has 97). */
 const SPOTS = 160;
+/** Room that is kept for the small flames where fire will land or lies (the greater fires, drawn before them, leave it free): what will hurt must be seen. */
+export const SMALL_FLAMES = 1200;
 /** An enemy's fire that cannot hurt for now flares up again this long before it can (s; the Lead's rule). */
 const REKINDLE = 0.5;
 /** A thrown fire that will not burn after all: its small flames go out within this (s). Without word of its landing they do so this long
@@ -177,6 +179,7 @@ export class Encounters {
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
     }
     const now = this.solids?.() ?? 0; for (const z of this.zones) if (z.remaining > 0 && z.laid !== now) this.lay(z, sample); for (const d of this.discs) if (d.remaining > 0 && d.laid !== now) this.lay(d, sample);
+    let small = 0; for (const z of this.zones) if (z.remaining > 0 && !z.friendly) small += z.count; for (const d of this.discs) if (d.remaining > 0 || d.cool > 0) small += d.count; this.thin = Math.min(1, SMALL_FLAMES / Math.max(1, small));
     this.landings(dt); let active = 0;
     for (const zone of this.zones) { if (zone.remaining > 0) active++; zone.cold = zone.catching - (zone.fresh ? 0 : dt) > LIT_EPS || (!!held && zone.owner !== undefined && held(zone.owner) > LIT_EPS); }
     for (const zone of this.zones) {
@@ -337,6 +340,7 @@ export class Encounters {
    *  the effects; without them nothing shelters and all is dry. */
   clearTo?: (from: Vec3, to: Vec3) => number;
   water?: (x: number, z: number) => number;
+  private thin = 1;
   /** Changes whenever a gate, a seal or a ward opens or shuts: his fire asks its cover on every step, so its places are found anew then. */
   solids?: () => number;
   /** Where an enemy's patch burns, found once as it is lit: a row of places along its rim and a field of them within, each on its own ground.
@@ -395,6 +399,7 @@ export class Encounters {
     }
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, edge = zone.spots[o + 3] >= 0; if (edge && k % 2) continue;
+      if (this.thin < 1 && k % 12 && Math.floor((k + 1) * this.thin) === Math.floor(k * this.thin)) continue; // (more at once than there is room for: each keeps some, all over it)
       const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (zone.tint ? 1.35 : 1) * (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
       const p = this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.06 + 0.3 * u ** 1.5, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
       if (edge && this.within(p.x, p.z, zone.pos)) continue; // (only along the rim of them all)
