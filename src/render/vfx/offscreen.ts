@@ -82,6 +82,8 @@ const flies = (k: Kind) => k === 'throw' || k === 'shoot' || k === 'fire';
 const STRIKES: Partial<Record<GameEvents['groundTell']['kind'], Kind>> = { cutWedge: 'slash', chain: 'slash', wispStrike: 'rush', rushLane: 'rush' };
 /** The fastest a mark travels along the edge (rad/s): half way round in 0.15 s. Some direction always flips (straight overhead); it slides. */
 const SLIDE = Math.PI / 0.15;
+/** The shortest way round from screen angle `b` to `a` (−π..π), however many turns either has made. */
+const round = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 /** How long until it strikes (s): the rest of the wind-up, or of the leap. */
 const left = (t: Tell) => Math.max(0, t.air > 0 ? t.air - AIR_SPARE : t.duration - t.age);
 /** Whether `a` matters more than `b`: a warning still live before one that fades, then the one that strikes sooner (they all run
@@ -224,7 +226,7 @@ export class OffscreenTells {
       const fadeOut = t.ended < 0 ? 1 : 1 - clamp(t.ended / (t.seen ? END_FADE : EXPIRE_FADE), 0, 1);
       t.alpha = fadeIn * fadeOut;
       // A new mark is at once where it belongs; one already there slides.
-      const turn = Math.atan2(Math.sin(angle - t.at), Math.cos(angle - t.at)), most = SLIDE * dt; t.angle = t.at = t.at === t.at ? t.at + clamp(turn, -most, most) : angle;
+      const most = SLIDE * dt; t.angle = t.at = t.at === t.at ? round(t.at + clamp(round(angle, t.at), -most, most), 0) : angle;
       if (t.alpha <= 0) continue;
       let i = order.length; order.push(t);
       for (; i > 0 && before(t, order[i - 1]); i--) order[i] = order[i - 1];
@@ -235,8 +237,7 @@ export class OffscreenTells {
       const urgency = clamp(t.age / t.duration, 0, 1);
       let k = this.marks[0], shared = false;
       for (let i = 0; i < this.shown && !shared; i++) {
-        let d = Math.abs(this.marks[i].angle - t.angle); if (d > Math.PI) d = 2 * Math.PI - d;
-        if (d < MERGE_ANGLE) { k = this.marks[i]; shared = true; }
+        if (Math.abs(round(this.marks[i].angle, t.angle)) < MERGE_ANGLE) { k = this.marks[i]; shared = true; }
       }
       if (shared) { k.count++; k.alpha = Math.max(k.alpha, t.alpha); k.urgency = Math.max(k.urgency, urgency); continue; }
       if (this.shown === this.marks.length) this.marks.push(newMark());

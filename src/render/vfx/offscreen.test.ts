@@ -341,5 +341,26 @@ describe('Sol on 1d30e586: an attacker outside the picture always has his arrow'
     expect(off(was.angle, fresh(0.001))).toBeLessThan(1e-6);
     a.pos = v3(-0.001, 14, 8); let n = 0; do { const m = see(); expect(off(m.angle, was.angle)).toBeLessThanOrEqual(Math.PI / 0.15 / 60 + 1e-9); was = m; n++; } while (off(was.angle, fresh(-0.001)) > 1e-6 && n < 60); expect(n / 60).toBeLessThan(0.17);
   });
+  /** The chase camera turned about him by `yaw`. */
+  const looking = (yaw: number) => { const cam = chase(); cam.position.applyAxisAngle(new T.Vector3(0, 1, 0), yaw); cam.lookAt(0, 1.6, 0); cam.updateMatrixWorld(); return cam; };
+  const bearing = (id: number, a: number, y: number, kind: 'slash' | 'shoot') => enemy(id, v3(10 * Math.sin(a), y, 10 * Math.cos(a)), kind), DEG = Math.PI / 180;
+  it('after the camera has turned 69° in half a second a new shot 64° from a slash has its own mark (Sol on c3ec4263), from wherever it turned', () => {
+    let cases = 0;
+    for (let from = 0; from < 360; from += 10) for (const turn of [-69, 69]) for (const apart of [-64, 64]) {
+      const { tells, tell } = setup(), a = bearing(5, from * DEG, 0, 'slash'), b = bearing(6, (from + apart) * DEG, 0, 'shoot'), end = looking(turn * DEG);
+      const q = setup(); q.tell(5, a.pos, 'slash', 3); q.tell(6, b.pos, 'shoot', 3); q.tells.update(0.1, [player, a, b]); q.tells.layout(W, H, end, player); if (q.tells.shown !== 2) continue; // (one of them is on screen)
+      cases++; tell(5, a.pos, 'slash', 3); for (let f = 0; f <= 30; f++) { tells.update(1 / 60, [player, a]); tells.layout(W, H, looking(turn * DEG * f / 30), player); }
+      tell(6, b.pos, 'shoot', 3); tells.update(1 / 60, [player, a, b]); tells.layout(W, H, end, player); expect(tells.shown, `from ${from}°, turned ${turn}°, ${apart}° apart`).toBe(2);
+    }
+    expect(cases).toBeGreaterThan(40);
+  });
+  it('and after four full turns the same way: 64° apart two marks, 10° apart still one', () => {
+    // (47° above him he is never on screen, so his mark goes round and round)
+    for (const way of [-1, 1]) for (const [apart, marks] of [[64, 2], [-64, 2], [10, 1], [-10, 1]]) for (let last = 0; last < 360; last += 30) {
+      const { tells, tell } = setup(), a = bearing(5, 0, 11, 'slash'), b = bearing(6, apart * DEG, 11, 'shoot'), frames = 4 * 156 + Math.round(last * 156 / 360); tell(5, a.pos, 'slash', 30); let cam = looking(0);
+      for (let f = 0; f <= frames; f++) { cam = looking(way * 2 * Math.PI * f / 156); tells.update(1 / 60, [player, a]); tells.layout(W, H, cam, player); expect(tells.shown).toBe(1); expect(Math.abs(tells.marks[0].angle)).toBeLessThanOrEqual(Math.PI + 1e-9); }
+      tell(6, b.pos, 'shoot', 3); tells.update(1 / 60, [player, a, b]); tells.layout(W, H, cam, player); expect(tells.shown, `${way > 0 ? 'left' : 'right'}, ${last}° more, ${apart}° apart`).toBe(marks);
+    }
+  });
   it('the marks\' ellipse is made once for a screen, not once a frame', () => { const e = markEllipse(W, H); expect(markEllipse(W, H)).toBe(e); const cx = e.cx; expect(markEllipse(1280, 720).cx).not.toBe(cx); });
 });
