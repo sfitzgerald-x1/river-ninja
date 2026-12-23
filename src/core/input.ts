@@ -23,6 +23,7 @@ const KEYMAP: Record<string, Action> = {
   KeyX: 'ability1', // Berserk (Bandit King's ability)
   KeyR: 'ability2', // Fire (Dragon Empress's ability)
   KeyF: 'ability3', // Phase (Hollow Ronin's ability)
+  KeyV: 'drink', // hold, beside an open well
   Tab: 'pause',
   KeyP: 'pause',
   Escape: 'pause',
@@ -43,6 +44,7 @@ const PADMAP: Partial<Record<number, Action>> = {
   5: 'heavy', // RB: the heavy stroke (B still dodges)
   6: 'sneak',
   7: 'attack',
+  8: 'drink', // View / Back, held
   9: 'pause',
   10: 'sprint',
   11: 'lock',

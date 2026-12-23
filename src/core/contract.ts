@@ -86,6 +86,7 @@ export const CROUCH_HEIGHT = 1.05;
  *            a directional stroke (forward thrust / back slash / wide arc). User combat direction 2026-12-18.
  *  throw:    E (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range (a lock-on target wins).
  *            User: "Maybe e is shuriken".
+ *  drink:    V hold           (gamepad View/Back) — from the open well of a heart battle, beside it.
  *  abilities: X Berserk · R Fire · F Phase (ability1 / 2 / 3; see AbilityId).
  *  ASSASSINATE = attack (left click) when the assassination prompt shows — no separate key (user: "assassinate is
  *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
@@ -116,8 +117,10 @@ export type Action =
   | 'ability2'
   | 'ability3'
   /** The second sword verb (right mouse; gamepad RB): a committed heavy stroke that pierces guard / armour. */
-  | 'heavy';
-export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy'];
+  | 'heavy'
+  /** Drink from an open well (held, V; touch: a button that is there only beside one). Read by the game alone. */
+  | 'drink';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy', 'drink'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -1077,6 +1080,8 @@ export interface BattleView {
   outside: number;
   /** its wisps risen in this attempt, of how many in all. Absent: it has none. */
   wisps?: { risen: number; of: number };
+  /** Its well has been drunk from in this run: nothing is left in it. The game adds it. (Locked while `state` is not 'won', then open.) */
+  drunk?: true;
 }
 
 export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
@@ -1539,11 +1544,21 @@ export interface HudView {
    *  he is in plain sight; one who still lies in hiding keeps his ambush until he has been the only one left for 10 s (counted
    *  afresh once anybody else counts again); never one without a body. `left` is never 0 while the gate is shut.
    *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
-   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
+   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing.
+   *  A WELL (`Battle.well`): only while he stands within 3 m of it with a clear line to it, and not once it is drunk; `gateId` is the
+   *  battle's `groupId`, `living` is empty, `open` false. 'well' = locked: "Defeat its guardians to open the well: `left` left", `left` =
+   *  the members still to fall, those who wait unseen included; 'wellShut' = its battle is asleep: "The well is shut while `name` hunts
+   *  you" ("the Bandit King"); 'wellOpen': "Hold V to drink", `drinking` 0..1 = how far he has drunk, 0 while he does not. The nearest
+   *  of gate, seal and well speaks. */
   keepers?: {
-    /** BarredGate.id; for 'boss' minus the fort's id. */
+    /** BarredGate.id; for 'boss' minus the fort's id; for a well its battle's groupId. */
     gateId: number;
-    says?: { kind: 'all'; left: number } | { kind: 'boss'; name: string };
+    says?:
+      | { kind: 'all'; left: number }
+      | { kind: 'boss'; name: string }
+      | { kind: 'well'; left: number }
+      | { kind: 'wellShut'; name: string }
+      | { kind: 'wellOpen'; drinking: number };
     /** All its keepers (or members), those who fell before a reload included. */
     total: number;
     /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
@@ -2027,7 +2042,13 @@ export interface GameEvents {
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
-  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' };
+  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' | 'well' };
+  /** A battle for a heart is won and its well is open (`Battle.well`). Once per battle and run, in the step it is won: saved in that
+   *  step. Live only, never at a load. */
+  wellOpened: { groupId: number; pos: Vec3 };
+  /** He has drunk: one heart more (`maxHealthUp` with `gained: true` comes first) and full hearts (`heal` with source 'well', if any
+   *  were missing). Once per well and run: saved in the same step, it never comes back. Live only. */
+  wellDrunk: { groupId: number; pos: Vec3; maxHp: number };
   /** A kill's ink spill: the seconds of recharge actually granted to each ability, at the streak tier before the kill. */
   inkSpill: { pos: Vec3; tier: 0 | 1 | 2 | 3; fire: number; phase: number; berserk: number };
   /** The kill streak changed (count 0 / tier 0 after it ended). */
