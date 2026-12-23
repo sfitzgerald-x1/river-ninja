@@ -1,5 +1,6 @@
 // validateLevel: human-readable problems with a Level; [] = valid. Rules: docs/mechanics/plan.md §6 + the world brief.
 import { pursuitAuthoringErrors } from '../mechanics/phantom/phantom';
+import { growthProblems } from './growthRules';
 import { roninPostProblems } from '../mechanics/wanderer/placement';
 import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
@@ -140,6 +141,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   out.push(...treeProblems(level, phys, opts));
   out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
   out.push(...thicketProblems(level, phys), ...bambooDensityProblems(level));
+  // ground that slows (growthRules.ts): growths and dense thickets, no seam to run through, no top to jump
+  out.push(...growthProblems(level));
   // the white assassins' pursuit (the boss coder's authoring rule for `ambush.pursue` / `pursuePath`, contract #406): every
   // ambush member of a pursuing group pursues, names the SAME pursuePath, and it resolves to exactly one path — else a report
   // (at run time such a group falls back to the leashed ambush)
@@ -820,7 +823,7 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   }
   const inZone = (x: number, z: number) => zones.some((zz) => x >= zz.box.min.x && x <= zz.box.max.x && z >= zz.box.min.z && z <= zz.box.max.z);
   // (the slide band's slope forest and the road verge's young canes are not grove canes: they hide nothing)
-  for (const g of bambooGroves(level.decor.filter((d) => !d.tag?.startsWith('slope') && d.tag !== 'young'))) {
+  for (const g of bambooGroves(level.decor.filter((d) => !d.tag?.startsWith('slope') && d.tag !== 'young' && d.tag !== 'young-cane'))) {
     if (!isThicketGrove(g)) continue;
     const at = `bamboo grove at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m`;
     const covered = g.canes.filter((c) => inZone(c.x, c.z)).length;
