@@ -16,7 +16,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxCenter, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, standable, supportedAt } from '../bandit/common';
@@ -28,11 +28,12 @@ import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyAct
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { denseDepth } from '../shared/growth';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed } from '../shared/perception';
+import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { AMBUSH, ARCHER, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
+import { isFarThrow, UnseenThrow } from '../shared/unseenThrow';
 import { BERSERKER as B, BERSERKER_AI as AI } from './tuning';
 
 const R = B.radius;
@@ -112,6 +113,8 @@ export class BerserkerActor implements EnemyActor {
   private aware: Awareness = 'unaware';
   private meter = 0;
   private seen = false;
+  /** What throws from beyond his alerted sight have taken since he last really saw the player. */
+  private readonly unseenThrow = new UnseenThrow();
   private heard = false;
   private sinceSeen = Infinity;
   private lastKnown: Vec3 | null = null;
@@ -399,6 +402,17 @@ export class BerserkerActor implements EnemyActor {
     for (const a of ctx.actors) if (!a.alive()) this.bodiesSeen.add(a.id);
   }
 
+  /** Does he see `p` from where both stand NOW, as he is (seated, stirred)? Changes nothing. */
+  private sightOf(ctx: SimContext, p: Actor): Sighting {
+    const stirred = this.aware === 'alert' || this.aware === 'searching';
+    return canSee(ctx, this, p, {
+      range: (stirred ? AI.visionRangeAlert : B.visionRange) * (this.seated ? AI.sitVisionMul : 1),
+      halfAngleDeg: this.seated ? AI.sitHalfAngleDeg : AI.visionHalfAngleDeg,
+      upDeg: stirred ? AI.alertUpDeg : AI.visionUpDeg,
+      downDeg: NINJA.visionDownDeg,
+      eyeHeight: this.seated ? 1.0 : AI.eyeHeight,
+    });
+  }
   private perceive(ctx: SimContext): void {
     const dt = ctx.dt;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
@@ -412,14 +426,8 @@ export class BerserkerActor implements EnemyActor {
     const jumped = !!this.prevPlayer && dist3(this.prevPlayer, p.pos) > AI.respawnJump;
     this.prevPlayer = { ...p.pos };
     if (jumped && this.aware === 'alert') this.becomeSearching(ctx);
-    const stirred = this.aware === 'alert' || this.aware === 'searching';
-    const sight = canSee(ctx, this, p, {
-      range: (stirred ? AI.visionRangeAlert : B.visionRange) * (this.seated ? AI.sitVisionMul : 1),
-      halfAngleDeg: this.seated ? AI.sitHalfAngleDeg : AI.visionHalfAngleDeg,
-      upDeg: stirred ? AI.alertUpDeg : AI.visionUpDeg,
-      downDeg: NINJA.visionDownDeg,
-      eyeHeight: this.seated ? 1.0 : AI.eyeHeight,
-    });
+    const sight = this.sightOf(ctx, p);
+    if (sight.seen) this.unseenThrow.saw(); // (sight alone: neither felt nor heard)
     const noise = stealthOf(p).noiseRadius * B.hearingMul * (this.seated ? AI.sitHearingMul : 1);
     this.heard = noise > 0 && dist3(p.pos, this.pos) <= noise;
     if (this.lostBehind && this.clearLine(ctx, p.pos)) this.lostBehind = false;
@@ -506,7 +514,24 @@ export class BerserkerActor implements EnemyActor {
     const ambushed = !silent && this.aware === 'unaware' && isAmbushHit(ctx, this, hit);
     const open = this.isOpen() || this.action === 'down' || this.action === 'getUp' || ambushed;
     const mul = (this.action === 'stun' ? B.stunDamageMul : open ? 1 : armourMul(hit, B.guardedTakenMul)) * (ambushed ? AMBUSH.damageMul : 1);
-    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage * mul);
+    let amount = silent ? Math.max(hit.damage, this.health.hp) : hit.damage * mul;
+    // THROWN FROM BEYOND HIS SIGHT: whether he sees the player is judged as it lands (`seen` is his last update's, and counts
+    // a player he only feels); the distance is the throw's, measured as canSee does (eye to body centre, or to the
+    // release), from his standing eye against his ALERTED range even while he is unaware or seated
+    let capped = false;
+    if (byPlayer && p.alive() && isThrownHit(hit)) {
+      if (this.sightOf(ctx, p).seen) this.unseenThrow.saw();
+      else capped = isFarThrow(hit, { x: this.pos.x, y: this.pos.y + AI.eyeHeight, z: this.pos.z }, boxCenter(p.bounds()), AI.visionRangeAlert, dist3);
+    }
+    if (capped) {
+      amount = this.unseenThrow.allows(hit, amount);
+      if (amount <= 0) {
+        this.alertByHit(ctx, hit); // turned aside, but he knows where it struck
+        return { applied: false, damage: 0, killed: false, deflected: true };
+      }
+    }
+    const r = this.health.damage(amount);
+    if (capped) this.unseenThrow.took(r.damage);
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, hit);
@@ -514,8 +539,7 @@ export class BerserkerActor implements EnemyActor {
     }
     const done: HitResultEx = { applied: true, damage: r.damage, killed: false };
     if (!p || !p.alive()) return done;
-    this.seated = false;
-    this.becomeAlert(ctx, 'hit', byPlayer && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    this.alertByHit(ctx, hit);
     // a strike, an opening, a leap down, the ground: damage only — nothing cuts an opening short or stretches it
     if (this.striking() || this.isOpen() || this.action === 'hop' || this.action === 'down' || this.action === 'getUp') return done;
     const telling = this.action === 'tell' || this.action === 'retell';
@@ -533,6 +557,12 @@ export class BerserkerActor implements EnemyActor {
     this.vel.z = hit.knockback.z;
     this.pushing = true;
     return { ...done, staggered: legs || hit.heavy || ambushed };
+  }
+  /** A hit rouses him: toward the player who dealt it if within hitRevealRange, else toward the place it struck. */
+  private alertByHit(ctx: SimContext, hit: HitInfo): void {
+    const p = ctx.player;
+    this.seated = false;
+    this.becomeAlert(ctx, 'hit', p && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
   }
   private die(silent: boolean, hit: HitInfo | null): void {
     this.dropAttack();
