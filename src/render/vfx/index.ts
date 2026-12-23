@@ -1326,7 +1326,7 @@ export class InkVfx implements VfxSystem {
           return;
         }
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
-        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined, e.burns !== false, e.b, e.halfWidth); return; }
+        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined, e.burns !== false, e.b, e.halfWidth, e.places); return; }
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
@@ -2768,8 +2768,8 @@ export class InkVfx implements VfxSystem {
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
     this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke); this.tellsAfter.run(dropStroke);
-    // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
-    if (this.ended) projectiles = undefined;
+    // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again, and no ground burns there again (Sol on 082f6d16).
+    if (this.ended) projectiles = fireZones = undefined;
     this.views = views; this.projectiles = projectiles;
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
