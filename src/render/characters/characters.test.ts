@@ -145,34 +145,45 @@ describe('Red star evasion', () => {
     rig.dispose();
   });
 
-  it.each([[60, 28], [30, 54]])('keeps the trailing plant on the upper tread at %i Hz', (hz, ticks) => {
+  it.each([
+    { hz: 60, ticks: 28, degrees: 0, drop: 0.22 },
+    { hz: 30, ticks: 54, degrees: 135, drop: 0.22 },
+    { hz: 60, ticks: 48, degrees: 270, drop: 0 },
+    { hz: 60, ticks: 48, degrees: 300, drop: 0 },
+    { hz: 30, ticks: 24, degrees: 270, drop: 0 },
+    { hz: 30, ticks: 24, degrees: 300, drop: 0 },
+  ])('keeps the shoe down at $hz Hz through a $degrees° parry and $drop m drop', ({ hz, ticks, degrees, drop }) => {
     const rig = new Rig(library, 'ninja', 'blade');
     const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'blade', awareness: 'alert', anim: 'run' };
-    rig.groundSampler = (_, z) => ({ y: z < -0.315 ? 0 : -0.22, normal: { x: 0, y: 1, z: 0 } });
+    rig.groundSampler = (_, z) => ({ y: z < -0.315 ? 0 : -drop, normal: { x: 0, y: 1, z: 0 } });
     v.vel.z = 7.5;
-    v.pos.y = 0.001;
+    v.pos.y = drop ? 0.001 : 0;
     for (let i = -ticks; i < 0; i++) {
       v.pos.z = i * 7.5 / hz;
       v.animTime = (ticks + i) / hz;
       rig.pose(v, 1 / hz);
     }
-    const shoe = () => new T.Vector3().setFromMatrixPosition(rig.parts.footR.matrixWorld)
+    const toe = drop ? rig.parts.footR : rig.parts.footL;
+    const shoe = () => new T.Vector3().setFromMatrixPosition(toe.matrixWorld)
       .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw).add(v.pos);
     const plant = shoe();
-    expect(plant.z).toBeLessThan(-0.315);
-    expect(plant.y).toBeLessThan(0.035);
+    if (drop) {
+      expect(plant.z).toBeLessThan(-0.315);
+      expect(plant.y).toBeLessThan(0.035);
+    }
     v.pos.z = v.vel.z = 0;
-    v.pos.y -= 0.22;
+    v.pos.y -= drop;
     v.anim = 'recoil';
     for (let i = 0; i <= hz * 0.12; i++) {
       v.animTime = i / hz;
       v.animProgress = v.animTime / 0.35;
-      v.starEvade = { n: 1, kind: 'parry', fromYaw: hz === 60 ? 0 : Math.PI * 0.75, t: v.animProgress };
+      v.starEvade = { n: 1, kind: 'parry', fromYaw: degrees * Math.PI / 180, t: v.animProgress };
       rig.pose(v, 1 / hz);
       const at = shoe();
       expect(Math.hypot(at.x - plant.x, at.z - plant.z)).toBeLessThan(0.0005);
       expect(at.y).toBeGreaterThan(0);
-      expect(at.y).toBeLessThan(0.035);
+      // The left shoe can still be descending on entry at 60 Hz.
+      if (drop || v.animProgress >= 0.19) expect(at.y).toBeLessThan(0.035);
     }
     rig.dispose();
   });

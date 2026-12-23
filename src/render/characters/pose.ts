@@ -1138,7 +1138,7 @@ export class Rig {
           const turn = this.rot.setFromUnitVectors(goal.normalize(), hip.normalize());
           // Beyond even full extension, allow toe-off rather than folding the boot.
           const angle = turn.angleTo(this.rotation.identity());
-          turn.rotateTowards(this.rotation, Math.max(Math.acos(limit), angle - 0.6));
+          turn.rotateTowards(this.rotation, Math.max(Math.acos(limit), angle - 0.9));
           goal.applyQuaternion(turn).multiplyScalar(shoe).add(target);
           this.contacts.solve(ankle, goal, true, undefined, ankle.getWorldQuaternion(this.rotation).premultiply(turn));
           continue;
