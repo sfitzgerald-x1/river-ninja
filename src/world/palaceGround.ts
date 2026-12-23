@@ -50,6 +50,30 @@ export const PALACE_GROUND = {
   rim: 80,
 } as const;
 
+/** THE TEMPLE'S COURT (the user said yes to it, 2026-12-23): the ground of the court that takes the lake garden's place. OFF: the palace as it is. */
+export const TEMPLE_COURT_GROUND_ON = { on: false };
+export const TEMPLE_COURT_GROUND = {
+  /** level: the lake, its island and the dry moat filled; the terrace strip's edge cut back to x -28 (its slope lies under the west wall, x -30 … -28); the
+   *  rock's foot in the east cut back to x 42 */
+  court: { x0: -28, x1: 42, z0: 836, z1: 898, y: 68 },
+  /** the frozen pond, round; its edge slopes over one cell (the pagoda and the snow cherry beside it stand on level ground) */
+  pond: { x: 17, z: 866, r: 12, y: 67.7 },
+  /** the cut for the great stair into the terrace (78): built steps cover it, with walls from x 8 to 10 on both sides and a level head to z 916 (the sides
+   *  rise to the terrace within one cell). It begins behind the gatehouse, so that its floor stays level */
+  stair: { x0: -8, x1: 8, z0: 902, z1: 914, y: 67.4 },
+  /** the rock that closes the court in the east: nowhere lower than this (one vertex of it was 11 m over the floor). The one thing that is raised here */
+  rock: { x: 44, z0: 870, z1: 898, least: 92 },
+} as const;
+/** what the court sets a vertex to; null: not its */
+export function templeCourtHeight(x: number, z: number, was: number): number | null {
+  const { court: Q, pond: O, stair: S, rock: R } = TEMPLE_COURT_GROUND;
+  const inside = (r: { x0: number; x1: number; z0: number; z1: number }) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+  if (inside(S)) return S.y;
+  if (Math.hypot(x - O.x, z - O.z) <= O.r) return O.y;
+  if (inside(Q)) return Q.y;
+  return x === R.x && z >= R.z0 && z <= R.z1 && was < R.least ? R.least : null;
+}
+
 export interface PalaceGroundRecord {
   edited: number[];
   removed: { solids: number[]; decor: number };
@@ -107,13 +131,22 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       }
   }
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
+  const raised: number[] = [];
+  if (TEMPLE_COURT_GROUND_ON.on)
+    for (let i = 0; i < H.length; i++) {
+      const y = templeCourtHeight(X(i % C), Z(Math.floor(i / C)), H[i]);
+      if (y === null || Math.abs(H[i] - y) <= 1e-6) continue;
+      if (y >= TEMPLE_COURT_GROUND.rock.least) raised.push(i);
+      H[i] = y;
+      changed[i] = 1;
+    }
   if (PALACE_CREASE_ON.on)
     for (let x = P.crease.x0; x <= P.crease.x1; x += cs) {
       const y = H[at(x, P.crease.like)];
       if (y > H[at(x, P.crease.z)] + 1e-6) (H[at(x, P.crease.z)] = y), (changed[at(x, P.crease.z)] = 1);
     }
   // (the slot gorge's rim and the rock behind the upper ward: `palaceRim.ts`)
-  const rock = shapePalaceRim(t);
+  const rock = [...shapePalaceRim(t), ...raised];
   for (const i of rock) changed[i] = 1;
   // (paint: the yards' ground plain, the moat's faces rock)
   if (t.paint) for (let i = 0; i < H.length; i++) if (changed[i]) t.paint[i] = 0;

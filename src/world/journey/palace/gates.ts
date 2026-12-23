@@ -18,6 +18,7 @@ import { GARDEN } from './garden';
 import { fortGraph, type FortGraph, type FortLink } from './graph';
 import { hallIsFirst } from './hallIsFirst';
 import { gateStands, LADDER } from './kit';
+import { COURT_GATE, courtStands } from './templeCourt';
 
 type Axis = 'x' | 'z';
 
@@ -67,9 +68,12 @@ export const PALACE_GATES: PalaceGateSpec[] = [
 const HALL_WAY_OUT: PalaceGateSpec = { id: 5, gate: 'G-H', look: 'doors', way: '-z', thick: 0.5, set: 0 };
 /** The gates of THIS level: with the hall before the lane, gate 5 stands elsewhere and W4's door (14) is walled up. */
 export function palaceGates(level: Level): readonly PalaceGateSpec[] {
-  if (!hallIsFirst(level)) return PALACE_GATES;
-  return PALACE_GATES.filter((q) => q.gate !== 'W4-DOOR').map((q) => (q.id === HALL_WAY_OUT.id ? HALL_WAY_OUT : q));
+  const list = !hallIsFirst(level) ? PALACE_GATES : PALACE_GATES.filter((q) => q.gate !== 'W4-DOOR').map((q) => (q.id === HALL_WAY_OUT.id ? HALL_WAY_OUT : q));
+  // (with the temple's court, number 4 is its grille; the gates of what the court shuts off have no link in the graph and fall away by themselves)
+  return courtStands(level) ? list.map((q) => (q.id === COURT_GRILLE.id ? COURT_GRILLE : q)) : list;
 }
+/** the temple's court's grille, measured in the finished gatehouse like every other bar */
+const COURT_GRILLE: PalaceGateSpec = { id: 4, gate: 'G-COURT', look: 'portcullis', way: '+z', thick: 0.5, set: 0.04 };
 
 /** A gate's link in the graph and the court that opens it. */
 function linkOf(g: FortGraph, gate: string): { link: FortLink; opensWith: string } | undefined {
@@ -157,15 +161,18 @@ export function placeGates(level: Level): void {
   for (const spec of specs) {
     const found = linkOf(g, spec.gate), link = found?.link;
     const court = found && g.spaces.find((s) => s.id === found.opensWith);
-    const groups = court && COURT_GROUPS[court.id];
-    const bar = link && fitBar(level, ph, link.at, spec);
+    const own = court?.id === 'K5' && courtStands(level) ? COURT_GATE : undefined;
+    const groups = own ? own.groups : court && COURT_GROUPS[court.id];
+    // (the grille's opening is 8.5 m high under a lintel of 2.2 m, no lintel `fitBar` knows: its bar comes with the court, whose test holds it to the opening)
+    const bar = link && (own ? box3(own.bar[0].min.x, own.bar[0].min.y, own.bar[0].min.z, own.bar[0].max.x, own.bar[0].max.y, own.bar[0].max.z) : fitBar(level, ph, link.at, spec));
     if (!court || !groups || !bar || gateStands(level, spec.gate, spec.id, groups, bar)) continue;
     // THE COURT RUNS EXACTLY TO ITS MAIN GATE's BAR: no further (the hall's band ran 3 m on, up S3's flight behind the barricade) and
     // no less (the garden's stopped at the moat's bank, 6 m short of the drawbridge: whoever stood at the shut leaf was outside it)
     const box = courtBox(level, court.box);
     const main = specs.find((q) => q.id < 10 && g.links.some((l) => l.barred?.gate === q.gate && l.barred.opensWith === court.id));
     const mainLink = main && g.links.find((l) => l.barred?.gate === main.gate);
-    const mainBar = main && mainLink && fitBar(level, ph, mainLink.at, main);
+    // (the temple's court ends at its grille, whose bar `fitBar` cannot find: see above)
+    const mainBar = own && main?.id === own.id ? own.bar[0] : main && mainLink && fitBar(level, ph, mainLink.at, main);
     if (main && mainBar) {
       const n = main.way[1] as Axis;
       if (main.way[0] === '+') box.max[n] = mainBar.min[n];
@@ -174,7 +181,8 @@ export function placeGates(level: Level): void {
     // ... AND TAKES IN THE GROUND UNDER ITS OWN SOUTH WALK (the footprint only: the box's top stays 0.1 m below the decks, so nobody up
     // there is counted): the whites' leash has the same footprint, so they rise while he stands on W1 or W4.
     if (court.id === 'KD') box.min.z = DRILL_YARD.w1.z0;
-    if (court.id === 'K5') box.min.z = GARDEN.w4.z0;
-    gates.push({ id: spec.id, bar: [bar], court: box, groups: [...groups], courtName: COURT_NAMES[court.id], look: spec.look });
+    if (court.id === 'K5' && !own) box.min.z = GARDEN.w4.z0;
+    // (the court's grille waits for its three keepers by name; their people need not fall, and a gate with keepers names no court)
+    gates.push({ id: spec.id, bar: [bar], court: box, groups: [...groups], look: spec.look, ...(own ? { keepers: own.keepers, only: [...own.only!] } : { courtName: COURT_NAMES[court.id] }) });
   }
 }

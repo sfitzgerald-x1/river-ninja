@@ -10,6 +10,7 @@ import { STRETCH_OF } from '../../stretch';
 import { fortGraph } from './graph';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';
+import { COURT_POSTS, courtStands } from './templeCourt';
 
 const N = 0, E = Math.PI / 2, S = Math.PI, W = -Math.PI / 2;
 
@@ -113,6 +114,15 @@ export const GARRISON: readonly GarrisonPost[] = [
 
 /** The posts of THIS level: with the hall before the lane its heavy stands where he reaches all of it, and its red looks across it. */
 export function garrisonOf(level: Level): readonly GarrisonPost[] {
+  const posts = postsOfHall(level);
+  if (!courtStands(level)) return posts;
+  // WITH THE TEMPLE's COURT: its own eight for the garden's groups, the forecourt's two reds back toward his doors (the great stair comes up where
+  // they stood), and nobody in a space the graph does not have (what the court shuts off)
+  const open = new Set(fortGraph(level).spaces.map((s) => s.id));
+  const reds: Readonly<Record<number, [number, number, number]>> = { 3033: [-6, 78, 928], 3034: [6, 78, 928] };
+  return [...posts.filter((p) => open.has(p.space) && p.space !== 'K5').map((p) => (reds[p.id] ? { ...p, at: reds[p.id] } : p)), ...COURT_POSTS];
+}
+function postsOfHall(level: Level): readonly GarrisonPost[] {
   if (!hallIsFirst(level)) return GARRISON;
   const { heavy, red } = HALL_FIRST;
   return GARRISON.map((p) => (p.id === heavy.id ? { ...p, at: heavy.at, yaw: heavy.yaw } : p.id === red.id ? { ...p, yaw: red.yaw } : p));

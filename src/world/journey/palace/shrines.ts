@@ -13,6 +13,7 @@ import { DRILL_YARD } from './drillYard';
 import { FORECOURT } from './forecourt';
 import { fortGraph } from './graph';
 import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
+import { COURT_HEAD_SHRINE, ENTRANCE_SHRINE, courtStands } from './templeCourt';
 import { WEST } from './westWing';
 
 export interface PalaceShrine {
@@ -62,21 +63,36 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
   },
 ];
 
+/** The shrines of this level. WITH THE TEMPLE's COURT BUILT there are three: number 23 stands under the covered way, on the same point of his way as
+ *  before, and number 24 (the Terrace) is not placed and never given to another. The Forecourt shrine stands in
+ *  his way at the head of the great stair, before the broken torii (`COURT_HEAD_SHRINE`): the way is no wider there than its reach, so nobody walks
+ *  past it, and it needs no zone (the lead's ruling: one kind of shrine). */
+export function shrinesOf(level: Level): readonly PalaceShrine[] {
+  if (!courtStands(level)) return PALACE_SHRINES;
+  const E = ENTRANCE_SHRINE;
+  return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
+    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: [E.x - 10, E.z], lantern: [0.9, 1.2], zones: [over(E.x - 1.5, 833.2, E.x + 1.5, 840.7, E.y)] };
+    if (s.key === 'FORECOURT') return { ...s, x: COURT_HEAD_SHRINE.x, z: COURT_HEAD_SHRINE.z, toward: [0, 930], lantern: [-1.3, -0.4], zones: [] };
+    return s;
+  });
+}
+
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** Place the palace's four shrines (nothing where the palace is not built, or where all four already stand: number, name and place). */
 export function placeShrines(level: Level): void {
   if (!fortGraph(level).spaces.length) return;
   const stands = (s: PalaceShrine) => level.checkpoints.some((c) => c.shrine && c.id === s.id && c.name === s.name && Math.hypot(c.pos.x - s.x, c.pos.z - s.z) < 0.01);
-  if (PALACE_SHRINES.every(stands)) return;
+  const shrines = shrinesOf(level);
+  if (shrines.every(stands)) return;
   const b = new PalaceBuilder(level);
   const ground = (x: number, z: number, floor: number) => r3(b.ph.groundHeight(x, z, floor + 1.5).y);
-  const floorOf: Record<PalaceShrine['key'], number> = { SANMON: fl, 'GARDEN GATE': fl, TERRACE: terrace, FORECOURT: FORECOURT.floor };
-  for (const s of PALACE_SHRINES) {
+  const floorOf: Record<PalaceShrine['key'], number> = { SANMON: fl, 'GARDEN GATE': courtStands(level) ? ENTRANCE_SHRINE.y : fl, TERRACE: terrace, FORECOURT: FORECOURT.floor };
+  for (const s of shrines) {
     const other = level.checkpoints.find((c) => c.id === s.id);
     if (other) throw new Error(`checkpoint ${s.id}: the palace's ${s.name} needs this number, but ${other.name ?? 'an unnamed checkpoint'} already has it`);
   }
-  const made: Checkpoint[] = PALACE_SHRINES.map((s) => {
+  const made: Checkpoint[] = shrines.map((s) => {
     const y = floorOf[s.key];
     const yaw = r3(yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z }));
     const lx = r3(s.x + s.lantern[0]), lz = r3(s.z + s.lantern[1]);

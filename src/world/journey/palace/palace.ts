@@ -25,6 +25,7 @@ import { returnFromHillside } from './hillsideReturn';
 import { closeGorgeCorner, fillGorge } from './gorgeFill';
 import { moveHall } from './hallFirst';
 import { HALL_FIRST, HALL_FIRST_ON, hallIsFirst } from './hallIsFirst';
+import { buildTempleCourt, courtStands, TEMPLE_COURT_ON } from './templeCourt';
 
 export { PALACE_BY };
 
@@ -78,14 +79,17 @@ export const mainWay = (level: Level): readonly [number, number][] => (hallIsFir
 export const ISLAND_LOOP: [number, number][] = [[32, 839], [14, 874], [5, 874], [1, 874], [-7, 874], [-15, 874], [-21, 874], [-21, 856], [-29, 856]];
 export const WEST_WAY: [number, number][] = [...ISLAND_LOOP.slice(1), [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 892], [-37.5, 892], [-37.5, 912], [-55, 912], [-55, 916.8], [-36, 916.8], [-33, 916.8], [-30, 917], [-30, 919.5], [-30, 923.5], [-29, 926], [-25, 926], [-25, 923.5], [-25, 919.5], [-25, 912], [-21.5, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
 
+/** ... WITH THE TEMPLE's COURT: up the covered way, over the platform, straight through the court, up the great stair and through the broken torii */
+export const COURT_WAY: [number, number][] = [[19, 838.7], [13, 835.2], [0, 835.2], [0, 850], [0, 893], [0, 913.5], [0, 920]];
+
 const near = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z) < 0.6;
 /** replace the span strictly between the sanmon (28, 788) and (47, 837) with the main way (y: `y(x, z)`) */
-function reroute<P extends { x: number; z: number }>(points: P[], main: readonly [number, number][], make: (x: number, z: number) => P, west = false): P[] | null {
+function reroute<P extends { x: number; z: number }>(points: P[], main: readonly [number, number][], make: (x: number, z: number) => P, west = false, on: readonly [number, number][] = WEST_WAY): P[] | null {
   const i = points.findIndex((p) => near(p, 28, 788));
   // (the road: with the west wing, on to his door's approach (0, 934); the forecourt path: to the gorge stair's foot, as before)
   const j = west ? points.findIndex((p) => near(p, 0, 934)) : points.findIndex((p) => near(p, 47, 837));
   if (i < 0 || j <= i) return null;
-  const way = west ? [...main, ...WEST_WAY] : main;
+  const way = west ? [...main, ...on] : main;
   return [...points.slice(0, i + 1), ...way.map(([x, z]) => make(x, z)), ...points.slice(j)];
 }
 
@@ -108,18 +112,20 @@ function wayFloors(ph: PhysicsWorld, way: readonly [number, number][]): Map<stri
 }
 
 export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
-  const main = mainWay(level);
-  const floors = wayFloors(new PhysicsWorld(level), [[28, 788], ...main, ...WEST_WAY, [0, 934]]);
+  const main = mainWay(level), court = courtStands(level), on = court ? COURT_WAY : WEST_WAY;
+  const floors = wayFloors(new PhysicsWorld(level), [[28, 788], ...main, ...on, [0, 934]]);
   const y = (x: number, z: number) => floors.get(`${x},${z}`)!;
   for (const leg of legs) {
     const road = (leg.checks as { road?: { x: number; y: number; z: number }[] }).road;
     const west = PALACE_STAGES.westWing && PALACE_STAGES.garden;
-    const r = road && (reroute(road, main, (x, z) => ({ x, y: y(x, z), z }), west) ?? (west ? reroute(road, main, (x, z) => ({ x, y: y(x, z), z })) : null));
+    const r = road && (reroute(road, main, (x, z) => ({ x, y: y(x, z), z }), west, on) ?? (west ? reroute(road, main, (x, z) => ({ x, y: y(x, z), z })) : null));
     if (road && r) road.splice(0, road.length, ...r);
   }
   for (const p of level.paths ?? []) {
     if (p.id !== 'temple-forecourt') continue;
-    const r = reroute(p.points, main, (x, z) => ({ x, y: y(x, z), z }));
+    const pt = (x: number, z: number) => ({ x, y: y(x, z), z }), from = p.points.findIndex((q) => near(q, 28, 788));
+    // (the forecourt path's old branch to the gorge stair is shut off by the court: it runs with the main way to his door's approach)
+    const r = court && from >= 0 ? [...p.points.slice(0, from + 1), ...[...main, ...on, [0, 934] as [number, number]].map(([x, z]) => pt(x, z))] : reroute(p.points, main, pt);
     if (r) {
       p.points = r;
       record(level, { kind: 'path', id: p.id, by: PALACE_BY });
@@ -127,7 +133,7 @@ export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
   }
   // THE WEST WING's PATH (a new record: the forecourt path keeps its branch to the gorge stair, the gorge way): from G3's
   // landing in the garden along WEST_WAY to his door's approach, where the `A4-floor` path runs on
-  if (PALACE_STAGES.westWing && PALACE_STAGES.garden && level.paths) {
+  if (!court && PALACE_STAGES.westWing && PALACE_STAGES.garden && level.paths) {
     const pt = ([x, z]: [number, number]) => ({ x, y: y(x, z), z });
     const base = level.paths.find((p) => p.id === 'temple-forecourt');
     const loop = ISLAND_LOOP.map(pt), west = [ISLAND_LOOP[ISLAND_LOOP.length - 1], ...WEST_WAY.slice(ISLAND_LOOP.length - 1), [0, 934] as [number, number]].map(pt);
@@ -179,7 +185,9 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) partitionStair(level);
     // (a stage that moves walls at the very end has these placed after it; nothing built in between reads a gate, an enemy, a shrine or a path)
     const hallFirst = HALL_FIRST_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.copings;
-    const placeLast = hallFirst;
+    // (the temple's court stands on all of these: without one of them it is not built)
+    const court = TEMPLE_COURT_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii && PALACE_STAGES.pagoda && PALACE_STAGES.copings;
+    const placeLast = hallFirst || court;
     if (!placeLast) placeOnWalls(level, parts.legs);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii) breakTorii(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) landMoatStair(level);
@@ -201,6 +209,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
     if (hallFirst) moveHall(level);
+    if (court) buildTempleCourt(level);
     if (placeLast) placeOnWalls(level, parts.legs);
   }
 };
