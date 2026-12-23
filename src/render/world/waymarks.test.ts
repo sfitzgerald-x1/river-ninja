@@ -94,7 +94,13 @@ it('spends only the matching ink flask, leaves its altar and unsubscribes on tea
   expect(flask.visible).toBe(true);
   events.emit('pickup',first); events.emit('pickup',first);
   expect(root.children.map(m=>m.visible)).toEqual([true,false,true,true]);
+  events.emit('pickup',other);
+  events.emit('worldReset',{shut:[first.id],refilled:[]});
+  expect(root.children.map(m=>m.visible)).toEqual([true,false,true,false]);
+  events.emit('worldReset',{shut:[],refilled:[other.id]});
+  expect(root.children.map(m=>m.visible)).toEqual([true,false,true,true]);
   off!(); events.emit('pickup',other);
-  expect(otherFlask.visible).toBe(true);
+  events.emit('worldReset',{shut:[],refilled:[first.id]});
+  expect(root.children.map(m=>m.visible)).toEqual([true,false,true,true]);
   base.geometry.dispose(); flask.geometry.dispose();mat.dispose();
 });

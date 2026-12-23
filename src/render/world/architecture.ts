@@ -404,9 +404,13 @@ export abstract class Architecture {
       }
       this.box(slate,0,base,0,w-.022,.19,d+.08);
       this.box(plaster,0,(h+base)/2,0,w-.7,h-base-.06,d-.09);
+      // Only ungrouped court jambs meet a stone lintel or wall flush at
+      // the return. Project the outside edge and top past the coping,
+      // keeping the hinges in place.
+      const lip=s.group===undefined ? .01 : 0, top=h-seat+lip;
       for(const side of [-1,1]) {
         const x=side*(w/2-.19);
-        this.box(beam,x,(h+base-seat)/2,0,.38,h-base-seat,d+.07);
+        this.box(beam,x+side*lip/2,(top+base)/2,0,.38+lip,top-base,d+.07);
         // Paired iron hinge straps with domed rivets on both returns.
         for(const y of [base+.25,base+1.04]) {
           this.box(ink,x,y,0,.368,.18,d+.125);
@@ -689,12 +693,15 @@ export abstract class Architecture {
       for(const yaw of [0,Math.PI]) {
         this.yaw=yaw;
         const z=d/2;
-        this.box(cedar,0,.39,z+.07,span,.78,.14);
+        // The backing laps the posts by 42 mm in depth. Wrap their ends
+        // and tops by 10 mm so neither face fights the cedar or battens.
+        const wrap=.01;
+        this.box(cedar,0,.39,z+.07,span+2*wrap,.78,.14);
         this.box(gold,0,.15,z+.151,span,.063,.026);
-        this.box('#f4eadd',0,h*.5+.39,z+.05,span,h-.78,.10);
+        this.box('#f4eadd',0,(h+wrap+.78)/2,z+.05,span+2*wrap,h+wrap-.78,.10);
         for(let i=-2;i<=2;i++) this.box(lacquer,i*(span-.29)/4,h*.5+.39,z+.114,.29,h-.78,.11);
         // Flush black shutters, not open windows or a projecting balcony.
-        for(const y of [h-4.6,h-1.1]) this.box(lacquer,0,y,z+.127,span,.18,.088);
+        for(const y of [h-4.6,h-1.1]) this.box(lacquer,0,y,z+.127,span-2*wrap,.18,.088);
         for(const side of [-1,1]) {
           const x=side*(span-.29)/8;
           this.box(ink,x,h-2.86,z+.12,1.27,1.91,.06);

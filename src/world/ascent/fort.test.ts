@@ -6,6 +6,7 @@ import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent } from './build';
+import { buildJourney } from './journey';
 import { fortProblems } from './validate';
 import { chainOf, shrineProblems } from '../shrines';
 import { pathChain } from './closure';
@@ -29,6 +30,17 @@ describe("the King's ruined fort", () => {
     expect(ar.every((e) => e.fortId === 1)).toBe(true);
     expect(FORT_POST_ARCHERS).toBe(true);
     expect(buildAscent(1, { postArchers: false }).spawns.enemies.filter((e) => e.groupId === 2)).toHaveLength(0);
+  });
+  it('the stair-foot watch is the fort\'s: both bandits carry its id, on their old posts, with the archers on or off, on the journey too', { timeout: 300_000 }, () => {
+    for (const l of [buildAscent(1), buildAscent(1, { postArchers: false }), buildJourney(1)]) {
+      const watch = l.spawns.enemies.filter((e) => e.groupId === 13);
+      expect(watch.map((e) => [e.class, e.fortId, e.pos.x, e.pos.z])).toEqual([['bandit', 1, -22, -110.3], ['bandit', 1, -28, -110]]);
+      expect(watch[1].patrol!.map((q) => [q.x, q.z])).toEqual([[-28, -110], [-12, -110]]);
+      // (whoever falls with the King, and nobody else)
+      expect([...new Set(l.spawns.enemies.filter((e) => e.fortId === 1).map((e) => e.groupId))].sort((a, b) => a - b)).toEqual(l.spawns.enemies.some((e) => e.groupId === 2) ? [2, 13, 91] : [13, 91]);
+    }
+    // (their ids do not hang on the archers' switch being there: on, they are 119 and 120)
+    expect(buildAscent(1).spawns.enemies.filter((e) => e.groupId === 13).map((e) => e.id)).toEqual([119, 120]);
   });
   it('the rules bite: the kick block moved, the north breach narrowed, a stair step gone, the vine bare, an archer without its fortId, the court short of the stockade, a fourth henchman', { timeout: 300_000 }, () => {
     const base = buildAscent(1, { postArchers: true });

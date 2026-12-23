@@ -66,9 +66,23 @@ export function gameSim(level: Level, route: readonly RailPoint[], speed = 9): G
   return g;
 }
 
-/** Install a no-op `document.createElement('canvas')` (2D context that draws nothing) when there is no DOM. */
+/** Install a no-op `document.createElement('canvas')` (2D context that draws nothing) when there is no DOM, and a no-op
+ *  `Path2D` (the court's dragon seal is painted with them) when there is none. */
 export function stubCanvas(): void {
   const G = globalThis as Record<string, unknown>;
+  G.Path2D ??= class {
+    addPath() {}
+    moveTo() {}
+    lineTo() {}
+    arc() {}
+    arcTo() {}
+    ellipse() {}
+    rect() {}
+    roundRect() {}
+    quadraticCurveTo() {}
+    bezierCurveTo() {}
+    closePath() {}
+  };
   if (G.document) return;
   const make = () => {
     const c: Record<string, unknown> = { width: 1, height: 1, style: {} };
