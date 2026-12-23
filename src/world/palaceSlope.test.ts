@@ -19,6 +19,7 @@ import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { HILLSIDE } from './journey/palace/hillsideReturn';
+import { asBuilt } from './journey/palace/lift.testkit';
 import { PALACE_SLOPE as S, PALACE_SLOPE_OF, PALACE_SLOPE_ON, slopeLimit } from './palaceSlope';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
 
@@ -38,7 +39,7 @@ function stands(hf: Heightfield, x: number, z: number): boolean {
 const built = (seed: number, on: boolean): Level => {
   PALACE_SLOPE_ON.on = on;
   try {
-    return buildJourney(seed);
+    return asBuilt(() => buildJourney(seed)); // (the heights here are the palace's own: that the valley raises it as one piece is `lift.test.ts`)
   } finally {
     PALACE_SLOPE_ON.on = true;
   }
@@ -75,6 +76,8 @@ describe("the strip outside the palace's west walls", () => {
           starts.push({ x, y: hf.height(x, z), z });
           top = Math.max(top, hf.height(x, z));
         }
+      // (345 to 382 on seeds 1 to 12: with none the search below looks at nothing and is green, as it was on the raised valley)
+      if (starts.length < 300) note(`only ${starts.length} places to start from on the hillside: this row has looked at too little`);
       // (1) THE GATES (he comes here with Phase, from the Ronin: with it and without it are both his own kit)
       const G = on.barredGates!;
       // (behind gate 1: the first court's south wall stands at z 787.8 – 788.6; before it is the way in)
@@ -305,6 +308,7 @@ describe("the hillside outside the palace's west walls", () => {
         }
       console.log(`SLOPE seed ${seed}: ${cells} vertices, down by ${(-deepest).toFixed(1)} m at most; too high before ${before} (every 0.5 m), after ${after} (every 12 cm); floor back to x ${Math.min(...rec.floor.map((q) => q[1]))} … ${Math.max(...rec.floor.map((q) => q[1]))}; ${rec.seated} plants set down, ${rec.removed.decor} gone, rocks and trees gone ${rec.removed.solids.length}; walls ${least.toFixed(2)} m in the ground at least; ${falls} falls (${moved} moved by the game, not counted), highest on his feet ${highest.toFixed(1)}`);
       console.log(`SLOPE WALLS seed ${seed}: ${grown.join('; ') || 'none changed'}`);
+      if (!falls) note('the real player was let fall nowhere: this row has looked at nothing');
       expect(bad).toEqual([]);
     }, 1_200_000);
 });
