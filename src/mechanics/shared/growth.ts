@@ -19,6 +19,10 @@ export const HUNT_GROWTH_TOP = 8;
 const TRAIL_HALF = 2.5;
 const CELL = 4;
 const KEY = 4096;
+/** m: the squares the dense zones are filed in. */
+const BOX_CELL = 8;
+/** A zone (or a body) over more squares than this, or not finite, is never spread over them: memory and time stay bounded. */
+const BOX_CELLS_MAX = 4096;
 const EPS = 1e-9;
 
 // (read structurally until the contract's two optional flags land)
@@ -41,7 +45,10 @@ interface Prepared {
   zones: readonly Zone[];
   nz: number;
   grounds: Ground[];
+  /** Every dense zone; the same ones by square (each in EVERY square it touches, edges included); those too large to file. */
   boxes: Zone[];
+  cells: Map<number, Zone[]>;
+  wide: Zone[];
 }
 const prepared = new WeakMap<Level, Prepared>();
 
@@ -79,9 +86,39 @@ function groundOf(level: Level, h: Growth, glades: Hunt['glades'] = []): Ground 
   return { bounds: h.bounds, half, segs: Float64Array.from(segs), cells, disks: [...(h.clearings ?? []), ...glades] };
 }
 
+/** Are these squares (first to last, both counted) few enough to walk? False too for a range that is not finite or runs backwards. */
+const fewCells = (x0: number, x1: number, z0: number, z1: number): boolean => x1 >= x0 && z1 >= z0 && (x1 - x0 + 1) * (z1 - z0 + 1) <= BOX_CELLS_MAX;
+
+/** Files the dense zones by square. Two far-off squares sharing a key would only add zones to the walk: each is still tested in full. */
+function fileBoxes(boxes: readonly Zone[]): Pick<Prepared, 'cells' | 'wide'> {
+  const cells = new Map<number, Zone[]>();
+  const wide: Zone[] = [];
+  for (const zone of boxes) {
+    const b = zone.box;
+    const x0 = Math.floor(b.min.x / BOX_CELL);
+    const x1 = Math.floor(b.max.x / BOX_CELL);
+    const z0 = Math.floor(b.min.z / BOX_CELL);
+    const z1 = Math.floor(b.max.z / BOX_CELL);
+    if (!fewCells(x0, x1, z0, z1)) {
+      wide.push(zone);
+      continue;
+    }
+    for (let ix = x0; ix <= x1; ix++)
+      for (let iz = z0; iz <= z1; iz++) {
+        const l = cells.get(ix * KEY + iz);
+        if (l) l.push(zone);
+        else cells.set(ix * KEY + iz, [zone]);
+      }
+  }
+  return { cells, wide };
+}
+
+/** What is known of a level, built again when a list is replaced or changes length. (A zone moved IN PLACE is not seen: replace
+ *  `level.zones`, as PhysicsWorld.zonesAt asks too.) A copy of a level is another key, so it gets squares of its own. */
 function prepare(level: Level): Prepared {
   const p = prepared.get(level);
   if (p && p.hunts === level.hunts && p.nh === (level.hunts?.length ?? 0) && p.growths === level.growths && p.ng === (level.growths?.length ?? 0) && p.zones === level.zones && p.nz === level.zones.length) return p;
+  const boxes = level.zones.filter(isDenseZone);
   const q: Prepared = {
     hunts: level.hunts,
     nh: level.hunts?.length ?? 0,
@@ -90,7 +127,8 @@ function prepare(level: Level): Prepared {
     zones: level.zones,
     nz: level.zones.length,
     grounds: [...(level.hunts ?? []).filter(isDenseHunt).map((h) => groundOf(level, h, h.glades)), ...(level.growths ?? []).map((g) => groundOf(level, g))],
-    boxes: level.zones.filter(isDenseZone),
+    boxes,
+    ...fileBoxes(boxes),
   };
   prepared.set(level, q);
   return q;
@@ -114,6 +152,29 @@ function huntDepth(g: Ground, x: number, z: number): number {
   return d > EPS ? d : 0;
 }
 
+/** The greater of `d` and the depth of `pos` in any of these zones. */
+function boxesDepth(boxes: readonly Zone[], pos: Vec3, d: number): number {
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i].box;
+    if (pos.y >= b.max.y || pos.y < b.min.y) continue;
+    d = Math.max(d, Math.min(DENSE_MAX_DEPTH, pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z));
+  }
+  return d;
+}
+
+/** Does `b` overlap any of these zones? */
+function boxesTouched(boxes: readonly Zone[], b: Box3): boolean {
+  for (let i = 0; i < boxes.length; i++) {
+    const z = boxes[i].box;
+    if (b.min.x < z.max.x && b.max.x > z.min.x && b.min.y < z.max.y && b.max.y > z.min.y && b.min.z < z.max.z && b.max.z > z.min.z) return true;
+  }
+  return false;
+}
+
+// WHY THE SQUARES GIVE THE SAME ANSWERS as a walk over every zone: one takes a maximum, the other an "any", so neither the order nor
+// meeting a zone twice matters. A zone that holds the point (or overlaps the body) is filed in a square the point (or the body) is in.
+// One that does not hold the point is worth 0 or less, and the maximum starts from 0. (Only a NaN x or z differs: 0 here, not NaN.)
+
 /** How deep (m) a body with its FEET at `pos` (Actor.pos) stands in dense growth: 0 when clear, at most DENSE_MAX_DEPTH. A level
  *  with none answers after one map lookup. */
 export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3): number {
@@ -124,12 +185,10 @@ export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3
     if (g > d) d = g;
   }
   if (d > 0 && pos.y >= ctx.physics.terrainHeight(pos.x, pos.z) + HUNT_GROWTH_TOP) d = 0;
-  for (let i = 0; i < p.boxes.length; i++) {
-    const b = p.boxes[i].box;
-    if (pos.y >= b.max.y || pos.y < b.min.y) continue;
-    d = Math.max(d, Math.min(DENSE_MAX_DEPTH, pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z));
-  }
-  return d;
+  if (p.boxes.length === 0) return d;
+  const near = p.cells.get(Math.floor(pos.x / BOX_CELL) * KEY + Math.floor(pos.z / BOX_CELL));
+  if (near) d = boxesDepth(near, pos, d);
+  return boxesDepth(p.wide, pos, d);
 }
 
 /** m: how far a point lies inside a source's growth (at most DENSE_MAX_DEPTH) or, negative, outside it: never farther from its
@@ -162,12 +221,24 @@ function touches(physics: SimContext['physics'], g: Ground, x: number, z: number
 }
 
 /** Does any part of a body at `b` reach into dense growth? (denseDepth goes by his feet: a body standing just outside it still
- *  overlaps it, and is no better hidden there than one inside.) False on a level with none, after one map lookup. */
+ *  overlaps it, and is no better hidden there than one inside.) False on a level with none, after one map lookup.
+ *  The squares are those of `physics.level`, from the same WeakMap denseDepth reads. Two worlds on ONE level share them safely: they
+ *  are made from the level's zones alone, hold nothing of a world, and no question asked writes to them. */
 export function denseTouched(physics: SimContext['physics'], b: Box3): boolean {
   const p = prepare(physics.level);
-  for (let i = 0; i < p.boxes.length; i++) {
-    const z = p.boxes[i].box;
-    if (b.min.x < z.max.x && b.max.x > z.min.x && b.min.y < z.max.y && b.max.y > z.min.y && b.min.z < z.max.z && b.max.z > z.min.z) return true;
+  if (p.boxes.length > 0) {
+    const x0 = Math.floor(b.min.x / BOX_CELL);
+    const x1 = Math.floor(b.max.x / BOX_CELL);
+    const z0 = Math.floor(b.min.z / BOX_CELL);
+    const z1 = Math.floor(b.max.z / BOX_CELL);
+    if (fewCells(x0, x1, z0, z1)) {
+      for (let ix = x0; ix <= x1; ix++)
+        for (let iz = z0; iz <= z1; iz++) {
+          const near = p.cells.get(ix * KEY + iz);
+          if (near && boxesTouched(near, b)) return true;
+        }
+      if (boxesTouched(p.wide, b)) return true;
+    } else if (boxesTouched(p.boxes, b)) return true; // (an endless body would walk squares for ever)
   }
   const h = (b.max.x - b.min.x) / 2; // (a body's footprint is square)
   for (let i = 0; i < p.grounds.length; i++) if (touches(physics, p.grounds[i], (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2, h, b.min.y)) return true;
