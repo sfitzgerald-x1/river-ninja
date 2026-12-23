@@ -86,6 +86,8 @@ export const KING_AI = {
   stallLegNear: 2, // m: the route legs this close to him when a stall's turn begins are the ones excluded
   legExcludeFor: 10, // s: a route leg that stalled him stays out of his replanning (a dynamic solid's change, a reset: at once)
   stallTime: 4, // s
+  lookSame: 1.5, // m: the second look's answer holds for a place this near to the one it was asked for
+  lookGood: 3, // s: …and this long
   // IN HIS CAMP (the lead's rule: an enemy never idles while an engaged player is alive, visible and standing anywhere a
   // player can stand): engaged in his courtyard, he has started nothing and closed less than campStallGain m in
   // campStallTime s (his straight steering pressed into a wall between them: the hall's U) → he walks the ground
@@ -758,6 +760,7 @@ export class BanditKing implements BossActor {
     this.nextWaveAt = -Infinity;
     this.cutCleavers(); // nothing of the abandoned fight may land (B2)
     this.steep?.clearExcluded();
+    this.looks.plan = this.looks.reach = null;
     this.planner?.clearExcluded(); // a reset fight starts with every route leg open
     this.throwReadyAt = 0;
     this.perchThrows = 0;
@@ -895,6 +898,7 @@ export class BanditKing implements BossActor {
       this.updateReach(ctx, p);
     }
     else this.clearReach();
+    this.lookAgain(ctx); // (on his way home too)
     for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
     this.phaseEvents = [];
     if (this.engaged && this.waveQueue.length > 0 && ctx.time >= this.nextWaveAt) this.spawnWave(ctx);
@@ -1418,25 +1422,42 @@ export class BanditKing implements BossActor {
   /** His route is one of the second look's. */
   private planSteep = false;
   /** Where his planner has PROVEN that there is no way, he looks again with his real footing (groundPath.ts, `footing`): over ground that falls away to one side, as
-   *  beside the causeway of his moat. Only then: every way he finds without it, and his fight on it, stays as it was. */
+   *  beside the causeway of his moat. IN THE BACKGROUND, on a budget of its own: the "no" is given at once, as before, and only a way it FINDS counts, from then on. So
+   *  a player out of his reach on a perch, and everything his men search meanwhile, is as it was. */
   private steep: GroundPlanner | null = null;
-  /** The questions (his route, his reach check) whose second look has not been answered yet: it goes on where it stopped, the first is not asked again meanwhile. */
-  private readonly looksAgain = { plan: false, reach: false };
+  /** Its two questions (his route, his reach check): the place asked for, is it still being searched, and the last answer with a way. */
+  private readonly looks: Record<'plan' | 'reach', { goal: Vec3; goalDy: number; avoid: boolean; open: boolean; way: Vec3[] | null; at: number } | null> = { plan: null, reach: null };
   private findWay(ctx: SimContext, ask: 'plan' | 'reach', goal: Vec3, goalDy: number, avoidExcluded: boolean): PathResult {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
-    if (!this.looksAgain[ask]) {
-      const r = this.planner.path(this.pos, goal, goalDy, ctx.time, avoidExcluded);
-      if (r !== null || (avoidExcluded && this.planner.excluding(ctx.time))) {
-        // (none only because a leg he could not walk is closed to him for a while: there is a way, and he waits for it as before)
-        if (ask === 'plan' && r !== PENDING) this.planSteep = false;
-        return r;
-      }
+    const r = this.planner.path(this.pos, goal, goalDy, ctx.time, avoidExcluded);
+    // (none only because a leg he could not walk is closed to him for a while: there is a way, and he waits for it as before)
+    if (r !== null || (avoidExcluded && this.planner.excluding(ctx.time))) {
+      if (r !== PENDING) this.looks[ask] = null;
+      if (ask === 'plan' && r !== PENDING) this.planSteep = false;
+      return r;
     }
-    if (!this.steep) this.steep = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth, GRID.deckAbove, true);
-    const r = this.steep.path(this.pos, goal, goalDy, ctx.time, avoidExcluded);
-    this.looksAgain[ask] = r === PENDING;
-    if (ask === 'plan' && r !== PENDING) this.planSteep = true;
-    return r;
+    const l = this.looks[ask];
+    const same = !!l && distXZ(l.goal, goal) <= KING_AI.lookSame && Math.abs(l.goal.y - goal.y) <= KING_AI.lookSame;
+    const way = same && l.way && ctx.time - l.at <= KING_AI.lookGood ? l.way : null;
+    if (!l || !l.open) this.looks[ask] = { goal: { ...goal }, goalDy, avoid: avoidExcluded, open: true, way, at: way ? l!.at : -Infinity };
+    if (ask === 'plan') this.planSteep = way !== null;
+    return way && way.map((q) => ({ ...q }));
+  }
+  /** The second look goes on, every step (a question in the background is answered over several). */
+  private lookAgain(ctx: SimContext): void {
+    for (const ask of ['reach', 'plan'] as const) {
+      const l = this.looks[ask];
+      if (!l || !l.open) continue;
+      if (!this.steep) this.steep = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth, GRID.deckAbove, true);
+      const r = this.steep.path(this.pos, l.goal, l.goalDy, ctx.time, l.avoid);
+      if (r === PENDING) return; // (one at a time)
+      const way = Array.isArray(r) ? r : null; // (a search that ran into its limits proves nothing: the "no" stands)
+      const news = way !== null && l.way === null;
+      this.looks[ask] = { ...l, open: false, way, at: ctx.time };
+      if (!news) continue;
+      if (ask === 'plan') this.plan = null; // a way after all: he asks for his route again on this step
+      else this.reachCheckAt = ctx.time;
+    }
   }
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
@@ -1567,6 +1588,7 @@ export class BanditKing implements BossActor {
     if (this.planGen === -1) this.planGen = g;
     if (g === this.planGen) return;
     this.planGen = g;
+    this.looks.plan = this.looks.reach = null;
     this.reachCheckAt = ctx.time;
     this.plan = null;
     this.planFull = false;
