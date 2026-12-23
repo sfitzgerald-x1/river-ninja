@@ -8,7 +8,13 @@ export interface LoopHooks {
   render(alpha: number, frameDt: number): void;
 }
 
+/** So many frames in a row that throw, and the loop gives up: a lasting error must not repeat its effects for ever. */
+const MAX_FAILED = 10;
+
 export class Loop {
+  /** Counts every start and stop: a frame that belongs to an earlier start neither runs nor asks for another. */
+  private turn = 0;
+  private failed = 0;
   private acc = 0;
   private last = 0;
   private raf = 0;
@@ -24,12 +30,15 @@ export class Loop {
     if (this.running) return;
     this.running = true;
     this.last = performance.now();
+    this.failed = 0;
+    const turn = ++this.turn;
     const tick = (now: number) => {
-      if (!this.running) return;
+      if (this.turn !== turn) return;
       // (never negative: after a long load the browser can stamp the first frame EARLIER than the performance.now() that
       // start() read. A negative step would drain `acc`, freezing the sim until it caught up, and run every fade backwards)
       const frameDt = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
       this.last = now;
+      let ok = false;
       try {
         if (!this.paused) {
           this.acc += frameDt;
@@ -42,9 +51,14 @@ export class Loop {
           if (n === 8) this.acc = 0;
         }
         this.hooks.render(this.paused ? 1 : this.acc / FIXED_DT, frameDt);
+        ok = true;
       } finally {
         // an error is reported, but it costs this frame only, not the game
-        this.raf = requestAnimationFrame(tick);
+        if (this.turn === turn) {
+          this.failed = ok ? 0 : this.failed + 1;
+          if (this.failed < MAX_FAILED) this.raf = requestAnimationFrame(tick);
+          else this.stop();
+        }
       }
     };
     this.raf = requestAnimationFrame(tick);
@@ -52,6 +66,7 @@ export class Loop {
 
   stop(): void {
     this.running = false;
+    this.turn++;
     cancelAnimationFrame(this.raf);
   }
 }

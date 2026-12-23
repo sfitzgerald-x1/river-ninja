@@ -72,4 +72,56 @@ describe('Loop: a frame that throws', () => {
     frame(1);
     expect(frames).toHaveLength(0);
   });
+
+  // one that stops and starts again inside a frame must leave ONE chain, thrown or not, from a step or from the drawing
+  it.each([
+    ['step', true],
+    ['step', false],
+    ['render', true],
+    ['render', false],
+  ] as const)('stopped and started again in a %s (throwing: %s): one chain goes on', (where, throws) => {
+    let once = true;
+    const again = () => {
+      if (!once) return;
+      once = false;
+      loop.stop();
+      loop.start();
+      if (throws) throw new Error('broke');
+    };
+    let renders = 0;
+    const loop: Loop = new Loop({
+      step: () => void (where === 'step' && again()),
+      render: () => {
+        renders++;
+        if (where === 'render') again();
+      },
+    });
+    loop.start();
+    if (throws) expect(() => frame(1)).toThrow('broke');
+    else frame(1);
+    expect(frames).toHaveLength(1);
+    const before = renders;
+    frame(1);
+    expect(renders).toBe(before + 1);
+    expect(frames).toHaveLength(1);
+    loop.stop();
+  });
+
+  it('ten in a row, and it gives up; one good frame in between starts the count again', () => {
+    let steps = 0;
+    const loop = new Loop({
+      step: () => {
+        steps++;
+        if (steps !== 10) throw new Error('lasting');
+      },
+      render: () => {},
+    });
+    loop.start();
+    for (let i = 0; i < 9; i++) expect(() => frame(1)).toThrow('lasting');
+    frame(1); // the good one
+    for (let i = 0; i < 10; i++) expect(() => frame(1)).toThrow('lasting');
+    expect(steps).toBe(20);
+    expect(frames).toHaveLength(0);
+    expect(loop.running).toBe(false);
+  });
 });
