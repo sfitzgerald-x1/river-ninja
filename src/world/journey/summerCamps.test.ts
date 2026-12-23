@@ -24,6 +24,9 @@ type XZ = readonly [number, number];
 const CAMPS = [[2043, 2044, 2045], [2054, 2040, 2042]] as const; // (2054: the lieutenant, in 2041's place)
 const SIX: readonly number[] = CAMPS.flat();
 const MIN = 600_000;
+// (to measure another gap for both camps' border: KEPT_GAP=6)
+const GAP = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.KEPT_GAP ?? NaN);
+if (Number.isFinite(GAP)) (SUMMER_KEEPERS.lieutenant.letGo as { gap: number }).gap = GAP;
 
 /** the road outside the wall, and the right path up to the River shrine */
 const OUT: readonly XZ[] = TOWN_ROAD.slice(0, TOWN_ROAD.findIndex(([x, z]) => x > -58 && z > 130));
@@ -176,7 +179,8 @@ for (const seed of [1, 8])
         for (const q of rows.slice(0, 2)) console.log(`SIX seed ${seed}, ${name}, one pass: ${q.story}; blows: ${q.blows.join(', ') || 'none'}`);
         expect(new Set(rows.map((q) => q.story)).size, 'the passes differ').toBeGreaterThan(10);
         expect(rows.every((q) => q.there), 'he gets there').toBe(true);
-        expect(Math.max(...rows.map((q) => q.most)), 'coming at once').toBeLessThanOrEqual(5); // (the design lead's limit)
+        // (five after him are allowed; all six never for longer than 2 s: the captain, 2026-12-23. The second camp wakes just before the first turns back)
+        expect(Math.max(...rows.map((q) => q.six)), 'all six after him, s').toBeLessThanOrEqual(2);
         expect(Math.max(...rows.map((q) => q.bothNear)), 'both camps on him').toBe(0);
         expect(rows.flatMap((q) => q.late), 'struck at the shrine by one he had passed').toEqual([]);
       });
