@@ -24,10 +24,11 @@ export const KING_ROCK = {
   /** ... and the pillar's corner over it, lowered to at most this [x, z, y]: with the ridge at 20.6 and the corner at 23.3 three vertices were blades, one
    *  cell thick and falling away on both sides (`terrainRibs`, relief.journey.test.ts) */
   trim: [[-30, -98, 21.4]] as [number, number, number][],
-  /** THE RIM: wherever the rock stands beside low ground, it stands at least `over` higher than that ground. A bandit can be lured along its foot, and off an
-   *  enemy who only stands there the player's feet come 6.8 m up; 3.6 m is the least beside a way past a living boss (the Mechanics Lead, 2026-12-23).
+  /** THE RIM: wherever the rock stands beside low ground, it stands at least `over` higher than that ground. An enemy can be lured along its foot: off a
+   *  bandit, who only stands there, the player's feet come 6.8 m up, off one he can launch 7.3; 3.6 m is the least beside a way past a living boss (the Mechanics
+   *  Lead, 2026-12-23).
    *  `low`: what counts as low ground. The box ends before the pillar and the stairs in the west. Only ever higher */
-  rim: { x0: -30, x1: -6, z0: -106, z1: -70, over: 10.4, low: 10.5 },
+  rim: { x0: -30, x1: -6, z0: -106, z1: -70, over: 10.9, low: 10.5 },
   /** higher than this is rock */
   rock: 12,
   /** the new ground: the road's (6.0) and a little more, rising towards the new face */
