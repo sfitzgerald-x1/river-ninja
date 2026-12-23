@@ -49,10 +49,10 @@ describe('the phantom ambush (EnemySpawn.ambush)', () => {
   });
 
   it('discovery: within 2 m of a hidden one he has FOUND it — passive and assassinable; the spring leaves it passive while he stays within 3 m', () => {
-    const w = setup(trio(), at(-6, 0, 1.5), flatLevel(), 0); // 2.5 m behind 501, outside the road trigger
+    const w = setup(trio(), at(-6, 0, 6.5), flatLevel(), 0); // 2.5 m behind 501 (it faces −z, and one in its view it now notices), outside the road trigger
     w.run(0.5);
     const found = w.phantoms.find((ph) => ph.id === 501)!;
-    (w.player as B).pos.z = 2.4; // 1.6 m from it
+    (w.player as B).pos.z = 5.6; // 1.6 m from it
     w.run(0.3);
     expect(found.awareness()).toBe('unaware');
     expect(w.events('ambush')).toHaveLength(0);
