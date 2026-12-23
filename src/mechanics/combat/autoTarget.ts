@@ -2,8 +2,9 @@
 // because my view is the wrong direction, I want attacking to feel fluid"). With no lock (Q), a sword attack goes at the
 // CLOSEST enemy the blow and its step can reach — beside him, behind him, off the screen. Nobody there: the attack goes
 // where the camera looks, as before. This file only CHOOSES; PlayerCombat turns him and steps.
-import { MAX_WALK_SLOPE_DEG, type Actor, type InputState, type SimContext } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Actor, type SimContext } from '../../core/contract';
 import { norm3, type Box3, type Vec3 } from '../../core/math';
+import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { isPlayerActor } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { COMBAT } from '../shared/tuning';
@@ -187,9 +188,10 @@ function level(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor
   return steps <= 0 || open(ctx, self, selfR, sx, sz, blow.along ? steps : Math.max(steps, gap - selfR));
 }
 
-/** The cheap rules: not too far above or below, there to be struck, not lying in wait — and not vanished: at least half
- *  visible, by the lock's own rule (it asks his view(), so it comes last). A visible one without a body stays fair. */
-const fair = (ctx: SimContext, self: Actor, a: Actor, flat: number) => Math.abs(a.pos.y - self.pos.y) <= AUTO.heightNear && !untargetableNow(a) && !lurking(a, flat) && !hiddenButAlive(ctx, a);
+/** The cheap rules: not too far above or below, there to be struck, not lying in wait, no battle's edge between them
+ *  — and not vanished: at least half visible, by the lock's own rule (it asks his view(), so it comes last). A visible one
+ *  without a body stays fair; so does one who STANDS BY, but the picks take him last (`waitersLast`). */
+const fair = (ctx: SimContext, self: Actor, a: Actor, flat: number) => Math.abs(a.pos.y - self.pos.y) <= AUTO.heightNear && !untargetableNow(a) && !lurking(a, flat) && !hitCrossesEdge(ctx, a, self.id) && !hiddenButAlive(ctx, a);
 /** …and those that do: on his level, in sight, with ground under the step the attack takes toward him (`gap`: to his body).
  *  `fallback`: a way he can walk is ground too, however deep the hollow. */
 function clear(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor, flat: number, gap: number, blow: Blow, keep: Actor | null, fallback: boolean): boolean {
@@ -200,20 +202,30 @@ function clear(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor
   return fallback && onGround(ctx, self) && !Number.isNaN(follow(ctx, self, (a.pos.x - self.pos.x) / flat, (a.pos.z - self.pos.z) / flat, step, true));
 }
 /** May an unlocked attack turn to him at all? The rules of pickAutoTarget, for every other pick — but a hollow he can walk
- *  through is no gap for them. `keep`: the target of the running combo. */
+ *  through is no gap for them. `keep`: the target of the running combo. (One who stands by may be turned to; that he comes
+ *  after everyone else is for the pick to see to.) */
 export function mayTurnTo(ctx: SimContext, self: Actor, a: Actor, blow: Blow, keep: Actor | null): boolean {
   const flat = flatDist(self, a);
   return fair(ctx, self, a, flat) && clear(ctx, self, chestOf(self), halfWidth(self), a, flat, flat - halfWidth(a), blow, keep, true);
 }
 
+/** WHO STANDS BY COMES LAST (Battle.standBy; the Lead, 39ca8838): `pick` among the others, and only if it finds nobody there
+ *  among those who stand by — alone in reach, he is the one the player means. (Nobody stands by: `near` itself, once.) */
+function waitersLast<T extends { readonly a: Actor }>(ctx: SimContext, near: T[], pick: (of: T[]) => Actor | null): Actor | null {
+  if (!ctx.level.battles || !near.some((n) => standsBy(ctx.physics, n.a))) return pick(near);
+  return pick(near.filter((n) => !standsBy(ctx.physics, n.a))) ?? pick(near.filter((n) => standsBy(ctx.physics, n.a)));
+}
+
+/** One in reach, as pickAutoTarget weighs him. */
+interface Near { a: Actor; flat: number; gap: number; off: number; tied: boolean } // prettier-ignore
 /**
  * The closest living enemy that `blow` can hit after its step: on his level (`level`), in sight (no wall, no shut gate
  * between), with ground under the step. `keep` — the target of the running combo — is kept while it qualifies. Height,
- * sight and footing are asked only of those who could still win.
+ * sight and footing are asked only of those who could still win. Whoever stands by comes last, the kept one too.
  */
 export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw: number, keep: Actor | null): Actor | null {
   if (!AUTO.on) return null;
-  let near: { a: Actor; flat: number; gap: number; off: number; tied: boolean }[] | null = null; // (no allocation while nobody is near)
+  let near: Near[] | null = null; // (no allocation while nobody is near)
   for (const a of ctx.actors) {
     if (a === self || a.faction === self.faction || !a.alive()) continue;
     if (Math.abs(a.pos.x - self.pos.x) > 9 || Math.abs(a.pos.z - self.pos.z) > 9) continue;
@@ -224,7 +236,11 @@ export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw
   if (!near) return null;
   near.sort((p, q) => p.gap - q.gap || p.a.id - q.a.id);
   const from = chestOf(self), selfR = halfWidth(self);
-  const ok = (n: { a: Actor; flat: number; gap: number }) => clear(ctx, self, from, selfR, n.a, n.flat, n.gap, blow, keep, false);
+  const ok = (n: Near) => clear(ctx, self, from, selfR, n.a, n.flat, n.gap, blow, keep, false);
+  return waitersLast(ctx, near, (of) => closest(self, of, ok, prefYaw, keep));
+}
+/** The pick itself, among `near` (the nearest first): the kept one, else the closest who is `ok`. */
+function closest(self: Actor, near: Near[], ok: (n: Near) => boolean, prefYaw: number, keep: Actor | null): Actor | null {
   const held = keep && near.find((n) => n.a === keep);
   if (held && ok(held)) return held.a;
   const i = near.findIndex((n) => n !== held && ok(n)); // (the held one has just failed)
@@ -253,7 +269,7 @@ export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw
 /**
  * THE OLD CONE, when nobody is in reach: the best aligned and nearest within `range` (chest to chest) and `halfAngle` of
  * `wantDir`, scored exactly as the shared pickSoftTarget — among those the attack may turn to (the rules of mayTurnTo),
- * or it would turn him to an enemy those rules have just refused. Best score first; the first who passes.
+ * or it would turn him to an enemy those rules have just refused. Best score first; the first who passes. Whoever stands by comes last.
  */
 export function pickConeTarget(ctx: SimContext, self: Actor, wantDir: Vec3, blow: Blow, keep: Actor | null, range: number = COMBAT.softRange, halfAngle: number = COMBAT.softHalfAngle): Actor | null {
   let near: { a: Actor; flat: number; score: number }[] | null = null; // (no allocation while nobody is near)
@@ -274,21 +290,6 @@ export function pickConeTarget(ctx: SimContext, self: Actor, wantDir: Vec3, blow
   }
   if (!near || !from) return null;
   near.sort((p, q) => p.score - q.score); // (stable: equal scores keep the order of the actors)
-  const selfR = halfWidth(self);
-  for (const n of near) if (clear(ctx, self, from, selfR, n.a, n.flat, n.flat - halfWidth(n.a), blow, keep, true)) return n.a;
-  return null;
-}
-
-/** Is the point inside the picture? (the view's own field when the input carries it) */
-export function inPicture(i: InputState, p: Vec3): boolean {
-  const v = i as InputState & { fovY?: number; aspect?: number };
-  const f = i.aimDir, d = { x: p.x - i.cameraPos.x, y: p.y - i.cameraPos.y, z: p.z - i.cameraPos.z };
-  const depth = d.x * f.x + d.y * f.y + d.z * f.z;
-  if (depth <= 0.05) return false;
-  const h = Math.hypot(f.x, f.z) || 1e-6, rx = -f.z / h, rz = f.x / h; // (a horizontal right-hand axis; its sign does not matter here)
-  const x = Math.abs(d.x * rx + d.z * rz);
-  const ux = -f.y * rz, uy = f.x * rz - f.z * rx, uz = f.y * rx; // up = ± right × forward
-  const y = Math.abs(d.x * ux + d.y * uy + d.z * uz);
-  const t = Math.tan((v.fovY && v.fovY > 0 ? v.fovY : Math.PI / 3) / 2);
-  return x <= depth * t * (v.aspect && v.aspect > 0 ? v.aspect : 16 / 9) && y <= depth * t;
+  const selfR = halfWidth(self), chest = from;
+  return waitersLast(ctx, near, (of) => of.find((n) => clear(ctx, self, chest, selfR, n.a, n.flat, n.flat - halfWidth(n.a), blow, keep, true))?.a ?? null);
 }
