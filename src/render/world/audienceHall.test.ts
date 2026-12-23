@@ -82,7 +82,7 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
     // The two floor rectangles in the atlas: cedar inside and ash outside.
     const cedar = uv.getX(i) < .5 && uv.getY(i) > .235;
     if (cedar || (uv.getX(i) > .5 && uv.getY(i) > .31 && uv.getY(i) < .59)) {
-      const support = cedar && p.x > edge.min.x && p.z >= Math.floor(edge.min.z) ? 68 : ground;
+      const support = cedar && p.x > edge.min.x && p.z >= Math.floor(edge.min.z) ? 68 + dy : ground;
       error = Math.max(error, Math.abs(p.y - support - .012));
       if (cedar) ++boards; else ++ash;
     }
@@ -100,11 +100,11 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
   const floor = new T.Raycaster(undefined, new T.Vector3(0, -1, 0), 0, .3);
   for (const x of [-30.01, -29.99, -29.5, -29.01]) {
     for (const z of [836.51, 844, cover.max.z - .26]) {
-      floor.ray.origin.set(x, 68.1, z);
-      expect(floor.intersectObject(mesh)[0]?.point.y).toBeCloseTo(68.012, 4);
+      floor.ray.origin.set(x, 68.1 + dy, z);
+      expect(floor.intersectObject(mesh)[0]?.point.y).toBeCloseTo(68.012 + dy, 4);
     }
   }
-  floor.ray.origin.set(-29.5, 68.1, 855);
+  floor.ray.origin.set(-29.5, 68.1 + dy, 855);
   expect(floor.intersectObject(mesh)).toHaveLength(0);
 
   // Shoot down just behind the nose of each stair, not under the next
