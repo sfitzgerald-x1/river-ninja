@@ -426,11 +426,13 @@ export class NinjaActor implements EnemyActor {
   private travelDeadline = 0;
   private detourAnchor: Vec3 | null = null;
   private detourBest = 0;
-  // on its straight way home (standsHeld): the spot it has stood on, since when, and when that was last looked at
+  // on its straight way home (standsHeld): the spot it has stood on, since when, and the end of the step in which that was last looked at
   private heldX = 0;
   private heldZ = 0;
   private heldSince = 0;
   private heldSeen = -Infinity;
+  /** its last walking step was none: it made way for a mate (yieldsTo) */
+  private yielded = false;
 
   private episodeReason: AlertReason = 'sight';
   // pursuit (v3): the planned route through the parkour space and the manoeuvre in progress
@@ -2238,7 +2240,8 @@ export class NinjaActor implements EnemyActor {
     speed = walkerSpeed(ctx, this.pos, speed); // (thick bamboo slows it as it slows him)
     this.lastGoal = { ...goal };
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
-    if (this.grounded && this.yieldsTo(ctx, goal)) return 'moving';
+    this.yielded = this.grounded && this.yieldsTo(ctx, goal);
+    if (this.yielded) return 'moving';
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt, capDirect);
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
@@ -2333,14 +2336,15 @@ export class NinjaActor implements EnemyActor {
   }
 
   /** On its straight way home, has it stood within WAY.held of one spot for WAY.asksAfter s? travel() alone calls that stuck only after giveUpTime, 6 s: too long to stand
-   *  at a wall (the palace's first court, 5.4 s; the Lead cd2b7494). Asked on every step of that way; a pause in the asking begins it anew. */
+   *  at a wall (the palace's first court, 5.4 s; the Lead cd2b7494). Asked on every step of that way; a pause in the asking begins it anew, and so
+   *  does making way for a mate: that is no wall. (The pause is measured from the END of the step before: in a hit-stop the steps are short, Sol on 244cb1f4.) */
   private standsHeld(ctx: SimContext): boolean {
-    if (ctx.time - this.heldSeen > 2.5 * ctx.dt || Math.hypot(this.pos.x - this.heldX, this.pos.z - this.heldZ) > WAY.held) {
+    if (this.yielded || ctx.time - this.heldSeen > 1.5 * FIXED_DT || Math.hypot(this.pos.x - this.heldX, this.pos.z - this.heldZ) > WAY.held) {
       this.heldX = this.pos.x;
       this.heldZ = this.pos.z;
       this.heldSince = ctx.time;
     }
-    this.heldSeen = ctx.time;
+    this.heldSeen = ctx.time + ctx.dt;
     return ctx.time - this.heldSince >= WAY.asksAfter - 1e-9;
   }
 
