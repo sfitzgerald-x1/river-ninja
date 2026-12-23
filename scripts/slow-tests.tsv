@@ -349,3 +349,4 @@ src/world/valleyRockTop.test.ts	387	src/world/forestGround.ts src/world/valleyGo
 src/world/valleyShelf.test.ts	525	src/world/forestGround.ts src/world/newValley.ts src/world/northLift.ts src/world/realTries.testkit.ts src/world/valleyShelf.ts	nightly
 src/world/views.test.ts	44	src/world/ascent/layout.ts src/world/relief.ts	nightly
 src/world/waterRun.test.ts	43	src/world/relief.draft.ts src/world/relief.ts src/world/water.ts	nightly
+src/world/coveRim.test.ts	55	src/world/coveRim.ts src/world/relief.ts	nightly
