@@ -49,6 +49,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the four gatekeepers (270), and the old forest's squads that are gone; the palace only stands 12 m higher and keeps its dead
     changed: { groups: [260, 261, 262, 263, 270, 301, 302] },
   },
+  {
+    edition: 5,
+    news: 'The sakura wood is a maze now, with three gatekeepers before its gate. A run saved at the Fort shrine goes on at its entrance.',
+    // the lieutenant's camp, the camp on the loop, the berserker, the watchtower's camp, the white in the hidden clearing; and the heavy in the yard, a keeper now
+    changed: { groups: [340, 341, 342, 343, 344], ids: [[112, 112]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

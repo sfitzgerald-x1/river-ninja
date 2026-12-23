@@ -1,4 +1,4 @@
-// THE SAKURA MAZE OFF IS THE LEVEL WITHOUT IT: its three switches ship off, a build with it on leaves nothing behind for the next one, no record
+// THE SAKURA MAZE OFF IS THE LEVEL WITHOUT IT: its three switches ship on, all alike; switched off, a build with it on leaves nothing behind for the next one, no record
 // names it. (Its ground has a switch of its own so that lateEdits.test.ts can judge the fill without the maze: the two ship alike.) Each level is compared field by field, by hash, every number in full. (That the
 // level without it is main's own: palaceOff.test.ts.) SEEDS=1,2,… for others than 1–3.
 import { describe, expect, it } from 'vitest';
@@ -48,7 +48,7 @@ const tagged = (l: Level): string[] => {
 };
 
 describe('with the sakura maze off, nothing of it is left', () => {
-  it('ships off: the maze, its ground and hidden path, the campfire and its ground', () => expect(SHIPPED).toEqual({ maze: false, ground: false, hidden: false, campfire: false, campfireGround: false }));
+  it('ships on: the maze, its ground and hidden path; and off: the campfire and its ground', () => expect(SHIPPED).toEqual({ maze: true, ground: true, hidden: true, campfire: false, campfireGround: false }));
 
   it.each(SEEDS)('seed %i: the same level before and after a build with the maze on; no record names it', async (seed) => {
     const first = build(seed, false), was = await digest(first);

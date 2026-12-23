@@ -9,7 +9,7 @@ import { PhysicsWorld } from '../../core/physics';
 import type { Parts } from './kit';
 import { smoothWay } from './smoothWay';
 
-export const SAKURA_HIDDEN_ON = { on: false };
+export const SAKURA_HIDDEN_ON = { on: true };
 
 type P2 = readonly [number, number];
 export const SAKURA_HIDDEN = {

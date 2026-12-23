@@ -15,6 +15,7 @@ import old from './mapRosters/edition1.json';
 import second from './mapRosters/edition2.json';
 import third from './mapRosters/edition3.json';
 import fourth from './mapRosters/edition4.json';
+import fifth from './mapRosters/edition5.json';
 import { names, type Row } from './mapRosters.testkit';
 import { pastUnbeatenBoss, previousShrinePos, resolveResumePose, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { applySaveToLevel, fortGroups, type RunSave } from './runSave';
@@ -76,10 +77,10 @@ describe('a run of edition 1 continues in the palace', () => {
 // (Sol on #513: with two editions checked together, a group named by the wrong one went unseen)
 describe('a run of edition 2, some of the palace behind it, continues with the autumn woods', () => {
   type Rows = [number, string, number, number, number, number][];
-  const rosters = [old, second, third, fourth] as unknown as Rows[];
+  const rosters = [old, second, third, fourth, fifth] as unknown as Rows[];
   const named = (edition: number) => MAP_EDITIONS.find((e) => e.edition === edition)!.changed.groups!;
 
-  it.each([2, 3, 4])('edition %i names exactly the groups that came or went with it', (edition) => {
+  it.each([2, 3, 4, 5])('edition %i names exactly the groups that came or went with it', (edition) => {
     const [before, now] = [rosters[edition - 2], rosters[edition - 1]].map((r) => new Set(r.map((q) => q[2])));
     const moved = [...now].filter((g) => !before.has(g)).concat([...before].filter((g) => !now.has(g)));
     expect(moved.sort((a, b) => a - b)).toEqual([...named(edition)].sort((a, b) => a - b));
@@ -88,7 +89,7 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
   it('a dead palace guard stays dead, an open gate stays open; every ninja of the autumn woods stands', T, () => {
     const L = structuredClone(BUILT);
     const guard = BUILT.spawns.enemies.find((e) => e.groupId === 500)!;
-    const gate = BUILT.barredGates![0].id;
+    const gate = PALACE_GATES[0]; // (the palace's: another edition's gate may come first in the level)
     const woods = BUILT.spawns.enemies.filter((e) => named(3).includes(e.groupId)).map((e) => e.id);
     expect(woods.length).toBe(7);
     // (an id of the woods among his dead: not possible on edition 2, and forgotten all the same)

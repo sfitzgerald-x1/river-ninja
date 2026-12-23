@@ -17,9 +17,9 @@ type P2 = readonly [number, number];
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 /** the maze on or off */
-export const SAKURA_MAZE_ON = { on: false };
+export const SAKURA_MAZE_ON = { on: true };
 /** the second flight, from the archer's floor to the tower's roof, on or off: off until the bandits who climb it strike from its steps (the Mechanics Lead 3c422530) */
-export const SAKURA_STEPS_ON = { on: false };
+export const SAKURA_STEPS_ON = { on: true };
 
 export const SAKURA_MAZE = {
   /** the old bamboo road is left here, on the ford's far bank */
