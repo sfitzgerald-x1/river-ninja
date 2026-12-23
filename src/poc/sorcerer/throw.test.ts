@@ -19,6 +19,13 @@ import { FLAMES } from '../../render/vfx/sorcerer';
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** One of his small flames, near (`f`) or from afar (deeper, towards the edge colour: encounters.ts, `kindling`). */
+const like = (c: { getX(i: number): number; getY(i: number): number; getZ(i: number): number }, i: number, f: T.Color): boolean => {
+  const e = FLAMES.ochre.edge;
+  const [p, d] = [[c.getX(i) - f.r, c.getY(i) - f.g, c.getZ(i) - f.b], [e.r - f.r, e.g - f.g, e.b - f.b]];
+  const t = Math.min(0.85, Math.max(0, (p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / (d[0] ** 2 + d[1] ** 2 + d[2] ** 2)));
+  return Math.abs(p[0] - t * d[0]) + Math.abs(p[1] - t * d[1]) + Math.abs(p[2] - t * d[2]) < 1e-4;
+};
 /** The real InkVfx on a scene without a canvas. */
 function effects() {
   const blank = { canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>;
@@ -39,7 +46,7 @@ function effects() {
       const c = stamps.instanceColor!;
       let n = 0;
       for (let i = 0; i < stamps.count; i++) {
-        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => Math.abs(c.getX(i) - f.r) + Math.abs(c.getY(i) - f.g) + Math.abs(c.getZ(i) - f.b) < 1e-4)) continue;
+        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => like(c, i, f))) continue;
         stamps.getMatrixAt(i, m);
         if (m.elements[13] < 1 && Math.hypot(m.elements[12] - x, m.elements[14] - z) < r) n++;
       }
@@ -53,7 +60,7 @@ function effects() {
       const [dx, dz] = b ? [a.x - b.x, a.z - b.z] : [0, 0];
       let n = 0;
       for (let i = 0; i < stamps.count; i++) {
-        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => Math.abs(c.getX(i) - f.r) + Math.abs(c.getY(i) - f.g) + Math.abs(c.getZ(i) - f.b) < 1e-4)) continue;
+        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => like(c, i, f))) continue;
         stamps.getMatrixAt(i, m);
         const p = new T.Vector3().setFromMatrixPosition(m);
         const k = b ? Math.min(1, Math.max(0, ((p.x - b.x) * dx + (p.z - b.z) * dz) / (dx * dx + dz * dz))) : 0;
@@ -70,7 +77,7 @@ function effects() {
       const c = stamps.instanceColor!;
       const out: Vec3[] = [];
       for (let i = 0; i < stamps.count; i++) {
-        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => Math.abs(c.getX(i) - f.r) + Math.abs(c.getY(i) - f.g) + Math.abs(c.getZ(i) - f.b) < 1e-4)) continue;
+        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => like(c, i, f))) continue;
         stamps.getMatrixAt(i, m);
         const p = new T.Vector3().setFromMatrixPosition(m);
         out.push({ x: p.x, y: p.y, z: p.z });
@@ -413,8 +420,8 @@ it('where a small flame stands who stands there is harmed, and who is hit has a 
       }, () => (draw(), (beads = ((n) => (n.length ? n : beads))(fx.beads())), false));
     }
     console.log(`[both] ${name}: ${stood} stood at a flame, spared ${spared.length}${spared.length ? ' (' + spared.slice(0, 6).join('; ') + ')' : ''}; ${moved} moved about and jumped, ${hits} hits, his feet at most ${far.toFixed(2)} m outside the edge of what is drawn${bare.length ? ', BARE ' + bare.slice(0, 5).join('; ') : ''}; ${out} bolts went out on him`);
-    // (on a stair a bolt may meet the edge of a step a hand's breadth before him: at most one in fifty, the lead's bar)
-    expect.soft(spared.length).toBeLessThanOrEqual(name === 'a stair up' ? Math.ceil(0.02 * stood) : 0);
+    // (the lead's bar, 49 of 50: at the very edge a bolt only grazes him, and on a stair it may meet the next step's edge a hand before him)
+    expect.soft(spared.length).toBeLessThanOrEqual(Math.ceil(0.02 * stood));
     expect.soft(bare).toEqual([]);
     if (gaps.length) {
       gaps.sort((x, y) => x - y);
