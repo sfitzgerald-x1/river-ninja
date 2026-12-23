@@ -241,11 +241,12 @@ describe('Q on one who stands by: the player\'s choice', () => {
     expect(turns(w)).toEqual([]);
   });
   it('auto-retarget on kill prefers active enemies (20 of 20), and moves to the waiting ronin only when nobody else is left', () => {
-    // 20 layouts: locked red (50) at 0° closest, waiting ronin (51) near centre & close, other red (52) farther & wider off-centre
+    // 20 layouts: locked red (50) at 0°, r = 4.5 m (3.81° from camera: always locks first), waiting ronin (51) at ±6°..±14°,
+    // r = 3.2 m (5.1°..7.3°: nearer screen centre and closer than 52), other active red (52) farther & wider off-centre
     for (let k = 0; k < 20; k++) {
-      const roninDeg = (k % 2 === 0 ? 1 : -1) * (4 + (k % 5) * 2); // ±4°..±12° near centre
-      const redDeg = (k % 2 === 0 ? -1 : 1) * (20 + (k % 5) * 15); // ±20°..±80° wider off-centre
-      const w = build([{ deg: 0, r: 2.6 }, { deg: roninDeg, r: 3.2 }, { deg: redDeg, r: 5.0 + (k % 4) }], battle());
+      const roninDeg = (k % 2 === 0 ? 1 : -1) * (6 + (k % 5) * 2);
+      const redDeg = (k % 2 === 0 ? -1 : 1) * (25 + (k % 5) * 15);
+      const w = build([{ deg: 0, r: 4.5 }, { deg: roninDeg, r: 3.2 }, { deg: redDeg, r: 5.5 + (k % 4) }], battle());
       setStandsBy(w.sim.physics, 51, true);
       press(w, 'lock', 0.05);
       expect(lockId(w), `layout ${k} initial lock`).toBe(50);
@@ -254,7 +255,7 @@ describe('Q on one who stands by: the player\'s choice', () => {
       expect(lockId(w), `layout ${k}: should retarget active red 52, not waiter 51`).toBe(52);
     }
     // only the waiting ronin left in lockRetargetRange: auto-retarget moves to him
-    const alone = build([{ deg: 0, r: 3.0 }, { deg: 8, r: 4.5 }], battle());
+    const alone = build([{ deg: 0, r: 4.5 }, { deg: 8, r: 3.2 }], battle());
     setStandsBy(alone.sim.physics, 51, true);
     press(alone, 'lock', 0.05);
     expect(lockId(alone)).toBe(50);
