@@ -77,6 +77,7 @@ src/mechanics/ronin/leash.test.ts	39	src/core/contract.ts src/core/gates.ts src/
 src/mechanics/wisp/geometry.test.ts	136	src/core/gates.ts src/mechanics/ronin/bots.ts src/mechanics/shared/damage.ts src/mechanics/wisp/ src/mechanics/wisp/wisp.ts	nightly
 src/perf/budget.test.ts	25	src/perf/ src/perf/headless.ts src/perf/route.ts src/perf/stats.ts	nightly
 src/perf/riverEquivalence.test.ts	53	src/core/testLevel.ts src/perf/	nightly
+src/perf/shimmerScene.test.ts	34	src/render/world/ src/world/ src/perf/shimmerScene.ts src/perf/shimmerKnown.ts src/perf/coplanar.ts src/perf/shimmer.known.json src/perf/headless.ts	nightly
 src/perf/standStart.test.ts	23	src/perf/route.ts src/perf/standStart.ts	nightly
 src/poc/characters/abilities.test.ts	30	src/mechanics/combat/testing.ts src/poc/characters/ src/render/characters/paint.ts src/render/characters/pose.ts src/render/characters/scarf.ts	nightly
 src/poc/terrain/camp.health.test.ts	45	src/poc/terrain/ src/poc/terrain/flowDriver.ts src/world/relief.draft.ts src/world/relief.ts	nightly
