@@ -1232,6 +1232,7 @@ export class InkVfx implements VfxSystem {
           return;
         }
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
+        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined); return; }
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
@@ -1249,6 +1250,7 @@ export class InkVfx implements VfxSystem {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         // Authoritative whenever it arrives (#409): never inferred from the tell's age.
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
+        this.encounters?.settle(e.ownerId, e.tellId, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
         this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
         const ring = this.landing(e.ownerId, e.tellId);
@@ -1262,6 +1264,7 @@ export class InkVfx implements VfxSystem {
       // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
       bus.on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
+        this.encounters?.settle(e.ownerId, e.tellId);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
         this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);

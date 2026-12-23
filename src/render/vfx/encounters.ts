@@ -64,6 +64,9 @@ export const catchingLeft = (patch: Pick<FireZoneView, 'dangerStart' | 'age' | '
 const SPOTS = 160;
 /** An enemy's fire that cannot hurt for now flares up again this long before it can (s; the Lead's rule). */
 const REKINDLE = 0.5;
+/** A thrown fire that will not burn after all: its small flames go out within this (s). Without word of its landing they do so this long
+ *  after it was due. */
+const PUT_OUT = 0.2, LOST = 0.25;
 
 export class Encounters {
   private eye = new T.Vector3(); private right = new T.Vector3(); private up = new T.Vector3();
@@ -109,7 +112,7 @@ export class Encounters {
     this.right.copy(x).applyQuaternion(this.camera.quaternion);
     this.up.copy(y).applyQuaternion(this.camera.quaternion);
   }
-  clear() { for (const zone of this.zones) zone.remaining = 0; }
+  clear() { for (const zone of this.zones) zone.remaining = 0; for (const d of this.discs) d.remaining = d.cool = 0; }
   extinguish(id: number) {
     for (const zone of this.zones) if (zone.id === id && zone.remaining > 0) this.burnOut(zone);
   }
@@ -132,6 +135,21 @@ export class Encounters {
     slot.id = id; slot.remaining = duration; slot.radius = radius; slot.friendly = friendly;
     slot.pos.copy(pos); slot.normal.copy(ground?.normal ?? y); slot.fresh = true;
     slot.catching = Math.max(0, dangerStart); slot.hurt = hurtHeight !== undefined && hurtHeight > 0 ? hurtHeight : Infinity; slot.cool = 0; slot.owner = owner; slot.tint = tint; this.lay(slot, sample);
+  }
+  /** Where a thrown fire will land and burn (`fireDisc`), each in its own slot until it does: the patch it leaves burns in the same places. */
+  private discs: (typeof this.zones)[number][] = [];
+  announce(owner: number, tellId: number, pos: Vec3, radius: number, left: number, sample?: GroundSampler, tint?: Flame) {
+    if (!(radius > 0) || !(left > 0)) return;
+    let d = this.discs.find(q => q.remaining <= 0 && q.cool <= 0); if (!d) this.discs.push(d = Encounters.zone());
+    d.id = tellId; d.owner = owner; d.pos.copy(pos); d.normal.copy(sample?.(pos.x, pos.z, pos.y)?.normal ?? y); d.radius = radius; d.catching = left; d.remaining = left + LOST; d.cool = 0; d.friendly = false; d.tint = tint; this.lay(d, sample);
+  }
+  /** It has landed (its patch goes on from here), or it will not burn (`off`: its flames go out). */
+  settle(owner: number, tellId: number, off = false) { for (const d of this.discs) if (d.remaining > 0 && d.owner === owner && d.id === tellId) { d.remaining = 0; if (off) d.cool = PUT_OUT; } }
+  private landings(dt: number) {
+    for (const d of this.discs) {
+      if (d.remaining > 0) { d.remaining -= dt; d.catching = Math.max(1e-3, d.catching - dt); if (d.remaining > 0) this.kindling(d, d.catching); else d.cool = PUT_OUT; }
+      else if (d.cool > 0 && (d.cool -= dt) > 0) this.kindling(d, d.catching, d.cool / PUT_OUT);
+    }
   }
   /** `held`: the seconds until an owner's fire can hurt again (0: it can now). `tintOf`: whose fire a patch is, for one first met in a
    *  snapshot (its event names its owner; the view does not). */
@@ -158,7 +176,7 @@ export class Encounters {
       }
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
     }
-    let active = 0;
+    this.landings(dt); let active = 0;
     for (const zone of this.zones) if (zone.remaining > 0) active++;
     for (const zone of this.zones) {
       if (zone.remaining <= 0) {
@@ -357,19 +375,19 @@ export class Encounters {
   }
   /** An enemy's patch about to burn (`left`: s until it does): small flames break out all over it, wherever it will burn, and light the stone
    *  unevenly; nothing is drawn round it. */
-  private kindling(zone: (typeof this.zones)[number], left: number) {
+  private kindling(zone: (typeof this.zones)[number], left: number, fade = 1) {
     const n = this.axis.copy(zone.normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize(), b = this.cross.crossVectors(n, a), t = this.t, near = 1 - Math.min(1, left / 0.5), r = zone.radius, seed = zone.pos.x * 3.7 + zone.pos.z * 5.3;
     for (let i = 0; i < 5 && zone.count; i++) {
       const o = 4 * Math.floor(zone.count * fixed(seed + i)), w = r * (0.8 + 0.35 * fixed(seed + i + 3)), live = 0.72 + 0.28 * Math.sin(t * (7 + 4 * fixed(i + seed)) + i * 2), pull = Math.max(0, 1 - 0.45 * w / r);
       this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.05, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
-      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 ? zone.tint?.spark ?? orange : zone.tint?.edge ?? vermilion, (0.5 + 0.35 * near) * live, Stamp.Mist);
+      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 ? zone.tint?.spark ?? orange : zone.tint?.edge ?? vermilion, (0.5 + 0.35 * near) * live * fade, Stamp.Mist);
     }
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, edge = zone.spots[o + 3] >= 0; if (edge && k % 2) continue;
       const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
       const p = this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.06 + 0.3 * u ** 1.5, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
       if (edge && this.within(p.x, p.z, zone.pos)) continue; // (only along the rim of them all)
-      this.brush(p, Stamp.Bead, size * 1.5, size * (1.7 + 2 * u), 0, u < 0.45 ? zone.tint?.spark ?? ember : zone.tint?.edge ?? orange, Math.min(1, u * 14) * (1 - u) ** 0.8);
+      this.brush(p, Stamp.Bead, size * 1.5, size * (1.7 + 2 * u), 0, u < 0.45 ? zone.tint?.spark ?? ember : zone.tint?.edge ?? orange, Math.min(1, u * 14) * (1 - u) ** 0.8 * fade);
     }
   }
   /** It has burnt and will again, but nothing here hurts for now (its owner's opening): embers winking in the soot, and smoke. No flame. */
