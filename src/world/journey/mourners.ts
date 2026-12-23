@@ -7,8 +7,8 @@
 //  - THE STONES ARE A LIST THAT GROWS: nothing here counts them.
 // ORDER (`leg4.ts`): after the hunters' forest, which clears trees and rocks from its ground. First what goes,
 // then what comes. Every height is read from the finished ground; no random number.
-import type { Decor, DecorKind, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
-import { box3 } from '../../core/math';
+import type { Battle, Decor, DecorKind, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
+import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { DECOR_SIZE } from '../metrics';
@@ -39,6 +39,12 @@ export const MOURNERS = {
   bare: false,
   /** the five enemies, separate from the place (only with `on`) */
   guards: false,
+  /** the classes whose own part in a battle is still missing (`BATTLE_READY`, mechanics/shared/battle.ts): with `guards` on, the five without these
+   *  stand here. A coder is done: his class goes from this list, nothing else changes. All five must be in before the fight counts for the user */
+  waiting: ['sorcerer', 'heavy', 'phantom', 'wanderer'] as string[],
+  /** the fight's rules (the lead's): the knight strikes first, nothing of theirs for 1.5 s, only one within 6 m of him for the first 5 s. `strip`: m, how
+   *  deep each box of its ground is (`mournersGround`) */
+  battle: { gap: 0.4, pressing: { max: 2, within: 6 }, quiet: 1.5, first: 7712, alone: 5, strip: 1.7 },
   /** their one group: FIXED for good, the save keeps the fight's outcome by it */
   group: 7701,
   by: 'the mourners',
@@ -168,6 +174,24 @@ const OUTLINE: readonly { x: number; z: number }[] = (() => {
 /** the edge as data, one closed polygon: trodden snow inside, fresh snow outside */
 export const mournersOutline = (): { x: number; z: number }[] => OUTLINE.map((p) => ({ ...p }));
 export const inMourners = (x: number, z: number): boolean => inPolygon(OUTLINE as { x: number; z: number }[], x, z);
+/** THE BATTLE's GROUND as the contract wants it, upright boxes (heights do not count): strips across the clearing and its hollow, each as wide as the
+ *  widest place in it, so nothing of the drawn ground is left out (at the narrow ends they reach up to 2.5 m past it); and the ronin's own two boxes */
+export function mournersGround(): Box3[] {
+  const { oval: { z, rz }, battle: { strip }, five } = MOURNERS;
+  const n = Math.ceil((2 * rz) / strip - 1e-9);
+  const boxes = Array.from({ length: n }, (_, i) => {
+    const [z0, z1] = [z - rz + (2 * rz * i) / n, z - rz + (2 * rz * (i + 1)) / n];
+    let [x0, x1] = [Infinity, -Infinity];
+    OUTLINE.forEach((a, k) => {
+      const b = OUTLINE[(k + 1) % OUTLINE.length];
+      const [lo, hi] = [Math.max(z0, Math.min(a.z, b.z)), Math.min(z1, Math.max(a.z, b.z))];
+      if (lo > hi) return;
+      for (const q of a.z === b.z ? [a.x, b.x] : [lo, hi].map((w) => a.x + ((b.x - a.x) * (w - a.z)) / (b.z - a.z))) [x0, x1] = [Math.min(x0, q), Math.max(x1, q)];
+    });
+    return box3(Math.floor(x0 * 1000) / 1000, 50, r3(z0), Math.ceil(x1 * 1000) / 1000, 90, r3(z1));
+  });
+  return [...boxes, ...five.flatMap((p) => p.ground ?? []).map(([x0, x1, z0, z1]) => box3(x0, 50, z0, x1, 90, z1))];
+}
 /** on the ground, or within `clear` m of its edge */
 const nearMourners = (x: number, z: number): boolean =>
   inMourners(x, z) ||
@@ -310,11 +334,11 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
 
   const rec: MournersPlace = { trunk, ring, roof, stones, headstone, marker, decor: { tree, well, stones: faces, headstone: headFace, mound, candles, votives }, growth, removed: { solids: [...solidGone].map((s) => s.id), decor: [...decorGone].map((d) => d.id) } };
 
-  // THE FIVE: at their posts, no patrol and no `ambush`: most of them stand on the hunt's ground, and only a spawn that names the
+  // THE FIVE, and their fight as one battle (`Level.battles`): at their posts, no patrol and no `ambush`: most of them stand on the hunt's ground, and only a spawn that names the
   // hunt belongs to it
   if (M.guards) {
     const group = M.group;
-    const five = M.five.map((p): EnemySpawn => ({
+    const five = M.five.filter((p) => !M.waiting.includes(p.name)).map((p): EnemySpawn => ({
       leg: 4, id: p.id, kind: 'ninja', class: p.name as NinjaClass, pos: feet(p.x, p.z), yaw: p.yaw, groupId: group,
       // (their heights do not count: well under and over the floor, which lies at 62)
       ...(p.ground ? { ground: p.ground.map(([x0, x1, z0, z1]) => box3(x0, 58, z0, x1, 70, z1)) } : {}),
@@ -322,6 +346,19 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
     level.spawns.enemies.push(...five);
     for (const e of five) list('enemy', e.id, 'added');
     rec.guards = { ids: five.map((e) => e.id), group };
+    if (five.length) {
+      const B = M.battle;
+      const battle: Battle = {
+        groupId: group,
+        gap: B.gap,
+        pressing: { ...B.pressing },
+        ground: mournersGround(),
+        opening: { quiet: B.quiet, ...(five.some((e) => e.id === B.first) ? { first: B.first } : {}), alone: B.alone, mourning: true },
+        wisps: { from: feet(M.wisps.x, M.wisps.z) },
+        well: feet(M.well.x, M.well.z),
+      };
+      level.battles = [...(level.battles ?? []), battle];
+    }
   }
   MOURNERS_OF.set(level, rec);
 };
