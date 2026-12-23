@@ -145,7 +145,12 @@ describe('the ways on foot between the palace\u2019s courts, searched once at th
       return Math.abs(floor(bar.min[k] - 1) - floor(bar.max[k] + 1));
     };
     expect(drop(ALL.find((g) => g.id === 13)!), 'm between the floors on either side of gate 13').toBeGreaterThan(WAYS_HOP);
-    expect(b.gates.filter((g) => g.def.id !== 13 && new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
+    // (a keepers' gate far from every court is let off: the search doesn't reach its bar, and it has no floor rule to need it)
+    expect(b.gates.filter((g) => g.def.id !== 13 && !(g.def.keepers && !g.sides.length) && new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
+    // (let off are only gates outside the palace; one of its own must be reached: the palace owner 852c8410. It begins at z 752)
+    const far = b.gates.filter((g) => g.def.keepers && !g.sides.length).map((g) => g.def.id);
+    console.log(`[ways] keepers' gates the search doesn't reach: ${far.join(', ') || 'none'}`);
+    expect(far.filter((id) => ALL.some((g) => g.id === id && g.bar[0].min.z > 740)), 'a keepers\u2019 gate of the palace that joins nothing').toEqual([]);
     expect(open.length, 'every pair of courts').toBe((courts.length * (courts.length - 1)) / 2);
   });
 });

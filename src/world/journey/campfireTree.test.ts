@@ -20,6 +20,8 @@ const build = (seed: number): Level => {
   try { return buildJourney(seed); } finally { [CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on] = was; }
 };
 const [cx, cz] = C.ring.at, [wx, wz] = C.well.at, entry = SLIDE_TOP_ALLOWLIST.find((q) => q.name.includes('giant cherry'))!;
+/** this clearing's well: the valley has others, and which one comes first depends on what else is switched on */
+const wellOf = (level: Level) => level.solids.find((s) => s.tag === 'well' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - wx, (s.box.min.z + s.box.max.z) / 2 - wz) < 0.5)!;
 
 describe('the giant cherry in the campfire’s clearing', () => {
   it.each([1, 2, 3])('seed %i: exactly one piece is the entry’s, and no other wide top but the well’s stand-in is reported', (seed) => {
@@ -28,13 +30,13 @@ describe('the giant cherry in the campfire’s clearing', () => {
     const t = named[0].box, round = level.solids.filter((s) => s !== named[0] && s.box.max.y > t.max.y - 2 && s.box.min.y < t.max.y + 2 && Math.hypot(Math.max(s.box.min.x - cx, 0, cx - s.box.max.x), Math.max(s.box.min.z - cz, 0, cz - s.box.max.z)) < C.great.r + 1);
     expect(round.map((s) => `${s.id} ${s.tag ?? s.material}`), 'nothing solid within 1 m of it at its top’s height').toEqual([]);
     // (the shared well, `heartWell.ts`, brings an entry of its own when it takes the stand-in's place)
-    const well = level.solids.find((s) => s.tag === 'well')!;
+    const well = wellOf(level);
     expect(slideTopProblems(level).filter((q) => !q.includes(`solid ${well.id} `))).toEqual([]);
     // (a way off it from every point: World Construction)
     expect(capExitProblems(level, new PhysicsWorld(level)).filter((q) => q.includes(`solid ${named[0].id}`))).toEqual([]);
   }, 400_000);
 
-  const level = build(1), trunk = level.solids.find((s) => entry.is(s, level))!.box, well = level.solids.find((s) => s.tag === 'well')!.box;
+  const level = build(1), trunk = level.solids.find((s) => entry.is(s, level))!.box, well = wellOf(level).box;
 
   it('nobody rests on it, gets a move back from it or has to be put back, wherever he comes down', () => {
     const sim = new Sim(level), on = (q: { x: number; y: number; z: number }) => Math.hypot(q.x - cx, q.z - cz) < C.great.r + 0.5 && Math.abs(q.y - trunk.max.y) < 0.3;
