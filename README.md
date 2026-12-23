@@ -71,6 +71,8 @@ src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TA
 
 **Which commit CI tests.** At the start of a PR run, CI fetches `main` and pins it with the event's PR head. Every build and test job verifies the same local merge commit, with `main` as its first parent for proof selection. None uses GitHub's cached PR merge tree. The closing check publishes `PR_CI_INPUTS head=<sha> main=<sha>` in its log and summary. For merge readiness, read only the closing job and require a successful check whose reported head matches the live PR head and whose pinned `main` is at least as recent as the last merge in the same rule area. Main pushes and manual workflows keep their normal checkout.
 
+**Fast groups.** Three-way fast runs assign the largest measured file first to the group with the least estimated work, using the median GitHub file times in `scripts/fast-test-weights.json`. Fast files without a weight use the small-file default; every discovered fast file still runs exactly once. When the mix changes substantially, refresh weights from full runs, not single-shard or filtered runs.
+
 **Which slow tests a PR runs.** A PR that changes a slow test or one of its watched paths makes that test a *candidate*,
 whatever its tier. The planner targets **9 minutes** per regular shard (1,458 s of roster weights at observed parallel
 throughput); a file above that is planned alone if selected. The regular slow test step and job both allow **30 minutes**;

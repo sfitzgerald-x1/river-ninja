@@ -7,10 +7,23 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
 import { summarizeShards, writeReport } from './slow-report.mjs';
-import { loadManifest, makePrPlan } from './test-suites.mjs';
+import { fastShard, loadManifest, makePrPlan } from './test-suites.mjs';
 
 const roster = loadManifest();
 const tests = (plan) => plan.required.map(({ test }) => test);
+
+test('three fast groups balance heavy files and keep each discovered file exactly once', () => {
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'new'];
+  const weights = { defaultSeconds: 1, secondsByFile: { a: 9, d: 9, g: 9, removed: 100 } };
+  const groups = (input) => [1, 2, 3].map((index) => fastShard(input, { index, count: 3 }, weights));
+  const planned = groups(files);
+  assert.deepEqual(groups([...files].reverse()), planned);
+  assert.deepEqual(planned.flat().sort(), [...files].sort());
+  assert.deepEqual(planned.map((shard) => shard.filter((name) => ['a', 'd', 'g'].includes(name))), [['a'], ['d'], ['g']]);
+  const cost = (shard) => shard.reduce((seconds, test) => seconds + (weights.secondsByFile[test] ?? weights.defaultSeconds), 0);
+  assert.equal(Math.max(...planned.map(cost)), 11);
+  assert.throws(() => fastShard(files, { index: 1, count: 3 }, { ...weights, defaultSeconds: 0 }), /invalid fast timing weights/);
+});
 
 test('every independent save and gate requirement selects its own critical proof', () => {
   for (const [path, proofs] of Object.entries(requiredWatches)) {
