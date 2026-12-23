@@ -41,6 +41,10 @@ export function cardLines(id: AbilityId, view?: AbilityView, touch = false): [st
   return [`Move + ${key}: phase jump.`, `Stand still + ${key}: vanish until you strike (uses the charge).`];
 }
 
+const CARD_W = 572, CARD_H = 172;
+/** The card's top and scale. Below the health and power dials in portrait (they take the top-left corner), near the top otherwise. */
+const place = (w: number, h: number) => ({ y: w < h ? Math.max(190, h * 0.2) : Math.max(70, h * 0.14), scale: Math.min(clamp(Math.min(w / 1280, h / 720) * 1.12, 0.72, 1.3), (w - 20) / CARD_W) });
+
 export class PowerCard {
   /** The card showing (ABILITY_ORDER index), its age, and whether it is the review flag's (stays until an action). */
   index = -1; age = 0; out = -1; pinned = false;
@@ -181,6 +185,12 @@ export class PowerCard {
     this.lines = cardLines(id, view, this.touch);
   }
 
+  /** How far the card is there (0..1), and where its foot is on a screen of this size: a line of the HUD that shares its place stands
+   *  under it for as long. */
+  standing(w: number, h: number) {
+    const there = this.index < 0 ? 0 : clamp(this.age / CARD_IN, 0, 1) * (this.out >= 0 ? 1 - clamp(this.out / CARD_OUT, 0, 1) : 1), at = place(w, h);
+    return { there, foot: at.y + (CARD_H + 10) * at.scale };
+  }
   /** The card, near the top of the screen and clear of the fight. */
   draw(c: Ctx, w: number, h: number) {
     if (this.index < 0) return;
@@ -188,11 +198,9 @@ export class PowerCard {
     const fadeIn = clamp(this.age / CARD_IN, 0, 1), fadeOut = this.out >= 0 ? 1 - clamp(this.out / CARD_OUT, 0, 1) : 1;
     const k = fadeIn * fadeOut;
     if (k <= 0) return;
-    const W = 572, H = 172;
-    const scale = Math.min(clamp(Math.min(w / 1280, h / 720) * 1.12, 0.72, 1.3), (w - 20) / W);
+    const W = CARD_W, H = CARD_H, { y, scale } = place(w, h);
     c.save();
-    // Below the health and power dials in portrait (they take the top-left corner), near the top otherwise.
-    c.translate(w / 2, (w < h ? Math.max(190, h * 0.2) : Math.max(70, h * 0.14)) + (1 - fadeIn) * -14);
+    c.translate(w / 2, y + (1 - fadeIn) * -14);
     c.scale(scale, scale); c.translate(-W / 2, 0); c.globalAlpha = k;
     // Paper: a solid sheet (so every word stays legible over any scene), its top and foot brushed ragged,
     // and a scarf-red rule along the foot. It is brushed open left to right as it comes in.
