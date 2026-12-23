@@ -521,7 +521,7 @@ export class Motor implements MotorView {
   /** s since the top last held him up, while he is still over it. */
   private topOffT = 0;
   private topExitAt = -Infinity;
-  /** SLIDE-TOP (contract #470): seconds his footprint has been on a flagged cap with EVERY exit blocked (no collision-free
+  /** SLIDE-TOP (contract #470): seconds his footprint has been on a flagged cap (after the first metre: on a trunk's or ward's top too) with EVERY exit blocked (no collision-free
    *  sideways path off it). The player turns this into its validated safe return (an unstuck return: no damage). */
   private slideTopBlockedT = 0;
   /** Seconds on a slide-off cap with every exit blocked (0 when not; the player's safe return reads it). */
@@ -3543,7 +3543,7 @@ export class Motor implements MotorView {
       const b = top.box, R = BODY_R + 0.02;
       const ways = [{ x: -1, z: 0, L: P.x - b.min.x + R }, { x: 1, z: 0, L: b.max.x - P.x + R }, { x: 0, z: -1, L: P.z - b.min.z + R }, { x: 0, z: 1, L: b.max.z - P.z + R }].filter((c) => c.L > 0 && c.L <= 2.5);
       ways.sort((p, q) => p.L - q.L);
-      const out = ways[0];
+      const out = ways[0], edges = ways.slice();
       for (let L = 0.05; L <= 2 + 1e-9; L += L < 0.5 - 1e-9 ? 0.05 : 0.1) for (let k = 0; k < 16; k++) ways.push({ x: Math.sin((k * Math.PI) / 8), z: Math.cos((k * Math.PI) / 8), L });
       ways.sort((p, q) => p.L - q.L);
       let near: (typeof ways)[number] | null = null, foot = false;
@@ -3557,8 +3557,10 @@ export class Motor implements MotorView {
       if (near) {
         this.slideTopBlockedT = 0;
         // (a hand's breadth on it: straight over that edge, and he goes on forward)
-        if (!firm && out && out.L <= 0.1 && whole(P.x + out.x * out.L, P.z + out.z * out.L) && (!foot || footing(P.x + out.x * out.L, P.z + out.z * out.L))) {
-          near = out;
+        // (the first such edge that is open: at a seam between two tops the nearest one leads onto the next)
+        const brush = firm ? undefined : edges.find((c) => c.L <= 0.1 && whole(P.x + c.x * c.L, P.z + c.z * c.L) && (!foot || footing(P.x + c.x * c.L, P.z + c.z * c.L)));
+        if (brush) {
+          near = brush;
           this.topExitBrush = true;
         }
         return pick0({ x: near.x, z: near.z }, near.L);
@@ -3572,7 +3574,7 @@ export class Motor implements MotorView {
     }
     // SLIDE-TOP (contract #470): the exit order is — a clear exit WITH footing (ground ≤ UNSTANDABLE_EXIT_MAX_DROP below,
     // not another cap, no kill volume or deep water), else a clear exit (he falls), else, every exit blocked, his
-    // validated safe return (the player's, after slideTopBlockHold s). Trunk and ward tops keep their order exactly.
+    // validated safe return (the player's, after slideTopBlockHold s). Trunk and ward tops keep their order exactly within the first metre.
     if (isSlideTop(top)) {
       const b = top.box;
       let ox = this.pos.x - (b.min.x + b.max.x) / 2, oz = this.pos.z - (b.min.z + b.max.z) / 2;

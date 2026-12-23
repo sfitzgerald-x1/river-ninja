@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import type { Action, EnemySpawn, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
-import { box3 } from '../../core/math';
+import { box3, type Box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
 import { createArcher } from '../archer';
 import { createBandit, createBanditKing } from '../bandit';
 import { createShogunMaster } from '../boss/master';
@@ -23,6 +24,7 @@ import { RETURN_POSE } from '../shared/tuning';
 import { phaseKit } from './jumpkit';
 import { flatLevel } from './kickkit';
 import { terrainFromFn } from '../../core/terrain';
+import { buildJourney } from '../../world/ascent/journey';
 import { rig, type Rig } from './testkit';
 
 type Piece = { name: string; box: ReturnType<typeof box3> };
@@ -394,18 +396,20 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
   /** What a stretch held up may carry him along: 2 m and the step or two in which he turns off at a sprint; in an air dash the
    *  dash's own 3.2 m and the step before it. */
   const most = (act: string): number => (act === 'dodge' ? 3.8 : 2.5);
-  /** … and last: 0.6 s; from the middle of a top 3 m deep the way to its edge alone takes a little longer. */
-  const longest = (w: number): number => (w >= 3 ? 0.7 : 0.6);
+  /** … and last: 0.6 s. (Only from the middle third of a top 2.4 to 3 m wide the way to its edge alone takes longer: a row of its own.) */
+  const LONGEST = 0.6;
+  const wideMiddle = (w: number, z0: number): boolean => w >= 2.4 && Math.abs(z0) <= w / 6;
   /** He is dropped at `z0` on a cap 60 m long along x (`w` wide, `h` high), and `after` ticks after his first touch jumps or
    *  dashes along it (`dir` ±1), forward and sprint held from then on. Per unbroken stretch held up by the cap: s and m along. */
   const glide = (w: number, h: number, z0: number, act: 'jump' | 'dodge' | 'run', after: number, dir: number, extra: Solid[] = [], kind: Partial<Solid> = { slideTop: true }) => {
     const cap = { id: 7201, box: box3(-30, 0, -w / 2, 30, h, w / 2), material: 'stone', ...kind } as Solid;
     const r = rig({ x: -20 * dir, y: h + 1.2, z: z0 }, { yaw: (dir * Math.PI) / 2, settle: 0, level: flatLevel([cap, ...extra]) });
     const c = watch(r);
-    let touch = -1, run = 0, from = 0, held = 0, along = 0;
+    let touch = -1, run = 0, from = 0, held = 0, along = 0, blocked = 0;
     for (let k = 0; k < 480; k++) {
       const on = touch >= 0 && k > touch + after, now = touch >= 0 && k === touch + after + 1;
       r.step(on ? { yaw: (dir * Math.PI) / 2, down: ['forward', 'sprint', ...(act === 'jump' && k < touch + 40 ? ['jump' as const] : [])], pressed: now && act !== 'run' ? [act] : [] } : { yaw: (dir * Math.PI) / 2 });
+      blocked = Math.max(blocked, blockedFor(r));
       const p = r.p.pos, up = c.n > 0;
       c.n = 0;
       expect(r.p.body.grounded && p.y > h - 0.1).toBe(false);
@@ -415,28 +419,100 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
       if (up) { held = Math.max(held, run * FIXED_DT); along = Math.max(along, Math.abs(p.x - from)); }
       if (r.p.body.grounded) break;
     }
-    return { touch, held, along };
+    return { touch, held, along, open: blocked < 0.25 && r.p.unstuckReturns === 0 };
   };
-  for (const h of [8, 3]) it(`caps 0.1 to 3 m wide, ${h} m high: touched, then jumped, dashed or run along either way: held for 0.6 s and 2 m at most`, () => {
+  for (const h of [8, 3]) it(`caps 0.1 to 3 m wide, ${h} m high: touched, then jumped, dashed or run along either way: held for 0.6 s and 2.5 m at most, 3.8 m with the dash, never put back`, () => {
     let n = 0;
     const seen: Record<string, [number, number]> = {}, bad: string[] = [];
-    for (const w of [0.1, 0.3, 0.6, 1.5, 3]) for (const z0 of [0, 0.2, w / 2, w / 2 + 0.3, w / 2 + 0.33, -w / 2 - 0.32]) for (const act of ['jump', 'dodge', 'run'] as const) for (const after of [0, 1, 2, 4, 8]) for (const dir of [1, -1]) {
+    for (const w of [0.1, 0.3, 0.6, 1.5, 3]) for (const z0 of [0, 0.2, w / 2, w / 2 + 0.3, w / 2 + 0.33, -w / 2 - 0.32].filter((q) => !wideMiddle(w, q))) for (const act of ['jump', 'dodge', 'run'] as const) for (const after of [0, 1, 2, 4, 8]) for (const dir of [1, -1]) {
       const g = glide(w, h, z0, act, after, dir);
       expect(g.touch).toBeGreaterThanOrEqual(0);
       n++;
       const q = (seen[`${w} m ${act}`] ??= [0, 0]);
       q[0] = Math.max(q[0], g.held);
       q[1] = Math.max(q[1], g.along);
-      if (g.held > longest(w) || g.along > most(act)) bad.push(`${w} m wide, from z ${z0.toFixed(2)}, ${act} after ${after} ticks, ${dir > 0 ? '+x' : '-x'}: ${g.held.toFixed(2)} s, ${g.along.toFixed(2)} m`);
+      if (g.held > LONGEST || g.along > most(act) || !g.open) bad.push(`${w} m wide, from z ${z0.toFixed(2)}, ${act} after ${after} ticks, ${dir > 0 ? '+x' : '-x'}: ${g.held.toFixed(2)} s, ${g.along.toFixed(2)} m${g.open ? '' : ', no way off'}`);
     }
     console.log(`GLIDE ${h} m high, ${n} tries, longest held and farthest along: ${Object.entries(seen).map(([k, v]) => `${k} ${v[0].toFixed(2)} s ${v[1].toFixed(2)} m`).join(', ')}`);
     expect(bad).toEqual([]);
   }, 300_000);
+  // THE MECHANICS LEAD (2026-12-23): from the middle third of a top 2.4 to 3 m wide, landed on at rest, he may take 0.7 s, for the 1.5 m to its
+  // edge; every other case keeps 0.6 s. What the limit protects stays exact: nothing is given back, and he gets no higher.
+  /** Lifts him to `to` in steps under 3 m, at rest: his trail stays as it is (a return needs ground he walked). */
+  const lift = (r: Rig, to: { x: number; y: number; z: number }): void => {
+    const p = r.p.pos, put = (y: number, x: number, z: number): void => { Object.assign(p, { x, y, z }); Object.assign(r.p.body.vel, { x: 0, y: 0, z: 0 }); };
+    while (p.y < to.y - 2.5) { put(p.y + 2.5, p.x, p.z); r.step({}); }
+    put(to.y, p.x, p.z);
+    while (Math.abs(p.z - to.z) > 2.5) { put(to.y, p.x, p.z + 2.5 * Math.sign(to.z - p.z)); r.step({}); }
+    put(to.y, to.x, to.z);
+    expect(r.p.unstuckReturns).toBe(0);
+  };
+  /** Seconds the clock for "no way off this top" has run (0.25 s: his safe return). */
+  const blockedFor = (r: Rig): number => (r.p.body as unknown as { slideTopBlocked: number }).slideTopBlocked;
+  /** He WALKS up to a cap 60 m long and `w` wide (his trail: a return needs ground he stood on), is lifted over it in steps under 3 m, which
+   *  leave the trail as it is, and dropped at rest at `z0`, his double jump and dash spent; no key. */
+  const rest = (w: number, z0: number, h = 3): { touch: number; held: number; rise: number; given: string[]; back: number; low: boolean } => {
+    const cap = { id: 7201, box: box3(-30, 0, -w / 2, 30, h, w / 2), material: 'stone', slideTop: true } as Solid;
+    const r = rig({ x: 5, y: 0, z: w / 2 + 7 }, { yaw: Math.PI, level: flatLevel([cap]) }), c = watch(r);
+    for (let k = 0; k < 600 && r.p.pos.z > w / 2 + 1; k++) r.step({ yaw: Math.PI, down: ['forward'] });
+    for (let k = 0; k < 30; k++) r.step({});
+    expect(r.p.body.grounded && r.p.pos.y < 0.1).toBe(true);
+    lift(r, { x: r.p.pos.x, y: h + 1.2, z: z0 });
+    const f = r.p.body as unknown as { airJumpAvailable: boolean; airDashAvailable: boolean; coyoteLeft(): number };
+    f.airJumpAvailable = false;
+    f.airDashAvailable = false;
+    const given = new Set<string>();
+    let touch = -1, last = -1, y0 = 0, rise = 0;
+    for (let k = 0; k < 240 && !r.p.unstuckReturns; k++) {
+      c.n = 0;
+      r.step({});
+      if (r.p.unstuckReturns) break;
+      if (c.n) { if (touch < 0) { touch = k; y0 = r.p.pos.y; } last = k; }
+      if (touch < 0) continue;
+      if (r.p.pos.y < h - 1) break; // (off it, past its edge)
+      rise = Math.max(rise, r.p.pos.y - y0);
+      if (f.airJumpAvailable) given.add('double jump');
+      if (f.airDashAvailable) given.add('dash');
+      if (r.p.body.grounded || f.coyoteLeft() > 0) given.add('ground');
+    }
+    return { touch, held: (last - touch + 1) * FIXED_DT, rise, given: [...given], back: r.p.unstuckReturns, low: r.p.pos.y < h - 1 };
+  };
+  it('from the middle of a top 2.4 to 3 m wide, landed on at rest: off it in 0.7 s, nothing given back, no higher', () => {
+    const bad: string[] = [];
+    let slowest = 0;
+    for (const w of [2.4, 2.7, 3]) for (const z0 of [0, w / 12, w / 6, -w / 12, -w / 6]) {
+      for (const h of [3, 8]) {
+        const q = rest(w, z0, h);
+        slowest = Math.max(slowest, q.held);
+        if (q.touch < 0 || !q.low || q.back || q.held > 0.7 || q.rise > 0.05 || q.given.length) bad.push(`${w} m wide, ${h} m high, z ${z0.toFixed(2)}: ${JSON.stringify(q)}`);
+      }
+      for (const act of ['jump', 'dodge', 'run'] as const) for (const after of [0, 2, 8]) for (const dir of [1, -1]) {
+        const g = glide(w, 8, z0, act, after, dir);
+        if (g.touch < 0 || g.held > 0.7 || g.along > most(act) || !g.open) bad.push(`${w} m, z ${z0.toFixed(2)}, ${act} after ${after}: ${g.held.toFixed(2)} s, ${g.along.toFixed(2)} m`);
+      }
+    }
+    console.log(`GLIDE wide middle: off after ${slowest.toFixed(2)} s at most`);
+    expect(bad).toEqual([]);
+  }, 120_000);
+  it('eaves 15 m wide (the palace court): off them or put back in 1.0 s, nothing given back, no higher', () => {
+    const bad: string[] = [];
+    let slowest = 0, back = 0, n = 0;
+    for (const z0 of [0, 1.5, -1.5, 3, 4.5, 5.5, 6.2, 6.8, 7.3, -7.3]) {
+      const q = rest(15, z0);
+      n++;
+      back += q.back ? 1 : 0;
+      slowest = Math.max(slowest, q.held);
+      if (q.touch < 0 || !(q.low || q.back) || q.held > 1 || q.rise > 0.05 || q.given.length) bad.push(`z ${z0}: ${JSON.stringify(q)}`);
+    }
+    console.log(`GLIDE eaves 15 m wide: ${n} drops, ${back} put back, held ${slowest.toFixed(2)} s at most`);
+    expect(bad).toEqual([]);
+  }, 60_000);
   it("nor along a boss ward's top", () => {
     let held = 0, along = 0;
     for (const w of [0.3, 0.6, 1]) for (const z0 of [0, w / 2, w / 2 + 0.3, w / 2 + 0.33, -w / 2 - 0.32]) for (const act of ['jump', 'dodge', 'run'] as const) for (const after of [0, 2, 8]) for (const dir of [1, -1]) {
       const g = glide(w, 8, z0, act, after, dir, [], { tag: 'ward' });
       expect(g.touch).toBeGreaterThanOrEqual(0);
+      expect(g.open).toBe(true);
       held = Math.max(held, g.held);
       if (act !== 'dodge') along = Math.max(along, g.along);
       expect(g.along).toBeLessThanOrEqual(most(act));
@@ -475,16 +551,18 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
   }, 300_000);
   /** At a sprint along +x (12.5 m/s) from `x0`, `edge` m of his body on the cap's edge at z `side`, forward and sprint held, `turn` degrees off
    *  (+: inward). Per unbroken stretch held up: s, m along; and the slowest he goes along +x while he is held or just off (3 steps). */
-  const rush = (solids: Solid[], x0: number, y: number, z0: number, turn = 0, ground?: (z: number) => number) => {
-    const r = rig({ x: x0, y: y + 0.4, z: z0 }, { yaw: Math.PI / 2, settle: 0, level: (l) => { flatLevel(solids)(l); if (ground) l.terrain = terrainFromFn(-60, -60, 0.25, 481, 481, (_x, z) => ground(z)); } });
+  const rush = (solids: Solid[], x0: number, y: number, z0: number, turn = 0, ground?: (z: number) => number, walked = false) => {
+    const r = rig(walked ? { x: x0, y: 0, z: -10 } : { x: x0, y: y + 0.4, z: z0 }, { yaw: walked ? 0 : Math.PI / 2, settle: walked ? 30 : 0, level: (l) => { flatLevel(solids)(l); if (ground) l.terrain = terrainFromFn(-60, -60, 0.25, 481, 481, (_x, z) => ground(z)); } });
+    if (walked) { for (let k = 0; k < 600 && r.p.pos.z < -5; k++) r.step({ yaw: 0, down: ['forward'] }); lift(r, { x: r.p.pos.x, y: y + 0.4, z: z0 }); }
     Object.assign(r.p.body.vel, { x: 12.5, y: -1, z: 0 });
     const c = watch(r);
-    let touch = -1, run = 0, from = 0, held = 0, along = 0, slow = Infinity, off = 0;
+    let touch = -1, run = 0, from = 0, held = 0, along = 0, slow = Infinity, off = 0, blocked = 0;
     for (let k = 0; k < 420; k++) {
       r.step({ yaw: Math.PI / 2 + (turn * Math.PI) / 180, down: ['forward', 'sprint'] });
       const q = r.p.pos, up = c.n > 0;
       c.n = 0;
-      if (r.p.unstuckReturns) return { touch, held, along, slow, back: true };
+      blocked = Math.max(blocked, blockedFor(r));
+      if (r.p.unstuckReturns) return { touch, held, along, slow, back: true, open: false, y: r.p.pos.y };
       if (up && run === 0) from = q.x;
       run = up ? run + 1 : 0;
       off = up ? 0 : off + 1;
@@ -493,7 +571,7 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
       if (up) { held = Math.max(held, run * FIXED_DT); along = Math.max(along, Math.abs(q.x - from)); }
       if (r.p.body.grounded || q.x > 60) break;
     }
-    return { touch, held, along, slow, back: false };
+    return { touch, held, along, slow, back: false, open: blocked < 0.25, y: r.p.pos.y };
   };
   const strip = (x0: number, x1: number, h: number, z0: number, z1: number, id = 7210, more: Partial<Solid> = {}): Solid => ({ id, box: box3(x0, 0, z0, x1, h, z1), material: 'stone', slideTop: true, ...more }) as Solid;
 
@@ -506,7 +584,7 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
       n++;
       far = Math.max(far, g.along);
       held = Math.max(held, g.held);
-      if (g.along > 2.5) bad.push(`${w} m wide, from x ${x0}, ${edge * 100} cm on the edge, ${turn} degrees inward: ${g.along.toFixed(1)} m`);
+      if (g.along > 2.5 || !g.open) bad.push(`${w} m wide, from x ${x0}, ${edge * 100} cm on the edge, ${turn} degrees inward: ${g.along.toFixed(1)} m${g.open ? '' : ', no way off'}`);
     }
     console.log(`GLIDE past the middle: ${n} tries, at most ${far.toFixed(2)} m and ${held.toFixed(2)} s`);
     expect(n).toBeGreaterThan(500);
@@ -520,20 +598,103 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
       const g = rush([strip(-30, 30, 8, -w / 2, w / 2)], x0, 8, -w / 2 - 0.35 + edge);
       if (edge > 0.025) { back.push(`${w} m wide from x ${x0}, ${(edge * 100).toFixed(1)} cm: ${g.slow.toFixed(1)}`); continue; }
       expect(g.touch).toBeGreaterThanOrEqual(0);
+      expect(g.open).toBe(true);
       expect(g.slow, `${w} m wide from x ${x0}, ${edge * 100} cm on it: slowest along his way`).toBeGreaterThan(6);
     }
     console.log(`GLIDE first metre, slowest along his way (m/s): ${back.join('; ')}`);
   });
 
-  it('a gap beside it too narrow for him, a wall 0.68 m off or a second top 0.66 m off: not carried on, his safe return takes him', () => {
-    for (const [name, other] of [['wall', { id: 7211, box: box3(-30, 0, 1.43, 30, 14, 3), material: 'stone' } as Solid], ['second top', strip(-30, 30, 8, 1.41, 2.91, 7212)]] as [string, Solid][])
-      for (const x0 of [-20, 5]) {
-        const g = rush([strip(-30, 30, 8, -0.75, 0.75), other], x0, 8, 0.75 + (name === 'wall' ? 0.328 : 0.33));
-        expect(g.touch, name).toBeGreaterThanOrEqual(0);
-        expect(g.along, `${name} from x ${x0}`).toBeLessThanOrEqual(2.6);
-        expect(g.held, `${name} from x ${x0}`).toBeLessThanOrEqual(0.6);
-      }
+  // (a trunk's or ward's top takes the same way since this rule: on main nobody was put back from those. No WIDE ward here: the return never crosses
+  //  a ward, so on one over 2 m wide he only gets along it, a metre at a time; the game has none, see the row on their width)
+  for (const [kind, k] of [['slide-off', {}], ['ward', { slideTop: undefined, tag: 'ward' }], ['trunk', { slideTop: undefined, tag: 'trunk' }]] as [string, Partial<Solid>][])
+    it(`a gap beside a ${kind} top, too narrow for him, a wall 0.68 m off or a second top 0.66 m off: over to its free side where that is near (1.5 m wide)${kind === 'ward' ? '' : ', else (3.95 m) his safe return takes him'}`, () => {
+      const bad: string[] = [];
+      for (const wide of kind === 'ward' ? [false] : [false, true]) for (const [name, other] of [['wall', { id: 7211, box: box3(-30, 0, 1.43, 30, 14, 3), material: 'stone' } as Solid], ['second top', strip(-30, 30, 8, 1.41, wide ? 5.4 : 2.91, 7212, k)]] as [string, Solid][])
+        for (const x0 of [-20, 5]) {
+          const g = rush([strip(-30, 30, 8, wide ? -3.2 : -0.75, 0.75, 7210, k), other], x0, 8, 0.75 + (name === 'wall' ? 0.328 : 0.33), 0, undefined, true);
+          if (g.touch < 0 || g.back !== wide || g.open === wide || g.along > 2.6 || g.held > 0.6) bad.push(`${name} from x ${x0}, ${wide ? 'wide' : 'narrow'}: ${JSON.stringify(g)}`);
+        }
+      expect(bad).toEqual([]);
+    });
+
+  it("a ward's top with both sides blocked, his walked ground beyond it: his safe return is refused there (never through a ward), and he creeps along it and comes off over its end (the game has no such spot: the next row)", () => {
+    const k = { slideTop: undefined, tag: 'ward' };
+    const g = rush([strip(-30, 30, 8, -0.75, 0.75, 7210, k), strip(-30, 30, 8, 1.41, 5.4, 7212, k), strip(-30, 30, 8, -5.4, -1.41, 7216, k)], 24, 8, 1.08, 0, undefined, true);
+    console.log(`GLIDE both sides blocked: held ${g.held.toFixed(2)} s, ${g.along.toFixed(2)} m along, ${g.back ? 'put back' : 'off by himself'}, at y ${g.y.toFixed(2)}`);
+    expect(g.touch).toBeGreaterThanOrEqual(0);
+    expect(g.back || g.y < 7).toBe(true);
   });
+
+  it('every shedding top his safe return may not cross (a ward, a wall touching a gate or ward) is 2 m wide at most; where both its sides are blocked (at the ends of some wards) he still comes off it or is put back within 1 s, whatever he holds', () => {
+    const wide: string[] = [], shut: string[] = [], held: string[] = [];
+    let tries = 0, longestHeld = 0, back = 0;
+    let n = 0, widest = 0, spots = 0;
+    for (const seed of [1, 2, 3]) {
+      const L = buildJourney(seed), thin = (b: Box3): number => Math.min(b.max.x - b.min.x, b.max.z - b.min.z);
+      const wards = [...L.solids.filter((q) => q.tag === 'ward').map((q) => q.box), ...L.forts.flatMap((f) => f.wards ?? [])];
+      const bars = [...wards, ...L.solids.filter((q) => q.tag === 'gate').map((q) => q.box), ...L.forts.flatMap((f) => (f.gate ? [f.gate] : []))];
+      const near = (u: Box3, c: Box3): boolean => (['x', 'y', 'z'] as const).every((k) => u.min[k] <= c.max[k] + (k === 'y' ? 0 : 0.1) && u.max[k] >= c.min[k] - (k === 'y' ? 0 : 0.1));
+      const beside = L.solids.filter((q) => (q as { slideTop?: boolean }).slideTop && bars.some((c) => near(q.box, c))).map((q) => q.box);
+      const real = rig({ ...L.spawns.player }, { settle: 0, level: (l) => { Object.assign(l, structuredClone(L), { spawns: { ...L.spawns, enemies: [] } }); } }), c = watch(real), ph = new PhysicsWorld(real.sim.level);
+      const doors = (L.forts.flatMap((f) => [...(f.wards ?? []).map((box) => ({ box, tag: 'ward' })), ...(f.gate ? [{ box: f.gate, tag: 'gate' }] : [])]).map((o, i) => ({ id: 960000 + i, material: 'stone', ...o }) as Solid));
+      ph.setDynamicSolids(doors);
+      const body = (x: number, y: number, z: number): Box3 => box3(x - 0.35, y, z - 0.35, x + 0.35, y + 1.7, z + 0.35);
+      const sheds = (q: Solid): boolean => q.tag === 'ward' || (q as { slideTop?: boolean }).slideTop === true;
+      for (const b of [...wards, ...beside]) {
+        const a = b.max.x - b.min.x < b.max.z - b.min.z ? 'x' : 'z', l = a === 'x' ? 'z' : 'x', y = b.max.y + 0.01;
+        for (let t = b.min[l] + 0.1; t < b.max[l]; t += 0.5) {
+          const at = (v: number): [number, number, number] => (a === 'x' ? [v, y, t] : [t, y, v]);
+          // (can he be on it here at all, over its middle or hanging over either edge?)
+          if (![(b.min[a] + b.max[a]) / 2, b.min[a] - 0.3, b.max[a] + 0.3].some((v) => ph.isFree(body(...at(v))))) continue;
+          spots++;
+          const open = [b.min[a] - 0.37, b.max[a] + 0.37].some((v) => ph.isFree(body(...at(v))) && !ph.querySolids(box3(at(v)[0] - 0.355, y - 0.3, at(v)[2] - 0.355, at(v)[0] + 0.355, y + 0.04, at(v)[2] + 0.355)).some((q) => sheds(q) && q.box.max.y <= y + 0.05));
+          if (open) continue;
+          shut.push(`seed ${seed}: (${at((b.min[a] + b.max[a]) / 2).map((v) => v.toFixed(1)).join(', ')})`);
+          // the real player there, every barrier shut, no ground he walked (the worst for his return): no key, or forward and sprint in 16 directions
+          if (seed === 1) for (const v of [(b.min[a] + b.max[a]) / 2, b.min[a] - 0.3, b.max[a] + 0.3]) for (let k = -1; k < 16; k++) {
+            const [x, , z] = at(v);
+            if (!ph.isFree(body(x, y + 0.3, z))) continue;
+            real.p.respawn({ x, y: y + 0.3, z }, real.sim.context(emptyInput(), FIXED_DT));
+            real.sim.physics.setDynamicSolids(doors);
+            const was = real.p.unstuckReturns;
+            let run = 0, most = 0;
+            for (let i = 0; i < 180 && real.p.unstuckReturns === was && !real.p.body.grounded && real.p.pos.y > b.max.y - 1.5; i++) {
+              c.n = 0;
+              real.step(k < 0 ? {} : { yaw: (k * Math.PI) / 8, down: ['forward', 'sprint'] });
+              run = c.n ? run + 1 : 0;
+              most = Math.max(most, run);
+            }
+            tries++;
+            back += real.p.unstuckReturns - was;
+            longestHeld = Math.max(longestHeld, most * FIXED_DT);
+            if (most * FIXED_DT > 1) held.push(`(${x.toFixed(2)}, ${b.max.y.toFixed(2)}, ${z.toFixed(2)}), ${k < 0 ? 'no key' : `toward ${((k * 180) / 8).toFixed(0)} deg`}: held ${(most * FIXED_DT).toFixed(2)} s, ends at (${real.p.pos.x.toFixed(2)}, ${real.p.pos.y.toFixed(2)}, ${real.p.pos.z.toFixed(2)})`);
+          }
+        }
+        n++;
+        widest = Math.max(widest, thin(b));
+        if (thin(b) > 2) wide.push(`seed ${seed}: x ${b.min.x.toFixed(1)}..${b.max.x.toFixed(1)}, y ${b.min.y.toFixed(1)}..${b.max.y.toFixed(1)}, z ${b.min.z.toFixed(1)}..${b.max.z.toFixed(1)}`);
+      }
+    }
+    console.log(`GLIDE tops his return may not cross, seeds 1 to 3: ${n}, the widest ${widest.toFixed(2)} m, ${spots} spots he can be at, ${shut.length} with both sides blocked${shut.length ? `: ${shut.slice(0, 8).join(' | ')}` : ''}; there ${tries} tries, held ${longestHeld.toFixed(2)} s at most, ${back} put back${wide.length ? `; over 2 m: ${wide.join(' | ')}` : ''}`);
+    expect(n).toBeGreaterThan(10);
+    expect(wide).toEqual([]);
+    expect(tries).toBeGreaterThan(20);
+    expect(held).toEqual([]);
+  }, 60_000);
+
+  it('over a seam between two level tops, one or two centimetres on them, at a sprint: he goes on forward there too', () => {
+    const bad: string[] = [];
+    let n = 0;
+    for (const w of [0.3, 1.5]) for (const edge of [0.01, 0.02]) for (let x0 = 7.6; x0 < 10; x0 += 0.03) {
+      const g = rush([strip(-30, 10, 8, -w / 2, w / 2), strip(10, 50, 8, -w / 2, w / 2, 7217)], x0, 8, -w / 2 - 0.35 + edge);
+      if (g.touch < 0) continue;
+      n++;
+      if (g.slow < 6 || g.along > 2.5 || !g.open) bad.push(`${w} m wide, ${edge * 100} cm on it, from x ${x0.toFixed(2)}: slowest ${g.slow.toFixed(1)} m/s, ${g.along.toFixed(2)} m along`);
+    }
+    console.log(`GLIDE seam: ${n} crossings, ${bad.length} stopped`);
+    expect(n).toBeGreaterThan(200);
+    expect(bad).toEqual([]);
+  }, 60_000);
 
   it("a boss ward's top at a sprint, alone and with a wall 0.75 m beside it: 2.5 m at most", () => {
     for (const wall of [false, true]) for (const x0 of [-20, 2, 16]) for (const on of [0.01, 0.02, 0.2]) {
@@ -541,6 +702,7 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
       expect(g.touch).toBeGreaterThanOrEqual(0);
       expect(g.along, `${wall ? 'wall beside, ' : ''}from x ${x0}, ${on * 100} cm on it`).toBeLessThanOrEqual(2.5);
       expect(g.held).toBeLessThanOrEqual(0.6);
+      expect(g.open).toBe(true);
     }
   });
 
@@ -548,13 +710,16 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
     const L = [strip(-30, 10, 8, -0.4, 0.4), strip(9.2, 10, 8, 0.4, 30, 7215)];
     for (const x0 of [-20, 0, 6]) for (const z0 of [-0.74, 0.74, 0]) {
       const g = rush(L, x0, 8, z0);
-      if (g.touch >= 0) expect(g.along, `L from x ${x0}, z ${z0}`).toBeLessThanOrEqual(2.6);
+      if (g.touch < 0) continue;
+      expect(g.along, `L from x ${x0}, z ${z0}`).toBeLessThanOrEqual(2.6);
+      expect(g.open, `L from x ${x0}, z ${z0}`).toBe(true);
     }
     // (the ground falls away beside the top at 60 degrees, from 0.3 m under its edge: he slides on it with a foot over the top)
     for (const x0 of [-20, 5]) for (const on of [0.01, 0.1]) {
       const g = rush([strip(-30, 30, 8, -0.4, 0.4)], x0, 8, 0.75 - on, 0, (z) => 7.7 - 1.73 * Math.max(0, z - 0.4));
       expect(g.touch, 'over the slope').toBeGreaterThanOrEqual(0);
       expect(g.along, `over a slope from x ${x0}, ${on * 100} cm on it`).toBeLessThanOrEqual(2.6);
+      expect(g.open, `over a slope from x ${x0}`).toBe(true);
     }
   });
 
@@ -572,7 +737,7 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
         was = { ...r.p.pos };
       }
       slowest = Math.max(slowest, k);
-      if (r.p.unstuckReturns || jump > 1 || k >= 420 || r.p.pos.y > 0.2) bad.push(`from z ${z0.toFixed(2)}, ${vx} m/s along it: ${r.p.unstuckReturns} returns, after ${k} steps at y ${r.p.pos.y.toFixed(2)}`);
+      if (r.p.unstuckReturns || jump > 1 || k >= 150 || r.p.pos.y > 0.2) bad.push(`from z ${z0.toFixed(2)}, ${vx} m/s along it: ${r.p.unstuckReturns} returns, after ${k} steps at y ${r.p.pos.y.toFixed(2)}`);
     }
     console.log(`GLIDE stepped roof: off after ${(slowest * FIXED_DT).toFixed(2)} s at most`);
     expect(bad).toEqual([]);
@@ -583,6 +748,7 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
     for (const act of ['jump', 'dodge', 'run'] as const) for (const z0 of [0.75, 1.05, 1.08]) for (const dir of [1, -1]) {
       const g = glide(1.5, 8, z0, act, 2, dir, [wall]);
       expect(g.touch).toBeGreaterThanOrEqual(0);
+      expect(g.open, `${act} from ${z0}`).toBe(true);
       expect(g.held, `${act} from ${z0}`).toBeLessThanOrEqual(0.6);
       expect(g.along, `${act} from ${z0}`).toBeLessThanOrEqual(most(act));
     }
