@@ -216,6 +216,7 @@ export const DRAGON = {
   burntFrac: 1 / 3, // of the floor within `burntR` m of him: more burning ground than this, no dragon
   burntR: 20,
   guardClear: 2, // m round a living guard's body that count as blocked floor for his ways out
+  ways: 12, // m of clear floor each of his two ways out must have (measured in dragonDistance.test.ts)
 };
 
 export type Pattern = 'fan' | 'line' | 'ring';
@@ -3552,7 +3553,7 @@ export class EmpressActor implements BossActor {
     const r = DRAGON.burntR;
     const near = { x0: Math.max(c.x0, P.x - r), z0: Math.max(c.z0, P.z - r), x1: Math.min(c.x1, P.x + r), z1: Math.min(c.z1, P.z + r) };
     if (this.fire!.coverage(near, 'enemy') > DRAGON.burntFrac) return 'burnt';
-    if (!twoWaysOut(ctx, P, this.pos, { inside: this.dragonFloor(ctx) })) return 'ways';
+    if (!twoWaysOut(ctx, P, this.pos, { need: DRAGON.ways, inside: this.dragonFloor(ctx) })) return 'ways';
     if (!this.mayLand('cast', landAt - 0.05, landAt + 0.05)) return 'book';
     return null;
   }

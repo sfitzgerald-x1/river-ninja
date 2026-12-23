@@ -49,7 +49,7 @@ function hide(w: Arena, phased: boolean): void {
   w.player.stealth = () => ({ sneaking: false, hidden: true, untargetable: true, noiseRadius: 0, ...(phased ? { phased: true } : {}) });
 }
 /** Plan distance from a point to the published line (written apart from the module's own). */
-function toLine(line: Vec3[], p: Vec3): number {
+function toLine(line: readonly Readonly<Vec3>[], p: Vec3): number {
   let best = distXZ(line[0], p);
   for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i];
@@ -59,7 +59,7 @@ function toLine(line: Vec3[], p: Vec3): number {
   }
   return best;
 }
-const lineLength = (line: Vec3[]): number => line.reduce((s, p, i) => (i ? s + distXZ(line[i - 1], p) : 0), 0);
+const lineLength = (line: readonly Readonly<Vec3>[]): number => line.reduce((s, p, i) => (i ? s + distXZ(line[i - 1], p) : 0), 0);
 
 /** A stub player and a dragon that has flown 1 s dead straight along +z (it cannot turn): its body is a known line. */
 function straight(level: Level = FLAT): { w: Arena; d: HuntDragon; head: number } {

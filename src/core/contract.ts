@@ -1384,7 +1384,7 @@ export interface CharacterView {
     coilT: number;
     /** Its centre line, head first. In the coil: the head alone. The SAME array for the dragon's whole life, updated in place
      *  each step and never built anew (it is read every frame): read it, never change it, and copy what you want to keep. */
-    line: Vec3[];
+    line: readonly Readonly<Vec3>[];
     halfWidth: number;
     hurtHeight: number;
     yaw: number;
