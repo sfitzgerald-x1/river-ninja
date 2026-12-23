@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
 import { beyondSeal } from '../ascent/closure';
-const GAP = 7, NEAR = 45, LONG = 12;
+const GAP = 7, NEAR = 55, LONG = 12; // (55 m: the mechanics lead's radius)
 for (const seed of [1, 2, 3])
   it(`plain faces near the seals, seed ${seed}`, { timeout: 1_200_000 }, () => {
     const l = buildJourney(seed), ph = new PhysicsWorld(l), sealed = l.forts.filter((f) => f.seal?.length);
@@ -40,8 +40,12 @@ for (const seed of [1, 2, 3])
           // the ground at its foot, on its open side
           const mid = [0.1, 0.3, 0.5, 0.7, 0.9].map((t) => r.a0 + (r.a1 - r.a0) * t).map((a) => (L.axis === 'x' ? [a, L.p + L.n * 0.6] : [L.p + L.n * 0.6, a])), g = mid.map(([x, z]) => ph.terrainHeight(x, z)), top = Math.max(...r.s.map((s) => s.box.max.y));
           if (top - Math.min(...g) < 2) continue; // (buried)
+          // the highest place at its foot he could take off from: any top or ground within his launch band (2.3 m), at least 2.5 m under the wall's own top
+          let foot = -Infinity;
+          for (let a = r.a0 - 2; a <= r.a1 + 2; a += 0.5) for (const o of [0.6, 1.4, 2.2]) { const [x, z] = L.axis === 'x' ? [a, L.p + L.n * o] : [L.p + L.n * o, a]; foot = Math.max(foot, ph.groundHeight(x, z, top - 2.5).y); }
+          if (top - foot < 2.5) foot = top - 2.5;
           const tags = [...new Set(r.s.map((s) => s.tag ?? s.material))].slice(0, 5).join(', ');
-          found.push({ hi, text: `${L.axis === on ? (hi > 0 ? 'RUNS ACROSS THE LINE' : `ends ${(-hi).toFixed(1)} m before it`) : `lies across his way ${(-hi).toFixed(1)} m before it`}: along ${L.axis} ${r.a0.toFixed(1)}…${r.a1.toFixed(1)} (${(r.a1 - r.a0).toFixed(0)} m), face at ${L.axis === 'x' ? 'z' : 'x'} ${L.p.toFixed(1)}, open to ${L.n > 0 ? '+' : '-'}; ground ${Math.min(...g).toFixed(1)}…${Math.max(...g).toFixed(1)}, top ${top.toFixed(1)}; ${r.s.length} pieces: ${tags}` });
+          found.push({ hi, text: `${L.axis === on ? (hi > 0 ? 'RUNS ACROSS THE LINE' : `ends ${(-hi).toFixed(1)} m before it`) : `lies across his way ${(-hi).toFixed(1)} m before it`}: along ${L.axis} ${r.a0.toFixed(1)}…${r.a1.toFixed(1)} (${(r.a1 - r.a0).toFixed(0)} m), face at ${L.axis === 'x' ? 'z' : 'x'} ${L.p.toFixed(1)}, open to ${L.n > 0 ? '+' : '-'}; ground ${Math.min(...g).toFixed(1)}…${Math.max(...g).toFixed(1)}, top ${top.toFixed(1)}, ${(top - foot).toFixed(1)} m over the highest footing beside it (${foot.toFixed(1)}); ${r.s.length} pieces: ${tags}` });
         }
       }
       found.sort((a, b) => b.hi - a.hi);
