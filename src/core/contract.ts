@@ -747,7 +747,8 @@ export interface Hunt {
  *  `bar` boxes and `liftIn` = `liftTime` ?? 1.2. Lifted ids are saved with shrine saves.
  *  ON A RESUME the saved lifts are applied first; then, after the actor roster is restored and before player
  *  movement is enabled, every still-barred gate with no counted member lifts. Each gate opened at load emits one
- *  `barredGate` with `restored: true` (no sound). A lifted gate never re-bars and never lifts twice.
+ *  `barredGate` with `restored: true` (no sound). A lifted gate bars again only when a death takes the
+ *  world back to a save point at which it was shut (`worldReset`); it then lifts anew.
  *  VALIDATION (the level's, judged with ALL gates shut, on the combined layout): from every reachable approach to a
  *  gate and from every legal start or resume point there is a traversable route to its court's counted floor, and a
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
@@ -1011,6 +1012,8 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** The hidden finds (`Find`). Absent = none. */
+  finds?: Find[];
   /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
@@ -1150,6 +1153,18 @@ export interface Pickup {
   pos: Vec3;
   /** 'pip': restores one health pip (never above max). */
   kind: 'pip';
+}
+
+/** A hidden thing that is his for the rest of the run once he has it: saved at once, kept through deaths, never refilled. */
+export interface Find {
+  /** Fixed for good and unique among all finds of the level (a range of their own, apart from pickups, spawns and shrines): the
+   *  save keeps it. The id of a find that is removed is never used again. */
+  id: number;
+  /** 'shuriken': he carries one more shuriken from then on. */
+  kind: 'shuriken';
+  /** Where it lies: `y` = the surface under it, which may be a beam or a roof high above the ground. A level check wants a
+   *  surface there. */
+  pos: Vec3;
 }
 
 // ---------------------------------------------------------------------------
@@ -1522,6 +1537,9 @@ export interface HudView {
   abilities?: AbilityView[];
   /** The current run (the game fills it). Absent = free play (POC pages). */
   run?: RunView;
+  /** Pause menu only: how many secrets of each kind this run has found, and how many the finished journey holds. Never where they
+   *  are. A kind the build does not have yet is left out. Absent = no counters. */
+  secrets?: readonly { kind: 'wellspring' | 'shuriken'; found: number; total: number }[];
   /** The kill streak: kills in hand without taking damage, its tier (0 below 3 kills, 1 at 3, 2 at 6, 3 at 10) and the
    *  best this run. Absent = no reward system. */
   streak?: { count: number; tier: 0 | 1 | 2 | 3; best: number };
@@ -1981,7 +1999,8 @@ export interface GameEvents {
    *  interval.
    *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
-  /** A live lift emits once per gate per run, after a normal or watchdog lift as defined by `BarredGate`. Each
+  /** A live lift emits once per gate (again only after a `worldReset` that shut it), after a normal or watchdog lift as
+   *  defined by `BarredGate`. Each
    *  resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved lift or an empty
    *  restored court. Both are emitted after collision is removed, with `pos` at the centre of the union of the bar
    *  boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust burst along
@@ -2023,6 +2042,12 @@ export interface GameEvents {
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
   hint: { id: number; stage: 0 | 1 | 2; lacksPower?: true; firstFall?: true };
   checkpoint: { id: number; pos: Vec3 };
+  /** After a death the world went back to the last save point (a shrine reached, a mini-boss's exit; before the first, the start
+   *  of the run): every enemy of before has left the simulation, and those that point had alive are spawned right after this
+   *  event, before the player wakes. `shut`: barred gates that closed again (their solids are back); `refilled`: pickups that are
+   *  back in place. Emitted once per resume after a death, before `playerRespawn`, also with both lists empty. Never at a load:
+   *  that level is built from the same snapshot. */
+  worldReset: { shut: number[]; refilled: number[] };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
@@ -2070,6 +2095,15 @@ export interface GameEvents {
    *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
    *  `nextAt`). */
   maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
+  /** He took a hidden find (`Level.finds`): alive, by touching it, whatever his HP. Once per find and run: it is saved in the
+   *  same step, never comes back after a death, and a loaded level no longer holds it. For its drawing and the burst. */
+  findTaken: { id: number; kind: Find['kind']; pos: Vec3 };
+  /** How many shurikens he can carry. The GAME counts the finds. It emits this in the step he takes one (`gained: true`: the
+   *  maximum rises and the new shuriken is in his hand, the others he had thrown are not; the HUD shows the new star and says
+   *  "One more shuriken"), and once after every (re)spawn, resume or restore with the current value (`gained: false`: the
+   *  maximum is set and his hand is full, no message). At the ceiling (`COMBAT.shurikenCeiling`) a find sends `gained: false`: his
+   *  hand is filled, the maximum stays. `HudView.shurikenMax` follows it. */
+  maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),

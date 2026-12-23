@@ -5,7 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import type { Actor, SimContext } from '../../core/contract';
-import { earsFor, FLIGHT_KEEP } from './ears';
+import { earsFor, FLIGHT_KEEP, forgetNoises } from './ears';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
@@ -868,6 +868,14 @@ export function forgetSquad(world: PhysicsWorld, groupId: number): void {
 /** Every squad of a simulation (debug draw, tests). */
 export function squadsOf(world: PhysicsWorld): Squad[] {
   return [...(registry.get(world)?.values() ?? [])];
+}
+
+/** The world goes back to the last save point (the game, after a death): every enemy has left the simulation and fresh ones
+ *  follow. Forget all squads, so that `squadFor` makes new ones: no ambush counts as sprung, no token is held, no body is
+ *  known; and the noises of before, which a fresh red would still hear. */
+export function forgetSquads(world: PhysicsWorld): void {
+  registry.delete(world);
+  forgetNoises(world);
 }
 
 
