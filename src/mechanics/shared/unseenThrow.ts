@@ -36,3 +36,10 @@ export function isFarThrow(hit: HitInfo, receiverSightPoint: Vec3, attackerSight
   const release = (hit as MechanicsHitInfo).thrownFrom ?? attackerSightPointAtImpact;
   return isThrownHit(hit) && measure(receiverSightPoint, release) > alertedSightRange;
 }
+
+/** Where a hit CAME FROM: the ground under the place it was thrown from, not where the thrower is now. Null when the hit does not say
+ *  (a blade, burning ground, a burst): then it tells nothing, and the class does what it does without this. */
+export function hitCameFrom(hit: HitInfo, groundY: (x: number, z: number, fromY: number) => number): Vec3 | null {
+  const from = (hit as MechanicsHitInfo).thrownFrom;
+  return from ? { x: from.x, y: groundY(from.x, from.z, from.y), z: from.z } : null;
+}

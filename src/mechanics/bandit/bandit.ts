@@ -18,7 +18,7 @@ import { boxCenter, angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, 
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
 import { GroundPlanner, isPartial, PENDING } from './groundPath';
-import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit, type MechanicsHitInfo } from '../shared/damage';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
@@ -26,7 +26,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { isFarThrow, UnseenThrow } from '../shared/unseenThrow';
+import { hitCameFrom, isFarThrow, UnseenThrow } from '../shared/unseenThrow';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
@@ -623,15 +623,14 @@ export class BanditActor implements EnemyActor, HoldMember {
     const eye = { x: this.pos.x, y: this.pos.y + BANDIT_AI.eyeHeight, z: this.pos.z };
     return isFarThrow(hit, eye, boxCenter(p.bounds()), BANDIT_AI.visionRangeAlert, dist3); // (as canSee measures)
   }
-  /** UNSEEN THROW: alert, with what the hit tells him of the player (alive). A thrown one: where he threw it from, on the
-   *  ground there (unless he sees him: then where he is). Any other blow: where he is, from close by, else the place it struck. */
+  /** UNSEEN THROW: alert, with what the hit tells him of the player (alive). One that says where it was thrown from: that place, on
+   *  the ground there (unless he sees him: then where he is). Any other: where he is, from close by, else the place it struck. */
   private learnFromHit(ctx: SimContext, hit: HitInfo): void {
     const p = ctx.player;
     const his = !!p && p.id === hit.attackerId && p.alive();
-    if (his && BANDIT_AI.throwTellsWhere && isThrownHit(hit)) {
-      const from = this.seen ? null : (hit as MechanicsHitInfo).thrownFrom; // (it leaves the hand: chest height)
-      const at = from ? { x: from.x, y: ctx.physics.groundHeight(from.x, from.z, from.y).y, z: from.z } : p.pos;
-      this.becomeAlert(ctx, 'hit', at, ctx.time, BANDIT_KNOW.thrown);
+    const from = his && BANDIT_AI.throwTellsWhere ? hitCameFrom(hit, (x, z, y) => ctx.physics.groundHeight(x, z, y).y) : null;
+    if (from) {
+      this.becomeAlert(ctx, 'hit', this.seen ? p!.pos : from, ctx.time, BANDIT_KNOW.thrown);
       return;
     }
     const close = his && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
