@@ -11066,12 +11066,16 @@ export const LEG_BUDGET = {
   map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
-   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
-   * thousand gates: 3,736 and 9,629), not the point where it breaks. Need more? Bring the performance worker a timing.
+   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed
+   * (the thousand gates: 3,736 and 9,629). Need more? Bring the performance worker a timing.
    */
   near: [
-    { r: 60, decor: 4000 },
-    { r: 140, decor: 10000 },
+    // 7,000 within 60 m, was 4,000 (Performance, 2026-12-23, measured in the summer maze at (-23, 31), sprinting): 8,407 plants cost
+    // 0.3 to 0.5 ms a frame more than 4,235. The triangles set the limit: the view passes 5 M at about 7,300.
+    { r: 60, decor: 7000 },
+    // (12,000 within 140 m, was 10,250 — the captain on Performance's proposal, 2026-12-23. It replaces the 10,250 that was to go back to
+    // 10,000 with leg 3's fork)
+    { r: 140, decor: 12000 },
   ],
 } as const;
 
