@@ -1,7 +1,7 @@
 // Squad tactics (v2.1, fight length): every behaviour is behind a switch so variants can be measured
 // (measure.test.ts). Values derive from the shared tuning where the brief says so (COMBAT reach, NINJA timings).
 import { BODY_SIZE } from '../../core/contract';
-import { COMBAT, MOVE, NINJA } from '../shared/tuning';
+import { COMBAT, MOVE, NINJA, STAR } from '../shared/tuning';
 
 const R = BODY_SIZE.ninja.radius;
 
@@ -81,6 +81,20 @@ export const TACTICS = {
   turtleRadius: 3,
   turtleTime: 3,
   turtleGap: 1, // s without seeing the player invalidates the anchor (restarts on reacquisition)
+  /**
+   * 8. STRUCK BY A STAR (docs/mechanics/star-guard.md; the rule's own numbers are STAR's): he rolls out of the throw's line, or parries where he
+   * stands. Read only after a shuriken of the player's has struck him.
+   */
+  starRollTime: 0.42, // s (STAR.evade at most)
+  starParryTime: 0.35, // s
+  starRollAcross: STAR.step + 0.1, // m across the throw's line that a roll aims at
+  starRollMax: 2.6, // m: the longest slanting roll
+  starRollMin: 0.6, // m: a shorter way, even behind cover, is no roll
+  starGoesOn: 0.2, // s: a roll with this much left answers the next star too
+  starBearingDeg: 15, // between the directions tried
+  starSample: 0.15, // m between the places judged for box, edge and water
+  starWade: 0.9, // m of water he may stand in
+  starOffLine: 0.15, // m pushed off the line that was judged: the rest of the way is dropped
 };
 
 /** The player's reach with a sword from rest: the first swipe's step + wedge (COMBAT.softRange) plus a ninja's radius. */
