@@ -10,6 +10,7 @@ import { RELIEF_OF } from './ascent/build';
 import type { PostStretchJob } from './ascent/journey';
 import { addForestBridges, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
 import { climbRocks } from './climbRocks';
+import { dugoutCurtain } from './dugoutCurtain';
 import { openForestBrook } from './forestBrook';
 import { joinGorgeRiver } from './gorgeRiver';
 import { addGatekeepers } from './journey/gatekeepers';
@@ -52,6 +53,7 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   addStables(level, parts, stretch);
   declareShaped(level, before);
   addGatekeepers(level, stretch); // (the four and the shut main gate, in the finished yard; switched off: nothing)
+  dugoutCurtain(level);
 };
 
 /** ITS ROCK, DECLARED for the validators (`reliefFeatures`), as the palace's ground is: a cell beside a point where this valley changed the SLOPE by 0.25 m and
