@@ -16,7 +16,7 @@
 // shares GRID.stepWork units of work per sim step (a new cell 1 — ≈ 25 µs on a hard one — a new passage probe
 // GRID.edgeWork, an expansion GRID.expandWork); a query that runs out returns PENDING and keeps its search, and the same
 // query next step (the same goal cell, a start within 3 m) resumes it — no route costs a frame more than the budget.
-import type { Level, Solid } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
@@ -131,6 +131,8 @@ const key = (i: number, j: number) => i * 1_000_003 + j;
 /** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
  *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
 const BODY_STEP_EPS = 0.001;
+/** Rise per metre of the steepest ground a body walks (MAX_WALK_SLOPE_DEG). */
+const STEEPEST = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** Neighbour directions (di, dj) and the opposite of each. */
 const DIRS: [number, number][] = [
   [1, 0],
@@ -204,8 +206,8 @@ export class GroundPlanner {
     private readonly maxWade: number = Infinity,
     /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
     private readonly deck: number = GRID.deckAbove,
-    /** His feet are where the physics puts them (`groundUnder`): on the highest ground under his footprint, not on that under his middle. On ground that falls away to
-     *  one side a wide body stands well over its middle's ground: without this there is no room for it where it walks. */
+    /** ONLY ADDS PLACES: where he has no room from the ground under his middle, look again from where the physics puts his feet (`groundUnder`), on the highest ground
+     *  under his footprint. On ground that falls away to one side a wide body stands well over its middle's ground, and walks there. */
     private readonly footing: boolean = false,
   ) {
     let byShape = stores.get(phys);
@@ -316,8 +318,7 @@ export class GroundPlanner {
         const z = cz + oz;
         const t = this.phys.terrainHeight(x, z);
         const g = this.phys.groundHeight(x, z, t + (high ? this.deck : MOVE.stepHeight + 0.05));
-        let y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
-        if (this.footing && !high) y = Math.max(y, this.underFoot(x, z, this.radius * 0.9));
+        const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
         if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
         const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
         const w = waterAtNear(this.phys, x, z, near);
@@ -347,6 +348,24 @@ export class GroundPlanner {
         }
         if (ox === 0 && oz === 0 && this.phys.isFree(box)) break; // a hazard / deep water there, not a solid: no offset helps
       }
+    if (this.footing && !c?.ok) for (let o = 0; o < OFFSETS.length; o++) {
+      const x = cx + OFFSETS[o][0];
+      const z = cz + OFFSETS[o][1];
+      const t = this.phys.terrainHeight(x, z);
+      const h = this.radius * 0.9;
+      const up = Math.max(t, this.phys.terrainHeight(x - h, z - h), this.phys.terrainHeight(x + h, z - h), this.phys.terrainHeight(x - h, z + h), this.phys.terrainHeight(x + h, z + h));
+      // (ground too steep to walk, under his middle or up to a corner: a cliff is a wall beside him, he does not stand on it)
+      if (this.phys.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG || up - t > h * Math.SQRT2 * STEEPEST) continue;
+      const g = this.phys.groundHeight(x, z, up + MOVE.stepHeight + 0.05);
+      if (g.solid && g.y > t + 0.05) continue; // (solids are the test above)
+      const w = waterAtNear(this.phys, x, z, near);
+      // (the water over the ground under his middle, and the cell's height too: as for every other cell, so that two neighbours compare alike)
+      if ((w ? w.surfaceY - t : 0) > this.maxWade || hazardFor(this.phys, { x, y: up, z }, r, this.height)) continue;
+      if (!this.phys.isFree(bodyBox({ pos: { x, y: up + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }))) continue;
+      c = { x, z, y: t, ok: true, top: false };
+      off = o;
+      break;
+    }
     const out = c ?? { x: cx, z: cz, y: this.phys.terrainHeight(cx, cz), ok: false };
     S.y[n] = out.y;
     S.off[n] = out.ok ? off : 0;
@@ -356,11 +375,6 @@ export class GroundPlanner {
     return out;
   }
 
-  /** The highest terrain under a footprint of half-width `h` at x / z: its corners, as the physics' `groundUnder` samples them. */
-  private underFoot(x: number, z: number, h: number): number {
-    const p = this.phys;
-    return Math.max(p.terrainHeight(x - h, z - h), p.terrainHeight(x + h, z - h), p.terrainHeight(x - h, z + h), p.terrainHeight(x + h, z + h));
-  }
   /**
    * Sample the cells within `radius` of `center` ahead of time, at most `budget` a call (a ring cursor: call it every
    * step while nothing needs the grid — the King does while he waits at his post, so his first chase never pays for
