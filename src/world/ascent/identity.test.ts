@@ -9,7 +9,7 @@
 // it falls with him: he returns beside it. With that field taken off those two, all five old values come out; the last row keeps seed 1's.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
-import { buildAscent } from './build';
+import { buildAscent, FIRST_RAILS_ON } from './build';
 
 /** A value's canonical form: numbers rounded to 1 µm (−0 → 0), object keys sorted, `id` keys dropped (ids are build
  *  order, not geometry: a module may reorder what it builds). */
@@ -82,6 +82,9 @@ const PINNED: Record<number, Record<string, string>> = {
 describe('the ascent: the layout-driven assembly builds today\'s level identically', () => {
   for (const seed of [1, 2, 3, 7, 42])
     it(`seed ${seed}`, () => {
+      FIRST_RAILS_ON.on = true;
+      console.log(`RAILS identity seed ${seed}, the rails down: ${JSON.stringify(levelHash(buildAscent(seed)))}`);
+      FIRST_RAILS_ON.on = false; // (the OLD values have to come out)
       const h = levelHash(buildAscent(seed));
       if (!PINNED[seed]) {
         console.log(`PIN ${seed}: ${JSON.stringify(h)}`);
@@ -91,6 +94,7 @@ describe('the ascent: the layout-driven assembly builds today\'s level identical
     }, 300_000);
 
   it("seed 1: the stair-foot watch's tie to the King's fort is all that set `enemies` apart from the pin before it", () => {
+    FIRST_RAILS_ON.on = false;
     const l = buildAscent(1);
     const enemies = l.spawns.enemies.map((e) => {
       if (e.groupId !== 13) return e;

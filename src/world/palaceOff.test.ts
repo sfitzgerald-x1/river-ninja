@@ -19,7 +19,7 @@
 // gave the pins that stood here before.)
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
-import { buildAscent } from './ascent/build';
+import { buildAscent, FIRST_RAILS_ON } from './ascent/build';
 import { buildJourney } from './ascent/journey';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
@@ -83,15 +83,19 @@ function set(stretch: boolean, palace: boolean, later = true): void {
 }
 
 describe('with every palace switch off, nothing of the palace is left', () => {
-  afterEach(() => set(true, true));
+  afterEach(() => { FIRST_RAILS_ON.on = true; set(true, true); });
   for (const seed of [1, 2, 3]) {
     it(`seed ${seed}: the stretch off too — the ascent and the journey are main's, every field`, T, async () => {
       set(false, false, false);
+      console.log(`RAILS palaceOff seed ${seed}, the rails down: ascent '${await both(buildAscent(seed))}' journey '${await both(buildJourney(seed))}'`);
+      FIRST_RAILS_ON.on = false; // (from here on as before: the OLD values have to come out)
       expect(await both(buildAscent(seed)), 'the ascent').toBe(MAIN.ascent[seed - 1]);
       expect(await both(buildJourney(seed)), 'the journey').toBe(MAIN.journey[seed - 1]);
     });
     it(`seed ${seed}: the stretch on — the journey is the stretch's own, every field, and no record names the palace`, T, async () => {
       set(true, false, false);
+      console.log(`RAILS palaceOff seed ${seed}, the rails down: stretched '${await both(buildJourney(seed))}'`);
+      FIRST_RAILS_ON.on = false;
       const l = buildJourney(seed);
       expect((STRETCH_OF.get(l)?.replaced ?? []).filter((r) => /palace/.test(r.by))).toEqual([]);
       expect(await both(l)).toBe(STRETCHED[seed - 1]);

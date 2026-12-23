@@ -478,6 +478,8 @@ function riverAt(b: LevelBuilder, x: number, z: number): { y: number; half: numb
   }
   return best;
 }
+/** PROOF ONLY, never on main: off = the first bridge's rails as they were. */
+export const FIRST_RAILS_ON = { on: true };
 /** The road's three crossings of the valley river (cut 1A-2), all complete things on the road:
  *  (i) a PLANK BRIDGE: a timber deck at the road's height along the road, abutting the banks, with 0.3 m rails;
  *  (ii) STEPPING STONES: round, flat-topped river stones (1.1 m across, 0.4 m gaps: walked, not jumped) 0.3 m over the
@@ -496,7 +498,7 @@ function riverCrossings(b: LevelBuilder): void {
     // the deck is 4.4 m wide (the 3.6 m road runs straight along it, x 59.0…59.6) with 0.3 m rails
     // (the rails stand outside the deck and reach down to its underside: with open air under them he got in from the stream bed, and the rising bank left him no room there)
     b.solid(box3(c.x - 2.0, r3(deck - 0.35), z0, c.x + 2.4, deck, z1), 'wood', { tag: 'bridge', group: G });
-    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, r3(deck - 0.35), z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
+    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, FIRST_RAILS_ON.on ? r3(deck - 0.35) : deck, z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
     // two piers in the water under the deck's middle
     for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
   }
