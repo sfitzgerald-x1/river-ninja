@@ -292,8 +292,9 @@ describe('two tabs and the store', () => {
 describe('the card', () => {
   /** As much of a page as the card touches. */
   const stage = () => {
-    const node = () => ({ disabled: false, textContent: '', on: {} as Record<string, () => void>, setAttribute() {}, focus() {}, addEventListener(t: string, f: () => void) { this.on[t] = f; } });
+    const node = () => ({ disabled: false, textContent: '', marks: [] as string[], classList: { add: (_: string): void => undefined }, on: {} as Record<string, () => void>, setAttribute() {}, focus() {}, addEventListener(t: string, f: () => void) { this.on[t] = f; } });
     const parts: Record<string, ReturnType<typeof node>> = { '#rn-update-news': node(), '.rn-update-fresh': node(), '.rn-update-continue': node() };
+    for (const part of Object.values(parts)) part.classList.add = (m) => void part.marks.push(m);
     const card = { ...node(), shown: false, querySelector: (q: string) => parts[q], remove() { card.shown = false; } };
     const keys = new Set<unknown>();
     vi.stubGlobal('document', { createElement: () => card, body: { appendChild: () => (card.shown = true) }, activeElement: null });
@@ -312,6 +313,7 @@ describe('the card', () => {
         s.fresh.on.click();
         for (let i = 0; i < 5; i++) await Promise.resolve();
         expect([keep.mock.calls.length, s.card.shown, s.go.disabled, s.fresh.disabled, s.keys.size, done]).toEqual([1, true, true, true, 1, false]);
+        expect([s.go.marks, s.fresh.marks], 'the one he pressed is marked').toEqual([['rn-update-taken'], []]);
         stored();
         for (let i = 0; i < 5; i++) await Promise.resolve();
         expect([s.card.shown, s.keys.size, done]).toEqual([false, 0, true]);
