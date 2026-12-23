@@ -1468,6 +1468,11 @@ export class BerserkerActor implements EnemyActor {
     }
     if (this.dead || this.action !== 'rush') return;
     if (went >= step * 0.5) return;
+    // turned aside over the edge before his lane ever lit: he never ran, so nothing stuns him, however tall what turned him
+    if (overEdge && !this.groundWarning?.lit) {
+      this.cancelStrike();
+      return;
+    }
     // whatever tall thing stops him stuns him, square on or clipped at a shoulder (the King's rule)
     const wall = c.walls.find((w) => w.normal.x * f.x + w.normal.z * f.z < -0.05);
     const top = !wall ? -Infinity : wall.solid ? wall.solid.box.max.y : ctx.physics.terrainHeight(this.pos.x + f.x * (R + 1), this.pos.z + f.z * (R + 1));
