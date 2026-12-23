@@ -60,6 +60,87 @@ function hero(): CharacterView {
   };
 }
 
+describe('Red star evasion', () => {
+  it('meets the throw across the chest, publishes the edge, then clears on interruption', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'recoil', yaw: 1.2, awareness: 'alert' };
+    try {
+      for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+        v.animProgress = i / 21;
+        v.starEvade = { n: 0, kind: 'parry', fromYaw: 0, t: v.animProgress };
+        renderer.sync([v], FIXED_DT, i / 60);
+        const { grip, tip, contact } = scene.userData.weaponTips.get(v.id);
+        expect(grip.x).toBeLessThan(-0.16);
+        if (i < 3) expect(tip.x).toBeGreaterThan(0.04);
+        expect(tip.y).toBeLessThan(1.35);
+        expect(contact.z).toBeGreaterThan(0.32);
+        if (i < 3) expect(Math.abs(contact.x)).toBeLessThan(0.18);
+        if (i >= 6) expect(contact.x).toBeLessThan(-0.13);
+        expect(contact.y).toBeGreaterThan(0.96);
+        expect(contact.y).toBeLessThan(1.65);
+        expect(renderer['actors'].get(v.id)!.root.getObjectByName('star-catch')?.visible).toBe(true);
+      }
+      v.animProgress = 0.65;
+      v.starEvade = { n: 0, kind: 'parry', fromYaw: 0, t: v.animProgress };
+      renderer.sync([v], FIXED_DT, 0.23);
+      const light = renderer['actors'].get(v.id)!.root.getObjectByName('star-catch')!;
+      expect(light.visible).toBe(false);
+      v.starEvade.n++;
+      renderer.sync([v], FIXED_DT, 0.25);
+      expect(light.visible).toBe(true);
+      v.starEvade = undefined;
+      renderer.sync([v], FIXED_DT, 0.27);
+      expect(scene.userData.weaponTips.get(v.id).contact).toBeUndefined();
+      expect(renderer['actors'].get(v.id)!.root.getObjectByName('star-catch')?.visible).toBe(false);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it('holds both shoe plants as the roll turns back to face the thrower', () => {
+    const rig = new Rig(library, 'ninja');
+    const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'dodge' };
+    const planted = new Map<T.Object3D, T.Vector3>();
+    for (let i = 0; i <= 25; i++) {
+      const t = i / 25.2, x = 1.05 * (1 - Math.cos(t * Math.PI));
+      v.starEvade = { n: 0, kind: 'roll', fromYaw: 0, t };
+      v.animProgress = t;
+      v.vel.x = (x - v.pos.x) / FIXED_DT;
+      v.pos.x = x;
+      rig.pose(v, FIXED_DT);
+      if (i < 23) continue;
+      for (const foot of [rig.parts.footL, rig.parts.footR]) {
+        const point = new T.Vector3().setFromMatrixPosition(foot.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw).add(v.pos);
+        if (!planted.has(foot)) planted.set(foot, point);
+        expect(point.distanceTo(planted.get(foot)!)).toBeLessThan(0.02);
+      }
+    }
+    rig.dispose();
+  });
+
+  it.each([-1, 1])('turns the roll with velocity %i, even on a second star or a shortened step', (side) => {
+    const rig = new Rig(library, 'ninja');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'blade', anim: 'dodge' };
+    for (let i = 0; i <= 25; i++) {
+      const t = i / 25;
+      v.starEvade = { n: i < 12 ? 0 : 1, kind: 'roll', fromYaw: 0, t };
+      v.animProgress = t;
+      v.vel.x = i === 0 ? -side : i < 11 ? side * 7 : 0;
+      rig.pose(v, FIXED_DT);
+      if (i === 0 || i === 25) expect(rig.yaw).toBeCloseTo(v.yaw);
+      if (i >= 5 && i <= 18) expect(rig.yaw).toBeCloseTo(side * Math.PI / 2);
+    }
+    v.starEvade = undefined;
+    v.animProgress = 0.5;
+    v.vel.x = 6;
+    rig.pose(v, FIXED_DT);
+    expect(rig.yaw).toBe(v.yaw);
+    rig.dispose();
+  });
+});
+
 describe('Paper Vow wisp', () => {
   const spirit = (): CharacterView => ({ ...hero(), kind: 'ninja', ninjaClass: 'wisp', hp: 1, maxHp: 1 });
   const point = (joint: T.Object3D) => new T.Vector3().setFromMatrixPosition(joint.matrixWorld);
@@ -495,6 +576,72 @@ function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joi
     );
   }
 }
+
+describe('Archer star evasion', () => {
+  const height = (rig: Rig) => rig.parts.hood.matrixWorld.elements[13];
+  it('ducks below the star on the first owed move, keeps the bow up and exits on a hit', () => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert' };
+    rig.pose(v, FIXED_DT);
+    const up = height(rig);
+    const feet = [rig.parts.footL, rig.parts.footR].map(f => new T.Vector3().setFromMatrixPosition(f.matrixWorld));
+    for (let i = 0; i <= 12; i++) {
+      v.starEvade = { n: 0, t: i / 21, kind: 'duck', fromYaw: 0 };
+      rig.pose(v, FIXED_DT);
+    }
+    expect(height(rig)).toBeLessThan(up - 0.5);
+    expect(rig.parts.bow.matrixWorld.elements[13]).toBeGreaterThan(0.3);
+    for (const [i, f] of [rig.parts.footL, rig.parts.footR].entries())
+      expect(new T.Vector3().setFromMatrixPosition(f.matrixWorld).distanceTo(feet[i])).toBeLessThan(0.04);
+    v.starEvade = undefined;
+    v.anim = 'hurt';
+    rig.pose(v, FIXED_DT);
+    expect(height(rig)).toBeGreaterThan(up - 0.2);
+    rig.dispose();
+  });
+
+  it('leads a retreat with the rear foot and brings it down when a rail stops the step', () => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert' };
+    const { footR, footL } = rig.parts;
+    for (let i = 0; i <= 16; i++) {
+      v.starEvade = { n: 0, t: i / 30, kind: 'step', fromYaw: 0 };
+      v.vel.z = i > 0 && i <= 8 ? -2 : 0;
+      v.pos.z += v.vel.z * FIXED_DT;
+      rig.pose(v, FIXED_DT);
+      if (i === 8) {
+        expect(footR.matrixWorld.elements[13]).toBeGreaterThan(0.12);
+        expect(footL.matrixWorld.elements[13]).toBeLessThan(0.05);
+      }
+    }
+    for (const foot of [footL, footR]) expect(foot.matrixWorld.elements[13]).toBeLessThan(0.05);
+    expect(height(rig)).toBeLessThan(1.4);
+    rig.dispose();
+  });
+
+  it.each([-1, 1])('plants through a side step %i even when a star restarts the cue', (side) => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert' };
+    const feet = [rig.parts.footL, rig.parts.footR];
+    let planted = 0;
+    const previous = [0, 0];
+    for (let i = 0; i <= 30; i++) {
+      const x = side * 1.05 * (1 - Math.cos(Math.PI * i / 30));
+      v.vel.x = (x - v.pos.x) * 60;
+      v.pos.x = x;
+      v.anim = Math.abs(v.vel.x) > 4 ? 'run' : 'walk';
+      v.starEvade = { n: i >= 11 ? 1 : 0, t: i >= 11 ? (i - 11) / 19 : i / 30, kind: 'step', fromYaw: 0 };
+      rig.pose(v, FIXED_DT);
+      expect(rig.yaw).toBeCloseTo(0);
+      if (i >= 9 && i <= 20) expect(height(rig)).toBeLessThan(1.4);
+      const xs = feet.map(f => f.matrixWorld.elements[12] + x);
+      if (i >= 5 && i <= 24 && xs.some((p, j) => Math.abs(p - previous[j]) < 0.02)) planted++;
+      previous.splice(0, 2, ...xs);
+    }
+    expect(planted).toBeGreaterThanOrEqual(16);
+    rig.dispose();
+  });
+});
 
 describe('3D character renderer', () => {
   it('keeps a protected finishing cut opaque without removing the usual invulnerability fade', async () => {
@@ -6899,5 +7046,33 @@ describe('3D character renderer', () => {
     expect(scene.children.length).toBe(2);
     renderer.dispose();
     expect(scene.children.length).toBe(0);
+  });
+});
+
+describe('Bandit star evasion', () => {
+  it('ducks into the run, keeping the ordinary runner’s foot plants', () => {
+    const rig = new Rig(library, 'ninja', 'bandit');
+    const reference = new Rig(library, 'ninja', 'bandit');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'bandit', anim: 'run', awareness: 'alert' };
+    v.vel.z = 7;
+    for (let i = -22; i <= 21; i++) {
+      v.pos.z += 7 * FIXED_DT;
+      v.animTime += FIXED_DT;
+      v.starEvade = undefined;
+      reference.pose(v, FIXED_DT);
+      if (i >= 0) v.starEvade = { n: 1, t: i / 21, kind: 'duck', fromYaw: 0 };
+      rig.pose(v, FIXED_DT);
+      if (i < 0) continue;
+      const drop = reference.parts.hood.matrixWorld.elements[13] - rig.parts.hood.matrixWorld.elements[13];
+      if (i >= 6 && i <= 14) expect(drop).toBeGreaterThan(0.38);
+      if (i === 21) expect(Math.abs(drop)).toBeLessThan(0.02);
+      for (const key of ['footL', 'footR'] as const) {
+        const shoe = new T.Vector3().setFromMatrixPosition(reference.parts[key].matrixWorld);
+        if (shoe.y < 0.07)
+          expect(shoe.distanceTo(new T.Vector3().setFromMatrixPosition(rig.parts[key].matrixWorld))).toBeLessThan(0.018);
+      }
+    }
+    rig.dispose();
+    reference.dispose();
   });
 });

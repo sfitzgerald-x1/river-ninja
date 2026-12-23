@@ -269,6 +269,8 @@ export interface CombatHud {
   prompt: string | null;
   /** Chest position of the lock-on target (HUD reticle), else null. */
   lockOn: Vec3 | null;
+  /** The lock-on target is beyond the reach of a thrown shuriken (HudView.lockOutOfReach); absent otherwise. */
+  lockOutOfReach?: boolean;
   /** Combat's control cues this step: attack, charge, throw, lockOn, switchTarget, assassinate, plunge, cutArrow, dodge. */
   affordances?: ControlCue[];
   /**
@@ -368,6 +370,8 @@ export interface PlayerActor extends Actor {
    * plain checkpoint of his previous life.
    */
   resetHazardReturnAnchors(): void;
+  /** Where a death would put him, asked anew each time (the game shell's resume pose; null before the first shrine). */
+  deathPoint?: (() => Readonly<Vec3> | null) | null;
   /** Optional: the third-person camera of the last input (InputState.cameraPos / cameraYaw), for perception.inPlayerView(). */
   camera?(): PlayerCamera | null;
   /**

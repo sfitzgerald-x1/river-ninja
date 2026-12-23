@@ -33,6 +33,7 @@ import { Heavy } from './heavy';
 import { Contacts } from './contacts';
 import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
+import { ArcherStep } from './archerStep';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -175,6 +176,7 @@ export class Rig {
   private active?: T.AnimationAction;
   private secondary?: T.AnimationAction;
   private bow?: Bow;
+  private archerStep?: ArcherStep;
   private seat?: CampSeat;
   ambushRise = false;
   readonly heavy?: Heavy;
@@ -300,6 +302,10 @@ export class Rig {
   private lieutenant?: LieutenantPose;
   yaw = 0;
   drawn = false;
+  starCatch?: number;
+  private rollHeading?: number;
+  private rollProgress = 0;
+  private rollEnd?: T.Vector3;
   constructor(
     private lib: Library,
     kind: CharacterKind,
@@ -631,6 +637,7 @@ export class Rig {
       seconds = clip.duration * (0.17 + 0.21 * clamp(v.charge, 0, 1));
     }
     if (this.motion?.rolling) seconds = this.motion.rollPhase * clip.duration;
+    if (this.starCatch !== undefined) seconds = 0; // stationary stance under the wrist flick
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
@@ -741,6 +748,30 @@ export class Rig {
       this.support(c.hand_l, axis),
       this.support(c.hand_r, axis),
     );
+  }
+  // Fold the bandit under the throw without interrupting the run cycle.
+  // The chest leads, and the knees give way over the existing shoe plants.
+  private banditDuck(t: number) {
+    const weight = smoothstep(0, 0.24, t) * (1 - smoothstep(0.66, 1, t));
+    if (!weight) return;
+    const drop = 0.31 * weight;
+    // Bake the lean into the displayed matrices only. Motion owns the
+    // local rotations and must undo its running offsets next frame.
+    const { spine_01, Head } = this.nodes;
+    this.rot.copy(spine_01.quaternion);
+    this.rotation.copy(Head.quaternion);
+    spine_01.rotateX(0.86 * weight).rotateZ(0.27 * weight);
+    Head.rotateX(-0.54 * weight);
+    this.scene.position.y -= drop;
+    this.scene.updateMatrixWorld(true);
+    spine_01.quaternion.copy(this.rot);
+    Head.quaternion.copy(this.rotation);
+    for (let sign = -1; sign <= 1; sign += 2) {
+      const ankle = (sign < 0 ? this.parts.footR : this.parts.footL).parent!;
+      const target = this.point.setFromMatrixPosition(ankle.matrixWorld);
+      target.y += drop;
+      this.contacts.bend(ankle, target, this.diff.set(sign * 0.36, 0, 1));
+    }
   }
   private moveBone(bone: T.Object3D, axis: T.Vector3, dist: number) {
     const saved = this.restore.get(bone) ?? new T.Vector3();
@@ -1034,14 +1065,62 @@ export class Rig {
   // Only combat knows that *all* targets deflected the swing. Never start
   // this from a deflect event (arrows and mixed cleaves also emit one).
   private bounce(kick: number) {
-    const { handR, sword } = this.parts;
+    const { handR } = this.parts;
     this.contacts.solve(
       handR,
       this.point.set(-0.32 - 0.18 * kick, 0.99 + 0.49 * kick, 0.42 - 0.35 * kick),
       false,
       this.diff.set(-1, -0.62, -0.43),
     );
-    const edge = this.wallAxis.set(-0.43 - 0.29 * kick, 0.28 + 0.63 * kick, 0.87 - 1.33 * kick).normalize();
+    this.gripBlade(this.wallAxis.set(-0.43 - 0.29 * kick, 0.28 + 0.63 * kick, 0.87 - 1.33 * kick).normalize());
+  }
+
+  // The star is already here on the first sample. Catch it across the
+  // centreline, sweep it out level (never an overhead tell), then settle.
+  private catchStar(t: number) {
+    const flick = smoothstep(0, 0.32, t), back = smoothstep(0.42, 1, t);
+    this.contacts.solve(
+      this.parts.handR,
+      this.point.set(-0.41 - 0.2 * flick + 0.29 * back, 0.97 + 0.12 * flick - 0.1 * back, 0.51 - 0.19 * flick + 0.1 * back),
+      false,
+      this.diff.set(-1, -0.8, -0.24),
+    );
+    this.gripBlade(this.wallAxis.set(0.95 - 0.32 * flick - 1.06 * back, 0.25 - 0.24 * flick + 0.27 * back, 0.07 + 0.71 * flick + 0.09 * back).normalize());
+  }
+
+  // Turn in the air. Keep the toes off the floor during the pivot and
+  // land each shoe at the end of the motor's half-cosine travel, not on
+  // a rotating circle round the pelvis. A wall can end travel early.
+  private rollFeet(v: CharacterView, t: number) {
+    if (t > 0.18 && t < 0.63) return;
+    if (t >= 0.63 && !this.rollEnd) {
+      const remaining = 0.42 / Math.PI * Math.tan((1 - t) * Math.PI / 2);
+      this.rollEnd = new T.Vector3().copy(v.pos).addScaledVector(v.vel, remaining);
+    } else if (this.rollEnd && t < 0.82 && !v.vel.x && !v.vel.z) {
+      this.rollEnd.copy(v.pos);
+    }
+    for (let s = -1; s <= 1; s += 2) {
+      const toe = s < 0 ? this.parts.footR : this.parts.footL;
+      const ankle = toe.parent!;
+      const foot = this.diff.setFromMatrixPosition(toe.matrixWorld);
+      const goal = this.point.setFromMatrixPosition(ankle.matrixWorld);
+      if (t < 0.63) {
+        goal.y += Math.max(0, 0.014 + 0.12 * smoothstep(0, 0.075, t) - foot.y);
+      } else {
+        const target = this.wallAxis.subVectors(this.rollEnd!, v.pos).applyAxisAngle(up, -v.yaw);
+        target.x += s > 0 ? 0.18 : -0.24;
+        target.z += s > 0 ? 0.24 : -0.145;
+        const land = s > 0 ? 0.82 : 0.88;
+        target.y = 0.012 + 0.22 * (1 - smoothstep(0.68, land, t));
+        target.applyAxisAngle(up, v.yaw - this.yaw);
+        goal.addScaledVector(target.sub(foot), smoothstep(0.63, land, t));
+      }
+      this.contacts.solve(ankle, goal, true);
+    }
+  }
+
+  private gripBlade(edge: T.Vector3) {
+    const { handR, sword } = this.parts;
     handR.quaternion
       .copy(handR.parent!.getWorldQuaternion(this.rot).invert())
       .multiply(this.rotation.setFromUnitVectors(up, edge));
@@ -1122,7 +1201,15 @@ export class Rig {
       this.wisp.pose(view, this.parts, time ?? view.animTime);
       return;
     }
-    const v = this.abilities?.base(view) ?? view;
+    // Do not play a forward run under a lateral bound. The archer's feet
+    // track the displacement even if another star restarts the gesture.
+    const step = view.ninjaClass === 'archer' && view.grounded &&
+      (view.anim === 'idle' || view.anim === 'run' || view.anim === 'walk' || view.anim === 'alerted') &&
+      (view.starEvade?.kind === 'step' || view.starEvade?.kind === 'duck')
+      ? (this.archerStep ??= new ArcherStep()) : undefined;
+    if (step) step.sample(view, dt);
+    else this.archerStep?.reset();
+    const v: CharacterView = step ? { ...view, anim: 'idle', animTime: 0, vel: { x: 0, y: 0, z: 0 } } : this.abilities?.base(view) ?? view;
     if ((this.variant === 'shogun' || this.king || this.berserker || this.lieutenant) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
@@ -1193,6 +1280,20 @@ export class Rig {
     if (throwing(view) && view.aim && (view.kind !== 'player' || Math.hypot(view.vel.x, view.vel.z) < 0.3))
       this.yaw = yawOf(view.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
+    const evade = v.kind === 'ninja' && (!v.ninjaClass || v.ninjaClass === 'blade') ? v.starEvade : undefined;
+    this.starCatch = a === 'recoil' && evade?.kind === 'parry' ? evade.t : undefined;
+    if (this.starCatch !== undefined) this.yaw = evade!.fromYaw;
+    // The first sample may still carry the old walk. Take the heading
+    // from the motor, not the thrower, and retain it if a wall stops him.
+    // Another star mid-roll changes n, not the phase of the somersault.
+    if (a === 'dodge' && evade?.kind === 'roll') {
+      const t = evade.t;
+      if (t < this.rollProgress) this.rollHeading = this.rollEnd = undefined;
+      this.rollProgress = t;
+      if (t > 0.02 && v.vel.x * v.vel.x + v.vel.z * v.vel.z > 0.001) this.rollHeading = yawOf(v.vel);
+      if (this.rollHeading !== undefined)
+        this.yaw += angleDiff(this.yaw, this.rollHeading) * smoothstep(0.02, 0.17, t) * (1 - smoothstep(0.72, 0.93, t));
+    } else this.rollHeading = this.rollEnd = undefined;
     this.seat?.update(v, this);
     this.ambushRise = a === 'standUp' && !!this.seat && !this.seat.active;
     const seated = a === 'sit' || (a === 'standUp' && !this.ambushRise);
@@ -1227,7 +1328,11 @@ export class Rig {
     if ((this.boss && a === 'alerted' && !v.armourCracked) || a === 'berserk') this.roar(v.animProgress);
     // The displayed swing carries through the first recoil sample via
     // UpperBlend. Catch the blade over the shoulder, then lower it again.
-    const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
+    const kick = a === 'recoil' && this.starCatch === undefined ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
+    if (this.starCatch !== undefined) {
+      const brace = 1 - smoothstep(0.35, 1, this.starCatch);
+      this.tilt(0.25 * brace, -0.22 * brace);
+    }
     if (kick && !this.wanderer) this.tilt(-0.34 * kick, 0.15 * kick);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
@@ -1242,6 +1347,12 @@ export class Rig {
       const sag = 0.16 * this.fade;
       this.tilt(sag, -0.4 * sag);
       this.nodes.spine_01.rotateZ(0.4 * sag);
+    }
+    if (step) {
+      this.scene.position.y -= step.drop;
+      if (!this.restoreTorso) this.tilt(0, 0);
+      this.nodes.spine_01.rotateX(step.lean).rotateZ(step.bank);
+      this.nodes.Head.rotateX(-step.lean * 0.92).rotateZ(-step.bank * 0.8);
     }
     if (technique) {
       const p = v.animProgress,
@@ -1382,7 +1493,10 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     this.contacts.fit(v, this.nodes, this.fade);
-    if (!this.boss && !lowPlayer)
+    if (step) {
+      this.contacts.releaseFootLocks();
+      step.plant(this, this.contacts);
+    } else if (!this.boss && !lowPlayer)
       this.contacts.plant(
         v,
         this.nodes,
@@ -1400,6 +1514,8 @@ export class Rig {
         this.fade,
         dt,
       );
+    if (v.ninjaClass === 'bandit' && v.starEvade?.kind === 'duck' && (a === 'idle' || a === 'walk' || a === 'run'))
+      this.banditDuck(v.starEvade.t);
     if ((n && (climb || run)) || a === 'climb') this.fitWall(v, right);
     else if (a === 'vault' || (a === 'mantle' && !this.contacts.clip) || (a === 'slam' && !this.boss)) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
@@ -1407,9 +1523,12 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     if (a === 'throw' && v.aim) this.groundedAim(v);
-    if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
+    const starRoll = a === 'dodge' && evade?.kind === 'roll';
+    if (starRoll) this.rollFeet(v, evade.t);
+    if (v.height < 1.35 || swept || a === 'slideAttack' || starRoll) this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
+    else if (this.starCatch !== undefined) this.catchStar(this.starCatch);
     else if (a === 'recoil' && !this.wanderer) this.bounce(kick);
     else if (this.drawn && seated) this.restingBlade(v);
     else if (this.drawn && !momentumCut && !this.wanderer) this.blade(v);
@@ -1433,7 +1552,7 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
-      if (!fitting || !this.ground) this.bow.pose(v, this.parts);
+      if (!fitting || !this.ground) this.bow.pose(v, this.parts, step ? up : undefined);
     }
     if (raider) {
       if (!fitting) raider.rest(v, this, dt);
