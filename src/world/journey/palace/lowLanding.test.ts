@@ -50,6 +50,7 @@ const BEFORE = { x0: -40, x1: 100, z0: 727.8, z1: 787.8 };
 interface Named { x0: number; x1: number; z0: number; z1: number; most: number }
 /** one rock each */
 const ROCKS: Named[] = [
+  // (13 m from the wall: measured, he stays 4.5 m under its top from there, a launched enemy beside him or not. It may stay)
   { x0: -1.8, x1: 2.2, z0: 770.7, z1: 774.7, most: 69.1 },
   { x0: 84, x1: 86.2, z0: 770.9, z1: 773.1, most: 69.1 },
   { x0: 93.3, x1: 94.7, z0: 781.3, z1: 782.7, most: 69.66 },
