@@ -100,9 +100,19 @@ function pass(seed: number, w: Way, delay: number) {
   const off = (a: Actor) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z);
   // HOMEWARD, seen from outside: awake, and for the last second nearer to his post and farther from the player with every half second
   const men = foes.map((a) => ({ a, camp: (CAMPS[0] as readonly number[]).includes(a.id) ? 0 : 1, post: { ...(a.pos as Vec3) }, up: false, since: 0, home: false, turns: 0, again: 0, was: [] as { post: number; him: number }[], says: [] as string[], passed: NaN }));
-  const r = { there: false, secs: 0, hitsOnWay: 0, most: 0, who: '', both: 0, bothNear: 0, six: 0, sixUp: 0, sixth: '', blows: [] as string[], late: [] as string[] };
+  const r = { there: false, secs: 0, hitsOnWay: 0, most: 0, who: '', both: 0, bothNear: 0, warned: 0, closest: 0, inBoth: [] as string[], six: 0, sixUp: 0, sixth: '', blows: [] as string[], late: [] as string[] };
   let [gone, arrived] = [0, NaN];
   let was = { ...(player.pos as Vec3) };
+  // what the six do in this step: an attack begun, a hit on him; and how many of their warnings run at the same time
+  const now: { id: number; what: 'begins' | 'hit' }[] = [];
+  let warnings: { id: number; till: number }[] = [];
+  sim.events.on('enemyTelegraph', (e) => {
+    if (!SIX.includes(e.enemyId)) return;
+    now.push({ id: e.enemyId, what: 'begins' });
+    warnings = [...warnings.filter((q) => q.till > sim.time && q.id !== e.enemyId), { id: e.enemyId, till: sim.time + e.duration }];
+    r.warned = Math.max(r.warned, warnings.length);
+  });
+  sim.events.on('hit', (e) => { if (e.targetId === player.id && SIX.includes(e.attackerId)) now.push({ id: e.attackerId, what: 'hit' }); });
   sim.events.on('hit', (e) => {
     const m = e.targetId === player.id ? men.find((q) => q.a.id === e.attackerId) : undefined;
     if (!m) return;
@@ -137,8 +147,13 @@ function pass(seed: number, w: Way, delay: number) {
     if (coming.length === 6) { r.six += FIXED_DT; r.sixth ||= `${coming.reduce((a, m) => (m.since > a.since ? m : a)).a.id}`; }
     if ([0, 1].every((c) => coming.some((m) => m.camp === c))) {
       r.both += FIXED_DT;
-      if ([0, 1].every((c) => coming.some((m) => m.camp === c && off(m.a) < 8))) r.bothNear += FIXED_DT;
+      if ([0, 1].every((c) => coming.some((m) => m.camp === c && off(m.a) < 8))) {
+        r.bothNear += FIXED_DT;
+        for (const e of now) if (e.what === 'hit' || (CAMPS[0] as readonly number[]).includes(e.id)) r.inBoth.push(`${e.id} ${e.what} at ${sim.time.toFixed(1)} s, he at (${player.pos.x.toFixed(1)}, ${player.pos.z.toFixed(1)})`);
+      }
     }
+    r.closest = Math.max(r.closest, coming.filter((m) => off(m.a) < 8).length);
+    now.length = 0;
   };
   for (let k = 0; k < delay; k++) step(null);
   const t0 = sim.time;
@@ -181,7 +196,15 @@ for (const seed of [1, 8])
         expect(rows.every((q) => q.there), 'he gets there').toBe(true);
         // (five after him are allowed; all six never for longer than 2 s: the captain, 2026-12-23. The second camp wakes just before the first turns back)
         expect(Math.max(...rows.map((q) => q.six)), 'all six after him, s').toBeLessThanOrEqual(2);
-        expect(Math.max(...rows.map((q) => q.bothNear)), 'both camps on him').toBe(0);
+        // BOTH CAMPS NEAR HIM (the Mechanics Lead, 2026-12-23; before: never, a number from paper): at most 2 s, and it is no fight with both: no man of the
+        // first camp begins an attack in that time and nobody hits him. Never two warnings at once, never five within reach of a blow
+        const mixed = rows.flatMap((q, k) => q.inBoth.map((w) => `#${k} ${w}`));
+        console.log(`SIX seed ${seed}, ${name}: both camps within 8 m ${span((q) => q.bothNear)} s; in that time, begun by the first camp or hit by anybody: ${mixed.join(' | ') || 'nothing'}; warnings at once ${span((q) => q.warned)}; within 8 m and after him ${span((q) => q.closest)}`);
+        for (const q of rows.filter((v) => v.inBoth.length).slice(0, 4)) console.log(`SIX seed ${seed}, ${name}, A PASS WITH BOTH: ${q.story}; ${q.inBoth.join(', ')}`);
+        expect(Math.max(...rows.map((q) => q.bothNear)), 'both camps within 8 m of him, s').toBeLessThanOrEqual(2);
+        if (!halts && pace !== 'mixed') expect(mixed, 'a fight with both camps').toEqual([]);
+        expect(Math.max(...rows.map((q) => q.warned)), 'warnings at once').toBeLessThanOrEqual(1);
+        expect(Math.max(...rows.map((q) => q.closest)), 'within 8 m and after him').toBeLessThanOrEqual(4);
         expect(rows.flatMap((q) => q.late), 'struck at the shrine by one he had passed').toEqual([]);
       });
   });
