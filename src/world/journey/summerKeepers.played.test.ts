@@ -19,7 +19,7 @@ import type { BenchEvent } from '../../mechanics/combat/bench';
 import { GameEye, senseFor, viewOf } from '../../mechanics/combat/fighter';
 import { lagFrames } from '../../mechanics/phantom/standardPlayers.copy.testkit';
 import { stretchPlayerV2 } from '../../mechanics/phantom/stretchPlayersV2.testkit';
-import { COMBAT } from '../../mechanics/shared/tuning';
+import { COMBAT, NINJA } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
 import { longForm } from './mode';
 import { worldRewind } from './palace/rewind.testkit';
@@ -129,6 +129,14 @@ function crosshair(eye: GameEye, rest: number, inp: InputState, at: Vec3): Input
   return inp;
 }
 
+/** Has his CROSSHAIR a clear line to `at` when he stands at `p` and holds it there? The camera looks over his shoulder: a trunk that is out of his
+ *  hand's way may stand in its way, and then the star flies into the trunk (a player steps aside) */
+function sights(ph: PhysicsWorld, p: Vec3, at: Vec3): boolean {
+  const eye = new GameEye(ph, { pos: { ...p } } as unknown as Actor, Math.atan2(at.x - p.x, at.z - p.z));
+  const rest = eye.cam.pitch;
+  for (let k = 0; k < 40; k++) eye.see(crosshair(eye, rest, emptyInput(), at));
+  return ph.lineOfSight({ ...eye.cam.position }, at);
+}
 /** how near any star of his is to the middle of a man right now, m */
 const starTo = (w: World, man: Vec3): number => (w.sim.projectiles as unknown as { view(): { owner: string; stuck?: boolean; pos: Vec3 } }[]).map((q) => q.view()).filter((v) => v.owner === w.player.faction && !v.stuck)
   .reduce((m, v) => Math.min(m, Math.hypot(v.pos.x - man.x, v.pos.y - man.y - 1, v.pos.z - man.z)), Infinity);
@@ -241,12 +249,18 @@ describe('the lieutenant over the river (printed only)', () => {
     console.log(`KEPT the far bank, within 40 m of the lieutenant: he sees him from ${all.length} places, and a level throw gets there from ${free.length}${free.length ? '' : ': the row throws in an arc instead, aiming up to 1.6 m over him'}`);
     // (up to three, the nearest first, 6 m apart)
     const spots: Vec3[] = [];
-    for (const p of (free.length ? free : all).sort((a, b) => far(a, post) - far(b, post))) if (spots.length < 3 && spots.every((q) => far(p, q) >= 6)) spots.push(p);
+    let looked = 0;
+    for (const p of (free.length ? free : all).sort((a, b) => far(a, post) - far(b, post))) if (spots.length < 3 && spots.every((q) => far(p, q) >= 6)) {
+      looked++;
+      if (sights(ph, p, { ...post, y: post.y + 1 })) spots.push(p);
+    }
+    console.log(`KEPT the far bank: ${spots.length} places taken, where his crosshair reaches the lieutenant too, of ${looked} looked at`);
     if (!spots.length) console.log('KEPT the thrower: no place on the far bank with a clear line to the lieutenant within 40 m; the row is empty');
     const wide: string[] = [];
     for (const at of spots) {
       let [hit, answered, killed, closest] = [0, 0, 0, Infinity];
       const lost: number[] = [];
+      const took: number[] = [];
       for (let seed = 1; seed <= N; seed++) {
         const w = world(PLAIN, (e) => e.id === L || MEN.includes(e.id), at, Math.atan2(post.x - at.x, post.z - at.z), 99);
         const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
@@ -290,11 +304,12 @@ describe('the lieutenant over the river (printed only)', () => {
         if (first >= 0) hit++;
         if (one.hp() <= 0) killed++;
         if (first >= 0 && answer >= 0 && answer - first <= 4) answered++;
+        if (first >= 0) took.push(answer >= 0 ? answer - first : Infinity);
         lost.push(bare);
         await breathe();
       }
       if (hit === 0 && closest > NEAR) wide.push(`${say(at)}: ${closest.toFixed(1)} m`);
-      console.log(`KEPT the thrower at ${say(at)}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20); health lost to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
+      console.log(`KEPT the thrower at ${say(at)}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20), after ${took.map((t) => t.toFixed(1)).join(' ')} s; health lost to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
     }
     expect(spots.length).toBeLessThanOrEqual(3);
     expect(wide, 'places from which no star came near him').toEqual([]);
@@ -610,6 +625,11 @@ describe('the three reds before the open gate, all three alive', () => {
     const ph = new PhysicsWorld(PLAIN);
     const M = SUMMER_TOWN.main;
     const men = REDS.map((id) => PLAIN.spawns.enemies.find((e) => e.id === id)!.pos);
+    // (alert, they come to the edge of their ground: he may stand anywhere he can aim at a man at his post, or at one standing there)
+    const [, bz0, bx1, bz1] = K.reds.box;
+    const edge: Vec3[] = [];
+    for (let z = bz0 + 0.5; z < bz1; z += 1) { const q = { x: bx1 - 0.3, y: ph.terrainHeight(bx1 - 0.3, z), z }; if (standable(ph, q)) edge.push(q); }
+    const marks = [...men, ...edge].map((q) => ({ ...q, y: q.y + 1 }));
     const all: { at: Vec3; sees: boolean }[] = [];
     // (the gateway of `ph` is barred, so the lines are asked with the bar taken out)
     const open1 = structuredClone(PLAIN);
@@ -622,16 +642,18 @@ describe('the three reds before the open gate, all three alive', () => {
     const sight = new PhysicsWorld(open1);
     for (let x = M.x + 1; x <= M.x + 9; x += 0.5) for (let z = M.z0 - 4; z <= M.z1 + 4; z += 0.5) {
       const p = { x, y: ph.terrainHeight(x, z), z };
-      if (standable(ph, p)) all.push({ at: p, sees: men.some((q) => sight.lineOfSight({ ...p, y: p.y + 1.1 }, { ...q, y: q.y + 1 })) });
+      if (standable(ph, p)) all.push({ at: p, sees: marks.some((q) => sight.lineOfSight({ ...p, y: p.y + 1.1 }, q) && sights(sight, p, q)) });
     }
     const clear = all.filter((p) => p.sees);
     const from = clear.length ? clear : all;
     let [thrown, hits, dead, mute, back, closest] = [0, 0, 0, 0, 0, Infinity];
+    const off: number[] = [];
     for (let seed = 1; seed <= N; seed++) {
       const rng = new Rng(0x51d3 + seed * 977);
       const w = open(rng.pick(from).at, seed);
       const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
       const rest = eye.cam.pitch;
+      for (const id of REDS) w.wake(id);
       const t = w.sim.time;
       let [next, seen, silent] = [t + rng.range(0, 1), w.log.length, false];
       const gone = new Set<number>();
@@ -640,10 +662,10 @@ describe('the three reds before the open gate, all three alive', () => {
         const s = senseFor(w.sim, w.player, living, w.log.slice(seen));
         seen = w.log.length;
         if (s.ammo <= 0) w.player.combat.refill(); // (the bell's own refill, without its hearts)
-        const marks = s.enemies.filter((v) => w.sim.physics.lineOfSight(s.chest(s.me), s.chest(v))).sort((a, b) => s.dist(a) - s.dist(b));
+        const marks = s.enemies.filter((v) => w.sim.physics.lineOfSight(s.chest(s.me), s.chest(v)) && w.sim.physics.lineOfSight({ ...eye.cam.position }, s.chest(v))).sort((a, b) => s.dist(a) - s.dist(b));
         const mark = marks[0] ?? s.enemies[0];
         const go = marks.length > 0 && s.t >= next && s.ammo > 0;
-        if (go) next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
+        if (go) { next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2); off.push(s.dist(mark)); }
         w.step(eye.see(mark ? crosshair(eye, rest, s.aim(s.chest(mark), [], go ? ['throw'] : []), s.chest(mark)) : null));
         for (const id of REDS) if (!gone.has(id)) closest = Math.min(closest, starTo(w, w.by(id).pos));
         for (const id of REDS) if (!gone.has(id) && w.by(id).hp() <= 0) {
@@ -658,7 +680,7 @@ describe('the three reds before the open gate, all three alive', () => {
       if (silent) mute++;
       await breathe();
     }
-    console.log(`KEPT throwing at the three from inside the gate for a minute: ${clear.length} of ${all.length} places there see one at his post; ${thrown} thrown, his crosshair on the chest of the nearest he sees, the nearest star ${closest.toFixed(1)} m from one; ${hits} hit, ${dead} dead in ${N} runs, they threw back ${back}; ONE DEAD WITHOUT HAVING THROWN in ${mute} (asked: at most 2 of 20)${thrown ? '' : '; HE NEVER HAD A LINE'}`);
+    console.log(`KEPT throwing at the three from inside the gate for a minute: ${clear.length} of ${all.length} places there see one at his post or at the edge of their ground, all three alert as it begins; ${thrown} thrown, his crosshair on the chest of the nearest he sees, the nearest star ${closest.toFixed(1)} m from one; he throws from ${off.length ? `${Math.min(...off).toFixed(1)} to ${Math.max(...off).toFixed(1)}` : 'no'} m, median ${med(off).toFixed(1)} (a red throws up to ${NINJA.throwRangeMax} m); ${hits} hit, ${dead} dead in ${N} runs, they threw back ${back}; ONE DEAD WITHOUT HAVING THROWN in ${mute} (asked: at most 2 of 20)${thrown ? '' : '; HE NEVER HAD A LINE'}`);
     if (thrown) expect(closest, 'stars that never came near a man prove nothing').toBeLessThanOrEqual(NEAR);
     if (LONG) expect(mute).toBeLessThanOrEqual(2);
   }, T);
