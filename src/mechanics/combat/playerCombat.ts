@@ -15,7 +15,7 @@
 import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, GameEvents, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
@@ -339,6 +339,10 @@ interface DropAction {
   offBody: Vec3 | null;
   /** Combat clock at the impact. */
   impactAt: number;
+  /** For how long (game s) his feet have not left `stallFrom` (see DIVE_STALL_TIME). */
+  stalled: number;
+  /** Where his feet were when that began. */
+  readonly stallFrom: Vec3;
 }
 /** THE SWING BOUNCE (the heavy samurai's guard): a short RECOIL recovery after a swing every target of which deflected. */
 interface RecoilAction {
@@ -422,6 +426,13 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
 export const CUE_SCAN_RANGE = Math.max(COMBAT.lockRange, 25, ...Object.values(TELEGRAPH_REACH));
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
+/** A dive that hangs this long (game s) with no surface or head to land on just ends: by its rim on a cliff, or on a slide-off top's edge, where
+ *  the aim pulls him back as fast as the top sheds him. Not sooner: a top may still shed him in time, and the dive goes on and hits (0.16 s in
+ *  the Movement Audit's dives)… */
+const DIVE_STALL_TIME = 0.25;
+/** …if his feet have stayed within this (m) all the while. The falling speed does not tell: a contact zeroes it also while the aim carries him
+ *  along an edge, and a slide-off top leaves it running while he hangs. (Caught on an eave he still drifts toward his aim, less at every step.) */
+const DIVE_STALL_MOVE = 0.05;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
 const DIVE_TRACK = 0.5;
 /** Horizontal gap between two bodies' surfaces (m), as stepTowardTarget measures it. */
@@ -678,6 +689,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** D1: feet height of the surface the current airtime began from (ground, roof, ledge, wall / climb let go); NaN
    *  until the first step (a spawn / respawn in mid-air counts its own height as the launch). */
   private launchY = NaN;
+  /** A dive stalled on a cliff in this airtime: no second one until he has touched ground, water or a wall (mashing attack would hang him there). */
+  private dropSpent = false;
   /** The impact step of a drop: its noise goes on that step's directive. */
   private dropNoise = false;
   /**
@@ -770,6 +783,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.throwPossible = false;
       this.lockOccludedT = 0;
       this.launchY = NaN;
+      this.dropSpent = false;
     }
     this.chargeNow = 0;
     this.chargeArmed = false;
@@ -813,7 +827,10 @@ export class PlayerCombat implements PlayerCombatModule {
     this.motorNow = motor;
     this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
-    if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
+    if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) {
+      this.launchY = motor.pos.y;
+      this.dropSpent = false;
+    }
     if (this.bus !== ctx.events) {
       // the perfect-dodge riposte listens for the player's own perfectDodge (emitted while the hit resolves)
       this.bus = ctx.events;
@@ -1412,7 +1429,14 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       // B2: steep, non-walkable support stops the fall without grounding the motor — a terminal contact too (the
       // motor's slide takes over at once); until MotorView publishes steepContact, a ray under the feet + a stalled fall
-      if (a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed) {
+      const stalled = a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed;
+      // (his feet alone tell: on a slide-off top the motor lets the falling speed run on, so it reads as a full dive there)
+      if (a.phaseT > 2 * ctx.dt && dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
+      else {
+        a.stalled = 0;
+        Object.assign(a.stallFrom, motor.pos);
+      }
+      if (stalled) {
         // (the body rests on a slope by its rim: the surface under its centre can be ≈ radius · tan(slope) below the feet)
         const hit = ctx.physics.raycast({ x: motor.pos.x, y: motor.pos.y + 0.1, z: motor.pos.z }, { x: motor.pos.x, y: motor.pos.y - 1.5, z: motor.pos.z });
         if (hit) {
@@ -1436,6 +1460,12 @@ export class PlayerCombat implements PlayerCombatModule {
           this.dropImpact(ctx, self, motor, a, t, t.pos.y);
           return;
         }
+      }
+      // stalled with nothing to land on: no impact, no recovery, no lock — he slides or falls on and can act at once
+      if (a.stalled >= DIVE_STALL_TIME - EPS) {
+        this.action = null;
+        this.dropSpent = true;
+        return;
       }
       if (a.phaseT > DIVE_MAX_TIME) this.action = null; // an exceptional safety net only
       return;
@@ -1510,6 +1540,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private dropReady(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const attached = ATTACHED_MODES.includes(motor.mode);
     if (!attached && motor.mode !== 'air') return false;
+    if (this.dropSpent) return false;
     const g = airUnder(ctx, self, motor.pos);
     // the kick window (plan §10.4: "jump into a wall, kick up, come down with a drop"): any time within kickWindow of a
     // wall kick — rising off the kick included — with kickMinHeight of air below
@@ -1541,7 +1572,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // (V2.2 B3: the FACING never follows the landing assist: the live / last-seen lock, else the camera at the press)
     const llive = this.lockLive(ctx);
     const yaw = llive ? yawToward(motor.pos, this.lockAimPos(llive)) : ctx.input.cameraYaw;
-    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity };
+    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity, stalled: 0, stallFrom: { ...motor.pos } };
     this.chargeArmed = false;
     // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
     ctx.events.emit('dropStart', { ownerId: self.id, from: { ...motor.pos }, to: { ...to }, duration, radius: dropNumbers(motor.pos.y - surfaceY).waveRadius });
@@ -1634,8 +1665,20 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!canStartAttack(motor)) return;
     // HEAVY / LAUNCHER (plan §11.10): the heavy button on the ground. In the air it does nothing in V1 (the drop above
     // takes it when its conditions hold).
-    if (this.heavyBuffer > 0 && !(motor.grounded || motor.mode === 'swim')) this.heavyBuffer = 0;
-    if (this.heavyBuffer > 0) {
+    const airborne = !(motor.grounded || motor.mode === 'swim');
+    if (this.heavyBuffer > 0 && airborne) {
+      // (after a stalled dive no second one can start in this airtime: the press is an air swing, as the light one is)
+      if (!this.dropSpent) this.heavyBuffer = 0;
+      else if (!a) {
+        this.heavyBuffer = 0;
+        if (this.airSwipes < COMBAT.airSwipe.perAirtime) {
+          this.startSwipe(hctx, self, motor, this.airSwipes, true);
+          this.airSwipes++;
+          return;
+        }
+      }
+    }
+    if (this.heavyBuffer > 0 && !airborne) {
       const H = STROKES.heavy;
       // the heavy executes with ITS press's look and stick (B1): its own local context
       if (!a) {
