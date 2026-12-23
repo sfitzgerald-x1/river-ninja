@@ -183,7 +183,7 @@ function walker(level: Level) {
      *  4.4 on, past the bank's own row */
     out(): boolean {
       const q = p.pos;
-      if (p.body.grounded && !w.wet() && q.z <= -169 && q.y >= 4.4) return true;
+      if (p.body.grounded && !w.wet() && q.z <= M.south.bank[0] - 0.6 && q.y >= M.south.bank[1] + 0.05) return true;
       if (!p.body.grounded || q.y < 5 - 0.02 || w.wet()) return false;
       if (q.x >= FRONT_W && q.x <= FRONT_E && q.z >= M.fronts[0][1]) return q.y >= M.floor - 0.1;
       return q.x <= -33 || q.z >= -113.6;
@@ -211,7 +211,7 @@ function waysOut(q: XZ): Way[] {
     { name: 'the way out to the road', foot: { x: outX, z: bedN }, top: { x: outX, z: -110 } },
     { name: 'beside the west block', foot: { x: FRONT_W - beside, z: bedN }, top: { x: FRONT_W - beside, z: -110 } },
     { name: 'beside the east block', foot: { x: FRONT_E + beside, z: bedN }, top: { x: FRONT_E + beside, z: -110 } },
-    { name: 'the south bank', foot: { x: southX, z: bedS }, top: { x: southX, z: -172 } },
+    { name: 'the south bank', foot: { x: southX, z: bedS }, top: { x: southX, z: M.south.bank[0] - 4 } },
   ];
 }
 /** the ways out, the nearest first */
@@ -295,7 +295,7 @@ type SideName = 'west' | 'north' | 'south';
 /** a 1 m grid over the ring: the steep side under the walls, the bed, the outer bank */
 function ringPlaces(): { side: SideName; x: number; z: number }[] {
   const out: { side: SideName; x: number; z: number }[] = [];
-  for (const x of metres(-35.5, 23.5)) for (const z of metres(-169.5, -112.5)) {
+  for (const x of metres(-35.5, 23.5)) for (const z of metres(M.south.bank[0] - 1.5, -112.5)) {
     if (x < -24) out.push({ side: 'west', x, z });
     else if (z > -118 && x < 16 && (x < FRONT_W || x > FRONT_E)) out.push({ side: 'north', x, z });
     else if (z < -162) out.push({ side: 'south', x, z });
@@ -380,7 +380,7 @@ function lawfulPlaces(level: Level, area: { x0: number; z0: number; x1: number; 
   seen.set(key(start.x, start.z), start);
   for (const q of seen.values()) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const [x, z] = [q.x + dx, q.z + dz];
-    if (x < -46 || x > 24 || z < -176 || z > -104 || seen.has(key(x, z)) || !walks(x, z)) continue;
+    if (x < -46 || x > 24 || z < -178 || z > -104 || seen.has(key(x, z)) || !walks(x, z)) continue;
     if (t.height(x, z) - t.height(q.x, q.z) > Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180)) continue;
     seen.set(key(x, z), { x, z });
   }
@@ -396,7 +396,7 @@ const SIDES: Record<SideName, { area: { x0: number; z0: number; x1: number; z1: 
   west: { area: { x0: -37.5, z0: -163.5, x1: -24.4, z1: -118.5 }, aim: (q, off) => ({ x: -23, z: clamp(q.z + off, -161.5, -118.5) }) },
   // (not through the breach, which is open: at the wall on the side of it he is on)
   north: { area: { x0: -23.5, z0: -117.5, x1: 15.5, z1: -110.5 }, aim: (q, off) => ({ x: q.x < (C0 + C1) / 2 ? clamp(q.x + off, -23.5, FRONT_W) : clamp(q.x + off, FRONT_E, 15.5), z: -119 }) },
-  south: { area: { x0: -23.5, z0: -169.5, x1: 17.5, z1: -162.4 }, aim: (q, off) => ({ x: clamp(q.x + off, -23.5, 15.5), z: -161 }) },
+  south: { area: { x0: -23.5, z0: M.south.rest.z, x1: 17.5, z1: -162.4 }, aim: (q, off) => ({ x: clamp(q.x + off, -23.5, 15.5), z: -161 }) },
 };
 type Hits = Map<number, { n: number; name: string; first: string }>;
 /** the piece of the fort he stands on or hangs from */
@@ -531,9 +531,9 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         const note = faults(), did = tally();
         const ENDS = [
           { name: 'west', points: [{ x: -27.5, z: -165 }, { x: -29.5, z: -161 }, { x: -38, z: -161 }], there: (q: XZ) => q.x <= -30 },
-          { name: 'east', points: [{ x: 10.5, z: -165.4 }, { x: 10.5, z: -172 }], there: (q: XZ) => q.x >= 6 },
+          { name: 'east', points: [{ x: 10.5, z: -165.4 }, { x: 10.5, z: M.south.bank[0] - 4 }], there: (q: XZ) => q.x >= 6 },
         ] as const;
-        const SIDE = [{ name: "the wall's side", z: -163.9 }, { name: "the hill's side", z: -166.4 }] as const;
+        const SIDE = [{ name: "the wall's side", z: -163.9 }, { name: "the hill's side", z: M.south.bank[0] + 1.6 }] as const;
         const leave = (v: Walker, e: (typeof ENDS)[number]) => walk(v, e.points, 1200, false, () => v.out() && e.there(v.p.pos));
         /** a jump at the wall, down again on the steep bank, and at rest */
         const jump = (v: Walker, at: XZ): { stood: boolean; bank: boolean; jumped: boolean } => {
@@ -564,7 +564,7 @@ describe("the moat round the Bandit King's fort: the real player", () => {
           else did.add(`after the jump ${how}`);
         }
         // the control: a wall across the trench at x -11. From the one side of it the other end is out of reach
-        const cw = walker(plus(on, box3(-11.3, 0, -174, -10.7, 40, -162)));
+        const cw = walker(plus(on, box3(-11.3, 0, -178, -10.7, 40, -162)));
         let [tried, past] = [0, 0];
         for (const [x, e] of [[-9, ENDS[0]], [0, ENDS[0]], [-13, ENDS[1]], [-22, ENDS[1]]] as const) {
           if (!cw.stand({ x, z: -165 })) continue;
@@ -860,6 +860,53 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         say('P7', seed, `${water}; ${places.length} take-offs, the ${starts.length} best taken (${room.length} with 9 m of free way for Phase), first ${starts.slice(0, 5).map((s) => show(s.at)).join(', ')}; ${lines.join('; ')}; control, 8 m higher: ${up[0] ?? 'nobody gets up'} (${control.f.placed} tries)`);
         expect(thin).toEqual([]);
         expect(up.length).toBeGreaterThan(0);
+        expect(note.bad).toEqual([]);
+      }, T);
+
+      it('P8 the resting place in the south: on to it on foot, and nowhere on from it', () => {
+        const { on, water } = made(seed);
+        const { rest, bank } = M.south;
+        const TRIES = 2000;
+        const note = faults(), did = tally();
+        const w = walker(on);
+        const [x0, x1] = [rest.x[0], rest.x[rest.x.length - 1]];
+        const spots: XYZ[] = [];
+        for (const x of metres(x0, x1)) {
+          if (!w.stand({ x, z: bank[0] + 3 })) { did.add('no stand in the water'); continue; }
+          did.add('stood in the water');
+          const there = () => w.p.body.grounded && !w.wet() && w.p.pos.z <= bank[0] - 0.8 && w.p.pos.y >= bank[1] - 0.15;
+          if (walk(w, [{ x, z: rest.z + 0.8 }], 480, false, there) !== 'out') { note.add(`seed ${seed}: not on to it from (${x}, ${bank[0] + 3}): he is at ${show(w.p.pos)}`); continue; }
+          did.add('walked on to it');
+          spots.push({ ...w.p.pos });
+        }
+        // from it, at the rock behind it and on both sides, all along the arm, and from the bank beside it
+        const terrain = new PhysicsWorld(on).terrain;
+        const aims = metres(M.south.x0, 5).flatMap((x) => [rest.z - 1, rest.z - 3].map((z) => ({ x, y: terrain.height(x, z), z })));
+        const rng = new Rng(9800 + seed);
+        const list = (n: number) => Array.from({ length: n }, (_, k): Try => {
+          const from = spots[k % spots.length];
+          const near = aims.filter((q) => Math.hypot(q.x - from.x, q.z - from.z) < 14);
+          return { from, aim: rng.pick(near), spread: (rng.range(-14, 14) * Math.PI) / 180, chain: rng.int(0, CHAINS.length - 1), phase: k % 2 === 1, at: rng.int(4, 60), steps: k % 4 === 1 ? 1 : 2 };
+        });
+        const look = (tries: readonly Try[], raise: number, found: (line: string) => void, enough?: () => boolean) => {
+          let top = -Infinity;
+          const f = fly(on, tries, raise, (v, t, k) => {
+            const q = v.p.pos, hangs = v.p.body.mode === 'ledgeHang';
+            if (q.z < bank[0] + 1) top = Math.max(top, q.y);
+            if (!(v.p.body.grounded || hangs) || q.z > bank[0] || q.y < bank[1] + 3) return false;
+            found(`${told(t)}: ${hangs ? 'hanging' : 'on his feet'} at ${show(q)} after ${k + 1} ticks`);
+            return true;
+          }, enough);
+          return { f, top };
+        };
+        expect(spots.length, 'places on it he walked on to').toBeGreaterThanOrEqual(3);
+        const { f, top } = look(list(TRIES), 0, (line) => note.add(`seed ${seed}: up the rock: ${line}`));
+        const up: string[] = [];
+        look(list(TRIES), 6, (line) => up.push(line), () => up.length > 0);
+        say('P8', seed, `${water}; ${did.text()}; from it ${flown(f)}; his feet up to ${top.toFixed(2)} there, the rock's first edge at ${M.south.rock[1]}; ${note.n} faults; control, 6 m higher: ${up[0] ?? 'NOBODY'}`);
+        expect(f.placed).toBeGreaterThan(TRIES * 0.9);
+        expect(f.jumped).toBeGreaterThan(TRIES / 2);
+        expect(up.length, 'the control').toBeGreaterThan(0);
         expect(note.bad).toEqual([]);
       }, T);
     });

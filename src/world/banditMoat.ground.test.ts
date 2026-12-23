@@ -142,7 +142,7 @@ function groundChanges(off: Level, now: TerrainData, note: Faults): { changed: n
 }
 
 // ------------------------------------------------------------------------------------------------ G2
-const RING: Area = { x0: -36, z0: -174, x1: 28, z1: -104 };
+const RING: Area = { x0: -36, z0: -176, x1: 28, z1: -104 };
 const RIVER_BED: Area = { x0: 16, z0: -120, x1: 28, z1: -110 };
 const POOL: Area = { x0: 11, z0: -112, x1: 25, z1: -105 };
 const DEEP = 0.8;
