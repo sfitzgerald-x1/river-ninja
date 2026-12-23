@@ -3,7 +3,8 @@
 import {it,expect,vi} from 'vitest';
 import type {Level, Solid} from '../../core/contract';
 import {box3,distXZ,type Vec3} from '../../core/math';
-import {GroundPlanner} from './groundPath';
+import {PhysicsWorld} from '../../core/physics';
+import {gentlePlanner,GRID,GroundPlanner,PENDING} from './groundPath';
 import {at,flatLevel,setupReal,solid,spawn} from './testkit';
 const TOP=3.5, AWAY=at(-40,.001,-45);
 function tower(cz=0, half=2, width=2.4, depth=.55, top=TOP, overhead=false) {
@@ -88,7 +89,59 @@ it('a gate moves somewhere while he is half-way up: he keeps to his way and gets
   s.b.relay(s.w.ctx(),q,s.w.sim.time);s.step(q);const kept=s.b.way!==null;const gen=s.b.wayGround.sync();
   let low=y0,fresh=-1;const t2=wait(()=>{low=Math.min(low,s.b.pos.y);if(fresh<0&&s.b.way?.gen===gen)fresh=1;return s.w.events('enemyTelegraph').length>0;},()=>{s.b.relay(s.w.ctx(),q,s.w.sim.time);s.step(q)},1200);
   console.log('SOL gate, top',half,'side',side,'at',y0.toFixed(2),'kept',kept,'fresh',fresh,'lowest',low.toFixed(2),'swing after',t2);
-  if(!kept||low<y0-.35||t2<0)bad.push(`${half} ${side}: kept ${kept}, lowest ${low.toFixed(2)} from ${y0.toFixed(2)}, swing ${t2}`);
+  if(!kept||fresh<0||low<y0-.35||t2<0)bad.push(`${half} ${side}: kept ${kept}, lowest ${low.toFixed(2)} from ${y0.toFixed(2)}, swing ${t2}`);
  }
  expect(bad).toEqual([]);
 },60000);
+// ---- his second read, of 81154624
+/** the tower with a stair up its +x and another up its -x side */
+const twoStairs=()=>{const l=tower();for(let k=1;k<=11;k++)l.solids.push(solid(box3(-2-(12-k)*.55,0,-1.2,-2-(11-k)*.55,k*TOP/12,1.2)));return l;};
+it.each([20,100,200])('the gate closes on his own way half-way up, and the new answer takes %i steps: he waits for it and comes up the other stair',(late)=>{
+ const q=at(0,3.501,0), s=start(twoStairs(),at(10,0,0),q);
+ const t=wait(()=>s.b.way&&s.b.view().grounded&&q.y-s.b.pos.y>1.1&&q.y-s.b.pos.y<1.55,()=>s.step(),1800);expect(t).toBeGreaterThan(0);
+ const x=s.b.pos.x;s.w.sim.physics.setDynamicSolids([{...solid(box3(x-1.2,0,-3,x-.9,7,3)),tag:'door'}]);
+ const real=s.b.wayPlan.path.bind(s.b.wayPlan);let n=late;s.b.wayPlan.path=(...a:unknown[])=>n-->0?'unknown':real(...a);
+ const t2=wait(()=>s.w.events('enemyTelegraph').length>0,()=>{s.b.relay(s.w.ctx(),q,s.w.sim.time);s.step()},1500);
+ console.log('SOL gate on his way, answer after',late,'swing after',t2,JSON.stringify(s.b.pos));expect(t2).toBeGreaterThan(0);expect(s.b.pos.x).toBeLessThan(2.1);
+});
+it('a thin wall across the landing: no floor behind it is chosen, and he does not walk into it',()=>{
+ for(const wall of [false,true]){
+  const l=tower(0,2,2.4,.55,TOP,true);if(wall)l.solids.push(solid(box3(1,TOP,-2,1.1,TOP+2.5,2)));
+  const s=start(l,at(0,0,0),at(9,.001,9),true);s.b.seated=false;Object.assign(s.b.pos,at(.1,TOP+.001,0));s.b.standDown(s.w.ctx());
+  let east=0;for(let i=0;i<20*60;i++){s.step(AWAY);if(s.b.pos.y>3.4)east=Math.max(east,s.b.pos.x);}
+  console.log('SOL wall',wall,'furthest east up there',east.toFixed(2),'ends at',JSON.stringify(s.b.pos),'seated',s.b.isSeated());
+  if(wall){expect(east).toBeLessThan(.3);expect(s.b.isSeated()).toBe(false);}else expect(s.b.isSeated()).toBe(true);
+ }
+},60000);
+it('a known floor he does not get to is not chosen again at once: the other stair\'s the next time',()=>{
+ const l=tower(0,2,2.4,.55,TOP,true);l.solids.push(...twoStairs().solids.slice(-11));
+ const s=start(l,at(0,0,0),at(9,.001,9),true);s.b.seated=false;Object.assign(s.b.pos,at(.1,TOP+.001,0));s.b.standDown(s.w.ctx());
+ const spots:number[]=[];
+ // (held where he stands until he has given up the first)
+ for(let i=0;i<20*60&&spots.length<2;i++){s.step(AWAY);if(spots.length<2)Object.assign(s.b.pos,at(.1,TOP+.001,0));const x=s.b.home?.spot?.x;if(x!==undefined&&x!==spots[spots.length-1])spots.push(x);}
+ const t=wait(()=>s.b.isSeated()&&s.b.pos.y<.1,()=>s.step(AWAY),2700);
+ console.log('SOL floors tried',JSON.stringify(spots),'home after',t);expect(spots.length).toBe(2);expect(Math.sign(spots[0])).not.toBe(Math.sign(spots[1]));expect(t).toBeGreaterThan(0);
+},60000);
+it('four on landings over their posts beside two who ask for a way up: no step opens more than fifteen new cells',()=>{
+ const pads=[at(-30,0,-30),at(-30,0,30),at(30,0,-30),at(30,0,30)], l=tower();
+ for(const c of pads)l.solids.push(solid(box3(c.x-3,TOP-.35,c.z-3,c.x+3,TOP,c.z+3)));
+ const q=at(0,3.501,0), w=setupReal([...pads.map((c,i)=>spawn(960+i,c,0,{rest:'sit'})),spawn(970,at(12,0,9),0,{groupId:77}),spawn(971,at(-12,0,9),0,{groupId:77})],q,l,0,{autoRespawn:false});
+ const p=w.player as any,bs=w.bandits() as any[];const step=()=>{Object.assign(p.pos,q);Object.assign(p.vel,at(0,0,0));p.health.invuln=5;w.step();};step();
+ bs.slice(0,4).forEach((b,i)=>{b.seated=false;Object.assign(b.pos,at(pads[i].x,TOP+.001,pads[i].z));b.standDown(w.ctx());});
+ const old=GroundPlanner.prototype.cell;let fresh=0,most=0,all=0;
+ GroundPlanner.prototype.cell=function(this:any,i:number,j:number){const n=this.store.sampled;const c=old.call(this,i,j);fresh+=this.store.sampled-n;return c;};
+ try{for(let i=0;i<8*60;i++){if(i===30)for(const b of bs.slice(4))b.notice(w.ctx(),q,'group');
+  // (the four in the very same step, as after a fight that ends for all of them)
+  if(i===45)for(const b of bs.slice(0,4)){expect(b.home,`${b.id}: ${b.awareness()}, at rest ${b.atRest()}, seated ${b.seated}, on a solid ${b.onSolid}, at ${JSON.stringify(b.pos)}`).not.toBeNull();expect(b.atRest(),'his squad may not hold him up there').toBe(false);b.homeAsk.held=null;Object.assign(b.home,{stage:'ask',spot:null,seek:1,next:0});}
+  fresh=0;step();most=Math.max(most,fresh);all+=fresh;}}finally{GroundPlanner.prototype.cell=old;}
+ console.log('SOL cells, most in a step',most,'in all',all);expect(all).toBeGreaterThan(60);expect(most).toBeLessThanOrEqual(15);
+},60000);
+it('a search that ends at its limit pays for its last look round the goal as well',()=>{
+ const had=GRID.maxNodes;let most=0,steps=0;
+ try{for(const nodes of [6,10,14,18,22]){(GRID as {maxNodes:number}).maxNodes=nodes;
+  const p=gentlePlanner(new PhysicsWorld(flatLevel()),.35,1.7,1.5);let r:unknown=PENDING;
+  for(let i=0;i<200&&r===PENDING;i++){const n=p.stats().sampled;r=p.path(at(-20,0,-20),at(20,5,20),1,i/60);/* (no floor at that height: it looks at all nine) */most=Math.max(most,p.stats().sampled-n);steps++;}
+  expect(r).not.toBe(PENDING);
+ }}finally{(GRID as {maxNodes:number}).maxNodes=had;}
+ console.log('SOL limit, most in a step',most,'steps',steps);expect(most).toBeLessThanOrEqual(15);
+});
