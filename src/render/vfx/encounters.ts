@@ -148,6 +148,26 @@ export class Encounters {
    *  strip it comes in over, from `b` (else `b` = `a`). World Art bends them (groundCover.ts, `scene.userData.pressed`). The nearest to him, at most
    *  `FLAT`; its records are used again. Empty at once when all is wiped (a respawn, a run's end and start). */
   static readonly FLAT = 24;
+  /** So near the player's feet (m) a mark counts here: where its bolt harms him, and the step that takes him out of it. */
+  static readonly AT_FEET = 2;
+  /** Is the mark at his feet hidden from the camera by something solid? A crate at his back does it, higher than his chest: then neither his feet nor any
+   *  flame about them is seen, and he would be hit without a warning (the Lead's row in the stables' yard). While `on`, whatever stands between the camera
+   *  and `at` (the middle of what is hidden) may open for it: `scene.userData.hiddenMark`, the same object always, anew every frame. */
+  readonly hidden = { on: false, at: { x: 0, y: 0, z: 0 } }; private readonly foot = { x: 0, y: 0, z: 0 };
+  /** `sees`: past everything solid, the crate that has opened too, so that it does not shut again for being open. It goes by the mark's places and not by its
+   *  flames, which come and go. A mark of which enough can be seen anyway opens nothing. */
+  conceal(me: Vec3 | undefined, sees: (at: Vec3) => boolean) {
+    const out = this.hidden, at = out.at; out.on = false; if (!me) return; let most = 0;
+    for (const d of this.discs) {
+      if (d.remaining <= 0 || !d.bolt || !d.tint) continue; let shut = 0, open = 0, x = 0, y = 0, z = 0;
+      for (let k = 0; k < d.count; k++) {
+        const f = this.foot; f.x = d.spots[4 * k]; f.z = d.spots[4 * k + 2]; const floor = d.spots[4 * k + 1]; f.y = floor + 0.12;
+        if (Math.hypot(f.x - me.x, f.z - me.z) > Encounters.AT_FEET || Math.abs(floor - me.y) > 1.5) continue;
+        if (sees(f)) open++; else { shut++; x += f.x; y += floor; z += f.z; }
+      }
+      if (shut > most && (shut > open || open < 8)) { most = shut; out.on = true; at.x = x / shut; at.y = y / shut; at.z = z / shut; }
+    }
+  }
   readonly pressed: { count: number; list: { a: T.Vector3; b: T.Vector3; radius: number; strength: number }[] } = { count: 0, list: [] };
   private readonly flat: (typeof this.zones)[number][] = [];
   /** The patches that were there when all was wiped: handed in once more (a frozen last frame), they must not press the plants down again (Sol). */

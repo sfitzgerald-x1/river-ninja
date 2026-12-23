@@ -2297,8 +2297,8 @@ describe('the basics', () => {
     });
     // Draws that end in every way there is, and then one with the arrow for 0.8 s and a wall, which must be launched. `feet`: his feet out of the picture for 3 steps, and
     // a low barrier behind the player as the line is fixed. `seen`: that barrier alone. `slot`: the arrow, and covered for a moment as the launch is due. `heavy`: a
-    // heavy blow stops him. `runs`: the player runs from an unseen one. `strikes`: he launches it. `berserk`: the player turns berserk. `lost`, `calm`, `down`, `dropped`: he
-    // loses him, forgets him, the player falls, any other call. `to X`: the tell ends in action X, for EVERY action there is (read from the source, so a new one is
+    // heavy blow stops him. `runs`: the player runs from an unseen one. `strikes`: he launches it. `berserk`: the player turns berserk. `lost`, `calm`, `down`, `off`, `dropped`: he
+    // loses him, forgets him, the player falls, a sleeping battle calls it off, any other call. `to X`: the tell ends in action X, for EVERY action there is (read from the source, so a new one is
     // asked too). `hidden`: the arrow, then a wall: launched like the last one. `hidden X`: a wall hides him nearly from its beginning, so the mark is up as X ends it
     const SOURCE = Object.values(import.meta.glob('./wanderer.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
     const union = SOURCE.slice(SOURCE.indexOf('export type WandererAction ='), SOURCE.indexOf(';', SOURCE.indexOf('export type WandererAction =')));
@@ -2313,7 +2313,7 @@ describe('the basics', () => {
     const ENDERS: Record<string, string> = {
       lockLane: 'feet, seen', step: 'runs', react: 'heavy', becomeSearching: 'lost', becomeUnaware: 'calm', playerDown: 'down',
       watchFury: 'berserk', receiveHit: 'dropped (struck out of hiding)', furyHit: 'dropped (a heavy blow while he is berserk)', takeBack: 'all who call it',
-      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired',
+      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired', callOff: 'off',
     };
     it('each method that can end a tell has its way below', () => {
       const found = new Set<string>();
@@ -2354,7 +2354,7 @@ describe('the basics', () => {
       }
       expect(r.view().signHidden ?? false).toBe(false);
     });
-    const CALLS: Record<string, string> = { lost: 'becomeSearching', calm: 'becomeUnaware', down: 'playerDown', dropped: 'dropAttack' };
+    const CALLS: Record<string, string> = { lost: 'becomeSearching', calm: 'becomeUnaware', down: 'playerDown', off: 'callOff', dropped: 'dropAttack' };
     const WAYS = ['feet', 'slot', 'seen', 'heavy', 'runs', 'strikes', 'berserk', ...Object.keys(CALLS)];
     it.each<[string, string[]]>([
       ...WAYS.map((x): [string, string[]] => [`${x}, twice`, [x, x]]),

@@ -372,6 +372,11 @@ export interface PlayerActor extends Actor {
   resetHazardReturnAnchors(): void;
   /** Where a death would put him, asked anew each time (the game shell's resume pose; null before the first shrine). */
   deathPoint?: (() => Readonly<Vec3> | null) | null;
+  /** THE LAST RESORT: his body has been in a solid for 5 s in all and the net has found no place for him: the game puts him back as a death does
+   *  (its own way back), unhurt and with no death counted. */
+  readonly stuckInStone?: boolean;
+  /** After that way back, which fills his hearts: no more than he had. */
+  keepHearts?(hp: number): void;
   /** Optional: the third-person camera of the last input (InputState.cameraPos / cameraYaw), for perception.inPlayerView(). */
   camera?(): PlayerCamera | null;
   /**

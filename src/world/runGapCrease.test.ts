@@ -16,10 +16,18 @@ import { createPlayer } from '../mechanics/player';
 import { enclosed } from '../mechanics/player/enclosure';
 import { bodySurvey } from './bodySurvey';
 import { buildJourney } from './ascent/journey';
+import { FOREST_RUN_GAP } from './forestRunGap';
 import { longForm } from './journey/mode';
+import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
+import { NORTH_LIFT } from './northLift';
+import { FOREST_HUNT_ON } from './journey/forestHunt';
 
 type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number }; grounded: boolean };
 const T = { timeout: 1_800_000 };
+// (the shipped forest has no run gap any more — `forestRunGap.ts`, the captain's b702dc27: this file judges main's ground under it)
+FOREST_RUN_GAP.out = false;
+// (nor is it the new valley's ground: the level as played is held by `forestHang.test.ts`)
+FOREST_GROUND_ON.on = NEW_VALLEY.on = NORTH_LIFT.on = FOREST_HUNT_ON.on = false;
 
 function loopHeld(level: Level, starts: { x: number; z: number; yaw: number }[]): string[] {
   const sim = new Sim(level);

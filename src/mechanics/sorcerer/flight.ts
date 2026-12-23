@@ -44,6 +44,10 @@ export class Ground {
   /** Under a roof: m from the ground to just over his head as he hangs now. What lies higher than that is then no wall to him, so that he
    *  finds the way out from under it; in the open (null) every roof is one, and he never flies in under it. (set by its owner) */
   head: number | null = null;
+  /** THE EDGE of a heart battle's ground: is x / z on its wrong side for him? Null: the level has no battles. (set by its owner) */
+  edge: ((x: number, z: number) => boolean) | null = null;
+  /** That ground takes the place of his leash (shared/battle.ts `heldGround`). (set by its owner) */
+  held = false;
   /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
   private readonly far = new Map<number, boolean>();
   private readonly courts: { box: Box3; inside: boolean }[] = [];
@@ -117,7 +121,8 @@ export class Ground {
   }
   /** The height of the ground he would hover over at x / z, or null when he may not be there. `leaving`: he comes off a bank. */
   at(ctx: SimContext, x: number, z: number, leaving = false): number | null {
-    if (Math.hypot(x - this.post.x, z - this.post.z) > SORCERER.leash) return null;
+    if (!this.held && Math.hypot(x - this.post.x, z - this.post.z) > SORCERER.leash) return null;
+    if (this.edge?.(x, z)) return null;
     const lb = ctx.level.bounds;
     if (!inXZ(lb, x, z, -1)) return null;
     for (const b of this.shut) if (inXZ(b, x, z, FLIGHT.gate)) return null;

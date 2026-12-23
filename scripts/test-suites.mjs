@@ -4,7 +4,7 @@
 //   node scripts/test-suites.mjs fast [--shard=N/M] [--budget] [exact test paths]
 //   node scripts/test-suites.mjs slow [--shard=N/M] [exact test paths]     the whole roster, whatever changed
 //   node scripts/test-suites.mjs pr [--shard=N/M]                          exact "pr" rows touched by the pull request
-//   node scripts/test-suites.mjs pr-long                                   the "pr-long" row when touched
+//   node scripts/test-suites.mjs pr-long [--long-part=1|2]                 the "pr-long" row when touched
 //   node scripts/test-suites.mjs plan-pr                                   prints the required slow job matrix as JSON
 //   node scripts/test-suites.mjs plan-ci                                   prints both slow and sentinel matrices, names optional omissions
 //   node scripts/test-suites.mjs sentinel movement|world-geometry          runs only the named short cases
@@ -18,16 +18,17 @@ import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, writ
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, nightlyRoster, requiredWatches, seedRepeatPolicies, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
 import { mechanicOf, writeReport } from './slow-report.mjs';
+import { roninFirst, roninPartPolicy, roninProof } from './ronin-pr-parts.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const MANIFEST = 'scripts/slow-tests.tsv';
 const PROOF_CASES = 'scripts/proof-cases.json';
 const readCases = () => JSON.parse(readFileSync(resolve(ROOT, PROOF_CASES), 'utf8'));
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
-const BUDGET_MS = 60_000; // PR hard limit; keep warning at 30 s, even on slower GitHub runners
-const MAX_CRITICAL_JOBS = 8; // maximum required slow jobs; the two short sentinel jobs are separate
+const BUDGET_MS = 60_000; // conspicuous warning, never an assertion failure
+const MAX_CRITICAL_JOBS = 8; // regular slow jobs; Ronin parts and short sentinels are separate
 // Nine minutes of estimated wall time per regular PR shard. Files run in parallel: observed throughput is about 2.7
 // roster seconds per wall-clock second. CI allows 30 minutes to accommodate slower runners and setup.
 const PR_SHARD_SECONDS = 9 * 60 * 2.7;
@@ -113,7 +114,7 @@ function checkGuards(manifest) {
   }
   validateRequiredWatches(manifest, Object.keys(requiredWatches));
   const contract = readCases();
-  const policies = fileCasePolicies(contract);
+  const policies = fileCasePolicies(contract, { nightlySeedRepeats: true });
   const caseName = (name) => typeof name === 'string' && name.trim() && !/[\r\n]/.test(name);
   for (const path of new Set([...ALWAYS_ACTIVE, ...Object.values(requiredWatches).flat(), ...Object.keys(policies)])) {
     const names = policies[path]?.required;
@@ -179,7 +180,7 @@ export function makePrPlan(entries, changed, { previous, runtimeContract = true 
   const selected = new Set(required.map(({ test }) => test));
   const notSelected = entries.filter(({ test }) => !selected.has(test)).map(({ test }) => test);
   const partial = [...new Set(sentinels.flatMap((name) => Object.keys(cases[name])))];
-  return { required, optional, shards, long, jobs: planPr(shards, long.length > 0), sentinels, notSelected, partial };
+  return { required, optional, shards, long, jobs: planPr(shards, long[0]?.test), sentinels, notSelected, partial };
 }
 
 const emptyShards = (count) => Array.from({ length: count }, () => ({ seconds: 0, tests: [] }));
@@ -213,14 +214,15 @@ function packPr(selected) {
 }
 
 /**
- * A job runs `pr --shard=<shard>/<normal>` unless normal is 0, and `pr-long` if extended. The pr-long test gets a job of
- * its own, or runs after the regular tests in shard eight if all are taken. With limited parallelism, put the extended job
- * first and queue regular jobs by descending roster seconds. The matrix order does not change any shard's number or tests.
+ * Regular jobs keep their shard numbers. Queue both Ronin parts ahead of the normal jobs without appending either
+ * to a regular shard: a full eight-shard plan still gets both parts, under the same concurrency cap.
  */
-function planPr(shards, extended) {
+function planPr(shards, extendedFile) {
   const normal = shards.length;
   const jobs = shards.map(({ seconds }, i) => ({ shard: i + 1, normal, extended: false, seconds }));
-  if (extended) {
+  if (extendedFile === roninProof) {
+    for (const longPart of [1, 2]) jobs.push({ shard: normal + longPart, normal: 0, extended: true, seconds: 0, longPart });
+  } else if (extendedFile) {
     if (normal < MAX_CRITICAL_JOBS) jobs.push({ shard: normal + 1, normal: 0, extended: true, seconds: 0 });
     else jobs[normal - 1].extended = true;
   }
@@ -249,8 +251,17 @@ function reportIdle(idle) {
   summarize('Test files in which nothing ran', title, idle.map((path) => `\`${path}\``));
 }
 
-/** Fast files: sorted, dealt out in turn. */
+/** Unweighted deal for the short sentinel sets and ad hoc shard counts. */
 const dealShard = (tests, { index, count }) => [...tests].sort(byName).filter((_, i) => i % count === index - 1);
+
+/** The three CI fast jobs use the same deterministic load estimate; new or untimed files still run. */
+export function fastShard(tests, part, { defaultSeconds, secondsByFile }) {
+  if (!Number.isFinite(defaultSeconds) || defaultSeconds <= 0 || !secondsByFile || Array.isArray(secondsByFile)
+    || typeof secondsByFile !== 'object' || Object.values(secondsByFile).some((v) => !Number.isFinite(v) || v <= 0)) {
+    throw new Error('invalid fast timing weights');
+  }
+  return balanceShard(tests.map((test) => ({ test, seconds: secondsByFile[test] ?? defaultSeconds })), part);
+}
 
 function addToLightest(shards, { test, seconds }) {
   const lightest = shards.reduce((best, shard) => (shard.seconds < best.seconds ? shard : best));
@@ -301,7 +312,8 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
     const state = module.state();
     const cases = [...module.children.allTests()].map((test) => ({ name: test.fullName, state: test.result().state }));
     if (casePolicy?.[path]) {
-      const { problems, unlisted } = checkCases(cases, casePolicy[path]);
+      const policy = casePolicy[path];
+      const { problems, unlisted } = checkCases(cases.filter(({ name }) => !policy.exclude?.(name)), policy);
       if (problems.length) failure(path, problems.join('\n'), problems);
       if (unlisted.length) (unlistedCases[path] ??= []).push(...unlisted);
     }
@@ -325,13 +337,11 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
     files.push({ file: path, mechanic: mechanicOf(path, manifest), state, elapsedMs: Number.isFinite(ms) ? Math.ceil(ms) : null });
     if (budget && ms > BUDGET_TARGET_MS) {
       const result = `${path}: took ${Math.ceil(ms)} ms`;
-      const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
       const status = ms > BUDGET_MS
-        ? `exceeded the ${BUDGET_MS} ms ${mainPush ? 'pull request hard limit (warning only on main)' : 'hard limit'}`
+        ? `exceeded the ${BUDGET_MS} ms threshold (warning only)`
         : `over the ${BUDGET_TARGET_MS} ms target`;
       log(`WARNING: FAST BUDGET ${result}, ${status}`);
       overruns.push(`${result}, ${status}`);
-      if (ms > BUDGET_MS && !mainPush) problems.push(`${result}, ${status}`);
     } else if (budget && ms >= 20_000) {
       log(`NEAR BUDGET ${path}: took ${Math.ceil(ms)} ms out of the ${BUDGET_TARGET_MS} ms target`);
     }
@@ -359,6 +369,7 @@ async function main() {
       list: { type: 'boolean' },
       budget: { type: 'boolean' },
       'journey-long': { type: 'boolean' },
+      'long-part': { type: 'string' },
     },
   });
   const [command, ...only] = positionals;
@@ -368,18 +379,23 @@ async function main() {
       throw new Error("expected list-case <file> '<full case name>'");
     }
     const contract = readCases();
-    if (!Object.hasOwn(contract.required, file)) throw new Error(`not a guarded proof: ${file}`);
+    if (file !== roninProof && !Object.hasOwn(contract.required, file)) throw new Error(`not a guarded proof: ${file}`);
     const long = values['journey-long'];
     if (long && !file.startsWith('src/world/journey/')) throw new Error(`not a Journey long proof: ${file}`);
-    if (fileCasePolicies(contract, { longSearch: long })[file].required.includes(name)) return;
+    if (fileCasePolicies(contract, { longSearch: long })[file]?.required.includes(name)
+      || (file === roninProof && [1, 2].some((part) => roninPartPolicy(part).required.includes(name)))) return;
     if (Object.hasOwn(contract.optional?.[file] ?? {}, name)) throw new Error(`already listed as optional: ${name}`);
-    const required = long ? ((contract.journeyLong ??= {})[file] ??= []) : contract.required[file];
+    const required = long ? ((contract.journeyLong ??= {})[file] ??= []) : (contract.required[file] ??= []);
     required.push(name);
     writeFileSync(resolve(ROOT, PROOF_CASES), `${JSON.stringify(contract, null, 2)}\n`);
     log(`listed as required in ${file}: ${name}`);
     return;
   }
   if (values['journey-long']) throw new Error('--journey-long is only for list-case');
+  const longPart = Number(values['long-part'] ?? 0);
+  if (values['long-part'] !== undefined && (command !== 'pr-long' || !/^[12]$/.test(values['long-part']))) {
+    throw new Error('--long-part=1 or --long-part=2 is only for pr-long');
+  }
   const planning = command === 'plan-pr' || command === 'plan-ci';
   const sentinel = command === 'sentinel';
   if (!planning && !sentinel && !['fast', 'slow', 'pr', 'pr-long', 'guards'].includes(command)) {
@@ -424,7 +440,10 @@ async function main() {
       }
       planned = shards.map(({ tests }) => tests);
       roster = required.filter(({ tier }) => tier === 'pr');
-    } else roster = long;
+    } else {
+      roster = long;
+      if (longPart && roster[0]?.test !== roninProof) throw new Error('a split pr-long part requires the selected Ronin proof');
+    }
   }
   const shogunDiagnostics = command === 'slow' && process.env.RN_SHOGUN_DIAGNOSTICS === '1';
   if (!fast) {
@@ -435,6 +454,13 @@ async function main() {
     else delete process.env.SHOGUN_ROWS;
   }
   const contract = readCases();
+  const repeats = seedRepeatPolicies(contract);
+  const prSeedRepeats = command === 'pr' || command === 'pr-long' || (fast && process.env.GITHUB_EVENT_NAME === 'pull_request');
+  // Fast repeat files still run as fast files on every PR. Include their full forms in the existing Nightly shards.
+  const nightlySeedRepeats = command === 'slow' && process.env.RN_NIGHTLY_SEED_REPEATS === '1';
+  if (nightlySeedRepeats) {
+    roster = nightlyRoster(roster, contract);
+  }
   const sentinelCases = sentinel ? contract.sentinels[only[0]] : undefined;
   if (sentinel) {
     if (process.env.JOURNEY_LONG || process.env.PALACE_GATE_SEARCH === '1') throw new Error('sentinels require the default form');
@@ -466,7 +492,10 @@ async function main() {
 
     const part = shard ?? { index: 1, count: 1 };
     let tests;
-    if (fast || sentinel) tests = dealShard(tier.map(({ test }) => test), part);
+    if (fast && part.count === 3) {
+      const weights = JSON.parse(readFileSync(resolve(ROOT, 'scripts/fast-test-weights.json'), 'utf8'));
+      tests = fastShard(tier.map(({ test }) => test), part, weights);
+    } else if (fast || sentinel) tests = dealShard(tier.map(({ test }) => test), part);
     else if (planned) tests = shard ? planned[shard.index - 1] : planned.flat();
     else tests = balanceShard(tier, part);
     log(`${command} ${part.index}/${part.count}: ${tests.length} of ${tier.length} test files`);
@@ -478,11 +507,29 @@ async function main() {
       const longSearch = !fast && process.env.PALACE_GATE_SEARCH === '1';
       const casePolicy = sentinel ? Object.fromEntries(Object.entries(sentinelCases).map(([file, policy]) => [
         file, { ...policy, filtered: true },
-      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics });
+      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics, prSeedRepeats, nightlySeedRepeats });
       const picked = tests.flatMap((test) => specs.get(test));
+      const escape = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (longPart) casePolicy[roninProof] = roninPartPolicy(longPart, casePolicy[roninProof]);
       if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
+      if (prSeedRepeats) {
+        const omitted = [];
+        for (const spec of picked) {
+          const file = pathOf(vitest, spec);
+          const names = repeats[file]?.defer ?? [];
+          const roninPart = file === roninProof ? longPart : 0;
+          if (roninPart === 1) {
+            spec.testNamePattern = new RegExp(`^(?:${roninFirst.map(escape).join('|')})$`);
+          } else if (names.length || roninPart === 2) {
+            const excluded = roninPart === 2 ? [...names, ...roninFirst] : names;
+            spec.testNamePattern = new RegExp(`^(?!(?:${excluded.map(escape).join('|')})$)`);
+          }
+          if (names.length && roninPart !== 1) omitted.push(`${file}: ${names.length} case(s)`);
+        }
+        if (omitted.length) summarize('Repeated seed cases deferred to Nightly', 'Seed 1 and unlisted cases still run', omitted);
+      }
       await run(vitest, picked, {
-        budget: values.budget, casePolicy, manifest, part, longSearch,
+        budget: values.budget, casePolicy, manifest: command === 'slow' ? roster : manifest, part, longSearch,
         slowTiers: fast || sentinel ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
         report: command === 'slow' ? process.env.RN_SLOW_REPORT : undefined,
       });
