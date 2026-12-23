@@ -1838,8 +1838,9 @@ export class Motor implements MotorView {
    *  - where the average looks further than his own footprint does (on a finer grid it is no average over an edge);
    *  - where that ground does not climb the way the average calls uphill, and as far as the average looks that way nothing stands higher than
    *    a step over it: the steepness is the drop's. At the FOOT of a bank it is the bank's, and nothing changes there;
-   *  - and only when all five points core stands him on (the centre, the four corners) are joined by ground within the walk limit: a ledge
-   *    narrower than his feet never is.
+   *  - and only when the ground under his feet is within the walk limit in ITS steepest direction: the five points core stands him on (the
+   *    centre, the four corners) make four triangles, and each of them is. (Each pair of points within the limit is not enough: a slope of 52°
+   *    across them passed, and he had a fresh jump off it.) A ledge narrower than his feet never is.
    */
   private behindEdge(x: number, z: number, n: Vec3, lim: number): boolean {
     const t = this.ctx.physics.terrain, r = BODY_R * 0.9;
@@ -1849,9 +1850,10 @@ export class Motor implements MotorView {
     for (let d = 0.25; d <= 1; d += 0.25) if (t.height(x - (n.x / h) * reach * d, z - (n.z / h) * reach * d) > c + MOVE.stepHeight) return false;
     const nw = t.height(x - r, z - r), ne = t.height(x + r, z - r), sw = t.height(x - r, z + r), se = t.height(x + r, z + r);
     if ((ne + se - nw - sw) * -n.x + (sw + se - nw - ne) * -n.z > 1e-6) return false;
-    const grade = Math.sqrt(1 - lim * lim) / lim, side = 2 * r * grade, half = Math.SQRT2 * r * grade;
-    return Math.max(Math.abs(nw - ne), Math.abs(sw - se), Math.abs(nw - sw), Math.abs(ne - se)) <= side &&
-      Math.max(Math.abs(c - nw), Math.abs(c - ne), Math.abs(c - sw), Math.abs(c - se)) <= half;
+    // a triangle of the centre and two neighbouring corners `a`, `b`: its rise outward, (a + b) / 2 − c over r, and along the side, b − a over 2 r
+    const most = (2 * r * Math.sqrt(1 - lim * lim)) / lim;
+    const gentle = (a: number, b: number) => Math.hypot(a + b - 2 * c, b - a) <= most;
+    return gentle(nw, ne) && gentle(ne, se) && gentle(se, sw) && gentle(sw, nw);
   }
 
   /**
