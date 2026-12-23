@@ -23,7 +23,7 @@ export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>,
     case 'well': return ['Defeat its guardians', `to open the well: ${s.left} left`];
     case 'wellShut': return ['The well is shut', `while ${s.name} hunts you`];
     case 'wellWaits': return ['The well stays shut', 'until its last guard returns'];
-    case 'wellOpen': return [touch ? 'Hold the button to drink' : 'Hold V to drink'];
+    case 'wellOpen': return [touch ? 'Tap the button to drink' : 'Hold V to drink'];
     case 'wellHunted': return ['You cannot drink', 'while an enemy hunts you'];
     default: return unsaid(s);
   }
