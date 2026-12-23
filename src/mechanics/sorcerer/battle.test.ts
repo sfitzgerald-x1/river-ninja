@@ -72,7 +72,9 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = at(0, 0, 8
 type Fight = ReturnType<typeof build>;
 /** `secs` of fighting: steps with two attacks at once, the longest quiet and the longest wait (after 4 s), and how often each has begun. */
 function watch(f: Fight, secs: number) {
-  const out = { two: 0, quiet: 0, waited: 0, begun: new Map<number, number>() };
+  const out = { two: 0, quiet: 0, waited: 0, begun: new Map<number, number>(), /** the longest wait: whose, until when, and who had the turn meanwhile */ wait: '' };
+  const turns: { id: number; from: number; to: number }[] = [];
+  let longest = { id: 0, to: 0, s: 0 };
   const was = new Map<number, boolean>();
   let quiet = 0;
   let k = 0;
@@ -84,15 +86,34 @@ function watch(f: Fight, secs: number) {
       const now = live.includes(e);
       if (now && !was.get(e.id)) out.begun.set(e.id, (out.begun.get(e.id) ?? 0) + 1);
       was.set(e.id, now);
-      if (k > 240) out.waited = Math.max(out.waited, f.turn().waited(e.id, f.w.sim.time));
+      const s = k > 240 ? f.turn().waited(e.id, f.w.sim.time) : 0;
+      if (s > longest.s) longest = { id: e.id, to: f.w.sim.time, s };
     }
+    const id = f.turn().current();
+    const last = turns[turns.length - 1];
+    if (id !== null && last?.id === id && f.w.sim.time - last.to < 1.5 * FIXED_DT) last.to = f.w.sim.time;
+    else if (id !== null) turns.push({ id, from: f.w.sim.time, to: f.w.sim.time });
     quiet = live.length ? 0 : quiet + FIXED_DT;
     if (k++ > 240) out.quiet = Math.max(out.quiet, quiet);
   });
+  out.waited = longest.s;
+  out.wait = `${longest.id} from ${(longest.to - longest.s).toFixed(1)} to ${longest.to.toFixed(1)} s, meanwhile `
+    + turns.filter((t) => t.to > longest.to - longest.s && t.from < longest.to).map((t) => `${t.id} ${t.from.toFixed(1)}-${t.to.toFixed(1)}`).join(', ');
   return out;
 }
 const said = (name: string, f: Fight, o: ReturnType<typeof watch>, secs: number) =>
   console.log(`TURN ${name}: ${[...o.begun].map(([id, n]) => `${id} ${((n * 60) / secs).toFixed(1)}/min`).join(', ')}; two at once ${o.two} steps, longest quiet ${o.quiet.toFixed(1)} s, longest wait ${o.waited.toFixed(1)} s, overran ${f.turn().stats.overran}, clashes ${f.turn().stats.clashes}`);
+
+/** THE LEAD'S BAR FOR A BATTLE (one attack at a time, a spell to its last bolt, is the user's own rule; so his mates begin fewer than beside a silent one,
+ *  about half as many, and that is the turn at work): nobody begins more than his equal share of them all and ten points, nobody who is ready waits longer
+ *  than 4 s, and never does nobody attack for more than 3 s. */
+function fair(o: ReturnType<typeof watch>, members: number): void {
+  const all = [...o.begun.values()].reduce((a, b) => a + b, 0);
+  expect(o.begun.size).toBe(members);
+  expect(Math.max(...o.begun.values()) / all).toBeLessThanOrEqual(1 / members + 0.1);
+  expect(o.waited).toBeLessThanOrEqual(4);
+  expect(o.quiet).toBeLessThanOrEqual(3);
+}
 
 describe('the sorcerer and the shared turn', () => {
   it('without a battle no function of the turn is ever called; in one they are', () => {
@@ -128,13 +149,21 @@ describe('the sorcerer and the shared turn', () => {
         const f = build(who(), { ground: GROUND }, at(k - 2, 0, 7 + (k % 3)));
         const o = watch(f, 40);
         said(`${name}, ${k + 1}`, f, o, 40);
+        console.log(`TURN   the longest wait: ${o.wait}`);
         expect(o.two).toBe(0);
         expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
-        expect(o.begun.size).toBe(who().length);
-        expect(o.waited).toBeLessThan(12);
-        expect(o.quiet).toBeLessThanOrEqual(3);
+        fair(o, who().length);
       }
     });
+  it('beside two reds nobody has more than his share of the turns, and nobody waits long for his', { timeout: 240_000 }, () => {
+    for (let k = 0; k < 10; k++) {
+      const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade'), one(7803, -4, 2, 'blade')], { ground: GROUND }, at((k % 5) - 2, 0, 6 + (k % 4)));
+      const o = watch(f, 60);
+      said(`two reds and a sorcerer, ${k + 1}`, f, o, 60);
+      expect(o.two).toBe(0);
+      fair(o, 3);
+    }
+  });
   it('killed while his bolts fly, his turn ends when the last of them is gone, not before', () => {
     const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade')], { ground: GROUND });
     const s = f.s[0];

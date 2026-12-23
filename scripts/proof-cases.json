@@ -399,6 +399,9 @@
     "src/mechanics/sorcerer/schedule.test.ts": [
       "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
     ],
+    "src/mechanics/sorcerer/shelter.test.ts": [
+      "a sorcerer who casts never makes a battle with two reds easier, neither in the open nor for a player who keeps a crate between himself and him"
+    ],
     "src/poc/sorcerer/throw.test.ts": [
       "every place a real throw will burn shows its small flames before it burns, and no other place burns",
       "who stops on an outer bolt's place had seen its flames, or the arrow to it, for half a second, on a wide screen and on an upright phone",
