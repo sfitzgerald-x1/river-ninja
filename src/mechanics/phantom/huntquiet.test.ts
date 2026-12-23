@@ -1,0 +1,384 @@
+// QUIET PLACES OF A HUNT (the contract's `Hunt.quiet`, HUNT_QUIET; the Mechanics Lead): disks that bind the hunters only. No strike opens
+// or lands there while he is inside, no hunter arrives or stays there; his hits from inside count, but a survivor vanishes and stays away.
+// Not a glade: no truce. One row per clause; each says what it would show without the rule.
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Hunt, SimContext } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { deliverHit, makeHit } from '../shared/damage';
+import { denseDepth } from '../shared/growth';
+import { COMBAT, MOVE } from '../shared/tuning';
+import { HUNT, HUNT_QUIET, HUNT_WAVES, huntMembership } from './hunt';
+import { at, GLADE, huntField, huntWorld, huntWorldReal, Puppet, traceOf } from './huntkit';
+
+type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Quiet = NonNullable<Hunt['quiet']>;
+type Where = { pos: Vec3; vel?: Vec3 };
+const T = 120_000, W0 = { ...HUNT_WAVES }, POUCH = COMBAT.shurikenMax;
+afterEach(() => {
+  Object.assign(HUNT_WAVES, W0);
+  (COMBAT as B).shurikenMax = POUCH;
+});
+/** the 10 m place; he stands on the trail south of it (its edge there: z −10) */
+const PLACE: Quiet = [{ pos: at(0, 0, 0), radius: 10 }];
+const within = (q: { x: number; z: number }, d = PLACE[0]) => Math.hypot(q.x - d.pos.x, q.z - d.pos.z) <= d.radius;
+const s = (q: number | undefined) => (q === undefined ? '-' : q.toFixed(2));
+/** one endless wave: no lull of its own keeps the hunters off */
+const endless = () => Object.assign(HUNT_WAVES, { wave: 1e9 });
+
+/** A hunt of lone hunters round a puppet: every warning and cut, where he was then. `act` runs inside his own update. */
+function hunted(o: { quiet?: Quiet; posts: Vec3[]; plan: (t: number) => Where; seconds: number; activation?: boolean; act?: (c: SimContext, w: B, pl: B) => void; each?: (w: B, pl: B) => void }) {
+  const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: o.posts });
+  if (o.quiet) f.hunt.quiet = o.quiet;
+  const pl = new Puppet(o.plan(0).pos) as B;
+  Object.assign(pl, { hpNow: 9999, plan: o.plan });
+  const w = huntWorld(f.level, pl, { activation: o.activation ?? true }) as B, up = pl.update.bind(pl);
+  pl.update = (c: SimContext) => {
+    up(c);
+    o.act?.(c, w, pl);
+  };
+  const tells: { t: number; by: number; heIn: boolean }[] = [], cuts: { t: number; by: number; pos: Vec3 }[] = [];
+  w.sim.events.on('enemyTelegraph', (e: B) => tells.push({ t: w.sim.time, by: e.enemyId, heIn: within(pl.pos) }));
+  w.sim.events.on('swipe', (e: B) => e.ownerId !== pl.id && cuts.push({ t: w.sim.time, by: e.ownerId, pos: { ...e.pos } }));
+  w.run(o.seconds, undefined, () => o.each?.(w, pl));
+  return { w, pl, tells, cuts };
+}
+/** his shuriken at `h`, landing now, with no projectile of its own: judged by where he stands */
+const strike = (c: SimContext, pl: B, h: B, damage = 8) => deliverHit(c, h, makeHit(pl, h, { kind: 'shuriken' as never, damage, knockback: 0 }));
+/** up the trail from z −30 at 10 m/s, then standing at `z` */
+const come = (t: number, z: number): Where => (t < (z + 30) / 10 ? { pos: at(0, 0, -30 + t * 10), vel: at(0, 0, 10) } : { pos: at(0, 0, z) });
+const TWO = [at(9, 0, -17), at(-9, 0, -20)];
+
+describe('QUIET PLACES OF A HUNT', () => {
+  // Without the rule: warnings open on him in there and cuts land there, in every seed.
+  it('a. hunted by two, ten times in (3 s) and out (4 s), 10 seeds: nothing opens or lands in there, nobody stays there', () => {
+    endless();
+    const go = (seed: number, quiet?: Quiet) => {
+      // (the first time in: 0 … 0.63 s after a warning has opened, so its tell or its leap is under way)
+      const streak = new Map<number, number>();
+      let from = Infinity, longest = 0, drawnIn = 0;
+      const plan = (t: number): Where => {
+        if (t < from) return come(t, -10.5);
+        const u = (t - from) % 7, i = u < 3, v = i ? u : u - 3, len = i ? 3 : 4, far = i ? 4.5 : 4;
+        return { pos: at(0, 0, -10.5 + (i ? 1 : -1) * Math.min(far, 8 * v, 8 * (len - v))) };
+      };
+      const r = hunted({
+        quiet, posts: TWO, plan, seconds: 85, activation: seed % 2 === 0,
+        act: (c, w) => {
+          const first = w.told as number | undefined;
+          if (from === Infinity && first !== undefined && c.time >= first + seed * 0.07) from = c.time;
+        },
+        each: (w) => {
+          if (w.told === undefined && w.hunters.some((h: B) => h.huntTelling())) w.told = w.sim.time;
+          for (const h of w.hunters) {
+            const n = h.alive() && within(h.pos) ? (streak.get(h.id) ?? 0) + 1 : 0;
+            streak.set(h.id, n);
+            longest = Math.max(longest, n / 60);
+            if (h.huntDrawn && within(h.huntDrawn)) drawnIn++;
+          }
+        },
+      });
+      return { went: from < 15, all: r.tells.length, opened: r.tells.filter((e) => e.heIn).length, landed: r.cuts.filter((e) => within(e.pos)).length, longest, drawnIn };
+    };
+    const on = Array.from({ length: 10 }, (_, k) => go(k, PLACE)), off = Array.from({ length: 3 }, (_, k) => go(k));
+    const sum = (r: typeof on, f: (q: (typeof on)[0]) => number) => r.reduce((n, q) => n + f(q), 0);
+    console.log(`[quiet] a: 10 seeds: ${sum(on, (q) => q.all)} warnings in all, ${sum(on, (q) => q.opened)} opened with him inside, ${sum(on, (q) => q.landed)} cuts in there, longest stay ${s(Math.max(...on.map((q) => q.longest)))} s; without the rule (3 seeds) ${sum(off, (q) => q.opened)} and ${sum(off, (q) => q.landed)}`);
+    for (const q of on) {
+      expect(q.went).toBe(true);
+      expect([q.opened, q.landed, q.drawnIn]).toEqual([0, 0, 0]);
+      expect(q.longest).toBeLessThanOrEqual(5);
+    }
+    expect(sum(off, (q) => q.opened)).toBeGreaterThan(0);
+    expect(sum(off, (q) => q.landed)).toBeGreaterThan(0);
+  }, T);
+
+  // Without the rule: it stands there its whole recovery and stand (4.1 s) and goes only when it next vanishes for a strike.
+  it('a2. a hunter pushed into it, and held there, is gone within 5 s, he outside all the time', () => {
+    endless();
+    let since = NaN, gone = NaN;
+    const r = hunted({
+      quiet: PLACE, posts: [at(9, 0, -17)], plan: (t) => come(t, -15), seconds: 25,
+      each: (w) => {
+        const h = w.hunters[0];
+        if (Number.isNaN(since) && h.huntStandingAt(w.sim.time)) since = w.sim.time;
+        if (Number.isNaN(since) || !Number.isNaN(gone)) return;
+        if (!h.alive()) gone = w.sim.time;
+        else Object.assign(h.pos, at(0, 0, 2));
+      },
+    });
+    console.log(`[quiet] a2: pushed in at ${s(since)} s, gone ${s(gone - since)} s later; ${r.tells.filter((e) => e.t > gone).length} warnings after that`);
+    expect(gone - since).toBeLessThanOrEqual(HUNT_QUIET.leave + 0.3); // (well within the 5 s, and before its stand is over)
+    expect(r.tells.some((e) => e.t > gone)).toBe(true); // (a shadow outside, it hunts on)
+  }, T);
+
+  // (the Mechanics Lead) No exact edge: a strike he was warned of outside, landing outside, may still reach him one step in. Were every cut
+  // to miss in there, none would; were the rule off, some would have opened or landed with him inside.
+  it('a3. he steps in under an open strike, 12 moments: a cut reaches him in there only if its warning opened with him outside and it lands outside', () => {
+    endless();
+    let reached = 0, stepped = 0;
+    for (let k = 0; k < 12; k++) {
+      let told = NaN;
+      const wait = 0.3 + k * 0.04; // (after the warning: in its tell or its leap, 0.8 s in all)
+      const plan = (t: number): Where => (Number.isNaN(told) || t < told + wait ? come(t, -10.4) : { pos: at(0, 0, Math.min(-9.4, -10.4 + 8 * (t - told - wait))) });
+      const r = hunted({
+        quiet: PLACE, posts: TWO, plan, seconds: 14, activation: k % 2 === 0,
+        each: (w) => void (Number.isNaN(told) && w.sim.time > 2.1 && w.hunters.some((h: B) => h.huntTelling()) && (told = w.sim.time)),
+      });
+      if (!Number.isNaN(told)) stepped++;
+      for (const e of r.w.ev('hit').filter((q: B) => q.p.targetId === r.pl.id)) {
+        const t = e.step / 60;
+        if (Number.isNaN(told) || t < told + wait + 0.1) continue; // (he was still outside)
+        const tell = r.tells.filter((q) => q.by === e.p.attackerId && q.t <= t + 0.02).pop(), cut = r.cuts.filter((q) => q.by === e.p.attackerId && q.t <= t + 0.02).pop();
+        reached++;
+        expect(tell!.heIn).toBe(false);
+        expect(within(cut!.pos)).toBe(false);
+      }
+      expect(r.tells.filter((e) => e.heIn).length).toBe(0);
+    }
+    console.log(`[quiet] a3: he stepped in under ${stepped} of 12 open strikes; ${reached} cuts reached him inside`);
+    expect(stepped).toBe(12);
+    expect(reached).toBeGreaterThan(0);
+  }, T);
+
+  // Without the rule: they come, strike and stand there for him, and some lose far more than one hit's worth.
+  it('b. he stands inside and throws as fast as combat lets him for 30 s, a pouch of 3 and of 7: each hunter loses one hit at most', () => {
+    const go = (pouch: number, quiet?: Quiet) => {
+      (COMBAT as B).shurikenMax = pouch;
+      const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [at(0, 0, 13), at(13, 0, 0), at(0, 0, -13), at(-13, 0, 0)] });
+      if (quiet) f.hunt.quiet = quiet;
+      const w = huntWorldReal(f.level, at(0, 0, 0), 0, { activation: true }) as B, p = w.player;
+      Object.assign(p.health, { hp: 999, max: 999 });
+      let thrown = 0;
+      const hits = new Map<number, number[]>();
+      w.sim.events.on('throw', (e: B) => e.ownerId === p.id && thrown++);
+      w.sim.events.on('hit', (e: B) => e.attackerId === p.id && hits.set(e.targetId, [...(hits.get(e.targetId) ?? []), e.damage]));
+      const hp0 = w.hunters.map((h: B) => h.hp());
+      for (let i = 0; i < 30 * 60; i++) {
+        const near = w.hunters.filter((h: B) => h.alive()).sort((a: B, b: B) => Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) - Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z))[0];
+        const q = scriptedInput([], ['throw'] as B, [], 0) as B;
+        q.cameraPos = at(p.pos.x, p.pos.y + 1.02, p.pos.z);
+        const dx = (near?.pos.x ?? 0) - p.pos.x, dz = (near?.pos.z ?? 20) - p.pos.z, l = Math.hypot(dx, dz) || 1;
+        q.aimDir = at(dx / l, 0, dz / l);
+        w.step(q);
+      }
+      const lost: number[] = w.hunters.map((h: B, i: number) => hp0[i] - h.hp());
+      return { thrown, lost, most: Math.max(0, ...[...hits.values()].map((h) => h.length)), one: Math.max(0, ...[...hits.values()].flat()), dead: w.hunters.filter((h: B) => !h.huntLiving()).length };
+    };
+    for (const pouch of [3, 7]) {
+      const on = go(pouch, PLACE), off = go(pouch);
+      console.log(`[quiet] b: a pouch of ${pouch}: ${on.thrown} thrown, lost ${on.lost.join(' ')} (one hit at most ${on.one}), ${on.dead} dead; without the rule lost ${off.lost.join(' ')}, ${off.dead} dead`);
+      expect(on.thrown).toBeGreaterThan(pouch);
+      expect(on.lost.some((q) => q > 0)).toBe(true);
+      expect([on.most, on.dead]).toEqual([1, 0]);
+      for (const q of on.lost) expect(q).toBeLessThanOrEqual(on.one);
+      expect(off.most).toBeGreaterThan(1);
+    }
+  }, T);
+
+  // The blue knight's gap: half of its place lies beyond the hunt's bounds. Were it forgotten as the hunt ends (1 s out there), every end
+  // would give him one more hit, until it is dead.
+  it('b2. he stands in the half of it beyond the bounds, striking every 0.5 s for 20 s: one hit, and out for 4 s it counts again', () => {
+    const edge: Quiet = [{ pos: at(0, 0, -90), radius: 10 }];
+    const drops: number[] = [];
+    const r = hunted({
+      quiet: edge, posts: [at(0, 0, -78)], plan: (t) => ({ pos: at(0, 0, t < 20 ? -95 : -95 - Math.min(6, (t - 20) * 8)) }), seconds: 26,
+      act: (c, w, pl) => {
+        const h = w.hunters[0], hp = h.hp();
+        if (Math.round(c.time * 60) % 30 === 12) strike(c, pl, h);
+        if (h.hp() < hp) drops.push(c.time);
+      },
+    });
+    const ends = r.w.ev('hunt').filter((e: B) => e.p.state === 'ended').length, inside = drops.filter((t) => t < 20).length;
+    console.log(`[quiet] b2: hurt at ${drops.map(s).join(' ')}; the hunt ended ${ends} times`);
+    expect(ends).toBeGreaterThan(0);
+    expect(inside).toBe(1);
+    expect(drops.some((t) => t > 24)).toBe(true); // (outside again it is an ordinary fight)
+  }, T);
+
+  // With a glade's truce instead of this rule: the hit is refused, it lives.
+  it('c. a hunter with less health than one hit dies of it', () => {
+    const r = hunted({
+      quiet: PLACE, posts: [at(0, 0, 14)], plan: () => ({ pos: at(0, 0, 0) }), seconds: 1,
+      act: (c, w, pl) => {
+        if (Math.round(c.time * 60) === 10) (w.hunters[0].health.hp = 5), strike(c, pl, w.hunters[0]);
+      },
+    });
+    console.log(`[quiet] c: 5 health, struck for 8 from inside: ${r.w.hunters[0].huntLiving() ? 'lives' : 'dead'}`);
+    expect(r.w.hunters[0].huntLiving()).toBe(false);
+  }, T);
+
+  // Judged by where he stands as it lands, the two would be the other way round: the first stays its whole wake cue, the second is gone.
+  it('d. a throw is judged by where it was let go: inside, landing after he has stepped out; outside, landing with him inside', () => {
+    // (huntsource.test.ts's flight, the glade's disk now a quiet place)
+    const disk: Quiet = [{ pos: { ...GLADE.pos }, radius: GLADE.radius }], edge = GLADE.pos.z + GLADE.radius;
+    const go = (z0: number, way: 'leave' | 'enter') => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [at(0, 0, 82.475)] });
+      f.hunt.quiet = disk;
+      const w = huntWorldReal(f.level, at(0, 0, z0), 0, { activation: true }) as B, p = w.player, h = w.hunters[0], hp0 = h.hp();
+      let released = null as boolean | null, landed = null as boolean | null, hitAt = NaN, stood = 0;
+      w.sim.events.on('throw', (e: B) => e.ownerId === p.id && (released = within(p.pos, disk[0])));
+      w.sim.events.on('hit', (e: B) => e.targetId === h.id && Number.isNaN(hitAt) && ((hitAt = w.sim.time), (landed = within(p.pos, disk[0]))));
+      for (let k = 0; k < 220; k++) {
+        const flat = (down: B[] = [], act: B[] = []) => Object.assign(scriptedInput(down, act, [], 0) as B, { cameraPos: at(p.pos.x, p.pos.y + 1.02, p.pos.z), aimDir: at(0, 0, 1) });
+        if (k === 12) w.step(flat([], ['throw']));
+        else if (released !== null && way === 'leave' && p.pos.z < edge + 0.6) w.step(flat(['forward']));
+        else if (released !== null && way === 'enter' && p.pos.z > edge - 0.24) w.step(scriptedInput(['forward', 'sneak'] as B, [], [], Math.PI));
+        else w.step(flat());
+        if (!Number.isNaN(hitAt) && h.alive()) stood++;
+      }
+      return { released, landed, lost: hp0 - h.hp(), stood: stood / 60 };
+    };
+    const inside = go(edge - 0.18, 'leave'), outside = go(edge + 0.22, 'enter');
+    console.log(`[quiet] d: let go inside, he ${inside.landed ? 'inside' : 'outside'} as it lands: lost ${inside.lost}, there ${s(inside.stood)} s more; let go outside, he ${outside.landed ? 'inside' : 'outside'}: lost ${outside.lost}, there ${s(outside.stood)} s more`);
+    expect([inside.released, inside.landed, outside.released, outside.landed]).toEqual([true, false, false, true]);
+    expect(inside.lost).toBeGreaterThan(0);
+    expect(outside.lost).toBeGreaterThan(0);
+    expect(inside.stood).toBeLessThan(0.3);
+    expect(outside.stood).toBeGreaterThanOrEqual(HUNT.coverTell - 0.05);
+  }, T);
+
+  // Without the rule: a warning within the 4 s, and many in the 30 s of in and out.
+  it('e. out again: nothing opens for 4 s, then a strike does, warned in full; in and out every 2 s for 30 s: nothing ever opens', () => {
+    endless();
+    const IN = 8, OUT = 11, z = (t: number) => (t < IN ? -10.5 : t < OUT ? -10.5 + Math.min(4.5, 8 * (t - IN), 8 * (OUT - t)) : -10.5 - Math.min(4, 8 * (t - OUT)));
+    let last = 0;
+    const once = hunted({ quiet: PLACE, posts: TWO, plan: (t) => (t < 3 ? come(t, -10.5) : { pos: at(0, 0, z(t)) }), seconds: 30, act: (c, _w, pl) => void (within(pl.pos) && (last = c.time)) });
+    const first = once.tells.find((e) => e.t > IN + 0.1), cut = first && once.cuts.find((e) => e.by === first.by && e.t > first.t);
+    const rim = (t: number): Where => {
+      if (t < IN) return come(t, -10.5);
+      const u = (t - IN) % 4;
+      return { pos: at(0, 0, -10.5 + (u < 2 ? 1 : -1) * Math.min(3, 8 * (u % 2), 8 * (2 - (u % 2)))) };
+    };
+    const go = (quiet?: Quiet) => hunted({ quiet, posts: TWO, plan: rim, seconds: IN + 30 }).tells.filter((e) => e.t > IN + 0.1).length;
+    const never = go(PLACE), without = go();
+    console.log(`[quiet] e: last inside at ${s(last)} s, the next warning at ${s(first?.t)}, its cut ${s(first && cut && cut.t - first.t)} s later; in and out for 30 s: ${never} warnings, without the rule ${without}`);
+    expect(once.tells.some((e) => e.t < IN)).toBe(true); // (he was hunted before)
+    expect(first).toBeDefined();
+    expect(first!.t - last).toBeGreaterThanOrEqual(HUNT_QUIET.back);
+    expect(first!.t - last).toBeLessThan(HUNT_QUIET.back + 6);
+    expect(cut!.t - first!.t).toBeGreaterThanOrEqual(0.79);
+    expect(never).toBe(0);
+    expect(without).toBeGreaterThan(2);
+  }, T);
+
+  // Without the rule: his blows go on landing through its wake cue, on every step; healed or reset it would come back with 36.
+  it('f. hurt outside, then from inside: one hit more and no further; it comes back as hurt as it was', () => {
+    // (0.2 s: struck from just outside; in at 0.4 s, struck on every step from 0.5 s until he goes out again at 4 s)
+    const z = (t: number) => (t < 0.35 ? -10.5 : t < 4 ? Math.min(-6, -10.5 + 8 * (t - 0.35)) : Math.max(-14, -6 - 8 * (t - 4)));
+    const drops: number[] = [];
+    let back = NaN;
+    const r = hunted({
+      quiet: PLACE, posts: [at(0, 0, -22)], plan: (t) => ({ pos: at(0, 0, z(t)) }), seconds: 16,
+      act: (c, w, pl) => {
+        const h = w.hunters[0], hp = h.hp();
+        if (Math.round(c.time * 60) === 12 || (c.time >= 0.5 && within(pl.pos))) strike(c, pl, h);
+        if (h.hp() < hp) drops.push(c.time);
+      },
+      each: (w) => void (Number.isNaN(back) && w.sim.time > 4 && w.hunters[0].huntTelling() && (back = w.hunters[0].hp())),
+    });
+    console.log(`[quiet] f: hurt at ${drops.map(s).join(' ')}, back at ${s(r.tells[0]?.t)} s with ${back} of 36`);
+    expect(drops.length).toBe(2);
+    expect(back).toBe(36 - 16);
+    expect(r.tells[0].t).toBeGreaterThanOrEqual(8);
+  }, T);
+
+  // Without the rule: it answers within about 3 s, he still inside. Were the debt dropped in there: no warning at all, for the lull has no end here.
+  it('g. an owed answer waits while he is inside, and comes once he has been out for 4 s, lull or not', () => {
+    Object.assign(HUNT_WAVES, { lull: 1e9, lullTravel: 1e9 });
+    const go = (quiet?: Quiet) => {
+      let waited = false;
+      const r = hunted({
+        quiet, posts: [at(0, 0, 14)], plan: (t) => ({ pos: at(0, 0, t < 10 ? 0 : -Math.min(15, (t - 10) * 8)) }), seconds: 22,
+        act: (c, w, pl) => {
+          if (Math.round(c.time * 60) === 12) strike(c, pl, w.hunters[0]);
+        },
+        each: (w) => {
+          const c = w.ctl();
+          if (c && w.sim.time > 0.4 && c.phase === 'wave' && c.waveStarts === 0) Object.assign(c, { phase: 'lull', lullFrom: w.sim.time });
+          if (w.sim.time > 9 && w.sim.time < 10) waited ||= !!c?.owed?.waited;
+        },
+      });
+      return { first: r.tells[0]?.t, waited };
+    };
+    const on = go(PLACE), off = go(), out = 10 + 10 / 8;
+    console.log(`[quiet] g: struck at 0.2 s, out at ${s(out)} s: answered at ${s(on.first)} s; without the rule at ${s(off.first)} s`);
+    expect(on.waited).toBe(true);
+    expect(on.first!).toBeGreaterThanOrEqual(out + HUNT_QUIET.back - 0.02);
+    expect(on.first!).toBeLessThan(out + HUNT_QUIET.back + 4);
+    expect(off.first!).toBeLessThan(10);
+  }, T);
+
+  // Were it cleared as a glade is: no depth in there, a full run, seen from afar.
+  it('h. dense growth inside it hides and slows him as outside it', () => {
+    const disk: Quiet = [{ pos: at(25, 0, -10), radius: 6 }];
+    const go = (quiet?: Quiet) => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [at(-80, 0, 80)] });
+      f.hunt.denseOffTrail = true;
+      if (quiet) f.hunt.quiet = quiet;
+      const w = huntWorldReal(f.level, at(25, 0, -24), 0, { activation: true }) as B, p = w.player, trace: string[] = [];
+      let fastest = 0, shallowest = Infinity, open = 0, steps = 0;
+      for (let k = 0; k < 6 * 60; k++) {
+        w.step(scriptedInput(['forward'] as B, [], [], 0));
+        const st = p.stealth(), depth = denseDepth(w.sim, p.pos);
+        trace.push(`${p.pos.x},${p.pos.z},${st.hidden},${st.hiddenRange},${st.noiseRadius}`);
+        if (!within(p.pos, disk[0])) continue;
+        steps++;
+        fastest = Math.max(fastest, Math.hypot(p.vel.x, p.vel.z));
+        shallowest = Math.min(shallowest, depth);
+        open += Number(!st.hidden);
+      }
+      return { trace: trace.join('|'), fastest, shallowest, open, steps };
+    };
+    const on = go(disk), off = go();
+    console.log(`[quiet] h: ${on.steps} steps inside: at most ${s(on.fastest)} m/s, depth ${s(on.shallowest)} m at least, unhidden on ${on.open}; the same without the list: ${on.trace === off.trace}`);
+    expect(on.steps).toBeGreaterThan(60);
+    expect(on.fastest).toBeLessThanOrEqual(MOVE.dense.run + 0.1);
+    expect(on.shallowest).toBeGreaterThan(0);
+    expect(on.open).toBe(0);
+    expect(on.trace).toBe(off.trace);
+  }, T);
+
+  // Any new draw, search or changed order would part them; that the trace can tell is shown by a real place, which does.
+  it('i. no list and an empty one: 60 s step for step the same, both activation modes', () => {
+    const walk = (t: number): Where => {
+      if (t < 2) return { pos: at(0, 0, -30 + t * 10), vel: at(0, 0, 10) };
+      const u = (t - 2) * 0.7;
+      return { pos: at(Math.sin(u) * 6, 0, -16 + Math.cos(u) * 6), vel: at(Math.cos(u) * 4.2, 0, -Math.sin(u) * 4.2) };
+    };
+    const go = (activation: boolean, key: 'none' | 'undefined' | 'empty' | 'place') => {
+      const f = huntField({ spacing: 15 });
+      if (key === 'undefined') f.hunt.quiet = undefined;
+      if (key === 'empty') f.hunt.quiet = [];
+      if (key === 'place') f.hunt.quiet = [{ pos: at(0, 0, -16), radius: 5 }, { pos: at(0, 0, -10), radius: 2 }];
+      const pl = new Puppet(walk(0).pos);
+      Object.assign(pl, { hpNow: 9999, plan: walk });
+      const w = huntWorld(f.level, pl, { activation });
+      let h = 0;
+      const add = (q: string) => {
+        for (let i = 0; i < q.length; i++) h = (Math.imul(h, 31) + q.charCodeAt(i)) | 0;
+      };
+      w.run(60, undefined, () => add(traceOf(w.hunters.filter((q) => q.huntRole() !== 'asleep' || q.isDead()))));
+      add(w.log.map((e) => `${e.step} ${e.type} ${JSON.stringify(e.p)}`).join('\n'));
+      return { h: h >>> 0, tells: w.ev('enemyTelegraph').length };
+    };
+    for (const activation of [false, true]) {
+      const none = go(activation, 'none'), undef = go(activation, 'undefined'), empty = go(activation, 'empty'), place = go(activation, 'place');
+      console.log(`[quiet] i: activation ${activation ? 'on' : 'off'}: ${none.tells} warnings; no key ${none.h}, no list ${undef.h}, an empty one ${empty.h}; with a place ${place.h}`);
+      expect(none.tells).toBeGreaterThan(2);
+      expect([undef, empty]).toEqual([none, none]);
+      expect(place.h).not.toBe(none.h);
+    }
+  }, T);
+
+  // Without the check: no report, and a glade's truce and a quiet place would hold at one spot.
+  it('the authoring check: a radius above 0, and no overlap with a glade', () => {
+    const errors = (quiet: Quiet) => {
+      const f = huntField({ spacing: 0, pair: false });
+      f.hunt.quiet = quiet;
+      return huntMembership(f.level).errors.filter((e) => e.includes('quiet'));
+    };
+    const found = [errors(PLACE), errors([{ pos: at(0, 0, 0), radius: 0 }]), errors([{ pos: at(0, 0, 30), radius: 8 }])];
+    console.log(`[quiet] authoring: ${found.map((e) => e.join('; ') || 'none').join(' | ')}`);
+    expect(found.map((e) => e.length)).toEqual([0, 1, 1]);
+  }, T);
+});

@@ -39,7 +39,7 @@ import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuni
 import { APPEAR, nearShrine, arrivalRank, arrivalStays, groundTier, NOTICED_WITHIN, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
-import { HUNT, HUNT_AIM, huntOfSpawn, isHuntMember } from './hunt';
+import { HUNT, HUNT_AIM, huntOfSpawn, inQuiet, isHuntMember } from './hunt';
 import { huntControllerFor, type Hunter, type HuntController, type HuntRole } from './huntController';
 import type { HuntGround } from './hunt';
 
@@ -1388,6 +1388,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // distance leash): two groups are awake together only when his own hit woke the second
     // (Sol r4: a hit before its first update — for a member of a group authored to PURSUE only; an unmarked ambush as before)
     if (this.ambush?.pursue && !silent && !this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    let fromQuiet = false; // (QUIET PLACES) his hit, made from inside one
     if (this.huntAuthored && ctx.player && hit.attackerId === ctx.player.id) {
       // (the reviewer's read of 6a717ce8 (4)) a projectile of his landing after he died: no damage, no wake, no hunt, no
       // truce event
@@ -1398,18 +1399,22 @@ export class PhantomActor implements EnemyActor, Hunter {
       // blow, with no source, by where he stands (the glade; the answer range outside the bounds)
       const bySource = !!hc?.bySource(hit as { sourceId?: number });
       if (bySource ? hc!.gladeThrown(hit as { sourceId?: number }) || hc!.untouchable(this, ctx.player, true) : this.huntUntouchable || hc?.untouchable(this, ctx.player)) return NO_HIT;
+      if (hc?.quietAway(this)) return NO_HIT; // (QUIET PLACES: his hit from inside has sent it away already)
       if (this.huntStalkingAt(ctx.time)) return NO_HIT; // (R1) a stalking hunter cannot be hurt: the blow passes it
+      fromQuiet = !!hc?.quietHit(hit as { sourceId?: number; thrownFrom?: Vec3 }, ctx.player);
       this.huntHitAt = ctx.time;
       hc?.noteHitTime(ctx.time); // (its `hit` follows: the truce's `until` from this hit's own time)
       // FROM OUTSIDE: a hunter he hurts while he stands outside the bounds starts no hunt — it and its group answer him
       // as main's ordinary leashed ambush (main's hit-sprung spring below, with its cue)
-      if (!silent && this.hunter && this.hRole === 'asleep' && hc && !hc.isInside(ctx.player)) hc.answer(ctx, this.groupId);
+      // (not one let go inside a quiet place: its survivor vanishes, a hunter still)
+      if (!silent && !fromQuiet && this.hunter && this.hRole === 'asleep' && hc && !hc.isInside(ctx.player)) hc.answer(ctx, this.groupId);
     }
     if (this.hunter) {
       // (THE HUNT) a non-assassination hit on an asleep hunter: its wake is judged at the controller's next step
       if (!silent && this.hRole === 'asleep') this.huntCtl(ctx)?.queueHit(this, !!ctx.player && hit.attackerId === ctx.player.id);
     } else if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.wakeGroup(ctx, true);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    if (fromQuiet && this.hunter && !r.killed) this.hc!.quietStruck(this);
     // (no free kills) struck by him while it has no strike of any kind against him: it phases out as soon as it can act
     const pHit = ctx.player;
     if (!r.killed && !silent && pHit && pHit.alive() && hit.attackerId === pHit.id && this.seq === 'none' && (!!this.courtBox || !this.strikeExistsAgainst(ctx, pHit.pos))) this.struckUnanswered = true;
@@ -2342,7 +2347,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** (the contract's CharacterView.untargetable) phased out for want of a strike: from its first tick (the vanish) to the
    *  tick its marked return opens (endSequence / its appear clear `phaseOut`); never once dead. */
   untargetableNow(): boolean {
-    return !this.dead && ((this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) || this.huntUntouchable || (!!this.hc && this.huntStalkingAt(this.hc.now())) || (this.hunter && this.hRole !== 'asleep' && !this.bodyPresent()));
+    return !this.dead && ((this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) || this.huntUntouchable || (!!this.hc && (this.hc.quietAway(this) || this.huntStalkingAt(this.hc.now()))) || (this.hunter && this.hRole !== 'asleep' && !this.bodyPresent()));
   }
   // ---- A COURT's WHITES WITHDRAW (`ambush.leash` groups only; the Mechanics Lead's ruling for the palace, where he could stand
   // out of their reach and throw at them): the same phase-out and hold as any phantom's, but (1) what keeps one in the fight is a
@@ -2716,9 +2721,10 @@ export class PhantomActor implements EnemyActor, Hunter {
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
     const door = this.doorFort; // (the door line) no appear spot / landing in the gate or a ward strip while the close is pending
-    // (THE HUNT) never an appear point or a landing inside a glade or outside the hunt's bounds
+    // (THE HUNT) never an appear point or a landing inside a glade, in a quiet place (whatever the truce, wherever he is) or outside the
+    // hunt's bounds
     const hg = this.hunter && this.hc ? this.hc.ground : null;
-    return (q) => (this.unleashed || !!this.ambush?.leash || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
+    return (q) => (this.unleashed || !!this.ambush?.leash || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
   private doorFort: Fort | null = null;
@@ -3090,7 +3096,7 @@ export class PhantomActor implements EnemyActor, Hunter {
             // comes back there by a MARKED, NON-ATTACK return (the door line's plain return: the mark, no tell, no strike),
             // and its ordinary ground strike follows with its own full tell — a held member always returns once any
             // strike exists. (Never an unmarked restore: a held spot no longer standable keeps it holding.)
-            if (!this.courtBox && (this.groundStrikeExists(ctx, him) || this.approachLeapExists(ctx, him)) && this.spotOk(ctx, this.pos)) {
+            if (!this.courtBox && (this.groundStrikeExists(ctx, him) || this.approachLeapExists(ctx, him)) && this.spotOk(ctx, this.pos) && !this.huntQuietAt(this.pos)) {
               this.perchWait = false;
               this.perchReturn = true;
               this.returnPlain = true;
@@ -3267,7 +3273,11 @@ export class PhantomActor implements EnemyActor, Hunter {
         if (this.hunter && HUNT_AIM.publish && this.leapTo) this.huntAimView = { pos: this.leapStopped ? { ...this.pos } : { ...this.leapTo }, yaw: this.yaw, t: ctx.time };
         if (this.seqT >= PHANTOM.leapTime - 1e-9) {
           // the announced strike time is kept; only an unsafe spot (a hazard under it) cancels the strike
-          if (this.landBlocked) {
+          if (this.hunter && this.hc?.heIsInQuiet() && this.huntQuietAt(this.pos)) {
+            // (QUIET PLACES: his body stopped the leap in there on this very step: no cut)
+            this.landBlocked = false;
+            ctx.events.emit('teleportCancelled', { actorId: this.id, pos: { ...this.pos }, reason: 'landing-blocked' });
+          } else if (this.landBlocked) {
             // (its landing was taken after launch: no strike from that pose — the warning is settled as cancelled)
             this.landBlocked = false;
             ctx.events.emit('teleportCancelled', { actorId: this.id, pos: { ...this.pos }, reason: 'landing-blocked' });
@@ -4128,11 +4138,44 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (!this.hunter || !this.hc) return true;
     return ctx.time >= this.huntWakeT + HUNT.noStrike - 1e-9 && this.hc.tellGapOk(this, ctx.time) && !this.hc.punishHeld(this, ctx.time);
   }
-  /** Would a leap from `from` at `target` land inside a glade? (its own final landing) */
+  /** Would a leap from `from` at `target` land inside a glade, or in a quiet place? (its own final landing) */
   private huntLandsInGlade(ctx: SimContext, from: Vec3, target: Vec3): boolean {
-    if (!this.hunter || !this.hc || !(this.hc.hunt.glades ?? []).length || this.hc.truceBroken(ctx.time) || ((this.seq === 'tell' || this.seq === 'leap') && this.huntTellBroken)) return false;
+    if (!this.hunter || !this.hc) return false;
+    const glades = !(!(this.hc.hunt.glades ?? []).length || this.hc.truceBroken(ctx.time) || ((this.seq === 'tell' || this.seq === 'leap') && this.huntTellBroken));
+    if (!glades && !this.hc.quiet) return false;
     const to = this.finalLanding(ctx, from, target, [this], from);
-    return this.hc.ground.glade(to.x, to.z) !== null;
+    return (glades && this.hc.ground.glade(to.x, to.z) !== null) || this.huntQuietAt(to);
+  }
+  /** (QUIET PLACES) is `q` inside one of its hunt's? */
+  private huntQuietAt(q: Vec3): boolean {
+    const quiet = this.hunter && this.hc ? this.hc.quiet : null;
+    return !!quiet && inQuiet(quiet, q.x, q.z);
+  }
+  huntStandsAt(): Vec3 | null {
+    if (this.dead || this.seq === 'gone') return null;
+    return this.seq === 'limbo' ? (this.seqFrom ?? this.pos) : this.pos; // (limbo: it looks for a place round there)
+  }
+  huntQuietStrike(ctx: SimContext): void {
+    const p = ctx.player, target = this.lastKnown;
+    const to = this.seq === 'leap' ? (this.leapStopped ? this.pos : this.leapTo) : target && !this.returnPlain ? this.finalLanding(ctx, this.pos, this.leapTargetFor(ctx, target), p ? [this, p] : [this], this.seqFrom ?? this.pos) : this.pos;
+    if (to && this.huntQuietAt(to)) this.cancelSequence(ctx, 'blocked');
+  }
+  huntLeave(ctx: SimContext, struck: boolean): void {
+    this.hRole = 'shadow';
+    if (this.huntShadow) return; // (on its way, or gone)
+    if (this.seq === 'vanish' || this.seq === 'gone') return this.huntFallBack(ctx, null);
+    if (struck && this.huntTelling() && this.huntEnd === null) this.huntEnd = 'his'; // (his hit ends that strike: an owed one is settled)
+    if (this.seq !== 'none') this.cancelSequence(ctx, 'blocked');
+    this.react = 'none';
+    this.reactT = 0;
+    this.flourish = 0;
+    this.vel = { x: 0, y: 0, z: 0 };
+    const bodiless = this.seq === 'limbo'; // (nothing there to fade)
+    this.huntPhaseOut(ctx);
+    if (bodiless) {
+      this.seq = 'gone';
+      this.presence = 0;
+    }
   }
   /** THE HUNT's ARRIVALS: (1) at or above the lead speed, THE LED MARK — the appear point AT his predicted cut point
    *  (his position + his XZ velocity × `lead` s, the scheduled time from this search to its cut, at most HUNT.leadCap), or
@@ -4220,13 +4263,13 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   /** The led mark (see huntSearch): the predicted cut point, else the nearest valid point on its rings (8 bearings each,
-   *  from his travel's bearing); null below the lead speed, beyond the bounds, in a glade, or with no valid point. */
+   *  from his travel's bearing); null below the lead speed, beyond the bounds, in a glade or a quiet place, or with no valid point. */
   private huntLeadMark(ctx: SimContext, p: Actor, lead: number): AppearSearch | null {
     const sp = Math.hypot(p.vel.x, p.vel.z);
     if (sp < PHANTOM_AI.leadMinSpeed - 1e-9 || !this.hc) return null;
     const L = Math.min(HUNT.leadCap, sp * lead);
     const cx = p.pos.x + (p.vel.x / sp) * L, cz = p.pos.z + (p.vel.z / sp) * L;
-    if (!this.hc.ground.inside(cx, cz) || (this.hc.ground.glade(cx, cz) && !this.hc.truceBroken(ctx.time))) return null;
+    if (!this.hc.ground.inside(cx, cz) || (this.hc.ground.glade(cx, cz) && !this.hc.truceBroken(ctx.time)) || this.huntQuietAt({ x: cx, y: 0, z: cz })) return null;
     const g = ctx.physics.groundHeight(cx, cz, p.pos.y + 2);
     if (!Number.isFinite(g.y)) return null;
     const C = { x: cx, y: g.y, z: cz };
