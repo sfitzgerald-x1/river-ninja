@@ -22,6 +22,7 @@ import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { POND_CROSSING_ON } from './journey/pondCrossing';
 import { PALACE_GROUND_ON } from './relief';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
@@ -65,6 +66,7 @@ const stages = PALACE_STAGES as Record<string, boolean>;
 function set(stretch: boolean, palace: boolean): void {
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
+  POND_CROSSING_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
   for (const k of Object.keys(stages)) stages[k] = palace;
 }
 
