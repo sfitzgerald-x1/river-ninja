@@ -94,6 +94,23 @@ describe('the gatekeepers', () => {
       }
     } finally { vi.unstubAllGlobals(); }
   });
+  it('a court with a name: said on every screen, clear of the buttons, in letters no smaller than the same line has without it (on the row under his health)', () => {
+    const el = (left: number, top: number, q = 48) => ({ getBoundingClientRect: () => ({ left, top, width: q, height: q, right: left + q, bottom: top + q }) }), named = (left: number, name: string) => keepers({ total: 12, fallen: 12 - left, living: [], says: { kind: 'all', left, court: name } });
+    const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
+    try {
+      for (const [w, h, buttons, menu] of screens) for (const [left, name] of [[2, 'the garden'], [12, 'the drill yard']] as const) {
+        vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? menu : buttons ?? []), createElement: () => ({ getContext: () => null }) });
+        const o = (buttons ? { touchControls: true } : {}) as Partial<HudView>, at = `${w}x${h}, ${name}`, plain = rig().show(court(left), view(), 0.3, o, w, h).rows, rows = rig().show(named(left, name), view(), 0.3, o, w, h).rows;
+        expect(rows.map(q => q.t).join(' '), at).toBe(`Defeat all enemies to open the gate: ${left} left in ${name}`); expect(rows.length, at).toBeLessThanOrEqual(3);
+        if (w > 1000) { expect(rows, at).toHaveLength(1); expect(rows[0].y, at).toBeLessThan(70); expect(rows[0].size, at).toBeGreaterThan(0.83 * plain[0].size); } else if (h > w) expect(rows.length, at).toBeGreaterThan(1);
+        if (rows[0].y > 60) for (const q of rows) expect(q.size, at).toBeGreaterThanOrEqual(plain[0].size - 0.01);
+        for (const q of rows) {
+          const x0 = q.x - 38 * q.size / 23, up = q.y - q.size, down = q.y + 0.4 * q.size; expect(x0, at).toBeGreaterThanOrEqual(0); expect(q.end, at).toBeLessThanOrEqual(w); expect(q.size, at).toBeGreaterThan(12);
+          for (const b of [...menu, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button at ${c.left},${c.top}`).toBe(false); }
+        }
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('a power won right before a shut gate (Sol): the line stands clear of its card on every screen, and is back in its place as the card goes', () => {
     const el = (left: number, top: number, s = 48) => ({ getBoundingClientRect: () => ({ left, top, width: s, height: s, right: left + s, bottom: top + s }) }); let shared = 0;
     const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
