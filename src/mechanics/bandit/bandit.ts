@@ -160,8 +160,9 @@ export const BANDIT_AI = {
   letGoAfter: 1, // s without a break, too far from his post and the player too far from him: he goes home
   letGoHit: 4, // s after a hit from the player in which he does not
   cutOffNear: 8, // m round the place where he found no way home: cut off still
-  // STARS (shared/starGuard.ts): have the ORDINARY bandits taken the rule? Not yet (the user tries it first); the lieutenant has
-  starRule: false as boolean,
+  // STARS (shared/starGuard.ts): the ORDINARY bandits have taken the rule (the user has tried it: "Feels right, carry on"); the lieutenant has it anyway
+  starRule: true as boolean,
+  starRuleKingsMen: true as boolean, // …a Bandit King's men too? false = in his fort they take stars as they did when the user approved his fight
   // …and his ways of evading one
   duckTime: 0.35, // s, thrown from afar: he ducks and comes on
   slipTime: 0.3, // s, thrown from near by: he slips it where he stands…
@@ -533,7 +534,10 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The player's last hit keeps him after the player until then. */
   private letGoKept = -Infinity;
   /** STRUCK BY A STAR, HE MOVES (shared/starGuard.ts): undefined for a kind that has not taken the rule. */
-  readonly starGuard: StarGuard | undefined = BANDIT_AI.starRule || this.starClass() !== 'bandit' ? makeStarGuard(this.starClass()) : undefined;
+  get starGuard(): StarGuard | undefined {
+    return !BANDIT_AI.starRuleKingsMen && this.kingsMan() ? undefined : this.ownStarGuard;
+  }
+  private readonly ownStarGuard: StarGuard | undefined = BANDIT_AI.starRule || this.starClass() !== 'bandit' ? makeStarGuard(this.starClass()) : undefined;
   /** The flinch he is in came from a star of the player's: he evades the next one out of it. */
   private starFlinch = false;
   /** Is it a star of the player's that has woken him from his ambush? */
@@ -785,7 +789,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const fromPlayer = !!p && p.id === hit.attackerId;
     // UNSEEN THROW: past the cap it is turned (no damage, no flinch, no push), but he still learns the place and goes for it. From
     // within his alerted sight nothing is capped: a volley into his back is stealth, and he turns and sees who threw it
-    const capped = BANDIT_AI.unseenCap && this.bordered() && fromPlayer && !playerDead && !this.seen && hit.damage > 0 && this.thrownFromAfar(hit);
+    const capped = BANDIT_AI.unseenCap && this.placesThrows() && fromPlayer && !playerDead && !this.seen && hit.damage > 0 && this.thrownFromAfar(hit);
     const counts = capped ? this.unseenThrow.allows(hit.damage) : hit.damage;
     if (capped && counts <= 0) {
       if (this.goingHome) return TURNED; // (LETS GO: it sparks off him and he walks on)
@@ -3090,17 +3094,18 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (LEADER_OF_SQUAD.get(this.squad!)?.alive()) this.health.reset();
   }
 
-  /** WADING (pace), THE CAP ON FAR THROWS and WHAT A THROW TELLS (receiveHit, learnFromHit, strikesThere) are for now only for one who has a border
-   *  (`letGo`): every other bandit, and lieutenant, is as before them (the captain: the far throws come to all with the star rule, the wading with the
-   *  fort's moat). Never for a Bandit King's man, whether his King pursues or not, BY NAME AND FOR NOW, like his archers' short bows: the user has
-   *  approved his fight as it is. Lifted with the fort's own change, when his fights are counted again. */
+  /** WADING (pace) is for now only for one who has a border (`letGo`): every other bandit, and lieutenant, is as before it (the captain: it comes to all
+   *  with the fort's moat). Never for a Bandit King's man, whether his King pursues or not, BY NAME AND FOR NOW: the user has approved his fight as it is. */
   private bordered(): boolean {
-    return this.letGo !== null && !(this.squad && KING_OF_SQUAD.has(this.squad));
+    return this.letGo !== null && !this.kingsMan();
   }
-  /** WHAT A THROW TELLS is also for everyone under the STAR RULE, border or not: one who took the place he was struck at for the thrower's would swing
-   *  there at nothing, and, busy with that, take every star that follows. */
+  /** THE CAP ON FAR THROWS and WHAT A THROW TELLS (receiveHit, learnFromHit, strikesThere): for everyone under the STAR RULE, and for one with a border.
+   *  (One who took the place he was struck at for the thrower's would swing there at nothing, and, busy with that, take every star that follows.) */
   private placesThrows(): boolean {
     return this.bordered() || underStarRule(this) !== null;
+  }
+  private kingsMan(): boolean {
+    return !!this.squad && KING_OF_SQUAD.has(this.squad);
   }
   /** Its group's King, while he is engaged in the open camp (null otherwise, and for a bandit of no King). */
   private pursuingKing(): SquadKing | null {
