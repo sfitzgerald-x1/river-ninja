@@ -193,6 +193,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
+  level.spawns.enemies = level.spawns.enemies.filter((e) => e.groupId !== 202); // (play-only preview: hamlet 202 already beaten)
   return level;
 }
 
