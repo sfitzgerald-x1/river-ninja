@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildAscent } from '../../world/ascent/build';
 import { buildJourney } from '../../world/ascent/journey';
-import { BanditActor } from '../bandit/bandit';
+import { BanditActor, LieutenantActor } from '../bandit';
 import { BerserkerActor } from '../berserker';
 import { NinjaActor } from '../enemies';
 import { HeavyActor } from '../heavy/heavy';
@@ -13,7 +13,7 @@ import { createCombatKit } from '../combat';
 import { ArcherActor } from './archer';
 import { arena, at, bladeSpawn, factory, ROSTER } from './testkit';
 
-const CTOR: Record<keyof typeof ROSTER, abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor, berserker: BerserkerActor };
+const CTOR: Record<keyof typeof ROSTER, abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor, berserker: BerserkerActor, lieutenant: LieutenantActor };
 
 describe("the testkit's roster is the game's", () => {
   for (const [name, L] of [

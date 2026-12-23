@@ -39,7 +39,7 @@ import { isAmbushHit } from '../../heavy/ambush';
 import { fireLeavesPath } from '../../shared/firepath';
 import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, safePointNear, type Blinker } from '../../ronin/blink';
 import { wardClearOf } from '../../phantom';
-import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, DELIBERATE_EVADES } from '../../shared/damage';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo, DELIBERATE_EVADES } from '../../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
@@ -56,7 +56,7 @@ import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
 type SwingSeen = GameEvents['swipe'] & Partial<SwipeEventExtra> & { kind?: string };
 import { BoundsMemo } from '../shared/boundsmemo';
-import { closePending, inDoorway } from '../shared/doorline';
+import { closePending, gateSolid, inDoorway } from '../shared/doorline';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../shared/runledger';
 
 /** SHOGUN-PRESENCE: ONE number scales everything that is HIM — body (collision, separation, bounds, every body-box check:
@@ -324,6 +324,12 @@ export const MASTER_AI = {
   cornerBlock: 0.2,
   minHitSpacing: 0.25, // s: no two damaging hits on the player closer than this (any source)
   shadowStrikeWindow: 0.35, // s after the player stops being phased during which a hit is "the shadow strike"
+  /** HURT ONLY IN HIS HALL (the Lead's rule): while his fort's gate is not yet solid, nothing the player does from OUTSIDE
+   *  the door line takes health or poise from him — the hit is turned, and still engages him. (From the doorway he could
+   *  be worn down by 250 of his 374 before the doors shut.) `cue`: what a turned hit looks like — 'sparks' as in his
+   *  roar, 'guard' as on the heavy samurai's guard (the swing bounces); the numbers are the same. */
+  hallOnly: { on: true as boolean, cue: 'sparks' as 'sparks' | 'guard' },
+  hallThrowMemory: 5, // s a throw's origin is remembered (longer than anything the player throws can fly)
 } as const;
 /** (reviews of 72c708c and 24cee69) a dash-in hands over to the chain only from within this of the player — his first cut's
  *  reach (CHAIN_RANGE, 2.6 m) plus its longest stride (CUT_STEP_MAX, 1.6 m): 4.2 m, where cut 1 still lands — unless it
@@ -653,6 +659,9 @@ export class ShogunMaster implements BossActor {
   private vaultFrom: Vec3 | null = null; // (vault) where his last steering vault took off
   private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
+  /** (hallOnly) the player's throws in flight, by projectile id: was he inside when he let go, and when that was. HIS throws outlive
+   *  this encounter (a leash-out cuts only the Shogun's own bolts), so a reset keeps them; each is forgotten once it hits, or by age. */
+  private throwsFrom = new Map<number, { inside: boolean; at: number }>();
   private unreachableT = 0;
   private unreachable = false;
   /** (job 3.7b, plan §11.13) after his UNREACHABLE reset the same player cannot re-engage him by sight or a thrown hit;
@@ -1016,6 +1025,46 @@ export class ShogunMaster implements BossActor {
     return this.state === 'stagger' || this.state === 'stun' || this.state === 'roar' || this.state === 'recover' || this.exposed();
   }
 
+  /** (hallOnly) Is this body inside his hall? THE GATE'S OWN TEST, copied from `GateController.playerInside`
+   *  (src/core/gates.ts): the body's centre in the XZ footprint of `sealInside ?? courtyard`, edges included. One meaning
+   *  of "inside": whoever the doors would shut in can always hurt him. */
+  private insideHall(fort: Fort, body: Actor): boolean {
+    const b = body.bounds();
+    const x = (b.min.x + b.max.x) / 2;
+    const z = (b.min.z + b.max.z) / 2;
+    const c = fort.sealInside ?? fort.courtyard;
+    return x >= c.min.x && x <= c.max.x && z >= c.min.z && z <= c.max.z;
+  }
+  /** (hallOnly) the player lets go of a shuriken or a Fire bolt: where he stands NOW is what its hit is judged by */
+  private noteThrow(ctx: SimContext, e: GameEvents['throw']): void {
+    if (!this.fort?.gate) return;
+    const by = ctx.actors.find((a) => a.id === e.ownerId);
+    if (by?.faction === 'player') this.throwsFrom.set(e.projectileId, { inside: this.insideHall(this.fort, by), at: this.clock });
+  }
+  /**
+   * (hallOnly) Does this hit come from outside his hall while its doors are open? A thrown hit (a shuriken, a Fire bolt,
+   * its burst: `sourceId` = the throw's `projectileId`) is judged where the player LET GO, every other hit where he
+   * stands as it lands. A BURN TICK is judged where he stands too: neither the tick nor its `fireZone` event names the
+   * throw that lit the patch, so there is no clean link (and the player's Fire lights no ground today). So is a throw
+   * he has no record of (made before he listened, or before a reset).
+   */
+  private fromOutside(hit: HitInfo, ctx: SimContext): boolean {
+    const id = (hit as MechanicsHitInfo).sourceId;
+    const thrown = id !== undefined ? this.throwsFrom.get(id) : undefined;
+    if (id !== undefined) this.throwsFrom.delete(id); // (a throw hits him once)
+    const fort = this.fort;
+    if (!MASTER_AI.hallOnly.on || !fort?.gate || this.gateClosed || gateSolid(ctx, fort)) return false;
+    const by = ctx.actors.find((a) => a.id === hit.attackerId);
+    if (by?.faction !== 'player') return false;
+    return !(thrown ? thrown.inside : this.insideHall(fort, by));
+  }
+  /** A hit on him, landed or turned, starts the fight. */
+  private engageByHit(hit: HitInfo, ctx: SimContext): void {
+    if (this.engaged) return;
+    this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
+    this.engage(ctx);
+  }
+
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.claimId(ctx)) return NO_HIT;
     if (!this.alive()) return NO_HIT;
@@ -1029,6 +1078,12 @@ export class ShogunMaster implements BossActor {
       // ends the latch
       if (isThrownHit(hit) || (hit.kind === 'fire' && poiseOf(hit) === 0)) return { applied: false, damage: 0, killed: false };
       this.latched = false;
+    }
+    // (hallOnly) after the refusals above, which stay as they are (a melee hit still ends the latch, as a landed one
+    // does), and before the ambush is judged: a turned hit does not spend it
+    if (this.fromOutside(hit, ctx)) {
+      this.engageByHit(hit, ctx);
+      return { applied: false, damage: 0, killed: false, ...(MASTER_AI.hallOnly.cue === 'guard' ? { deflected: true as const } : null) };
     }
     const levitating = this.state === 'levitate' || this.state === 'cast';
     const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
@@ -1050,10 +1105,7 @@ export class ShogunMaster implements BossActor {
     const amount = this.breaking && this.state === 'stagger' ? Math.min(raw * mul, Math.max(0, MASTER_AI.stages.kneelCapFrac * this.health.max - this.kneelDealt)) : raw * mul;
     const r = this.health.damage(amount);
     if (this.breaking) this.kneelDealt += r.damage;
-    if (!this.engaged) {
-      this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
-      this.engage(ctx);
-    }
+    this.engageByHit(hit, ctx);
     // (job 3.7b) thrown Fire never displaces a boss: poise only, zero impulse
     if (r.killed && this.stage === 1) {
       // (the stages) stage 1's pool is empty: THE ARMOUR BREAK (nothing carries over; the fight goes on)
@@ -1291,6 +1343,7 @@ export class ShogunMaster implements BossActor {
       // (style / kind) and the riposte flag — what the reactive step reads (handled on his own update)
       this.unlisten.push(ctx.events.on('swipe', (e) => e.ownerId === ctx.player?.id && (this.swingSeen = e as SwingSeen)));
       this.unlisten.push(ctx.events.on('throw', (e) => e.kind === 'fireBolt' && e.ownerId !== this.id && this.boltNotices.push({ pos: { ...e.pos }, vel: { ...e.vel } })));
+      this.unlisten.push(ctx.events.on('throw', (e) => this.noteThrow(ctx, e)));
       // (announced tells) the player's death settles his pending line and discs ON ITS TICK, not on his next update
       this.unlisten.push(
         ctx.events.on('playerDied', () => {
@@ -1346,6 +1399,7 @@ export class ShogunMaster implements BossActor {
       this.cancelAttack(ctx);
       this.setState('idle');
     }
+    for (const [id, th] of this.throwsFrom) if (this.clock - th.at > MASTER_AI.hallThrowMemory) this.throwsFrom.delete(id);
     // bolt notices of this step (or the player's update just before it), with the current context
     if (this.boltNotices.length) {
       const ns = this.boltNotices;
