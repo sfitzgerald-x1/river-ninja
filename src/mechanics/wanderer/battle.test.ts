@@ -182,20 +182,23 @@ describe('the ronin and the shared turn', () => {
     ['killed in his strike', 'strike', (f) => void f.hit(f.r[0], 'heavy', { damage: 999, heavy: true })],
     ['the player turns berserk', 'tell', berserk],
     ['taken out of the game', 'tell', (f) => f.r[0].retire(f.w.ctx())],
-    ['taken back, because the player looked away as it began', 'tell', (f) => void (f.look = () => P(f.r[0].pos.x * -9, f.r[0].pos.z * -9))],
+    ['taken back, because a solid blocked the line of his draw', 'tell', (f) => {
+      const x = (f.r[0].pos.x + f.he.x) / 2, z = (f.r[0].pos.z + f.he.z) / 2;
+      f.w.sim.physics.setDynamicSolids([solid(box3(x - 0.3, 0, z - 0.3, x + 0.3, 6, z + 0.3))]);
+    }],
   ];
   it.each(ways)("%s: his turn is over, and the red's warning begins after the gap", (name, when, act) => {
     // (fails without settleTurn: the turn stands until `latest`, and `overran` counts it. Not so 'taken out of the game': there Squad.leave gives
     // the turn back)
+    const back = name.startsWith('taken back');
     const f = build([sp(7801, 0, 6, 'wanderer'), sp(7802, 4, 9, 'blade')], {}), r = f.r[0], red = 7802;
     f.w.alertAll();
-    const there = () => (when === 'tell' ? ['drawTell', 'cutTell'] : ['lunge', 'cut']).includes(r.debug().action);
+    const there = () => (back ? ['drawTell'] : when === 'tell' ? ['drawTell', 'cutTell'] : ['lunge', 'cut']).includes(r.debug().action);
     expect(f.run(25, there), 'he attacks').toBe(true);
     expect(f.turn().current()).toBe(r.id);
     act(f);
-    const back = name.startsWith('taken back');
-    // (a warning taken back: at once in the cut, else after the longest hold; everything else within his next step)
-    expect(f.run(back ? W.draw.tell + W.view.hold + 0.1 : 1 / 60, () => f.turn().current() !== r.id), 'the turn is over').toBe(true);
+    // (a blocked line: as it is fixed; everything else within his next step)
+    expect(f.run(back ? W.draw.tell : 1 / 60, () => f.turn().current() !== r.id), 'the turn is over').toBe(true);
     if (back) expect(f.w.events('swipe', (p) => p.ownerId === r.id).length, 'he never struck').toBe(0);
     const ended = f.w.sim.time - FIXED_DT;
     expect(f.run(8, () => (f.tells(red).at(-1) ?? -1) > ended), 'the red goes on').toBe(true);

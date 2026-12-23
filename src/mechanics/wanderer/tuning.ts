@@ -30,43 +30,64 @@ export const WANDERER = {
   // range: the blade tip as Characters measured it (1.522 m ahead at 0.28 of the swing); in the lunge it reaches 1.49 m to
   // his right, past the hurt lane's 1.30 m, so nothing is hurt beyond the steel
   cut: { tell: 0.5, active: 0.1, recover: 0.7, recoverHit: 0.3, start: 2.4, stand: 1.4, stepIn: 0.8, stepSpeed: 4, range: 1.52, arcDeg: 120, damage: 1, knockback: 7 },
-  /** THE WHOLE WARNING MUST HAVE BEEN SEEN (the mechanics lead's ruling, 2026-12-22): s of the draw's and of the cut's tell he must
-   *  have been in the player's view, added up; short of it he holds the tell up to `hold` s longer, then takes the attack back. */
+  /** THE SIGN OF EVERY ATTACK, on each step from its beginning until the blade has passed the player: he himself can be read, or the arrow stands at
+   *  the picture's edge, or the mark at his place. Nothing is held or taken back because of the view. */
   view: {
-    draw: 0.75,
-    cut: 0.45,
-    hold: 0.4,
-    // covered as the launch is due (a trunk crosses the camera): it holds him back only if it lasted longer than `brief` s and his FIGURE was in
-    // the picture for less than `figure` of the warning before it
-    brief: 2 / 60,
-    figure: 0.95,
-    // hidden from the player at `row` launches one after the other: from then on the end of a warning may be hidden, if all before it was seen or
-    // marked at the edge (and that for `draw` or `cut` s, as ever)
-    row: 2,
-    // once the warning has been in view for its whole first `start` s, time he is out of the picture counts too: the HUD's arrow is up
-    start: 0.15,
-    // that arrow is certain only while at most this many OTHER enemies can have one: the HUD paints four at most (MAX_MARKS,
+    // covered in the picture straight after he himself could be read: so many s without the mark (a trunk that crosses the camera)
+    blink: 0.1,
+    // the arrow at the edge is certain only while at most this many OTHER enemies can have one: the HUD paints four at most (MAX_MARKS,
     // render/vfx/offscreen.ts; its eight slots are then never full either)
     marks: 3,
     // LOOKING AWAY IS NO SHELTER (the lead's cure): s the player has not had him wholly in view before he may begin the draw (never the
-    // cut) outside the picture, warned of by that arrow alone. Without it one who backs away at a walk with the camera turned is never
+    // cut) all the same, warned of by that arrow, or by the mark at his place if he is hidden inside the picture. Without it one who backs away at a walk with the camera turned is never
     // touched (20 fights of 90 s); with it he dies 20 of 20 at 0.5, 1, 1.5 and 2 s: the longest, so that a glance away costs nothing
     unseen: 2,
-    // THE WARNING IS HIS SWORD: the points of it that must be seen, m [ahead, to his right, up] from his feet by his yaw, `t` s into the
-    // tell; between two times straight from one to the other. Measured on Characters' rig (wandererBlade, after IK, 2026-12-22):
-    // a changed pose needs new numbers. The draw: hilt, middle and end of the scabbard, along which the light runs and where it
-    // flashes. The cut has no light, its sign is the wind-up itself: his figure and the hilt in his fists. (Not the tip: it
-    // swings 1.1 m out to his left, beyond the edge of an upright phone at close quarters, where he could then never cut.)
-    cue: {
-      draw: [
-        { t: 0.1, at: [[0.17, -0.12, 0.95], [-0.19, -0.39, 0.9], [-0.55, -0.66, 0.85]] },
-        { t: 0.5, at: [[0.36, -0.31, 0.52], [-0.02, -0.64, 0.75], [-0.4, -0.97, 0.99]] },
-      ],
-      cut: [
-        { t: 0.05, at: [[0.36, 0.44, 0.9]] },
-        { t: 0.15, at: [[0.46, 0.08, 0.97]] },
-        { t: 0.3, at: [[0.37, -0.32, 1.1]] },
-      ],
+    // WHERE HE CAN BE READ in a tell: points of him, m [ahead, to his right, up] from his feet by his yaw, `t` s into it; between two times
+    // straight from one to the other. `body`: the crown of the hat and the chest (he crouches: in the draw his chest is at 0.75 m, planted
+    // at 0.39). `sword`: the draw's hilt, middle and end of the scabbard, along which the light runs and where it flashes; the cut has no
+    // light, its sign is the wind-up itself, so the hilt in his fists alone. (Not the tip: it swings 1.1 m out to his left.) Measured on
+    // Characters' rig after IK (sword 2026-12-22, body 2026-12-23 @ 682eb8a5): a changed pose needs new numbers. `planted`: BRACED, his guard
+    // up behind it; its sword by his two fists.
+    pose: {
+      open: {
+        draw: {
+          body: [
+            { t: 0.1, at: [[0.08, 0.06, 1.79], [-0.04, 0.01, 1.12]] },
+            { t: 0.3, at: [[0.38, 0, 1.58], [0.11, -0.04, 0.96]] },
+            { t: 0.5, at: [[0.59, -0.13, 1.31], [0.22, -0.14, 0.75]] },
+          ],
+          sword: [
+            { t: 0.1, at: [[0.17, -0.12, 0.95], [-0.19, -0.39, 0.9], [-0.55, -0.66, 0.85]] },
+            { t: 0.5, at: [[0.36, -0.31, 0.52], [-0.02, -0.64, 0.75], [-0.4, -0.97, 0.99]] },
+          ],
+        },
+        cut: {
+          body: [{ t: 0.05, at: [[0.08, 0.06, 1.79], [-0.04, 0.01, 1.12]] }, { t: 0.3, at: [[0.13, 0.05, 1.76], [-0.02, 0.02, 1.09]] }],
+          sword: [
+            { t: 0.05, at: [[0.36, 0.44, 0.9]] },
+            { t: 0.15, at: [[0.46, 0.08, 0.97]] },
+            { t: 0.3, at: [[0.37, -0.32, 1.1]] },
+          ],
+        },
+      },
+      planted: {
+        draw: {
+          body: [
+            { t: 0.1, at: [[0.26, 0.06, 1.55], [0.03, 0, 0.92]] },
+            { t: 0.3, at: [[0.52, -0.05, 1.23], [0.16, -0.08, 0.67]] },
+            { t: 0.5, at: [[0.69, -0.17, 0.87], [0.24, -0.17, 0.39]] },
+          ],
+          sword: [
+            { t: 0.1, at: [[0.37, -0.11, 0.8], [0.32, -0.22, 0.76]] },
+            { t: 0.3, at: [[0.42, -0.23, 0.48], [0.36, -0.34, 0.44]] },
+            { t: 0.5, at: [[0.46, -0.25, 0.13], [0.4, -0.36, 0.09]] },
+          ],
+        },
+        cut: {
+          body: [{ t: 0.05, at: [[0.25, 0.06, 1.56], [0.03, 0.01, 0.93]] }, { t: 0.3, at: [[0.21, 0.05, 1.64], [0.02, 0.02, 0.99]] }],
+          sword: [{ t: 0.05, at: [[0.49, 0.05, 0.87]] }, { t: 0.15, at: [[0.45, -0.05, 0.92]] }, { t: 0.3, at: [[0.38, -0.16, 1]] }],
+        },
+      },
     },
   },
   /** AN EXCHANGE ENDS WITH A LEAP BACK, guard up, to his draw's distance: when an opening has run its time or he has taken
