@@ -329,9 +329,7 @@ export const ARCHER_AI = {
   fortFight: { maxRange: 30, sight: 34 },
   /** THE 60 m BOW, BY NAME (the lead's ruling 7336d487): empty on today's map until each post gets its marks and cover;
    *  every other non-shortBows archer keeps the 40 m bow and 44 m alert sight (`ordinaryBow`). */
-  ordinaryBow: { maxRange: 40, sight: 44 },
-  /** Arrow flight lifetime for longBow posts (s); 60 m takes ~1.83 s. Ordinary archers keep ARCHER.arrowLife (1.6 s). */
-  longBowLife: 2.2,
+
   longBow: new Set<number>(),
   /** THE OUTPOST's ALARM (outpostAlarm): a living, alert member of her OWN group in clear line within this (m, and never past her own bow)
    *  for `outpostCallDelay` s alerts her; killed or out of her line before that, he has told her nothing. */
@@ -2438,12 +2436,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   private sightNow(ctx: SimContext): number {
     if (this.shortBow(ctx) || this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.sight;
-    return this.longBow() ? ARCHER.visionRangeAlert : Math.min(ARCHER_AI.ordinaryBow.sight, ARCHER.visionRangeAlert);
+    return this.longBow() ? ARCHER.longBow.visionRangeAlert : ARCHER.visionRangeAlert;
   }
   /** How far her bow carries, wherever he stands (reachNow asks that too). */
   private bowReach(ctx: SimContext): number {
     if (this.shortBow(ctx) || this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.maxRange;
-    return this.longBow() ? ARCHER.maxRange : Math.min(ARCHER_AI.ordinaryBow.maxRange, ARCHER.maxRange);
+    return this.longBow() ? ARCHER.longBow.maxRange : ARCHER.maxRange;
   }
   /** SHORT BOWS (Fort.shortBows: the Bandit King's, until it has screens): with the 40 m bow its three posts shot across the court at whoever
    *  took another's post, and the ordinary player died in 17 of 20 fights instead of 10. Its archers are what they were before that bow, in
@@ -2456,7 +2454,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return ARCHER_AI.longBow.has(this.id);
   }
   private arrowParams(): ArrowParams {
-    return this.longBow() ? { ...ARROW, life: ARCHER_AI.longBowLife } : ARROW;
+    return this.longBow() ? { ...ARROW, life: ARCHER.longBow.arrowLife } : ARROW;
   }
 
   /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on the ground of one that still lives, without having hit her.
@@ -2928,7 +2926,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       hitKind: 'enemyArrow',
       gravity: ARCHER.arrowGravity,
       flatTime: ARCHER.arrowFlatTime,
-      life: this.longBow() ? ARCHER_AI.longBowLife : ARCHER.arrowLife,
+      life: this.longBow() ? ARCHER.longBow.arrowLife : ARCHER.arrowLife,
     });
     this.shotsFired++;
     this.sightAborts = 0;

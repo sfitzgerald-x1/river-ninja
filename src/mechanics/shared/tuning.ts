@@ -495,13 +495,13 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 export const ARCHER = {
   hp: 28, // one star and two cuts (8 + 10 + 10), or the three-cut combo (34); three stars (24) do not kill it (was 20; docs/mechanics/star-guard.md)
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
-  visionRangeAlert: 64, // once ALERT (was 34 for a bow of 30, 44 for one of 40): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
+  visionRangeAlert: 44, // m: once alert, sees beyond maxRange (shortBows forts keep 34 m; opt-in longBow posts use ARCHER.longBow.visionRangeAlert = 64 m)
   visionDownDeg: 70, // perches look down
   chaseSpeed: 6.5, // slower than the player's run (8.5): a runner catches it
   // --- positioning ---
   preferMin: 12, // shoots from inside [preferMin, preferMax]; closer → backs away, further → closes in
   preferMax: 26,
-  maxRange: 60, // never draws beyond this. USER: 40 → 60 m (the player's shuriken and lock stay at 40; some archers keep less: archer.ts reachNow). She still walks in to her band [preferMin, preferMax]
+  maxRange: 40, // m: ordinary bow (shortBows forts keep 30 m; opt-in longBow posts use ARCHER.longBow.maxRange = 60 m)
   retreatWithin: 7, // a perceived player this close → break off and reposition (back into the band, or to another perch)
   perchHeight: 2, // standing this far above the player's feet it HOLDS its perch instead of retreating…
   perchBreak: 3.5, // …until the player is on its surface within this distance
@@ -531,7 +531,9 @@ export const ARCHER = {
   arrowSpeed: 34,
   arrowFlatTime: 0.25, // then arrowGravity: ≈ 0.7 m drop at 20 m (the archer compensates)
   arrowGravity: 12,
-  arrowLife: 1.6, // s: covers 54 m cleanly; 60 m long-bow posts use ARCHER_AI.longBowLife (2.2 s)
+  arrowLife: 1.6, // s: covers 54 m cleanly (longBow posts use longBow.arrowLife = 2.2 s)
+  /** Opt-in 60 m long-bow posts (ARCHER_AI.longBow): ordinary archers keep 40 / 44 / 1.6 unchanged. */
+  longBow: { maxRange: 60, visionRangeAlert: 64, arrowLife: 2.2 },
   arrowRadius: 0.12,
   arrowDamage: 1, // pip; dodgeable (i-frames) and cut by a sword swipe like a shuriken
   // --- cornered (cannot retreat, player within jabRange) ---

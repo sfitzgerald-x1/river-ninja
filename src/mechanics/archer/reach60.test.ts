@@ -70,7 +70,7 @@ describe('1. the arrow at 60 m', () => {
     for (const r of rows) {
       expect(r.warned, `${r.d} m: the warning`).toBeCloseTo(ARCHER.drawTelegraph, 6);
       expect(r.flight, `${r.d} m: it hits him`).toBeGreaterThan(0);
-      expect(r.flight, `${r.d} m: within its life`).toBeLessThan(ARCHER_AI.longBowLife);
+      expect(r.flight, `${r.d} m: within its life`).toBeLessThan(ARCHER.longBow.arrowLife);
     }
     expect(rows[1].flight).toBeGreaterThan(1.65); // (past the old life of 1.6 s: that arrow never arrived)
     expect(rows[1].flight).toBeLessThan(1.95);
@@ -148,7 +148,7 @@ describe('4. from beyond 40 m, one at a time', () => {
       keep(w, posts, HIM);
       w.alertAll();
       const over = new Set(w.events('projectileImpact').map((e) => e.p.projectileId));
-      const flying = w.releases().filter((e) => !over.has(e.p.projectileId) && w.sim.time - e.time <= ARCHER_AI.longBowLife).map((e) => e.p.ownerId as number);
+      const flying = w.releases().filter((e) => !over.has(e.p.projectileId) && w.sim.time - e.time <= ARCHER.longBow.arrowLife).map((e) => e.p.ownerId as number);
       const busy = new Set([...w.archers.filter((a) => ['draw', 'release'].includes(a.debug().shot)).map((a) => a.id), ...flying]);
       most = Math.max(most, busy.size);
       turns = Math.max(turns, turnsInUse(w.sim.physics, w.sim.actors, w.player.id).length);
@@ -296,7 +296,7 @@ describe('6. the journey, seed 1: the meadow north of the hamlet', () => {
     let rest: { her: Vec3; him: Vec3; name: string } | null = null;
     const into = (h: Vec3) => {
       for (const c of L.checkpoints) {
-        if (!c.shrine || distXZ(c.pos, h) > ARCHER.maxRange + R) continue;
+        if (!c.shrine || distXZ(c.pos, h) > ARCHER.longBow.maxRange + R) continue;
         for (let r = R - 1; r >= 1 && !rest; r -= 2)
           for (let k = 0; k < 16 && !rest; k++) {
             const p = ground(c.pos.x + Math.sin((k * PI) / 8) * r, c.pos.z + Math.cos((k * PI) / 8) * r, c.pos.y - 2);

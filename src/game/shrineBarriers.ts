@@ -400,7 +400,7 @@ const LEAF_CLEAR = 0.6;
 const EXIT_QUIET = 24;
 const EXIT_QUIET_FAR = 36;
 /** …and this near when she is an archer: her sight once alarmed (ARCHER.visionRangeAlert). Her 16 m in `visionOf` are before that. */
-const EXIT_QUIET_BOW = ARCHER.visionRangeAlert;
+const EXIT_QUIET_BOW = ARCHER.longBow.visionRangeAlert;
 const FAR_SIGHT = 16;
 
 /** THE EXITS' RULE (Checkpoint.bossExit): each belongs to a fort whose boss is a mini-boss, one per fort; it lies inside that
