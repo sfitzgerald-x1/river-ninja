@@ -1283,13 +1283,14 @@ export class NinjaActor implements EnemyActor {
   private guardOff(): boolean {
     return this.guardBox !== null && !insideBox(this.pos, this.guardBox);
   }
-  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) a slash lands on him from the edge
-   *  or from where it stands: the slash's reach, its height limit and a clear line. His height is the ground under him. */
+  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) a slash lands on him from the edge: the blade's own reach, for the edge cuts the lunge short
+   *  (keepInBox), its height limit and a clear line. His height is the ground under him. Beyond that it holds its ground and throws back. (Counted with the lunge, it stood idle or
+   *  slashed at nothing while he threw at it from 2.4 to 3.0 m outside; the palace bench d7cf74cc, Sol on cb1796c3.) */
   private guardReaches(ctx: SimContext, at: Vec3, near: boolean): boolean {
     const box = this.guardBox;
     if (box === null || insideBox(at, box)) return true;
     const e = clampToBox(at, box);
-    if (!near || distXZ(at, e) > slashReach()) return false;
+    if (!near || distXZ(at, e) > NINJA.slashRadius) return false;
     const phys = ctx.physics;
     const him = { x: at.x, y: phys.groundHeight(at.x, at.z, at.y + 0.1).y, z: at.z };
     const lands = (f: Vec3) => Math.abs(him.y - f.y) <= NINJA_AI.meleeLevel && phys.lineOfSight({ x: f.x, y: f.y + H * 0.6, z: f.z }, { x: him.x, y: him.y + H * 0.6, z: him.z });
