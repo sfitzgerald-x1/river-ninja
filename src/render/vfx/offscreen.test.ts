@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
@@ -278,6 +278,21 @@ describe('a chop from outside the picture (Sol on #541: its sign clears as he ta
   });
 });
 
+it('on a small upright phone no mark lies under the full screen button, nor under the word on the pause button', () => {
+  // Read as they lie there: both are beside the touch layer, not in it, and "Menu" hangs out of its button's box.
+  const w = 360, h = 640, box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom, width: right - left, height: bottom - top }), there: Record<string, ReturnType<typeof box>> = { '.rn-touch-pause': box(303, 90, 351, 138), '.rn-touch-pause span': box(300, 130, 354, 150), '.rn-touch-fullscreen': box(248, 90, 296, 138) };
+  vi.stubGlobal('document', { querySelectorAll: (q: string) => q.split(',').map(k => there[k.trim()]).filter(Boolean).map(b => ({ getBoundingClientRect: () => b })) });
+  // (`draw` is what reads the buttons)
+  const paper = new Proxy({}, { get: () => () => {}, set: () => true }) as unknown as Parameters<OffscreenTells['draw']>[0]; let seen = 0;
+  try {
+    for (let deg = 0; deg < 360; deg += 3) {
+      const bus = new EventBus<GameEvents>(), tells = new OffscreenTells(); tells.attach(bus); const a = (deg * Math.PI) / 180, from = v3(20 * Math.sin(a), 0, 20 * Math.cos(a)), foe = enemy(5, from, 'shoot');
+      bus.emit('enemyTelegraph', { enemyId: 5, pos: from, kind: 'shoot', duration: 0.9 }); tells.update(0.1, [player, foe]); tells.draw(paper, w, h, 0, chase(-14, w, h), player, 1 / 60); if (!tells.shown) continue; seen++;
+      const m = tells.marks[0], r = markReach(markSize(w, h), 1); for (const [name, b] of Object.entries(there)) { const dx = m.x - Math.max(b.left, Math.min(b.right, m.x)), dy = m.y - Math.max(b.top, Math.min(b.bottom, m.y)); expect(Math.hypot(dx, dy), `${name} at ${deg}°`).toBeGreaterThanOrEqual(r - 0.5); }
+    }
+    expect(seen).toBeGreaterThan(40);
+  } finally { vi.unstubAllGlobals(); }
+});
 it('a leap already in the air is ranked by when he lands, among wind-ups from other sides', () => {
   const { bus, tells, tell } = setup(), at = [0, 0.8, 1.6, 2.4, 3.2], views: CharacterView[] = [player];
   at.forEach((a, i) => { const e = round(10 + i, a, 'slash'); views.push(e); tell(e.id, e.pos, i === 4 ? 'slam' : 'slash', [0.5, 0.6, 0.7, 0.8, 0.3][i]); });

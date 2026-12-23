@@ -803,6 +803,9 @@ export interface BarredGate {
    *  follow him and need not fall. Every id must be a counted spawn of one of `groups`. Absent = everyone in `groups`. An
    *  empty list is a level fault: the gate waits for nobody, is reported, and stays shut. */
   only?: number[];
+  /** The court's name as it reads after "in" on the HUD's line ("the garden"): short, plain English. Absent = the line names no
+   *  court. Not used with `keepers`. */
+  courtName?: string;
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
   /** A WAY IN THAT SHUTS BEHIND HIM (the user, for the walled village: "When you enter, the gate can close behind you and you
@@ -947,11 +950,11 @@ export interface Checkpoint {
   leg?: LegId;
   /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (alive, on
    *  the ground, not in a boss fight, and either inside one of its `activateZones`, or within 4 m horizontally, less than
-   *  2 m above or below it, with no barrier between them: never through a wall, a shut gate, a floor or a cliff. It looks
-   *  along several lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep
-   *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
-   *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
-   *  running and deaths counted.
+   *  2 m above or below it, with at least one continuous lane between him and the shrine clear. It looks along several
+   *  lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep anything wider
+   *  clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test. Keeping a shrine apart from the far side
+   *  of walls, gates, floors and cliffs is the job of the level check in shrineBarriers.ts, which holds every shipped level
+   *  to it), a death or a page reload resumes the run here, with the timer still running and deaths counted.
    *  THE FIRST TIME IN A RUN that he reaches a shrine it heals him to full (`heal`, source 'shrine'); never again at the same
    *  one, through deaths and reloads (`RunSave.shrines` remembers it).
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
@@ -1575,6 +1578,9 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** The lock-on target is farther than a thrown shuriken (E) can hit: the throw still flies at it and drops short.
+   *  The HUD draws the lock's mark differently (dimmer or broken). Absent/false = within reach, or no lock. */
+  lockOutOfReach?: boolean;
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
@@ -1614,24 +1620,30 @@ export interface HudView {
    *  A BARRED GATE is REACHED once he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it.
    *  Latched per gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is
    *  alive, has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar.
+   *  ALSO, for a court without keepers, reached or not and wherever he is: from the step in which one of those the gate waits for
+   *  dies and all who are left are in hiding. For 8 s, or until one of them rises, nobody is left, or, if he was outside the court
+   *  when it began, he comes over it; it carries no mark, any other line that is due goes before it, and the gate does not count as reached by it.
    *  THE LINE, by `says`: absent = its gatekeepers (`BarredGate.keepers`): "Defeat the gatekeeper" when `total` is 1, else "Defeat
    *  the gatekeepers: `fallen` of `total`"; 'all' = a court without keepers: "Defeat all enemies to open the gate: `left` left",
-   *  `left` being exactly those the gate waits for in this step; 'boss' = an undefeated mini-boss's `Fort.seal`, with `name` as it
-   *  reads after "Defeat" ("the Bandit King"): only within 8 m of the seal, in sight of it or touching it, never while a boss is
-   *  engaged, and not remembered.
+   *  with `court` (`BarredGate.courtName`) "Defeat all enemies to open the gate: `left` left in `court`", `left` being exactly
+   *  those the gate waits for in this step; 'boss' = an undefeated mini-boss's `Fort.seal`, with `name` as it reads after "Defeat"
+   *  ("the Bandit King"): only within 8 m of the seal, in sight of it or touching it, never while a boss is engaged, and not
+   *  remembered.
    *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
    *  Keepers: all who live. 'boss': none. 'all': only the last one, so that nobody has to search the court for him: at once if
-   *  he is in plain sight; one who still lies in hiding keeps his ambush until he has been the only one left for 10 s (counted
-   *  afresh once anybody else counts again); never one without a body. Also each one who holds it from OUTSIDE ITS COURT:
-   *  from the moment he is out there with the player over the court (one in hiding: after 10 s of it) until he falls or is
-   *  back in it, wherever the player goes meanwhile. While there is such a mark the line stays as well, unless another
-   *  gate's is due. `left` is never 0 while the gate is shut.
+   *  he is in plain sight; never one without a body. Also each one in plain sight who holds it from OUTSIDE ITS COURT: from the
+   *  moment he is out there with the player over the court until he falls, hides or is back in it, wherever the player goes
+   *  meanwhile. While there is such a mark the line stays as well, unless another gate's is due.
+   *  NONE ON ONE IN HIDING, wherever he is, but the last one, once the player has been over the court for 10 s without leaving it
+   *  while he was that (10 s in a row: a living enemy within 30 m of him on alert starts them again); then until he is out of hiding
+   *  or holds the gate no longer, outside the court like any other out there. In the court this mark brings the line with it, at a gate he has
+   *  not reached too. `left` is never 0 while the gate is shut.
    *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
    *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
   keepers?: {
     /** BarredGate.id; for 'boss' minus the fort's id. */
     gateId: number;
-    says?: { kind: 'all'; left: number } | { kind: 'boss'; name: string };
+    says?: { kind: 'all'; left: number; court?: string } | { kind: 'boss'; name: string };
     /** All its keepers (or members), those who fell before a reload included. */
     total: number;
     /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
@@ -1957,7 +1969,8 @@ export interface GameEvents {
     litEvent?: boolean };
   /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
    *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
-  groundTellLit: { ownerId: number; tellId: number };
+  /** `a`, `b`: a fire line's ends as it really lights, if it was clipped again on that tick (a wall that shut during its warning). Absent: as announced. */
+  groundTellLit: { ownerId: number; tellId: number; a?: Vec3; b?: Vec3 };
   /** The announced tell `tellId` of `ownerId` (`litEvent: true`) can no longer hurt. Emit exactly once after
    *  `groundTellLit`, never for a cancelled tell. Emit on the step that retires the tell, after any damage
    *  checks and damage application for it on that step, even if it hit no target. Renderers must keep
