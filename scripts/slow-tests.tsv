@@ -79,6 +79,7 @@ src/mechanics/ronin/deckstall.test.ts	75	src/core/gates.ts src/mechanics/ronin/ 
 src/mechanics/ronin/leash.test.ts	39	src/core/gates.ts src/mechanics/ronin/ronin.ts src/world/ascent/arena3.ts	pr	ronin-leash
 src/mechanics/sorcerer/fan.test.ts	265	src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-fan
 src/mechanics/sorcerer/reach.test.ts	94	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
+src/mechanics/sorcerer/schedule.test.ts	61	src/mechanics/bandit/bandit.ts src/mechanics/enemies/squad.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer
 src/mechanics/sorcerer/sorcerer.test.ts	80	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/sorcerer/stance.test.ts	140	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/wisp/geometry.test.ts	136	src/core/gates.ts src/mechanics/ronin/bots.ts src/mechanics/shared/damage.ts src/mechanics/wisp/ src/mechanics/wisp/wisp.ts	nightly
@@ -187,6 +188,7 @@ src/world/journey/gatesWood.test.ts	365	src/mechanics/player/jumpkit.ts src/worl
 src/world/journey/gorgeSolids.test.ts	26	src/world/ascent/journey.ts src/world/journey/compose.ts src/world/journey/leg3.body.ts src/world/journey/leg3.ts src/world/journey/leg4.body.ts src/world/journey/leg4.ts src/world/relief.ts	pr	slot-gorge-solids
 src/world/journey/journeySeeds.test.ts	472	src/game/runSave.ts src/world/ascent/journey.ts src/world/journey/forestLoop.ts src/world/journey/validate.ts src/world/landforms.ts src/world/terrain.ts	nightly
 src/world/journey/journeyWalk.test.ts	40	src/game/debugStart.ts src/game/resume.ts src/world/ascent/journey.ts src/world/ascent/route.ts src/world/journey/compose.ts src/world/journey/palace/shrines.ts	pr	journey-live-walk
+src/world/journey/lesson.test.ts	47	src/world/ascent/journey.ts src/world/journey/apply.ts src/world/journey/leg3.ts src/world/journey/lesson.ts src/world/relief.ts	nightly
 src/world/journey/palace/lowWall.test.ts	117	src/render/world/courtCoping.ts src/world/journey/palace/copings.ts src/world/journey/palace/kit.ts src/world/journey/palace/palace.ts src/world/realTries.testkit.ts src/world/slideTop.ts src/world/stretch.ts	nightly
 src/world/journey/validate.test.ts	36	src/world/journey/leg2.ts src/world/journey/validate.ts	pr	journey-validation
 src/world/journey/leg1Ambush.test.ts	46	src/world/journey/leg1Ambush.ts src/world/journey/validate.ts	nightly
