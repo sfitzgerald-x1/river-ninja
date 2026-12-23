@@ -210,7 +210,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 local.xz=stroke;
                 if(position.y>0. && position.y<=1.) {
                   float soil=instanceColor.b, height=instanceMatrix[1].y;
-                  local.y=straight.z>=0. ? soil+straight.z/height : mix(soil+${TRUNK_COLUMN_HEIGHT.toFixed(3)}/height,1.,-straight.z);
+                  // Lift the full-width ring from 1.5 to 2.2 m on sightline
+                  // cherries only. Leave the root flare and fork pinned.
+                  float lift=soil<0. ? .7 : 0.;
+                  if(soil<0.) soil=-1.-soil;
+                  local.y=straight.z>=0. ? soil+(straight.z+step(1.5,straight.z)*lift)/height : mix(soil+(${TRUNK_COLUMN_HEIGHT.toFixed(3)}+lift)/height,1.,-straight.z);
                 }
               }
               if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
@@ -349,6 +353,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #ifdef GORGE
           uniform vec3 gorge;
         #endif
+        #ifdef SAKURA_MAZE
+          uniform vec4 cherryWood;
+        #endif
         #ifdef TOLL
           uniform vec2 toll;
         #endif
@@ -452,6 +459,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             cutBank=max(cutBank,rim);
           #endif
           float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
+          #ifdef SAKURA_MAZE
+            // Keep the sheer toe even where it meets grass. Follow the
+            // rock paint up the folded shoulders (>45°), without turning
+            // the equally steep, unpainted hills beside them to stone.
+            bool cherryCliff=(plane.y<.258819 || (plane.y<.707107 && surfaceMix.b>.01))
+              && p.x>=-4. && p.x<=116. && p.z>=-190. && p.z<=-74.;
+            if(cherryCliff) cliff=1.;
+          #endif
           #ifdef MOAT_BANKS
             // The hill eases to 40 degrees below its 4.35 m ledge. Include
             // that last slope and the rounded fort corners in the wet wash;
@@ -509,6 +524,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           col+=max(-.052,-stain*.37);
           float marks=fine.b*(.68+edge*.53)+max(.0,.5-f.g)*.98;
           col=mix(col,vec3(.035,.045,.045),min(.92,marks));
+          #ifdef SAKURA_MAZE
+            // The old long red strokes are maple litter. In the cherry wood
+            // use short pink dabs; reserve the path centre for the clay wash.
+            bool cherries=all(greaterThanEqual(p.xz,cherryWood.xy)) && all(lessThanEqual(p.xz,cherryWood.zw));
+            if(cherries) {
+              vec3 blush=mix(vec3(.78,.24,.31),vec3(1.,.68,.64),fine.g);
+              float fleck=smoothstep(.54,.78,fine.g+.46*grain)*smoothstep(.23,.46,f.r);
+              col=mix(col,blush,.34*petals*fleck*(1.-slope));
+            } else
+          #endif
           col=mix(col,vec3(.83,.21,.18),petals*smoothstep(.42,.68,fine.b));
           // Keep the route pale. In the hollows the moss pools in broad,
           // torn islands, breaking into ochre scree at the base of a slope.
@@ -1092,6 +1117,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float width=min(.21,fwidth(strata));
               float recess=smoothstep(.0,.078+width,min(fault,split));
               float rim=smoothstep(.84,.98,fault)*smoothstep(.12,.78,parting+.27*grain);
+              #ifdef SAKURA_MAZE
+                if(cherryCliff) rim*=1.-.67*smoothstep(.055,.125,gl_FragCoord.w);
+              #endif
               paperInk*=1.+cliff*(recess*(.53+.61*split+.54*fault)-.84);
               paperInk+=cliff*rim*vec3(.25,.176,.093)*(1.-4.*width);
               // Celadon gathers in wet faults; the exposed cheek takes the
@@ -1099,6 +1127,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float fern=smoothstep(.49,.76,vein.g+.24*grain+.25*damp-.14*fault);
               vec3 moss=vec3(.125,.174,.061)*(.29+.53*level+.54*grain+.42*ledge);
               paperInk=mix(paperInk*mix(vec3(1.),vec3(1.24,1.08,.91),cliff),moss,cliff*fern*recess*.78);
+              #ifdef SAKURA_MAZE
+                // Let the blossom take the light. Hold back the ochre on
+                // exposed facets without filling the recessed seams.
+                if(cherryCliff) {
+                  float luma=dot(paperInk,vec3(.28,.60,.12));
+                  vec3 slate=luma*vec3(.81,.98,1.03);
+                  paperInk=mix(paperInk,slate,.65-.38*fern)/(1.+1.65*max(luma,0.));
+                }
+              #endif
               #ifdef MOAT_BANKS
                 // Dark slate under the walls. Moss takes the broken lips;
                 // capillary stains climb unevenly out of the water.

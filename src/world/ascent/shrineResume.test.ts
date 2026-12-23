@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { shrineSpotProblem } from '../shrines';
+import { SAKURA_MAZE, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import { ascentMainLine, buildAscent } from './build';
 import { buildJourney } from './journey';
 import { shrineResumeProblems } from './validate';
@@ -18,7 +19,8 @@ describe('resume shrines', () => {
         const l = (build as (s: number) => ReturnType<typeof buildAscent>)(seed);
         const cp = l.checkpoints.find((c) => c.shrine && c.name === 'Fort shrine')!;
         expect(cp).toBeTruthy();
-        expect([cp.pos.x, cp.pos.z]).toEqual([35, -145]);
+        // (with the sakura maze it stands behind the toll gate, beside the deck)
+        expect([cp.pos.x, cp.pos.z]).toEqual(name === 'the journey' && SAKURA_MAZE_ON.on ? [...SAKURA_MAZE.shrines.fort] : [35, -145]);
         expect(cp.yaw).toBeCloseTo(-Math.PI / 2, 2);
         expect((cp.activateZones ?? []).map((b) => [b.min.x, b.min.z, b.max.x, b.max.z])).toEqual([[18.5, -147.5, 31, -142.5]]);
         const f1 = l.forts.find((f) => f.id === 1)!;
@@ -74,7 +76,15 @@ describe('resume shrines', () => {
         // (the archer exception is the Fort shrine's ALONE: the same stand under any other shrine's name fails on fort 1's post archer)
         const phys = new PhysicsWorld(l);
         const ch = ascentMainLine();
-        expect(shrineSpotProblem(l, phys, ch, cp.pos.x, cp.pos.y, cp.pos.z, undefined, [], 'Fort shrine')).toBeNull();
-        expect(shrineSpotProblem(l, phys, ch, cp.pos.x, cp.pos.y, cp.pos.z, undefined, [], 'Pond shrine')).toMatch(/enemy \d+ (sees it|[\d.]+ m away)/);
+        const spot = (as: string) => shrineSpotProblem(l, phys, ch, cp.pos.x, cp.pos.y, cp.pos.z, undefined, [], as);
+        if (name === 'the journey' && SAKURA_MAZE_ON.on) {
+          // (BEHIND THE SAKURA MAZE'S GATE the general rule does not hold: 11 m from the fort's box, and behind that 10.6 m from the berserker, who keeps the gate and is dead
+          //  when it opens. The place is accepted (the Mechanics Lead 18f7cc59, the captain 2799295e), and its quiet is proved by itself, with the gate open and shut:
+          //  game/sakuraShrine.test.ts. The rule stays as it is: it still says so here, and another reason first would be news)
+          expect(spot('Fort shrine')).toMatch(/^11\.0 m from fort 1's box/);
+        } else {
+          expect(spot('Fort shrine')).toBeNull();
+          expect(spot('Pond shrine')).toMatch(/enemy \d+ (sees it|[\d.]+ m away)/);
+        }
       });
 });

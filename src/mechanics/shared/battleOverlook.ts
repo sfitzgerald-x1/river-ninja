@@ -205,12 +205,10 @@ function bareSpot(poly: readonly Flat[], box: Box3, disks: readonly { pos: Vec3;
 }
 
 /** A HUNTER roams his hunt's ground, so his post says nothing; what keeps him out of a battle is a quiet place (`Hunt.quiet`: no member stands in one, no strike of theirs begins at
- *  a player inside). A spot of this ground that lies on a hunt and in none of its quiet places, one for each hunt; not where all its hunters keep to the edge themselves. */
-export function huntsOver(level: Level, ground: readonly Box3[], classOf: (e: EnemySpawn) => string, keeps: (cls: string) => boolean): { hunt: number; x: number; z: number }[] {
+ *  a player inside). A spot of this ground that lies on a hunt and in none of its quiet places, one for each hunt — whatever class its hunters are (no hunter keeps to a battle's edge). */
+export function huntsOver(level: Level, ground: readonly Box3[], _classOf?: (e: EnemySpawn) => string, _keeps?: (cls: string) => boolean): { hunt: number; x: number; z: number }[] {
   const out: { hunt: number; x: number; z: number }[] = [];
   for (const h of level.hunts ?? []) {
-    const hunters = level.spawns.enemies.filter((e) => e.ambush?.hunt === h.id);
-    if (hunters.length && hunters.every((e) => keeps(classOf(e)))) continue; // (one without hunters yet counts: they may come after the battle is placed, as at the first well)
     for (const b of ground) {
       const bare = bareSpot(h.bounds, b, QUIET_PLACES.read ? (h.quiet ?? []) : []);
       if (!bare) continue;
