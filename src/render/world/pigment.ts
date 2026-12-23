@@ -311,6 +311,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // The averaged normals of a one-cell escarpment leak into the
           // road. Use the real triangle for the bank, preserving soft turf.
           vec3 plane=normalize(cross(dFdx(p),dFdy(p)));
+          #ifdef AUTUMN_BANK
+            // Soften the staircase in the wash on the far bank, but leave
+            // enough of the face normal to show the drop at the lip.
+            float shelf=.65*(1.-smoothstep(7.,13.,length(p.xz-vec2(70.,274.))));
+            plane=normalize(mix(plane,normalize(n),shelf));
+          #endif
           vec3 N=normalize(mix(plane,normalize(n),smoothstep(.38,.9,plane.y)));
         #else
           // The camera translation is constant across a primitive.
