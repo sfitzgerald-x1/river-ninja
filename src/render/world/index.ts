@@ -19,6 +19,8 @@ import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
 import { trodden } from './trodden';
+import { forestWay } from './furrow';
+import { snowBanks } from './snowBanks';
 import { SnowTracks } from './snowTracks';
 import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
@@ -48,7 +50,7 @@ import { Grove, upright } from './grove';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
-import { ground, inkField, riverMeshes, washMaterial } from './pigment';
+import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
 import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
@@ -75,6 +77,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private village?: Village;
   private stables: T.Mesh[] = [];
   private tracks?: SnowTracks;
+  private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
   private mistBed?: ReturnType<typeof shrineFog>;
@@ -174,14 +177,28 @@ export class InkWorldRenderer implements WorldRenderer {
     const snow=hunt && snowFloor(level,hunt);
     const paths = new WalkingPaths(level.paths,level.solids,snow);
     const stand=hunt && plantFloor(level,hunt,terrain,paths);
-    const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots);
+    const ways=level.paths ?? [];
+    const lines=ways.filter(p=>p.surface==='earth' && forestWay(p.id) && snow?.trails.includes(p.id));
+    const pressed=new Set(lines.map(p=>p.id));
+    const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots,id=>pressed.has(id));
     if(stand) {
       wash.defines.CANE_FLOOR=1;
       const apron=new T.Box2();
       for(const h of snow && 'plots' in snow ? snow.plots : level.hunts!)
         for(const {x,z} of h.bounds) apron.expandByPoint(new T.Vector2(x,z));
       wash.uniforms.caneBounds={value:new T.Vector4(apron.min.x,apron.min.y,apron.max.x,apron.max.y)};
-      if (snow && pathMap) wash.uniforms.oldPrints={value:trodden(level.paths ?? [],snow.trails,apron)};
+      if (snow && pathMap) {
+        const plate = trodden(ways,snow.trails,apron);
+        wash.uniforms.oldPrints={value:plate};
+        if (lines.length) {
+          this.snowBanks=snowBanks(lines,plate,apron,level.terrain,b.sunDir,snow);
+          const lips=new T.Mesh(this.snowBanks.geometry,snowLip(field,b));
+          lips.name='Snow furrows';
+          lips.receiveShadow=true;
+          lips.frustumCulled=false; // the index list already follows the camera
+          this.root.add(lips);
+        }
+      }
       if(!spill) withNib(wash);
     }
     if (pathMap) {
@@ -522,6 +539,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
     scene.add(this.root);
     const grove = this.grove;
+    if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
     if (!grove.trees.length) return;
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
@@ -586,6 +604,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.village?.update(camera,time);
     for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
     const simDt=this.rustle?.update(time);
+    this.snowBanks?.select(camera.position.x,camera.position.z);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // prevents oscillating foliage when standing on the transition radius.
@@ -650,6 +669,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
+    this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.tracks=undefined;
     this.clouds = undefined;
     this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;

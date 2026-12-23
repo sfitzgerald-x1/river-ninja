@@ -100,6 +100,55 @@ const shadowFragment = `
     return mix(vec3(1.),vec3(.41,.52,.68),strength);
   }`;
 
+/** Raised crumbs use the floor's paper, shadow map and pooled ink, not a decal atlas. */
+export function snowLip(field:T.Texture,b:Backdrop) {
+  return withNib(new T.ShaderMaterial({
+    lights:true, fog:true, uniforms:uniforms(field,b),
+    vertexShader:`
+      #include <fog_pars_vertex>
+      ${shadowVertex}
+      attribute float rise;
+      varying float lip;
+      varying vec3 p,n;
+      void main() {
+        p=position;
+        n=normal;
+        // Fade the physical lip into its baked shadow before its sector leaves.
+        float fade=smoothstep(11.,15.,distance(p.xz,cameraPosition.xz));
+        lip=rise-(max(0.,rise)+.08)*fade;
+        p.y+=lip-rise;
+        ${cast}
+        vec4 mvPosition=modelViewMatrix*vec4(p,1.);
+        gl_Position=projectionMatrix*mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader:`
+      #include <fog_pars_fragment>
+      varying float lip;
+      varying vec3 p,n;
+      uniform sampler2D field;
+      uniform vec3 sun;
+      uniform bool inkPass;
+      ${shadowFragment}
+      void main() {
+        vec3 face=normalize(cross(dFdx(p),dFdy(p)));
+        vec3 N=normalize(mix(n,face,.34));
+        vec3 shadow=shadowTint();
+        float grit=texture2D(field,p.xz*.48).g-.5;
+        float top=smoothstep(-.04,.16,lip);
+        float light=.04+.75*dot(sun,N)+.48*top+.87*grit-.64*(1.-shadow.g);
+        vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),smoothstep(.04,1.,light));
+        // Feather the feet of the clumps into the snow, not a saw-tooth
+        // outline. Small facets read as light and shade past arm's reach.
+        float root=smoothstep(.0,.055,lip);
+        vec3 chip=powder*(.64+.21*N.y+.22*top+.4*grit);
+        gl_FragColor=vec4(mix(vec3(.96,.965,.95),chip,root)*mix(vec3(1.),shadow,.71),inkPass?0.:1.);
+        #include <fog_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+}
+
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall) {
@@ -471,6 +520,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // RG paths sample a zero blue channel. Only the hunt's own
             // earth strokes acquire the grey-blue wash of compressed snow.
             vec4 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw);
+            float furrowMask=smoothstep(.01,.28,track.r);
             track.r=max(track.r,track.b);
             float weight=max(track.r,track.g);
             float tooth=.63*grain+.42*(fine.r-.5)+.42*(f.g-.5);
@@ -1194,7 +1244,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             packedWay*=1.+min(0.,steps)*2.27;
             packedWay+=max(0.,steps)*vec3(1.35,1.39,1.41);
             float roadSnow=coldWay*snow*smoothstep(.52,.86,plane.y)*(1.-smoothstep(.01,.42,track.g));
-            paperInk=mix(paperInk,packedWay,roadSnow);
+            // The packed surface is the surrounding snow, not grey road ice.
+            // Pressure adds cool shade only in the low spots, with a broken
+            // white glint on the turned-up side of each dent.
+            float distant=smoothstep(11.,24.,distance(cameraPosition.xz,p.xz));
+            vec3 churn=powder*(1.-vec3(.86,.72,.51)*smoothstep(.0,.43,-steps)*(1.-.39*distant));
+            churn+=vec3(.92,.96,1.)*(max(0.,steps)+.046*distant*abs(steps)*4.);
+            paperInk=mix(paperInk,mix(packedWay,churn,furrowMask),roadSnow);
             paperInk*=1.-vec3(.53,.43,.31)*track.a*(.94+.35*grain);
             // At grazing angles a shallow fold in the snow can outline the
             // whole bank. Lift the nib on level powder, not rock or actors.
