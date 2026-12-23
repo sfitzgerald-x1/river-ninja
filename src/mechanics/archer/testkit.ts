@@ -32,8 +32,8 @@ export const bladeSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<En
 /** THE GAME's ROSTER (src/game/registry.ts enemyFactories: byClass over every class a level may author). A Record over every
  *  authored class — the type fails to compile if a new NinjaClass is added without its constructor here, so a class can no
  *  longer fall back to a blade ninja unseen (#455: authored bandits came out as blades). ('wisp' is never a level spawn:
- *  the game rejects one.) */
-export const ROSTER: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant };
+ *  the game rejects one. 'sorceress': her class is not built yet; the word comes out in the commit that brings her constructor.) */
+export const ROSTER: Record<Exclude<NinjaClass, 'wisp' | 'sorceress'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant };
 /** THE STRICT FACTORY (Sol, #463): a ninja spawn of a class in ROSTER is made by its own constructor; `class` omitted is a
  *  blade (the game's default). Anything else THROWS — an unsupported class (a 'wisp': the game rejects one) or a BOSS
  *  (`kind` other than 'ninja', or a `boss` field) — never a silent blade ninja. Used by `factory`, `arena` and the

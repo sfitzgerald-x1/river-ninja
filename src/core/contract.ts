@@ -41,7 +41,9 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant' | 'sorceress';
+// 'sorceress' — the mini-boss on the sorcerer's class (user, 2026-12-23): a ward turns shurikens and Ink Fire, never the blade.
+//                Look, spells and numbers: docs/mechanics/sorceress.md.
 // 'wanderer' — the ronin (user, 2026-12-22): a lone duelist in a straw hat, an ordinary enemy (the BOSS is 'hollowRonin').
 //              A draw slash from a distance that cuts as he slides past, a frontal guard (CharacterView.guard) that stops
 //              light blows unless he is staggered, and a shuriken for a player who runs away.
@@ -396,9 +398,16 @@ export interface EnemySpawn {
   /** Patrol route (feet positions) walked in a loop; absent = stand guard. */
   patrol?: Vec3[];
   /** HIS GROUND: he never leaves the union of these boxes (XZ; Y is ignored; edges count as inside), and his post (`pos`) must lie
-   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer'). Absent = 30 m around his post; the boxes replace
+   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer') and the Sorceress. Absent = 30 m around his post; the boxes replace
    *  the 30 m. */
   ground?: Box3[];
+  /** SHE JOINS LATE: she waits at her post, and begins nothing, until everyone in ANY ONE of these lists (spawn ids) has fallen, or she is
+   *  struck; once in, she stays in. An id that is not in the level, or an empty list, is a fault the level check reports: she would wait for
+   *  ever, and her gate with her. After a load that finds a list already fallen she still waits until the player is on her ground. Read by
+   *  the Sorceress. Absent = she fights as soon as she notices him. */
+  joinsWhenFallen?: number[][];
+  /** With `joinsWhenFallen`: she also joins when the player comes this close to her post (m, in XZ). Absent = nearness doesn't wake her. */
+  joinsWithin?: number;
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1346,13 +1355,19 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** The Sorceress's ward. 'up': whole, it turns what is thrown; 'drawn': its light is in the mirror she holds, in the last part of a
+   *  charge and the release, and throws land; 'down': broken, throws land. The blade lands always. Absent = this actor has none. */
+  ward?: 'up' | 'drawn' | 'down';
+  /** Seconds until a broken ward is whole again (with ward 'down'); 0 or absent when it is not broken. */
+  wardLeft?: number;
   /** A boss's rage (the Shogun master's phase-3 rage — the Bandit King's power taken by the final boss; the Bandit
    *  King's own): seconds of rage left. Renderers draw the rage look and aura (red ink streaming off him) while
    *  present. Absent = not enraged. */
   enragedT?: number;
   /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
-   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
-  castPattern?: 'bolts' | 'line' | 'fan';
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. The Sorceress's own: 'lights', three lights that leave one after another;
+   *  'burst', her ward draws in and bursts round her. */
+  castPattern?: 'bolts' | 'line' | 'fan' | 'lights' | 'burst';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
