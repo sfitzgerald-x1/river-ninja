@@ -287,7 +287,7 @@ export const COMBAT = {
   lockFaceHold: 0.35, // s after an attack action ends that the body still faces the lock target
   strikeDistance: 1.3, // the swipe step stops this far (surface to surface) from the soft / locked target
   // --- lock-on (Q / middle mouse toggles) ---
-  lockRange: 40, // Q acquires within this 3D distance: the player's shuriken reach. An archer (ARCHER.maxRange) outreaches it
+  lockRange: 40, // Q acquires within this 3D distance: the player's shuriken reach. An archer (ARCHER.longBow.maxRange) outreaches it
   lockBreakRange: 46, // an acquired lock is kept out to here (hysteresis)
   lockMaxAngle: 30 * D, // candidate must be within this angle of the camera's view direction
   lockLoseSight: 2, // s without line of sight before the lock drops
