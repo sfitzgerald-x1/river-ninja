@@ -5,17 +5,24 @@ import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
 import { inShort, levelDiff } from '../featureOnly.testkit';
 import { FAR_BANK_ON } from './farBank';
+import { GATE_TOPS_ON } from './gateTops';
 import { lateOwn, within, without } from './latePieces.testkit';
+import { GATES_FORK_ON, WATCH_ON } from './watchOn';
 
 const T = { timeout: 1_800_000 };
 const NINJAS = [2108, 2110, 2111, 2112, 2113, 2114, 2115];
+/** what is built on the far bank or after it, off in both levels: the fork and the Watch vanish with the far bank, and would be taken for its
+ *  own (leg3Parts.only.test.ts holds what each of them changes) */
+const LATER = [GATES_FORK_ON, GATE_TOPS_ON, WATCH_ON];
 const make = (seed: number, on: boolean): Level => {
-  const was = FAR_BANK_ON.on;
+  const all = [FAR_BANK_ON, ...LATER];
+  const was = all.map((s) => s.on);
   FAR_BANK_ON.on = on;
+  for (const s of LATER) s.on = false;
   try {
     return buildJourney(seed);
   } finally {
-    FAR_BANK_ON.on = was;
+    all.forEach((s, i) => { s.on = was[i]; });
   }
 };
 
