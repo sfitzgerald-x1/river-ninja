@@ -27,10 +27,12 @@ const linesOf = (OUT: XZ[]): { name: string; pts: XZ[] }[] => [
   { name: 'the trail', pts: [...IN, ...farBankTrail()[0].filter((_, i) => i % 3 === 0), ...OUT.slice(1)] },
 ];
 
-interface Hit { t: number; group: number; id: number; deck: boolean }
+/** (with the fork, for one who misses the bridge: through the river close beside it, on the south side, and up to the meeting) */
+const RIVER_OUT: XZ[] = [[104, 410], [93, 412.5], [84, 413.2], [72, 413.6], ...GATES_FORK.top.line.slice(1)];
+interface Hit { t: number; group: number; id: number; deck: boolean; river: boolean; cost: number; x: number; z: number; d: number; kind: string }
 function run(L: Level, route: readonly XZ[], seed: number, hearts: number) {
   const hits: Hit[] = [];
-  const warns: { t: number; end: number; group: number }[] = [];
+  const warns: { t: number; end: number; group: number; id: number; kind: string; d: number }[] = [];
   const groupOf = new Map(L.spawns.enemies.map((e) => [e.id, e.groupId as number]));
   const rng = new Rng(seed * 9973 + 7);
   // (each run its own course: every point up to 0.8 m off)
@@ -52,7 +54,7 @@ function run(L: Level, route: readonly XZ[], seed: number, hearts: number) {
   const blows: string[] = [];
   sim.events.on('playerDamaged', (e) => { lost += e.amount; });
   sim.events.on('playerDied', () => { died = true; });
-  sim.events.on('enemyTelegraph', (e) => { warns.push({ t: n * FIXED_DT, end: n * FIXED_DT + e.duration, group: groupOf.get(e.enemyId) ?? -1 }); });
+  sim.events.on('enemyTelegraph', (e) => { warns.push({ t: n * FIXED_DT, end: n * FIXED_DT + e.duration, group: groupOf.get(e.enemyId) ?? -1, id: e.enemyId, kind: e.kind, d: Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) }); });
   const foes = sim.actors.filter((a) => a !== (p as unknown as Actor));
   // (who strikes him: the hit itself names its owner)
   const me = p as unknown as Actor, real = me.receiveHit.bind(me);
@@ -61,7 +63,7 @@ function run(L: Level, route: readonly XZ[], seed: number, hearts: number) {
     if (res.applied && res.damage > 0) {
       const a = foes.find((q) => q.id === hit.attackerId);
       const B = GATES_FORK.bridge;
-      hits.push({ t: n * FIXED_DT, group: groupOf.get(hit.attackerId) ?? -1, id: hit.attackerId, deck: p.pos.x > B.x0 && p.pos.x < B.x1 && Math.abs(p.pos.z - B.z) < 1.6 && p.pos.y > 50.5 });
+      hits.push({ t: n * FIXED_DT, group: groupOf.get(hit.attackerId) ?? -1, id: hit.attackerId, deck: p.pos.x > B.x0 && p.pos.x < B.x1 && Math.abs(p.pos.z - B.z) < 1.6 && p.pos.y > 50.5, river: p.pos.x > B.x0 - 2 && p.pos.x < B.x1 + 2 && Math.abs(p.pos.z - B.z) < 9 && (sim.physics.waterAt(p.pos.x, p.pos.z)?.surfaceY ?? -Infinity) > p.pos.y + 0.1, cost: res.damage, x: p.pos.x, z: p.pos.z, d: a ? Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) : -1, kind: hit.kind });
       blows.push(`${(n * FIXED_DT).toFixed(1)}s (${p.pos.x.toFixed(0)},${p.pos.z.toFixed(0)}) -${res.damage} ${hit.kind} by ${hit.attackerId}${a ? ` from ${Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z).toFixed(0)} m` : ''}`);
     }
     return res;
@@ -92,17 +94,41 @@ const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length
 
 
 /** THE MECHANICS LEAD's count (2026-12-23, 14:14 UTC): the walker who only sprints, against himself with the fork off. It only prints. */
-export function judge(on: boolean, hearts: number): void {
+export function judge(on: boolean, hearts: number, river = false): void {
   GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = on;
   const L = buildJourney(1);
-  const N = 100, tag = `JUDGE fork ${on ? 'ON ' : 'OFF'} ${hearts} hearts`;
-  for (const l of [{ name: 'the road', pts: ROAD }, ...linesOf(on ? NEW_OUT : OLD_OUT)]) {
+  const N = 100, tag = `JUDGE fork ${on ? 'ON ' : 'OFF'} ${hearts} hearts${river ? ' THROUGH THE RIVER' : ''}`;
+  for (const l of [{ name: 'the road', pts: ROAD }, ...linesOf(river ? RIVER_OUT : on ? NEW_OUT : OLD_OUT)]) {
     const rs = Array.from({ length: N }, (_, k) => ({ k: k + 1, ...run(L, l.pts, k + 1, hearts) }));
     // two groups at once: a hit of one within 1 s of a hit, or of a running warning, of another
     const byHit = (q: (typeof rs)[number]) => q.hits.some((h) => q.hits.some((o) => o.group !== h.group && Math.abs(o.t - h.t) <= 1));
     const byWarning = (q: (typeof rs)[number]) => q.hits.some((h) => q.warns.some((w) => w.group !== h.group && w.t <= h.t + 1 && w.end >= h.t - 1));
+    const place = (f: (h: Hit) => boolean) => { const c = rs.map((q) => q.hits.filter(f).reduce((m, h) => m + h.cost, 0)); return `${med(c)} / ${Math.max(...c)} (${c.filter((v) => v > 0).length} walks)`; };
     const two = rs.filter((q) => byHit(q) || byWarning(q)), deck = rs.flatMap((q) => q.hits.filter((h) => h.deck)), dead = rs.filter((q) => q.died);
-    console.log(`${tag} ${l.name}: ${med(rs.map((q) => q.secs)).toFixed(1)} s, hearts lost median ${med(rs.map((q) => q.lost))} worst ${Math.max(...rs.map((q) => q.lost))}, deaths ${dead.length} of ${N}, not there ${rs.filter((q) => !q.arrived && !q.died).length}; most coming at once ${Math.max(...rs.map((q) => q.most))}; two groups at once in ${two.length} walks (hit and hit ${rs.filter(byHit).length}, hit and warning ${rs.filter(byWarning).length}); hits on the deck ${deck.length} in ${rs.filter((q) => q.hits.some((h) => h.deck)).length} walks, ${deck.filter((h) => h.id === 2112).length} by 2112`);
+    console.log(`${tag} ${l.name}: ${med(rs.map((q) => q.secs)).toFixed(1)} s, hearts lost median ${med(rs.map((q) => q.lost))} worst ${Math.max(...rs.map((q) => q.lost))}, deaths ${dead.length} of ${N}, not there ${rs.filter((q) => !q.arrived && !q.died).length}; most coming at once ${Math.max(...rs.map((q) => q.most))}; two groups at once in ${two.length} walks (hit and hit ${rs.filter(byHit).length}, hit and warning ${rs.filter(byWarning).length}); hits on the deck ${deck.length} in ${rs.filter((q) => q.hits.some((h) => h.deck)).length} walks, ${deck.filter((h) => h.id === 2112).length} by 2112; hearts lost a walk, median / most: on the deck ${place((h) => h.deck)}, in the river beside it ${place((h) => h.river)}`);
     for (const q of dead.slice(0, 25)) console.log(`${tag} ${l.name} DEAD walk ${q.k}: ${q.blows.join(' ; ')}`);
+  }
+}
+
+/** WHERE two groups are at him at once, and who: one line a walk, the first time (the Lead's bar 2). It only prints. */
+export function twoGroups(on: boolean): void {
+  GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = on;
+  const L = buildJourney(1);
+  for (const l of linesOf(on ? NEW_OUT : OLD_OUT)) {
+    const tag = `TWO fork ${on ? 'ON ' : 'OFF'} ${l.name}`, where = new Map<string, number>();
+    let near = 0;
+    for (let k = 1; k <= 100; k++) {
+      const q = run(L, l.pts, k, 6);
+      const all = q.hits.flatMap((h) => [
+        ...q.hits.filter((o) => o.group !== h.group && o.t >= h.t && o.t - h.t <= 1).map((o) => ({ h, by: `hit ${o.id} ${o.kind} from ${o.d.toFixed(0)} m, ${(o.t - h.t).toFixed(2)} s later`, id: o.id, d: o.d })),
+        ...q.warns.filter((w) => w.group !== h.group && w.t <= h.t + 1 && w.end >= h.t - 1).map((w) => ({ h, by: `warning ${w.id} ${w.kind} at ${w.d.toFixed(0)} m, runs ${(w.t - h.t).toFixed(2)} to ${(w.end - h.t).toFixed(2)} s from the hit`, id: w.id, d: w.d })),
+      ]);
+      if (!all.length) continue;
+      if (all.some((a) => a.d < 5)) near++;
+      const f = all[0], key = `${f.h.id} strikes, ${f.id} too, at z ${Math.round(f.h.z / 10) * 10}`;
+      where.set(key, (where.get(key) ?? 0) + 1);
+      console.log(`${tag} walk ${k}: ${f.h.t.toFixed(1)} s (${f.h.x.toFixed(0)}, ${f.h.z.toFixed(0)}) hit ${f.h.id} ${f.h.kind} from ${f.h.d.toFixed(0)} m | ${f.by}${all.length > 1 ? ` | and ${all.length - 1} more` : ''}`);
+    }
+    console.log(`${tag} SUM: ${[...where].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w}: ${n}`).join(' ; ') || 'none'}; the second within 5 m in ${near} walks`);
   }
 }
