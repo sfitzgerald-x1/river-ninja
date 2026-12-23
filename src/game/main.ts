@@ -35,6 +35,7 @@ import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { trialWell } from './trialWell'; // TRIAL
+import { deliverHit, makeHit } from '../mechanics/shared/damage'; // TRIAL
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
 import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
 import { ascendingLine } from './ascendingLine';
@@ -63,7 +64,7 @@ const stage = createStage();
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
 const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
-trialWell(level); // TRIAL
+trialWell(level, new URLSearchParams(gatedSearch()).get('reds')); // TRIAL
 // the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
 // debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
 rememberAuthoredZones(level);
@@ -664,6 +665,13 @@ if (DEBUG_UI)
     stored: () => new RunStore(storage, levelKey(params), false).load(),
     role: () => store.role,
     events: sim.events,
+    // TRIAL: for the play-through in the headless shell. Everybody of the battle still up falls (how many that were); he is set down at (x, z)
+    foes: () => {
+      const up = sim.actors.filter((a) => (a as Actor & { groupId?: number }).groupId === 7701 && a.hp() > 0);
+      for (const a of up) deliverHit(sim.context(emptyInput(), FIXED_DT), a, makeHit(player, a, { kind: 'swipe', damage: 9999, knockback: 0 }));
+      return up.length;
+    },
+    put: (x: number, z: number) => resumePlayer(player, { x, y: sim.physics.groundHeight(x, z, 80).y, z }, sim.context(emptyInput(), FIXED_DT)),
   };
 
 // a brief game-side toast (shrine names); the ink HUD has no slot for it yet

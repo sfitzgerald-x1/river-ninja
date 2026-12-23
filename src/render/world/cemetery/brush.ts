@@ -28,6 +28,33 @@ export class Brush {
   private quad(a:number,b:number,c:number,d:number) {
     this.indices.push(a,b,c,a,c,d);
   }
+  /** Smooth across a bent rock skin, unlike the sharp, split lip above it. */
+  skin(columns:number,rows:number,sample:(i:number,j:number)=>[number,number,number,string,number]) {
+    for(let i=0;i<columns;i++)for(let j=0;j<rows;j++) {
+      const v=this.point(...sample(i,j));
+      if(i&&j)this.quad(v-rows-1,v-1,v,v-rows);
+    }
+  }
+  /** Continuous folds between two profiles on a split rock face. */
+  fold(a:number[][],b:number[][],colors:string[]) {
+    for(let j=0;j<colors.length;j++) {
+      const mark=([x,y,z]:number[])=>this.point(x,y,z,colors[j],this.random.range(.83,1.08));
+      this.quad(mark(a[j]),mark(a[j+1]),mark(b[j+1]),mark(b[j]));
+    }
+  }
+  turn(x:number,z:number,a:number,draw:()=>void) {
+    const first=this.xyz.length, c=Math.cos(a),s=Math.sin(a);draw();
+    for(let i=first;i<this.xyz.length;i+=3){
+      const u=this.xyz[i]-x,v=this.xyz[i+2]-z;
+      this.xyz[i]=x+c*u+s*v; this.xyz[i+2]=z-s*u+c*v;
+    }
+  }
+  /** Shear an upright with its inscription and cap around a fixed foot. */
+  lean(foot:number,slope:number,draw:()=>void) {
+    const first=this.xyz.length;
+    draw();
+    for(let i=first;i<this.xyz.length;i+=3) this.xyz[i+2]+=slope*(this.xyz[i+1]-foot);
+  }
   /** A flat stone course. For paving, sink every corner into its own
    * terrain sample instead of balancing a flat slab on a sloping centre. */
   block(x:number,z:number,w:number,d:number,lo:number,hi:number,c:string,yaw=0,drape=false) {
