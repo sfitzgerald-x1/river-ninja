@@ -62,6 +62,9 @@ const SLIDE_TOP_BLOCK_S = 0.25;
 const UNSTUCK_IN_S = 0.5, UNSTUCK_IN_D = 0.02;
 /** ... and where no valid pose was found, this much longer (s) until it is searched again: a failed search is a dear one. */
 const UNSTUCK_IN_WAIT_S = 1.5;
+/** THE LAST RESORT (the Lead and the captain, 2026-12-23): his body in a solid for this long in all, and the net has found no place for him: the
+ *  game puts him back as a death does (`stuckInStone`, src/game/main.ts), unhurt. */
+const STUCK_IN_STONE_S = 5;
 /** ... and stepping out beside a solid never lifts him by more than this (m). */
 const UNSTUCK_OUT_RISE = 1.0;
 /** ... and a gate or ward guards the edge of its court that lies within this of it (m). */
@@ -420,6 +423,7 @@ export class Player implements PlayerActor {
 
   respawn(pos: Vec3, ctx: SimContext): void {
     this.passThrough.clear();
+    this.insideT = this.stoneT = 0;
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.trail.length = 0;
@@ -989,6 +993,17 @@ export class Player implements PlayerActor {
   }
 
   private insideT = 0;
+  /** s in a solid in all since he was last free of any. What carries him through one on purpose (Phase, a mantle, a hang) pauses it: a press in
+   *  the stone must not begin it anew. */
+  private stoneT = 0;
+  /** THE LAST RESORT: he is stuck in a solid and the net has no place for him. The game puts him back (its own way back after a death). */
+  get stuckInStone(): boolean {
+    return this.alive() && !this.spawning && this.stoneT >= STUCK_IN_STONE_S - 1e-9;
+  }
+  /** After that way back, which fills his hearts: no more than he had. */
+  keepHearts(hp: number): void {
+    if (this.alive()) this.health.hp = Math.min(this.health.hp, Math.max(1, hp));
+  }
   private readonly insideBox: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
   /** THE NET's INSIDE TEST: has he been in a solid for UNSTUCK_IN_S, whatever he pressed? Not while something carries him on purpose
@@ -998,8 +1013,10 @@ export class Player implements PlayerActor {
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish || mode === 'mantle' || mode === 'ledgeHang' ||
       mode === 'climb' || mode === 'dead' || !!this.directive.snapTo;
     const ph = ctx.physics;
-    if (exempt || ph.isFree(this.innerBox()) || !ph.querySolids(this.insideBox).length) { this.insideT = 0; return false; }
+    if (exempt) { this.insideT = 0; return false; }
+    if (ph.isFree(this.innerBox()) || !ph.querySolids(this.insideBox).length) { this.insideT = this.stoneT = 0; return false; }
     this.insideT += ctx.dt;
+    this.stoneT += ctx.dt;
     if (this.insideT < UNSTUCK_IN_S - 1e-9) return false;
     this.insideT = 0;
     return true;
@@ -1140,6 +1157,7 @@ export class Player implements PlayerActor {
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
+    this.stoneT = 0; // (found a place: no last resort, in this very step either)
     ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'unstuck' }); // (VFX draws the ink-swipe entrance from it)
     if (!import.meta.env?.PROD && import.meta.env?.MODE !== 'test')
       console.warn(`[player] UNSTUCK return #${this.unstuckReturns}: wedged at (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)}) ${why} for ${secs.toFixed(1)} s → (${safe.x.toFixed(2)}, ${safe.y.toFixed(2)}, ${safe.z.toFixed(2)}) — a level crease to fix`);
