@@ -502,7 +502,8 @@ it('a gate that opens in the throw adds no place, one that shuts shelters who is
         draw();
         const beside = fx.beads().some((b) => outside(spot.m, b) < 0.1 && b.x > 0.15 && distXZ(b, w.player.pos) < 0.6);
         since = beside ? (Number.isNaN(since) ? w.sim.time : since) : NaN;
-        if (beside && gate === 'opens') lit++;
+        // (right behind the leaf: past its ends he is hit, and flames belong there)
+        if (gate === 'opens' && fx.beads().some((b) => outside(spot.m, b) < 0.1 && b.x > 0.15 && b.z > leaf.box.min.z && b.z < leaf.box.max.z)) lit++;
         return flying(w) === 0;
       });
     }
