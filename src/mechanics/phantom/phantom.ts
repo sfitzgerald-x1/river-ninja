@@ -27,13 +27,13 @@ import { bodyBox, type Body } from '../../core/physics';
 import { bodyNearby } from '../shared/rest';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
-import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { classVariance, fortOf, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting, stealthOf } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting, stealthOf, type VisionParams } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
-import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
+import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH } from '../shared/tuning';
 import { APPEAR, nearShrine, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
@@ -60,6 +60,17 @@ const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
 const AMBUSH_LEASH_AT = new WeakMap<Squad, number>();
 const AMBUSH_FAR = new WeakMap<Squad, number>();
 const AMBUSH_BY_HIT = new WeakSet<Squad>();
+/** (lying in wait, it notices him) per group: the step its waiting members last looked and listened (once per step for all). */
+const NOTICE_AT = new WeakMap<Squad, number>();
+/** … may its members notice a passer at all, by what the level authored (see noticesPassers). */
+const NOTICE_GROUP = new WeakMap<Squad, boolean>();
+/** … it sprang by noticing him beyond the leash: until when its leash clock waits for him to come inside once. */
+const NOTICE_HOLD = new WeakMap<Squad, number>();
+/** … it has just gone home, or he has just resumed: it notices nobody until, for a step, no member sees or hears him (what
+ *  "he must leave the circle first" is for its circle; without it a let-go group would spring again on the next step). */
+const NOTICE_REARM = new WeakSet<Squad>();
+/** The eyes of one that lies in wait: every unaware phantom's. */
+const WAITING_EYES: VisionParams = { range: NINJA.visionRange, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight };
 /** (`ambush.leash`) where he stood when a court's group re-armed with him inside its trigger (see courtRearmed). */
 const COURT_REARM_FROM = new WeakMap<Squad, Vec3>();
 /** (`ambush.leash`) the groups judged at least once: the first time, he may have been put there by a reload. */
@@ -120,6 +131,11 @@ export const PHANTOM_AI = {
   ambushFound: 2, // m (XZ; within ambushDy vertically): a player this close to a still-hidden ambusher has FOUND it
   ambushKeep: 3, // m: a found ambusher stays passive while the player remains this close
   ambushDy: 3, // m: the vertical window of the road trigger and of discovery
+  // IT LOOKS AND LISTENS (the user ran straight past one that lay in wait; the Mechanics Lead's rules). LOUD = isLoud().
+  noticeLoudMul: 2, // × the meter's fill for a LOUD player in view: 1 s at the end of its sight becomes 0.5 s, so no runner crosses it unseen
+  noticeHold: 4, // s: a group that noticed him beyond ambushLeash does not let go for that alone before this: time for its vanish, mark and first cut
+  noticeHeard: 0.3, // s of hearing a LOUD player before one on patrol is alert, not only suspicious: a run past it, never one footfall
+  noticeHeardGap: 0.25, // s of quiet that ends such a hearing: a hop or a turn in his run does not
   // THE LEASH (the Mechanics Lead's ruling: an ambush group is tied to its thicket). THE ROAD NEVER SETS MORE THAN ONE
   // GROUP ON HIM: a group sprung by its road trigger (or a squadmate's shout, or its boss) makes every other awake group
   // let go on that tick, and lets go itself when the player has been beyond ambushLeash of its point for ambushLetGo —
@@ -441,6 +457,13 @@ export class PhantomActor implements EnemyActor {
   private unlistenAmbush: (() => void) | null = null;
   /** (ambush) the player respawned at a shrine (`playerRespawn` — never a hazard return): re-hide on the next update */
   private rehideDue = false;
+  /** `ambush.hunt`: a hunter (as today: it notices nobody while it lies in wait) */
+  private readonly hunter: boolean;
+  /** (lying in wait) it notices him on this step: it hears him run, or its meter is full and it sees him */
+  private noticing = false;
+  /** (on patrol) s it has heard him LOUD, and s since it last did (PHANTOM_AI.noticeHeard / noticeHeardGap) */
+  private heardFor = 0;
+  private heardGap = 0;
   private playerId: number | null = null;
   private role: PhantomRole = 'guard';
 
@@ -516,6 +539,7 @@ export class PhantomActor implements EnemyActor {
     // (pursuit: the contract's `pursue` / `pursuePath` kept when the spawn carries them)
     const amb = spawn.ambush;
     this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}), ...(amb.armAfter ? { armAfter: [...amb.armAfter] } : {}), ...(amb.leash ? { leash: { min: { ...amb.leash.min }, max: { ...amb.leash.max } } } : {}), ...(amb.unseen ? { unseen: true } : {}) } : null;
+    this.hunter = amb?.hunt !== undefined;
     // the snow assassin (the Lead's ruling, PHANTOM.snow): TOUGHER (and, in endSequence, MORE OFTEN); everything else
     // — strikeDamage, appearTell, the leap, recover, firstVanishDelay, the spacing, the leash, the found-first kill — is
     // the plain phantom's
@@ -762,19 +786,62 @@ export class PhantomActor implements EnemyActor {
     this.returnPlain = true;
     this.startTell(ctx, p ? { ...p.pos } : null);
   }
-  /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). */
+  /** May it notice a LOUD passer (PHANTOM_AI.notice*)? Every phantom but: a court's (`leash`), an `unseen` one, a hunter, a
+   *  member of a group a barred gate waits for (its keepers are such groups too), and of a group with a boss. */
+  private noticesPassers(ctx: SimContext, sq: Squad): boolean {
+    if (this.hunter || this.ambush?.leash || this.ambush?.unseen) return false;
+    let may = NOTICE_GROUP.get(sq);
+    if (may === undefined) {
+      may = !ctx.level.barredGates?.some((g) => g.groups.includes(this.groupId)) && !ctx.level.spawns.enemies.some((e) => e.groupId === this.groupId && isBossSpawn(e));
+      NOTICE_GROUP.set(sq, may);
+    }
+    return may && !ctx.actors.some((a) => isBossActor(a) && a.groupId === this.groupId);
+  }
+  /** EVERY waiting member of the group looks and listens, once per step for all: a LOUD player inside his noise's radius is
+   *  noticed at once; one in view fills its meter, twice as fast when LOUD, and a full one notices him while it sees him.
+   *  Hidden or phased he fills nothing. Judged anew every step (`noticing`): a spring held back is not queued. */
+  private lookAndListen(ctx: SimContext, p: Actor, group: PhantomActor[]): void {
+    const sq = this.squad!;
+    const last = NOTICE_AT.get(sq);
+    if (last === ctx.time) return;
+    NOTICE_AT.set(sq, ctx.time);
+    // (whichever member is first may be a thinned one, whose dt is several steps: never more than has passed since the last look)
+    const dt = last === undefined ? ctx.dt : Math.min(ctx.dt, ctx.time - last);
+    const st = stealthOf(p);
+    const loud = isLoud(p);
+    const rearm = NOTICE_REARM.has(sq);
+    let sensed = false;
+    for (const a of group) {
+      a.noticing = false;
+      if (a.aware !== 'unaware' || !a.noticesPassers(ctx, sq)) continue;
+      const s = !st.hidden && !st.phased && distXZ(a.pos, p.pos) <= WAITING_EYES.range ? canSee(ctx, a, p, WAITING_EYES) : null;
+      const sees = !!s && s.seen;
+      const hears = loud && canHear(a.pos, p);
+      sensed ||= sees || hears;
+      if (s && sees && !rearm) a.meter = Math.min(1, a.meter + detectionRate(s, p, NINJA) * (loud ? PHANTOM_AI.noticeLoudMul : 1) * dt);
+      else a.meter = Math.max(0, a.meter - NINJA.detectDrain * dt);
+      a.noticing = !rearm && (hears || (sees && a.meter >= 1 - 1e-9));
+    }
+    if (rearm && !sensed) NOTICE_REARM.delete(sq);
+    // (a pursuit would end on its next step where he is sheltered: none begins there)
+    if (group.some((a) => a.noticing) && this.pursuitCfg(ctx) && this.sheltered(ctx, p)) for (const a of group) a.noticing = false;
+  }
+  /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). One that
+   *  notices him on this step is not found: he found it only by coming unnoticed (sneaking, or standing or walking behind it). */
   private discoverAll(ctx: SimContext, group: PhantomActor[]): void {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p) return;
+    this.lookAndListen(ctx, p, group);
     const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= PHANTOM_AI.ambushDy;
     for (const a of group) {
       if (a.aware !== 'unaware' || a.unseenNow) continue; // (nothing there to find)
-      if (near(a.pos, PHANTOM_AI.ambushFound)) a.found = true;
+      if (a.noticing) a.found = false;
+      else if (near(a.pos, PHANTOM_AI.ambushFound)) a.found = true;
       else if (a.found && !near(a.pos, PHANTOM_AI.ambushKeep)) a.found = false;
     }
   }
-  /** The group's state for this step, decided ONCE from all members: first who is FOUND, then whether the road trigger
-   *  (any member's `at`) springs the rest — never member by member in update order. */
+  /** The group's state for this step, decided ONCE from all members: first who notices him and who is FOUND, then whether the
+   *  road trigger (any member's `at`) or a member that notices him springs the rest — never member by member in update order. */
   private resolveGroup(ctx: SimContext): void {
     const sq = this.squad!;
     if (AMBUSH_RESOLVED.get(sq) === ctx.time) return;
@@ -800,7 +867,8 @@ export class PhantomActor implements EnemyActor {
     if (rearm) AMBUSH_REARM.delete(sq);
     // (a court's group: from inside its box only — sprung from outside it would let go a second later; `armAfter`: judged on
     //  this check, nothing kept)
-    const inTrigger = within(0) && (!court || inBoxXZ(court, p.pos)) && !held;
+    // (a member that NOTICES him springs it exactly as the circle does, under the same conditions; a court's never does)
+    const inTrigger = ((within(0) && (!court || inBoxXZ(court, p.pos))) || group.some((a) => a.noticing)) && !held;
     if (inTrigger && this.pursuitCfg(ctx)) {
       // (pursuit) ONE PURSUIT: the slot is resolved for ALL pursuing groups at once (lowest groupId); while a group holds
       // it this ROAD trigger is suppressed (not queued: it is judged again every step)
@@ -862,6 +930,7 @@ export class PhantomActor implements EnemyActor {
     this.meter = 0;
     this.stim = null;
     this.found = false;
+    this.noticing = false;
     this.hitOther = false;
     this.returning = false;
     this.pos = { ...this.post };
@@ -880,6 +949,7 @@ export class PhantomActor implements EnemyActor {
     const group = this.ambushGroup(ctx);
     this.discoverAll(ctx, group);
     sq.ambushAt = ctx.time;
+    NOTICE_REARM.delete(sq);
     PURSUE_LED.delete(sq);
     const c = { x: 0, y: 0, z: 0 };
     for (const a of group) {
@@ -902,7 +972,10 @@ export class PhantomActor implements EnemyActor {
     if (this.ambush!.leash) return this.leashCourt(ctx, p, group);
     if (!p || !group.length) return void AMBUSH_FAR.delete(sq);
     const home = Math.min(...group.map((a) => distXZ(p.pos, a.ambush!.at)));
-    if (home > PHANTOM_AI.ambushLeash && !AMBUSH_BY_HIT.has(sq)) {
+    // (it noticed him beyond the leash: its clock starts once he has been inside, or noticeHold after the spring)
+    const hold = NOTICE_HOLD.get(sq);
+    if (hold !== undefined && (home <= PHANTOM_AI.ambushLeash || ctx.time >= hold - 1e-9)) NOTICE_HOLD.delete(sq);
+    if (home > PHANTOM_AI.ambushLeash && !AMBUSH_BY_HIT.has(sq) && !NOTICE_HOLD.has(sq)) {
       if (!AMBUSH_FAR.has(sq)) AMBUSH_FAR.set(sq, ctx.time);
     } else AMBUSH_FAR.delete(sq);
     const far = AMBUSH_FAR.get(sq);
@@ -946,6 +1019,9 @@ export class PhantomActor implements EnemyActor {
     const holder = PURSUE_SLOT.get(ctx.physics)?.sq;
     for (const o of this.otherAwake(ctx)) if (o.squad !== holder) o.letGoGroup(ctx, o.livingMembers(ctx));
     this.springGroup(ctx);
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const ms = this.livingMembers(ctx);
+    if (p && ms.some((a) => a.noticing) && ms.every((a) => distXZ(p.pos, a.ambush!.at) > PHANTOM_AI.ambushLeash)) NOTICE_HOLD.set(sq, ctx.time + PHANTOM_AI.noticeHold);
   }
   /** The group lets go: a strike under way is cancelled WITH its tell (the sequencer's path); each living member vanishes
    *  home — hidden at its post from this tick, as after a shrine resume; the group re-arms (a fresh cue on re-entry). */
@@ -958,6 +1034,8 @@ export class PhantomActor implements EnemyActor {
     }
     sq.ambushAt = null;
     AMBUSH_REARM.set(sq, 'check');
+    NOTICE_REARM.add(sq);
+    NOTICE_HOLD.delete(sq);
     AMBUSH_FAR.delete(sq);
     AMBUSH_BY_HIT.delete(sq);
     PURSUE_OUT.delete(sq);
@@ -1013,8 +1091,9 @@ export class PhantomActor implements EnemyActor {
   }
   /**
    * THE SLOT, resolved for every pursuing group at once (never by update order): with no holder, of the `pursue` groups
-   * whose ROAD trigger he is inside now (hidden, re-armed, valid path), the LOWEST groupId springs and takes it; the rest
-   * stay suppressed. Run when a group's trigger is judged, and on the step the slot frees (an end, the last death).
+   * whose ROAD trigger he is inside now, or of whom a member notices him (hidden, re-armed, valid path), the LOWEST
+   * groupId springs and takes it; the rest stay suppressed. Run when a group's trigger is judged, and on the step the slot
+   * frees (an end, the last death).
    */
   private trySlot(ctx: SimContext): void {
     if (this.validSlot(ctx)) return;
@@ -1041,7 +1120,9 @@ export class PhantomActor implements EnemyActor {
         if (inPad) continue;
         AMBUSH_REARM.delete(sq);
       }
-      if (!ms.some((a) => distXZ(p.pos, a.ambush!.at) <= a.ambush!.radius && Math.abs(p.pos.y - a.ambush!.at.y) <= PHANTOM_AI.ambushDy)) continue;
+      const waiting = rep.ambushGroup(ctx);
+      rep.lookAndListen(ctx, p, waiting); // (this step's answer, whichever group's update comes first)
+      if (!waiting.some((a) => a.noticing) && !ms.some((a) => distXZ(p.pos, a.ambush!.at) <= a.ambush!.radius && Math.abs(p.pos.y - a.ambush!.at.y) <= PHANTOM_AI.ambushDy)) continue;
       if (ms.some((a) => a.prerequisiteLives(ctx))) continue; // (`armAfter`)
       for (const a of ms) a.ensureAmbushListeners(ctx);
       rep.wakeGroup(ctx, false);
@@ -1106,15 +1187,8 @@ export class PhantomActor implements EnemyActor {
     this.pathCache = best;
     return best;
   }
-  /** Once per step for the PURSUING group: the contract's ends, first that holds — (e) / (b) by event; (a) shelter;
-   *  (c) the corridor; (d) no ground (its clock is started / cleared by the members' completed appear searches). */
-  private pursueGroup(ctx: SimContext): void {
-    const sq = this.squad!;
-    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
-    const group = this.livingMembers(ctx);
-    if (!group.length) return;
-    const end = () => this.letGoGroup(ctx, group);
-    if (!p || PURSUE_END.has(sq)) return end();
+  /** (pursuit, end (a)) Is he sheltered now: in or at a fort, or at a resume shrine? */
+  private sheltered(ctx: SimContext, p: Actor): boolean {
     const at = p.pos;
     const body = p.bounds();
     const inside = (b: Box3, q: Vec3) => q.x >= b.min.x && q.x <= b.max.x && q.y >= b.min.y && q.y <= b.max.y && q.z >= b.min.z && q.z <= b.max.z;
@@ -1126,7 +1200,7 @@ export class PhantomActor implements EnemyActor {
     const cz = (body.min.z + body.max.z) / 2;
     for (const f of ctx.level.forts ?? []) {
       const c = f.sealInside ?? f.courtyard;
-      if ((cx >= c.min.x && cx <= c.max.x && cz >= c.min.z && cz <= c.max.z) || (f.gate && overlap(body, f.gate))) return end();
+      if ((cx >= c.min.x && cx <= c.max.x && cz >= c.min.z && cz <= c.max.z) || (f.gate && overlap(body, f.gate))) return true;
     }
     // (the real player publishes its grounded state in its view; a stub has its own field)
     const grounded = ((p.view() as { grounded?: boolean }).grounded ?? (p as unknown as { grounded?: boolean }).grounded) !== false;
@@ -1134,8 +1208,21 @@ export class PhantomActor implements EnemyActor {
     if (grounded && !bossFight)
       for (const c of ctx.level.checkpoints ?? []) {
         if (!c.shrine) continue;
-        if (distXZ(c.pos, at) <= PHANTOM_AI.shrineReach || (c.activateZones ?? []).some((z) => inside(z, at))) return end();
+        if (distXZ(c.pos, at) <= PHANTOM_AI.shrineReach || (c.activateZones ?? []).some((z) => inside(z, at))) return true;
       }
+    return false;
+  }
+  /** Once per step for the PURSUING group: the contract's ends, first that holds — (e) / (b) by event; (a) shelter;
+   *  (c) the corridor; (d) no ground (its clock is started / cleared by the members' completed appear searches). */
+  private pursueGroup(ctx: SimContext): void {
+    const sq = this.squad!;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const group = this.livingMembers(ctx);
+    if (!group.length) return;
+    const end = () => this.letGoGroup(ctx, group);
+    if (!p || PURSUE_END.has(sq)) return end();
+    const at = p.pos;
+    if (this.sheltered(ctx, p)) return end(); // (a)
     // (c) CORRIDOR: his feet farther than pursueCorridor from the path for pursueOutside s within the trailing window
     const path = this.pursuitCfg(ctx);
     if (path) {
@@ -1242,7 +1329,8 @@ export class PhantomActor implements EnemyActor {
     if (this.dead) return;
     if (this.ambush && this.aware === 'unaware') {
       // (ambush) a hidden flagged member is woken ONLY through its group's spring (with the cue): a squadmate's shout, a
-      // hit or its boss springs the group; ordinary noise and anything else it is blind to while it lies in wait
+      // hit or its boss springs the group; a noise somebody reports and anything else it is blind to while it
+      // lies in wait (what it sees and hears of him itself: lookAndListen)
       if (reason === 'group' || reason === 'hit' || reason === 'boss') {
         if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
         // (the barred gate's stall alert: whatever his place in the trigger and the re-arm say, it raises the group — but while
@@ -1510,6 +1598,8 @@ export class PhantomActor implements EnemyActor {
           if (this.squad) {
             this.squad.ambushAt = null;
             AMBUSH_REARM.set(this.squad, 'check');
+            NOTICE_REARM.add(this.squad);
+            NOTICE_HOLD.delete(this.squad);
             AMBUSH_FAR.delete(this.squad);
             AMBUSH_BY_HIT.delete(this.squad);
           }
@@ -1571,7 +1661,7 @@ export class PhantomActor implements EnemyActor {
     this.updatePursuit(ctx);
     if (this.ambush && this.squad.ambushAt !== null) this.leashGroup(ctx);
     this.updatePursuit(ctx);
-    // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
+    // EnemySpawn.ambush: hidden and passive until its group springs (it looks and listens there, in resolveGroup; no behaviour)
     this.ensureAmbushListeners(ctx);
     if (this.ambush && this.ambushTick(ctx)) {
       this.integrate(ctx);
@@ -1658,6 +1748,7 @@ export class PhantomActor implements EnemyActor {
     this.heard = false;
     this.playerId = p ? p.id : null;
     if (!p) {
+      this.heardFor = 0;
       this.sinceSeen += dt;
       if (this.seq !== 'none') this.abortSequence(ctx);
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
@@ -1691,6 +1782,15 @@ export class PhantomActor implements EnemyActor {
       eyeHeight: NINJA.eyeHeight,
     });
     this.heard = canHear(this.pos, p);
+    // (on patrol or standing, not yet alert) a LOUD player it hears or sees
+    const loud = !this.ambush && !alertish && (this.heard || s.seen) && isLoud(p) && this.noticesPassers(ctx, this.squad!);
+    if (loud && this.heard) {
+      this.heardFor += dt;
+      this.heardGap = 0;
+    } else {
+      this.heardGap += dt;
+      if (this.heardGap >= PHANTOM_AI.noticeHeardGap - 1e-9) this.heardFor = 0;
+    }
     // (pursuit) a sprung pursuing group TRACKS him (it never loses him while the group holds on)
     if (this.pursuingNow && (this.aware === 'alert' || this.aware === 'searching')) {
       this.heard = true;
@@ -1709,7 +1809,7 @@ export class PhantomActor implements EnemyActor {
     }
     if (s.seen) {
       this.seen = true;
-      this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
+      this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * (loud ? PHANTOM_AI.noticeLoudMul : 1) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time);
       if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
@@ -1721,6 +1821,7 @@ export class PhantomActor implements EnemyActor {
       case 'unaware':
       case 'suspicious':
         if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
+        else if (this.heardFor >= PHANTOM_AI.noticeHeard - 1e-9) this.becomeAlert(ctx, 'noise', p.pos);
         else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
         else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
         break;
@@ -3688,6 +3789,12 @@ export const isPhantom = (a: Actor): a is PhantomActor => a instanceof PhantomAc
 export const phantomChestOf = chestOf;
 export const PHANTOM_APPEAR = APPEAR;
 export const phantomForward = (p: PhantomActor): Vec3 => forwardFromYaw(p.yaw);
+
+/** LOUD, by his gait and not his speed: he makes a run's noise or more, and neither sneaks nor is hidden or phased. */
+function isLoud(p: Actor): boolean {
+  const st = stealthOf(p);
+  return st.noiseRadius >= STEALTH.noiseRun && !st.sneaking && !st.hidden && !st.phased;
+}
 
 /** (`ambush.leash`) `p` inside the closed rectangle, in XZ only. */
 function inBoxXZ(b: Box3, p: Vec3): boolean {
