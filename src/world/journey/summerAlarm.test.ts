@@ -85,28 +85,34 @@ for (const seed of [1, 8])
 
     for (const pace of ['run', 'sprint'] as const)
       it(`he goes through at a ${pace}: both are called once, and both arrive at the gate`, () => {
-        const came: number[][] = [[], []];
-        for (let k = 0; k < 20; k++) {
+        const [came, near]: number[][][] = [[[], []], [[], []]];
+        for (let k = 0; k < 20; k++) for (const stays of [true, false]) {
           const w = world(GX - 1.8 + (k % 7) * 0.6, Z0 - 2 - k * 0.05, true);
           for (let i = 0; i < 6; i++) w.step(emptyInput());
           const r = through(w, pace === 'run' ? ['forward'] : ['forward', 'sprint'], true);
           expect([r.inside > 0, r.past], `run ${k}: he went through`).toEqual([true, true]);
           expect(w.calls(), `run ${k}`).toBe(1);
           expect(w.reds.map((n) => n.awareness()), `run ${k}`).toEqual(['alert', 'alert']);
-          // (he is gone, so that they come for the gate and not for him: out of their sight, far down the road)
-          Object.assign(w.player.pos, { x: 42, y: 40, z: -230 });
-          const near = [Infinity, Infinity];
-          const at = [-1, -1];
+          // he waits just past the gate: both must reach him. Or he is gone, far down the road: both must come as far as the head of the stairs
+          if (stays) w.player.health.max = w.player.health.hp = 99;
+          const gone = () => { if (!stays) Object.assign(w.player.pos, { x: 42, y: 40, z: -230 }); };
+          gone();
+          const [at, best] = [[-1, -1], [Infinity, Infinity]];
           const t0 = w.sim.time;
           for (let i = 0; i < 20 / FIXED_DT && at.some((t) => t < 0); i++) {
             w.step(emptyInput());
-            Object.assign(w.player.pos, { x: 42, y: 40, z: -230 });
-            w.reds.forEach((n, j) => { const d = far(n.pos, GX, GZ); near[j] = Math.min(near[j], d); if (at[j] < 0 && d < 3.5) at[j] = w.sim.time - t0; });
+            gone();
+            w.reds.forEach((n, j) => {
+              const d = stays ? far(n.pos, w.player.pos.x, w.player.pos.z) : far(n.pos, GX, GZ);
+              best[j] = Math.min(best[j], d);
+              if (at[j] < 0 && d < (stays ? 3 : 6)) at[j] = w.sim.time - t0;
+            });
           }
-          const stuck = w.reds.flatMap((n, j) => (at[j] < 0 ? [`${n.id} came no nearer than ${near[j].toFixed(1)} m, now at (${n.pos.x.toFixed(1)}, ${n.pos.z.toFixed(1)})`] : []));
-          expect(stuck, `run ${k}`).toEqual([]);
-          at.forEach((t, j) => came[j].push(t));
+          const stuck = w.reds.flatMap((n, j) => (at[j] < 0 ? [`${n.id} came no nearer than ${best[j].toFixed(1)} m, now at (${n.pos.x.toFixed(1)}, ${n.pos.z.toFixed(1)}), ${n.awareness()}`] : []));
+          expect(stuck, `run ${k}, ${stays ? 'he waits there' : 'he is gone'}`).toEqual([]);
+          at.forEach((t, j) => (stays ? came : near)[j].push(t));
         }
-        console.log(`ALARM seed ${seed}: at a ${pace}: called 20 of 20; at the gate after ${came.map((c) => `${Math.min(...c).toFixed(1)} to ${Math.max(...c).toFixed(1)}`).join(' and ')} s`);
+        const text = (a: number[][]) => a.map((c) => `${Math.min(...c).toFixed(1)} to ${Math.max(...c).toFixed(1)}`).join(' and ');
+        console.log(`ALARM seed ${seed}: at a ${pace}: called 20 of 20; on him, who waits past the gate, after ${text(came)} s; at the head of the stairs, when he is gone, after ${text(near)} s`);
       }, T);
   });
