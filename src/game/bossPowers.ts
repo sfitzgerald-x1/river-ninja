@@ -48,6 +48,11 @@ export class BossPowers {
     return [...this.won];
   }
 
+  /** How many mini-bosses that makes, those before a practice start or in a saved run included (hearts.ts). */
+  get count(): number {
+    return this.won.size;
+  }
+
   /** A practice start that skipped the first `fortsBefore` forts (a closed fort, bossSpawnId −1, has no boss to skip). */
   skip(level: Pick<Level, 'forts'>, fortsBefore: number, player: PowerPlayer): void {
     level.forts.slice(0, Math.min(fortsBefore, ABILITY_ORDER.length)).forEach((f, i) => {

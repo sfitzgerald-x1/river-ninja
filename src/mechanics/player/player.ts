@@ -940,9 +940,10 @@ export class Player implements PlayerActor {
    * (moveScale < 0.5 / gravity changed), and for UNSTUCK_S his position has changed by under UNSTUCK_MOVE while EITHER he
    * was airborne the whole time (sliding or falling in place: a V crease) OR he pushed in at least three of the four
    * heading quadrants (90° apart), each for UNSTUCK_PUSH_S and each gaining under UNSTUCK_GAIN (boxed in). Then he is
-   * returned exactly as the deep-water current returns him: the same `findReturn` search (shore / last safe ground /
-   * checkpoint / spawn, never rising more than a step above its base), NO damage, no hurt; in a sealed fort with him in
-   * its box the pose stays inside that box. Never a gain: only ground he stood on (or the fort's own floor). Standing
+   * returned as the deep-water current returns him, with NO damage, no hurt, but to a place of the net's OWN search, `unstuckPose`
+   * (not the current's `safeReturn`: no rings round the place he is stuck at): ground he walked, never past a shut gate or ward;
+   * beside a gate or ward that has shut on him; his last dry place, in plain sight; round the checkpoint or the point a death would put him
+   * at, in plain sight, and last those points themselves. In a sealed fort with him in its box the pose stays inside that box. Standing
    * still by choice, pushing a wall on flat ground (he can turn), a legitimate wall slide (it moves him) never trigger.
    * Every return is counted (`unstuckReturns`) and logged in dev builds: each is a level bug to fix.
    */
@@ -1287,17 +1288,17 @@ export class Player implements PlayerActor {
   }
 
   /** Just outside a GATE or WARD that has shut on him, on the side of its middle plane he is on already, a few places along it: he stood on that
-   *  side a moment ago. Out of no other solid: with no ground he walked on his side, nothing says what a wall he is in keeps him from (the Lead:
-   *  from a coping's corner before the drill yard's wall he came out on the wall walk behind it, past the shut gate 1). On his side of everything he is
+   *  side a moment ago. Only while nothing but gates and wards holds him: with no ground he walked on his side, nothing says what a wall he is in keeps
+   *  him from (the Lead: from a coping's corner before the drill yard's wall he came out on the wall walk behind it, past the shut gate 1; Sol: in his
+   *  own ward and in stone at once, he came through the stone into the court). On his side of everything he is
    *  in, through nothing he is not in, past no barrier, no higher than he could have walked. He gains nothing by it, so neither the least distance nor the sight rule of
    *  the fallbacks holds here. The sealed box does (never into or out of a fight), but for the one edge guarded by the very gate or ward he
    *  steps out of (itsOwnEdge): in its own doorway his side of it decides. */
   private stepOut(ctx: SimContext, at: Vec3, floor: number, inBox: (v: Vec3) => boolean): Vec3 | null {
     const ph = ctx.physics, inside = this.innerBox(), S = ph.querySolids(inside);
-    if (!S.length) return null;
+    if (!S.length || S.some((q) => q.tag !== 'gate' && q.tag !== 'ward')) return null;
     const r = (inside.max.x - inside.min.x) / 2 + UNSTUCK_IN_D + 0.05, planes = S.map((q) => planeOf(q.box));
     for (let i = 0; i < S.length; i++) {
-      if (S[i].tag !== 'gate' && S[i].tag !== 'ward') continue;
       const b = S[i].box, { ax, at: mid } = planes[i], l = ax === 'x' ? 'z' : 'x', d = at[ax] - mid;
       if (Math.abs(d) <= 1e-6) continue; // (exactly in the middle he is on neither side: only ground he walked)
       // (straight out first, then a little along it; each way every 5 cm up to 1.5 m off)
