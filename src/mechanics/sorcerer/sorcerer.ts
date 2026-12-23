@@ -435,7 +435,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.fire.clear(ctx);
     for (const u of this.unlisten) u();
     this.unlisten = [];
-    if (this.squad?.members.get(this.id) === this) this.releaseClaims();
+    if (this.squad?.members.get(this.id) !== this) return;
+    this.releaseClaims();
+    this.squad.turn?.drop(this.id, ctx.time); // (his bolts are gone with him: nobody waits for them)
   }
   private releaseClaims(): void {
     this.slotTo = null;
@@ -1097,8 +1099,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     // (over his post itself: up to the way's height before he sets off, down to his place when he is back)
     if (this.over > 0) this.climbTo(to.y, SORCERER.takeOff * dt, SORCERER.takeOff * dt);
     else if (this.struck !== 'stagger' && this.struck !== 'down') this.climbTo(out ? W.from.y : this.calmY(), SORCERER.takeOff * dt, SORCERER_AI.climb * dt);
-    // never into anything solid, whatever has been put in his way since (a gate, a seal): he waits before it
-    if ((this.over !== behind || this.pos.y !== was.y) && (out || this.over > 0) && this.inSolid(ctx, this.pos) && !this.inSolid(ctx, was)) {
+    // never into anything solid, whatever has been put in his way since (a gate, a seal), nor over the edge of a heart battle's ground: he waits before it
+    const shut = (this.over !== behind || this.pos.y !== was.y) && (out || this.over > 0) && this.inSolid(ctx, this.pos) && !this.inSolid(ctx, was);
+    if (shut || (this.over !== behind && this.ground?.edge?.(this.pos.x, this.pos.z))) {
       Object.assign(this.pos, was);
       this.over = behind;
       this.pace = 0;

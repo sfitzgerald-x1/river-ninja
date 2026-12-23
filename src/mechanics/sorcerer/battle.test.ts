@@ -7,19 +7,19 @@ import { scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { battleProblems, standsBy } from '../shared/battle';
+import { battleProblems, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { SharedTurn } from '../shared/turn';
 import { SorcererActor } from './index';
 import { SORCERER } from './spells';
-import { arena, at, flat, spawn } from './testkit';
+import { arena, at, flat, solid, spawn } from './testkit';
 
 const G = 78;
 const GAP = 0.4;
 const GROUND = [box3(-12, 0, -14, 12, 0, 14)];
 type Rules = Partial<Omit<Battle, 'groupId' | 'gap'>>;
-const one = (id: number, x: number, z: number, cls: NinjaClass = 'sorcerer', extra: Partial<EnemySpawn> = {}): EnemySpawn => spawn(id, at(x, 0, z), 0, { groupId: G, ...extra }, cls);
+const one = (id: number, x: number, z: number, cls: NinjaClass = 'sorcerer', extra: Partial<EnemySpawn> = {}): EnemySpawn => spawn(id, at(x, extra.fightAt ? 4 : 0, z), 0, { groupId: G, ...extra }, cls);
 
 function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = at(0, 0, 8), level: Partial<Level> = {}) {
   const l = flat({ extra: { ...level, ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) } });
@@ -206,6 +206,25 @@ describe('the sorcerer and the shared turn', () => {
     expect(f.turn().current()).not.toBe(7801);
     expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
   });
+  // (the review: his bolts were gone with him, and the turn stayed his for five seconds)
+  it('taken out by the game in his warning or while his bolts fly, he leaves the turn free on that very step', () => {
+    for (const flying of [false, true]) {
+      const f = build([one(7801, 0, 0), one(7802, 11, -12, 'sorcerer')], { ground: GROUND });
+      const s = f.s[0];
+      const thrown = () => f.w.sim.projectiles.some((q) => q.alive() && !q.view().stuck);
+      expect(f.run(60, () => (f.whole(), f.turn().current() === 7801 && (flying ? s.debug().act !== 'charge' && thrown() : s.debug().act === 'charge' && s.debug().actT > 0.3)))).toBe(true);
+      s.retire(f.w.ctx());
+      expect(f.turn().current()).toBeNull();
+      const gone = f.w.sim.time;
+      let next = Infinity;
+      f.run(4, () => {
+        if (f.turn().current() !== null || f.turn().ask(7803, f.w.sim.time)) next = f.w.sim.time; // (his mate, or anybody who asks)
+        return next < Infinity;
+      });
+      expect(next - gone).toBeLessThan(GAP + 0.1);
+      expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+    }
+  });
 });
 
 describe('the edge of the ground', () => {
@@ -251,6 +270,24 @@ describe('the edge of the ground', () => {
       expect(inside(out.pos)).toBe(false);
     });
     expect(out.stats.casts.fan + out.stats.casts.ring).toBe(0);
+  });
+  // (the review: he waits high up in one place and fights over another, both on the ground, but the straight way between them is not)
+  it('on his way from a high post to where he fights he does not leave the ground either: he stops at its edge; where the way lies on it he goes over', () => {
+    const post = { solids: [solid(box3(-1, 0, -1, 1, 4, 1), { tag: 'trunk' })] };
+    for (const [ground, over] of [[[box3(-4, 0, -6, 0.55, 0, 6), box3(3, 0, -6, 14, 0, 6)], false], [[box3(-4, 0, -6, 14, 0, 6)], true]] as const) {
+      const f = build([one(7801, 0, 0, 'sorcerer', { fightAt: at(8, 0, 0) })], { ground: [...ground] }, at(8, 0, 0), post);
+      const s = f.s[0];
+      let [away, far] = [0, 0];
+      f.run(20, () => {
+        f.whole();
+        f.w.alertAll();
+        if (wrongSide(f.w.sim.physics, s, s.pos.x, s.pos.z)) away++;
+        far = Math.max(far, s.pos.x);
+      });
+      expect(away).toBe(0);
+      if (over) expect(far).toBeGreaterThan(3);
+      else expect(far).toBeLessThan(0.56);
+    }
   });
   it('the ground takes the place of his leash; without a battle he does not cast at one that far from his post', () => {
     const far = [box3(-12, 0, -14, 12, 0, 60)];
