@@ -18,7 +18,6 @@ import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
-import { pauseLayout } from '../ui/controls';
 import { createTouchControls } from '../ui/touch';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
@@ -35,8 +34,6 @@ import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
-import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
-import { ascendingLine } from './ascendingLine';
 /** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
@@ -53,7 +50,7 @@ import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
-import { newRunCard } from './newRunCard';
+import { endLinks, pauseMenu } from './menuWiring';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -120,7 +117,9 @@ const savedRun = loaded && provenWins(loaded, level);
 // pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
 const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken) }) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
-// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
+// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive). "Continue" is saved
+// before the card closes, as the run he accepted: else a reload before he appears, seconds later, would ask him again. He may press it
+// before this page has the save's lock (it is asked for further down): the card waits for that
 const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
 const route = routeFacts(level, sim.physics);
@@ -128,7 +127,7 @@ const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, rou
 // The world already draws behind the boot veil, before playerSpawn restores the run clock.
 windStartsAt(saved?.time ?? 0);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
-const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
+const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest()), () => store.keep(saved!)) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
@@ -218,21 +217,14 @@ const FALL_BEAT = 2.2;
 // with # of kills and # of deaths"): one board per level + seed; a practice start is never recorded
 const board = PRACTICE ? undefined : new LocalLeaderboard(storage, boardKey(levelKey(params)));
 const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true, board });
-// Play again (user: "when you finish the game, it should offer you the option to play again"): shown on the end screen
-// with the share link; a fresh run (the finished run's save is already closed by store.finish()).
-const againBtn = document.createElement('button');
-againBtn.className = 'rn-again';
-againBtn.type = 'button';
-againBtn.textContent = 'Play again';
-againBtn.hidden = true;
-againBtn.addEventListener('click', () => playAgain());
+// the end screen's two links, Play again and Share (menuWiring.ts)
+const links = endLinks({ playAgain: () => playAgain() });
 /** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
 function playAgain(newrun = '1'): void {
   const q = new URLSearchParams(location.search);
   q.set('newrun', newrun);
   location.assign(`${location.pathname}?${q}${location.hash}`);
 }
-document.body.appendChild(againBtn);
 // his hearts (hearts.ts): four, one more for each well he has drunk from, and more from kills or from each mini-boss he has beaten, as its
 // two switches say; a saved run keeps what kills had given it. Kills are the run's unique ones (RunTracker's counted spawn ids: a respawned
 // enemy re-killed or a runtime actor never counts). The RunTracker's own `hit` listener runs first (it subscribed first), so `uniqueKills`
@@ -245,16 +237,6 @@ sim.events.on('hit', (e) => {
   const up = hearts.onKills(run.uniqueKills + priorKills);
   if (up) sim.events.emit('maxHealthUp', up);
 });
-const shareLink = document.createElement('a');
-shareLink.className = 'rn-share';
-shareLink.target = '_blank';
-shareLink.rel = 'noopener noreferrer';
-// X logo (inline SVG, no external asset) + label
-shareLink.innerHTML =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.9-6.4L6.3 22H3.2l7.3-8.3L1 2h6.4l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span>Share your run</span>';
-shareLink.setAttribute('aria-label', 'Share your run on X');
-shareLink.hidden = true;
-document.body.appendChild(shareLink);
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
 // let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
 let runEnded = false;
@@ -448,7 +430,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
-    ascending?.start(); // the live count joins once the game is running, never during the load
+    menu.startCount(); // the live count joins once the game is running, never during the load
   }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
@@ -676,55 +658,13 @@ function toast(text: string): void {
   toastTimer = window.setTimeout(() => (toastEl.style.opacity = '0'), 2600);
 }
 
-// New run (pause screen): forget the saved run and start over. Practice starts have no save, so no button.
-const newRunBtn = document.createElement('button');
-newRunBtn.className = 'rn-newrun';
-newRunBtn.type = 'button';
-// user: "make this button more stylized": an ink pill with a red seal, styled in style.css (.rn-newrun)
-newRunBtn.setAttribute('aria-label', 'New run (forget this run)');
-newRunBtn.innerHTML =
-  '<span class="rn-newrun-seal" aria-hidden="true">新</span><span class="rn-newrun-label">New run</span>' +
-  '<span class="rn-newrun-note" aria-hidden="true">forget this run</span>';
-newRunBtn.hidden = true;
-document.body.appendChild(newRunBtn);
-// It asks first (newRunCard.ts): one press used to forget the run at once.
-const newRunQuestion = newRunCard(document, newRunBtn, () => {
-  store.clear(); // closed: the reload's pagehide must not write this run back
-  location.reload();
+// What lies over the pause sheet: New run, More games, the live count, and the menu cue (menuWiring.ts).
+const menu = pauseMenu({
+  newRun: () => {
+    store.clear(); // closed: the reload's pagehide must not write this run back
+    location.reload();
+  },
 });
-newRunBtn.addEventListener('click', (e) => newRunQuestion.ask(e.detail === 0)); // (no `detail`: Enter or Space, not a pointer)
-
-// More games (pause screen, user: "I want to have a link back to my site's play directory here - can we add a 'More
-// games' button on the top left or right which maps to: https://play.scottfitzgerald.ai/"). Same tab: the run is saved
-// on pagehide, so coming back resumes it.
-const MORE_GAMES_URL = 'https://play.scottfitzgerald.ai/';
-const moreGamesLink = document.createElement('a');
-moreGamesLink.className = 'rn-moregames';
-moreGamesLink.href = MORE_GAMES_URL;
-moreGamesLink.innerHTML = '<span class="rn-moregames-arrow" aria-hidden="true">←</span>More games';
-moreGamesLink.hidden = true;
-document.body.appendChild(moreGamesLink);
-
-// The live count (pause screen, top right): "12 ninjas ascending", the pages that have the game open and in view right
-// now, this one included (ascending.ts). Only a build told where a counter is (VITE_ASCENDING_URL, an address relative
-// to the page) asks for it; any other build opens no socket and shows no line. Plain ink text, not a pill: it is no button.
-const ascendingUrl = counterUrl(import.meta.env.VITE_ASCENDING_URL as string | undefined, location.href);
-const ascending = ascendingUrl && typeof WebSocket === 'function'
-  ? new AscendingCount(ascendingUrl, {
-      open: (url) => new WebSocket(url) as unknown as CounterSocket,
-      visible: () => document.visibilityState === 'visible',
-      now: () => performance.now(),
-      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-      clearTimeout: (h) => window.clearTimeout(h as number),
-      random: () => Math.random(),
-    })
-  : null;
-const ascendingWords = ascendingLine(document);
-document.body.appendChild(ascendingWords.el);
-if (ascending) {
-  document.addEventListener('visibilitychange', () => ascending.visibilityChanged());
-  window.addEventListener('pagehide', () => ascending.stop());
-}
 
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
@@ -752,14 +692,6 @@ document.addEventListener('pointerlockchange', () => {
 // the HUD keeps drawing a boss bar ~1 s of SIM time after disengage (its end flourish; it holds while paused): the cue
 // waits it out on the same clock, counted down in the fixed step only while the game runs (Sol, #418)
 let bossBarHold = 0;
-
-// The cue itself: a quiet ink line, bottom left, desktop only, while a run is live and the sheet is closed. Touch
-// players open the menu with the pause button under the dials (labelled by the touch layer), so no key cue there.
-const menuCue = document.createElement('div');
-menuCue.className = 'rn-menucue';
-menuCue.innerHTML = '<span class="rn-menucue-key">Esc</span><span class="rn-menucue-sep" aria-hidden="true">·</span>Menu';
-menuCue.hidden = true;
-document.body.appendChild(menuCue);
 
 // The controls are taught in-game by the HUD's contextual ink cues and listed on its pause sheet (Tab / P); the old
 // top-right banner only remains as a fallback when no HUD is wired (greybox stand-in builds).
@@ -826,7 +758,7 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause && !newRunQuestion.open) { // guarded: no sheet over the start, the fall, the respawn swipe; New run's question keeps its keys
+    if (i.pressed.pause && !menu.asking) { // guarded: no sheet over the start, the fall, the respawn swipe; New run's question keeps its keys
       pauseCtl.key();
       paused = pauseCtl.paused;
     }
@@ -946,29 +878,9 @@ const loop = new Loop({
     // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)
     if (hv.boss) bossBarHold = 1.2;
     const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0;
-    if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
-    const showMoreGames = paused && !runEnded;
-    if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
-    // the live count, beside it on the same screen: shown only while a count is known; its words are written, and set
-    // level with the touch layer's resume button, only when it appears or the number changes (ascendingLine.ts)
-    ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch.active);
-    const showNewRun = paused && store.active && !runEnded;
-    if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
-    if (!showNewRun) newRunQuestion.dismiss(); // its question does not outlive the pause sheet
-    if (showNewRun) {
-      // Where the pause sheet leaves room for it: centred in its gap with keys; on a phone under the title's row, or
-      // with the phone on its side under the powers in the left column.
-      // Whole px, so the strings compare equal: written only on change.
-      const place = pauseLayout(stage.width, stage.height, touch.active, hv.secrets);
-      const top = `${Math.round(place.newRunY)}px`, left = `${Math.round(place.newRunX)}px`;
-      if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
-      if (newRunBtn.style.left !== left) newRunBtn.style.left = left;
-    }
-    if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
-      if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
-      if (endClock.shareVisible) shareLink.hidden = false;
-    }
-    if (runEnded && endClock.shareVisible && againBtn.hidden) againBtn.hidden = false; // Play again: practice runs too
+    menu.frame({ cue: showMenuCue, paused, runEnded, canStartNew: store.active, touch: touch.active, width: stage.width, height: stage.height, secrets: hv.secrets });
+    // a practice start (any ?at= / ?skip=) is not a real run: no share link
+    links.frame({ runEnded, shareVisible: endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {
