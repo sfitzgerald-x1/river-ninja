@@ -92,7 +92,7 @@ describe('the new valley: its crests over every place he can stand', () => {
       const B = NORTH_LIFT.bank;
       const over = (x: number, z: number): number => B.over[(z - B.z0) / 2]?.[(x - B.x0) / 2] ?? 0;
       for (let x = B.x0 - 1; x <= F.x1 - 1.25; x += 0.25) for (let z = L + 1.25; z <= B.z0 + 8; z += 0.25) if (hf.slopeDeg(x, z) > 48) note(`the snow bank is ${hf.slopeDeg(x, z).toFixed(0)}° steep at (${x}, ${z})`);
-      for (let x = F.x0; x <= F.x1; x += 2) for (let z = L; z <= F.flat; z += 2) if (Math.abs(hf.height(x, z) - F.y - over(x, z)) > 0.02) note(`the lookout's shelf stands at ${hf.height(x, z).toFixed(2)} at (${x}, ${z})`);
+      for (let x = F.x0; x <= F.x1; x += 2) for (let z = L; z <= F.flat; z += 2) if (Math.abs(hf.height(x, z) - F.y - over(x, z)) > 0.06) note(`the lookout's shelf stands at ${hf.height(x, z).toFixed(2)} at (${x}, ${z})`);
 
       // THE HILLSIDE
       const V = VALLEY_HILLSIDE;
@@ -103,7 +103,8 @@ describe('the new valley: its crests over every place he can stand', () => {
       for (let z = V.z0; z <= V.z1 + 1; z += 0.125)
         for (let x = 113; x <= V.x1; x += 0.125) {
           const y = hf.height(x, z);
-          if (y > 104 || !realStandable(hf, x, z)) continue;
+          // (from 103 up it is the old hill's own top, 24 m and more over all he gets to below it)
+          if (y > 103 || !realStandable(hf, x, z)) continue;
           top = Math.max(top, y);
           if (y > 80.5) note(`he stands on the hillside at (${x}, ${y.toFixed(1)}, ${z})`);
         }

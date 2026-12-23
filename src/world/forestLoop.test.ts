@@ -165,7 +165,8 @@ describe('the forest loop', () => {
       for (const k of ['C3', 'C4', 'C5']) expect(clear[k], `clearing ${k}`).toBeLessThanOrEqual(10);
       // (the only structures on the edited ground: the ditch's four run faces, their north ends at the loop's crossing — they
       // stay, grounded: \`lateEdits.test\`)
-      const tags = FL.structures.map((id) => lv.solids.find((q) => q.id === id)?.tag);
+      // (the new valley fills that ditch and takes faces of it away again, `forestRunGap.ts`: only what still stands is asked)
+      const tags = FL.structures.flatMap((id) => lv.solids.filter((q) => q.id === id).map((q) => q.tag));
       expect(tags.filter((t) => t !== 'runnable'), 'a structure on the loop\'s edited ground').toEqual([]);
     }, 1_800_000);
 });

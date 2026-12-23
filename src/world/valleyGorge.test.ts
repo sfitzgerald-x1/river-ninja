@@ -17,6 +17,7 @@ import { longForm } from './journey/mode';
 import { NORTH_LIFT, NORTH_LIFT_OF } from './northLift';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 import { gorgeEast, inGorge, VALLEY_GORGE, VALLEY_GORGE_OF } from './valleyGorge';
+import { VALLEY_RIVER_OF } from './valleyRiver';
 import { VALLEY_HILLSIDE } from './valleyHillside';
 import { rockRow, VALLEY_ROCK } from './valleyRock';
 import { dropsHeld } from './valleyDrops';
@@ -277,9 +278,11 @@ describe('the gorge above the cliff', () => {
       const R = VALLEY_GORGE_OF.get(b)!;
       const near = (x: number, z: number) => z > (G.near.drop > 0 ? NORTH_LIFT.climb.z0 - 1 : G.z0 - 4) && z < G.z1 + 3 && x > G.west - G.bank.flat - G.bank.ease - 1 && x < (G.near.drop > 0 ? G.near.x2 + 1 : gorgeEast(z) + 14);
       const cut = new Set(R.edited);
+      const bed = new Set([a, b].flatMap((l) => VALLEY_RIVER_OF.get(l) ?? []));
       const moved: string[] = [];
       a.terrain.heights.forEach((h, i) => {
-        if (h !== b.terrain.heights[i] && !cut.has(i)) moved.push(`ground ${i}`);
+        // (the lower river's bed, `valleyRiver.ts`, goes on up to the gorge's own water: where that is depends on the gorge)
+        if (h !== b.terrain.heights[i] && !cut.has(i) && !bed.has(i)) moved.push(`ground ${i}`);
       });
       for (const i of cut) {
         const x = a.terrain.originX + (i % a.terrain.cols) * a.terrain.cellSize;

@@ -16,7 +16,7 @@
 // ORDER: after the gorge (`newValley.ts`), before the stables (which take the houses off its line) and the hunt.
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
-import { NORTH_LIFT_OF } from './northLift';
+import { NORTH_LIFT, NORTH_LIFT_OF } from './northLift';
 import type { StretchRecord } from './stretch';
 import { VALLEY_GORGE, VALLEY_GORGE_OF } from './valleyGorge';
 
@@ -29,6 +29,8 @@ export const VALLEY_ROCK = {
    *  the others. With all of them at one height a body on four stones in their middle had no way off but onto a stone as high as its own: the long one's only other way was its north end, and there stands the fortress wall) */
   corner: [[56.25, 704.5], [56.25, 699.25, 0.03], [54, 698], [49.5, 702.25], [56.75, 705.5], [53, 699], [53, 701], [55, 703, 0.03]] as [x: number, z: number, lower?: number][],
   cap: { half: 0.725, y0: 82, y1: 89.7, z1: 748.25, tag: 'rock-face-cap' },
+  /** no natural boulder within `far` m before the face stands higher than `up` m under its crest (`valleyHeights.test`'s rule, 1 m over the lead's 8.5) */
+  clear: { up: 9.5, far: 55 },
 };
 
 export type ValleyRockRecord = { edited: number[]; removed: number[]; standing: string[]; caps: number[] };
@@ -78,9 +80,14 @@ export function valleyRock(level: Level, rec?: StretchRecord): void {
   };
   const removed: number[] = [];
   const standing: string[] = [];
+  // (A BOULDER BEFORE THE FACE goes too, when its top would leave less than `clear.up` to the crest within `clear.far`: he stands on it. The lift
+  // carries the valley's natural rocks up here; on seeds 6 and 11 one beside the road, at (-19, 82) and (-19, 80.5), left 7.2 and 8.8 m)
+  const step = (s: Level['solids'][number]) =>
+    s.material === 'rock' && (s.tag === undefined || s.tag === 'rock') && s.box.min.z >= NORTH_LIFT.z && s.box.max.y > P[top] - R.clear.up &&
+    crest.some(([x, z]) => s.box.min.z < z && Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(0, z - s.box.max.z)) <= R.clear.far);
   level.solids = level.solids.filter((s) => {
     const { min, max } = s.box;
-    let hit = false;
+    let hit = step(s);
     for (let x = min.x; !hit && x <= max.x + 1e-6; x += Math.max(0.5, Math.min(1, max.x - min.x))) for (let z = min.z; !hit && z <= max.z + 1e-6; z += Math.max(0.5, Math.min(1, max.z - min.z))) hit = on(x, z);
     if (!hit) return true;
     if (s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) return removed.push(s.id), replaced.push({ kind: 'solid', id: s.id, by, removed: true }), false;
