@@ -60,6 +60,10 @@ describe('the drill yard (I-1 (i))', () => {
       expect(bare, 'places along it without a wall').toBe(0);
       expect(lowest - highest).toBeGreaterThanOrEqual(RULE - E);
       expect(lowest - earth).toBeGreaterThanOrEqual(RULE - E);
+      // (and the WEST WALL beside the stable with the lane's western stretch: behind their corner, x -40, z 822, lies the lane)
+      const west = L.solids.filter((s) => s.tag === 'court-wall' && ((Math.abs(s.box.min.x - D.westWall.x0) < E && Math.abs(s.box.max.x - D.westWall.x1) < E) || (Math.abs(s.box.max.x - D.gd.x0) < E && Math.abs(s.box.min.z - D.lane.z0) < E)));
+      expect(west.map((s) => barrierTop(L, s)), 'the west wall and the stretch it meets').toEqual([LADDER.barrierLane, LADDER.barrierLane]);
+      expect(LADDER.barrierLane - highest).toBeGreaterThanOrEqual(RULE - E);
       // (as it was, 80 high, it did not hold)
       expect(LADDER.barrier - highest).toBeLessThan(RULE);
       // (C) NO PERCH: every walk deck meets a flight (≥ 2.5 m wide, risers ≤ 0.3) whose foot stands on the yard's floor; no point
