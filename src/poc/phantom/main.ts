@@ -265,7 +265,7 @@ function drawDebugText(ctx: CanvasRenderingContext2D): void {
     const d = a.debug();
     const s = d.search;
     const ok = s ? s.candidates.filter((c) => c.ok).length : 0;
-    const why = s ? Object.entries(s.candidates.reduce<Record<string, number>>((m, c) => ((m[c.ok ? 'ok' : c.reason!] = (m[c.ok ? 'ok' : c.reason!] ?? 0) + 1), m), {})).map(([k, n]) => `${k} ${n}`).join(' ') : '';
+    const why = s ? Object.entries(s.candidates.reduce<Record<string, number>>((m, c) => ((m[c.ok ? 'ok' : c.reason ?? 'not looked at'] = (m[c.ok ? 'ok' : c.reason ?? 'not looked at'] ?? 0) + 1), m), {})).map(([k, n]) => `${k} ${n}`).join(' ') : '';
     lines.push(`phantom ${a.id}: ${d.awareness} ${d.role} ${d.seq}${d.seq !== 'none' ? ` ${d.seqT.toFixed(2)} s` : ''} presence ${d.presence.toFixed(2)} hp ${a.hp()} cooldown ${d.cooldown.toFixed(1)}${d.fallback ? ' FALLBACK (no point)' : ''}`);
     if (s) lines.push(`   last search: ${ok}/${s.candidates.length} valid (${why}); ${s.checks} checks; chosen ${s.chosen ? `category ${s.chosen.category}` : 'none'}`);
     const p = stage.project({ x: a.pos.x, y: a.pos.y + 2.1, z: a.pos.z });

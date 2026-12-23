@@ -54,6 +54,7 @@ export type AppearReject = 'dist' | 'leash' | 'shrine' | 'bounds' | 'floor' | 'e
 export type AppearFilter = (p: Vec3) => boolean;
 export interface AppearCandidate {
   pos: Vec3;
+  /** Not ok and without a reason: never looked at, for one the search likes better was good. */
   ok: boolean;
   reason: AppearReject | null;
   /** 0 above-behind, 1 behind, 2 flank, 3 other out of view (only meaningful when ok). */
@@ -549,6 +550,11 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
   return 3;
 }
 
+/** The places' numbers, the lowest score first; of two equal ones the earlier. */
+export function bestFirst(scores: readonly number[]): number[] {
+  return scores.map((_, i) => i).sort((a, b) => scores[a] - scores[b] || a - b);
+}
+
 /**
  * Search the appear point for `self` against `player` perceived at `perceived` (never the live position). `seed`
  * (actor id + a counter) orders equally good candidates. Deterministic.
@@ -558,6 +564,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };
   const candidates: AppearCandidate[] = [];
+  const scores: number[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < APPEAR.bearings; i++) {
     const f = forwardFromYaw(view.yaw + Math.PI + (i * 2 * Math.PI) / APPEAR.bearings); // start straight behind the view
@@ -571,19 +578,22 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         if (seen.has(key)) continue;
         seen.add(key);
         const pos = restedAt(ctx, { x, y: g.y + 0.001, z });
-        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
-        candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
+        const category = categoryOf(pos, perceived, view);
+        candidates.push({ pos, ok: false, reason: null, category });
+        scores.push(category * 10 + rng.next()); // seeded tie-break within a category (rng advances for every candidate)
       }
     }
   }
   let chosen: AppearCandidate | null = null;
-  let best = Infinity;
-  for (const c of candidates) {
-    const score = c.category * 10 + rng.next(); // seeded tie-break within a category (rng advances for every candidate)
-    if (c.ok && score < best) {
-      best = score;
-      chosen = c;
-    }
+  // (which place it likes best is known before the dear part, the checks: so the best one is checked first, and the first good one is it. All
+  // of them checked, as it was, cost 10 to 20 ms in one step in the forest)
+  for (const i of bestFirst(scores)) {
+    const c = candidates[i];
+    c.reason = checkAppear(ctx, self, player, perceived, c.pos, count, accept);
+    c.ok = c.reason === null;
+    if (!c.ok) continue;
+    chosen = c;
+    break;
   }
   return { perceived: { ...perceived }, view, candidates, chosen, checks: count.n };
 }
