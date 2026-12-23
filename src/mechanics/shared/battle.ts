@@ -115,7 +115,7 @@ export const struckStandingBy = (world: PhysicsWorld, id: number): number | null
 export function turnsStandingBy(ctx: SimContext, target: Actor, attackerId: number): boolean {
   const he = ctx.player;
   if (!ctx.level.battles || !he || attackerId !== he.id) return false;
-  if (WAITING.get(ctx.physics)?.has(target.id) && wrongSide(ctx.physics, target, he.pos.x, he.pos.z)) return true;
+  if (WAITING.get(ctx.physics)?.has(target.id)) return true;
   const all = STANDING.get(ctx.physics), at = all?.get(target.id);
   if (!all || at === undefined) return false;
   if (at === null) all.set(target.id, ctx.time);

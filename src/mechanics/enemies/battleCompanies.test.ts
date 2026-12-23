@@ -378,6 +378,26 @@ describe('companies: several grounds, one battle, one turn', () => {
     stand(f, BETWEEN, 10.2);
     expect(f.resets, 'on ground of no company: resets after 10 s').toEqual([G]);
   });
+  it('on a shared boundary between two companies, a waiting company still turns blows and takes no damage (Sol on c02421d3)', () => {
+    // GUARDS shared/battle.ts turnsStandingBy(): `if (WAITING.get(ctx.physics)?.has(target.id)) return true`
+    const companies = [{ ids: [7801], ground: [box3(-30, 0, 0, 0, 0, 20)] }, { ids: [7803], ground: [box3(0, 0, 0, 30, 0, 20)] }];
+    const enemies = [red(7801, -26, 13), { ...red(7803, 5, 10), yaw: -PI / 2 }];
+    expect(battleProblems(levelOf(enemies, { companies }))).toEqual([]);
+    for (const x of [-0.01, 0]) {
+      const f = build(enemies, { companies }, ON_A);
+      wake(f);
+      stand(f, ON_A, 0.2);
+      const p = at(x, 0, 10);
+      stand(f, p, 0.1);
+      const n = who(f, 7803), box = n.bounds(), hp = n.hp();
+      expect(standsBy(f.w.sim.physics, n), `x=${x}: B waits`).toBe(true);
+      const y = (box.min.y + box.max.y) / 2, ctx = f.w.ctx();
+      ctx.spawnProjectile(createCombatKit().shuriken(ctx, { ownerId: f.w.player.id, faction: 'player', pos: at(x, y, 10), vel: at(30, 0, 0), gravity: 0, hitKind: 'shuriken', damage: 10 }));
+      stand(f, p, 0.5);
+      expect(n.hp(), `x=${x}: takes no damage`).toBe(hp);
+      expect(f.w.events('deflect', (v) => v.targetId === n.id).length, `x=${x}: turns the blow`).toBe(1);
+    }
+  });
   it('started over, the fallen company stands again and its ground is closed again', () => {
     // GUARDS restart(): `c.down = false` and its setCompanyFallen(…, false)
     const f = fight(), ph = f.w.sim.physics;
