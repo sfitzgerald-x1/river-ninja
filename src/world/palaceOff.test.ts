@@ -40,6 +40,7 @@ import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
+import { SNOW_POST_ON } from './journey/snowPost';
 import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
@@ -83,6 +84,7 @@ const LATER: Record<string, { on: boolean }> = {
   RING_GROUND_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
+  SNOW_POST_ON,
   WAYSTATION_SHRINE_GONE,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */

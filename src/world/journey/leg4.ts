@@ -44,6 +44,7 @@ import { yardGroveAfterStretch } from './yardGrove';
 import { palaceAfterStretch } from './palace/palace';
 import { pondCrossingAfterStretch } from './pondCrossing';
 import { bridgePostsAfterStretch } from './bridgePosts';
+import { snowPostAfterStretch } from './snowPost';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -701,6 +702,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE LANTERN POSTS of the valley's two plank bridges (bridgePosts.ts), after the valley that builds the decks: solids only, beside their deck
   // in the list and with ids of their own, so no other id moves
   addPostStretch(P.out, bridgePostsAfterStretch);
+  // THE FIRST 60 m ARCHER POST north of the hamlet's north road (leg 2's; snowPost.ts): a lookout tower, its archer and her two blades. Explicit enemy
+  // ids, and solid ids of its own below 0: no other id moves
+  addPostStretch(P.out, snowPostAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);
