@@ -6,6 +6,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, distXZ, Rng } from '../../core/math';
+import { MARK } from './mark';
 import { SORCERER } from './spells';
 import { arena, at, flat, solid, spawn, type Arena, type Logged } from './testkit';
 
@@ -193,7 +194,7 @@ function under(jumps: boolean, floor: number, tries: number) {
   return r;
 }
 it('nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit', { timeout: 300_000 }, () => {
-  const P = SORCERER.patch as { stood: number };
+  const P = MARK as { stood: number };
   const kept: number = P.stood;
   for (const stood of env.MARKS_TRIES ? [0, 0.5, 0.6, 0.7] : [kept]) {
     P.stood = stood;
@@ -207,4 +208,37 @@ it('nobody is hit before the flames that told him have stood for half a second, 
     }
   }
   P.stood = kept;
+});
+
+it('a bolt spent on somebody before it lands: where nothing would burn its mark goes on that very step, where it burns it stays till it is due', () => {
+  for (const [floor, level] of [['planks', PLANKS], ['ground that burns', () => flat()]] as [string, () => Level][]) {
+    const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at(0, 0, -10), { level: level(), yaw: 0, maxHp: 500 });
+    w.step();
+    w.alertAll();
+    const s = w.sorcerers[0];
+    w.run(20, () => facing(w), () => s.stats.casts.fan === 1);
+    const all = discs(w);
+    expect(all.length).toBeGreaterThan(0);
+    const known = [...his(w)];
+    // (0.2 s after the throw he is put into the way of the middle bolt, high in the air: it goes out on him, its mark is too young)
+    w.run(0.2, () => facing(w));
+    const bolt = w.sim.projectiles.find((p) => p.id === known[1])!.view();
+    let met = NaN;
+    w.sim.events.on('projectileImpact', (e) => void (e.projectileId === known[1] && e.onEntity && (met = w.sim.time)));
+    Object.assign(w.player.pos, { x: bolt.pos.x + bolt.vel.x * 0.03, y: bolt.pos.y - 0.9, z: bolt.pos.z + bolt.vel.z * 0.03 });
+    Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+    w.run(2, () => facing(w));
+    expect(met, floor).not.toBeNaN();
+    const tell = all[1];
+    const ends = w.log.filter((e) => ['groundTellLit', 'groundTellCancel'].includes(e.type) && e.p.ownerId === HIM && e.p.tellId === tell.p.tellId);
+    console.log(`[spent] ${floor}: met him ${(met - tell.time).toFixed(2)} s after the throw; then ${ends.map((e) => `${e.type} at ${(e.time - tell.time).toFixed(2)} s`).join(', ')}, due at ${(tell.p.dangerStart as number).toFixed(2)} s`);
+    expect(ends).toHaveLength(1);
+    if (floor === 'planks') {
+      expect(ends[0].type).toBe('groundTellCancel');
+      expect(Math.abs(ends[0].time - met)).toBeLessThan(0.02);
+    } else {
+      expect(ends[0].type).toBe('groundTellLit');
+      expect(Math.abs(ends[0].time - tell.time - (tell.p.dangerStart as number))).toBeLessThan(0.05);
+    }
+  }
 });

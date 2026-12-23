@@ -1,0 +1,87 @@
+// THE PLACES OF A MARK (`groundTell` 'fireDisc', `places`): worked out once, at the throw. The effects stand their small flames on these places and nowhere
+// else, and the bolt harms nobody who is not beside one of them: what is drawn and what harms is one list ("no flame means it is safe", both ways round).
+import { BODY_SIZE } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { distXZ } from '../../core/math';
+import type { PhysicsWorld } from '../../core/physics';
+
+export const MARK = {
+  /** m over a floor: a bolt that flies no higher touches who stands there (his height and its own radius) */
+  reach: BODY_SIZE.player.height + 0.25,
+  /** m of unevenness of the ground under its way */
+  slack: 0.1,
+  /** m a ledge may lie over its way and still be touched */
+  ledge: 0.5,
+  /** m between two places */
+  grid: 0.2,
+  /** m from a place at which his body still stands in its flame */
+  beside: 0.25,
+  /** m of height between a place and the floor under him, on a slope or a stair: more is another storey */
+  storey: 0.35,
+  /** s its flames must have stood before it harms anybody */
+  stood: 0.5 as number,
+} as const;
+
+/** The way of a bolt over the ground: it comes in over the streak from `b`, where it can first touch who stands, down to its landing place `a`. */
+export interface Mark {
+  a: Vec3;
+  radius: number;
+  b?: Vec3;
+  halfWidth?: number;
+  since: number;
+  /** x, y, z one after the other */
+  places: number[];
+}
+
+/** The point of its way nearest to x / z, at the height at which it flies there. */
+function way(m: Mark, x: number, z: number): Vec3 {
+  if (!m.b) return m.a;
+  const [dx, dz] = [m.a.x - m.b.x, m.a.z - m.b.z];
+  const k = Math.min(1, Math.max(0, ((x - m.b.x) * dx + (z - m.b.z) * dz) / (dx * dx + dz * dz || 1)));
+  return { x: m.b.x + dx * k, y: m.a.y + (1 - k) * (m.b.y + MARK.reach - m.a.y), z: m.b.z + dz * k };
+}
+/** What one stands on at x / z, the highest at or under `from`: ground, a floor, or water's surface. */
+const floorAt = (world: PhysicsWorld, x: number, z: number, from: number): number => Math.max(world.groundHeight(x, z, from).y, world.waterAt(x, z)?.surfaceY ?? -Infinity);
+/** Nothing solid between its way and who stands at x / z on `floor`, on the level. */
+function clear(world: PhysicsWorld, w: Vec3, x: number, z: number, floor: number): boolean {
+  if (Math.hypot(x - w.x, z - w.z) < 1e-3) return true;
+  const y = Math.max(w.y, floor + 0.5, floorAt(world, w.x, w.z, w.y + MARK.ledge) + 0.5);
+  return world.lineOfSight({ x: w.x, y, z: w.z }, { x, y, z });
+}
+
+/** Every place of the mark on which it harms who stands there. */
+export function placesOf(world: PhysicsWorld, m: Mark): number[] {
+  const out: number[] = [];
+  const add = (x: number, z: number) => {
+    const w = way(m, x, z);
+    const y = floorAt(world, x, z, w.y + MARK.ledge);
+    if (w.y - y > MARK.reach + MARK.slack || y > w.y + MARK.ledge || !clear(world, w, x, z, y)) return;
+    out.push(x, y, z);
+  };
+  add(m.a.x, m.a.z);
+  for (let r = m.radius; r > MARK.grid / 2; r -= MARK.grid) {
+    const n = Math.ceil((2 * Math.PI * r) / MARK.grid);
+    for (let i = 0; i < n; i++) add(m.a.x + r * Math.cos((2 * Math.PI * i) / n), m.a.z + r * Math.sin((2 * Math.PI * i) / n));
+  }
+  if (!m.b) return out;
+  const l = distXZ(m.a, m.b);
+  const [ux, uz] = [(m.a.x - m.b.x) / l, (m.a.z - m.b.z) / l];
+  const [n, k] = [Math.ceil(l / MARK.grid), Math.ceil(m.halfWidth! / MARK.grid)];
+  for (let i = 0; i <= n; i++)
+    for (let j = -k; j <= k; j++) {
+      const [on, off] = [(l * i) / n, (m.halfWidth! * j) / k];
+      const [x, z] = [m.b.x + ux * on - uz * off, m.b.z + uz * on + ux * off];
+      if (Math.hypot(x - m.a.x, z - m.a.z) > m.radius) add(x, z); // (the disc has its own)
+    }
+  return out;
+}
+
+/** May its bolt harm him whose feet are at `p`? He is beside one of its places, on that floor, their flames have stood long enough, and no wall stands
+ *  between its way and him by now (a gate may have shut since; one that has opened adds no place). */
+export function harms(world: PhysicsWorld, m: Mark, p: Vec3, now: number): boolean {
+  if (now < m.since + MARK.stood - 1e-6) return false;
+  const floor = floorAt(world, p.x, p.z, p.y);
+  const q = m.places;
+  for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i + 1] - floor) < MARK.storey && Math.hypot(q[i] - p.x, q[i + 2] - p.z) <= MARK.beside) return clear(world, way(m, p.x, p.z), p.x, p.z, floor);
+  return false;
+}
