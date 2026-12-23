@@ -83,11 +83,11 @@ describe("the ground at the Empress's back gate (journey)", () => {
             if (k < worst) [worst, wAt] = [k, `(${x}, ${h.toFixed(2)}, ${z}) over #${q.id}'s top ${q.y} at (${q.x}, ${q.z}), ${d.toFixed(1)} m`];
           }
         }
-      const undeclared = sheerFaces(lv, reliefFeatures(info).inFeature).length;
-      console.log(`EMPRESS seed ${seed}: the corner's cliff gentlest ${gentlest.toFixed(1)}° at ${gAt}; rim vertices ≥ ${crestMin.toFixed(2)}; least slack of a standable rim point over the gate's exposed tops ${worst.toFixed(2)} m at ${wAt}; undeclared faces ${undeclared}; the west wing #${ww.id}'s nearest standable rim cell ${near}, ${nearD.toFixed(2)} m, slack ${nearSlack.toFixed(2)}; per top ${[...perTop].map(([id, k]) => `#${id} ${k.toFixed(2)}`).join(', ')}`);
+      const undeclared = sheerFaces(lv, reliefFeatures(info).inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`);
+      console.log(`EMPRESS seed ${seed}: the corner's cliff gentlest ${gentlest.toFixed(1)}° at ${gAt}; rim vertices ≥ ${crestMin.toFixed(2)}; least slack of a standable rim point over the gate's exposed tops ${worst.toFixed(2)} m at ${wAt}; undeclared faces ${undeclared.length}; the west wing #${ww.id}'s nearest standable rim cell ${near}, ${nearD.toFixed(2)} m, slack ${nearSlack.toFixed(2)}; per top ${[...perTop].map(([id, k]) => `#${id} ${k.toFixed(2)}`).join(', ')}`);
       expect(crestMin, 'a rim vertex under 50').toBeGreaterThanOrEqual(EMPRESS_RIMS.top - 1e-6);
       expect(worst, `the rim within reach at ${wAt}`).toBeGreaterThanOrEqual(G.slack - 0.05);
       expect(nearSlack, `the west wing's nearest standable rim cell ${near}`).toBeGreaterThanOrEqual(G.slack - 0.05);
-      expect(undeclared, 'undeclared faces').toBe(0);
+      expect(undeclared, 'undeclared faces').toEqual([]);
     }, 1200000);
 });

@@ -14,7 +14,7 @@
 //    passive until its trigger springs, so instead the pose keeps ≥ trigger radius + 4 m from its trigger point.
 // Each shrine has a marker beside the road: decor 'stoneLantern' tagged 'resume-shrine' standing on the ground.
 // src/world never imports mechanics: the vision ranges are mirrored from src/mechanics/shared/tuning.ts and bandit.ts.
-import type { Checkpoint, EnemySpawn, Level } from '../core/contract';
+import type { Checkpoint, EnemySpawn, Fort, Level } from '../core/contract';
 import { box3, boxesOverlap, type Box3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { FEET_LIFT } from './metrics';
@@ -89,9 +89,15 @@ export function activationSightProblems(level: Level, phys: PhysicsWorld, c: Che
 export const SHRINE = { fortClear: 15, waterClear: 3, zoneClear: 3, pathMax: 4, sight: 30, reachPlus: 4, ambushPlus: 4, eye: 1.55, chest: 1.2, markerTag: 'resume-shrine' } as const;
 /** Unaware vision range (m) by class (mirrored: NINJA 16, HEAVY 14, BANDIT 18, ARCHER = NINJA's; a seated bandit × 0.6). */
 export const VISION = { ninja: 16, heavy: 14, bandit: 18, archer: 16, phantom: 16, seatedMul: 0.6, boss: 18 } as const;
-/** An open fort's shrine: ≥ 2 m outside its courtyard; no archer within its ALERT vision + 5 m sees it (ARCHER
- *  .visionRangeAlert 34, mirrored from src/mechanics/shared/tuning.ts). */
-export const OPEN_FORT_SHRINE = { courtClear: 2, archerSight: 34 + 5 } as const;
+/** How far a quiet place keeps from an archer's post: her ALERT vision + 5 m (ARCHER.visionRangeAlert 44, mirrored from src/mechanics/shared/tuning.ts;
+ *  held equal by ascent/teachingHeavy.test.ts). `short`: the archers of a fort with `shortBows` keep the old bow, 30 m, and the old alert vision, 34 m. */
+export const ARCHER_CLEAR = { bow: 44 + 5, short: 34 + 5 } as const;
+/** The posts of an enemy's own fort (`EnemySpawn.fortId`) with `Fort.shortBows`: the King's, until it gets its 40 m with screens of its own (the mechanics
+ *  lead, 23 December). The field comes off in that change, and this follows it. */
+export const archerClear = (level: Level, e: EnemySpawn): number =>
+  e.fortId !== undefined && (level.forts.find((f) => f.id === e.fortId) as (Fort & { shortBows?: boolean }) | undefined)?.shortBows ? ARCHER_CLEAR.short : ARCHER_CLEAR.bow;
+/** An open fort's shrine: ≥ 2 m outside its courtyard; no archer within `archerClear` of it sees it. */
+export const OPEN_FORT_SHRINE = { courtClear: 2 } as const;
 
 export interface ChainPt {
   x: number;
@@ -212,8 +218,8 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
     if (out < OPEN_FORT_SHRINE.courtClear) return `${out.toFixed(1)} m outside fort ${host.id}'s courtyard (≥ ${OPEN_FORT_SHRINE.courtClear}: the boss engages there)`;
     for (const e of level.spawns.enemies) {
       if ((e as { class?: string }).class !== 'archer') continue;
-      const d = Math.hypot(e.pos.x - x, e.pos.z - z);
-      if (d < OPEN_FORT_SHRINE.archerSight && phys.lineOfSight({ x: e.pos.x, y: e.pos.y + SHRINE.eye, z: e.pos.z }, { x, y: y + SHRINE.chest, z })) return `archer ${e.id} sees it from ${d.toFixed(1)} m (its post: none within ${OPEN_FORT_SHRINE.archerSight})`;
+      const d = Math.hypot(e.pos.x - x, e.pos.z - z), clear = archerClear(level, e);
+      if (d < clear && phys.lineOfSight({ x: e.pos.x, y: e.pos.y + SHRINE.eye, z: e.pos.z }, { x, y: y + SHRINE.chest, z })) return `archer ${e.id} sees it from ${d.toFixed(1)} m (its post: none within ${clear})`;
     }
   }
   for (const f of level.forts) {
