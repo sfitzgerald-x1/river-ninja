@@ -3,7 +3,9 @@
 // (battleProblems, battleWarnings), never while playing: it looks along every line, which no step could pay for.
 // A PASS IS NO PROOF: it tries places 2 to 3 m apart, so a line through a gap narrower than that can be missed. What proves a battle is its own row in its well's tests: 20 fights on
 // its real ground with every outsider alive, in which nothing outside begins an attack on a player who stands on it.
-import { BODY_SIZE, CROUCH_HEIGHT, type EnemySpawn, type Level } from '../../core/contract';
+// KNOWN, AND LEFT (the captain 2fc05ab2): of the places HE may stand on, one narrower than STEP can be missed. And it refuses too much: a cap nobody can stand on (Solid.slideTop)
+// counts as a floor, and a diagonal gap between two pieces of a ground is measured per axis (battle.ts seamIn).
+import { BODY_SIZE, CROUCH_HEIGHT, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { HEAVY, NINJA } from './tuning';
@@ -26,7 +28,8 @@ export const WATCH_POST = 2.5;
 export const FOLLOWS = 40;
 const SHIFTS = 5;
 /** Does any hunter's code on main read `Hunt.quiet`? NOT YET (the captain 26216210): until it does, a battle on a hunt's ground is refused whatever the level declares. The change that
- *  brings the quiet places turns this on, with a row that a hunter really keeps out of a battle inside one. */
+ *  brings the quiet places turns this on, with a row that a hunter really keeps out of a battle inside one. FIRST IT CURES bareSpot(): three quiet places that only just touch each
+ *  other leave a hole between them that it does not find (Sol on d3c301a1). */
 export const QUIET_PLACES = { read: false };
 /** m between the places tried: where he may stand, where on the ground the player may stand, along a route. */
 const STEP = { his: 3, player: 2, route: 2 } as const;
@@ -51,10 +54,14 @@ const toBox = (b: Box3, p: Vec3): number => Math.hypot(Math.max(b.min.x - p.x, 0
 /** Where he may stand (feet), his post first, and whether anything holds him to it. */
 function stands(phys: PhysicsWorld, e: EnemySpawn, cls: string): { at: Vec3[]; held: boolean } {
   const kind = OUTSIDERS[cls] ?? { reach: NINJA.visionRangeAlert }, at: Vec3[] = [{ ...e.pos }];
-  /** on the floor there, near the height of `y`, if his body has room */
+  /** on every floor there on which his body has room, as in the ground's column (floors): also under a canopy (Sol on d3c301a1). `level`: only one that near to the height `y` */
   const add = (x: number, z: number, y: number, up = 0, level = Infinity): void => {
-    const floor = phys.groundHeight(x, z, y + 3).y, feet = { x, y: floor + up, z };
-    if (Math.abs(floor - y) <= level && phys.isFree(box3(x - 0.3, feet.y + 0.45, z - 0.3, x + 0.3, feet.y + 1.7, z + 0.3))) at.push(feet);
+    const earth = phys.terrainHeight(x, z);
+    for (let floor = phys.groundHeight(x, z).y; ; floor = phys.groundHeight(x, z, floor - 0.05).y) {
+      const feet = { x, y: floor + up, z };
+      if (Math.abs(floor - y) <= level && phys.isFree(box3(x - 0.3, feet.y + 0.45, z - 0.3, x + 0.3, feet.y + 1.7, z + 0.3))) at.push(feet);
+      if (floor <= earth + 0.05) break;
+    }
   };
   const route = (a: Vec3, b: Vec3, up = 0): void => {
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STEP.route));
@@ -89,9 +96,15 @@ const HIM = [BODY_SIZE.player.height - 0.15, BODY_SIZE.player.height / 2, 0.35] 
 /** Everywhere he may stand on this ground (feet). The ground is its boxes SEEN FROM ABOVE, height ignored (contract: Battle.ground), so EVERY surface in the column counts on which he
  *  has room crouched, from the highest solid down to the earth: the landing over the court his enemies stand on, and the bed under their bridge (the Mechanics Lead 460ea053). Room is
  *  asked over the spot itself, not over his whole width: it errs toward refusing. A floor nobody is meant to reach is taken out by the shape of the ground's boxes. */
-function floors(phys: PhysicsWorld, ground: readonly Box3[]): Vec3[] {
-  const out: Vec3[] = [];
-  for (const b of ground) for (const x of across(b.min.x, b.max.x, STEP.player)) for (const z of across(b.min.z, b.max.z, STEP.player)) {
+function floors(phys: PhysicsWorld, ground: readonly Box3[], solids: readonly Solid[]): Vec3[] {
+  const out: Vec3[] = [], tries: Flat[] = [];
+  for (const b of ground) {
+    for (const x of across(b.min.x, b.max.x, STEP.player)) for (const z of across(b.min.z, b.max.z, STEP.player)) tries.push({ x, z });
+    // (and the middle of every solid's top, as far as it lies on the ground: no perch is too small to be tried)
+    for (const { box: q } of solids) if (q.min.x < b.max.x && q.max.x > b.min.x && q.min.z < b.max.z && q.max.z > b.min.z)
+      tries.push({ x: (Math.max(q.min.x, b.min.x) + Math.min(q.max.x, b.max.x)) / 2, z: (Math.max(q.min.z, b.min.z) + Math.min(q.max.z, b.max.z)) / 2 });
+  }
+  for (const { x, z } of tries) {
     const earth = phys.terrainHeight(x, z);
     for (let y = phys.groundHeight(x, z).y; ; y = phys.groundHeight(x, z, y - 0.05).y) {
       if (phys.isFree(box3(x - 0.05, y + 0.1, z - 0.05, x + 0.05, y + CROUCH_HEIGHT, z + 0.05))) out.push({ x, y, z });
@@ -110,9 +123,9 @@ export function overlooking(level: Level, groupId: number, ground: readonly Box3
   /** m from his post to the farthest place his patrol, his boxes or his fight's middle take him to: ALL FOUR corners (Sol on a971bea5: two opposite ones left one out) */
   const spread = (e: EnemySpawn) => Math.max(0, ...[...(e.patrol ?? []), ...(e.fightAt ? [e.fightAt] : []), ...[...(e.ground ?? []), ...(e.guardBox ? [e.guardBox] : []), ...(e.ambush?.leash ? [e.ambush.leash] : [])].flatMap(corners)]
     .map((q) => Math.hypot(q.x - e.pos.x, q.z - e.pos.z))) + (e.watch?.length ? WATCH_POST : 0);
-  const near = others.filter((e) => ground.some((b) => toBox(b, e.pos) <= Math.max(named(e), reachOf(e) + (OUTSIDERS[classOf(e)]?.leash ?? 0) + spread(e))));
+  const near = others.filter((e) => ground.some((b) => toBox(b, e.pos) <= Math.max(named(e), reachOf(e) + (OUTSIDERS[classOf(e)]?.leash ?? 0) + spread(e) + BETWEEN)));
   if (!near.length) return [];
-  const phys = new PhysicsWorld(level), spots = floors(phys, ground), out: Overlook[] = [];
+  const phys = new PhysicsWorld(level), spots = floors(phys, ground, level.solids), out: Overlook[] = [];
   for (const e of near) {
     const boss = isBoss(e), reach = reachOf(e), { at, held } = boss ? { at: [{ ...e.pos }], held: true } : stands(phys, e, classOf(e));
     const eyeUp = boss ? BODY_SIZE[e.kind].height - 0.3 : (OUTSIDERS[classOf(e)]?.eye ?? NINJA.eyeHeight);
@@ -129,7 +142,7 @@ export function overlooking(level: Level, groupId: number, ground: readonly Box3
   return out;
 }
 
-/** A spot of this box inside the polygon and in none of the disks, or null. EXACT but for 1 cm, no grid a narrow strip could slip through: whatever is left uncovered has a corner, and that
+/** A spot of this box inside the polygon and in none of the disks, or null. Without disks (as long as QUIET_PLACES.read is false) exact but for 1 cm, no grid a narrow strip could slip through: whatever is left uncovered has a corner, and that
  *  is a corner of the box or the polygon, or a place where two of their sides or the disks' rims cross. So round each of those it is looked whether anything is left. */
 function bareSpot(poly: readonly Flat[], box: Box3, disks: readonly { pos: Vec3; radius: number }[]): Flat | null {
   const inside = (x: number, z: number): boolean => {

@@ -44,6 +44,12 @@ describe('two pieces of a ground that do not quite meet', () => {
     expect(seams(left, box3(d, 0, 20 + d, 10, 0, 30))).toHaveLength(1);
     expect(seams(left, box3(d, 0, 0, 10, 0, 20), box3(-1, 0, 0, 1, 0, 12)), 'closed over 12 of its 20 m only').toHaveLength(1);
   });
+  it('two that face each other along a mere line, joined round the back: the 0.4 m between them are refused', () => {
+    // GUARDS seamIn(): a span of no width is looked at all the same (Sol on d3c301a1; (0, 2.2) lies outside)
+    const four = [box3(-3, 0, 0, 0, 0, 2), box3(0, 0, 2.4, 3, 0, 4.4), box3(-3, 0, 2, -1.5, 0, 4.4), box3(-3, 0, 4.4, 3, 0, 5)];
+    expect(seams(...four)).toEqual([expect.stringContaining('400 mm apart')]);
+    expect(seams(...four, box3(-0.5, 0, 1.5, 0.5, 0, 3)), 'closed').toEqual([]);
+  });
   it('not refused: they meet, they overlap, or a third piece lies over the whole seam', () => {
     expect(seams(left, box3(0, 0, 0, 10, 0, 20))).toEqual([]);
     expect(seams(left, box3(-1, 0, 5, 10, 0, 20))).toEqual([]);

@@ -78,6 +78,16 @@ describe('nothing is missed by the spacing (Sol on a971bea5; the Lead ad9d617f)'
     const walls = [solid(box3(-60, 0, -12.1, 60, 8, -10.5)), solid(box3(-60, 0, -9.8, 2.6, 8, -8.3)), solid(box3(3.36, 0, -9.8, 60, 8, -8.3))];
     expect(refused(level('phantom', at(0, 0, -40), {}, walls))).toHaveLength(1);
   });
+  it('his own floor under a canopy, not only the canopy\'s top', () => {
+    // GUARDS stands(): every floor on which his body has room (Sol on d3c301a1). The screen hides him at his post, the fascia whoever stands on top
+    const screen = solid(box3(-3, 0, -14, 3, 1.9, -13)), canopy = solid(box3(-60, 1.9, -17, 60, 2, -7)), fascia = solid(box3(-60, 1.9, -7.1, 60, 12, -6.9));
+    expect(refused(level('bandit', at(0, 0, -16), { guardBox: box3(-4, 0, -16, 4, 4, -8) }, [screen, canopy, fascia]))).toHaveLength(1);
+  });
+  it('a white 54.1 m off, 30 m of leash and 24 m of sight: the hand\'s breadth counts there too', () => {
+    // GUARDS overlooking(): BETWEEN in the sorting out before the lines are looked along
+    expect(refused(level('phantom', at(0, 0, -54.1)))).toHaveLength(1);
+    expect(refused(level('phantom', at(0, 0, -55)))).toEqual([]);
+  });
   it('an archer who watches from a far anchor, 2.5 m nearer than it', () => {
     // GUARDS spread(): WATCH_POST
     expect(refused(level('archer', at(0, 0, -75), { watch: [at(0, 0, 0)], patrol: [at(0, 0, -45.5)] }))).toHaveLength(1);
@@ -123,6 +133,11 @@ describe('where the player stands, and how much of him shows', () => {
     const wall = solid(box3(-60, 0, -3, 60, 2.4, -2)), landing = solid(box3(-4, 0, 12, 4, 2.5, 16));
     expect(refused(level('archer', at(0, 0, -20), watch, [wall, landing]))).toHaveLength(1);
     expect(refused(level('archer', at(0, 0, -20), watch, [wall])), 'the control: the floor alone').toEqual([]);
+  });
+  it('on a landing 1.3 m wide, between two of the places tried: refused all the same', () => {
+    // GUARDS floors(): the middle of every solid's top (Sol on d3c301a1; the Lead b9e26154)
+    const wall = solid(box3(-60, 0, -3, 60, 2.4, -2)), perch = solid(box3(0.35, 0, 12.35, 1.65, 2.5, 13.65));
+    expect(refused(level('archer', at(0, 0, -20), watch, [wall, perch]))).toHaveLength(1);
   });
   it('his head over a low wall is enough', () => {
     // GUARDS HIM: canSee's three points, not his middle alone

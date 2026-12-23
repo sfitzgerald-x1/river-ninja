@@ -207,6 +207,8 @@ function seamIn(ground: readonly Box3[]): { x: number; z: number; wide: number }
   for (const [i, a] of ground.entries()) for (const b of ground.slice(i + 1)) {
     const X = between('x', a, b), Z = between('z', a, b), wide = Math.max(X.gap, Z.gap);
     if (wide <= 1e-9 || wide >= SEAM) continue;
+    // (two that face each other along a mere line: a hand's breadth round it, else there is nothing to look at; Sol on d3c301a1)
+    for (const s of [X, Z]) if (s.to - s.from <= 1e-9) (s.from -= 0.005), (s.to += 0.005);
     const xs = cuts('x', X.from, X.to), zs = cuts('z', Z.from, Z.to);
     for (let n = 1; n < xs.length; n++) for (let m = 1; m < zs.length; m++) {
       const x = (xs[n - 1] + xs[n]) / 2, z = (zs[m - 1] + zs[m]) / 2;
