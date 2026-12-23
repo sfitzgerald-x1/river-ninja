@@ -1136,7 +1136,7 @@ export interface Battle {
   pressing?: { max: number; within: number };
   /** ONE FIGHT ON ONE GROUND: inside any of these boxes seen from above (height ignored), edges inside.
    *  Until it is won, members and red ninjas neither see, hear, follow nor attack him across its edge, and he cannot hit them across it
-   *  (what was in the air or already warned of still lands). Other classes only do not see him across it: they can hit him, and he them.
+   *  (what was in the air or already warned of still lands). For any other class there is no edge: they see, hear, follow and hit him across it, and he them.
    *  Won, it is ordinary ground. Every member's post lies on it. 10 s outside, added up over one attempt, and the battle is
    *  as it was: every member whole, back and at its post. A member killed in a battle not yet won is never saved as dead.
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of

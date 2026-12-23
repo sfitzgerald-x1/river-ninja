@@ -340,6 +340,23 @@ describe('his small flames far from the camera (the Lead: the outer streaks must
   });
 });
 
+describe('a mark at the feet of a player whose own cover hides it from the camera (`scene.userData.hiddenMark`; the Lead: 15 of 40 hits in the stables\' yard with no flame seen)', () => {
+  /** He stands at the origin (`rig`); `hides` = where something solid stands between the camera and the ground. */
+  const yard = (hides: (x: number, z: number) => boolean) => {
+    const { bus, vfx, scene, frame } = rig(); (vfx as unknown as { cameraClear: (p: { x: number; z: number }) => boolean }).cameraClear = p => !hides(p.x, p.z); vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) }));
+    return { bus, step: () => frame([him()]), sign: scene.userData.hiddenMark as { on: boolean; at: { x: number; y: number; z: number } } };
+  };
+  const at = (x: number, z: number, tellId = 3) => ({ ownerId: 5, kind: 'fireDisc', a: v3(x, 0, z), radius: 0.6, burns: false, duration: 1, dangerStart: 1, tellId, litEvent: true }) as GameEvents['groundTell'];
+  it('it is said from the first frame of the mark to its last, without a break, and where; called off or under the results, no more', () => {
+    for (const end of ['groundTellCancel', 'runEnd'] as const) { const r = yard(() => true); r.step(); expect(r.sign.on).toBe(false); r.bus.emit('groundTell', at(0.3, 0.2)); for (let i = 0; i < 50; i++) { r.step(); expect(r.sign.on, `frame ${i}`).toBe(true); expect(Math.hypot(r.sign.at.x - 0.3, r.sign.at.z - 0.2)).toBeLessThan(0.2); }
+      r.bus.emit(end, (end === 'runEnd' ? {} : { ownerId: 5, tellId: 3 }) as never); r.step(); expect(r.sign.on, end).toBe(false); }
+  });
+  it('nothing opens where it need not: a mark in the open, one of which enough is seen past the edge of the crate, one 3 m from him', () => {
+    for (const [name, hides, z] of [['open', () => false, 0], ['the edge', (x: number) => x > 0.35, 0], ['3 m off', () => true, -3.7]] as [string, (x: number) => boolean, number][]) { const r = yard(hides); r.step(); r.bus.emit('groundTell', at(0, z)); for (let i = 0; i < 40; i++) { r.step(); expect(r.sign.on, `${name}, frame ${i}`).toBe(false); } }
+    const most = yard(x => x > -0.3); most.step(); most.bus.emit('groundTell', at(0, 0)); most.step(); expect(most.sign.on).toBe(true); expect(most.sign.at.x).toBeGreaterThan(0);
+  });
+});
+
 describe('the feet of his small flames, seen from near (the captain, on a phone)', () => {
   const fires: [string, GameEvents['groundTell']][] = [
     ['a mark', { ownerId: 5, kind: 'fireDisc', a: v3(2, 0, -4), radius: 0.6, burns: false, duration: 1, dangerStart: 1, tellId: 3, litEvent: true } as GameEvents['groundTell']],
