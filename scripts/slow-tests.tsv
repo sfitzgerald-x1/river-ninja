@@ -97,6 +97,8 @@ src/render/vfx/ward.test.ts	46	src/core/events.ts src/render/vfx/ward.ts	nightly
 src/render/world/bamboo.test.ts	32	src/core/testLevel.ts src/render/ink/sight.ts src/render/world/bamboo.ts src/render/world/grove.ts src/render/world/range.ts src/render/world/stems.ts src/world/stretch.ts	nightly
 src/render/world/cemetery.test.ts	52	src/core/events.ts src/render/vfx/ink.ts src/render/vfx/wispTells.ts src/render/world/cemetery/brush.ts src/render/world/cemetery/fog.ts	nightly
 src/render/world/farGround.test.ts	32	src/render/world/ground.ts	nightly
+# The forest loop hit its 30 s per-test timeout on #560; 30 is a lower bound, not an uncensored finishing time.
+src/render/world/forestLoop.test.ts	30	src/core/terrain.ts src/render/world/ src/world/ascent/build.ts src/world/ascent/journey.ts src/world/index.ts src/world/journey/forestLoop.ts src/world/journey/leg4.body.ts src/world/journey/leg4.ts src/world/landforms.ts src/world/relief.ts	nightly
 src/render/world/pagoda.test.ts	23	src/render/world/waymarks.ts	nightly
 src/render/world/paths.test.ts	27	src/core/contract.ts src/core/math.ts src/core/terrain.ts src/core/testLevel.ts src/render/world/ src/world/ascent/build.ts	nightly
 src/render/world/ready.test.ts	20	src/core/testLevel.ts src/render/world/campfire.ts src/render/world/forestTestKit.ts src/render/world/nature.ts src/render/world/pigment.ts	nightly
