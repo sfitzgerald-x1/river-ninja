@@ -80,7 +80,7 @@ function noticedAt(gait: 'walk' | 'sprint', watch: Vec3[]): number {
   const a = w.archers[0];
   let d = -1;
   w.run(
-    20,
+    60, // (a walk of stick 0.45 takes its time from 60 m off)
     () => {
       const i = w.input(gait === 'sprint' ? ['forward', 'sprint'] : ['forward']);
       if (gait === 'walk') i.move = { x: 0, y: 0.45 };
@@ -209,11 +209,12 @@ describe('3. a thrown hit turns her toward the place it was let go from', () => 
 
   it('a player who has moved 15 m aside is not known to her: she holds the place of the throw as his last known one', T, () => {
     // 15 m aside is only 23° off her look at 35 m, inside her cone: there a wall hides him. From 8 m it is 62°: out of the cone.
-    const aside = (w: Arena) => void Object.assign(w.player.pos, at(15, 0, 0));
+    const aside = (x: number) => (w: Arena) => void Object.assign(w.player.pos, at(x, 0, 0));
     const wall = () => flatLevel([solid(box3(11, 0, 2, 17, 6, 3))]);
     const rows = [
-      { name: '35 m, behind a wall', r: thrownHit(35, { level: wall, onRelease: aside }) },
-      { name: '8 m, out of the cone', r: thrownHit(8, { onRelease: aside, hold: true }) },
+      { name: '35 m, behind a wall', r: thrownHit(35, { level: wall, onRelease: aside(15) }) },
+      // (to the side she does not turn through: on the other she would see him in passing, and rightly know him)
+      { name: '8 m, out of the cone', r: thrownHit(8, { onRelease: aside(-15), hold: true }) },
     ];
     for (const { name, r } of rows) {
       let seen = 0;
