@@ -137,4 +137,5 @@ describe('his real court has no trunks: three seeded fights are unchanged', () =
     expect(fp).toEqual(FP_MAIN);
   }, 300_000);
 });
-const FP_MAIN = ['0:84e744a0:30.00', '1:ce5358f3:30.00', '2:a879d868:30.00'];
+// re-pinned: sword attacks go at the closest of him and his phantoms (AUTO TARGET, the user's choice); with AUTO.on = false the old values match exactly: 0:84e744a0 1:ce5358f3 2:a879d868
+const FP_MAIN = ['0:d29dcba5:30.00', '1:51f6295c:30.00', '2:e8ef7e16:30.00'];
