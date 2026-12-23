@@ -541,6 +541,16 @@ export const ARCHER = {
   jabRecover: 1.0,
 } as const;
 
+/** STRUCK BY A STAR, HE MOVES (docs/mechanics/star-guard.md, starGuard.ts): the rule for every enemy that is no boss, against the player's shuriken alone. */
+export const STAR = {
+  react: 0.25, // s after a star has struck him within which he begins to move
+  guard: 3, // s from the last star that struck him or that he evaded: every further one that finds him free is evaded
+  near: 4, // m: thrown from within this he answers in place, he does not leave the sword's reach
+  step: 2, // m across the throw's line, at least, where he has the room
+  afterSword: 0.5, // s after a hit of the player's sword in which a star still lands
+  evade: 0.5, // s: the longest evasion
+} as const;
+
 /** 'phantom': vanishes in an ink swipe after spotting the player, re-appears out of view and leaps. Fragile. */
 export const PHANTOM = {
   hp: 24,
