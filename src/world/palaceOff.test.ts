@@ -39,11 +39,14 @@ import { PALACE_GROUND_ON } from './relief';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
 const T = { timeout: 3_600_000 };
+// (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
+//  3.05, so that nobody gets in under them from the stream bed (ascent/build.ts). A switch would have been the rule above; the captain wanted the new values. With
+//  those two boxes as they were the old nine come out: proof run c11429f1)
 const MAIN = {
-  ascent: ['49524b1b601ec4fd ecee2ab21b36cd6e', '35202f9102b4d7db 053f6c01813a5a95', '6a3e3fe3985840ef 16a81a29f5285cfb'],
-  journey: ['d69d1b79b4b77215 3dcb3b3f11f71bd1', '0815b7116272b00a 5444fc088d215171', 'ca8e9613785b11fb 4f2cbefad4348b68'],
+  ascent: ['79c62f9be9a10394 ecee2ab21b36cd6e', 'ba50e7b9f6e9001d 053f6c01813a5a95', 'fe1173faed9772c7 16a81a29f5285cfb'],
+  journey: ['4ff8cd1f6b100d49 3dcb3b3f11f71bd1', '3833aa122b0a771c 5444fc088d215171', 'e40cc44860341653 4f2cbefad4348b68'],
 };
-const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90afa30e337f', 'b7701ac456dbaa5f 69096c6ea5f48a7b'];
+const STRETCHED = ['2dc965e1b63ede09 cfcc189c05e891c7', '8cab2669291b844e 7b1f90afa30e337f', 'eb91d290728ae962 69096c6ea5f48a7b'];
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */

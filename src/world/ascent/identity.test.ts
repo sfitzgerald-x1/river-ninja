@@ -7,6 +7,8 @@
 // built level may not change. A deliberate change re-pins here with the reason in the commit.
 // `enemies` re-pinned, 2026-12-22 (#549; the captain): the stair-foot watch, group 13, belongs to the King's fort (`fortId` 1 on 119 and 120), so that
 // it falls with him: he returns beside it. With that field taken off those two, all five old values come out; the last row keeps seed 1's.
+// `solids` re-pinned, 2026-12-23 (the captain): the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, so that nobody gets in
+// under them from the stream bed. With those two boxes as they were all five old values come out (proof run c11429f1).
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildAscent } from './build';
@@ -74,11 +76,11 @@ export function levelHash(l: Level): Record<string, string> {
 // (`decor` re-pinned on purpose, the user's request: the Fort shrine's stone lantern moved off the toll road's bend to its
 // outer side — ONE decor record, its id kept; `SHRINE_MARKER_AT` in shrines.ts)
 const PINNED: Record<number, Record<string, string>> = {
-  1: {"solids": "7f4262517b805498", "zones": "83b6d381fb8887cc", "decor": "ec68664ce2e9c41d", "enemies": "dc2e08c1ca564f1e", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "af0221792952ebaa"},
-  2: {"solids": "91dac6467f301bbf", "zones": "8e01def8c6364aa1", "decor": "ee40b395fa944074", "enemies": "91028178655add87", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "065064e261d780fb"},
-  3: {"solids": "034fa6cf58cf92fc", "zones": "81980d3f727c19f8", "decor": "c128c062aa60806b", "enemies": "aae9c11ced270b71", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "54b567c6c0d14963"},
-  7: {"solids": "980805152dfeb32c", "zones": "6ca16124cfe86025", "decor": "8b3a2ab2bbd4c8fb", "enemies": "67e0ca143f2546c9", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "53379cea16650591"},
-  42: {"solids": "30928d43cf19073e", "zones": "fdafbb18bd097583", "decor": "8ce8937d457a2e04", "enemies": "5a48a2e7df9f0404", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "aa34350581b4abfc"},
+  1: {"solids": "b8954eb3a76e2e2e", "zones": "83b6d381fb8887cc", "decor": "ec68664ce2e9c41d", "enemies": "dc2e08c1ca564f1e", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "af0221792952ebaa"},
+  2: {"solids": "59f94d3a8da09e53", "zones": "8e01def8c6364aa1", "decor": "ee40b395fa944074", "enemies": "91028178655add87", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "065064e261d780fb"},
+  3: {"solids": "264bdf35fc4ad19e", "zones": "81980d3f727c19f8", "decor": "c128c062aa60806b", "enemies": "aae9c11ced270b71", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "54b567c6c0d14963"},
+  7: {"solids": "4be7bcbf3e6e521a", "zones": "6ca16124cfe86025", "decor": "8b3a2ab2bbd4c8fb", "enemies": "67e0ca143f2546c9", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "53379cea16650591"},
+  42: {"solids": "b71d3299146e9f90", "zones": "fdafbb18bd097583", "decor": "8ce8937d457a2e04", "enemies": "5a48a2e7df9f0404", "player": "b5f4c9175492c6f4", "checkpoints": "f573391bc8a567e6", "sections": "389a05a7d3638a6a", "forts": "1cbb7115a9ad8df2", "paths": "344cfc7a2f6713f9", "routes": "811c9dc55ad1e806", "rivers": "57bd0a06985295f7", "terrain": "aa34350581b4abfc"},
 };
 
 describe('the ascent: the layout-driven assembly builds today\'s level identically', () => {

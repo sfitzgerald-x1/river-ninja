@@ -5,6 +5,7 @@ import type { Checkpoint, EnemySpawn, Level, Solid } from '../core/contract';
 import { box3 } from '../core/math';
 import { buildAscent } from './ascent/build';
 import { PhysicsWorld } from '../core/physics';
+import { HEART_WELL, heartWellPieces } from './journey/heartWell';
 import { POCKET } from './journey/palace/copings';
 import { HEART_WELL, heartWellPieces } from './journey/heartWell';
 import { capExitProblems, capUnder, RETURN_ZONE_TAGS, SLIDE_TOP_ALLOWLIST, slideTopProblems } from './slideTop';
