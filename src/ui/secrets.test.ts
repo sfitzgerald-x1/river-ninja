@@ -55,15 +55,15 @@ it('leaves the layout alone when there is no section', () => {
       expect(pauseLayout(w, h, touch, none)).toEqual(pauseLayout(w, h, touch));
 });
 
+// (With keys. A touch sheet lays its lists out by itself, the secrets after them: its own tests are in cues.test.ts.)
 it.each([
-  [390, 844, true], [375, 667, true], [320, 568, true], [844, 390, true], [568, 320, true], [500, 315, true],
-  [1024, 768, true], [1280, 640, false], [1280, 720, false], [1920, 1080, false], [2560, 1440, false], [900, 1000, false],
-])('keeps a clear row either side of New run below the secrets at %i×%i (touch: %s)', (w, h, touch) => {
-  const l = pauseLayout(w, h, touch, both), px = (y: number) => l.centerY + l.scale * y;
+  [1280, 640], [1280, 720], [1920, 1080], [2560, 1440], [900, 1000],
+])('keeps a clear row either side of New run below the secrets at %i×%i', (w, h) => {
+  const l = pauseLayout(w, h, false, both), px = (y: number) => l.centerY + l.scale * y;
   expect(l.centerY).toBe(h / 2); // not the squeezed fallback
   // .rn-newrun in style.css: its type size, and the pill's height from it.
   const type = Math.min(30, Math.max(15, Math.min(w * 0.015625, h * 0.02083333)));
-  const pill = Math.max(touch ? 44 : 0, type * 2.45 + 2), row = l.scale * l.span / (touch ? 11 : 16);
+  const pill = type * 2.45 + 2, row = l.scale * l.span / 16;
   expect(l.newRunY - pill / 2 - px(l.secretsY + l.band)).toBeGreaterThanOrEqual(row);
   expect(px(l.tall ? l.second - 21 : l.footer - 15) - l.newRunY - pill / 2).toBeGreaterThanOrEqual(row);
   expect(px(l.top - 40)).toBeGreaterThanOrEqual(0); expect(px(l.footer + 6)).toBeLessThanOrEqual(h);
