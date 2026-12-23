@@ -1,11 +1,11 @@
-// THE FIRST 60 m ARCHER POST (post G, snowy valley floor west of the snow road; Captain 116140c2):
-// One archer (#2260) on the open snow terrace at (-40, 622), with a two-blade outpost (#2261, #2262)
-// 46–48 m ahead on the snow road at (-4, 593) and (0, 596), all in group 274.
+// THE FIRST 60 m ARCHER POST (meadow C, north of the hamlet north road; Captain 4e22acf8 & Lead 5d9c0d02):
+// One archer (#2260) on the reachable meadow at (2.5, 23.9, 160), with a two-blade outpost (#2261, #2262)
+// 40–43 m ahead on the north road at (30, 130) and (31.5, 128.5), all in group 274.
 //
-// After #520's terrain lift the old (-60, 77.8, 580) spot is behind a 67° wall (0 m road view);
-// (-40, 66.5, 622) is on the reachable valley floor (0.6° slope), sees 62 m within 40 m + 94 m to 60 m
-// (64 m open outside checkpoint rings, 0 blocked arcs, 0 shrines or other groups within 74 m), and
-// gives the archer `watch` points on the road so she keeps to her post once alerted.
+// In the snowy valley, Hunt 1 (L.hunts[0], x -65.5..116, z 562..658) covers 100% of the snow road and
+// leaves 0 spots outside hunt grounds with >= 20 m open beyond 40 m. Meadow C is outside all hunt zones,
+// reachable on foot (104/104 standing places), has clear LOS + 60 m ballistic arcs to the outpost outside
+// any other group's ground, and gives the archer `watch` points on the road so she keeps to her post.
 import type { EnemySpawn } from '../../core/contract';
 import { yawOf } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -20,15 +20,15 @@ export const SNOW_POST = {
   group: 274,
   archer: {
     id: 2260,
-    at: [-40, 622] as P2,
-    watch: [[-4, 593], [4, 600]] as readonly P2[],
+    at: [2.5, 160] as P2,
+    watch: [[30, 130], [22, 136]] as readonly P2[],
   },
   outpost: [
-    { id: 2261, at: [-4, 593] as P2, faces: [-17, 587] as P2 },
-    { id: 2262, at: [0, 596] as P2, faces: [-17, 587] as P2 },
+    { id: 2261, at: [30, 130] as P2, faces: [34, 124] as P2 },
+    { id: 2262, at: [31.5, 128.5] as P2, faces: [34, 124] as P2 },
   ],
-  /** Starting place on the snow road just before the outpost's sight, facing the road and post G. */
-  start: { x: -18, z: 578, yaw: 112 },
+  /** Starting place on the north road just before the outpost, facing the pair and meadow C. */
+  start: { x: 34, z: 124, yaw: -40 },
 } as const;
 
 export const snowPostAfterStretch: PostStretchJob = (level) => {
@@ -44,7 +44,7 @@ export const snowPostAfterStretch: PostStretchJob = (level) => {
     pos: feet(h, ax, az),
     yaw: yawOf({ x: wx - ax, y: 0, z: wz - az }),
     groupId: SNOW_POST.group,
-    leg: 4,
+    leg: 2,
     watch: SNOW_POST.archer.watch.map(([x, z]) => ({ x, y: h(x, z) + 1.2, z })),
   };
   const blades: EnemySpawn[] = SNOW_POST.outpost.map(({ id, at: [x, z], faces: [fx, fz] }) => ({
@@ -54,7 +54,7 @@ export const snowPostAfterStretch: PostStretchJob = (level) => {
     pos: feet(h, x, z),
     yaw: yawOf({ x: fx - x, y: 0, z: fz - z }),
     groupId: SNOW_POST.group,
-    leg: 4,
+    leg: 2,
   }));
   level.spawns.enemies.push(archer, ...blades);
 };
