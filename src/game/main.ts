@@ -178,6 +178,7 @@ const doorScreens = new DoorScreens(sim.events, level.forts);
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
+player.deathPoint = () => resumePose; // (the net asks where a death would put him; it keeps no copy)
 const pickups = Pickups.of(level);
 // the hidden shurikens: his at once and for the whole run, whatever a death takes back. Combat hears every maximum from here
 const finds = Finds.of(level, saved, hiddenFinds);
