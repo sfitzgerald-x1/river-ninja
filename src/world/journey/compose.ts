@@ -6,6 +6,7 @@ import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD } from '../relief.d
 import { applyLeg, idsAbove, type Applied } from './apply';
 import { journeyLeg2 } from './leg2';
 import { journeyLeg3 } from './leg3';
+import { removeLesson } from './lesson';
 import { journeyLeg4 } from './leg4';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { finishedMode } from './mode';
@@ -94,6 +95,7 @@ export function composeLeg3(seed = 1, opts: { preview?: AscentPreview } = {}): C
   const ctx: JourneyCtx = { ...two.ctx, ground: { solids: level.solids, rivers: level.rivers, falls: (level as Level & { falls?: [] }).falls ?? [], decor: level.decor, zones: level.zones } };
   const structures = journeyLeg3(ctx);
   const applied = applyLeg(level, structures, { ...idsAbove(level, 230, 2100) });
+  removeLesson(level, [structures]); // (as `buildJourney` does, last)
   // (a route path whose EARTH bed a leg already draws itself — leg 3's 'thousand-gates', centred on the back gate — is not
   // drawn twice; a leg's path of another surface under the same id, e.g. the stream bridge's boards, leaves the route's earth)
   level.paths = [...(level.paths ?? []), ...LEG3_ROAD.filter((p) => !p.stairs && !level.paths?.some((q) => q.id === p.id && q.surface === 'earth')).map((p) => ({ id: p.id, leg: 3, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) }))];

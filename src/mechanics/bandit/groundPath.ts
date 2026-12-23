@@ -16,9 +16,10 @@
 // shares GRID.stepWork units of work per sim step (a new cell 1 — ≈ 25 µs on a hard one — a new passage probe
 // GRID.edgeWork, an expansion GRID.expandWork); a query that runs out returns PENDING and keeps its search, and the same
 // query next step (the same goal cell, a start within 3 m) resumes it — no route costs a frame more than the budget.
-import type { Solid } from '../../core/contract';
-import type { Box3, Vec3 } from '../../core/math';
-import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import type { Level, Solid } from '../../core/contract';
+import { box3, type Box3, type Vec3 } from '../../core/math';
+import { bodyBox, PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
 import { MOVE } from '../shared/tuning';
 import { hazardFor, narrowSegments, RIVER_NEAR, riverSegmentsBuffer, riverSegmentsNear, waterAtNear, type RiverSegments } from './common';
@@ -27,15 +28,23 @@ export const GRID = {
   cell: 1.5, // m
   bodyMul: 0.95, // × the body radius a cell must hold (his straight-line check uses the same)
   maxRise: 0.9, // m between neighbouring cells (a 31° slope over 1.5 m; a riser taller than this is a wall)
+  // …and for the gentle planners (the camp bandits') up to this much where a STAIR lies between them, every step of it one his feet take: a
+  // 1.5 m cell may hold four or five risers, and which ones it catches hangs on where the stair stands on the grid
+  stairRise: 1.6,
   deckAbove: 4.5, // m: a solid top this far above the terrain is a floor (a bridge deck, a camp platform)
+  deckHigh: 8, // m: …for the planner of one who goes up to, or home from, a floor higher than that (a watchtower's roof over its platform)
   maxNodes: 30000, // A* expansions per query (a LIMIT beyond: no proof)
   margin: 25, // m the search window first extends beyond the two ends
   maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
   openSlots: 3, // searches kept open at once per planner (a further request waits its turn)
   maxExcluded: 8, // route legs one planner keeps excluded at once (the oldest dropped)
   staleAfter: 1, // s: an open search or a waiting request nobody asked for this long is dropped
-  stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld (≈ 2.5 ms at worst)
-  edgeWork: 0.05, // units a new passage probe costs (a cell: 1 ≈ 25 µs at worst; a probe ≈ 1.2 µs)
+  stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld
+  // …and the new cells a step that the GENTLE planners (the camp bandits' questions) may open, all of a world together. A new cell
+  // costs ≈ 0.12 ms among a camp's solids (GitHub's machine, six awake at the sakura watchtower), so ≈ 1.8 ms: stepWork alone
+  // never bound them (45 cells and 5 ms in one step)
+  askCells: 15,
+  edgeWork: 0.05, // units a new passage probe costs (a new cell: 1)
   expandWork: 0.08, // units an A* expansion costs (≈ 2 µs)
 };
 
@@ -116,8 +125,8 @@ class Store {
   }
 }
 const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
-/** The shared per-step sampling budget of a PhysicsWorld: [time of the step, units spent]. */
-const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number }>();
+/** The shared per-step sampling budget of a PhysicsWorld: time of the step, units spent, new cells opened by gentle planners. */
+const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number; asked: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
 /** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
  *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
@@ -143,6 +152,8 @@ export class GroundPlanner {
   lastExpanded = 0;
   /** The step the current query runs in (its shared sampling budget); null: unbudgeted (tests, the bench). */
   private now: number | null = null;
+  /** Its questions can wait a few steps: they share GRID.askCells new cells a step, beside the common budget. */
+  gentle = false;
   /** This query honours the excluded legs (his walking route); a reach check does not (an excluded leg is no proof that
    *  the player cannot be reached: it must never make him immune). */
   private avoid = false;
@@ -191,10 +202,12 @@ export class GroundPlanner {
     private readonly maxDrop: number,
     /** Water deeper than this over a cell's floor is no way (Infinity: any river the hazards allow). */
     private readonly maxWade: number = Infinity,
+    /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
+    private readonly deck: number = GRID.deckAbove,
   ) {
     let byShape = stores.get(phys);
     if (!byShape) stores.set(phys, (byShape = new Map()));
-    const k = `${radius}:${height}:${maxDrop}:${maxWade}`;
+    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}`;
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys)));
     this.store = st;
@@ -255,15 +268,17 @@ export class GroundPlanner {
     return { sampled: this.store.sampled, bytes: this.store.bytes() };
   }
   /** Spend `units` of this step's shared sampling budget; false = none left (the query returns PENDING). */
-  private spend(units: number): boolean {
+  private spend(units: number, cell = false): boolean {
     if (this.now === null) return true;
     let b = budgets.get(this.phys);
-    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0 }));
+    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0, asked: 0 }));
     if (b.t !== this.now) {
       b.t = this.now;
       b.spent = 0;
+      b.asked = 0;
     }
-    if (b.spent >= GRID.stepWork) return false;
+    if (b.spent >= GRID.stepWork || (cell && this.gentle && b.asked >= GRID.askCells)) return false;
+    if (cell && this.gentle) b.asked++;
     b.spent += units;
     return true;
   }
@@ -297,7 +312,7 @@ export class GroundPlanner {
         const x = cx + ox;
         const z = cz + oz;
         const t = this.phys.terrainHeight(x, z);
-        const g = this.phys.groundHeight(x, z, t + (high ? GRID.deckAbove : MOVE.stepHeight + 0.05));
+        const g = this.phys.groundHeight(x, z, t + (high ? this.deck : MOVE.stepHeight + 0.05));
         const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
         if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
         const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
@@ -311,7 +326,7 @@ export class GroundPlanner {
         if (ok && !high && wet > 0) {
           // a wadeable river bed with a DECK over it (a bridge): the deck is the floor — the bed under a bridge is not
           // where a route crossing the river runs (it would see the deck's ends as 3 m drops and never cross it)
-          const d = this.phys.groundHeight(x, z, t + GRID.deckAbove);
+          const d = this.phys.groundHeight(x, z, t + this.deck);
           if (d.solid && Number.isFinite(d.y) && d.y > y + MOVE.stepHeight + 0.05) {
             const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
             if (this.phys.isFree(top) && !hazardFor(this.phys, { x, y: d.y, z }, r, this.height)) {
@@ -386,6 +401,7 @@ export class GroundPlanner {
   private step(a: Cell, b: Cell): boolean {
     if (!b.ok) return false;
     const dy = b.y - a.y;
+    if (this.gentle && Math.abs(dy) > GRID.maxRise && Math.abs(dy) <= GRID.stairRise && (a.top || b.top) && (dy > 0 ? this.climbs(a, b) : this.climbs(b, a))) return true;
     // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
@@ -468,15 +484,25 @@ export class GroundPlanner {
   }
   /** A cell, paying for it from the step's budget if it is not sampled yet; null = no budget left. */
   private paidCell(i: number, j: number): Cell | null {
-    if (!this.known(i, j) && !this.spend(1)) return null;
+    if (!this.known(i, j) && !this.spend(1, true)) return null;
     return this.cell(i, j);
   }
+  /** A cell for its owner to look at, paid for like a search's own (`now`: the step's time); null: none left this step. */
+  look(i: number, j: number, now: number): Cell | null {
+    this.now = now;
+    try {
+      return this.paidCell(i, j);
+    } finally {
+      this.now = null;
+    }
+  }
   /** No cell of the 3 × 3 round the goal is a floor the body stands on within goalDy of the goal's height (sampled;
-   *  the search's own cells mostly — at most nine more). */
-  private goalUnfit(gi: number, gj: number, to: Vec3, goalDy: number): boolean {
+   *  the search's own cells mostly — at most nine more, which a gentle planner pays for: null = no budget left). */
+  private goalUnfit(gi: number, gj: number, to: Vec3, goalDy: number): boolean | null {
     for (let di = -1; di <= 1; di++)
       for (let dj = -1; dj <= 1; dj++) {
-        const c = this.cell(gi + di, gj + dj);
+        const c = this.gentle ? this.paidCell(gi + di, gj + dj) : this.cell(gi + di, gj + dj);
+        if (!c) return null;
         if (c.ok && Math.abs(c.y - to.y) <= goalDy) return false;
       }
     return true;
@@ -558,22 +584,28 @@ export class GroundPlanner {
     };
     // out of this step's budget mid-expansion: the node goes back on the heap (its neighbours are re-tried next step:
     // the g comparisons make that idempotent) and the search is kept to resume
+    // (a gentle search is interrupted often: its node is kept apart and goes on first, or one just as good would come before it and
+    // the route be another than the one found in one go)
     const suspend = (k: number, f: number): PathResult => {
       closed.delete(k);
-      push(f, k);
+      if (this.gentle) {
+        S.again = [f, k];
+        S.expanded--;
+      } else push(f, k);
       keep();
       this.lastExpanded = S.expanded;
       return PENDING;
     };
     let found: number | null = null;
     for (;;) {
-    while (heap.length && S.expanded < GRID.maxNodes) {
+    while ((heap.length || S.again) && S.expanded < GRID.maxNodes) {
       if (!this.spend(GRID.expandWork)) {
         keep();
         this.lastExpanded = S.expanded;
         return PENDING;
       }
-      const [f, k] = pop();
+      const [f, k] = S.again ?? pop();
+      S.again = null;
       if (closed.has(k)) continue;
       closed.add(k);
       S.expanded++;
@@ -586,7 +618,8 @@ export class GroundPlanner {
       const self = this.paidCell(i, j);
       if (!self) return suspend(k, f);
       // (the start too must stand within goalDy of the goal's height: a body beside a roof has not reached the player on it)
-      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? Math.min(self.y, from.y) : self.y) - to.y) <= goalDy) {
+      // (a gentle search's last leg, from this cell to the goal itself, is walked too: a gate shut between the two is no arrival)
+      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? Math.min(self.y, from.y) : self.y) - to.y) <= goalDy && (!this.gentle || this.passable(self, { ...to, ok: true }, null, 0, 0))) {
         found = k;
         break;
       }
@@ -660,7 +693,12 @@ export class GroundPlanner {
     // high for him — wherever the search went), or every way out of the start was searched inside the window
     // exhausted inside the (fully grown) window: PROVEN none within the search radius
     if (S.expanded < GRID.maxNodes) return null;
-    if (this.goalUnfit(gi, gj, to, goalDy)) return null;
+    const unfit = this.goalUnfit(gi, gj, to, goalDy);
+    if (unfit === null) {
+      keep(); // (the search is at its end: the next step comes straight here again)
+      return PENDING;
+    }
+    if (unfit) return null;
     // the expansion cap, or a window that clipped a way: a LIMIT, not a proof — toward the searched cell nearest the goal
     return { partial: S.best === start ? [] : trace(S.best) };
   }
@@ -669,6 +707,8 @@ export class GroundPlanner {
 /** An A* search's state (kept across steps when the budget runs out). */
 interface Search {
   from: Vec3;
+  /** The node a gentle search was interrupted in: first in turn when it goes on. */
+  again?: [number, number] | null;
   si: number;
   sj: number;
   gi: number;
@@ -720,4 +760,33 @@ function newSearch(from: Vec3, gi: number, gj: number, goalDy: number): Search {
     frontier: new Set(),
     touched: 0,
   };
+}
+
+/** A planner for questions that can wait a few steps for their answer (a camp bandit's way up, or home). */
+export function gentlePlanner(phys: PhysicsWorld, radius: number, height: number, maxDrop: number, high = false): GroundPlanner {
+  const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, high ? GRID.deckHigh : GRID.deckAbove);
+  p.gentle = true;
+  return p;
+}
+
+let warmedUp = false;
+/**
+ * COLD CODE: the first search of a visit runs four times slower than the next (15.6 ms measured), and it came the moment the player
+ * jumped onto something. A few searches in a little world of their own, once, while the game loads. Nothing of the level is
+ * touched, no random number drawn, nobody told anything.
+ */
+export function warmUpSearch(): void {
+  if (warmedUp) return;
+  warmedUp = true;
+  const solids: Solid[] = [];
+  for (let k = 0; k < 24; k++) {
+    const x = ((k * 7) % 30) - 15;
+    const z = ((k * 11) % 30) - 15;
+    solids.push({ id: k + 1, box: box3(x, -1, z, x + 2, 0.4 + (k % 4) * 0.5, z + 1.5), material: 'wood' });
+  }
+  const level = { terrain: terrainFromFn(-30, -30, 1.5, 41, 41, (x, z) => 0.5 * Math.sin(x * 0.4) * Math.sin(z * 0.3)), solids, zones: [], rivers: [] } as unknown as Level;
+  for (let n = 0; n < 4; n++) {
+    const phys = new PhysicsWorld(level);
+    for (const drop of [GRID.maxRise, 1.5]) gentlePlanner(phys, 0.45, 1.75, drop).path({ x: -18, y: 0, z: -18 }, { x: 18, y: 0, z: 18 }, 1);
+  }
 }
