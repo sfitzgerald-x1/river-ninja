@@ -142,6 +142,9 @@ export const BANDIT_AI = {
   fleeMax: 10, // s a fleeing henchman runs before it leaves anyway
   rejectMemory: 0.5, // s a refused move direction stays a blocking contact for the steerer
   edgeFlipAfter: 1.0, // s following an edge on one side without moving → the other side (once), then give up
+  // LETS GO (EnemySpawn.letGo)
+  letGoAfter: 1, // s without a break, too far from his post and the player too far from him: he goes home
+  letGoHit: 4, // s after a hit from the player in which he does not
 } as const;
 
 /** Its swing as the shared table defines it (attackPhase durations). */
@@ -448,6 +451,16 @@ export class BanditActor implements EnemyActor, HoldMember {
   private walls: WallContact[] = [];
   /** Edge-follow state (B2): the goal it is for, the committed side, time without progress, side flips. */
   private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
+  /** LETS GO (EnemySpawn.letGo): the distances; null: he never does, and nothing below is ever touched. */
+  private readonly letGo: { readonly post: number; readonly gap: number } | null;
+  /** He has let go and is on his way to his post ('searching' to everybody else): ended by whatever changes his awareness. */
+  private goingHome = false;
+  /** s both distances have been passed without a break. */
+  private letGoT = 0;
+  /** His lieutenant has let go while he was in the middle of a swing or freshly hit: he follows as soon as that is over. */
+  private letGoCalled = false;
+  /** The player's last hit keeps him after the player until then. */
+  private letGoKept = -Infinity;
 
   constructor(
     spawn: EnemySpawn,
@@ -468,6 +481,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
     this.ambushHome = { ...spawn.pos };
     this.lurking = !!this.ambush;
+    this.letGo = spawn.letGo ? { post: spawn.letGo.post, gap: spawn.letGo.gap } : null; // LETS GO
     if (this.lurking) this.seated = false;
     void this.deps; // no shurikens: bandits never throw
   }
@@ -540,6 +554,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    this.goingHome = false; // LETS GO (startHome sets it again after this)
     this.dropHome(); // (whatever it has noticed, or lost: a walk home begins afresh)
     this.steer.resetEpisode();
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
@@ -599,6 +614,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (!this.admit(ctx) || this.dead) return;
     if (!ctx.player || !ctx.player.alive()) return; // K-RESUME: a dead player is nobody's quarry
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
+    if (this.goingHome && reason !== 'hit' && reason !== 'boss') return; // LETS GO: deaf on his way home
     if (reason === 'group') {
       // a squad-mate's shout: the shouter shared its observation (with its ORIGINAL time) on the squad first — take that,
       // never a relay older than what this bandit already knows (S3)
@@ -625,6 +641,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   relay(ctx: SimContext, at: Vec3, observedAt: number): void {
     if (this.dead) return;
     if (this.lurking) return;
+    if (this.goingHome) return; // LETS GO: deaf on his way home
     // the squad may share a fresher — or an equally fresh but better-ranked (a mate's direct sighting) — observation:
     // take that with its own rank (the blades' (time, rank) precedence)
     const sq = this.squad;
@@ -690,6 +707,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       return { applied: true, damage: r.damage, killed: true };
     }
     if (playerDead) return { applied: true, damage: r.damage, killed: false };
+    if (fromPlayer && r.damage > 0) this.keepAfter(ctx); // LETS GO
     const seenAttacker = fromPlayer && p!.alive() && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     this.seated = false;
@@ -1106,7 +1124,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.seated = false;
       this.post = { ...this.ambushHome };
     }
-    this.becomeUnaware(ctx);
+    if (!this.goingHome) this.becomeUnaware(ctx); // (LETS GO: on his way home already, he goes on as he is)
     this.ignoreBodies(ctx);
   }
   private neverSleeps = false;
@@ -1445,6 +1463,12 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if (this.lurking || this.riseFrames > 0) {
       this.lurk(ctx);
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    // LETS GO: on his way home none of what follows runs (no senses, no shout, no fight, none of their timers)
+    if (this.letGo && this.lettingGo(ctx, this.letGo)) {
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -2660,6 +2684,104 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (onto && !ctx.physics.isFree(bodyBox({ pos: { x, y: f.y + MOVE.stepHeight + 0.02, z }, radius: R * 0.9, height: this.stand - MOVE.stepHeight - 0.05 }))) return false;
     }
     return b.y - f.y <= MOVE.stepHeight && (!onto || f.y - b.y <= MOVE.stepHeight);
+  }
+
+  // ---------------------------------------------------------------- LETS GO (EnemySpawn.letGo)
+  /**
+   * He lets go of a player who runs away: more than `post` m from his post and the player more than `gap` m from him (in plan), both
+   * for letGoAfter s, and he walks home. Only the player within `gap` again, or a hit, brings him round. True: he is on his way
+   * home and this step's walking is done; false: the step goes on as ever.
+   */
+  private lettingGo(ctx: SimContext, far: { readonly post: number; readonly gap: number }): boolean {
+    if (KING_OF_SQUAD.has(this.squad!)) return false;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const away = !p || distXZ(p.pos, this.pos) > far.gap;
+    if (!this.goingHome) {
+      this.letGoT = p && away && this.aware === 'alert' && distXZ(this.pos, this.post) > far.post ? this.letGoT + ctx.dt : 0;
+      if (!p || !away) this.letGoCalled = false; // (within the gap he fights on, and lets go by his own clock)
+      if (!this.letGoCalled && this.letGoT < BANDIT_AI.letGoAfter - 1e-9) return false;
+      if (!this.freeToGo(ctx)) return false;
+      this.startHome(ctx);
+    }
+    // what perceive() keeps from step to step (without it his first look round would take the player for one who has respawned)
+    this.seen = false;
+    this.heard = false;
+    this.playerId = p ? p.id : null;
+    if (p) this.prevPlayerPos = { ...p.pos };
+    this.sinceSeen += ctx.dt;
+    // (a player nobody can perceive, Phase, is not met by coming near)
+    if (p && !away && !isPhased(p) && !stealthOf(p).untargetable) {
+      this.becomeAlert(ctx, 'sight', p.pos);
+      return false;
+    }
+    this.trackLedge(ctx); // (nobody is below him now: his ordinary footing)
+    if (this.atPost(ctx)) {
+      this.dropHome();
+      this.wantYaw = this.postYaw;
+      if (this.grounded && Math.hypot(this.vel.x, this.vel.z) < 0.3) {
+        this.becomeUnaware(ctx);
+        this.mendAtPost();
+      }
+      return true;
+    }
+    // (as an ordinary bandit in idle(), the lieutenant too: straight on alone he would stand deaf and wounded before the first wall)
+    if (!this.goHome(ctx)) this.wantYaw = this.postYaw;
+    return true;
+  }
+  /** Nothing keeps him: no swing or fall to finish first, no fresh hit. */
+  private freeToGo(ctx: SimContext): boolean {
+    return this.action === 'none' && ctx.time >= this.letGoKept - 1e-9;
+  }
+  /** A hit from the player: he stays after him for a while, however far he is. */
+  protected keepAfter(ctx: SimContext): void {
+    if (!this.letGo) return;
+    this.letGoKept = ctx.time + BANDIT_AI.letGoHit;
+    this.letGoT = 0;
+  }
+  /** He turns round: every claim on the squad goes back, and what he was about in the fight is over. */
+  private startHome(ctx: SimContext): void {
+    this.abortSwing(true);
+    this.mine()?.cancelSlash(this.id);
+    this.windupDone();
+    this.shoutIn = null;
+    this.flourish = 0;
+    this.dropWay();
+    this.wayRefused = null;
+    this.wayLost = 0;
+    this.resetStuck();
+    this.detour = null;
+    this.holdUntil = -Infinity;
+    this.holdAnchor = null;
+    this.edge = null;
+    this.cover = null;
+    this.coverAt = -Infinity;
+    this.stim = this.bodyAt = null;
+    this.lastKnown = null;
+    this.lastKnownTime = -Infinity;
+    this.lastKnownRank = -1;
+    this.meter = 0;
+    this.letGoT = 0;
+    this.letGoCalled = false;
+    this.setAwareness(ctx, 'searching', this.alertReason);
+    this.dropHome(); // (he was searching already: setAwareness has done nothing)
+    this.steer.resetEpisode();
+    this.goingHome = true;
+    this.onLetGo(ctx);
+  }
+  /** He has just let go (the lieutenant takes his men along). */
+  protected onLetGo(_ctx: SimContext): void {}
+  /** His lieutenant has let go: he does too, in this very step, unless the player is within his own gap. */
+  letGoWithLeader(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!this.letGo || this.goingHome || !this.alive() || this.lurking || this.riseFrames > 0) return;
+    if (!p || !p.alive() || distXZ(p.pos, this.pos) <= this.letGo.gap) return;
+    if (this.aware === 'unaware' && this.atPost(ctx)) this.mendAtPost(); // (home before him)
+    else if (this.freeToGo(ctx)) this.startHome(ctx);
+    else this.letGoCalled = true;
+  }
+  /** Home after letting go: a lieutenant who lives, and his men, are whole again (an ordinary camp keeps the health it has). */
+  private mendAtPost(): void {
+    if (LEADER_OF_SQUAD.get(this.squad!)?.alive()) this.health.reset();
   }
 
   /** Its group's King, while he is engaged in the open camp (null otherwise, and for a bandit of no King). */
