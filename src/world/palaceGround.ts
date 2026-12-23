@@ -56,8 +56,8 @@ export const TEMPLE_COURT_GROUND = {
   /** level: the lake, its island and the dry moat filled; the terrace strip's edge cut back to x -28 (its slope lies under the west wall, x -30 … -28); the
    *  rock's foot in the east cut back to x 42 */
   court: { x0: -28, x1: 42, z0: 836, z1: 898, y: 68 },
-  /** the frozen pond, round; its edge slopes over one cell */
-  pond: { x: -9, z: 881, r: 12, y: 67.7 },
+  /** the frozen pond, round; its edge slopes over one cell (the pagoda and the snow cherry beside it stand on level ground) */
+  pond: { x: 17, z: 866, r: 12, y: 67.7 },
   /** the cut for the great stair into the terrace (78): built steps cover it, with walls from x 8 to 10 on both sides and a level head to z 916 (the sides
    *  rise to the terrace within one cell). It begins behind the gatehouse, so that its floor stays level */
   stair: { x0: -8, x1: 8, z0: 902, z1: 914, y: 67.4 },
