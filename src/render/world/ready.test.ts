@@ -6,7 +6,10 @@ import { terrainFromFn } from '../../core/terrain';
 import { InkWorldRenderer } from './index';
 import * as nature from './nature';
 import { buildJourney } from '../../world';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import { PhysicsWorld } from '../../core/physics';
+import { InkVfx } from '../vfx';
 import { stubForestAssets } from './forestTestKit';
 import { sakuraCamp } from './campfire';
 
@@ -21,6 +24,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('passes a hidden sorcerer landing from VFX to the intervening crate material',()=>{
+  const level=makeTestLevel(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
+  level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);
+  level.zones=[];level.forts=[];level.rivers=[];level.decor=[];level.paths=[];
+  level.solids=[{id:1,material:'wood',tag:'crate',box:box3(-1,0,-3,1,2,-1)}];
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  camera.position.set(0,3,-6);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  const crate=scene.getObjectsByProperty('isMesh',true).find(m=>(m as T.Mesh).geometry.hasAttribute('loose')) as T.Mesh;
+  const material=crate.material as T.ShaderMaterial;
+  const shader={vertexShader:material.vertexShader,fragmentShader:material.fragmentShader,uniforms:{...material.uniforms}};
+  material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+  const opening=shader.uniforms.looseFeet.value as T.Vector4;
+  // Only the canvas for VFX's ink stamps is absent in Node.
+  const ctx=new Proxy({canvas:{},createRadialGradient:()=>({addColorStop(){}})}, {get:(t,k)=>Reflect.get(t,k)??(()=>{})});
+  vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
+  const bus=new EventBus<GameEvents>(),vfx=new InkVfx();
+  vfx.setPhysics(new PhysicsWorld(level));vfx.attach(bus);vfx.init(scene,camera);
+  vfx.setGroundSampler(()=>({y:0,normal:{x:0,y:1,z:0}}));
+  const player={id:1,kind:'player',pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:0},yaw:0,anim:'idle',height:1.7,hp:5,maxHp:5,grounded:true} as CharacterView;
+  const caster:CharacterView={...player,id:5,kind:'ninja',ninjaClass:'sorcerer',anim:'levitate',pos:{x:0,y:3,z:5},awareness:'alert'};
+  const views=[player,caster];
+  let time=0;
+  const frame=()=>{time+=1/60;vfx.update(1/60,views,time,[]);world.update(camera,time,1/60,views);};
+  try {
+    frame();expect(opening.w).toBe(0);
+    bus.emit('groundTell',{ownerId:5,kind:'fireDisc',a:player.pos,radius:.6,burns:false,duration:1,dangerStart:1,tellId:3,litEvent:true});
+    for(let i=0;i<6;i++) frame();
+    expect(opening.w).toBe(1);
+    delete scene.userData.hiddenMark;
+    for(let i=0;i<8;i++) frame();
+    expect(opening.w).toBe(0);
+  } finally { vfx.dispose(); }
 });
 
 it('publishes static world-space cover on init and drops it on level change',()=>{
