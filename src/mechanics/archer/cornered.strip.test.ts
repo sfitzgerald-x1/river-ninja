@@ -48,11 +48,15 @@ describe('archer 2051 and a thrower in the silent strip', () => {
         type Hp = { health: { heal(n: number): void } };
         let next = 1, hits = 0, lost = 0, since = -1, longest = 0, moved = 0, rose = -1, first = -1, begun = 0, whiteBegun = 0, hid = 0, saw = 0, steps = 0;
         w.run(60, (t) => {
-          // (he looks at her chest, up or down as she stands: facing her alone he threw 400 stars under her stand)
-          const me = w.player.pos, flat = Math.hypot(a.pos.x - me.x, a.pos.z - me.z);
-          w.setCamera(yawToward(me, a.pos));
+          // (he aims at her chest from behind his shoulder: facing her alone, he threw 400 stars under her stand)
+          const from = { x: w.player.pos.x, y: w.player.pos.y + 1.5, z: w.player.pos.z };
+          const d = { x: a.pos.x - from.x, y: a.pos.y + 1 - from.y, z: a.pos.z - from.z }, l = Math.hypot(d.x, d.y, d.z);
+          const u = { x: d.x / l, y: d.y / l, z: d.z / l };
+          w.setCamera(yawToward(w.player.pos, a.pos));
           const i = w.input([], t < next ? [] : ['throw']);
-          i.cameraPitch = Math.atan2(a.pos.y - me.y, Math.max(0.1, flat));
+          i.cameraPos = { x: from.x - u.x * 0.5, y: from.y - u.y * 0.5, z: from.z - u.z * 0.5 };
+          i.aimDir = u;
+          i.cameraPitch = Math.asin(u.y);
           if (t >= next) next += 3;
           return i;
         }, () => {
