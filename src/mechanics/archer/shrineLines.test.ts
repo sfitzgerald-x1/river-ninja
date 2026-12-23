@@ -597,7 +597,10 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
     verdict(failures);
   });
 
-  it('D: the ring round the Fort shrine, archer 114', LONG, async () => {
+  /** How far she shoots: the archers of a fort with `shortBows` (the Bandit King's) keep the bow from before the 40 m one. */
+  const reachOf = (id: number): number => (journey().forts.some((f) => f.id === spawnOf(id).fortId && f.shortBows) ? ARCHER_AI.fortFight.maxRange : MAX);
+
+  it('D: the ring round the Fort shrine, archer 114: out of reach of her short bow, not one draw', LONG, async () => {
     const failures: string[] = [];
     const id = 114;
     const stands = standsOf(spawnOf(id));
@@ -610,7 +613,10 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
     });
     const out = await standAll('D ring', id, ring, false, failures);
     // (a bow too short for the ring's near edge cannot check anything there: said, not failed; the 30 m bow of before)
-    if (distXZ(spawnOf(id).pos, shrine) - 25 >= MAX) say(`D ring #${id}: out of reach of a bow of ${MAX} m: THE BENCH IS NOT CHECKED`);
+    if (distXZ(spawnOf(id).pos, shrine) - 25 >= reachOf(id)) {
+      say(`D ring #${id}: out of reach of a bow of ${reachOf(id)} m: ${out.draws} draws (row F shows that the bench can see one)`);
+      if (out.draws) failures.push(`D: ${out.draws} draws from out of her reach`);
+    }
     else if (!out.draws) failures.push(`D: no draw at any of ${ring.length} places of the ring round ${at(shrine)}, her post ${at(spawnOf(id).pos)}: the bench is not shown to work`);
     const inner = pickPlaces(ph, 12, rng, () => {
       const p = inCircle(ph, rng, shrine);
@@ -621,12 +627,13 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
   });
 
   // THE ONE ANSWER (the lead's ruling): the quiet is for a player who rests. One who hits her from inside it has ended it for one draw, or the
-  // shrine would be a place to kill from. With the 40 m bow 113 reaches the Fort shrine for the first time. The hit is given to her as the
-  // shuriken gives it (thrownFrom), so that every run has its hit; everything after it is hers.
-  it('F: he kneels at the Fort shrine and hits archer 113 from there: one draw a hit, within 3 s; nobody comes; outside she is an ordinary archer', LONG, async () => {
+  // shrine would be a place to kill from. The hit is given to her as the shuriken gives it (thrownFrom), so that every run has its hit; everything
+  // after it is hers. 115 and 3014 reach their shrines and answer. 113 stands 33 to 35 m from the Fort shrine: with the short bow she keeps
+  // (Fort.shortBows) she does not reach it and does not answer, as on main before the 40 m bow; nobody else comes either.
+  for (const [ID, place] of [[113, 'Fort shrine'], [115, 'Fort shrine'], [3014, 'Terrace shrine']] as const)
+  it(`F: he kneels at the ${place} and hits archer ${ID} from there: one draw a hit, within 3 s, if he is in her reach, else none; nobody comes`, LONG, async () => {
     const failures: string[] = [];
-    const ID = 113;
-    const shrine = shrineOf('Fort shrine').pos;
+    const shrine = shrineOf(place).pos;
     const strike = (w: World, her: ArcherActor): void => {
       const p = w.player.pos;
       deliverHit(w.ctx(), her, { ...makeHit(w.player, her, { kind: 'shuriken', damage: 1, knockback: 0, poiseDamage: 0 }), thrownFrom: { x: p.x, y: p.y + P_H * 0.6, z: p.z } });
@@ -636,7 +643,7 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
       const her = w.archer(ID);
       lead(w, new Rng(ID * 100 + run));
       const from = approachTo(w.sim.physics, shrine, run * 36);
-      const name = `F run ${run + 1}`;
+      const name = `F #${ID} run ${run + 1}`;
       if (!from || !arrive(w, from, { x: shrine.x + (from.x - shrine.x) * 0.2, y: shrine.y, z: shrine.z + (from.z - shrine.z) * 0.2 })) {
         failures.push(`${name}: he could not walk up to the shrine (the bench)`);
         continue;
@@ -657,6 +664,7 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
         return w.log.tells.slice(n).filter((e) => e.kind === 'shoot');
       };
       const range = dist3(her.pos, w.player.pos);
+      const asked = range <= reachOf(ID) ? 1 : 0;
       const quiet = rest(10, true);
       const answers: string[] = [];
       for (const hit of [1, 2]) {
@@ -667,8 +675,8 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
         const hers = d.filter((e) => e.id === ID);
         const sign = hers.length && loosed.length > l0 ? loosed[l0].t - hers[0].t : NaN;
         answers.push(`hit ${hit}: ${hers.length} draws, the first after ${hers.length ? (hers[0].t - t0).toFixed(2) : '-'} s, its sign ${sign.toFixed(2)} s, others' draws ${d.length - hers.length}`);
-        if (hers.length !== 1) failures.push(`${name}, hit ${hit}: ${hers.length} draws of hers in 12 s (one asked)`);
-        else {
+        if (hers.length !== asked) failures.push(`${name}, hit ${hit}: ${hers.length} draws of hers in 12 s (${asked} asked, she ${range.toFixed(1)} m off)`);
+        else if (asked) {
           if (hers[0].t - t0 > ARCHER_AI.noDraw.answerFor + 1e-6) failures.push(`${name}, hit ${hit}: her draw began only after ${(hers[0].t - t0).toFixed(2)} s`);
           if (!(sign >= 0.5)) failures.push(`${name}, hit ${hit}: its sign ${sign.toFixed(2)} s`);
         }
@@ -679,6 +687,7 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
       say(`${name}: she ${range.toFixed(1)} m off; 10 s untouched: ${quiet.length} draws; ${answers.join('; ')}; nearest anyone came to the shrine ${nearest.toFixed(1)} m`);
       await breathe();
     }
+    if (ID !== 113) return verdict(failures);
     // he walks out of the zone, she alone with him: an ordinary archer again (row D's ring, for her)
     const w = world([spawnOf(ID)]);
     const her = w.archer(ID);
