@@ -352,12 +352,14 @@ for (const seed of SEEDS)
 
     it('nobody rests on its palisade, carts or posts, and no trunk or plant crowds it', () => {
       const shed = ['palisade', 'cap', 'cart', 'post'].flatMap(watch), all = [...shed, ...watch('run'), ...watch('roof'), ...watch('floor'), ...watch('stair')];
-      // (the straight fence: a wall he can run along, wide enough for it, and on each piece a cap of the same plan that sheds him: nobody stands on this one either)
+      // (the straight fence: a wall he can run along, wide enough for it, and on each piece a cap of the same plan that sheds him: nobody stands on this one either. A piece of it that sheds him
+      // too gives a run only along a drawn line, `Level.runLines`: then it and its cap name the same one, and the level has it)
+      const lineOf = (s: Solid): string | undefined => (s as { runLineId?: string }).runLineId, lines = ((level as { runLines?: { id: string }[] }).runLines ?? []).map((q) => q.id);
       const runs = watch('run'), caps = watch('cap');
       expect(runs.length).toBeGreaterThanOrEqual(8);
       for (const r of runs) {
-        expect(!r.slideTop && r.climbable === false && Math.max(r.box.max.x - r.box.min.x, r.box.max.z - r.box.min.z) >= 1.2, `run ${r.id}`).toBe(true);
-        expect(caps.some(({ box: c }) => c.min.x === r.box.min.x && c.max.x === r.box.max.x && c.min.z === r.box.min.z && c.max.z === r.box.max.z && c.min.y === r.box.max.y), `run ${r.id} has its cap`).toBe(true);
+        expect(!!r.slideTop === !!lineOf(r) && (!lineOf(r) || lines.includes(lineOf(r)!)) && r.climbable === false && Math.max(r.box.max.x - r.box.min.x, r.box.max.z - r.box.min.z) >= 1.2, `run ${r.id}`).toBe(true);
+        expect(caps.some(({ box: c, ...s }) => lineOf(s as Solid) === lineOf(r) && c.min.x === r.box.min.x && c.max.x === r.box.max.x && c.min.z === r.box.min.z && c.max.z === r.box.max.z && c.min.y === r.box.max.y), `run ${r.id} has its cap`).toBe(true);
       }
       expect(watch('cart')).toHaveLength(2);
       for (const s of shed) expect(s.slideTop === true && s.climbable === false, `${s.tag} ${s.id}`).toBe(true);
