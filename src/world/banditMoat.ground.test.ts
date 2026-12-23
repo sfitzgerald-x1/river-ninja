@@ -253,6 +253,10 @@ function differences(was: Things, now: Things, cleared: Cleared, onDug: (b: Box3
     if (q && s.material === 'rock' && sameBut(q, s, 'box') && s.box.min.y < q.box.min.y && sameBut(q.box.max, s.box.max) && sameBut(q.box.min, s.box.min, 'y') && onDug(s.box)) {
       gone.splice(k, 1);
       listed.push(`${name(q)} set ${(q.box.min.y - s.box.min.y).toFixed(2)} m deeper`);
+    } else if (q && s.tag === 'trunk' && sameBut(q, s, 'box') && (['x', 'z'] as const).every((c) => q.box.min[c] === s.box.min[c] && q.box.max[c] === s.box.max[c]) && q.box.min.y - s.box.min.y > 0 && q.box.min.y - s.box.min.y <= 0.3 && Math.abs(q.box.max.y - s.box.max.y - (q.box.min.y - s.box.min.y)) < 1e-6 && onDug(s.box)) {
+      // (a tree whose ground went down by 0.3 m at most went down with it, whole)
+      gone.splice(k, 1);
+      listed.push(`${name(q)} ${(q.box.min.y - s.box.min.y).toFixed(2)} m lower with its ground`);
     } else if (q) {
       gone.splice(k, 1);
       note.add(`${name(q)} changed: ${JSON.stringify(q)} is now ${JSON.stringify(s)}`);
@@ -417,6 +421,25 @@ describe("the moat round the Bandit King's fort: the ground", () => {
         if (!cleared.solids.length) expect(got.renumbered).toBe(0);
         expect(seen.n).toBe(note.n + 3);
         expect(note.bad).toEqual([]);
+      }, T);
+
+      // (a trunk's body touched the dug ground with its edge and was cleared, while its tree, a hand's breadth further, stayed: he walked through it)
+      it('G8 no tree without its trunk, no trunk without its tree', () => {
+        const { off, on } = made(seed);
+        const mid = (q: Level['solids'][number]) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2] as const;
+        const near = (x: number, z: number) => x > -44 && x < 30 && z > -182 && z < -106;
+        const stands = (l: Level, x: number, z: number) => l.solids.some((q) => q.tag === 'trunk' && Math.hypot(mid(q)[0] - x, mid(q)[1] - z) < 0.05);
+        const grows = (l: Level, x: number, z: number) => l.decor.some((d) => d.kind !== 'grass' && Math.hypot(d.pos.x - x, d.pos.z - z) < 0.05);
+        // (the pairs of the level without the moat: a trunk and what is drawn at its middle)
+        const pairs = off.solids.filter((q) => q.tag === 'trunk' && near(...mid(q)) && grows(off, ...mid(q))).map((q) => ({ id: q.id, at: mid(q) }));
+        const odd = (l: Level) => pairs.filter((q) => stands(l, ...q.at) !== grows(l, ...q.at)).map((q) => `#${q.id} (${q.at[0].toFixed(1)}, ${q.at[1].toFixed(1)}): ${stands(l, ...q.at) ? 'a trunk without its tree' : 'a tree without its trunk'}`);
+        const both = pairs.filter((q) => stands(on, ...q.at) && grows(on, ...q.at));
+        say('G8', seed, `${pairs.length} trees round the moat, ${both.length} still there, ${pairs.length - both.length} gone or halved: ${pairs.filter((q) => !both.includes(q)).map((q) => '#' + q.id).join(' ')}; halved: ${odd(on).join('; ') || 'none'}`);
+        expect(both.length, 'trees that stay').toBeGreaterThan(0);
+        // the control: one trunk taken away is seen
+        const taken = both[0];
+        expect(odd({ ...on, solids: on.solids.filter((q) => !(q.tag === 'trunk' && Math.hypot(mid(q)[0] - taken.at[0], mid(q)[1] - taken.at[1]) < 0.05)) }).length).toBe(odd(on).length + 1);
+        expect(odd(on)).toEqual([]);
       }, T);
 
       // (`empressGround.test.ts` and others count every step over 70 degrees and 4 m on the whole map that no ground edit has declared)

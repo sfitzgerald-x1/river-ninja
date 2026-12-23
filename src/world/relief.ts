@@ -9490,7 +9490,7 @@ export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON,
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
  *  used; nothing is re-placed. */
-export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
+export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>, withTrees = false): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
   const t = b.terrain;
   const cs = t.cellSize;
   const onCell = (x: number, z: number) => {
@@ -9518,12 +9518,23 @@ export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: 
   const isRock = (so: Solid) => so.material === 'rock' && (so.tag === undefined || so.tag === 'rock');
   const offRocks = b.solids.filter((so) => isRock(so) && !touches(so.box));
   const hf = new Heightfield(t);
+  // (`withTrees`, the moat: a trunk's body stays where its tree stays, by the same rule as the decor below, and moves with the ground under its
+  // middle. Without it a tree beside the digging keeps its drawing and loses its body: he walks through it)
+  const hWas = withTrees && before ? new Heightfield({ ...t, heights: Array.from(before) }) : null;
   for (let i = b.solids.length - 1; i >= 0; i--) {
     const so = b.solids[i];
     if (!touches(so.box)) continue;
     if (!natural(so)) {
       structures.push(so.id);
       continue;
+    }
+    if (hWas && so.tag === 'trunk') {
+      const x = (so.box.min.x + so.box.max.x) / 2, z = (so.box.min.z + so.box.max.z) / 2, dy = hf.height(x, z) - hWas.height(x, z);
+      if (!onCell(x, z) || Math.abs(dy) <= 0.3) {
+        so.box.min.y += dy;
+        so.box.max.y += dy;
+        continue;
+      }
     }
     if (isRock(so) && offRocks.some((q) => gap(q.box, so.box) < 0.1)) {
       let lo = Infinity;

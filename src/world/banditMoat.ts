@@ -106,7 +106,7 @@ export function banditMoatTargets(): Map<string, { x: number; z: number; y: numb
 export const BANDIT_MOAT_FACES = [...BANDIT_MOAT.steep, [-32, -176, 16, -168]].map(([x0, z0, x1, z1]) => ({ kind: 'cliff' as const, name: "the moat round the Bandit King's fort", rect: { x0: x0 - 2, z0: z0 - 2, x1: x1 + 2, z1: z1 + 2 } }));
 
 /** What `clearEditedCells` (relief.ts) does: passed in, so this file reads nothing of the relief's. */
-type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>) => { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] };
+type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>, withTrees?: boolean) => { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] };
 
 /** The last build's edit (for the tests). */
 export const BANDIT_MOAT_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null } = { cells: 0, cleared: null };
@@ -123,7 +123,7 @@ export function applyBanditMoat(b: LevelBuilder, king: boolean, clear: ClearEdit
     changed[i] = 1;
     n++;
   }
-  Object.assign(BANDIT_MOAT_LAST, { cells: n, cleared: clear(b, changed, before) });
+  Object.assign(BANDIT_MOAT_LAST, { cells: n, cleared: clear(b, changed, before, true) });
   return n;
 }
 
