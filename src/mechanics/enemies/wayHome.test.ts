@@ -15,6 +15,7 @@ interface Inside {
   wayHome: WayHome | null;
   trail: Trail | null;
   returning: boolean;
+  rearm: boolean;
   rng: object;
   keepTrail(): void;
   grounded: boolean;
@@ -82,6 +83,52 @@ describe('a red who has lost the player gets home', () => {
     console.log(`WAY HOME: ${home} of 20 home, ${asked} of them had been stuck`);
     expect(failed).toEqual([]);
     expect(asked, 'the straight way does fail here: else this row guards nothing').toBeGreaterThan(9);
+  });
+
+  // GUARDS: standsHeld. Without it he asks only when travel()'s 6 s are over (the palace's first court: he stood at its wall for up to 5.4 s of them).
+  // (Held on the spot by the row: in this room he walks up and down along the wall and never stands.)
+  it('held on one spot of his straight way home he asks after 2 s; one going back to his hide does not', () => {
+    const asksAfter = (x: number, rearm: boolean): number => {
+      const w = setup([spawn(960, POST, 0)], FAR, flatLevel(room()));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      leaveAt(w, n, at(x, 0, -1));
+      expect(until(w, 10, () => of(n).returning && n.awareness() === 'unaware')).toBeLessThan(Infinity);
+      of(n).rearm = rearm;
+      const p = { ...n.pos };
+      return until(w, 4, () => {
+        n.pos.x = p.x;
+        n.pos.z = p.z;
+        return of(n).wayHome !== null;
+      });
+    };
+    for (const x of [3, 6, 9, 12]) {
+      const t = asksAfter(x, false);
+      expect(t, `x ${x}`).toBeGreaterThan(1.9);
+      expect(t, `x ${x}`).toBeLessThan(2.1);
+      expect(asksAfter(x, true), `x ${x}, going back to his hide`).toBe(Infinity);
+    }
+  });
+
+  // GUARDS: WAY.asksAfter and the clock's fresh start. Red with a shorter time, or if the standing were added up over two stops.
+  it('held up twice for 1.5 s on a clear way home: he asks nothing', () => {
+    const w = setup([spawn(961, at(0, 0, 0), 0)], FAR, flatLevel([]));
+    const n = w.ninjas[0];
+    n.wayPlanner = () => {
+      throw new Error('he asked, though he was only held up for a moment');
+    };
+    w.run(0.05);
+    leaveAt(w, n, at(0, 0, 18));
+    expect(until(w, 10, () => of(n).returning && n.pos.z < 16)).toBeLessThan(Infinity);
+    for (const next of [12, 8]) {
+      const p = { ...n.pos };
+      w.run(1.5, undefined, () => {
+        n.pos.x = p.x;
+        n.pos.z = p.z;
+      });
+      expect(until(w, 10, () => n.pos.z < next)).toBeLessThan(Infinity);
+    }
+    expect(until(w, 20, () => isHome(n, at(0, 0, 0)))).toBeLessThan(Infinity);
   });
 
   // (the palace's case played through; it names no single line of its own)

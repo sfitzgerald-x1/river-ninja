@@ -426,6 +426,11 @@ export class NinjaActor implements EnemyActor {
   private travelDeadline = 0;
   private detourAnchor: Vec3 | null = null;
   private detourBest = 0;
+  // on its straight way home (standsHeld): the spot it has stood on, since when, and when that was last looked at
+  private heldX = 0;
+  private heldZ = 0;
+  private heldSince = 0;
+  private heldSeen = -Infinity;
 
   private episodeReason: AlertReason = 'sight';
   // pursuit (v3): the planned route through the parkour space and the manoeuvre in progress
@@ -2327,6 +2332,18 @@ export class NinjaActor implements EnemyActor {
     return phys.dynamicSolids().some(({ box: b }) => b.max.x > x0 && b.min.x < x1 && b.max.z > z0 && b.min.z < z1 && b.max.y > y0 && b.min.y < y1);
   }
 
+  /** On its straight way home, has it stood within WAY.held of one spot for WAY.asksAfter s? travel() alone calls that stuck only after giveUpTime, 6 s: too long to stand
+   *  at a wall (the palace's first court, 5.4 s; the Lead cd2b7494). Asked on every step of that way; a pause in the asking begins it anew. */
+  private standsHeld(ctx: SimContext): boolean {
+    if (ctx.time - this.heldSeen > 2.5 * ctx.dt || Math.hypot(this.pos.x - this.heldX, this.pos.z - this.heldZ) > WAY.held) {
+      this.heldX = this.pos.x;
+      this.heldZ = this.pos.z;
+      this.heldSince = ctx.time;
+    }
+    this.heldSeen = ctx.time;
+    return ctx.time - this.heldSince >= WAY.asksAfter - 1e-9;
+  }
+
   /** Stuck on its straight way: from the next step on it looks for another (findHome). */
   private startWayHome(ctx: SimContext): void {
     this.wayHome = new WayHome(this.wayPlanner(ctx.physics), this.trail);
@@ -2402,8 +2419,9 @@ export class NinjaActor implements EnemyActor {
             this.found = false;
             this.seated = false;
           }
-        } else if (r === 'stuck') {
-          // the straight way is no way: look for another (its post stays its post)
+        } else if (r === 'stuck' || (!this.rearm && this.standsHeld(ctx))) {
+          // the straight way is no way: look for another (its post stays its post). Not one going back to its hide: where that one gives up it lies in wait
+          this.travelGoal = null;
           this.startWayHome(ctx);
         }
         return;
