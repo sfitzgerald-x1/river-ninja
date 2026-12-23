@@ -356,7 +356,7 @@ const SEEDS12 = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const SEEDS3 = longForm() ? [1, 2, 3] : [1];
 /** every field of `Level`, classified: a key not listed here FAILS the invariant (a field added later is never forgotten) */
 const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far' | 'post'> = {
-  name: 'same', preview: 'same', backdrop: 'same',
+  name: 'same', preview: 'same', backdrop: 'same', retiredShrines: 'same', // (the last: numbers only, no place)
   solids: 'records', zones: 'records', decor: 'records', checkpoints: 'records', forts: 'records', falls: 'records', sections: 'records', routes: 'records', pickups: 'records', finds: 'records', hunts: 'records', growths: 'records', barredGates: 'records',
   spawns: 'spawns', paths: 'lines', rivers: 'rivers', bounds: 'bounds',
   // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)

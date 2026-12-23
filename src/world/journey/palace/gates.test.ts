@@ -22,7 +22,7 @@ import { ozDeep } from '../stretch.testkit';
 import { buildForecourt, FORECOURT } from './forecourt';
 import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
-import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
+import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, ownGates, R, show, STEP, Z0 } from './flood.testkit';
 import { fortGraph } from './graph';
 import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
 
@@ -83,7 +83,7 @@ const BEFORE: Record<string, number[][]> = {
 };
 
 beforeAll(() => {
-  L = buildJourney(1);
+  L = ownGates(buildJourney(1));
   placeGates(L);
   gates = L.barredGates!;
   POSTS = L.spawns.enemies.filter((s) => s.groupId >= 500 && s.groupId <= 522).map((s) => ({ id: s.id, group: s.groupId, kind: s.class ?? 'blade', x: s.pos.x, y: s.pos.y, z: s.pos.z }));
@@ -378,7 +378,7 @@ describe('the barred gates (I-2)', () => {
     const without = (stage: 'gates' | 'forecourt'): Level => {
       const was = PALACE_STAGES[stage];
       PALACE_STAGES[stage] = false;
-      try { return buildJourney(1); } finally { PALACE_STAGES[stage] = was; }
+      try { return ownGates(buildJourney(1)); } finally { PALACE_STAGES[stage] = was; }
     };
     const foreign = (id: number): BarredGate => ({ id, bar: [box3(10, 0, 20, 14, 4, 20.5)], court: box3(0, 0, 0, 30, 3, 20), groups: [77], look: 'doors' });
     const idsOf = (q: Level) => (q.barredGates ?? []).map((g) => g.id).sort((a, b) => a - b);

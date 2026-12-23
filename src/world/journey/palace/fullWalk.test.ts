@@ -25,6 +25,7 @@ import { PHANTOM } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { reachClosure } from '../../ascent/closure';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
 import { searchWell, SKIP_ROUTES, skipRun, WELL_STARTS, wellWall, type WellResult } from './fullWalk.testkit';
@@ -70,7 +71,7 @@ const SHRINES: { name: string; x: number; z: number; next: number }[] = [
 ];
 
 // ——— the level, built once, and which pieces stand on it ———
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 const copy = (): Level => structuredClone(BUILT);
 const palaceSpawns = (L: Level): EnemySpawn[] => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
 const gateOf = (L: Level, id: number): BarredGate => {
