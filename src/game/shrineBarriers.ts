@@ -19,6 +19,7 @@ import type { Level, Solid } from '../core/contract';
 import { CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
+import { ARCHER } from '../mechanics/shared/tuning';
 import { SHRINE, visionOf } from '../world/shrines';
 import { SHRINE_CHEST, resumePointsOf, retiredTo, shrineInReach, shrinesOf, validReturnPose } from './resume';
 import { fortGroups } from './runSave';
@@ -399,7 +400,7 @@ const LEAF_CLEAR = 0.6;
 const EXIT_QUIET = 24;
 const EXIT_QUIET_FAR = 36;
 /** …and this near when she is an archer: her sight once alarmed (ARCHER.visionRangeAlert). Her 16 m in `visionOf` are before that. */
-const EXIT_QUIET_BOW = 44;
+const EXIT_QUIET_BOW = ARCHER.visionRangeAlert;
 const FAR_SIGHT = 16;
 
 /** THE EXITS' RULE (Checkpoint.bossExit): each belongs to a fort whose boss is a mini-boss, one per fort; it lies inside that
