@@ -1603,8 +1603,9 @@ export interface HudView {
    *  A WELL (`Battle.well`): only while he stands within 3 m of it with a clear line to it, and not once it is drunk; `gateId` is the
    *  battle's `groupId`, `living` is empty, `open` false. 'well' = locked: "Defeat its guardians to open the well: `left` left", `left` =
    *  the members still to fall, those who wait unseen included; 'wellShut' = its battle is asleep: "The well is shut while `name` hunts
-   *  you" ("the Bandit King"); 'wellOpen': "Hold V to drink", `drinking` 0..1 = how far he has drunk, 0 while he does not. The nearest
-   *  of gate, seal and well speaks. */
+   *  you" ("the Bandit King"); 'wellWaits' = a member is gone from the game without having fallen, so the battle cannot be fought now: "The
+   *  well stays shut until its last guard returns"; 'wellOpen': "Hold V to drink", `drinking` 0..1 = how far he has drunk, 0 while he does
+   *  not. The nearest of gate, seal and well speaks. */
   keepers?: {
     /** BarredGate.id; for 'boss' minus the fort's id; for a well its battle's groupId. */
     gateId: number;
@@ -1613,7 +1614,8 @@ export interface HudView {
       | { kind: 'boss'; name: string }
       | { kind: 'well'; left: number }
       | { kind: 'wellShut'; name: string }
-      | { kind: 'wellOpen'; drinking: number };
+      | { kind: 'wellOpen'; drinking: number }
+      | { kind: 'wellWaits' };
     /** All its keepers (or members), those who fell before a reload included. */
     total: number;
     /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
@@ -2117,6 +2119,10 @@ export interface GameEvents {
   /** A battle for a heart is won and its well is open (`Battle.well`). Once per battle and run, in the step it is won: saved in that
    *  step. Live only, never at a load. */
   wellOpened: { groupId: number; pos: Vec3 };
+  /** A battle for a heart starts over while the player lives: everyone in it stands at his post again, whole, in this step. One look for
+   *  every reason (10 s off its ground, a boss's fight begun nearby, a member gone from the game). Not after his death (`worldReset`),
+   *  never at a load, and only once while a member stays missing. `posts`: where they stand. */
+  battleReset: { groupId: number; posts: Vec3[] };
   /** He has drunk: one heart more (`maxHealthUp` with `gained: true` comes first) and full hearts (`heal` with source 'well', if any
    *  were missing). Once per well and run: saved in the same step, it never comes back. Live only. */
   wellDrunk: { groupId: number; pos: Vec3; maxHp: number };
