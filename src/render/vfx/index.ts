@@ -387,7 +387,11 @@ export class InkVfx implements VfxSystem {
   private readonly fireHeld = (id: number) => this.actor(id)?.fireHeldFor ?? 0;
   private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
-  setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
+  setWeatherCover(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean) {
+    this.weatherCover = cover; this.snow?.roof?.setCover(cover);
+    this.snowOnSurface = snowOnSurface;
+  }
+  private snowOnSurface?: (x: number, y: number, z: number) => boolean;
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
@@ -812,7 +816,8 @@ export class InkVfx implements VfxSystem {
   }
   /** What a dragged tip kicks up behind it: a little earth, or snow where it lies. It falls back and is gone; nothing stays on the ground. */
   private dug(tip: T.Vector3, ground: number, x: number, z: number, n: number) {
-    const snow = !!this.level && snowAt(this.level, ground) > 0.2, r = this.rand;
+    if (!n) return;
+    const snow = this.snowOnSurface?.(tip.x, ground, tip.z) ?? (!!this.level && snowAt(this.level, ground) > 0.2), r = this.rand;
     for (let i = 0; i < n; i++) {
       const puff = snow || i % 3 === 0, f = this.particle(tip, puff ? Stamp.Mist : Stamp.Bead, snow ? (i % 2 ? snowShade : paper) : earth, puff ? r.range(0.16, 0.34) : r.range(0.03, 0.06), r.range(0.24, 0.42));
       f.pos.y = ground + 0.05; f.vel.set(x * r.range(1.2, 3.2) + r.range(-0.8, 0.8), r.range(1.1, 2.6), z * r.range(1.2, 3.2) + r.range(-0.8, 0.8)); f.stretch = puff ? 1.3 : r.range(1.1, 1.8); f.gravity = puff ? 4 : 11;

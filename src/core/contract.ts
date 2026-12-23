@@ -2511,6 +2511,8 @@ export interface WorldRenderer {
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
+  /** Snow lying on the drawn surface at a ground contact, not falling snow at that altitude. */
+  snowOnSurface?(x: number, y: number, z: number): boolean;
   dispose(): void;
   /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
   setBattles?(list: readonly BattleView[]): void;
@@ -2571,7 +2573,7 @@ export interface VfxSystem {
   setPhysics?(physics: PhysicsWorld): void;
   /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
    *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
-  setWeatherCover?(cover: readonly Box3[]): void;
+  setWeatherCover?(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
