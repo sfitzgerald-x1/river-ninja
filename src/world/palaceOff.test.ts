@@ -42,11 +42,13 @@ const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
 //  3.05, so that nobody gets in under them from the stream bed (ascent/build.ts). A switch would have been the rule above; the captain wanted the new values. With
 //  those two boxes as they were the old nine come out: proof run c11429f1)
+// (journey and stretched recorded again, 2026-12-23, both halves: checkpoint 'the gorge deck' (18, 428) and debug start 'leg3-gorge' (16, 430)
+//  moved onto switchback-3 at (21, 427.2), clear of the run-rock (src/world/journey/leg3.ts). Ascent is unchanged.)
 const MAIN = {
   ascent: ['79c62f9be9a10394 ecee2ab21b36cd6e', 'ba50e7b9f6e9001d 053f6c01813a5a95', 'fe1173faed9772c7 16a81a29f5285cfb'],
-  journey: ['4ff8cd1f6b100d49 3dcb3b3f11f71bd1', '3833aa122b0a771c 5444fc088d215171', 'e40cc44860341653 4f2cbefad4348b68'],
+  journey: ['6ad1cba8706a98f0 82402380843d60bf', '2312685f351ac8ae b607e4c0cae6dd7c', '0cee20f3ce12db4f 6174c6cfa2d3050a'],
 };
-const STRETCHED = ['2dc965e1b63ede09 cfcc189c05e891c7', '8cab2669291b844e 7b1f90afa30e337f', 'eb91d290728ae962 69096c6ea5f48a7b'];
+const STRETCHED = ['dfdf5e4fb70324f2 24185c1c4149c8cd', 'c3022090a4b51767 5fc2ce7686b2ee41', '979e35ec7e8f95e2 773067a9344ee7b5'];
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
