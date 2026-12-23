@@ -1,0 +1,129 @@
+// THE FIGHT IN THE DEN beside the Dragon Empress's castle (the place: den.ts; the levelled ground: ../empressDen.ts): a ronin, a sorcerer
+// and a berserker hold the clearing with the great red maple; when all three have fallen in ONE life, the well at its foot opens and gives a
+// heart. Two single red ninjas stand on the trail to it. The rules of such a battle are the contract's (`Battle`) and
+// mechanics/shared/battle.ts; here is only who stands where, and the level's entry.
+//
+// THE USER: the ronin WAITS BY THE WELL and watches; when the sorcerer or the berserker falls, he draws and steps in. Any blow of the
+// player's that reaches him brings him in at once, also one meant for somebody else (`standBy`). And: "there should be some enemies on the
+// path as well": the two reds, to be sneaked past, run past or fought.
+// THE LEAD: the three are ONE group; the ronin's fighting ground is the whole circle; nothing crosses the edge of the ground until the battle
+// is won; the reward is the well.
+//
+// OFF by default (`DEN_FIGHT_ON`), and nothing without the place (`DEN_ON`): the level is then exactly as without this code.
+//
+// STILL MISSING before it can be switched on:
+//  - the classes 'wanderer' and 'sorcerer' (contract `NinjaClass`, their factories in game/registry.ts, their looks). Until then the game
+//    makes a red blade of each (`byClass`);
+//  - the three classes' own part in battles (`BATTLE_READY` in mechanics/shared/battle.ts: only 'blade' is in it);
+//  - the game running the battles at all (`Battles` in mechanics/enemies/battle.ts: nothing in src/game makes one yet), and with it the
+//    waiting ronin, the start over after 10 s outside, the victory, the well and its place in the save;
+//  - outside this file: `battles` in `LEVEL_FIELDS` (../stretch.test.ts names every field of a level).
+// OWED ROWS, about the fighting, which can't be written before that: the ronin draws when one of the others falls, and at once at any blow
+// that reaches him; the player who drops in from the cliff under the thousand gates; the wait outside, and the battle as it was after it.
+import type { Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
+import { box3, yawOf, type Box3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
+import type { PostStretchJob } from '../ascent/journey';
+import { DEN } from './den';
+import { EMPRESS_WOODS } from './empressWoods';
+import { feet } from './leg2';
+
+type P2 = readonly [number, number];
+type DenClass = 'wanderer' | 'sorcerer' | 'berserker' | 'blade';
+/** `faces`: the point he looks at from his post */
+interface Post { id: number; class: DenClass; at: P2; faces: P2 }
+
+export const DEN_FIGHT_ON = { on: false };
+
+/** where the trail comes into the clearing: its last point (`EMPRESS_WOODS.trail.line`) */
+const ENTRY: P2 = [52, 237];
+
+/** The ids and groups are FIXED: a save names its dead by id and the battle by its group. Never count them up or derive them */
+export const DEN_FIGHT = {
+  /** the three are one group: they share one turn, and the save keeps the victory and the well by this number */
+  group: 271,
+  /** by the well (4.5 m from its middle), beyond it as the player comes in: he is seen waiting there */
+  ronin: { id: 2254, class: 'wanderer', at: [71, 248], faces: ENTRY } as Post,
+  /** at the clearing's south edge, out of the way of the berserker's rush */
+  sorcerer: { id: 2255, class: 'sorcerer', at: [66, 237], faces: ENTRY } as Post,
+  /** west of the trunk, with the floor before the trail's end free for his rush */
+  berserker: { id: 2256, class: 'berserker', at: [52.5, 252.5], faces: ENTRY } as Post,
+  /** m: the sorcerer hovers, his chest so high over his post. For the sight rows of the test; his height in the fight is his class's */
+  hover: 4.7,
+  /** the single reds on the trail, each a group of his own, so that neither calls the other nor the three. Each looks back down the trail.
+   *  Level ground on seeds 1-12 (under 7 degrees), over 24 m from each other and from the clearing: nobody in it hears them */
+  trail: [
+    { group: 272, post: { id: 2257, class: 'blade', at: [19, 201], faces: [5, 193] } as Post },
+    { group: 273, post: { id: 2258, class: 'blade', at: [36.5, 218], faces: [27, 211] } as Post },
+  ],
+  /** s between one attack's end and the next warning: the lead's number to begin with */
+  gap: 0.4,
+  /** at most two on foot within 6 m of him by their own steps: the third leaves him room to dodge */
+  pressing: { max: 2, within: 6 },
+  /** how many of the others must fall before the ronin joins: the first */
+  fallen: 1,
+  /** the clearing: the great tree's middle and the glade's radius (15). The battle's ground is this whole circle */
+  circle: { at: DEN.tree.at, r: EMPRESS_WOODS.glade.r },
+  /** the ground's boxes. `steps`: the circle is cut at r·√(k / steps), which puts every outer corner equally far out, at r·√(1 + 1 / steps):
+   *  16.43 m with 5 (at most 16.5; 4 would give 16.8), in 9 boxes. `lap`: m each reaches under its inner neighbour, so that no gap lies
+   *  between two. `under`, `over`: m below and above the ground */
+  ground: { steps: 5, lap: 0.1, under: 5, over: 30 },
+  /** the reward: the well at the trunk's foot, (66.5, 248) */
+  well: DEN.well.at,
+  /** this step's name in the stretch's record of what was added after it */
+  by: "the den's fight (leg 2)",
+} as const;
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** THE BATTLE's GROUND: upright boxes that together cover the clearing's circle: strips along x, each as deep as the circle is at the
+ *  strip's inner edge. `y`: the clearing's floor */
+export function denGround(y: number): Box3[] {
+  const { circle: { at: [cx, cz], r }, ground: G } = DEN_FIGHT;
+  // (rounded outward to the millimetre: the circle stays covered)
+  const out = (v: number) => Math.ceil(v * 1000 - 1e-6) / 1000;
+  const edge = (k: number) => out(r * Math.sqrt(k / G.steps));
+  const half = (k: number) => out(r * Math.sqrt(1 - k / G.steps));
+  const strip = (x0: number, x1: number, deep: number) => box3(r3(cx + x0), r3(y - G.under), r3(cz - deep), r3(cx + x1), r3(y + G.over), r3(cz + deep));
+  const boxes = [strip(-edge(1), edge(1), half(0))];
+  for (let k = 1; k < G.steps; k++) {
+    const [x0, x1] = [edge(k) - G.lap, edge(k + 1)];
+    boxes.push(strip(-x1, -x0, half(k)), strip(x0, x1, half(k)));
+  }
+  return boxes;
+}
+
+/** THE STEP: the three, the two reds and the battle's entry, on the finished level. A post-stretch job, the last one: the ground is final
+ *  there, ids given explicitly stay as they are, and nobody counts on from them. Everything it adds is made new for this level */
+export const denFightAfterStretch: PostStretchJob = (level: Level, _parts, stretch) => {
+  const F = DEN_FIGHT;
+  const hf = new Heightfield(level.terrain);
+  const on = ([x, z]: P2) => feet((a, b) => hf.height(a, b), x, z);
+  const add = (p: Post, groupId: number) => {
+    const spawn: EnemySpawn = {
+      id: p.id,
+      leg: 2,
+      kind: 'ninja',
+      // (the one cast: 'wanderer' and 'sorcerer' are not in `NinjaClass` yet. It goes when they are, and `DenClass` with it)
+      class: p.class as NinjaClass,
+      pos: on(p.at),
+      yaw: yawOf({ x: p.faces[0] - p.at[0], y: 0, z: p.faces[1] - p.at[1] }),
+      groupId,
+    };
+    level.spawns.enemies.push(spawn);
+    if (stretch) (stretch.replaced ??= []).push({ kind: 'enemy', id: p.id, by: F.by, added: true });
+  };
+  for (const p of [F.ronin, F.sorcerer, F.berserker]) add(p, F.group);
+  for (const { group, post } of F.trail) add(post, group);
+
+  const well = on(F.well);
+  const battle: Battle = {
+    groupId: F.group,
+    gap: F.gap,
+    pressing: { ...F.pressing },
+    ground: denGround(well.y),
+    standBy: [{ id: F.ronin.id, fallen: F.fallen }],
+    well,
+  };
+  level.battles = [...(level.battles ?? []), battle];
+};

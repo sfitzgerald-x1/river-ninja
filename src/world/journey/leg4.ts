@@ -20,6 +20,7 @@ import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
 import { DEN_ON, journeyDen } from './den';
+import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
 import { journeyStreamDeck, STREAM_DECK_ON } from './streamDeck';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
@@ -646,8 +647,10 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
-  // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered LAST, after the leg's other post-stretch jobs
+  // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered after the leg's other post-stretch jobs
   addPostStretch(P.out, palaceAfterStretch);
+  // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
+  if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
   return P.out;
 }
 
