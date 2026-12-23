@@ -149,6 +149,7 @@ src/world/curtain.test.ts	54	src/world/relief.draft.ts src/world/relief.ts src/w
 src/world/empressGround.test.ts	28	src/core/contract.ts src/core/gates.ts src/core/terrain.ts src/world/ascent/arena2.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/relief.ts src/world/relief.ts	pr
 src/world/fortressCap.test.ts	201	src/world/fortressCap.ts src/world/slideTop.ts	nightly
 src/world/journey/archerFields.test.ts	24	src/mechanics/archer/archer.ts src/mechanics/shared/tuning.ts	nightly
+src/world/journey/bossExits.only.test.ts	48	src/core/contract.ts src/core/physics.ts src/world/	pr
 src/world/journey/campWoods.reach.test.ts	186	src/world/ascent/closure.ts src/world/ascent/reachPins.testkit.ts src/world/journey/campWoods.ts src/world/journey/latePieces.testkit.ts src/world/journey/woodReach.testkit.ts	nightly
 src/world/journey/campWoods.test.ts	48	src/mechanics/shared/growth.ts src/world/journey/campWoods.ts src/world/journey/latePieces.testkit.ts src/world/relief.ts	nightly
 src/world/journey/cemetery.test.ts	44	src/world/journey/cemetery.ts src/world/journey/lateOrder.ts	nightly
