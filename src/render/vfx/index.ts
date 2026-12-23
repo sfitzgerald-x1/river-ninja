@@ -74,6 +74,7 @@ const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T
 export const RETURN_SWIPE = 0.45;
 /** The owner a safety return's stroke and flecks carry (no actor id is negative), so a death can end exactly them. */
 const RETURN_OWNER = -7;
+const violetSmoke = new T.Color('#812fc2'), lilac = new T.Color('#f3cbff');
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 /** The last smoke of a bolt that went out on him. */
 const wisp = new T.Color('#d9d0ec');
@@ -109,7 +110,7 @@ const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and what will hurt must be seen. The rings and lanes have
  *  `GREAT_FIRES` between them (two rings of 8 m whole; more are thinned evenly, each keeping its part), the places where fire lands their own. */
 const GREAT_FIRES = 5200, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
-type Type = 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'violetWarp' | 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
@@ -1515,6 +1516,17 @@ export class InkVfx implements VfxSystem {
           const at = this.eventTime?.() ?? this.previousTime ?? 0;
           if (echo?.summonedBy !== undefined && struck !== undefined && Math.abs(at - struck) < 0.04) this.dissolve(e.from, echo.height);
         }
+        if (isSorcerer(this.actor(e.actorId))) {
+          // Both ends start on the hit. 'appear' is the midpoint, not a second portal.
+          if (e.phase === 'vanish') {
+            this.cancel('tell', e.actorId); this.cancel('mark', e.actorId); this.cancel('violetWarp', e.actorId);
+            if (e.duration > 0) {
+              const warp = this.stroke('violetWarp', e.from, Math.min(.44, 2 * e.duration), e.actorId);
+              warp.dir.copy(e.to); warp.born = this.eventTime?.() ?? this.previousTime ?? 0;
+            }
+          }
+          return;
+        }
         if (!this.portals.teleport(e)) return;
         if (e.phase === 'vanish') this.cancel('appear', e.actorId);
         this.cancel('mark', e.actorId);
@@ -1538,6 +1550,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('teleportCancelled', e => {
         this.huntMarks.withdraw(e.actorId); // (withdrawn on the step the hunt withdraws it)
+        this.cancel('violetWarp', e.actorId);
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
         // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
@@ -2153,6 +2166,29 @@ export class InkVfx implements VfxSystem {
   private drawStroke(s: Stroke, time: number, dt: number, tell?: CharacterView) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
+      case 'violetWarp': {
+        // Smoke blows out at his old position. At the new one the wisps corkscrew
+        // inwards around an empty silhouette, never a burning line on the ground.
+        for (let end = 0; end < 2; end++) {
+          const arrival = end === 1;
+          const u = arrival ? 1 - t : Math.min(1, t * 1.45);
+          const alpha = arrival ? unit((t + .04) * 5) * unit(fade * 5) : 1 - u * u;
+          if (!alpha) continue;
+          for (let i = 0; i < 12; i++) {
+            const a = i * 2.4 + t * 2.8;
+            const r = .28 + (arrival ? 1.18 : 1.5 + .67 * Math.sin(i * 5)) * u;
+            p.copy(arrival ? s.dir : s.pos).addScaledVector(this.horizontal, Math.cos(a) * r);
+            p.y += .95 + Math.sin(a) * r * .78 + .35 * t;
+            const size = .85 + .26 * Math.cos(i * 4);
+            if (!arrival) this.billboard(p, Stamp.Mist, 2.2, 1.7, a, ink, alpha * .65);
+            this.billboard(p, Stamp.Mist, size * 1.75, size * 1.55, a, violetSmoke, alpha);
+            const tilt = .48 * Math.cos(a + t * 7);
+            this.billboard(p, Stamp.Rise, size * .44, size * .74, tilt, lilac, alpha);
+            this.billboard(p, Stamp.Rise, size * .34, size * .65, tilt, ink, alpha);
+          }
+        }
+        break;
+      }
       case 'rush': this.rushTrail(s, fade); break;
       case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCovers[s.slot], s.power || 1); break;
       case 'rageEnd': {
