@@ -170,7 +170,9 @@ function simOf(level: Level) {
   return { sim, p, ev, airSpins, refused };
 }
 
-interface Tries { tries: number; got: number; feet: string[]; highest: number; fired: number; twice: number; refused: Record<string, number>; phased: number; spins: number; starts: At[]; named: boolean; unplaced: number; upper: number }
+/** the tries that press Phase, by where they start: 9 m and more from the shelf (a step has room), or nearer. `rock`: no step made, and refused for the rock in front of him */
+interface Presses { tries: number; stepped: number; got: number; rock: number }
+interface Tries { tries: number; got: number; feet: string[]; highest: number; fired: number; twice: number; refused: Record<string, number>; phased: number; spins: number; starts: At[]; room: number; far: Presses; near: Presses; named: boolean; unplaced: number; upper: number }
 /** (e) aimed leaps at a shelf from the places in front of it, all of them under `UNDER`. `upper`: how many ended in the upper valley */
 function tries(level: Level, seed: number, shelf: Shelf): Tries {
   const { W, NAMED, AIM, AROUND, UNDER } = shelf;
@@ -227,26 +229,31 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     if (best.every((o) => Math.hypot(o.x - q.x, o.z - q.z) > 2) && usable(q)) best.push(q);
   }
   starts.push(...best);
-  // … and, where no take-off is named, six more 12 m and more off: right at the foot of the rock a Phase step ends in it at once, from here it carries him
+  // … and, where no take-off is named, ten more 12 m and more off: right at the foot of the rock a Phase step ends in it at once, from here it carries him
+  const off = (q: At) => Math.hypot(Math.max(W.x0 - q.x, 0, q.x - W.x1), Math.max(W.z0 - q.z, 0, q.z - W.z1));
   if (!NAMED) {
-    const off = (q: At) => Math.hypot(Math.max(W.x0 - q.x, 0, q.x - W.x1), Math.max(W.z0 - q.z, 0, q.z - W.z1));
     let more = 0;
     for (const { q } of costs) {
-      if (more === 6) break;
+      if (more === 10) break;
       if (off(q) >= 12 && starts.every((o) => Math.hypot(o.x - q.x, o.z - q.z) > 4) && usable(q)) starts.push(q), more++;
     }
   }
 
+  // THE TAKE-OFFS WITH ROOM FOR A STEP, 9 m and more from the shelf: nearer than that he is at the foot of the rock when he presses, and the game refuses a step into
+  // rock (2026-12-23: the most of all refusals). There Phase cannot help him; three in four of the tries that press it start out here, the fourth at the foot: a player does stand there and press everything
+  const room = starts.filter((q) => off(q) >= 9);
+  const close = starts.filter((q) => off(q) < 9);
   // (Phase on top of what the chain does, pressed from tick `at` on until the game lets him: pressed for one tick only it was refused in five tries of six, in the middle of a stroke or right at the rock)
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
-  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, twice: 0, refused, phased: 0, spins: 0, starts, named, unplaced: 0, upper: 0 };
+  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, twice: 0, refused, phased: 0, spins: 0, starts, room: room.length, far: { tries: 0, stepped: 0, got: 0, rock: 0 }, near: { tries: 0, stepped: 0, got: 0, rock: 0 }, named, unplaced: 0, upper: 0 };
   const spins0 = airSpins();
   const rng = new Rng(shelf.RNG * seed); // (the same choices on both builds and in every run)
   for (let n = 0; n < TRIES && starts.length; n++) {
     // (every take-off in turn, once without and once with Phase; one try in four at `AIM`, the others along the east edge)
     const phase = n % 2 === 1;
-    const from = starts[Math.floor(n / 2) % starts.length];
+    const pool = !phase ? starts : n % 8 !== 1 && room.length ? room : close.length ? close : starts;
+    const from = pool[Math.floor(n / 2) % pool.length];
     const aim = rng.chance(0.25) ? AIM : AROUND ? { x: rng.range(W.x0, W.x1), z: rng.chance(0.5) ? W.z0 + 1 : W.z1 - 1 } : { x: rng.range(W.x1 - 2, W.x1), z: rng.range(W.z0, W.z1) };
     const spread = (rng.range(-14, 14) * Math.PI) / 180;
     const c = rng.int(0, CHAINS.length - 1);
@@ -262,6 +269,7 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     Object.assign(p.body.vel, { x: Math.sin(yaw) * SPRINT, y: 0, z: Math.cos(yaw) * SPRINT });
     ev.what = '';
     ev.phase = 0;
+    const [got0, rock0] = [out.got, refused.geometry];
     // (one step, or both he has in the air)
     const steps = n % 4 === 1 ? 1 : 2;
     let stepped = false;
@@ -291,6 +299,13 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     if (stepped) out.phased++;
     if (ev.phase) out.fired++;
     if (ev.phase > 1) out.twice++;
+    if (phase) {
+      const kind = off(from) >= 9 ? out.far : out.near;
+      kind.tries++;
+      if (ev.phase) kind.stepped++;
+      else if (refused.geometry > rock0) kind.rock++;
+      kind.got += out.got - got0;
+    }
   }
   out.spins = airSpins() - spins0;
   return out;
@@ -397,7 +412,7 @@ describe('the broken shelves', () => {
       it(`seed ${seed}: e. ${shelf.name}: the real player does not get up from below`, () => {
         const { off, on } = levels(seed);
         const [before, after] = [tries(off, seed, shelf), tries(on, seed, shelf)];
-        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.fired} tries with a Phase step (${r.twice} with two; refused presses: rock ${r.refused.geometry}, in a stroke or landing ${r.refused.state}, too soon ${r.refused.cooldown}), ${r.phased} of them longer than 1.5 m, ${r.spins} spins in the air, ${r.starts.length} take-offs, ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
+        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.fired} tries with a Phase step (${r.twice} with two; refused presses: rock ${r.refused.geometry}, in a stroke or landing ${r.refused.state}, too soon ${r.refused.cooldown}), ${r.phased} of them longer than 1.5 m, ${r.spins} spins in the air, ${r.starts.length} take-offs (${r.room} with room for a step), Phase pressed from 9 m and more: ${r.far.tries} tries, ${r.far.stepped} with a real step, ${r.far.got} up; from nearer: ${r.near.tries} tries, ${r.near.stepped} with a real step, ${r.near.rock} refused for rock, ${r.near.got} up; ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
         console.log(`SHELF seed ${seed} e: ${shelf.name}: before: ${line(before)}; after: ${line(after)}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: the take-offs before: ${before.starts.map(show).join(' ')}; after: ${after.starts.map(show).join(' ')}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: how he got up before: ${before.feet.slice(0, 5).join(' | ') || 'he did not'}`);
@@ -405,7 +420,10 @@ describe('the broken shelves', () => {
           if (shelf.NAMED) expect(r.named, `${name}: he stands at the named take-off or within 2 m of it`).toBe(true);
           expect(r.starts.length, `${name}: take-offs`).toBeGreaterThan(shelf.STARTS);
           expect(r.tries, `${name}: tries`).toBe(TRIES);
-          expect(r.fired, `${name}: Phase really fired`).toBeGreaterThan(TRIES / 6); // (a third of the tries that press it)
+          // (asked of the starts where a step has room: at the foot of the face Phase cannot help him, and a refused press is the true answer (the lead, 2026-12-23))
+          expect(r.far.tries, `${name}: tries with Phase from 9 m and more`).toBeGreaterThan(TRIES / 4);
+          expect(r.far.stepped, `${name}: Phase really stepped`).toBeGreaterThan(r.far.tries / 3);
+          expect(r.near.tries, `${name}: tries with Phase from nearer`).toBeGreaterThan(TRIES / 16);
           expect(r.phased, `${name}: Phase carried him`).toBeGreaterThan(100);
           expect(r.spins, `${name}: spins really fired`).toBeGreaterThan(300);
         }
