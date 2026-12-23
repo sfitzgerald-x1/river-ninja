@@ -101,7 +101,10 @@ it('keeps a weathered, unbroken rock face behind the last grave without covering
       ray.ray.origin.set(120.4,63+h,z);
       const hit=ray.intersectObject(face)[0];
       expect(hit).toBeDefined();
-      if(h<1.3)expect(hit.distance).toBeGreaterThan(1.1);
+      // At chase height the old vertical skin stood up to a metre proud
+      // of the sloping cut. Allow only a thin coat, even on grazing views.
+      const collisionX=122+h/12;
+      expect(Math.abs(collisionX-hit.point.x)).toBeLessThan(.015);
       profile.push(hit.point.x);
     }
     expect(Math.max(...profile)-Math.min(...profile)).toBeGreaterThan(.2);
