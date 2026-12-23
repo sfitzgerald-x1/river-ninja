@@ -4,16 +4,38 @@ import { withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
-import { confluence, fanWash, mouthWash } from './confluence';
+import { confluence, fanWash, moatStrip, mouthWash } from './confluence';
 import type { Heightfield } from '../../core/terrain';
 
 export const stillWater=(r:River)=>r.flow===0 && r.points.some(p=>p.x!==r.points[0].x || p.y!==r.points[0].y) && r.surfaceY.every(y=>y===r.surfaceY[0]);
+
+// The ring's enclosing box includes the whole dry fort. Group neighbouring
+// triangles at load time, retaining even the mitres and rounded end caps.
+function reaches(g:T.BufferGeometry) {
+  const boxes:T.Box3[]=[], point=new T.Vector3(), triangle=new T.Box3(), union=new T.Box3();
+  const index=g.index!, position=g.attributes.position;
+  for(let i=0;i<index.count;i+=3) {
+    triangle.makeEmpty();
+    for(let j=0;j<3;j++) triangle.expandByPoint(point.fromBufferAttribute(position,index.getX(i+j)));
+    const last=boxes.at(-1);
+    if(last) {
+      union.copy(last).union(triangle);
+      if(union.max.x-union.min.x<=12 && union.max.z-union.min.z<=12) {
+        last.copy(union);continue;
+      }
+    }
+    boxes.push(triangle.clone());
+  }
+  return boxes;
+}
 
 // A small, unlit mirror of the actual shoreline, not a second game render.
 // Borrow rigid geometry and alpha masks. Omit characters, shadows, particles,
 // undergrowth and the water itself. No render recursion or scene visibility edits.
 export class Pond {
-  readonly mesh:T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+  readonly strips:{mesh:T.Mesh<T.BufferGeometry,T.ShaderMaterial>;mouth:ReturnType<typeof confluence>;reaches?:T.Box3[]}[]=[];
+  get mesh() { return this.strips[0].mesh; }
+  get mouth() { return this.strips[0].mouth; }
   private readonly target=new T.WebGLRenderTarget(448,256);
   private readonly scene=new T.Scene();
   private readonly mirror=new T.Group();
@@ -21,24 +43,36 @@ export class Pond {
   private readonly last=new T.Matrix4().makeScale(0,0,0);
   private readonly vp=new T.Matrix4();
   private readonly frustum=new T.Frustum();
-  private readonly bounds:T.Box3;
   private readonly y:number;
   private readonly bole=new T.CylinderGeometry(.43,.5,1,7).translate(0,.5,0);
 
-  readonly mouth:ReturnType<typeof confluence>;
+  /** Only the King's two strips share a pass. Preserve each mouth and its own wash. */
+  static planes(still:readonly River[],field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[]) {
+    const ring=still.find(r=>moatStrip(r,'ring'));
+    const east=ring && still.find(r=>r.surfaceY[0]===ring.surfaceY[0] && moatStrip(r,'east'));
+    return still.filter(r=>r!==east).map(r=>{
+      const pond=new Pond(r,field,rivers,terrain,falls);
+      if(r===ring && east) pond.addStrip(east,field,rivers,terrain,falls);
+      return pond;
+    });
+  }
+
   constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[]) {
-    this.mouth=terrain && confluence(r,rivers,terrain,falls);
     this.y=r.surfaceY[0];
     this.mirror.scale.y=-1;
     this.mirror.position.y=2*this.y;
     this.scene.add(this.mirror);
     this.scene.background=new T.Color('#dae3e0');
+    this.addStrip(r,field,rivers,terrain,falls);
+  }
+
+  private addStrip(r:River,field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[]) {
+    const mouth=terrain && confluence(r,rivers,terrain,falls);
     const geometry=riverGeometry(r);
-    this.bounds=geometry.boundingBox!;
-    this.mesh=new T.Mesh(geometry,new T.ShaderMaterial({
+    const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
       fog:true, side:T.DoubleSide,
-      defines:{MOUTH:!!this.mouth},
-      uniforms:{...this.mouth?.uniforms,...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},pool:{value:this.target.texture},field:{value:field}},
+      defines:{MOUTH:!!mouth},
+      uniforms:{...mouth?.uniforms,...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},pool:{value:this.target.texture},field:{value:field}},
       vertexShader:`#include <fog_pars_vertex>
         varying vec4 clip;
         varying vec3 p;
@@ -53,7 +87,7 @@ export class Pond {
         uniform bool inkPass;
         uniform float time;
         ${crestWash}
-        ${this.mouth?.fan ? fanWash : mouthWash}
+        ${mouth?.fan ? fanWash : mouthWash}
         varying vec4 clip;
         varying vec3 p;
         void main(){
@@ -83,7 +117,8 @@ export class Pond {
           #include <colorspace_fragment>
         }`,
     }));
-    withNib(this.mesh.material);
+    withNib(mesh.material);
+    this.strips.push({mesh,mouth,reaches:moatStrip(r,'ring')?reaches(geometry):undefined});
   }
 
   private wash(tint:T.Color, map:T.Texture|null=null) {
@@ -116,7 +151,8 @@ export class Pond {
     const g=mesh.geometry;
     if(!g.boundingBox) g.computeBoundingBox();
     mesh.updateMatrix();
-    if(!g.boundingBox!.clone().applyMatrix4(mesh.matrix).expandByScalar(42).intersectsBox(this.bounds)) return;
+    const bank=g.boundingBox!.clone().applyMatrix4(mesh.matrix).expandByScalar(42);
+    if(!this.strips.some(s=>bank.intersectsBox(s.mesh.geometry.boundingBox!))) return;
     const proxy=new T.Mesh(g,this.wash(new T.Color(terrain?'#526356':'#414451')));
     proxy.position.copy(mesh.position);
     this.mirror.add(proxy);
@@ -124,7 +160,11 @@ export class Pond {
 
   forest(grove:Grove) {
     const p=new T.Vector3();
-    const local=(m:T.Matrix4)=>this.bounds.distanceToPoint(p.setFromMatrixPosition(m))<24;
+    const local=(m:T.Matrix4)=>{
+      p.setFromMatrixPosition(m);
+      for(const s of this.strips) if(s.mesh.geometry.boundingBox!.distanceToPoint(p)<24) return true;
+      return false;
+    };
     const visible=grove.stems.map(stem=>stem.silhouette).filter(local);
     const batch=(g:T.BufferGeometry,m:T.ShaderMaterial,transforms:T.Matrix4[])=>{
       const mesh=new T.InstancedMesh(g,m,transforms.length);
@@ -145,9 +185,21 @@ export class Pond {
   warmExtra() { return { scene:this.scene, target:this.target }; }
 
   update(renderer:T.WebGLRenderer,camera:T.Camera,time:number) {
-    this.mesh.material.uniforms.time.value=time;
+    for(const s of this.strips) s.mesh.material.uniforms.time.value=time;
     this.vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    if(this.last.equals(this.vp) || !this.frustum.setFromProjectionMatrix(this.vp).intersectsBox(this.bounds)) return;
+    if(this.last.equals(this.vp)) return;
+    this.frustum.setFromProjectionMatrix(this.vp);
+    let visible=false;
+    for(const s of this.strips) {
+      let inView=this.frustum.intersectsBox(s.mesh.geometry.boundingBox!);
+      if(inView && s.reaches) {
+        inView=false;
+        for(const box of s.reaches) if(this.frustum.intersectsBox(box)) { inView=true;break; }
+      }
+      s.mesh.visible=inView;
+      visible ||= inView;
+    }
+    if(!visible) { this.last.copy(this.vp);return; }
     const target=renderer.getRenderTarget();
     try {
       renderer.setRenderTarget(this.target);
