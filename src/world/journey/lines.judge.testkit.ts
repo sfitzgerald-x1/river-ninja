@@ -33,7 +33,7 @@ const linesOf = (OUT: XZ[]): { name: string; pts: XZ[] }[] => [
 const REACH: Record<string, number> = { slash: slashReach(), throw: NINJA.throwRangeMax, shoot: ARCHER.maxRange };
 const RIVER_OUT: XZ[] = [[104, 410], [93, 412.5], [84, 413.2], [72, 413.6], ...GATES_FORK.top.line.slice(1)];
 interface Hit { t: number; group: number; id: number; deck: boolean; river: boolean; cost: number; x: number; z: number; d: number; kind: string; running: { id: number; kind: string; d: number; reach: number; group: number }[] }
-function run(L: Level, route: readonly XZ[], seed: number, hearts: number) {
+function run(L: Level, route: readonly XZ[], seed: number, hearts: number, trace?: (t: number, at: { x: number; y: number; z: number }, to: XZ, sim: Sim, legN: number) => void) {
   const hits: Hit[] = [];
   const warns: { t: number; end: number; group: number; id: number; kind: string; d: number }[] = [];
   const groupOf = new Map(L.spawns.enemies.map((e) => [e.id, e.groupId as number]));
@@ -89,6 +89,7 @@ function run(L: Level, route: readonly XZ[], seed: number, hearts: number) {
     if (leg % 90 === 60) inp.pressed.jump = inp.down.jump = true;
     if (leg % 180 > 120) inp.move = { x: leg % 360 > 180 ? 0.8 : -0.8, y: 0.6 };
     sim.step(inp, FIXED_DT);
+    trace?.(n * FIXED_DT, p.pos, pts[i], sim, leg);
     most = Math.max(most, foes.filter((a) => a.alive() && level.get(a.id) === 'alert' && Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) < 18).length);
   }
   return { secs: n * FIXED_DT, lost, died, noticed: noticed.size, most, arrived: i >= pts.length, blows, hits, warns };
@@ -160,5 +161,35 @@ export function pairs(on: boolean): void {
       for (const { h, w } of hw) console.log(`${tag} walk ${k} hit and warning: ${h.t.toFixed(2)} s at (${h.x.toFixed(1)}, ${h.z.toFixed(1)}) ${h.id} ${h.kind} from ${h.d.toFixed(1)} m; ${w.id} warns of a ${w.kind} at ${w.d.toFixed(1)} m`);
     }
     console.log(`${tag} SUM: the Lead's pair in ${sharp} walks of 100 (${both} of them hit and hit), my first count ${loose}; ${[...where].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w}: ${n}`).join(' ; ') || 'none'}`);
+  }
+}
+
+/** HIS STEPS AT THE BRIDGE's MOUTH: every 0.1 s from x < 97 (z > 410) to x < 88; and for all walks how long he is within 0.5 m of the rail's end. It only prints. */
+export function mouth(): void {
+  GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = true;
+  const L = buildJourney(1);
+  const SHOW: Record<string, number[]> = { 'up the slope': [66, 1], 'up the middle': [36, 42, 1], 'close to the water': [9, 44, 1], 'the trail': [1] };
+  for (const l of linesOf(NEW_OUT)) {
+    const at: number[] = [], through: number[] = [], side: number[] = [];
+    for (let k = 1; k <= 100; k++) {
+      let [near, first, last, zIn, tick] = [0, -1, -1, NaN, 0];
+      const steps: string[] = [];
+      run(L, l.pts, k, 6, (t, p, to, sim, leg) => {
+        if (p.z < 410 || p.x > 97 || p.x < 86) return;
+        if (first < 0) first = t;
+        last = t;
+        if (Number.isNaN(zIn) && p.x < 91) zIn = p.z;
+        const north = Math.hypot(Math.max(90.28 - p.x, 0, p.x - 90.28), Math.max(417.96 - p.z, 0, p.z - 418.26)) < 0.5;
+        if (north) near += FIXED_DT;
+        if (SHOW[l.name]?.includes(k) && tick++ % 6 === 0 && steps.length < 60) {
+          const by = sim.physics.querySolids({ min: { x: p.x - 0.45, y: p.y + 0.3, z: p.z - 0.45 }, max: { x: p.x + 0.45, y: p.y + 1.6, z: p.z + 0.45 } }).map((q) => q.tag).join('/');
+          steps.push(`${t.toFixed(1)}:(${p.x.toFixed(1)},${p.z.toFixed(1)})>${to[0].toFixed(1)},${to[1].toFixed(1)}${by ? ` [${by}]` : ''}${leg % 180 > 120 ? ' aside' : ''}`);
+        }
+      });
+      at.push(near); if (first >= 0) through.push(last - first); if (!Number.isNaN(zIn)) side.push(zIn);
+      if (steps.length) console.log(`MOUTH ${l.name} walk ${k}: ${steps.join(' ')}`);
+    }
+    const c = (f: (v: number) => boolean) => at.filter(f).length;
+    console.log(`MOUTH ${l.name} SUM: at the north rail's end over 0.2 s in ${c((v) => v > 0.2)} walks, over 0.5 s in ${c((v) => v > 0.5)}, over 1 s in ${c((v) => v > 1)}, longest ${Math.max(...at).toFixed(2)} s; from the wood's edge to x 86: median ${med(through).toFixed(2)} s, longest ${Math.max(...through).toFixed(2)} s; where he crosses x 91: z ${Math.min(...side).toFixed(1)} to ${Math.max(...side).toFixed(1)}, median ${med(side).toFixed(1)}`);
   }
 }
