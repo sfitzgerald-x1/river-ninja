@@ -172,6 +172,21 @@ test('the three fast timing outliers run on roster migration and when their mech
   }
 });
 
+test('the first-bridge rails run on roster migration and for bridge, bank, and collision changes', () => {
+  const file = 'src/world/ascent/firstRails.test.ts';
+  assert.equal(roster.find(({ test }) => test === file)?.mechanic, 'first-bridge-rails');
+  const previous = roster.filter(({ test }) => test !== file);
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.deepEqual(tests(migration), [file]);
+  for (const source of ['src/world/ascent/build.ts', 'src/world/ascent/layout.ts', 'src/world/relief.ts',
+    'src/core/physics.ts', 'src/mechanics/player/enclosure.ts', file]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+  }
+  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(fileCasePolicies(contract)[file].required.length, 3);
+});
+
 test('new and promoted required rows run on the roster-only PR that makes them required', () => {
   const file = 'src/poc/vfx/fireWall.test.ts';
   const walls = roster.find(({ test }) => test === file);
@@ -369,7 +384,7 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
     required: { 'src/game/worldReset.test.ts': ['same-tick save and gate lift'] } }));
   for (const [i, file] of roster.entries()) {
     writeReport(join(dir, `proof-artifacts/slow-shard-${i + 1}/slow.json`), {
-      version: 1, sha, shard: `${i + 1}/4`, files: [{ file }], failures: [],
+      version: 1, sha, shard: `${i + 1}/4`, files: [{ file, elapsedMs: [2345, 65432, 12345, null][i] }], failures: [],
     });
   }
   const entry = join(dir, 'report.mjs');
@@ -380,6 +395,9 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
       LAST_GREEN: '', JOB_RESULT: 'success', GITHUB_STEP_SUMMARY: '',
     } });
     assert.equal(result.status, fullLong ? 1 : 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /Slowest files — default slow roster/);
+    const timings = result.stdout.split('\n').filter((line) => /^- \d+\.\d+ s —/.test(line));
+    assert.deepEqual(timings, ['- 65.43 s — `src/gate-2.test.ts`', '- 12.35 s — `src/gate-3.test.ts`', '- 2.35 s — `src/gate-1.test.ts`']);
     const report = JSON.parse(readFileSync(join(dir, 'slow-verdict.json'), 'utf8'));
     assert.equal(report.sha, sha);
     assert.equal(report.fullLong, fullLong);

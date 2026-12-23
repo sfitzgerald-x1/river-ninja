@@ -1,0 +1,255 @@
+import * as T from 'three';
+import type { CharacterView, Level } from '../../core/contract';
+import { box3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { snowAt } from '../../core/snow';
+
+// Borrowed from scene.userData.snowContacts for this sync only. The character
+// renderer reuses both the arrays and the records. Never keep a pose alive.
+type Plant = { x:number; z:number; yaw:number; side:-1|1; landing?:boolean };
+type Contacts = ReadonlyMap<number,readonly Plant[]>;
+const CAP = 256, LIFE = 46;
+
+/** A two-cell wash: a sole (mirrored for the other foot), and brushed snow
+ * dragged under a shoulder or thigh. R = hollow, G = lip, B = fresh pressure. */
+function brush() {
+  const n=96, bytes=new Uint8Array(n*n*2*4), smooth=T.MathUtils.smoothstep;
+  let seed=1;
+  for(let k=0;k<2;k++) for(let j=0;j<n;j++) for(let i=0;i<n;i++) {
+    const x=(i+.5)/n*2-1, z=(j+.5)/n*2-1;
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    const grit=seed/4294967296-.5;
+    const u=x+.028*Math.sin(23*z+3*x)+.019*Math.sin(42*z-10*x)+grit*.069;
+    const v=z+.018*Math.sin(35*x)+.029*grit;
+    const ball=((u+.054)/.54)**2+((v-.302)/.405)**2;
+    const heel=((u-.024)/.401)**2+((v+.473)/.283)**2;
+    const arch=((u-.158)/.268)**2+((v+.1)/.45)**2;
+    const d=k ? Math.abs(u)*1.28+v*v*.64 : Math.sqrt(Math.min(ball,heel,arch));
+    const rim=1-smooth(Math.abs(d-1.07),.015,k ? .32 : .2);
+    let core=(1-smooth(d,.48,1.22))*(.84+.22*grit+.068*Math.sin(12*v+8*u));
+    if(k) core*=.68+.19*Math.sin(24*u+1.5*v)+.11*Math.cos(73*x+2*v);
+    else core*=.55+.45*(1-smooth(Math.min(heel,ball),.4,1.28));
+    const q=4*(j*n*2+k*n+i);
+    bytes[q]=255*core;
+    bytes[q+1]=255*rim*(.13+.84*Math.max(0,-x)+.16*grit);
+    bytes[q+2]=k ? 0 : 255*(1-smooth(Math.min(ball,heel),.22,.91));
+    bytes[q+3]=255;
+  }
+  const map=new T.DataTexture(bytes,2*n,n);
+  map.magFilter=T.LinearFilter;
+  map.minFilter=T.LinearMipmapLinearFilter;
+  map.generateMipmaps=true;
+  map.needsUpdate=true;
+  return map;
+}
+
+function trackMesh() {
+  const geometry=new T.InstancedBufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute([-1,0,-1, -1,0,1, 1,0,1, 1,0,-1],3));
+  geometry.setIndex([0,1,2,0,2,3]);
+  geometry.instanceCount=0;
+  const material=new T.ShaderMaterial({
+    transparent:true, depthWrite:false,
+    uniforms:{clock:{value:0},elapsed:{value:0},brush:{value:brush()},yard:{value:null},hasYard:{value:false}},
+    vertexShader:`
+      attribute vec4 origin, axes, pressure;
+      attribute float hiddenAt;
+      uniform float clock, elapsed;
+      varying vec4 stamp;
+      varying vec2 yardUV;
+      void main(){
+        vec2 q=position.xz;
+        vec2 offset=q.x*axes.xy+q.y*axes.zw;
+        vec3 p=origin.xyz+vec3(offset.x,dot(offset,pressure.xy)+.016,offset.y);
+        float age=clock-origin.w;
+        float alpha=abs(pressure.z)*(1.-smoothstep(0.,${LIFE}.,age));
+        alpha*=1.-smoothstep(0.,.5,elapsed-hiddenAt);
+        alpha*=1.-smoothstep(14.,24.,distance(p,cameraPosition));
+        stamp=vec4((q.x*sign(pressure.z)+1.)*.25+.5*pressure.w,q.y*.5+.5,alpha,1.-smoothstep(1.,6.,age));
+        // Same yard rectangle and alpha test as Timber.yard in stables.ts.
+        yardUV=(p.xz-vec2(-6.,677.))/vec2(54.,60.);
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+      }`,
+    fragmentShader:`
+      uniform sampler2D brush, yard;
+      uniform bool hasYard;
+      varying vec4 stamp;
+      varying vec2 yardUV;
+      void main(){
+        vec3 ink=texture2D(brush,stamp.xy).rgb;
+        if(hasYard && all(lessThan(abs(yardUV-.5),vec2(.5)))) {
+          vec2 uv=yardUV*vec2(.75,.9375);
+          if(texture2D(yard,vec2(uv.x,1.-uv.y)).a>=.42) discard;
+        }
+        float hollow=ink.r+.25*ink.b*stamp.w;
+        float lip=ink.g*(.82+.74*stamp.w);
+        vec3 color=mix(vec3(.028,.05,.09),vec3(1.,.995,.948),lip/(.001+lip+hollow));
+        gl_FragColor=vec4(color,min(.94,stamp.z*(hollow+lip)));
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh=new T.Mesh(geometry,material);
+  mesh.name='Snow tracks';
+  mesh.frustumCulled=false;
+  mesh.visible=false;
+  mesh.userData.skipForegroundReplay=true;
+  mesh.renderOrder=-5;
+  return mesh;
+}
+
+/** Sample the height actually drawn by ground.ts: bilinear grid subdivided
+ * until its twist is small, then split along the b–d diagonal. */
+class SnowBed {
+  private readonly probe=box3(0,0,0,0,0,0);
+  private readonly field:PhysicsWorld;
+  constructor(private readonly level:Level,private readonly paths?:T.DataTexture) {
+    const line=level.backdrop.snow!.line;
+    // No second valley-wide collision index: only obstacles reaching the snow.
+    this.field=new PhysicsWorld({...level,solids:level.solids.filter(s=>s.box.max.y>=line)});
+  }
+
+  height(x:number,z:number) {
+    const {originX,originZ,cellSize,cols,rows,heights,paint}=this.level.terrain;
+    const u=(x-originX)/cellSize, v=(z-originZ)/cellSize;
+    if(u<0 || v<0 || u>=cols-1 || v>=rows-1) return NaN;
+    const i=Math.floor(u)+Math.floor(v)*cols;
+    const surface=paint?.[Math.round(u)+Math.round(v)*cols];
+    if(surface===2 || surface===3 || surface===5) return NaN;
+    if(this.paths) {
+      const {data,width,height}=this.paths.image;
+      const j=Math.floor(u*width/(cols-1))+width*Math.floor(v*height/(rows-1));
+      if(data && data[j*(this.paths.format===T.RGFormat ? 2 : 4)+1]>24) return NaN;
+    }
+    const twist=heights[i]-heights[i+1]-heights[i+cols]+heights[i+cols+1];
+    let n=1;
+    while(Math.abs(twist)>4*.049*n*n) n*=2;
+    const a=u*n%1,b=v*n%1;
+    return this.field.terrain.height(x,z)-twist*Math.min(a*b,(1-a)*(1-b))/(n*n);
+  }
+
+  supports(v:CharacterView,x:number,y:number,z:number,r:number) {
+    if(!Number.isFinite(y) || snowAt(this.level,y)<.45 || Math.abs(y-v.pos.y)>.45) return false;
+    // A toe can reach past a plank or rock while the owner stands on it.
+    if(Math.abs(this.field.terrainHeight(v.pos.x,v.pos.z)-v.pos.y)>.31) return false;
+    const {min,max}=this.probe;
+    min.x=x-r; min.y=y-.035; min.z=z-r;
+    max.x=x+r; max.y=y+.22; max.z=z+r;
+    if(this.field.querySolids(this.probe).length || this.field.waterAt(x,z)) return false;
+    for(const d of this.level.drawn??[]) {
+      const b=d.box;
+      if(d.kind==='paving' && b.max.y>=min.y && b.max.y<=max.y && b.max.x>=min.x && b.min.x<=max.x && b.max.z>=min.z && b.min.z<=max.z) return false;
+    }
+    return true;
+  }
+}
+
+function shown(v:CharacterView) {
+  return (v.presence??1)>=1 && !v.phased && !v.shadow && !v.untargetable && (!v.snowAssassin || v.awareness==='alert');
+}
+
+/** One fixed ring shared by all nearby feet. Time lives in uniforms so resting
+ * prints never have to be uploaded again just to fill with snow. */
+export class SnowTracks {
+  readonly mesh=trackMesh();
+  private readonly bed:SnowBed;
+  private readonly origin=this.attribute('origin',4);
+  private readonly axes=this.attribute('axes',4);
+  private readonly pressure=this.attribute('pressure',4);
+  private readonly hiddenAt=this.attribute('hiddenAt',1);
+  private readonly whites=new Map<number,number>(); // ring slot → maker, only until hidden
+  private readonly visible=new Set<number>();
+  private readonly drag=new Map<number,{x:number;z:number;seen:boolean}>();
+  private next=0;
+  private last=-Infinity;
+  constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial) {
+    this.bed=new SnowBed(level,paths);
+  }
+
+  private attribute(name:string,size:number) {
+    const attr=new T.InstancedBufferAttribute(new Float32Array(CAP*size),size).setUsage(T.DynamicDrawUsage);
+    this.mesh.geometry.setAttribute(name,attr);
+    return attr;
+  }
+
+  private mark(v:CharacterView,time:number,x:number,z:number,yaw:number,side:number,depth:number,scale:number,smear=false) {
+    const y=this.bed.height(x,z), w=(smear ? .385 : .162)*scale, h=(smear ? .34 : .251)*scale;
+    if(!this.bed.supports(v,x,y,z,Math.hypot(w,h))) return;
+    const dx=(this.bed.height(x+w,z)-this.bed.height(x-w,z))/(2*w);
+    const dz=(this.bed.height(x,z+h)-this.bed.height(x,z-h))/(2*h);
+    if(!(dx*dx+dz*dz<.45)) return;
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    // Skip sharp crests rather than letting the far corner hang in the air.
+    for(let sign=-1;sign<=1;sign+=2) for(let end=-1;end<=1;end+=2) {
+      const a=sign*w*c+end*h*s,b=end*h*c-sign*w*s;
+      if(!(Math.abs(this.bed.height(x+a,z+b)-y-dx*a-dz*b)<.023)) return;
+    }
+    const i=this.next;
+    this.origin.setXYZW(i,x,y,z,time);
+    this.axes.setXYZW(i,w*c,-w*s,h*s,h*c);
+    this.pressure.setXYZW(i,dx,dz,side*depth,+smear);
+    this.hiddenAt.setX(i,1e20);
+    for(const attr of [this.origin,this.axes,this.pressure,this.hiddenAt]) {
+      attr.addUpdateRange(i*attr.itemSize,attr.itemSize);
+      attr.needsUpdate=true;
+    }
+    if(v.snowAssassin) this.whites.set(i,v.id); else this.whites.delete(i);
+    this.next=(i+1)%CAP;
+    this.mesh.geometry.instanceCount=Math.min(CAP,this.mesh.geometry.instanceCount+1);
+    this.last=time;
+  }
+
+  private smear(v:CharacterView,time:number) {
+    const {x,z}=v.pos;
+    const prev=this.drag.get(v.id);
+    const dx=prev ? x-prev.x : 0, dz=prev ? z-prev.z : 0;
+    const d=Math.hypot(dx,dz);
+    if(prev) prev.seen=true;
+    if(prev && d<.17) return;
+    // Fill short frame gaps along the movement, never across a teleport.
+    const steps=d>2 ? 1 : Math.max(1,Math.ceil(d/.24));
+    const yaw=d>.01 ? Math.atan2(dx,dz) : v.yaw;
+    const t=v.motorAnimProgress??v.animProgress;
+    const size=.6+.55*Math.sin(t*Math.PI);
+    for(let j=0;j<steps;j++) this.mark(v,time,x-dx*j/steps,z-dz*j/steps,yaw,1,.46*size,size,true);
+    if(prev) { prev.x=x; prev.z=z; } else this.drag.set(v.id,{x,z,seen:true});
+  }
+
+  update(eye:Vec3,time:number,dt:number,actors:readonly CharacterView[]=[]) {
+    const u=this.mesh.material.uniforms;
+    if(time<u.clock.value || (this.mesh.geometry.instanceCount && time-this.last>=LIFE)) {
+      this.next=this.mesh.geometry.instanceCount=0;
+      this.whites.clear(); this.drag.clear();
+    }
+    u.clock.value=time;
+    u.elapsed.value+=dt;
+    u.yard.value=this.yard?.map??null;
+    u.hasYard.value=!!this.yard?.map;
+    const contacts:Contacts|undefined=this.scene.userData.snowContacts;
+    this.visible.clear();
+    for(const d of this.drag.values()) d.seen=false;
+    for(const v of actors) {
+      if(!shown(v)) continue;
+      if(v.snowAssassin) this.visible.add(v.id);
+      if(!v.grounded || v.hp<=0 || v.anim==='dead' || v.ninjaClass==='wisp' || v.anim==='levitate') continue;
+      const p=v.pos;
+      if((eye.x-p.x)**2+(eye.z-p.z)**2+(eye.y-p.y)**2>24*24) continue;
+      const a=v.motorAnim??v.anim;
+      if(a==='dodge' || a==='slide' || a==='slideAttack') {
+        this.smear(v,time);
+        continue;
+      }
+      const feet=contacts?.get(v.id);
+      if(!feet) continue;
+      const big=v.ninjaClass==='heavy' || v.ninjaClass==='berserker' || v.ninjaClass==='lieutenant' || v.boss==='banditKing';
+      for(const f of feet) this.mark(v,time,f.x,f.z,f.yaw,f.side,(big ? 1.16 : a==='sprint' ? .99 : .9)*(f.landing ? 1.2 : 1),big ? 1.29 : 1);
+    }
+    for(const [id,d] of this.drag) if(!d.seen) this.drag.delete(id);
+    for(const [i,id] of this.whites) if(!this.visible.has(id)) {
+      this.hiddenAt.setX(i,u.elapsed.value);
+      this.hiddenAt.addUpdateRange(i,1);
+      this.hiddenAt.needsUpdate=true;
+      this.whites.delete(i);
+    }
+    this.mesh.visible=this.mesh.geometry.instanceCount>0;
+  }
+}

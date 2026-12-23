@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed] });
+        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed] });
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
         }
       }
     } finally {
@@ -170,6 +170,12 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
 // THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
 const WOOD_PINS: Record<number, string> = { 1: 'e1e519a08558b936:14894', 2: '8a5b9c6a159d3338:14951', 3: '6d763e99c48c5ef7:14950' };
+/** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
+ *  river bed before the Hollow Ronin's seal. The same standing and crouched.
+ *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
+ *  x 21.5 … 33.5, z 430 … 435.5, the same as on main. The 71 are bare ground where the walls and their dip were, the highest at
+ *  y 51.76; the nearest lies 53 m before his gatehouse and over 100 m from his seal, so nothing was added near the fort. */
+const RONIN_PINS: Record<number, string> = { 1: '92d2480b4668da29:9414', 2: 'c8e6c15dfe868f73:9409', 3: '17b8d7ec4be5a166:9438' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)

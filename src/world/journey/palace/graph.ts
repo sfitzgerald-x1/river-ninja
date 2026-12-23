@@ -4,6 +4,8 @@
 // itself, so enemies use exactly what is built) and the two PARKOUR links (`climb`: the terrace face, the slot gorge). Stretched
 // coordinates. A space's `box` is its FLOOR band (floor − 0.5 … floor + 3, cut below a wall-walk's deck where one stands over the
 // footprint): the `court` box I-2's gates count members in. Walks have their deck's band (deck − 0.2 … + 2).
+// THE VALLEY'S LIFT: the palace is built at its own heights and then goes up in one piece (`northLift.ts`). The graph goes up with it: during the
+// build it gives the old heights, on the finished level the lifted ones.
 import type { Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
@@ -156,8 +158,8 @@ const WAY_TAGS = new Set(['walk-stair', 'rubble']);
  *  descend from it, each linked to the space its lowest step stands in. `fixed`: a flight whose foot is a barred door's own sill is that door's way, not
  *  one of its own that would lead past the bar (the bowl of steps behind W1's door). So is, with the hall before the lane (`first`), the flight whose HEAD is the sill of
  *  the hall's way out: it ends beside the gallery's deck, but a merlon and a cheek wall shut it off from there. */
-function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[], first: boolean): FortLink[] {
-  const deck = LADDER.deck, out: FortLink[] = [];
+function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[], first: boolean, lift: number): FortLink[] {
+  const deck = LADDER.deck + lift, out: FortLink[] = [];
   // (a step reaches the deck at most; a broad rubble mass is a fill, not a step: the drill yard's pocket fill, 3 × 5 m at the deck)
   const area = (b: Box3) => (b.max.x - b.min.x) * (b.max.z - b.min.z);
   const steps = level.solids.filter((s) => WAY_TAGS.has(s.tag ?? '') && s.box.max.y <= deck + 1e-6 && !(s.tag === 'rubble' && s.box.max.y >= deck - 0.01 && area(s.box) > 6));
@@ -193,13 +195,25 @@ function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[], first: boo
   return out;
 }
 
+const raised = (b: Box3, dy: number): Box3 => box3(b.min.x, b.min.y + dy, b.min.z, b.max.x, b.max.y + dy, b.max.z);
+/** How far the level stands over the heights the palace was built at: 0 without the new valley and during the build. Read from what is built (every
+ *  wall-walk's deck is built at `LADDER.deck`, the landing before gate 11's door lower: so the highest of them), not from the lift's own record: a
+ *  copied level has lost that record, and every height would be the old one without anybody noticing. */
+export function palaceLift(level: Level): number {
+  let top = -Infinity;
+  for (const s of level.solids) if (s.tag === 'walk-deck') top = Math.max(top, s.box.max.y);
+  return top > -Infinity ? Math.round((top - LADDER.deck) * 1000) / 1000 : 0;
+}
+
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
 export function fortGraph(level: Level): FortGraph {
   if (!level.solids.some((s) => s.tag === 'walk-deck')) return { spaces: [], links: [], ways: { main: [], walks: [], gorge: [], terrace: [] } };
-  const first = hallIsFirst(level), all = spaces(first), fixed = fixedLinks(first);
+  const first = hallIsFirst(level), lift = palaceLift(level), low = spaces(first), under = fixedLinks(first);
+  const all = lift ? low.map((s) => ({ ...s, box: raised(s.box, lift), ...(s.parts ? { parts: s.parts.map((b) => raised(b, lift)) } : {}) })) : low;
+  const fixed = lift ? under.map((l) => ({ ...l, at: raised(l.at, lift) })) : under;
   return {
     spaces: all,
-    links: [...fixed, ...walkLinks(level, all, fixed, first)],
+    links: [...fixed, ...walkLinks(level, all, fixed, first, lift)],
     ways: {
       main: first ? ['K0', 'KD', 'HALL', 'K3', 'K5', 'STAIRHALL', 'S3', 'K6', 'K7', 'K8'] : ['K0', 'KD', 'K3', 'K5', 'HALL', 'S3', 'K6', 'K7', 'K8'],
       walks: ['W1', 'W2', 'W3', 'W4', 'W5'],

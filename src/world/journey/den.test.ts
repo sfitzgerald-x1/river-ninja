@@ -83,7 +83,15 @@ for (const seed of SEEDS)
       console.log(`DEN seed ${seed}: ${JSON.stringify(R.counts)}; no place for ${R.noPlace.length}; replacements at most ${Math.max(0, ...R.again.map((q) => q.off)).toFixed(1)} m off; the last of the further trees had ${R.more.at(-1)?.room ?? '-'} m round it; ${noStone.length} boulders named that the assembly had dropped`);
       const goneSolids = new Set([...R.boulders.map((q) => q.id), ...[...R.maples, ...R.greened].flatMap((q) => q.trunk ?? [])]);
       const goneDecor = new Set([...R.maples, ...R.greened].map((q) => q.id));
-      expect(without(on.solids, own.solids)).toEqual(off.solids.filter((q) => !goneSolids.has(q.id)));
+      // (the bamboo valley's front rib stone takes the first unused number (valleyGorge.ts), and the den frees some: that one stone is compared whole but for its
+      //  number, which must have been free without the den or be one the den has freed. A level without the valley has no such stone)
+      const rib = (q: Solid) => q.tag === 'gorge-rib' && q.id < own.solids[0];
+      const ribs = [off, on].map((l) => l.solids.filter(rib));
+      expect(ribs[0].length, 'rib stones with a number from before the den').toBeLessThanOrEqual(1);
+      expect(ribs[1].length, 'and with the den').toBe(ribs[0].length);
+      for (const { id } of ribs[1]) expect(goneSolids.has(id) || !off.solids.some((q) => q.id === id && !rib(q)), `the rib's number ${id} was free`).toBe(true);
+      const unnumbered = (l: readonly Solid[]) => l.map((q) => (rib(q) ? { ...q, id: 0 } : q));
+      expect(unnumbered(without(on.solids, own.solids))).toEqual(unnumbered(off.solids.filter((q) => rib(q) || !goneSolids.has(q.id))));
       expect(without(on.decor, own.decor)).toEqual(off.decor.filter((q) => !goneDecor.has(q.id)));
       for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids' && k !== 'decor') expect(on[k], `Level.${k}`).toEqual(off[k]);
       // (what is named was what its rule says: maples, trunks and round boulders, nothing else)

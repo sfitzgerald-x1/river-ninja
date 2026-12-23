@@ -8,10 +8,13 @@ import { buildJourney } from '../ascent/journey';
 import { DEN, DEN_ON } from './den';
 import { EMPRESS_WOODS } from './empressWoods';
 import { HEART_WELL } from './heartWell';
+import { MOURNERS } from './mourners';
+import { GRAVEYARD } from './mournersOn';
 
 /** every clearing with a well: its switch, where its well stands, and the clearing (middle, radius) */
 const CLEARINGS: { name: string; on: { on: boolean }; well: readonly [number, number]; middle: readonly [number, number]; r: number }[] = [
   { name: "the den beside the Dragon Empress's castle", on: DEN_ON, well: DEN.well.at, middle: EMPRESS_WOODS.glade.at, r: EMPRESS_WOODS.glade.r },
+  { name: "the Mourners' graveyard in the bamboo valley", on: GRAVEYARD, well: [MOURNERS.well.x, MOURNERS.well.z], middle: [MOURNERS.oval.x, MOURNERS.oval.z], r: MOURNERS.oval.rx },
 ];
 
 const T = 900_000;
