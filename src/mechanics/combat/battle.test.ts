@@ -3,7 +3,7 @@
 // reach; alone there, he is meant, and Q takes him as anyone (the Lead, 39ca8838). Neither is offered by a prompt, and a plunge already on
 // its way ends as a landing. Real Player and kit. (The edge goes by where the PLAYER stands and whose battle it is, not by where the enemy stands.)
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Action, InputState, Level } from '../../core/contract';
+import type { Action, EnemySpawn, InputState, Level } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { createPlayer } from '../player';
 import { hitCrossesEdge, setBattleWon, setStandsBy, standsBy } from '../shared/battle';
@@ -23,13 +23,19 @@ const HOME = AT(-20, 0);
 /** Ground all round him, and ground far from him. */
 const HERE = box3(-32, -5, -12, -8, 20, 12), AWAY = box3(-50, -5, -12, -40, 20, 12);
 
-/** `deg` off the look (0 = +z), `r` m from him; `member`: of the battle's group. */
-interface Foe { deg: number; r: number; member?: boolean; awareness?: 'alert' | 'unaware' }
+/** `deg` off the look (0 = +z), `r` m from him; `member`: of the battle's group; `cls`: spawn class (default 'blade', BATTLE_READY). */
+interface Foe { deg: number; r: number; member?: boolean; awareness?: 'alert' | 'unaware'; cls?: EnemySpawn['class'] }
 const battle = (ground?: Box3[]) => (l: Level): void => { l.battles = [{ groupId: G, gap: 0.4, ...(ground ? { ground } : {}) }]; };
 const spot = (f: Foe): Vec3 => AT(HOME.x + Math.sin((f.deg * Math.PI) / 180) * f.r, Math.cos((f.deg * Math.PI) / 180) * f.r);
 /** Ids 50, 51, … in order. `up`: he starts that high in the air, falling. */
 const build = (foes: Foe[], level?: (l: Level) => void, up = 0): Arena => {
-  const w = makeArena(real, AT(HOME.x, HOME.z, up), 0, foes.map((f, k) => dummy(50 + k, spot(f), { hp: 999, awareness: f.awareness ?? 'alert', groupId: f.member === false ? 0 : G })), level);
+  // #599 keepsToEdge looks up outsiders in level.spawns.enemies before the first hit/turned call (cached in KEEPS);
+  // default spawns are BATTLE_READY ordinary reds ('blade') unless `f.cls` overrides it.
+  const known = (l: Level): void => {
+    level?.(l);
+    l.spawns.enemies.unshift(...foes.map((f, k) => ({ id: 50 + k, kind: 'ninja' as const, ...(f.cls ? { class: f.cls } : {}), pos: spot(f), yaw: 0, groupId: f.member === false ? 0 : G })));
+  };
+  const w = makeArena(real, AT(HOME.x, HOME.z, up), 0, foes.map((f, k) => dummy(50 + k, spot(f), { hp: 999, awareness: f.awareness ?? 'alert', groupId: f.member === false ? 0 : G })), known);
   if (up) w.step(w.input(), 2);
   else w.settle();
   return w;
@@ -579,11 +585,15 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
       expect(probe.events('swipe').length).toBeGreaterThan(0);
       const from = probe.events('swipe')[0].pos;
       // real battle with enemies placed relative to the exact roll landing spot
-      const w = makeArena(real, HOME, 0, specs.map((s, i) => {
+      const placed = specs.map((s, i) => {
         const rad = (s.deg * Math.PI) / 180;
         const pos = { x: from.x + Math.sin(rad) * s.r, y: 0, z: from.z + Math.cos(rad) * s.r };
-        return dummy(50 + i, pos, { hp: 999, awareness: 'alert', groupId: s.member === false ? 0 : G });
-      }), battle([HERE]));
+        return { id: 50 + i, pos, groupId: s.member === false ? 0 : G };
+      });
+      const w = makeArena(real, HOME, 0, placed.map((p) => dummy(p.id, p.pos, { hp: 999, awareness: 'alert', groupId: p.groupId })), (l) => {
+        battle([HERE])(l);
+        l.spawns.enemies.unshift(...placed.map((p) => ({ id: p.id, kind: 'ninja' as const, pos: p.pos, yaw: 0, groupId: p.groupId })));
+      });
       for (const d of w.ds) d.update = () => {};
       w.settle();
       setStandsBy(w.sim.physics, 50 + waiterIndex, true);
@@ -602,5 +612,31 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     expect(riposteIn([{ deg: 25, r: 2.4 }, { deg: -25, r: 3.4 }], 0).x).toBeLessThan(-0.25);
     // waiting ronin alone (+25°, 2.8 m): forces the waiter fallback in riposteTarget
     expect(riposteIn([{ deg: 25, r: 2.8 }], 0).x).toBeGreaterThan(0.25);
+  });
+
+  it('#599 outsider without a battle part (archer): not protected across the edge — can be hit, locked, and thrown at', () => {
+    // Melee hit across the edge (player inside HERE, non-BATTLE_READY archer outsider 2.5 m ahead)
+    const melee = build([{ deg: 0, r: 2.5, member: false, cls: 'archer' }], battle([HERE]));
+    idle(melee, 2);
+    expect(turned(melee), 'archer outsider is not BATTLE_READY → edge does not turn hits').toBe(false);
+    melee.clear();
+    press(melee, 'attack', 0.4);
+    expect(hits(melee)).toContain(50);
+
+    // Lock-on (Q) and shuriken throw across the edge (archer outsider 5 m away, 18° off-centre)
+    const ranged = build([{ deg: 18, r: 5.0, member: false, cls: 'archer' }], battle([HERE]));
+    idle(ranged, 2);
+    expect(turned(ranged)).toBe(false);
+    expect(ranged.kit.combat.hud().throwTarget, 'HUD marks non-BATTLE_READY outsider').not.toBeNull();
+    // Free auto-aim throw hits him
+    ranged.clear();
+    press(ranged, 'throw', 0.35);
+    expect(hits(ranged)).toContain(50);
+    // Manual lock (Q) acquires and holds him
+    idle(ranged, 40);
+    press(ranged, 'lock', 0.05);
+    expect(lockId(ranged)).toBe(50);
+    idle(ranged, 10);
+    expect(lockId(ranged)).toBe(50);
   });
 });
