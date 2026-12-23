@@ -10,7 +10,7 @@ import { InkCharacterRenderer } from '../render/characters';
 import { createShogun, createShogunMaster } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
 import { createArcher } from '../mechanics/archer';
-import { createBandit, createBanditKing } from '../mechanics/bandit';
+import { createBandit, createLieutenant, createBanditKing } from '../mechanics/bandit';
 import { createBerserker } from '../mechanics/berserker';
 import { createNinja } from '../mechanics/enemies';
 import { createHeavy } from '../mechanics/heavy';
@@ -84,7 +84,7 @@ export function berserkerTrial(level: Level, q: URLSearchParams): EnemySpawn[] |
 
 function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
-  const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker }));
+  const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, lieutenant: createLieutenant }));
   // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
   const bosses = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
   const hp = debugBossHp(gatedSearch());
@@ -122,6 +122,8 @@ export const components = {
   },
   /** The world was taken back: these enemies' next kills pay again (PlayerCombat.forgetKills). */
   forgetKills: (ids: Iterable<number>): void => kit.combat.forgetKills(ids),
+  /** How many shurikens he can carry; `gained`: he has just taken a find (PlayerCombat.setShurikenMax). */
+  setShurikenMax: (max: number, gained: boolean): void => kit.combat.setShurikenMax(max, gained),
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),
   createVfx: (): VfxSystem | null => new InkVfx(),

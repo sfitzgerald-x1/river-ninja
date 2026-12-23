@@ -264,6 +264,29 @@ describe('a death takes the world back to the last save point, exactly as a relo
     }
   });
 
+  it('one who can see the save point notices him as soon after a death as after a reload', { timeout: 120_000 }, () => {
+    const watched = (): Level => { // (one man, 14 m off, facing it)
+      const l = makeLevel();
+      l.barredGates = [];
+      l.spawns.enemies = [foe(601, 70, v(8, -68), { yaw: Math.PI })];
+      return l;
+    };
+    const p = page(null, watched());
+    p.go(SHRINE);
+    p.run(3);
+    expect(p.enemy(601)!.awareness(), 'he has seen him').not.toBe('unaware');
+    const q = page(p.save(), watched());
+    p.die();
+    const noticed = (w: Page): number => {
+      for (let i = 0; i < 600; i++) { if (w.enemy(601)!.awareness() !== 'unaware') return i * FIXED_DT; w.run(); }
+      return Infinity;
+    };
+    const [death, reload] = [noticed(p), noticed(q)];
+    console.log(`[seen] noticed ${death.toFixed(2)} s after a death, ${reload.toFixed(2)} s after a reload`);
+    expect(death).toBeGreaterThan(0.2); // (unaware at first, as at a load)
+    expect(Math.abs(death - reload)).toBeLessThan(0.25);
+  });
+
   it('an ink cache used since is back; one used before is not', { timeout: 120_000 }, () => {
     const drink = (q: Page) => { q.run(1); q.strike(q.player, 1); q.go(CACHE); q.run(0.1); expect(q.pickups.isSpent(5)).toBe(true); };
     expect(bothWays(nothing, drink).world().caches).toEqual([5]);

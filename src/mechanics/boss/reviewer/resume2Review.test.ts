@@ -215,7 +215,8 @@ function counts(w:Rig) {
 }
 // (footwork) the master's handlers: playerDamaged, throw, gate, and the player's `swipe` (the reactive step reads combat's event);
 // (announced tells) + `playerDied` on the master and the Ronin: a pending tell is settled on the tick he dies
-const specs: [Kind,number,number][] = [['master',0,5],['master',1,4],['ronin',0,2],['ronin',1,2],['legacy',0,0]];
+// (hurt only in his hall) + a second `throw` on the master: it notes where the player let each throw go
+const specs: [Kind,number,number][] = [['master',0,6],['master',1,4],['ronin',0,2],['ronin',1,2],['legacy',0,0]];
 for(const [kind,index,n] of specs) test(`${kind}[${index}] uninstalls ${n} bus handlers and is idempotent`,()=>{
   const w=rig(kind,far,false);
   w.step(); // baseline includes the Player's handlers and the gate controller

@@ -1,9 +1,9 @@
 // THE GATES, PROVEN ON THE BUILT PALACE (journey, seed 1) with the real enemies: no gate can stay shut on the player, and none is
 // given away. The layout half (every court can be reached and left with every bar shut) is `gates.test.ts`; this is the running game.
 import { describe, expect, it } from 'vitest';
-import type { Actor, BarredGate, EnemySpawn, Level } from '../../../core/contract';
+import type { Actor, BarredGate, EnemySpawn, Level, Solid } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
-import { AWAY_MAX_S, AWAY_S, BarredGates, EDGE_M, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, canWalkToPost, courtFloor, courtFloorOf, holdsCourt, memberIds } from '../../../core/barredGates';
+import { AWAY_MAX_S, AWAY_S, BarredGates, EDGE_M, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, courtFloorOf, holdsCourt, memberIds } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
 import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
@@ -44,6 +44,19 @@ function walksBack(gates: BarredGates, id: number, a: Actor): boolean {
   const b = gates as unknown as Inside, g = b.gates.find((q) => q.def.id === id)!;
   return !!g.holders?.includes(a) && b.walks.at(a.pos).some((k) => g.home.some((q) => b.joined.of(k) === b.joined.of(q)));
 }
+
+/** The same by a search of its own, which knows nothing of the rule's map: can he walk from there to his post, past the bars as they
+ *  are? Over 90 m to each side: the way round leads through other courts (`canWalkToPost` looks 30 m, too little for that). */
+function walksTo(ph: Sim['physics'], from: Vec3, post: Vec3): boolean {
+  const lo = (k: 'x' | 'y' | 'z', m: number) => Math.min(from[k], post[k]) - m, hi = (k: 'x' | 'y' | 'z', m: number) => Math.max(from[k], post[k]) + m;
+  const ways = courtFloor(ph, { min: { x: lo('x', 90), y: lo('y', 12), z: lo('z', 90) }, max: { x: hi('x', 90), y: hi('y', 12), z: hi('z', 90) } }, post.y, 1.6);
+  const home = ways(post);
+  return [...ways(from)].some((k) => home.has(k));
+}
+
+/** WHICH WAY ROUND the two come back whose way is longer than 30 m: the main gate of a court they cannot do without. 3011, over the
+ *  lane's south edge into the drill yard, through the yard's own gate; 3033, down before the forecourt, through that of the alleys. */
+const ROUND: Record<number, number> = { 3011: 2, 3033: 6 };
 
 describe('the palace gates and their garrison', () => {
   it('seven main gates; no level fault', () => {
@@ -110,8 +123,20 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
       const afar = () => walksBack(r.gates, id, a);
       if (!open && !back) r.run(3, undefined, afar);
       const way = !open && !back && afar();
-      // (the rule's own map says so: a separate search, to his post, has to agree)
-      if (way) expect(canWalkToPost(r.sim.physics, a.pos, garrison(r.L).find((e) => e.id === m)!.pos), `gate ${id}: ${m} at ${show(a.pos)}: the rule joins it to the court, the separate search does not`).toBe(true);
+      // (the rule's own map says so: a separate search, to his post, has to agree. The bars are as the gates left them just now)
+      if (way) expect(walksTo(r.sim.physics, a.pos, garrison(r.L).find((e) => e.id === m)!.pos), `gate ${id}: ${m} at ${show(a.pos)}: the rule joins it to the court, the separate search does not`).toBe(true);
+      if (way && ROUND[m]) {
+        // one court's gates barred again at a time: without which is he cut off?
+        const ph = r.sim.physics, open = [...ph.dynamicSolids()], post = garrison(r.L).find((e) => e.id === m)!.pos;
+        const courts = GATES.filter((q) => q.id !== id).map((q) => r.L.barredGates!.filter((o) => o.groups.join() === q.groups.join()));
+        const needs = courts.filter((mates) => {
+          ph.setDynamicSolids([...open, ...mates.flatMap((o) => o.bar).map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true }))]);
+          return !walksTo(ph, a.pos, post);
+        }).map((mates) => Math.min(...mates.map((o) => o.id)));
+        ph.setDynamicSolids(open);
+        console.log(`[round] ${m} at gate ${id}: from ${show(a.pos)} back to ${show(post)} only through gate ${needs.join(' and gate ')}`);
+        expect(needs, `${m}: the way round`).toContain(ROUND[m]);
+      }
       if (open) expect(t, `gate ${id}: open too soon with ${m} alive outside`).toBeGreaterThan(AWAY_S), expect(t).toBeLessThan(AWAY_MAX_S + LIFT_CLEAR_S + 1);
       out.push(`${m}: ${open ? `open after ${t.toFixed(1)} s` : back ? `back where he can walk to it, at ${show(a.pos)}` : way ? `holds it from outside, with a way back in, at ${show(a.pos)}` : `SHUT, at ${show(a.pos)}`}`);
       expect(open || back || way, out[out.length - 1]).toBe(true);

@@ -158,6 +158,29 @@ describe('an enemy that comes back at a death pays again; the run counts it once
       expect(run.uniqueKills).toBe(1);
     }
   });
+  for (const [who, id] of [['a victim who STAYS DEAD at the new save', 50], ['a REINFORCEMENT, not in the save at all', 9001]] as const) {
+    it(`a kill in the last step before the rewind, of ${who}: nothing of it reaches the new life, as after a reload`, () => {
+      // (a reload builds a new player: what he starts with)
+      const fresh = arena().w;
+      fresh.step(emptyInput(), stepAt(1.5));
+      const { w } = arena();
+      die(w);
+      w.clear();
+      // (a shuriken still in flight lands: the hit is queued, and the world goes back before anyone counts it)
+      w.sim.events.emit('hit', { attackerId: w.p.id, targetId: id, damage: 30, killed: true, kind: 'shuriken', pos: { ...w.p.pos } } as unknown as GameEvents['hit']);
+      w.sim.actors = w.sim.actors.filter((a) => a.id !== 50); // (he does not stand again)
+      rewind(w, [51]); // (another one comes back)
+      for (const type of ['playerKill', 'heal', 'inkSpill']) expect(ev(w, type), type).toHaveLength(0);
+      expect(streak(w)).toBe(0);
+      expect(streak(w)).toBe(streak(fresh));
+      // the new life's first kill is its first
+      hurt(w, 2);
+      w.clear();
+      assassinate(w);
+      expect(ev(w, 'playerKill')).toMatchObject([{ targetId: 51, how: 'assassination', tier: 0, streak: 1 }]);
+      expect(ev(w, 'heal')).toHaveLength(1);
+    });
+  }
   it('a kill still waiting to be counted at the rewind is dropped: it cannot use up the new life\'s heal', () => {
     const { w } = arena();
     die(w);

@@ -1270,12 +1270,11 @@ describe('four-boss signals', () => {
       const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: T.Vector3[] = [];
       for (let i = 0; i < ribbons.count; i++) {
         ribbons.getMatrixAt(i, m);
-        const start = params.getY(i), arc = params.getZ(i), coded = Math.abs(params.getW(i));
-        const even = coded > 5, width = even ? coded - 10 : coded; // (an EVEN ribbon: width + 10, no wave — see ink.ts)
+        const start = params.getY(i), arc = params.getZ(i), width = Math.abs(params.getW(i));
         for (let k = 0; k <= 64; k++) for (const y of [-0.5, 0.5]) {
           const u = k / 64, load = Math.sin(u * Math.PI);
           const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
-          const r = 1 - (0.5 - y) * width + (even ? 0 : load * width * wave * 0.038), angle = start + arc * u;
+          const r = 1 - (0.5 - y) * width + load * width * wave * 0.038, angle = start + arc * u;
           out.push(new T.Vector3(r * Math.cos(angle), r * Math.sin(angle), 0).applyMatrix4(m));
         }
       }
@@ -1464,8 +1463,8 @@ describe('four-boss signals', () => {
       for (let i = 1; i <= 5; i++) other.vfx.update(0.1, [shogun(-14 + i * 1.7)], i / 10);
       expect(strokesOf(other.vfx).some(s => s.life && s.type === 'skid')).toBe(false);
     });
-    // HIS ANNOUNCED LANDING (the Lead's tell audit): a 'landing' groundTell at his TRUE reach (3.5 m), lit on the landing
-    // tick by its event, ended by groundTellEnd. dropStart still fires on the same tick: never drawn twice.
+    // HIS ANNOUNCED LANDING: a 'landing' groundTell, lit on the landing tick by its event, ended by groundTellEnd. dropStart still
+    // fires on the same tick: never held twice. (`rings`: the records held, each drawn as the streak behind his body alone.)
     const landing = { ownerId: 2, kind: 'landing', a: v3(0, 0, -6), radius: 3.5, duration: 0.8, dangerStart: 0.6, startTime: 0, tellId: 5, litEvent: true } as GameEvents['groundTell'];
     const announce = (bus: EventBus<GameEvents>, vfx: InkVfx) => {
       vfx.update(0, [king('idle', -8)], 0);
@@ -1481,17 +1480,18 @@ describe('four-boss signals', () => {
       bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
       if (end) bus.emit('groundTellEnd', { ownerId: 2, tellId: 5 });
     };
-    it('announced landing: one ring (dropStart adds none), held past its clock, lit at his true reach on the landing frame, gone after groundTellEnd; one shock', () => {
+    it('announced landing: held once (dropStart adds none) past its clock, no ring on the ground, one shock on the landing frame, gone after groundTellEnd', () => {
       const { bus, vfx, ribbons } = harness(); engage(bus);
       announce(bus, vfx);
       expect(rings(vfx)).toHaveLength(1);
       vfx.update(0.3, [king('idle', -7)], 0.3);
       vfx.update(0.6, [king('idle', -6.5)], 0.9); // past its warning and its duration on the clock: still held, not lit
+      expect(ribbons.count, 'nothing marks the ground he comes down on').toBe(0);
       expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
       impact(bus); // the landing tick: lit, the damage, its end
       vfx.update(1 / 60, [king('dropLand', -6)], 0.9167);
       expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
-      const r = reach(ribbons); expect(r).toBeGreaterThan(3.3); expect(r).toBeLessThanOrEqual(3.5 + 0.12);
+      expect(reach(ribbons)).toBeLessThan(2.5); // (no ring at his 3.5 m: only his ink shock, starting under him)
       expect(slams(vfx)).toBe(1); // laid once, at the lit event (land lays none)
       vfx.update(1 / 60, [king('dropLand', -6)], 0.9333);
       expect(rings(vfx)).toHaveLength(0); // gone from the next frame
@@ -1612,84 +1612,6 @@ describe('four-boss signals', () => {
       bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
       vfx.update(0.016, [king('idle', -8)], 0.4); // (its frame drawn)
       vfx.update(0.016, [king('idle', -8)], 0.416); expect(bristles()).toBe(0);
-    });
-    // Sol on #472: his landing ring was a flat disc at the centre's height — under an uphill ramp the chop hits, and short
-    // of the published reach downhill (its XZ projection shrank). It now follows the floor in short sections.
-    describe('his landing ring on sloped ground', () => {
-      const R = 3.495;
-      /** The DEFORMED outer edge of every ribbon of his ring, as the ribbon vertex shader draws it (src/render/vfx/ink.ts):
-       *  the sweep geometry's end taper (its cross-section × sin(πu)^0.61), the wave, and the EVEN flag (+10 on the width:
-       *  no taper, no wave) — sampled every 0.05°, both ends of each section (its joins) included. */
-      const edge = (ribbons: T.InstancedMesh) => {
-        const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: { p: T.Vector3; outer: boolean }[] = [];
-        for (let i = 0; i < ribbons.count; i++) {
-          ribbons.getMatrixAt(i, m);
-          const radius = Math.hypot(m.elements[0], m.elements[1], m.elements[2]);
-          if (radius < 0.96 * R - 0.01) continue; // (his outer rings: the ink ring at R, the red one at 0.97 R)
-          const start = params.getY(i), arc = params.getZ(i), coded = Math.abs(params.getW(i));
-          const even = coded > 5, width = even ? coded - 10 : coded;
-          const n = Math.max(8, Math.ceil(Math.abs(arc) / (Math.PI / 3600)));
-          for (let k = 0; k <= n; k++) {
-            const u = k / n, pressure = Math.sin(Math.PI * u) ** 0.61, load = Math.sin(Math.PI * u);
-            const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
-            const y = even ? 0.5 : pressure * 0.5; // its outer edge (θ = 0 of the lens)
-            const r = 1 - (0.5 - y) * width + (even ? 0 : load * width * wave * 0.038), a = start + arc * u;
-            const z = pressure * -0.305 + load * wave * 0.029;
-            out.push({ p: new T.Vector3(r * Math.cos(a), r * Math.sin(a), z).applyMatrix4(m), outer: Math.abs(radius - R) < 0.01 });
-          }
-        }
-        return out;
-      };
-      const land = (h: (x: number, z: number) => number, grad: (x: number, z: number) => [number, number], at = v3(0, 0, 0)) => {
-        const { bus, vfx, ribbons } = harness();
-        vfx.setGroundSampler((x, z) => { const [gx, gz] = grad(x, z); const n = new T.Vector3(-gx, 1, -gz).normalize(); return { y: h(x, z), normal: { x: n.x, y: n.y, z: n.z } }; });
-        vfx.update(0, [king('idle', -6)], 0);
-        bus.emit('groundTell', { ownerId: 2, kind: 'landing', a: at, radius: R, duration: 0.75, dangerStart: 0.6, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell']);
-        vfx.update(0.4025, [king('idle', -6)], 0.4025); const warning = edge(ribbons); // (Sol's warning frame)
-        bus.emit('groundTellLit', { ownerId: 2, tellId: 1 });
-        vfx.update(1 / 60, [king('idle', -6)], 0.6167); const lit = edge(ribbons);
-        return { warning, lit };
-      };
-      /** Its ring's reach at an exact bearing (rad, in XZ from the centre `c`): the farthest edge point above the ground there. */
-      const reachAt = (pts: { p: T.Vector3 }[], c: T.Vector3Like, bearing: number, h: (x: number, z: number) => number) => {
-        let far = 0;
-        for (const { p } of pts) {
-          const dx = p.x - c.x, dz = p.z - c.z;
-          let d = Math.atan2(dz, dx) - bearing; d = Math.atan2(Math.sin(d), Math.cos(d));
-          if (Math.abs(d) <= 0.0015 && p.y > h(p.x, p.z)) far = Math.max(far, Math.hypot(dx, dz));
-        }
-        return far;
-      };
-      const allAtReach = (name: string, pts: { p: T.Vector3; outer: boolean }[], c: T.Vector3Like) => {
-        const outer = pts.filter(q => q.outer);
-        expect(outer.length, `${name}: its outer ring`).toBeGreaterThan(0);
-        for (const { p } of outer) { // every point of its edge, the joins included: at the published reach, never short, never past
-          const d = Math.hypot(p.x - c.x, p.z - c.z);
-          expect(d, `${name}: its edge at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThanOrEqual(R - 1e-3);
-          expect(d).toBeLessThanOrEqual(R + 1e-3);
-        }
-      };
-      it('an UPHILL ramp (Sol\'s 0.28 · max(0, z − 1)): the drawn edge is above the terrain and at the full 3.495 m at Sol\'s bearing (+Z, a join), warning and lit', () => {
-        const h = (_x: number, z: number) => 0.28 * Math.max(0, z - 1), c = v3(0, 0, 0);
-        const { warning, lit } = land(h, (_x, z) => [0, z > 1 ? 0.28 : 0], c);
-        for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
-          allAtReach(name, pts, c);
-          expect(reachAt(pts, c, Math.PI / 2, h), `${name}: its reach uphill (Sol: 3.412 / 3.215 m)`).toBeGreaterThanOrEqual(R - 1e-3);
-          for (const { p } of pts.filter(q => q.p.z >= 2)) expect(p.y - h(p.x, p.z), `${name}: above the ramp at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThan(0.01);
-          // EVERY point of its outer rings' edges, z unrestricted — its sections spanning the ramp's crease (z 1) too (Sol:
-          // 19.4 mm under just past the 12.006° join, z ≈ 0.73): never more than 2 mm below the ground.
-          for (const { p } of pts) expect(p.y - h(p.x, p.z), `${name}: clear of the ground at (${p.x.toFixed(3)}, ${p.z.toFixed(3)})`).toBeGreaterThanOrEqual(-0.002);
-        }
-      });
-      it('a DOWNHILL slope (Sol\'s min(0, −0.38 (x + z) / √2), the King landing on it): the drawn edge reaches the full 3.495 m at Sol\'s bearing (45°, a join), above the ground, warning and lit', () => {
-        const k = 0.38 * Math.SQRT1_2;
-        const h = (x: number, z: number) => Math.min(0, -k * (x + z)), c = v3(0.5, h(0.5, 0.5), 0.5);
-        const { warning, lit } = land(h, (x, z) => x + z > 0 ? [-k, -k] : [0, 0], c);
-        for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
-          allAtReach(name, pts, c);
-          expect(reachAt(pts, c, Math.PI / 4, h), `${name}: its reach downhill (Sol: 3.475 / 3.215 m)`).toBeGreaterThanOrEqual(R - 1e-3);
-        }
-      });
     });
   });
   it('projects a charging boss’s dust on both sides of a head-on approach', () => {
@@ -2297,7 +2219,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(9); // four ink batches, the cut-mark batch, snow, pollen and the two rush lanes made at load
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(7); // four ink batches, the cut-mark batch, snow and pollen
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -2504,7 +2426,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(9);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(7);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });

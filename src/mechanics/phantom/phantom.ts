@@ -97,6 +97,7 @@ const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
 export function forgetWhites(world: object): void {
   PURSUE_SLOT.delete(world);
   AMBUSH_SLASHES.delete(world);
+  searchBudget.delete(world);
 }
 
 /** A court white's return to its post (withdrawnMax). `hidden`: where he has no clear line to it (at its post he
