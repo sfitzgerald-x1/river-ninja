@@ -105,11 +105,11 @@ function hilltop(level:Level) {
 
 /** Steep folded foothills outside the playable heightfield. Each belt has its own
  * saddles, depth, and fog so the silhouettes shift against one another in flight. */
-export function mountains(level: Level) {
+export function mountains(level: Level, ridge?: {x:number;y:number}) {
   const { terrain: t, backdrop: b } = level;
   const w = (t.cols - 1) * t.cellSize / 2, d = (t.rows - 1) * t.cellSize / 2;
   const seed = new Rng(b.seed), bands = [], pass=hilltop(level);
-  const garden=level.decor.find(d=>d.leg===4 && d.tag==='snow-sakura')?.pos;
+  const garden=ridge??level.decor.find(d=>d.leg===4 && d.tag==='snow-sakura')?.pos;
   for (let layer = 0; layer < 3; layer++) {
     const slices = 420, steps = 16, g = new T.PlaneGeometry(1, 1, slices, steps);
     const p = g.attributes.position, phase = seed.range(0, 6.28);

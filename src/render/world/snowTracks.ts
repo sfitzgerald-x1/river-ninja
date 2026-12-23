@@ -3,6 +3,7 @@ import type { CharacterView, Level, Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
+import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
 // renderer reuses both the arrays and the records. Never keep a pose alive.
@@ -105,7 +106,7 @@ class SnowBed {
   private readonly candidates:Solid[]=[];
   private readonly water:Partial<WaterHit>={};
   constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
-    cover:readonly Box3[], bare:readonly Box3[]) {
+    cover:readonly Box3[], bare:readonly Box3[],private readonly seasons?:GardenSeasons) {
     const line=level.backdrop.snow!.line;
     // Index the drawn eaves alongside the snowy solids in this private grid.
     // Never scan several thousand roof strips per footfall or add them to play.
@@ -141,7 +142,7 @@ class SnowBed {
   /** Point contact for debris, or the entire terrain decal for a footprint.
    * The latter must fit on a continuous snow bed, not bridge a step or eave. */
   snowOnSurface(x:number,y:number,z:number,r=0) {
-    if(!Number.isFinite(y) || snowAt(this.level,y)<.45) return false;
+    if(!Number.isFinite(y) || snowAt(this.level,y)*gardenWeight(this.seasons,x,z,3)<.45) return false;
     const {min,max}=this.probe, pad=Math.max(r,.001);
     min.x=x-pad; min.y=y-.035; min.z=z-pad;
     max.x=x+pad; max.y=Infinity; max.z=z+pad;
@@ -194,8 +195,8 @@ export class SnowTracks {
   private next=0;
   private last=-Infinity;
   constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial,
-    cover:readonly Box3[]=[],bare:readonly Box3[]=[]) {
-    this.bed=new SnowBed(level,paths,cover,bare);
+    cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons) {
+    this.bed=new SnowBed(level,paths,cover,bare,seasons);
   }
 
   snowOnSurface(x:number,y:number,z:number) { return this.bed.snowOnSurface(x,y,z); }
