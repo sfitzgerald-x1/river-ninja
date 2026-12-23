@@ -119,6 +119,9 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       expect(mine.at(-1)!.id).toBeGreaterThanOrEqual(spec.firstId - spec.ids + 1);
       expect(mine.every((s) => tags.includes(s.tag ?? '') && s.leg === spec.leg)).toBe(true);
       expect(on.solids.filter((s) => s.id >= 0).map((s) => s.id)).toEqual(off.solids.filter((s) => s.id >= 0).map((s) => s.id));
+      // every solid id on the built journey is unique (catches any negative-id collision across late jobs)
+      const dupes = on.solids.map((s) => s.id).filter((id, k, a) => a.indexOf(id) !== k);
+      expect(dupes, 'every solid id on the built journey is unique').toEqual([]);
       // (the other bridges' pieces, decks and old railings are theirs: left out here)
       const theirs = new Set(WOOD_BRIDGES.filter((b) => b.group !== spec.group).map((b) => b.group));
       const decks = new Set(off.solids.filter((s) => WOOD_BRIDGES.some((b) => b.match(s) || b.oldRails?.(s))).map((s) => s.id));

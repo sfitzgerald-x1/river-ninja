@@ -48,7 +48,7 @@ export const HAMLET_BROOK_BRIDGE: WoodBridgeSpec = {
   name: 'the hamlet brook bridge',
   leg: 2,
   group: 2601,
-  firstId: -2600,
+  firstId: -3000,
   ids: 100,
   axis: 'z',
   match: (s) => {
