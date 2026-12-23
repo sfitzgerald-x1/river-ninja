@@ -7,10 +7,12 @@
 //  about 70° to 97 – 99.4 and is flat only up there. So he slides back INTO THE GORGE; the west block's other sides are sheer from its top down (they face
 //  the hall's garden). The ridge south of the east block (x 68) is one line of vertices: it goes up as high. Not touched: the columns under the
 //  rocks (x 52, x 58), the stair, the far deck. (Behind the rocks world construction lays a strip of rock, level with their tops, on this ground.)
-//  A shelf at 92.5 (x 84 – 86, z 900 – 914) is lower than 94.7 and stays: 108 m of cliff stand between it and the rocks.
+//  A shelf at 92.5 (x 84 – 86, z 900 – 914) is lower than 94.7 and stays: it is the bed of the spring that falls into the east ward (`VALLEY_HEAD.spring`),
+//  and 108 m of cliff stand between it and the rocks.
 // (2) THE ROCK BEHIND THE UPPER WARD's NORTH-EAST CORNER had a notch, one vertex wide (x 60), into which he jumped from the court and stuck. Now a face
 //  rises from the court's edge (z 954) 8 m a row to the mountain's own height, x 50 – 60: whatever comes down on it slides out into the court.
-//  (Filling the notch alone moved it one column west.)
+//  (Filling the notch alone moved it one column west; ended at z 976 it went on behind the face, x 60, to the map's edge. The map's last row, z 990, stays:
+//  the far mountains join on there.)
 export const PALACE_RIM_ON = { on: true };
 export const PALACE_RIM = {
   /** higher than this a vertex is rim, not court or passage */
@@ -23,7 +25,7 @@ export const PALACE_RIM = {
   east: { x0: 60, x1: 70, z0: 878, z1: 898 },
   /** `up`: over the others' top; `into`: two points of the east block it carries on into (where the two met, a pocket 40 cm wide could be stood in) */
   ridge: { x: 68, z0: 836, z1: 878, up: 1, into: [[66, 878, 99], [66, 880, 97]] as [number, number, number][] },
-  ward: { x0: 50, x1: 60, z: 954, z1: 976, floor: 78, rise: 4, like: 48 },
+  ward: { x0: 50, x1: 60, z: 954, z1: 988, floor: 78, rise: 4, like: 48 },
   /** the run-rocks' tops, the lead's height over them, and how far it holds */
   rocks: [{ x0: 51.8, x1: 53, z0: 864, z1: 916 }, { x0: 57, x1: 58.2, z0: 876, z1: 916 }],
   limit: 94.7,

@@ -311,11 +311,11 @@ function blocked(x: number, y: number, r: number, rects: Float32Array, n: number
   return false;
 }
 
-/** The touch layer's buttons and hint, as rectangles in CSS px (zero-size ones, hidden, are skipped). */
+/** The touch layer's buttons and hint, and the two menu buttons beside it (pause, whose word "Menu" hangs out of its own box, and full screen), as rectangles in CSS px (zero-size ones, hidden, are skipped). */
 function readTouchButtons(out: Float32Array, max: number) {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
   let n = 0;
-  const nodes = document.querySelectorAll('.rn-touch button, .rn-touch .touch-hint, .rn-touch-pause');
+  const nodes = document.querySelectorAll('.rn-touch button, .rn-touch .touch-hint, .rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen');
   for (let i = 0; i < nodes.length && n < max; i++) {
     const b = nodes[i].getBoundingClientRect();
     if (b.width < 1 || b.height < 1) continue;

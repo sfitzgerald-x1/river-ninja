@@ -294,6 +294,7 @@ export const COMBAT = {
   lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
   // --- shuriken (E): thrown from the chest toward the lock / auto-target, else the point under the screen centre ---
   shurikenMax: 5,
+  shurikenCeiling: 7, // with all four hidden finds
   shurikenRegen: 2.5, // s per shuriken while below max
   throwStartup: 0.1, // press → release of the shuriken
   throwCooldown: 0.3, // minimum time between throws
@@ -1089,6 +1090,15 @@ export const AMBUSH = {
   heavyPoiseBreak: true, // a heavy samurai is poise-broken by it (HEAVY.staggerTime at its stagger damage multiplier)
   bossPoiseMul: 2, // bosses: × the hit's poise damage instead (no free stagger)
 } as const;
+
+/**
+ * THROWS FROM BEYOND SIGHT (shared/unseenThrow.ts): the HP the player's thrown hits, released farther away than an enemy's
+ * ALERTED sight range, may take from him in all since he last SAW that player; what is over is turned aside (a ricochet).
+ * Without it, eight throwing stands ~44 m from the Berserker's post in Sakura's maze killed him within a minute for no
+ * hearts. The Berserker faces a far throw's release without pursuing it. 24 = three plain shurikens, or one doubled
+ * ambush opener and one plain throw: the opener pays, a whole fight does not.
+ */
+export const UNSEEN_THROW = { cap: 24 } as const;
 
 /**
  * A SECOND VERB AND DIRECTIONAL ATTACKS (plan §11.10; user: "keep investing in the current combat direction on

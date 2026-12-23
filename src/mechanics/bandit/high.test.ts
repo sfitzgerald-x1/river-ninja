@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, Level } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
-import type { BanditActor } from './bandit';
+import { BANDIT_AI, type BanditActor } from './bandit';
 import { PhysicsWorld } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
 import { gentlePlanner, GRID, GroundPlanner } from './groundPath';
@@ -308,6 +308,20 @@ describe('a queue on the stair', () => {
     for (const b of w.bandits()) (b as unknown as Queue).mateAhead(ctx, at(b.pos.x, 0, b.pos.z + 5));
     console.log(`[queue] ${n} climbers looked at ${looked} others in one step (all of them: ${n * (n - 1)})`);
     expect(looked).toBeLessThanOrEqual(n * 16);
+  });
+  it('one set down before him within the same step, after the first look: he does not give the way up for that', () => {
+    type Climber = { alongWay(ctx: unknown, w: unknown, speed: number, drop: number): string };
+    const go = (ahead: boolean) => {
+      const w = setupReal([spawn(900, at(0, 0, 0), 0), spawn(901, at(10, 0, 0), 0)], at(50, 0, 50), flatLevel(), 0, { autoRespawn: false });
+      w.step();
+      const [b, mate] = w.bandits(), ctx = w.ctx(), p = { ...at(b.pos.x, b.pos.y, b.pos.z + 5), tight: true, rest: 0 };
+      expect((b as unknown as Queue).mateAhead(ctx, p)).toBe(false);
+      if (ahead) Object.assign(mate.pos, at(b.pos.x, b.pos.y, b.pos.z + 1));
+      // (one step before he gives up, no headway made)
+      return (b as unknown as Climber).alongWay(ctx, { path: [p], i: 0, best: 5, stuck: BANDIT_AI.wayGiveUp - 1 / 120, at: p, gen: 0 }, 5, 1);
+    };
+    expect(go(true)).toBe('on');
+    expect(go(false)).toBe('stuck');
   });
   it('and finds the same one before him as a look through all of them', () => {
     const w = crowd(40, 8), ctx = w.ctx();

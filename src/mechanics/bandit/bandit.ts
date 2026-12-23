@@ -224,7 +224,8 @@ interface WayPoint extends Vec3 {
 }
 /** A route it is walking: up to a player above its reach, or home. */
 /** The enemies of a world by place, sorted ONCE a step however many ask (a queue of climbers looked through all of them each). They move on within the
- *  step, a tenth of a metre at most: `near.reach` has room for that, and whoever asks measures again. */
+ *  step, a tenth of a metre as a rule: `NEAR.reach` has room for that, and whoever asks measures again. One who is SET somewhere else within the
+ *  step (off a tree's top, home, a white ninja's vanishing) is missed until the next: a "nobody" that decides something is asked of all (mateAhead). */
 const NEAR = { cell: 3, reach: 1.1 + 0.5 } as const; // m
 interface Near {
   time: number;
@@ -2488,7 +2489,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       // shoved or fallen off it: it asks afresh from where it is, a few times at most. The end, and he is still too high (he
       // stands on something up there), or no headway: no use walking it again
       // (knocked back, or a mate stands in it: nothing said about the way)
-      if ((r === 'off' && (ctx.time - this.pushedAt < BANDIT_AI.wayPushed || this.wayLost++ < BANDIT_AI.wayAgain)) || (r === 'stuck' && this.mateAhead(ctx, w.path[w.i]))) this.dropWay();
+      if ((r === 'off' && (ctx.time - this.pushedAt < BANDIT_AI.wayPushed || this.wayLost++ < BANDIT_AI.wayAgain)) || (r === 'stuck' && this.mateAhead(ctx, w.path[w.i], true))) this.dropWay();
       else this.refuseWay(w.at, w.gen, null, !!w.high);
       return false;
     }
@@ -2523,7 +2524,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (left < w.best - BANDIT_AI.wayHeadway) {
       w.best = left;
       w.stuck = w.queued = 0;
-    } else if ((p.tight || n?.tight) && (w.queued ?? 0) < BANDIT_AI.wayQueue && this.mateAhead(ctx, p)) {
+    } else if ((p.tight || n?.tight) && (w.queued ?? 0) < BANDIT_AI.wayQueue && this.mateAhead(ctx, p, w.stuck + ctx.dt >= BANDIT_AI.wayGiveUp - 1e-9)) {
       // (a mate on the stair before it: he will move on, or be done there; the way is as good as it was)
       w.queued = (w.queued ?? 0) + ctx.dt;
     } else w.stuck += ctx.dt;
@@ -2556,11 +2557,14 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     return 'on';
   }
-  /** Does another enemy stand right before it, on the way to `p`? */
-  private mateAhead(ctx: SimContext, p: Readonly<Vec3>): boolean {
+  /** Does another enemy stand right before it, on the way to `p`? `sure`: it gives the way up on a no, so a no is asked of every enemy (once a way). */
+  private mateAhead(ctx: SimContext, p: Readonly<Vec3>, sure = false): boolean {
+    return this.oneAhead(enemiesRound(ctx, this.pos), p) || (sure && this.oneAhead(ctx.actors, p));
+  }
+  private oneAhead(of: readonly Actor[], p: Readonly<Vec3>): boolean {
     const l = Math.max(distXZ(this.pos, p), 1e-3);
-    for (const a of enemiesRound(ctx, this.pos)) {
-      if (a === this || !a.alive() || Math.abs(a.pos.y - this.pos.y) > 1.2) continue;
+    for (const a of of) {
+      if (a === this || !isEnemyActor(a) || !a.alive() || Math.abs(a.pos.y - this.pos.y) > 1.2) continue;
       const x = a.pos.x - this.pos.x;
       const z = a.pos.z - this.pos.z;
       const d = Math.hypot(x, z);

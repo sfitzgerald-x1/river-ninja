@@ -275,7 +275,7 @@ describe('A9: R (and F) pressed while busy are BUFFERED like an attack press (re
   }
   it('during a throw R casts at once (a throw does not block a cast): exactly one bolt', () => {
     const w = arena([dummy(50, AT(-20, 9), { hp: 999, awareness: 'alert' })]);
-    (w.kit.combat as unknown as { ammo: number }).ammo = 5;
+    (w.kit.combat as unknown as { ammo: number }).ammo = 1; // (one to throw)
     w.step(view(w, [], ['throw']));
     w.step(view(w, [], [R]));
     w.step(view(w), 60);
