@@ -3,6 +3,7 @@
 // engages him by his own eyes; then the boss coder's bench bot (`master/bots`, unchanged) plays it. His bench alone starts inside the
 // hall at 5 hearts with the Shogun woken by hand. Default: one fight for each ending. A guard on how the fight begins and ends; it says
 // nothing of its difficulty — that is the rows: SHOGUN_ROWS=1, 20 fights a row (FIGHTS=n, from seed FIGHT_FROM), printed, nothing asserted but the heal.
+// SHOGUN_DOORWAY=1: the same skilled bot fighting from his DOORWAY against walking in (FIGHTS, FIGHT_FROM as above), one DUEL line a fight; printed only.
 import { describe, expect, it, vi } from 'vitest';
 import type { InputState } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -345,4 +346,77 @@ describe('the Shogun on the palace level', () => {
         console.log(`ROW ${kind} | ${label}: won ${won.length}, died ${died.length} (${died.filter((q) => q.x.breakAt < 0).length} in his first half, ${died.filter((q) => q.x.breakAt >= 0).length} in his second), timeouts ${rows.length - won.length - died.length} of ${rows.length} | win seconds median ${med(all((q) => q.f.t, won)).toFixed(1)} (${Math.min(...all((q) => q.f.t, won)).toFixed(0)}–${Math.max(...all((q) => q.f.t, won)).toFixed(0)}) | death seconds median ${med(all((q) => q.f.t, died)).toFixed(1)} | hearts lost in all fights median ${med(all((q) => q.f.damageEvents))}, in wins median ${med(all((q) => q.f.damageEvents, won))} max ${Math.max(...all((q) => q.f.damageEvents, won))} | hearts left on a win median ${med(all((q) => 7 - q.f.pipsLost, won))} | armour broken in ${rows.filter((q) => q.x.breakAt >= 0).length}, median ${med(all((q) => q.x.breakAt, rows.filter((q) => q.x.breakAt >= 0))).toFixed(1)} s | killers ${JSON.stringify(kill)} | hearts by attack ${JSON.stringify(by)} | healed to 7 in ${rows.filter((q) => q.r.healed === 7).length}, engaged by himself in ${rows.filter((q) => q.r.fights.engaged.size + q.r.fights.beaten.size > 0 || q.f.died).length}, clean ends ${rows.filter((q) => q.clean).length}, fights with others joining ${rows.filter((q) => q.r.joined.size || q.x.byOthers).length}, door nudges ${rows.reduce((a, q) => a + q.nudges, 0)}, outside the hall ${Math.max(...all((q) => q.x.outside)).toFixed(2)} s at most, distinct fights ${new Set(rows.map((q) => `${q.f.t.toFixed(3)}/${q.f.damageEvents}/${q.f.hpLeft.toFixed(2)}`)).size}`);
         expect(rows.every((q) => q.r.healed === 7)).toBe(true);
       });
+});
+
+// ——— THE DOORWAY AGAINST THE HALL (the lead's condition: his doorway must not be both more often won and cheaper in hearts) ———
+// The bot's own dodges, blows and powers; while the doors are open a routine decides only where he stands: in or before the doorway,
+// with a step over the hall's edge every few seconds, so that the Shogun does not let go. Shut in, the bot has the fight to itself.
+// He is INSIDE where the door controller says so: his middle in `sealInside ?? courtyard`. A STRETCH: from the Shogun's waking (or the doors'
+// opening) until they shut, he lets go, or the fight ends; health lost in it is counted by where the player stood when the blow landed.
+interface Doorway { stand: number; every: number }
+interface Stretch { loss: number; outside: number; last: number; from: number; end: string }
+function duel(seed: number, way: Doorway | null) {
+  const r = walkIn(seed, 7), p = r.player, m = r.master, sim = r.sim, raw = r.w.step, t0 = sim.time as number, F = r.fort, box = F.sealInside ?? F.courtyard, edge = box.min.z as number;
+  const shut = (): boolean => sim.physics.dynamicSolids().some((s: B) => s.tag === 'gate' && s.group === F.id), within = (q: B): boolean => q.x >= box.min.x && q.x <= box.max.x && q.z >= box.min.z && q.z <= box.max.z;
+  const x = { seed, end: 'unfinished', t: 0, lost: 0, shutAt: -1, letGo: 0, inside: 0, outside: 0, stretches: [] as Stretch[], bench: '' };
+  let hp = p.hp(), since = 0, going = false, swinging = false, n = 0, now: Stretch | null = { loss: 0, outside: 0, last: 0, from: 0, end: '' };
+  const close = (end: string) => { if (now) { now.end = end; x.stretches.push(now); now = null; } };
+  sim.events.on('gate', (e: B) => { if (e.fortId === F.id) swinging = !!e.closeIn; });
+  sim.events.on('bossDisengaged', () => { x.letGo++; close('lets go'); });
+  sim.events.on('bossEngaged', () => { now ??= { loss: 0, outside: 0, last: 0, from: sim.time - t0, end: '' }; });
+  /** the routine's word on this step's input: `pin` is the bot's */
+  const place = (pin: InputState, w: Doorway) => {
+    since += FIXED_DT;
+    const q = p.pos, sn = Math.sin(pin.cameraYaw), cs = Math.cos(pin.cameraYaw), acts = pin.pressed as Record<string, boolean>;
+    let dx = sn * pin.move.y - cs * pin.move.x, dz = cs * pin.move.y + sn * pin.move.x; // (his own move, in the world)
+    if (acts.dodge || acts.ability3) { if (dz > 0.05 && q.z > edge - 2.5) dz = -dz; } // a dodge is his own, never one that carries him into the hall
+    else if (p.motor.mode !== 'dodge') {
+      if (q.z >= edge + 0.06) { going = false; since = 0; } else if (since >= w.every) going = true;
+      const chase = pin.move.y > 0.5 && !!pin.down.sprint && m.pos.z < edge + 2.5 && !swinging; // an opening within reach of the doorway: he takes it
+      if (!chase) {
+        if (going || q.z > w.stand + 0.15 || (swinging && q.z > edge - 1.4)) { dx = Math.max(-1, Math.min(1, -q.x * 0.3)); dz = (going ? edge + 0.4 : w.stand) > q.z ? 1 : -1; }
+        else if (q.z < w.stand - 1.5) { dx = 0; dz = 1; }
+        else if (Math.abs(q.x) > 3.2) { dx = -Math.sign(q.x); dz = 0; }
+        else if (!acts.attack && !acts.ability2 && !acts.ability1) { dz = Math.min(0, dz); if (Math.abs(q.x + dx) > 3.4) dx = 0; }
+      }
+      if (!acts.attack && !acts.ability2 && Math.hypot(m.pos.x - q.x, m.pos.z - q.z) > 4 && n % 40 === 0) acts.throw = true;
+    }
+    const l = Math.hypot(dx, dz), ux = l > 0.05 ? dx / l : 0, uz = l > 0.05 ? dz / l : 0, mv = { x: -cs * ux + sn * uz, y: sn * ux + cs * uz };
+    pin.move = mv;
+    Object.assign(pin.down, { forward: mv.y > 0.3, back: mv.y < -0.3, right: mv.x > 0.3, left: mv.x < -0.3 });
+    if (l > 0.05 && (q.z > edge || swinging)) pin.down.sprint = true;
+  };
+  r.w.step = (pin: InputState = emptyInput()) => {
+    n++;
+    const was = shut();
+    if (way && !was && p.alive()) place(pin, way);
+    const h0 = m.hp(), s0 = m.stageNow(), inside = within(p.pos), c = raw(pin), h1 = m.hp(), s1 = m.stageNow(), d = s1 > s0 ? h0 : s1 === s0 && h1 < h0 ? h0 - h1 : 0;
+    if (d > 0) { x[inside ? 'inside' : 'outside'] += d; if (now && !was) { now.loss += d; if (!inside) now.outside += d; now.last = sim.time - t0 - now.from; } }
+    if (p.hp() < hp) x.lost += hp - p.hp();
+    hp = p.hp();
+    if (shut()) { close('shut'); if (x.shutAt < 0) x.shutAt = sim.time - t0; }
+    return c;
+  };
+  hook.world = r.w;
+  // (the bench throws after a fight in which one of its searches never found a point, as it may outside the hall; the fight itself is whole)
+  try { masterFight('skilled', seed, { abilities: ALL, maxTime: 300 }); } catch (e) { x.bench = String((e as Error).message).slice(0, 80); } finally { hook.world = null; }
+  x.end = !m.alive() ? 'won' : !p.alive() ? 'died' : 'unfinished';
+  x.t = sim.time - t0;
+  close(x.end);
+  return x;
+}
+describe('the Shogun from his doorway', () => {
+  const N = Number(ENV.FIGHTS ?? 20), FROM = Number(ENV.FIGHT_FROM ?? 1), g = (v: number, d = 0) => v.toFixed(d), med = (v: number[]) => { const q = [...v].sort((a, b) => a - b); return (q[(q.length - 1) >> 1] + q[q.length >> 1]) / 2; };
+  for (const [name, way] of [['walks in', null], ['doorway z 934.2', { stand: 934.2, every: 4.5 }], ['doorway z 932.5', { stand: 932.5, every: 4 }]] as [string, Doorway | null][])
+    it.runIf(ENV.SHOGUN_DOORWAY === '1')(`${name}: the skilled bot, all three powers, 7 hearts`, { timeout: 3_000_000 }, () => {
+      const all: ReturnType<typeof duel>[] = [];
+      for (let seed = FROM; seed < FROM + N; seed++) {
+        const q = duel(seed, way), top = q.stretches.reduce((a, b) => (b.loss > a.loss ? b : a), q.stretches[0]);
+        all.push(q);
+        console.log(`DUEL ${name} | ${seed}: ${q.end} ${g(q.t, 1)} s, hearts lost ${q.lost}, most health lost in one stretch with the doors open ${g(top.loss)} (${g(top.outside)} from outside, ${g(top.loss - top.outside)} from inside; over ${g(top.last, 1)} s, then ${top.end}); in the whole fight ${g(q.outside)} from outside, ${g(q.inside)} from inside; ${q.shutAt < 0 ? 'never shut' : `first shut at ${g(q.shutAt, 1)} s`}, let go ${q.letGo}${q.bench ? ` | bench: ${q.bench}` : ''}`);
+      }
+      const of = (e: string) => all.filter((q) => q.end === e).length, st = all.flatMap((q) => q.stretches), sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
+      console.log(`DUEL TOTAL ${name}: won ${of('won')}, died ${of('died')}, unfinished ${of('unfinished')} of ${N}; hearts lost, median ${med(all.map((q) => q.lost))}; most health lost in one stretch with the doors open ${g(Math.max(...st.map((q) => q.loss)))}, from outside ${g(Math.max(...st.map((q) => q.outside)))}; all health lost from outside ${g(sum(all.map((q) => q.outside)))}, from inside ${g(sum(all.map((q) => q.inside)))}; never shut in ${all.filter((q) => q.shutAt < 0).length}`);
+      expect(all.length).toBe(N);
+    });
 });
