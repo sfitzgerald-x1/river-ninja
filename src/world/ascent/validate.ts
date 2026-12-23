@@ -1522,6 +1522,8 @@ const KEEPER_ARCHER_CLEAR = 34 + 5;
  * first of the gate's keepers, so nobody gets round him (the lead's ruling bb27654d): up to 5 m off the trail's line, clear of solids as far as his yard
  * is open, 4.6 m, and BEFORE the other keepers on the way (a first heavy met after a berserker teaches nothing). Everything else is the same.
  */
+/** With the sakura maze: each keeper's id, his place along the way (m) and how far off its line he stands, as the rule reads them (for the test's log) */
+export const TEACHING_WAY = new WeakMap<Level, readonly (readonly [number, number, number])[]>();
 export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[] {
   const leg1 = LEGS[0];
   const a1 = level.forts[0];
@@ -1571,6 +1573,7 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
   if (maze) {
     const mates = (level.barredGates ?? []).filter((g) => g.keepers && (g.only ?? []).includes(h.id!)).flatMap((g) => g.only!).filter((id) => id !== h.id);
     if (!mates.length) say('no keeper of the maze\'s gate, or its only one');
+    TEACHING_WAY.set(level, [[h.id!, me.s, me.d], ...mates.flatMap((id) => { const e = level.spawns.enemies.find((q) => q.id === id), q = e && proj(e.pos); return q ? [[id, q.s, q.d] as const] : []; })]);
     for (const id of mates) {
       const e = level.spawns.enemies.find((q) => q.id === id), s = e ? proj(e.pos).s : -1;
       if (s <= me.s) say(e ? `met ${(me.s - s).toFixed(0)} m of road after keeper ${id} (he comes first)` : `keeper ${id} has no post`);
@@ -1579,16 +1582,22 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
   // flat, dry and clear for 8 m
   const y0 = phys.terrainHeight(h.pos.x, h.pos.z);
   let worst = 0, solid: number | null = null, wet = false;
-  for (const r of [...Array.from({ length: 15 }, (_, i) => 1 + i / 2), ...(clear < 8 ? [clear] : [])])
+  for (let r = 1; r <= 8; r += 0.5)
     for (let a = 0; a < 32; a++) {
       const x = h.pos.x + r * Math.sin((a * Math.PI) / 16), z = h.pos.z + r * Math.cos((a * Math.PI) / 16);
       worst = Math.max(worst, (Math.atan(Math.abs(phys.terrainHeight(x, z) - y0) / r) * 180) / Math.PI);
       if (phys.waterAt(x, z)) wet = true;
       const sd = level.solids.find((q) => x >= q.box.min.x && x <= q.box.max.x && z >= q.box.min.z && z <= q.box.max.z && q.box.max.y > y0 + 0.3 && q.box.min.y < y0 + 2);
-      if (sd && solid === null && r <= clear) solid = sd.id;
+      if (sd && solid === null && !maze) solid = sd.id;
+    }
+  // (with the maze every solid is measured, not sampled: at 4.6 m two of the 32 directions are 0.9 m apart, and a thin trunk stands between them, World Construction)
+  if (maze)
+    for (const q of level.solids) {
+      const d = Math.hypot(Math.max(q.box.min.x - h.pos.x, 0, h.pos.x - q.box.max.x), Math.max(q.box.min.z - h.pos.z, 0, h.pos.z - q.box.max.z));
+      if (d < clear && q.box.max.y > y0 + 0.3 && q.box.min.y < y0 + 2) say(`${q.tag ?? 'solid'} ${q.id} ${d.toFixed(2)} m from him (≥ ${clear})`);
     }
   if (worst > 6) say(`the ground within 8 m rises ${worst.toFixed(1)}° from his feet (≤ 6°)`);
-  if (solid !== null) say(`solid ${solid} inside his ${clear} m circle`);
+  if (solid !== null) say(`solid ${solid} inside his 8 m circle`);
   if (wet) say('water inside his 8 m circle');
   // arena 1's gate (or, a gateless fort, its entrances): ≥ 24 m in plan and ≥ 30 m of road
   // (the OPEN fort has no gate: its way in is the gatehouse passage at the arena's entry, ± 2.5 m)

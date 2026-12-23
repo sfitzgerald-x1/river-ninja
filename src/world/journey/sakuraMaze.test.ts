@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
-import { teachingHeavyProblems } from '../ascent/validate';
+import { TEACHING_WAY, teachingHeavyProblems } from '../ascent/validate';
 import { expectCaught, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
 import { SAKURA_HIDDEN_ON } from './sakuraHidden';
@@ -73,10 +73,16 @@ describe('the sakura maze', () => {
     };
     const { x, z } = on.spawns.enemies.find((e) => e.id === S.heavy.id)!.pos, trail = sakuraTrail();
     const near = trail.reduce((p, q) => (d2(q, [x, z]) < d2(p, [x, z]) ? q : p)), out = (m: number) => [near[0] + ((x - near[0]) * m) / d2(near, [x, z]), near[1] + ((z - near[1]) * m) / d2(near, [x, z])] as const;
+    const l0 = structuredClone(on) as Level;
+    teachingHeavyProblems(l0, new PhysicsWorld(l0));
+    console.log(`SAKURA MAZE seed 1: the keepers along the way: ${TEACHING_WAY.get(l0)!.map(([id, s, d]) => `${id} at ${s.toFixed(0)} m, ${d.toFixed(1)} m off its line`).join('; ')}`);
     expect(say()).toBe('');
     // (World Construction's two, and the lead's strict one)
     expect(say((_, h) => { [h.pos.x, h.pos.z] = out(5.7); })).toMatch(/m off leg 1's road \(≤ 5\.00\)/);
-    expect(say((l, h) => { l.solids.push({ id: 990_001, tag: 'trunk', material: 'wood', shape: 'cylinder', box: { min: { x: h.pos.x - 4.9, y: h.pos.y - 1, z: h.pos.z - 0.4 }, max: { x: h.pos.x - 4.1, y: h.pos.y + 1.8, z: h.pos.z + 0.4 } } }); })).toMatch(/solid 990001 inside his 4\.6 m circle/);
+    expect(say((l, h) => { l.solids.push({ id: 990_001, tag: 'trunk', material: 'wood', shape: 'cylinder', box: { min: { x: h.pos.x - 4.9, y: h.pos.y - 1, z: h.pos.z - 0.4 }, max: { x: h.pos.x - 4.1, y: h.pos.y + 1.8, z: h.pos.z + 0.4 } } }); })).toMatch(/trunk 990001 4\.10 m from him \(≥ 4\.6\)/);
+    // (a thin one, half-way between two of the 32 directions the rule samples elsewhere)
+    const a = Math.PI / 32, thin = (h: { x: number; z: number }) => [h.x + 4.45 * Math.sin(a), h.z + 4.45 * Math.cos(a)] as const;
+    expect(say((l, h) => { const [tx, tz] = thin(h.pos); l.solids.push({ id: 990_002, tag: 'trunk', material: 'wood', shape: 'cylinder', box: { min: { x: tx - 0.15, y: h.pos.y - 1, z: tz - 0.15 }, max: { x: tx + 0.15, y: h.pos.y + 1.8, z: tz + 0.15 } } }); })).toMatch(/trunk 990002 4\.3\d m from him/);
     expect(say((l) => { const b = l.spawns.enemies.find((e) => e.id === S.camps.berserker.ids[0])!; [b.pos.x, b.pos.z] = [trail[2][0], trail[2][1]]; })).toMatch(/after keeper 2506 \(he comes first\)/);
   });
 
