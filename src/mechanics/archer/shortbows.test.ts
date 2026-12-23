@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import type { Fort, HitInfo, Level } from '../../core/contract';
 import { box3, dist3, type Vec3 } from '../../core/math';
 import { yawToward } from '../shared/targeting';
-import { ARCHER } from '../shared/tuning';
 import { ARCHER_AI } from './archer';
 import { arena, archerSpawn, at, flatLevel } from './testkit';
 
@@ -47,7 +46,9 @@ describe('short bows', () => {
     expect(short.far).toBeLessThanOrEqual(ARCHER_AI.fortFight.maxRange + 0.2);
     expect(long.far).toBeGreaterThan(32);
     expect(free.far).toBeGreaterThan(32);
-    expect(ARCHER.maxRange, 'the ordinary reach').toBe(40);
+    expect(ARCHER_AI.ordinaryBow.maxRange, 'the ordinary reach').toBe(40);
+    const over = field(42, {});
+    expect(over.far, 'without longBow she never draws beyond 40 m').toBeLessThanOrEqual(ARCHER_AI.ordinaryBow.maxRange + 0.2);
   });
 
   it('a throw from afar does not turn her to its place, as before that bow; without the field it does', () => {

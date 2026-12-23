@@ -315,7 +315,7 @@ describe('on the journey: archer 3012 over the Arrow Walk', () => {
     const places = [30, 33, 36, 38]; // (the four she lost)
     const now = places.map(play);
     const P = ArcherActor.prototype as unknown as { reachNow(c: unknown): number }, cured = P.reachNow;
-    P.reachNow = () => ARCHER.maxRange; // (the control: as it was in the package)
+    P.reachNow = () => ARCHER_AI.ordinaryBow.maxRange; // (the control: as it was in the package)
     let before: number[];
     try {
       before = places.map(play);
@@ -345,7 +345,7 @@ describe("on the journey: the King's own fort archers in his fight", () => {
           const chest = { x: p.x, y: p.y + 1.02, z: p.z };
           const d = Math.hypot(chest.x - bow.x, chest.y - bow.y, chest.z - bow.z);
           if (Math.abs(p.y - boss.pos.y) > 0.6 || !probe.sim.physics.lineOfSight(bow, chest)) continue;
-          if (d > 31.5 && d < ARCHER.maxRange - 1.5) far.push(p);
+          if (d > 31.5 && d < ARCHER_AI.ordinaryBow.maxRange - 1.5) far.push(p);
           else if (d > 14 && d < 28.5) near.push(p);
         }
       const drew = (p: Vec3, away = 12, hits = false) => {
@@ -404,7 +404,7 @@ describe('on the journey: archer 2101 and group 233 (the pair that gains most)',
       const c = { x, y: p.y + 1.02, z };
       const d = Math.hypot(c.x - bow.x, c.y - bow.y, c.z - bow.z);
       const shut = (probe.archers[0] as unknown as { inNoDrawZone(c: unknown, p: Vec3): boolean }).inNoDrawZone(probe.ctx(), p); // (group 232's ambush ground is beside it)
-      return d > 31 && d < ARCHER.maxRange - 0.7 && !shut && probe.sim.physics.lineOfSight(bow, c) ? p : null;
+      return d > 31 && d < ARCHER_AI.ordinaryBow.maxRange - 0.7 && !shut && probe.sim.physics.lineOfSight(bow, c) ? p : null;
     };
     const post = foes[0].pos;
     const pairs: [Vec3, Vec3][] = [];
@@ -470,7 +470,7 @@ describe('on the journey: archer 2101 and group 233 (the pair that gains most)',
         p.y = probe.sim.physics.groundHeight(p.x, p.z, foes[0].pos.y + 4).y;
         const chest = { x: p.x, y: p.y + 1.02, z: p.z };
         const d = Math.hypot(chest.x - bow.x, chest.y - bow.y, chest.z - bow.z);
-        if (d > 31.5 && d < ARCHER.maxRange - 1.5 && onGround(quiet, p) && probe.sim.physics.lineOfSight(bow, chest)) places.push(p);
+        if (d > 31.5 && d < ARCHER_AI.ordinaryBow.maxRange - 1.5 && onGround(quiet, p) && probe.sim.physics.lineOfSight(bow, chest)) places.push(p);
       }
     expect(places.length, 'she can see some of it from there').toBeGreaterThan(0);
     const rng = new Rng(0x2101);
@@ -514,7 +514,7 @@ describe('on the journey: archer 2101 and group 233 (the pair that gains most)',
         w.step(alongYaw(me, yaw, null, flees || far2(foe) > 1.6 ? ['forward'] : [], !flees && awake > 60 && foe.alive() && far2(foe) < 2.4 && k % 18 === 0 ? ['attack'] : []));
         steps++;
         widest = Math.max(widest, fromPosts());
-        if (range() > G.beyond && range() <= ARCHER.maxRange && a.debug().sinceSeen === 0) onGround(quiet, me.pos) ? onIt++ : offIt++;
+        if (range() > G.beyond && range() <= ARCHER_AI.ordinaryBow.maxRange && a.debug().sinceSeen === 0) onGround(quiet, me.pos) ? onIt++ : offIt++;
       }
       refused += a.otherGroundRefused;
       worlds++;

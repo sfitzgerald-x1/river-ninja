@@ -43,7 +43,7 @@ import { clearStarGuard, makeStarGuard, onStarGuard, starEvadeView, type StarEva
 import { chestOf, yawToward } from '../shared/targeting';
 import { tooDeep, WADES } from '../shared/water';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
-import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
+import { ARROW, flightClear, flightPath, pathNearBoxes, solveShot, type ArrowParams, type ArrowShot } from './ballistics';
 import { arrowHeights, meets, waysOf, type RollWays } from './rollways';
 import { shotBookFor, type ShotBook } from './shots';
 import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
@@ -95,9 +95,12 @@ export const otherGrounds = (L: Level, groupId: number): readonly Ground[] => (A
 export const onGround = (list: readonly Ground[], p: { x: number; y: number; z: number }, live?: ReadonlySet<number>): boolean =>
   list.some((g) => (!live || live.has(g.groupId)) && Math.abs(p.y - g.y) <= ARCHER_AI.otherGround.dy && Math.hypot(p.x - g.x, p.z - g.z) <= g.r);
 /** The groups with a living member now (by its health: a phantom that has vanished for its leap is not alive() and yet lives). */
-function groupsAlive(ctx: SimContext): Set<number> {
-  const live = new Set<number>();
-  for (const a of ctx.actors) if (isEnemyActor(a) && a.hp() > 0) live.add(a.groupId);
+/** Groups with every spawned member dead (at least one in ctx.actors, none with hp() > 0).
+ *  Unspawned groups (synthetic tests that list a group in level.spawns without spawning actors) stay closed. */
+function groupsAlive(ctx: SimContext, grounds: readonly Ground[]): Set<number> {
+  const live = new Set<number>(), dead = new Set<number>();
+  for (const a of ctx.actors) if (isEnemyActor(a)) (a.hp() > 0 ? live : dead).add(a.groupId);
+  for (const g of grounds) if (!dead.has(g.groupId)) live.add(g.groupId);
   return live;
 }
 
@@ -327,6 +330,8 @@ export const ARCHER_AI = {
   /** THE 60 m BOW, BY NAME (the lead's ruling 7336d487): empty on today's map until each post gets its marks and cover;
    *  every other non-shortBows archer keeps the 40 m bow and 44 m alert sight (`ordinaryBow`). */
   ordinaryBow: { maxRange: 40, sight: 44 },
+  /** Arrow flight lifetime for longBow posts (s); 60 m takes ~1.83 s. Ordinary archers keep ARCHER.arrowLife (1.6 s). */
+  longBowLife: 2.2,
   longBow: new Set<number>(),
   /** THE OUTPOST's ALARM (outpostAlarm): a living, alert member of her OWN group in clear line within this (m, and never past her own bow)
    *  for `outpostCallDelay` s alerts her; killed or out of her line before that, he has told her nothing. */
@@ -2450,6 +2455,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private longBow(): boolean {
     return ARCHER_AI.longBow.has(this.id);
   }
+  private arrowParams(): ArrowParams {
+    return this.longBow() ? { ...ARROW, life: ARCHER_AI.longBowLife } : ARROW;
+  }
 
   /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on the ground of one that still lives, without having hit her.
    *  A FORT's OWN ARCHERS IN THEIR BOSS's FIGHT (the lead's word: 113, 114 and 115 in the Bandit King's) keep the 30 m they had when it was
@@ -2458,7 +2466,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (range <= ARCHER_AI.otherGround.beyond || !ctx.player || this.shortBow(ctx)) return false;
     if (this.farFight(ctx, range)) return true;
     const grounds = (this.grounds ??= otherGrounds(ctx.level, this.groupId));
-    return !this.thrownAt && onGround(grounds, ctx.player.pos) && onGround(grounds, ctx.player.pos, groupsAlive(ctx)); // (who lives is asked only when it matters)
+    return !this.thrownAt && onGround(grounds, ctx.player.pos) && onGround(grounds, ctx.player.pos, groupsAlive(ctx, grounds)); // (who lives is asked only when it matters)
   }
   /** …and somebody of that group is really at him, or her own boss's fight is running: this alone calls off a draw already under way. */
   private farFight(ctx: SimContext, range: number): boolean {
@@ -2482,7 +2490,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.zoneStats.refused++;
       return false;
     }
-    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
+    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
     return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
   }
 
@@ -2523,7 +2531,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.slotTo = tgt;
     this.drawIsAnswer = false;
     this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)
-    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
+    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
     this.shot = 'draw';
@@ -2598,9 +2606,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
     const chest = this.chestAt(P);
     const remain = Math.max(0, ARCHER.drawTelegraph - this.shotT);
-    const first = solveShot(this.bow, chest);
+    const first = solveShot(this.bow, chest, this.arrowParams());
     this.aimAt = this.leadPoint(chest, vel, remain + first.flight, 0);
-    this.aimDir = solveShot(this.bow, this.aimAt).dir;
+    this.aimDir = solveShot(this.bow, this.aimAt, this.arrowParams()).dir;
     this.wantYaw = facing;
   }
 
@@ -2694,11 +2702,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const facing = yawToward(this.pos, P);
     let bow = this.bowAt(this.pos, facing);
     const jitter = (this.rng.next() * 2 - 1) * ARCHER.leadJitter;
-    let shot = solveShot(bow, chest);
+    let shot = solveShot(bow, chest, this.arrowParams());
     let at = chest;
     for (let i = 0; i < 3; i++) {
       at = this.leadOverride ? this.leadOverride(chest, vel, shot.flight) : this.leadPoint(chest, vel, ARCHER.aimLock + shot.flight, jitter);
-      shot = solveShot(bow, at);
+      shot = solveShot(bow, at, this.arrowParams());
     }
     if (this.roll) {
       const c = this.rollChoice(ctx, this.roll, bow, shot);
@@ -2774,7 +2782,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const bow = this.bowAt(this.pos, yawToward(this.pos, roll.at));
     const D = distXZ(bow, roll.at);
     const h = D < 1e-6 ? { x: 0, z: 1 } : { x: (roll.at.x - bow.x) / D, z: (roll.at.z - bow.z) / D };
-    const straight = solveShot(bow, roll.at);
+    const straight = solveShot(bow, roll.at, this.arrowParams());
     const heights = arrowHeights(bow, straight);
     const first = this.rollSide(ctx, bow, roll, h, D);
     const last = 2 * Math.floor(ARCHER_AI.rollAsideMaxDeg / ARCHER_AI.rollAsideStepDeg + 1e-9);
@@ -2920,7 +2928,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       hitKind: 'enemyArrow',
       gravity: ARCHER.arrowGravity,
       flatTime: ARCHER.arrowFlatTime,
-      life: ARCHER.arrowLife,
+      life: this.longBow() ? ARCHER_AI.longBowLife : ARCHER.arrowLife,
     });
     this.shotsFired++;
     this.sightAborts = 0;

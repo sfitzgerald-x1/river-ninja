@@ -531,7 +531,7 @@ export const ARCHER = {
   arrowSpeed: 34,
   arrowFlatTime: 0.25, // then arrowGravity: ≈ 0.7 m drop at 20 m (the archer compensates)
   arrowGravity: 12,
-  arrowLife: 2.2, // s: 60 m takes ≈ 1.83 s (at 1.6 it died at 54 m)
+  arrowLife: 1.6, // s: covers 54 m cleanly; 60 m long-bow posts use ARCHER_AI.longBowLife (2.2 s)
   arrowRadius: 0.12,
   arrowDamage: 1, // pip; dodgeable (i-frames) and cut by a sword swipe like a shuriken
   // --- cornered (cannot retreat, player within jabRange) ---

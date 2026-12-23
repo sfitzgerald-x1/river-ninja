@@ -276,9 +276,10 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
       let inNear = 0; // (of them, within the 30 m of the old bow)
       let total = 0;
       let mismatch = 0;
-      for (let dx = -ARCHER.maxRange; dx <= ARCHER.maxRange; dx += 2)
-        for (let dz = -ARCHER.maxRange; dz <= ARCHER.maxRange; dz += 2) {
-          if (dx * dx + dz * dz > ARCHER.maxRange * ARCHER.maxRange) continue;
+      const reach = ARCHER_AI.longBow.has(sp.id) ? ARCHER.maxRange : ARCHER_AI.ordinaryBow.maxRange;
+      for (let dx = -reach; dx <= reach; dx += 2)
+        for (let dz = -reach; dz <= reach; dz += 2) {
+          if (dx * dx + dz * dz > reach * reach) continue;
           const x = sp.pos.x + dx;
           const z = sp.pos.z + dz;
           const y = w.sim.physics.groundHeight(x, z, sp.pos.y + 20).y;

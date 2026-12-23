@@ -17,7 +17,7 @@ export interface ArrowParams {
   life: number;
 }
 
-export const ARROW: ArrowParams = { speed: ARCHER.arrowSpeed, gravity: ARCHER.arrowGravity, flatTime: ARCHER.arrowFlatTime, life: 1.6 }; // (her own life: the archers' grew with their 60 m bow, hers stays)
+export const ARROW: ArrowParams = { speed: ARCHER.arrowSpeed, gravity: ARCHER.arrowGravity, flatTime: ARCHER.arrowFlatTime, life: ARCHER.arrowLife };
 
 /** One flight step exactly as the kit's projectile takes it (age at the start of the step → dy and the new vy). */
 function step(age: number, vy: number, g: number, flat: number, dt: number): { dy: number; vy: number } {
