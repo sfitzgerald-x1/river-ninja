@@ -2065,6 +2065,8 @@ export class NinjaActor implements EnemyActor {
    * not shrunk by NINJA_AI.netProgress), or when steering gave up.
    */
   private travel(ctx: SimContext, goal: Vec3, speed: number, arrive: number, cap: number, capDirect = false): SteerResult | 'stuck' {
+    // (left as it is, the Lead, 8328ab6a: an interruption does not end this clock. One who was on his way home, fought, and is sent home again from farther
+    // off can be called stuck on a clear way; it costs him one question, wayHome.ts, and his post stays his post)
     // ONE absolute watchdog per goal (B8): only a material improvement of the best straight-line distance, or of the
     // farthest a detour has carried the body from where it first had to leave the straight line, buys more time
     // (NINJA_AI.giveUpTime); local steering transitions never do; the goal's total time is capped at `cap`.

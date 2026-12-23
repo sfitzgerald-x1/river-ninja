@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import type { NinjaActor } from './index';
 import { at, flatLevel, setup, solid, spawn, zone, type World } from './testkit';
 import type { WayPlanner } from '../shared/wayOnFoot';
-import { mayWalk, RouteLook, Trail, WAY, WayHome, type WayPhase } from './wayHome';
+import { footPlanner, mayWalk, RouteLook, Trail, WAY, WayHome, type WayPhase } from './wayHome';
 
 /** What the rows read of a red's inside. */
 interface Inside {
@@ -84,7 +84,7 @@ describe('a red who has lost the player gets home', () => {
     expect(asked, 'the straight way does fail here: else this row guards nothing').toBeGreaterThan(9);
   });
 
-  // GUARDS: one planner for each red (startWayHome makes it), and the re-asking of WayHome.failed.
+  // (the palace's case played through; it names no single line of its own)
   it('two at once, as at the palace: neither keeps the other in the door', () => {
     // (both posts in ONE cell of the planner, and the two start 5 m apart: with one planner for both, each question would throw the other's search away)
     const posts = [at(16, 0, 26), at(17.2, 0, 26)];
@@ -304,6 +304,37 @@ describe('what he may not cross (the Lead\'s limit b)', () => {
 });
 
 describe('the way he came', () => {
+  it('five who ask at once, their posts side by side behind a long wall, are all answered while the question may stay open', () => {
+    const phys = new PhysicsWorld(flatLevel([solid(box3(-45, 0, 10, 30, 5, 11))])), n = 5;
+    const planners = Array.from({ length: n }, () => footPlanner(phys)), done = Array.from({ length: n }, () => Infinity);
+    for (let s = 0; s < 60 * WAY.askMax && done.some((d) => d === Infinity); s++)
+      planners.forEach((g, i) => {
+        if (done[i] !== Infinity) return;
+        const r = g.path(at(-20 + 4 * i, 0, 0), at(-14 + 0.7 * i, 0, 20), s / 60);
+        if (r === 'unknown') return;
+        expect(typeof r, `asker ${i}: a way`).toBe('object');
+        done[i] = s / 60;
+      });
+    console.log(`WAY HOME five at once: answered after ${done.map((t) => t.toFixed(2)).join(', ')} s`);
+    expect(Math.max(...done)).toBeLessThan(WAY.askMax);
+  });
+
+  // GUARDS: keepTrail's 'walk': no point is dropped where he stands and asks, or he would go "back" to his own feet
+  it('shoved away while his question is open: that place is no point of the way he came', () => {
+    const w = setup([spawn(954, POST, 0)], FAR, flatLevel()), n = w.ninjas[0];
+    n.wayPlanner = (): WayPlanner => ({ path: () => 'unknown' });
+    w.run(0.05);
+    lead(w, n, [at(17, 0, 12)]);
+    expect(until(w, 20, () => n.awareness() === 'unaware' && of(n).returning)).toBeLessThan(Infinity);
+    of(n).startWayHome(w.ctx());
+    w.run(0.2);
+    const points = of(n).trail!.n;
+    n.pos.x += 5;
+    w.run(0.5);
+    expect(phase(n), 'he still asks').toBe('ask');
+    expect(of(n).trail!.n).toBe(points);
+  });
+
   // GUARDS: RouteLook's slices, and the floor under the route
   it('a long route is looked at in slices, with the same answer; a cut between two of its points is no way', () => {
     const a = at(0, 0, 0), route = Array.from({ length: 40 }, (_, i) => at((i % 2) * 1.5, 0, 1.5 * (i + 1))), free = { inBox: null };

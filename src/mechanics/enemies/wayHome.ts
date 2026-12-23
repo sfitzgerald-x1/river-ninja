@@ -28,7 +28,8 @@ export const WAY = {
   probe: 0.3, // m between the places looked at along a route
 } as const;
 
-/** The ground planner in the words of the question; one for each red, since two askers would drop each other's searches. */
+/** The ground planner in the words of the question; one for each red: a planner keeps GRID.openSlots searches open
+ *  and has further askers wait, and with his own nobody waits for a mate's. (The cells one has opened, and each step's budget, they share all the same.) */
 export const footPlanner = (phys: PhysicsWorld): WayPlanner => {
   const g = new GroundPlanner(phys, R, H, GRID.maxRise, WAY.wade);
   g.gentle = true; // (his question can wait: 15 new cells a step for all such askers together, not 100)
