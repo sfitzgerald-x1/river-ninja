@@ -9,12 +9,23 @@ import { Heightfield } from '../../core/terrain';
 import { createPlayer } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
 import { slideTopProblems } from '../slideTop';
-import { GATEKEEPERS, gateLeaves, mainGate, sunlit } from './gatekeepers';
-import { STABLES } from './stables';
+import { GATEKEEPERS, GATEKEEPERS_ON, gateLeaves, mainGate, sunlit } from './gatekeepers';
+import { STABLES, YARD_CACHE_ID } from './stables';
 
 const G = GATEKEEPERS;
 const T = 900_000;
 const posts = Object.entries(G.posts) as [keyof typeof G.posts, { id: number; at: readonly [number, number]; hangs?: number }][];
+/** the yard is measured as the four hold it; their switch as shipped may be off */
+const make = (seed: number, four: boolean): Level => {
+  const was = GATEKEEPERS_ON.on;
+  GATEKEEPERS_ON.on = four;
+  try {
+    return buildJourney(seed);
+  } finally {
+    GATEKEEPERS_ON.on = was;
+  }
+};
+
 for (const seed of [1, 2, 3])
   describe(`the gatekeepers' yard, seed ${seed}`, () => {
     let L: Level;
@@ -24,7 +35,7 @@ for (const seed of [1, 2, 3])
     const y = (x: number, z: number) => ph.groundHeight(x, z).y;
     const sees = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ph.lineOfSight(a, b);
     beforeAll(() => {
-      L = buildJourney(seed);
+      L = make(seed, true);
       ph = new PhysicsWorld(L);
       hf = new Heightfield(L.terrain);
       shrine = L.checkpoints.find((c) => c.shrine && c.name === STABLES.names.shrine[1])!.pos;
@@ -59,6 +70,27 @@ for (const seed of [1, 2, 3])
       expect(rough).toEqual([]);
       expect(dark).toEqual([]);
     });
+
+    it('the finished level has all of them or none: the four in their court, the shut gate, the ink cache, the roofs that shed him', () => {
+      const ids = posts.map(([, p]) => p.id).sort((p, q) => p - q);
+      const got = (l: Level) => ({
+        four: l.spawns.enemies.filter((e) => ids.includes(e.id) || e.groupId === G.group).map((e) => e.id).sort((p, q) => p - q),
+        gate: (l.barredGates ?? []).filter((q) => q.id === G.gate.id).length,
+        cache: (l.pickups ?? []).filter((q) => q.id === YARD_CACHE_ID).length,
+        roofs: l.solids.filter((q) => q.tag === 'village-roof' && q.leg === 4 && q.slideTop).length,
+      });
+      const on = got(L);
+      expect(on).toEqual({ four: ids, gate: 1, cache: 1, roofs: 15 });
+      expect(got(make(seed, false)), 'switched off: an empty yard, and no heart lying in it').toEqual({ four: [], gate: 0, cache: 0, roofs: 0 });
+      const gate = L.barredGates!.find((q) => q.id === G.gate.id)!;
+      expect({ keepers: gate.keepers, groups: gate.groups }).toEqual({ keepers: true, groups: [G.group] });
+      for (const e of L.spawns.enemies.filter((q) => ids.includes(q.id))) {
+        const { min, max } = gate.court!, p = e.pos;
+        expect(p.x > min.x && p.x < max.x && p.z > min.z && p.z < max.z && p.y > min.y && p.y < max.y, `#${e.id} in the gate's court`).toBe(true);
+        expect(ph.groundHeight(p.x, p.z).solid, `#${e.id} on open ground`).toBeNull();
+        expect(Math.abs(p.y - hf.height(p.x, p.z)), `#${e.id} on the ground`).toBeLessThan(0.02);
+      }
+    }, T);
 
     it('coming in he sees all four, the gate and its lock in one picture', () => {
       const O = mainGate(L);

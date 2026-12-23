@@ -28,6 +28,7 @@ import { forestHuntAfterStretch } from './forestHunt';
 import { mournersAfterStretch } from './mourners';
 import { addPostStretch } from './postStretch';
 import { newValleyAfterStretch } from '../newValley';
+import { yardGroveAfterStretch } from './yardGrove';
 import { palaceAfterStretch } from './palace/palace';
 import { Heightfield } from '../../core/terrain';
 
@@ -642,11 +643,14 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE PALACE FORTRESS (the world coder's; palace/palace.ts): first of the valley's: built at the old heights, it rises with THE LIFT in `newValley.ts`
   addPostStretch(P.out, palaceAfterStretch);
   // THE HUNTERS' FOREST (the user's "build it as drawn"; the lead's fd85add8): replaces the old loop on the forest's floor, after
-  // the stretch, in new coordinates — LAST of leg 4's post-stretch jobs (F5's and the brook's run first)
+  // the stretch, in new coordinates — after leg 4's earlier post-stretch jobs (F5's and the brook's run first)
   // (THE NEW VALLEY first — bridges, the higher ground, the climb: its order is `newValley.ts`, the terrain coder's)
   addPostStretch(P.out, newValleyAfterStretch);
   addPostStretch(P.out, forestHuntAfterStretch);
   addPostStretch(P.out, mournersAfterStretch);
+  // THE GROVE west of the stables' yard, only drawn (yardGrove.ts): LAST, after the hunt, which clears bamboo, and after every job that numbers
+  // decor: no id of theirs moves
+  addPostStretch(P.out, yardGroveAfterStretch);
   return P.out;
 }
 
