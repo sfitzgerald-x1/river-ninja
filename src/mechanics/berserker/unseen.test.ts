@@ -6,7 +6,7 @@ import { angleDiff, dist3, distXZ, forwardFromYaw, norm3, sub3, yawOf, type Vec3
 import { squadFor } from '../enemies';
 import { deliverHit, isThrownHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { chestOf, yawToward } from '../shared/targeting';
-import { COMBAT, UNSEEN_THROW } from '../shared/tuning';
+import { COMBAT, NINJA, UNSEEN_THROW } from '../shared/tuning';
 import { BERSERKER as B, BERSERKER_AI as AI, type BerserkerActor } from './index';
 import { alert, at, flat, setup, solid, spawn, type World } from './testkit';
 
@@ -19,6 +19,9 @@ interface Inner {
   seen: boolean;
   lastKnown: Vec3 | null;
   lastKnownTime: number;
+  sinceSeen: number;
+  wantYaw: number;
+  target(ctx: ReturnType<World['ctx']>): Vec3 | null;
 }
 const inner = (b: BerserkerActor): Inner => b as unknown as Inner;
 
@@ -437,15 +440,6 @@ describe('he turns toward the release, and does no more', () => {
     expect(begun(b)).toBe(attacks);
   });
 
-  it('he calls his squad to himself: the release is not passed on', () => {
-    const { w, b } = world();
-    const share = vi.spyOn(squadFor(w.sim.physics, 71), 'share');
-    hit(w, b, 8, from(at(30, 1, FAR)));
-    w.run(2);
-    expect(share).toHaveBeenCalled();
-    for (const [pos] of share.mock.calls) expect(distXZ(pos, b.pos)).toBeLessThan(0.05);
-  });
-
   it('an attack under way at a player he had found for himself goes on', () => {
     const { w, b } = world(8);
     expect(b.debugStart(w.ctx(), 'rush')).toBe(true);
@@ -468,6 +462,140 @@ describe('he turns toward the release, and does no more', () => {
     w.run(4);
     expect(distXZ(b.pos, w.player.pos)).toBeLessThan(15);
     expect(begun(b)).toBeGreaterThan(0);
+  });
+});
+
+const vanish = (w: World): void => {
+  w.player.stealth = () => ({ sneaking: false, hidden: true, noiseRadius: 0, phased: true, untargetable: true });
+};
+/** A shuriken of 8 released at `release`, struck at the middle of him. */
+const farHit = (w: World, b: BerserkerActor, release: Vec3): HitResultEx =>
+  deliverHit(w.ctx(), b, { ...makeHit(w.player, b, { kind: 'shuriken', damage: 8, knockback: 0 }), thrownFrom: release });
+
+describe('a player he can still aim at comes before the release', () => {
+  it.each([
+    ['no throw', false],
+    ['a far throw from well off to the side', true],
+  ] as const)('one he saw a moment ago: %s', (_, thrown) => {
+    const last = at(4, 0, 38);
+    const release = at(-35, 1, 44);
+    const w = setup([spawn(701, at(0, 0, 44))], last);
+    const b = w.berserkers()[0];
+    w.step();
+    expect(inner(b).seen).toBe(true);
+    b.notice(w.ctx(), last, 'boss');
+    vanish(w);
+    if (thrown) expect(farHit(w, b, release)).toMatchObject({ applied: true, damage: 8 });
+    w.run(0.15);
+    expect(inner(b).seen).toBe(false);
+    expect(inner(b).sinceSeen).toBeLessThan(NINJA.trackGrace);
+    expect(inner(b).target(w.ctx())).toEqual(last);
+    expect(b.debug().action).toBe('none');
+    expect(Math.abs(angleDiff(inner(b).wantYaw, yawToward(b.pos, last)))).toBeLessThan(0.05);
+    expect(off(b, last)).toBeLessThan(0.05); // (he has turned there, too)
+    expect(off(b, release)).toBeGreaterThan(2);
+  });
+
+  it('one in plain sight, walking, with the release behind him: 20 stands', () => {
+    for (let k = 0; k < 20; k++) {
+      const bearing = Math.PI + ((k % 7) - 3) * 0.12;
+      const f = forwardFromYaw(bearing);
+      const d = 7 + (k % 5);
+      const w = setup([spawn(701, at(0, 0, 20))], at(f.x * d, 0, 20 + f.z * d));
+      const b = w.berserkers()[0];
+      w.step();
+      expect(inner(b).seen).toBe(true);
+      alert(w, b);
+      w.run(0.1);
+      expect(farHit(w, b, at(b.pos.x - f.x * 32, 1, b.pos.z - f.z * 32))).toMatchObject({ applied: true, damage: 8 });
+      const side = k % 2 ? 0.02 : -0.02; // m a step, across his line
+      for (let i = 0; i < 30; i++) {
+        put(w, at(w.player.pos.x + f.z * side, w.player.pos.y, w.player.pos.z - f.x * side));
+        w.step();
+        expect(inner(b).seen, `stand ${k}, step ${i}`).toBe(true);
+        expect(off(b, w.player.pos), `stand ${k}, step ${i}`).toBeLessThan(0.09); // 5 degrees
+      }
+    }
+  });
+});
+
+describe('what his squad learns of it', () => {
+  /** Two of one squad, and every place either of them or their squad is told of. */
+  function pair(posts: Vec3[], playerAt = at(0, 0, 0)) {
+    const w = setup(posts.map((p, k) => spawn(701 + k, p)), playerAt);
+    w.step();
+    const both = w.berserkers();
+    const share = vi.spyOn(squadFor(w.sim.physics, 71), 'share');
+    const told = both.map((b) => vi.spyOn(b, 'notice'));
+    return { w, both, share, told };
+  }
+  const POSTS = [at(-3, 0, FAR), at(3, 0, FAR)];
+
+  it('both struck from out of sight: each is roused and turns, neither names a place, attacks or leaves his post', () => {
+    const { w, both, share, told } = pair(POSTS);
+    const release = at(30, 1, FAR);
+    for (const b of both) expect(farHit(w, b, release)).toMatchObject({ applied: true, damage: 8 });
+    w.run(1.5);
+    expect(share).not.toHaveBeenCalled();
+    expect(w.events('enemyTelegraph')).toEqual([]);
+    both.forEach((b, k) => {
+      expect(told[k]).not.toHaveBeenCalled();
+      expect(b.awareness()).toBe('alert');
+      expect(off(b, release)).toBeLessThan(0.05);
+      expect(inner(b).lastKnown).toBeNull();
+      expect(begun(b)).toBe(0);
+      expect(distXZ(b.pos, POSTS[k])).toBeLessThan(0.1);
+    });
+  });
+
+  it('one struck: he alone is roused, and his partner does nothing: 20 stands', () => {
+    for (let k = 0; k < 20; k++) {
+      const x = ((k % 5) - 2) * 0.3;
+      const posts = [at(x, 0, FAR), at(x + 3 + (k % 4) * 0.5, 0, FAR + ((k % 3) - 1) * 0.4)];
+      const { w, both, share, told } = pair(posts);
+      const [struck, other] = k % 2 ? [1, 0] : [0, 1];
+      const angle = (k * 2 * Math.PI) / 20;
+      const release = at(posts[struck].x + Math.sin(angle) * 32, 1, posts[struck].z + Math.cos(angle) * 32);
+      expect(farHit(w, both[struck], release)).toMatchObject({ applied: true, damage: 8 });
+      w.run(1.5);
+      expect(both[struck].awareness(), `stand ${k}`).toBe('alert');
+      expect(off(both[struck], release), `stand ${k}`).toBeLessThan(0.05);
+      expect(share).not.toHaveBeenCalled();
+      expect(told[other]).not.toHaveBeenCalled();
+      expect(both[other].awareness(), `stand ${k}`).toBe('unaware');
+      expect(begun(both[other])).toBe(0);
+      expect(w.events('enemyTelegraph')).toEqual([]);
+      expect(distXZ(both[other].pos, posts[other]), `stand ${k}`).toBeLessThan(0.5);
+    }
+  });
+
+  it.each([
+    ['a glimpse he could still aim at as he shouts is passed on', 0, true],
+    ['an older one is not', 1, false],
+  ] as const)('%s', (_, wait, passed) => {
+    const { w, both, share, told } = pair(POSTS, at(0, 0, FAR - 10));
+    expect(inner(both[0]).seen).toBe(true);
+    const glimpsed = { ...inner(both[0]).lastKnown! };
+    vanish(w);
+    w.run(wait);
+    expect(both.map((b) => b.awareness())).toEqual(['unaware', 'unaware']);
+    farHit(w, both[0], at(-35, 1, FAR));
+    w.run(NINJA.shoutDelay + 0.05);
+    expect(both[0].awareness()).toBe('alert');
+    expect(share.mock.calls.map((c) => c[0])).toEqual(passed ? [glimpsed] : []);
+    expect(told[1].mock.calls.map((c) => [c[1], c[2]])).toEqual(passed ? [[glimpsed, 'group']] : []);
+    expect(both[1].awareness()).toBe(passed ? 'alert' : 'unaware');
+  });
+
+  it('an ordinary hit is shouted as ever, with the place he learned from it', () => {
+    const { w, both, share, told } = pair(POSTS);
+    hit(w, both[0], 8, { thrownFrom: undefined });
+    const learned = { ...inner(both[0]).lastKnown! };
+    w.run(NINJA.shoutDelay + 0.05);
+    expect(share.mock.calls.map((c) => c[0])).toEqual([learned]);
+    expect(told[1].mock.calls.map((c) => [c[1], c[2]])).toEqual([[learned, 'group']]);
+    expect(both[1].awareness()).toBe('alert');
+    expect(inner(both[1]).lastKnown).toEqual(learned);
   });
 });
 

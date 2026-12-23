@@ -495,8 +495,9 @@ export class BerserkerActor implements EnemyActor {
   }
   private shout(ctx: SimContext): void {
     this.shoutIn = null;
-    // (roused only by a throw from beyond his sight, he calls them to himself: neither its release nor old news is passed on)
-    const known = !this.farThrow || this.sinceSeen < LOSE_AFTER ? this.lastKnown : null;
+    // (whoever hears it goes for the place it names: roused by a throw from beyond his sight, with no player to aim at, he names none)
+    const known = this.farThrow ? this.target(ctx) : this.lastKnown;
+    if (this.farThrow && !known) return;
     const at = known ?? this.pos;
     this.squad?.share(at, known ? this.lastKnownTime : ctx.time, 0);
     for (const a of ctx.actors) if (a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId && dist3(a.pos, this.pos) <= NINJA.groupAlertRange) a.notice(ctx, at, 'group');
@@ -585,11 +586,11 @@ export class BerserkerActor implements EnemyActor {
     this.farThrow = { from: { ...release }, time: ctx.time };
     this.becomeAlert(ctx, 'hit', null);
   }
-  /** The yaw toward the release of the last such throw, for as long as he stays alert to it: while he stands, walks or
-   *  flinches, never in an attack or its opening. */
-  private farYaw(time: number): number | null {
+  /** The yaw toward the release of the last such throw, for as long as he stays alert to it and has no player to aim at
+   *  (`target`): while he stands, walks or flinches, never in an attack or its opening. */
+  private farYaw(ctx: SimContext): number | null {
     const t = this.farThrow;
-    if (!t || time - t.time >= LOSE_AFTER) return null;
+    if (!t || ctx.time - t.time >= LOSE_AFTER || this.target(ctx)) return null;
     return this.action === 'none' || this.action === 'hurt' || this.action === 'stagger' || this.action === 'standUp' ? yawToward(this.pos, t.from) : null;
   }
   private die(silent: boolean, hit: HitInfo | null): void {
@@ -647,7 +648,7 @@ export class BerserkerActor implements EnemyActor {
     else if (this.aware === 'suspicious') this.investigate(ctx);
     else if (this.aware === 'searching') this.search(ctx);
     else this.combat(ctx);
-    this.wantYaw = this.farYaw(ctx.time) ?? this.wantYaw; // (whatever the above looked at; his legs go on as they were)
+    this.wantYaw = this.farYaw(ctx) ?? this.wantYaw; // (whatever the above looked at; his legs go on as they were)
     if (this.action !== 'rush' && this.action !== 'leap' && this.action !== 'hop') this.integrate(ctx);
     if (!this.dead && (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2)) {
       this.health.damage(this.health.hp);
@@ -1500,7 +1501,7 @@ export class BerserkerActor implements EnemyActor {
       this.vel.x = this.vel.z = 0;
       this.pushing = false;
     }
-    if (!this.dead && !this.seated && !this.locked && (this.action === 'none' || stepping || this.farYaw(ctx.time) !== null)) {
+    if (!this.dead && !this.seated && !this.locked && (this.action === 'none' || stepping || this.farYaw(ctx) !== null)) {
       const rate = !stepping ? B.turnRate : this.attack === 'rush' ? B.rush.turnRate : this.attack === 'chop' ? AI.chopTurn : AI.comboTurn;
       this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -rate * dt, rate * dt));
     }
