@@ -3606,12 +3606,14 @@ export class EmpressActor implements BossActor {
     if (!this.dragon) return;
     this.dragon.end(); // (one that ended by itself keeps its own ending)
     const by = this.dragon.endedBy() ?? 'owner';
+    const pos = this.dragon.head();
     this.dragon = null;
     this.stats.dragonEnds[by] = (this.stats.dragonEnds[by] ?? 0) + 1;
     this.dragonEndedAt = ctx.time;
     this.castCd = TUNE.castCooldown;
     this.unland('cast');
     if (this.act === 'dragon') this.setAct('move');
+    ctx.events.emit('huntDragonEnd', { ownerId: this.id, pos, by });
   }
 
   /** While it hunts she only keeps her distance: her band walk and her dashes away; no cast, no cut, no hop. */
@@ -4110,7 +4112,7 @@ export class EmpressActor implements BossActor {
 
   view(): CharacterView {
     // EMP-BEAD (CharacterView.inkBeads / finishable: contract additions pending, typed through a cast until they land)
-    // (huntDragon likewise; the key is there only while one lives)
+    // (huntDragon: the key is there only while one lives)
     const huntDragon: HuntDragonView | null = this.dragon ? this.dragon.view() : null;
     return Object.assign(this.baseView(), { inkBeads: this.inkBeads(), finishable: false }, huntDragon ? { huntDragon } : null);
   }

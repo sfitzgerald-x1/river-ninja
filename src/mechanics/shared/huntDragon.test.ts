@@ -38,11 +38,11 @@ function tick(w: Arena, d: HuntDragon, input: InputState = emptyInput(), place?:
   if (place) Object.assign(w.player.pos, place);
   d.update(w.ctx());
 }
-/** The view of a dragon that must still be there. */
+/** The view of a dragon that must still be there, its line copied (the dragon changes its own in place). */
 function seen(d: HuntDragon): HuntDragonView {
   const v = d.view();
   if (!v) throw new Error(`the dragon is gone (${d.endedBy()})`);
-  return v;
+  return { ...v, line: v.line.map((p) => ({ ...p })) };
 }
 /** From now on he is out of sight: still Phase, or only the blink of a Phase step. */
 function hide(w: Arena, phased: boolean): void {
@@ -122,7 +122,7 @@ describe('rules', () => {
         if (!v) break;
         const f = forwardFromYaw(v.yaw + (Math.floor(k / 40) % 2 ? 2 : -2));
         tick(w, d, emptyInput(), at(v.line[0].x + f.x * r.gap, 0, v.line[0].z + f.z * r.gap));
-        const now: HuntDragonView | null = d.view();
+        const now: HuntDragonView | null = d.alive() ? seen(d) : null; // (a copy: it is compared with the next step's)
         if (now && was && now.phase === 'hunt') {
           turn = Math.max(turn, Math.abs(angleDiff(was.yaw, now.yaw)) / FIXED_DT);
           move = Math.max(move, distXZ(was.line[0], now.line[0]) / FIXED_DT);
@@ -351,6 +351,22 @@ describe('rules', () => {
       row.push(`${name}: ${d.endedBy()}, hits ${fireHits(w)}`);
     }
     console.log(`[dragon] end(): ${row.join(' · ')}`);
+  });
+
+  it('its published line is one array for its whole life, whatever its length', T, () => {
+    const w = arena([], at(0, 0, 30), { player: 'stub', level: FLAT });
+    w.run(0.2);
+    const d = make(at(0, 0, 0), 0);
+    const line = d.view()!.line;
+    let steps = 0, longest = 0;
+    for (; d.alive() && steps < 300; steps++) {
+      expect(d.view()!.line).toBe(line);
+      longest = Math.max(longest, lineLength(line));
+      tick(w, d, emptyInput(), at(0, 0, 30));
+    }
+    console.log(`[dragon] one line for ${steps} steps, at most ${longest.toFixed(2)} m long, its head last at ${d.head().z.toFixed(1)} m`);
+    expect(longest).toBeCloseTo(HUNT_DRAGON.length, 6);
+    expect(d.head()).toEqual(line[0]);
   });
 
   it('one hit only: after it, it is gone', T, () => {

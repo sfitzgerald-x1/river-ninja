@@ -249,6 +249,7 @@ describe('the hunting dragon, her cast', () => {
         });
         console.log(`[her-dragon] 4 ${way.name} in the ${phase}: ends ${JSON.stringify(w.empress.stats.dragonEnds)}, tokens held then ${atOnce}, least after ${least}, hits of hers in the ${way.watch.toFixed(1)} s after ${hits.length - n0}`);
         expect(w.empress.stats.dragonEnds).toEqual({ owner: 1 });
+        expect(w.events('huntDragonEnd').map((e) => [e.p.ownerId, e.p.by]), 'told once').toEqual([[w.empress.id, 'owner']]);
         expect(named).toBe(0);
         expect(hits.length).toBe(n0);
         expect(least).toBe(way.keeps);
@@ -283,6 +284,7 @@ describe('the hunting dragon, her cast', () => {
       expect(hits.length).toBe(n0);
       expect(moved).toBeLessThan(0.1);
       if (what === 'it hits him') expect(w.empress.stats.dragonEnds).toEqual({ hit: 1 });
+      expect(w.events('huntDragonEnd').map((e) => e.p.by), 'told once').toEqual(Object.keys(w.empress.stats.dragonEnds));
     });
 
   it('6: BAR 4: from 30 seeded places on her floor, a run from the first step of its warning is never hit', { timeout: 1_200_000 }, () => {

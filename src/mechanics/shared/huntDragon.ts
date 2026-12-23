@@ -11,7 +11,7 @@
 //   dragon.update(ctx);              // once per step, by its owner
 //   dragon.view()                    // what is drawn: `line` is the very polyline the hit test uses; null once it is gone
 //   if (twoWaysOut(ctx, player.pos, at)) …   // may it be cast here at all?
-import type { Actor, SimContext } from '../../core/contract';
+import type { Actor, CharacterView, GameEvents, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, box3, clamp, distXZ, forwardFromYaw, lerp, wrapAngle, yawOf } from '../../core/math';
 import { deliverHit, makeHit, type MechanicsHitInfo } from './damage';
@@ -49,7 +49,7 @@ export interface HuntDragonNumbers {
 export { HUNT_DRAGON };
 
 /** 'water': the ground under its head lay under water (over a deck or a bridge it flies on). */
-export type HuntDragonEnd = 'hit' | 'berserk' | 'wall' | 'water' | 'time' | 'owner';
+export type HuntDragonEnd = GameEvents['huntDragonEnd']['by'];
 
 export interface HuntDragonSpec {
   ownerId: number;
@@ -63,22 +63,9 @@ export interface HuntDragonSpec {
   numbers?: Partial<HuntDragonNumbers>;
 }
 
-export interface HuntDragonView {
-  phase: 'coil' | 'hunt';
-  /** 0..1 through the coil; 1 while it hunts. */
-  coilT: number;
-  /** Its centre line on the ground, head first, at most `length` long: EXACTLY what the hit test uses. In the coil: just the head. */
-  line: Vec3[];
-  halfWidth: number;
-  hurtHeight: number;
-  yaw: number;
-  /** Seconds of flight left. */
-  lifeLeft: number;
-  /** It flies by the strike's numbers (near him; after losing him in a strike, until it burns out). Never in the coil. */
-  striking: boolean;
-  /** It has lost him (still Phase, or no living player): it flies straight on until it burns out. */
-  lost: boolean;
-}
+/** What it publishes (the contract's CharacterView.huntDragon, with each field's meaning). `line` is the very path the hit test
+ *  uses and one array for its whole life. */
+export type HuntDragonView = NonNullable<CharacterView['huntDragon']>;
 
 /** Tolerance on sim-time comparisons (as fire.ts): ctx.time is itself a sum of steps. */
 const EPS = 1e-9;
@@ -98,7 +85,7 @@ const KNOCKBACK = 2;
 export class HuntDragon {
   readonly numbers: Readonly<HuntDragonNumbers>;
   private readonly spec: HuntDragonSpec;
-  /** The path flown, head first, cut at exactly `length`: the hit test reads it and the view copies it. */
+  /** The path flown, head first, cut at exactly `length`: the hit test reads it and the view shows it (one array, changed in place). */
   private readonly path: Vec3[];
   private yaw: number;
   /** ctx.time of the first update: its one clock. */
@@ -124,6 +111,11 @@ export class HuntDragon {
 
   endedBy(): HuntDragonEnd | null {
     return this.ended;
+  }
+
+  /** Where its head is, or was last (a copy): its owner emits `huntDragonEnd` with it, once, when it is gone. */
+  head(): Vec3 {
+    return { ...this.path[0] };
   }
 
   /** The ONE place that ends it from outside (the owner's death, a phase change, a reset). Safe to repeat. */
@@ -172,7 +164,7 @@ export class HuntDragon {
     return {
       phase: coiling ? 'coil' : 'hunt',
       coilT: coiling ? clamp(age / n.coil, 0, 1) : 1,
-      line: this.path.map((p) => ({ ...p })),
+      line: this.path,
       halfWidth: n.halfWidth,
       hurtHeight: n.hurtHeight,
       yaw: this.yaw,

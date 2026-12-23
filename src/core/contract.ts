@@ -1375,6 +1375,26 @@ export interface CharacterView {
    *  openings). Covers every fire of its: the `fireZone`s it owns and a meteor's burning top. Draw them sunk to embers
    *  while it is above 0.5, flaring up from 0.5 to 0. Absent = not held. */
   fireHeldFor?: number;
+  /** BOSSES. The hunting fire dragon this boss has out; absent when none lives. What is drawn is what burns: it hurts within
+   *  `halfWidth` of `line` (on the ground, head first), up to `hurtHeight` above it, in the 'hunt' phase only. */
+  huntDragon?: {
+    /** 'coil': its warning, on the spot, harmless. 'hunt': it flies and hurts. */
+    phase: 'coil' | 'hunt';
+    /** 0..1 through the coil; 1 while it hunts. */
+    coilT: number;
+    /** Its centre line, head first. In the coil: the head alone. The SAME array for the dragon's whole life, updated in place
+     *  each step and never built anew (it is read every frame): read it, never change it, and copy what you want to keep. */
+    line: Vec3[];
+    halfWidth: number;
+    hurtHeight: number;
+    yaw: number;
+    /** Seconds of flight left. */
+    lifeLeft: number;
+    /** Near him it slows down, turns almost on the spot and strikes: a roll alone will not be enough. */
+    striking: boolean;
+    /** It has lost him (still Phase) and flies straight on until it burns out. */
+    lost: boolean;
+  };
   /** THE PLAYER. Seconds until the next Phase step is allowed (0.5 s after each step); 0 or absent = ready. */
   phaseLock?: number;
   /** THE PLAYER. Air Phase steps left in this airborne period (2 after leaving the ground); present only while airborne. */
@@ -1776,6 +1796,9 @@ export interface GameEvents {
    *  checks and damage application for it on that step, even if it hit no target. Renderers must keep
    *  painting the lit tell through the frame that carries this event, then drop it. Never expire it on a clock. */
   groundTellEnd: { ownerId: number; tellId: number };
+  /** A boss's hunting fire dragon is gone (its last head position). 'water': put out, in steam; 'hit' / 'berserk' / 'wall': it
+   *  burst; 'time': burnt out; 'owner': taken back (her death, a reset). It leaves no fire. Emitted once per dragon. */
+  huntDragonEnd: { ownerId: number; pos: Vec3; by: 'hit' | 'berserk' | 'wall' | 'water' | 'time' | 'owner' };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
    *  `tellId` and `dangerStart` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),

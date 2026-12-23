@@ -49,7 +49,7 @@ function aimedAt(from: Actor, target: Vec3, chest: Vec3, down: Action[] = [], pr
 }
 
 /** The dragon she has out, as her view publishes it (null: none). */
-export const huntDragonOf = (e: EmpressActor): HuntDragonView | null => (e.view() as { huntDragon?: HuntDragonView }).huntDragon ?? null;
+export const huntDragonOf = (e: EmpressActor): HuntDragonView | null => e.view().huntDragon ?? null;
 
 /** m he looks ahead for a clear line: about what he runs before he chooses again (0.5 s) and the 3 m he keeps in hand. A longer
  *  look prefers a long line past the dragon to a shorter one away from it, and he meets its head. */
