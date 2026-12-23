@@ -23,6 +23,7 @@ import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
+import { scarpShade } from './scarpShade';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
@@ -239,7 +240,12 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const face of rim.faces) batch(face,f=>f.escarpment(face,terrain));
       for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
     }
-    for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    const shade=scarpShade(scarps.faces,level.terrain);
+    for(const face of scarps.faces) batch(face,f=>{
+      f.escarpment(face,terrain);
+      const strip=shade.get(face);
+      if(strip) f.litter(strip);
+    });
     if(stand) for(const bed of forestReeds(level,terrain,paths)) batch(bed,f=>f.litter(bed.blades,true),true);
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
       batch(patch,f=>{
