@@ -2293,6 +2293,11 @@ export class WandererActor implements EnemyActor {
     this.vel = { x: 0, y: 0, z: 0 };
     this.setAction(to, len);
   }
+  /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning is over at once, and the turn free. A strike still lands. */
+  callOff(ctx: SimContext): void {
+    if (this.telling()) this.dropAttack();
+    this.settleTurn(ctx);
+  }
   /** An attack cut short (a heavy blow, death, a lost target): everything it holds goes back. */
   private dropAttack(): void {
     if (this.striking()) this.strikeEnd = this.now;
