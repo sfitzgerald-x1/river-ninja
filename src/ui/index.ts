@@ -328,6 +328,8 @@ export class InkHud implements Hud {
     this.off = [
       ...this.cues.attach(bus),
       ...this.card.attach(bus), bus.on('awareness', e => this.keepers.notice(e)),
+      // (once in a save: the lieutenant takes no more shurikens until the sword has cut him)
+      bus.on('deflect', e => { if (e.swordOnly && e.attackerId === this.view?.player?.id && !this.cues.told('swordOnly')) this.keepers.tellSword(); }),
       ...this.hearts.attach(bus),
       ...this.gateCue.attach(bus),
       bus.on('bossEngaged', e => {
@@ -419,7 +421,7 @@ export class InkHud implements Hud {
     else if (stage === 2) this.crack += Math.max(0, dt);
     else this.crack = Infinity;
     this.stage = stage;
-    this.danger.update(dt, hud); if (!hud.paused) this.keepers.update(dt, hud.keepers);
+    this.danger.update(dt, hud); if (!hud.paused) { this.keepers.update(dt, hud.keepers); if (this.keepers.swordRead) this.cues.tell('swordOnly'); }
     this.rewards.update(dt, hud);
     this.hearts.update(dt, hud.run?.uniqueKills);
     if (hud.keepers?.open) this.gateCue.clear(); // (a gate with keepers says so itself, in their own line)
