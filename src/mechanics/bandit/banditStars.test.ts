@@ -12,13 +12,12 @@ import { onStarGuard, STAR_RULE_OFF, underStarRule } from '../shared/starGuard';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, COMBAT, STAR } from '../shared/tuning';
 import { BANDIT_AI, BanditActor } from './bandit';
-import { BanditKing } from './king';
+import { BanditKing, isKing } from './king';
+import { setup as kingWorld } from './kingkit';
 import { LieutenantActor } from './lieutenant';
 import { alertOn, at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 vi.setConfig({ testTimeout: 120_000 });
-// (the ordinary bandits have not taken the rule yet: here they have)
-(BANDIT_AI as { starRule: boolean }).starRule = true;
 afterEach(() => void STAR_RULE_OFF.delete('bandit'));
 
 const DT = FIXED_DT;
@@ -84,6 +83,24 @@ describe('the shared rule\'s optional questions', () => {
       expect(plain.by, `${z} m`).toBe(z === 2 ? 'step' : 'duck');
       expect(plain.swordOnly).toBeUndefined();
       expect(event(true, z)).toEqual({ ...plain, swordOnly: true });
+    }
+  });
+});
+
+describe('a Bandit King\'s men', () => {
+  it('have not taken the rule, so that his fight stays as it was approved; a bandit of no King has', () => {
+    const w = kingWorld([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 0), yaw: 0, groupId: 9 }, spawn(301, at(30, 0, 0), 0)], at(0, 0, 12));
+    for (let i = 0; i < 120; i++) w.step(scriptedInput([], [], [], 0));
+    const men = w.sim.actors.find(isKing)!.henchmenList();
+    expect(men.length, 'his men are there').toBeGreaterThan(0);
+    expect(men.map((m) => underStarRule(m) !== null)).toEqual(men.map(() => false));
+    const other = w.sim.actors.find((a) => a.id === 301 && a instanceof BanditActor)!;
+    expect(underStarRule(other)).not.toBeNull();
+    (BANDIT_AI as { starRuleKingsMen: boolean }).starRuleKingsMen = true;
+    try {
+      expect(men.map((m) => underStarRule(m) !== null), 'the switch is what keeps them out').toEqual(men.map(() => true));
+    } finally {
+      (BANDIT_AI as { starRuleKingsMen: boolean }).starRuleKingsMen = false;
     }
   });
 });
