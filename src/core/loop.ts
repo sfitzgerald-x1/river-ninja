@@ -30,18 +30,22 @@ export class Loop {
       // start() read. A negative step would drain `acc`, freezing the sim until it caught up, and run every fade backwards)
       const frameDt = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
       this.last = now;
-      if (!this.paused) {
-        this.acc += frameDt;
-        let n = 0;
-        while (this.acc >= FIXED_DT && n < 8) {
-          this.hooks.step(FIXED_DT * this.timeScale);
-          this.acc -= FIXED_DT;
-          n++;
+      try {
+        if (!this.paused) {
+          this.acc += frameDt;
+          let n = 0;
+          while (this.acc >= FIXED_DT && n < 8) {
+            this.acc -= FIXED_DT; // (before the step: one that throws is not run again)
+            n++;
+            this.hooks.step(FIXED_DT * this.timeScale);
+          }
+          if (n === 8) this.acc = 0;
         }
-        if (n === 8) this.acc = 0;
+        this.hooks.render(this.paused ? 1 : this.acc / FIXED_DT, frameDt);
+      } finally {
+        // an error is reported, but it costs this frame only, not the game
+        this.raf = requestAnimationFrame(tick);
       }
-      this.hooks.render(this.paused ? 1 : this.acc / FIXED_DT, frameDt);
-      this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
   }
