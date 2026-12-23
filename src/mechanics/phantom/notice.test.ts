@@ -725,11 +725,32 @@ describe('a white ninja who lies in wait looks and listens', () => {
     expect(kills).toBe(20);
   }, T);
 
+  // t. Without atRestPlace it rises on a player who has only just come out of a boss's fight, or rests (the forest's F1, 23.7 m from the
+  //    Hollow Ronin's exit).
+  it('t. he runs by it near a shrine or a boss\'s exit: it notices nobody there; a hit wakes it there, and beyond that ground a run does', () => {
+    const cue = (cp: B, act: (w: B) => void) => {
+      const sp = [white(501, 0, 0, { at: OVERHEAD })], w = rig(sp, authored(sp, { checkpoints: cp ? [cp] : [] }));
+      put(w, -4, -4);
+      act(w);
+      return cues(w);
+    };
+    const run = (w: B) => go(w, 'run', Math.PI / 2, 0.9, () => cues(w) > 0), hit = (w: B) => { const a = w.phantoms[0]; a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx()); w.step(input('stand', 0)); };
+    const at0 = (d: number, extra: B) => ({ id: 'rest', pos: at(0, 0, -4 - d), yaw: 0, name: 'rest', ...extra });
+    const rows = {
+      none: cue(null, run),
+      shrine: [cue(at0(8, { shrine: true }), run), cue(at0(PHANTOM_AI.noticeShrine + 6, { shrine: true }), run), cue(at0(8, { shrine: true }), hit)],
+      exit: [cue(at0(18, { bossExit: 3 }), run), cue(at0(PHANTOM_AI.noticeBossExit + 6, { bossExit: 3 }), run), cue(at0(18, { bossExit: 3 }), hit)],
+      plain: cue(at0(8, {}), run),
+    };
+    console.log(`[notice] t. cues: no such place ${rows.none}, an ordinary checkpoint ${rows.plain}; near / far / near and hit: shrine ${rows.shrine.join(' ')}, a boss's exit ${rows.exit.join(' ')}`);
+    expect(rows).toEqual({ none: 1, shrine: [0, 1, 1], exit: [0, 1, 1], plain: 1 });
+  }, T);
+
   // j. Pins the numbers; it shows nothing about what is done with them.
   it('j. the numbers', () => {
-    const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, noticeRearmMax, noticeNearer } = PHANTOM_AI;
-    const got = [noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain, noticeRearmMax, noticeNearer];
+    const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, noticeRearmMax, noticeNearer, noticeShrine, noticeBossExit } = PHANTOM_AI;
+    const got = [noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain, noticeRearmMax, noticeNearer, noticeShrine, noticeBossExit];
     console.log(`[notice] j. ${got.join(' ')}`);
-    expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4, 4, 0.5]);
+    expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4, 4, 0.5, 15, 25]);
   });
 });
