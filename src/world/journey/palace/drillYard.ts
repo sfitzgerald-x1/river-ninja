@@ -125,7 +125,7 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, lane, 'stone', 'court-wall');
   b.block(D.gd.x1, D.lane.z0, D.lane.spineFrom, D.lane.z1, L, 'stone', 'court-wall');
   b.block(D.lane.spineFrom, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
-  // G-D's GATEHOUSE: a closed tower to 83 over its passage (open; its portcullis is I-2's)
+  // G-D's GATEHOUSE: a closed tower to 84 over its passage, 83 at its thin east jamb (open; its portcullis is I-2's)
   const G = D.gd;
   // (its thick west jamb and the lintel over the passage: too wide for a coping)
   b.block(G.x0, G.z0, G.passage[0], G.z1, LADDER.thickGd, 'stone', 'gatehouse');

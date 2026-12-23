@@ -44,9 +44,9 @@ describe('the drill yard (I-1 (i))', () => {
       console.log(`DRILL YARD seed ${seed}: ${mine.length} palace pieces; highest top in the yard ${highest.toFixed(2)} (${tops.find((s) => s.box.max.y === highest)?.tag}); barriers ${barriers.length}, lowest ${Math.min(...barriers.map((s) => s.box.max.y)).toFixed(2)}`);
       expect(low.map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`)).toEqual([]);
       expect(highest).toBeLessThanOrEqual(LADDER.barrier - LADDER.margin + E);
-      // (B) THE LANE's SOUTH WALL, which shuts G-D's court (the Mechanics Lead, 2026-12-23): 10.7 m over every footing of his before it, whatever he stands on: 7.2 m for
+      // (B) THE LANE's SOUTH WALL, which shuts G-D's court (the Mechanics Lead, 2026-12-23): 10.8 m over every footing of his before it, whatever he stands on: 7.3 m for
       // his best flight, two bounces off a launched enemy in it, and 3.5 to spare. (`standable` leaves out what sheds him; the yard's own barriers are no footing)
-      const RULE = 10.7, D = DRILL_YARD, south = L.solids.filter((s) => barrierTags.has(s.tag ?? '') && s.box.max.z > D.lane.z0 + E && s.box.min.z < D.lane.z1 - E && s.box.min.x >= D.gd.x0 - E && s.box.max.x <= D.eastWall.x0 + E);
+      const RULE = 10.8, D = DRILL_YARD, south = L.solids.filter((s) => barrierTags.has(s.tag ?? '') && s.box.max.z > D.lane.z0 + E && s.box.min.z < D.lane.z1 - E && s.box.min.x >= D.gd.x0 - E && s.box.max.x <= D.eastWall.x0 + E);
       const spans = south.map((s) => ({ x0: s.box.min.x, x1: s.box.max.x, top: barrierTop(L, s) }));
       let bare = 0, lowest = Infinity;
       for (let x = D.gd.x0 + 0.05; x < D.eastWall.x0; x += 0.1) {
@@ -64,6 +64,10 @@ describe('the drill yard (I-1 (i))', () => {
       const west = L.solids.filter((s) => s.tag === 'court-wall' && ((Math.abs(s.box.min.x - D.westWall.x0) < E && Math.abs(s.box.max.x - D.westWall.x1) < E) || (Math.abs(s.box.max.x - D.gd.x0) < E && Math.abs(s.box.min.z - D.lane.z0) < E)));
       expect(west.map((s) => barrierTop(L, s)), 'the west wall and the stretch it meets').toEqual([LADDER.barrierLane, LADDER.barrierLane]);
       expect(LADDER.barrierLane - highest).toBeGreaterThanOrEqual(RULE - E);
+      // (G-D's thick top takes no coping, he could stand on it: 1 m over every wall it meets, so nobody walks onto it from one)
+      const thick = south.filter((s) => s.tag !== 'court-wall' && barrierTop(L, s) === s.box.max.y);
+      expect(thick.map((s) => s.box.max.y), 'the west jamb and the lintel over the passage').toEqual([LADDER.thickGd, LADDER.thickGd]);
+      expect(LADDER.thickGd - Math.max(...west.map((s) => barrierTop(L, s)), ...south.filter((s) => !thick.includes(s) && s.box.max.x <= D.lane.spineFrom + E).map((s) => barrierTop(L, s)))).toBeGreaterThanOrEqual(1 - E);
       // (as it was, 80 high, it did not hold)
       expect(LADDER.barrier - highest).toBeLessThan(RULE);
       // (C) NO PERCH: every walk deck meets a flight (≥ 2.5 m wide, risers ≤ 0.3) whose foot stands on the yard's floor; no point
