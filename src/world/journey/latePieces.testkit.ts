@@ -23,14 +23,14 @@ export type Range = readonly [number, number];
 type Pieces = Pick<Level, 'solids' | 'decor' | 'zones'>;
 export interface LateOwn { solids: Range; decor: Range; zones: Range; /** the copies, in the order they were built */ planted: Pieces; /** the build's own record: its squads and checks (its boxes are the level's) */ structure: LegStructures }
 
-const PLANTED = new WeakMap<LegStructures, Pieces>();
+const PLANTED = new WeakMap<LegStructures, Pieces & { /** the first zone id it was handed */ zone: number }>();
 {
   const real = apply.applyLeg;
   vi.spyOn(apply, 'applyLeg').mockImplementation((level, s, ids) => {
     const before = new Set(level.zones.map((q) => q.id));
     const done = real(level, s, ids);
     const { solids, decor } = s.applied!;
-    PLANTED.set(s, structuredClone({ solids: level.solids.filter((q) => within(q, solids)), decor: level.decor.filter((q) => within(q, decor)), zones: level.zones.filter((q) => !before.has(q.id)) }));
+    PLANTED.set(s, structuredClone({ zone: ids.zone, solids: level.solids.filter((q) => within(q, solids)), decor: level.decor.filter((q) => within(q, decor)), zones: level.zones.filter((q) => !before.has(q.id)) }));
     return done;
   });
 }
@@ -47,7 +47,7 @@ export function lateOwn(on: Level, is: (s: LegStructures) => boolean, zoneTag?: 
     expect(planted[k].map((q) => q.id).sort((p, q) => p - q), `its ${k}: every id it was given`).toEqual(Array.from({ length: b - a }, (_, i) => a + i));
   const z = planted.zones.map((q) => q.id);
   const zones: Range = z.length ? [Math.min(...z), Math.max(...z) + 1] : [0, 0];
-  expect(zones[1] - zones[0], 'its zones: their ids in one run').toBe(own[0].zones.length);
+  expect([...z].sort((p, q) => p - q), 'its zones: every id it was given').toEqual(own[0].zones.map((_, i) => planted.zone + i));
   if (zoneTag !== undefined) expect(on.zones.filter((q) => q.tag === zoneTag).map((q) => q.id).sort((p, q) => p - q), `the zones tagged ${zoneTag}: exactly those planted`).toEqual(z);
   return { solids: own[0].applied!.solids, decor: own[0].applied!.decor, zones, planted, structure: own[0] };
 }
