@@ -377,6 +377,9 @@
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Shogun: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]"
     ],
+    "src/mechanics/sorcerer/schedule.test.ts": [
+      "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
+    ],
     "src/poc/world/kingSeal.movement.test.ts": [
       "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
     ],
