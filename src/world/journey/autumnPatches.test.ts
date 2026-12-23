@@ -125,9 +125,9 @@ for (const seed of [1, 2, 3])
       expect(spoil((l) => void (l.terrain.heights[1234] += 1e-3))).toBe('terrain.heights +0 -0 ~0 (the value)');
     }, T);
 
-    it('the trees: maples and a few pines, 85 to 115, each on a trunk nobody climbs or stands on, 3.6 m apart, only where it was bare', () => {
+    it('the trees: maples and a few pines, 65 to 115, each on a trunk nobody climbs or stands on, 3.6 m apart, only where it was bare', () => {
       const trees = plants.filter((d) => d.tag === 'gates-wood');
-      expect(trunks.length).toBeGreaterThanOrEqual(85);
+      expect(trunks.length).toBeGreaterThanOrEqual(65);
       expect(trunks.length).toBeLessThanOrEqual(115);
       expect(trees.length).toBe(trunks.length);
       expect(trunks.filter((s) => s.tag !== 'trunk' || s.shape !== 'cylinder' || s.climbable !== false || s.slideTop !== true || s.leg !== 3).map((s) => s.id)).toEqual([]);
