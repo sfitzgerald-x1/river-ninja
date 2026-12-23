@@ -3,7 +3,10 @@ import type { Solid } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 
 const buildings = new Set(['stable-long', 'stable-barn', 'stable-shed']);
-const props = new Set(['stable-crates', 'stable-cart', 'stable-trough', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-lookout']);
+const props = new Set([
+  'stable-crates', 'stable-cart', 'stable-trough', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-lookout',
+  'stable-bamboo', 'stable-lantern-house',
+]);
 
 /** Groups are local to a leg; ordinary hamlets use the same roof and porch tags. */
 export function stablePieces(walls: readonly Solid[]) {
@@ -274,11 +277,93 @@ class Timber {
     this.panel(tack, front + 0.03, y + 1.07, z + 1.65, 1.74, 1.7, true);
   }
 
+  // Solid under the drifts, even with the atlas missing. A shallow hip on
+  // stone, two rounded humps over the cane: neither offers a level tread.
+  private snowCap(x: number, top: number, z: number, w: number, d: number, hip: boolean) {
+    const cap = new T.BoxGeometry(w, .38, d, 6, 1, 6);
+    const p = cap.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = Math.abs(2 * p.getX(i) / w), v = Math.abs(2 * p.getZ(i) / d);
+      const fall = hip ? .26 * Math.max(u, 1.7 * v - .7) : .14 * (u * u + v * v);
+      p.setY(i, p.getY(i) > 0 ? -fall : -.38);
+    }
+    cap.computeVertexNormals();
+    this.stamp(cap, frost, x, top, z, 1, 1, 1);
+    cap.dispose();
+  }
+
+  private bamboo(b: Box3) {
+    const { x, z, w, d, h } = mid(b), top = b.max.y;
+    const cane = new T.CylinderGeometry(1, 1, 1, 8), joint = new T.CylinderGeometry(1, 1, 1, 8, 1, true);
+    const greens = ['#67783f', '#99a25d', '#556836', '#8b954c', '#acaa5c'];
+    // Show only the outside row. The deep green centre closes the spaces
+    // between stalks and the two sheaves all the way down to the snow.
+    this.box('#354527', x, b.min.y + (h - .33) / 2, z, w - .13, h - .33, d - .13);
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 7; j++) {
+      if (i && i < 11 && j && j < 6) continue;
+      const u = b.min.x + (i + .5) * w / 12, v = b.min.z + (j + .5) * d / 7;
+      const cut = top - .08 - ((i * 7 + j * 3) % 5) * .034;
+      this.stamp(cane, greens[(i * 3 + j) % 5], u, (cut + b.min.y) / 2, v, .094, cut - b.min.y, .094);
+      this.stamp(cane, '#dbbc78', u, cut, v, .096, .021, .096);
+      this.stamp(cane, '#3b3323', u, cut + .012, v, .065, .006, .065);
+      for (let y = cut - .23 - ((i + j * 3) % 4) * .103; y > b.min.y + .35; y -= .69)
+        this.stamp(joint, '#bdba76', u, y, v, .102, .032, .102);
+    }
+    cane.dispose(); joint.dispose();
+    for (const side of [-1, 1]) {
+      const u = x + side * w / 4;
+      this.snowCap(u, top - (side < 0 ? .035 : 0), z, w / 2 - .01, d - .08, false);
+      for (const y of [top - .84, top - 2.36]) {
+        this.box('#492e1b', u, y, z, w / 2 - .006, .191, d - .018);
+        for (const off of [-.06, 0, .06]) this.box(off ? '#bc8750' : '#e0b372', u + side * .002, y + off, z, w / 2 - .004, .045, d - .008);
+        for (const face of [-1, 1])
+          this.box('#80502c', u + side * .18, y - .051, z + face * (d / 2 - .022), .112, .36, .044, 0, 0, side * .26);
+      }
+    }
+  }
+
+  private lanternHouse(b: Box3) {
+    const { x, z, w, d, h } = mid(b), top = b.max.y;
+    const slate = '#41454b', granite = '#83837e';
+    const course = (c: string, drop: number, height: number, inset: number) =>
+      this.box(c, x, top - drop - height / 2, z, w - inset * 2, height, d - inset * 2);
+    // Stagger the joints of the plinth beneath one long bank of amber
+    // lattice windows. No round lamp or free-standing pickup glow here.
+    course(slate, 1.45, h - 1.45, .046);
+    for (let row = 0; row < 3; row++) {
+      const n = row % 2 ? 4 : 3, depth = (d - .06) / n;
+      for (let i = 0; i < n; i++)
+        this.box(['#717574', '#878885', '#656d70'][(row + i) % 3], x, top - 1.67 - row * .375,
+          b.min.z + .03 + (i + .5) * depth, w - .058, .356, depth - .022);
+    }
+    course(granite, 1.36, .17, 0);
+    course(slate, 1.29, .07, .02);
+    course('#f49741', .62, .67, .075);
+    course('#ffda82', .74, .44, .069);
+    for (const side of [-1, 1]) {
+      const u = x + side * (w / 2 - .11), v = z + side * (d / 2 - .11);
+      for (const end of [-1, 1]) this.box(granite, u, top - .955, z + end * (d / 2 - .11), .18, .70, .18);
+      for (let i = -5; i <= 5; i++)
+        this.box(i % 4 ? slate : granite, x + side * (w / 2 - .053), top - .955, z + i * .221, .054, .68, i % 4 ? .04 : .11);
+      for (const i of [-1, 0, 1]) this.box(slate, x + i * .26, top - .955, v + side * .06, .055, .68, .054);
+    }
+    course(slate, .91, .049, .035);
+    course(granite, .50, .12, .049);
+    course(slate, .36, .14, 0);
+    this.snowCap(x, top, z, w, d, true);
+  }
+
   prop(s: Solid) {
     const { box: b, tag } = s,
       { x, z, w, h, d } = mid(b),
       top = b.max.y;
     switch (tag) {
+      case 'stable-bamboo':
+        this.bamboo(b);
+        break;
+      case 'stable-lantern-house':
+        this.lanternHouse(b);
+        break;
       case 'stable-lookout':
       case 'porch': {
         const n = Math.ceil(d / 0.31);
