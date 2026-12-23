@@ -52,3 +52,15 @@ export function staffLight(v: CharacterView): { glow: number; now: boolean } | n
   if (v.castPhase !== 'charge' || v.hp <= 0 || v.hidden || v.presence === 0 || isTumbling(v)) return null;
   return { glow: Math.min(1, Math.max(0, v.castT ?? 0)), now: v.telegraph === 'fire' };
 }
+
+/** His charge as seen from afar, on the layer over the picture: where in the world, how large (px of a picture 720 high) and its colours. */
+export interface ChargeLight { x: number; y: number; z: number; size: number; full: number; edge: string; glow: string; heart: string }
+/** Its size, px across: a spark as he begins, half again as wide as his staff's crook (0.45 m) when it is full, and at any distance at least so
+ *  large that the full one is plain. Calm, half and full must be told apart at a glance from where he fights, 8 to 13 m off. */
+export const chargeSize = (glow: number, depth: number) => Math.min(54, Math.max(14, 420 / depth)) * (0.18 + 0.82 * glow ** 1.1);
+/** A ball of his light: a breath of its colour round it, its edge and a pale heart that opens as it fills. */
+export function paintCharge(c: CanvasRenderingContext2D, x: number, y: number, size: number, q: { full: number; edge: string; glow: string; heart: string }) {
+  const disc = (r: number) => { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); }, r = size / 2; c.save();
+  c.fillStyle = q.glow; for (let i = 3; i > 0; i--) { c.globalAlpha = 0.14 + 0.12 * q.full; disc(r * (1 + (0.2 + 0.14 * q.full) * i)); }
+  c.globalAlpha = 1; c.fillStyle = q.edge; disc(r); c.fillStyle = q.heart; disc(r * (0.36 + 0.34 * q.full)); c.restore();
+}

@@ -14,8 +14,8 @@ import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
-import { across, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
-import { crookOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, staffLight, TUMBLE } from './sorcerer';
+import { across, type FarSign, flashes, paintSign, signHeight, swell } from './farSign';
+import { crookOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
@@ -1129,14 +1129,17 @@ export class InkVfx implements VfxSystem {
   private aloft = new Set<number>();
   /** One sorcerer: the fire over his palm, what holds him up, his cast broken by a shuriken, and his fall. */
   /** This frame's signs of attackers far off (farSign.ts), painted by `drawScreen`. */
-  private farSigns: FarSign[] = [];
+  /** `gap`: how far beside its place it stands (a part of the picture's height). */
+  private farSigns: (FarSign & { gap?: number })[] = [];
+  private charges: ChargeLight[] = [];
   /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
    *  no spell; and a staff that reaches into a wall beside him hides nothing.) */
   private inSight(at: T.Vector3, v: CharacterView) {
     const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
     const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
     to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
-    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; return physics.lineOfSight(from, to);
+    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = at.x; to.y = at.y; to.z = at.z; return physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
   }
   /** The light in his staff's crook: a violet glow that fills as he charges; as the spell is about to come, a pale star flashes in it. Near by it
    *  stays small, for he casts at a player at his feet too, and neither may be hidden; at a distance the star keeps its size on the screen (up
@@ -1144,18 +1147,21 @@ export class InkVfx implements VfxSystem {
   private crookLight(v: CharacterView, crook: Readonly<Vec3>, f: Flame, time: number) {
     const light = staffLight(v); if (!light) return;
     const { glow, now } = light, at = this.p.set(crook.x, crook.y, crook.z), d = this.depth(at); if (d < 0.4) return;
-    const zoom = this.camera!.projectionMatrix.elements[5], near = Math.min(1, across(0.3, d, zoom)), beat = now ? 1 + 0.16 * Math.sin(time * 26) : 1 + 0.06 * Math.sin(time * 7), core = near * (0.07 + 0.13 * glow) * beat;
-    this.billboard(at, Stamp.Mist, near * (0.3 + 0.6 * glow), near * (0.3 + 0.6 * glow), 0, f.edge, 0.35 + 0.35 * glow);
+    const zoom = this.camera!.projectionMatrix.elements[5], near = Math.min(1, across(0.3, d, zoom)), afar = Math.min(3.2, Math.max(1, d / 9)), beat = now ? 1 + 0.16 * Math.sin(time * 26) : 1 + 0.06 * Math.sin(time * 7), core = near * afar * (0.045 + 0.16 * glow ** 1.15) * beat; // (from 9 m on it grows with the distance, so that from 15 m too he sees how far the charge is: a spark at first, unmistakable when full)
+    const mist = near * afar * (0.22 + 0.68 * glow ** 1.4); this.billboard(at, Stamp.Mist, mist, mist, 0, f.edge, 0.35 + 0.35 * glow);
     // Wisps drawn in from round the crook: it is being filled.
     for (let i = 0; i < 4; i++) {
-      const u = (time * (0.9 + 0.5 * glow) + i / 4) % 1, a = i * 1.7 + time * 2.2 + 2.6 * u, r = near * 0.42 * (1 - u), size = near * 0.12 * Math.sin(Math.PI * u) * (0.6 + 0.6 * glow);
+      const u = (time * (0.9 + 0.5 * glow) + i / 4) % 1, a = i * 1.7 + time * 2.2 + 2.6 * u, r = near * afar * 0.42 * (1 - u), size = near * afar * 0.12 * Math.sin(Math.PI * u) * (0.6 + 0.6 * glow);
       this.v.copy(at).addScaledVector(this.horizontal, r * Math.cos(a)); this.v.y += r * Math.sin(a); this.billboard(this.v, Stamp.Rise, size, size * 1.6, a, f.spark, 0.9);
     }
     this.billboard(at, Stamp.Bead, core * 1.7, core * 1.7, 0, f.edge, 1); this.billboard(at, Stamp.Bead, core, core, 0, f.heart, 1);
+    // From afar the ink line that the finished picture gets round the crook hides it: there it burns on the layer over the picture too (paintCharge).
+    const over = Math.min(1, Math.max(0, (d - 4) / 3)); if (over > 0 && this.inSight(at, v)) this.charges.push({ x: crook.x, y: crook.y, z: crook.z, size: over * chargeSize(glow, d) * beat, full: glow, edge: `#${f.edge.getHexString()}`, glow: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}` });
     if (!now) return;
-    const k = farness(d), star = (1 - k) * near * (0.42 + 0.2 * glow) * beat;
+    const star = (1 - over) * near * (0.42 + 0.2 * glow) * beat;
     if (star > 0) { this.billboard(at, Stamp.Star, star * 1.22, star * 1.22, 0, ink, 0.85); this.billboard(at, Stamp.Star, star, star, 0, f.edge, 1); this.billboard(at, Stamp.Star, star * 0.62, star * 0.62, 0, f.heart, 1); }
-    if (k > 0 && this.inSight(at, v)) this.farSigns.push({ x: crook.x, y: crook.y, z: crook.z, share: k * swell(glow) * (1 + 0.08 * Math.sin(time * 26)), color: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}`, flash: k * flashes(glow) });
+    // The spell is coming: the glint stands beside the ball, wherever that burns (its `gap`: past the ball's edge), and tells the last part of his charge from the rest of it.
+    if (over > 0 && this.inSight(at, v)) this.farSigns.push({ x: crook.x, y: crook.y, z: crook.z, gap: 0.42 * chargeSize(glow, d) / 720, share: over * swell(glow) * (1 + 0.08 * Math.sin(time * 26)), color: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}`, flash: over * flashes(glow) });
   }
   private drawSorcerer(v: CharacterView, time: number) {
     if (!v.grounded) this.aloft.add(v.id); else if (this.aloft.delete(v.id) && v.presence !== 0) {
@@ -2735,7 +2741,7 @@ export class InkVfx implements VfxSystem {
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
-    this.encounters!.begin(time); this.farSigns.length = 0;
+    this.encounters!.begin(time); this.farSigns.length = this.charges.length = 0;
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
@@ -2959,7 +2965,8 @@ export class InkVfx implements VfxSystem {
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
-    for (const q of this.farSigns) { const p = project(q); if (p.visible) paintSign(c, p.x, p.y, q.share * signHeight(w, h), q.color, q.heart, q.flash); }
+    for (const q of this.charges) { const p = project(q); if (p.visible) paintCharge(c, p.x, p.y, q.size * signHeight(w, h) / 720, q); }
+    for (const q of this.farSigns) { const p = project(q); if (p.visible) { const tall = signHeight(w, h), off = (q.gap ?? 0) * tall; paintSign(c, p.x + 0.55 * off, p.y - 0.83 * off, q.share * tall, q.color, q.heart, q.flash); } }
     // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
     this.cutMarks.drawScreen(c, this.previousTime ?? 0, project, this.chipSeen);
     if (this.camera) {

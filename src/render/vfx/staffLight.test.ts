@@ -25,7 +25,9 @@ function rig(aspect = 16 / 9, sees?: (to: { y: number }) => boolean) {
     share = Math.max(share, (vfx as unknown as { farSigns: { share: number }[] }).farSigns[0]?.share ?? 0); // (far off it goes to the layer over the picture)
     return { star: size(Stamp.Star), core: size(Stamp.Bead), glow: size(Stamp.Mist), share, low, decals: (scene.getObjectByName('Ink decals') as T.InstancedMesh).count };
   };
-  return { see };
+  /** His charge on the layer over the picture: px across, of a picture 720 high (0: none). */
+  const over = (v: CharacterView) => { see(v); return (vfx as unknown as { charges: { size: number }[] }).charges[0]?.size ?? 0; };
+  return { see, over };
 }
 /** How large a flat picture is, m: its width or height, whichever is more (its third axis is 1 whatever its size). */
 const across = (m: T.Matrix4) => { const e = m.elements; return Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6])); };
@@ -36,11 +38,20 @@ describe('the light in the sorcerer\'s staff', () => {
   it('fills with his charge, stands still with it and falls back with it; no star until the spell is about to come', () => {
     const { see } = rig(), at = (castT: number) => ({ core: mean(() => see(him(-6, { castT })).core), glow: see(him(-6, { castT })).glow }); let was = at(0);
     for (const t of [0.25, 0.5, 0.75, 1]) { const now = at(t); expect(now.core).toBeGreaterThan(was.core); expect(now.glow).toBeGreaterThan(was.glow); was = now; } expect(at(0.5).core).toBeLessThan(was.core); expect(at(0.5).core).toBeCloseTo(at(0.5).core, 1);
-    expect(see(him(-6, { castT: 1 })).star).toBe(0); expect(see(him(-6, { castT: 0.7, telegraph: 'fire' })).star).toBeGreaterThan(0.3);
+    for (const z of [3, -2, -6]) { const far = z < 2; expect(see(him(z, { castT: 1 })).star).toBe(0); expect(see(him(z, { castT: 1 })).share).toBe(0); const now = see(him(z, { castT: 0.72, telegraph: 'fire' })); if (far) expect(now.share, 'the glint beside the ball').toBeGreaterThan(0.9 * OPEN); else expect(now.star, 'close by, the star in the crook').toBeGreaterThan(0.15); }
+  });
+  it('from 15 to 40 m too the light itself tells how far the charge is: a spark at first, four times as large when full; close by no larger than before', () => {
+    const { see } = rig(), px = (d: number, castT: number) => { const m = mean(() => see(him(6 - d, { castT })).core); return 720 * m / 1.7 / (2 * d * Math.tan(Math.PI / 6)); }; // (its bright core in px of a picture 720 high)
+    for (const d of [15, 20, 28]) { expect(px(d, 1), `${d} m, full`).toBeGreaterThan(12); expect(px(d, 0), `${d} m, empty`).toBeLessThan(0.3 * px(d, 1)); let was = 0; for (const t of [0, 0.2, 0.4, 0.6, 0.8, 1]) { const now = px(d, t); expect(now).toBeGreaterThan(was); was = now; } }
+    expect(px(40, 1)).toBeGreaterThan(8); expect(mean(() => see(him(-2, { castT: 1 })).core) / 1.7).toBeLessThan(0.24);
+  });
+  it('from afar it burns on the layer over the picture too, where no ink line hides it: from 8 to 60 m calm, half and full differ at a glance there, full it is half again as wide as his crook, and close by there is none', () => {
+    const { over } = rig(); for (const d of [8, 11, 13, 25, 40, 60]) { const at = (castT: number) => mean(() => over(him(6 - d, { castT }))); expect(at(1), `${d} m, full`).toBeGreaterThan(Math.max(13, 1.4 * 0.45 * 720 / (2 * d * Math.tan(Math.PI / 6)))); /* (his crook: 0.45 m) */ expect(at(0.15)).toBeLessThan(0.55 * at(0.5)); expect(at(0.5)).toBeLessThan(0.62 * at(1)); expect(at(0)).toBeGreaterThan(2); let was = 0; for (const t of [0, 0.25, 0.5, 0.75, 1]) { const now = at(t); expect(now).toBeGreaterThan(was + 0.6); was = now; } }
+    for (const d of [2, 3.9]) expect(over(him(6 - d, { castT: 1 })), `${d} m`).toBe(0); expect(over(him(-20, { castT: 1, castPhase: 'release' }))).toBe(0); expect(rig(16 / 9, () => false).over(him(-20, { castT: 1 })), 'behind a wall').toBe(0);
   });
   it('is out as soon as he no longer charges: released, struck out of it, dead, hidden, or without his staff', () => {
     for (const o of [{ castPhase: 'release' }, { castPhase: undefined }, { hp: 0 }, { hidden: true }, { presence: 0 }, { anim: 'stagger', grounded: false }]) expect(staffLight(him(-6, { telegraph: 'fire', ...o })), JSON.stringify(o)).toBeNull();
-    const { see } = rig(); expect(see(him(-6, { telegraph: 'fire' })).star).toBeGreaterThan(0); expect(see(him(-6, { telegraph: 'fire', castPhase: 'release' })).star).toBe(0); expect(see(him(-6, { telegraph: 'fire' }), false).core).toBe(0);
+    const { see } = rig(); expect(see(him(-6, { telegraph: 'fire' })).share).toBeGreaterThan(0); expect(see(him(-6, { telegraph: 'fire', castPhase: 'release' })).share).toBe(0); expect(see(him(-6, { telegraph: 'fire' }), false).core).toBe(0);
   });
   it('from its first frame on the star keeps its size on the screen from 24 to 60 m, on a wide screen and an upright phone', () => {
     for (const aspect of [16 / 9, 390 / 844]) { const { see } = rig(aspect); for (const d of [24, 30, 45, 60]) for (const castT of [0, 0.6, 1]) for (let i = 0; i < 20; i++) expect(see(him(6 - d, { castT, telegraph: 'fire' })).share, `${d} m, ${castT}`).toBeGreaterThan(0.83 * OPEN); }
@@ -50,7 +61,7 @@ describe('the light in the sorcerer\'s staff', () => {
     expect(rig(16 / 9, to => to.y < 4.5).see(v).share).toBeGreaterThan(OPEN); // (his staff reaches into the wall beside him)
   });
   it('close by it stays small: never over him or the player, however near he hangs', () => {
-    const { see } = rig(); for (const d of [2, 4, 8, 12]) for (let i = 0; i < 20; i++) { const v = see(him(6 - d, { castT: 1, telegraph: 'fire' })); expect(v.star, `${d} m`).toBeLessThan(0.95); expect(v.share, `${d} m`).toBeLessThan(0.3); expect(v.core).toBeLessThan(0.42); }
+    const { see } = rig(); for (const d of [2, 4, 8, 12]) for (let i = 0; i < 20; i++) { const v = see(him(6 - d, { castT: 1, telegraph: 'fire' })); expect(v.star, `${d} m`).toBeLessThan(0.95); expect(v.share, `${d} m`).toBeLessThan(0.3); expect(v.core).toBeLessThan(0.42 * Math.max(1, d / 9)); /* (never larger on the screen than at 9 m) */ }
   });
   it('lays nothing on the ground', () => { const { see } = rig(); for (const o of [{}, { telegraph: 'fire' }]) for (let i = 0; i < 30; i++) { const v = see(him(-6, { castT: 1, ...o })); expect(v.decals).toBe(0); expect(v.low).toBeGreaterThan(2); } });
   it('is his violet', () => { expect(F.edge.b).toBeGreaterThan(F.edge.r); expect(F.edge.r).toBeGreaterThan(F.edge.g); });
