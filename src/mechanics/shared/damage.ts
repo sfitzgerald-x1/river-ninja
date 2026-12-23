@@ -7,6 +7,7 @@
 //                    hit-stop (`timeScale`) and `shake` for that hit kind (tuning.ts FEEL).
 //   victim side    — receiveHit() applies damage / knockback to itself and emits only victim-owned events:
 //                    player: `playerDamaged`, `playerDied`, `perfectDodge`;  boss: `bossDefeated`.
+import { hitCrossesEdge, turnsStandingBy } from './battle';
 import type { Actor, HitInfo, HitKind, HitResult, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, clamp, norm3 } from '../../core/math';
@@ -46,6 +47,9 @@ export interface MechanicsHitInfo extends HitInfo {
    * latched reset — test `isThrownHit`, never `kind === 'shuriken'` alone.
    */
   thrown?: boolean;
+  /** Where the thing was thrown from (the player's shuriken: its start). Who is hit by a player he does not see learns the place
+   *  from it. Absent: receivers take the attacker's place at the hit. */
+  thrownFrom?: Vec3;
   /** The CHARGE LEVEL of the player's Fire bolt that made this hit (direct or splash): 1 a tap, 2 / 3 held
    *  (ABILITY.fire.levels). Absent = 1. Damage, poise and knockback already arrive as values on the hit; receivers read
    *  the level only through `castBreakOf`. */
@@ -230,6 +234,18 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Act
  * Returns the (possibly extended) result so the attacker can react (pogo, combo, perfect-dodge whiff).
  */
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
+  if (hitCrossesEdge(ctx, target, hit.attackerId, hit.thrownFrom)) {
+    // (it sparks as on a guard; he never learns of it. NOT `deflected` for the player: no recoil, a swing at empty air)
+    const d = norm3(hit.knockback);
+    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind });
+    return { ...NO_HIT };
+  }
+  if (turnsStandingBy(ctx, target, hit.attackerId)) {
+    // (one who stands by, Battle.standBy: a real parry, so the player's swing does recoil. It wakes him: enemies/battle.ts)
+    const d = norm3(hit.knockback);
+    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind });
+    return { ...NO_HIT, deflected: true };
+  }
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.withheld) return res; // a conditional hit that would have landed: nothing applied, nothing emitted
   if (res.applied) {

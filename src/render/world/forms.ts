@@ -5,6 +5,7 @@ import { WalkingPaths } from './paths';
 import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
+import { crestRock } from './crestRock';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
@@ -707,6 +708,10 @@ export class Forms extends TollKit {
         this.add(g,cut,0,0,0,1,1,1);g.dispose();
       } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
+      if(s.tag==='ledge-cap' && s.slideTop) {
+        const g=crestRock(w,h,d,s.id);
+        this.add(g,scarp,0,0,0,1,1,1);g.dispose();return;
+      }
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
@@ -746,6 +751,9 @@ export class Forms extends TollKit {
       for (let j = .5; j < h - cap; j += .65) {
         this.box('#505a65', 0, j, 0, width + .03, .036, depth + .04);
         for (let i = -width / 2 + r.range(.35, 1.4); i < width / 2; i += r.range(1.2, 2.3)) {
+          // A vertical mortar joint spans the full depth. Omit the last one if
+          // its 17 mm half-width would land on the end face (also after yaw).
+          if ((s.tag === 'lintel' || s.tag === 'granary') && i + .017 > width / 2 - .01) continue;
           const seam = Math.min(.62, j - .022);
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }

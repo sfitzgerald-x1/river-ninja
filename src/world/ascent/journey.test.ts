@@ -3,6 +3,7 @@
 // CLOSED court, the court walled with its gate shut, the level marked a preview, the checkpoints in route order; and the
 // REAL player driven from the start to A2's shut gate (my route to the pond crossing's end, the journey coder's leg 2
 // route with its long jump over the cliff road's gap).
+import { PALACE_SHRINES } from '../journey/palace/shrines';
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -10,8 +11,10 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { longJump } from '../../mechanics/player/jumpkit';
+import { roninPostProblems } from '../../mechanics/wanderer/placement';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { journeyProblems } from '../journey/validate';
+import { duplicateIds } from '../validate';
 import { buildJourney, JOURNEY_CUT, JOURNEY_NAME, JOURNEY_PARTS } from './journey';
 import { ASCENT_ROUTE } from './route';
 import { ascentOrder, fortProblems, teachingHeavyProblems } from './validate';
@@ -44,6 +47,9 @@ describe('the thin journey (preview)', () => {
       const f4 = l.forts.find((f) => f.id === 4)!;
       expect(fortProblems(l, phys)).toEqual([]);
       expect(teachingHeavyProblems(l, phys)).toEqual([]);
+      // (the ronin's posts: asked here too, the finished journey never goes through the whole of `validateLevel`)
+      expect(roninPostProblems(l, phys)).toEqual([]);
+      expect(duplicateIds(l)).toEqual([]); // (the barred gates' numbers too: a saved run knows its open gates by them)
       // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's exit): nothing past one without passing it
       const o = ascentOrder(l);
       expect(o.problems).toEqual([]);
@@ -58,11 +64,18 @@ describe('the thin journey (preview)', () => {
       expect(f4.gate).toBeTruthy();
       expect(f4.seal ?? []).toEqual([]);
       expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
-      // the checkpoints in route order: ids 1 … n, mine first (south of the cut)
-      expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
+      // the checkpoints in route order: ids 1 … n, mine first (south of the cut); the palace's four shrines stand in route order
+      // with fresh ids past the last (saves store shrine ids); the three exits (`Checkpoint.bossExit`) stand among them with fixed
+      // ids of their own: journey/bossExits.ts
+      const fresh = new Set(PALACE_SHRINES.map((s) => s.name));
+      const walked = l.checkpoints.filter((c) => c.bossExit === undefined);
+      const old = walked.filter((c) => !fresh.has(c.name ?? ''));
+      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => i + 1));
+      expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 1 + i));
+      expect(l.checkpoints.filter((c) => c.bossExit !== undefined).map((c) => [c.id, c.bossExit])).toEqual([[91, 1], [92, 2], [93, 3]]);
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
-      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']);
+      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', ...PALACE_SHRINES.map((s) => s.name), 'Temple walk shrine']);
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 

@@ -4,9 +4,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
 import { inSun, SHADOW_LAYER, type Stem } from './stems';
-import type { Backdrop } from '../../core/contract';
+import type { Backdrop, Solid } from '../../core/contract';
+import { fitTree, hardwood, WallGrid } from './treeFit';
 import { frost } from './snow';
 import { sprig } from './sprig';
+import { sakura, sakuraFork } from './sakura';
 import { Range, forestReach, surveyView } from './range';
 import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
@@ -24,8 +26,17 @@ export interface Sapling {
 
 export function cultivar(kind: Sapling['kind'], seed: number, height: number, tag?: string) {
   const h = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0;
-  if (kind === 'blossom') return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
-  if (kind === 'maple' || kind === 'summer') return `${kind==='summer'?'Summer':'Maple'}_${1 + ((h >>> 7) % 6)}`;
+  if (kind === 'blossom') {
+    // The multiplier is divisible by three. Skip low bits so a row of
+    // sequential planting seeds won't all grow the same fork.
+    if (tag==='sakura-trail' || tag==='sakura-wall') return `${tag}_${1+((h >>> 6)%3)}`;
+    return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
+  }
+  if (kind === 'summer') {
+    if (tag?.split(' ').includes('summer-wood')) return `SummerWood_${1 + ((h >>> 7) % 2)}`;
+    return `Summer_${1 + ((h >>> 7) % 6)}`;
+  }
+  if (kind === 'maple') return `Maple_${1 + ((h >>> 7) % 6)}`;
   // The gate banks are a stand of two pines, not the valley's entire kit.
   // Reuse those near/mid draws, retaining the recorded height, turn and bark.
   if (tag === 'gates-wood') return `Pine_${2 + (h & 1)}`;
@@ -36,6 +47,36 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
 }
 
 type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
+interface ForestKit {
+  variants:Map<string,Part[]>;
+  mazeCrown?(key:string):void;
+  dispose():void;
+}
+
+// The normal sight opening clears a ray, leaving petals at the corners
+// of the screen. Inside a low crown, retire the entire fork as one unit.
+// Use the existing coverage band; the light's proxy stays untouched.
+function cherryInk(source:T.MeshLambertMaterial,fade:FoliageFade) {
+  const ink=createInkMaterial({color:source.color,side:T.DoubleSide,scale:9,strength:1.24,
+    nature:source.alphaTest?'bloom':'bark'});
+  ink.map=source.map; ink.alphaTest=source.alphaTest; ink.shadowSide=T.DoubleSide;
+  ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth,INK_SAKURA:1};
+  fade.bindTree(ink);
+  const compile=ink.onBeforeCompile;
+  ink.onBeforeCompile=(shader,renderer)=>{
+    compile.call(ink,shader,renderer);
+    shader.vertexShader='uniform vec4 groveChest;\n'+shader.vertexShader.replace('#include <project_vertex>',`$&
+      #ifdef USE_INSTANCING
+        if(groveChest.w>0.) {
+          vec3 fork=instanceMatrix[3].xyz+${sakuraFork}*instanceMatrix[1].xyz;
+          float span=length(instanceMatrix[0].xyz);
+          vGroveBand.x*=smoothstep(.26*span,.37*span,distance(cameraPosition,fork));
+        }
+      #endif`);
+  };
+  return ink;
+}
+
 type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; kind:Sapling['kind'] };
 type Batch = { rows: Row[]; near: Tier; mid: Tier; far?: Tier; shadow?: Tier };
 
@@ -89,7 +130,7 @@ class Tier {
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false, fade=new FoliageFade()) {
+export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false, fade=new FoliageFade()):Promise<ForestKit> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
@@ -150,16 +191,23 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
       return { geometry: part.geometry, material };
     }));
   }
-  // Share the two hardwood seasons' reductions too. Keep the original
-  // bark material on conifers and leaders, which have no morph attribute.
-  const grafts=new Map<string,ReturnType<typeof sprig>>();
-  const reductions=new Map<T.BufferGeometry,T.BufferGeometry>();
-  const shadows=new Map<T.BufferGeometry,T.BufferGeometry>();
+  // The old green wood borrows autumn's branches and reduced geometry.
+  // Dense maze grafts use the same bark wash but own their lighter meshes.
   const bark=new Map<T.Material,T.MeshLambertMaterial>();
   for(const [key,parts] of variants) if(/^(CherryBlossom|Maple|Summer)_/.test(key)) {
-    const family=key.replace('Summer','Maple'), cherry=key.startsWith('Cherry');
-    const graft=grafts.get(family)??sprig((cherry?731:267)+Number(key.at(-1)),cherry);
-    grafts.set(family,graft);
+    const cherry=key.startsWith('Cherry');
+    if(key.startsWith('Summer_')) {
+      const autumn=variants.get(key.replace('Summer','Maple'))!;
+      for(let i=0;i<parts.length;i++) {
+        const {material}=parts[i];
+        if(material.alphaTest) {
+          material.defines={...material.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
+          parts[i]={...autumn[i],material};
+        } else parts[i]=autumn[i];
+      }
+      continue;
+    }
+    const graft=sprig((cherry?731:267)+Number(key.at(-1)),cherry);
     for(let i=0;i<parts.length;i++) {
       const {material}=parts[i];
       if(!(material instanceof T.MeshLambertMaterial)) continue;
@@ -175,10 +223,8 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
         ink=bark.get(material)!;
       }
       ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
-      const reduced=reductions.get(geometry)??reduceCrown(geometry,!!material.alphaTest);
-      reductions.set(geometry,reduced);
-      const shadow=shadows.get(geometry)??crownShadow(reduced);
-      shadows.set(geometry,shadow);
+      const reduced=reduceCrown(geometry,!!material.alphaTest);
+      const shadow=crownShadow(reduced);
       parts[i]={geometry,material:ink,reduced,shadow};
     }
   }
@@ -200,12 +246,33 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   for (const material of surfaces.values()) fade.bindTree(material, material.defines?.INK_CROWN_END ? forestReach : fade.horizon);
   for (const material of seasonal) fade.bindTree(material);
   for (const m of surfaces.keys()) m.dispose();
-  return { variants, dispose() {
-    for (const [name, parts] of variants) if (!name.startsWith('Summer_')) {
-      for (const part of parts) part.geometry.dispose();
+  // Only a planted tree requests a maze shape. The two light greens share
+  // the original summer washes, never the old maples' geometry or keys.
+  let cherryInks:T.Material[]|undefined;
+  return { variants, mazeCrown(key:string) {
+    const summer=key.startsWith('SummerWood_'), n=Number(key.at(-1));
+    const inks=summer ? variants.get(`Summer_${n}`)!.map(p=>p.material) :
+      cherryInks??=variants.get('CherryBlossom_1')!.map(({material})=>{
+        const ink=cherryInk(material as T.MeshLambertMaterial,fade);
+        seasonal.add(ink);
+        return ink;
+      });
+    const {leaf,branch}=summer ? sprig(267+n,false,true) : sakura(791+n,key.startsWith('sakura-wall'));
+    variants.set(key,inks.map(material=>{
+      const geometry=material.alphaTest ? leaf : branch;
+      const reduced=reduceCrown(geometry,!!material.alphaTest,{summer,fullCherry:!summer});
+      const shadow=crownShadow(reduced);
+      return {material,geometry,reduced,shadow};
+    }));
+  }, dispose() {
+    for (const [name, parts] of variants) {
+      if (name.startsWith('Summer_')) continue; // borrowed from Maple_
+      for (const part of parts) {
+        part.geometry.dispose();
+        part.reduced?.dispose();
+        part.shadow?.dispose();
+      }
     }
-    for (const g of reductions.values()) g.dispose();
-    for (const g of shadows.values()) g.dispose();
     for (const m of seasonal) m.dispose();
     for (const m of surfaces.values()) m.dispose();
     for (const map of images) {
@@ -215,100 +282,72 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   } };
 }
 
-// Bound the underside of each cultivar once, not millions of transformed
-// vertices per level. Assign whole triangles to their lowest 5% height band.
-function canopyProfile(parts:Part[]) {
-  const bands=new Map<number,{floor:number;radius:number;lever:number}>();
-  for(const {geometry} of parts) {
-    const {position:p,crownTarget:far}=geometry.attributes, index=geometry.index;
-    // Include the expanded outer cards. The linear morph stays inside
-    // the same bounds at every distance between the two poses.
-    const poses=far ? [p,far] : [p];
-    for(let i=0;i<(index?.count??p.count);i+=3) {
-      let floor=Infinity, radius2=0, lever=0;
-      for(const pose of poses) for(let j=i;j<i+3;j++) {
-        const k=index?.getX(j)??j, y=pose.getY(k);
-        floor=Math.min(floor,y);
-        radius2=Math.max(radius2,pose.getX(k)**2+pose.getZ(k)**2);
-        lever=Math.max(lever,Math.abs(y-.405));
-      }
-      const id=Math.floor(floor*20);
-      const band=bands.get(id)??{floor,radius:0,lever:0};
-      band.floor=Math.min(floor,band.floor);
-      band.radius=Math.max(band.radius,Math.sqrt(radius2));
-      band.lever=Math.max(band.lever,lever);
-      bands.set(id,band);
-    }
-  }
-  return [...bands.values()];
-}
-
-// Bilinear terrain reaches its maximum at a corner of a clipped grid cell.
-function uphill(field:Heightfield,x:number,z:number,r:number) {
-  const {originX,originZ,cellSize}=field.data;
-  let high=-Infinity;
-  for(let i=Math.floor((x-r-originX)/cellSize);i<=Math.ceil((x+r-originX)/cellSize);i++) {
-    const u=T.MathUtils.clamp(originX+i*cellSize,x-r,x+r);
-    for(let j=Math.floor((z-r-originZ)/cellSize);j<=Math.ceil((z+r-originZ)/cellSize);j++) {
-      const v=T.MathUtils.clamp(originZ+j*cellSize,z-r,z+r);
-      high=Math.max(high,field.height(u,v));
-    }
-  }
-  return high;
-}
-
 export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
   private tiers:Tier[]=[];
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
-  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3) {
+  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[]) {
     const groups = new Map<string, Row[]>();
-    const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
+    const grid=new WallGrid(walls);
+    // Summer and autumn share the same geometry, not just the same size.
+    const profiles=new Map<string,ReturnType<typeof hardwood>>();
     const leaders:Row[]=[];
-    for (const { kind, matrix, seed, stem, glade, tag } of trees) {
+    for (const tree of trees) {
+      const { kind, matrix, seed, stem, glade, tag }=tree;
+      stem.active=true;
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height, tag);
-      if (!groups.has(key)) groups.set(key, []);
+      if (!groups.has(key)) {
+        groups.set(key, []);
+        if(!kit.variants.has(key) && (key.startsWith('sakura-') || key.startsWith('SummerWood_'))) kit.mazeCrown?.(key);
+      }
+      if(key.startsWith('sakura-')) {
+        // Seat the graft just inside the fluted fork. Limit shear so a
+        // twisted trunk doesn't throw the entire leader out of the row.
+        const scale=matrix.elements[5], rise=(stem.top-matrix.elements[13]-.08)/sakuraFork;
+        const m=matrix.clone().scale(new T.Vector3(10,rise/scale,10));
+        m.elements[4]=stem.elbow.x*.35/sakuraFork; m.elements[6]=stem.elbow.z*.35/sakuraFork;
+        m.elements[12]+=.65*stem.elbow.x; m.elements[14]+=.65*stem.elbow.z;
+        groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
+        continue;
+      }
       if(stem.forked) {
-        // Pivot at the graft ring, preserving the anchor for culling and
-        // reflections. Two unequal low grafts share the leader's draws.
-        const cherry=kind==='blossom', scale=matrix.elements[5];
-        const x=matrix.elements[12]+stem.elbow.x,root=matrix.elements[13],z=matrix.elements[14]+stem.elbow.z;
-        const profile=profiles.get(key)??canopyProfile(kit.variants.get(key)!);
-        profiles.set(key,profile);
-        const top=stem.top;
-        let join=top;
-        for(const side of [0,-1,1]) {
-          const rise=side ? (cherry?4.9:5.3)+.47*side : cherry?8:9.1;
-          const spread=(cherry?10.7:11.8)*(side ? .68 : 1);
-          const lift=(stem.profile===3 ? 2.15 : 2.34)+.16*Math.sin(seed*2.41)+side*.19;
-          const lean=side*(cherry?3.95:3.37);
-          // Keep 2.24 m of clearance. Once the spread is nearly halved,
-          // allow a longer leader rather than squeezing the cutouts into
-          // vertical streaks. Sheer cliffs can still force a smaller tree.
-          const collar=stem.profile ? Math.max(top-root-.10,lift*scale) : lift*scale;
-          let width=1, pivot=collar;
-          if(terrain) for(;;width*=.75) {
-            pivot=collar;
-            for(const band of profile) {
-              const r=width*scale*(spread*band.radius+Math.abs(lean)*band.lever);
-              const high=Math.max(0,uphill(terrain,x,z,r)-root);
-              pivot=Math.max(pivot,high+2.24+(.405-band.floor)*rise*scale);
-            }
-            if(root+pivot<=top+.54 || width<.1 || (width<=.57 && root+pivot<=top+1.65)) break;
-          }
-          const graft=new T.Matrix4().makeRotationY(side*2.17).scale(new T.Vector3(spread*width,rise,spread*width));
-          graft.elements[4]+=lean*width;
-          graft.setPosition(-.405*lean*width,pivot/scale-.405*rise,0);
-          const world=matrix.clone().multiply(graft);
-          world.elements[12]+=stem.elbow.x;world.elements[14]+=stem.elbow.z;
-          if(root+pivot>top) join=Math.max(join,root+pivot+.13);
-          groups.get(key)!.push({matrix:world,anchor:matrix,stem,kind});
+        const shape=key.replace(/^Summer_/, 'Maple_');
+        let profile=profiles.get(shape)??hardwood(kit.variants.get(key)!,kind==='blossom');
+        profiles.set(shape,profile);
+        let pose=fitTree(tree,profile,terrain,grid);
+        if(!pose && !tree.scenery) {
+          profile=profiles.get(shape+'-low')??hardwood(kit.variants.get(key)!,kind==='blossom',true);
+          profiles.set(shape+'-low',profile);
+          pose=fitTree(tree,profile,terrain,grid);
         }
-        if(join>top && kit.variants.has('Leader')) {
+        if(!pose) { stem.active=false; continue; }
+        for(const limb of profile.limbs) {
+          groups.get(key)!.push({matrix:pose.clone().multiply(limb),anchor:matrix,stem,kind});
+        }
+        const top=stem.top, [x,pivot,z]=pose.elements.slice(12,15);
+        if(tree.scenery) {
+          // Only decorative stems may lean from the soil. The detailed
+          // bole includes the elbow; the straight shadow proxy does not.
+          const dx=x-matrix.elements[12],dz=z-matrix.elements[14];
+          for(const model of [stem.transform,stem.silhouette]) {
+            const m=model.elements, detailed=model===stem.transform;
+            m[4]=(dx-(detailed?stem.elbow.x:0))/(1-stem.soil);
+            m[6]=(dz-(detailed?stem.elbow.z:0))/(1-stem.soil);
+            m[12]=matrix.elements[12]-stem.soil*m[4];
+            m[14]=matrix.elements[14]-stem.soil*m[6];
+          }
+          stem.bounds.expandByPoint(new T.Vector3(x,top,z));
+        }
+        if(pivot>top && kit.variants.has('Leader')) {
           const diameter=Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z);
-          const leader=new T.Matrix4().makeScale(diameter,join-top+.08,diameter).setPosition(x,top-.08,z);
+          const leader=new T.Matrix4().makeScale(diameter,pivot-top+.09,diameter).setPosition(x,top-.05,z);
+          if(!tree.scenery) {
+            const px=matrix.elements[12]+stem.elbow.x,pz=matrix.elements[14]+stem.elbow.z;
+            leader.elements[4]=x-px; leader.elements[6]=z-pz;
+            leader.setPosition(px,top-.05,pz);
+          }
           leaders.push({matrix:leader,anchor:matrix,stem,kind});
         }
         continue;
@@ -358,6 +397,7 @@ export class Forest {
     // opaque depth material so warm-up can't inherit an untextured caster's program.
     const barkDepth = new Map<T.Material, T.MeshDepthMaterial>();
     for (const [key, rows] of groups) {
+      if (!rows.length) continue;
       const parts = kit.variants.get(key)!;
       // Grafts use two visible tiers plus a light-only batch instead of
       // sending the whole 63 m caster disc through both full-detail passes.
@@ -367,8 +407,10 @@ export class Forest {
         const mesh = new T.InstancedMesh(shape, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         mesh.name = `${key}-${tier}`;
-        // Alpha-tested foliage only. Trunk, branch and leader geometry stays solid.
-        if(tier==='near'&&material.alphaTest) sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));
+        // The coverage shader opens the whole tree, even without a solid.
+        // Never also put those leaves in Sight's translucent pass.
+        if(tier==='near' && material.alphaTest && !material.defines?.INK_TREE_DOOR)
+          sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));
         mesh.visible = false; mesh.count = 0;
         mesh.receiveShadow = tier==='near' || (separate && tier==='far');
         mesh.castShadow = separate ? tier==='shadow' : tier==='near';

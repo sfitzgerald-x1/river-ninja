@@ -6,11 +6,15 @@
 //
 // - Live: the tell lasts while the attacker's view still shows it (`telegraph`), so an attack a hit cancels clears at
 //   once (even between updates: no mark is ever raised), and a committed one (mechanics keep `telegraph` set) stays to
-//   its blow. Only an attacker with no view at all falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
+//   its blow; a charge's (`rush`) stays through the run, a leaper's through his leap (from his `landing` tell until it settles). So does a strike he has announced on the ground, whatever his pose shows, until that ends or is called off. One who is taken out of the game goes at once; only an attacker who never had a view falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
 // - Bearing: on the ground, relative to the camera's heading, so pitching the camera never turns "behind" into
-//   "above". Behind is the bottom edge, ahead the top, left and right the sides.
+//   "above". Behind is the bottom edge, ahead the top, left and right the sides. One steeply overhead is at the top.
 // - Feints: no mark for an attacker with several exits open (it would single out the real one), like its tell.
-// - Clutter: marks within MERGE_ANGLE merge (a doubled chevron); at most MAX_MARKS show (the most urgent).
+// - None is ever missing: every live warning has a slot of its own (the pool grows; no new one pushes another out) and is
+//   painted. No other sign tells of an attack from outside the picture.
+// - Clutter: warnings within MERGE_ANGLE share one mark (a doubled chevron). MAX_MARKS are painted in full: whatever
+//   strikes soonest (at the same moment, what flies at him before a blade); the rest quietly (one small, still chevron).
+//   Marks keep clear of each other, so none hides another.
 // - Clearance: each mark's PAINTED extent (its halo) keeps clear of the HUD's corners and the boss bar (the ellipse),
 //   of the touch buttons (their live DOM rectangles, re-read twice a second) and of the player's own silhouette;
 //   a mark that would touch one slides along the ellipse to the nearest free spot.
@@ -25,16 +29,20 @@ type Ctx = CanvasRenderingContext2D;
 type Kind = GameEvents['enemyTelegraph']['kind'];
 
 const TELLS = 8;
+/** Marks painted in full; any more are painted quietly, at QUIET of the size. */
 export const MAX_MARKS = 4;
+const QUIET = 0.68, QUIET_ALPHA = 0.7;
 export const MERGE_ANGLE = 0.42;
 const FADE_IN = 0.08;
 /** Fade after the attacker's view drops the tell (the blow, or a cancel), and after a timed tell runs out. */
 export const END_FADE = 0.16;
 export const EXPIRE_FADE = 0.3;
+/** How long past its published landing (s) a leap's mark waits for the landing's own event, which hit-stop can hold back. */
+const AIR_SPARE = 0.5;
 const CHEST = 1.2;
 const RECTS = 24;
 
-interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean }
+interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -59,17 +67,45 @@ const publishes = (a: CharacterView) => a.kind === 'ninja' || a.kind === 'shogun
 /** The ellipse the marks sit on: inside the screen's edge by the mark's own painted reach, clear of the HUD's top
  *  corners (health, dials, timer) and the boss bar at the foot. */
 export function markEllipse(w: number, h: number) {
+  if (w === ellipse.w && h === ellipse.h) return ellipse;
   const r = markReach(markSize(w, h), 2);
   const side = Math.max(14, w * 0.03) + r, top = Math.max(92, h * 0.15) + r * 0.5, bottom = Math.max(70, h * 0.13) + r;
-  return { cx: w / 2, cy: (top + (h - bottom)) / 2, rx: Math.max(30, w / 2 - side), ry: Math.max(30, (h - bottom - top) / 2) };
+  ellipse.w = w; ellipse.h = h; ellipse.cx = w / 2; ellipse.cy = (top + (h - bottom)) / 2; ellipse.rx = Math.max(30, w / 2 - side); ellipse.ry = Math.max(30, (h - bottom - top) / 2);
+  return ellipse;
 }
+/** (one, reused: it only changes with the screen) */
+const ellipse = { w: NaN, h: NaN, cx: 0, cy: 0, rx: 0, ry: 0 };
+
+/** Thrown or shot at him: it flies on alone, so at the same moment its warning comes before a blade's. */
+const flies = (k: Kind) => k === 'throw' || k === 'shoot' || k === 'fire';
+/** What a strike announced on the ground alone is marked as. */
+const STRIKES: Partial<Record<GameEvents['groundTell']['kind'], Kind>> = { cutWedge: 'slash', chain: 'slash', wispStrike: 'rush', rushLane: 'rush' };
+/** The fastest a mark travels along the edge (rad/s): half way round in 0.15 s. Some direction always flips (straight overhead); it slides. */
+const SLIDE = Math.PI / 0.15;
+/** The shortest way round from screen angle `b` to `a` (−π..π), however many turns either has made. */
+const round = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+/** How long until it strikes (s): the rest of the wind-up, or of the leap. */
+const left = (t: Tell) => Math.max(0, t.air > 0 ? t.air - AIR_SPARE : t.duration - t.age);
+/** Whether `a` matters more than `b`: a warning still live before one that fades, then the one that strikes sooner (they all run
+ *  down together, so the order holds while they live), then what flies before a blade, then the older. */
+const before = (a: Tell, b: Tell) => {
+  if (a.ended < 0 !== b.ended < 0) return a.ended < 0;
+  const d = left(a) - left(b); if (Math.abs(d) > 1e-6) return d < 0;
+  return flies(a.kind) !== flies(b.kind) ? flies(a.kind) : a.age > b.age;
+};
+const newTell = (): Tell => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, angle: 0, alpha: 0, at: NaN });
+const newMark = () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0 });
+/** How far past the ellipse a mark at `a` goes: in the lower half out towards the screen's corners, where the eye looks for it; above, the
+ *  corners are the HUD's (his health, the dials, the clock). */
+const outward = (a: number) => { const c = Math.cos(a), s = Math.sin(a); return s > 0 ? (c ** 4 + s ** 4) ** -0.25 : 1; };
 
 const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P.gold : k === 'fire' ? '#e8481c' : P.enemyRed);
 
 export class OffscreenTells {
-  private tells: Tell[] = Array.from({ length: TELLS }, () => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash' as Kind, age: 0, duration: 0, seen: false, ended: -1, checked: false }));
-  /** This frame's marks; read by tests. */
-  readonly marks = Array.from({ length: MAX_MARKS }, () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string }));
+  private tells: Tell[] = Array.from({ length: TELLS }, newTell);
+  private order: Tell[] = [];
+  /** This frame's marks, the most important first (`shown` of them); the first MAX_MARKS are painted in full. Read by tests. */
+  readonly marks = Array.from({ length: MAX_MARKS }, newMark);
   shown = 0;
   /** Rectangles the marks keep clear of (x0, y0, x1, y1): the touch buttons (DOM), then the player's silhouette. */
   private rects = new Float32Array(RECTS * 4);
@@ -84,47 +120,77 @@ export class OffscreenTells {
 
   attach(bus: EventBus<GameEvents>) {
     const drop = (id: number) => { for (const t of this.tells) if (t.live && t.id === id) t.live = false; };
+    const open = (id: number, kind: Kind, pos: { x: number; y: number; z: number }, duration: number) => {
+      let slot = this.tells.find(t => t.live && t.id === id); const fresh = !slot;
+      if (!slot) slot = this.tells.find(t => !t.live);
+      if (!slot) this.tells.push(slot = newTell()); // (one per attacker at most: never pushes a live warning out)
+      slot.live = true; slot.id = id; slot.kind = kind; slot.age = 0; slot.duration = Math.max(0.05, duration);
+      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false;
+      if (fresh) slot.at = NaN;
+      slot.x = pos.x; slot.y = pos.y; slot.z = pos.z;
+      return slot;
+    };
+    const settle = (owner: number, id: number) => { for (const g of this.strikes) if (g.left > 0 && g.owner === owner && g.id === id) g.left = 0; };
+    // (he is down, or his leap was called off)
+    const down = (id: number, landing: number) => { for (const t of this.tells) if (t.live && t.id === id && t.air > 0 && t.landing === landing) { t.air = 0; t.ended = 0; } };
     return [
-      bus.on('enemyTelegraph', e => {
-        let slot = this.tells.find(t => t.live && t.id === e.enemyId);
-        if (!slot) slot = this.tells.find(t => !t.live);
-        if (!slot) { slot = this.tells[0]; for (const t of this.tells) if (t.age > slot.age) slot = t; }
-        slot.live = true; slot.id = e.enemyId; slot.kind = e.kind; slot.age = 0; slot.duration = Math.max(0.05, e.duration);
-        slot.seen = false; slot.ended = -1; slot.checked = false;
-        slot.x = e.pos.x; slot.y = e.pos.y; slot.z = e.pos.z;
+      bus.on('enemyTelegraph', e => { open(e.enemyId, e.kind, e.pos, e.duration); }),
+      // He has leapt (his `telegraph` clears as he takes off): the mark holds from his announced landing until that settles.
+      bus.on('groundTell', e => {
+        if (e.kind !== 'landing') {
+          if (e.kind === 'wispRise') return; // (where a wisp will rise: no strike)
+          let g = this.strikes.find(q => q.left <= 0); if (!g) this.strikes.push(g = { owner: 0, id: 0, left: 0 });
+          g.owner = e.ownerId; g.id = e.tellId ?? -1; g.left = e.duration + (e.tellId === undefined ? 0 : AIR_SPARE);
+          // Announced on the ground alone (her falling dragon): a mark of its own.
+          if (!this.tells.some(t => t.live && t.id === e.ownerId && t.ended < 0)) open(e.ownerId, STRIKES[e.kind] ?? 'fire', e.a, e.dangerStart ?? e.duration);
+          return;
+        }
+        const t = this.tells.find(q => q.live && q.id === e.ownerId) ?? open(e.ownerId, 'slam', e.a, e.dangerStart ?? e.duration);
+        t.air = (e.dangerStart ?? e.duration) + AIR_SPARE; t.landing = e.tellId ?? -1; t.seen = true; t.ended = -1;
       }),
+      bus.on('groundTellLit', e => down(e.ownerId, e.tellId)), bus.on('groundTellEnd', e => { down(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }), bus.on('groundTellCancel', e => { down(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }),
       bus.on('hit', e => { if (e.killed) drop(e.targetId); }),
       bus.on('assassinate', e => drop(e.targetId)),
       bus.on('playerDied', () => this.clear()),
       bus.on('playerRespawn', () => this.clear()),
+      bus.on('playerReturned', () => this.clear()), // (water or a hazard set him back elsewhere, alive: nobody's attack follows him there)
       bus.on('runStart', () => this.clear()),
       bus.on('runEnd', () => this.clear()),
     ];
   }
 
-  clear() { for (const t of this.tells) t.live = false; this.shown = 0; }
+  clear() { for (const t of this.tells) t.live = false; for (const g of this.strikes) g.left = 0; this.shown = 0; }
+  /** Strikes announced on the ground and not over yet, by their owner (`left`: s at most, should no end ever come). */
+  private strikes: { owner: number; id: number; left: number }[] = [];
+  private striking(owner: number) { for (const g of this.strikes) if (g.left > 0 && g.owner === owner) return true; return false; }
 
   /** Advance on sim time with this frame's views (the attacker's live tell state and position). */
   update(simDt: number, views: readonly CharacterView[]) {
+    this.lapse += simDt;
+    for (const g of this.strikes) if (g.left > 0) g.left -= simDt;
     for (const t of this.tells) {
       if (!t.live) continue;
       let a: CharacterView | undefined;
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
       if (a) {
         if (a.hp <= 0) { t.live = false; continue; }
-        t.x = a.pos.x; t.y = a.pos.y; t.z = a.pos.z;
-      }
+        t.x = a.pos.x; t.y = a.pos.y; t.z = a.pos.z; t.viewed = true;
+      } else if (t.viewed) { t.live = false; continue; } // (he was there and is gone from the game: so is his strike)
       if (t.ended >= 0) {
         if ((t.ended += simDt) > (t.seen ? END_FADE : EXPIRE_FADE)) t.live = false;
         continue;
       }
       t.age += simDt;
+      if (t.air > 0) { if ((t.air -= simDt) <= 0) t.ended = simDt; t.checked = true; continue; } // (in the air)
       if (a && publishes(a)) {
         if (a.telegraph) t.seen = true;
+        // His pose no longer shows it, but the strike he announced on the ground is still coming.
+        else if (this.striking(t.id)) { t.seen = t.checked = true; continue; }
         // Cancelled before any frame showed it (a hit between updates): it never gets a mark.
         else if (!t.seen) { t.live = false; continue; }
-        // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`.
-        else t.ended = simDt;
+        // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`. A charge is not over
+        // as it starts: its mark stays for as long as he runs, or thrusts (the Hollow Ronin's dash): no lane on the ground says that he comes.
+        else if (t.kind !== 'rush' || (a.anim !== 'rush' && a.anim !== 'thrust')) t.ended = simDt;
       } else if (t.age >= t.duration) {
         // A view that never publishes its wind-up (or no view): the event's own duration, fading from when it ran out.
         t.ended = t.age - t.duration;
@@ -133,9 +199,10 @@ export class OffscreenTells {
     }
   }
 
-  /** Decide this frame's marks (no drawing). */
-  layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined) {
-    this.shown = 0;
+  private lapse = 0;
+  /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
+  layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {
+    this.shown = 0; this.lapse = 0;
     if (!player || player.hp <= 0) return;
     const v = this.v;
     // Camera heading on the ground (pitch-free): forward, and its right.
@@ -144,36 +211,38 @@ export class OffscreenTells {
     this.fwd.normalize();
     const fx = this.fwd.x, fz = this.fwd.z, rx = -fz, rz = fx;
     const { cx, cy, rx: ex, ry: ey } = markEllipse(w, h);
+    const order = this.order; order.length = 0;
     for (const t of this.tells) {
-      if (!t.live || !t.checked || this.hidden(t.id)) continue;
+      if (!t.live || !t.checked || this.hidden(t.id)) { t.at = NaN; continue; }
       v.set(t.x, t.y + CHEST, t.z).project(camera);
-      if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) continue; // on screen: its own tell shows it
+      if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) { t.at = NaN; continue; } // on screen: its own tell shows it
       const dx = t.x - player.pos.x, dz = t.z - player.pos.z;
       const side = dx * rx + dz * rz, ahead = dx * fx + dz * fz;
-      const angle = side * side + ahead * ahead < 1e-6 ? Math.PI / 2 : Math.atan2(-ahead, side);
+      // One steeply above him is up, one steeply below down: from 45° on his bearing gives way to that, so that overhead, where a step to
+      // the side turns the bearing right round, it stands still.
+      const flat = Math.hypot(side, ahead), rise = t.y - player.pos.y, steep = Math.abs(rise) / Math.max(flat, 1e-6), u = Math.min(1, Math.max(0, (steep - 1) / 1.5)), up = Math.abs(rise) < 1 ? 0 : u * u * (3 - 2 * u);
+      const ax = flat > 1e-6 ? (1 - up) * side / flat : 0, ay = (flat > 1e-6 ? (1 - up) * -ahead / flat : 1 - up) - up * Math.sign(rise), angle = Math.atan2(ay, ax);
       const fadeIn = clamp(t.age / FADE_IN, 0, 1);
       const fadeOut = t.ended < 0 ? 1 : 1 - clamp(t.ended / (t.seen ? END_FADE : EXPIRE_FADE), 0, 1);
-      const alpha = fadeIn * fadeOut, urgency = clamp(t.age / t.duration, 0, 1);
-      if (alpha <= 0) continue;
-      let m = -1;
-      for (let i = 0; i < this.shown; i++) {
-        let d = Math.abs(this.marks[i].angle - angle); if (d > Math.PI) d = 2 * Math.PI - d;
-        if (d < MERGE_ANGLE) { m = i; break; }
+      t.alpha = fadeIn * fadeOut;
+      // A new mark is at once where it belongs; one already there slides.
+      const most = SLIDE * dt; t.angle = t.at = t.at === t.at ? round(t.at + clamp(round(angle, t.at), -most, most), 0) : angle;
+      if (t.alpha <= 0) continue;
+      let i = order.length; order.push(t);
+      for (; i > 0 && before(t, order[i - 1]); i--) order[i] = order[i - 1];
+      order[i] = t;
+    }
+    // The most important first: each takes a mark, or shares the one of a more important warning from nearly the same side.
+    for (const t of order) {
+      const urgency = clamp(t.age / t.duration, 0, 1);
+      let k = this.marks[0], shared = false;
+      for (let i = 0; i < this.shown && !shared; i++) {
+        if (Math.abs(round(this.marks[i].angle, t.angle)) < MERGE_ANGLE) { k = this.marks[i]; shared = true; }
       }
-      if (m >= 0) {
-        const k = this.marks[m];
-        k.count++; k.alpha = Math.max(k.alpha, alpha);
-        if (urgency > k.urgency) { k.urgency = urgency; k.color = colour(t.kind); }
-        continue;
-      }
-      if (this.shown < MAX_MARKS) m = this.shown++;
-      else {
-        m = 0;
-        for (let i = 1; i < MAX_MARKS; i++) if (this.marks[i].urgency < this.marks[m].urgency) m = i;
-        if (this.marks[m].urgency >= urgency) continue;
-      }
-      const k = this.marks[m];
-      k.angle = angle; k.alpha = alpha; k.urgency = urgency; k.count = 1; k.color = colour(t.kind);
+      if (shared) { k.count++; k.alpha = Math.max(k.alpha, t.alpha); k.urgency = Math.max(k.urgency, urgency); continue; }
+      if (this.shown === this.marks.length) this.marks.push(newMark());
+      k = this.marks[this.shown]; k.quiet = this.shown >= MAX_MARKS; this.shown++;
+      k.angle = t.angle; k.alpha = t.alpha; k.urgency = urgency; k.count = 1; k.color = colour(t.kind);
     }
     if (!this.shown) return;
     // What to keep clear of: the touch buttons (re-read twice a second) and the player's silhouette on screen.
@@ -189,28 +258,33 @@ export class OffscreenTells {
     }
     for (let i = 0; i < this.shown; i++) {
       const k = this.marks[i];
-      const reach = markReach(markSize(w, h), k.count);
-      // The nearest free spot along the ellipse (the mark's own bearing first, then either side of it).
-      let best = k.angle;
+      const reach = k.reach = k.quiet ? markReach(markSize(w, h) * QUIET, 1) : markReach(markSize(w, h), k.count);
+      // The nearest free spot along the ellipse (the mark's own bearing first, then either side of it): clear of the buttons and of him,
+      // and of the more important marks — where there is no room for both, only of the former.
+      let best = k.angle, found = false;
       for (let step = 0; step <= 126; step++) {
-        const a = k.angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05;
-        if (!blocked(cx + Math.cos(a) * ex, cy + Math.sin(a) * ey, reach, rects, n)) { best = a; break; }
+        const a = k.angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05, x = cx + Math.cos(a) * ex * outward(a), y = cy + Math.sin(a) * ey * outward(a);
+        if (blocked(x, y, reach, rects, n)) continue;
+        if (!found) { best = a; found = true; }
+        let taken = false;
+        for (let j = 0; j < i && !taken; j++) { const o = this.marks[j]; taken = Math.hypot(o.x - x, o.y - y) < 0.85 * (reach + o.reach); }
+        if (!taken) { best = a; break; }
       }
-      k.x = cx + Math.cos(best) * ex; k.y = cy + Math.sin(best) * ey;
+      k.x = cx + Math.cos(best) * ex * outward(best); k.y = cy + Math.sin(best) * ey * outward(best);
     }
   }
 
   draw(c: Ctx, w: number, h: number, time: number, camera: T.Camera, player: CharacterView | undefined, dt: number) {
     if ((this.domAge += dt) >= 0.5) { this.domAge = 0; this.domRects = this.readButtons(this.rects, RECTS - 1); }
-    this.layout(w, h, camera, player);
+    this.layout(w, h, camera, player, dt);
     if (!this.shown) return;
-    const s = markSize(w, h);
+    const full = markSize(w, h);
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     for (let i = 0; i < this.shown; i++) {
       const k = this.marks[i];
-      const pulse = 0.78 + 0.22 * Math.sin(time * (7 + 11 * k.urgency));
+      const s = k.quiet ? full * QUIET : full, pulse = k.quiet ? QUIET_ALPHA : 0.78 + 0.22 * Math.sin(time * (7 + 11 * k.urgency));
       c.save(); c.translate(k.x, k.y); c.rotate(k.angle);
-      const n = Math.min(k.count, 2), g = 1 + k.urgency * GROW;
+      const n = k.quiet ? 1 : Math.min(k.count, 2), g = k.quiet ? 1 : 1 + k.urgency * GROW;
       for (let j = 0; j < n; j++) {
         // A merged mark's second chevron sits inward of the first.
         const o = -j * s * STEP;
@@ -219,6 +293,7 @@ export class OffscreenTells {
         c.globalAlpha = k.alpha * pulse; c.strokeStyle = P.ink; c.lineWidth = s * 0.5; c.stroke();
         c.strokeStyle = k.color; c.lineWidth = s * 0.24; c.stroke();
       }
+      if (k.quiet) { c.restore(); continue; } // (no drop of ink behind it)
       c.beginPath(); c.arc(-s * (DROP + STEP * (n - 1)), 0, s * (DROP_R + DROP_GROW * k.urgency), 0, Math.PI * 2);
       c.fillStyle = P.ink; c.fill();
       c.restore();
@@ -236,11 +311,11 @@ function blocked(x: number, y: number, r: number, rects: Float32Array, n: number
   return false;
 }
 
-/** The touch layer's buttons and hint, as rectangles in CSS px (zero-size ones, hidden, are skipped). */
+/** The touch layer's buttons and hint, and the two menu buttons beside it (pause, whose word "Menu" hangs out of its own box, and full screen), as rectangles in CSS px (zero-size ones, hidden, are skipped). */
 function readTouchButtons(out: Float32Array, max: number) {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
   let n = 0;
-  const nodes = document.querySelectorAll('.rn-touch button, .rn-touch .touch-hint, .rn-touch-pause');
+  const nodes = document.querySelectorAll('.rn-touch button, .rn-touch .touch-hint, .rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen');
   for (let i = 0; i < nodes.length && n < max; i++) {
     const b = nodes[i].getBoundingClientRect();
     if (b.width < 1 || b.height < 1) continue;

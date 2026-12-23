@@ -11,6 +11,7 @@
 import type { Actor, Faction, FireZoneView, HitKind, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
+import { hitCrossesEdge } from './battle';
 import { deliverHit, makeHit } from './damage';
 import { isBossActor } from './enemy';
 import { FIRE } from './tuning';
@@ -279,6 +280,7 @@ function createFireField(): FireField {
 }
 
 function burn(ctx: SimContext, target: Actor, patch: Patch, damage: number): void {
+  if (hitCrossesEdge(ctx, target, patch.ownerId)) return; // (across a battle's edge: nothing, and no spark on every tick)
   // Bosses and heavies shrug off half of a burn tick (they are meant to be herded by fire, not killed by it).
   const tough = patch.faction === 'player' && (isBossActor(target) || (target as { bodyWeight?: number }).bodyWeight !== undefined);
   const dealt = tough ? damage * FIRE.bossTakenMul : damage;

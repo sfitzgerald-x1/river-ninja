@@ -7,9 +7,10 @@ import { pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
 import { crestPines, crestStand } from './crest';
-import { CaneSpring, leanCane } from './bamboo';
+import { CaneField, type CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { Forest, type Sapling, type readForest } from './nature';
+import { groundLimit } from './treeFit';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -290,12 +291,13 @@ export class Grove {
   readonly trees: Sapling[] = [];
   private forest?: Forest;
   private readonly terrain: Heightfield;
+  private readonly walls: Solid[];
   readonly canes: CaneSpring[] = [];
   private readonly bambooStands=new StandRange(TREE_FAR);
   private readonly undergrowth=new StandRange(COVER_FAR);
   readonly fade: FoliageFade;
   private cover?:GroundCover;
-  private readonly springs=new Range<CaneSpring>(130);
+  private readonly springs=new CaneField();
   private readonly visibleStems=new Range<Stem>(forestReach);
   private readonly crowns=new Range<Crown>(forestReach);
   private projection = new T.Matrix4();
@@ -324,6 +326,7 @@ export class Grove {
     const journey = !!level.chunks?.length || level.solids.some(s => s.leg === 4);
     this.fade = new FoliageFade(journey ? HORIZON.journey : HORIZON.ascent);
     const terrain = this.terrain = new Heightfield(level.terrain);
+    this.walls=level.solids.filter(s=>s.tag!=='trunk' && s.material!=='vine');
     const winter=!!snowBand(level.backdrop);
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false, snow = false, tag?: string) => {
       // Include the outer blades, not just the root. Cull after drawing
@@ -391,8 +394,7 @@ export class Grove {
           const normal=terrain.normal(p.x,p.z), lean=.056*height;
           leanCane(rigid,matrix,normal.x*lean,normal.z*lean);
         } else if (rigid.bamboo) {
-          const spring=new CaneSpring(rigid,matrix);
-          this.canes.push(spring);this.springs.add(spring,p.x,p.z);
+          this.canes.push(this.springs.add(rigid,matrix,p.x,p.z));
         }
       }
       if (rigid) {
@@ -404,7 +406,7 @@ export class Grove {
         // The test range also has non-colliding trees. Their render-only stems
         // are activated with the kit, not during the procedural fallback.
         const stem = rigid || new Stem({ id: seed, tag: 'trunk', material: 'wood', box: {
-          min: { x:p.x-radius, y:p.y-.6, z:p.z-radius }, max:{ x:p.x+radius, y:p.y+5.59*scale, z:p.z+radius },
+          min: { x:p.x-radius, y:Math.min(p.y-.6,groundLimit(terrain,p.x-radius,p.x+radius,p.z-radius,p.z+radius,false)-.08), z:p.z-radius }, max:{ x:p.x+radius, y:p.y+5.59*scale, z:p.z+radius },
         } });
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
@@ -457,7 +459,24 @@ export class Grove {
           if(d.tag==='bush'||d.tag==='shrub') plantKind='bush';
           else if(d.tag==='fern'||d.tag==='sasa') plantKind=d.tag;
         }
-        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'),
+        let root = pos;
+        const slope = !!d.tag?.split(' ').includes('slope');
+        if (slope && (kind==='bamboo'||kind==='pine'||kind==='maple'||kind==='blossom') && !trunks.has(treeKey(pos.x,pos.z))) {
+          // Later terrain passes can move the hillside under the decor.
+          const {x,z}=pos, y=terrain.height(x,z), angle=terrain.slopeDeg(x,z);
+          root={x,y,z};
+          // A vertical cut on the downhill side reads as a pointed tip, even
+          // with the bottom ring below grade. Bed the joint in leaves. Taper
+          // off the canes from 62° to 65°; on rock only the brush survives.
+          if (angle>50) plant('bush',{x,y:y-.09,z},.76+.25*Math.sin(seed),yaw,seed);
+          if (kind==='bamboo') {
+            const r=.05+.035*scale;
+            // The foot reaches .60 m below the centre. Reserve .07 m for
+            // the difference between the heightfield and the drawn triangles.
+            if (angle>63.5+1.5*Math.sin(seed*1.73) || groundLimit(terrain,x-r,x+r,z-r,z+r,false)<y-.53) continue;
+          }
+        }
+        plant(plantKind, root, scale, yaw, seed, undefined, kind==='bamboo' && slope,
           winter && kind==='bamboo' && d.leg===4, d.tag);
       }
     }
@@ -559,9 +578,8 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun);
+    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun,this.walls);
     this.crest=crestStand(this.rim,kit);
-    for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {
         stand.hide(); this.stands.delete(key);
@@ -581,12 +599,8 @@ export class Grove {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
     const horizonDistance=this.fade.horizon;
-    let bending = false;
     this.cover?.update(eye,dt,actors);
-    this.springs.pick(eye);
-    if (dt > 0) for (let i=0; i<this.springs.count; i++) {
-      if (this.springs.nearby[i].update(actors,dt,simDt)) bending = true;
-    }
+    const bending = this.springs.update(eye,actors,dt,simDt);
     const survey=surveyView(eye,camera?.userData.overview);
     // Track the runner even on frames which reuse the last visibility list.
     const chest=this.fade.chest.value;
