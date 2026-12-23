@@ -213,8 +213,15 @@ describe('PhysicsWorld 3D', () => {
 
   it('test level: water sample in the stream', () => {
     const w = new PhysicsWorld(makeTestLevel());
-    expect(w.waterAt(0, 50)).not.toBeNull();
+    const first = w.waterAt(0, 50);
+    expect(first).not.toBeNull();
+    expect(w.waterAt(0, 50)).not.toBe(first);
     expect(w.waterAt(0, 0)).toBeNull();
+    const out = {};
+    expect(w.waterAt(0, 50, out)).toBe(out);
+    expect(out).toEqual(first);
+    expect(w.waterAt(0, 0, out)).toBeNull();
+    expect(out).toEqual(first);
   });
 
   it('walks uphill on terrain without sinking, and lifts a body spawned under the terrain', () => {

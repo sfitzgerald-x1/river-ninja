@@ -1,7 +1,7 @@
 import * as T from 'three';
-import type { CharacterView, Level } from '../../core/contract';
+import type { CharacterView, Level, Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
-import { PhysicsWorld } from '../../core/physics';
+import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
@@ -102,6 +102,8 @@ function trackMesh() {
 class SnowBed {
   private readonly probe=box3(0,0,0,0,0,0);
   private readonly field:PhysicsWorld;
+  private readonly candidates:Solid[]=[];
+  private readonly water:Partial<WaterHit>={};
   constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
     cover:readonly Box3[], bare:readonly Box3[]) {
     const line=level.backdrop.snow!.line;
@@ -144,8 +146,10 @@ class SnowBed {
     min.x=x-pad; min.y=y-.035; min.z=z-pad;
     max.x=x+pad; max.y=Infinity; max.z=z+pad;
     let cap=false;
-    for(const s of this.field.querySolids(this.probe)) {
-      const b=s.box;
+    // Only the counted prefix belongs to this contact; a previous one may have hit more solids.
+    const count=this.field.queryInto(this.probe,this.candidates);
+    for(let i=0;i<count;i++) {
+      const s=this.candidates[i], b=s.box;
       if(s.tag==='snow-finish') {
         if(b.min.y<=y+.22) return false;
       } else if(s.tag==='snow-shelter') {
@@ -161,7 +165,7 @@ class SnowBed {
     if(cap) return true;
     // A stamp already used height() for its centre; the blade supplies an
     // independent physics height, which may differ by a terrain subdivision.
-    return !this.field.waterAt(x,z) && (r>0 || Math.abs(this.height(x,z)-y)<.08);
+    return !this.field.waterAt(x,z,this.water) && (r>0 || Math.abs(this.height(x,z)-y)<.08);
   }
 
   supports(v:CharacterView,x:number,y:number,z:number,r:number) {
