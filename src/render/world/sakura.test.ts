@@ -1,6 +1,10 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { box3 } from '../../core/math';
+import type { CharacterView } from '../../core/contract';
+import { makeTestLevel } from '../../core/testLevel';
+import { terrainFromFn } from '../../core/terrain';
+import { Grove } from './grove';
 import { FoliageFade } from './foliageFade';
 import { stubForestAssets } from './forestTestKit';
 import { cultivar, Forest, readForest } from './nature';
@@ -44,7 +48,9 @@ it('keeps one low, fading crown on each fork, clear on the trail side and cheap 
       const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}};
       material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
       expect(shader.uniforms.groveChest.value).toBe(fade.chest.value);
-      expect(shader.vertexShader).toContain('vGroveBand.x*=smoothstep(.26*span,.37*span,distance(cameraPosition,fork))');
+      expect(shader.uniforms.openCherry).toBe(fade.cherries.forks);
+      expect(shader.vertexShader).toContain('cherryCoverage(instanceMatrix[3].xyz)');
+      expect(shader.vertexShader).not.toContain('distance(cameraPosition,fork)');
       expect(material.defines?.INK_SAKURA).toBe(1);
       expect(kit.variants.get('CherryBlossom_1')!.every(p=>!p.material.defines?.INK_SAKURA)).toBe(true);
       expect(shadow!.index).toBe(reduced!.index);
@@ -84,4 +90,95 @@ it('keeps one low, fading crown on each fork, clear on the trail side and cheap 
   }
   expect(seen.size).toBe(6);
   kit.dispose();
+});
+
+it('opens both halves of the lane cherry, but never widens the player hole over a waiting ninja',async()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-60,-160,1,33,33,()=>5.386);
+  level.paths=[];level.zones=[];
+  const x=-41.362,z=-146.051,r=.452;
+  level.solids=[{id:1,tag:'trunk',material:'wood',shape:'cylinder',box:box3(x-r,4.786,z-r,x+r,7.586,z+r)}];
+  level.decor=[{id:2,kind:'blossom',pos:{x,y:5.386,z},tag:'sakura-trail',scale:1.25,yaw:-.785,seed:292875056}];
+  const grove=new Grove(level), fade=grove.fade, {roots,forks,count}=fade.cherries;
+  await stubForestAssets();
+  const kit=await readForest(undefined,undefined,false,fade).finally(()=>vi.unstubAllGlobals());
+  const meshes=grove.install(kit);
+  const camera=new T.PerspectiveCamera(60,16/9);
+  camera.position.set(-39.873565,8.260906,-148.969474);
+  const player={id:1,kind:'player',pos:{x:-44.5,y:5.725337,z:-144.5},height:1.7,hp:1,vel:{x:0,y:0,z:0}} as CharacterView;
+  camera.lookAt(-44.5,6.745337,-144.5);
+  grove.update(camera,1/60,[player]);
+  expect(count.value).toBe(1);
+  const bark=grove.stems[0].transform;
+  const crown=new T.Matrix4();
+  meshes.find(m=>m.name.endsWith('-near')&&m.count)!.getMatrixAt(0,crown);
+  for(const [slots,m] of [[roots,bark],[forks,crown]] as const) {
+    expect(slots.value[0].toArray().map(Math.fround)).toEqual([...m.elements.slice(12,15).map(Math.fround),0]);
+  }
+  const wood=new T.ShaderMaterial({defines:{WELDED:1}});
+  fade.bindTree(wood);
+  const shader={vertexShader:wood.vertexShader,fragmentShader:wood.fragmentShader,uniforms:wood.uniforms};
+  wood.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+  expect(shader.uniforms.openCherry).toBe(roots);
+  expect(shader.uniforms.cherryCount).toBe(count);
+  expect(shader.fragmentShader).toContain('treeCoverage(p-cameraPosition)');
+
+  // Same camera, no frustum rebuild. A motionless ambusher sits on the
+  // projected trunk line, at the limit measured from the player, not the eye.
+  const guard:CharacterView={...player,id:2,kind:'ninja',awareness:'unaware',anim:'idle',pos:{x:-68.5,y:5.7,z:-112.5}};
+  grove.update(camera,1/60,[player,guard]);
+  expect(fade.screens.count.value).toBe(1);
+  expect(count.value).toBe(0);
+  expect(fade.chest.value.w).toBe(1);
+  guard.pos.z+=.01;
+  grove.update(camera,1/60,[player,guard]);
+  expect(count.value).toBe(1);
+  camera.userData.overview=true;
+  grove.update(camera,1/60,[player]);
+  expect(count.value).toBe(0);
+  wood.dispose();
+  for(const m of [...meshes,...grove.meshes]) m.dispose();
+  for(const m of grove.meshes) {m.geometry.dispose();(m.material as T.Material).dispose();}
+  kit.dispose();
+});
+
+it('keeps the hidden clearing screened after its guard leaves, not the reverse view',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>0);
+  level.paths=[];level.zones=[];level.decor=[];
+  level.solids=[{id:2,leg:1,tag:'find-stone',material:'rock',box:box3(-.25,-.6,-16.25,.25,.5,-15.75)}];
+  level.growths=[{id:1,trails:['sakura-hidden'],bounds:[],clearings:[{pos:{x:0,y:0,z:-11},radius:7.5}]}];
+  const grove=new Grove(level),{cherries}=grove.fade;
+  const stem=new Stem({id:1,tag:'trunk',material:'wood',box:box3(-.4,-.6,2.6,.4,2.6,3.4)},true);
+  cherries.plant(stem,new T.Matrix4().setPosition(0,0,3));
+  const camera=new T.PerspectiveCamera(60,16/9);
+  const player={kind:'player',pos:{x:0,y:0,z:0},height:1.7,vel:{x:0,y:0,z:0}} as CharacterView;
+  for(const [eye,z,expected] of [[6,0,0],[0,6,1],[6,0,0]]) {
+    camera.position.set(0,2,eye);player.pos.z=z;camera.lookAt(0,1,z);
+    grove.update(camera,1/60,[player]);
+    expect(cherries.count.value).toBe(expected);
+  }
+  for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
+});
+
+it('feathers the two draws identically and leaves adjacent, rear and beyond-player trees intact',()=>{
+  const fade=new FoliageFade(),{cherries}=fade;
+  const eye=new T.Vector3(0,2,6),chest=new T.Vector4(0,1,0,1);
+  for(const [x,z] of [[0,3],[2,4],[0,-1],[0,8],[300,300]]) {
+    const stem=new Stem({id:1,tag:'trunk',material:'wood',box:box3(x-.4,-.6,z-.4,x+.4,2.6,z+.4)},true);
+    cherries.plant(stem,new T.Matrix4().setPosition(x+.3,0,z));
+  }
+  let previous=0;
+  for(let i=0;i<=20;i++) {
+    eye.x=chest.x=-1.14-.03*i;
+    cherries.update(eye,chest,fade.screens);
+    const n=cherries.count.value;
+    expect(n).toBeLessThanOrEqual(1);
+    const coverage=n?cherries.roots.value[0].w:1;
+    if(n) expect(cherries.forks.value[0].w).toBe(coverage);
+    expect(coverage-previous).toBeGreaterThanOrEqual(0);
+    expect(coverage-previous).toBeLessThan(.08);
+    previous=coverage;
+  }
+  expect(previous).toBe(1);
 });

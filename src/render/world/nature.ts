@@ -53,27 +53,13 @@ interface ForestKit {
   dispose():void;
 }
 
-// The normal sight opening clears a ray, leaving petals at the corners
-// of the screen. Inside a low crown, retire the entire fork as one unit.
-// Use the existing coverage band; the light's proxy stays untouched.
+// The root and graft share one opening, not a second distance cut on the petals.
 function cherryInk(source:T.MeshLambertMaterial,fade:FoliageFade) {
   const ink=createInkMaterial({color:source.color,side:T.DoubleSide,scale:9,strength:1.24,
     nature:source.alphaTest?'bloom':'bark'});
   ink.map=source.map; ink.alphaTest=source.alphaTest; ink.shadowSide=T.DoubleSide;
   ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth,INK_SAKURA:1};
   fade.bindTree(ink);
-  const compile=ink.onBeforeCompile;
-  ink.onBeforeCompile=(shader,renderer)=>{
-    compile.call(ink,shader,renderer);
-    shader.vertexShader='uniform vec4 groveChest;\n'+shader.vertexShader.replace('#include <project_vertex>',`$&
-      #ifdef USE_INSTANCING
-        if(groveChest.w>0.) {
-          vec3 fork=instanceMatrix[3].xyz+${sakuraFork}*instanceMatrix[1].xyz;
-          float span=length(instanceMatrix[0].xyz);
-          vGroveBand.x*=smoothstep(.26*span,.37*span,distance(cameraPosition,fork));
-        }
-      #endif`);
-  };
   return ink;
 }
 
@@ -287,7 +273,7 @@ export class Forest {
   private batches: Batch[] = [];
   private tiers:Tier[]=[];
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
-  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[]) {
+  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[],fade?:FoliageFade) {
     const groups = new Map<string, Row[]>();
     const grid=new WallGrid(walls);
     // Summer and autumn share the same geometry, not just the same size.
@@ -309,6 +295,7 @@ export class Forest {
         const m=matrix.clone().scale(new T.Vector3(10,rise/scale,10));
         m.elements[4]=stem.elbow.x*.35/sakuraFork; m.elements[6]=stem.elbow.z*.35/sakuraFork;
         m.elements[12]+=.65*stem.elbow.x; m.elements[14]+=.65*stem.elbow.z;
+        fade?.cherries.plant(stem,m);
         groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
         continue;
       }

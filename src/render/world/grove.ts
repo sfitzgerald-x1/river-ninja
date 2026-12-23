@@ -305,6 +305,7 @@ export class Grove {
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
   private frustum = new ViewPlanes();
+  private readonly hiddenClearing?:T.Sphere;
   private readonly sun:T.Vector3;
   private readonly rim: ReturnType<typeof crestPines>;
   private crest?: ReturnType<typeof crestStand>;
@@ -327,6 +328,15 @@ export class Grove {
     // InkWorldRenderer's layout check without changing spatial batching.
     const journey = !!level.chunks?.length || level.solids.some(s => s.leg === 4);
     this.fade = new FoliageFade(journey ? HORIZON.journey : HORIZON.ascent);
+    // The clearing stays secret even after the white leaves his post. Use
+    // the authored disk containing the stone, not a seed or a tree count.
+    const stone=level.solids.find(s=>s.leg===1 && s.tag==='find-stone');
+    if(stone) {
+      const {min,max}=stone.box;
+      const clearing=level.growths?.find(g=>g.trails.includes('sakura-hidden'))?.clearings?.find(({pos,radius})=>
+        ((min.x+max.x)/2-pos.x)**2+((min.z+max.z)/2-pos.z)**2<=radius**2);
+      if(clearing) this.hiddenClearing=new T.Sphere(new T.Vector3().copy(clearing.pos),clearing.radius+1);
+    }
     const terrain = this.terrain = new Heightfield(level.terrain);
     this.walls=level.solids.filter(s=>s.tag!=='trunk' && s.material!=='vine');
     const winter=!!snowBand(level.backdrop);
@@ -581,7 +591,7 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun,this.walls);
+    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun,this.walls,this.fade);
     this.crest=crestStand(this.rim,kit);
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {
@@ -617,7 +627,10 @@ export class Grove {
       break;
     }
     if(chest.w && camera) this.fade.screens.update(camera,actors,dt,chest);
-    else this.fade.screens.resetStrikes();
+    else {
+      this.fade.screens.resetStrikes();
+      this.fade.cherries.count.value=0;
+    }
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
     // A motionless camera can still see a runner or a recovering stalk.
@@ -627,9 +640,16 @@ export class Grove {
     if (camera) {
       camera.updateWorldMatrix(true, false);
       this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      if (!moved && !bending && this.previous.equals(this.projection)) return false;
-      this.previous.copy(this.projection);
-      this.frustum.setFromProjectionMatrix(this.projection);
+      const reuse=!moved && !bending && this.previous.equals(this.projection);
+      if(!reuse) {
+        this.previous.copy(this.projection);
+        this.frustum.setFromProjectionMatrix(this.projection);
+      }
+      if(chest.w) {
+        const clearing=this.hiddenClearing;
+        this.fade.cherries.update(eye,chest,this.fade.screens,clearing && this.frustum.intersectsSphere(clearing) ? clearing : undefined);
+      }
+      if(reuse) return false;
     } else if (!moved && !bending) return false;
     if (moved) {
       this.eye.copy(eye);
