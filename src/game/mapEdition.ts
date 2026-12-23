@@ -56,6 +56,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the lieutenant's camp, the camp on the loop, the berserker, the watchtower's camp, the white in the hidden clearing; and the heavy in the yard, a keeper now
     changed: { groups: [340, 341, 342, 343, 344], ids: [[112, 112]] },
   },
+  {
+    edition: 7,
+    news: "The palace's audience hall now stands before the Arrow Walk, with a new door from the drill yard.",
+    // heavy 3020 moved 10.8 m to face the new door; red 3021 only turned in place
+    changed: { ids: [[3020, 3020]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

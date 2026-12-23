@@ -1167,13 +1167,14 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         while (s > 0 && (!inXZ(pointAt(s), g.court, -3) || beside(pointAt(s)))) s -= 0.25;
         // (the way only crosses the hall's landing, never 3 m in from the court's edges: there, the middle of its floor)
         const p = s > 0 ? pointAt(s) : { x: (g.court.min.x + g.court.max.x) / 2, z: (g.court.min.z + g.court.max.z) / 2 }, run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => all.includes(e.groupId)) });
-        comeTo(run, ground(L, p.x, p.z, g.court.min.y + 0.5));
-        wait(run, 0.5);
         const lost = members(run, c.first)[0], fallen = how === 'fallen out of the world';
         run.lost = lost.id;
-        // (a hit it takes or deals out there holds its clock back: its blades may still find him)
+        // (a hit it takes or deals, or an attack it begins before or after being knocked out, holds its clock back by FIGHT_S: barredGates.ts `fighting`)
         let struck = -Infinity;
         run.sim.events.on('hit', (e) => { if (e.targetId === lost.id || e.attackerId === lost.id) struck = run.sim.time; });
+        run.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === lost.id) struck = run.sim.time; });
+        comeTo(run, ground(L, p.x, p.z, g.court.min.y + 0.5));
+        wait(run, 0.5);
         // past the gate's own bars, alive, and held there on the ground: from there no way on foot leads back to the court while they are down (one
         // who could walk back holds his gate, however long: `twoGates.test.ts`); or let go 5 m under the floor, to fall as it will
         const away = fallen ? { x: lost.pos.x, y: g.court.min.y - 5, z: lost.pos.z } : pastTheBars(run.sim.physics, g)!;
