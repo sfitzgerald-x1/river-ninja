@@ -134,7 +134,10 @@ export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; 
  *  (a ground or top node, a walk, a hazard test) it may be CROUCHED, CROUCH_HEIGHT (1.05 m) tall; wherever it is in the AIR (a
  *  flight's ceilings and its free band) it stands, 1.7 m; a run-up or a wall run is a standing action (1.6 m, the parent's,
  *  0.1 m generous: it never under-reaches). Off: the parent's heights everywhere (the first three stretches' pin). */
-export const CLOSURE_OPTS: { trunkTopsStandable: boolean; phase: 'auto' | 'never' | 'always'; crouch: boolean } = { trunkTopsStandable: false, phase: 'auto', crouch: true };
+/** `slideTops`: a top that sheds the player (`Solid.slideTop`). 'stand' (the default, as ever): a place like any other, an upper bound, and it finds ways the
+ *  motor does not allow. 'none': he never stands on it or takes off from it, nor runs along the faces of a solid that carries the flag; it stays an obstacle
+ *  at its full height. A TOUCH of it in flight is then not counted either: "nothing" under 'none' alone is no proof. */
+export const CLOSURE_OPTS: { trunkTopsStandable: boolean; phase: 'auto' | 'never' | 'always'; crouch: boolean; slideTops: 'stand' | 'none' } = { trunkTopsStandable: false, phase: 'auto', crouch: true, slideTops: 'stand' };
 /** the body's height ON THE GROUND (m over the feet): crouched, or the parent's standing allowance with `crouch` off */
 const groundBody = (standing: number) => (CLOSURE_OPTS.crouch ? CROUCH_HEIGHT : standing);
 /** `within` (the order check's second look): the near side of a line — the search stays on it and lists every hop over it
@@ -194,6 +197,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   // every standable solid top: nodes over the cells it covers and at its centre
   for (const s of phys.querySolids(box3(dom.x0, -1e4, dom.z0, dom.x1, 1e4, dom.z1))) {
     if (s.tag === 'trunk' && !CLOSURE_OPTS.trunkTopsStandable) continue; // a tree's top is no standing place (the motor's 'trunk' stem)
+    if (s.slideTop && CLOSURE_OPTS.slideTops === 'none') continue; // (he slides off it: no place to stand or to take off from)
     const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
     if (w < 0.12) continue;
     const y = s.box.max.y;
@@ -413,6 +417,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const map = new Map<string, RunLine>();
     for (const s of phys.querySolids(box3(dom.x0 - 2, -1e4, dom.z0 - 2, dom.x1 + 2, 1e4, dom.z1 + 2))) {
       if (s.shape === 'cylinder' || s.tag === 'trunk' || s.tag === 'vine') continue;
+      if (s.slideTop && CLOSURE_OPTS.slideTops === 'none') continue; // (the motor's `noParkour`: no run and no kick on it)
       const b = s.box;
       if (b.max.y - b.min.y < WR.face.minTopGround) continue;
       for (const axis of ['x', 'z'] as const) {

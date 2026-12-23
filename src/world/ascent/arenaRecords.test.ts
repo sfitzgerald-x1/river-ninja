@@ -8,7 +8,7 @@ import { longForm } from '../journey/mode';
 import { NORTH_LIFT } from '../northLift';
 import { dzOf, JOURNEY_STRETCH, STRETCH_OF } from '../stretch';
 import { type ArenaInfo, arenasOf, keepArenas } from './arenaKit';
-import { beyondSeal, chainOfLevel, keepChain, probesAtSeal } from './closure';
+import { beyondSeal, chainOfLevel, CLOSURE_OPTS, keepChain, probesAtSeal } from './closure';
 import { buildJourney } from './journey';
 import { arenaProblems, ascentOrder, deadEndCells, type OrderPoint, type OrderStage } from './validate';
 
@@ -187,6 +187,41 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
   };
   const r1 = (v: number) => Math.round(v * 10) / 10;
+  // JUDGED WITHOUT THE TOPS THAT SHED HIM (the mechanics lead, 23 December: `CLOSURE_OPTS.slideTops` 'none'), this seal on these grounds only. By default this
+  // search stands on such tops, and with the sakura maze it hops from wall to wall of it past the King's shut seal; nobody can stand there. The option does
+  // not count a TOUCH of such a top, so beside it stands, for the very solids fingerprinted here: `run`, the newer search, which does, with nothing past the
+  // seal; and World Terrain's real player, 0 of 13,408 tries from such a touch.
+  // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
+  const TOUCHED: Record<number, { past: number; run: string; near: string }> = {
+    1: { past: 1, run: 'cee0f40e on a45ccd1d (seed 1: 24,943 places, 373 tops touched, 0 within 60 m)', near: '37f7b6582d172ee4:87' },
+    2: { past: 1, run: 'cee0f40e on a45ccd1d (seed 2: 25,170 places, 362 tops touched, 0 within 60 m)', near: '1a7f0c81a32e518f:88' },
+    3: { past: 1, run: 'cee0f40e on a45ccd1d (seed 3: 24,942 places, 364 tops touched, 0 within 60 m)', near: '753bbb581b801c50:88' },
+  };
+  /** every solid within `r` m (plan) of the seal: its box, its shape and what a player can do on it; no ids, they change with other pieces */
+  const nearSeal = (l: Level, past: number, r = 30): string => {
+    const S = l.forts.find((f) => f.id === past)!.seal!.at(-1)!;
+    const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, a0 - b1, b0 - a1);
+    const list = l.solids.filter(({ box: b }) => Math.hypot(gap(b.min.x, b.max.x, S.min.x, S.max.x), gap(b.min.z, b.max.z, S.min.z, S.max.z)) <= r)
+      .map(({ box: b, shape, slideTop, climbable }) => JSON.stringify([[b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map((v) => Math.round(v * 100) / 100), shape ?? 'box', !!slideTop, !!climbable])).sort();
+    let h = 0xcbf29ce484222325n;
+    for (const c of list.join('|')) h = ((h ^ BigInt(c.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
+    return `${h.toString(16)}:${list.length}`;
+  };
+  /** takes the seal judged without those tops out of the default search's findings, once it has been judged */
+  const withoutTouched = (seed: number, l: Level, o: ReturnType<typeof ascentOrder>): ReturnType<typeof ascentOrder> => {
+    const K = TOUCHED[seed];
+    if (!K) return o;
+    expect(nearSeal(l, K.past), `seed ${seed}: the solids within 30 m of seal ${K.past} have changed: run the touch search (${K.run}) on this level again, and enter the new fingerprint only if it finds nothing past the seal`).toBe(K.near);
+    const was = CLOSURE_OPTS.slideTops;
+    let strict: ReturnType<typeof ascentOrder>;
+    CLOSURE_OPTS.slideTops = 'none';
+    try { strict = ascentOrder(l, []); } finally { CLOSURE_OPTS.slideTops = was; }
+    const st = strict.stages.find((s) => s.past === K.past)!;
+    expect(st.reached, `seed ${seed}: past seal ${K.past} without the tops that shed him`).toBeNull();
+    expect(st.surfaces).toBeGreaterThan(1000);
+    // (the other seals stay with the default search, the stricter one)
+    return { ...o, problems: o.problems.filter((p) => !p.includes(`reaches past seal ${K.past} `)), stages: o.stages.map((s) => (s.past === K.past ? st : s)) };
+  };
   const wayOver = (s: OrderStage) => s.route.slice(0, s.crosses + 1).map((q) => [r1(q.x), r1(q.y), r1(q.z), q.on]);
   /** the known way, exactly: its seal, its route to the crossing, every hop over the line, and no other failure */
   const isKnown = (seed: number, o: ReturnType<typeof ascentOrder>, stretch = true) => {
@@ -204,7 +239,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   for (const seed of SEEDS)
     it(`THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed ${seed}): nothing past one without passing it`, T, () => {
     const l = buildJourney(seed);
-    const o = ascentOrder(l);
+    const o = withoutTouched(seed, l, ascentOrder(l));
     console.log(`ORDER ${o.stages.map((s) => `${s.from} → seal ${s.past}: ${s.surfaces} surfaces`).join('; ')}`);
     isKnown(seed, o);
     expect(o.stages.map((s) => s.past)).toEqual([1, 2, 3]);

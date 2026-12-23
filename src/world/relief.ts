@@ -20,6 +20,8 @@ import { applyFallsHill, fallsHillRock, FALLS_HILL_ON } from './fallsHill';
 import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
 import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
 import { type TreeKind } from './forest';
+import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
+import { applyCampfireGround, CAMPFIRE_GROUND_ON } from './campfireGround';
 import { applyBanditMoat, BANDIT_MOAT_FACES, BANDIT_MOAT_ON } from './banditMoat';
 import { applyBanditMoatWater } from './banditMoatWater';
 import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
@@ -4469,6 +4471,10 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
+      // (and the gully under the sakura maze's trail filled, off until the maze is on: see `sakuraGround.ts`)
+      deferLateTerrain(b, (bb) => applySakuraGround(bb, !!journeyOf(info.layout), clearEditedCells));
+      // (and the level ring of the campfire's clearing, off until the clearing is on: see `campfireGround.ts`)
+      deferLateTerrain(b, (bb) => applyCampfireGround(bb, !!journeyOf(info.layout), clearEditedCells));
       // (and the ground round the summer village's ring, off by default: see `ringGround.ts`; its faces declared, as the falls' are)
       deferLateTerrain(b, (bb) => {
         const n = applyRingGround(bb, !!journeyOf(info.layout), clearEditedCells);
@@ -9508,7 +9514,7 @@ export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. In the order they run (`ascentLandforms`). A new late edit adds its switch
  *  here and its row in `lateHooks.test`. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
@@ -11107,7 +11113,9 @@ export const LEG_BUDGET = {
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
   // crowding in one spot is what costs during play. Need more? Bring a load measurement)
-  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
+  // (solids: 5,600, was 4,200 — the captain, 2026-12-23, on Performance's measurement: the sakura maze brings about 450 and costs 91 ms of loading on a normal
+  // computer. In one step for all the woods and mazes to come)
+  map: { decor: 30000, canes: 6000, solids: 5600, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed

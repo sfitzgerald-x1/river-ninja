@@ -46,7 +46,8 @@ test('a missing or wrong gate proof fails even when another gate proof and the m
 });
 
 test('the sakura maze case uses only the world sentinel by folder, save and motion remain independent', () => {
-  const source = 'src/world/journey/sakuraMaze.ts';
+  // (a file of the maze no long proof watches; the maze's own file has six, below)
+  const source = 'src/world/journey/sakuraBlend.ts';
   const plan = makePrPlan(roster, [source]);
   assert.deepEqual(plan.sentinels, ['world-geometry']);
   assert.deepEqual(plan.jobs, []);
@@ -59,6 +60,10 @@ test('the sakura maze case uses only the world sentinel by folder, save and moti
     assert.deepEqual(makePrPlan(roster, [source]).sentinels, ['movement']);
   }
   assert.deepEqual(makePrPlan(roster, [source, 'src/core/gates.ts']).sentinels, ['movement', 'world-geometry']);
+  const maze = makePrPlan(roster, ['src/world/journey/sakuraMaze.ts']);
+  assert.deepEqual(maze.sentinels, ['world-geometry']);
+  assert.deepEqual(tests(maze).filter((name) => /sakura/.test(name)).sort(), ['src/game/sakuraHiddenWall.test.ts', 'src/game/sakuraKeepers.test.ts', 'src/game/sakuraSave.test.ts',
+    'src/game/sakuraShrine.test.ts', 'src/game/sakuraWallTop.test.ts', 'src/world/journey/sakuraMaze.built.test.ts']);
 });
 
 test('shared movement dependencies trigger the short set, but type-only contract changes do not', () => {

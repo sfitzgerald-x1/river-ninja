@@ -45,9 +45,13 @@ import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
+import { VillageGates } from './villageGates';
+import { drawSakuraGates, gateLayout } from './sakuraGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
+import { kingWall } from './kingWall';
+import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -55,6 +59,7 @@ import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
+import { campfireCherry } from './campfireCherry';
 import { denMaple } from './denMaple';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -64,6 +69,7 @@ import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
+import { isShoot, youngCane, mixedDrifts } from './youngCane';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
@@ -85,6 +91,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
+  private villageGates?: VillageGates;
+  private bars?: CourtBars;
   private stables: T.Mesh[] = [];
   private tracks?: SnowTracks;
   private snowBanks?: ReturnType<typeof snowBanks>;
@@ -98,7 +106,6 @@ export class InkWorldRenderer implements WorldRenderer {
   private gates = new Map<number, SwingGate>();
   private sealed?: SealedRooms;
   private wells?: ReturnType<typeof drinkingWells>;
-  private bars?: CourtBars;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
   private rites?: FortRites;
@@ -167,6 +174,17 @@ export class InkWorldRenderer implements WorldRenderer {
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
     if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
+    if (level.paths?.some(p=>p.id==='sakura-maze')) {
+      wash.defines.SAKURA_MAZE=1;
+      const wood=new T.Box2();
+      for(const d of level.decor) if(d.kind==='blossom' && (d.tag==='sakura-trail'||d.tag==='sakura-wall')) {
+        const {x,z}=d.pos,r=6*d.scale;
+        wood.expandByPoint(new T.Vector2(x-r,z-r));
+        wood.expandByPoint(new T.Vector2(x+1+r,z+r));
+      }
+      wash.uniforms.cherryWood={value:wood.isEmpty()?new T.Vector4(1,1,0,0):
+        new T.Vector4(wood.min.x,wood.min.y,wood.max.x,wood.max.y)};
+    }
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
       wash.defines.DRAGON_COURT=1;
@@ -326,6 +344,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
+    const gates = gateLayout(level, terrain);
     const crags=new Map<number,Solid[]>();
     for(const s of walls) if(isCrag(s)) {
       if(s.group===undefined) { batch(s.box.min,f=>f.snowOutcrop([s])); continue; }
@@ -336,7 +355,9 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
     const pondPart=pondBridge(level);
-    for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
+    const rampart = kingWall(walls, terrain);
+    if (rampart) this.root.add(rampart.mesh);
+    for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top') continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
@@ -344,6 +365,8 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(pondStone(s)));
         continue;
       }
+      if (rampart?.parts.has(s)) continue;
+      if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       const face=gorge?.faces.get(s);
       if(face!==undefined) {
         batch(s.box.min,f=>f.gorgeStone(s,face));
@@ -411,7 +434,14 @@ export class InkWorldRenderer implements WorldRenderer {
     },true);
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
-    const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
+    // The young shoots are decor, not adult spring canes. Keep their narrow
+    // silhouettes and leaf drifts in the existing near-ground batches.
+    const shoots=level.decor.filter(isShoot);
+    for(const d of shoots) batch(d.pos,f=>f.litter(youngCane(d,terrain),true),true);
+    if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
+      batch(drift.pos,f=>f.litter(drift.geometry,true),true);
+    const planted=court||shoots.length?{...level,decor:level.decor.filter(d=>
+      !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
     // The three dedicated trees already include their exact trunk columns.
     const forest=memorials?{...planted,solids:planted.solids.filter(s=>!memorials.has(s))}:planted;
     // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
@@ -421,7 +451,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Keep the den's original crown, culling anchor and pond proxy. Only the
     // straight bark instance and its root paint give way to the sculpted tree.
     const maple=this.grove.trees.find(t=>t.tag==='den-maple' && t.kind==='maple' && t.stem.collidable);
-    const trunks=maple ? this.grove.stems.filter(s=>s!==maple.stem) : this.grove.stems;
+    let trunks=maple ? this.grove.stems.filter(s=>s!==maple.stem) : this.grove.stems;
     if(maple) {
       const tree=denMaple(maple,terrain);
       this.grove.fade.bindTree(tree.material);
@@ -498,6 +528,19 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    if (gates.village) {
+      this.villageGates = new VillageGates(gates.village.entry, gates.village.exit, field, eventTime, events);
+      this.root.add(this.villageGates.mesh);
+    }
+    if (gates.court.length) {
+      this.bars = new CourtBars(gates.court, field, events, eventTime, gates.sakura?.toll);
+      this.root.add(this.bars.mesh);
+    }
+    if (gates.sakura) {
+      const art = drawSakuraGates(gates.sakura.openings, rampart?.mesh.material);
+      this.root.add(art.mesh);
+      this.ready = Promise.all([this.ready, art.ready]).then(() => {});
+    }
     const yard = drillYard(level.solids, terrain);
     if (yard) {
       if (yard.lamps) for (const material of [wash, formMaterial]) {
@@ -520,11 +563,7 @@ export class InkWorldRenderer implements WorldRenderer {
       fittings.receiveShadow=fittings.castShadow=true;
       this.root.add(fittings,patio.glow);
     }
-    if (level.barredGates?.length) {
-      forms.wallWalkDoor = level.barredGates.find(g => g.id === 11)?.bar[0];
-      this.bars = new CourtBars(level.barredGates, field, events, eventTime);
-      this.root.add(this.bars.mesh);
-    }
+    if (level.barredGates?.length) forms.wallWalkDoor = level.barredGates.find(g => g.id === 11)?.bar[0];
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
     forms.palaceCrowned=walls.some(s=>s.tag==='palace-crown');
@@ -573,6 +612,14 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       this.root.add(mesh);
     }
+    // Replace only the giant's bark instance, not its crown or camera anchor.
+    const giant=this.grove.trees.find(t=>t.tag==='campfire-cherry' && t.kind==='blossom' && t.stem.collidable);
+    if(giant) {
+      const tree=campfireCherry(giant,terrain);
+      this.grove.fade.bindTree(tree.material);
+      this.root.add(tree);
+      trunks=trunks.filter(s=>s!==giant.stem);
+    }
     if (trunks.length) {
       this.stems = new StemBatches(trunks, formMaterial!, this.sunOffset);
       for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
@@ -615,6 +662,8 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     // GLTFLoader may still deliver a decoded kit after the deadline. Never
     // attach it to the fallback scene or to a subsequent level.
+    // The old valley has green maples too. Only the two-bank maze needs
+    // the lighter summer kit; the thickets are present on every maze seed.
     const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
@@ -673,6 +722,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    this.villageGates?.update(time);
     for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
@@ -717,6 +767,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.finds?.dispose(); this.finds = undefined;
     this.patio?.off?.(); this.patio = undefined;
     this.rites = undefined;
+    this.villageGates?.dispose(); this.villageGates = undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
