@@ -71,6 +71,9 @@ const SHELVES: Shelf[] = [
   },
 ];
 const RISE = { least: 1, most: 6 };
+/** (g) THE RIB north of the second shelf, x along it and z across: where it may be raised, and how far its crest has to stand over any place he stands on there (the
+ *  lead's 8.5 m; a real player's reach is 6.7) */
+const RIB = { x0: -66, x1: -52, z0: 638, z1: 656, over: 8.5 };
 /** the upper valley, reached by the proper climb: on the ground north of `z` and over `y` a try is over */
 const UPPER = { z: 656, y: 77 };
 /** tries per seed, build and shelf */
@@ -254,11 +257,15 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
   const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, twice: 0, refused, phased: 0, spins: 0, starts, room: room.length, far: { tries: 0, stepped: 0, got: 0, rock: 0 }, near: { tries: 0, stepped: 0, got: 0, rock: 0 }, named, unplaced: 0, upper: 0 };
   const spins0 = airSpins();
   const rng = new Rng(shelf.RNG * seed); // (the same choices on both builds and in every run)
+  const turns = new Map<At[], number>();
   for (let n = 0; n < TRIES && starts.length; n++) {
     // (every take-off in turn, once without and once with Phase; one try in four at `AIM`, the others along the east edge)
     const phase = n % 2 === 1;
     const pool = !phase ? starts : n % 8 !== 1 && room.length ? room : close.length ? close : starts;
-    const from = pool[Math.floor(n / 2) % pool.length];
+    // (each pool by its own count: every take-off of it in turn, and round by round one Phase step or two)
+    const turn = turns.get(pool) ?? 0;
+    turns.set(pool, turn + 1);
+    const from = pool[turn % pool.length];
     const aim = rng.chance(0.25) ? AIM : AROUND ? { x: rng.range(W.x0, W.x1), z: rng.chance(0.5) ? W.z0 + 1 : W.z1 - 1 } : { x: rng.range(W.x1 - 2, W.x1), z: rng.range(W.z0, W.z1) };
     const spread = (rng.range(-14, 14) * Math.PI) / 180;
     const c = rng.int(0, CHAINS.length - 1);
@@ -276,7 +283,7 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     ev.phase = 0;
     const [got0, rock0] = [out.got, refused.geometry];
     // (one step, or both he has in the air)
-    const steps = n % 4 === 1 ? 1 : 2;
+    const steps = 1 + (Math.floor(turn / pool.length) % 2);
     let stepped = false;
     for (let k = 0; k < 200; k++) {
       ask = phase && k >= at && ev.phase < steps;
@@ -318,12 +325,13 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
 
 describe('the broken shelves', () => {
   for (const seed of SEEDS) {
-    it(`seed ${seed}: a. the vertices of the four flat tops, 1 to 6 m up, and no other`, () => {
+    it(`seed ${seed}: a. the vertices of the four flat tops, 1 to 6 m up, the rib behind the second, and no other`, () => {
       const { off, on } = levels(seed);
       const [a, b] = [off.terrain, on.terrain];
       expect([b.originX, b.originZ, b.cellSize, b.cols, b.rows, b.heights.length]).toEqual([a.originX, a.originZ, a.cellSize, a.cols, a.rows, a.heights.length]);
       const bad = collector();
       const changed: number[] = [];
+      let rib = 0;
       const sums = SHELVES.map(({ name }) => ({ name, want: 0, raised: 0, least: Infinity, most: -Infinity }));
       for (let i = 0; i < a.heights.length; i++) {
         const [was, is] = [a.heights[i], b.heights[i]];
@@ -336,6 +344,12 @@ describe('the broken shelves', () => {
           continue;
         }
         changed.push(i);
+        if (!listed && x >= RIB.x0 && x <= RIB.x1 && z >= RIB.z0 && z <= RIB.z1) {
+          rib++;
+          if (is < was) bad.note(`the rib lowered: (${x}, ${z}), ${was} → ${is}`);
+          if (b.paint?.[i] !== 2) bad.note(`not painted as rock: (${x}, ${z}) is ${b.paint?.[i]}`);
+          continue;
+        }
         if (listed) {
           listed.raised++;
           listed.least = Math.min(listed.least, is - was);
@@ -351,7 +365,9 @@ describe('the broken shelves', () => {
         expect(s.want, s.name).toBeGreaterThan(0);
         expect(s.raised, s.name).toBe(s.want);
       }
-      expect(changed.length).toBe(sums.reduce((n, s) => n + s.want, 0));
+      expect(rib, 'the rib raised').toBeGreaterThan(0);
+      expect(VALLEY_SHELF_OF.get(on)!.rib.length).toBe(rib);
+      expect(changed.length).toBe(sums.reduce((n, s) => n + s.want, 0) + rib);
       expect([...VALLEY_SHELF_OF.get(on)!.edited].sort((p, q) => p - q)).toEqual(changed);
       expect(VALLEY_SHELF_OF.has(off), 'built without it').toBe(false);
     }, T);
@@ -431,12 +447,50 @@ describe('the broken shelves', () => {
           expect(r.near.tries, `${name}: tries with Phase from nearer`).toBeGreaterThan(TRIES / 16);
           expect(r.phased, `${name}: Phase carried him`).toBeGreaterThan(100);
           expect(r.spins, `${name}: spins really fired`).toBeGreaterThan(300);
+          // (from the valley's floor past the climb: none in any run; one would be a way)
+          expect(r.upper, `${name}: leaps from below into the upper valley`).toBe(0);
         }
         expect(after.feet).toEqual([]);
         expect(after.got).toBe(0);
       }, T);
     }
   }
+
+  /** (g) the least the rib's crest stands over a place on the second shelf where he stands, within 3 m along it */
+  const ribOver = (t: TerrainData) => {
+    const hf = new Heightfield(t);
+    const crest = new Map<number, number>();
+    for (let i = 0; i <= (RIB.x1 - RIB.x0) * 4; i++) {
+      const x = RIB.x0 + i / 4;
+      let y = -Infinity;
+      for (let z = RIB.z0 - 1; z <= RIB.z1; z += 0.25) y = Math.max(y, hf.height(x, z));
+      crest.set(x, y);
+    }
+    const out = { least: Infinity, at: '', places: 0 };
+    // (from the shelf's front to the rib's foot, and 3 m past either end of it)
+    for (let x = RIB.x0 - 3; x <= RIB.x1 + 3; x += 0.125)
+      for (let z = 618; z <= RIB.z0 - 0.5; z += 0.125) {
+        const y = hf.height(x, z);
+        // (the mountainside west of the slabs rises past the rib by itself: only what lies under the crest there can be a way over it)
+        if (y < 78 || x < -65.5 || !realStandable(hf, x, z)) continue;
+        out.places++;
+        for (const [cx, cy] of crest) if (Math.abs(cx - x) <= 3 && cy - y < out.least) (out.least = cy - y), (out.at = `from ${show({ x, y, z })} to the crest at x ${cx}, ${cy.toFixed(2)}`);
+      }
+    return out;
+  };
+  for (const seed of SEEDS)
+    it(`seed ${seed}: g. the rib behind the second shelf stands ${RIB.over} m over it`, () => {
+      const { off, on } = levels(seed);
+      const now = ribOver(on.terrain);
+      // THE CONTROL: the slabs as they are, the rib as it was before they came
+      const t: TerrainData = { ...on.terrain, heights: [...on.terrain.heights] };
+      for (const i of VALLEY_SHELF_OF.get(on)!.rib) t.heights[i] = off.terrain.heights[i];
+      const was = ribOver(t);
+      console.log(`SHELF seed ${seed} g: the rib: least ${now.least.toFixed(2)} m, ${now.at} (${now.places} places); as it was under the slabs ${was.least.toFixed(2)} m, ${was.at}`);
+      expect(now.places).toBeGreaterThan(100);
+      expect(now.least).toBeGreaterThanOrEqual(RIB.over);
+      expect(was.least, 'the control: the old rib').toBeLessThan(RIB.over);
+    }, T);
 
   it('seed 1: f. the control: with the old heights put back all are flat', () => {
     const { off, on } = levels(1);
