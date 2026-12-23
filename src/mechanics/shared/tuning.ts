@@ -268,9 +268,9 @@ export const COMBAT = {
   chargeMoveSpeed: 1.0, // m/s (was 1.4: "a bit too fast … cartoonish"): the slow, deliberate step while holding the charge pose — from the first charge frame until release, at any charge level (≈ 30 % of walkSpeed: a weighty, deliberate step); stick-driven only, any direction, facing the camera / lock target
   chargeStepAccel: 30, // m/s²: reach / leave that step speed crisply (a step, not a drift); entering a charge at speed brakes at combat's chargeBrake
   spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 20, damageMax: 30 /* two light swings, three at full charge (user: "make it the damage of 2 attacks, and can charge to 3x"; was 22 … 40): its stagger is its worth */, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
-  // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
+  // --- soft targeting (no lock needed): swipes turn toward and step up to the CLOSEST enemy in reach, all round him (combat/autoTarget.ts); the two numbers below are the assist ahead of the look ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
-  softHalfAngle: 45 * D, // around the attack bearing = the CAMERA's look direction at the press (user: "You should attack in the direction you are looking/clicking"); was 60° around the move input. A live lock still wins.
+  softHalfAngle: 45 * D, // around the CAMERA's look at the press: the assist when nobody is in reach (user, later: "make your attacks auto lock on the closest enemy"; before: "attack in the direction you are looking/clicking"). A live lock still wins.
   /**
    * FOOTWORK (user: "the extra steps during combat are also a bit too much … crabwalking"): one decisive
    * displacement per attack, and none when it is not needed.
