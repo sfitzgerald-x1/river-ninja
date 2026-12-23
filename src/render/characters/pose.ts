@@ -1272,6 +1272,7 @@ export class Rig {
     this.chasing = false;
     this.braceFoot = undefined;
     this.contacts.releaseFootLocks();
+    this.archerStep?.reset();
     this.wanderer?.steps.reset();
     this.king?.releaseFootLocks();
     this.berserker?.releaseFootLocks();
@@ -1286,12 +1287,12 @@ export class Rig {
     }
     // Do not play a forward run under a lateral bound. The archer's feet
     // track the displacement even if another star restarts the gesture.
-    const step = view.ninjaClass === 'archer' && view.grounded &&
+    const stride = view.ninjaClass === 'archer' ? (this.archerStep ??= new ArcherStep()) : undefined;
+    const step = stride && view.grounded &&
       (view.anim === 'idle' || view.anim === 'run' || view.anim === 'walk' || view.anim === 'alerted') &&
-      (view.starEvade?.kind === 'step' || view.starEvade?.kind === 'duck')
-      ? (this.archerStep ??= new ArcherStep()) : undefined;
-    if (step) step.sample(view, dt);
-    else this.archerStep?.reset();
+      (view.starEvade?.kind === 'step' || view.starEvade?.kind === 'duck') ? stride : undefined;
+    if (step) step.sample(view, dt, this);
+    else stride?.reset(view);
     const v: CharacterView = step ? { ...view, anim: 'idle', animTime: 0, vel: { x: 0, y: 0, z: 0 } } : this.abilities?.base(view) ?? view;
     if ((this.variant === 'shogun' || this.king || this.berserker || this.lieutenant) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
