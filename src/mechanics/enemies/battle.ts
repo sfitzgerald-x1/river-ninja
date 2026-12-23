@@ -180,7 +180,9 @@ export class Battles {
   }
   /** Is it won with this step: he lives, all of them have fallen in this attempt, and no wisp is here or still to rise for one of them? */
   private over(ctx: SimContext, run: Run): boolean {
-    if (run.report.state !== 'fighting' || run.lost || !ctx.player?.alive()) return false;
+    // (also one still waiting: a throw from out of their sight may fell its only member before it has begun. With wisps one is always still to rise then)
+    if (run.report.state === 'waiting' ? run.coven : run.report.state !== 'fighting') return false;
+    if (run.lost || !ctx.player?.alive()) return false;
     for (const id of run.ids) {
       const his = ctx.actors.filter((a): a is Member => a.id === id);
       if (his.some((a) => (a.hp ? a.hp() > 0 : a.alive())) || !(run.fallen.has(id) || his.some((a) => run.stood.has(a)))) return false;
@@ -208,18 +210,21 @@ export class Battles {
   /** Each step of it: who joins now, and, as it opens, whom the player sees. */
   private rules(ctx: SimContext, run: Run, left: readonly Member[]): void {
     const { standBy, opening } = run.spec, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
-    for (const { id, fallen } of standBy ?? []) {
-      if (!run.standing.has(id)) continue;
-      const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id).length >= fallen
-        || left.every((a) => run.standing.has(a.id)); // (everyone left stands by: one of them joins, or nobody would fight)
-      if (struck === null && !enough) continue;
+    const join = (id: number, struck: number | null, at: number): void => {
       run.standing.delete(id);
       if (struck === null) setStandsBy(ctx.physics, id, false); // (struck: the mark stays, it turns the rest of that step)
-      turn?.hold(id, (struck === null || enough ? ctx.time : struck) + BATTLE.joinAfter);
+      turn?.hold(id, at + BATTLE.joinAfter);
       // (he may not have noticed the player yet: whoever joins knows of him)
       const he = left.find((a) => a.id === id);
       if (he && ctx.player && he.awareness?.() !== 'alert' && !edgeBetween(ctx, he, ctx.player)) he.notice?.(ctx, { ...ctx.player.pos }, 'group');
+    };
+    for (const { id, fallen } of standBy ?? []) {
+      if (!run.standing.has(id)) continue;
+      const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id).length >= fallen;
+      if (struck !== null || enough) join(id, struck, struck === null || enough ? ctx.time : struck);
     }
+    // (when all who are due have joined and everyone alive still stands by: ONE of them joins, or nobody would fight)
+    if (left.length && left.every((a) => run.standing.has(a.id))) join(standBy!.find((b) => lives(b.id))!.id, null, ctx.time);
     const p = ctx.player;
     if (!opening || !turn || !p) return;
     if (opening.first !== undefined && !lives(opening.first)) turn.passFirst();
