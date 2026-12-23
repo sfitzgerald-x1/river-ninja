@@ -252,6 +252,22 @@ describe('two tabs and the store', () => {
     void store.acquire();
     expect([await kept, mem.map.get(saveKey(KEY)) === newer, conflict.mock.calls.length]).toEqual([false, true, 1]);
   });
+  it('… with the lock, but a storage that takes the small test write and refuses the run (full): said, never passed over in silence (Sol)', async () => {
+    const p = early(), mem = memory(), l = level();
+    mem.map.set(saveKey(KEY), p.before);
+    const full: SaveStorage = { ...mem, setItem: (k, v) => { if (k === saveKey(KEY)) throw new Error('QuotaExceededError'); mem.map.set(k, v); } };
+    const store = new RunStore(full, KEY, false, oneLock()), read = store.load()!, kept = store.keep(carryOver(read, unseenEditions(read, EDITIONS), l, facts(l)));
+    void store.acquire();
+    expect([await kept, store.role, store.refused, mem.map.get(saveKey(KEY)) === p.before]).toEqual([false, 'writer', true, true]);
+    expect(mainText).toMatch(/else if \(store\.refused\) readerNotice\('unsupported'\);/);
+    const start = mainText.indexOf("if (reason === 'start') {"), said = mainText.indexOf('store.refused');
+    expect([start > 0 && said > start && said < mainText.indexOf('hideBootVeil();', start), mainText.split('store.refused').length], 'as he appears, once').toEqual([true, 2]);
+    p.press();
+    void p.store.acquire();
+    p.answer({});
+    await turns();
+    expect([p.kept(), p.store.refused], 'a stored answer').toEqual([true, false]);
+  });
   it('… and no answer about the lock at all: nobody is held up for good, and a late one does not write the old answer', async () => {
     vi.useFakeTimers();
     try {
