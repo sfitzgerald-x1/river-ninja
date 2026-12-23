@@ -13,6 +13,7 @@ import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { DECOR_SIZE } from '../metrics';
 import { FOREST_HUNT, inPolygon } from './forestHunt';
+import { heartWellPieces } from './heartWell';
 import { GRAVEYARD } from './mournersOn';
 
 type XZ = readonly [x: number, z: number];
@@ -60,17 +61,8 @@ export const MOURNERS = {
   /** the great tree. `seed` 3: the smallest whose drawn trunk is the old, thick one (`trunkVariantIndex` 2). NEVER the tag
    *  'snow-sakura': the palace's renderer looks for its own tree by that tag on the whole level */
   tree: { x: 97.8, z: 560, height: 21, seed: 3, tag: 'mourners-tree', trunk: { r: 1.32, y0: -0.6, y1: 12 } },
-  /** the well, its open side toward the way in; heights over the ground at its middle. ONE CLOSED BODY from the ground to the roof: in
-   *  a gap between lid and roof nobody could be slid off (the posts are only drawn). A STAND-IN with the outside of the Journey coder's
-   *  shared `heartWell`: his function takes its place */
-  well: {
-    x: 95.2,
-    z: 563.1,
-    yaw: deg(37),
-    tag: 'heart-well',
-    ring: { r: 1.15, y0: -0.6, y1: 2.37 },
-    roof: { r: 1.35, y0: 2.37, y1: 3.6, tag: 'heart-well-roof' },
-  },
+  /** the shared heart's well (`heartWell.ts`: one closed body and its roof), its open side toward the way in */
+  well: { x: 95.2, z: 563.1, yaw: deg(37) },
   /** the stones (never the tag 'haka': the old cemetery's test counts it). Their boxes stay along the axes, `Solid` cannot be turned: the way
    *  each one faces, and its lean, are in its decor */
   graves: {
@@ -92,11 +84,10 @@ export const MOURNERS = {
       stone(115.8, 560.0, 0.72, 276),
       stone(116.1, 557.9, 0.64, 301),
       stone(116.2, 565.0, 0.78, 222),
-      // (at the back of the hollow, higher)
+      // (at the back of the hollow, higher. None in its corner by (118, 566): it stood half on the rock's foot, with no room behind it)
       stone(118.0, 559.0, 1.2, 283),
       stone(118.0, 561.3, 1.05, 261),
       stone(118.3, 563.6, 1.16, 243),
-      stone(118.3, 565.9, 0.98, 229),
       stone(120.2, 562.6, 1.12, 255),
       stone(120.4, 560.3, 1.02, 271),
       // THE RING along the clearing's edge, from the hollow behind the tree to the way in; the last six stand in the bamboo's own edge beside
@@ -271,12 +262,9 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
   const trunk = addSolid({ ...round(E.x, E.z, foot.y, E.trunk), material: 'wood', tag: 'trunk', cameraTag: 'duel-tree' });
 
   // THE WELL
-  const W = M.well;
-  const at = feet(W.x, W.z);
-  const ring = addSolid({ ...round(W.x, W.z, at.y, W.ring), material: 'stone', tag: W.tag, slideTop: true });
-  const roof = addSolid({ ...round(W.x, W.z, at.y, W.roof), material: 'roof', tag: W.roof.tag, slideTop: true });
-  // (its place and yaw for the renderer; a tag it does not know on this kind draws nothing)
-  const well = addDecor({ kind: 'routeMarker', pos: at, yaw: W.yaw, scale: 1, seed: 1, tag: W.tag });
+  const W = heartWellPieces([M.well.x, M.well.z], M.well.yaw, feet(M.well.x, M.well.z).y);
+  const [ring, roof] = W.solids.map(addSolid);
+  const well = addDecor(W.mark);
 
   // THE STONES: each a box, set into the lowest ground under it and as high as planned over the highest
   const G = M.graves;
