@@ -27,7 +27,7 @@ const NEW_OUT: XZ[] = [[104, 410], [GATES_FORK.bridge.x1 + 1, GATES_FORK.bridge.
 const ROAD: XZ[] = [[22, 286], [26, 297], [27, 304], [27, 318], [28, 328], [31, 336], [35, 344], [40, 352], [46, 364], [49, 372], [54, 382], [58, 392], [60, 400], [36, 401], [14, 402], [7, 404.5], [5, 408], [8, 411.5], [14, 413], [36, 414], [60, 415], [67, 417.5], [69, 421], [66, 424.5], [60, 426]];
 const linesOf = (OUT: XZ[]): { name: string; pts: XZ[] }[] => [
   { name: 'up the slope', pts: [...IN, [70, 296], [76, 308], [78, 320], [78, 332], [78, 344], [78, 356], [78, 368], [84, 380], [98, 390], [108, 398], [110, 404], ...OUT] },
-  { name: 'up the middle', pts: [...IN, [74, 294], [88, 302], [94, 320], [94, 340], [94, 360], [94, 380], [102, 396], ...OUT] },
+  { name: 'up the middle', pts: [...IN, [74, 294], [88, 302], [94, 320], [94, 340], [96.8, 361], [94, 380], [102, 396], ...OUT] },
   { name: 'close to the water', pts: [...IN, [70, 294], [76, 306], [78, 322], [77, 338], [76, 352], [79, 366], [84, 378], [87.5, 388], [94, 389.5], [97, 396], [100, 401], ...OUT] },
   { name: 'the trail', pts: [...IN, ...farBankTrail()[0].filter((_, i) => i % 3 === 0), ...OUT.slice(2)] },
 ];
@@ -121,11 +121,11 @@ const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length
 
 
 /** THE MECHANICS LEAD's count (2026-12-23, 14:14 UTC): the walker who only sprints, against himself with the fork off. It only prints. */
-export function judge(on: boolean, hearts: number, river = false): void {
+export function judge(on: boolean, hearts: number, river = false, only?: string): void {
   GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = on;
   const L = buildJourney(1);
   const N = 100, tag = `JUDGE fork ${on ? 'ON ' : 'OFF'} ${hearts} hearts${river ? ' THROUGH THE RIVER' : ''}`;
-  for (const l of [{ name: 'the road', pts: ROAD }, ...linesOf(river ? RIVER_OUT : on ? NEW_OUT : OLD_OUT)]) {
+  for (const l of [{ name: 'the road', pts: ROAD }, ...linesOf(river ? RIVER_OUT : on ? NEW_OUT : OLD_OUT)].filter((q) => !only || q.name === only)) {
     const rs = Array.from({ length: N }, (_, k) => ({ k: k + 1, ...run(L, l.pts, k + 1, hearts) }));
     // two groups at once: a hit of one within 1 s of a hit, or of a running warning, of another
     const byHit = (q: (typeof rs)[number]) => q.hits.some((h) => q.hits.some((o) => o.group !== h.group && Math.abs(o.t - h.t) <= 1));
@@ -250,5 +250,26 @@ export function chase(on: boolean): void {
     const tag = `CHASE fork ${on ? 'ON ' : 'OFF'} ${l.name}`, q = (xs: number[], f: number) => { const c = [...xs].sort((a, b) => a - b); return c.length ? c[Math.min(c.length - 1, Math.floor(c.length * f))] : NaN; };
     for (const [z, w] of [...rows].sort((a, b) => a[0] - b[0])) console.log(`${tag} z ${z}: x ${med(w.x).toFixed(0)}, ${med(w.t).toFixed(1)} s, dense on the last 10 m ${(100 * w.slow.reduce((a, b) => a + b, 0) / w.slow.length).toFixed(0)} %; 2108 at ${q(w.d[2108], 0.1).toFixed(0)} / ${med(w.d[2108]).toFixed(0)} m (nearest tenth / median), 2110 ${med(w.d[2110]).toFixed(0)}, 2111 ${med(w.d[2111]).toFixed(0)}, 2112 ${med(w.d[2112]).toFixed(0)}`);
     for (const id of [2108, 2110, 2111, 2112]) { const e = seen[id]; if (e.length) console.log(`${tag} ${id} notices him in ${e.length} walks: at ${med(e.map((v) => v.t)).toFixed(1)} s, he is at z ${med(e.map((v) => v.z)).toFixed(0)}, ${med(e.map((v) => v.d)).toFixed(0)} m away`); }
+  }
+}
+
+/** THE WALKS THAT DO NOT ARRIVE: which, where he stays, what stands round him and who is near. It only prints. */
+export function lostWalks(name: string): void {
+  GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = true;
+  const L = buildJourney(1), l = linesOf(NEW_OUT).find((q) => q.name === name)!;
+  for (let k = 1; k <= 100; k++) {
+    const steps: string[] = [];
+    let [next, ax, az, still, since] = [0, 0, 0, 0, 0];
+    let round = '';
+    const q = run(L, l.pts, k, 6, (t, p, to, sim, leg) => {
+      if (Math.hypot(p.x - ax, p.z - az) > 3) [ax, az, since] = [p.x, p.z, t];
+      if (t - since > still) {
+        still = t - since;
+        round = `within 3 m of (${ax.toFixed(1)}, ${az.toFixed(1)}) from ${since.toFixed(1)} s for ${still.toFixed(1)} s, next point (${to[0].toFixed(1)}, ${to[1].toFixed(1)}); solids: ${sim.physics.querySolids({ min: { x: ax - 3, y: p.y + 0.3, z: az - 3 }, max: { x: ax + 3, y: p.y + 1.6, z: az + 3 } }).map((o) => `${o.tag ?? o.material} #${o.id} x ${o.box.min.x.toFixed(2)}..${o.box.max.x.toFixed(2)} z ${o.box.min.z.toFixed(2)}..${o.box.max.z.toFixed(2)}`).join(', ')}; actors within 4 m: ${sim.actors.filter((a) => Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < 4 && Math.hypot(a.pos.x - p.x, a.pos.z - p.z) > 0.01).map((a) => a.id).join(' ') || 'none'}`;
+      }
+      if (t >= next && steps.length < 90) { next = t + (still > 3 ? 0.25 : 2); steps.push(`${t.toFixed(1)}:(${p.x.toFixed(2)},${p.y.toFixed(1)},${p.z.toFixed(2)})${leg > 0 ? ' aside' : ''}`); }
+    });
+    if (still > 4 || (!q.arrived && !q.died)) console.log(`LOST ${name} walk ${k}: ${q.arrived ? 'arrived' : q.died ? 'died' : 'NOT THERE'} after ${q.secs.toFixed(1)} s, lost ${q.lost}, stepped aside ${q.asides} times; longest stay ${round}`);
+    if (!q.arrived && !q.died) console.log(`LOST ${name} walk ${k} STEPS: ${steps.join(' ')}`);
   }
 }
