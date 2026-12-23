@@ -348,6 +348,7 @@ describe('not won', () => {
       expect([signs(), p.living()], 'another time: told again, the error is not').toEqual([[AGAIN, AGAIN], [201, ...THREE]]);
       expect(errors.mock.calls.length).toBe(1);
       winIt(p);
+      p.wait(LID_S);
       expect(says()).toEqual({ kind: 'wellOpen', drinking: 0 });
     } finally {
       errors.mockRestore();

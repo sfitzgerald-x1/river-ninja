@@ -6,7 +6,7 @@ import { cemeterySolids } from '../render/world/cemetery';
 import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, InputState, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec2, Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -853,7 +853,7 @@ const loop = new Loop({
       const use = k.dodge || k.ability1 || k.ability2 || k.ability3 || k.throw ? 'end' : k.attack || k.heavy || !RUNNING.has(player.view().anim) ? 'busy' : 'run';
       i.move = swing.steer(i.move, i.cameraYaw, dt, use);
     }
-    let si = i;
+    let si: InputState = i;
     if (spawnT > 0 || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
