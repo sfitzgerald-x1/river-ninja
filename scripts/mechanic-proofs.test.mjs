@@ -108,13 +108,14 @@ test('every shrine sight source independently selects the full palace shrine-res
   }
 });
 
-test('fire-wall also watches live VFX wiring and boss casts without selecting the courts proof', () => {
+test('fire-wall also watches live VFX wiring, boss casts and fire tuning without selecting the courts proof', () => {
   const file = 'src/poc/vfx/fireWall.test.ts';
   const courts = roster.find(({ test }) => test === 'src/poc/vfx/courts.test.ts');
   const walls = roster.find(({ test }) => test === file);
   assert.equal(walls.tier, 'pr');
   assert.equal(walls.mechanic, 'fire-flames');
-  const livePaths = ['src/render/vfx/index.ts', 'src/mechanics/empress/empress.ts', 'src/mechanics/boss/master/master.ts'];
+  const livePaths = ['src/render/vfx/index.ts', 'src/mechanics/empress/empress.ts', 'src/mechanics/boss/master/master.ts',
+    'src/mechanics/shared/tuning.ts']; // The Empress's ring and line dimensions are shared tuning.
   assert.deepEqual(walls.guards.toSorted(), [...courts.guards, ...livePaths].toSorted());
   for (const source of livePaths) {
     const required = tests(makePrPlan(roster, [source]));
@@ -124,9 +125,7 @@ test('fire-wall also watches live VFX wiring and boss casts without selecting th
   for (const source of [file, ...courts.guards]) {
     assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
   }
-  for (const source of ['src/game/menuWiring.ts', 'src/mechanics/shared/tuning.ts']) {
-    assert.ok(makePrPlan(roster, [source]).notSelected.includes(file), source);
-  }
+  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
   const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
   assert.equal(fileCasePolicies(contract)[file].required.length, 9);
 });

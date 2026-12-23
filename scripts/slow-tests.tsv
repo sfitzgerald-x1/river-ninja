@@ -89,7 +89,7 @@ src/poc/terrain/camp.health.test.ts	45	src/poc/terrain/ src/poc/terrain/flowDriv
 src/poc/terrain/containment.search.test.ts	36	src/world/ascent/layout.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts	pr	terrain-containment
 src/poc/terrain/falls.test.ts	61	src/poc/terrain/ src/world/relief.draft.ts src/world/relief.ts	nightly
 src/poc/vfx/courts.test.ts	606	src/mechanics/shared/fire.ts src/render/vfx/encounters.ts src/render/vfx/fireTell.ts src/render/vfx/lowFire.ts	pr	fire-flames
-src/poc/vfx/fireWall.test.ts	63	src/mechanics/boss/master/master.ts src/mechanics/empress/empress.ts src/mechanics/shared/fire.ts src/render/vfx/encounters.ts src/render/vfx/fireTell.ts src/render/vfx/index.ts src/render/vfx/lowFire.ts	pr	fire-flames
+src/poc/vfx/fireWall.test.ts	63	src/mechanics/boss/master/master.ts src/mechanics/empress/empress.ts src/mechanics/shared/fire.ts src/mechanics/shared/tuning.ts src/render/vfx/encounters.ts src/render/vfx/fireTell.ts src/render/vfx/index.ts src/render/vfx/lowFire.ts	pr	fire-flames
 src/poc/world/ambush.test.ts	33	src/poc/world/ src/poc/world/sight.ts src/world/ascent/layout.ts	nightly
 src/poc/world/ascentDrive.test.ts	26	src/world/airReach.ts src/world/ascent/arenaKit.ts src/world/ascent/closure.ts src/world/ascent/lines.ts src/world/ascent/route.ts src/world/slideTop.ts src/world/wallReach.ts	pr	ascent-drive
 src/poc/world/hardLineMotor.test.ts	20	src/mechanics/player/jumpkit.ts src/poc/world/ src/poc/world/motorAttempts.ts src/world/ascent/arenas.ts src/world/ascent/validate.ts	nightly
