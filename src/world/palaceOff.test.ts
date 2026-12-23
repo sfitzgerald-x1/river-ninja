@@ -24,6 +24,7 @@ import { buildJourney } from './ascent/journey';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { POND_CROSSING_ON } from './journey/pondCrossing';
 import { PALACE_GROUND_ON } from './relief';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
@@ -73,6 +74,7 @@ function set(stretch: boolean, palace: boolean, later = true): void {
   for (const s of Object.values(LATER)) s.on = later;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
+  POND_CROSSING_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
   for (const k of Object.keys(stages)) stages[k] = palace;
 }
 
