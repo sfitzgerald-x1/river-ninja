@@ -59,6 +59,17 @@ describe("the hunters' forest on the built level", () => {
         expect(p?.group, `#${e.id}: his own group`).toBe(e.groupId);
         expect(Math.hypot(e.pos.x - p!.x, e.pos.z - p!.z), `#${e.id} at his own post`).toBeLessThanOrEqual(FOREST_HUNT.post.search + 0.01);
       }
+      // (the quiet place where he comes back after the Hollow Ronin's fall: the hunt's circle lies on the level's own exit, clear of
+      // the glade, and no hunter's post is inside: the hunt's rule does not look at posts)
+      const exit = L.checkpoints.find((c) => c.bossExit === 3)!;
+      const quiet = hunt.quiet ?? [];
+      expect(quiet.map((q) => [q.pos.x, q.pos.z, q.radius])).toEqual([[exit.pos.x, exit.pos.z, 24]]);
+      for (const q of quiet) {
+        for (const g of hunt.glades!) expect(Math.hypot(g.pos.x - q.pos.x, g.pos.z - q.pos.z)).toBeGreaterThan(g.radius + q.radius);
+        const far = hunters.map((e) => ({ id: e.id, d: Math.hypot(e.pos.x - q.pos.x, e.pos.z - q.pos.z) })).sort((a, b) => a.d - b.d);
+        console.log(`FOREST seed ${seed}: nearest to the Hollow Ronin's exit ${far.slice(0, 4).map((f) => `#${f.id} ${f.d.toFixed(1)} m`).join(', ')}`);
+        expect(far.filter((f) => f.d <= q.radius)).toEqual([]);
+      }
       expect(L.spawns.enemies.filter((e) => (FOREST_HUNT.oldIds as readonly number[]).includes(e.id)).map((e) => e.id)).toEqual([]);
       expect(new Set(L.spawns.enemies.map((e) => e.id)).size).toBe(L.spawns.enemies.length);
       expect(hunt.trails.every((id) => (L.paths ?? []).filter((p) => p.id === id).length === 1)).toBe(true);
@@ -82,11 +93,12 @@ describe("the hunters' forest on the built level", () => {
       );
       const sprint = leastNoticed(G, masks(G, posts, 'sprint'), S0.x, S0.z + 1);
       // (ii) COVERED GROUND, the lead's definition: the share of the floor on which a hunter's strike may open on the player, at a walker's
-      // off-trail notice. Left out of both halves is only what the rules close to a strike: the lantern glade, and the Mourners' bank, x over
+      // off-trail notice. Left out of both halves is only what the rules close to a strike: the lantern glade, the quiet place at the Hollow
+      // Ronin's exit, and the Mourners' bank, x over
       // 80 and z under 595 (a heart battle's ground; also while the graveyard is off: the dead end of a side trail, off both ways to the
       // first bridge, so a quiet pocket and no quiet way through). Where merely no hunter stands (the lookout, round the cave) it counts.
       // (iii) the pack's reach outside the glade's keep-out
-      const closed = (x: number, z: number) => (x > 80 && z < 595) || hunt.glades!.some((q) => Math.hypot(q.pos.x - x, q.pos.z - z) <= q.radius);
+      const closed = (x: number, z: number) => (x > 80 && z < 595) || [...hunt.glades!, ...(hunt.quiet ?? [])].some((q) => Math.hypot(q.pos.x - x, q.pos.z - z) <= q.radius);
       let floorN = 0;
       let covered = 0;
       const all = { n: 0, covered: 0 };
