@@ -17,12 +17,12 @@ afterEach(() => { while (undo.length) undo.pop()!(); SUMMER_TOWN.shut.clear(); }
 const roofs = (l: Level) => TOWN_FIGHTS.houses.map((h, k) => ({ name: h.name, courses: l.solids.filter((s) => s.group === HOUSE_GROUPS[k] && s.tag === 'village-roof') }));
 
 describe('the houses by the stone bridge', () => {
-  it('the wide slide-off roofs are exactly these fifteen pieces', () => {
+  it("leg 2's wide slide-off roofs are exactly these fifteen pieces", () => { // (the fortress's stables, leg 4, have such roofs of their own: stables.ts)
     undo.push(townSwitches(true));
     const l = buildJourney(1);
     const r = roofs(l);
     expect(r.map((q) => q.courses.length)).toEqual([5, 5, 5]);
-    expect(l.solids.filter((s) => s.tag === 'village-roof' && s.slideTop).map((s) => s.id).sort()).toEqual(r.flatMap((q) => q.courses.map((s) => s.id)).sort());
+    expect(l.solids.filter((s) => s.leg === 2 && s.tag === 'village-roof' && s.slideTop).map((s) => s.id).sort()).toEqual(r.flatMap((q) => q.courses.map((s) => s.id)).sort());
     for (const [k, q] of r.entries()) for (const s of q.courses) expect(Math.hypot((s.box.min.x + s.box.max.x) / 2 - TOWN_FIGHTS.houses[k].x, (s.box.min.z + s.box.max.z) / 2 - TOWN_FIGHTS.houses[k].z)).toBeLessThan(0.01);
   }, 120_000);
   for (const seed of [1, 8]) for (const k of [0, 1, 2]) it(`seed ${seed}: the ${TOWN_FIGHTS.houses[k].name}'s roof`, () => {
