@@ -65,6 +65,17 @@ export const BERSERKER = {
     behindDeg: 60, // the waiting one keeps out of this half-angle straight behind the player, seen from the attacker
   },
   sitStandUp: 0.8,
+  /** HIS ENTRANCE into a battle (`enter`), poise + flight + settle = 2.4 s; none of it hurts anybody. */
+  entrance: {
+    poise: 0.35,
+    flight: 0.85,
+    settle: 1.2, // from the landing to the fight
+    land: 0.4, // of it in the landing pose; then he stands
+    apexes: [1.9, 1.2, 2.8, 0.6], // m above the higher end: the first that is clear of solids
+    shake: 0.25, // (the chop's is 0.4)
+    room: 0.15, // m of air between him and a body: with less he lands elsewhere ...
+    beside: 0.25, // ... this far from it
+  },
   /** m round a resume shrine's point: he starts no attack at a player standing there. */
   shrine: 3,
   /** A player he cannot reach (too high, no way, a shrine): after `after` s he goes where that player cannot see him; the

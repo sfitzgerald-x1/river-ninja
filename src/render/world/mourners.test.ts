@@ -5,6 +5,9 @@ import { makeTestLevel } from '../../core/testLevel';
 import { terrainFromFn,Heightfield } from '../../core/terrain';
 import type { GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
+import { Sim } from '../../core/sim';
+import { HeartBattles } from '../../game/battles';
+import { applySaveToLevel, parseSave, serializeSave } from '../../game/runSave';
 import { winterTree } from './cemetery/winterTree';
 import { shrineFog } from './cemetery/fog';
 import { plantFloor } from './forestFloor';
@@ -155,16 +158,21 @@ vi.mock('./pigment',async original=>({
   ...await original<typeof import('./pigment')>(),inkField:()=>new T.Texture(),
 }));
 
-it('pairs the six offerings with just their well and preserves the other votives',()=>{
-  const level=makeTestLevel(),world=new InkWorldRenderer(),scene=new T.Scene();
+function memorialLevel() {
+  const level=makeTestLevel();
   level.terrain=terrainFromFn(65,518,1,90,100,()=>63);
   level.zones=[];level.forts=[];level.rivers=[];level.paths=[];level.pickups=[];level.solids=[];level.decor=[];
-  const was=MOURNERS.on;
+  mournersAfterStretch(level,{} as Parameters<typeof mournersAfterStretch>[1],
+    {cuts:[{}]} as Parameters<typeof mournersAfterStretch>[2]);
+  level.hunts=[];
+  return level;
+}
+
+it('pairs the six offerings with just their well and preserves the other votives',()=>{
+  const world=new InkWorldRenderer(),scene=new T.Scene(),was=MOURNERS.on;
   try {
     MOURNERS.on=true;
-    mournersAfterStretch(level,{} as Parameters<typeof mournersAfterStretch>[1],
-      {cuts:[{}]} as Parameters<typeof mournersAfterStretch>[2]);
-    level.hunts=[];
+    const level=memorialLevel();
     const well=level.decor.find(d=>d.tag==='heart-well')!;
     const other={...well,id:700,pos:{...well.pos,x:74}};
     level.decor.unshift(other);
@@ -180,6 +188,9 @@ it('pairs the six offerings with just their well and preserves the other votives
     expect(scene.getObjectsByProperty('name','Snow elder')).toHaveLength(1);
     const lights=scene.getObjectByName('Six offerings') as T.InstancedMesh;
     const pools=scene.getObjectByName('Amber on snow') as T.InstancedMesh;
+    const masonry=scene.getObjectByName('Hollow and memorials') as T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>;
+    const shader={uniforms:{},vertexShader:'',fragmentShader:'#include <color_fragment>'} as T.WebGLProgramParametersWithUniforms;
+    masonry.material.onBeforeCompile(shader,renderer);
     const count=MOURNERS.votives.at.length,mat=new T.Matrix4();
     const won={groupId:71,state:'won' as const,outside:0};
     world.setBattles([won]);
@@ -192,7 +203,9 @@ it('pairs the six offerings with just their well and preserves the other votives
     }
     for(const risen of [0,1,1,2,4,5,6,0]) {
       world.setBattles([{...won,state:'fighting',wisps:{risen,of:6}}]);
-      expect([lights.count,pools.count]).toEqual([count+6-risen,count+6-risen]);
+      expect(lights.count).toBe(count+6-risen);
+      expect(pools.count).toBe(lights.count);
+      expect(shader.uniforms.litWicks.value).toBe(lights.count);
       if(risen<6) {
         lights.getMatrixAt(lights.count-1,mat);
         expect(mat.elements[14]).toBeCloseTo(candles[risen].pos.z,3);
@@ -201,8 +214,8 @@ it('pairs the six offerings with just their well and preserves the other votives
     world.setBattles([{...won,opening:.5}]);
     expect(pools.count).toBe(count);expect(pools.visible).toBe(true);expect(lid.visible).toBe(true);
     world.setBattles([won]);expect(lid.visible).toBe(false);
-    const released=vi.spyOn(lights,'dispose');
-    world.dispose();expect(released).toHaveBeenCalledTimes(1);
+    const released=vi.spyOn(lights,'dispose'),poolRelease=vi.spyOn(pools,'dispose');
+    world.dispose();expect(released).toHaveBeenCalledTimes(1);expect(poolRelease).toHaveBeenCalledTimes(1);
     MOURNERS.on=false;
     // A stale prebuilt marker must not enable the new scene by itself.
     level.decor.find(d=>d.tag==='mourners-tree')!.kind='routeMarker';
@@ -210,4 +223,32 @@ it('pairs the six offerings with just their well and preserves the other votives
     expect(scene.getObjectByName('Mourners')).toBeUndefined();
     expect(scene.getObjectsByProperty('name','Drinking well')).toHaveLength(2);
   } finally {MOURNERS.on=was;world.dispose();vi.restoreAllMocks();}
+});
+
+it('opens a saved well before the first frame even after the defeated group has been removed',()=>{
+  const world=new InkWorldRenderer(),scene=new T.Scene(),was=MOURNERS.on;
+  try {
+    MOURNERS.on=true;
+    const level=memorialLevel();
+    const well=level.decor.find(d=>d.tag==='heart-well')!.pos;
+    level.battles=[{groupId:71,gap:.4,ground:[level.bounds],well,wisps:{from:tree}}];
+    level.spawns.enemies=[{id:701,groupId:71,kind:'ninja',yaw:0,pos:{...tree}}];
+    const key={level:'ascent',seed:1};
+    const save=parseSave(serializeSave({v:1,...key,shrine:null,shrines:[],pose:null,time:90,kills:1,deaths:0,bosses:0,
+      beaten:[],rung:[],abilities:[],killed:[],counted:[701],spent:[],savedAt:0,battles:[71]}),key)!;
+    const battles=new HeartBattles(level,save,{sim:new Sim(level),spawn:vi.fn()});
+    expect(applySaveToLevel(level,save)).toEqual([701]);
+    world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+    world.setBattles(battles.list());
+    const fog=scene.getObjectByName('Sunken shrine mist') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+    const cuts:T.Vector4[]=fog.material.uniforms.tops.value;
+    // From either bank the window must include both sides of the stone foot, not just the former seal.
+    for(const side of [-1,1]) {
+      expect(cuts.some(c=>Math.hypot(c.x-well.x-side*1.12,1.18*(c.y-well.y),c.z-well.z)<c.w)).toBe(true);
+    }
+    expect(scene.getObjectByName('Well seal')!.visible).toBe(false);
+    expect(scene.getObjectByName('Well lid')!.visible).toBe(false);
+    expect(scene.getObjectByName('Well water')!.visible).toBe(true);
+    expect((scene.getObjectByName('Six offerings') as T.InstancedMesh).count).toBe(MOURNERS.votives.at.length);
+  } finally {MOURNERS.on=was;world.dispose();}
 });
