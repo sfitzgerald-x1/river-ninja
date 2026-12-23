@@ -117,6 +117,12 @@ describe('the roof over the platform', () => {
     console.log(`[roof] from step ${k}, ${(TOP.y - y).toFixed(2)} m under him: up after ${r.all.toFixed(1)} s`);
     expect(r.all).toBeLessThan(10);
   });
+  it.each([['the corner between stair and landing', -2.9, FLOOR, -0.1], ['the same, farther out', -2.9, FLOOR, 0.1], ['the first stair, beside the landing', -2.85, RISER * 7, -0.2], ['a corner of the next riser, no room there beside the landing', -3.1, RISER * 8, -0.2], ['the landing\'s outer edge', -1.5, FLOOR, 1.05], ['the same, farther up', -0.9, FLOOR, 1.05]])('he has come to rest over %s: he asks again once he has stepped in', (name, x, y, z) => {
+    const s = stage(tower(true), [at(x, y + 0.001, z)], TOP);
+    const r = climb(s, TOP, 20);
+    console.log(`[edge] ${name}: up after ${r.all.toFixed(1)} s`);
+    expect(r.all).toBeLessThan(12);
+  });
   it('he has come to rest half over the edge of the second flight: a step in, and on up', () => {
     const s = stage(tower(true), [at(0.4, FLOOR + 0.826, 1.05)], TOP);
     const r = climb(s, TOP, 20);
@@ -213,6 +219,78 @@ describe('the roof over the platform', () => {
     for (let i = 0; i < 25 * 60; i++) s.step(TOP);
     expect(s.bs[0].pos.y).toBeLessThan(FLOOR + 0.1);
     expect(s.w.events('enemyTelegraph')).toHaveLength(0);
+  });
+});
+describe('the player within reach of the last steps', () => {
+  it.each([['at the roof\'s edge', at(1.9, ROOF + 0.001, -1)], ['at the head of the steps', at(2.9, FLOOR + 1.926, -0.2)]])('%s: each man\'s first blow begins on the steps', (name, q) => {
+    const s = stage(tower(true), [at(-13, 0, 2), at(-12, 0, -7)], q), first = new Map<number, number>(), blows = new Map<number, number[]>();
+    let both = Infinity;
+    for (let i = 1; i <= 25 * 60; i++) {
+      const seen = s.w.events('enemyTelegraph').length;
+      s.step(q);
+      for (const e of s.w.events('enemyTelegraph').slice(seen)) {
+        const id = e.p.enemyId, y = s.bs.find((b) => b.id === id)!.pos.y;
+        if (!first.has(id)) first.set(id, y);
+        blows.set(id, [...(blows.get(id) ?? []), y]);
+      }
+      if (both === Infinity && s.bs.every((b) => b.view().grounded && q.y - b.pos.y <= 0.35)) both = i / 60;
+    }
+    console.log(`[steps] ${name}: ${[...blows].map(([id, y]) => `${id} ${y.slice(0, 6).map((v) => (q.y - v).toFixed(2)).join(' ')}`).join(' | ')} m under him; both up after ${both.toFixed(1)} s`);
+    expect(first.size).toBe(2);
+    expect(Math.min(...first.values())).toBeLessThan(q.y - 0.1);
+    // (at the head of the steps he bars the way himself: the one behind goes on striking from where he is)
+    if (q.x < 2.5) expect(both).toBeLessThan(20);
+    for (const y of blows.values()) expect(y.length).toBeGreaterThan(3);
+  });
+});
+describe('a blow from the steps begins sooner and reaches no farther', () => {
+  /** A bandit on the ground under a player who stands 1.2 m up on a block, `off` m away, and does not move. `held`: he may not step in. */
+  const blow = (off: number, held: boolean) => {
+    const him = at(0, 0.001, 0), q = at(0, 1.201, off), s = stage(flatLevel([solid(box3(-1, 0, off - 0.35, 1, 1.2, off + 2))]), [him], q), b = s.bs[0];
+    for (let i = 0; i < 30; i++) { Object.assign(b.pos, him); s.step(q); }
+    Object.assign(b, { yaw: 0, cooldown: 0 });
+    const steps = b as unknown as { strikesFromStair(ctx: unknown, w: unknown, at: Vec3): boolean }, seen = s.w.log.length;
+    const begun = steps.strikesFromStair(s.w.ctx(), { at: q }, q), t0 = s.w.sim.time;
+    let hitAt = -1;
+    (s.w.player as unknown as Held).health.invuln = 0;
+    for (let i = 0; i < 60 && hitAt < 0; i++) {
+      if (held) Object.assign(b.pos, him);
+      Object.assign(s.w.player.pos, q);
+      Object.assign(s.w.player.vel, at(0, 0, 0));
+      (s.w.player as unknown as Held).health.invuln = 0;
+      s.w.step();
+      if (s.w.log.slice(seen).some((e) => e.type === 'playerDamaged')) hitAt = s.w.sim.time - t0;
+    }
+    return { begun, hitAt, off: Math.hypot(b.pos.x - q.x, b.pos.z - q.z), told: s.w.log.slice(seen).filter((e) => e.type === 'enemyTelegraph').length };
+  };
+  it('begun 2.4 m off and 1.2 m under a player who stands still: told in full, and it misses from there', () => {
+    const r = blow(2.4, true), free = blow(2.4, false), near = blow(1.3, true);
+    console.log(`[reach] held at 2.4 m: begun ${r.begun}, hit ${r.hitAt.toFixed(2)} | free: hit ${free.hitAt.toFixed(2)} s, then ${free.off.toFixed(2)} m off | held at 1.3 m: hit ${near.hitAt.toFixed(2)} s`);
+    expect(r).toMatchObject({ begun: true, hitAt: -1, told: 1 });
+    // (the same scene from where the blade does reach: it lands, and not before the whole tell)
+    expect(near.begun).toBe(true);
+    expect(near.hitAt).toBeGreaterThan(0.5);
+  });
+});
+describe('home from the rim of the roof', () => {
+  // (standing on the roof's edge, his middle over the steps 0.8 to 1.6 m below: the grid had him on those steps, and no way down)
+  it.each([0.3, 0.7, 1, 1.3, 1.8])('his middle over the second flight, %f m along it: he is home and seated', (x) => {
+    const post = at(-9.8, 0, -5), far = at(50, 0, 50), s = stage(tower(true), [post], far, 'sit'), b = s.bs[0];
+    for (let i = 0; i < 40 * 60 && b.awareness() !== 'unaware'; i++) s.step(far, false);
+    expect(b.awareness()).toBe('unaware');
+    Object.assign(b.pos, at(x, ROOF + 0.001, -0.3));
+    Object.assign(b.vel, at(0, 0, 0));
+    // (he has walked along the rim in vain and asks for the way from here)
+    const him = b as unknown as { goHome(ctx: unknown): boolean; beginAsk(ctx: unknown, h: unknown): void; home: unknown };
+    him.goHome(s.w.ctx());
+    him.beginAsk(s.w.ctx(), him.home);
+    let home = Infinity;
+    for (let i = 1; i <= 40 * 60 && home === Infinity; i++) {
+      s.step(far, false);
+      if (Math.hypot(b.pos.x - post.x, b.pos.z - post.z) < 0.6 && b.pos.y < 0.3) home = i / 60;
+    }
+    console.log(`[rim] from ${x} m along: home after ${home.toFixed(1)} s, at (${b.pos.x.toFixed(1)}, ${b.pos.y.toFixed(1)}, ${b.pos.z.toFixed(1)})`);
+    expect(home).toBeLessThan(40);
   });
 });
 describe('thrown off a roof marked for it (Solid.throwOff)', () => {

@@ -123,6 +123,12 @@ export const BANDIT_AI = {
   ledgeAfter: 0.5, // s standing above him before it counts as on a ledge
   hitRevealRange: 4,
   respawnJump: 6,
+  wayRetry: 4, // s after which it asks again for a way up to a roof it has given up
+  // (a blow from the steps begins a riser lower and half a metre farther off than on the ground: the player's sword reaches that far down, and
+  // it shuffles in through the tell; begun later, it came after his)
+  stairDy: 1.3,
+  stairStart: 2.5,
+  stairNext: 4, // s from one such blow to the next: in between it climbs
   hangs: 0.3, // s at rest on a solid, alert, before it looks whether its middle is past the edge
   hurledDrop: 40, // m: over the rim of a roof marked throwOff, by a heavy blow or a rush
   pushFriction: 20, // m/s² while knocked back (≈ 2 m of travel from a 9 m/s push)
@@ -2130,7 +2136,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** No way to the player where he stood (`at`): not asked for again until he has moved wayMoved m from there or a gate has
    *  opened or closed. `from`: where IT stood when the planner found none (from elsewhere there may be one: asked again once
    *  it has moved as far); null when its own legs gave the way up, or the search ended without a proof. */
-  private wayRefused: { at: Vec3; gen: number; from: Vec3 | null; high: boolean } | null = null;
+  private wayRefused: { at: Vec3; gen: number; from: Vec3 | null; high: boolean; t: number } | null = null;
   /** The higher map (GRID.deckHigh): only for one who stands more than deckAbove over the ground, on a roof over a platform. */
   private highGround: GroundPlanner | null = null;
   private highPlan: WayPlanner | null = null;
@@ -2139,6 +2145,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** s it has stood still on a solid (stepsIn), and the place it steps in to. */
   private hangT = 0;
   private inTo: { at: Vec3; until: number } | null = null;
+  /** When it last began a blow from a stair (strikesFromStair). */
+  private stairBlow = -Infinity;
   /** The map the question it waits on was put to. */
   private askedHigh = false;
   /** A gate opened or closed while it was on its way to `at`: the new question goes on, half-way up too, whatever becomes of the old way.
@@ -2156,7 +2164,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   private refuseWay(at: Readonly<Vec3>, gen: number, from: Vec3 | null, high: boolean): void {
     this.dropWay();
-    this.wayRefused = { at: { ...at }, gen, from, high };
+    this.wayRefused = { at: { ...at }, gen, from, high, t: this.now };
   }
   /**
    * A player ABOVE ITS REACH (a watchtower with a stair): if there is a way on foot it takes it, and keeps to it until he is
@@ -2172,7 +2180,9 @@ export class BanditActor implements EnemyActor, HoldMember {
       return false;
     }
     const dy = at.y - this.pos.y;
-    const above = dy > BANDIT_AI.overhead;
+    // (under a player on a roof it goes by a way from anywhere on the steps: knocked off it there, or held up by a mate, it stood too low to
+    // strike and too high to count as below him)
+    const above = dy > BANDIT_AI.overhead || (dy > MOVE.stepHeight && this.grounded && this.onSolid && !!t && t.actor.view().grounded && this.standsHigh(ctx, at));
     // (its height counts where it STANDS: a hop beside the stair does not bring it up to him)
     const to = this.way?.at ?? this.replan?.at;
     if (to && ((this.grounded && dy <= BANDIT_AI.swingDy && !this.stillClimbs(dy)) || (!above && dist3(at, to) > BANDIT_AI.wayMoved))) this.dropWay();
@@ -2195,7 +2205,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     const stale = !!this.way && (this.way.gen !== gen || !!this.way.high !== high);
     if (stale) this.replan ??= { at: { ...this.way!.at }, until: Infinity };
     const no = this.wayRefused;
-    if (no && (no.gen !== gen || no.high !== high || dist3(at, no.at) > BANDIT_AI.wayMoved || (no.from && distXZ(this.pos, no.from) > BANDIT_AI.wayMoved))) {
+    // (on a roof 3 m wide he never moves on by wayMoved: there a no, or a few shoves off the stair, hold for wayRetry s only)
+    if (no && ((no.high && ctx.time >= no.t + BANDIT_AI.wayRetry) || no.gen !== gen || no.high !== high || dist3(at, no.at) > BANDIT_AI.wayMoved || (no.from && distXZ(this.pos, no.from) > BANDIT_AI.wayMoved))) {
       this.wayRefused = null;
       this.wayLost = 0;
     }
@@ -2213,6 +2224,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if ((above || this.replan) && !this.wayRefused && (!this.way || stale || dist3(at, this.way.at) > BANDIT_AI.wayMoved)) this.askWay(ctx, at, t ? t.actor : null, gen, high);
     else this.wayAsk.held = null;
+    if (this.way && t && this.strikesFromStair(ctx, this.way, at)) return true;
     if (this.way) return this.walkWay(ctx, this.way, at);
     if (this.toMap?.there && this.wayAsk.held) {
       this.wish = { x: 0, z: 0 }; // (it stands where the answer will begin)
@@ -2224,6 +2236,20 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.wish = { x: 0, z: 0 };
     this.jumpWish = false;
     this.wantYaw = yawToward(this.pos, at);
+    return true;
+  }
+  /** On the last steps, the player within its reach already: a blow from there, with the tell of any other, and only then on up. Nobody walks
+   *  the last metre inside his sword's reach without one of his own. One, then it climbs, so that it does not stay there with a mate
+   *  behind it (barred, it does: then the way is dropped and it fights from where it is). */
+  private strikesFromStair(ctx: SimContext, w: Way, at: Readonly<Vec3>): boolean {
+    const dy = at.y - this.pos.y;
+    if (!this.grounded || this.cooldown > 0 || this.pos.y >= w.at.y - 0.1 || Math.abs(dy) > BANDIT_AI.stairDy || distXZ(this.pos, at) > BANDIT_AI.stairStart) return false;
+    if (ctx.time < this.stairBlow + BANDIT_AI.stairNext) return false;
+    if (Math.abs(angleDiff(this.yaw, yawToward(this.pos, at))) * (180 / Math.PI) > BANDIT_AI.swingConeDeg || !this.startSwing(ctx, at)) return false;
+    this.stairBlow = ctx.time;
+    this.wish = { x: 0, z: 0 };
+    this.jumpWish = false;
+    this.resetStuck();
     return true;
   }
   /** Within his swing's height, but not on his floor yet: it goes on up first. A fight begun on the last treads would stay there, and a
@@ -2279,6 +2305,9 @@ export class BanditActor implements EnemyActor, HoldMember {
         return true;
       }
       this.inTo = null;
+      // (what it was told of the way up while it hung there was about a place over nothing: asked again from here)
+      this.wayAsk.held = null;
+      this.wayRefused = null;
     }
     const still = this.grounded && this.onSolid && !this.ledged && this.action === 'none' && Math.hypot(this.vel.x, this.vel.z) < 0.1 && this.findsWays();
     this.hangT = still ? this.hangT + ctx.dt : 0;
@@ -2379,6 +2408,11 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if (r !== 'on' && this.grounded && at.y - this.pos.y <= BANDIT_AI.swingDy) {
       this.dropWay(); // (up there: the way has served)
+      return false;
+    }
+    if (r === 'end' && dist3(at, w.at) > 1) {
+      // (it has come to where he WAS when it asked; he has gone on up meanwhile. Nothing wrong with the way: the next question, from here)
+      this.dropWay();
       return false;
     }
     if (r !== 'on') {
@@ -2631,7 +2665,13 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (h.seek === 1) {
       const own = g.look(i, j, ctx.time);
       if (!own) return undefined;
-      if (own.ok && Math.abs(own.y - this.pos.y) <= GRID.maxRise) return null;
+      if (own.ok && Math.abs(own.y - this.pos.y) <= GRID.maxRise) {
+        // (on a rim, half over the steps below: the grid has it on those steps already, and the first leg from up here is deeper than any
+        // it may take. Down onto them first)
+        const at = { x: i * GRID.cell, y: own.y, z: j * GRID.cell };
+        const lies = this.pos.y - own.y > MOVE.stepHeight && !h.failed.some((q) => distXZ(q, at) < 0.1) && this.stepsAlong(ctx, this.pos, at, true);
+        return lies ? at : null;
+      }
     }
     for (let n = 0; n < 4; n++, h.seek++) {
       const k = h.seek - 1;
@@ -2661,9 +2701,10 @@ export class BanditActor implements EnemyActor, HoldMember {
       // (from step height up: on a stair the next riser reaches in under its feet, and it steps up onto it)
       if (ctx.physics.isFree(bodyBox({ pos: { x, y: p.y + MOVE.stepHeight + 0.02, z }, radius: R * 0.9, height: this.stand - MOVE.stepHeight - 0.05 }))) best = q;
     };
-    for (const s of ctx.physics.querySolids(bodyBox({ pos: { x: p.x, y: p.y - 0.05, z: p.z }, radius: R, height: 0.1 }))) {
+    for (const s of ctx.physics.querySolids(bodyBox({ pos: { x: p.x, y: p.y - MOVE.stepHeight, z: p.z }, radius: R, height: MOVE.stepHeight + 0.05 }))) {
       const b = s.box;
-      if (Math.abs(b.max.y - p.y) > 0.05 || isUnstandableTop(s)) continue;
+      // (its own top, or the next riser down: beside a landing the corner it rests on may have no room for it)
+      if (b.max.y - p.y > 0.05 || p.y - b.max.y > MOVE.stepHeight || isUnstandableTop(s)) continue;
       const cx = (b.min.x + b.max.x) / 2;
       const cz = (b.min.z + b.max.z) / 2;
       const hx = Math.max(0, (b.max.x - b.min.x) / 2 - BANDIT_AI.homeInset);
