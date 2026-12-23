@@ -8,7 +8,6 @@ import type { Vec3 } from '../../core/math';
 import { box3, dist3, distXZ, lerp } from '../../core/math';
 import { makeHit } from '../shared/damage';
 import { chestOf } from '../shared/targeting';
-import { FIRE } from '../shared/tuning';
 import { CLOSE, SORCERER, type Fire } from './spells';
 import { arena, at, flat, solid, spawn, type Arena, type Logged } from './testkit';
 
@@ -325,43 +324,100 @@ it('something put in the way right at the place, after the throw: it burns when 
   expect(lit).toBeGreaterThan(0); // (… and their places burned all the same)
 });
 
-it('no disc near the place where he then hangs, in water, on the top of a solid, or beside a shrine', () => {
+// ---- every place is marked, whatever is there (the user: no flame means it is safe). Where nothing may burn the mark says so (burns: false)
+const burns = (t: Logged) => t.p.burns !== false;
+/** What is wrong with the marks of a fight: a bolt without one, one shown too briefly, one that says "nothing burns" and is followed by a patch. */
+const unfair = (w: Arena): string[] => {
+  const out: string[] = [];
+  const zones = w.events('fireZone', (p) => p.ownerId === HIM);
+  for (const [id, t] of bolts(w)) {
+    if (!t) out.push(`bolt ${id}: no mark`);
+    else {
+      if ((t.p.dangerStart as number) < 0.5) out.push(`bolt ${id}: marked for ${(t.p.dangerStart as number).toFixed(2)} s`);
+      if ((t.p.radius as number) !== (burns(t) ? SORCERER.patch.radius : SORCERER.patch.touch)) out.push(`bolt ${id}: its mark is ${t.p.radius} m wide`);
+      const lit = fate(w, t).find((e) => e.type === 'groundTellLit');
+      if (!burns(t) && lit && zones.some((z) => z.time === lit.time && dist3(z.p.pos as Vec3, centre(t)) < 0.1)) out.push(`bolt ${id}: it burns after all`);
+    }
+  }
+  return [...out, ...settled(w).faults];
+};
+/** Water 80 m wide and `deep` m deep (from 0.8 m on he swims, and a swimmer has no roll); a floor of planks everywhere; steps of stone 0.25 m high, 2 m wide, 2 m apart. */
+const WATER = (deep: number) => (): Level => flat({ height: (_x, z) => (Math.abs(z) < 40 ? -deep - 0.2 : 0), extra: { rivers: [{ points: [{ x: -80, y: 0 }, { x: 80, y: 0 }], widths: [80, 80], surfaceY: [-0.2, -0.2], flow: 0 }] as never } });
+const FLOOR = (): Level => flat({ height: () => -0.25, solids: [solid(box3(-60, -0.25, -60, 60, 0, 60), { material: 'wood' })] });
+const STEPS = (): Level => flat({ solids: Array.from({ length: 15 }, (_, k) => (k - 7) * 4).map((z) => solid(box3(-40, 0, z - 1, 40, 0.25, z + 1))) });
+type Answer = 'stands' | 'steps aside' | 'rolls aside' | 'rolls back';
+/** `fans` fans at a player who stands and answers each 0.33 s after it has left. under: he is put over him, 0 to 2.7 m off, as his warning
+ *  ends. holds: how long he holds the way of his roll (s). */
+function faces(level: () => Level, answer: Answer, fans: number, o: { him?: Vec3; me?: Vec3; under?: boolean; holds?: number } = {}) {
+  const r = { fans: 0, hits: 0, bolts: 0, dead: 0, faults: [] as string[] };
+  for (let k = 0; r.fans < fans && k < 20; k++) {
+    const w = arena([spawn(HIM, o.him ?? at(0, 0, 0), Math.PI)], o.me ?? at(((k % 5) - 2) * 2, 0, -11), { level: level(), yaw: 0, maxHp: 500 });
+    w.step();
+    w.alertAll();
+    const s = w.sorcerers[0];
+    let [known, left, side, rolled] = [0, -9, 'left' as Action, true];
+    let ring = -9;
+    let put = -1;
+    w.sim.events.on('groundTell', (e) => void (e.ownerId === HIM && e.kind === 'fireRing' && (ring = w.sim.time + (e.duration ?? 0) + 0.2)));
+    w.sim.events.on('hit', (e) => void (e.attackerId === HIM && e.targetId === w.player.id && w.sim.time > ring && r.hits++));
+    w.run(60, () => {
+      const q = s.debug();
+      if (o.under && put !== known && q.act === 'charge' && q.spell === 'fan' && q.actT > SORCERER.charge - 0.12) {
+        put = known;
+        const [a, d] = [known * 1.7 + k, ((known + k) % 4) * 0.9];
+        Object.assign(s.pos, { x: w.player.pos.x + Math.sin(a) * d, z: w.player.pos.z + Math.cos(a) * d });
+      }
+      if (s.stats.casts.fan > known) (known = s.stats.casts.fan), (left = w.sim.time), (rolled = false), (side = side === 'left' ? 'right' : 'left');
+      const t = w.sim.time - left;
+      if (answer !== 'stands' && t >= 0.33 && t < 2) {
+        if (answer === 'steps aside') return facing(w, t < 0.33 + 0.4 ? [side] : []);
+        const way: Action = answer === 'rolls back' ? 'back' : side;
+        if (rolled) return facing(w, t < 0.33 + (o.holds ?? 0.12) ? [way] : []);
+        rolled = true;
+        return facing(w, [way], ['dodge']);
+      }
+      return facing(w);
+    }, () => ((s.health.hp = s.health.max), false));
+    w.run(4, () => facing(w), () => discs(w).every((t) => fate(w, t).length > 0));
+    r.fans += s.stats.casts.fan;
+    r.bolts += bolts(w).size;
+    r.dead += [...bolts(w).values()].filter((t) => t && !burns(t)).length;
+    r.faults.push(...unfair(w));
+  }
+  return r;
+}
+for (const [name, level, o, answers] of [
+  ['in water 0.6 m deep', WATER(0.6), { him: at(0, 0, 42), me: at(0, -0.8, 28) }, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
+  ['swimming, in water 1 m deep', WATER(1), { him: at(0, 0, 42), me: at(0, -0.2, 28), holds: 0.4 }, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
+  ['on a floor of planks', FLOOR, {}, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
+  ['on steps of stone', STEPS, {}, ['stands', 'steps aside', 'rolls aside', 'rolls back']],
+  ['right under him', () => flat(), { under: true, holds: 0.47 }, ['stands', 'rolls aside', 'rolls back']],
+] as [string, () => Level, Parameters<typeof faces>[3], Answer[]][])
+  it(`${name}: every bolt is marked where it comes down, nothing burns where the mark says so, and a clean dodge is never hit`, () => {
+    for (const answer of answers) {
+      const r = faces(level, answer, 20, o);
+      console.log(`[floor] ${name}, ${answer}: ${r.fans} fans, ${r.bolts} bolts, ${r.dead} marks where nothing burns, ${r.hits} hits, ${r.faults.length} faults`);
+      expect(r.faults).toEqual([]);
+      expect(r.fans).toBeGreaterThanOrEqual(20);
+      expect(r.dead).toBeGreaterThan(0);
+      if (answer === 'stands') expect(r.hits).toBeGreaterThan(0.6 * r.fans);
+      else expect(r.hits).toBe(0);
+    }
+  });
+
+it('no burning ground near the place where he then hangs, or beside a shrine: his bolts are marked there too, and nothing burns', () => {
   let nearest = Infinity;
-  let silent = 0;
+  let under = 0;
   for (const way of WAYS)
     for (const { w, hangs } of thirty(way)) {
+      expect(unfair(w)).toEqual([]);
       expect(hangs).toHaveLength(discs(w).length);
-      for (const h of hangs) nearest = Math.min(nearest, distXZ(h.a, h.at));
-      silent += [...bolts(w).values()].filter((t) => t === null).length;
+      const dead = new Set(discs(w).filter((t) => !burns(t)).map((t) => JSON.stringify(centre(t))));
+      for (const h of hangs) if (dead.has(JSON.stringify(h.a))) under++; else nearest = Math.min(nearest, distXZ(h.a, h.at));
     }
-  console.log(`[disc] the nearest disc to the place where he then hangs: ${nearest.toFixed(2)} m; ${silent} bolts announced nothing`);
+  console.log(`[disc] the nearest place that burns to the place where he then hangs: ${nearest.toFixed(2)} m; ${under} marks where nothing burns`);
   expect(nearest).toBeGreaterThanOrEqual(CLOSE.clean - SAME);
-  expect(silent).toBeGreaterThan(0);
-
-  // strips 2 m wide, 2 m apart: of water too shallow to part two banks (FLIGHT.bank), then of slabs 0.4 m high
-  const strips = Array.from({ length: 15 }, (_, k) => (k - 7) * 4);
-  const wet = (): Level =>
-    flat({ extra: { rivers: strips.map((z) => ({ points: [{ x: -80, y: z }, { x: 80, y: z }], widths: [2, 2], surfaceY: [0.15, 0.15], flow: 0 })) } });
-  const slabs = (): Level => flat({ solids: strips.map((z) => solid(box3(-40, 0, z - 1, 40, 0.4, z + 1))) });
-  const inWater = (w: Arena, p: Vec3) => (w.sim.physics.waterAt(p.x, p.z)?.depth ?? 0) > FIRE.waterDepth;
-  const onSolid = (w: Arena, p: Vec3) => w.sim.physics.groundHeight(p.x, p.z, p.y + 1).solid !== null;
-  for (const [name, level, bad] of [['in water', wet, inWater], ['on a slab', slabs, onSolid]] as const) {
-    let [said, landed] = [0, 0];
-    for (const way of ['stands', 'runs across'] as const)
-      for (const { w } of fights(way, 10, { level, ground: () => 0 })) {
-        for (const t of discs(w)) {
-          said++;
-          expect(bad(w, centre(t))).toBe(false);
-        }
-        for (const l of landings(w)) if (bad(w, l.pos)) {
-          landed++;
-          expect(l.tell).toBeNull();
-        }
-      }
-    console.log(`[disc] ${landed} bolts came down ${name}, none of them announced; ${said} discs elsewhere`);
-    expect(landed).toBeGreaterThan(0);
-    expect(said).toBeGreaterThan(0);
-  }
+  expect(under).toBeGreaterThan(0);
 
   // (beside a shrine he casts only at a player who struck him: one spell for each hit)
   // (where one of the outer bolts comes down: seen in a fight without the shrine)
@@ -374,13 +430,12 @@ it('no disc near the place where he then hangs, in water, on the top of a solid,
     hitBy(w, 1);
     w.run(6, () => facing(w));
   }
-  const close = Math.min(...discs(w).map((t) => distXZ(centre(t), shrine)));
-  const by = landings(w).filter((l) => distXZ(l.pos, shrine) < SORCERER.shrineClear);
-  console.log(`[disc] beside a shrine: ${discs(w).length} discs, the nearest ${close.toFixed(2)} m from it;`
-    + ` ${by.length} bolts came down nearer than ${SORCERER.shrineClear} m`);
-  expect(discs(w).length).toBeGreaterThan(0);
-  expect(by.length).toBeGreaterThan(0);
-  expect(by.every((l) => l.tell === null)).toBe(true);
+  const beside = discs(w).filter((t) => distXZ(centre(t), shrine) < SORCERER.shrineClear);
+  const close = Math.min(...discs(w).filter(burns).map((t) => distXZ(centre(t), shrine)));
+  console.log(`[floor] beside a shrine: ${discs(w).length} marks, ${beside.length} of them nearer than ${SORCERER.shrineClear} m; the nearest that burns ${close.toFixed(2)} m from it`);
+  expect(unfair(w)).toEqual([]);
+  expect(beside.length).toBeGreaterThan(0);
+  expect(beside.some(burns)).toBe(false);
   expect(close).toBeGreaterThanOrEqual(SORCERER.shrineClear);
 });
 
