@@ -38,9 +38,12 @@ The split deletes and skips nothing: each test file is in exactly one of the two
 their exact paths: `npm run test:fast -- src/core/loop.test.ts --maxWorkers=1`. `--list` prints the paths without running
 them. Both commands need Node 22.18 or newer.
 
-- **Every PR ready for review**: typecheck, build, the fast tests, and the slow tests it touches: all the critical ones,
-  and the others as far as they fit (see below). Draft PRs skip CI; marking a draft ready starts it, and turning a PR back
-  into a draft cancels its in-flight CI run.
+- **Every PR ready for review**: typecheck, build and fast tests on each push. If the slow plan is nonempty, the required
+  check stays red: `slow tests not run yet: waiting for ready`. A successful **Slow tests waiting for ready** job means
+  fast checks passed and only the label is missing. Add the `ready` label to run fast and selected slow tests together
+  on that version. Adding the label is a one-time action, not a standing approval: after a push, remove it and add it
+  again once review is complete. No label is needed if nothing slow is selected. Other labels do not run jobs or cancel
+  CI. Draft PRs skip CI, and converting a PR back to draft cancels its in-flight run.
 - **Every `main` commit**: typecheck, build and the fast tests.
 - **Nightly**: the whole slow roster, and the journey's long form. A red Nightly run must be fixed before anything else merges.
 - **Any pushed commit, by hand**: the *Tests on demand* workflow. Name the test files you need, slow ones included:
