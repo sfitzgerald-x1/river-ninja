@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { box3, distXZ, norm3, sub3, type Vec3 } from '../../core/math';
+import { box3, dist3, distXZ, norm3, sub3, type Vec3 } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -12,6 +12,7 @@ import { stubShuriken } from '../shared/testing/stubs';
 import { NINJA } from '../shared/tuning';
 import { Answer, ANSWER } from './answer';
 import type { NinjaActor } from './index';
+import { PURSUIT } from './nav';
 import { at, flatLevel, setup, solid, spawn, zone, type World } from './testkit';
 
 const PI = Math.PI;
@@ -19,7 +20,9 @@ const mesa = (x: number, z: number) => (Math.abs(x) <= 12 && z >= 8 && z <= 22 ?
 /** At its rim, 0.6 m back: he sees the floor from about 2 m before the face. */
 const RIM = at(0, 4.52, 8.6);
 const FIELD = { answersUnreachable: true } as const;
-const inner = (n: NinjaActor) => n as unknown as { answer: Answer | null; role: string; throwCooldown: number };
+const inner = (n: NinjaActor) => n as unknown as { answer: Answer | null; role: string; throwCooldown: number; unreachable: boolean; ambushStrikeAt: number };
+/** What the answer keeps to itself. */
+const mind = (n: NinjaActor) => inner(n).answer as unknown as { him: { pos: Vec3; time: number } | null; verdict: { at: Vec3 } | null; lost: number; none: object | null };
 const answerOf = (n: NinjaActor): Answer => inner(n).answer!;
 const shoot = (w: World, n: NinjaActor) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: 8, knockback: 0 }));
 /** A real flight from his chest: it may miss, and what it hits is heard. */
@@ -36,6 +39,27 @@ function step(w: World, input = scriptedInput()): void {
 const steps = (w: World, n: number) => {
   for (let i = 0; i < n; i++) step(w);
 };
+/** … and none of them throws meanwhile (an answer would clear what they have lost). */
+const quiet = (w: World, n: number) => {
+  for (let i = 0; i < n; i++) {
+    for (const m of w.ninjas) inner(m).throwCooldown = 99;
+    step(w);
+  }
+};
+/** Steps until he has a verdict, or this one; what it is. */
+function verdict(w: World, n: NinjaActor, want: string | null = null, max = 400): string | null {
+  const way = () => answerOf(n).state().way;
+  for (let i = 0; i < max && (want ? way() !== want : way() === null); i++) quiet(w, 1);
+  return way();
+}
+const bolt = (w: World, n: NinjaActor, damage: number, knockback: number) => deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'fire', damage, knockback, heavy: true }), thrown: true });
+const TURNED = { applied: false, damage: 0, deflected: true };
+/** The two events of a throw of his from `from` that strikes a solid at `at` (none: it has not struck yet). */
+function flight(w: World, id: number, from: Vec3, to: Vec3, struck: boolean): void {
+  const d = norm3(sub3(to, from));
+  w.sim.events.emit('throw', { ownerId: w.player.id, projectileId: id, pos: { ...from }, vel: { x: d.x * 38, y: d.y * 38, z: d.z * 38 } });
+  if (struck) w.sim.events.emit('projectileImpact', { projectileId: id, pos: { ...to }, normal: at(0, 1, 0), onEntity: false });
+}
 const line = (w: World, n: NinjaActor) => w.sim.physics.lineOfSight(w.player.center(), chestOf(n));
 const answersBy = (w: World, id: number) => w.events('throw', (p) => p.ownerId === id).length + w.events('enemyTelegraph', (p) => p.enemyId === id && p.kind === 'slash').length;
 /** Neither his chest nor his head in the line of the player's hand or eye. */
@@ -159,7 +183,7 @@ describe('a red answers a player he cannot reach', () => {
     expect(answerOf(n).state().way).toBe('yes');
   });
 
-  it('no cover anywhere: over a minute of throwing he loses at most 24 and the last blow since his last answer', () => {
+  it('no cover anywhere: over a minute of throwing he loses at most 24 since his last answer', () => {
     // a floor 20 m wide with a deadly edge all round; the strip at the foot of the face, the only cover, is part of it
     const deadly = [box3(-60, -1, 3.5, 60, 1, 7.9), box3(-60, -1, -60, -10, 1, 3.5), box3(10, -1, -60, 60, 1, 3.5), box3(-10, -1, -60, 10, 1, -16)].map((b) => zone('killVolume', b));
     const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], RIM, flatLevel([], deadly, mesa), PI), n = w.ninjas[0];
@@ -186,7 +210,7 @@ describe('a red answers a player he cannot reach', () => {
     expect(answerOf(n).state().spot).toBeNull();
     expect(seen).toBeGreaterThan(3);
     expect(answerOf(n).turned).toBeGreaterThan(0);
-    expect(most).toBeLessThanOrEqual(ANSWER.health + 8);
+    expect(most).toBeLessThanOrEqual(ANSWER.health);
   });
 
   it('the player dies: nothing of it is left', () => {
@@ -204,8 +228,321 @@ describe('a red answers a player he cannot reach', () => {
     expect(answerOf(n).state()).toEqual({ active: false, way: null, asking: false, lost: 0, spot: null });
   });
 
+  // ---------------------------------------------------------------- the second reading's findings, by number
+  /** A ledge with a crate on it, which only the ledge leads to. */
+  const crate = () => flatLevel([solid(box3(-1, 4.5, 9.5, 1, 5.7, 11.5))], [], mesa);
+  it('1: a crate on the ledge does not make him reachable, nor a platform the red stands on; he answers', () => {
+    // (guards plan: the stretches of nav's route on the ground)
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], at(0, 5.72, 10.5), crate(), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    expect(verdict(w, n)).toBe('no');
+    inner(n).throwCooldown = 0;
+    shoot(w, n);
+    steps(w, 40);
+    expect(answerOf(n).state().active || answersBy(w, 1) > 0, 'he answers').toBe(true);
+    const v = setup([spawn(1, at(0, 2.52, -6), 0, FIELD)], RIM, flatLevel([solid(box3(-2, 0, -8, 2, 2.5, -4))], [], mesa), PI);
+    step(v);
+    wake(v);
+    expect(verdict(v, v.ninjas[0]), 'from a platform he can drop from').toBe('no');
+  });
+
+  it('2: the limit holds while the player runs and hops along the rim; without any verdict for 3 s it lapses', () => {
+    // (guards limited: the old 'no' and openMax)
+    const start = () => {
+      const w = setup([spawn(1, at(-8, 0, -6), 0, FIELD)], at(-10, 4.52, 8.6), flatLevel([], [], mesa), PI), n = w.ninjas[0];
+      step(w);
+      wake(w);
+      expect(verdict(w, n)).toBe('no');
+      for (let i = 0; i < 3; i++) expect(shoot(w, n).damage).toBe(8);
+      return { w, n };
+    };
+    const { w, n } = start();
+    let far = 0;
+    for (let i = 0; i < 300 && w.player.pos.x < 10; i++) {
+      inner(n).throwCooldown = 99;
+      step(w, scriptedInput(w.player.grounded ? ['forward'] : ['forward', 'jump'], w.player.grounded ? ['jump'] : [], [], PI / 2));
+      if (w.player.grounded || distXZ(w.player.pos, mind(n).verdict!.at) <= ANSWER.sameSpot) continue;
+      far++;
+      expect(shoot(w, n), `x ${w.player.pos.x}`).toMatchObject(TURNED);
+    }
+    expect(far, 'steps in the air, far from the spot asked about').toBeGreaterThan(10);
+    expect(n.hp()).toBe(16);
+    // no verdict can be had at all
+    const b = start();
+    vi.spyOn(Answer.prototype, 'inquire' as string as 'answered').mockImplementation(() => {});
+    for (let i = 0; i < 200 && b.w.player.pos.x < -4; i++) step(b.w, scriptedInput(['forward'], [], [], PI / 2));
+    expect(shoot(b.w, b.n)).toMatchObject(TURNED);
+    quiet(b.w, 60);
+    expect(shoot(b.w, b.n), 'after a second').toMatchObject(TURNED);
+    quiet(b.w, 130); // (and not much longer: 2 s of running at the wall would protect him again)
+    expect(shoot(b.w, b.n).applied, 'after three and a half').toBe(true);
+  });
+
+  it('3: 10 s without knowing of the player he comes out; unaware again, he has not forgotten what he lost', () => {
+    // (guards pause in becomeUnaware, and ANSWER.forget)
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], RIM, flatLevel([], [], mesa), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    quiet(w, 60);
+    expect(answerOf(n).state().way).toBe('no');
+    for (let i = 0; i < 3; i++) shoot(w, n);
+    let out = NaN, was = false;
+    for (let i = 0; i < 2400 && n.awareness() !== 'unaware'; i++) {
+      inner(n).throwCooldown = 99;
+      step(w, scriptedInput(w.player.pos.z < 18 ? ['forward'] : [], [], [], 0));
+      const active = answerOf(n).state().active;
+      if (was && !active) out = w.sim.time - mind(n).him!.time;
+      was = active;
+    }
+    expect(n.awareness()).toBe('unaware');
+    expect(out).toBeGreaterThan(ANSWER.forget - 0.1);
+    expect(out).toBeLessThan(ANSWER.forget + 0.3);
+    expect(answerOf(n).state()).toMatchObject({ active: false, way: 'no', lost: 24 });
+    expect(shoot(w, n)).toMatchObject(TURNED);
+    expect(n.hp()).toBe(16);
+  });
+
+  it('4: the blow that crosses 24 is cut to what is left, its other effects stay; an assassination is never cut', () => {
+    // (guards the cut in receiveHit)
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], RIM, flatLevel([], [], mesa), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    quiet(w, 60);
+    expect(shoot(w, n).damage).toBe(8);
+    expect(bolt(w, n, 48, 10)).toMatchObject({ applied: true, damage: 16, killed: false, staggered: true });
+    expect(n.hp()).toBe(16);
+    expect(bolt(w, n, 48, 10)).toMatchObject(TURNED);
+    expect(deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'assassination', damage: 1, knockback: 0 }))).toMatchObject({ applied: true, damage: 16, killed: true });
+  });
+
+  const YARD = box3(-3, 0, -9, 3, 0, -3);
+  const inYard = (p: Vec3) => p.x >= YARD.min.x && p.x <= YARD.max.x && p.z >= YARD.min.z && p.z <= YARD.max.z;
+  it('5: a guard with a box, the player on open ground outside it: he hides inside his box and the limit holds; a turned hit lets him throw back', () => {
+    // (guards beyond, the box in place, and the guard's lines in turnHit)
+    const w = setup([spawn(1, at(2, 0, -6), 0, { ...FIELD, guardBox: YARD })], at(0, 0, 16), flatLevel([solid(box3(-2.5, 0, -5, -1, 2.4, -4.4)), solid(box3(3.2, 0, -5.5, 5.2, 2.4, -4.9))]), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    quiet(w, 30);
+    for (let i = 0; i < 3; i++) expect(shoot(w, n).damage).toBe(8);
+    expect(shoot(w, n)).toMatchObject(TURNED);
+    quiet(w, 120);
+    expect(inYard(answerOf(n).state().spot!), 'a place in his box').toBe(true);
+    expect(inYard(n.pos)).toBe(true);
+    expect(hid(w, n)).toBe(true);
+    // no cover, and within his range; hurt more than 3 s ago he may not throw out of his box
+    const v = setup([spawn(1, at(0, 0, -6), 0, { ...FIELD, guardBox: YARD })], at(0, 0, 8), flatLevel(), PI), g = v.ninjas[0];
+    step(v);
+    wake(v);
+    quiet(v, 30);
+    for (let i = 0; i < 3; i++) shoot(v, g);
+    quiet(v, 240);
+    inner(g).throwCooldown = 0;
+    expect(shoot(v, g)).toMatchObject(TURNED);
+    steps(v, 120);
+    expect(v.events('throw', (p) => p.ownerId === 1).length).toBeGreaterThan(0);
+  });
+
+  /** A yard x ±6, z −12…0, closed all round by a wall. */
+  const yard = (h: number) => flatLevel([solid(box3(-6.4, 0, 0, 6.4, h, 0.4)), solid(box3(-6.4, 0, -12.4, 6.4, h, -12)), solid(box3(-6.4, 0, -12, -6, h, 0)), solid(box3(6, 0, -12, 6.4, h, 0))]);
+  it('6: a wall he can jump and a drop he takes are not "no way"; a higher wall is', () => {
+    // (guards jumpsOver in onFoot)
+    for (const [h, want] of [[1.2, 'unsure'], [2.6, 'no']] as const) {
+      const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], at(0, 0, 10), yard(h), PI), n = w.ninjas[0];
+      step(w);
+      wake(w);
+      shoot(w, n); // (over the high wall he sees nobody: the blow tells him)
+      expect(verdict(w, n), `a wall of ${h} m`).toBe(want);
+    }
+    // (a bare drop on the line canWalk knows already; behind a low wall it does not)
+    const w = setup([spawn(1, at(0, 4.52, 12), PI, FIELD)], at(0, 0, -2), flatLevel([solid(box3(-14, 0, 10, 14, 5.7, 10.4))], [], mesa), 0);
+    step(w);
+    wake(w);
+    shoot(w, w.ninjas[0]);
+    expect(verdict(w, w.ninjas[0]), 'over a wall and down from the ledge').toBe('unsure');
+  });
+
+  it('7: knocked down from the ledge he asks again; on a stair not at every step', () => {
+    // (guards the red's own height in holds)
+    const w = setup([spawn(1, at(0, 4.52, 9), 0, FIELD)], at(0, 4.52, 13), flatLevel([], [], mesa), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    expect(verdict(w, n, null, 60)).toBe('yes');
+    bolt(w, n, 1, 10);
+    for (let i = 0; i < 180 && !(n.pos.y < 1 && n.view().grounded); i++) quiet(w, 1);
+    expect(n.pos.y, 'he is down').toBeLessThan(1);
+    shoot(w, n);
+    expect(verdict(w, n, 'no', 120)).toBe('no');
+    const v = setup([spawn(1, at(0, 0, -4), 0, FIELD)], at(0, 5.72, 13.5), stair(), PI), m = v.ninjas[0], asked = new Set<object>();
+    step(v);
+    wake(v);
+    for (let i = 0; i < 900 && m.pos.y < 4.5; i++) {
+      quiet(v, 1);
+      if (mind(m).verdict) asked.add(mind(m).verdict!);
+    }
+    expect(m.pos.y, 'he goes up it').toBeGreaterThanOrEqual(4.5);
+    console.log(`ANSWER stair of 15 steps: ${asked.size} questions`);
+    expect(asked.size).toBeGreaterThan(1);
+    expect(asked.size).toBeLessThan(10);
+  });
+
+  it('8: no headway on open ground turns no hit; against a way on paper it does, but never a blow of the sword', () => {
+    // (guards open in limited, and `far` in allows)
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], at(0, 0, 8), flatLevel(), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    expect(verdict(w, n)).toBe('yes');
+    inner(n).unreachable = true;
+    for (let i = 0; i < 4; i++) expect(shoot(w, n), `hit ${i}`).toMatchObject({ applied: true, damage: 8 });
+    const v = setup([spawn(1, at(0, 0, -6), 0, FIELD)], at(0, 3.52, 7), flatLevel([{ ...solid(box3(-3, 0, 4, 3, 3.5, 10)), climbable: true }]), PI), m = v.ninjas[0];
+    step(v);
+    wake(v);
+    expect(verdict(v, m)).toBe('yes');
+    inner(m).unreachable = true;
+    for (let i = 0; i < 3; i++) expect(shoot(v, m).damage).toBe(8);
+    expect(shoot(v, m)).toMatchObject(TURNED);
+    expect(deliverHit(v.ctx(), m, makeHit(v.player, m, { kind: 'swipe', damage: 5, knockback: 0 }))).toMatchObject({ applied: true, damage: 5 });
+  });
+
+  it('9: of a player in Phase he learns where the throw set out, not where he is', () => {
+    // (guards isPhased in mark, and setOut)
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], at(-4, 4.52, 8.6), flatLevel([], [], mesa), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    expect(verdict(w, n)).toBe('no');
+    expect(mind(n).him!.pos.x).toBeCloseTo(-4, 1);
+    Object.assign(w.player, { stealth: () => ({ sneaking: false, hidden: true, noiseRadius: 0, untargetable: true, phased: true }) });
+    w.player.pos.x = 6;
+    flight(w, 9001, at(0, 5.52, 8.6), at(n.pos.x + 1, 0.5, n.pos.z), true);
+    quiet(w, 2);
+    expect(mind(n).him!.pos.x, 'a near miss').toBeCloseTo(0, 1);
+    expect(mind(n).him!.pos.y, 'on the ground there').toBeCloseTo(4.5, 1);
+    flight(w, 9002, at(2, 5.52, 8.6), chestOf(n), false);
+    shoot(w, n);
+    expect(mind(n).him!.pos.x, 'a hit').toBeCloseTo(2, 1);
+  });
+
+  it('10: five reds hit on one step share one search budget, and each has his turn', () => {
+    // (guards shareOf and turn)
+    const w = setup([-4, -2, 0, 2, 4].map((x, i) => spawn(i + 1, at(x, 0, -12.5), 0, FIELD)), RIM, flatLevel([], [], mesa), PI);
+    step(w);
+    wake(w);
+    for (const n of w.ninjas) expect(verdict(w, n, 'no', 60)).toBe('no');
+    const looked = vi.spyOn(Answer.prototype, 'hidden' as string as 'answered'), done = new Set<number>();
+    for (const n of w.ninjas) shoot(w, n);
+    let most = 0;
+    for (let i = 0; i < 240; i++) {
+      const before = looked.mock.calls.length;
+      quiet(w, 1);
+      most = Math.max(most, looked.mock.calls.length - before);
+      for (const n of w.ninjas) if (mind(n).none || answerOf(n).state().spot) done.add(n.id);
+    }
+    console.log(`ANSWER five reds: at most ${most} places looked at in a step`);
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(ANSWER.lines + w.ninjas.length); // (each place looked at costs one line at least)
+    expect(done.size, 'every search came to its end').toBe(5);
+  });
+
+  // ---------------------------------------------------------------- code no row guarded
+  it('a gate that opens voids the verdict', () => {
+    // (guards `dyn` in holds) a pen round the player, 3 m high, its gate a moving solid
+    const pen = [box3(-3.5, 0, 3.5, -1, 3, 4), box3(1, 0, 3.5, 3.5, 3, 4), box3(-3.5, 0, 10, 3.5, 3, 10.5), box3(-3.5, 0, 4, -3, 3, 10), box3(3, 0, 4, 3.5, 3, 10)].map((b) => solid(b));
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], at(0, 0, 7), flatLevel(pen), PI), n = w.ninjas[0];
+    w.sim.physics.setDynamicSolids([solid(box3(-1, 0, 3.5, 1, 3, 4), 'wood')]);
+    step(w);
+    shoot(w, n);
+    expect(verdict(w, n)).toBe('no');
+    w.sim.physics.setDynamicSolids([]);
+    shoot(w, n);
+    expect(verdict(w, n, 'yes', 200)).toBe('yes');
+  });
+
+  it('one climb token for two: the one who waits his turn is not one who has no way', () => {
+    // (guards waits)
+    const tokens = PURSUIT.maxInTransit;
+    PURSUIT.maxInTransit = 1;
+    try {
+      const w = setup([spawn(1, at(-1.5, 0, -6), 0, FIELD), spawn(2, at(1.5, 0, -6), 0, FIELD)], at(0, 3.52, 7), flatLevel([{ ...solid(box3(-3, 0, 4, 3, 3.5, 10)), climbable: true }]), PI);
+      step(w);
+      wake(w);
+      let n: NinjaActor | undefined;
+      for (let i = 0; i < 300 && !n; i++) {
+        quiet(w, 1);
+        n = w.ninjas.find((m) => inner(m).unreachable);
+      }
+      expect(n, 'one covers from below').toBeDefined();
+      shoot(w, n!);
+      for (let i = 0; i < 20; i++) {
+        quiet(w, 1);
+        expect(answerOf(n!).state().active, `step ${i}`).toBe(false);
+      }
+    } finally {
+      PURSUIT.maxInTransit = tokens;
+    }
+  });
+
+  it('a turned hit on one of the reserve makes them join', () => {
+    // (guards struckInReserve in turnHit)
+    const w = setup(([[1, -2, -4], [2, 2, -4], [3, -5, -12], [4, 5, -12]] as const).map(([id, x, z]) => spawn(id, at(x, 0, z), 0, { ...FIELD, reserve: { hold: 2, joinAfter: 25 } })), RIM, flatLevel([], [], mesa), PI);
+    step(w);
+    wake(w);
+    const n = w.ninjas[2];
+    for (let i = 0; i < 300 && n.reserveState() !== 'holding'; i++) quiet(w, 1);
+    expect(verdict(w, n, 'no', 120)).toBe('no');
+    expect(n.reserveState()).toBe('holding');
+    mind(n).lost = ANSWER.health;
+    expect(shoot(w, n)).toMatchObject(TURNED);
+    expect(n.reserveState()).toBe('joined');
+  });
+
+  it('an ambusher just risen throws nothing back before he may strike', () => {
+    // (guards ambushStrikeAt in mayThrow: without it he throws within 1 s, as the first row shows)
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], RIM, flatLevel([], [], mesa), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    steps(w, 60);
+    inner(n).throwCooldown = 0;
+    inner(n).ambushStrikeAt = w.sim.time + 1.1;
+    shoot(w, n);
+    steps(w, 60);
+    expect(answerOf(n).state().active).toBe(true);
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === 1).length).toBe(0);
+  });
+
+  it('two reds beside ONE cover never take the same place', () => {
+    // (guards claims)
+    const w = setup([spawn(1, at(3, 0, -12.5), 0, FIELD), spawn(2, at(3, 0, -13.3), 0, FIELD)], RIM, flatLevel([solid(box3(-2, 0, -12, 2, 2.4, -11))], [], mesa), PI);
+    step(w);
+    wake(w);
+    for (const n of w.ninjas) expect(verdict(w, n, 'no', 60)).toBe('no');
+    for (const n of w.ninjas) shoot(w, n);
+    let both = 0;
+    for (let i = 0; i < 180; i++) {
+      quiet(w, 1);
+      const [a, b] = w.ninjas.map((n) => answerOf(n).state().spot);
+      if (!a || !b) continue;
+      both++;
+      expect(dist3(a, b), `step ${i}`).toBeGreaterThanOrEqual(ANSWER.apart);
+    }
+    expect(both).toBeGreaterThan(0);
+    for (const n of w.ninjas) expect(hid(w, n), `${n.id}`).toBe(true);
+  });
+
+  it('a near miss alone makes him answer', () => {
+    // (guards heard)
+    const w = setup([spawn(1, at(0, 0, -6), 0, FIELD)], RIM, flatLevel([], [], mesa), PI), n = w.ninjas[0];
+    step(w);
+    wake(w);
+    steps(w, 60);
+    inner(n).throwCooldown = 0;
+    flight(w, 9001, w.player.center(), at(n.pos.x + 1, 0.02, n.pos.z), true);
+    steps(w, 60);
+    expect(n.hp()).toBe(n.maxHp());
+    expect(w.events('throw', (p) => p.ownerId === 1).length).toBe(1);
+  });
+
   /** 30 s against two reds; `play` moves him and says when he may throw (at most once a second). */
-  function twenty(name: string, play: (w: World, t: number) => { input: ReturnType<typeof scriptedInput>; may: boolean }): number {
+  function twenty(name: string, play: (w: World, t: number) => { input: ReturnType<typeof scriptedInput>; may: boolean }): void {
     const north = -PI;
     let dead = 0, silent = 0, threw = 0, turned = 0, thrown = 0;
     for (let k = 0; k < 20; k++) {
@@ -237,21 +574,24 @@ describe('a red answers a player he cannot reach', () => {
       }
     }
     console.log(`ANSWER ${name}: 20 runs of 30 s, ${thrown} thrown at them; reds dead ${dead} of 40, without an answer ${silent}; ${threw} answers, ${turned} hits turned`);
-    return silent;
+    expect(silent, 'dead without an answer').toBe(0);
+    // (so that the row cannot pass empty: two throws and one answer a run)
+    expect(thrown, 'throws made').toBeGreaterThanOrEqual(40);
+    expect(threw, 'answers given').toBeGreaterThanOrEqual(20);
   }
   it('the hopper, up and down over the rim every second: no red dead without an answer', { timeout: 60_000 }, () => {
     // (two metres back he sees little of the floor; from the top of his jump much of it)
-    expect(twenty('hopper', (w, t) => {
+    twenty('hopper', (w, t) => {
       const down: Action[] = w.player.pos.z < 9.9 ? ['forward'] : [];
       if (!w.player.grounded) down.push('jump'); // (held: his full height)
       const i = scriptedInput(down, Math.floor(t) !== Math.floor(t - FIXED_DT) ? ['jump'] : [], [], 0);
       return { input: i, may: !w.player.grounded };
-    })).toBe(0);
+    });
   });
   it('the one who steps out, throws and steps back: no red dead without an answer', { timeout: 60_000 }, () => {
-    expect(twenty('stepper', (w, t) => {
+    twenty('stepper', (w, t) => {
       const out = t % 1.6 < 0.8, z = w.player.pos.z, go = out ? z > 8.9 : z < 12.5;
       return { input: scriptedInput(go ? ['forward'] : [], [], [], out ? PI : 0), may: out && z < 9.6 };
-    })).toBe(0);
+    });
   });
 });

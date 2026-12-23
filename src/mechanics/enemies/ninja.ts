@@ -728,7 +728,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private becomeUnaware(ctx: SimContext): void {
-    this.answer?.forget();
+    this.answer?.pause();
     this.endFootTry();
     if (this.guardBox !== null && (this.aware === 'alert' || this.aware === 'searching')) {
       this.guardLetGo = true;
@@ -792,6 +792,7 @@ export class NinjaActor implements EnemyActor {
       }
     }
     this.becomeUnaware(ctx);
+    this.answer?.forget();
     this.guardLetGo = this.guardIgnores = false; // (a new encounter)
     this.guardOut = 0;
     this.meter = 0;
@@ -869,7 +870,11 @@ export class NinjaActor implements EnemyActor {
       return { applied: true, damage: r.damage, killed: true, executed: true };
     }
     const silent = hit.kind === 'assassination';
-    if (this.answer !== null && !silent && this.answer.turns(ctx, hit) && !this.lurking) return this.turnHit(ctx, hit);
+    if (this.answer !== null && !silent) {
+      const left = this.answer.allows(ctx, hit);
+      if (!this.lurking && left <= 0) return this.turnHit(ctx, hit);
+      if (!this.lurking && left < hit.damage) hit = { ...hit, damage: left }; // (all else it does stays)
+    }
     // LAUNCHABLE is decided BEFORE anything about this hit changes its state (the same predicate the cue reads)
     const canLaunch = launchOf(hit) > 0 && this.launchable();
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
@@ -1005,7 +1010,7 @@ export class NinjaActor implements EnemyActor {
       told: (now) => !!this.squad?.center && this.squad.centerRank === KNOW.sight && now - this.squad.centerTime <= FIXED_DT * 1.5,
       grounded: () => this.grounded,
       surface: (ctx) => this.mySurface(ctx),
-      routed: (surf) => this.route !== null && this.routeTo === surf,
+      route: (surf) => (this.routeTo === surf ? this.route : null),
       mayThrow: (ctx, p) => this.grounded && this.footingT <= 0 && this.throwCooldown <= 0 && ctx.time >= this.ambushStrikeAt && this.guardMayThrow(ctx, p),
       throwAt: (ctx, p) => {
         this.role = 'throw';
