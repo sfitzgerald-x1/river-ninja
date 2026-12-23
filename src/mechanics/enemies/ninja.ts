@@ -859,6 +859,15 @@ export class NinjaActor implements EnemyActor {
     this.becomeSuspicious(ctx, at, reason);
   }
 
+  /** His battle begins with a blow at one of them (enemies/battle.ts): he knows of the player on this very step. One who lies in wait, deaf to a mate's
+   *  shout, springs with his whole group as if the player had come to its road point, one the player had found too; he rises, and is alert the while. */
+  rouse(ctx: SimContext, at: Vec3): void {
+    if (this.dead || !this.admit(ctx)) return;
+    if (this.lurking) this.springGroup(ctx, null);
+    if (this.lurking) this.spring(ctx, ctx.time, at);
+    if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', at, null, KNOW.relayed);
+  }
+
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx)) return NO_HIT; // a retired instance or an inert duplicate takes nothing and emits nothing
@@ -4436,7 +4445,7 @@ export class NinjaActor implements EnemyActor {
     // same): a blade that comes to rest on one — a launch, a knock, a fall — is not grounded there and slides off by a
     // clear exit with safe footing (no wall, hazard or drop deeper than its steering takes)
     // (the options object is built only on such a top: a blade on ordinary ground allocates nothing here)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw, home: this.spawnPos })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw, home: this.spawnPos, shut: this.steer.closed })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false; // (stood on real ground: its own guards apply again)
