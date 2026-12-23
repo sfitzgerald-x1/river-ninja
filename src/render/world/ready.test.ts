@@ -98,7 +98,7 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   camera.position.set(0,2,-5); camera.lookAt(0,1,1);
   const player={id:1,kind:'player',height:1.8,hp:1,awareness:'unaware',pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:0}} as CharacterView;
   world.update(camera,1,1/60,[player]);
-  const screenCounts:T.IUniform<number>[]=[], strikes:T.IUniform<T.Vector4[]>[]=[];
+  const openings:T.IUniform<number>[]=[], canes:T.IUniform<T.Vector4[]>[]=[];
   scene.traverse(mesh=>{
     if(!(mesh instanceof T.InstancedMesh) || !/^(canes-|bamboo-)/.test(mesh.name)) return;
     const material=mesh.material as T.Material;
@@ -120,38 +120,43 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     const source=shaft ? material as T.ShaderMaterial : T.ShaderLib.lambert;
     const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
     material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
-    expect(shader.fragmentShader).toContain(shaft?'caneCoverage(p-cameraPosition)':'caneCoverage(-vViewPosition');
-    screenCounts.push(shader.uniforms.screenCount);
-    strikes.push(shader.uniforms.strikeChest);
-    expect(shader.uniforms.screenCount.value).toBe(0);
+    expect(shader.vertexShader).toContain('caneCoverage(instanceMatrix[3].xyz)');
+    expect(shader.fragmentShader).toContain('flat varying float vCaneCoverage');
+    openings.push(shader.uniforms.openCount);
+    canes.push(shader.uniforms.openCane);
+    expect(shader.uniforms.openCount.value).toBe(1);
+    expect(shader.uniforms.openCane.value[0].w).toBe(0);
+    expect(shader.uniforms.openCane.value[0].y).toBeCloseTo(shaft?-.6:0);
     expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
     if(mesh.name.endsWith('-near')) {
       expect(mesh.count).toBe(1);
       expect(mesh.instanceColor?.getZ(0)??0).toBe(leg===4?1:0);
     }
   });
-  expect(screenCounts).toHaveLength(4);
+  expect(openings).toHaveLength(4);
   // A change in awareness must reach *both* cane programs without waiting
   // for a camera translation, even when the visibility list is reused.
   const red:CharacterView={...player,id:2,kind:'ninja',anim:'crouch',pos:{x:.1,y:0,z:-1}};
   const white:CharacterView={...red,id:3,ninjaClass:'phantom',snowAssassin:true,anim:'idle'};
   const distant={...red,pos:{x:0,y:0,z:350}};
   const states: [CharacterView[],number][]=[
-    [[red],1], [[white],1], [[red,white],2], [[{...red,anim:'idle'}],1],
-    [[{...red,awareness:'suspicious'},{...white,awareness:'alert'}],0],
-    [[{...white,presence:0},{...red,hp:0}],0], [[{...white,vel:{x:1,y:0,z:0}}],0],
+    [[red],0], [[white],0], [[red,white],0], [[{...red,anim:'idle'}],0],
+    [[{...red,awareness:'suspicious'},{...white,awareness:'alert'}],1],
+    [[{...white,presence:0},{...red,hp:0}],1], [[{...white,vel:{x:1,y:0,z:0}}],1],
     [[distant,{...distant,id:4,targetId:1}],1],
-    [Array.from({length:27},(_,i)=>({...red,id:i+2,pos:{x:0,y:0,z:10+i}})),27],
+    [Array.from({length:27},(_,i)=>({...red,id:i+2,pos:{x:0,y:0,z:10+i}})),0],
   ];
   for(const [enemies,count] of states) {
     world.update(camera,1,1/60,[player,...enemies]);
-    for(const uniform of screenCounts) expect(uniform.value).toBe(count);
+    for(const uniform of openings) expect(uniform.value).toBe(count);
   }
   // A crouching ambusher keeps his veto even during an active attack on his sightline.
   const bandit:CharacterView={...red,id:4,ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active'};
   world.update(camera,1,1/60,[player,red,bandit]);
-  for(const uniform of screenCounts) expect(uniform.value).toBe(1);
-  for(const uniform of strikes) expect(uniform.value[0].w).toBeGreaterThan(0);
+  for(const uniform of openings) expect(uniform.value).toBe(0);
+  world.update(camera,1,1/60,[player,bandit]);
+  for(const uniform of openings) expect(uniform.value).toBe(1);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
 });
 
 it('opens both great cherries from bole through every streamed branch and blossom between the lens and player',async()=>{
