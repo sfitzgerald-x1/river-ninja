@@ -96,11 +96,12 @@ export function overlooking(level: Level, groupId: number, ground: readonly Box3
 }
 
 /** A HUNTER roams his hunt's ground, so his post says nothing; what keeps him out of a battle is a quiet place (`Hunt.quiet`: no member stands in one, no strike of theirs begins at
- *  a player inside). A spot of this ground that lies on a hunt with members who do not keep to the edge and in none of its quiet places, one for each such hunt. */
+ *  a player inside). A spot of this ground that lies on a hunt and in none of its quiet places, one for each hunt; not where all its hunters keep to the edge themselves. */
 export function huntsOver(level: Level, ground: readonly Box3[], classOf: (e: EnemySpawn) => string, keeps: (cls: string) => boolean): { hunt: number; x: number; z: number }[] {
   const out: { hunt: number; x: number; z: number }[] = [];
   for (const h of level.hunts ?? []) {
-    if (!level.spawns.enemies.some((e) => e.ambush?.hunt === h.id && !keeps(classOf(e)))) continue;
+    const hunters = level.spawns.enemies.filter((e) => e.ambush?.hunt === h.id);
+    if (hunters.length && hunters.every((e) => keeps(classOf(e)))) continue; // (one without hunters yet counts: they may come after the battle is placed, as at the first well)
     const on = (x: number, z: number): boolean => {
       let inside = false;
       for (let i = 0, j = h.bounds.length - 1; i < h.bounds.length; j = i++) {

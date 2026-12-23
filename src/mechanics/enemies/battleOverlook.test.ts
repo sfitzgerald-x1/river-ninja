@@ -82,6 +82,11 @@ describe('a battle on a hunt\'s ground', () => {
     expect(hunter('phantom', hunt(halves))).toEqual([]);
     expect(hunter('phantom', hunt(halves.slice(0, 1)))).toEqual([expect.stringMatching(/at \(.*in none of that hunt's quiet places/)]);
     expect(hunter('blade', hunt()), 'its hunters keep to the edge').toEqual([]);
+    // (the first well: its ground lies on two hunts whose hunters are not in the level yet)
+    const none = (more: Partial<Level>) => battleProblems(level('blade', at(0, 0, -38), {}, [], more)).filter((p) => p.includes('hunt 5'));
+    expect(none(hunt()), 'no hunters yet').toHaveLength(1);
+    expect(none(hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([]);
+    expect(none({ hunts: [{ ...hunt().hunts![0], bounds: [{ x: 30, z: 30 }, { x: 60, z: 30 }, { x: 60, z: 60 }] }] }), 'a hunt elsewhere').toEqual([]);
   });
 });
 
