@@ -2521,7 +2521,7 @@ export interface WorldRenderer {
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): void;
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
-  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
+  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]): void;
   /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
    *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
   setGateClosed?(fortId: number, closed: boolean): void;

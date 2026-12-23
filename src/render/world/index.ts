@@ -7,7 +7,7 @@ import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { alarmPapers } from './alarmPapers';
 import { drinkingWells } from './drinkingWell';
-import type { BattleView, CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
+import type { BattleView, CharacterView, GameEvents, Level, ProjectileView, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -41,6 +41,7 @@ import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
 import { winterBridges } from './winterBridges';
 import { Pond, stillWater } from './pond';
+import { Koi } from './koi';
 import { pondBridge, pondStone } from './pondBridge';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
@@ -123,6 +124,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private animated: T.ShaderMaterial[] = [];
   private rubble: T.Mesh[] = [];
   private ponds: Pond[] = [];
+  private koi?: Koi;
   private renderer?: T.WebGLRenderer;
   private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
@@ -164,7 +166,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.animated.push(this.clouds.material);
     }
     const plots=paddies(level);
-    this.ponds=Pond.planes(level.rivers.filter(r=>stillWater(r)&&!plots.has(r)),field,level.rivers,terrain,level.falls);
+    const pools=level.rivers.filter(r=>stillWater(r)&&!plots.has(r));
+    this.ponds=Pond.planes(pools,field,level.rivers,terrain,level.falls);
     const surfaces=this.ponds.flatMap(p=>p.strips);
     if(plots.size) {
       const surface=terraceWash(plots,field,b);
@@ -174,6 +177,7 @@ export class InkWorldRenderer implements WorldRenderer {
       }
     }
     for(const pond of surfaces) this.root.add(pond.mesh);
+    this.koi=new Koi(this.root,pools,terrain,level.solids,events);
     const camp = sakuraCamp(level.decor);
     const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
@@ -756,7 +760,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
-  update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+  update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
     this.bars?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
@@ -800,6 +804,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.sun.position.copy(target).add(this.sunOffset);
     }
     for (const m of this.animated) m.uniforms.time.value = time;
+    this.koi?.update(camera,dt,actors,projectiles);
     for(const pond of this.ponds) pond.update(this.renderer!,camera,time);
   }
 
@@ -822,6 +827,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.papers?.dispose(); this.papers=undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
+    this.koi?.off(); this.koi=undefined;
     for(const pond of this.ponds) pond.dispose();
     this.ponds=[]; this.renderer=undefined;
     if (this.forest) {
