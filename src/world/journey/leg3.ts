@@ -1,6 +1,8 @@
+import { addWaystationSquareProps } from './waystationSquare';
 // THE JOURNEY, LEG 3 — the Ronin's country (the lead's approved plan PLAN-leg3.md + rulings, 2026-12-19): the thousand
 // gates (a torii tunnel), the gate clearing (the first phantom), the side stream's plank bridge and stones, the waystation
-// (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; its shrine is gone: `WAYSTATION_SHRINE_GONE`),
+// (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; its shrine is gone: `WAYSTATION_SHRINE_GONE`;
+// `WAYSTATION_VILLAGE_ON`: three more houses, a low fence round it and its fire in the open),
 // the switchbacks (cues on the two runnable slabs, the landing's ambush, a rail on its downhill edge) and
 // THE SLOT GORGE (the first required wall run: two faces 3.2 m apart over a 36 m dry pit), the resume shrine at the
 // gorge's far deck, the shrine stairs down to A3's gate. Frame: +Y up, −X is EAST.
@@ -18,6 +20,7 @@ import { CAMPFIRES_OPEN } from './campfiresOn';
 import { LESSON_PLACE } from './lesson';
 import { oldStreamDeck, STREAM_DECK_OF, STREAM_DECK_ON, streamDeck } from './streamDeck';
 import type { JourneyCtx, LegStructures } from './types';
+import { WAYSTATION_VILLAGE as VILLAGE, WAYSTATION_VILLAGE_ON } from './waystationVillageOn';
 
 type XZ = [number, number];
 export const LEG3_ROAD_IDS = ['thousand-gates', 'stream-bridge', 'waystation-road', 'switchback-1', 'hairpin-1', 'switchback-2', 'hairpin-2', 'switchback-3', 'ravine', 'far-deck', 'terrace-stairs', 'shrine-stairs'];
@@ -258,7 +261,14 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     P.solid(box3(x - 0.37, gy - 0.3, z - 0.37, x + 0.37, gy + 2.2, z + 0.37), 'stone', { tag: 'lantern', shape: 'cylinder' });
   }
   P.decor('stoneLantern', 51.4, 367.2, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
-  if (CAMPFIRES_OPEN.on) {
+  if (WAYSTATION_VILLAGE_ON.on) {
+    // (the fire in the middle of the open square, two seat stones by it and the resting blade's own. As many pieces as below: no later decor id moves)
+    P.clear(44.0, 380.0, 53.0, 389.0, { trees: true, undergrowth: true, zones: true });
+    P.clear(VILLAGE.x0, VILLAGE.z0, VILLAGE.x1, VILLAGE.z1, { trees: true, undergrowth: true, zones: false });
+    P.decor('campfire', 48.5, 384.5, { scale: 0.9 });
+    for (const [sx, sz, syaw] of [[47.0, 383.8, 0.4], [49.8, 385.2, 1.9], [45.5, 392.3, 2.7]] as [number, number, number][])
+      P.decor('rock', sx, sz, { scale: 0.48, yaw: syaw, tag: 'seat-stone' });
+  } else if (CAMPFIRES_OPEN.on) {
     // (out in the open square, ≥ 5.2 m from the storehouse eave and ≥ 7.8 m from the teahouse, cleared of shrubs, with seat stones)
     P.clear(42.5, 386.0, 51.5, 395.0, { trees: true, undergrowth: true, zones: true });
     P.decor('campfire', 47.0, 390.5, { scale: 0.9 });
@@ -281,7 +291,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       members: [
         { kind: 'ninja', class: 'archer', pos: { x: ridge.x, y: ridge.y, z: ridge.z }, yaw: yawOf({ x: 52 - ridge.x, y: 0, z: 392 - ridge.z }), watch: [feet(th, 49, 372), feet(th, 58, 392)] },
         { kind: 'ninja', class: 'blade', pos: feet(th, 50, 392), yaw: Math.PI / 2, patrol: [feet(th, 50, 392), feet(th, 58, 393)] },
-        CAMPFIRES_OPEN.on ? { kind: 'ninja', class: 'blade', pos: feet(th, 45.5, 392.3), yaw: yawOf({ x: 47.0 - 45.5, y: 0, z: 390.5 - 392.3 }), rest: 'sit' } : { kind: 'ninja', class: 'blade', pos: feet(th, 44, 394.5), yaw: yawOf({ x: -1.2, y: 0, z: 0.7 }), rest: 'sit' },
+        WAYSTATION_VILLAGE_ON.on ? { kind: 'ninja', class: 'blade', pos: feet(th, 45.5, 392.3), yaw: yawOf({ x: 48.5 - 45.5, y: 0, z: 384.5 - 392.3 }), rest: 'sit' } : CAMPFIRES_OPEN.on ? { kind: 'ninja', class: 'blade', pos: feet(th, 45.5, 392.3), yaw: yawOf({ x: 47.0 - 45.5, y: 0, z: 390.5 - 392.3 }), rest: 'sit' } : { kind: 'ninja', class: 'blade', pos: feet(th, 44, 394.5), yaw: yawOf({ x: -1.2, y: 0, z: 0.7 }), rest: 'sit' },
       ],
     });
   }
@@ -456,6 +466,25 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     const posts: { x: number; y: number; z: number; reach: number }[] = [{ x: a3.centre[0], y: a3.y, z: a3.centre[1], reach: VISION.boss + SHRINE.reachPlus }];
     for (const g of ctx.layout.groups) if (g.stop === 'A3') g.members.forEach(() => posts.push({ x: g.at[0], y: a3.y, z: g.at[1], reach: VISION.phantom + SHRINE.reachPlus }));
     P.out.checks.court = { box: box3(pad.x0, a3.y - 1, pad.z0, pad.x1, a3.y + 12, pad.z0 + 32.4), gate: { x: pad.x0 + 11, z: pad.z0 }, posts };
+  }
+  // THE WAYSTATION's THREE NEW HOUSES AND ITS FENCE: after everything else the leg builds, so that no solid or decor of it gets another id
+  if (WAYSTATION_VILLAGE_ON.on) {
+    P.house('woods-store', 'storehouse', 60.2, 381.0, 6, 5, 3.7, '-x');
+    P.house('cottage C', 'farm-tile', 49.5, 396.8, 6.5, 4.6, 3.65, '-z');
+    P.house('west shed', 'storehouse', 28.0, 384.5, 5.0, 4.4, 3.4, '+x');
+    // (both stand within 15 m of the storehouse's archer and as high as his feet less 1 m: each is a way up to him, eave to eave, and held as one)
+    P.out.checks.roofLines.push(
+      { name: "the west shed's roof line", houses: ['west shed', 'tea house', 'storehouse'], archerOn: 'storehouse' },
+      { name: "cottage C's roof line", houses: ['cottage C', 'storehouse'], archerOn: 'storehouse' },
+    );
+    // (low enough to vault; open at the torii, and to the north and east where the road goes on)
+    fence(P, 23.5, 364.0, 23.7, 399.5, 1.1); // west
+    fence(P, 23.5, 399.3, 44.6, 399.5, 1.1); // north-west
+    fence(P, 54.4, 399.3, 56.4, 399.5, 1.1); // north-east
+    fence(P, 64.6, 364.0, 64.8, 389.0, 1.1); // east
+    fence(P, 23.5, 364.0, 43.2, 364.2, 1.1); // south-west
+    fence(P, 50.0, 364.0, 64.8, 364.2, 1.1);
+    addWaystationSquareProps(P, th); // south-east
   }
   // no tree against anything we built
   // (the gates' wood's trunk columns are trees themselves, kept ≥ LEG3.wood.gap from every solid: they clear nothing round them)

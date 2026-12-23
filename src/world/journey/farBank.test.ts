@@ -220,7 +220,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const at = (b: Level['solids'][number]['box']) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
       const here = (b: Level['solids'][number]['box']) => at(b).x > 25 && at(b).x < 66 && at(b).z > 340 && at(b).z < 400;
       const houses = on.solids.filter((s) => /^(teahouse|storehouse|farm-thatch|farm-tile)$/.test(s.tag ?? '') && here(s.box));
-      expect(houses.length).toBe(4);
+      expect(houses.length).toBe(7);
       const bad: string[] = [];
       for (const h of houses) {
         const c = at(h.box);

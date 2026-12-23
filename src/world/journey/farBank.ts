@@ -15,6 +15,7 @@ import { Parts } from './kit';
 import { feet } from './leg2';
 import { smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
+import { inWaystationVillage } from './waystationVillageOn';
 
 type XZ = [number, number];
 /** on or off (one feature: off, the journey is as before it) */
@@ -240,6 +241,8 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
     const r = trunkBaseRadius(kind, scale, seed) as number;
     if (crowded(x, z, r)) continue;
     cell.set(key(x, z), [...(cell.get(key(x, z)) ?? []), [x, z, r]]);
+    // (the waystation's ground is kept clear; the spot still counts as taken, so no other tree moves)
+    if (inWaystationVillage(x, z)) continue;
     const y = th(x, z);
     if (y < F.floor) continue;
     const why = slope(x, z) > W.slope ? 'slope' : wet(x, z, W.water) ? 'water' : contain(x, z) < W.rim + r ? 'rim' : null;
@@ -260,7 +263,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
         const q = spot(pass, i, j);
         const x = r3((i + q.next()) * size);
         const z = r3((j + q.next()) * size);
-        if (!where(x, z) || th(x, z) < F.floor || clearing(x, z) || offTrail(x, z) < F.under.trail || slope(x, z) > 45 || wet(x, z, 0.5)) continue;
+        if (!where(x, z) || inWaystationVillage(x, z) || th(x, z) < F.floor || clearing(x, z) || offTrail(x, z) < F.under.trail || slope(x, z) > 45 || wet(x, z, 0.5)) continue;
         if (solids.some((s) => s.tag !== 'trunk' && x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4)) continue;
         const k = low(x, z) ? 1 : q.next();
         const yaw = r3(q.range(0, Math.PI * 2));
