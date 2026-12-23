@@ -46,8 +46,10 @@ interface Run {
   /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step): only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
    *  brought him back yet, is no fallen of this one: Sol, e441bd46. So this runner needs nothing done between two of its steps.) */
   stood: Set<Actor>;
-  /** (without a ground) his health as this attempt first saw him: nobody is brought back for it, so an old wound is no new blow */
+  /** (without a ground) his health as a NEW attempt found him: nobody is brought back for it, so an old wound is no new blow. Empty in the first attempt: there everybody came whole,
+   *  and who is hurt in its very first step has been struck. `again`: this is not the first */
   had: Map<number, number>;
+  again: boolean;
   /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
   gone: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
@@ -84,7 +86,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -165,8 +167,8 @@ export class Battles {
       }
       if (report.state === 'waiting') {
         const fell = spec.ground ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
-        if (!spec.ground) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
-        const struck = fell || left.some((a) => a.hp && a.maxHp && a.hp() < (run.had.get(a.id) ?? a.maxHp()));
+        if (!spec.ground && run.again) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
+        const struck = fell || left.some((a) => this.hurt(run, a));
         if (!struck && !left.some((a) => a.awareness?.() === 'alert')) continue;
         report.state = 'fighting';
         coven?.arm(ctx.time);
@@ -224,13 +226,17 @@ export class Battles {
     for (const e of run.escorts) e.dead = true;
     return !run.coven?.pending(run.escorts);
   }
+  /** Has he been hurt IN THIS ATTEMPT? Asked wherever a wound counts (it begins, who stands by, who is first): without a ground he may bring an old one, which is no blow (Sol on 3b66d04f). */
+  private hurt(run: Run, a: Member): boolean {
+    return !!a.hp && !!a.maxHp && a.hp() < (run.had.get(a.id) ?? a.maxHp());
+  }
   /** An attempt begins: who stands by, and how it opens. One of them already hurt has been attacked: he stands by no more, nor is he first. */
   private begin(ctx: SimContext, run: Run, left: readonly Member[]): void {
     const { standBy, opening } = run.spec;
     run.began = ctx.time;
     if (!standBy && !opening) return;
     const turn = squadFor(ctx.physics, run.spec.groupId).turn;
-    const whole = (id: number) => left.some((a) => a.id === id && !(a.hp && a.maxHp && a.hp() < a.maxHp()));
+    const whole = (id: number) => left.some((a) => a.id === id && !this.hurt(run, a));
     for (const { id } of standBy ?? []) {
       const stands = whole(id);
       setStandsBy(ctx.physics, id, stands);
@@ -290,6 +296,7 @@ export class Battles {
       r.fallen.clear();
       r.stood.clear();
       r.had.clear();
+      r.again = true;
       r.gone = 0;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;

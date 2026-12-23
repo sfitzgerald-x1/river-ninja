@@ -10,7 +10,7 @@ import { HEAVY_GUARD } from '../heavy/heavy';
 import type { Player } from '../player';
 import { createHollowRonin } from '../ronin';
 import { graveyard, roninSpawns } from '../ronin/testkit';
-import { onGround, setBattleAsleep } from '../shared/battle';
+import { battleProblems, onGround, setBattleAsleep } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { canSee } from '../shared/perception';
 import { stubShuriken } from '../shared/testing/stubs';
@@ -20,6 +20,12 @@ import { squadFor } from './squad';
 const PI = Math.PI;
 const G = 78;
 const CLASSES = Object.keys(ROSTER) as (keyof typeof ROSTER)[];
+/** The classes that have their part (BATTLE_READY), asked of the level check, so that one which joins the list is asked here by itself; and the knight, who has his part and is not listed yet. */
+const PARTS = [...new Set<keyof typeof ROSTER>([...CLASSES.filter((cls) => {
+  const l: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4 }] };
+  l.spawns.enemies = [bladeSpawn(7801, at(0, 0, 0), 0, { groupId: G, class: cls })];
+  return !battleProblems(l).some((p) => p.includes('no part of its own'));
+}), 'heavy'])];
 
 /** He stands at `p`, whole, for up to `secs`; `each` may end it by returning true. */
 const stand = (w: { step(): void }, player: Player, p: Vec3, secs: number, each: () => boolean | void = () => {}) => {
@@ -73,12 +79,17 @@ describe.each(CLASSES)('a %s as a member of a battle', (cls) => {
 });
 
 describe('a battle without a ground falls asleep under an open warning', () => {
-  it.each(['blade', 'wanderer', 'heavy'] as const)('%s: it is called off in that very step, the turn is free, and nothing of it lands', (cls) => {
+  it('the list is read: the red and the ronin are on it', () => {
+    expect(PARTS).toEqual(expect.arrayContaining(['blade', 'wanderer', 'heavy']));
+  });
+  it.each(PARTS)('%s: it is called off in that very step, the turn is free, and nothing of it lands', (cls) => {
     // GUARDS each class's callOff(), and enemies/battle.ts asking it (the Lead bd2fde96). With a ground the game takes all of them out in that step and puts them back: gone as well
     const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4 }] }, he = at(0, 0, 0);
     const spawns = [bladeSpawn(7801, at(0, 0, 8), PI, { groupId: G, class: cls })];
     level.spawns.enemies = spawns;
     const w = arena(spawns, he, { level, player: 'real' }), player = w.player as Player, e = w.enemies[0], turn = squadFor(w.sim.physics, G).turn!, b = new Battles(level);
+    // (the runner passes over a class without one, silently: a class that joins the list brings its own)
+    expect(typeof (e as unknown as { callOff?: unknown }).callOff, `${cls} has a callOff()`).toBe('function');
     let on = false;
     const king = { id: 9001, kind: 'shogun', faction: 'enemy', groupId: 99, pos: at(0, 0, 60), notice: () => {}, alive: () => true, hp: () => 50, maxHp: () => 50, bossInfo: () => ({ engaged: on, boss: 'shogun' }) } as unknown as Actor;
     const both = { step: () => { w.step(); const c = w.ctx(); b.step({ ...c, actors: [...c.actors, king] } as SimContext); } };

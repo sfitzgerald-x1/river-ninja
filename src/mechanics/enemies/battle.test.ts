@@ -338,6 +338,36 @@ describe('one fight on one ground', () => {
     expect(b.reports()[0].state, 'the one who fell before counts').toBe('won');
     expect(resets, 'nobody is ever asked back').toEqual([]);
   });
+  it.each([['who stands by', { standBy: [{ id: 7801, fallen: 1 }] }], ['who is to be first', { opening: { quiet: 0.5, first: 7801, alone: 5 } }]] as const)('an old wound from before the sleep: he %s still is', (_n, rules) => {
+    // GUARDS enemies/battle.ts begin(): hurt(), not `hp < maxHp`
+    const l = flatLevel([]);
+    l.battles = [{ groupId: 78, gap: 0.4, ...rules } as never];
+    const w = world([-3, 3].map((x, k) => spawn(7801 + k, at(x, 0, 8), PI, { groupId: 78 })), at(0, 0, 3), l), b = new Battles(w.sim.level), boss = { on: false }, king = kingOf(w, boss), he = w.ninjas[0];
+    const run = (s: number, z = 3) => stand(w, z, s, () => void b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never));
+    const swipe = (damage: number) => deliverHit(w.ctx(), he, makeHit(w.player, he, { kind: 'swipe', damage, knockback: 0 }));
+    run(0.1, -40);
+    swipe(5); // (as it begins: this one counts, and he takes part in that attempt)
+    const left = he.hp();
+    expect(left).toBeLessThan(he.maxHp());
+    run(0.2, -40);
+    boss.on = true;
+    run(1, -40);
+    expect(b.reports()[0].state).toBe('asleep');
+    boss.on = false;
+    run(3.3, -40);
+    expect(b.reports()[0].state, 'awake, and an old wound begins nothing').toBe('waiting');
+    for (let i = 0; i < 12 * 60 && b.reports()[0].state !== 'fighting'; i++) run(1 / 60);
+    expect(b.reports()[0].state).toBe('fighting');
+    expect(he.hp(), 'the wound is still there').toBe(left);
+    if ('standBy' in rules) {
+      expect(standsBy(w.sim.physics, he), 'he stands by').toBe(true);
+      swipe(5);
+      expect(he.hp(), 'and his first blow is turned').toBe(left);
+    } else {
+      for (let i = 0; i < 20 * 60 && !w.events('enemyTelegraph').length; i++) run(1 / 60);
+      expect((w.events('enemyTelegraph')[0]?.p as { enemyId?: number })?.enemyId, 'the first warning is his').toBe(7801);
+    }
+  });
   it('asleep, its ground is ordinary ground: an outsider follows him onto it', () => {
     const { w, out } = outsiders(-5);
     stand(w, -5, 1);
