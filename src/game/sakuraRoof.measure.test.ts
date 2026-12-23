@@ -1,5 +1,5 @@
-// THROWING FROM THE WATCHTOWER'S ROOF, a platform now (the user) where no bandit reaches him: the Mechanics Lead's bar (d35334ea). One minute, `RUNS` runs a line, with
-// shurikens and with Ink Fire: in at most 2 of 20 does anyone die who could not answer, and no bandit loses more than 24 to throws he could not answer. And what the
+// THROWING FROM THE WATCHTOWER'S ROOF, a platform now (the user), and the bandits climb up to it: the Mechanics Lead's bars (d35334ea, 85c05bb6). One minute, `RUNS` runs a line, with
+// shurikens and with Ink Fire: in at most 2 of 20 does a bandit die who had not begun a swing at him (else the cap of 24 comes back for the way up). And what the
 // archer under him does: inside 3.5 m she starts no shot, so she must be able to step back to where she can. Real enemies at their posts, roused; built level, seed 1.
 // MEASURE=1 (RUNS=20) npx vitest run <this file>
 import { describe, expect, it } from 'vitest';
@@ -16,7 +16,7 @@ import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-const RUNS = Number(env.RUNS ?? 20), SECS = 60, FREE = 24;
+const RUNS = Number(env.RUNS ?? 20), SECS = 60;
 const sum = (v: number[]) => v.reduce((a, b) => a + b, 0), most = (v: number[]) => v.reduce((a, b) => Math.max(a, b), 0);
 type Foe = Actor & { hp(): number; notice(c: unknown, at: Vec3, why: string): void };
 
@@ -63,15 +63,14 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: a minute on the watchtower
   const CASTS: [string, readonly number[]][] = [['2507 alone', [BANDITS[0]]], ['2508 alone', [BANDITS[1]]], ['the archer alone', [ARCHER]], ['all three', S.camps.hollow.ids]];
   for (const [name, ids] of CASTS) for (const [arm, fire, hand] of [['shurikens, 3 in hand', false, 3], ['shurikens, 5 in hand', false, 5], ['Ink Fire', true, 3]] as const) it(`${name}, ${arm}`, () => {
     const r = Array.from({ length: RUNS }, (_, n) => minute(ids, fire, hand, 401 + n)), bad: string[] = [];
-    // (without an answer: he never hurt the player in that run)
-    const silent = r.filter((q) => q.dead.some((d, n) => d && !q.hitHim[n])).length, free = most(r.flatMap((q) => ids.map((id, n) => (BANDITS.includes(id) && !q.hitHim[n] ? q.lost[n] : 0))));
+    // (without an answer: he had begun no swing at the player in that run, whether one ever hit or not)
+    const silent = r.filter((q) => q.dead.some((d, n) => d && !q.swings[n])).length;
     console.log(`ROOF ${name} | ${arm} | somebody died without an answer in ${silent} of ${RUNS} | fell ${ids.map((id, n) => `${id} ${r.filter((q) => q.dead[n]).length}`).join(', ')} | most health lost ${ids.map((id, n) => `${id} ${most(r.map((q) => q.lost[n])).toFixed(0)}`).join(', ')}`
       + ` | thrown ${sum(r.map((q) => q.throws))}, cast ${sum(r.map((q) => q.casts))}, turned ${sum(r.map((q) => q.bounced))} | begun ${ids.map((id, n) => `${id} ${sum(r.map((q) => q.swings[n]))}`).join(', ')}, struck him ${ids.map((id, n) => `${id} ${sum(r.map((q) => q.hitHim[n]))}`).join(', ')}`
       + ` | hearts he lost ${sum(r.map((q) => q.hearts))}, died ${r.filter((q) => q.died).length} | fell off the roof ${sum(r.map((q) => q.off))} times${ids.includes(ARCHER) ? ` | her shots within 3.5 m ${sum(r.map((q) => q.tells[0]))}, from farther ${sum(r.map((q) => q.tells[1]))}, farthest from him ${most(r.map((q) => q.far)).toFixed(1)} m` : ''}`);
     if (!sum(r.map((q) => q.throws + q.casts))) bad.push('he threw nothing, so this shows nothing');
     if (!sum(r.flatMap((q) => q.lost))) bad.push('nothing he threw hurt anyone, so this shows nothing');
     if (silent > (2 * RUNS) / 20) bad.push(`somebody died without an answer in ${silent} of ${RUNS}`);
-    if (free > FREE + 1e-6) bad.push(`a bandit lost ${free.toFixed(0)} without an answer`);
     if (ids.includes(ARCHER) && !sum(r.map((q) => q.swings[ids.indexOf(ARCHER)]))) bad.push('the archer never drew on him');
     expect(bad).toEqual([]);
   }, 1_800_000);
