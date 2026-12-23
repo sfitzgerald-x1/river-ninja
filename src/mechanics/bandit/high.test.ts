@@ -6,6 +6,7 @@ import type { Actor, Level } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import type { BanditActor } from './bandit';
 import { PhysicsWorld } from '../../core/physics';
+import { deliverHit, makeHit } from '../shared/damage';
 import { gentlePlanner, GRID, GroundPlanner } from './groundPath';
 import { at, flatLevel, setupReal, solid, spawn } from './testkit';
 
@@ -15,6 +16,11 @@ const peek = (b: BanditActor) => b as unknown as Peek;
 const RISER = 0.292;
 const FLOOR = 12 * RISER;
 const ROOF = FLOOR + 2.2;
+/** The roof, and the place to turn beside it, marked as the level marks them. */
+const marked = (l: Level): Level => {
+  for (const s of l.solids) if (s.box.max.y > FLOOR + 1.9) s.throwOff = true;
+  return l;
+};
 const tower = (flight: boolean): Level => {
   const s = [];
   // the first stair, 12 risers; the boarded base with the platform on it; four posts; the roof's slab
@@ -104,6 +110,24 @@ describe('the roof over the platform', () => {
     const r = climb(s, TOP, 25);
     console.log(`[roof] from the platform (${x}, ${z}): up ${r.all.toFixed(1)}, swing ${r.swing.toFixed(1)}, at (${s.bs[0].pos.x.toFixed(1)}, ${s.bs[0].pos.y.toFixed(1)}, ${s.bs[0].pos.z.toFixed(1)})`);
     expect(r.all).toBeLessThan(20);
+  });
+  it.each([1, 2, 3, 4])('he stands on step %i of the second flight without a way: he goes on up', (k) => {
+    const y = FLOOR + 0.275 * k, s = stage(tower(true), [at(-0.5 + 0.46 * (k - 0.5), y + 0.001, 0.15)], TOP);
+    const r = climb(s, TOP, 20);
+    console.log(`[roof] from step ${k}, ${(TOP.y - y).toFixed(2)} m under him: up after ${r.all.toFixed(1)} s`);
+    expect(r.all).toBeLessThan(10);
+  });
+  it.each([['the corner between stair and landing', -2.9, FLOOR, -0.1], ['the same, farther out', -2.9, FLOOR, 0.1], ['the first stair, beside the landing', -2.85, RISER * 7, -0.2], ['a corner of the next riser, no room there beside the landing', -3.1, RISER * 8, -0.2], ['the landing\'s outer edge', -1.5, FLOOR, 1.05], ['the same, farther up', -0.9, FLOOR, 1.05]])('he has come to rest over %s: he asks again once he has stepped in', (name, x, y, z) => {
+    const s = stage(tower(true), [at(x, y + 0.001, z)], TOP);
+    const r = climb(s, TOP, 20);
+    console.log(`[edge] ${name}: up after ${r.all.toFixed(1)} s`);
+    expect(r.all).toBeLessThan(12);
+  });
+  it('he has come to rest half over the edge of the second flight: a step in, and on up', () => {
+    const s = stage(tower(true), [at(0.4, FLOOR + 0.826, 1.05)], TOP);
+    const r = climb(s, TOP, 20);
+    console.log(`[roof] half over the edge: up after ${r.all.toFixed(1)} s`);
+    expect(r.all).toBeLessThan(10);
   });
   it('knocked back down the stair four times: he comes up all the same', () => {
     const s = stage(tower(true), [at(-13, 0, 2)], TOP), b = s.bs[0] as unknown as { pos: Vec3; push(v: Vec3): void; view(): { grounded: boolean } };
@@ -195,5 +219,194 @@ describe('the roof over the platform', () => {
     for (let i = 0; i < 25 * 60; i++) s.step(TOP);
     expect(s.bs[0].pos.y).toBeLessThan(FLOOR + 0.1);
     expect(s.w.events('enemyTelegraph')).toHaveLength(0);
+  });
+});
+describe('the player within reach of the last steps', () => {
+  it.each([['at the roof\'s edge', at(1.9, ROOF + 0.001, -1)], ['at the head of the steps', at(2.9, FLOOR + 1.926, -0.2)]])('%s: each man\'s first blow begins on the steps', (name, q) => {
+    const s = stage(tower(true), [at(-13, 0, 2), at(-12, 0, -7)], q), first = new Map<number, number>(), blows = new Map<number, number[]>();
+    let both = Infinity;
+    for (let i = 1; i <= 25 * 60; i++) {
+      const seen = s.w.events('enemyTelegraph').length;
+      s.step(q);
+      for (const e of s.w.events('enemyTelegraph').slice(seen)) {
+        const id = e.p.enemyId as number, y = s.bs.find((b) => b.id === id)!.pos.y;
+        if (!first.has(id)) first.set(id, y);
+        blows.set(id, [...(blows.get(id) ?? []), y]);
+      }
+      if (both === Infinity && s.bs.every((b) => b.view().grounded && q.y - b.pos.y <= 0.35)) both = i / 60;
+    }
+    console.log(`[steps] ${name}: ${[...blows].map(([id, y]) => `${id} ${y.slice(0, 6).map((v) => (q.y - v).toFixed(2)).join(' ')}`).join(' | ')} m under him; both up after ${both.toFixed(1)} s`);
+    expect(first.size).toBe(2);
+    expect(Math.min(...first.values())).toBeLessThan(q.y - 0.1);
+    // (at the head of the steps he bars the way himself: the one behind goes on striking from where he is)
+    if (q.x < 2.5) expect(both).toBeLessThan(20);
+    for (const y of blows.values()) expect(y.length).toBeGreaterThan(3);
+  });
+});
+describe('a blow from the steps begins sooner and reaches no farther', () => {
+  /** A bandit on the ground under a player who stands 1.2 m up on a block, `off` m away, and does not move. `held`: he may not step in. */
+  const blow = (off: number, held: boolean) => {
+    const him = at(0, 0.001, 0), q = at(0, 1.201, off), s = stage(flatLevel([solid(box3(-1, 0, off - 0.35, 1, 1.2, off + 2))]), [him], q), b = s.bs[0];
+    for (let i = 0; i < 30; i++) { Object.assign(b.pos, him); s.step(q); }
+    Object.assign(b, { yaw: 0, cooldown: 0 });
+    const steps = b as unknown as { strikesFromStair(ctx: unknown, w: unknown, at: Vec3): boolean }, seen = s.w.log.length;
+    const begun = steps.strikesFromStair(s.w.ctx(), { at: q }, q), t0 = s.w.sim.time;
+    let hitAt = -1;
+    (s.w.player as unknown as Held).health.invuln = 0;
+    for (let i = 0; i < 60 && hitAt < 0; i++) {
+      if (held) Object.assign(b.pos, him);
+      Object.assign(s.w.player.pos, q);
+      Object.assign(s.w.player.vel, at(0, 0, 0));
+      (s.w.player as unknown as Held).health.invuln = 0;
+      s.w.step();
+      if (s.w.log.slice(seen).some((e) => e.type === 'playerDamaged')) hitAt = s.w.sim.time - t0;
+    }
+    return { begun, hitAt, off: Math.hypot(b.pos.x - q.x, b.pos.z - q.z), told: s.w.log.slice(seen).filter((e) => e.type === 'enemyTelegraph').length };
+  };
+  it('begun 2.4 m off and 1.2 m under a player who stands still: told in full, and it misses from there', () => {
+    const r = blow(2.4, true), free = blow(2.4, false), near = blow(1.3, true);
+    console.log(`[reach] held at 2.4 m: begun ${r.begun}, hit ${r.hitAt.toFixed(2)} | free: hit ${free.hitAt.toFixed(2)} s, then ${free.off.toFixed(2)} m off | held at 1.3 m: hit ${near.hitAt.toFixed(2)} s`);
+    expect(r).toMatchObject({ begun: true, hitAt: -1, told: 1 });
+    // (the same scene from where the blade does reach: it lands, and not before the whole tell)
+    expect(near.begun).toBe(true);
+    expect(near.hitAt).toBeGreaterThan(0.5);
+  });
+});
+describe('home from the rim of the roof', () => {
+  // (standing on the roof's edge, his middle over the steps 0.8 to 1.6 m below: the grid had him on those steps, and no way down)
+  it.each([0.3, 0.7, 1, 1.3, 1.8])('his middle over the second flight, %f m along it: he is home and seated', (x) => {
+    const post = at(-9.8, 0, -5), far = at(50, 0, 50), s = stage(tower(true), [post], far, 'sit'), b = s.bs[0];
+    for (let i = 0; i < 40 * 60 && b.awareness() !== 'unaware'; i++) s.step(far, false);
+    expect(b.awareness()).toBe('unaware');
+    Object.assign(b.pos, at(x, ROOF + 0.001, -0.3));
+    Object.assign(b.vel, at(0, 0, 0));
+    // (he has walked along the rim in vain and asks for the way from here)
+    const him = b as unknown as { goHome(ctx: unknown): boolean; beginAsk(ctx: unknown, h: unknown): void; home: unknown };
+    him.goHome(s.w.ctx());
+    him.beginAsk(s.w.ctx(), him.home);
+    let home = Infinity;
+    for (let i = 1; i <= 40 * 60 && home === Infinity; i++) {
+      s.step(far, false);
+      if (Math.hypot(b.pos.x - post.x, b.pos.z - post.z) < 0.6 && b.pos.y < 0.3) home = i / 60;
+    }
+    console.log(`[rim] from ${x} m along: home after ${home.toFixed(1)} s, at (${b.pos.x.toFixed(1)}, ${b.pos.y.toFixed(1)}, ${b.pos.z.toFixed(1)})`);
+    expect(home).toBeLessThan(40);
+  });
+});
+describe('a queue on the stair', () => {
+  type Queue = { mateAhead(ctx: unknown, p: Vec3): boolean };
+  const crowd = (n: number, side: number) => {
+    const w = setupReal(Array.from({ length: n }, (_, i) => spawn(900 + i, at((i % side) * 1.3 - 20, 0, Math.floor(i / side) * 0.95 - 20), 0)), at(50, 0, 50), flatLevel(), 0, { autoRespawn: false });
+    w.step();
+    return w;
+  };
+  it.each([8, 16, 32, 64])('%i climbers: each looks only at those near him', (n) => {
+    const w = crowd(n, 4);
+    let looked = 0;
+    for (const b of w.bandits()) { const was = b.alive.bind(b); b.alive = () => { looked++; return was(); }; }
+    const ctx = w.ctx();
+    for (const b of w.bandits()) (b as unknown as Queue).mateAhead(ctx, at(b.pos.x, 0, b.pos.z + 5));
+    console.log(`[queue] ${n} climbers looked at ${looked} others in one step (all of them: ${n * (n - 1)})`);
+    expect(looked).toBeLessThanOrEqual(n * 16);
+  });
+  it('one set down before him within the same step, after the first look: he does not give the way up for that', () => {
+    type Climber = { alongWay(ctx: unknown, w: unknown, speed: number, drop: number): string };
+    const go = (ahead: boolean) => {
+      const w = setupReal([spawn(900, at(0, 0, 0), 0), spawn(901, at(10, 0, 0), 0)], at(50, 0, 50), flatLevel(), 0, { autoRespawn: false });
+      w.step();
+      const [b, mate] = w.bandits(), ctx = w.ctx(), p = { ...at(b.pos.x, b.pos.y, b.pos.z + 5), tight: true, rest: 0 };
+      expect((b as unknown as Queue).mateAhead(ctx, p)).toBe(false);
+      if (ahead) Object.assign(mate.pos, at(b.pos.x, b.pos.y, b.pos.z + 1));
+      // (one step before he gives up, no headway made)
+      return (b as unknown as Climber).alongWay(ctx, { path: [p], i: 0, best: 5, stuck: BANDIT_AI.wayGiveUp - 1 / 120, at: p, gen: 0 }, 5, 1);
+    };
+    expect(go(true)).toBe('on');
+    expect(go(false)).toBe('stuck');
+  });
+  it('and finds the same one before him as a look through all of them', () => {
+    const w = crowd(40, 8), ctx = w.ctx();
+    let yes = 0;
+    for (const b of w.bandits()) for (let k = 0; k < 8; k++) {
+      const dir = (k * Math.PI) / 4, p = at(b.pos.x + 4 * Math.sin(dir), 0, b.pos.z + 4 * Math.cos(dir));
+      // (some of them pushed together, so that there is somebody to find)
+      const all = w.bandits().some((a) => { const x = a.pos.x - b.pos.x, z = a.pos.z - b.pos.z, d = Math.hypot(x, z); return a !== b && a.alive() && d < 1.1 && x * (p.x - b.pos.x) + z * (p.z - b.pos.z) > 0.3 * d * 4; });
+      expect((b as unknown as Queue).mateAhead(ctx, p)).toBe(all);
+      if (all) yes++;
+    }
+    expect(yes).toBeGreaterThan(0);
+  });
+});
+describe('thrown off a roof marked for it (Solid.throwOff)', () => {
+  const HEAVY = { kind: 'heavy', damage: 1, knockback: 9, heavy: true }, RUSH = { kind: 'rush', damage: 1, knockback: 9 };
+  const SIDES: [string, Vec3, Vec3][] = [['west', at(0.1, ROOF, -2), at(1.4, ROOF, -2)], ['south', at(1, ROOF, -3), at(1, ROOF, -1.7)], ['east', at(2.1, ROOF, -3.1), at(0.8, ROOF, -3.1)], ['north', at(0.4, ROOF, -0.9), at(0.4, ROOF, -2.2)]];
+  /** One bandit up there, struck once from `q`; the lowest he comes in the next 1.5 s (he may be on his way up again by then). */
+  const strike = (level: Level, him: Vec3, q: Vec3, hit: object) => {
+    const s = stage(level, [him], q);
+    for (let i = 0; i < 20; i++) { Object.assign(s.bs[0].pos, him); s.step(q); }
+    deliverHit(s.w.ctx(), s.bs[0], makeHit(s.w.player, s.bs[0], hit as never));
+    const hp = s.bs[0].hp();
+    let low = Infinity;
+    for (let i = 0; i < 90; i++) {
+      s.step(q);
+      low = Math.min(low, s.bs[0].pos.y);
+    }
+    return { s, b: s.bs[0], hp, low };
+  };
+  it.each(SIDES)('a heavy blow and a Rush carry him over the %s rim, the fall costs nothing, and he comes back up', (name, him, q) => {
+    for (const hit of [HEAVY, RUSH]) {
+      const { s, b, hp, low } = strike(marked(tower(true)), him, q, hit);
+      expect(low, name).toBeLessThan(ROOF - 0.5);
+      expect(b.hp()).toBe(hp);
+      const r = climb(s, q, 25);
+      console.log(`[off] ${name} ${hit.kind}: lands at ${low.toFixed(1)}, up again after ${r.all.toFixed(1)} s, ${b.awareness()}`);
+      expect(b.awareness()).toBe('alert');
+      expect(r.all).toBeLessThan(25);
+    }
+  });
+  it.each([['a light swing', { kind: 'swipe', damage: 1, knockback: 9 }], ['the launcher', { kind: 'launcher', damage: 1, knockback: 9 }], ['the sprint attack', { kind: 'sprintSlash', damage: 1, knockback: 9 }], ['Fire', { kind: 'fire', damage: 1, knockback: 14, heavy: true }], ['a shuriken', { kind: 'shuriken', damage: 1, knockback: 9, heavy: true }]])('%s never does', (_name, hit) => {
+    for (const [, him, q] of SIDES) expect(strike(marked(tower(true)), him, q, hit).low).toBeGreaterThan(ROOF - 0.35);
+  });
+  it('a leg sweep after a heavy blow: it is the sweep that counts, and that carries nobody over the rim', () => {
+    const him = at(1, ROOF, -3), q = at(1, ROOF, -1.7), s = stage(marked(tower(true)), [him], q), b = s.bs[0];
+    for (let i = 0; i < 20; i++) { Object.assign(b.pos, him); s.step(q); }
+    // (the heavy blow leaves him where he is: only its permission could stay behind)
+    deliverHit(s.w.ctx(), b, makeHit(s.w.player, b, { kind: 'heavy', damage: 1, knockback: 0.1, heavy: true } as never));
+    for (let i = 0; i < 90; i++) { Object.assign(b.pos, him); s.step(q); }
+    const r = deliverHit(s.w.ctx(), b, makeHit(s.w.player, b, { kind: 'legSweep', damage: 1, knockback: 9 } as never)), did = (b as unknown as { action: string }).action;
+    let low = Infinity;
+    for (let i = 0; i < 90; i++) { s.step(q); low = Math.min(low, b.pos.y); }
+    console.log(`[sweep] applied ${r.applied}, ${did}: lowest ${low.toFixed(2)}, at (${b.pos.x.toFixed(1)}, ${b.pos.z.toFixed(1)})`);
+    expect(did).toBe('down');
+    expect(low).toBeGreaterThan(ROOF - 0.35);
+  });
+  it('a roof without the mark holds him, as before', () => {
+    for (const [, him, q] of SIDES) expect(strike(tower(true), him, q, HEAVY).low).toBeGreaterThan(ROOF - 0.35);
+  });
+  it('nobody hits him: the mark changes nothing, step for step, and he never falls off', () => {
+    const run = (level: Level) => {
+      const s = stage(level, [at(1.8, ROOF, -2.6), at(0.2, ROOF, -1)], TOP), out: number[] = [];
+      let low = Infinity;
+      for (let i = 0; i < 60 * 60; i++) {
+        s.step(at(1 + 1.2 * Math.sin(i / 50), ROOF + 0.001, -2 + 1.2 * Math.cos(i / 37)));
+        for (const b of s.bs) {
+          out.push(b.pos.x, b.pos.y, b.pos.z, b.yaw);
+          low = Math.min(low, b.pos.y);
+        }
+      }
+      return { out, low };
+    };
+    const a = run(marked(tower(true))), b = run(tower(true));
+    console.log(`[off] nobody hits them: lowest ${a.low.toFixed(2)} (platform ${FLOOR.toFixed(2)}, roof ${ROOF.toFixed(2)})`);
+    expect(a.out).toEqual(b.out);
+    expect(a.low).toBeGreaterThan(FLOOR - 0.1);
+  });
+  it('the player has jumped down after him: he fights on below', () => {
+    const { s, b } = strike(marked(tower(true)), SIDES[1][1], SIDES[1][2], HEAVY);
+    const n = s.w.events('enemyTelegraph').length, q = at(3, 0.001, -8);
+    let t = Infinity;
+    for (let i = 1; i <= 10 * 60 && t === Infinity; i++) { s.step(q); if (s.w.events('enemyTelegraph').length > n) t = i / 60; }
+    console.log(`[off] the player below: strikes after ${t.toFixed(1)} s`);
+    expect(b.pos.y).toBeLessThan(1);
+    expect(t).toBeLessThan(8);
   });
 });
