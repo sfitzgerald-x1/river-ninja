@@ -1237,7 +1237,9 @@ export class BanditKing implements BossActor {
       }
     } else this.flurryBlocked = false;
     if (detour && this.campDetour(ctx, at, d)) return;
-    if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance, this.pursuitSpeed(d));
+    // OPEN CAMP: the flurry's step-in falls short from here and there is no better place beside the player (a bank, the bed of a stream): he walks closer than he would
+    const near = this.flurryBlocked && !this.flankGoal && !this.campTarget ? KING_AI.flurryContact + 0.1 : KING_AI.stopDistance;
+    if (d > near) this.walkTo(ctx, at, near, this.pursuitSpeed(d));
   }
 
   /** The in-camp no-progress count: true while he has started nothing and closed less than campStallGain m on the
@@ -2210,7 +2212,7 @@ export class BanditKing implements BossActor {
       }
     this.wallPoint = best ?? { x: lead.x, y: Math.max(riseY, at.y + 0.2), z: lead.z };
   }
-  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line' | 'stop'; y: number } {
+  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number, wade: number = KING_AI.waterStop): { dist: number; why: 'free' | 'wall' | 'edge' | 'line' | 'stop'; y: number } {
     this.wallPoint = null;
     let at = { ...from };
     let dist = 0;
@@ -2220,7 +2222,7 @@ export class BanditKing implements BossActor {
       const nx = at.x + f.x * s;
       const nz = at.z + f.z * s;
       // OPEN CAMP (ruling 3): water ahead ends the move — a charge meeting water ends in its ordinary recovery
-      if (open && this.waterDepth(ctx, nx, nz, at.y) > KING_AI.waterStop) return { dist, why: 'stop', y: at.y };
+      if (open && this.waterDepth(ctx, nx, nz, at.y) > wade) return { dist, why: 'stop', y: at.y };
       // OPEN CAMP (ruling 3): a STEEP terrain face (≥ 45° just ahead of his leading edge) at least pursuit.wallFace tall is
       // a wall — he never runs up it
       if (open && this.steepAhead(ctx, at, f) && this.terrainFace(ctx, at, f) >= K.pursuit.wallFace) {
@@ -2515,7 +2517,8 @@ export class BanditKing implements BossActor {
     if (dg <= 0.05) return null;
     const want = Math.min(budget, d - stand, dg);
     const f = { x: (goal.x - from.x) / dg, y: 0, z: (goal.z - from.z) / dg };
-    const lim = this.travelLimit(ctx, from, f, want, 1.5);
+    // (his step-in is no charge: he takes it in any water he wades, or he would stand before a player in half a metre of it a few cm out of his reach)
+    const lim = this.travelLimit(ctx, from, f, want, 1.5, K.pursuit.wadeDepth);
     // and never into a living body (the player or a henchman): stop at contact + 0.1 m (K8b.1)
     let dist = lim.dist;
     for (const o of ctx.actors) {
@@ -2535,7 +2538,7 @@ export class BanditKing implements BossActor {
       if (sMax < dist) dist = sMax;
     }
     // a step shortened for a body: its height is re-validated at the FINAL x / z (never the unclipped target's floor)
-    const end = dist < lim.dist - 1e-9 ? this.travelLimit(ctx, from, f, dist, 1.5) : lim;
+    const end = dist < lim.dist - 1e-9 ? this.travelLimit(ctx, from, f, dist, 1.5, K.pursuit.wadeDepth) : lim;
     return { pos: { x: from.x + f.x * end.dist, y: end.y, z: from.z + f.z * end.dist }, want, blocked: lim.why !== 'free' || dist < lim.dist - 1e-9 };
   }
   /** Can the flurry's tell turn him so the target sits inside the wedge (with a margin) by the first swing? */
