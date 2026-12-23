@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { BERSERK_RESPECT, BerserkRespect } from './berserkRespect';
 
 describe('Berserk and the strong single enemies: the shared rule', () => {
-  it('no class follows it until its own change adds its word, and such a class is none whatever happens', () => {
-    expect([...BERSERK_RESPECT.classes]).toEqual([]);
-    const r = new BerserkRespect(200, 'berserker');
+  it('a class without its word on the list is none whatever happens (an ordinary red never follows it)', () => {
+    expect(BERSERK_RESPECT.classes.has('blade')).toBe(false);
+    const r = new BerserkRespect(200, 'blade');
     r.step(true, true);
     r.took(150);
     expect(r.step(true, true)).toBe('none');
