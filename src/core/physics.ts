@@ -590,6 +590,7 @@ export class PhysicsWorld {
   /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river. */
   waterAt(x: number, z: number): { surfaceY: number; depth: number; river: River } | null {
     for (const r of this.level.rivers) {
+      if (!riverReaches(r, x, z)) continue;
       // no cached broad phase: River points / widths may be edited in place (contract), so every call reads them live
       const s = riverSampleInto(r, x, z, this.river);
       if (s && s.dist <= s.halfWidth) {
@@ -1564,6 +1565,17 @@ const ascending = (p: number, q: number): number => p - q;
 export function riverSample(r: River, x: number, z: number): { dist: number; halfWidth: number; surfaceY: number; along: number } | null {
   const out = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
   return riverSampleInto(r, x, z, out);
+}
+
+/** Can any segment of `r` reach x / z? Its box, wider by its larger end half-width (+ 1 cm): water never lies farther out. Read live on
+ *  every call, nothing is kept: a river's points and widths may be edited in place. */
+function riverReaches(r: River, x: number, z: number): boolean {
+  const p = r.points, w = r.widths;
+  for (let i = 0; i < p.length - 1; i++) {
+    const a = p[i], b = p[i + 1], h = Math.max(w[i], w[i + 1]) / 2 + 0.01;
+    if (x >= Math.min(a.x, b.x) - h && x <= Math.max(a.x, b.x) + h && z >= Math.min(a.y, b.y) - h && z <= Math.max(a.y, b.y) + h) return true;
+  }
+  return false;
 }
 
 /** riverSample into `out` (returned), or null: no per-segment result objects. */

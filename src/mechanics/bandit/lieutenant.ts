@@ -31,10 +31,12 @@ import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '..
 import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, MOVE } from '../shared/tuning';
+import { onStarGuard, SWORD, underStarRule, type StarEvasion, type StarThrow } from '../shared/starGuard';
+import { BANDIT, MOVE, STAR } from '../shared/tuning';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
 import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
+import { wadeSpeed } from './water';
 
 export const LIEUTENANT = {
   hp: 130, // the lead's choice from 90 / 110 / 130, at the maze's 4 hearts: the only one at which a reader sees the guard twice
@@ -65,6 +67,19 @@ export const LIEUTENANT = {
     bounceWindow: 1.2, // …within this long
     stagger: 1.4, // s, broken
   },
+  /** THE RUN-IN: behind his guard he comes at walkIn, so one who keeps backing away was never struck. Out of his swing's reach for `after` s with the
+   *  guard up, over several guards if need be (one who walks off is out of its range before that): he lowers it, runs in and attacks, told in full like every attack of his. */
+  runIn: {
+    on: true, // (off only to measure what it cures)
+    after: 1, // s
+    most: 3, // s he runs at most before he takes his guard up again
+  },
+  /** STARS (shared/starGuard.ts): the first lands, then his guard is up toward the thrower, and after one from farther than STAR.near he comes on behind it. */
+  stars: {
+    walkIn: 4, // m/s behind it on land (in water: his full wading speed)
+    most: 32, // health the player's stars may take from him: then they glance off his guard until the player's sword has cut him
+    walkBack: 5.5, // …after a thrower who backs away (at 4 one who walked backwards killed him, a star every 3.2 s)
+  },
   /** s after his attack before he attacks again: his men's turn while one lives, else a breath. */
   yieldMen: 2.2,
   yieldAlone: 0.4,
@@ -84,8 +99,7 @@ export const LIEUTENANT = {
     stepWait: 1.5, // …this long in vain: out of reach, though less than BANDIT_AI.overhead up
     stepKeep: 3, // m round that place in which it stays so: up there again, the guard is up at once…
     stepLose: 3.5, // …and, once it is up, stays up this far from it
-    balkNear: 1, // m round a place he could not get to though it looked walkable: the guard goes up without another look…
-    balkLose: 1.4, // …and stays up this far from it
+    gain: 0.5, // m nearer to the player than ever in this try: that is headway, less is not
     stepDrop: 0.8, // m: a player no higher than this, once he walks on, is within his swing again (it goes up at BANDIT_AI.swingDy)
     hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
   },
@@ -148,10 +162,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private belowAt: Vec3 | null = null;
   private belowY = 0;
   /** HIS LEGS HAVE THE LAST WORD: the look ahead knows slopes, heights and room, not all they refuse (deep water, tops that shed him).
-   *  `balk`: the player's place he is making for, the nearest he has come to it, and s since that shrank; `vain`: the place he then
-   *  gave up. `wentAt`: when he last walked straight at the player. */
-  private balk: { at: Vec3; near: number; t: number } | null = null;
-  private vain: Vec3 | null = null;
+   *  `balk`: where it says he can walk, the nearest he has come to the player in this try, and s without headway (HIS headway: the
+   *  player's pacing and hopping up there do not touch it). `vain`: then he believes it no longer, until the player has left the place
+   *  (`belowAt`). `wentAt`: when he last walked straight at the player. */
+  private balk: { near: number; t: number } | null = null;
+  private vain = false;
   private wentAt = -Infinity;
   /** The player's place where he stood below him in vain or was hit from up there. His legs' word counts there, not the grid's
    *  (its cells are 1.5 m: a steep bank of 1.2 m looks like two easy steps to it). */
@@ -160,6 +175,18 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private readonly perchAsk = newWayAsker();
   /** Seconds left in which he answers his broken guard. They run from the end of his stagger (or fall), whatever the player does. */
   private answer = 0;
+  /** Where the last star was thrown from, and was that beyond the reach of his fight; is he coming on behind his guard in this step? */
+  private starFar = false;
+  /** What the player's stars have taken from him since the player's sword last cut him. */
+  private starsTaken = 0;
+  private starFrom: Vec3 | null = null;
+  private starWalk = false;
+  /** Where he took the thrower to be a step ago; does that place move away from him? */
+  private starAt: Vec3 | null = null;
+  private starBack = false;
+  /** s the player has kept out of his reach before the raised guard; he runs in until then. */
+  private outT = 0;
+  private runUntil = -Infinity;
   /** Bench counters. */
   readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
 
@@ -179,6 +206,26 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (!this.guardUp) return;
     this.guardUp = false;
     this.guardAgain = ctx.time + LIEUTENANT.guard.again;
+  }
+  /** LETS GO: where the player threw at him from, up out of his reach. As long as he stays there he is not left alone: each throw would call him back, and
+   *  send his men to and fro. One who sits up there and does nothing he leaves. */
+  private thrownFromUp: Vec3 | null = null;
+  protected override keepAfter(ctx: SimContext, from?: Readonly<Vec3>): void {
+    super.keepAfter(ctx);
+    if (!from) return;
+    // (the ground he threw from, not where he is by the time it strikes)
+    const y = groundTopY(ctx.physics, from.x, from.z, from.y);
+    if (y - this.pos.y > BANDIT_AI.overhead) this.thrownFromUp = { x: from.x, y, z: from.z };
+  }
+  /** (asked every step, update(): once the player has left the place it is over, also if he comes back) */
+  protected override heldHere(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (this.thrownFromUp && (!p || !p.alive() || distXZ(p.pos, this.thrownFromUp) > LIEUTENANT.perch.stepKeep || p.pos.y - this.pos.y <= BANDIT_AI.overhead)) this.thrownFromUp = null;
+    return this.thrownFromUp !== null;
+  }
+  /** SquadLeader: he is after the player now. */
+  fights(): boolean {
+    return this.alive() && this.awareness() === 'alert';
   }
   besieged(): Readonly<Vec3> | null {
     // (a step up: as long as he holds his place himself, his men hold theirs. Running out of the line at every hop cost them their turns)
@@ -257,8 +304,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     // A STEP UP, too high for his swing and not yet a perch: the same, once he has stood below him in vain for a moment (a block
     // of that height he jumps onto; a steep bank he does not)
     // (the player has walked away from there: it is over. A hop off the bank and back is no leaving)
-    if (this.belowAt && t.actor.view().grounded && distXZ(this.belowAt, t.at) > LIEUTENANT.perch.stepLose) this.belowAt = null;
-    if (this.vain && distXZ(this.vain, t.at) > LIEUTENANT.perch.stepLose) this.vain = null;
+    if (this.belowAt && t.actor.view().grounded && distXZ(this.belowAt, t.at) > LIEUTENANT.perch.stepLose) this.leftBelow();
     const off = distXZ(this.pos, t.at);
     // (behind his raised guard he does not try: no such time counts)
     if (!this.siege && this.grounded && dy > BANDIT_AI.swingDy && off <= LIEUTENANT.perch.stepNear) {
@@ -270,15 +316,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       }
       this.belowT += ctx.dt;
       if (this.belowT >= LIEUTENANT.perch.stepWait) this.stepSpot = { at: { ...t.at } };
-      const b = this.balk;
-      if (!b || distXZ(b.at, t.at) > LIEUTENANT.perch.balkNear || off < b.near - 0.2) this.balk = { at: { ...t.at }, near: off, t: 0 };
-      else if (ctx.time - this.wentAt < 0.1 || off <= BANDIT_AI.engageDistance + 0.3) b.t += ctx.dt;
-      if (this.balk!.t >= LIEUTENANT.perch.stepWait) {
-        this.vain = { ...t.at };
-        this.stepSpot = { at: { ...t.at } };
-        this.balk = null;
+      if (!this.vain && (ctx.time - this.wentAt < 0.1 || off <= BANDIT_AI.engageDistance + 0.3) && this.walksInto(ctx, t.at, BANDIT_AI.swingDy)) {
+        if (!this.balk || off < this.balk.near - LIEUTENANT.perch.gain) this.balk = { near: off, t: 0 };
+        else this.stalls(ctx, t.at);
       }
-    } else if (this.siege) this.balk = null;
+    } else if (!this.siege && !this.vain && this.balk && this.grounded && dy > BANDIT_AI.swingDy && ctx.time - this.wentAt < 0.1) this.stalls(ctx, t.at); // (along a shore, looking for a way round: no headway either)
     // The remembered place, judged from where he stands NOW: the guard goes up at a player above his swing whom he does not get at
     // by going on, and comes down only once he would have him well within it: two bars, or it would flicker with every small step.
     // Fallen back onto higher ground he keeps it up, if going on leads him down to the foot of the bank again.
@@ -286,7 +328,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     let stepUp = false;
     if (S && distXZ(S.at, t.at) <= (this.siege ? LIEUTENANT.perch.stepLose : LIEUTENANT.perch.stepKeep)) {
       const bar = this.siege ? LIEUTENANT.perch.stepDrop : BANDIT_AI.swingDy;
-      const vain = this.vain !== null && dy > bar && distXZ(this.vain, t.at) <= (this.siege ? LIEUTENANT.perch.balkLose : LIEUTENANT.perch.balkNear);
+      const vain = this.vain && dy > bar;
       // (behind the guard, the player no longer above him: it is over, whatever lies between them, unless the way to him leads down to
       // where he would be above him again)
       stepUp = vain || (dy > bar ? !this.walksInto(ctx, t.at, bar) : this.siege !== null && (this.walk(ctx, t.at), t.at.y - this.walkY > bar));
@@ -317,7 +359,22 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   }
   protected override moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     if (ctx.player && distXZ(goal, ctx.player.pos) < 0.5) this.wentAt = ctx.time;
-    return super.moveTo(ctx, goal, speed, arrive);
+    // (in water he is slowed already, and by no more than that)
+    const v = this.starWalk && wadeSpeed(ctx.physics, this.pos) === 1 ? Math.min(speed, this.starBack ? LIEUTENANT.stars.walkBack : LIEUTENANT.stars.walkIn) : speed;
+    return super.moveTo(ctx, goal, v, arrive);
+  }
+  private stalls(ctx: SimContext, at: Readonly<Vec3>): void {
+    this.balk!.t += ctx.dt;
+    if (this.balk!.t < LIEUTENANT.perch.stepWait) return;
+    this.vain = true;
+    this.stepSpot = { at: { ...at } };
+  }
+  /** The place below the player, and everything counted there, forgotten. */
+  private leftBelow(): void {
+    this.belowAt = null;
+    this.belowT = 0;
+    this.balk = null;
+    this.vain = false;
   }
   /** Guard up toward the perch, men behind him: nothing begins until the player has landed. */
   private holdPerch(ctx: SimContext, at: Readonly<Vec3>): void {
@@ -341,12 +398,57 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     else if (d > back + 4) this.moveTo(ctx, { x: at.x, y: this.pos.y, z: at.z }, LIEUTENANT.guard.walkIn, back);
     this.wantYaw = yawToward(this.pos, at);
   }
-  /** SquadLeader: his men hold back now. */
+  /** SquadLeader: his men hold back now (not for a guard against stars: one every 3 s would silence them all). */
   holds(): boolean {
-    return this.guardLevel() === 'deflect' || (this.reaping && (this.action === 'windup' || this.action === 'active' || this.action === 'recover'));
+    return (this.guardLevel() === 'deflect' && !this.starWalk) || (this.reaping && (this.action === 'windup' || this.action === 'active' || this.action === 'recover'));
   }
 
+  // ---------------------------------------------------------------- the player's stars (shared/starGuard.ts)
+  protected override starClass(): string {
+    return 'lieutenant';
+  }
+  /** (his guard against the sword, already up, answers a star itself, as ever) */
+  override starBusy(ctx: SimContext): boolean | 'star' | 'rise' {
+    // (his limit is reached: receiveHit answers, not the guard of 3 s, or one who throws all the time would never be told that only the sword helps now)
+    return this.starsSpent() || super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
+  }
+  private starsSpent(): boolean {
+    return this.starsTaken >= LIEUTENANT.stars.most - 1e-9 && this.health.hp < this.health.max;
+  }
+  override evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
+    super.evadeStar(ctx, star); // (it tells him where the thrower is, and keeps him after one who throws at him)
+    this.starFrom = { ...star.from };
+    this.starFar = !star.near;
+    return star.landed ? null : { kind: 'guard', time: STAR.evade };
+  }
+  /** NOBODY IS KILLED BY SHURIKENS ALONE (the user; the Mechanics Lead's limit, in the captain's strict form): one who backs away and throws just as his
+   *  guard comes down would wear him down for nothing. LIEUTENANT.stars.most in a row, then only a cut of the player's sword that lands frees the next. */
   override receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    const p = ctx.player;
+    if (!p || hit.attackerId !== p.id || !underStarRule(this)) return this.takeHit(hit, ctx);
+    if (hit.kind !== 'shuriken') {
+      const r = this.takeHit(hit, ctx);
+      if (r.applied && r.damage > 0 && SWORD.has(hit.kind) && !isThrownHit(hit)) this.starsTaken = 0;
+      return r;
+    }
+    if (this.health.hp >= this.health.max) this.starsTaken = 0; // (whole again: a new fight)
+    const left = LIEUTENANT.stars.most - this.starsTaken;
+    if (left <= 1e-9 && this.alive()) return this.overLimit(hit, ctx, p);
+    const r = this.takeHit(hit.damage > left ? { ...hit, damage: left } : hit, ctx);
+    if (r.applied) this.starsTaken += r.damage;
+    return r;
+  }
+  /** A star over his limit: it glances off his guard, which is up toward the thrower from now on as after any other. */
+  private overLimit(hit: HitInfo, ctx: SimContext, p: Actor): HitResultEx {
+    const at = (hit as MechanicsHitInfo).thrownFrom ?? { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z };
+    const star: StarThrow = { from: { ...at }, fromYaw: yawToward(this.pos, at), near: Math.hypot(distXZ(at, this.pos), at.y - this.pos.y - 1) <= STAR.near, landed: false, hit: hit as MechanicsHitInfo };
+    this.evadeStar(ctx, star);
+    const g = this.starGuard!;
+    g.until = ctx.time + STAR.guard;
+    if (!super.starBusy(ctx)) g.last = { n: ++g.n, kind: 'guard', fromYaw: star.fromYaw, at: ctx.time, time: STAR.evade };
+    return { applied: false, damage: 0, killed: false, deflected: true, swordOnly: true };
+  }
+  private takeHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     const p = ctx.player;
     const his = !!p && hit.attackerId === p.id;
     // (he stands below a player his swing cannot reach, and is hit from up there: no more waiting whether he can climb it. Told by
@@ -356,6 +458,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
         this.squad?.wake();
         this.becomeAlert(ctx, 'hit', { ...p.pos });
+        this.keepAfter(ctx, (hit as MechanicsHitInfo).thrownFrom); // LETS GO: a hit he turns keeps him after the player as one that lands does
         this.stats.bounces++;
         if (hit.kind !== 'shuriken') {
           this.bounced = this.bounced.filter((t) => ctx.time - t <= LIEUTENANT.guard.bounceWindow);
@@ -382,6 +485,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.reaping && (this.action === 'windup' || this.action === 'active') && this.alive() && hit.kind !== 'finisher') {
       const r = this.health.damage(hit.damage);
       if (r.killed) this.die(false, hit);
+      else if (his && r.damage > 0) this.keepAfter(ctx, (hit as MechanicsHitInfo).thrownFrom); // LETS GO
       return { applied: true, damage: r.damage, killed: r.killed };
     }
     return super.receiveHit(hit, ctx);
@@ -396,18 +500,37 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   // ---------------------------------------------------------------- update
   override update(ctx: SimContext): void {
     const reeling = this.action === 'stagger' || this.action === 'down' || this.action === 'getUp';
+    this.heldHere(ctx);
     super.update(ctx);
     if (!reeling && this.answer > 0) this.answer = Math.max(0, this.answer - ctx.dt);
     if (this.squad && LEADER_OF_SQUAD.get(this.squad) !== this) LEADER_OF_SQUAD.set(this.squad, this);
     if (this.aware !== 'alert' || this.dead) this.siege = null;
     if (this.aware === 'unaware') {
       // (the fight is over, by the player's death too: nothing of it is remembered)
-      this.stepSpot = null;
-      this.belowAt = this.balk = this.vain = null;
+      this.stepSpot = this.thrownFromUp = null;
+      this.leftBelow();
     }
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);
     if (this.action !== 'stagger') this.broken = false;
     if (this.action !== 'windup' && this.action !== 'active' && this.action !== 'recover') this.reaping = false;
+  }
+  /** LETS GO (bandit.ts): all he holds against this player is dropped, so that a new fight opens like the first, and his men turn
+   *  round with him. (`stats` are the bench's; `wayUp` is only the map.) */
+  protected override onLetGo(ctx: SimContext): void {
+    this.reaping = this.broken = this.opened = this.guardUp = false;
+    this.swings = LIEUTENANT.opensWithReap ? 2 : 0;
+    this.guardT = this.guardLen = 0;
+    this.guardAgain = this.yieldUntil = this.runUntil = -Infinity;
+    this.outT = 0;
+    this.bounced = [];
+    this.answer = 0;
+    this.siege = null;
+    this.siegeSeen = this.siegeAsk = this.wentAt = -Infinity;
+    this.upT = this.belowY = 0;
+    this.leftBelow();
+    this.stepSpot = null;
+    this.perchAsk.held = null;
+    for (const m of this.squad!.members.values()) if (m instanceof BanditActor && m !== this) m.letGoWithLeader(ctx);
   }
   private menAlive(): boolean {
     for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return true;
@@ -424,6 +547,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       if (LIEUTENANT.menFirst > 0) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
     }
     this.watchPerch(ctx, t);
+    this.starWalk = false;
     if (this.siege) {
       this.holdPerch(ctx, this.siege);
       return;
@@ -436,6 +560,29 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
         return;
       }
       if (this.answer > 0 && d <= G.range) return;
+    }
+    if (this.starFar && onStarGuard(this.starGuard!, ctx.time) && this.action === 'none' && (!t || !level || d > G.range + 0.8)) {
+      // on his way to the thrower as ever (his men too), but behind his guard, and never turned away from where the stars come from
+      this.starWalk = this.guardUp = true;
+      const [q, p] = [t?.at, this.starAt];
+      this.starBack = !!q && !!p && (q.x - p.x) * (q.x - this.pos.x) + (q.z - p.z) * (q.z - this.pos.z) > 0.5 * ctx.dt * d;
+      this.starAt = q ? { ...q } : null;
+      this.guardT = 0;
+      this.guardLen = G.min;
+      this.bounced = [];
+      super.combat(ctx);
+      this.wantYaw = yawToward(this.pos, t?.at ?? this.starFrom!);
+      return;
+    }
+    if (ctx.time < this.runUntil) {
+      if (t && level) {
+        this.wantYaw = yawToward(this.pos, t.at);
+        // (not over a swing one of his men has begun: he comes on meanwhile)
+        if (!this.mateStriking() && this.attack(ctx, t.actor, t.at, d, false)) this.runUntil = -Infinity;
+        else this.moveTo(ctx, t.at, BANDIT.chaseSpeed, BANDIT_AI.engageDistance);
+        return;
+      }
+      this.runUntil = -Infinity;
     }
     const theirs = !this.guardUp && ctx.time < this.yieldUntil && this.menAlive();
     if (!t || !level || d > (theirs ? LIEUTENANT.stepBack + 1 : G.range + (this.guardUp ? 0.8 : 0))) {
@@ -472,6 +619,14 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.lower(ctx);
       return;
     }
+    this.outT = d > BANDIT_AI.swingStart ? this.outT + ctx.dt : 0;
+    if (LIEUTENANT.runIn.on && this.outT >= LIEUTENANT.runIn.after - 1e-9) {
+      this.lower(ctx);
+      this.outT = 0;
+      this.runUntil = ctx.time + LIEUTENANT.runIn.most;
+      this.wantYaw = face;
+      return;
+    }
     if (this.guardT >= G.max - 1e-9) {
       this.lower(ctx);
       this.wantYaw = face;
@@ -482,6 +637,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   }
   /** One attack out of the guard: `riposte` = the ordinary swing two bounces drew. */
   private attack(ctx: SimContext, foe: Actor, at: Vec3, d: number, riposte: boolean): boolean {
+    if (this.evading()) return false; // (a star glances off him just now)
     this.rearmAt = -Infinity;
     // (no attack started that he knows cannot arrive: nothing solid between them, for either swing)
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return false;
