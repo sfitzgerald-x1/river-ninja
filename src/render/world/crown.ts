@@ -8,7 +8,7 @@ export const crownCut = (crownEnd+2)**2;
 // The shipped kit has independent two-triangle blossom/leaf cards. Keep one
 // actual dab per clump, with the same UV, wash, orientation and depth. Fold
 // the others to their own centres; no pixels are blended, dithered or sorted.
-function petals(g:T.BufferGeometry, target:T.BufferAttribute, resolution:number) {
+function petals(g:T.BufferGeometry, target:T.BufferAttribute, resolution:number, fullCherry=false) {
   const p=g.attributes.position, index=g.index!;
   const clusters=new Map<number,number[]>();
   const centre=new T.Vector3(),v=new T.Vector3(),origin=new T.Vector3();
@@ -35,10 +35,16 @@ function petals(g:T.BufferGeometry, target:T.BufferAttribute, resolution:number)
     }
     centre.multiplyScalar(1/cards.length);
     const scale=Math.min(2.35,Math.pow(cards.length,.34));
+    // Low maze cherries compress a whole spray into one upright dab.
+    // Spread it sideways, not upwards. Leave single petals and the small
+    // root sprays alone so the ground stays clear around the trunk.
+    const spread=fullCherry && centre.y>.15 ? 1+Math.min(.65,.13*(cards.length-1)) : 1;
     origin.fromBufferAttribute(target,index.getX(best));
     for(let j=best;j<best+6;j++) {
       const k=index.getX(j);
-      v.fromBufferAttribute(p,k).sub(origin).multiplyScalar(scale).add(centre);
+      v.fromBufferAttribute(p,k).sub(origin).multiplyScalar(scale);
+      v.x*=spread; v.z*=spread;
+      v.add(centre);
       target.setXYZ(k,v.x,v.y,v.z);
     }
   }
@@ -72,7 +78,7 @@ export function reduceCrown(g:T.BufferGeometry,leaf:boolean,
   const target=new T.BufferAttribute(new Float32Array(p.count*3),3);
   // The low cherry is a whole tree per instance, not a single scion.
   // Collapse even the low limbs, retaining their ends at the original fork.
-  if(leaf) petals(g,target,fullCherry ? 10 : summer ? 9 : 17);
+  if(leaf) petals(g,target,fullCherry ? 10 : summer ? 9 : 17,fullCherry);
   else twigs(g,target,fullCherry ? 0 : .44);
   g.setAttribute('crownTarget',target);
   // The shared frustum bound must contain the expanded outer cards too.
