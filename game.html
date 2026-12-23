@@ -69,7 +69,7 @@
         try {
           // the APPROVED scenes only (strict JSON: the test reads it)
           var SCENES = [
-            { "id": "den-maple", "painted": false, "focus": [50, 50], "crownPivot": [50, 42], "fg": false, "leafCount": 3, "leafColors": ["#8f1d18", "#a82a20", "#c2432f", "#6b1613"] }
+            { "id": "den-maple", "painted": true, "focus": [50, 50], "crownPivot": [54, 54], "fg": false, "leafCount": 3, "leafColors": ["#8f1d18", "#a82a20", "#c2432f", "#6b1613"] }
           ];
           var KEY = 'rn:loading-scene', scene = SCENES[0], i;
           // a different scene each start, in turn
@@ -138,6 +138,24 @@
               img.src = dir + 'leaf-' + n + '.webp';
             }
             for (i = 1; i <= scene.leafCount; i++) sprite(i);
+          }
+          // Optional preview hold (?bootHold=10): keeps the loading screen visible for up to 30 s so a reviewer can
+          // watch the wind and leaves without touching main.ts. Never active on ordinary visits.
+          var holdM = typeof location !== 'undefined' && /[?&]bootHold=(\d+)/.exec(location.search);
+          if (holdM) {
+            var holdMs = Math.min(30, Math.max(1, Number(holdM[1]))) * 1000, veil = document.getElementById('boot-veil');
+            if (veil) {
+              var origRemove = veil.remove.bind(veil), until = Date.now() + holdMs;
+              veil.className = (veil.className ? veil.className + ' ' : '') + 'rn-boot-hold';
+              veil.remove = function () {
+                var left = Math.max(0, until - Date.now());
+                setTimeout(function () {
+                  veil.className = veil.className.replace(/\brn-boot-hold\b/, '').trim();
+                  veil.style.opacity = '0';
+                  setTimeout(origRemove, 650);
+                }, left);
+              };
+            }
           }
         } catch (e) { /* the scene is only scenery: it never stops the game from loading */ }
       })();

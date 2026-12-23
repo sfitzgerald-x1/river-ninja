@@ -503,13 +503,14 @@ canvas#overlay {
   transform: translateX(-50%);
   text-align: center;
   font-family: 'Iowan Old Style', Georgia, serif;
+  text-shadow: 0 1px 10px rgba(239, 233, 220, 0.8), 0 0 2px rgba(239, 233, 220, 0.9);
 }
-.rn-boot-ui::before { /* closest-side: the paper has faded out before the box ends, so no edge shows */
+.rn-boot-ui::before { /* a wide, gentle horizontal paper-wash stroke rather than a bright round spot */
   content: "";
   position: absolute;
-  inset: -84px -120px -56px;
+  inset: -34px -150px -22px;
   z-index: -1; /* (the transform above makes .rn-boot-ui a stacking context) */
-  background: radial-gradient(ellipse closest-side at center, rgba(239, 233, 220, 0.88) 0%, rgba(239, 233, 220, 0.68) 48%, rgba(239, 233, 220, 0) 78%);
+  background: radial-gradient(ellipse closest-side at center, rgba(239, 233, 220, 0.68) 0%, rgba(239, 233, 220, 0.44) 52%, rgba(239, 233, 220, 0) 88%);
 }
 #boot-bar { margin: 18px auto 0; }
 #boot-stage { margin-top: 12px; }
@@ -531,6 +532,7 @@ canvas#overlay {
   #boot-bar { margin-top: 10px; }
   #boot-stage { margin-top: 7px; }
 }
+#boot-veil.rn-boot-hold { opacity: 1 !important; }
 @media (prefers-reduced-motion: reduce) {
   /* a still picture: no sway, and no leaves hanging in the air */
   .rn-boot-crown,

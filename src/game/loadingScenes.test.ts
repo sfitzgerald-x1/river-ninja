@@ -155,10 +155,9 @@ describe('game.html', () => {
   });
 
   it("asks for the one scene's images, each once, only when painted is true", () => {
-    expect(dress(memory()).images).toEqual([]); // den-maple uses the drawn stand-in until WebPs are present
-    const painted = { ...LOADING_SCENES[0], painted: true };
-    const { bg, crown, leaves } = sceneAssetUrls(painted);
-    expect(dress(memory(), [painted]).images.map((e) => e.src).sort()).toEqual([bg, crown, ...leaves].sort());
+    const { bg, crown, leaves } = sceneAssetUrls(LOADING_SCENES[0]);
+    expect(dress(memory()).images.map((e) => e.src).sort()).toEqual([bg, crown, ...leaves].sort());
+    expect(dress(memory(), [{ ...LOADING_SCENES[0], painted: false }]).images).toEqual([]);
     const other = { ...scene('b'), fg: true };
     const urls = sceneAssetUrls(other);
     expect(dress(memory('a'), [scene('a'), other]).images.map((e) => e.src).sort()).toEqual([urls.bg, urls.crown, urls.fg!, ...urls.leaves].sort());
@@ -179,17 +178,17 @@ describe('game.html', () => {
   });
 
   it('keeps the drawn picture until the background and the crown are both in, and drops a missing image', () => {
-    const painted = [{ ...LOADING_SCENES[0], painted: true }];
-    const { frame, crown, image } = dress(memory(), painted);
+    const { frame, crown, image } = dress(memory());
     expect(frame.children.map((e) => e.className)).toEqual(['rn-boot-layer rn-boot-bg', '']); // under the crown
     expect(frame.props.get('--focus-x')).toBe('50%');
-    expect(frame.props.get('--crown-oy')).toBe('42%');
+    expect(frame.props.get('--crown-ox')).toBe('54%');
+    expect(frame.props.get('--crown-oy')).toBe('54%');
     image('bg.webp').onload!();
     expect(frame.className).not.toContain('rn-boot-painted');
     image('crown.webp').onload!();
     expect(frame.className).toContain('rn-boot-painted');
 
-    const missing = dress(memory(), painted);
+    const missing = dress(memory());
     missing.image('bg.webp').onload!();
     missing.image('crown.webp').onerror!();
     expect(missing.crown.children).toEqual([]);
@@ -198,8 +197,7 @@ describe('game.html', () => {
   });
 
   it('exchanges the drawn leaves for a sprite once that has loaded', () => {
-    const painted = [{ ...LOADING_SCENES[0], painted: true }];
-    const { gusts, image } = dress(memory(), painted);
+    const { gusts, image } = dress(memory());
     image('leaf-2.webp').onload!();
     buildLeafSpecs(LEAVES, 3).forEach((s, i) => {
       const art = gusts[s.gustLayer].children[Math.floor(i / 2)].children[0].style.backgroundImage;
