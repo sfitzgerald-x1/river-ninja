@@ -59,4 +59,11 @@ describe('the glint on a drawn bow', () => {
     const { see, world } = rig(); world(new PhysicsWorld(level)); for (const t of [0, 0.5, 0.72, 1]) expect(see(her(-34, { animProgress: t })).share, `behind it, ${t}`).toBe(0);
     for (const x of [-0.6, 2.6]) expect(see(her(-34, { pos: v3(x, 0, -34) })).share, `beside it, x ${x}`).toBeGreaterThan(0.9 * OPEN);
   });
+  it('a beam before the camera alone hides nothing: he stands in her line, so he is warned (meant so: the captain); with both views blocked there is no sign', () => {
+    const at = (...solids: { id: number; box: ReturnType<typeof box3>; material: string }[]) => new PhysicsWorld({ name: 'a beam', bounds: box3(-60, -10, -60, 60, 40, 60), terrain: terrainFromFn(-60, -60, 2, 61, 61, () => 0), solids, zones: [], rivers: [], decor: [], spawns: { player: v3(), playerYaw: 0, enemies: [] }, forts: [], checkpoints: [] } as unknown as Level);
+    // (the camera stands 6 m behind him, 2 m up: the beam lies between them, above his head; the wall between him and her)
+    const beam = { id: 1, box: box3(-4, 1.5, 2, 4, 2.6, 3), material: 'wood' }, wall = { id: 2, box: box3(-4, 0, -12, 6, 6, -11), material: 'stone' }, physics = at(beam), her34 = her(-34, { animProgress: 0.5 });
+    expect(physics.lineOfSight({ x: 0, y: 2, z: 6 }, { x: 1, y: 1.02, z: -34 }), 'the camera sees her').toBe(false); expect(physics.lineOfSight({ x: 0, y: 1.19, z: 0 }, { x: 1, y: 1.02, z: -34 }), 'he sees her').toBe(true);
+    const a = rig(); a.world(physics); expect(a.see(her34).share).toBeGreaterThan(0.9 * OPEN); const b = rig(); b.world(at(beam, wall)); expect(b.see(her34).share).toBe(0);
+  });
 });

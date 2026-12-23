@@ -1587,7 +1587,9 @@ export class InkVfx implements VfxSystem {
   /** This frame's signs of attackers far off (farSign.ts), painted by `drawScreen`. */
   private farSigns: FarSign[] = [];
   /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
-   *  no spell; and a staff that reaches into a wall beside him hides nothing.) */
+   *  no spell; and a staff that reaches into a wall beside him hides nothing.)
+   *  EITHER of the two is enough, and that is meant (the captain, on Sol's note): where a beam or a corner stands before the camera alone, he himself is
+   *  still in her line, and whoever can be hit is warned. So the sign may lie over that beam. Only where both views are blocked is there none. */
   private inSight(at: T.Vector3, v: CharacterView) {
     const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
     const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
