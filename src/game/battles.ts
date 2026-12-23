@@ -62,7 +62,7 @@ function gateDistance(level: Pick<Level, 'barredGates' | 'forts'>, gateId: numbe
 }
 
 export class HeartBattles {
-  /** Has this level any battle? Without one nothing but `held` and `saved` need be asked. */
+  /** Has this level any battle? Without one there is nothing to step, draw or drink. */
   readonly any: boolean;
   /** Who of the level belongs to a battle, and which are won: for `standing` and all who ask it. */
   readonly held: HeldBattles;
@@ -135,7 +135,7 @@ export class HeartBattles {
     return news;
   }
 
-  /** It starts over while he lives (10 s outside, a boss's fight begun nearby, a member gone from the game): all of it goes, its wisps
+  /** It starts over while he lives (10 s outside, a boss's fight begun, a member gone from the game): all of it goes, its wisps
    *  too, and every member is back as at a load. Combat is NOT told to forget their kills: in the same life nobody heals him twice. */
   private putBack(groupId: number, ctx: SimContext): void {
     const { sim } = this.host;
@@ -182,7 +182,7 @@ export class HeartBattles {
   }
 
   /** Is nothing between him and the well but the well: a free line from the middle of his body, or from just under the top of his head?
-   *  Its own body is no obstacle, however high: it may be closed from the ground to its roof (world/journey/heartWell.ts). */
+   *  Its own body is no obstacle, however high: it may be closed from the ground to its roof. */
   private clear(p: Body, { x, y, z }: Vec3): boolean {
     const own = ({ box: { min, max } }: Solid): boolean => min.x <= x && x <= max.x && min.z <= z && z <= max.z && min.y <= y + FOOT_M;
     const { min, max } = p.bounds(), to = { x, y: y + LOOK_M, z };

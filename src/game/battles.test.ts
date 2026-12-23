@@ -309,7 +309,7 @@ describe('not won', () => {
     expect([healed(), p.run.uniqueKills]).toEqual([2, 1]);
   });
 
-  it('a boss’s fight begins nearby: it starts over and sleeps, then can be fought and won', { timeout: 60_000 }, () => {
+  it('a boss’s fight begins, however far off: it starts over and sleeps, then can be fought and won', { timeout: 60_000 }, () => {
     const p = page();
     p.addKing();
     p.go(IN);
@@ -546,10 +546,18 @@ describe('the well through a run', () => {
     expect(p.said('wellDrunk').length).toBe(1);
   });
 
-  it('every frame the wells are told how they stand BEFORE the light and the world are drawn (main.ts, by its text: no test runs it)', () => {
+  // main.ts itself, by its text: no test runs it, and `page` above only copies its order.
+  it('main.ts: every frame the wells are told how they stand before the light and the world are drawn', () => {
     const at = (what: string) => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };
     const told = Math.max(at('world.setBattles?.('), at('vfx?.setBattles?.('));
     expect([told < at('vfx?.update('), told < at('world.update(')]).toEqual([true, true]);
+  });
+  it('main.ts: the battles are built before the save takes out the dead; a win and a drink are saved in their step; the button is asked', () => {
+    const at = (what: string) => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };
+    expect(at('new HeartBattles(')).toBeLessThan(at('applySaveToLevel(level, saved)'));
+    expect(at('sim.step(si, stepDt)')).toBeLessThan(at('battles.step(sim.context(si, stepDt))) saveDue = true;'));
+    expect(at('battles.step(')).toBeLessThan(at('battles.drink('));
+    expect(mainText).toMatch(/battles\.drink\([^\n]*, touch\.takeDrinkTap\(\)\)\) \{\s*saveDue = true;/);
   });
 
   it('at full health: one heart more and no `heal`', { timeout: 60_000 }, () => {
@@ -604,7 +612,7 @@ describe('old and new saves', () => {
     expect([p.living(), p.battles.any, p.battles.list(), p.player.maxHp()]).toEqual([[201, ...THREE], false, [], 6]);
     expect(JSON.parse(p.snapshot())).toMatchObject({ battles: [G, 90], wells: [90], hearts: 5 });
   });
-  it('a level without battles: no new key in the save, no list, no count, nothing to ask', { timeout: 60_000 }, () => {
+  it('a level without battles: neither `battles` nor `wells` in the save, no list, no count, nothing to ask', { timeout: 60_000 }, () => {
     const p = page(null, plainLevel());
     p.go(IN);
     p.kill(781);
@@ -773,7 +781,7 @@ describe('drinking', () => {
     expect(r.drink(FULL)).toBe(1);
   });
 
-  // (as world/journey/heartWell.ts builds it: one body, closed from under the ground to the roof's underside, and the roof on it)
+  // (as the finished well is built: one body, closed from under the ground to the roof's underside, and the roof on it)
   it('the well as it is built, closed up to its roof: he drinks from every side; a wall, or a floor over it, is still in the way', () => {
     const at = (r: number, y0: number, y1: number, id: number) => ({ id, box: box3(WELL.x - r, y0, WELL.z - r, WELL.x + r, y1, WELL.z + r), material: 'stone', shape: 'cylinder', climbable: false, slideTop: true }) as Solid;
     const built = [at(1.15, -0.6, 2.37, 1), at(1.35, 2.37, 3.6, 2)];

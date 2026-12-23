@@ -871,7 +871,11 @@ const loop = new Loop({
     }
     // a well emptied: one heart more, saved in this very step (the key itself, not `si`: he must let go of it before the next)
     const kills = run.uniqueKills + priorKills;
-    if (battles.any && battles.drink(player, i, stepDt, spawnT <= 0 && !run.falling, () => hearts.grown(kills, 'well') ?? hearts.sync(kills), touch.takeDrinkTap())) saveDue = true;
+    const most = hearts.maxHp;
+    if (battles.any && battles.drink(player, i, stepDt, spawnT <= 0 && !run.falling, () => hearts.grown(kills, 'well') ?? hearts.sync(kills), touch.takeDrinkTap())) {
+      saveDue = true;
+      if (hearts.maxHp === most) toast('You already have all eight hearts'); // (the well is empty all the same: say why he has none more)
+    }
     const heart = hearts.grown(kills, 'boss'); // a mini-boss fell this step: one heart more, if they give any, …
     if (heart) sim.events.emit('maxHealthUp', heart);
     powers.step(player, () => sim.context(si, FIXED_DT * scale)); // … then his ability + full hearts, the new one among them

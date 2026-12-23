@@ -83,6 +83,7 @@ export function roninTrial(level: Level, q: URLSearchParams, groundY: (x: number
   };
   const his = kind === 'pair' ? [make(9801, 'wanderer', 11, -1.5), make(9802, 'wanderer', 13, 1.5)] : [make(9801, 'wanderer', 11, 0), ...(kind === 'reds' ? [make(9811, 'blade', 13, -1.5), make(9812, 'blade', 13, 1.5)] : [])];
   const near = new Set(level.spawns.enemies.filter((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < 45).map((e) => e.groupId));
+  for (const b of level.battles ?? []) near.delete(b.groupId); // (a heart battle keeps its members: the game would bring them back)
   return [...level.spawns.enemies.filter((e) => !near.has(e.groupId)), ...his];
 }
 

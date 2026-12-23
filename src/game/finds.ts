@@ -20,7 +20,7 @@ const FIND_LIFT = 0.25;
 const HEAD_DROP = 0.1;
 
 /** What the finished journey hides (the captain's numbers), for the pause menu's "x of y". Fixed here: counted in the level, a build that
- *  does not hold them all yet would promise too few. A test keeps the journey from ever holding more. */
+ *  does not hold them all yet would promise too few. A test keeps the journey from ever holding more shurikens. */
 export const JOURNEY_SECRETS = { wellspring: 4, shuriken: 4 } as const;
 /** One line of that count. */
 export interface SecretCount {
