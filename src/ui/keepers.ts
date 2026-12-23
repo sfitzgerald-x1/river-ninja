@@ -86,8 +86,9 @@ export class KeeperMarks {
     }
     this.alpha = clamp(this.alpha + (k ? d : -d) / FADE, 0, 1); if (!k && !this.alpha) this.last = undefined;
   }
-  /** `now`: this frame's field; the marks stand on it alone (never on one that has gone). `top`: the HUD's own scale. */
-  draw(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, now: Keepers | null | undefined, player: Vec3 | undefined, top: number, touch = false) {
+  /** `now`: this frame's field; the marks stand on it alone (never on one that has gone). `top`: the HUD's own scale. `card`: the new
+   *  power's card, how far it is there and where its foot is: the line's lower row would lie on it, so it stands under it meanwhile. */
+  draw(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, now: Keepers | null | undefined, player: Vec3 | undefined, top: number, touch = false, card?: { there: number; foot: number }) {
     if (!touch) this.room = FREE; else if ((now || this.last) && (this.size !== `${w}x${h}` || Math.abs(time - this.measured) > 1)) { this.room = taken(); this.measured = time; this.size = `${w}x${h}`; }
     const room = this.room;
     const s = clamp(h / 720, 0.8, 1.35);
@@ -122,7 +123,7 @@ export class KeeperMarks {
     // At the top between his health and the clock (on touch, the menu buttons); if it does not fit there, on a row of its own
     // beneath them, left of touch's action buttons. The longer lines shrink a little first; there, they may break in two.
     const from = 17 + 262 * top, to = Math.min(w - from, room.bar - 8), full = Math.min(top, (w - 24) / (all * 1.25)), strip = (to - from) / all;
-    const first = strip > full * (long ? LEAST : 1), y = first ? 40 * top : 214 * top;
+    const first = strip > full * (long ? LEAST : 1), row = 214 * top, y = first ? 40 * top : row + Math.max(0, (card?.foot ?? 0) + 30 * top - row) * (card?.there ?? 0);
     const end = first || room.top > y + 30 * top ? w : Math.min(w, room.left - 6), fits = (n: number) => Math.min(top, (end - 24) / (n * 1.25));
     if (long && !first && fits(all) < top * LEAST) { rows = parts as string[]; wide = Math.max(...rows.map(measure)); all = wide + 38; }
     const fit = first ? Math.min(full, strip) : fits(all), two = rows.length > 1;
