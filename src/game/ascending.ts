@@ -92,13 +92,21 @@ export interface CounterDeps {
   random(): number;
 }
 
-export const ANSWER_MS = 10_000; // a socket that has not said a count by then is given up on
+export const ANSWER_MS = 10_000; // a socket that has not said a count by then is given up on…
+// …at the last of this many looks, equally spaced, and not by one timer. A page whose thread was held up (a slow phone
+// building the level) runs a timer that came due and the socket's waiting answer in no promised order, and one late
+// timer threw the answer away. Each look is set only when the one before has run, so the verdict takes this many
+// separate turns of the page: an answer that has arrived has its turn first. On a page that is not held up nothing
+// differs: the verdict comes at ANSWER_MS.
+export const ANSWER_LOOKS = 10;
 export const PING_MS = 45_000; // the keep-alive word, so the counter can tell a live page from a lost one
 export const HIDDEN_MS = 20_000; // a page out of view this long is no longer ascending
 export const HOLD_MS = 60_000; // a lost socket's last count stays on the line this long while it reconnects
-export const FIRST_TRIES = 3; // a counter that has never answered is asked this many times, then left alone for good
 export const RETRY_MS = 30_000; // the wait after a failure; doubled for each failure in a row…
 export const RETRY_MAX_MS = 600_000; // …up to this
+// A counter that has never answered is asked this many times at those growing waits, then only at the longest: it may
+// not be there at all (a copy of the build served elsewhere), and it may only have been out of reach for a while.
+export const FIRST_TRIES = 3;
 export const REJOIN_MS: readonly [number, number] = [5_000, 30_000]; // after a working socket drops: one wait drawn from this span
 
 /** One page's place in the count. `count` is what the line should say, or null for no line. */
@@ -161,13 +169,9 @@ export class AscendingCount {
     this[t] = null;
   }
 
-  private givenUp(): boolean {
-    return !this.everCounted && this.failures >= FIRST_TRIES;
-  }
-
   /** Open a socket now, or at the time the last failure allows. */
   private schedule(): void {
-    if (this.stopped || this.socket || this.retry !== null || this.givenUp() || !this.deps.visible()) return;
+    if (this.stopped || this.socket || this.retry !== null || !this.deps.visible()) return;
     const wait = this.notBefore - this.deps.now();
     if (wait <= 0) this.connect();
     else this.retry = this.deps.setTimeout(() => { this.retry = null; this.schedule(); }, wait);
@@ -178,7 +182,7 @@ export class AscendingCount {
     try { s = this.deps.open(this.url); } catch { this.failed(null); return; }
     this.socket = s;
     this.counted = false;
-    this.answer = this.deps.setTimeout(() => { this.answer = null; this.failed(s); }, ANSWER_MS);
+    this.lookLater(s, ANSWER_LOOKS);
     s.onopen = () => { if (this.socket === s) this.pingLater(s); };
     s.onmessage = (e) => {
       if (this.socket !== s) return;
@@ -191,6 +195,16 @@ export class AscendingCount {
       this.count = n;
     };
     s.onclose = s.onerror = () => this.failed(s);
+  }
+
+  /** No count yet on `s`: look again, and at the last of `left` looks give it up. */
+  private lookLater(s: CounterSocket, left: number): void {
+    this.answer = this.deps.setTimeout(() => {
+      this.answer = null;
+      if (this.socket !== s) return;
+      if (left > 1) this.lookLater(s, left - 1);
+      else this.failed(s);
+    }, ANSWER_MS / ANSWER_LOOKS);
   }
 
   private pingLater(s: CounterSocket): void {
@@ -218,10 +232,12 @@ export class AscendingCount {
     this.failures += 1;
     const r = this.deps.random();
     // a socket that worked and dropped (the counter restarted): come back soon, each page after its own wait;
-    // anything else: wait longer after each failure in a row
+    // anything else: wait longer after each failure in a row, and the longest once a counter that has never answered
+    // has had its first tries. The page never stops asking, and never asks faster than that.
+    const unmet = !this.everCounted && this.failures >= FIRST_TRIES;
     const wait = worked
       ? REJOIN_MS[0] + r * (REJOIN_MS[1] - REJOIN_MS[0])
-      : Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.failures - 1)) * (0.75 + 0.5 * r);
+      : (unmet ? RETRY_MAX_MS : Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.failures - 1))) * (0.75 + 0.5 * r);
     this.notBefore = this.deps.now() + wait;
     // the last count stays a while (no flicker through a reconnect), then the line goes
     if (this.count !== null && this.hold === null) this.hold = this.deps.setTimeout(() => { this.hold = null; this.count = null; }, HOLD_MS);

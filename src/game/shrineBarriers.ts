@@ -305,7 +305,9 @@ export function shrineBarrierProblems(level: Level): string[] {
 const LEAF_CLEAR = 0.6;
 /** m: nobody with a clear line this near an exit; this near when he sees farther than FAR_SIGHT (the Mechanics Lead's). */
 const EXIT_QUIET = 24;
-const EXIT_QUIET_FAR = 44; // (an alerted archer's sight, ARCHER.visionRangeAlert: 36 while that was 34)
+const EXIT_QUIET_FAR = 36;
+/** …and this near when she is an archer: her sight once alarmed (ARCHER.visionRangeAlert). Her 16 m in `visionOf` are before that. */
+const EXIT_QUIET_BOW = 44;
 const FAR_SIGHT = 16;
 
 /** THE EXITS' RULE (Checkpoint.bossExit): each belongs to a fort whose boss is a mini-boss, one per fort; it lies inside that
@@ -345,7 +347,7 @@ export function bossExitProblems(level: Level): string[] {
         if (Math.hypot(e.ambush.at.x - x, e.ambush.at.z - z) < e.ambush.radius + SHRINE.ambushPlus) out.push(`${at}: in the trigger of ambusher ${e.id}`);
         continue;
       }
-      const quiet = visionOf(e) > FAR_SIGHT ? EXIT_QUIET_FAR : EXIT_QUIET;
+      const quiet = e.class === 'archer' ? EXIT_QUIET_BOW : visionOf(e) > FAR_SIGHT ? EXIT_QUIET_FAR : EXIT_QUIET;
       const near = [e.pos, ...(e.patrol ?? [])].find((q) => Math.hypot(q.x - x, q.z - z) < quiet && ph.lineOfSight({ x: q.x, y: q.y + SHRINE.eye, z: q.z }, chest));
       if (near) out.push(`${at}: enemy ${e.id} has a clear line from ${Math.hypot(near.x - x, near.z - z).toFixed(1)} m (none within ${quiet})`);
     }

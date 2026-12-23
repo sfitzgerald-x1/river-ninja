@@ -1,4 +1,4 @@
-// THE 40 m BOW: IS IT FAIR? The real player on flat ground against one posted lookout at 15, 25, 30, 35 and 40 m, 40 arrows a
+// THE 40 m BOW: IS IT FAIR? The real player on flat ground against one posted lookout at 15, 25, 30, 35 and 39.5 m, 40 arrows a
 // cell. (a) The share of arrows that hit a player who stands, walks, runs or sprints across her line, measured as feel.test.ts
 // measures the figures quoted at ARCHER.leadSpeedCap (a fresh arena per shot, the first arrow, the same offsets and seeds), so
 // that the numbers compare. (b) The share dodged by a DECENT and an ORDINARY player, who walk and answer her warning with a
@@ -16,7 +16,8 @@ import { arena, archerSpawn, at, type Arena } from './testkit';
 
 const PI = Math.PI;
 const T = { timeout: 900_000 };
-const DISTANCES = [15, 25, 30, 35, 40];
+// (the last one 39.5: he crosses her line up to 3 m to either side and rolls 4 m on; from 40 m that is out of her reach, and she gets too few shots)
+const DISTANCES = [15, 25, 30, 35, 39.5];
 const SHOTS = 40;
 const pct = (h: number, n: number) => `${h}/${n} (${Math.round((100 * h) / Math.max(1, n))} %)`;
 
@@ -100,6 +101,7 @@ function dodging(d: number, bot: Bot, seed: number, runs = false) {
     }
     const last = w.releases().at(-1);
     const quiet = w.archers[0].debug().shot !== 'draw' && (!last || t > last.time + ARCHER.arrowLife);
+    if (quiet) w.player.pos.z = 0; // (every arrow that hits pushes him away from her: back on his line, or he drifts out of the distance named)
     if (quiet && w.player.pos.x * dir > 3) dir = -dir;
     const i = w.input([dir > 0 ? 'left' : 'right'], [], letGo ? ['dodge'] : []);
     letGo = false;

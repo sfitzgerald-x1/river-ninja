@@ -17,6 +17,7 @@ import { components } from '../../game/registry';
 import { buildJourney } from '../../world/ascent/journey';
 import { longForm } from '../../world/journey/mode';
 import { alongYaw } from '../bandit/botkit';
+import { deliverHit, makeHit } from '../shared/damage';
 import { isEnemyActor, type EnemyActor } from '../shared/enemy';
 import { isUnstandableTop } from '../shared/kinematics';
 import { ARCHER, NINJA, STEALTH } from '../shared/tuning';
@@ -616,6 +617,81 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
       return p && couldShoot(ph, stands, p) ? p : null;
     });
     await standAll('D circle', id, inner, true, failures);
+    verdict(failures);
+  });
+
+  // THE ONE ANSWER (the lead's ruling): the quiet is for a player who rests. One who hits her from inside it has ended it for one draw, or the
+  // shrine would be a place to kill from. With the 40 m bow 113 reaches the Fort shrine for the first time. The hit is given to her as the
+  // shuriken gives it (thrownFrom), so that every run has its hit; everything after it is hers.
+  it('F: he kneels at the Fort shrine and hits archer 113 from there: one draw a hit, within 3 s; nobody comes; outside she is an ordinary archer', LONG, async () => {
+    const failures: string[] = [];
+    const ID = 113;
+    const shrine = shrineOf('Fort shrine').pos;
+    const strike = (w: World, her: ArcherActor): void => {
+      const p = w.player.pos;
+      deliverHit(w.ctx(), her, { ...makeHit(w.player, her, { kind: 'shuriken', damage: 1, knockback: 0, poiseDamage: 0 }), thrownFrom: { x: p.x, y: p.y + P_H * 0.6, z: p.z } });
+    };
+    for (let run = 0; run < 10; run++) {
+      const w = world(nearPair(spawnOf(ID), shrine));
+      const her = w.archer(ID);
+      lead(w, new Rng(ID * 100 + run));
+      const from = approachTo(w.sim.physics, shrine, run * 36);
+      const name = `F run ${run + 1}`;
+      if (!from || !arrive(w, from, { x: shrine.x + (from.x - shrine.x) * 0.2, y: shrine.y, z: shrine.z + (from.z - shrine.z) * 0.2 })) {
+        failures.push(`${name}: he could not walk up to the shrine (the bench)`);
+        continue;
+      }
+      let nearest = Infinity;
+      const loosed: { t: number }[] = [];
+      let shots = her.shotsFired;
+      /** `s` seconds at the shrine, she called to him every second if `call`: the draws of every archer in them. */
+      const rest = (sec: number, call: boolean) => {
+        const n = w.log.tells.length;
+        for (let k = 0; k < steps(sec); k++) {
+          if (call && k % steps(1) === 0) her.notice(w.ctx(), { ...w.player.pos }, 'group');
+          w.step(stay(w, 0));
+          if (her.shotsFired > shots) loosed.push({ t: w.sim.time });
+          shots = her.shotsFired;
+          for (const f of w.foes()) nearest = Math.min(nearest, distXZ(f.pos, shrine));
+        }
+        return w.log.tells.slice(n).filter((e) => e.kind === 'shoot');
+      };
+      const range = dist3(her.pos, w.player.pos);
+      const quiet = rest(10, true);
+      const answers: string[] = [];
+      for (const hit of [1, 2]) {
+        const t0 = w.sim.time;
+        const l0 = loosed.length;
+        strike(w, her);
+        const d = rest(12, true);
+        const hers = d.filter((e) => e.id === ID);
+        const sign = hers.length && loosed.length > l0 ? loosed[l0].t - hers[0].t : NaN;
+        answers.push(`hit ${hit}: ${hers.length} draws, the first after ${hers.length ? (hers[0].t - t0).toFixed(2) : '-'} s, its sign ${sign.toFixed(2)} s, others' draws ${d.length - hers.length}`);
+        if (hers.length !== 1) failures.push(`${name}, hit ${hit}: ${hers.length} draws of hers in 12 s (one asked)`);
+        else {
+          if (hers[0].t - t0 > ARCHER_AI.noDraw.answerFor + 1e-6) failures.push(`${name}, hit ${hit}: her draw began only after ${(hers[0].t - t0).toFixed(2)} s`);
+          if (!(sign >= 0.5)) failures.push(`${name}, hit ${hit}: its sign ${sign.toFixed(2)} s`);
+        }
+        if (d.length > hers.length) failures.push(`${name}, hit ${hit}: draws of others ${d.filter((e) => e.id !== ID).map((e) => e.id).join(' ')}`);
+      }
+      if (quiet.length) failures.push(`${name}: ${quiet.length} draws before he touched her`);
+      if (nearest < SHRINE_R) failures.push(`${name}: somebody came within ${nearest.toFixed(1)} m of the shrine`);
+      say(`${name}: she ${range.toFixed(1)} m off; 10 s untouched: ${quiet.length} draws; ${answers.join('; ')}; nearest anyone came to the shrine ${nearest.toFixed(1)} m`);
+      await breathe();
+    }
+    // he walks out of the zone, she alone with him: an ordinary archer again (row D's ring, for her)
+    const w = world([spawnOf(ID)]);
+    const her = w.archer(ID);
+    const out = { x: 18.5, y: 6, z: -145 };
+    const reached = arrive(w, { x: out.x + 4, y: 6.05, z: out.z }, out);
+    const n = w.log.tells.length;
+    for (let k = 0; k < steps(20); k++) {
+      if (k % steps(1) === 0) her.notice(w.ctx(), { ...w.player.pos }, 'group');
+      w.step(distXZ(w.player.pos, out) > 0.45 ? toward(w, out, WALK) : stay(w, 0));
+    }
+    const drew = w.log.tells.slice(n).filter((e) => e.kind === 'shoot').length;
+    say(`F outside, he at ${at(w.player.pos)}, ${distXZ(w.player.pos, shrine).toFixed(1)} m from the shrine, she ${dist3(her.pos, w.player.pos).toFixed(1)} m off: ${drew} draws in 20 s`);
+    if (!reached || !drew) failures.push(`F outside: ${drew} draws in 20 s, reached ${reached}`);
     verdict(failures);
   });
 

@@ -296,7 +296,7 @@ export const ARCHER_AI = {
    *  this ground only from an archer posted INSIDE its leash box (XZ): its trigger covers its whole court, far past its walls,
    *  and the leash keeps its fight there, so an archer posted over another court is not held by it. THE ANSWER: a zone-standing player who has damaged
    *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
-  otherGround: { beyond: 30, r: 10, dy: 16, fight: 15 }, // (`dy` as the ambush grounds': a wall's top over their lane is theirs too; `fight`: and wherever a living member of another group, alert to him, is this near him)
+  otherGround: { beyond: 30, r: 10, dy: 16, fight: 15, linger: 3 }, // (`linger`: s a fight lasts after its last moment within `fight` m; `dy` as the ambush grounds': a wall's top over their lane is theirs too; `fight`: and wherever a living member of another group, alert to him, is this near him)
   // (see onGround: farther than `beyond` m, bow to chest, no draw at a player on another group's ground who has not hit her)
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   bowHeight: 1.35, // m above the feet: where the arrow leaves
@@ -629,6 +629,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Draws refused because he stood on another group's ground beyond 30 m (a refusal that goes on counts once), for the tests. */
   otherGroundRefused = 0;
   private otherGroundAt = -Infinity;
+  /** The other group last within `otherGround.fight` m of him, and when. */
+  private fightOf = { groupId: -1, at: -Infinity };
   private drawIsAnswer = false;
   /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
   private engageSeen = 0;
@@ -1370,6 +1372,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     } else if (this.shot === 'draw' && this.fortDrawDisowned(ctx)) this.abortShot('volley'); // (no longer the fort's: before the hold)
     else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
     else if (this.shot === 'draw' && !this.drawIsAnswer && ctx.player && this.inNoDrawZone(ctx, ctx.player.pos)) this.abortShot('zone'); // he stepped into a no-draw zone: called off, never loosed late
+    else if (this.shot === 'draw' && ctx.player && this.farFight(ctx, dist3(this.bowAt(this.pos, this.yaw), this.chestAt(ctx.player.pos)))) this.abortShot('zone'); // he ran into another group's fight, far off: the same (their bare ground does not do it: a free switch)
     else if (this.shot === 'draw' && this.inBossDuel(ctx)) this.abortShot('duel');
     else if (this.shot !== 'none') this.runShot(ctx);
     else if (this.standT > 0) {
@@ -1463,6 +1466,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const b = p.bounds();
       this.chestOffset = (b.max.y - b.min.y) * 0.6;
       if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
+      this.othersFight(ctx, p); // (she watches it go on, whether or not she could shoot just now)
     } else {
       this.sinceSeen += dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
@@ -1934,14 +1938,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
     // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
     // state, not theirs): an archer otherwise ready keeps its waiting age through it
-    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
+    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
     if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
       // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
       // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
       // it a moment does not cost it its place)
       // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
-        if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false)) {
+        if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) {
           // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
           // sighting — resets it); the squad's shot book refusing it below does not touch it
           stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
@@ -2056,12 +2060,36 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  and group 233: he had only to stand 10.1 m from them), so the ground alone does not keep her out of it. (Living by its health: a phantom
    *  that has vanished for its leap answers alive() with false, and its fight is not over.) */
   private othersFight(ctx: SimContext, p: Actor): boolean {
-    return ctx.actors.some((a) => isEnemyActor(a) && a.groupId !== this.groupId && a.hp() > 0 && a.awareness() === 'alert' && distXZ(a.pos, p.pos) <= ARCHER_AI.otherGround.fight);
+    const O = ARCHER_AI.otherGround;
+    const f = this.fightOf;
+    // (it does not end the moment he is a step too far: 2101 drew in the half second between the phantom's portal and its strike, he 15.0 to
+    //  16 m from it. It ends `linger` s later, or once nobody of that group is alive and alert)
+    const kept = ctx.time - f.at <= O.linger;
+    let on = false;
+    for (const a of ctx.actors) {
+      if (!isEnemyActor(a) || a.groupId === this.groupId || a.hp() <= 0 || a.awareness() !== 'alert') continue;
+      if (distXZ(a.pos, p.pos) <= O.fight) {
+        this.fightOf = { groupId: a.groupId, at: ctx.time };
+        return true;
+      }
+      if (kept && a.groupId === f.groupId) on = true;
+    }
+    return on;
   }
-  /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on its ground, without having hit her. */
-  private notHerFight(ctx: SimContext, range: number): boolean {
+  /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on its ground, without having hit her.
+   *  BY NAME (the lead's word): the King's own fort archers 113, 114 and 115 are a group apart from his (2 and 91), and so they too stay silent in
+   *  his fight from beyond 30 m: it is played as it was accepted, with their reach as it was. A decision, not an accident of group numbers. */
+  private closedFight(ctx: SimContext, range: number): boolean {
     if (range <= ARCHER_AI.otherGround.beyond || this.thrownAt || !ctx.player) return false;
-    if (!this.othersFight(ctx, ctx.player) && !onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos)) return false;
+    return this.farFight(ctx, range) || onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos);
+  }
+  /** …and somebody of that group is really at him: this alone calls off a draw already under way. */
+  private farFight(ctx: SimContext, range: number): boolean {
+    return range > ARCHER_AI.otherGround.beyond && !this.thrownAt && !!ctx.player && this.othersFight(ctx, ctx.player);
+  }
+  /** closedFight, asked for a draw she would begin now (counted). */
+  private notHerFight(ctx: SimContext, range: number): boolean {
+    if (!this.closedFight(ctx, range)) return false;
     if (ctx.time - this.otherGroundAt > 1) this.otherGroundRefused++;
     this.otherGroundAt = ctx.time;
     return true;
