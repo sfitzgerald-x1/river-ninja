@@ -920,7 +920,7 @@ export interface Checkpoint {
    *  drawing applies; it is no plain checkpoint either: coming near it does nothing, and it is never a hazard-return anchor.
    *  Level rules: inside its own boss's arena or past its seal, never in another boss's arena, and listed among the
    *  checkpoints where it comes on the route; a valid place to stand, clear of every door's swing; nobody who can still be
-   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m), and in no ambush's trigger.
+   *  alive then within 24 m with a clear line to it (44 m for one who sees farther than 16 m), and in no ambush's trigger.
    *  At most one per fort, never the Shogun's. */
   bossExit?: number;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
@@ -1021,6 +1021,8 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** The hidden finds (`Find`). Absent = none. */
+  finds?: Find[];
   /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
@@ -1105,6 +1107,18 @@ export interface Pickup {
   pos: Vec3;
   /** 'pip': restores one health pip (never above max). */
   kind: 'pip';
+}
+
+/** A hidden thing that is his for the rest of the run once he has it: saved at once, kept through deaths, never refilled. */
+export interface Find {
+  /** Fixed for good and unique among all finds of the level (a range of their own, apart from pickups, spawns and shrines): the
+   *  save keeps it. The id of a find that is removed is never used again. */
+  id: number;
+  /** 'shuriken': he carries one more shuriken from then on. */
+  kind: 'shuriken';
+  /** Where it lies: `y` = the surface under it, which may be a beam or a roof high above the ground. A level check wants a
+   *  surface there. */
+  pos: Vec3;
 }
 
 // ---------------------------------------------------------------------------
@@ -1454,6 +1468,9 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** The lock-on target is farther than a thrown shuriken (E) can hit: the throw still flies at it and drops short.
+   *  The HUD draws the lock's mark differently (dimmer or broken). Absent/false = within reach, or no lock. */
+  lockOutOfReach?: boolean;
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
@@ -2023,6 +2040,15 @@ export interface GameEvents {
    *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
    *  `nextAt`). */
   maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
+  /** He took a hidden find (`Level.finds`): alive, by touching it, whatever his HP. Once per find and run: it is saved in the
+   *  same step, never comes back after a death, and a loaded level no longer holds it. For its drawing and the burst. */
+  findTaken: { id: number; kind: Find['kind']; pos: Vec3 };
+  /** How many shurikens he can carry. The GAME counts the finds. It emits this in the step he takes one (`gained: true`: the
+   *  maximum rises and the new shuriken is in his hand, the others he had thrown are not; the HUD shows the new star and says
+   *  "One more shuriken"), and once after every (re)spawn, resume or restore with the current value (`gained: false`: the
+   *  maximum is set and his hand is full, no message). At the ceiling (`COMBAT.shurikenCeiling`) a find sends `gained: false`: his
+   *  hand is filled, the maximum stays. `HudView.shurikenMax` follows it. */
+  maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
