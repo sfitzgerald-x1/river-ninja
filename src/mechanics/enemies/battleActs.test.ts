@@ -3,12 +3,13 @@
 // break-off, and acts 1 and 3 are the real classes. (Acts 2 and 4 are stand-ins only: bandits and wisps have no part of their own in a battle in acts yet.)
 import { describe, expect, it } from 'vitest';
 import type { Actor, Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ, Rng } from '../../core/math';
 import { arena } from '../archer/testkit';
 import { onGround, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
+import { arriveOnCap } from '../shared/kinematics';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
 import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type EntranceCall, type GardenAct, type Member } from './battle';
 import { squadFor } from './squad';
@@ -30,8 +31,8 @@ const garden = (): Battle => {
     acts, waves: [1, 2, 3, 4].map((k) => ({ ids: [...WALL[k]] })), lanes: { far: [...TOWER, 9025, 9026, CASTER, K4] },
   };
 };
-const levelOf = (b: Battle, enemies: EnemySpawn[]): Level => {
-  const l = flatLevel([]);
+const levelOf = (b: Battle, enemies: EnemySpawn[], solids: Level['solids'] = []): Level => {
+  const l = flatLevel(solids);
   return { ...l, battles: [b as Battle], spawns: { ...l.spawns, enemies } };
 };
 const sorted = (a: Iterable<number>): number[] => [...a].sort((p, q) => p - q);
@@ -54,14 +55,17 @@ class Play {
   readonly arrivals: ArrivalCall[] = [];
   readonly entrances: (EntranceCall & { t: number })[] = [];
   readonly offs: number[][] = [];
-  readonly w = setup([], at(0, 0, -3), levelOf(garden(), this.posts.map(([id, x, z]) => spawn(id, at(x, 0, z), PI, { groupId: G }))));
-  readonly b = new Battles(this.w.sim.level);
+  readonly w: ReturnType<typeof setup>;
+  readonly b: Battles;
   t = 0;
   resets = 0;
   most = { pair: 0, keepers: 0, floor: 0 };
   won: BattleStep | null = null;
   private coming: { id: number; t: number }[] = [];
-  constructor(readonly climb = 0.5) {}
+  constructor(readonly climb = 0.5, solids: Level['solids'] = []) {
+    this.w = setup([], at(0, 0, -3), levelOf(garden(), this.posts.map(([id, x, z]) => spawn(id, at(x, 0, z), PI, { groupId: G })), solids));
+    this.b = new Battles(this.w.sim.level);
+  }
   enter(): void {
     Object.assign(this.w.player.pos, { x: 0, y: 0, z: 10 });
   }
@@ -347,6 +351,25 @@ describe('the entrance', () => {
       expect(onGround(GROUND, pos(id).x, pos(id).z), `${id}`).toBe(true);
     }
     expect(pos(old)).toEqual(at(2, 0, 4));
+  });
+  it('clearRoom skips a slide-off top in the first direction and puts the newcomer on free floor instead', () => {
+    // GUARDS battle.ts clearRoom(): `arriveOnCap(ctx.physics, x, y, z, size.radius, size.height)`
+    // Place a slide-off post/fence top directly at the first-direction target (0, 0, 8.25) from player at (0, 0, 2)
+    const p = new Play(0.5, [{ id: 9999, box: box3(-0.8, 0, 7.6, 0.8, 0.4, 8.9), material: 'wood', slideTop: true }]);
+    p.enter();
+    p.run(3);
+    p.leave(1);
+    p.run(3);
+    const pos = (id: number) => p.men.get(id)!.actor.pos;
+    Object.assign(p.w.player.pos, { x: 0, y: 0, z: 2 });
+    Object.assign(pos(K2), { x: 0, y: 0, z: 4 }); // straight +Z away -> first direction lands at (0, 0, 8.25) on the slideTop
+    p.b.holdEntrance(p.ctx(), G);
+    p.run(1);
+    p.b.releaseEntrance(p.ctx(), G);
+    const q = pos(K2);
+    expect(distXZ(q, p.w.player.pos)).toBeGreaterThanOrEqual(GARDEN.entranceClear);
+    expect(arriveOnCap(p.w.sim.physics, q.x, q.y, q.z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)).toBe(false);
+    expect(Math.abs(q.x), 'skipped the first direction over the slide-off top').toBeGreaterThan(1);
   });
   it('the turn: paused nobody begins or presses, what was open is over; then the quiet, and the queue as it was', () => {
     // GUARDS turn.ts pause(), resume(), ask(): `this.quietTo`

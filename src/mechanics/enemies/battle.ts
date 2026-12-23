@@ -8,6 +8,7 @@ import { isPhantom } from '../phantom';
 import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
+import { arriveOnCap } from '../shared/kinematics';
 import { inPicture } from '../shared/perception';
 import { TURN, type SharedTurn } from '../shared/turn';
 import { isSorcerer } from '../sorcerer';
@@ -645,7 +646,8 @@ export class Battles {
         const f = forwardFromYaw(away + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 8), x = he.pos.x + f.x * R, z = he.pos.z + f.z * R, y = floor(x, z, under + 1);
         const to = { x, y: y + lift, z };
         if (!onGround(ground, x, z) || Math.abs(y - under) > 1 || left.some((o) => o !== a && distXZ(o.pos, to) < 1)) continue;
-        if (!ctx.physics.isFree(bodyBox({ pos: { ...to, y: to.y + 0.02 }, ...BODY_SIZE[a.kind] }))) continue;
+        const size = BODY_SIZE[a.kind];
+        if (!ctx.physics.isFree(bodyBox({ pos: { ...to, y: to.y + 0.02 }, ...size })) || arriveOnCap(ctx.physics, x, y, z, size.radius, size.height)) continue;
         Object.assign(a.pos, to);
         break;
       }
