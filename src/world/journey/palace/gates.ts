@@ -171,7 +171,8 @@ export function placeGates(level: Level): void {
     const box = courtBox(level, court.box);
     const main = specs.find((q) => q.id < 10 && g.links.some((l) => l.barred?.gate === q.gate && l.barred.opensWith === court.id));
     const mainLink = main && g.links.find((l) => l.barred?.gate === main.gate);
-    const mainBar = main && mainLink && fitBar(level, ph, mainLink.at, main);
+    // (the temple's court ends at its grille, whose bar `fitBar` cannot find: see above)
+    const mainBar = own && main?.id === own.id ? own.bar[0] : main && mainLink && fitBar(level, ph, mainLink.at, main);
     if (main && mainBar) {
       const n = main.way[1] as Axis;
       if (main.way[0] === '+') box.max[n] = mainBar.min[n];

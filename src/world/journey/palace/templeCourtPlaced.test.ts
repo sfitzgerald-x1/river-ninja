@@ -23,7 +23,12 @@ describe("what is placed in the temple's court (seed 1)", () => {
   it('gate 4 is the grille: it fills the gatehouse’s opening and waits for the three keepers by name', () => {
     const q = (L.barredGates ?? []).find((b) => b.id === 4)!, G = COURT.gatehouse, B = q.bar[0];
     expect([q.look, q.keepers, q.only, q.groups, q.courtName]).toEqual(['portcullis', true, [3080, 3081, 3084], [530, 531, 532], undefined]);
-    expect([B.min.x <= G.open[0] + 0.01, B.max.x >= G.open[1] - 0.01, B.min.y <= 68.05, B.max.y >= G.head - 0.05, B.min.z >= G.z0 - 0.01, B.max.z <= G.z1]).toEqual([true, true, true, true, true, true]);
+    const fills = (b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) => b.min.x <= G.open[0] + 0.01 && b.max.x >= G.open[1] - 0.01 && b.min.y <= 68.05 && b.max.y >= G.head - 0.05 && b.min.z >= G.z0 - 0.01 && b.max.z <= G.z1;
+    expect(fills(B)).toBe(true);
+    // THE CONTROL: half a metre too narrow, on either side, or half a metre short at the top
+    expect([{ ...B, max: { ...B.max, x: B.max.x - 0.5 } }, { ...B, min: { ...B.min, x: B.min.x + 0.5 } }, { ...B, max: { ...B.max, y: B.max.y - 0.5 } }].map(fills)).toEqual([false, false, false]);
+    // (its court runs exactly to the bar: whoever stands at the shut grille is in it, whoever is behind is not)
+    expect(q.court.max.z).toBeCloseTo(B.min.z, 6);
     // (its court covers every keeper where he stands, the stand's floor too)
     for (const id of q.only!) { const e = L.spawns.enemies.find((s) => s.id === id)!, C = q.court; expect([e.pos.x > C.min.x, e.pos.x < C.max.x, e.pos.y > C.min.y, e.pos.y < C.max.y, e.pos.z > C.min.z, e.pos.z < C.max.z], `${id}`).toEqual([true, true, true, true, true, true]); }
   });
