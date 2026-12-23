@@ -209,7 +209,10 @@ export class GroundPlanner {
     /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
     private readonly deck: number = GRID.deckAbove,
     /** ONLY ADDS PLACES: where he has no room from the ground under his middle, look again from where the physics puts his feet (`groundUnder`), on the highest ground
-     *  under his footprint. On ground that falls away to one side a wide body stands well over its middle's ground, and walks there. */
+     *  under his footprint. On ground that falls away to one side a wide body stands well over its middle's ground, and walks there.
+     *  ON FOR THE BANDIT KING ONLY. Census on the journey, seed 1 (places a body could stand that are refused for a corner alone): the King 22,474 of 144,216; a red or
+     *  a bandit 1,821 of 143,507, in 634 patches, 62 of them within 25 m of a post of theirs; wanderer 3,672, berserker 4,560, who have no post there. A red or a bandit seen
+     *  standing still beside ground he could walk: check that place against this first (every patch: zzFooting.test.ts, CENSUS, at 23ce08eb). */
     private readonly footing: boolean = false,
   ) {
     let byShape = stores.get(phys);
