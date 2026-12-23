@@ -41,6 +41,8 @@ import { fireField } from '../shared/fire';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear, waterAtNear } from './common';
 
 const K = BANDIT_KING;
+/** PROOF ONLY: his second look, off = only the water rules; and when it found a way. */
+export const KING_FOOTING = { on: true, caught: [] as string[] };
 export const KING_R = K.radius;
 export const KING_H = K.height;
 const CHEST = 1.6;
@@ -1442,6 +1444,7 @@ export class BanditKing implements BossActor {
       if (ask === 'plan' && r !== PENDING) this.planSteep = false;
       return r;
     }
+    if (!KING_FOOTING.on) return null;
     const l = this.looks[ask];
     const same = !!l && distXZ(l.goal, goal) <= KING_AI.lookSame && Math.abs(l.goal.y - goal.y) <= KING_AI.lookSame;
     const way = same && l.way && ctx.time - l.at <= KING_AI.lookGood ? l.way : null;
@@ -1460,6 +1463,7 @@ export class BanditKing implements BossActor {
       const way = Array.isArray(r) ? r : null; // (a search that ran into its limits proves nothing: the "no" stands)
       const news = way !== null && l.way === null;
       this.looks[ask] = { ...l, open: false, way, at: ctx.time };
+      if (way) KING_FOOTING.caught.push(`SECOND LOOK found a way (${ask}, ${way.length}) at ${ctx.time.toFixed(1)} s`);
       if (!news) continue;
       if (ask === 'plan') this.plan = null; // a way after all: he asks for his route again on this step
       else this.reachCheckAt = ctx.time;
