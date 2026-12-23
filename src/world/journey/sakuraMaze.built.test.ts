@@ -220,17 +220,18 @@ for (const seed of SEEDS)
       return Array.from({ length: n }, (_, k) => [p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n] as const);
     });
 
-    it('the watchtower: its floor 3.5 m up, a low roof over her, and a stair he can walk', () => {
+    it('the watchtower: its floor 3.5 m up, a flat roof over her, and a stair he can walk', () => {
       const f = floorOf(), steps = watch('stair').sort((a, b) => a.box.min.x - b.box.min.x), roof = watch('roof');
       let ground = -Infinity;
       for (let x = f.min.x; x <= f.max.x + 1e-6; x += 0.25) for (let z = f.min.z; z <= f.max.z + 1e-6; z += 0.25) ground = Math.max(ground, h(x, z));
       expect(f.max.y - ground, 'over the ground under it').toBeGreaterThanOrEqual(K.floor.least - 0.1);
-      expect(roof).toHaveLength(2);
-      for (const s of roof) {
-        expect(s.box.max.y - f.max.y).toBeLessThanOrEqual(2.3 + 1e-3);
-        expect(s.box.min.y - f.max.y).toBeGreaterThanOrEqual(2 - 1e-3);
-        expect(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z)).toBeLessThanOrEqual(1.5 + 1e-3);
-      }
+      // (one flat slab he can stand on, over the whole floor: the user's platform)
+      expect(roof).toHaveLength(1);
+      const [r] = roof;
+      expect(r.slideTop, 'he may land on it').toBeFalsy();
+      expect(r.box.max.y - f.max.y).toBeCloseTo(K.roof.top, 2);
+      expect(r.box.min.y - f.max.y, 'her headroom').toBeGreaterThanOrEqual(2 - 1e-3);
+      expect([r.box.min.x, r.box.max.x, r.box.min.z, r.box.max.z].map((v) => Math.round(v * 100) / 100)).toEqual([f.min.x, f.max.x, f.min.z, f.max.z].map((v) => Math.round(v * 100) / 100));
       expect(watch('post')).toHaveLength(4);
       // (the risers: ground to first tread, tread to tread, last tread to the floor's edge)
       const foot = Math.min(...[0, 0.5, 1].map((t) => h(K.stair.x0, K.stair.z0 + (K.stair.z1 - K.stair.z0) * t)));
@@ -248,8 +249,8 @@ for (const seed of SEEDS)
       expect((she as { class?: string }).class).toBe('archer');
     });
 
-    it('the King’s wall keeps its height over the tower: 26 m off or more, and the farther rule holds from there', () => {
-      const f = floorOf(), text: string[] = [];
+    it('the King’s wall keeps its height over the tower’s roof: 26 m off or more, and the farther rule holds from up there', () => {
+      const f = watch('roof')[0].box, text: string[] = [];
       for (const { key, run: [a, b, c, d], top } of W.runs) {
         const m = Math.min(...fine([[a, b], [c, d]], 0.25).map(([x, z]) => boxD(f, x, z)));
         expect(m, key).toBeGreaterThanOrEqual(26);

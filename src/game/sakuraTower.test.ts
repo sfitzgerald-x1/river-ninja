@@ -1,6 +1,6 @@
 // THE WATCHTOWER CAMP IN THE HOLLOW with its real enemies: whoever keeps to the path is left alone; the bandits, and he, walk up her stair and
-// down again; three shurikens from the clearing bring her down; nobody rests on her roof; and the shelf behind her, which leads past the Bandit
-// King, stays out of reach. How the camp stands on every seed: sakuraMaze.built.test.ts.
+// down again; three shurikens from the clearing bring her down; her roof is a place to stand; and from up there neither the shelf behind her, which
+// leads past the Bandit King, nor his wall is in reach. How the camp stands on every seed: sakuraMaze.built.test.ts.
 import { describe, expect, it } from 'vitest';
 import { cameraPasses, ThirdPersonCamera } from '../core/camera';
 import type { Action, Actor, InputState, Solid } from '../core/contract';
@@ -241,44 +241,111 @@ describe('the watchtower camp in the sakura maze', () => {
     expect((n - fail.length) / n).toBeGreaterThanOrEqual(0.7);
   }, 300_000);
 
-  it('nobody rests on her roof: set down on it at 13 places, he is off it within 3 s', () => {
-    const rests: string[] = [], low = Math.min(...roof.map((b) => b.max.y));
+  // THE ROOF IS A PLACE TO STAND (the user, 2026-12-23: "theres no reason for this imo, we can make it a standing platform")
+  const deck = roof[0], up = deck.max.y;
+  it('her roof carries him: set down on it at 13 places, he stands there 3 s later', () => {
+    const off: string[] = [];
     for (let k = 0; k < 13; k++) {
       // (the middle, then two rings of six out to the edges)
-      const r = k === 0 ? 0 : k < 7 ? 0.7 : 1.4, a = k * 1.047, x = mid.x + Math.max(-1.45, Math.min(1.45, Math.sin(a) * r)), z = mid.z + Math.cos(a) * r, sim = new Sim(level);
-      const top = Math.max(...roof.filter((b) => x >= b.min.x && x <= b.max.x).map((b) => b.max.y)), p = createPlayer({ spawn: { x, y: top + 0.05, z }, yaw: a });
+      const r = k === 0 ? 0 : k < 7 ? 0.7 : 1.4, a = k * 1.047, x = mid.x + Math.sin(a) * r, z = mid.z + Math.cos(a) * r, sim = new Sim(level), p = createPlayer({ spawn: { x, y: up + 1.2, z }, yaw: a });
       sim.add(p);
-      for (let i = 0; i < secs(3); i++) sim.step(emptyInput(), FIXED_DT);
-      if (p.pos.y > low - 0.6) rests.push(`from (${x.toFixed(1)}, ${z.toFixed(1)}): at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+      for (let t = 0; t < secs(3); t++) sim.step(emptyInput(), FIXED_DT);
+      if (Math.abs(p.pos.y - up) > 0.03 || Math.hypot(p.pos.x - x, p.pos.z - z) > 0.3) off.push(`from (${x.toFixed(1)}, ${z.toFixed(1)}): at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
     }
-    expect(rests).toEqual([]);
+    expect(off).toEqual([]);
   }, 120_000);
 
-  it('from the tower nobody gets up to the shelf behind it, which leads past the Bandit King', () => {
-    const edge = (x: number) => h(x, -60), hows = ['running jump', 'sprinting jump', 'double jump', 'wall kicks', 'off her head'] as const, best = new Map<string, number>();
-    let [high, least, worst] = [-Infinity, Infinity, ''];
-    for (let n = 0; n < 300; n++) {
-      const rng = new Rng(7001 + n), how = hows[n % hows.length], off = Math.floor(n / hows.length) % 2 === 1, sim = new Sim(level); // (`off`: he starts with a touch of the roof)
-      const x = rng.range(floor.min.x + 0.4, floor.max.x - 0.4), z = off ? rng.range(floor.min.z + 0.4, floor.max.z - 0.1) : rng.range(floor.min.z + 0.4, floor.min.z + 0.9);
-      const y = off ? Math.max(...roof.filter((b) => x >= b.min.x && x <= b.max.x).map((b) => b.max.y)) + 0.05 : mid.y + 0.01;
-      const north = rng.range(-0.6, 0.6), p = createPlayer({ spawn: { x, y, z }, yaw: north }) as unknown as Held, first = off ? rng.range(0, 0.15) : rng.range(0.05, 0.4), second = first + rng.range(0.2, 0.55), beat = rng.range(0.16, 0.34);
-      sim.add(p as never);
-      spawn(sim, [ARCHER]);
-      const presses = how === 'running jump' || how === 'sprinting jump' ? [first] : how === 'double jump' ? [first, second] : Array.from({ length: 14 }, (_, k) => first + k * beat);
-      for (let i = 0; i < secs(4); i++) {
-        const t = i * FIXED_DT, pressed = presses.some((q) => Math.round(q / FIXED_DT) === i), held = presses.some((q) => t >= q && t < q + 0.3), she = foe(sim, ARCHER);
-        // (kicks: against the rock and back at the tower by turns; off her head: over her first, then north)
-        const yaw = how === 'wall kicks' && t > second && Math.floor((t - second) / (beat * 2)) % 2 ? north + Math.PI : how === 'off her head' && t < second ? Math.atan2(she.pos.x - p.pos.x, she.pos.z - p.pos.z) : north;
-        p.health.hp = p.health.max;
-        sim.step(inp({ yaw, down: ['forward', ...(how !== 'running jump' ? ['sprint' as Action] : []), ...(held ? ['jump' as Action] : [])], pressed: pressed ? ['jump'] : [] }), FIXED_DT);
-        if (Math.abs(p.pos.x - mid.x) > 10 || p.pos.z < floor.min.z - 3) continue; // (he has left the tower for the clearing)
-        best.set(how, Math.max(best.get(how) ?? -Infinity, p.pos.y));
-        high = Math.max(high, p.pos.y);
-        const under = edge(p.pos.x) - p.pos.y;
-        if (under < least) (least = under), (worst = `${how}${off ? ' off the roof' : ''}, try ${n}, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+  it('he gets up there by himself, from her stair', () => {
+    const z = (K.stair.z0 + K.stair.z1) / 2, ways: string[] = [];
+    let tries = 0;
+    for (const x of [56.5, 57, 57.5, 58, 58.5, 59]) for (const second of [0.2, 0.3, 0.4]) for (const on of [0, 0.15, 0.3, 0.45]) {
+      const tread = Math.max(...level.solids.filter((q) => q.tag === 'camp-watch-stair' && x >= q.box.min.x && x <= q.box.max.x).map((q) => q.box.max.y)), sim = new Sim(level), p = createPlayer({ spawn: { x, y: tread + 0.02, z }, yaw: Math.PI / 2 });
+      sim.add(p);
+      tries++;
+      for (let i = 0; i < 10; i++) sim.step(emptyInput(), FIXED_DT);
+      for (let i = 0; i < secs(2.5); i++) {
+        const t = i * FIXED_DT, press = i === 0 || i === secs(second);
+        sim.step(inp({ yaw: Math.PI / 2, down: [...(t >= on && p.pos.x < mid.x ? ['forward' as Action] : []), ...(t < 0.6 ? ['jump' as Action] : [])], pressed: press ? ['jump'] : [] }), FIXED_DT);
       }
+      if (Math.abs(p.pos.y - up) < 0.03) ways.push(`x ${x}, second jump at ${second} s, forward from ${on} s`);
     }
-    console.log(`WATCH the shelf: highest feet y ${high.toFixed(2)} (${[...best].map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ')}), roof ${Math.max(...roof.map((b) => b.max.y)).toFixed(2)}, shelf's edge over the tower ${edge(mid.x).toFixed(2)}; nearest to it ${least.toFixed(2)} m under: ${worst}`);
+    console.log(`WATCH onto the roof from the stair: ${ways.length} of ${tries} tries, first ${ways[0] ?? 'none'}`);
+    expect(ways.length).toBeGreaterThan(0);
+  }, 300_000);
+
+  /** The real player off the roof (or from the floor's front edge), sprinting towards `yaw`, with everything he has: jump, double jump, dash, wall kicks, spin, drop attack and, given
+   *  it, two Phase steps in the air. `each` sees him after every step */
+  const flight = (n: number, yaw: number, each: (p: Held, how: string) => void, archer = true) => {
+    const HOWS = ['jump', 'double jump', 'double jump and dash', 'dash, then double jump', 'wall kicks', 'wall kicks and dash', 'drop attack', 'spin', 'off her head', 'Phase', 'Phase and everything'] as const;
+    const rng = new Rng(7001 + n), how = HOWS[n % HOWS.length], fromRoof = Math.floor(n / HOWS.length) % 4 !== 3, sim = new Sim(level), phase = how.startsWith('Phase');
+    const back = rng.range(0.3, 2.6), side = rng.range(-1.2, 1.2), dir = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    // (as far back on the roof as there is room, so that he leaves its edge at speed)
+    const x = Math.max(deck.min.x + 0.2, Math.min(deck.max.x - 0.2, mid.x - dir.x * (back - 1.4) + dir.z * side)), z = Math.max(deck.min.z + 0.2, Math.min(deck.max.z - 0.2, mid.z - dir.z * (back - 1.4) - dir.x * side));
+    const at: Vec3 = fromRoof ? { x, y: up + 0.01, z } : { x: rng.range(floor.min.x + 0.4, floor.max.x - 0.4), y: mid.y + 0.01, z: rng.range(floor.min.z + 0.4, floor.min.z + 0.9) };
+    const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: at, playerYaw: yaw } }) as unknown as Held & { grantAbility(a: string): void };
+    if (phase) p.grantAbility('phase');
+    if (archer) spawn(sim, [ARCHER]);
+    for (let i = 0; i < 10; i++) { hold(p, at); sim.step(emptyInput(), FIXED_DT); }
+    const go = Math.round(rng.range(0, 14)), two = go + Math.round(rng.range(10, 34)), dash = how === 'dash, then double jump' ? go + Math.round(rng.range(4, 9)) : two + Math.round(rng.range(2, 22)), beat = Math.round(rng.range(9, 20));
+    const kicks = how.startsWith('wall') || how === 'off her head' || how === 'Phase and everything', dashes = how.includes('dash') || how === 'Phase and everything', spins = how === 'spin' || how === 'Phase and everything';
+    const steps = phase ? [two + 4, two + 4 + Math.round(rng.range(31, 44))] : [], spin = [Math.max(0, go - 6), go + Math.round(rng.range(16, 34))];
+    for (let i = 0; i < secs(4); i++) {
+      const jump = i === go || (how !== 'jump' && i === two) || (kicks && i > two && (i - two) % beat === 0), she = archer ? foe(sim, ARCHER) : null;
+      const turn = kicks && how !== 'off her head' && i > two && Math.floor((i - two) / (beat * 2)) % 2 ? Math.PI : 0, held = i >= go && i < go + 70;
+      const facing = how === 'off her head' && she && i < two ? Math.atan2(she.pos.x - p.pos.x, she.pos.z - p.pos.z) : yaw + turn;
+      p.health.hp = p.health.max;
+      sim.step(inp({
+        yaw: facing, down: ['forward', 'sprint', ...(held ? ['jump' as Action] : []), ...(spins && i >= spin[0] && i < spin[1] ? ['attack' as Action] : [])],
+        pressed: [...(jump ? ['jump' as Action] : []), ...(dashes && i === dash ? ['dodge' as Action] : []), ...(how === 'drop attack' && i === two + 12 ? ['attack' as Action] : []), ...(spins && i === spin[0] ? ['attack' as Action] : []), ...(steps.includes(i) ? ['ability3' as Action] : [])],
+        released: spins && i === spin[1] ? ['attack'] : [],
+      }), FIXED_DT);
+      each(p, `${how}${fromRoof ? ' off the roof' : ' from the floor'}, try ${n}, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+    }
+  };
+
+  it('from her roof and her floor nobody gets up to the shelf behind it, which leads past the Bandit King, with Phase or without', () => {
+    const edge = (x: number) => h(x, -60), best = new Map<string, number>();
+    let [least, worst] = [Infinity, ''];
+    for (let n = 0; n < 660; n++) flight(n, new Rng(8101 + n).range(-0.7, 0.7), (p, how) => {
+      if (Math.abs(p.pos.x - mid.x) > 14 || p.pos.z < floor.min.z - 3) return; // (he has left the tower for the clearing)
+      const key = how.split(',')[0];
+      best.set(key, Math.max(best.get(key) ?? -Infinity, p.pos.y));
+      const under = edge(p.pos.x) - p.pos.y;
+      if (under < least) (least = under), (worst = how);
+    });
+    console.log(`WATCH the shelf: highest feet ${[...best].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ')}; roof ${up.toFixed(2)}, shelf's edge over the tower ${edge(mid.x).toFixed(2)}; nearest to it ${least.toFixed(2)} m under: ${worst}`);
     expect(least, worst).toBeGreaterThanOrEqual(1);
-  }, 900_000);
+  }, 1_800_000);
+
+  it('nor over the King’s wall or the toll gate: off the roof to the west, with everything he has, he comes down on the maze’s side', () => {
+    let [west, worst] = [Infinity, ''];
+    for (let n = 0; n < 330; n++) flight(n, -Math.PI / 2 + new Rng(8901 + n).range(-0.8, 0.8), (p, how) => { if (p.pos.x < west) (west = p.pos.x), (worst = how); }, false);
+    console.log(`WATCH off the roof to the west: he gets to x ${west.toFixed(1)} at the farthest (the wall's face is at x 28.8 and 24.8): ${worst}`);
+    expect(west, worst).toBeGreaterThan(29.5);
+  }, 1_800_000);
+
+  it('she can be had from her roof: he steps off its edge over her and strikes on the way down', () => {
+    const how = new Map<string, number>();
+    let [felled, struck] = [0, 0];
+    for (let n = 0; n < 40; n++) {
+      const rng = new Rng(9301 + n), sim = new Sim(level), at: Vec3 = { x: 0, y: up + 0.01, z: 0 };
+      const her = level.spawns.enemies.find((e) => e.id === ARCHER)!.pos;
+      Object.assign(at, { x: her.x + rng.range(-0.8, 0.8), z: floor.min.z + rng.range(0.3, 1) });
+      const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: at, playerYaw: Math.PI } }) as unknown as Held;
+      spawn(sim, [ARCHER]);
+      const she = foe(sim, ARCHER), wait = Math.round(rng.range(4, 20));
+      let hit = false, left = -1;
+      sim.events.on('hit', (e) => { if (e.targetId === ARCHER && !hit) { hit = true; how.set(e.kind, (how.get(e.kind) ?? 0) + 1); } });
+      for (let i = 0; i < secs(4) && she.alive(); i++) {
+        if (left < 0 && p.pos.z < floor.min.z - 0.3) left = i;
+        // (off the front edge, then towards her: the assassination or the drop attack, whichever the game offers)
+        const to = left < 0 ? Math.PI : Math.atan2(she.pos.x - p.pos.x, she.pos.z - p.pos.z), press = left >= 0 && i === left + wait;
+        sim.step(inp({ yaw: to, down: ['forward', 'sneak'], pressed: press ? ['attack', 'assassinate' as Action] : [] }), FIXED_DT);
+      }
+      if (hit) struck++;
+      if (!she.alive()) felled++;
+    }
+    console.log(`WATCH from the roof onto her: struck in ${struck} of 40, felled in ${felled}; first blows ${[...how].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+    expect(struck).toBeGreaterThan(0);
+  }, 300_000);
 });

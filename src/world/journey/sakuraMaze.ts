@@ -55,8 +55,9 @@ export const SAKURA_MAZE = {
     tower: { x0: 59.5, z0: -69.5, x1: 62.5, z1: -66.5 },
     floor: { up: 3.5, least: 3, thick: 0.3 },
     post: 0.3,
-    /** two slabs side by side, each narrow enough for the slide-off rule (1.5 m); her headroom, and their tops over the floor's */
-    roof: { under: 2, tops: [2.15, 2.3] },
+    /** one flat slab he can land and stand on (the user: "theres no reason for this imo, we can make it a standing platform"): her headroom, and its top
+     *  over the floor's */
+    roof: { under: 2, top: 2.2 },
     /** foot to floor, rising east, as wide as the tower: a bandit steers straight at his man, so every line from the fire must lead up it (and the
      *  base is boarded up: nobody gets in under her). The last riser is the floor's own edge */
     stair: { x0: 53.4, x1: 59.5, z0: -69.5, z1: -66.5, riser: 0.3 },
@@ -183,9 +184,10 @@ export const KING_WALL = {
     { key: 'gully', run: [32, -136, 32, -120], top: 16.2 },
     { key: 'pond', run: [32, -120, 32, -104], top: 18 },
     { key: 'pond-step', run: [28, -104, 32, -104], top: 18 },
-    { key: 'meadow', run: [28, -104, 28, -84], top: 17.5 },
-    { key: 'meadow-step', run: [24, -84, 28, -84], top: 17.5 },
-    { key: 'cliff', run: [24, -84, 24, -58], top: 16.25 },
+    // (as high as the pond's: he may stand on the watchtower's roof, y 12.3 to 12.5, 35 m off, and the rule holds from there too)
+    { key: 'meadow', run: [28, -104, 28, -84], top: 18 },
+    { key: 'meadow-step', run: [24, -84, 28, -84], top: 18 },
+    { key: 'cliff', run: [24, -84, 24, -58], top: 18 },
   ] as { key: string; run: readonly [number, number, number, number]; top: number }[],
   /** over the gates' own masonry */
   overGate: 15.2,
@@ -249,8 +251,7 @@ function watchPieces(P: Parts): { floor: number; pieces: { box: Box3; tag: strin
   for (const x of [t.x0, t.x1 - K.post]) for (const z of [t.z0, t.z1 - K.post]) put('camp-watch-post', true, x, P.range(x, z, x + K.post, z + K.post).min - K.foot, z, x + K.post, under, z + K.post);
   put('camp-watch-floor', false, t.x0, floor - K.floor.thick, t.z0, t.x1, floor, t.z1);
   put('camp-watch-base', false, t.x0 + K.post, P.range(t.x0, t.z0, t.x1, t.z1).min - K.foot, t.z0 + K.post / 2, t.x1 - K.post, floor - K.floor.thick, t.z1 - K.post / 2);
-  const slab = (t.x1 - t.x0) / K.roof.tops.length;
-  K.roof.tops.forEach((top, i) => put('camp-watch-roof', true, t.x0 + slab * i, under, t.z0, t.x0 + slab * (i + 1), floor + top, t.z1));
+  put('camp-watch-roof', false, t.x0, under, t.z0, t.x1, floor + K.roof.top, t.z1);
 
   // (even treads from the lowest ground at its foot, each solid down into the ground)
   const s = K.stair, y0 = foot, risers = Math.ceil((floor - y0) / (s.riser - 0.002)), tread = (s.x1 - s.x0) / (risers - 1);
