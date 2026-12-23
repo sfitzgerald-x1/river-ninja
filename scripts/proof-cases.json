@@ -431,6 +431,17 @@
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Shogun: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]"
     ],
+    "src/mechanics/sorcerer/cage.test.ts": [
+      "1. both runners, answering nothing, are hit in 15 of 20 fights of 30 s; before, and now",
+      "2. who rolls back 0.3 s after the circle has stopped is outside as it rises, 9 of 10; who runs on is inside, 10 of 10",
+      "3a. from 8 places of 10 inside there is a roll that dodges the fan and does not end in the fire",
+      "3b. who answers both fans is not hit, 9 of 10; who stands is; who only runs round inside is, in half",
+      "4a. a roll from 0.5 to 2 m before the fire passes, 9 of 10, inwards and outwards; Phase always",
+      "5. not one step of harm before it rises; none inside, 20 places; none outside; in its fire always",
+      "6b. a runner toward an edge: the circle never goes over it",
+      "8b. set back, broken, killed, retired, called off, the player fallen, put back by a hazard: every tell is settled once, and nothing of his is left",
+      "10. who only runs on, round him or straight, is caught and does not get out: it takes a roll, Phase, a double jump or waiting; and it costs him two hearts at most"
+    ],
     "src/mechanics/sorcerer/marks.test.ts": [
       "who jumps outside every mark while a fan is in the air is not hit, right under a bolt's way too: it goes out on him",
       "who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there",
