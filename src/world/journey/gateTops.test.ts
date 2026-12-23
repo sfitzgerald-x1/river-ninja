@@ -8,10 +8,11 @@ import { inp } from '../../mechanics/player/testkit';
 import { buildJourney } from '../ascent/journey';
 import { KEEPERS_GATE_ON } from './gatesForkGate';
 import { GATE_TOPS, GATE_TOPS_ON, gateTopsRow } from './gateTops';
+import { GATE_TOWER_ON } from './gateTower';
 
 describe('the run on the gate tops', () => {
-  // (without the keepers' gate, which is built after it: gatesForkGate.test.ts)
-  const build = (on: boolean) => { GATE_TOPS_ON.on = on; KEEPERS_GATE_ON.on = false; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = KEEPERS_GATE_ON.on = true; } };
+  // (without the keepers' gate and the guard tower, built after it: gatesForkGate.test.ts, gateTower.test.ts)
+  const build = (on: boolean) => { GATE_TOPS_ON.on = on; KEEPERS_GATE_ON.on = GATE_TOWER_ON.on = false; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = KEEPERS_GATE_ON.on = GATE_TOWER_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const row = gateTopsRow();
   const mid = (q: Level['solids'][number]) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
