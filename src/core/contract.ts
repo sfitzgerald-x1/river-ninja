@@ -1974,6 +1974,10 @@ export interface GameEvents {
      *  draw the legacy uncapped burn. The impact is separate: it reaches up to 2 m above the footprint and is not capped
      *  by `hurtHeight`. */
     hurtHeight?: number;
+    /** 'fireDisc' only. false: the thrown fire comes down and hits here, but sets nothing alight (water, a wooden or stone floor,
+     *  beside a shrine, right under the caster). Marked like any other; on water `a` lies on the surface. On the tick it lands emit
+     *  `groundTellLit`, then `groundTellEnd`, and no `fireZone`. Absent = the ground burns afterwards, as before. */
+    burns?: false;
     /** ANNOUNCED lighting. Set `litEvent: true` only on a tell that includes both `tellId` and `dangerStart`. The owner
      *  must emit exactly one settlement event for the same (`ownerId`, `tellId`): on the simulation tick it admits the
      *  attack and the shape can first hurt, it marks the tell settled and emits `groundTellLit` BEFORE applying any
