@@ -96,6 +96,10 @@ export type ShurikenFactory = (ctx: SimContext, spec: ShurikenSpec) => Projectil
 
 /** Spawn a projectile through the factory and emit `throw`. Use this for every throw (player and enemy). */
 export function throwShuriken(ctx: SimContext, factory: ShurikenFactory, spec: ShurikenSpec): ProjectileLike {
+  if (spec.faction === 'player' && spec.hitKind === 'shuriken') { // (throwaway branch: counted for the benches' table)
+    const g = globalThis as unknown as { playerThrows?: number };
+    g.playerThrows = (g.playerThrows ?? 0) + 1;
+  }
   const p = factory(ctx, spec);
   ctx.spawnProjectile(p);
   ctx.events.emit('throw', { ownerId: spec.ownerId, projectileId: p.id, pos: { ...spec.pos }, vel: { ...spec.vel }, kind: spec.kind ?? 'shuriken' });

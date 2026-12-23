@@ -293,7 +293,7 @@ export const COMBAT = {
   lockLoseSight: 2, // s without line of sight before the lock drops
   lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
   // --- shuriken (E): thrown from the chest toward the lock / auto-target, else the point under the screen centre ---
-  shurikenMax: 5,
+  shurikenMax: 3, // THROWAWAY BRANCH: the hand a run starts with once a level hides finds
   shurikenCeiling: 7, // with all four hidden finds
   shurikenRegen: 2.5, // s per shuriken while below max
   throwStartup: 0.1, // press → release of the shuriken
