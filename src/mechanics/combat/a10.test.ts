@@ -81,6 +81,56 @@ const finish = (w: Arena) => {
 
 describe('A10 THE FINISHER', () => {
   useDepth(ALL_ON);
+  it('an enemy that comes back at a death (forgetKills) is finished again: the finisher heals him both times; without the rewind it does not', () => {
+    const w = arena();
+    const attempt = () => {
+      hurt(w, 2);
+      const d = new TrainingDummy(dummy(50, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, { hp: 80, ...ALERT }));
+      validateFinishers(d);
+      w.sim.add(d);
+      markFinishable(d, w);
+      w.clear();
+      finish(w);
+      expect(d.alive()).toBe(false);
+      return ev(w, 'heal');
+    };
+    const dieAndResume = (rewind: boolean) => {
+      deliverHit(w.sim.context(emptyInput(), FIXED_DT), w.p, makeHit({ id: 999, pos: { x: w.p.pos.x, y: 0, z: w.p.pos.z + 1 } }, w.p, { kind: 'enemySlash', damage: 99, knockback: 1, heavy: false }));
+      w.step(view(w));
+      expect(w.p.alive()).toBe(false);
+      w.sim.actors = w.sim.actors.filter((x) => x.id !== 50);
+      if (rewind) w.kit.combat.forgetKills([50]);
+      const ctx = w.sim.context(emptyInput(), FIXED_DT);
+      w.p.respawn(AT(-20, 0), ctx);
+      w.p.restore!(ctx);
+      w.step(view(w), stepAt(1.5));
+    };
+    const healed = [{ amount: REWARD.streak.finisherHeal[0], source: 'finisher' }];
+    expect(attempt()).toEqual(healed);
+    dieAndResume(true);
+    expect(attempt()).toEqual(healed);
+    dieAndResume(false);
+    expect(attempt()).toEqual([]);
+  });
+  it('the `Finish` prompt never outlives its enemy: gone at once when forgetKills names it (another id leaves it), and with the player\'s death', () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 80, ...ALERT })]);
+    markFinishable(w.ds[0], w);
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBe('Finish');
+    // no update between the call and the look: what the HUD would show during the spawn-in
+    w.kit.combat.forgetKills([51]);
+    expect(hud(w).prompt).toBe('Finish');
+    w.kit.combat.forgetKills([50]);
+    expect(hud(w).prompt).toBeNull();
+    // and by the death alone
+    markFinishable(w.ds[0], w);
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBe('Finish');
+    deliverHit(w.sim.context(emptyInput(), FIXED_DT), w.p, makeHit({ id: 999, pos: { x: w.p.pos.x, y: 0, z: w.p.pos.z + 1 } }, w.p, { kind: 'enemySlash', damage: 99, knockback: 1, heavy: false }));
+    w.step(view(w));
+    expect(w.p.alive()).toBe(false);
+    expect(hud(w).prompt).toBeNull();
+  });
   it("the prompt shows on a finishable enemy in front within range; the attack button executes it (kind 'finisher', lethal) and heals a whole pip", () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 80, ...ALERT })]);
     hurt(w, 2);
