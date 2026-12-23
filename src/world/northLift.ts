@@ -39,8 +39,9 @@ export const NORTH_LIFT = {
   /** THE EAST BANK's FOOT: from x0 the bank's own 27–50° slope is a face, so the highest ground beside the cliff is the floor.
    *  Sheer (k) for `over` m, then on up at `on` (54°, past the 50.7° he stands on) until the hillside itself is higher: NO SHELF.
    *  (It ended in a flat one, 10 m wide, up to z 656: seed 6's natural hill at (106, 71, 544) led onto it and over the cliff, and
-   *  a player who fell in there took 38 s to leave. It ends at 138: from 140 on the ground is the valley's edge, `applyValleyEdges`) */
-  eastFoot: { x0: 112, z0: 542, k: 3, over: 12, on: 1.4, x1: 138 },
+   *  a player who fell in there took 38 s to leave. It runs into the valley's edge, to 144: ended at 134 to 140 it left a dip before that edge, flat enough
+   *  to stand in, 100 m up; at 144 there is none) */
+  eastFoot: { x0: 112, z0: 542, k: 3, over: 12, on: 1.4, x1: 144 },
   /** THE HILL AT ITS SOUTH END: seed 6 has a natural one, 71 m at (106, 544), right against that face: he scrambled 13 m up beside
    *  it (the movement audit; it led nowhere). Cut down to the forest's floor on any seed that has one */
   hill: { x0: 86, x1: 112, z0: 542, z1: 556, y: 64.5 },

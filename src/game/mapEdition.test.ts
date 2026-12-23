@@ -107,9 +107,9 @@ describe('the real journey', () => {
     const PALACE = ['Sanmon shrine', 'Garden gate shrine', 'Terrace shrine', 'Forecourt shrine'];
     const l = buildJourney(1);
     const past = (beaten: number) => shrinesOf(l).filter((c) => pastUnbeatenBoss(l, c.pos, l.forts.slice(0, beaten).map((f) => ({ fortId: f.id })))).map((c) => c.name);
-    expect(past(0)).toEqual(['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', ...PALACE, 'Temple walk shrine']); // the King
-    expect(past(1)).toEqual(['Waystation shrine', 'Gorge shrine', 'Village shrine', ...PALACE, 'Temple walk shrine']); // the Empress
-    expect(past(2)).toEqual(['Village shrine', ...PALACE, 'Temple walk shrine']); // the Ronin
+    expect(past(0)).toEqual(['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Stables shrine', ...PALACE, 'Temple walk shrine']); // the King
+    expect(past(1)).toEqual(['Waystation shrine', 'Gorge shrine', 'Stables shrine', ...PALACE, 'Temple walk shrine']); // the Empress
+    expect(past(2)).toEqual(['Stables shrine', ...PALACE, 'Temple walk shrine']); // the Ronin
     expect([past(3), past(4)]).toEqual([[], []]); // (no shrine stands past the Shogun)
   }, 120_000);
 });

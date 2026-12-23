@@ -198,9 +198,10 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
     if (round) s.shape = 'cylinder';
   }
   const barn = houseAt('farmhouse', barnAt);
-  // NO ROOF OF THE YARD IS A PLACE TO STAND while the gatekeepers hold it (the captain, the lead): barn, long stable and shed slide him
-  // off, course by course, down to the ground (allowed wider than the fence by name: src/world/slideTop.ts)
-  if (GATEKEEPERS_ON.on && !STABLES_ARCHER.on) {
+  // NO ROOF OF THE YARD IS A PLACE TO STAND, with or without the gatekeepers (the captain, the lead): barn, long stable and shed slide him off,
+  // course by course, down to the ground (allowed wider than the fence by name: src/world/slideTop.ts). From the barn's ridge the rock's
+  // crest would stand only 8.7 m over him, and the lead asks for 9.5 (gatekeepers.test.ts)
+  if (!STABLES_ARCHER.on) {
     for (const s of [...barn, ...houseAt('teahouse', S.kept.teahouse.at)]) if (s.tag === 'village-roof') (s.slideTop = true), replaced.push({ kind: 'solid', id: s.id, by: BY });
     for (const s of P.out.solids) if (s.tag === 'village-roof') s.slideTop = true;
   }

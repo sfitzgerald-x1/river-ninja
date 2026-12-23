@@ -192,9 +192,11 @@ for (const seed of SEEDS)
 
     it('the fill is no place to stand or rest (`capDrops`): no foothold, no rest, nobody put back', () => {
       const sim = new Sim(alone(L));
-      // (up there and not on the rock: his footprint clear of the rock's own top)
-      const on = (q: P3) => q.y > W.max.y - 0.5 && q.z > W.min.z - 0.35 && q.z < W.max.z + 0.35 && ((q.x < W.min.x - 0.36 && q.x > W.min.x - GORGE_FILL.wide - 0.3) || (q.x > E.max.x + 0.36 && q.x < E.max.x + GORGE_FILL.wide + GORGE_FILL.corner.wide + 0.3)) && q.y < W.max.y + 0.3;
-// (where the hill covers a top there is no landing on it. The corner stone, nearly all of it inside the cliff, has a row of its own)
+      // (up there and not on the rock: his footprint over one of the pieces and clear of the rock's own top. Beside the east piece's south end, z 878, he
+      //  may brush the rock's edge at full speed)
+      const on = (q: P3) => q.y > W.max.y - 0.5 && q.y < W.max.y + 0.3 && (q.x < W.min.x - 0.36 || q.x > E.max.x + 0.36)
+        && fills.some(({ box: b }) => q.x > b.min.x - 0.35 && q.x < b.max.x + 0.35 && q.z > b.min.z - 0.35 && q.z < b.max.z + 0.35);
+      // (where the hill covers a top there is no landing on it. The corner stone, nearly all of it inside the cliff, has a row of its own)
       const buried = (q: P3) => [-0.35, 0, 0.35].some((a) => [-0.35, 0, 0.35].some((b) => ph.terrainHeight(q.x + a, q.z + b) > q.y + 0.4));
       const p = realPlayer(sim).p;
       const r = capDrops(sim, p, fills.slice(0, 2).map((s) => s.box), 13, on, { grid: longForm() ? 0.75 : 2, skip: buried });

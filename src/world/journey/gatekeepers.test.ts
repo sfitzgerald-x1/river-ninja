@@ -1,6 +1,7 @@
 // THE GATEKEEPERS' YARD as built (gatekeepers.ts, stables.ts): what the captain and the lead asked of the plan, on the level alone — the
 // fights come with the ronin's and the sorcerer's classes. Seeds 1–3.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { barredGateProblems, memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
@@ -8,9 +9,11 @@ import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
 import { createPlayer } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
+import { KIT_PHASE } from '../relief';
 import { slideTopProblems } from '../slideTop';
+import { VALLEY_ROCK_OF } from '../valleyRock';
 import { GATEKEEPERS, GATEKEEPERS_ON, gateLeaves, mainGate, sunlit } from './gatekeepers';
-import { STABLES, YARD_CACHE_ID } from './stables';
+import { groundAt, STABLES, YARD_CACHE_ID } from './stables';
 
 const G = GATEKEEPERS;
 const T = 900_000;
@@ -26,16 +29,22 @@ const make = (seed: number, four: boolean): Level => {
   }
 };
 
+const inYard = ({ box: b }: { box: Level['solids'][number]['box'] }) => b.min.x > -14 && b.max.x < 48 && b.min.z > 690 && b.max.z < 745;
+
 for (const seed of [1, 2, 3])
   describe(`the gatekeepers' yard, seed ${seed}`, () => {
     let L: Level;
+    /** the same with the four switched off */
+    let off: Level;
     let ph: PhysicsWorld;
     let hf: Heightfield;
     let shrine: { x: number; z: number };
+    const levelOf = (four: string) => (four === 'on' ? L : off);
     const y = (x: number, z: number) => ph.groundHeight(x, z).y;
     const sees = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ph.lineOfSight(a, b);
     beforeAll(() => {
       L = make(seed, true);
+      off = make(seed, false);
       ph = new PhysicsWorld(L);
       hf = new Heightfield(L.terrain);
       shrine = L.checkpoints.find((c) => c.shrine && c.name === STABLES.names.shrine[1])!.pos;
@@ -71,7 +80,7 @@ for (const seed of [1, 2, 3])
       expect(dark).toEqual([]);
     });
 
-    it('the finished level has all of them or none: the four in their court, the shut gate, the ink cache, the roofs that shed him', () => {
+    it('the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way', () => {
       const ids = posts.map(([, p]) => p.id).sort((p, q) => p - q);
       const got = (l: Level) => ({
         four: l.spawns.enemies.filter((e) => ids.includes(e.id) || e.groupId === G.group).map((e) => e.id).sort((p, q) => p - q),
@@ -79,11 +88,14 @@ for (const seed of [1, 2, 3])
         cache: (l.pickups ?? []).filter((q) => q.id === YARD_CACHE_ID).length,
         roofs: l.solids.filter((q) => q.tag === 'village-roof' && q.leg === 4 && q.slideTop).length,
       });
-      const on = got(L);
-      expect(on).toEqual({ four: ids, gate: 1, cache: 1, roofs: 15 });
-      expect(got(make(seed, false)), 'switched off: an empty yard, and no heart lying in it').toEqual({ four: [], gate: 0, cache: 0, roofs: 0 });
+      expect(got(L)).toEqual({ four: ids, gate: 1, cache: 1, roofs: 15 });
+      expect(got(off), 'switched off: an empty yard, and no heart lying in it').toEqual({ four: [], gate: 0, cache: 0, roofs: 15 });
+      // (the game's own check of every gate, the palace's too)
+      expect(barredGateProblems(L)).toEqual([]);
+      expect(barredGateProblems(off)).toEqual([]);
       const gate = L.barredGates!.find((q) => q.id === G.gate.id)!;
       expect({ keepers: gate.keepers, groups: gate.groups }).toEqual({ keepers: true, groups: [G.group] });
+      expect([...memberIds(L, gate)].sort((p, q) => p - q), 'whom it waits for').toEqual(ids);
       for (const e of L.spawns.enemies.filter((q) => ids.includes(q.id))) {
         const { min, max } = gate.court!, p = e.pos;
         expect(p.x > min.x && p.x < max.x && p.z > min.z && p.z < max.z && p.y > min.y && p.y < max.y, `#${e.id} in the gate's court`).toBe(true);
@@ -198,6 +210,99 @@ for (const seed of [1, 2, 3])
       for (let x = -44; x <= 114; x += 1) for (let z = z0 - 55; z < z0; z += 1) if (hf.height(x, z) > top - 8.2 && hf.slopeDeg(x, z) <= 45) ground.push(`(${x}, ${z.toFixed(0)}) ${hf.height(x, z).toFixed(1)}`);
       console.log(`KEEPERS seed ${seed}: the wall's lowest top ${top.toFixed(1)}; within 8.2 m of it: ${high.length} solids: ${high.slice(0, 14).join('; ') || 'none'}; ${ground.length} m² of walkable ground: ${ground.slice(0, 24).join(' ')}`);
       expect(high).toEqual([]);
+    });
+
+    it.each(['on', 'off'])('the yard leads nowhere, the four %s: no wall top and no top of the rock face within Phase of a roof', (four) => {
+      const L = levelOf(four), h = groundAt(L);
+      const from = L.solids.filter((s) => s.leg === 4 && s.tag === 'village-roof' && inYard(s));
+      expect(from.length).toBe(15);
+      const walls = L.solids.filter((s) => s.tag === 'curtain' || s.tag === 'curtain-tower');
+      expect(VALLEY_ROCK_OF.get(L)).toBeTruthy();
+      let wall = Infinity;
+      let rock = Infinity;
+      // THE ROCK FACE is ground. What he must not reach: its crest — the highest ground across it, all along (south face
+      // (58, 703) → (12, 684), then the gorge's rim to the fortress wall) — and any LEDGE on its flank, a place he could stop
+      // (51°: just past the steepest ground he stands on) more than 4 m over the yard. The flank itself throws him off
+      const hf = new Heightfield(L.terrain);
+      const rockTops: { x: number; y: number; z: number }[] = [];
+      for (let x = 16; x <= 56; x += 1) {
+        const z0 = 684 + ((x - 12) * 19) / 46;
+        let best = { x, y: -Infinity, z: 0 };
+        for (let z = z0 - 8; z <= z0 + 8; z += 0.5) if (h(x, z) > best.y) best = { x, y: h(x, z), z };
+        rockTops.push(best);
+      }
+      for (let z = 706; z <= 744; z += 1) {
+        let best = { x: 0, y: -Infinity, z };
+        for (let x = 46; x <= 58; x += 0.5) if (h(x, z) > best.y) best = { x, y: h(x, z), z };
+        rockTops.push(best);
+      }
+      // (under one of the rock's slide-off cap stones there is no place to stop, however level the ground: they lie along the crest and
+      // fill the hollows where its two faces meet)
+      const caps = L.solids.filter((q) => q.slideTop && q.tag === 'rock-face-cap');
+      expect(caps.length).toBeGreaterThan(0);
+      const capped = (x: number, y: number, z: number) => caps.some((q) => x > q.box.min.x && x < q.box.max.x && z > q.box.min.z && z < q.box.max.z && q.box.min.y <= y && q.box.max.y > y + 0.1);
+      const ledges: { x: number; y: number; z: number }[] = [];
+      for (let x = 10; x <= 58; x += 0.5) for (let z = 678; z <= 746; z += 0.5) if (h(x, z) > 79 && hf.slopeDeg(x, z) <= 51 && !capped(x, h(x, z), z) && !rockTops.some((q) => Math.hypot(q.x - x, q.z - z) < 1.5)) ledges.push({ x, y: h(x, z), z });
+      const reached: [number, number][] = [];
+      const crest = Math.min(...rockTops.map((q) => q.y));
+      for (const s of from) {
+        const b = s.box;
+        for (const w of walls) {
+          const d = Math.hypot(Math.max(0, w.box.min.x - b.max.x, b.min.x - w.box.max.x), Math.max(0, w.box.min.z - b.max.z, b.min.z - w.box.max.z));
+          wall = Math.min(wall, w.box.max.y - b.max.y - Math.max(0, KIT_PHASE.lip(d)));
+        }
+        for (const q of rockTops) {
+          const d = Math.hypot(Math.max(0, b.min.x - q.x, q.x - b.max.x), Math.max(0, b.min.z - q.z, q.z - b.max.z));
+          rock = Math.min(rock, q.y - b.max.y - Math.max(0, KIT_PHASE.lip(d)));
+        }
+        for (const q of ledges) {
+          const d = Math.hypot(Math.max(0, b.min.x - q.x, q.x - b.max.x), Math.max(0, b.min.z - q.z, q.z - b.max.z));
+          if (q.y - b.max.y - Math.max(0, KIT_PHASE.lip(d)) < 0.8 && !reached.some(([x, z]) => x === q.x && z === q.z)) reached.push([q.x, q.z]);
+        }
+      }
+      console.log(`KEEPERS seed ${seed}, the four ${four}: beyond his highest reach from the roofs: the wall's top by ${wall.toFixed(2)} m, the rock's crest by ${rock.toFixed(2)} m (the crest ${crest.toFixed(1)} m at its lowest, at ${rockTops.filter((q) => q.y === crest).map((q) => `(${q.x}, ${q.z.toFixed(0)})`)[0]}; ${ledges.length} places to stop on its flank)`);
+      // (a level half metre in the flank is not yet a place to stop: the real player is set down on each one within reach, still,
+      // and it counts only if he is still there, on his feet, three seconds later. They lie beyond the crest: he slides into the gorge, and
+      // the river gives him back at his last checkpoint, here the level's start)
+      const holds: string[] = [];
+      for (const [x, z] of reached) {
+        const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] } });
+        const p = createPlayer({ spawn: { x, y: h(x, z) + 0.1, z }, yaw: 0, autoRespawn: false });
+        sim.add(p);
+        for (let k = 0; k < 180; k++) sim.step(emptyInput(), FIXED_DT);
+        const moved = Math.hypot(p.pos.x - x, p.pos.z - z);
+        console.log(`KEEPERS seed ${seed}, the four ${four}: set down at (${x}, ${h(x, z).toFixed(1)}, ${z}): 3 s later at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${p.motor.mode}`);
+        if (moved < 1 && p.pos.y > h(x, z) - 0.6) holds.push(`(${x}, ${h(x, z).toFixed(1)}, ${z})`);
+      }
+      expect(holds, 'ledges on the rock within his reach that hold him').toEqual([]);
+      expect(Math.min(wall, rock)).toBeGreaterThan(0.8);
+    }, T);
+
+    it.each(['on', 'off'])("the crest stands 9.5 m over every place he can stand in the stables, the four %s (the lead's reach rules)", (four) => {
+      const L = levelOf(four);
+      const tops = L.solids.filter((s) => s.leg === 4 && !s.slideTop && inYard(s) && (/^stable/.test(s.tag ?? '') || s.tag === 'village-roof'));
+      expect(tops.length).toBeGreaterThan(15);
+      const best = tops.reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m));
+      console.log(`KEEPERS seed ${seed}, the four ${four}: the highest standing place is ${best.tag} #${best.id} at y ${best.box.max.y.toFixed(2)}`);
+      // THE CREST AS BUILT, along the south face and then the gorge's rim up to the wall: across the rock at each metre the highest there is,
+      // ground or the top of a cap stone on it (the ground sags to 87.6 between two of its corners, but only under the caps)
+      const h = groundAt(L), caps = L.solids.filter((q) => q.tag === 'rock-face-cap').map((q) => q.box);
+      const over = (x: number, z: number) => Math.max(h(x, z), ...caps.filter((c) => x > c.min.x && x < c.max.x && z > c.min.z && z < c.max.z).map((c) => c.max.y));
+      const across: { y: number; at: string }[] = [];
+      for (let x = 16; x <= 56; x += 0.5) {
+        const z0 = 684 + ((x - 12) * 19) / 46;
+        let y = -Infinity;
+        for (let z = z0 - 8; z <= z0 + 8; z += 0.25) y = Math.max(y, over(x, z));
+        across.push({ y, at: `x ${x}` });
+      }
+      for (let z = 706; z <= 744; z += 0.5) {
+        let y = -Infinity;
+        for (let x = 46; x <= 58; x += 0.25) y = Math.max(y, over(x, z));
+        across.push({ y, at: `z ${z}` });
+      }
+      const low = across.reduce((m, q) => (q.y < m.y ? q : m));
+      console.log(`KEEPERS seed ${seed}, the four ${four}: the crest is ${low.y.toFixed(2)} at its lowest, at ${low.at}: ${(low.y - best.box.max.y).toFixed(2)} m over it`);
+      expect(low.y - best.box.max.y).toBeGreaterThanOrEqual(9.5);
     });
 
     it('no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s', () => {

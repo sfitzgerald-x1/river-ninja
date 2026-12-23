@@ -370,9 +370,11 @@ export function torii(P: Parts, x: number, z: number, yaw: number, scale: number
 /** A resume shrine: the checkpoint by the road and its stone lantern a metre off. */
 export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name: string; x: number; z: number; toward: XZ; zones?: Box3[] }): void {
   const yaw = yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z });
-  // (`zones`: the shrine stands off the road — `Checkpoint.activateZones`, each over a stretch of the road, arm it. A COPY: the valley's lift
-  // moves the level's boxes in place, and a box shared with a constant would rise again with every build)
-  P.out.checkpoints.push({ pos: feet(th, s.x, s.z), shrine: true, name: s.name, yaw: Math.round(yaw * 1000) / 1000, ...(s.zones?.length ? { activateZones: structuredClone(s.zones) } : {}) });
+  // (`zones`: the shrine stands off the road — `Checkpoint.activateZones`, each over a stretch of the road, arm it. ONE COPY, the level's and the
+  // record's alike: never the caller's boxes, which the valley's lift would move once more with every build in the same process; and never two
+  // copies, since the stretch moves the level's and does not look into a shrine's record, so the record would name the old places)
+  const zones = s.zones?.length ? structuredClone(s.zones) : undefined;
+  P.out.checkpoints.push({ pos: feet(th, s.x, s.z), shrine: true, name: s.name, yaw: Math.round(yaw * 1000) / 1000, ...(zones ? { activateZones: zones } : {}) });
   // the lantern 1.2 m from the shrine on the side AWAY from the road (it stood on the road before the waystation's torii)
   let lx = s.x + Math.cos(yaw) * 1.2;
   let lz = s.z - Math.sin(yaw) * 1.2;
@@ -393,7 +395,7 @@ export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name
     lz = s.z + ((s.z - best.z) / best.d) * 1.2;
   }
   P.decor('stoneLantern', lx, lz, { yaw, tag: 'resume-shrine' });
-  P.out.checks.shrines.push({ name: s.name, x: s.x, z: s.z, ...(s.zones?.length ? { zones: s.zones } : {}) });
+  P.out.checks.shrines.push({ name: s.name, x: s.x, z: s.z, ...(zones ? { zones } : {}) });
   // (4 m: a thicket zone's corner just outside a 3 m square still came within the shrine rule's 3 m)
   P.clear(s.x - 4, s.z - 4, s.x + 4, s.z + 4, { trees: true, undergrowth: true, zones: true });
 }

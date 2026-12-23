@@ -58,10 +58,12 @@ class Hall {
 
   // Half lanterns set into the wall, not hanging in the combat lane.
   lamp(x: number, z: number) {
-    const rim = (colour: string, y: number, r: number, h: number) =>
-      this.stamp(drum, white, colour, new T.Matrix4().makeScale(.045, h, r).setPosition(x, y, z));
-    rim('#64341b', 73.32, .213, .89);
-    rim('#f2ad59', 73.32, .237, .72);
+    // Different widths alone leave the flat centre facets coincident.
+    // Recess the paper and backing inside the existing 45 mm hoops.
+    const rim = (colour: string, y: number, r: number, h: number, depth = .045) =>
+      this.stamp(drum, white, colour, new T.Matrix4().makeScale(depth, h, r).setPosition(x, y, z));
+    rim('#64341b', 73.32, .213, .89, .021);
+    rim('#f2ad59', 73.32, .237, .72, .033);
     for (const y of [72.95, 73.69]) rim(ink, y, .248, .117);
     for (let i = 0; i < 6; ++i) rim('#a95224', 73.05 + i * .106, .24, .018);
   }
