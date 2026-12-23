@@ -212,9 +212,11 @@ it('who is already sprinting round him: a stop or a turn in time, or a roll at a
     ]);
   const on = [1.2, 9].map((h) => table(way(h < 9 ? `goes on ${h} s` : 'goes on for good', h, o)));
   console.log(`[fan] already sprinting round him: stops or turns in time ${stops.hit}/${stops.n}; rolls ${Object.entries(rolls).map(([k, v]) => `${k} ${v.hit}/${v.n}`).join(', ')}; goes on 1.2 s ${on[0].hit}/${on[0].n}, for good ${on[1].hit}/${on[1].n}`);
-  // (at 8 m by itself, with more tries: an even and an odd try go round him opposite ways)
-  const near8 = [0, 1].map((side) => sum(Array.from({ length: 6 }, (_, i) => shoot(way('', 9, o), 8, 2 * i + side))));
-  console.log(`[fan] already sprinting round him and going on for good, 8 m: ${near8[0].hit + near8[1].hit}/${near8[0].n + near8[1].n}; one way round ${near8[0].hit}/${near8[0].n}, the other ${near8[1].hit}/${near8[1].n}`);
+  // (near to him by themselves, with more tries: an even and an odd try go round him opposite ways)
+  const close = [6, 7, 8].map((d) => ({ d, by: [0, 1].map((side) => sum(Array.from({ length: 10 }, (_, i) => shoot(way('', 9, o), d, 2 * i + side)))) }));
+  console.log(`[fan] already sprinting round him and going on for good, near to him: ${close.map(({ d, by }) => `${d} m ${by[0].hit + by[1].hit}/${by[0].n + by[1].n} (one way round ${by[0].hit}/${by[0].n}, the other ${by[1].hit}/${by[1].n})`).join(', ')}`);
+  const eight = close[2].by;
+  expect((eight[0].hit + eight[1].hit) / (eight[0].n + eight[1].n)).toBeGreaterThanOrEqual(0.9);
   expect(stops.hit).toBe(0);
   expect(add(Object.values(rolls)).hit).toBe(0);
   for (const r of on) expect(r.hit / r.n).toBeGreaterThanOrEqual(0.9);

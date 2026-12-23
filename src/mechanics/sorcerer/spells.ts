@@ -223,6 +223,9 @@ function floorAt(ctx: SimContext, at: Vec3): Vec3 | null {
   return Math.abs(at.y - y) <= 1 ? { x: at.x, y, z: at.z } : null;
 }
 const RING_RAYS = 48;
+/** s: the steps in which a way round him is reckoned (`round`), and how long he glides on after a spell */
+const ROUND = 0.05;
+const GLIDES = 0.25;
 /** s: no middle bolt is longer on its way. */
 const LONGEST = 1.9;
 /** rad: a course within this of the way to him is one that leads to him. */
@@ -255,6 +258,28 @@ export class Fire {
   }
 
   // ---- the fan
+  /** Where a player who SPRINTS ROUND HIM with his eyes on him will be `t` s from now: his course keeps its angle to the line between them, and
+   *  so turns by where the sorcerer is, who glides on from `from` to `hangs` as the spell leaves him. Null: he does no such thing. (Reckoned by
+   *  the turn he had as it left, like a runner's, the middle bolt passed 0.9 m from him at 8 m: 5 of 12) */
+  private round(at: Vec3, going: Vec3, turn: number, from: Vec3, hangs: Vec3, t: number): Vec3 | null {
+    const v = Math.hypot(going.x, going.z);
+    const l = Math.hypot(from.x - at.x, from.z - at.z);
+    const off = Math.atan2(going.x, going.z) - Math.atan2(from.x - at.x, from.z - at.z);
+    const across = v * Math.sin(off);
+    const rate = across / Math.max(l, 1); // (rad/s his course turns if he does)
+    if (Math.abs(across) < MOVE.runSpeed + 1 || Math.abs(turn + rate) > Math.abs(rate) / 2) return null;
+    const p = { x: at.x, y: at.y, z: at.z };
+    for (let s = 0; s < t; s += ROUND) {
+      const k = Math.min(1, s / GLIDES);
+      const e = k * (2 - k);
+      const h = Math.atan2(from.x + (hangs.x - from.x) * e - p.x, from.z + (hangs.z - from.z) * e - p.z) + off;
+      const step = v * Math.min(ROUND, t - s);
+      p.x += Math.sin(h) * step;
+      p.z += Math.cos(h) * step;
+    }
+    return p;
+  }
+
   /** Where a player seen going `going`, his course turning by `turn` rad/s, will be in `t` s: running straight on is a
    *  line, circling the caster with the camera on him an arc. Fixed as the bolts leave: nothing homes. */
   private ahead(at: Vec3, going: Vec3, turn: number, t: number): Vec3 {
@@ -283,7 +308,7 @@ export class Fire {
     // who runs straight away: from 8 to 10 m the bolt came down behind him, 0 of 18)
     for (let i = 0, was = -1; i < 40 && shot.reachable && shot.flight <= LONGEST && Math.abs(shot.flight - was) > 0.005; i++) {
       was = shot.flight;
-      shot = solveShot(from, this.ahead(aim, going, turn, was), BOLT);
+      shot = solveShot(from, this.round(aim, going, turn, from, hangs, was) ?? this.ahead(aim, going, turn, was), BOLT);
     }
     this.flight = shot.flight;
     let flat = Math.hypot(shot.dir.x, shot.dir.z);
@@ -303,7 +328,7 @@ export class Fire {
       // now points anywhere)
       const heads = gone > 2 && (Math.hypot(from.x - aim.x, from.z - aim.z) < UNDER || going.x * still.x + going.z * still.z > Math.cos(HEADS) * gone * l0);
       const way = Math.min(gone * t, l0);
-      const at = heads ? { x: aim.x + (still.x / l0) * way, y: aim.y, z: aim.z + (still.z / l0) * way } : this.ahead(aim, going, turn, t);
+      const at = heads ? { x: aim.x + (still.x / l0) * way, y: aim.y, z: aim.z + (still.z / l0) * way } : (this.round(aim, going, turn, from, hangs, t) ?? this.ahead(aim, going, turn, t));
       this.flight = t;
       to = { x: at.x - from.x, y: 0, z: at.z - from.z };
       // (who runs at him is under him by then, where he has come to rest, and not past him)
