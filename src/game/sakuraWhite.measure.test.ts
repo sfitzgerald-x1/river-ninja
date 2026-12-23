@@ -10,7 +10,7 @@
 //             never against the white (0.8 s of warning), seldom against a bandit (0.55 s). The misses tell the grades apart.
 //             Rolling 0.12 s later instead would be too late for nearly every cut.
 // Neither throws, for decentBot does not. ARROWS: `sakuraTowerThree` is not in this tree, so both grades roll 0.25 s after she lets go and miss one in five.
-// MEASURE=1 (RUNS=20) npx vitest run <this file>
+// MEASURE=1 (RUNS=20, LEVEL=1) npx vitest run <this file>
 import * as T from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Action, Actor, InputState, Level } from '../core/contract';
@@ -97,7 +97,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on];
     try {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = SAKURA_HIDDEN_ON.on = true;
-      level = buildJourney(1);
+      level = buildJourney(Number(env.LEVEL ?? 1));
     } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on] = was; }
     physics = new PhysicsWorld(level);
     area = level.spawns.enemies.find((e) => e.id === WHITE)!.ambush!.pursueArea!;
@@ -275,7 +275,10 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     const inward = follow([...way.slice(from), [H.white.at[0] + side, H.white.at[1]], [H.find.at[0], H.find.at[1]]], p);
     while (sim.time < wait) s.step(null);
     for (const end = sim.time + ROW.grab; sim.time < end && p.alive() && !s.taken;) { const to = inward.next(); s.step(to, whole && s.woke === null && inward.k < bend - from ? 'sneak' : 'run'); }
-    const fled = sim.time, before = s.begun, struck = s.strikes.length, byHim0 = s.byHim, line = follow(out, p), reached: Partial<Record<Place, number>> = {};
+    // (no two runs the same: he stands a moment, or not, and keeps to a line of his own beside the drawn one, up to 0.6 m off it. Else 20 runs of a man who never rolls are one run 20 times)
+    const pause = rng.range(0, 0.5), dx = rng.range(-0.4, 0.4), dz = rng.range(-0.4, 0.4), own = out.map(([x, z]): P2 => [x + dx + rng.range(-0.2, 0.2), z + dz + rng.range(-0.2, 0.2)]);
+    for (const end = sim.time + pause; sim.time < end && p.alive();) s.step(null);
+    const fled = sim.time, before = s.begun, struck = s.strikes.length, byHim0 = s.byHim, line = follow(own, p), reached: Partial<Record<Place, number>> = {};
     let there: number | null = null, met: number | null = null, toFire = 0, toOpening = 0, cuts = 0, hurried = 0;
     while (sim.time - fled < ROW.flight && p.alive()) {
       const to = line.next();
