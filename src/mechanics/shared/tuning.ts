@@ -493,7 +493,7 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 
 /** 'archer': bow from range, keeps its distance, weak up close. Exists to punish running straight in. */
 export const ARCHER = {
-  hp: 20, // two swipes (10 + 10), or three shurikens: reach it and it is yours
+  hp: 28, // one star and two cuts (8 + 10 + 10), or the three-cut combo (34); three stars (24) do not kill it (was 20; docs/mechanics/star-guard.md)
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
   visionRangeAlert: 44, // once ALERT (was 34 for a bow of 30): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
   visionDownDeg: 70, // perches look down
@@ -1181,8 +1181,9 @@ export const STROKES = {
 } as const;
 
 /**
- * LAUNCHED light enemies (blade, archer, phantom outside its leap, bandit): thrown up by a `launch` hit while
- * grounded. In the air they cannot act and release tokens / reservations (as for a knockdown); every further hit
+ * LAUNCHED light enemies (blade, archer, phantom outside its leap): thrown up by a `launch` hit while grounded. A bandit,
+ * the bandit lieutenant and a heavy take a `launch` hit as an ordinary heavy hit. In the air the launched cannot act and
+ * release tokens / reservations (as for a knockdown); every further hit
  * juggles them a little less; they land into `getUp`. Launch and knockdown share one immunity clock
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */
