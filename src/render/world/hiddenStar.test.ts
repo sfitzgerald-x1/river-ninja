@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
-import type { Decor, Find, GameEvents, Solid } from '../../core/contract';
+import type { Decor, Find, GameEvents, LevelPath, Solid } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { box3, v3 } from '../../core/math';
 import { Forms } from './forms';
@@ -16,9 +16,9 @@ const solids:Solid[]=[
 const beam:Decor={id:3,leg:3,kind:'routeMarker',tag:'find-beam',pos:finds[2].pos,yaw:.559,scale:1,seed:3};
 
 // A pre-existing wall and several finds in one batch stress index offsets.
-function build(live:Find[],pieces=solids,decor=[beam]) {
+function build(live:Find[],pieces=solids,decor=[beam],paths?:LevelPath[]) {
   const events=new EventBus<GameEvents>(), root=new T.Group(), f=new Forms();
-  const art=new FindStones({solids:pieces,decor,finds:live},events);
+  const art=new FindStones({solids:pieces,decor,finds:live,paths},events);
   f.litter(new T.BoxGeometry());
   art.queue((_,draw)=>draw(f),root);
   const g=f.geometry(); art.bind(g);
@@ -79,6 +79,38 @@ describe('hidden blades',()=>{
         if(tip.visible) expect(tip.scale.x).toBeCloseTo((.104+.006*d)*2,6);
       }
     }
+    art.dispose();
+  });
+
+  it('echoes 702 at the trail mouth until pickup, even with the real tip out of range',()=>{
+    const trail:LevelPath={id:'left-find',width:2,surface:'earth',points:[v3(5,12,59),v3(16,13,63),v3(46,14,74)]};
+    const summer={...finds[1],pos:v3(46,14.75,74)};
+    const {events,art,root,index}=build([summer],[],[],[trail]);
+    const [tip,hint]=root.children as T.Mesh[], camera=new T.PerspectiveCamera();
+    const peak=5.7-(702*.37)%5.7+.16;
+    expect(root.children).toHaveLength(2);
+    expect(index).toEqual(build([summer],[],[]).index);
+    expect(hint.geometry).toBe(tip.geometry);
+    expect((hint.material as T.Material).opacity).toBeLessThan(1);
+    const {x,y,z}=hint.position;
+    expect(Math.hypot(x-5,z-59)).toBeCloseTo(3.7,5);
+    expect(y).toBeCloseTo(13.1+3.7/Math.hypot(11,4),5);
+    camera.position.set(-6,14,55); camera.lookAt(hint.position);
+    art.update(camera,peak);
+    expect([tip.visible,hint.visible]).toEqual([false,true]);
+    expect(hint.quaternion.equals(camera.quaternion)).toBe(true);
+    camera.position.set(15,14,62);
+    for(const dt of [-.17,0,.17,5.7]) {
+      art.update(camera,peak+dt);
+      expect(hint.visible).toBe(dt===0||dt===5.7);
+      expect(tip.visible).toBe(hint.visible);
+    }
+    events.emit('findTaken',summer);
+    art.update(camera,peak);
+    expect([tip.visible,hint.visible,art.any]).toEqual([false,false,false]);
+    expect(build([],[],[],[trail]).root.children).toHaveLength(0);
+    expect(build([finds[0]],[],[],[trail]).root.children).toHaveLength(1);
+    expect(build([summer],[],[],[{...trail,id:'grove'}]).root.children).toHaveLength(1);
     art.dispose();
   });
 
