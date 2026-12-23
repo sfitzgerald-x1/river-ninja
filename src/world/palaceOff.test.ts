@@ -24,6 +24,7 @@ import { buildJourney } from './ascent/journey';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
+import { FIRST_BRIDGE_ON } from './journey/firstBridge';
 import { PALACE_STAGES } from './journey/palace/palace';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
 import { PALACE_GROUND_ON } from './relief';
@@ -38,7 +39,7 @@ const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, POND_CROSSING_ON };
+const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, FIRST_BRIDGE_ON, POND_CROSSING_ON };
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
