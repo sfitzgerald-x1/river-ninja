@@ -24,7 +24,7 @@ describe('the bandits’ wooden lookout',()=>{
   it('draws each kind as finite batched timber with no extra material groups',()=>{
     const steps=camp.filter(s=>s.tag==='camp-watch-steps');
     expect([0,9]).toContain(steps.length);
-    expect(new Set(camp.map(s=>s.tag)).size).toBe(steps.length?8:7);
+    expect(new Set(camp.map(s=>s.tag)).size).toBe(steps.length?10:9);
     let triangles=0;
     for(const {s,m} of pieces) {
       expect(s.group).toBe(901);
@@ -36,6 +36,35 @@ describe('the bandits’ wooden lookout',()=>{
       triangles+=g.index!.count/3;
     }
     expect(triangles).toBeLessThan(12000);
+  });
+
+  it('seats the straight fence tips on continuous rows of runnable timber',()=>{
+    const runs=pieces.filter(p=>p.s.tag==='camp-watch-run');
+    const caps=pieces.filter(p=>p.s.tag==='camp-watch-cap');
+    expect(runs).toHaveLength(8);
+    expect(caps).toHaveLength(runs.length);
+    for(const run of runs) {
+      const {min:a,max:b}=run.s.box;
+      const cap=caps.find(p=>p.s.box.min.x===a.x && p.s.box.min.z===a.z)!;
+      const alongX=b.x-a.x>b.z-a.z;
+      for(const {s,m} of [run,cap]) {
+        const bounds=new T.Box3().setFromObject(m);
+        for(const axis of ['x','z'] as const) {
+          expect(bounds.min[axis]).toBeGreaterThanOrEqual(a[axis]-.15);
+          expect(bounds.max[axis]).toBeLessThanOrEqual(b[axis]+.15);
+        }
+        expect(bounds.min.y).toBeCloseTo(s.box.min.y,4);
+        expect(bounds.max.y).toBeCloseTo(s.box.max.y,4);
+      }
+      // Trace both faces just under the points, including the panel joins.
+      const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(),0,.31);
+      for(const sign of [-1,1]) for(let i=0;i<=40;i++) {
+        ray.ray.direction.set(alongX?0:sign,0,alongX?sign:0);
+        ray.ray.origin.set(a.x+(b.x-a.x)*(alongX?i/40:.5),b.y-.05,a.z+(b.z-a.z)*(alongX?.5:i/40))
+          .addScaledVector(ray.ray.direction,-.31);
+        expect(ray.intersectObject(run.m).length).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('keeps each sharpened tip exactly at its solid and the steps and deck at foot height',()=>{

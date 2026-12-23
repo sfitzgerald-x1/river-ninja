@@ -33,6 +33,24 @@ export function sakuraWatch(s: Solid) {
   const wood=()=>rng.pick(timber);
 
   switch(s.tag) {
+    case 'camp-watch-run':
+    case 'camp-watch-cap': {
+      // Both halves use the footprint alone for spacing: each point seats
+      // on its own shaft, even where the next panel steps down the hill.
+      const alongX=w>d, length=Math.max(w,d), count=Math.round(length/.46);
+      // Interlock the octagons at the turn and where the curve runs in.
+      const pitch=length/count, span=pitch+.22, thick=Math.min(w,d)+.06;
+      for(let i=0;i<count;i++) {
+        const X=alongX?a.x+(i+.5)*pitch:x, Z=alongX?z:a.z+(i+.5)*pitch;
+        const W=alongX?span:thick, D=alongX?thick:span;
+        if(s.tag==='camp-watch-cap') stamp(point,rng.pick(split),X,y,Z,W,h,D);
+        else {
+          stamp(log,wood(),X,y,Z,W,h,D);
+          if(i===1 && s.id%3!==0) stamp(log,straw,X,b.y-.5,Z,W+.032,.09,D+.032);
+        }
+      }
+      break;
+    }
     case 'camp-watch-palisade': {
       // Neighbouring boxes overlap by one post. Faceted trunks meet along
       // a line instead of putting two flat, flickering walls in the overlap.
