@@ -213,6 +213,25 @@ describe('watching it once, then skipping it', () => {
     const jump = scriptedInput([], ['jump']);
     expect(entrance.filterInput(jump)).toBe(jump);
   });
+  it('nameFrom holds the lettering until the landing beat, and jolt shakes only when motion is allowed', () => {
+    const e = new BossEntrance({ nameFrom: 0.5, jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
+    const s = spec({ duration: 1 });
+    const cam = { position: { x: 0, y: 2, z: -5 }, target: { x: 0, y: 1.5, z: 0 } };
+    e.trigger(s);
+    e.step(0.3, emptyInput());
+    expect(e.hudView()).toBeNull();
+    e.step(0.15, emptyInput()); // progress = 0.45, mid-jolt
+    e.applyCamera(cam, null);
+    const joltedY = cam.position.y;
+    const still = new BossEntrance({ reducedMotion: true, jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
+    const camStill = { position: { x: 0, y: 2, z: -5 }, target: { x: 0, y: 1.5, z: 0 } };
+    still.trigger(s);
+    still.step(0.45, emptyInput());
+    still.applyCamera(camStill, null);
+    expect(Math.abs(joltedY - camStill.position.y)).toBeGreaterThan(0.01);
+    e.step(0.3, emptyInput()); // progress = 0.75 -> shown = 0.5
+    expect(e.hudView()?.progress).toBeCloseTo(0.5, 4);
+  });
 });
 
 describe('the camera', () => {

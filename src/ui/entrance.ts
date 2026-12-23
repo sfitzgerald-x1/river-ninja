@@ -59,8 +59,8 @@ export function entrance(c: Ctx, width: number, height: number, view: Entrance, 
   if (!(t > 0 && t < .96)) return;
   const name = view.name.toUpperCase(), script = /^[A-Z ]+$/.test(name);
   const span = Array.from(name).reduce((n,s) => n + advance(s),0);
-  const size = Math.min(height*.098, width*.074, width*(width < height ? .81 : .61)*9/(span+10));
-  const x = width*.056, y = height*.755, length = span*size/9;
+  const size = .78 * Math.min(height*.098, width*.074, width*(width < height ? .81 : .61)*9/(span+10));
+  const x = width*.056, y = height*.80, length = span*size/9;
   const fade = unit(t/.08) * unit((.96-t)/.18), reveal = unit((t-.04)/.36);
   c.save(); c.globalAlpha *= fade; c.textBaseline='alphabetic'; c.textAlign='left';
   c.save(); c.translate(x,y); c.rotate(-.046);

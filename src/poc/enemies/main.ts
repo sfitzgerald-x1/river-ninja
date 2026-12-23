@@ -143,14 +143,18 @@ let gardenStarted = false;
 let gardenDeadT = 0;
 /** Wall-top standers for the garden POC: visible on the 11 m wall before descending 2 at a time onto the floor. */
 const wallStanders = new Map<number, { ninja: NinjaActor; floor: Vec3; descending: boolean; t: number }>();
+const GARDEN_ACT2_FLANKS: readonly [number, number][] = [[-14.2, 16.6], [-12.6, 17.4], [-11.4, 18.2], [-8.6, 18.2], [-7.4, 17.4], [-5.8, 16.6]];
+const ENTRANCE_ACTORS = new Set<number>([GARDEN_K2, ...GARDEN_W2]);
 if (gardenMode) {
   const waveIds = gardenAct >= 2 ? GARDEN_W2 : [...GARDEN_W1, ...GARDEN_W2];
   waveIds.forEach((id, i) => {
-    const x = -12.5 + (i % 6) * 5;
+    const flank = gardenAct >= 2 ? GARDEN_ACT2_FLANKS[i % GARDEN_ACT2_FLANKS.length] : null;
+    const x = flank ? flank[0] : -12.5 + (i % 6) * 5;
+    const floorZ = flank ? flank[1] : 17.5;
     const n = new NinjaActor({ id, kind: 'ninja', pos: { x, y: GARDEN_WALL_H, z: 20.5 }, yaw: Math.PI, groupId: GARDEN_GROUP }, { shuriken: kit.shuriken }, level);
     sim.add(n);
     ninjas.push(n);
-    wallStanders.set(id, { ninja: n, floor: { x, y: 0, z: 17.5 }, descending: false, t: 0 });
+    wallStanders.set(id, { ninja: n, floor: { x, y: 0, z: floorZ }, descending: false, t: 0 });
   });
 }
 
@@ -174,7 +178,17 @@ const inkChars = new InkCharacterRenderer();
 inkChars.init(stage.scene);
 let inkMode = params.get('chars') !== 'grey';
 const vfx = new InkVfx();
-vfx.attach(sim.events);
+// Suppress alert `!` marks on actors who arrive via a battle entrance (Captain: noise in a battle).
+const vfxBus = (gardenMode && gardenAct >= 2
+  ? Object.assign(Object.create(sim.events), {
+      on: <K extends keyof GameEvents>(type: K, fn: (e: GameEvents[K]) => void) =>
+        sim.events.on(type, (e) => {
+          if (type === 'awareness' && (e as GameEvents['awareness']).level === 'alert' && ENTRANCE_ACTORS.has((e as GameEvents['awareness']).enemyId)) return;
+          fn(e);
+        }),
+    })
+  : sim.events) as typeof sim.events;
+vfx.attach(vfxBus);
 vfx.init(stage.scene, stage.camera);
 vfx.setGroundSampler((x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
@@ -374,8 +388,9 @@ function drawOverlay(ctx: CanvasRenderingContext2D, views: CharacterView[]): voi
       }
       continue;
     }
-    // ? / ! mark
-    const mark = d.awareness === 'alert' ? '!' : d.awareness === 'suspicious' ? '?' : d.awareness === 'searching' ? '?!' : '';
+    // ? / ! mark (suppressed for enemies who arrive via a battle entrance)
+    const hideMark = gardenMode && gardenAct >= 2 && ENTRANCE_ACTORS.has(v.id);
+    const mark = hideMark ? '' : d.awareness === 'alert' ? '!' : d.awareness === 'suspicious' ? '?' : d.awareness === 'searching' ? '?!' : '';
     if (mark) {
       ctx.font = 'bold 22px serif';
       ctx.fillStyle = AW_COLOR[d.awareness];
@@ -461,17 +476,18 @@ if (gardenMode) {
 const prevPos = new Map<number, Vec3>();
 
 // ------------------------------------------------------------------ the Berserker's entrance (garden, act 2)
+// Knee-height camera 3.4 m in front of his landing spot, looking up so he fills >50% of the picture with his men flanking behind him.
 const BERSERKER_ENTRANCE: BossEntranceSpec = {
   id: 'garden-berserker',
   keeperId: GARDEN_K2,
   name: 'The Iron Berserker',
   subtitle: 'Keeper of the Garden',
-  camPos: { x: -4.5, y: 1.5, z: 7.5 },
-  lookAt: { x: -10, y: 1.8, z: 14 },
-  duration: 2.6,
+  camPos: { x: -10, y: 0.72, z: 10.6 },
+  lookAt: { x: -10, y: 1.55, z: 14 },
+  duration: 2.8,
 };
-/** Who moves when, in shares of the entrance: the men drop one after another, `each` long; he leaps and lands among them. */
-const CAST = { men: { from: 0.15, to: 0.85, each: 0.45, hop: 1.2 }, keeper: { from: 0.2, to: 0.55, up: 0.8, height: 2.4 } } as const;
+/** Three beats: (1) leap against wall/sky while his men drop left & right, (2) heavy landing at 0.42 with jolt + dust, (3) stillness & name. */
+const CAST = { men: { from: 0.08, to: 0.46, each: 0.24, hop: 1.3 }, keeper: { from: 0.06, to: 0.42, up: 0.62, height: 3.4 } } as const;
 const SEEN_KEY = 'rn:poc-seen-entrances';
 function loadSeen(): string[] {
   try {
@@ -502,18 +518,29 @@ function landStanders(): void {
 /** Nobody whose act or wave has come opens a warning before this sim time. */
 let graceUntil = -Infinity;
 const called = new Set<number>([GARDEN_K2]);
+let keeperLanded = false;
+const menLanded = new Set<number>();
 const gardenEntrance: BossEntrance = new BossEntrance({
   seen: loadSeen(),
   reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
   skipHint: window.matchMedia?.('(pointer: coarse)').matches ? 'Tap: skip' : 'Space: skip',
+  nameFrom: 0.46, // Beat 3: the name sweeps in right after the landing jolt as he rises in stillness
+  jolt: { at: 0.42, duration: 0.10, amount: 0.20 },
   hooks: {
     onStart() {
+      keeperLanded = false;
+      menLanded.clear();
       // (the battle has not begun and is not stepped meanwhile, so there is nothing to hold yet)
       for (const p of sim.projectiles) (p as ProjectileLike & { cut?(): void }).cut?.(); // (so that the kit's list drops them too)
       sim.projectiles = [];
       for (const [id, { ninja }] of wallStanders) wallTop.set(id, { ...ninja.pos });
     },
     onStep(_spec, progress) {
+      if (!keeperLanded && progress >= CAST.keeper.to) {
+        keeperLanded = true;
+        trauma = Math.max(trauma, 0.42);
+        sim.events.emit('land', { id: GARDEN_K2, pos: { x: -10, y: 0.05, z: 14 }, impact: 18 });
+      }
       for (const [id, { ninja, floor }] of wallStanders) {
         const top = wallTop.get(id);
         if (!top) continue;
@@ -524,6 +551,10 @@ const gardenEntrance: BossEntrance = new BossEntrance({
         ninja.pos.x = lerp(top.x, floor.x, out);
         ninja.pos.y = lerp(top.y, floor.y, u * u) + 4 * CAST.men.hop * u * (1 - u);
         ninja.pos.z = lerp(top.z, floor.z, out);
+        if (u >= 1 && !menLanded.has(id)) {
+          menLanded.add(id);
+          sim.events.emit('land', { id, pos: { ...floor, y: 0.05 }, impact: 10 });
+        }
       }
     },
     onSkip: landStanders, // (the Berserker's leap is drawn only, see entranceView: he has never left his post)

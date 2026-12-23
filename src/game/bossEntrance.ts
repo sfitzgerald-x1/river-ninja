@@ -92,6 +92,15 @@ export function clearCamera(
 
 const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2);
 
+export interface EntranceJolt {
+  /** Progress (0..1) at which the landing impact hits. */
+  at: number;
+  /** Length of the jolt in progress units (0..1). */
+  duration: number;
+  /** Peak vertical/lateral camera displacement (m). */
+  amount: number;
+}
+
 export class BossEntrance {
   /** Ids of the entrances already watched or skipped: only these can be skipped. */
   readonly seen: Set<string>;
@@ -99,6 +108,8 @@ export class BossEntrance {
   reducedMotion: boolean;
   private readonly hooks: BossEntranceHooks;
   private readonly skipHint: string;
+  private readonly nameFrom: number;
+  private readonly jolt: EntranceJolt | null;
   private spec: BossEntranceSpec | null = null;
   /** Triggered, not begun yet, in their order. */
   private readonly waiting: BossEntranceSpec[] = [];
@@ -108,11 +119,13 @@ export class BossEntrance {
   /** The player's camera as the entrance found it (null: none taken, or given back). */
   private home: { position: Vec3; target: Vec3 } | null = null;
 
-  constructor(opts: { seen?: Iterable<string>; reducedMotion?: boolean; hooks?: BossEntranceHooks; skipHint?: string } = {}) {
+  constructor(opts: { seen?: Iterable<string>; reducedMotion?: boolean; hooks?: BossEntranceHooks; skipHint?: string; nameFrom?: number; jolt?: EntranceJolt } = {}) {
     this.seen = new Set(opts.seen ?? []);
     this.reducedMotion = opts.reducedMotion ?? false;
     this.hooks = opts.hooks ?? {};
     this.skipHint = opts.skipHint ?? 'Space: skip';
+    this.nameFrom = clamp(opts.nameFrom ?? 0, 0, 0.95);
+    this.jolt = opts.jolt ?? null;
   }
 
   /** One is playing: the caller must not step the sim. */
@@ -214,23 +227,34 @@ export class BossEntrance {
     if (w >= 1) {
       cam.position = shot;
       cam.target = copy3(spec.lookAt);
-      return;
+    } else {
+      const target = lerp3(home.target, spec.lookAt, w);
+      const way = lerp3(home.position, shot, w);
+      // (the player's camera may stand where clearCamera would not have it, e.g. behind a slim trunk: eased in, or it would jump)
+      cam.position = lerp3(way, clearCamera(physics, target, way, { bounds }), Math.min(1, w / SHOT.clearFrom));
+      cam.target = target;
     }
-    const target = lerp3(home.target, spec.lookAt, w);
-    const way = lerp3(home.position, shot, w);
-    // (the player's camera may stand where clearCamera would not have it, e.g. behind a slim trunk: eased in, or it would jump)
-    cam.position = lerp3(way, clearCamera(physics, target, way, { bounds }), Math.min(1, w / SHOT.clearFrom));
-    cam.target = target;
+    if (!this.reducedMotion && this.jolt && p >= this.jolt.at && p < this.jolt.at + this.jolt.duration) {
+      const u = (p - this.jolt.at) / this.jolt.duration;
+      const decay = (1 - u) * (1 - u);
+      const dy = -Math.sin(u * Math.PI * 3) * this.jolt.amount * decay;
+      const dx = Math.sin(u * Math.PI * 5) * this.jolt.amount * 0.35 * decay;
+      cam.position = { x: cam.position.x + dx, y: cam.position.y + dy, z: cam.position.z };
+      cam.target = { x: cam.target.x + dx * 0.5, y: cam.target.y + dy * 0.6, z: cam.target.z };
+    }
   }
 
-  /** For HudView.bossEntrance; null when idle. */
+  /** For HudView.bossEntrance; null when idle or before `nameFrom` (so the name can wait for the landing beat). */
   hudView(skipHint?: string): HudView['bossEntrance'] {
     const spec = this.spec;
     if (!spec) return null;
+    const p = this.progress;
+    if (this.nameFrom > 0 && p < this.nameFrom) return null;
+    const shown = this.nameFrom > 0 ? clamp((p - this.nameFrom) / (1 - this.nameFrom), 0, 1) : p;
     return {
       name: spec.name,
       ...(spec.subtitle ? { subtitle: spec.subtitle } : {}),
-      progress: this.progress,
+      progress: shown,
       skippable: this.skippable,
       ...(this.skippable ? { skipHint: skipHint ?? this.skipHint } : {}),
     };
