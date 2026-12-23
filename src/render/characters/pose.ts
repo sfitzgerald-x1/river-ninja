@@ -1121,9 +1121,29 @@ export class Rig {
         const step = smoothstep(0.41, 0.79, t);
         const target = this.wallAxis.copy(this.bracePoint).applyAxisAngle(up, -this.yaw);
         target.y += (this.braceFloor + 0.015 - target.y) * smoothstep(0, 0.19, t);
-        goal.addScaledVector(target.sub(foot), 1 - step);
+        target.lerp(foot, step);
         // Lift before moving back, set down only after all travel ends.
-        goal.y += 0.09 * Math.sin(Math.PI * clamp((t - 0.36) / 0.47, 0, 1));
+        target.y += 0.09 * Math.sin(Math.PI * clamp((t - 0.36) / 0.47, 0, 1));
+        // A sharp turn can swing the heel beyond knee reach while the
+        // ball is still planted. Pivot the heel about that fixed point
+        // by just the angle needed to bring the ankle back within reach.
+        const shin = ankle.parent!;
+        const shoe = goal.sub(foot).length();
+        const scale = shoe / toe.position.length();
+        const reach = (shin.position.length() + ankle.position.length()) * scale - 0.001;
+        const hip = foot.setFromMatrixPosition(shin.parent!.matrixWorld).sub(target);
+        if (goal.distanceToSquared(hip) > reach * reach) {
+          const span = hip.length();
+          const limit = clamp((span * span + shoe * shoe - reach * reach) / (2 * span * shoe), -1, 1);
+          const turn = this.rot.setFromUnitVectors(goal.normalize(), hip.normalize());
+          // Beyond even full extension, allow toe-off rather than folding the boot.
+          const angle = turn.angleTo(this.rotation.identity());
+          turn.rotateTowards(this.rotation, Math.max(Math.acos(limit), angle - 0.6));
+          goal.applyQuaternion(turn).multiplyScalar(shoe).add(target);
+          this.contacts.solve(ankle, goal, true, undefined, ankle.getWorldQuaternion(this.rotation).premultiply(turn));
+          continue;
+        }
+        goal.add(target);
       } else {
         if (t >= 0.36) continue;
         goal.y += Math.max(0, 0.014 + 0.105 * Math.sin(Math.PI * t / 0.36) - foot.y);
