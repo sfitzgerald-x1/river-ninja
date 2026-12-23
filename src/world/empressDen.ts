@@ -47,11 +47,25 @@ export function shapeEmpressDen(H: Heights, g: Grid): Uint8Array {
     // (a nose: the floor on three sides of it)
     for (const [, , i] of box) if (H[i] > 33 && sides.filter((s) => H[i + s] < 31.5).length >= 3 && cut(i)) H[i] = D.y;
   // (a corner of the cliff one vertex thin, between the new floor and low ground beside it: the validators' blade, `terrainRibs`, 60 degrees on both sides.
-  //  Down to the floor as well; one that was there before stays)
+  //  North of `D.north` the gates' wood plants by its cell's ground: leave the cliff vertex at `D.north` up where that leaves no blade; any other goes down)
   const steep = Math.tan(Math.PI / 3) * cs;
-  const blade = (h: (i: number) => number, i: number) => ([[1, 1], [g.cols, 1], [g.cols + 1, Math.SQRT2], [g.cols - 1, Math.SQRT2]] as const).some(([s, w]) => Math.min(h(i) - h(i - s), h(i) - h(i + s)) > steep * w);
+  const axes = [[1, 1], [g.cols, 1], [g.cols + 1, Math.SQRT2], [g.cols - 1, Math.SQRT2]] as const;
+  const blade = (h: (i: number) => number, i: number) => axes.some(([s, w]) => Math.min(h(i) - h(i - s), h(i) - h(i + s)) > steep * w);
   const first = Float64Array.from({ length: H.length }, (_, i) => was.get(i) ?? H[i]);
-  for (let round = 0; round < 3; round++) for (const [, , i] of box) if (H[i] > 33 && blade((k) => H[k], i) && !blade((k) => first[k], i)) H[i] = D.y;
+  const newBlades = (h: (i: number) => number) => box.filter(([, , i]) => h(i) > 33 && blade(h, i) && !blade((k) => first[k], i));
+  if (newBlades((k) => H[k]).some(([, z]) => z > D.north)) {
+    const up = Float64Array.from(H);
+    for (let round = 0; round < 2; round++)
+      for (const [, , i] of newBlades((k) => up[k]))
+        for (const [s, w] of axes) {
+          if (Math.min(up[i] - up[i - s], up[i] - up[i + s]) <= steep * w) continue;
+          const pick = [i - s, i + s].filter((k) => first[k] > 33 && up[k] < first[k] - 0.5 && g.originZ + Math.floor(k / g.cols) * cs <= D.north && Math.hypot(g.originX + (k % g.cols) * cs - D.x, g.originZ + Math.floor(k / g.cols) * cs - D.z) > 14);
+          pick.sort((p, q) => Math.hypot(g.originX + (q % g.cols) * cs - D.x, g.originZ + Math.floor(q / g.cols) * cs - D.z) - Math.hypot(g.originX + (p % g.cols) * cs - D.x, g.originZ + Math.floor(p / g.cols) * cs - D.z));
+          if (pick.length) up[pick[0]] = first[pick[0]];
+        }
+    if (!newBlades((k) => up[k]).length) for (const [, , i] of box) H[i] = up[i];
+  }
+  for (let round = 0; round < 3; round++) for (const [, , i] of newBlades((k) => H[k])) H[i] = D.y;
   const changed = new Uint8Array(g.cols * g.rows);
   for (const [, , i] of box) if (Math.abs(H[i] - was.get(i)!) > 0.01) changed[i] = 1;
     else H[i] = was.get(i)!;
