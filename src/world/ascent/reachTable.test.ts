@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], ...FORK_PINS[seed] });
+        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], ...FORK_PINS[seed] });
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
         }
       }
     } finally {
@@ -173,9 +173,12 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // three gates and some trees away and adds one gate: 18 / 15 / 13 places come and 15 / 13 / 11 go, each where one of those stood or stands, none inside
 // her fort: gatesFork.test.ts holds that on seed 1)
 const WOOD_PINS: Record<number, string> = { 1: '2803d2aa2ba9ea9c:14897', 2: '7f23749530f24bab:14953', 3: 'c22a814755ffc9cd:14952' };
-/** THE FORK round the journey's fort 3, standing and crouched: on seed 1 one place, (63.5, 429.5), lies 0.35 m aside of where it was, at the same height;
- *  seeds 2 and 3 are the tables' own */
-const FORK_PINS: Record<number, Record<number, string>> = { 1: { 3: '07cdf73423beb71e:9428' } };
+/** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
+ *  river bed before the Hollow Ronin's seal. The same standing and crouched.
+ *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
+ *  x 21.5 … 33.5, z 430 … 435.5, the same as on main. The 71 are bare ground where the walls and their dip were, the highest at
+ *  y 51.76; the nearest lies 53 m before his gatehouse and over 100 m from his seal, so nothing was added near the fort. */
+const RONIN_PINS: Record<number, string> = { 1: '92d2480b4668da29:9414', 2: 'c8e6c15dfe868f73:9409', 3: '17b8d7ec4be5a166:9438' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)

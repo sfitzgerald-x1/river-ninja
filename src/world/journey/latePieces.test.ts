@@ -1,19 +1,26 @@
 // latePieces.testkit.ts on a planting NORTH of a cut, where the stretch has moved it (Sol's review of 820905364): its shift counts once
 import { expect, it } from 'vitest';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { FOREST_GROUND_ON, NEW_VALLEY } from '../forestGround';
+import { NORTH_LIFT } from '../northLift';
 import { jz } from '../stretch';
 import { PALACE_GROUND_ON } from '../palaceGround';
+import { FOREST_HUNT_ON } from './forestHunt';
 import { PALACE_STAGES } from './palace/palace';
 import { expectCaught, lateFaults, lateOwn } from './latePieces.testkit';
 
-/** The level without the palace: the one planting north of a cut is the stable yard's, and the palace rebuilds that yard's walls. */
+/** The level without the palace and without the new valley: the one planting north of a cut that can be compared is the fortress's curtain wall. The
+ *  palace rebuilds it, and the valley lifts its ground by 12 m: then nothing there stands as planted, and there would be nothing to check */
 function plain(): ReturnType<typeof buildJourney> {
   const stages = PALACE_STAGES as Record<string, boolean>, keys = Object.keys(stages);
+  const valley = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON] as { on: boolean }[];
   PALACE_GROUND_ON.on = false;
   for (const k of keys) stages[k] = false;
+  for (const v of valley) v.on = false;
   try { return buildJourney(1); } finally {
     PALACE_GROUND_ON.on = true;
     for (const k of keys) stages[k] = true;
+    for (const v of valley) v.on = true;
   }
 }
 
