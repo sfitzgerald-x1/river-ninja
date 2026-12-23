@@ -12,11 +12,10 @@ function wood(tag:string,box:Solid['box']) {
   parts.push({tag,box,group:1320,id:parts.length,material:'wood'});
 }
 wood('bridge',box3(-2.2,-.35,0,2.2,0,14));
-for(let i=1;i<=26;i++) wood('bridge',box3(-2.2,0,i/2,2.2,.35*Math.sin(i*Math.PI/27),(i+1)/2));
 for(const x of [-2.35,2.35]) {
   wood('beam',box3(x-.15,0,.6,x+.15,.9,13.4));
   for(const z of [.45,13.55]) wood('first-bridge-post',box3(x-.15,-.35,z-.15,x+.15,1.5,z+.15));
-  for(let i=1;i<5;i++) wood('first-bridge-rail',box3(x-.15,.9,.6+i*12.8/6,x+.15,1.25,.6+(i+1)*12.8/6));
+  for(let i=1;i<5;i++) wood('first-bridge-rail',box3(x-.15,.9,.6+i*12.8/6,x+.15,.92,.6+(i+1)*12.8/6));
 }
 
 it('replaces only the complete new crossing, not old saves, river piers or adjacent groups',()=>{
@@ -27,7 +26,7 @@ it('replaces only the complete new crossing, not old saves, river piers or adjac
   expect(bridge.parts).toEqual(new Set(saved));
 });
 
-it('keeps both handrails within 15 cm of the Journey solids, including both lips of the south joint',()=>{
+it('bows both handrails 12 cm above the Journey rails and stays within 15 cm along the full boards',()=>{
   const bridge=firstBridge(buildJourney(1).solids)!;
   const pos=bridge.meshes[0].geometry.attributes.position;
   const boards=[...bridge.parts].filter(s=>s.tag==='beam');
@@ -55,7 +54,7 @@ it('keeps both handrails within 15 cm of the Journey solids, including both lips
       }
     }
     expect(span).toBeCloseTo(max.z-min.z,4);
-    expect(peak).toBeCloseTo(Math.max(...solids.map(s=>s.box.max.y)),5);
+    expect(peak).toBeCloseTo(Math.max(...solids.map(s=>s.box.max.y))+.12,5);
     expect(error).toBeLessThanOrEqual(.15);
   }
 },30000);
@@ -65,13 +64,20 @@ it('seats every plank on its collision surface, keeps both rails continuous and 
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
   for(let i=0;i<140;i++) {
     const z=.05+i/10;
-    const top=Math.max(...parts.filter(s=>s.tag==='bridge' && s.box.min.z<=z && s.box.max.z>=z).map(s=>s.box.max.y));
     ray.ray.origin.set(0,3,z);
-    expect(ray.intersectObject(wood)[0]?.point.y).toBeCloseTo(top,5);
+    expect(ray.intersectObject(wood)[0]?.point.y).toBeCloseTo(parts[0].box.max.y,5);
     if(z>.45 && z<13.55) for(const x of [-2.35,2.35]) {
       ray.ray.origin.set(x,3,z);
-      expect(ray.intersectObject(wood)[0]?.point.y).toBeGreaterThanOrEqual(.899);
+      expect(ray.intersectObject(wood)[0]?.point.y).toBeGreaterThanOrEqual(.78);
     }
+  }
+  // Outside the uprights the side timbers should arch, not the walking surface.
+  for(const x of [-2.51,2.51]) {
+    const at=(z:number)=>{
+      ray.ray.origin.set(x,3,z);
+      return ray.intersectObject(wood)[0].point.y;
+    };
+    expect(at(7)-Math.max(at(.8),at(13.2))).toBeGreaterThan(.2);
   }
   for(const x of [-2.35,2.35]) for(const z of [.45,13.55]) {
     ray.ray.origin.set(x+.20,3,z);

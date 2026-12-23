@@ -76,20 +76,17 @@ export function firstBridge(solids:readonly Solid[]) {
   const posts=tagged('first-bridge-post'), rails=tagged('first-bridge-rail');
   if(posts.length!==4 || !rails.length) return;
   const boards=tagged('beam'), spans=tagged('bridge');
-  const base=spans.find(s=>s.box.max.z-s.box.min.z>1);
-  const steps=spans.filter(s=>s!==base);
-  if(!base || !steps.length || boards.length!==2) return;
-  const {min:a,max:b}=base.box;
+  if(spans.length!==1 || boards.length!==2) return;
+  const {min:a,max:b}=spans[0].box;
   const timber=new Faces(), paper=new Faces(), lights:Point[]=[];
   const rng=new Rng(1320);
-  // Carry each walking surface to its exact edge, including the two flat
-  // landings. The seam and peg are inlaid, not offset faces over the wood.
-  const deck=[{lo:a.z,hi:steps[0].box.min.z,y:b.y},
-    ...steps.map(({box})=>({lo:box.min.z,hi:box.max.z,y:box.max.y})),
-    {lo:steps[steps.length-1].box.max.z,hi:b.z,y:b.y}];
-  for(const [i,{lo,hi,y}] of deck.entries()) {
-    for(const z of [lo,(lo+hi)/2]) {
-      const color=rng.pick(planks), end=z+(hi-lo)/2;
+  // Keep the two broad planks at either end and the narrow ones between.
+  // Seams and pegs are inlaid in the walking plane, never above the boots.
+  const y=b.y;
+  for(const [lo,hi,width] of [[a.z,a.z+1,.5],[a.z+1,b.z-1,.25],[b.z-1,b.z,.5]]) {
+    const count=Math.round((hi-lo)/width);
+    for(let i=0;i<count;i++) {
+      const z=lo+i*width, color=rng.pick(planks), end=z+width;
       const strip=(l:number,r:number,s:number,e:number,c:string,k=1)=>
         timber.quad([l,y,s],[l,y,e],[r,y,e],[r,y,s],c,k);
       strip(a.x,b.x,z,z+.012,ink);
@@ -104,10 +101,9 @@ export function firstBridge(solids:readonly Solid[]) {
         strip(edge,at(.39),z+.14,end,color,.84*wash);
       }
     }
-    for(const x of [a.x,b.x]) timber.quad([x,y,lo],[x,y,hi],[x,a.y,hi],[x,a.y,lo],cedar);
-    const prev=i?deck[i-1].y:a.y;
-    if(prev!==y) timber.quad([a.x,prev,lo],[a.x,y,lo],[b.x,y,lo],[b.x,prev,lo],ink);
   }
+  for(const x of [a.x,b.x]) timber.quad([x,y,a.z],[x,y,b.z],[x,a.y,b.z],[x,a.y,a.z],cedar);
+  timber.quad([a.x,a.y,a.z],[a.x,y,a.z],[b.x,y,a.z],[b.x,a.y,a.z],ink);
   timber.quad([a.x,b.y,b.z],[a.x,a.y,b.z],[b.x,a.y,b.z],[b.x,b.y,b.z],ink);
   timber.quad([a.x,a.y,a.z],[b.x,a.y,a.z],[b.x,a.y,b.z],[a.x,a.y,b.z],ink);
 
@@ -116,34 +112,17 @@ export function firstBridge(solids:readonly Solid[]) {
     const ends=posts.filter(sameSide), line=rails.filter(sameSide);
     if(ends.length!==2 || !line.length) return;
     const start=midZ(ends[0]), end=midZ(ends[1]);
-    // Keep the original arch for the posts, ropes and lower stringer.
-    const low=board.box.max.y, rise=Math.max(...line.map(s=>s.box.max.y))-low;
-    const rail=(t:number)=>low+rise*Math.sin(Math.PI*t);
+    // Lower the ends where the board is bare, then crest 12 cm above
+    // the rail solid. Only the deep cedar stringer curves below the deck.
+    const low=board.box.max.y-.12, high=Math.max(...line.map(s=>s.box.max.y))+.12;
+    const arch=(t:number)=>4*t*(1-t);
+    const rail=(t:number)=>low+(high-low)*arch(t);
+    const beam=(t:number)=>b.y+.015+.255*arch(t);
     const zAt=(t:number)=>start+t*(end-start);
     const bays=line.length+2;
-    // Ease up from each bare board, then flatten towards the old crown.
-    // The south step is higher than 30 cm: bury the last few cm of the
-    // join inside the existing upright rather than lifting the bare rail.
-    const crown=zAt(.5);
-    for(const side of [-1,1]) {
-      const outer=side<0?start:end, piece=side<0?line[0]:line[line.length-1];
-      const edge=side<0?piece.box.min.z:piece.box.max.z;
-      const step=piece.box.max.y-low, shoulder=Math.min(.145,step/2);
-      for(const [from,to,y0,y1] of [[outer,edge,low,low+shoulder],
-        [edge,crown,low+step-shoulder,low+rise]]) {
-        const count=Math.ceil(Math.abs(to-from)*6*bays/(end-start));
-        let z=from, y=y0;
-        for(let j=1;j<=count;j++) {
-          const t=j/count, next=from+(to-from)*t;
-          const top=y0+(y1-y0)*(from===outer?t*t:t*(2-t));
-          if(side<0) timber.rail(x,z,next,y,top,.135,.123,'#995631');
-          else timber.rail(x,next,z,top,y,.135,.123,'#995631');
-          z=next; y=top;
-        }
-      }
-    }
-    for(const z of [start,end]) timber.quad([x-.18,low-.82,z],[x+.18,low-.82,z],
-      [x+.18,low-1.14,z],[x-.18,low-1.14,z],ink);
+    const depth=.65;
+    for(const z of [start,end]) timber.quad([x-.18,beam(0),z],[x+.18,beam(0),z],
+      [x+.18,beam(0)-depth,z],[x-.18,beam(0)-depth,z],ink);
     for(let i=0;i<=bays;i++) {
       const t=i/bays, z=zAt(t), y=rail(t);
       const post=i===0?ends[0]:i===bays?ends[1]:undefined;
@@ -151,7 +130,7 @@ export function firstBridge(solids:readonly Solid[]) {
       timber.ring(x,foot,z,top-foot,r,r*.94,cedar);
       timber.ring(x,top-.09,z,.09,r+.01,r,ink,true);
       timber.ring(x,top-.11,z,.03,r+.009,r+.009,brass);
-      timber.ring(x,y-.78,z,.1,r+.012,r+.012,ink);
+      timber.ring(x,beam(t),z,.1,r+.012,r+.012,ink);
       for(const d of [.17,.22,.27,.56,.61]) timber.ring(x,y-d,z,.043,r+.012,r+.009,hemp);
       if(post) {
         timber.ring(x,top-.32,z,.11,r+.007,r+.007,red);
@@ -167,8 +146,8 @@ export function firstBridge(solids:readonly Solid[]) {
       if(i===bays) continue;
       for(let j=0;j<6;j++) {
         const u=(i+j/6)/bays, v=(i+(j+1)/6)/bays;
-        // A continuous edge stringer seats the uprights outside the deck.
-        timber.rail(x,zAt(u),zAt(v),rail(u)-.82,rail(v)-.82,.36,.32,cedar);
+        timber.rail(x,zAt(u),zAt(v),rail(u),rail(v),.135,.123,'#995631');
+        timber.rail(x,zAt(u),zAt(v),beam(u),beam(v),.36,depth,cedar);
         const rope=(p:number)=>rail((i+p)/bays)-.485-.37*p*(1-p);
         timber.rail(x,zAt(u),zAt(v),rope(j/6),rope((j+1)/6),.061,.064,hemp);
       }
