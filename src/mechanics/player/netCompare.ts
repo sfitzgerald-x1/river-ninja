@@ -13,6 +13,17 @@ import { isUnstandableTop } from '../shared/kinematics';
 import { Player } from './player';
 import { Player as PlayerMain } from './playerMain';
 import { inp } from './testkit';
+import { fortGraph } from '../../world/journey/palace/graph';
+import { PhysicsWorld } from '../../core/physics';
+import { chainArc, chainOfLevel } from '../../world/ascent/closure';
+/** The palace owner's list (fullWalk.testkit.ts): every space past the palace's gate 1; and the footprint of every barred gate's court. */
+const PAST = ['KD', 'W1', 'W2', 'K3', 'W3', 'W4', 'K5', 'HALL', 'W5', 'S3', 'TERRACE', 'K6', 'NW', 'K7', 'K8', 'K9', 'BOSS'];
+export function locked(seed: number) {
+  const L = buildJourney(seed), rooms = fortGraph(L).spaces.filter((s) => PAST.includes(s.id)).flatMap((s) => (s.parts ?? [s.box]).map((b) => ({ id: `past gate 1: ${s.id}`, b, hi: 0.5 })));
+  const courts = (L.barredGates ?? []).map((g) => ({ id: `court of barred gate ${g.id}`, b: g.court, hi: 30 }));
+  const at = (p: V, l) => l.filter(({ b, hi }) => p.x > b.min.x + 0.1 && p.x < b.max.x - 0.1 && p.z > b.min.z + 0.1 && p.z < b.max.z - 0.1 && p.y > b.min.y - 0.6 && p.y < b.max.y + hi).map((q) => q.id);
+  return { rooms: rooms.length, courts: courts.length, inside: (p: V) => at(p, [...rooms, ...courts]) };
+}
 type V = { x: number; y: number; z: number };
 const f = (v: V) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ');
 const VERSIONS = { main: (o) => new PlayerMain(o), third: (o) => new Player(o) };
@@ -79,6 +90,47 @@ function water(seed, make): string[] {
   }
   return lines;
 }
+/** THE LEAD'S THREE QUESTIONS, of every landing of both versions. `start`: where he was put before the try (a death would put him there, and it is
+ *  ground he walked from). The seals are open in these tries: a landing past one, from before it, is named. */
+export function judge(seed: number) {
+  const K = locked(seed), L = buildJourney(seed), ph = new PhysicsWorld(L), chain = chainOfLevel(L), arc = (p: V) => chainArc(chain, p.x, p.z).s;
+  const seals = L.forts.filter((f) => f.seal?.length && f.bossSpawnId !== undefined).map((f) => ({ id: f.id, s: arc({ x: (f.seal[0].min.x + f.seal[0].max.x) / 2, y: 0, z: (f.seal[0].min.z + f.seal[0].max.z) / 2 }), box: f.seal[0] }));
+  const far = (p: V, q: V) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+  return { K, L, seals, ask(q: { from: V; to: V; start: V }) {
+    const was = K.inside(q.from), shut = K.inside(q.to).filter((i) => !was.includes(i));
+    const s0 = arc(q.from), s1 = arc(q.to);
+    for (const e of seals) if (s0 < e.s && s1 > e.s) shut.push(`past the seal of fort ${e.id}`);
+    const d = far(q.from, q.to), death = far(q.from, q.start), cost = d > 20 && d > death + 0.1 ? [`${d.toFixed(1)} m, a death ${death.toFixed(1)} m`] : [];
+    const stand: string[] = [], g = ph.groundHeight(q.to.x, q.to.z, q.to.y + 0.15);
+    // (solids only: on a slope the ground under a corner of the box is higher than his feet)
+    const inn = ph.querySolids({ min: { x: q.to.x - 0.33, y: q.to.y + 0.02, z: q.to.z - 0.33 }, max: { x: q.to.x + 0.33, y: q.to.y + 1.68, z: q.to.z + 0.33 } });
+    if (inn.length) stand.push(`in a solid (${inn.map((o) => `#${o.id} ${o.tag ?? '-'}`).join(', ')})`);
+    if (!(q.to.y - g.y < 0.2)) stand.push(`${(q.to.y - g.y).toFixed(2)} m over the ground`);
+    if (g.solid && isUnstandableTop(g.solid)) stand.push('on a top nobody stands on');
+    const walked = Math.hypot(q.to.x - q.start.x, q.to.z - q.start.z) < 8 && q.to.y < q.start.y + 1;
+    if (q.to.y > q.from.y + 1 && !walked) stand.push(`${(q.to.y - q.from.y).toFixed(2)} m higher`);
+    return { shut, cost, stand };
+  } };
+}
+function keys(J: ReturnType<typeof judge>, a: string[], b: string[], pick: (l: string) => { from: V; to: V; start: V } | null, say: (s: string) => void): void {
+  const deck = J.K.inside({ x: 61.1, y: 70.5, z: 789 });
+  say(`KEYS ${J.K.rooms} rooms past gate 1, ${J.K.courts} courts, ${J.seals.length} seals; control, the wall walk behind gate 1: ${deck.join(', ') || 'NOT FOUND'}`);
+  const bad = { shut: { main: [], net: [] }, cost: { main: [], net: [] }, stand: { main: [], net: [] } } as Record<string, Record<string, string[]>>, n = { main: 0, net: 0 };
+  for (const [name, l] of [['main', a], ['net', b]] as const) for (const x of l) {
+    const q = pick(x); if (!q) continue;
+    n[name]++;
+    const r = J.ask(q);
+    for (const k of ['shut', 'cost', 'stand'] as const) if (r[k].length) bad[k][name].push(`${x} -> ${r[k].join(', ')}`);
+  }
+  for (const [k, what] of [['shut', '1 behind something shut'], ['cost', '2 farther than a death and over 20 m'], ['stand', '3 not standing free, or over 1 m higher on ground he did not walk']]) {
+    say(`KEYS question ${what}: main ${bad[k].main.length} of ${n.main}, net ${bad[k].net.length} of ${n.net}`);
+    const main = new Set(bad[k].main);
+    for (const x of bad[k].net.filter((y) => !main.has(y)).slice(0, 60)) say(`KEYS ${k} ONLY NET ${x}`);
+    for (const x of bad[k].main.slice(0, 25)) say(`KEYS ${k} main ${x}`);
+  }
+  expect(deck.length, 'the control: the wall walk is known as locked').toBeGreaterThan(0);
+  expect(J.seals.length, 'seals').toBeGreaterThan(2);
+}
 export function compareNet(seed: number): void {
   const a = net(seed, VERSIONS.main), b = net(seed, VERSIONS.third), say = (s) => console.log(`CMP seed ${seed} ${s}`);
   const sum = (l) => l.find((x) => x.startsWith('SUM')), rets = (l) => { const m = new Map(); for (const x of l) if (x.startsWith('RET ')) { const [k, ...v] = x.slice(4).split(' | '); m.set(k, [...(m.get(k) ?? []), v.join(' | ')]); } return m; };
@@ -87,12 +139,36 @@ export function compareNet(seed: number): void {
   say(`NET main: ${sum(a)}`); say(`NET third net: ${sum(b)}`); say(`NET tops ${ta.size}, with another path ${parted.length}; tries with a return: main ${ra.size}, third net ${rb.size}, different ${dif.length} (only main ${dif.filter((k) => !rb.has(k)).length}, only clock ${dif.filter((k) => !ra.has(k)).length})`);
   for (const k of dif.slice(0, 150)) say(`NET DIFFERENT ${k} || main ${(ra.get(k) ?? ['none']).join(' ; ')} || third net ${(rb.get(k) ?? ['none']).join(' ; ')}`);
   for (const k of parted.slice(0, 60)) say(`NET PATH ${k}`);
+  const vec = (q: string) => { const [x, y, z] = q.trim().split(' ').map(Number); return { x, y, z }; };
+  const J = judge(seed);
+  keys(J, a, b, (l) => { if (!l.startsWith('RET ')) return null; const f5 = l.split(' | '); return { from: vec(f5[4]), to: vec(f5[5]), start: J.L.spawns.player }; }, (q) => say(`NET ${q}`));
   expect(ta.size, 'tops').toBeGreaterThan(100); expect(tb.size).toBe(ta.size); expect(ra.size, 'main does return him somewhere').toBeGreaterThan(0);
 }
 export function compareWater(seed: number): void {
   const a = water(seed, VERSIONS.main), b = water(seed, VERSIONS.third), say = (s) => console.log(`CMP seed ${seed} ${s}`);
   const by = (l) => new Map(l.filter((x) => x.includes(' try ')).map((x) => [x.split(' from ')[0], x])), ma = by(a), mb = by(b), dif = [...new Set([...ma.keys(), ...mb.keys()])].filter((k) => ma.get(k) !== mb.get(k));
   say(`WATER main: ${a.at(-1)}`); say(`WATER third net: ${b.at(-1)}`); say(`WATER returns main ${ma.size}, third net ${mb.size}, different ${dif.length}`);
+  const vec = (q: string) => { const [x, y, z] = q.trim().split(' ').map(Number); return { x, y, z }; };
+  keys(judge(seed), a, b, (l) => { if (!l.includes(' fell ')) return null; const [p0, p1] = l.split(' fell '), [from, to] = p1.split(' | '); return { from: vec(from), to: vec(to), start: vec(p0.split(' from ')[1]) }; }, (q) => say(`WATER ${q}`));
   for (const k of dif.slice(0, 100)) say(`WATER DIFFERENT || main ${ma.get(k) ?? 'none'} || third net ${mb.get(k) ?? 'none'}`);
   expect(ma.size, 'returns on main').toBeGreaterThan(50);
+}
+/** MAIN BY ITSELF (the captain and the Lead, 11:02): every return from water and pits by main's player: does it land behind something shut? */
+export function mainWater(seed: number): void {
+  const l = water(seed, VERSIONS.main), J = judge(seed), say = (s: string) => console.log(`MAINWATER seed ${seed} ${s}`);
+  const vec = (q: string) => { const [x, y, z] = q.trim().split(' ').map(Number); return { x, y, z }; };
+  const n: Record<string, number> = { all: 0, shut: 0, cost: 0, stand: 0 }, by: Record<string, number> = {};
+  for (const x of l) {
+    if (!x.includes(' fell ')) continue;
+    const [p0, p1] = x.split(' fell '), [from, to] = p1.split(' | '), start = vec(p0.split(' from ')[1]), r = J.ask({ from: vec(from), to: vec(to), start });
+    n.all++;
+    const zone = p0.split(' try ')[0].replace(`seed ${seed} `, '');
+    by[zone] = (by[zone] ?? 0) + 1;
+    // (behind something shut that he was not behind where he BEGAN either: he stood there with the gates as they are)
+    const had = new Set(J.K.inside(start));
+    for (const k of ['shut', 'cost', 'stand'] as const) if (r[k].length) { n[k]++; say(`${k}: ${x} -> ${r[k].join(', ')}${k === 'shut' ? ` | not there at the start either: ${r[k].filter((i) => !had.has(i)).join(', ') || 'he began there'}` : ''}`); }
+  }
+  say(`${l.at(-1)} | ${n.all} landings asked: ${n.shut} behind something shut, ${n.cost} farther than a death and over 20 m, ${n.stand} not standing free or over 1 m higher | by water: ${JSON.stringify(by)}`);
+  expect(J.K.inside({ x: 61.1, y: 70.5, z: 789 }).length, 'control: the wall walk behind gate 1 is known').toBeGreaterThan(0);
+  expect(n.all).toBeGreaterThan(50);
 }
