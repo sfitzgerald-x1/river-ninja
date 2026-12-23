@@ -14,8 +14,9 @@
 //             ARCHER.release s; cooldown cooldownMin–cooldownMax × classVariance.
 //   RETREAT   a perceived player within retreatWithin → break off at chaseSpeed toward the best reachable point away
 //             from him (no shots while fleeing) — unless PERCHED (≥ perchHeight above his feet), which it holds until
-//             he stands on its surface within perchBreak. CORNERED (no ≥ 1 m retreat, player within jabRange): a
-//             telegraphed dagger jab (melee token + squad slash spacing).
+//             he stands on its surface within perchBreak. CORNERED (no ≥ 1 m retreat): a player within jabRange gets a
+//             telegraphed dagger jab (melee token + squad slash spacing), one beyond it the ordinary DRAW.
+//   GUARD BOX (EnemySpawn.guardBox) no walk she chooses takes her out of it; a push or a blow may (moveTo, walkLen).
 //
 // It acts ONLY on perceived positions (sight, hearing, the squad's shared sightings); it shoots only while it sees.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
@@ -351,6 +352,14 @@ const TRUNK_FOOT = [0, 0, -R, -R, R, -R, -R, R, R, R];
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const deg = (d: number) => (d * Math.PI) / 180;
 
+/** GUARD BOX: how far (x, z) lies outside the box (0: inside, its edges included; Y is ignored). */
+const boxDist = (b: Box3, x: number, z: number): number => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
+/** GUARD BOX: does a step from (x0, z0) to (x, z) end inside it, or, begun outside, nearer to it? */
+const leadsIn = (b: Box3, x0: number, z0: number, x: number, z: number): boolean => {
+  const d = boxDist(b, x, z);
+  return d === 0 || d < boxDist(b, x0, z0);
+};
+
 /** Close lane 5: a scan group — its member points (frozen for a dwell; its clamp interval is recomputed every frame). */
 interface ScanGroup {
   pts: Vec3[];
@@ -484,6 +493,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private readonly topHome: Vec3;
   private readonly postYaw: number;
   private readonly route: Vec3[] | null;
+  /** EnemySpawn.guardBox: her own walks keep her centre inside it (null: none). */
+  private readonly guardBox: Box3 | null;
   private routeIdx = 0;
   private routePause = 0;
   private readonly rests: boolean;
@@ -614,6 +625,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private perched = false;
   /** Measurement hook (tests only): replaces the lead rule — (perceived chest, perceived velocity, flight s) → aim point. */
   leadOverride: ((chest: Vec3, vel: Vec3, flight: number) => Vec3) | null = null;
+  /** Tests only: false = cornered with him beyond her jab she does nothing (as before the rule). */
+  corneredShoots = true;
   /** Shots loosed (tests). */
   shotsFired = 0;
   /** Draws aborted, by reason (tests / debug). */
@@ -668,6 +681,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
+    this.guardBox = spawn.guardBox ?? null;
     const route = spawn.patrol?.map((p) => ({ ...p })) ?? [];
     if (route.length === 1) {
       this.post = route[0]; // an explicit anchor wins
@@ -1553,8 +1567,25 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         return 'blocked';
       }
     }
+    // GUARD BOX (from outside, the whole way to a goal inside leads back in: she may go round a wall on it)
+    const box = this.guardBox;
+    if (box !== null && (this.wish.x || this.wish.z) && (boxDist(box, this.pos.x, this.pos.z) === 0 || boxDist(box, goal.x, goal.z) > 0)) {
+      const out = !this.boxAllows(this.wish);
+      // (turning along the edge brakes her too late: then she stops first, and goes on)
+      if (out || ((this.vel.x || this.vel.z) && !this.boxAllows(this.vel))) {
+        this.steer.clearOutputs();
+        this.wish = { x: 0, z: 0 };
+        return out ? 'blocked' : r;
+      }
+    }
     if (face && this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
+  }
+
+  /** GUARD BOX: going at `v`, does she come to rest inside it, or at least nearer to it than she is? (Her braking distance, and a step.) */
+  private boxAllows(v: { x: number; z: number }): boolean {
+    const k = Math.hypot(v.x, v.z) / (2 * NINJA.accel * (this.grounded && !this.steer.jump ? 1 : 0.5)) + FIXED_DT;
+    return leadsIn(this.guardBox!, this.pos.x, this.pos.z, this.pos.x + v.x * k, this.pos.z + v.z * k);
   }
 
   private behaveUnaware(ctx: SimContext): void {
@@ -1718,6 +1749,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const s = i === n ? maxLen : i * st;
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
+      if (this.guardBox !== null && !leadsIn(this.guardBox, from.x + dir.x * ok, from.z + dir.z * ok, x, z)) break;
       const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
       // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
       // its height (a 1.8 m trunk column is under the jump clearance and would otherwise count as a hop onto it)
@@ -1888,7 +1920,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (!this.retreatTo) {
         this.role = 'cornered';
         this.wantYaw = yawToward(this.pos, P);
-        if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) this.tryJab(ctx);
+        if (d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) {
+          if (this.seen) this.tryJab(ctx);
+        } else if (this.corneredShoots) this.drawOrBid(ctx, P);
         return;
       }
       this.role = 'retreat';
@@ -1939,6 +1973,39 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return;
     }
     // SHOOT when it can
+    if (this.drawOrBid(ctx, P)) return;
+
+    // POSITION
+    // a null goal (no firing point anywhere) is a CACHED result until the timer runs out — never a search every step
+    if (this.nextPlan <= 0) {
+      this.goal = this.planBand(ctx, P);
+      this.nextPlan = ARCHER_AI.replan;
+      // nothing with a line nearby: one wider ring (rare; replanned at most every farReplan s)
+      if (!this.goal && this.farPlanAt <= ctx.time) {
+        this.farPlanAt = ctx.time + ARCHER_AI.farReplan;
+        this.goal = this.planBand(ctx, P, ARCHER_AI.farRadii);
+      }
+      if (!this.goal) {
+        // no point with a line anywhere near: close in toward the perceived position, never inside preferMin
+        if (d > ARCHER.preferMin + 2) {
+          const dir = { x: (P.x - this.pos.x) / d, y: 0, z: (P.z - this.pos.z) / d };
+          const len = this.walkLen(ctx.physics, this.pos, dir, Math.min(5, d - ARCHER.preferMin));
+          this.goal = len > 0.5 ? { x: this.pos.x + dir.x * len, y: this.pos.y, z: this.pos.z + dir.z * len } : null;
+        }
+      }
+    }
+    this.role = this.perched ? 'perch' : 'hold';
+    if (this.goal && distXZ(this.pos, this.goal) > ARCHER_AI.arrive) {
+      this.role = this.goal ? 'reposition' : 'seek';
+      const r = this.moveTo(ctx, this.goal, speed, ARCHER_AI.arrive, false);
+      if (r === 'blocked') this.nextPlan = Math.min(this.nextPlan, ARCHER_AI.replan / 2);
+    }
+    // it keeps its face (and its eyes) on the player while it repositions: back-pedal / sidestep
+    this.wantYaw = yawToward(this.pos, P);
+  }
+
+  /** THE ONE WAY TO A DRAW (from her place, and cornered): every condition of it. True: she drew, or put in her fort's bid. */
+  private drawOrBid(ctx: SimContext, P: Vec3): boolean {
     const Pc = this.chestAt(P);
     const facing = yawToward(this.pos, P);
     const bow = this.bowAt(this.pos, facing);
@@ -1973,39 +2040,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
             v.bids.push({ a: this, P: { ...P }, bow: { ...bow } });
             this.role = 'hold';
             this.wantYaw = facing;
-            return;
+            return true;
           }
-        } else if (this.tryDraw(ctx, P, bow)) return;
+        } else if (this.tryDraw(ctx, P, bow)) return true;
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
     }
-
-    // POSITION
-    // a null goal (no firing point anywhere) is a CACHED result until the timer runs out — never a search every step
-    if (this.nextPlan <= 0) {
-      this.goal = this.planBand(ctx, P);
-      this.nextPlan = ARCHER_AI.replan;
-      // nothing with a line nearby: one wider ring (rare; replanned at most every farReplan s)
-      if (!this.goal && this.farPlanAt <= ctx.time) {
-        this.farPlanAt = ctx.time + ARCHER_AI.farReplan;
-        this.goal = this.planBand(ctx, P, ARCHER_AI.farRadii);
-      }
-      if (!this.goal) {
-        // no point with a line anywhere near: close in toward the perceived position, never inside preferMin
-        if (d > ARCHER.preferMin + 2) {
-          const dir = { x: (P.x - this.pos.x) / d, y: 0, z: (P.z - this.pos.z) / d };
-          const len = this.walkLen(ctx.physics, this.pos, dir, Math.min(5, d - ARCHER.preferMin));
-          this.goal = len > 0.5 ? { x: this.pos.x + dir.x * len, y: this.pos.y, z: this.pos.z + dir.z * len } : null;
-        }
-      }
-    }
-    this.role = this.perched ? 'perch' : 'hold';
-    if (this.goal && distXZ(this.pos, this.goal) > ARCHER_AI.arrive) {
-      this.role = this.goal ? 'reposition' : 'seek';
-      const r = this.moveTo(ctx, this.goal, speed, ARCHER_AI.arrive, false);
-      if (r === 'blocked') this.nextPlan = Math.min(this.nextPlan, ARCHER_AI.replan / 2);
-    }
-    // it keeps its face (and its eyes) on the player while it repositions: back-pedal / sidestep
-    this.wantYaw = facing;
+    return false;
   }
 
   /**

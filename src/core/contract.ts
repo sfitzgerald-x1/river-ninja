@@ -441,7 +441,8 @@ export interface EnemySpawn {
    *  inside), by ANY motion: walking, a lunge, a push or a knockback stops at its edge as at a wall, and never inside a
    *  solid. To keep his whole body out of a place, draw the box smaller by his radius. He fights a player inside it, or
    *  within his reach from inside it (his blade may pass the edge), and does not follow him out. `pos` must lie inside
-   *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
+   *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy', and by 'archer' for the ways she
+   *  chooses herself only (a push, a blow or a knockback may carry her out; she walks back). Other classes ignore it.
    *  Absent = today's rules exactly. */
   guardBox?: Box3;
   /** LETS GO of a player who runs away (ordinary bandits and the bandit lieutenant read it; the Mechanics Lead's rule): once he has been more than `post` m
