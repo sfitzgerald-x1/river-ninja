@@ -1,13 +1,15 @@
 // THE GAME's FIRST BRIDGE (./firstBridge.ts): it looks nicer, and nothing about playing changes. Seeds 1-3; 1-12 in the long form.
 //  a. only its own pieces are new; everything else is the level without it, ids and order too, but that the old side boards shed him;
-//  b. the shape: no step over 0.05 m, flush ends, no gap, no two faces in one plane; the railings on the old boards, whose ends stay bare;
-//  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed; and 1428 sprints onto it at every angle, none
-//     stopped by a tread's edge (with the arch's old beginning as a control);
+//  b. the shape: the way over it exactly as high as without it; the railings on the old boards, equally high, the boards' ends bare; the posts;
+//     no two faces in one plane;
+//  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed; 1428 sprints onto it at every angle, none
+//     slowed; and jumps, double jumps and dashes at every place of the way, none stopped dead. The control of the last two: the 24 planks of the
+//     arch it once had, laid back on by `stepped`;
 //  d. along the railings: over them only by a jump, never stopped; nobody rests on a top or is held in a corner (with a control that holds him);
 //  e. dropped into the water beside it, he gets out;
-//  f. the real enemies near it cross as they did;
-//  h. the drawing finds every piece of it, in the built level and in the public page's, read from its file;
-//  g. what the enemies near it see of the way: every line that opens or closes is printed, and none may on the approach.
+//  f. the real enemies near it cross as they did; and the two hidden blades fight a man on its deck as they did;
+//  g. what the enemies near it see of the way: every line that opens or closes is printed, and none may on the approach;
+//  h. the drawing finds every piece of it, in the built level and in the public page's, read from its file.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Actor, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -33,8 +35,8 @@ const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
 const E = 1e-6;
 const DEG = Math.PI / 180;
-/** m: the highest step of the way; half his width */
-const STEP = 0.05, R = 0.35;
+/** m: half his width */
+const R = 0.35;
 const GAITS = ['walk', 'run', 'sprint'] as const;
 type Gait = (typeof GAITS)[number];
 
@@ -46,6 +48,18 @@ const make = (seed: number, on: boolean): Level => {
   } finally {
     FIRST_BRIDGE_ON.on = was;
   }
+};
+/** THE CONTROL of row c: the level with the arch of solid planks the bridge once had. 24 of them with `flat` = 1, as they were, 0.5 m long, in the
+ *  middle of the deck; `flat` is how many are left out at each end, so 0 begins it one plank earlier. Their tops: a sine over those laid, 0.35 m high */
+const stepped = (level: Level, flat: number): Level => {
+  const { min, max } = firstBridgeParts(level).deck.box;
+  const [length, crown, n] = [0.5, 0.35, 26 - 2 * flat];
+  const from = (min.z + max.z - n * length) / 2;
+  const planks = Array.from({ length: n }, (_, i): Solid => {
+    const top = Math.round((max.y + crown * Math.sin((Math.PI * (i + 1)) / (n + 1))) * 1000) / 1000;
+    return { box: box3(min.x, max.y, from + i * length, max.x, top, from + (i + 1) * length), material: 'wood', tag: 'bridge', group: FIRST_BRIDGE.group, id: -2251 - i, leg: 1 };
+  });
+  return { ...level, solids: [...level.solids, ...planks] };
 };
 /** forward with this gait's keys; `t`: for how long the sprint key has been down. (Walk: 0.45, well under the half stick at which he begins to run;
  *  at 0.5 itself the rounding of a turned stick chose his pace) */
@@ -127,12 +141,12 @@ for (const seed of SEEDS)
       const b = deck.box;
       [x0, south, north, hw, top] = [(b.min.x + b.max.x) / 2, b.min.z, b.max.z, (b.max.x - b.min.x) / 2, b.max.y];
       out = Math.max(...boards.map((s) => Math.max(s.box.max.x - x0, x0 - s.box.min.x)));
-      home = { x: x0, y: top + FIRST_BRIDGE.crown + 0.02, z: (south + north) / 2 };
+      home = { x: x0, y: top + 0.02, z: (south + north) / 2 };
     }, T);
 
     it('a. only its own pieces are new; the two old boards shed him; every other record is the same', () => {
       expect(FIRST_BRIDGE_OF.has(off)).toBe(false);
-      expect([B.treads.length, B.rails.length, B.posts.length]).toEqual([24, 8, 4]);
+      expect([B.rails.length, B.posts.length]).toEqual([8, 4]);
       const d = levelDiff(off, on);
       expect(Object.keys(d), inShort(d).join(' | ')).toEqual(['solids']);
       expect(d.solids).toEqual({ added: mine, removed: [], changed: boards.map((s) => [s.id, ['slideTop']]) });
@@ -153,37 +167,24 @@ for (const seed of SEEDS)
       const checks = (l: Level) => { const ph = new PhysicsWorld(l); return [...bridgeProblems(l, ph), ...ascentWaterRunProblems(l, ph), ...slideTopProblems(l)]; };
       const [now, was] = [checks(on), new Set(checks(off))];
       expect(now.filter((q) => !was.has(q))).toEqual([]);
-      expect(bridgeDecks(on).filter((q) => q.group === FIRST_BRIDGE.group).map((q) => q.ids.length)).toEqual([1 + B.treads.length]);
-      console.log(`FIRST BRIDGE a seed ${seed}: ${B.treads.length} treads, ${B.rails.length} railings, ${B.posts.length} posts, ids ${B.ids[0]} … ${B.ids[B.ids.length - 1]}; ${off.solids.length} other solids as before; the checks: ${was.size} old remarks, no new one`);
+      expect(bridgeDecks(on).filter((q) => q.group === FIRST_BRIDGE.group).map((q) => q.ids.length)).toEqual([1]);
+      console.log(`FIRST BRIDGE a seed ${seed}: ${B.rails.length} railings, ${B.posts.length} posts, ids ${B.ids[0]} … ${B.ids[B.ids.length - 1]}; ${off.solids.length} other solids as before; the checks: ${was.size} old remarks, no new one`);
     }, T);
 
-    it('b. the shape: no step over 0.05 m, flush ends, no gap, no shared plane, a railing on each board but at its two ends', () => {
+    it('b. the shape: the way exactly as high as without it, no shared plane, equally high railings on each board but at its two ends', () => {
       const bad: string[] = [];
       const [now, was] = [new PhysicsWorld(on), new PhysicsWorld(off)];
-      let [step, samples] = [0, 0];
+      let samples = 0;
       for (const x of [x0 - hw + 0.5, x0, x0 + hw - 0.5]) {
-        let prev: [number, number] | null = null;
+        let prev = top;
         for (const z of line(south - 2, north + 2, 0.05)) {
-          const y = [now, was].map((ph, i) => ph.groundHeight(x, z, (prev ? prev[i] : top) + 0.5).y) as [number, number];
+          const [y, y0] = [now, was].map((ph) => ph.groundHeight(x, z, prev + 0.5).y);
           samples++;
-          if (prev) {
-            const [d, d0] = [Math.abs(y[0] - prev[0]), Math.abs(y[1] - prev[1])];
-            if (z > south && z < north) step = Math.max(step, d);
-            if (d > STEP + E && d0 <= STEP + E) bad.push(`a step of ${d.toFixed(3)} m at (${x.toFixed(2)}, ${z.toFixed(2)}), ${d0.toFixed(3)} without the arch`);
-          }
-          if (y[0] < y[1] - E) bad.push(`lower than before at (${x.toFixed(2)}, ${z.toFixed(2)})`);
-          prev = y;
+          if (y !== y0) bad.push(`${y} m high at (${x.toFixed(2)}, ${z.toFixed(2)}), ${y0} without it`);
+          prev = y0;
         }
-        for (const z of [south + 0.05, north - 0.05]) if (Math.abs(now.groundHeight(x, z, top + 1).y - was.groundHeight(x, z, top + 1).y) > E) bad.push(`not flush at (${x.toFixed(2)}, ${z.toFixed(2)})`);
       }
       const near = (a: number, b: number) => Math.abs(a - b) < E;
-      B.treads.forEach((t, i) => {
-        if (!near(t.min.x, deck.box.min.x) || !near(t.max.x, deck.box.max.x)) bad.push(`tread ${i} is not as wide as the deck`);
-        if (i && !near(t.min.z, B.treads[i - 1].max.z)) bad.push(`a gap before tread ${i}`);
-        if (t.min.y > top + E) bad.push(`tread ${i} hangs over the deck`);
-      });
-      const crown = Math.max(...B.treads.map((t) => t.max.y)) - top;
-      if (Math.abs(crown - FIRST_BRIDGE.crown) > 0.002) bad.push(`the arch is ${crown.toFixed(3)} m high`);
       boards.forEach((s, side) => {
         const b = s.box;
         const n = B.rails.length / 2, rails = B.rails.slice(side * n, (side + 1) * n);
@@ -191,12 +192,10 @@ for (const seed of SEEDS)
         rails.forEach((r, i) => {
           if (!near(r.min.x, b.min.x) || !near(r.max.x, b.max.x) || !(i ? near(r.min.z, rails[i - 1].max.z) : near3(r.min.z, b.min.z + 4.27))) bad.push(`railing ${side}/${i} does not begin where it should`);
           if (r.min.y > b.max.y + E || r.max.y < b.max.y + FIRST_BRIDGE.railLeast - E) bad.push(`railing ${side}/${i} does not cover the board's top`);
-          const plank = Math.max(top, ...B.treads.filter((t) => t.max.z > r.min.z + E && t.min.z < r.max.z - E).map((t) => t.max.y));
-          if (r.max.y < plank + 0.9 - E) bad.push(`railing ${side}/${i} is only ${(r.max.y - plank).toFixed(3)} m high`);
+          if (r.max.y < top + 0.9 - E) bad.push(`railing ${side}/${i} is only ${(r.max.y - top).toFixed(3)} m high`);
+          if (!near(r.max.y, rails[0].max.y)) bad.push(`railing ${side}/${i} is not as high as the first: ${r.max.y}, ${rails[0].max.y}`);
         });
         if (!near3(rails[rails.length - 1].max.z, b.max.z - 2.13)) bad.push(`railing ${side} ends at ${rails[rails.length - 1].max.z}`);
-        // (its top sheds him, and a high step beside it could hold him in the corner: 6.3 cm at most as it stands, and row d holds nobody there)
-        for (let i = 1; i < rails.length; i++) { const step = Math.abs(rails[i].max.y - rails[i - 1].max.y); if (step > 0.07) bad.push(`railing ${side}: a step of ${(100 * step).toFixed(1)} cm between ${i - 1} and ${i}`); }
         const [p, q] = B.posts.slice(2 * side, 2 * side + 2);
         if (!near(p.max.z, b.min.z) || !near(q.min.z, b.max.z)) bad.push(`the posts of side ${side} do not touch the board's ends`);
         for (const o of [p, q]) for (const x of line(o.min.x, o.max.x, 0.1)) for (const z of line(o.min.z, o.max.z, 0.1)) if (o.min.y > now.terrainHeight(x, z) - 0.29) bad.push(`a post's foot shows at (${x.toFixed(2)}, ${z.toFixed(2)})`);
@@ -204,7 +203,7 @@ for (const seed of SEEDS)
       const round = on.solids.filter((s) => s.box.max.x > x0 - 10 && s.box.min.x < x0 + 10 && s.box.max.z > south - 5 && s.box.min.z < north + 5);
       const ids = new Set(B.ids);
       for (const q of coplanarFaces({ ...on, solids: round })) if (ids.has(q.a) || ids.has(q.b)) bad.push(`#${q.a} and #${q.b} share a plane, ${q.axis} ${q.at}`);
-      console.log(`FIRST BRIDGE b seed ${seed}: ${samples} samples, greatest step on it ${(step * 100).toFixed(1)} cm; treads ${B.treads.map((t) => `${t.min.z}…${t.max.z}: ${t.max.y}`).join(' | ')}`);
+      console.log(`FIRST BRIDGE b seed ${seed}: ${samples} samples of the way; the railings' tops ${B.rails.map((r) => r.max.y).join(', ')}`);
       expect(bad).toEqual([]);
     }, T);
 
@@ -264,8 +263,8 @@ for (const seed of SEEDS)
     }, T);
 
     // (THE FIRST SHAPE HAD THIS: the road comes down to the bridge from the south, and a sprinting man not yet settled on the deck met the first
-    //  tread's front, 3 cm high, as a wall: from 12.5 to 3.2 m/s in one tick. One of the 200 above found it by luck; so: every angle, every place)
-    it('c. sprinting onto it at every angle and from every place, no edge stops him; the arch begun one tread earlier does', () => {
+    //  plank's front, a few cm high, as a wall: from 12.5 to 3.2 m/s in one tick. One of the 200 above found it by luck; so: every angle, every place)
+    it('c. sprinting onto it at every angle and from every place, no edge stops him; the old arch begun one plank earlier does', () => {
       const slowed = (l: Level): string[] => {
         const w = walker(l, home);
         const out: string[] = [];
@@ -289,13 +288,77 @@ for (const seed of SEEDS)
       console.log(`FIRST BRIDGE c seed ${seed}: 1428 sprints onto it at every angle, ${bad.length} slowed`);
       expect(bad).toEqual([]);
       if (seed !== SEEDS[0]) return;
-      const flat = FIRST_BRIDGE.flat;
-      let early: Level;
-      FIRST_BRIDGE.flat = 0;
-      try { early = make(seed, true); } finally { FIRST_BRIDGE.flat = flat; }
-      const caught = slowed(early).length;
-      console.log(`FIRST BRIDGE c the control, the arch begun one tread earlier: ${caught} slowed`);
+      const caught = slowed(stepped(on, 0)).length;
+      console.log(`FIRST BRIDGE c the control, the old arch begun one plank earlier: ${caught} slowed`);
       expect(caught).toBeGreaterThan(20);
+    }, T);
+
+    // (in the air he steps up nothing, not even 1 cm: the front of a plank of the old arch stopped him dead)
+    it('c. jumping across it, at every place of the way, nothing stops him dead, nor on the old bridge; the old arch does', () => {
+      const KINDS = [
+        { name: 'run, jump', gait: 'run', every: 0.05, second: -1, dash: -1 },
+        { name: 'sprint, jump', gait: 'sprint', every: 0.05, second: -1, dash: -1 },
+        { name: 'sprint, double jump', gait: 'sprint', every: 0.1, second: 24, dash: -1 },
+        { name: 'sprint, jump and dash', gait: 'sprint', every: 0.1, second: -1, dash: 16 },
+      ] as const;
+      /** ticks a jump is held; m of run-up to it (about 3 m bring him to a full sprint) */
+      const HOLD = 12, RUN_UP = 4.1;
+      const stopped = (l: Level, angles: readonly number[]) => {
+        const w = walker(l, home);
+        const seen: string[] = [];
+        w.sim.events.on('jump', (e) => { if (e.id === w.p.id) seen.push(e.kind); });
+        /** he stopped dead; and tries that did not do what they should, so that they test nothing */
+        const [bad, void_]: [string[], string[]] = [[], []];
+        const count = KINDS.map(() => ({ tries: 0, bad: 0 }));
+        KINDS.forEach((kind, n) => {
+          // (from 3 m before the deck: from there he comes down on it. At an angle every fourth place)
+          for (const way of [1, -1]) for (const deg of angles) for (const s of line(-3, north - south, kind.every * (deg ? 4 : 1))) {
+            const z = way > 0 ? south + s : north - s;
+            const base = way > 0 ? 0 : Math.PI;
+            const from = z - way * RUN_UP;
+            const name = `${kind.name}, ${way > 0 ? 'north' : 'south'} at ${deg}° from z ${z.toFixed(2)}`;
+            count[n].tries++;
+            if (!w.put({ x: x0, y: w.sim.physics.groundHeight(x0, from, top + 1).y + 0.01, z: from }, 5)) { void_.push(`${name}: no clear start`); continue; }
+            seen.length = 0;
+            let turn = deg * DEG, k = -1, landed = 0, dashed = false, dead = '';
+            // (k: ticks since the jump, -1 before it. To half a second after he is down again)
+            for (let t = 0; t < 300 && landed < 30 && !dead; t++) {
+              const dx = w.p.pos.x - x0;
+              if (Math.abs(dx) > hw - 0.7 && dx * Math.sin(base + turn) > 0) turn = -turn;
+              if (k >= 0 || (w.p.pos.z - z) * way >= 0) k++;
+              const press: ('jump' | 'dodge')[] = k === 0 || (k > 0 && k === kind.second) ? ['jump'] : k > 0 && k === kind.dash ? ['dodge'] : [];
+              const held = (k >= 0 && k < HOLD) || (kind.second > 0 && k >= kind.second && k < kind.second + HOLD);
+              const go = keys(kind.gait, base + turn, t * FIXED_DT);
+              const was = w.speed();
+              w.step({ ...go, down: [...(go.down ?? []), ...(held ? (['jump'] as const) : [])], pressed: press });
+              if (k < 0) continue;
+              const q = w.p.pos;
+              dashed ||= w.p.body.mode === 'airDash';
+              const onIt = Math.abs(q.x - x0) < hw && q.z > south && q.z < north && q.y > top - 0.05;
+              // (a front takes all of it; the end of a dash cuts 16 m/s to 9.6 by itself)
+              if (onIt && was > 1 && w.speed() < 0.5 * was) dead = `from ${was.toFixed(2)} to ${w.speed().toFixed(2)} m/s at ${at(q)}, tick ${k}`;
+              landed = k > 0 && (w.p.body.grounded || w.swims()) ? landed + 1 : 0;
+            }
+            if (dead) { count[n].bad++; bad.push(`${name}: ${dead}`); continue; }
+            const want = kind.second > 0 ? 'ground,double' : 'ground';
+            if (seen.join() !== want || dashed !== kind.dash > 0) void_.push(`${name}: jumps ${seen.join() || 'none'}, ${dashed ? 'a' : 'no'} dash`);
+          }
+        });
+        return { bad, void_, text: KINDS.map((kind, n) => `${kind.name} ${count[n].bad} of ${count[n].tries}`).join(', ') };
+      };
+      const ANGLES = [0, 10, -10, 20, -20];
+      const now = stopped(on, ANGLES);
+      console.log(`FIRST BRIDGE c seed ${seed}: stopped dead in a jump: ${now.text}`);
+      expect(now.bad).toEqual([]);
+      expect(now.void_, 'tries that test nothing').toEqual([]);
+      if (seed !== SEEDS[0]) return;
+      const was = stopped(off, ANGLES);
+      console.log(`FIRST BRIDGE c the same on the old bridge: ${was.text}`);
+      expect(was.bad, 'on the old bridge').toEqual([]);
+      expect(was.void_, 'on the old bridge, tries that test nothing').toEqual([]);
+      const old = stopped(stepped(on, 1), [0]);
+      console.log(`FIRST BRIDGE c the control, the old arch, straight on: ${old.text}`);
+      expect(old.bad.length).toBeGreaterThan(20);
     }, T);
 
     it('d. along and into the railings: he slides on; over them only by a jump', () => {
@@ -379,7 +442,7 @@ for (const seed of SEEDS)
       for (const s of tops) {
         const { min, max } = s.box;
         const x = (min.x + max.x) / 2;
-        // (every 0.25 m; and right in the corner before each higher neighbour)
+        // (every 0.25 m; and right at each railing's two ends, where a higher neighbour would make a corner)
         const corners = s.tag === FIRST_BRIDGE.railTag ? [min.z + R + 0.01, max.z - R - 0.01] : [];
         for (const z of [...line(min.z + 0.01, max.z - 0.01, 0.25), ...corners]) spots.push({ x, z });
       }
@@ -510,6 +573,46 @@ for (const seed of SEEDS)
       expect(bad).toEqual([]);
     }, T);
 
+    it('f. the two hidden blades fight a man on its deck as before: 2300 and 2301 together', () => {
+      const IDS = [2300, 2301];
+      const RUNS = 10, SECONDS = 25;
+      /** their warnings, their hits on him, and the share of the ticks in which either is on a climb */
+      const fight = (level: Level) => {
+        let [warnings, hits, climbing, ticks] = [0, 0, 0, 0];
+        for (let i = 0; i < RUNS; i++) {
+          // (not lying in wait, as above)
+          const both = level.spawns.enemies.filter((e) => IDS.includes(e.id)).map(({ ambush: _hidden, ...post }): EnemySpawn => post);
+          const l: Level = { ...level, spawns: { ...level.spawns, enemies: both } };
+          const sim = new Sim(l);
+          const player = components.createPlayer(sim, l) as unknown as Actor & { health: { hp: number; max: number } };
+          components.spawnEnemies(sim, l);
+          const foes = sim.actors.filter(isEnemyActor).filter((a) => IDS.includes(a.id));
+          expect(foes.map((a) => a.id).sort()).toEqual(IDS);
+          sim.events.on('enemyTelegraph', (e) => { if (IDS.includes(e.enemyId)) warnings++; });
+          sim.events.on('hit', (e) => { if (IDS.includes(e.attackerId) && e.targetId === player.id) hits++; });
+          // (up to 1 m from the deck's middle, along and across)
+          const [x, z] = [x0 + 2 * spread(i, 0.754878) - 1, home.z + 2 * spread(i, 0.56984) - 1];
+          const post = { x, y: sim.physics.groundHeight(x, z, top + 0.5).y + 0.01, z };
+          for (let k = 0; k < SECONDS / FIXED_DT; k++) {
+            Object.assign(player.pos, post);
+            Object.assign(player.vel, { x: 0, y: 0, z: 0 });
+            // (full health, but NOT the row above's `invuln`: with it no blow would land, and there would be no hit to count)
+            player.health.hp = player.health.max;
+            if (k % 60 === 1) for (const foe of foes) foe.notice(sim.context(emptyInput(), FIXED_DT), { ...post }, 'boss');
+            sim.step(emptyInput(), FIXED_DT);
+            ticks++;
+            if (foes.some((a) => (a as unknown as { debug(): { role: string } }).debug().role === 'climb')) climbing++;
+          }
+        }
+        return { warnings, hits, climb: climbing / ticks };
+      };
+      const [now, was] = [fight(on), fight(off)];
+      const say = (r: typeof now) => `${r.warnings} warnings, ${r.hits} hits, on a climb in ${(100 * r.climb).toFixed(1)} % of the ticks`;
+      console.log(`FIRST BRIDGE f seed ${seed}: the two blades against a man on the deck, ${RUNS} times ${SECONDS} s: ${say(now)}; on the old bridge: ${say(was)}`);
+      expect(was.warnings, 'on the old bridge they do not fight either, so the row tests nothing').toBeGreaterThan(0);
+      expect(now.warnings).toBeGreaterThanOrEqual(0.75 * was.warnings);
+    }, T);
+
     it('h. the drawing finds all of it in the public page\'s level too, which is read from a file; without it the old bridge keeps its old look', () => {
       // (what a build keeps beside the level is not in that file: the pieces themselves must be enough)
       const page = parsePrebuilt(prebuiltJson(on));
@@ -519,7 +622,7 @@ for (const seed of SEEDS)
       expect(firstBridge(off.solids)).toBeUndefined();
     }, T);
 
-    // (the arch is 0.35 m high: right at the foot of it, a crouching man is hidden from the bandits beyond. That and no more)
+    // (the last 1.5 m: allowed for the arch, at whose foot a crouching man was hidden. The deck is flat again; what still uses it is printed)
     it('g. what the enemies near it see of the way: on the approach nobody sees more, and less only crouching in the last 1.5 m; those on the bridge are printed', () => {
       const [now, was] = [new PhysicsWorld(on), new PhysicsWorld(off)];
       const approach: string[] = [];
@@ -532,7 +635,6 @@ for (const seed of SEEDS)
           const onIt = z >= south && z <= north;
           const x = onIt ? x0 : roadX(z);
           for (const [name, h] of [['standing', 1.6], ['crouching', 0.9]] as const) {
-            // (he stands on the arch, or on the flat deck without it)
             const sees = (ph: PhysicsWorld) => ph.lineOfSight(eye, { x, y: ph.groundHeight(x, z, top + 1.5).y + h, z });
             const [a, b] = [sees(now), sees(was)];
             lines++;
