@@ -214,9 +214,16 @@ for (const seed of SEEDS)
       const bad: string[] = [];
       const news = { solids: [R.trunk, R.ring, R.roof, ...R.stones, R.headstone, R.marker], decor: [R.decor.tree, R.decor.well, ...R.decor.stones, R.decor.headstone, R.decor.mound, ...R.decor.candles, ...R.decor.votives] };
       for (const k of ['solids', 'decor'] as const) {
-        const [a, b] = [new Map(bare[k].map((q) => [q.id, JSON.stringify(q)])), new Map(L[k].map((q) => [q.id, JSON.stringify(q)]))];
-        expect(b.size, `${k}: each id once`).toBe(L[k].length);
-        expect([...b.keys()].filter((id) => !a.has(id)).sort((p, q) => p - q), `new ${k}`).toEqual([...news[k]].sort((p, q) => p - q));
+        const own = new Set(news[k]);
+        expect(new Set(L[k].map((q) => q.id)).size, `${k}: each id once`).toBe(L[k].length);
+        expect(L[k].filter((q) => own.has(q.id)).length, `${k}: every piece of the record`).toBe(own.size);
+        // (whoever builds after the graveyard, as the grove at the stables, counts on from its highest id: with the pieces there his ids are
+        // higher by exactly as many as they are, and nothing else about his pieces differs)
+        const last = Math.max(...own);
+        const others = L[k].filter((q) => !own.has(q.id)).map((q) => (q.id > last ? { ...q, id: q.id - own.size } : q));
+        const [a, b] = [new Map(bare[k].map((q) => [q.id, JSON.stringify(q)])), new Map(others.map((q) => [q.id, JSON.stringify(q)]))];
+        expect(b.size, `${k}: each id once, without the pieces`).toBe(others.length);
+        expect([...b.keys()].filter((id) => !a.has(id)).sort((p, q) => p - q), `new ${k} that the record does not name`).toEqual([]);
         expect([...a.keys()].filter((id) => !b.has(id)).sort((p, q) => p - q), `${k} gone`).toEqual([...R.removed[k]].sort((p, q) => p - q));
         for (const [id, q] of a) if (b.has(id) && b.get(id) !== q) bad.push(`${k} ${id} changed`);
         // (and the stretch's own list says the same)
