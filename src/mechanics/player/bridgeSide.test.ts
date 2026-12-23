@@ -1,0 +1,76 @@
+// MEASURING ONLY, NEVER MERGED: the trap at the side of the first bridge (seed 1, Sol's places): what he stands on there, what stops him, and which way
+// leads out. He is put on the bank and walks into it by himself; nothing else is staged.
+import { expect, it } from 'vitest';
+import type { Action, Level, Vec3 } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { Sim } from '../../core/sim';
+import { buildJourney } from '../../world/ascent/journey';
+import { createCombatKit } from '../combat/kit';
+import { createPlayer } from './index';
+import { inp } from './testkit';
+
+const CASES: readonly [string, Vec3, number][] = [
+  ['west 1', { x: 54.43, y: 4.536, z: -357.677 }, 113], ['west 2', { x: 54.43, y: 4.552, z: -357.493 }, 113],
+  ['west 3', { x: 54.43, y: 2.578, z: -357.31 }, 113], ['west 4', { x: 54.43, y: 2.593, z: -357.127 }, 135],
+  ['east 1', { x: 62.247, y: 4.561, z: -369.627 }, 293], ['east 2', { x: 62.247, y: 4.561, z: -369.443 }, 293],
+];
+const LEVEL = structuredClone(buildJourney(1)) as Level;
+LEVEL.spawns.enemies = [];
+const at = (v: Vec3): string => `(${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)})`;
+const start = (q: Vec3, deg: number) => {
+  const sim = new Sim(LEVEL), p = createPlayer({ spawn: { ...q }, yaw: (deg * Math.PI) / 180, combat: createCombatKit().combat });
+  sim.add(p);
+  return { sim, p };
+};
+type Run = ReturnType<typeof start>;
+/** Forward until he has not moved 5 cm for half a second (or is put back): the step, or null. */
+function intoTrap(r: Run, deg: number): number | null {
+  const yaw = (deg * Math.PI) / 180, past: Vec3[] = [];
+  for (let k = 0; k < 400; k++) {
+    r.sim.step(inp({ yaw, down: ['forward'] }), FIXED_DT);
+    if (r.p.unstuckReturns) return null;
+    past.push({ ...r.p.pos });
+    const o = past[past.length - 31];
+    if (k > 40 && o && Math.hypot(o.x - r.p.pos.x, o.y - r.p.pos.y, o.z - r.p.pos.z) < 0.05) return k;
+  }
+  return null;
+}
+it('what he stands on, what stops him, and the ways out', () => {
+  let trapped = 0;
+  for (const [name, q, deg] of CASES) {
+    const r = start(q, deg), k = intoTrap(r, deg);
+    if (k === null) { console.log(`BRIDGE ${name}: from ${at(q)} toward ${deg} deg: not trapped, at ${at(r.p.pos)}, put back ${r.p.unstuckReturns}`); continue; }
+    trapped++;
+    const ph = r.sim.physics, m = r.p.body, h = 0.1, R = BODY_SIZE.player.radius, P = { ...r.p.pos }, own = r.p.bounds(), tall = own.max.y - own.min.y;
+    const slope = (x: number, z: number): string => {
+      const gx = (ph.terrainHeight(x + h, z) - ph.terrainHeight(x - h, z)) / (2 * h), gz = (ph.terrainHeight(x, z + h) - ph.terrainHeight(x, z - h)) / (2 * h);
+      return `${ph.terrainHeight(x, z).toFixed(2)} m, ${((Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI).toFixed(0)} deg, falls toward ${(((Math.atan2(-gx, -gz) * 180) / Math.PI + 360) % 360).toFixed(0)}`;
+    };
+    const touch = ph.querySolids({ min: { x: P.x - R - 0.03, y: P.y - 0.05, z: P.z - R - 0.03 }, max: { x: P.x + R + 0.03, y: P.y + tall + 0.05, z: P.z + R + 0.03 } });
+    const w = ph.waterAt(P.x, P.z);
+    console.log(`BRIDGE ${name}: trapped after ${(k * FIXED_DT).toFixed(1)} s at ${at(P)}, mode ${m.mode}, grounded ${m.grounded}, body ${tall.toFixed(2)} m high (he stands ${BODY_SIZE.player.height}), a standing body fits there: ${ph.isFree({ min: { x: P.x - R, y: P.y + 0.02, z: P.z - R }, max: { x: P.x + R, y: P.y + BODY_SIZE.player.height, z: P.z + R } })}, speed ${Math.hypot(m.vel.x, m.vel.y, m.vel.z).toFixed(2)}, water ${w ? (w.surfaceY - P.y).toFixed(2) + ' m deep at his feet' : 'none'}; he walks up to ${MAX_WALK_SLOPE_DEG} deg`);
+    console.log(`BRIDGE ${name}: ground under his middle ${slope(P.x, P.z)}; his corners ${[[-R, -R], [R, -R], [-R, R], [R, R]].map(([a, b]) => ph.terrainHeight(P.x + a, P.z + b).toFixed(2)).join(' ')}`);
+    for (const s of touch) console.log(`BRIDGE ${name}: touches #${s.id} ${s.tag ?? '-'} ${s.shape ?? 'box'}, y ${s.box.min.y.toFixed(2)}..${s.box.max.y.toFixed(2)} = ${(s.box.min.y - P.y).toFixed(2)} to ${(s.box.max.y - P.y).toFixed(2)} m over his feet${s.box.min.y > P.y + 0.3 && s.box.min.x < P.x + R - 0.01 && s.box.max.x > P.x - R + 0.01 && s.box.min.z < P.z + R && s.box.max.z > P.z - R ? ' (OVER HIM)' : ' (beside him)'}, x ${s.box.min.x.toFixed(2)}..${s.box.max.x.toFixed(2)}, z ${s.box.min.z.toFixed(2)}..${s.box.max.z.toFixed(2)}`);
+    // the ways out: the same walk in again each time, then one way for 1.5 s (less than the net's 2 s in all is not needed: a return is counted apart)
+    const ways: Record<string, (j: number) => { down: Action[]; pressed: Action[] }> = {
+      walk: () => ({ down: ['forward'], pressed: [] }),
+      sprint: () => ({ down: ['forward', 'sprint'], pressed: [] }),
+      jump: (j) => ({ down: ['forward', 'jump'], pressed: j === 0 || j === 25 ? ['jump'] : [] }),
+      roll: (j) => ({ down: ['forward'], pressed: j === 0 ? ['dodge'] : [] }),
+    };
+    for (const [way, press] of Object.entries(ways)) {
+      const out: string[] = [], held: number[] = [];
+      let back = 0;
+      for (let a = 0; a < 16; a++) {
+        const t = start(q, deg), yaw = (a * Math.PI) / 8;
+        if (intoTrap(t, deg) === null) continue;
+        let far = 0;
+        for (let j = 0; j < 90 && !t.p.unstuckReturns; j++) { t.sim.step(inp({ yaw, ...press(j) }), FIXED_DT); if (!t.p.unstuckReturns) far = Math.max(far, Math.hypot(t.p.pos.x - P.x, t.p.pos.z - P.z)); }
+        if (far >= 1) out.push(`${(a * 22.5).toFixed(0)}`); else if (t.p.unstuckReturns) back++; else held.push(a * 22.5);
+      }
+      console.log(`BRIDGE ${name}: ${way}: out by 1 m in 1.5 s toward ${out.length} of 16 (${out.join(', ')} deg); held toward ${held.join(', ') || 'none'}; put back first ${back}`);
+    }
+  }
+  console.log(`BRIDGE ${trapped} of ${CASES.length} trapped`);
+  expect(trapped, 'the trap was found').toBeGreaterThan(0);
+}, 900_000);
