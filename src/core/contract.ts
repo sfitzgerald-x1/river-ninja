@@ -1376,6 +1376,7 @@ export interface CharacterView {
   strikeAim?: { pos: Vec3; yaw: number };
   /** A shuriken he has just evaded (docs/mechanics/star-guard.md). Set anew by each evaded star: the drawing restarts its reaction whenever `n`
    *  changes. `kind`: his class's way; `fromYaw`: the direction the star came from (world yaw); `t`: 0..1 through the reaction (0.5 s at most).
+   *  Also set, with `n` unchanged, for the move he makes after the star that struck him.
    *  Absent = no reaction is running. It says nothing about the 3 s of guard, which are the rule's alone. */
   starEvade?: { n: number; kind: 'roll' | 'step' | 'duck' | 'parry' | 'guard' | 'vanish' | 'drift'; fromYaw: number; t: number };
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls

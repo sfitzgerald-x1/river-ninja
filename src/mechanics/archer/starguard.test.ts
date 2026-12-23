@@ -186,16 +186,26 @@ describe('she moves', () => {
       while (!a.evadesNow() && w.sim.time - t0 < 1) step(w);
       const after = w.sim.time - FIXED_DT - t0; // (the step on which she began)
       const p0 = { ...a.pos };
+      const shown: { n: number; kind: string; t: number; fromYaw: number }[] = [];
       let s = 0;
       while (a.evadesNow() && s < 60) {
+        const v = a.view().starEvade;
+        if (v) shown.push({ ...v });
         step(w);
         s++;
       }
+      pass(w, 0.05);
+      const gone = a.view().starEvade === undefined;
       count(w);
-      return { d, after, across: Math.abs(a.pos.x - p0.x), way: distXZ(a.pos, p0), lasted: s * FIXED_DT };
+      return { d, after, across: Math.abs(a.pos.x - p0.x), way: distXZ(a.pos, p0), lasted: s * FIXED_DT, s, shown, gone };
     }));
     for (const r of rows) say(`struck from ${r.d} m: she begins after ${r.after.toFixed(3)} s, ${r.across.toFixed(2)} m across, ${r.way.toFixed(2)} m in all, ${r.lasted.toFixed(2)} s`);
     for (const r of rows) {
+      // (the first move is in her view on every step of it, and `n` does not count it)
+      expect(r.shown.length, 'shown on every step').toBe(r.s);
+      expect(r.shown.every((v) => v.n === 0 && v.kind === (r.d > STAR.near ? 'step' : 'duck') && Math.abs(Math.abs(v.fromYaw) - PI) < 0.1)).toBe(true);
+      expect(r.shown.every((v, i) => i === 0 || v.t > r.shown[i - 1].t) && r.shown[0].t < 0.1 && r.shown.at(-1)!.t > 0.85, `t runs: ${r.shown.map((v) => v.t.toFixed(2)).join(' ')}`).toBe(true);
+      expect(r.gone, 'and gone after it').toBe(true);
       expect(r.after).toBeLessThanOrEqual(STAR.react + 1e-6);
       expect(r.lasted).toBeLessThanOrEqual(STAR.evade + FIXED_DT + 1e-6);
       if (r.d > STAR.near) expect(r.across).toBeGreaterThanOrEqual(STAR.step - 0.1); // (her first step of it is already behind her here)

@@ -1399,7 +1399,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (m) {
       // the move she owes since a star landed; held by something heavier than its flinch past STAR.react, she lets it be
       this.starMove = null;
-      if (ctx.time <= m.by + 1e-9) this.beginEvasion(ctx, m, false);
+      if (ctx.time <= m.by + 1e-9) {
+        const how = this.beginEvasion(ctx, m, false);
+        // (shown like an evasion, but it is none: `n` stands, no star was evaded. The captain, 605e4364: else the duck has no sign and the step looks like a walk)
+        this.starGuard.last = { n: this.starGuard.n, kind: how.kind, fromYaw: m.fromYaw, at: ctx.time, time: how.time };
+      }
     }
     const e = this.evasion;
     if (!e) return false;
