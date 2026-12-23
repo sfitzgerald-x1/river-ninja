@@ -19,6 +19,7 @@
 //  - the Empress's woods take the clearing's old ground (`EMPRESS_DEN_LAST.moved`) by the ground's own grid, not by matching its heights (empressWoods.ts);
 //  - denDrops.test.ts once more on main as it is then, in its long form too, and lateEdits.test.ts in the long form;
 //  - an edition of the map, proven with old saves; and the three switches in ONE change: `DEN_ON`, `EMPRESS_DEN_ON` (../empressDen.ts), `DEN_FIGHT_ON`.
+//    The same change puts all three on the list `LATER` in ../palaceOff.test.ts (not before: its rows switch on whatever is on it).
 // OWED ROWS, about the fighting, which can't be written before that: the ronin draws when one of the others falls, and at once at any blow
 // that reaches him; the player who drops in from the cliff under the thousand gates; the wait outside, and the battle as it was after it.
 // FROM THE CLIFF'S FENCE, (75, 266.4) and (73.2, 269.4), about 12 m over them, he looks down on all three (the far bank coder; the path round his
