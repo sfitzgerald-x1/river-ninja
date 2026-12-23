@@ -8,7 +8,7 @@ import { emptyInput } from '../../../core/input';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { buildJourney } from '../../ascent/journey';
-import { capDrops, capStops, realPlayer } from '../../realTries.testkit';
+import { capDrops, capStops, CHAINS, chainStep, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
@@ -17,9 +17,11 @@ import { PALACE_STAGES } from './palace';
 const T = 3_600_000;
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const STEP = longForm() ? 1 : 2;
-function built(seed: number, on: boolean): Level {
+function built(seed: number, on: boolean, up = GORGE_FILL.up): Level {
+  const was = GORGE_FILL.up;
   Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false });
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true }); }
+  GORGE_FILL.up = up;
+  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true }); GORGE_FILL.up = was; }
 }
 const alone = (L: Level): Level => ({ ...L, spawns: { ...L.spawns, enemies: [] }, checkpoints: [], barredGates: [] });
 type P3 = { x: number; y: number; z: number };
@@ -53,19 +55,30 @@ function tries(L: Level) {
   return { go, held, count: () => n };
 }
 
+/** SHAKING ON THE SPOT (the Movement Audit's measure): in the last 3 s never more than 1.5 m apart on any axis, off the ground in a tenth of the ticks or more, and
+ *  ground and air changing 6 times or more */
+const shakes = (all: { q: P3; g: boolean }[]): boolean => {
+  const w = all.slice(-180), wide = Math.max(...(['x', 'y', 'z'] as const).map((a) => Math.max(...w.map((o) => o.q[a])) - Math.min(...w.map((o) => o.q[a]))));
+  let flips = 0;
+  for (let i = 1; i < w.length; i++) if (w[i].g !== w[i - 1].g) flips++;
+  return wide < 1.5 && w.filter((o) => !o.g).length >= 18 && flips >= 6;
+};
+
 for (const seed of SEEDS)
   describe(`the slot gorge's cracks, seed ${seed}`, () => {
     const L = built(seed, true), bare = built(seed, false), ph = new PhysicsWorld(L);
     const fills = L.solids.filter((s) => s.tag === GORGE_FILL.tag), [W, E] = gorgeRocks(L)!.map((s) => s.box);
+    const UP = GORGE_FILL.up, TOP = W.max.y + UP;
     /** [side, the rock, its outer face's x, outward] */
     const SIDES = [['west', W, W.min.x, -1], ['east', E, E.max.x, 1]] as const;
 
-    it('two pieces of rock behind the two run-rocks and a corner stone at the east one’s north end, level with them, into the hill; nothing else has changed, and the rules for slide-off tops hold', () => {
+    it('two pieces of rock behind the two run-rocks and a corner stone at the east one’s north end, higher than the rocks by more than a step, into the hill; nothing else has changed, and the rules for slide-off tops hold', () => {
       expect(fills.map((s) => [s.material, s.slideTop, s.box.min.x, s.box.max.x, s.box.max.y, s.box.min.z, s.box.max.z])).toEqual([
-        ['rock', true, W.min.x - 1.5, W.min.x, W.max.y, W.min.z, W.max.z],
-        ['rock', true, E.max.x, 59.7, E.max.y, GORGE_FILL.eastFrom, E.max.z],
-        ['rock', true, 59.7, 60.9, E.max.y, E.max.z - 3, E.max.z],
+        ['rock', true, W.min.x - 1.5, W.min.x, W.max.y + UP, W.min.z, W.max.z],
+        ['rock', true, E.max.x, 59.7, E.max.y + UP, GORGE_FILL.eastFrom, E.max.z],
+        ['rock', true, 59.7, 60.9, E.max.y + UP, E.max.z - 3, E.max.z],
       ]);
+      expect(UP).toBeGreaterThan(0.45); // (he steps up 0.4 m)
       const mine = new Set(fills.map((s) => s.id));
       expect(L.solids.filter((s) => !mine.has(s.id))).toEqual(bare.solids);
       expect(L.terrain).toEqual(bare.terrain);
@@ -86,7 +99,7 @@ for (const seed of SEEDS)
         const t = tries(l);
         for (const [side, R, face, d] of SIDES)
           for (let z = R.min.z + 0.25; z < R.max.z; z += STEP / 2) for (const off of [0.2, 0.35, 0.7, 1.1]) for (const v of [0, 6])
-            t.go(`a fall ${side}`, { x: face + d * off, y: R.max.y + 1.6, z }, { x: d * v, y: 0, z: 0 }, () => ({ yaw: 0, walk: false }), 240);
+            t.go(`a fall ${side}`, { x: face + d * off, y: TOP + 1.6, z }, { x: d * v, y: 0, z: 0 }, () => ({ yaw: 0, walk: false }), 240);
         return t;
       };
       const [on, off] = [run(L), run(bare)];
@@ -189,11 +202,61 @@ for (const seed of SEEDS)
       expect(freed).toBe(0);
     }, T);
 
+    it('holding forward for 6 s on either rock, 72 ways, running and sprinting, he never shakes on the spot; with the fill level with the rocks he does', () => {
+      const run = (l: Level) => {
+        const sim = new Sim(alone(l)), { p } = realPlayer(sim), bad: string[] = [];
+        let n = 0;
+        for (const [side, R] of SIDES) for (const z of [R.min.z + 1, 877.6, 890, 900, 908, 912, 914, 915.5]) for (let deg = 0; deg < 360; deg += 5) for (const sprint of [false, true]) {
+          p.respawn({ x: (R.min.x + R.max.x) / 2, y: R.max.y + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
+          for (let i = 0; i < 4; i++) sim.step(emptyInput(), FIXED_DT);
+          const log: { q: P3; g: boolean }[] = [];
+          for (let k = 0; k < 360; k++) {
+            const i = { ...emptyInput(), cameraYaw: (deg * Math.PI) / 180, move: { x: 0, y: 1 } } as ReturnType<typeof emptyInput>;
+            i.down = { ...i.down, forward: true, sprint };
+            sim.step(i, FIXED_DT);
+            log.push({ q: { ...p.pos }, g: p.body.grounded });
+          }
+          n++;
+          if (shakes(log)) bad.push(`${side} ${deg}° ${sprint ? 'sprinting' : 'running'} at ${show(p.pos)}`);
+        }
+        return { n, bad };
+      };
+      const [on, flat] = [run(L), run(built(seed, true, 0))];
+      console.log(`GORGE seed ${seed}, holding forward: ${on.bad.length} of ${on.n} shake: ${on.bad.slice(0, 5).join(' | ')}; with the fill level ${flat.bad.length}, e.g. ${flat.bad.slice(0, 2).join(' | ')}`);
+      expect(flat.bad.length).toBeGreaterThan(20);
+      expect(on.bad.slice(0, 8)).toEqual([]);
+    }, T);
+
+    it('the higher edge is no step up to the rim: from both rocks, by every chain of moves towards the hill, he stands no higher than with the fill level', () => {
+      const run = (l: Level) => {
+        const sim = new Sim(alone(l)), { p } = realPlayer(sim);
+        let n = 0, top = -Infinity, over = 0, at = '';
+        for (const [side, R, , d] of SIDES) for (let z = R.min.z + 1; z < R.max.z; z += longForm() ? 2 : 4) for (const a of [-60, -30, 0, 30, 60]) for (const c of CHAINS) {
+          p.respawn({ x: (R.min.x + R.max.x) / 2, y: R.max.y + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
+          const yaw = (d * Math.PI) / 2 + (a * Math.PI) / 180;
+          let high = -Infinity;
+          for (let k = 0; k < 240; k++) {
+            chainStep(sim, p, yaw, k, c);
+            if (p.body.grounded && p.pos.y > high) high = p.pos.y;
+          }
+          n++;
+          if (high > R.max.y + 1) over++;
+          if (high > top) (top = high), (at = `${side} from z ${z.toFixed(0)}, ${a}°`);
+        }
+        return { n, top, over, at };
+      };
+      const [on, flat] = [run(L), run(built(seed, true, 0))];
+      console.log(`GORGE seed ${seed}, up to the rim: he stands at ${on.top.toFixed(2)} at the highest (${on.at}), ${on.over} of ${on.n} more than 1 m over the rock; with the fill level ${flat.top.toFixed(2)} (${flat.at}), ${flat.over}`);
+      expect(on.n).toBeGreaterThan(500);
+      expect(on.top).toBeLessThanOrEqual(flat.top + 0.1);
+      expect(on.over).toBeLessThanOrEqual(flat.over);
+    }, T);
+
     it('the fill is no place to stand or rest (`capDrops`): no foothold, no rest, nobody put back', () => {
       const sim = new Sim(alone(L));
       // (up there and not on the rock: his footprint over one of the pieces and clear of the rock's own top. Beside the east piece's south end, z 878, he
       //  may brush the rock's edge at full speed)
-      const on = (q: P3) => q.y > W.max.y - 0.5 && q.y < W.max.y + 0.3 && (q.x < W.min.x - 0.36 || q.x > E.max.x + 0.36)
+      const on = (q: P3) => q.y > TOP - 0.5 && q.y < TOP + 0.3 && (q.x < W.min.x - 0.36 || q.x > E.max.x + 0.36)
         && fills.some(({ box: b }) => q.x > b.min.x - 0.35 && q.x < b.max.x + 0.35 && q.z > b.min.z - 0.35 && q.z < b.max.z + 0.35);
       // (where the hill covers a top there is no landing on it. The corner stone, nearly all of it inside the cliff, has a row of its own)
       const buried = (q: P3) => [-0.35, 0, 0.35].some((a) => [-0.35, 0, 0.35].some((b) => ph.terrainHeight(q.x + a, q.z + b) > q.y + 0.4));
