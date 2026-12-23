@@ -13,14 +13,17 @@ import { growthReport } from '../growthRules';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
-import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail, wallD, watchLine } from './sakuraMaze';
+import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail, wallD, watchLine } from './sakuraMaze';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 5];
 const T = 300_000;
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+/** the second flight to the tower's roof stands in these rows; STEPS=0: the level without it, as it is by default */
+const STEPS = env.STEPS !== '0';
 
 for (const seed of SEEDS)
   describe(`the sakura tree maze, seed ${seed}`, () => {
-    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on];
     let level: Level, physics: PhysicsWorld;
     const ours = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
     const posts = () => new Map(level.spawns.enemies.map((e) => [e.id, e]));
@@ -28,10 +31,11 @@ for (const seed of SEEDS)
     const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
     beforeAll(() => {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
+      SAKURA_STEPS_ON.on = STEPS;
       level = buildJourney(seed);
       physics = new PhysicsWorld(level);
     }, T);
-    afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; });
+    afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on] = was; });
 
     it('the trail is walkable end to end, and nothing stands in it', () => {
       const trail = sakuraTrail();
@@ -256,21 +260,23 @@ for (const seed of SEEDS)
       expect(steps[steps.length - 1].box.max.x, 'the stair meets the floor').toBeCloseTo(f.min.x, 2);
       steps.forEach((s, i) => { if (i) expect(s.box.min.x).toBeCloseTo(steps[i - 1].box.max.x, 2); expect(s.box.min.y, 'no gap under a tread').toBeLessThan(Math.min(h(s.box.min.x, s.box.min.z), h(s.box.max.x, s.box.max.z))); });
       // (the second flight, to the roof: from the stair's last tread to its landing, up its treads, and from the place to turn onto the roof, no riser over 0.3 m; all under the open sky)
-      const up = watch('steps').map((s) => s.box).sort((a, b) => a.max.y - b.max.y || a.min.x - b.min.x), land = up[0], turn = up.slice(-2), climb = [steps[steps.length - 1].box.max.y, ...new Set(up.map((b) => b.max.y)), r.box.max.y];
-      expect(up).toHaveLength(K.steps.risers + 1);
-      expect(Math.max(...climb.slice(1).map((y, i) => y - climb[i]))).toBeLessThanOrEqual(0.3 + 2e-3);
-      expect(land.max.y).toBeCloseTo(f.max.y, 2);
-      expect([land.min.z, land.max.x], 'beside the stair, up to the tower').toEqual([K.stair.z1, f.min.x]);
-      expect(land.max.x - land.min.x).toBeGreaterThanOrEqual(2);
-      up.slice(1, -2).forEach((b, i) => { expect(b.min.x).toBeCloseTo(up[i].max.x, 2); expect(b.max.x - b.min.x).toBeGreaterThanOrEqual(0.46 - 1e-3); });
-      expect(turn[0].max.y).toBeCloseTo(turn[1].max.y, 3);
-      expect(Math.max(...turn.map((b) => b.max.x)) - r.box.max.x, 'room to turn').toBeGreaterThanOrEqual(1.35);
-      for (const b of up) {
-        expect(b.min.y, 'solid down into the ground').toBeLessThan(Math.min(h(b.min.x, b.min.z), h(b.max.x, b.max.z), h(b.min.x, b.max.z), h(b.max.x, b.min.z)));
-        const over = level.solids.filter((s) => s.box.min.y >= b.max.y - 0.01 && s.box.min.y < b.max.y + 2 && s.box.min.x < b.max.x - 1e-3 && s.box.max.x > b.min.x + 1e-3 && s.box.min.z < b.max.z - 1e-3 && s.box.max.z > b.min.z + 1e-3);
-        expect(over.map((s) => `${s.tag} ${s.id}`), 'nothing over it').toEqual([]);
-        // (the hillside may bury its far edge, not the line the bandits' map asks at)
-        expect(h((b.min.x + b.max.x) / 2, -66), 'the ground at z -66').toBeLessThan(b.max.y - 0.3);
+      expect(watch('steps')).toHaveLength(STEPS ? K.steps.risers + 1 : 0);
+      if (STEPS) {
+        const up = watch('steps').map((s) => s.box).sort((a, b) => a.max.y - b.max.y || a.min.x - b.min.x), land = up[0], turn = up.slice(-2), climb = [steps[steps.length - 1].box.max.y, ...new Set(up.map((b) => b.max.y)), r.box.max.y];
+        expect(Math.max(...climb.slice(1).map((y, i) => y - climb[i]))).toBeLessThanOrEqual(0.3 + 2e-3);
+        expect(land.max.y).toBeCloseTo(f.max.y, 2);
+        expect([land.min.z, land.max.x], 'beside the stair, up to the tower').toEqual([K.stair.z1, f.min.x]);
+        expect(land.max.x - land.min.x).toBeGreaterThanOrEqual(2);
+        up.slice(1, -2).forEach((b, i) => { expect(b.min.x).toBeCloseTo(up[i].max.x, 2); expect(b.max.x - b.min.x).toBeGreaterThanOrEqual(0.46 - 1e-3); });
+        expect(turn[0].max.y).toBeCloseTo(turn[1].max.y, 3);
+        expect(Math.max(...turn.map((b) => b.max.x)) - r.box.max.x, 'room to turn').toBeGreaterThanOrEqual(1.35);
+        for (const b of up) {
+          expect(b.min.y, 'solid down into the ground').toBeLessThan(Math.min(h(b.min.x, b.min.z), h(b.max.x, b.max.z), h(b.min.x, b.max.z), h(b.max.x, b.min.z)));
+          const over = level.solids.filter((s) => s.box.min.y >= b.max.y - 0.01 && s.box.min.y < b.max.y + 2 && s.box.min.x < b.max.x - 1e-3 && s.box.max.x > b.min.x + 1e-3 && s.box.min.z < b.max.z - 1e-3 && s.box.max.z > b.min.z + 1e-3);
+          expect(over.map((s) => `${s.tag} ${s.id}`), 'nothing over it').toEqual([]);
+          // (the hillside may bury its far edge, not the line the bandits' map asks at)
+          expect(h((b.min.x + b.max.x) / 2, -66), 'the ground at z -66').toBeLessThan(b.max.y - 0.3);
+        }
       }
       const she = posts().get(2509)!;
       expect(she.pos.y).toBeCloseTo(f.max.y, 2);

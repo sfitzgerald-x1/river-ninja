@@ -11,7 +11,7 @@ import { Sim } from '../core/sim';
 import { chestOf } from '../mechanics/shared/targeting';
 import { COMBAT } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
-import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
+import { SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
 
@@ -21,10 +21,10 @@ const sum = (v: number[]) => v.reduce((a, b) => a + b, 0), most = (v: number[]) 
 type Foe = Actor & { hp(): number; notice(c: unknown, at: Vec3, why: string): void };
 
 describe.runIf(env.MEASURE === '1')("the sakura maze: a minute on the watchtower's roof", () => {
-  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
-  SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
+  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on];
+  SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = SAKURA_STEPS_ON.on = true;
   const level: Level = buildJourney(1);
-  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was;
+  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on] = was;
   const roof = level.solids.find((s) => s.tag === 'camp-watch-roof')!.box, mid = { x: (roof.min.x + roof.max.x) / 2, z: (roof.min.z + roof.max.z) / 2 }, ARCHER = S.camps.hollow.ids[2], BANDITS = S.camps.hollow.ids.slice(0, 2);
 
   /** He stays on the roof, goes to the edge that shows him the nearest living mark, and throws whenever he has something and a line */

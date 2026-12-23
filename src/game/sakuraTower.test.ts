@@ -15,18 +15,23 @@ import { inp } from '../mechanics/player/testkit';
 import { chestOf } from '../mechanics/shared/targeting';
 import { COMBAT } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
-import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
+import { SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
 
 type Held = Actor & { vel: Vec3; health: { hp: number; max: number; invuln: number } };
 type Foe = Actor & { notice(c: unknown, at: Vec3, why: string): void };
 
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+/** the second flight to the tower's roof stands in these rows; STEPS=0: the level without it, as it is by default */
+const STEPS = env.STEPS !== '0';
+
 describe('the watchtower camp in the sakura maze', () => {
-  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on];
   SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
+  SAKURA_STEPS_ON.on = STEPS;
   const level = buildJourney(1);
-  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was;
+  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on] = was;
   const ARCHER = 2509, BANDITS = [2507, 2508], camp = S.camps.hollow, K = S.watch, trail = sakuraTrail();
   const { physics } = new Sim(level), h = (x: number, z: number) => physics.terrainHeight(x, z);
   const floor = level.solids.find((s) => s.tag === 'camp-watch-floor')!.box, roof = level.solids.filter((s) => s.tag === 'camp-watch-roof').map((s) => s.box);
@@ -255,7 +260,7 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(off).toEqual([]);
   }, 120_000);
 
-  it('and he walks up there without a jump: her stair, the landing, the second flight, the place to turn, the roof; and down again', () => {
+  it.runIf(STEPS)('and he walks up there without a jump: her stair, the landing, the second flight, the place to turn, the roof; and down again', () => {
     const q = K.steps, side = (floor.max.z + q.z1) / 2, way: [number, number][] = [[K.stair.x0 - 1, mid.z], [59.2, mid.z], [59, side], [62.9, side], [63.2, -67.4], [mid.x, -67.4]];
     for (const line of [way, [...way].reverse()]) {
       const [x, z] = line[0], from = ground(x, z), sim = new Sim(level), p = createPlayer({ spawn: { x, y: line === way ? from.y : up + 0.01, z }, yaw: 0 });
@@ -292,7 +297,7 @@ describe('the watchtower camp in the sakura maze', () => {
    *  it, two Phase steps in the air. `each` sees him after every step */
   const flight = (n: number, yaw: number, each: (p: Held, how: string) => void, archer = true, o: { level?: Level; how?: string; stepped?: () => void } = {}) => {
     const HOWS = ['jump', 'double jump', 'double jump and dash', 'dash, then double jump', 'wall kicks', 'wall kicks and dash', 'drop attack', 'spin', 'off her head', 'Phase', 'Phase and everything'] as const;
-    const rng = new Rng(7001 + n), how: string = o.how ?? HOWS[n % HOWS.length], spot = o.how ? (n % 4 === 2 ? 'steps' : 'roof') : (['roof', 'roof', 'steps', 'floor'] as const)[Math.floor(n / HOWS.length) % 4], on = o.level ?? level, sim = new Sim(on), phase = how.startsWith('Phase');
+    const rng = new Rng(7001 + n), how: string = o.how ?? HOWS[n % HOWS.length], spot = o.how ? (STEPS && n % 4 === 2 ? 'steps' : 'roof') : (['roof', 'roof', STEPS ? 'steps' : 'roof', 'floor'] as const)[Math.floor(n / HOWS.length) % 4], on = o.level ?? level, sim = new Sim(on), phase = how.startsWith('Phase');
     const back = rng.range(0.3, 2.6), side = rng.range(-1.2, 1.2), dir = { x: Math.sin(yaw), z: Math.cos(yaw) };
     // (as far back on the roof as there is room, so that he leaves its edge at speed)
     const x = Math.max(deck.min.x + 0.2, Math.min(deck.max.x - 0.2, mid.x - dir.x * (back - 1.4) + dir.z * side)), z = Math.max(deck.min.z + 0.2, Math.min(deck.max.z - 0.2, mid.z - dir.z * (back - 1.4) - dir.x * side));

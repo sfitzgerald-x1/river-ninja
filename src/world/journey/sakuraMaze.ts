@@ -17,6 +17,8 @@ const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 /** the maze on or off */
 export const SAKURA_MAZE_ON = { on: false };
+/** the second flight, from the archer's floor to the tower's roof, on or off: off until the bandits who climb it strike from its steps (the Mechanics Lead 3c422530) */
+export const SAKURA_STEPS_ON = { on: false };
 
 export const SAKURA_MAZE = {
   /** the old bamboo road is left here, on the ford's far bank */
@@ -245,12 +247,14 @@ function watchPieces(P: Parts): { floor: number; pieces: { box: Box3; tag: strin
   }
 
   // (the second flight: landing, treads, and the place to turn, which is two boxes round the tower's corner at one height)
-  const q = K.steps, rise = K.roof.top / q.risers;
-  const solid = (up: number, x0: number, z0: number, x1: number, z1: number) => put('camp-watch-steps', false, x0, Math.min(P.range(x0, z0, x1, z1).min, floor) - K.foot, z0, x1, mm(floor + rise * up), z1);
-  solid(0, q.x0, t.z1, t.x0, q.z1);
-  for (let i = 1; i < q.risers - 1; i++) solid(i, t.x0 + q.tread * (i - 1), t.z1, t.x0 + q.tread * i, q.z1);
-  solid(q.risers - 1, t.x0 + q.tread * (q.risers - 2), t.z1, q.x1, q.z1);
-  solid(q.risers - 1, t.x1, q.z0, q.x1, t.z1);
+  if (SAKURA_STEPS_ON.on) {
+    const q = K.steps, rise = K.roof.top / q.risers;
+    const solid = (up: number, x0: number, z0: number, x1: number, z1: number) => put('camp-watch-steps', false, x0, Math.min(P.range(x0, z0, x1, z1).min, floor) - K.foot, z0, x1, mm(floor + rise * up), z1);
+    solid(0, q.x0, t.z1, t.x0, q.z1);
+    for (let i = 1; i < q.risers - 1; i++) solid(i, t.x0 + q.tread * (i - 1), t.z1, t.x0 + q.tread * i, q.z1);
+    solid(q.risers - 1, t.x0 + q.tread * (q.risers - 2), t.z1, q.x1, q.z1);
+    solid(q.risers - 1, t.x1, q.z0, q.x1, t.z1);
+  }
 
   // (a piece is the box round two neighbouring points of the line, so each shares a whole post's width with the next)
   const half = K.palisade.thick / 2, [ox, oz, clear] = K.opening;
