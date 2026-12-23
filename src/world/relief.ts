@@ -11097,7 +11097,9 @@ export const LEG_BUDGET = {
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
   // crowding in one spot is what costs during play. Need more? Bring a load measurement)
-  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
+  // (solids: 5,600, was 4,200 — the captain, 2026-12-23, on Performance's measurement: the sakura maze brings about 450 and costs 91 ms of loading on a normal
+  // computer. In one step for all the woods and mazes to come)
+  map: { decor: 30000, canes: 6000, solids: 5600, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed
