@@ -55,6 +55,7 @@ export function askUpdate(news: string, startFresh: () => void, keep: () => Prom
       if (taken) return;
       taken = true;
       buttons.fresh.disabled = buttons.continue.disabled = true;
+      buttons[c].classList.add('rn-update-taken'); // (his press has counted, although the card may stay for a moment)
       if (c === 'fresh') {
         window.removeEventListener('keydown', onKey, true);
         startFresh(); // (the page is on its way to the new run)
