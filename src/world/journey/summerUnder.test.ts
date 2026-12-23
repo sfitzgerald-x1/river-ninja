@@ -22,15 +22,15 @@ const BRIDGES = {
   'the stone bridge over the brook': [-27, 114, -17, 130],
   'the old bridge at the pond': [-35, -63, -25, -42],
 } as const;
-/** KNOWN, until the collision step itself is cured (Movement's change): under these two he is still pushed aside now and then, 2 in 1512 and 3 in 1016 tries,
- *  at most 2.75 m (the audit, on a finer grid: 2.39 m at the pond). No gate or wall is near them, and stone under the whole footbridge would dam the river. m: never further than this */
-const PUSHED: Readonly<Record<string, number>> = { 'the footbridge at the fork': 3, 'the old bridge at the pond': 3 };
+/** KNOWN: under this one he is still pushed aside now and then, 3 in 1016 tries, about 1 m (the audit, on a finer grid and an older motor: 2.39 m).
+ *  No gate or wall is near it. m: never further than this */
+const PUSHED: Readonly<Record<string, number>> = { 'the old bridge at the pond': 3 };
 /** m: more than any gait makes in one step (a sprint 0.2), and the little pushes off a wall */
 const STEP = 0.75;
 const keep = SUMMER_KEEPERS as { on: boolean };
 let back = (): void => undefined;
 let level: Level;
-/** the same level without the abutments: the control */
+/** the same level without the abutments: there the motor alone has to hold */
 let open: Level;
 const bridge = SUMMER_TOWN.bridge as { under: number };
 const under0 = bridge.under;
@@ -85,7 +85,7 @@ describe('under the bridges', () => {
       if (below) under++;
     }
     console.log(`UNDER ${name}: ${starts.length} starts, ${tries} tries, under it in ${under}; the longest single step ${worst.toFixed(2)} m; thrown ${thrown.length}${thrown.length ? `: ${thrown.slice(0, 6).join('; ')}` : ''}; through the shut gate ${through.length}`);
-    return { through, thrown, tries, worst };
+    return { through, thrown, tries, worst, under };
   };
   for (const [name, box] of Object.entries(BRIDGES)) it(`${name}: ${PUSHED[name] ? 'pushed aside at most a little (known)' : 'he is never thrown'}`, () => {
     const { through, thrown, tries, worst } = play(name, box, level);
@@ -97,8 +97,12 @@ describe('under the bridges', () => {
     }
     expect(thrown.slice(0, 10), `thrown ${thrown.length} of ${tries}`).toEqual([]);
   }, 900_000);
-  it('the control: without the abutments he is thrown, so the rows above can see it', () => {
-    const { through, thrown } = play('the main gate, inside, WITHOUT the abutments', BRIDGES['the main gate, inside'], open);
-    expect(through.length + thrown.length).toBeGreaterThan(0);
+  // (rising ground used to lift him into the deck, and the push that freed him threw him 11 times in these 872 tries, 3 times through the shut gate. The motor
+  // no longer does that by itself (src/core/lowRoom.test.ts): this holds it, on the very place where it was found. The abutments stay: nobody creeps in there)
+  it('without the abutments, on the ground that once threw him, he is not thrown either', () => {
+    const { through, thrown, under } = play('the main gate, inside, WITHOUT the abutments', BRIDGES['the main gate, inside'], open);
+    expect(under, 'tries that really went under the deck').toBeGreaterThan(100);
+    expect(through).toEqual([]);
+    expect(thrown).toEqual([]);
   }, 900_000);
 });
