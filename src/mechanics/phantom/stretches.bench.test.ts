@@ -767,7 +767,7 @@ describe('stretches between shrines, measured', () => {
     for (let seed = from; seed < from + n; seed++) {
       const r = attempt(st, plan, seed);
       first.push(r);
-      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, gaveUp: r.gaveUp, past: r.past, stars: r.stars, held: r.held, rejoined: r.rejoined, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
+      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, kills: r.killed.filter((id) => id < 10_000).length, gaveUp: r.gaveUp, past: r.past, stars: r.stars, held: r.held, rejoined: r.rejoined, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
       if (env.ST_LOG) fs.appendFileSync(env.ST_LOG, JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, ...r }) + '\n');
     }
     const won = first.filter((r) => r.end === 'arrived'), times = won.map((r) => r.secs).sort((a, b) => a - b);
