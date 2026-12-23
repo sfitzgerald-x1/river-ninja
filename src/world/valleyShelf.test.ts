@@ -159,19 +159,22 @@ function simOf(level: Level) {
   const sim = new Sim({ ...level, solids: [...level.solids], zones: [...level.zones], spawns: { ...level.spawns, enemies: [] } });
   const { p, airSpins } = realPlayer(sim);
   (p as unknown as { grantAbility(id: 'phase'): void }).grantAbility('phase');
-  const ev = { what: '', phase: false };
+  const ev = { what: '', phase: 0 };
+  /** Phase presses the game refused, by its reason */
+  const refused: Record<string, number> = { geometry: 0, state: 0, cooldown: 0 };
+  sim.events.on('abilityDenied', (e) => void (e.ability === 'phase' && refused[e.reason]++));
   // (a real step has a place it goes to; the vanish on the spot has none)
-  sim.events.on('abilityUsed', (e) => void (ev.phase ||= e.id === 'phase' && !!e.to));
+  sim.events.on('abilityUsed', (e) => void (e.id === 'phase' && e.to && ev.phase++));
   sim.events.on('playerReturned', (e) => void (ev.what = e.reason));
   sim.events.on('playerDied', () => void (ev.what = 'died'));
-  return { sim, p, ev, airSpins };
+  return { sim, p, ev, airSpins, refused };
 }
 
-interface Tries { tries: number; got: number; feet: string[]; highest: number; fired: number; phased: number; spins: number; starts: At[]; named: boolean; unplaced: number; upper: number }
+interface Tries { tries: number; got: number; feet: string[]; highest: number; fired: number; twice: number; refused: Record<string, number>; phased: number; spins: number; starts: At[]; named: boolean; unplaced: number; upper: number }
 /** (e) aimed leaps at a shelf from the places in front of it, all of them under `UNDER`. `upper`: how many ended in the upper valley */
 function tries(level: Level, seed: number, shelf: Shelf): Tries {
   const { W, NAMED, AIM, AROUND, UNDER } = shelf;
-  const { sim, p, ev, airSpins } = simOf(level);
+  const { sim, p, ev, airSpins, refused } = simOf(level);
   const hf = sim.physics.terrain;
   /** HE STARTS ON HIS FEET ON REAL GROUND, so the height he may grab an edge at counts from there: put down, he stands for 12 ticks. False: no such place */
   const stand = (q: At): boolean => {
@@ -234,10 +237,10 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     }
   }
 
-  // (Phase exactly as in `palaceRim.test.ts`: the key is pressed for one tick on top of what the chain does)
+  // (Phase on top of what the chain does, pressed from tick `at` on until the game lets him: pressed for one tick only it was refused in five tries of six, in the middle of a stroke or right at the rock)
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
-  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, phased: 0, spins: 0, starts, named, unplaced: 0, upper: 0 };
+  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, twice: 0, refused, phased: 0, spins: 0, starts, named, unplaced: 0, upper: 0 };
   const spins0 = airSpins();
   const rng = new Rng(shelf.RNG * seed); // (the same choices on both builds and in every run)
   for (let n = 0; n < TRIES && starts.length; n++) {
@@ -258,10 +261,12 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     // (the run-up as in the pattern: he has his full sprint on the spot, one tick before the jump. More than he has from a small place: it can only help him)
     Object.assign(p.body.vel, { x: Math.sin(yaw) * SPRINT, y: 0, z: Math.cos(yaw) * SPRINT });
     ev.what = '';
-    ev.phase = false;
+    ev.phase = 0;
+    // (one step, or both he has in the air)
+    const steps = n % 4 === 1 ? 1 : 2;
     let stepped = false;
     for (let k = 0; k < 200; k++) {
-      ask = phase && k === at;
+      ask = phase && k >= at && ev.phase < steps;
       const [ax, az] = [p.pos.x, p.pos.z];
       chainStep(through, p, yaw, k, [1, ...rest]);
       const q = p.pos;
@@ -285,6 +290,7 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     ask = false;
     if (stepped) out.phased++;
     if (ev.phase) out.fired++;
+    if (ev.phase > 1) out.twice++;
   }
   out.spins = airSpins() - spins0;
   return out;
@@ -391,7 +397,7 @@ describe('the broken shelves', () => {
       it(`seed ${seed}: e. ${shelf.name}: the real player does not get up from below`, () => {
         const { off, on } = levels(seed);
         const [before, after] = [tries(off, seed, shelf), tries(on, seed, shelf)];
-        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.fired} tries with a Phase step, ${r.phased} of them longer than 1.5 m, ${r.spins} spins in the air, ${r.starts.length} take-offs, ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
+        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.fired} tries with a Phase step (${r.twice} with two; refused presses: rock ${r.refused.geometry}, in a stroke or landing ${r.refused.state}, too soon ${r.refused.cooldown}), ${r.phased} of them longer than 1.5 m, ${r.spins} spins in the air, ${r.starts.length} take-offs, ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
         console.log(`SHELF seed ${seed} e: ${shelf.name}: before: ${line(before)}; after: ${line(after)}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: the take-offs before: ${before.starts.map(show).join(' ')}; after: ${after.starts.map(show).join(' ')}`);
         console.log(`SHELF seed ${seed} e: ${shelf.name}: how he got up before: ${before.feet.slice(0, 5).join(' | ') || 'he did not'}`);
@@ -399,7 +405,7 @@ describe('the broken shelves', () => {
           if (shelf.NAMED) expect(r.named, `${name}: he stands at the named take-off or within 2 m of it`).toBe(true);
           expect(r.starts.length, `${name}: take-offs`).toBeGreaterThan(shelf.STARTS);
           expect(r.tries, `${name}: tries`).toBe(TRIES);
-          expect(r.fired, `${name}: Phase really fired`).toBeGreaterThan(300);
+          expect(r.fired, `${name}: Phase really fired`).toBeGreaterThan(TRIES / 6); // (a third of the tries that press it)
           expect(r.phased, `${name}: Phase carried him`).toBeGreaterThan(100);
           expect(r.spins, `${name}: spins really fired`).toBeGreaterThan(300);
         }
