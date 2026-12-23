@@ -63,7 +63,9 @@ const STOP_M = 0.3, STUCK_S = 5, FAR = 3;
 const HELD_M = 0.01, HELD_S = 0.5, ALONE = 1.2;
 const SHAKE_M = 0.01, SHAKES = 4;
 /** m, s: a fall over the edge */
-const FELL_M = 1.5, FELL_S = 1, EDGE_M = 0.7;
+const FELL_M = 1.5, FELL_S = 1;
+/** m: feet so far over what is under them have left the floor */
+const OFF_FLOOR = 0.25, FLUNG = new Set(['hurt', 'stagger', 'knockdown', 'launched', 'getUp', 'dead']);
 /** `near` its edge: so far from it in plan, the feet at most NEAR_DOWN under the landing (on the floor at its foot too: there his sword and theirs meet) */
 const NEAR_EDGE = 1.5, NEAR_DOWN = 2;
 /** s after a roll's begin in which a hit follows it; free rolls needed for a median; a roll's length by the tuning, m */
@@ -135,6 +137,8 @@ interface Red {
   /** steps up there (his edge counts), and its role on its last living step */
   upS: number;
   nearS: number;
+  /** `atEdge` on its last living step */
+  on: boolean;
   role: string;
   floor: Record<string, number>;
   /** `up`: he was on the landing or the stair */
@@ -226,7 +230,7 @@ function run(side: Side, seed: number, trace: boolean): Out {
   const eye = new GameEye(sim.physics, player, L.spawns.playerYaw);
   const o: Out = {
     seed, lag: Math.floor(new Rng(seed * 7919 + 17).next() * 4), end: '', woken: 0, upAt: -1,
-    reds: REDS.map((id) => ({ id, reached: null, either: null, begun: 0, begunUp: 0, upS: 0, nearS: 0, role: '', floor: {}, died: null, still: new Still(), edge: new Edge(FELL_M) })),
+    reds: REDS.map((id) => ({ id, reached: null, either: null, begun: 0, begunUp: 0, upS: 0, nearS: 0, on: false, role: '', floor: {}, died: null, still: new Still(), edge: new Edge(FELL_M) })),
     held: { UP: none(), FIGHT: none(), STEPS: none() }, shaking: [], rolls: judge([]), falls: [], fightS: 0, fightUp: 0, lost: 0, lostUp: 0, by: {}, healed: 0,
     secs: { WAKE: 0, UP: 0, FIGHT: 0, STEPS: 0 }, gateAt: -1, early: false, lastDeath: -1, notes: [], warnings,
   };
@@ -264,8 +268,14 @@ function run(side: Side, seed: number, trace: boolean): Out {
   const onWay = (p: Vec3, pad = 0) => p.x >= WAY.x0 - pad && p.x <= place.foot + pad && p.z >= WAY.z0 - pad && p.z <= WAY.z1 && over(p);
   const onTop = (p: Vec3) => onWay(p) && p.x <= WAY.edge;
   const onSteps = (p: Vec3) => p.x >= STEPS.x0 && p.x <= STEPS.x1 && p.z >= STEPS.z0 && p.z <= STEPS.z1 && p.y > place.landing - 0.1;
-  /** up there, or climbing over its edge: within EDGE_M of it in plan, its feet at most 2 m under the landing */
-  const atEdge = (p: Vec3) => p.x >= WAY.x0 - EDGE_M && p.x <= place.foot + EDGE_M && p.z >= WAY.z0 - EDGE_M - 0.5 && p.z <= WAY.z1 && p.y > place.landing - 2 && p.y > sim.physics.terrainHeight(p.x, p.z) + 0.6;
+  /** up there: it stands on the landing or the stair, or its feet have left the floor at the landing's or the stair's face (a climb, a jump up; not
+   *  flung there by a blow). The judged count (the Mechanics Lead, 2026-12-23 08:53). */
+  const atEdge = (e: NinjaActor) => {
+    const p = e.pos;
+    if (onWay(p, BODY)) return true;
+    const face = p.x >= WAY.x0 - NEAR_EDGE && p.x <= place.foot + NEAR_EDGE && p.z >= WAY.z0 - NEAR_EDGE && p.z <= WAY.z1;
+    return face && !FLUNG.has(e.view().anim) && p.y - sim.physics.groundHeight(p.x, p.z, p.y + 0.1).y > OFF_FLOOR;
+  };
   const nearEdge = (p: Vec3) => p.x >= WAY.x0 - NEAR_EDGE && p.x <= place.foot + NEAR_EDGE && p.z >= WAY.z0 - NEAR_EDGE && p.z <= WAY.z1 && p.y > place.landing - NEAR_DOWN;
   const arrivedUp = () => onTop(him()) && player.motor.grounded && Math.abs(him().y - place.landing) < 0.1;
 
@@ -424,13 +434,14 @@ function run(side: Side, seed: number, trace: boolean): Out {
       if (!live(e)) {
         r.still.close();
         if (r.died) continue;
-        r.died = { s, at: p1(e.pos), part, up: up || wasUp, edge: atEdge(e.pos), near: nearEdge(e.pos) };
+        r.died = { s, at: p1(e.pos), part, up: up || wasUp, edge: r.on, near: nearEdge(e.pos) };
         say(`${e.id} DIES at ${r.died.at}`);
         if (four.every((x) => !live(x))) o.lastDeath = s;
         continue;
       }
       r.role = e.debug().role;
-      if (up && atEdge(e.pos)) r.upS += FIXED_DT;
+      r.on = atEdge(e);
+      if (up && r.on) r.upS += FIXED_DT;
       if (up && nearEdge(e.pos)) r.nearS += FIXED_DT;
       const ev = e.view(), busy = !!ev.telegraph || ATTACKS.has(ev.anim);
       if (busy && !attacking.get(e.id)) {
@@ -506,7 +517,7 @@ function line(side: Side, r: Out): string {
     `WAKE ${num(r.secs.WAKE)} s, UP ${num(r.secs.UP)} s, FIGHT ${num(r.secs.FIGHT)} s, STEPS ${num(r.secs.STEPS)} s`,
     ...r.reds.flatMap((q) => [
       `${q.id}: reached ${cameText(q.reached)}`, `he on the landing or the stair ${cameText(q.either)}`, first(q), `attacks ${q.begun}, from the floor ${counts(q.floor)}`,
-      `cut down up there or on the edge before an attack from there ${cut(q) ? `YES, at ${q.died!.at} (${q.role})` : 'no'}`, `attacks from up there ${q.begunUp}, ${num(q.upS)} s up there or on the edge`,
+      `cut down climbing or up there before an attack from there ${cut(q) ? `YES, at ${q.died!.at} (${q.role})` : 'no'}`, `attacks from up there ${q.begunUp}, ${num(q.upS)} s up there or on the edge`,
       `killed before any attack ${mute(q) ? `YES, at ${q.died!.at}` : 'no'}`, `stuck ${spells(q.still.long)}, longest under ${STUCK_S} s ${spell(q.still.under)}`,
       `over the edge ${q.edge.n}${q.edge.n ? `, deepest ${num(q.edge.deepest)} m` : ''}`,
     ]),
@@ -536,11 +547,11 @@ function summary(side: Side, rs: Out[]): string {
     `ALL FOUR reached him ${seeds((r) => reachedN(r) === REDS.length && '')}`,
     `somebody stuck over ${STUCK_S} s ${seeds((r) => stuckReds(r).length > 0 && stuckReds(r).map((q) => `${q.id} ${spells(q.still.long)}`).join(', '))}`,
     `somebody killed with him up there before any attack ${seeds((r) => r.reds.some(mute) && r.reds.filter(mute).map((q) => `${q.id} at ${q.died!.at}`).join(', '))}`,
-    `cut down up there or on the edge before an attack from there ${sum(rs.map((r) => r.reds.filter(cut).length))} of ${sum(rs.map((r) => r.reds.filter((q) => q.died).length))} dead, climbing ${sum(rs.map((r) => r.reds.filter((q) => cut(q) && q.role === 'climb').length))}; runs with one or more ${seeds((r) => r.reds.some(cut) && r.reds.filter(cut).map((q) => q.id).join(' '))}`,
+    `cut down climbing or up there before an attack from there ${sum(rs.map((r) => r.reds.filter(cut).length))} of ${sum(rs.map((r) => r.reds.filter((q) => q.died).length))} dead, climbing ${sum(rs.map((r) => r.reds.filter((q) => cut(q) && q.role === 'climb').length))}; runs with one or more ${seeds((r) => r.reds.some(cut) && r.reds.filter(cut).map((q) => q.id).join(' '))}`,
     `came near the edge (${NEAR_EDGE} m in plan, feet at most ${NEAR_DOWN} m under the landing) or up ${REDS.map((id, k) => `${id} ${rs.filter((r) => r.reds[k].nearS > 0).length}`).join(', ')}, together ${sum(rs.map((r) => r.reds.filter((q) => q.nearS > 0).length))} of ${rs.length * REDS.length}`,
     `died there without an attack from up there ${sum(rs.map((r) => r.reds.filter((q) => q.died?.up && q.died.near && q.begunUp === 0).length))} of ${sum(rs.map((r) => r.reds.filter((q) => q.died).length))} dead`,
     `died without any attack in the whole fight ${seeds((r) => r.reds.some((q) => q.died && q.begun === 0) && r.reds.filter((q) => q.died && q.begun === 0).map((q) => q.id).join(' '))}`,
-    `came up or to the edge ${REDS.map((id, k) => `${id} ${rs.filter((r) => r.reds[k].upS > 0).length}`).join(', ')}; attacks from up there ${sum(rs.flatMap((r) => r.reds.map((q) => q.begunUp)))}`,
+    `CLIMBED AT ITS FACE OR CAME UP ${REDS.map((id, k) => `${id} ${rs.filter((r) => r.reds[k].upS > 0).length}`).join(', ')}, together ${sum(rs.map((r) => r.reds.filter((q) => q.upS > 0).length))} of ${rs.length * REDS.length}; attacks from up there ${sum(rs.flatMap((r) => r.reds.map((q) => q.begunUp)))}`,
     `attacks from the floor ${sum(rs.flatMap((r) => r.reds.map(floorOf)))}`, `reds over the edge ${sum(rs.flatMap((r) => r.reds.map((q) => q.edge.n)))}, deepest ${num(Math.max(0, ...rs.flatMap((r) => r.reds.map((q) => q.edge.deepest))))} m`,
     `he: held over ${HELD_S} s ${seeds((r) => { const a = HELD_PARTS.filter((p) => r.held[p].s > HELD_S); return a.length > 0 && a.map((p) => `${p} ${spell(r.held[p])}`).join(', '); })}`,
     `shaking ${seeds((r) => r.shaking.length > 0 && r.shaking.join(', '))}`,
