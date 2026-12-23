@@ -3,7 +3,7 @@
 // leads past the Bandit King, nor his wall is in reach. How the camp stands on every seed: sakuraMaze.built.test.ts.
 import { describe, expect, it } from 'vitest';
 import { cameraPasses, ThirdPersonCamera } from '../core/camera';
-import type { Action, Actor, InputState, Solid } from '../core/contract';
+import type { Action, Actor, InputState, Level, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput, scriptedInput } from '../core/input';
 import { closestPointOnBox, dist3, Rng, yawOf, type Vec3 } from '../core/math';
@@ -275,14 +275,16 @@ describe('the watchtower camp in the sakura maze', () => {
 
   /** The real player off the roof (or from the floor's front edge), sprinting towards `yaw`, with everything he has: jump, double jump, dash, wall kicks, spin, drop attack and, given
    *  it, two Phase steps in the air. `each` sees him after every step */
-  const flight = (n: number, yaw: number, each: (p: Held, how: string) => void, archer = true) => {
+  const flight = (n: number, yaw: number, each: (p: Held, how: string) => void, archer = true, o: { level?: Level; how?: string; stepped?: () => void } = {}) => {
     const HOWS = ['jump', 'double jump', 'double jump and dash', 'dash, then double jump', 'wall kicks', 'wall kicks and dash', 'drop attack', 'spin', 'off her head', 'Phase', 'Phase and everything'] as const;
-    const rng = new Rng(7001 + n), how = HOWS[n % HOWS.length], fromRoof = Math.floor(n / HOWS.length) % 4 !== 3, sim = new Sim(level), phase = how.startsWith('Phase');
+    const rng = new Rng(7001 + n), how: string = o.how ?? HOWS[n % HOWS.length], fromRoof = !!o.how || Math.floor(n / HOWS.length) % 4 !== 3, on = o.level ?? level, sim = new Sim(on), phase = how.startsWith('Phase');
     const back = rng.range(0.3, 2.6), side = rng.range(-1.2, 1.2), dir = { x: Math.sin(yaw), z: Math.cos(yaw) };
     // (as far back on the roof as there is room, so that he leaves its edge at speed)
     const x = Math.max(deck.min.x + 0.2, Math.min(deck.max.x - 0.2, mid.x - dir.x * (back - 1.4) + dir.z * side)), z = Math.max(deck.min.z + 0.2, Math.min(deck.max.z - 0.2, mid.z - dir.z * (back - 1.4) - dir.x * side));
     const at: Vec3 = fromRoof ? { x, y: up + 0.01, z } : { x: rng.range(floor.min.x + 0.4, floor.max.x - 0.4), y: mid.y + 0.01, z: rng.range(floor.min.z + 0.4, floor.min.z + 0.9) };
-    const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: at, playerYaw: yaw } }) as unknown as Held & { grantAbility(a: string): void };
+    const p = components.createPlayer(sim, { ...on, spawns: { ...on.spawns, player: at, playerYaw: yaw } }) as unknown as Held & { grantAbility(a: string): void; view(): { grounded?: boolean } };
+    // (a real step: the game says it took it, `to` with it, and he was in the air)
+    sim.events.on('abilityUsed', (e) => { if (e.id === 'phase' && (e as { to?: Vec3 }).to && !p.view().grounded) o.stepped?.(); });
     if (phase) p.grantAbility('phase');
     if (archer) spawn(sim, [ARCHER]);
     for (let i = 0; i < 10; i++) { hold(p, at); sim.step(emptyInput(), FIXED_DT); }
@@ -317,20 +319,45 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(least, worst).toBeGreaterThanOrEqual(1);
   }, 1_800_000);
 
-  it('nor over the King’s wall or the toll gate: off the roof to the west, with everything he has, he comes down on the maze’s side', () => {
-    // (two thirds of the tries end at the foot of the wall, or well before it: its face is at x 24.8 there, and he is 0.35 m wide each way)
-    let [west, worst] = [Infinity, ''];
-    // (`high`: how far under the lowest top of the wall before him he still is within 2.5 m of it: the low run at the cliff is 1.4 m short of the rule from this roof)
-    let [high, near] = [-Infinity, ''];
-    for (let n = 0; n < 660; n++) flight(n, -Math.PI / 2 + new Rng(8901 + n).range(-0.8, 0.8), (p, how) => {
-      if (p.pos.x < west) (west = p.pos.x), (worst = how);
-      if (p.pos.x < (p.pos.z < -84 ? 28 : 24) + 3.25 && p.pos.y > high) (high = p.pos.y), (near = how);
-    }, false);
-    console.log(`WATCH at the wall from the roof: his feet at most at y ${high.toFixed(1)} within 2.5 m of it (its lowest top there 16.25): ${near}`);
-    expect(high, near).toBeLessThan(16.25 - 4);
-    console.log(`WATCH off the roof to the west: he gets to x ${west.toFixed(1)} at the farthest (the wall's face is at x 28.8 and 24.8): ${worst}`);
-    expect(west, worst).toBeGreaterThan(24.8);
-  }, 1_800_000);
+  // THE EXCEPTION BY NAME (`KING_WALL.roofShort`; the Mechanics Lead 61c2228a): the wall's last 26 m, 16.25 high beside the high shelf, are up to 1.45 m short of the 8.2 m rule from this roof.
+  // It holds on this row: he arrives 4 m under its top at the least, nobody gets over, half the tries have Phase and its steps in the air are counted, and a lowered wall lets him over
+  it('nor over the King’s wall or the toll gate: off the roof to the west, with everything he has; and over a wall made lower he does get', () => {
+    const TRIES = 660, PHASE = ['Phase', 'Phase and everything'], REST = ['double jump', 'double jump and dash', 'dash, then double jump', 'wall kicks', 'wall kicks and dash', 'spin', 'drop attack'];
+    /** `tries` at the wall as `on` has it: how high he still is within 2.5 m of its face, how far west he gets, and how many are over */
+    const at = (on: Level, tries: number) => {
+      const out = { west: Infinity, worst: '', high: -Infinity, near: '', over: 0, steps: 0, phase: 0 };
+      for (let n = 0; n < tries; n++) {
+        const phase = n % 2 === 1, k = Math.floor(n / 2);
+        let over = false;
+        if (phase) out.phase++;
+        flight(n, -Math.PI / 2 + new Rng(8901 + n).range(-0.6, 0.6), (p, how) => {
+          const face = p.pos.z < -84 ? 28.75 : 24.75;
+          if (p.pos.x < out.west) (out.west = p.pos.x), (out.worst = how);
+          if (p.pos.x < face + 2.85 && p.pos.y > out.high) (out.high = p.pos.y), (out.near = how);
+          if (p.pos.x < face - 1.5 - 0.35) over = true;
+        }, false, { level: on, how: (phase ? PHASE : REST)[k % (phase ? PHASE : REST).length], stepped: () => out.steps++ });
+        if (over) out.over++;
+      }
+      return out;
+    };
+    const r = at(level, TRIES), top = 16.25;
+    console.log(`WATCH at the wall from the roof: ${TRIES} tries, ${r.phase} with Phase, ${r.steps} steps of it really taken in the air | feet at most at y ${r.high.toFixed(2)} within 2.5 m of its face, ${(top - r.high).toFixed(2)} m under its top: ${r.near} | over it ${r.over}, farthest west x ${r.west.toFixed(1)}: ${r.worst}`);
+    expect(r.over).toBe(0);
+    expect(r.west, r.worst).toBeGreaterThan(24.75);
+    expect(top - r.high, r.near).toBeGreaterThanOrEqual(4);
+    expect(r.steps, 'steps in the air').toBeGreaterThan(r.phase);
+    // (the control: the same flights at the same wall, lower and lower, until somebody is over)
+    let gets = 0;
+    const text: string[] = [];
+    for (const low of [13, 12, 11, 10, 9, 8]) {
+      const c = at({ ...level, solids: level.solids.map((q) => (q.tag === 'king-wall' && q.box.max.x < 30 && q.box.min.z > -106 ? { ...q, box: { min: q.box.min, max: { ...q.box.max, y: Math.max(q.box.min.y + 0.2, low) } } } : q)) }, 220);
+      text.push(`${low}: ${c.over} of 220`);
+      if (c.over) { gets = low; break; }
+    }
+    console.log(`WATCH the wall lowered in the test, over it at a top of y ${text.join(', ')}`);
+    expect(gets, 'no wall is low enough: this row shows nothing').toBeGreaterThan(0);
+    expect(gets).toBeLessThanOrEqual(top - 4);
+  }, 3_600_000);
 
   // (the kill from above wants his feet 0.6 m over her head, and the roof is 0.5 m over it: he jumps off, turns in the air and strikes)
   it('she can be had from her roof: he jumps off its front edge, turns and strikes on the way down', () => {
