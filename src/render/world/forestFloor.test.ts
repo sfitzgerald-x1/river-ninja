@@ -68,6 +68,22 @@ it('plants the actual tread at zero, the next 2.5 m at linear density and the de
   }
 });
 
+it('leaves flat high shelves bare without moving or thinning the maze below',()=>{
+  const {level,hunt,paths}=fixture();
+  const terrain=new Heightfield(terrainFromFn(-25,-25,1,51,51,x=>x < -16 ? 79 : 65));
+  // A junction beyond the climb must not lift the maze's ceiling.
+  hunt.clearings!.push({pos:{x:0,y:90,z:40},radius:2});
+  const floor=plantFloor(level,hunt,terrain,paths);
+  // Control: the same stand with its clearing heights raised to shelf level.
+  for(const d of hunt.clearings!) d.pos.y=79;
+  const full=plantFloor(level,hunt,terrain,paths);
+  const low=full.roots.filter((_,i)=>full.roots[i-i%4+1]===65);
+  expect(low.length).toBeGreaterThan(0);
+  expect(low.length).toBeLessThan(full.roots.length);
+  expect(floor.roots).toEqual(low);
+  expect(floor.area).toBeCloseTo(full.area-(full.roots.length-low.length)/4);
+});
+
 it('feathers both clearings and glades once, even where they overlap',()=>{
   const {level,hunt}=fixture(), terrain=new Heightfield(level.terrain);
   level.paths=[]; level.decor=[]; level.solids=[]; level.rivers=[]; level.pickups=[];

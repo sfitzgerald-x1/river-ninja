@@ -152,6 +152,11 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
     return r;
   }
   const discs:Disc[]=[...hunt.clearings??[],...hunt.glades??[]];
+  // The maze outline extends up the cliff. Even a flat ledge a full
+  // cane above its highest clearing is bare rock. Ignore trail nodes
+  // beyond the climb; the separate east rim has no clearing of its own.
+  const floors=discs.filter(({pos})=>insideHunt(bounds,pos.x,pos.z));
+  const ceiling=floors.length ? Math.max(...floors.map(({pos})=>pos.y))+8 : Infinity;
   for(const d of level.decor) {
     if(d.kind==='stoneLantern' || d.kind==='bamboo') discs.push({pos:d.pos,radius:d.kind==='bamboo'?.52:.65*d.scale+.2});
   }
@@ -163,7 +168,7 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
   const sample={dist:0,halfWidth:0,surfaceY:0,along:0}, normal={x:0,y:0,z:0};
   const minNormal=Math.cos(35*Math.PI/180);
   const densityAt=trailDensity(level,hunt);
-  let quarters=0;
+  let quarters=0, omitted=0;
   for(let pz=z0;pz<z1;pz+=8) for(let px=x0;px<x1;px+=8) {
     const endX=Math.min(px+8,x1), endZ=Math.min(pz+8,z1);
     const solid=level.solids.filter(({box:{min,max}})=>min.x<=endX+.15 && max.x>=px-.15 && min.z<=endZ+.15 && max.z>=pz-.15);
@@ -198,11 +203,15 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
         if(rng.next()*count<w) { bestX=u; bestZ=v; }
       }
       quarters+=count;
-      if(Math.round(quarters/4)<=rows.length/4) continue;
+      if(Math.round(quarters/4)<=rows.length/4+omitted) continue;
       const u=x+rng.range(.17,.83), v=z+rng.range(.17,.83);
       if(weight(u,v)) { bestX=u; bestZ=v; }
-      rows.push(bestX,terrain.height(bestX,bestZ),bestZ,upright(bestX,bestZ,rng.next()));
+      const y=terrain.height(bestX,bestZ), seed=rng.next();
+      // Spend the same seed and whole-root quota even on a ledge, so
+      // neither the fractional remainder nor any later cane moves.
+      if(y>ceiling) { omitted++; continue; }
+      rows.push(bestX,y,bestZ,upright(bestX,bestZ,seed));
     }
   }
-  return {area:quarters/4, roots:new Float32Array(rows)};
+  return {area:quarters/4-omitted, roots:new Float32Array(rows)};
 }
