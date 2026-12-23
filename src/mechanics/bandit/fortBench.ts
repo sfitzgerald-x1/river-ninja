@@ -23,11 +23,13 @@ function shift(o: unknown): void {
   }
   for (const [k, v] of Object.entries(r)) if (v && typeof v === 'object' && !SKIP.has(k)) shift(v);
 }
+/** PROOF ONLY: another level to take his fort from (the journey's). */
+export const BENCH_OF: { build: (() => Level) | null } = { build: null };
 let cached: Level | null = null;
 /** The fort bench level (a fresh copy each call; `extra` solids added). */
 export function fortBenchLevel(extra: Solid[] = []): Level {
   if (!cached) {
-    const lv = buildAscent(1);
+    const lv = (BENCH_OF.build ?? (() => buildAscent(1)))();
     const king = lv.spawns.enemies.find((e) => e.boss === 'banditKing')!;
     const fortId = (king as EnemySpawn & { fortId?: number }).fortId;
     // his fight: his own group and his fort's archers. Others may carry the fort's id only to leave when he falls (the two

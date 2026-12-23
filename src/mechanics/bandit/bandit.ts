@@ -224,6 +224,8 @@ export const LEADER_OF_SQUAD = new WeakMap<Squad, SquadLeader>();
 
 /** The ground planner in the words of the shared question (wayOnFoot.ts). (1: a route ends on a floor within 1 m of the
  *  goal's height.) `shun`: it leaves out the legs excluded from that planner (excludeLeg). */
+/** PROOF ONLY: the way out from under a low roof, off = as before; and when it was used. */
+export const LOW_ROOF = { on: true, caught: [] as string[] };
 const wayPlannerOf = (p: GroundPlanner, shun = false): WayPlanner => ({
   path: (from, to, now) => {
     const r = p.path(from, to, 1, now, shun);
@@ -1869,6 +1871,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.edge = null;
       const r = this.steerTo(ctx, goal, speed, arrive);
       const l = Math.hypot(this.wish.x, this.wish.z);
+      if (r === 'blocked' && this.grounded && this.outFromUnder(ctx, g, speed)) return 'moving';
       if (r !== 'moving' || l < 1e-6 || !this.grounded) return r;
       const dir = { x: this.wish.x / l, y: 0, z: this.wish.z / l };
       if (this.pathOk(ctx, dir)) return r;
@@ -2061,6 +2064,28 @@ export class BanditActor implements EnemyActor, HoldMember {
     const x = this.pos.x + d.x * 0.5;
     const z = this.pos.z + d.z * 0.5;
     return ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + MOVE.stepHeight + 0.02, z }, radius: R * 0.9, height: this.stand - MOVE.stepHeight - 0.05 }));
+  }
+
+  /** UNDER A LOW ROOF (a bridge's underside a hand over his head): the steerer looks along every direction with the body lifted by a step, and there that fits
+   *  nowhere, so it refuses them all and gives up for as long as the goal stays. Only where the lifted body does not fit at his OWN place: he walks by the edge rule's
+   *  two questions (footing, room for the body as it stands), the direction nearest the goal first. False: that is not it, or there is no such direction. */
+  private outFromUnder(ctx: SimContext, g: Vec3, speed: number): boolean {
+    if (!LOW_ROOF.on) return false;
+    const lifted = { pos: { x: this.pos.x, y: this.pos.y + MOVE.stepHeight + 0.02, z: this.pos.z }, radius: R * 0.85, height: this.stand - 0.05 };
+    if (ctx.physics.isFree(bodyBox(lifted))) return false;
+    const base = Math.atan2(g.x, g.z);
+    for (let a = 0; a <= 180; a += 20)
+      for (const s of a === 0 || a === 180 ? [1] : [1, -1]) {
+        const d = { x: Math.sin(base + s * deg(a)), y: 0, z: Math.cos(base + s * deg(a)) };
+        if (!this.pathOk(ctx, d) || !this.bodyFreeAhead(ctx, d)) continue;
+        const v = this.pace(ctx, speed);
+        this.wish = { x: d.x * v, z: d.z * v };
+        this.wantYaw = Math.atan2(d.x, d.z);
+        this.steer.resetEpisode(); // (its giving up was for this place)
+        if (LOW_ROOF.caught.length < 3) LOW_ROOF.caught.push(`${ctx.time.toFixed(1)} s (${this.pos.x.toFixed(1)}, ${this.pos.z.toFixed(1)})`);
+        return true;
+      }
+    return false;
   }
 
   /** The motor's footing rule along `dir` over the next 0.75 m (sampled from 3 cm: a cut corner is refused too). */
