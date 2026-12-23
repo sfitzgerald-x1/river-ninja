@@ -13,6 +13,7 @@ import { growthReport } from '../growthRules';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
+import { SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail, wallD, watchLine } from './sakuraMaze';
 
 /** NOT PROVEN, AND KNOWN TO FAIL, on these grounds (all twelve were run on 23 December). Every player gets ground 1, and the others only by `?seed=`, so the captain lets them wait
@@ -35,7 +36,8 @@ const STEPS = env.STEPS !== '0';
 
 for (const seed of SEEDS)
   describe(`the sakura tree maze, seed ${seed}`, () => {
-    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on];
+    // (without the hidden path, whose trees and white have rows of their own: sakuraHidden.test.ts)
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on, SAKURA_HIDDEN_ON.on];
     let level: Level, physics: PhysicsWorld;
     const ours = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
     const posts = () => new Map(level.spawns.enemies.map((e) => [e.id, e]));
@@ -44,10 +46,11 @@ for (const seed of SEEDS)
     beforeAll(() => {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
       SAKURA_STEPS_ON.on = STEPS;
+      SAKURA_HIDDEN_ON.on = false;
       level = buildJourney(seed);
       physics = new PhysicsWorld(level);
     }, T);
-    afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on] = was; });
+    afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on, SAKURA_HIDDEN_ON.on] = was; });
 
     it('the trail is walkable end to end, and nothing stands in it', () => {
       const trail = sakuraTrail();

@@ -11,7 +11,7 @@ import { growthDepth, growthReport } from '../growthRules';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
 import { longForm } from './mode';
 import { hiddenWay, SAKURA_HIDDEN as H, SAKURA_HIDDEN_ON } from './sakuraHidden';
-import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
+import { KING_WALL, SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
 
 type P2 = readonly [number, number];
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -49,6 +49,11 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
     const known = new Set(validateLevel(off).map((q) => q.replace(/\d+/g, '#')));
     expect(validateLevel(level).filter((q) => !known.has(q.replace(/\d+/g, '#')))).toEqual([]);
   }, T);
+
+  it('no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own', () => {
+    const beside = level.solids.filter((s) => s.tag === 'trunk' && mid(s)[0] > 24 && mid(s)[1] > -205 && mid(s)[1] < -62).filter((s) => KING_WALL.runs.some(({ run: [a, b, c, d] }) => segD(...mid(s), [a, b], [c, d]) < 4));
+    expect(beside.map((s) => `${s.id} at ${at(...mid(s))}`)).toEqual([]);
+  });
 
   it('the path can be walked, the clearing is free, and no gap beside them holds a body', () => {
     const faults: string[] = [], stands = level.solids.filter((s) => s.tag !== 'find-stone' && s.box.max.y > h(...mid(s)) + 0.3);

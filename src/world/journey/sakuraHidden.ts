@@ -36,8 +36,8 @@ export const SAKURA_HIDDEN = {
    *  palisade's inner face runs from z -83.8 at x 42 to -78.3 at x 52, its opening is at (54, -77); to the north they end at the foot of the rock */
   area: [[25, -84.4, 38.5, -64], [37, -78, 47, -64], [45, -75.8, 66, -63]] as readonly (readonly [number, number, number, number])[],
   /** the wood round it: where it may stand, the cherries (closer than the maze's 3.15 m, and still 1.2 m from bark to bark), and two staggered rows of tall shrubs round the clearing, for at chest
-   *  height the crowns hide nothing. Near a marked path the shrubs are not drawn (1.8 x their scale from its edge: the woods artist), so they stand round the clearing and not along the way */
-  wood: { x0: 26, x1: 47.8, z0: -91, z1: -63.5, space: 2.2, bark: 1.2, scale: [1, 1.25] as P2, path: 1.45, ring: 0.7, foot: 8.5, slope: 35, trail: 2.6, camp: 0.7 },
+   *  height the crowns hide nothing. `wall`: m from a trunk's middle to the middle of the King's wall, as everywhere in the maze: nothing to push off from beside it. Near a marked path the shrubs are not drawn (1.8 x their scale from its edge: the woods artist), so they stand round the clearing and not along the way */
+  wood: { x0: 26, x1: 47.8, z0: -91, z1: -63.5, space: 2.2, bark: 1.2, scale: [1, 1.25] as P2, path: 1.45, ring: 0.7, foot: 8.5, slope: 35, trail: 2.6, camp: 0.7, wall: 4 },
   hedge: { rows: [1.0, 2.3], step: 1.15, scale: [2.3, 2.6] as P2, mouth: 2.1 },
   under: { step: 1.25, scale: [1.6, 2.5] as P2, ring: 0.5, path: 0.5 },
   /** a shrub is not drawn at all within 1.8 x its scale of a worn path's edge (grove.ts): there it is planted as big as it may be, down to `least`; and towards the camp, where there must be no gap,
@@ -113,7 +113,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   /** room for a trunk: on gentle ground at the valley's floor, and no gap beside it that would hold a body (a metre and more, or none) */
   const steep = (x: number, z: number, m: number) => Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6).some((a) => g.slope(x + Math.cos(a) * m, z + Math.sin(a) * m) > 50);
   const fits = (x: number, z: number, r: number) => x > W.x0 && x < W.x1 && z > W.z0 && z < W.z1 && h(x, z) < W.foot && g.slope(x, z) < W.slope && !steep(x, z, r + 0.6) && !steep(x, z, r + W.bark)
-    && wayD(way, x, z) - r > W.path && ringD(x, z) - r > W.ring && g.edge(x, z) - r > (screens(x, z) ? W.camp : W.trail) && g.watch(x, z) - r > W.bark && g.rock(x, z) - r > W.bark && g.wall(x, z) - r > 0.75 + W.bark && !g.hidesTower(x, z)
+    && wayD(way, x, z) - r > W.path && ringD(x, z) - r > W.ring && g.edge(x, z) - r > (screens(x, z) ? W.camp : W.trail) && g.watch(x, z) - r > W.bark && g.rock(x, z) - r > W.bark && g.wall(x, z) > W.wall && !g.hidesTower(x, z)
     && stand.every(([a, b, q]) => { const d = Math.hypot(a - x, b - z); return d > W.space && d - q - r > W.bark; });
   /** on the rock's side of the path. Only there a tree by the path is one bare below 3.7 m, for the camera's sake: those on the camp's side carry blossom from 1.5 m up, for they are the screen */
   const north = (x: number, z: number) => z > way.reduce((p, q) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(p[0] - x, p[1] - z) ? q : p))[1];

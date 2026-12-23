@@ -5,22 +5,25 @@ import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
 import { expectCaught, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
+import { SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
 
 const d2 = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mid = (s: Level['solids'][number]) => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2] as const;
 
 describe('the sakura maze', () => {
-  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+  // (without the hidden path and its white: sakuraHidden.test.ts)
+  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on];
   let off: Level, on: Level, own: LateOwn;
   beforeAll(() => {
+    SAKURA_HIDDEN_ON.on = false;
     SAKURA_GROUND_ON.on = true; // (in both: what the maze itself adds is what differs)
     SAKURA_MAZE_ON.on = false; off = buildJourney(1);
     SAKURA_MAZE_ON.on = true; on = buildJourney(1);
     // (its own pieces by the ids it was given: the stretch, the palace, the village are built after it — latePieces.testkit.ts)
     own = lateOwn(on, (q) => !!q.checks.fights?.some((f) => f.key.startsWith('SM-')), 'sakura-maze');
   }, 600_000);
-  afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; });
+  afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on] = was; });
 
   it('takes no id from anything already built, moves nothing, and removes only what it says', () => {
     // (it does not only add: old trees and loose rocks give way, so what is left must be the build without it, less those)
