@@ -130,6 +130,9 @@ export const SAKURA_MAZE = {
   group: 901,
   /** the toll gate's id among `Level.barredGates`: fixed, for a saved run names its open gates by it (the palace has 1 to 6, 8 and 11 to 15, the stables 20) */
   gateId: 21,
+  /** the Fort shrine's own number, and what the old map's number `was` leads to (`Level.retiredShrines`): that one stood before the gate, this one behind it, so a
+   *  run saved at the old one starts at the Sakura shrine, before the maze, and not past every keeper (sakuraSave.test.ts) */
+  shrineIds: { was: 3, fort: 31, to: 1 },
   /** the lanterns, on the outside of the bends; two on the inside, where the palisade stands on the outside. x, z, and the metres from the path's
    *  middle if not the usual */
   lanterns: [[66.6, -198.8], [51.3, -190.0], [51.7, -178.6], [60.2, -169.4], [70.6, -149.6], [87.2, -142.4], [84.6, -133.6], [66.2, -118.8], [61.0, -92.2], [54, -82, 2.4], [44.2, -87.6, 2.4], [44.2, -106.4], [41.4, -118.2], [53.8, -141.4], [48.6, -148.4]] as (readonly [number, number, number?])[],
@@ -618,6 +621,10 @@ export function finishSakuraMaze(level: Level): void {
   const lantern = level.decor.find((d) => d.tag === 'resume-shrine' && Math.hypot(d.pos.x - fort.pos.x, d.pos.z - fort.pos.z) < 4);
   const line = sakuraTrail();
   const facing = (p: P2) => { let k = 0; for (let i = 1; i < line.length; i++) if (Math.hypot(line[i][0] - p[0], line[i][1] - p[1]) < Math.hypot(line[k][0] - p[0], line[k][1] - p[1])) k = i; const q = line[Math.min(line.length - 1, k + 8)]; return mm(Math.atan2(q[0] - p[0], q[1] - p[1])); };
+  const ids = S.shrineIds;
+  if (fort.id !== ids.was || level.checkpoints.some((c) => c.id === ids.fort) || !level.checkpoints.some((c) => c.shrine && c.id === ids.to)) throw new Error('the sakura maze: the shrines are not numbered as they were');
+  fort.id = ids.fort;
+  level.retiredShrines = [...(level.retiredShrines ?? []), { id: ids.was, to: ids.to }];
   fort.pos = at(S.shrines.fort); fort.yaw = mm(-Math.PI / 2); // (over the bridge, to the King: it stands behind the gate, where the trail has ended)
   bare.pos = at(S.caches.half); bare.yaw = facing(S.caches.half);
   level.pickups = [...(level.pickups ?? []), ...Object.entries(S.caches).map(([k, q]) => ({ id: S.cacheIds[k], leg: 1 as const, pos: at(q), kind: 'pip' as const }))];
