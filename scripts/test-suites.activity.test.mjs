@@ -20,7 +20,7 @@ function fixture(t) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, contents, options);
   };
-  const row = (path, tier) => `${path}\t1\t${path}\t${tier}\n`;
+  const row = (path, tier) => `${path}\t1\t${path}\t${tier}\tfixture\n`;
   put('scripts/slow-tests.tsv', row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
     + row(partial, 'pr') + row(measurement, 'nightly'));
   put('vite.config.mjs', 'export default { test: { include: ["src/**/*.test.ts"] } };\n');
@@ -35,7 +35,15 @@ else if (args === 'diff --name-only --no-renames -z HEAD^1 HEAD') process.stdout
 else process.exit(2);
 `, { mode: 0o755 });
   symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
-  copyFileSync(new URL('./test-suites.mjs', import.meta.url), join(root, 'scripts/test-suites.mjs'));
+  for (const file of ['test-suites.mjs', 'mechanic-proofs.mjs', 'slow-report.mjs']) {
+    copyFileSync(new URL(`./${file}`, import.meta.url), join(root, 'scripts', file));
+  }
+  const sentinel = 'src/short-proof.test.ts';
+  put(sentinel, 'import { describe, it } from "vitest"; describe("fort", () => { it("holds", () => {}); it("unselected", () => { throw Error("this must not run"); }); });');
+  put('scripts/proof-cases.json', JSON.stringify({ sentinels: {
+    movement: { [sentinel]: { required: ['fort > holds'] } },
+    'world-geometry': { [sentinel]: { required: ['fort > wrong gate'] } },
+  } }));
   return (args, measure = '') => {
     const { status, stdout, stderr, error } = spawnSync(process.execPath,
       [join(root, 'scripts/test-suites.mjs'), ...args, '--maxWorkers=1'], {
@@ -68,4 +76,13 @@ test('every selected slow file must run a test, not just every shard', (t) => {
   const failing = run(['slow', measurement], '1');
   assert.equal(failing.status, 1, failing.log);
   assert.ok(failing.log.includes('measurement failed'), failing.log);
+});
+
+test('sentinel executes only the exact named case and fails for a different gate case', (t) => {
+  const run = fixture(t);
+  const pass = run(['sentinel', 'movement']);
+  assert.equal(pass.status, 0, pass.log);
+  const fail = run(['sentinel', 'world-geometry']);
+  assert.equal(fail.status, 1, fail.log);
+  assert.match(fail.log, /required case missing: fort > wrong gate/);
 });

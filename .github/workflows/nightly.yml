@@ -1,35 +1,113 @@
 name: Nightly
-# The checks that are too slow for every PR: the journey's finished-level suite with every seed and the full walks
-# (JOURNEY_LONG=1), and the whole slow roster (scripts/slow-tests.tsv) in its default form. Some files run in both: the long
-# form samples other points or replaces the short case. Runs once a day on main, and on demand from the Actions tab (Run workflow).
+# Every three hours, test the full slow roster if main differs from its last green. Nightly and manual runs also keep
+# the existing JOURNEY_LONG suite, even at an unchanged SHA. The merge watcher consumes slow-verdict.json.
+run-name: "slow integration ${{ github.sha }}"
 on:
   schedule:
-    - cron: '17 9 * * *' # 09:17 UTC daily (off the hour: GitHub's scheduled runs queue at :00)
+    - cron: '17 0,3,6,12,15,18,21 * * *'
+    - cron: '17 9 * * *' # daily long run at 09:17 UTC, replacing that interval's short run
   workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
 concurrency:
-  group: nightly
+  group: nightly-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  journey-long:
-    name: journey (JOURNEY_LONG=1) ${{ matrix.shard }}/4
+  admission:
     runs-on: ubuntu-latest
-    # These shards run the long form AND a share of the entire slow roster, not a PR-sized selection.
+    timeout-minutes: 5
+    outputs:
+      last-green: ${{ steps.admission.outputs.last-green }}
+      run: ${{ steps.admission.outputs.run }}
+      long: ${{ steps.admission.outputs.long }}
+    steps:
+      - id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LONG: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '17 9 * * *' }}
+        run: |
+          set -euo pipefail
+          response=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs" \
+            -f branch=main -f status=success -f per_page=1)
+          last=$(jq -er 'if (.workflow_runs | type) == "array" then (.workflow_runs[0].head_sha // "") else error("invalid run list") end' <<< "$response")
+          if [[ -n "$last" && ! "$last" =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi
+          echo "last-green=$last" >> "$GITHUB_OUTPUT"
+          echo "long=$LONG" >> "$GITHUB_OUTPUT"
+          if [[ "$LONG" == true || "$GITHUB_SHA" != "$last" ]]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+            echo "Main has not changed since its slow suite passed ($last)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+  tests:
+    name: slow integration ${{ matrix.shard }}/4
+    needs: admission
+    if: needs.admission.outputs.run == 'true'
+    runs-on: ubuntu-latest
     timeout-minutes: 270
     strategy:
       fail-fast: false
+      max-parallel: 2 # reserve capacity for PRs; GitHub does not expose an Actions queue priority
       matrix:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
         id: install
-      - run: npx vitest run src/world/journey --shard=${{ matrix.shard }}/4
+      - name: slow tests, default form (plus Shogun diagnostic rows on the nightly run)
+        env:
+          RN_SLOW_REPORT: proof-reports/slow.json
+          RN_SHOGUN_DIAGNOSTICS: ${{ needs.admission.outputs.long == 'true' && '1' || '0' }}
+        run: npm run test:slow -- --shard=${{ matrix.shard }}/4
+      - name: journey (JOURNEY_LONG=1)
+        if: ${{ !cancelled() && needs.admission.outputs.long == 'true' && steps.install.outcome == 'success' }}
+        run: npx vitest run src/world/journey --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json=proof-reports/long.json
         env:
           JOURNEY_LONG: '1'
-      - name: slow tests, default form
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }} # also when the long form failed
-        run: npm run test:slow -- --shard=${{ matrix.shard }}/4
+          PALACE_GATE_SEARCH: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slow-shard-${{ matrix.shard }}
+          path: proof-reports/*.json
+          if-no-files-found: warn
+          retention-days: 7
+  report:
+    name: Slow proof report
+    needs: [admission, tests]
+    if: ${{ always() && (needs.admission.result != 'success' || needs.admission.outputs.run == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # change attribution needs both SHAs, not just the target tree
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        continue-on-error: true # the report explicitly fails and labels missing shards
+        with:
+          pattern: slow-shard-*
+          path: proof-artifacts
+      - run: node scripts/slow-report.mjs
+        env:
+          SHARD_REPORTS: proof-artifacts
+          FULL_LONG: ${{ needs.admission.outputs.long }}
+          LAST_GREEN: ${{ needs.admission.outputs.last-green }}
+          JOB_RESULT: ${{ needs.tests.result }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slow-verdict
+          path: slow-verdict.json
+          if-no-files-found: error
+          retention-days: 30
