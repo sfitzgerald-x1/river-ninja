@@ -117,6 +117,24 @@ function run(w: World, pts: readonly XZ[], sprint: boolean, maxS: number, each: 
   return { there: i >= pts.length, secs: n * FIXED_DT };
 }
 
+/** THE CROSSHAIR ON A MAN, as a player at the mouse holds it. Up to COMBAT.throwAutoRange (24 m) the game picks the target itself; beyond it a star flies
+ *  where the crosshair points, and `BotSense.aim` turns him to the man but leaves the camera tilted down: the star would strike the ground before
+ *  him. `eye.cam` rests at `rest` when it is made. He holds over him by what a star drops on the way */
+function crosshair(eye: GameEye, rest: number, inp: InputState, at: Vec3): InputState {
+  const c = eye.cam.position;
+  const flat = Math.hypot(at.x - c.x, at.z - c.z);
+  const fall = Math.max(0, flat / COMBAT.shurikenSpeed - COMBAT.shurikenFlatTime);
+  inp.cameraYaw = Math.atan2(at.x - c.x, at.z - c.z);
+  inp.cameraPitch = Math.atan2(at.y + 0.5 * COMBAT.shurikenGravity * fall * fall - c.y, flat) - rest;
+  return inp;
+}
+
+/** how near any star of his is to the middle of a man right now, m */
+const starTo = (w: World, man: Vec3): number => (w.sim.projectiles as unknown as { view(): { owner: string; stuck?: boolean; pos: Vec3 } }[]).map((q) => q.view()).filter((v) => v.owner === w.player.faction && !v.stuck)
+  .reduce((m, v) => Math.min(m, Math.hypot(v.pos.x - man.x, v.pos.y - man.y - 1, v.pos.z - man.z)), Infinity);
+/** (the Mechanics Lead, 2026-12-23: a row in which he throws from beyond 24 m says where his crosshair points, and is red if no star comes near its man) */
+const NEAR = 3;
+
 // ---------------------------------------------------------------------------------------------------------------- the fights
 interface Fight { end: 'won' | 'died' | 'stuck'; lost: number; secs: number; joined: string }
 /** One keeper, awake, against one of the frozen players. `joins`: who may not come in while the fight is within 14 m of the post */
@@ -225,12 +243,14 @@ describe('the lieutenant over the river (printed only)', () => {
     const spots: Vec3[] = [];
     for (const p of (free.length ? free : all).sort((a, b) => far(a, post) - far(b, post))) if (spots.length < 3 && spots.every((q) => far(p, q) >= 6)) spots.push(p);
     if (!spots.length) console.log('KEPT the thrower: no place on the far bank with a clear line to the lieutenant within 40 m; the row is empty');
+    const wide: string[] = [];
     for (const at of spots) {
-      let [hit, answered] = [0, 0];
+      let [hit, answered, killed, closest] = [0, 0, 0, Infinity];
       const lost: number[] = [];
       for (let seed = 1; seed <= N; seed++) {
         const w = world(PLAIN, (e) => e.id === L || MEN.includes(e.id), at, Math.atan2(post.x - at.x, post.z - at.z), 99);
         const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
+        const rest = eye.cam.pitch;
         const one = w.by(L);
         const rng = new Rng(0x51d3 + seed * 977);
         let [next, seen, first, answer, bare] = [0.5 + rng.range(0, 1), 0, -1, -1, 0];
@@ -242,7 +262,9 @@ describe('the lieutenant over the river (printed only)', () => {
           if (go) next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
           const [n, up, near] = [w.log.length, one.view().guard === 'deflect', far(one.pos, w.player.pos) < 4];
           const over = free.length ? 0 : rng.range(0, 1.6);
-          w.step(eye.see(mark ? s.aim({ ...s.chest(mark), y: s.chest(mark).y + over }, [], go ? ['throw'] : []) : null));
+          const aim = mark && { ...s.chest(mark), y: s.chest(mark).y + over };
+          w.step(eye.see(aim ? crosshair(eye, rest, s.aim(aim, [], go ? ['throw'] : []), aim) : null));
+          closest = Math.min(closest, starTo(w, one.pos));
           for (const e of w.log.slice(n)) if (e.type === 'hit' && e.p.targetId === L && e.p.kind === 'shuriken' && (e.p.damage as number) > 0) {
             if (first < 0) first = w.sim.time;
             if (!up && !near) bare += e.p.damage as number; // (he was neither at him nor behind his guard)
@@ -266,13 +288,16 @@ describe('the lieutenant over the river (printed only)', () => {
           console.log(`KEPT the thrower at ${say(at)} #${seed}: ${JSON.stringify(n)}; at the end the lieutenant at ${say(one.pos)}, ${one.awareness()}, ${one.hp()} health; stars left ${w.player.hud().shuriken}`);
         }
         if (first >= 0) hit++;
+        if (one.hp() <= 0) killed++;
         if (first >= 0 && answer >= 0 && answer - first <= 4) answered++;
         lost.push(bare);
         await breathe();
       }
-      console.log(`KEPT the thrower at ${say(at)}, ${far(at, post).toFixed(0)} m off: struck in ${hit} of ${N}, there or guarded within 4 s in ${answered} (asked: 18 of 20); health lost to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
+      if (hit === 0 && closest > NEAR) wide.push(`${say(at)}: ${closest.toFixed(1)} m`);
+      console.log(`KEPT the thrower at ${say(at)}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20); health lost to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
     }
     expect(spots.length).toBeLessThanOrEqual(3);
+    expect(wide, 'places from which no star came near him').toEqual([]);
   }, T);
 
   it('THE RUNNER: from his camp across the river toward the knight', async () => {
@@ -601,11 +626,12 @@ describe('the three reds before the open gate, all three alive', () => {
     }
     const clear = all.filter((p) => p.sees);
     const from = clear.length ? clear : all;
-    let [thrown, hits, dead, mute, back] = [0, 0, 0, 0, 0];
+    let [thrown, hits, dead, mute, back, closest] = [0, 0, 0, 0, 0, Infinity];
     for (let seed = 1; seed <= N; seed++) {
       const rng = new Rng(0x51d3 + seed * 977);
       const w = open(rng.pick(from).at, seed);
       const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
+      const rest = eye.cam.pitch;
       const t = w.sim.time;
       let [next, seen, silent] = [t + rng.range(0, 1), w.log.length, false];
       const gone = new Set<number>();
@@ -618,7 +644,8 @@ describe('the three reds before the open gate, all three alive', () => {
         const mark = marks[0] ?? s.enemies[0];
         const go = marks.length > 0 && s.t >= next && s.ammo > 0;
         if (go) next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
-        w.step(eye.see(mark ? s.aim(s.chest(mark), [], go ? ['throw'] : []) : null));
+        w.step(eye.see(mark ? crosshair(eye, rest, s.aim(s.chest(mark), [], go ? ['throw'] : []), s.chest(mark)) : null));
+        for (const id of REDS) if (!gone.has(id)) closest = Math.min(closest, starTo(w, w.by(id).pos));
         for (const id of REDS) if (!gone.has(id) && w.by(id).hp() <= 0) {
           gone.add(id);
           if (!w.log.some((e) => e.type === 'throw' && e.p.ownerId === id)) silent = true;
@@ -631,7 +658,8 @@ describe('the three reds before the open gate, all three alive', () => {
       if (silent) mute++;
       await breathe();
     }
-    console.log(`KEPT throwing at the three from inside the gate for a minute: ${clear.length} of ${all.length} places there see one at his post; ${thrown} thrown, ${hits} hit, ${dead} dead in ${N} runs, they threw back ${back}; ONE DEAD WITHOUT HAVING THROWN in ${mute} (asked: at most 2 of 20)${thrown ? '' : '; HE NEVER HAD A LINE'}`);
+    console.log(`KEPT throwing at the three from inside the gate for a minute: ${clear.length} of ${all.length} places there see one at his post; ${thrown} thrown, his crosshair on the chest of the nearest he sees, the nearest star ${closest.toFixed(1)} m from one; ${hits} hit, ${dead} dead in ${N} runs, they threw back ${back}; ONE DEAD WITHOUT HAVING THROWN in ${mute} (asked: at most 2 of 20)${thrown ? '' : '; HE NEVER HAD A LINE'}`);
+    if (thrown) expect(closest, 'stars that never came near a man prove nothing').toBeLessThanOrEqual(NEAR);
     if (LONG) expect(mute).toBeLessThanOrEqual(2);
   }, T);
 });
