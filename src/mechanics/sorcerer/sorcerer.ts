@@ -808,6 +808,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.stats.casts.fan++;
       const land = ctx.time + this.fire.flight;
       this.squad!.reserveInterval(`sorcerer:${this.id}`, this.id, land - LANDS, land + LANDS, ctx.time);
+      const last = ctx.time + this.fire.lateFlight; // (the outer two)
+      this.squad!.reserveInterval(`sorcerer:${this.id}:late`, this.id, last - LANDS, last + LANDS, ctx.time);
     } else {
       this.stats.calledOff++; // the player is out of his sight: nothing leaves his hand
       this.breakOff(ctx);

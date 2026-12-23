@@ -48,7 +48,11 @@ export const SORCERER = {
   shaken: 2.0, // s at least from a hit to his next charge
   shove: 6, // m/s
   // --- spells ---
-  fan: { bolts: 3, spreadDeg: 40, ahead: false as boolean, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
+  // THE FAN. The middle bolt is meant for him. The other two come down later, on the two places he reaches only if he then runs on in one
+  // direction all the time: react: s after the throw he may change his course; late: s after it they land, at least `after` s behind the
+  // middle one. (At a fixed 20 degrees to each side they passed just as far beside him as one step or one roll takes him: of 420 clear
+  // dodges at 8 to 12 m, 131 ended in one of them; fan.test.ts)
+  fan: { bolts: 3, react: 0.33, late: 1.35, after: 0.4, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
   patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6, astray: 0.4 }, // astray: m: a bolt that comes down farther than this from where it was to land lights nothing
   // --- fairness ---
@@ -78,7 +82,6 @@ export const CLOSE = {
 } as const;
 
 export type Spell = 'fan' | 'ring';
-const deg = (d: number) => (d * Math.PI) / 180;
 /** A feet centre this far past the flame still counts as touched: published in the ring's half-width. */
 const FEET_REACH = 0.3;
 export const RING_HALF = SORCERER.ring.thickness / 2 + FEET_REACH;
@@ -218,6 +221,12 @@ function floorAt(ctx: SimContext, at: Vec3): Vec3 | null {
   return Math.abs(at.y - y) <= 1 ? { x: at.x, y, z: at.z } : null;
 }
 const RING_RAYS = 48;
+/** rad: a course within this of the way to him is one that leads to him. */
+const HEADS = 0.5;
+/** rad: the most the outer bolts of a fan go round from the middle one (from 5 m a run of a second takes the player 1.7 round him). */
+const SIDEWAYS = 2.0;
+/** m from him, over the ground: nearer than this no outer bolt comes down. */
+const NEAR = 7;
 
 /** One sorcerer's fire: what is warned, in the air, closing or burning. He owns it; it outlives a cast, never him. */
 export class Fire {
@@ -252,6 +261,8 @@ export class Fire {
   }
   /** s the last fan's middle bolt takes to where it was aimed. */
   flight = 0;
+  /** … and the other two */
+  lateFlight = 0;
   /** s a bolt from `from` would take to a player standing at `chest`. */
   flightTo(from: Vec3, chest: Vec3): number {
     const t = solveShot(from, chest, BOLT).flight;
@@ -270,26 +281,39 @@ export class Fire {
     if (SORCERER.close && shot.flight < CLOSE.flight) {
       // (too near: thrown so that it takes CLOSE.flight to where the player will then be)
       const t = CLOSE.flight;
-      const at = this.ahead(aim, going, turn, t);
+      // (who runs at him, `heads`, follows him round and is under the place where he comes to hang: the small turns that costs him are no
+      // course of his. Reckoned as one, they sent the middle bolt 1.0 to 1.6 m past his side, and 38 of 53 fans missed)
+      const gone = Math.hypot(going.x, going.z);
+      const still = { x: hangs.x - aim.x, z: hangs.z - aim.z };
+      const l0 = Math.hypot(still.x, still.z) || 1;
+      const heads = gone > 2 && going.x * (from.x - aim.x) + going.z * (from.z - aim.z) > Math.cos(HEADS) * gone * Math.hypot(from.x - aim.x, from.z - aim.z);
+      const way = Math.min(gone * t, l0);
+      const at = heads ? { x: aim.x + (still.x / l0) * way, y: aim.y, z: aim.z + (still.z / l0) * way } : this.ahead(aim, going, turn, t);
       this.flight = t;
       to = { x: at.x - from.x, y: 0, z: at.z - from.z };
       // (who runs at him is under him by then, where he has come to rest, and not past him)
       const l = Math.hypot(aim.x - from.x, aim.z - from.z) || 1;
       const u = { x: (aim.x - from.x) / l, z: (aim.z - from.z) / l };
       const short = Math.max(0, -glide - (to.x * u.x + to.z * u.z));
-      to = { x: to.x + u.x * short, y: 0, z: to.z + u.z * short };
+      if (!heads) to = { x: to.x + u.x * short, y: 0, z: to.z + u.z * short };
       [flat, speed, up] = [Math.hypot(to.x, to.z) / t, 1, (at.y - from.y) / t + (F.gravity * t) / 2];
     }
-    // (F.ahead: against a player who crosses in front of him the other two bolts go ahead of the middle one, none behind it: he
-    // who stops or turns is missed, he who speeds up is not. Against one who stands, or comes straight on, one goes to each side)
-    const out0 = { x: chest.x - from.x, z: chest.z - from.z };
-    const across = (going.x * out0.z - going.z * out0.x) / (Math.hypot(out0.x, out0.z) || 1);
-    const lean = F.ahead ? Math.max(-1, Math.min(1, across / 2)) : 0;
-    const mid = yawOf(to) + (lean * deg(F.spreadDeg)) / 2;
+    // the other two, one to each side: as far round him as a run takes the player from where he can first change his course
+    const late = Math.max(F.late, this.flight + F.after);
+    const turns = this.ahead(aim, going, turn, F.react);
+    const [ox, oz] = [turns.x - from.x, turns.z - from.z];
+    const arc = MOVE.runSpeed * (late - F.react) - 0.35; // (0.35 m: he does not start at full speed)
+    // (from near by never farther round than SIDEWAYS, and never nearer to him than NEAR: a roll takes a player who had run in to 4 or 5 m
+    // beside him, and there they came down: 9 of 40 who had dodged 0.4 s after the throw were met by one)
+    const wide = Math.min(arc / (Math.hypot(ox, oz) || 1), SIDEWAYS);
+    const out0 = Math.max(Math.hypot(ox, oz), NEAR);
+    this.lateFlight = late;
     const out: Bolt[] = [];
     for (let i = 0; i < F.bolts; i++) {
-      const f = forwardFromYaw(mid + deg(F.spreadDeg) * (i / (F.bolts - 1) - 0.5));
-      const vel = { x: f.x * flat * speed, y: up * speed, z: f.z * flat * speed };
+      const f = forwardFromYaw(i === 1 ? yawOf(to) : Math.atan2(ox, oz) + (i - 1) * wide);
+      const vel = i === 1
+        ? { x: f.x * flat * speed, y: up * speed, z: f.z * flat * speed }
+        : { x: (f.x * out0) / late, y: (aim.y - from.y) / late + (F.gravity * late) / 2, z: (f.z * out0) / late };
       const b = throwShuriken(ctx, deps.shuriken, {
         kind: 'fireBolt',
         ownerId: this.ownerId,

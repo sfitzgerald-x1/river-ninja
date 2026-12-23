@@ -169,9 +169,9 @@ it('every patch of his that is not the middle of a ring was announced at that ve
     console.log(`[disc] a player who ${way}: ${fans} fans, ${zones} patches of thrown fire (and ${rings} of rings), lit from`
       + ` ${(-early).toFixed(3)} s before to ${late.toFixed(3)} s after the announced time, ${faults.length} not as announced`);
     expect(faults).toEqual([]);
-    // (over one who runs at him he comes to hang so near that nothing may burn there: CLOSE.clean)
-    if (way === 'runs at him') expect(zones).toBe(0);
-    else expect(zones).toBeGreaterThan(50);
+    // (over one who runs at him he comes to hang so near that the middle bolt may not burn there, CLOSE.clean: two of three do)
+    if (way === 'runs at him') expect(zones).toBeLessThanOrEqual(2 * fans);
+    expect(zones).toBeGreaterThan(50);
     expect(early).toBeGreaterThanOrEqual(-SOON);
     expect(late).toBeLessThanOrEqual(SOON);
   }
@@ -364,7 +364,10 @@ it('no disc near the place where he then hangs, in water, on the top of a solid,
   }
 
   // (beside a shrine he casts only at a player who struck him: one spell for each hit)
-  const shrine = at(3, 0, 10);
+  // (where one of the outer bolts comes down: seen in a fight without the shrine)
+  const bare = meet(0).w;
+  bare.run(30, () => facing(bare), () => landings(bare).length >= 3);
+  const shrine = { ...landings(bare).map((l) => l.pos).sort((a, b) => distXZ(b, bare.player.pos) - distXZ(a, bare.player.pos))[0], y: 0 };
   const { w } = meet(0, { level: flat({ extra: { checkpoints: [{ pos: shrine, yaw: 0, shrine: true } as never] } }) });
   for (let k = 0; k < 8; k++) {
     w.run(4, () => facing(w));

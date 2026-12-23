@@ -594,7 +594,7 @@ describe('struck', () => {
 });
 
 describe('the fan', () => {
-  it('throws three bolts over 40°; a player who stands still loses exactly one heart to it', () => {
+  it('throws three bolts, the outer two far to each side; a player who stands still loses exactly one heart to it', () => {
     const w = duel();
     w.run(LAP, () => facing(w), () => act(w) === 'charge');
     expect(w.sorcerers[0].debug().spell).toBe('fan');
@@ -602,7 +602,10 @@ describe('the fan', () => {
     const shots = w.events('throw', (p) => p.ownerId === 301);
     expect(shots).toHaveLength(3);
     const yaw = shots.map((e) => Math.atan2((e.p.vel as { x: number }).x, -(e.p.vel as { z: number }).z));
-    expect(((Math.max(...yaw) - Math.min(...yaw)) * 180) / Math.PI).toBeCloseTo(SORCERER.fan.spreadDeg, 0);
+    const [a, m, b] = yaw.map((y) => (y * 180) / Math.PI);
+    expect(Math.abs(m - a)).toBeGreaterThan(25);
+    expect(Math.abs(b - m)).toBeGreaterThan(25);
+    expect(Math.sign(m - a)).toBe(Math.sign(b - m)); // (one to each side)
     expect(w.events('playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0)).toBe(1);
   });
   // (a player who holds one course is hit, at any gait; one who turns, stops or rolls once the bolts have left is not)
@@ -638,7 +641,7 @@ describe('the fan', () => {
     lost('running straight away from him, camera on him', (_t, _n, w) => facing(w, ['back']));
   });
   // THE LEAD'S MARK. A player who holds his course at any constant speed, circling or straight across, is met by at least 6 fans
-  // of 7; one who turns or stops at any moment from 0.2 to 0.5 s after a fan leaves loses nothing. Every width, both shapes.
+  // of 7; one who turns or stops at any moment from 0.2 to 0.5 s after a fan leaves loses nothing.
   // (A stick gives 0-1.75 m/s and 4.25-8.5 m/s: at half way the motor changes from a walk to a run. 2.2 is the sneak; 3.5 is
   // forced here, no control holds it)
   type Hold = 'circles' | 'straight';
@@ -691,23 +694,16 @@ describe('the fan', () => {
   };
   it.runIf((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.FANS === '1')('(measured) which fan meets every steady course, and is answered by every change of it', { timeout: 1_800_000 }, () => {
     asBefore();
-    const F = SORCERER.fan as { spreadDeg: number; ahead: boolean };
-    const was = { ...F };
     const late = [0.2, 0.3, 0.4, 0.5];
-    for (const ahead of [false, true])
-      for (const width of [20, 30, 40, 50]) {
-        Object.assign(F, { spreadDeg: width, ahead });
-        const name = `FAN ${width} deg ${ahead ? 'ahead' : 'even'}`;
-        for (const mode of ['circles', 'straight'] as const) {
-          const rows = SPEEDS.map((v) => ({ v, r: mover(v, mode, null) }));
-          console.log(`[sorcerer] ${name}, holds his course, ${mode}: ${rows.map(({ v, r }) => `${v} m/s ${r.hearts}/${r.fans}${v && (r.fast - r.slow > 0.4) ? ` (${r.slow.toFixed(1)}-${r.fast.toFixed(1)})` : ''}`).join(', ')}`);
-          for (const how of ['stops', 'turns'] as const)
-            console.log(`[sorcerer] ${name}, ${mode}, ${how} at 0.2/0.3/0.4/0.5 s: ${SPEEDS.slice(1).map((v) => `${v} m/s ${late.map((l) => mover(v, mode, { late: l, how }).hearts).join('/')}`).join(', ')}`);
-        }
-        for (const how of ['stops', 'turns'] as const)
-          console.log(`[sorcerer] ${name}, in 0.85 m of water, circles, ${how} at 0.2/0.25/0.3/0.4/0.5 s: ${[0.2, 0.25, 0.3, 0.4, 0.5].map((l) => mover(8.5, 'circles', { late: l, how }, 0.85).hearts).join('/')}; holds ${mover(8.5, 'circles', null, 0.85).hearts}`);
-      }
-    Object.assign(F, was);
+    const name = 'FAN';
+    for (const mode of ['circles', 'straight'] as const) {
+      const rows = SPEEDS.map((v) => ({ v, r: mover(v, mode, null) }));
+      console.log(`[sorcerer] ${name}, holds his course, ${mode}: ${rows.map(({ v, r }) => `${v} m/s ${r.hearts}/${r.fans}${v && (r.fast - r.slow > 0.4) ? ` (${r.slow.toFixed(1)}-${r.fast.toFixed(1)})` : ''}`).join(', ')}`);
+      for (const how of ['stops', 'turns'] as const)
+        console.log(`[sorcerer] ${name}, ${mode}, ${how} at 0.2/0.3/0.4/0.5 s: ${SPEEDS.slice(1).map((v) => `${v} m/s ${late.map((l) => mover(v, mode, { late: l, how }).hearts).join('/')}`).join(', ')}`);
+    }
+    for (const how of ['stops', 'turns'] as const)
+      console.log(`[sorcerer] ${name}, in 0.85 m of water, circles, ${how} at 0.2/0.25/0.3/0.4/0.5 s: ${[0.2, 0.25, 0.3, 0.4, 0.5].map((l) => mover(8.5, 'circles', { late: l, how }, 0.85).hearts).join('/')}; holds ${mover(8.5, 'circles', null, 0.85).hearts}`);
   });
 
   // (the Lead's: can a player in the water answer the fan? If not he may not cast it at him)
