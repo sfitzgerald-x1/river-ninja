@@ -874,7 +874,7 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         for (const x of metres(x0, x1)) {
           if (!w.stand({ x, z: bank[0] + 3 })) { did.add('no stand in the water'); continue; }
           did.add('stood in the water');
-          const there = () => w.p.body.grounded && !w.wet() && w.p.pos.z <= bank[0] - 0.8 && w.p.pos.y >= bank[1] - 0.15;
+          const there = () => w.p.body.grounded && !w.wet() && w.p.pos.z <= bank[0] - 0.8 && w.p.pos.y >= rest.y - 0.15;
           if (walk(w, [{ x, z: rest.z + 0.8 }], 480, false, there) !== 'out') { note.add(`seed ${seed}: not on to it from (${x}, ${bank[0] + 3}): he is at ${show(w.p.pos)}`); continue; }
           did.add('walked on to it');
           spots.push({ ...w.p.pos });
