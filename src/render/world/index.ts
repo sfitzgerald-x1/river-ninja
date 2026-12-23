@@ -404,7 +404,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const fort of level.forts) if (fort.gate) {
       forms.gateOpenings.push(fort.gate);
-      const door = new SwingGate(fort.gate, fort, formMaterial!);
+      const door = new SwingGate(fort.gate, fort, formMaterial!, this.sight);
       this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
     }
