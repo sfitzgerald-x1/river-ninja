@@ -13,6 +13,7 @@ import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
 import { createPlayer } from '../mechanics/player';
+import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { SUMMER_TOWN_ON, townRuns } from './journey/summerTown';
@@ -39,11 +40,11 @@ function stands(hf: Heightfield, x: number, z: number): boolean {
 const undo: (() => void)[] = [];
 afterEach(() => { while (undo.length) undo.pop()!(); });
 /** the cliff by the falls camp always; the ring's ground and the village as asked (never the village without the ground: it throws) */
-const built = (seed: number, ground: boolean, town: boolean): Level => {
+const built = (seed: number, ground: boolean, town: boolean, build: (seed: number) => Level = buildJourney): Level => {
   undo.push(summerSwitches(true, false));
   RING_GROUND_ON.on = ground;
   SUMMER_TOWN_ON.on = town;
-  return buildJourney(seed);
+  return build(seed);
 };
 
 describe("the ground round the summer village's ring", () => {
@@ -53,6 +54,46 @@ describe("the ground round the summer village's ring", () => {
       built(seed, true, true);
       console.log(`RING OPEN seed ${seed}: ${RING_GROUND_LAST.open.join(', ') || 'none'}`);
       expect(RING_GROUND_LAST.open).toEqual([]);
+    }, 240_000);
+
+  it('the one-stage level, built right after a journey, has neither this ground nor its faces', () => {
+    built(1, true, false);
+    expect(RING_GROUND_LAST.points.length, 'the journey has the right bank').toBeGreaterThan(100);
+    const on = built(1, true, false, buildAscent);
+    expect(RING_GROUND_LAST.points).toEqual([]);
+    const off = built(1, false, false, buildAscent);
+    expect(on.terrain.heights).toEqual(off.terrain.heights);
+    expect(on.terrain.arenaEdges).toEqual(off.terrain.arenaEdges);
+  }, 600_000);
+
+  for (const seed of longForm() ? SEEDS : [1, 8])
+    it(`seed ${seed}: the camp outside the gate is level, with one face of rock behind it`, () => {
+      const t = built(seed, true, false).terrain;
+      const C = G.camp;
+      const at = (x: number, z: number) => Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize);
+      const bad: string[] = [];
+      // the floor, from the path's near side to the face: level within 0.2 m, and nowhere over the bridge's foot by more
+      const floor: number[] = [];
+      for (let z = C.z0; z < C.z1; z += t.cellSize) for (let x = C.x0; x <= -58; x += t.cellSize) floor.push(t.heights[at(x, z)]);
+      const low = Math.min(...floor), high = Math.max(...floor);
+      if (high > C.y + 0.2) bad.push(`the floor stands up to ${high.toFixed(2)}`);
+      // the face: every row rises 5.5 m and more in one step, and the renderer has that step in its list, lip first, once
+      const edges = t.arenaEdges ?? [], pairs = new Map<string, number>();
+      for (let k = 0; k < edges.length; k += 2) pairs.set(`${edges[k]} ${edges[k + 1]}`, (pairs.get(`${edges[k]} ${edges[k + 1]}`) ?? 0) + 1);
+      let [least, rows] = [Infinity, 0];
+      for (let z = C.z0; z <= C.z1; z += t.cellSize) {
+        let x = C.x0;
+        while (x > G.bank.limit && t.heights[at(x - t.cellSize, z)] < C.y + 3) x -= t.cellSize;
+        const [lip, foot] = [at(x - t.cellSize, z), at(x, z)];
+        const step = t.heights[lip] - t.heights[foot];
+        least = Math.min(least, step);
+        rows++;
+        if (step < 5.5) bad.push(`z ${z}: the face rises only ${step.toFixed(2)} m from x ${x}`);
+        if (pairs.get(`${lip} ${foot}`) !== 1) bad.push(`z ${z}: the face is in the renderer's list ${pairs.get(`${lip} ${foot}`) ?? 0} times`);
+      }
+      console.log(`RING CAMP seed ${seed}: floor ${low.toFixed(2)} to ${high.toFixed(2)} (${floor.length} points), the face at least ${least.toFixed(2)} m on ${rows} rows`);
+      expect(rows).toBeGreaterThanOrEqual(16);
+      expect(bad).toEqual([]);
     }, 240_000);
 
   for (const seed of SEEDS)
@@ -172,7 +213,8 @@ describe("the ground round the summer village's ring", () => {
         deepest = Math.min(deepest, d);
         const x = t.originX + (i % t.cols) * t.cellSize;
         const z = t.originZ + Math.floor(i / t.cols) * t.cellSize;
-        const inBank = z >= G.bank.z0 - G.bank.ease && z <= G.bank.z1 && x <= (z < G.bank.southOf ? G.bank.southX0 : G.bank.x0) && x >= G.bank.limit;
+        // (the camp goes on for one row under the wall)
+        const inBank = z >= G.bank.z0 - G.bank.ease && z <= G.camp.z1 && x <= (z < G.bank.southOf ? G.bank.southX0 : G.bank.x0) && x >= G.bank.limit;
         const inSouth = z >= G.south.z0 - G.south.ease && z <= G.south.z1 && x >= G.south.x0 && x <= G.south.limit;
         const inside = z > G.inside.z0 - G.inside.ease && z <= G.inside.z1 && x >= G.inside.x0 && x <= G.inside.x1;
         if (!inBank && !inSouth && !inside) note(`changed outside the strips at (${x}, ${z})`);
