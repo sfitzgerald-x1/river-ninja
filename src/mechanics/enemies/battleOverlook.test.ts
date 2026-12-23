@@ -41,8 +41,8 @@ it('the numbers are the classes\' own', () => {
 describe('refused: he sees a player on the ground', () => {
   it('the level check says so by name, of a class without a part in battles only', () => {
     // GUARDS battleProblems(): the lines of `outsiders`, and BATTLE_READY asked there
-    expect(problems(level('archer', at(0, 0, -40), { watch: [at(0, 0, 0)] }))).toHaveLength(1);
-    for (const cls of ['blade', 'sorcerer'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
+    expect(problems(level('bandit', at(0, 0, -20)))).toHaveLength(1);
+    for (const cls of ['blade', 'sorcerer', 'archer'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
   });
   it('from his post, within his reach; not beyond it, not through a wall, not a red, who keeps to the edge', () => {
     const watch = { watch: [at(0, 0, 0)] };
@@ -160,7 +160,7 @@ describe('named, not refused: nothing holds him', () => {
     expect(battleWarnings(far)).toEqual([expect.stringMatching(/7901 \(bandit\).*35 m.*no leash/)]);
     expect(battleWarnings(level('bandit', at(0, 0, -FOLLOWS - 5)))).toEqual([]);
     expect(battleWarnings(level('bandit', at(0, 0, -35), { guardBox: box3(-2, 0, -37, 2, 4, -33) }))).toEqual([]);
-    expect(battleWarnings(level('archer', at(0, 0, -20), {}, WALL))).toHaveLength(1);
+    expect(battleWarnings(level('bandit', at(0, 0, -20), {}, WALL))).toHaveLength(1);
     expect(battleWarnings(level('archer', at(0, 0, -20), { watch: [at(0, 0, 0)] }, WALL))).toEqual([]);
     // (she sees 44 m, and moves a little when alarmed: named to 5 m beyond her reach)
     expect(battleWarnings(level('archer', at(0, 0, -47), {}, WALL))).toHaveLength(1);
