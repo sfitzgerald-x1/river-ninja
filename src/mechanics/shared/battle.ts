@@ -5,7 +5,8 @@
 // Everything here is about the PLAYER and one enemy; in a level without battles the first check returns.
 import type { Actor, Battle, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import type { PhysicsWorld } from '../../core/physics';
+import { riverSample, type PhysicsWorld } from '../../core/physics';
+import { Heightfield } from '../../core/terrain';
 
 /** The battle of this group, if the level has one. */
 export function battleOf(level: Level, groupId: number | undefined): Battle | undefined {
@@ -72,9 +73,11 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z));
 }
-/** A hit of the player's across it: where he stands as it LANDS counts, for a blade, a shuriken in the air and ground he left burning alike. */
-export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number): boolean =>
-  !!ctx.level.battles && attackerId === ctx.player?.id && target.faction === 'enemy' && edgeBetween(ctx, target, ctx.player);
+/** A hit of the player's across it. A THROW belongs to the place he let it go from (`from`: the hit's `thrownFrom`; the Lead, 427046ef, as in the
+ *  Shogun's hall): thrown on the ground it counts although he has stepped out, thrown from outside it is turned although he has stepped in.
+ *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
+export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
+  !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy' && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player);
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));
@@ -94,6 +97,40 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
  *  part, not before: the others obey it only for sight and for the player's hits. */
 const BATTLE_READY: ReadonlySet<string> = new Set(['blade']);
 
+/** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
+const WISP_ROOM = 3.5;
+/** Is there a spot on this ground (a 1 m grid and its corners) from which nothing of it is WISP_ROOM away? */
+function cramped(ground: readonly Box3[]): boolean {
+  const corners = ground.flatMap((b) => [b.min.x, b.max.x].flatMap((x) => [b.min.z, b.max.z].map((z) => [x, z])));
+  const reach = (x: number, z: number) => Math.max(...corners.map(([cx, cz]) => Math.hypot(cx - x, cz - z)));
+  return ground.some((b) => {
+    for (let x = b.min.x; x <= b.max.x; x++) for (let z = b.min.z; z <= b.max.z; z++) if (reach(x, z) < WISP_ROOM) return true;
+    return false;
+  });
+}
+
+/** m of water nobody of a battle may be knocked into, and how near its ground such water may not lie. */
+const DEEP = 0.9, BESIDE = 2;
+/** A place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. Zones exactly; rivers every half metre, the edges
+ *  included (a deep spot smaller than that is not found: nobody could stand in it). The land under
+ *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there. */
+function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: number } | null {
+  const land = new Heightfield(level.terrain);
+  for (const b of ground) {
+    const x0 = b.min.x - BESIDE, x1 = b.max.x + BESIDE, z0 = b.min.z - BESIDE, z1 = b.max.z + BESIDE;
+    for (const { kind, box: q } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0) return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
+    const nx = Math.ceil((x1 - x0) / 0.5), nz = Math.ceil((z1 - z0) / 0.5);
+    for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
+      const x = Math.min(x0 + i * 0.5, x1), z = Math.min(z0 + k * 0.5, z1);
+      for (const r of level.rivers) {
+        const s = riverSample(r, x, z);
+        if (s && s.dist <= s.halfWidth && s.surfaceY - land.height(x, z) > DEEP) return { x, z };
+      }
+    }
+  }
+  return null;
+}
+
 /** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
 export function battleProblems(level: Level): string[] {
   const out: string[] = [], seen = new Set<number>();
@@ -111,7 +148,17 @@ export function battleProblems(level: Level): string[] {
       if (!member(s.id)) out.push(`${name}: standBy ${s.id} is not one of its members.`);
       else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
     }
+    if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
+    if (members.length && members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${name}: all its members stand by, so nobody fights.`);
+    for (const o of level.battles!) if (o.groupId > b.groupId && b.ground?.some((q) => o.ground?.some((r) => q.min.x < r.max.x && r.min.x < q.max.x && q.min.z < r.max.z && r.min.z < q.max.z)))
+      out.push(`${name}: its ground overlaps that of battle ${o.groupId}.`);
     if (b.wisps && !b.ground) out.push(`${name} has wisps but no ground.`);
+    if (b.wisps && b.ground && !onGround(b.ground, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
+    if (b.wisps && b.ground && cramped(b.ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);
+    // (one who stood in deep water for good would keep the well shut. Until the one shared water rule is in, shared/water.ts: whoever is in water deeper
+    // than he wades goes to the nearest dry place first. Then this does not go: it becomes "every member's class uses that rule", the Lead 97f15e8d)
+    const wet = b.ground && deepWater(level, b.ground);
+    if (wet) out.push(`${name}: water deeper than ${DEEP} m lies on its ground or within ${BESIDE} m of it, at (${wet.x.toFixed(1)}, ${wet.z.toFixed(1)}); no battle may stand there until the shared water rule is in.`);
     if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
     if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
   }

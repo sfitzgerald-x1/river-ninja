@@ -28,6 +28,7 @@ import { clamp, distXZ, forwardFromYaw } from '../../core/math';
 import { hazardAt, type Squad } from '../enemies';
 import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
+import { edgeBetween } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
@@ -87,7 +88,9 @@ export const WISP = {
     leadAim: true,
     leadMax: 4,
   },
-  coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3, /** m from him at least, the first one of a battle with an `opening` */ firstAway: 8 },
+  /** `giveWay` (a battle's wisps only): s without a place to rise after which one takes any valid place, however near him. `firstAway`: m from
+   *  him at least, the first one of a battle with an `opening`. */
+  coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3, giveWay: 5, firstAway: 8 },
 };
 
 /** What a wisp needs of its summoner (the Hollow Ronin). */
@@ -631,6 +634,7 @@ export class WispActor implements Actor {
     const st = stealthOf(p);
     if (st.untargetable || st.phased) return false;
     if (this.host.wispQuiet() || !this.coven.chargeFree(this)) return false;
+    if (edgeBetween(ctx, this, p)) return false; // (a battle's: nothing begins against him while he is off its ground)
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z })) return false;
     // the lead-aimed charge; a lead its lane cannot reach or whose wedge leaves free court floor is shortened toward
     // where he stands (4 steps); none of them → no charge
@@ -1037,10 +1041,10 @@ export class WispCoven {
       this.freeDue = this.from !== null || !escorts.some((e) => e.isDead());
     }
     if (this.freeDue && !this.freeUsed) {
-      const at = this.from ? ((this.shown ? this.shownSpot(ctx, this.from, p) : null) ?? this.spotNear(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
+      const at = this.from ? ((this.shown && ctx.time >= this.placeAskAt - 1e-9 ? this.shownSpot(ctx, this.from, p) : null) ?? this.placeFor(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
       if (at) {
         this.freeUsed = true;
-        this.raise(ctx, at, null);
+        if (at !== 'struck') this.raise(ctx, at, null);
       }
       return;
     }
@@ -1050,10 +1054,10 @@ export class WispCoven {
       const died = this.deathAt.get(e.id)!;
       const due = died < this.riseFrom ? this.riseFrom : died + WISP.coven.laterDelay;
       if (ctx.time < due - 1e-9) continue;
-      const at = this.spotNear(ctx, this.from ?? e.pos, p.pos);
+      const at = this.from ? this.placeFor(ctx, this.from, p.pos) : this.spotNear(ctx, e.pos, p.pos);
       if (!at) continue;
       this.risen.add(e.id);
-      this.raise(ctx, at, e.id);
+      if (at !== 'struck') this.raise(ctx, at, e.id);
       return;
     }
   }
@@ -1068,25 +1072,43 @@ export class WispCoven {
     this.host.wispSquad()?.join(w);
     w.publishRise(ctx);
   }
-  /** A rise spot: valid, in the court, ≥ minFromPlayer from him. */
-  private riseOk(ctx: SimContext, q: Vec3, player: Vec3): boolean {
-    return distXZ(q, player) >= WISP.coven.minFromPlayer && ghostSpotOk(ctx, this.host, q);
+  /** A BATTLE's WISP ALWAYS HAS ITS TURN (the battle is won only when the last is gone, and its well must be able to open): as spotNear;
+   *  after `giveWay` s with no place any valid one near the named point, however near him; with none at all it is struck off. */
+  private placeFor(ctx: SimContext, at: Vec3, player: Vec3): Vec3 | 'struck' | null {
+    if (ctx.time < this.placeAskAt - 1e-9) return null;
+    const q = this.spotNear(ctx, at, player);
+    if (q) {
+      this.noPlaceSince = NaN;
+      return q;
+    }
+    if (Number.isNaN(this.noPlaceSince)) this.noPlaceSince = ctx.time;
+    this.placeAskAt = ctx.time + 0.25;
+    if (ctx.time - this.noPlaceSince < WISP.coven.giveWay - 1e-9) return null;
+    const any = this.spotNear(ctx, at, player, 0);
+    if (any) this.noPlaceSince = NaN;
+    return any ?? 'struck';
+  }
+  private noPlaceSince = NaN;
+  private placeAskAt = -Infinity;
+  /** A rise spot: valid, in the court, ≥ `min` m from him. */
+  private riseOk(ctx: SimContext, q: Vec3, player: Vec3, min: number = WISP.coven.minFromPlayer): boolean {
+    return distXZ(q, player) >= min && ghostSpotOk(ctx, this.host, q);
   }
   private ground(ctx: SimContext, x: number, z: number, y: number): Vec3 | null {
     const g = ctx.physics.groundHeight(x, z, y + 1.5);
     return Number.isFinite(g.y) ? { x, y: g.y, z } : null;
   }
   /** Where the phantom fell, else the nearest valid point round it (rings of 1–6 m), else the farthest from him. */
-  private spotNear(ctx: SimContext, at: Vec3, player: Vec3): Vec3 | null {
+  private spotNear(ctx: SimContext, at: Vec3, player: Vec3, min?: number): Vec3 | null {
     const g0 = this.ground(ctx, at.x, at.z, at.y);
-    if (g0 && this.riseOk(ctx, g0, player)) return g0;
+    if (g0 && this.riseOk(ctx, g0, player, min)) return g0;
     for (let r = 1; r <= 6; r++)
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const g = this.ground(ctx, at.x + Math.sin(a) * r, at.z + Math.cos(a) * r, at.y);
-        if (g && this.riseOk(ctx, g, player)) return g;
+        if (g && this.riseOk(ctx, g, player, min)) return g;
       }
-    return this.farthestSpot(ctx, player);
+    return this.farthestSpot(ctx, player, min);
   }
   /** The valid point nearest the named one that is ≥ firstAway m from him and in his view: that point itself, else on a 1 m grid round
    *  him, out to 20 m. Null: there is none. */
@@ -1107,7 +1129,7 @@ export class WispCoven {
   }
   /** The valid court point farthest from the player within reach of his charge band (≤ hover.max + 2 m, a clear line
    *  to him) — a 1 m grid round his court's centre, out to 20 m. */
-  private farthestSpot(ctx: SimContext, player: Vec3): Vec3 | null {
+  private farthestSpot(ctx: SimContext, player: Vec3, min?: number): Vec3 | null {
     let best: Vec3 | null = null;
     let bestD = -1;
     const c = (this.host as unknown as { wispCourtCentre?(): Vec3 }).wispCourtCentre?.() ?? player;
@@ -1119,7 +1141,7 @@ export class WispCoven {
         if (!g || !this.host.wispInCourt(g)) continue;
         const d = distXZ(g, player);
         if (d <= bestD || d > WISP.hover.max + 2) continue;
-        if (!this.riseOk(ctx, g, player)) continue;
+        if (!this.riseOk(ctx, g, player, min)) continue;
         if (!ctx.physics.lineOfSight({ x: g.x, y: g.y + WISP.chest, z: g.z }, { x: player.x, y: player.y + 1.0, z: player.z })) continue;
         best = g;
         bestD = d;
@@ -1140,6 +1162,8 @@ export class WispCoven {
     if (reset) this.startOver();
   }
   private startOver(): void {
+    this.noPlaceSince = NaN;
+    this.placeAskAt = -Infinity;
     this.risen.clear();
     this.deathAt.clear();
     this.freeDecided = false;

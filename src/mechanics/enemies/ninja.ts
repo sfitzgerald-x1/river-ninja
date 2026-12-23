@@ -3,7 +3,7 @@
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
-import { closedGround, edgeBetween } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, standsBy, wrongSide } from '../shared/battle';
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -25,7 +25,7 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
+import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -56,6 +56,8 @@ export const NINJA_AI = {
   giveUpTime: 6, // s of walking without net progress before an investigation / search / return gives up
   netProgress: 0.5, // m the distance to a travel goal must shrink to count as progress
   unreachableTime: 2, // s without progress toward the player → hold and throw
+  footTime: 5, // s an attempt to reach him on foot instead of by a climb lasts from the last metre it got nearer than ever before…
+  footMax: 12, // …and s it may last at all
   unreachableRetry: 3, // s as an "unreachable" thrower before trying to path again
   overheadRate: 6, // the player standing overhead (roof / cliff / crate) counts as no progress this many times faster
   progressStep: 1, // m the distance to the player must shrink to count as progress
@@ -464,6 +466,13 @@ export class NinjaActor implements EnemyActor {
   private brakeNext = false;
   private noRouteTo = GROUND - 2;
   private noRouteUntil = -Infinity;
+  /** The way on foot to him last confirmed (pursue: on foot first), with all it was confirmed for: where he stood and on which surface,
+   *  the solids as they were. A memory of the look, no more: the attempt has its own clock (footTry). */
+  private footWay: { aim: Vec3; surf: number; dyn: number; solids: number } | null = null;
+  /** THE ATTEMPT on foot, in whatever role: the nearest it has been to him (`best`, credited by the metre), when it runs out, when it must
+   *  end; `over` = where he stood and when it did. Only a new nearest renews it, so nothing he does can renew it without end; it is
+   *  forgotten when the blade climbs, lets him go, or he has gone elsewhere. No look touches it. */
+  private footTry: { best: number; until: number; cap: number; over: { at: Vec3; time: number } | null } | null = null;
   private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
@@ -723,6 +732,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private becomeUnaware(ctx: SimContext): void {
+    this.endFootTry();
     if (this.guardBox !== null && (this.aware === 'alert' || this.aware === 'searching')) {
       this.guardLetGo = true;
       // (given up by its search before the clock ran out: a player it last knew of out there is let go all the same)
@@ -1051,10 +1061,28 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
-    if (this.guardBox === null) return this.step(ctx);
+    if (this.guardBox === null && !ctx.level.battles) return this.step(ctx);
     const from = { ...this.pos };
     this.step(ctx);
-    this.keepInBox(ctx, this.guardBox, from);
+    if (this.guardBox !== null) this.keepInBox(ctx, this.guardBox, from);
+    this.keepOnSide(ctx, from);
+  }
+  /** THE EDGE OF AN UNWON BATTLE'S GROUND (shared/battle.ts), whatever moved it this step (a walk, a knockback, a launch, a shove): it stops
+   *  there as at a wall, a member inside, anyone else outside, and slides along it where it can. So nobody is knocked out of his own fight,
+   *  to where he could be cut without a word or could not be reached. One that is on the wrong side all the same is not moved: it is hit,
+   *  sees and answers as ever, and walks back. */
+  private keepOnSide(ctx: SimContext, from: Vec3): void {
+    const closed = this.steer.closed;
+    if (!closed?.(from, this.pos.x, this.pos.z)) return;
+    const free = (q: Vec3) => !closed(from, q.x, q.z) && ctx.physics.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.02, z: q.z }, radius: R, height: H }));
+    const at = [{ ...this.pos, z: from.z }, { ...this.pos, x: from.x }, { ...from, y: this.pos.y }, from].find(free);
+    if (!at) return;
+    if (at.x !== this.pos.x) this.vel.x = 0;
+    if (at.z !== this.pos.z) this.vel.z = 0;
+    this.lungeLeft = 0;
+    this.pos.x = at.x;
+    this.pos.y = at.y;
+    this.pos.z = at.z;
   }
   /** GUARD BOX, the edge: a step that began inside and would end outside (a walk, a lunge, a push, a knockback, a launch,
    *  a climb) is stopped there as by a wall. It never overrides physics: with no free place at the edge or where the step
@@ -1186,7 +1214,7 @@ export class NinjaActor implements EnemyActor {
     if (!this.dead && ears.lastSeq > this.heardSeq) {
       for (const im of ears.impacts) {
         if (im.seq <= this.heardSeq) continue;
-        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact && !edgeBetween(ctx, this, ctx.player))
+        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact && !edgeBetween(ctx, this, im.from ? { id: ctx.player.id, pos: im.from } : ctx.player))
           this.hearImpact(ctx, im);
       }
       this.heardSeq = ears.lastSeq;
@@ -1279,11 +1307,11 @@ export class NinjaActor implements EnemyActor {
           this.investigate(ctx);
           break;
         case 'alert':
-          if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
+          if ((this.reserve !== null && this.holdsBack(ctx)) || (ctx.level.battles && standsBy(ctx.physics, this))) this.standReady(ctx); // (at its post)
           else this.combat(ctx);
           break;
         case 'searching':
-          if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
+          if ((this.reserve !== null && this.holdsBack(ctx)) || (ctx.level.battles && standsBy(ctx.physics, this))) this.standReady(ctx); // (at its post)
           else this.search(ctx);
           break;
       }
@@ -2303,6 +2331,7 @@ export class NinjaActor implements EnemyActor {
       return;
     }
 
+    if (this.comeIn(ctx, target)) return;
     if (!target) {
       // lost the player: run to the last observed position (the lose-sight timer is running)
       squad.release(this.id);
@@ -2440,6 +2469,40 @@ export class NinjaActor implements EnemyActor {
   }
 
   /**
+   * On foot to `aim` (on surface `surf`)? A confirmed way holds while he stays there, his surface and the level's moving and static solids
+   * as they were, so that it does not turn back to climb while it rounds what stands between them. The attempt itself lasts footTime
+   * from the last metre it got nearer to him than ever before in it, and footMax at most; run out, or once the way is gone, it is over
+   * and the climb stands for footTime at least: it does not change its mind again with each step he takes over a seam.
+   */
+  private onFootTo(ctx: SimContext, aim: Vec3, surf: number): boolean {
+    const phys = ctx.physics, now = ctx.time;
+    const gone = this.footTry?.over;
+    if (gone && now - gone.time >= NINJA_AI.footTime && dist3(gone.at, aim) > 5) this.footTry = null; // (he has gone elsewhere: a new question)
+    const t = this.footTry, d = distXZ(this.pos, aim);
+    if (t && !t.over) {
+      if (d <= t.best - 1) Object.assign(t, { best: d, until: Math.min(now + NINJA_AI.footTime, t.cap) });
+      if (now >= t.until) t.over = { at: { ...aim }, time: now };
+    }
+    if (t?.over) return false;
+    const dyn = phys.dynamicVersion(), solids = ctx.level.solids.length, w = this.footWay;
+    if (!(w && w.surf === surf && w.dyn === dyn && w.solids === solids && dist3(w.aim, aim) <= 1.5)) {
+      const way = canWalk(phys, this.pos, { x: aim.x, y: groundTopY(phys, aim.x, aim.z, aim.y + MOVE.stepHeight), z: aim.z });
+      this.footWay = way ? { aim: { ...aim }, surf, dyn, solids } : null;
+      if (!way) {
+        if (t) t.over = { at: { ...aim }, time: now };
+        return false;
+      }
+    }
+    if (!t) this.footTry = { best: d, until: now + NINJA_AI.footTime, cap: now + NINJA_AI.footMax, over: null };
+    return true;
+  }
+  /** It climbs, or has let him go: the next time is a new attempt. */
+  private endFootTry(): void {
+    this.footWay = null;
+    this.footTry = null;
+  }
+
+  /**
    * PURSUIT (v3, plan §4): follow toward `aim` (the last PERCEIVED player position — or, going home, the post) onto a
    * surface that walking does not reach, by a route of nav links (navFor: walk / hop / ledge / climb / drop). The ninja
    * walks to each link's start (one approach watchdog per target surface that replans cannot refresh, B14),
@@ -2449,6 +2512,11 @@ export class NinjaActor implements EnemyActor {
    * Returns true while it pursues (this step's behaviour is decided).
    */
   private pursue(ctx: SimContext, aim: Vec3, home = false): boolean {
+    if (this.unreachable) {
+      // (covering, or it got nowhere: an attempt on foot is over, and stays so while it waits for the climb)
+      this.footWay = null;
+      if (this.footTry) this.footTry.over ??= { at: { ...aim }, time: ctx.time };
+    }
     if (!PURSUIT.enabled) return false;
     if (this.guardBox !== null && !insideBox(aim, this.guardBox)) {
       this.clearRoute();
@@ -2500,7 +2568,13 @@ export class NinjaActor implements EnemyActor {
         } else occupied.push(a.pos);
       }
       const r = navFor(phys).route(this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
-      this.route = r && r.length ? r : null;
+      // ON FOOT FIRST: a route that begins by climbing back UP to a player who is not above it — from a start below both of
+      // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is not taken when it can
+      // simply walk to him: it would send the blade past him, down and round, and leave it covering at a terrace edge. Only
+      // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
+      // not forgotten either: it is asked for again at the next replan.
+      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(ctx, aim, theirs);
+      this.route = r && r.length && !roundabout ? r : null;
       if (!r) {
         this.noRouteTo = theirs;
         this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
@@ -2691,6 +2765,7 @@ export class NinjaActor implements EnemyActor {
     }
     this.apprT = 0;
     this.apprBest = Infinity;
+    if (link.kind !== 'walk' && link.kind !== 'drop') this.endFootTry();
     if (link.kind !== 'walk' && link.kind !== 'drop') this.squad?.linkUse.set(link.id, { start: { ...link.start }, time: ctx.time });
     this.link = link;
     this.linkFrom = { ...this.pos };
@@ -3204,6 +3279,24 @@ export class NinjaActor implements EnemyActor {
     return m.id;
   }
 
+  /** OUTSIDE ITS OWN UNWON GROUND all the same (set or shoved there): it comes straight back in, and does nothing else but cut a player
+   *  within its reach. (Nothing else would bring it back: the squad may give it a place out there, and to throw it backs off even farther.) */
+  private comeIn(ctx: SimContext, target: Vec3 | null): boolean {
+    if (!this.steer.closed || !wrongSide(ctx.physics, this, this.pos.x, this.pos.z) || (target && distXZ(this.pos, target) <= slashReach())) return false;
+    const ground = battleOf(ctx.level, this.groupId)?.ground;
+    if (!ground?.length) return false; // (on another's ground)
+    let goal: Vec3 | null = null;
+    for (const b of ground) {
+      const mx = Math.min(0.3, (b.max.x - b.min.x) / 2), mz = Math.min(0.3, (b.max.z - b.min.z) / 2);
+      const q = { x: clamp(this.pos.x, b.min.x + mx, b.max.x - mx), y: this.pos.y, z: clamp(this.pos.z, b.min.z + mz, b.max.z - mz) };
+      if (!goal || distXZ(q, this.pos) < distXZ(goal, this.pos)) goal = q;
+    }
+    this.squad!.release(this.id);
+    this.throwHold = 0;
+    this.role = 'return';
+    this.moveTo(ctx, goal!, NINJA.chaseSpeed, 0.1);
+    return true;
+  }
   private onSurfaceMemo: { at: number; from: Vec3; goal: Vec3; out: { goal: Vec3; clipped: boolean } } | null = null;
   /** A steered defensive goal (throw-band retreat, ring slot) clipped so the move never leaves the current surface. */
   private onSurface(ctx: SimContext, goal: Vec3): { goal: Vec3; clipped: boolean } {
@@ -3430,7 +3523,7 @@ export class NinjaActor implements EnemyActor {
 
   private startThrow(ctx: SimContext, p: Actor): void {
     this.turnShots.length = 0;
-    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + NINJA.throwTelegraph + (NINJA.throwRangeMax + 6) / NINJA.shurikenSpeed + 0.2);
+    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + NINJA.throwTelegraph + COMBAT.shurikenLife + 0.1); // (he may run from it: as long as it flies at all)
     this.throwCornered = false;
     this.action = 'throwWindup';
     this.actionT = 0;

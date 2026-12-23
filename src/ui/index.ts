@@ -5,6 +5,7 @@ import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
+import { KeeperMarks } from './keepers';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
 import { usesTouchControls } from './touch/hints';
@@ -234,6 +235,7 @@ export class InkHud implements Hud {
   private fireSince = -1; private fireX = 0; private fireY = 0; private fireZ = 0;
   private lockTarget: number | null = null;
   private portals = new PortalWarnings();
+  private keepers = new KeeperMarks();
   private bossActor = -1;
   private phase = 1;
   private phaseTime = 0;
@@ -311,7 +313,7 @@ export class InkHud implements Hud {
   private detach() {
     for (const unsubscribe of this.off) unsubscribe();
     this.off = [];
-    this.portals.clear(); this.lockTarget = null;
+    this.portals.clear(); this.keepers.clear(); this.lockTarget = null;
   }
 
   /** `simTime` (optional): the game's event clock, the same function the VFX gets (`sim.time + stepDt`, the end of the
@@ -325,7 +327,7 @@ export class InkHud implements Hud {
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
-      ...this.card.attach(bus),
+      ...this.card.attach(bus), bus.on('awareness', e => this.keepers.notice(e)),
       ...this.hearts.attach(bus),
       ...this.gateCue.attach(bus),
       bus.on('bossEngaged', e => {
@@ -365,10 +367,10 @@ export class InkHud implements Hud {
       bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
-        this.endAllFights(); this.deathBeat = false; this.beatTime = 0; this.portals.clear(); this.lockTarget = null;
+        this.endAllFights(); this.deathBeat = false; this.beatTime = 0; this.portals.clear(); this.keepers.clear(); this.lockTarget = null;
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
-      bus.on('runEnd', () => { this.endAllFights(); this.portals.clear(); this.lockTarget = null; }),
+      bus.on('runEnd', () => { this.endAllFights(); this.portals.clear(); this.keepers.clear(); this.lockTarget = null; }),
       bus.on('playerDied', () => { this.endAllFights(); this.deathBeat = true; }),
       bus.on('playerDamaged', e => {
         this.danger.damaged();
@@ -383,7 +385,7 @@ export class InkHud implements Hud {
       bus.on('gateHeal', e => this.rewards.gateHeal(e, this.view)),
       bus.on('inkSpill', e => this.run.spill(e)),
       bus.on('playerRespawn', () => {
-        this.endAllFights(); this.deathBeat = false; this.portals.clear(); this.lockTarget = null;
+        this.endAllFights(); this.deathBeat = false; this.portals.clear(); this.keepers.clear(); this.lockTarget = null;
         this.flash = this.pair = this.focus = this.conceal = 0;
       }),
     ];
@@ -417,9 +419,10 @@ export class InkHud implements Hud {
     else if (stage === 2) this.crack += Math.max(0, dt);
     else this.crack = Infinity;
     this.stage = stage;
-    this.danger.update(dt, hud);
+    this.danger.update(dt, hud); if (!hud.paused) this.keepers.update(dt, hud.keepers);
     this.rewards.update(dt, hud);
     this.hearts.update(dt, hud.run?.uniqueKills);
+    if (hud.keepers?.open) this.gateCue.clear(); // (a gate with keepers says so itself, in their own line)
     this.gateCue.update(dt);
     this.cues.update(dt, hud);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
@@ -438,7 +441,7 @@ export class InkHud implements Hud {
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
     if (v.dead && !v.run) return defeated(c, width, height, this.run.touch);
-    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch);
+    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch, v.secrets);
     c.save();
     this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {
@@ -496,6 +499,7 @@ export class InkHud implements Hud {
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
     this.card.draw(c, width, height);
+    this.keepers.draw(c, width, height, time, project, v.keepers, v.player?.pos, scale, this.run.touch);
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
