@@ -295,6 +295,7 @@ describe('a sweep of the hollow on the graveyard of the mourners', () => {
       const lost: string[] = [];
       const moved: string[] = [];
       const stood: string[] = [];
+      const across: string[] = [];
       let [tries, arrivals, closed, unnoticed, late, longest] = [0, 0, 0, 0, 0, 0];
       for (const c of places) {
         if ((c.at[0] + c.at[1]) % KNIGHT_EVERY !== 0) continue;
@@ -325,6 +326,11 @@ describe('a sweep of the hollow on the graveyard of the mourners', () => {
             else if (h.awareness() === 'alert') stillMost = Math.max(stillMost, ++still);
           }
           if (reached && t > limit) late++;
+          // (he counts as there within 2.6 m: is a solid higher than his step in the straight line to him?)
+          if (reached && near.some((q) => Array.from({ length: 21 }, (_, k) => k / 20).some((f) => {
+            const [x, z] = [h.pos.x + f * (p.pos.x - h.pos.x), h.pos.z + f * (p.pos.z - h.pos.z)];
+            return planDist(q, x, z) <= 0 && q.box.max.y > hf.height(x, z) + 0.4 && q.box.min.y < hf.height(x, z) + 1.8;
+          }))) across.push(`${say(c.at)} from ${say([h.pos.x, h.pos.z])}`);
           if (stillMost > longest) longest = stillMost;
           const text = `the player at ${say(c.at)}, from ${say(from)}, a way of ${way.m.toFixed(1)} m${way.closed ? ' (straight: no way for his body)' : ''}: after ${secs(t)} s he at ${say([h.pos.x, h.pos.z])}, ${gap().toFixed(1)} m from him, ${h.awareness()}`;
           const drift = dist(his(), c.at);
@@ -348,7 +354,8 @@ describe('a sweep of the hollow on the graveyard of the mourners', () => {
       }
       print(`knight: ${lost.length} of ${tries} tries not reached to ${ATTACK_DISTANCE} m, ${((100 * lost.length) / Math.max(1, tries)).toFixed(1)} %; ${closed} tries without a way for his body, ${unnoticed} he did not notice, ${moved.length} not counted (the player was moved); starts without room for him: ${noRoom.map(say).join(' ') || 'none'}${KNIGHT_EVERY > 1 ? `; only every ${KNIGHT_EVERY}. place` : ''}`);
       map('knight', (c) => (!c.knight?.tried ? '-' : c.knight.failed ? String(c.knight.failed) : '.'));
-      print(`knight stands: ${stood.length} of ${tries} tries with more than 5 s on one spot, the longest ${secs(longest)} s; ${late} arrivals after the limit`);
+      print(`knight stands: ${stood.length} of ${tries} tries with more than 5 s on one spot, the longest ${secs(longest)} s; ${late} arrivals after the limit; ${across.length} arrivals with a stone between him and the player`);
+      print(`knight across a stone: ${across.slice(0, 30).join(', ') || 'none'}`);
       for (const l of stood.slice(0, 20)) print(`knight stands: ${l}`);
       for (const l of lost.slice(0, 20)) print(`knight not there: ${l}`);
       for (const l of moved.slice(0, FIRST)) print(`knight not counted: ${l}`);

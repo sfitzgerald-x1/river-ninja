@@ -63,6 +63,23 @@ describe('the steering of a wide walker who never jumps', () => {
     const walls = [solid(box3(-3, 0, 0, -0.4, 3, 0.4)), solid(box3(0.4, 0, 0, 3, 3, 0.4))];
     expect(walk(walls, at(0, 0, -3), at(0, 0, 3), KNIGHT, 15).t).toBeLessThan(15);
   });
+  it('he walks straight under a beam he fits under, and round one he does not', () => {
+    // GUARDS steer.ts: `walker.height - MOVE.stepHeight - 0.02` (the Boss coder's find: with the whole height on top of the step it asked for 2.42 m)
+    const under = (y: number) => {
+      let off = 0;
+      const phys = new PhysicsWorld(flatLevel([solid(box3(-2, y, -0.2, 2, y + 0.3, 0.2))])), st = new Steering(1, KNIGHT), pos = at(0, 0, -3);
+      for (let i = 0; i < 150; i++) {
+        st.clearOutputs();
+        if (st.seek(phys, { pos, vel: at(0, 0, 3.2), grounded: true }, at(0, 0, 3), SPEED, 0.3, DT) !== 'moving') break;
+        pos.x += st.wish.x * DT;
+        pos.z += st.wish.z * DT;
+        off = Math.max(off, Math.abs(pos.x));
+      }
+      return off;
+    };
+    expect(under(KNIGHT.height + 0.05), 'he fits under it').toBeLessThan(0.05);
+    expect(under(KNIGHT.height - 0.15), 'he does not').toBeGreaterThan(0.5);
+  });
   it('a step he can walk up is no wall to him', () => {
     const r = walk([solid(box3(-3, 0, -1, 3, 0.3, 1))], at(0, 0, -3), at(0, 0, 3), KNIGHT);
     expect(r.t).toBeLessThan((6 / SPEED) * 1.3);
