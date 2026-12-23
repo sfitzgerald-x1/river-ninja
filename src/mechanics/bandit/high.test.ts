@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, Level } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
-import { BANDIT_AI, type BanditActor } from './bandit';
+import type { BanditActor } from './bandit';
 import { PhysicsWorld } from '../../core/physics';
 import { gentlePlanner, GRID, GroundPlanner } from './groundPath';
 import { at, flatLevel, setupReal, solid, spawn } from './testkit';
