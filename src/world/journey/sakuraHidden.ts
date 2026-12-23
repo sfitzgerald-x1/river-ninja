@@ -26,8 +26,9 @@ export const SAKURA_HIDDEN = {
   white: { id: 2510, group: 344, at: [35.5, -79.9] as P2, face: [35.5, -70] as P2 },
   /** his circle reaches to the bend, where the player first sees him: he must wake before he can be struck from the path (the boss coder) */
   trigger: { at: [35.5, -76.2] as P2, radius: 8.5 },
-  /** where he pursues, x0, z0, x1, z1: the path, the clearing and the camp round the tower, never past the palisade onto the maze's path (the captain). For the boss coder's `ambush.pursueArea` */
-  area: [[25, -84.4, 41, -60], [41, -81.4, 43.5, -60], [43.5, -78.5, 66, -60]] as readonly (readonly [number, number, number, number])[],
+  /** where he pursues, x0, z0, x1, z1: the path, the clearing and the camp round the tower, never past the palisade onto the maze's path (the captain). Each overlaps the next; the
+   *  palisade's inner face runs from z -83.8 at x 42 to -78.3 at x 52, its opening is at (54, -77); to the north they end at the foot of the rock */
+  area: [[25, -84.4, 38.5, -64], [37, -78, 47, -64], [45, -75.8, 66, -63]] as readonly (readonly [number, number, number, number])[],
   /** the wood round it: where it may stand, the cherries (closer than the maze's 3.15 m, and still 1.2 m from bark to bark), and two staggered rows of tall shrubs round the clearing, for at chest
    *  height the crowns hide nothing. Near a marked path the shrubs are not drawn (1.8 x their scale from its edge: the woods artist), so they stand round the clearing and not along the way */
   wood: { x0: 26, x1: 47.8, z0: -91, z1: -63.5, space: 2.2, bark: 1.2, scale: [1, 1.25] as P2, path: 1.45, ring: 0.7, foot: 8.5, slope: 35, trail: 2.6 },
@@ -128,7 +129,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   P.out.squads.push({
     key: 'SM-hidden',
     members: [{ id: H.white.id, kind: 'ninja', class: 'phantom', pos: { x: wx, y: h(wx, wz), z: wz }, yaw: Math.atan2(H.white.face[0] - wx, H.white.face[1] - wz),
-      ambush: { at: { x: tx, y: h(tx, tz), z: tz }, radius: H.trigger.radius, pursue: true, pursuePath: ['sakura-hidden'] } }],
+      ambush: { at: { x: tx, y: h(tx, tz), z: tz }, radius: H.trigger.radius, pursue: true, pursuePath: ['sakura-hidden'], pursueArea: H.area.map(([x0, z0, x1, z1]) => box3(x0, -5, z0, x1, 30, z1)) } }],
   });
 }
 
