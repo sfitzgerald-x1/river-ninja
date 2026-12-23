@@ -732,6 +732,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offSorcererReset?.();
     this.offSorcererReset = events.on('playerRespawn', () => {
       this.palms.clear();
+      this.sorcererTips.clear();
       for (const [id, actor] of this.actors) {
         if (!actor.rig.sorcerer) continue;
         actor.dispose();
@@ -753,10 +754,12 @@ export class InkCharacterRenderer implements CharacterRenderer {
   }
   private offSorcererReset?: () => void;
   private readonly palms = new Map<number, T.Vector3>();
+  private readonly sorcererTips = new Map<number, T.Vector3>();
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
     this.palms.clear();
+    this.sorcererTips.clear();
     this.cleaverTips.clear();
     this.clearBlade();
     if (!this.library) return;
@@ -813,8 +816,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const data = this.scene.userData;
         data.sorcererPalette = 'ochre';
         data.sorcererPalms = this.palms;
-        if (actor.root.visible && v.hp > 0 && v.anim !== 'dead' && !v.hidden)
-          this.palms.set(v.id, actor.rig.sorcerer.palm.applyQuaternion(actor.root.quaternion).add(actor.root.position));
+        data.sorcererTips = this.sorcererTips;
+        if (actor.root.visible && v.hp > 0 && v.anim !== 'dead' && !v.hidden) {
+          const { position, quaternion } = actor.root;
+          const { palm, tip } = actor.rig.sorcerer;
+          this.palms.set(v.id, palm.applyQuaternion(quaternion).add(position));
+          if (actor.rig.sorcerer.staffVisible)
+            this.sorcererTips.set(v.id, tip.applyQuaternion(quaternion).add(position));
+        }
         continue;
       }
       if (v.boss === 'shogun' && actor.root.visible) {
@@ -919,7 +928,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offHit?.();
     this.offSwipe?.();
     this.palms.clear();
+    this.sorcererTips.clear();
     this.offSorcererReset?.();
+    if (this.scene?.userData.sorcererTips === this.sorcererTips) delete this.scene.userData.sorcererTips;
     if (this.scene?.userData.sorcererPalms === this.palms) {
       delete this.scene.userData.sorcererPalms;
       delete this.scene.userData.sorcererPalette;
