@@ -30,7 +30,10 @@ it('takes only the stables, not another leg’s roofs or the palace stable posts
   expect(only('village-roof')).toHaveLength(15);
   expect(only('porch')).toHaveLength(2);
   expect(only('stable-crates')).toHaveLength(2);
-  expect(only('stable-hay').filter(s => !s.slideTop)).toHaveLength(3);
+  const bamboo = only('stable-bamboo');
+  expect(bamboo).toHaveLength(only('stable-lantern-house').length);
+  expect(bamboo.length).toBeLessThanOrEqual(1);
+  expect(only('stable-hay').filter(s => !s.slideTop)).toHaveLength(3 - bamboo.length);
   const village = new Village({ ...level, solids: [...pieces], decor: [] }, new T.ShaderMaterial(), [], undefined, pieces);
   expect(village.meshes.map((m) => m.name)).toEqual(['village-shadow']);
   expect(village.smoke).toHaveLength(0);
@@ -110,6 +113,44 @@ it('matches the yard and trail cover, including round ricks, to the footprint ra
         z = (a.z + b.z) / 2;
       for (let i = 0; i < p.count; i++) expect(Math.hypot(p.getX(i) - x, p.getZ(i) - z)).toBeLessThan((b.x - a.x) / 2 + 0.0001);
     }
+  }
+});
+
+it('closes all four faces of the Sorceress cover with sloping snow in the existing yard draw', () => {
+  const samples: Solid[] = [
+    { id: -1, leg: 4, tag: 'stable-bamboo', slideTop: true, material: 'bamboo', box: box3(30, 74.6, 729.5, 32.5, 78.2, 731) },
+    { id: -2, leg: 4, tag: 'stable-lantern-house', slideTop: true, material: 'stone', box: box3(18, 74.6, 738, 19.5, 77.6, 741) },
+  ];
+  for (const sample of samples) {
+    const s = only(sample.tag!)[0] ?? sample;
+    expect(s.slideTop).toBe(true);
+    expect(stablePieces([{ ...s, leg: 2 }])).toBeUndefined();
+    const all = stableGeometry(stablePieces([s])!, plain);
+    expect(all).toHaveLength(1);
+    const [g] = all, mesh = new T.Mesh(g, new T.MeshBasicMaterial({ side: T.DoubleSide }));
+    const { min: a, max: b } = s.box;
+    g.computeBoundingBox();
+    for (const axis of ['x', 'y', 'z'] as const) {
+      expect(g.boundingBox!.min[axis]).toBeCloseTo(a[axis], 4);
+      expect(g.boundingBox!.max[axis]).toBeCloseTo(b[axis], 4);
+    }
+    for (const attr of Object.values(g.attributes)) expect(attr.array.every(Number.isFinite)).toBe(true);
+    const ray = new T.Raycaster();
+    for (const dir of [-1, 1]) {
+      const edge = dir === 1 ? a : b;
+      for (const drop of [.4, .89, 1.2, 1.75, 2.35]) for (let i = 1; i < 20; i++) {
+        ray.ray.origin.set(edge.x - dir, b.y - drop, a.z + (b.z - a.z) * i / 20);
+        ray.ray.direction.set(dir, 0, 0);
+        expect(ray.intersectObject(mesh)[0]?.distance).toBeLessThan(1.12);
+        ray.ray.origin.set(a.x + (b.x - a.x) * i / 20, b.y - drop, edge.z - dir);
+        ray.ray.direction.set(0, 0, dir);
+        expect(ray.intersectObject(mesh)[0]?.distance).toBeLessThan(1.12);
+      }
+    }
+    ray.ray.direction.set(0, -1, 0);
+    ray.ray.origin.set(a.x + .09, b.y + 1, (a.z + b.z) / 2);
+    expect(ray.intersectObject(mesh)[0]?.distance).toBeGreaterThan(1.05);
+    g.dispose(); mesh.material.dispose();
   }
 });
 
