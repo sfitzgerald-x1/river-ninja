@@ -93,4 +93,10 @@ describe('the glint on a drawn bow', () => {
     for (const hidden of [false, true]) for (const z of [-24, 30]) { const { see, bus, vfx, screen } = rig(16 / 9, () => !hidden); bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, z), kind: 'shoot', duration: 0.9 }); const signs = (o: object) => { const s = see(her(z, o)).share; screen(v3()); return (z < 0 ? s : 0) + vfx.offscreen.shown; };
       expect(signs({ targetId: 1 }), 'at him').toBeGreaterThan(0); expect(signs({ targetId: null }), 'nobody named: at him').toBeGreaterThan(0); for (let i = 0; i < 5; i++) expect(signs({ targetId: 77 }), `hidden ${hidden}, z ${z}`).toBe(0); }
   });
+  it('and back at him, without a word: the sign is there again on that very frame, and for the rest of the draw (Sol on 81a74631)', () => {
+    for (const hidden of [false, true]) for (const z of [-24, 30]) { const { see, bus, vfx, screen } = rig(16 / 9, () => !hidden), where = `hidden ${hidden}, z ${z}`; bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, z), kind: 'shoot', duration: 0.9 });
+      const signs = (i: number, targetId: number) => { const s = see(her(z, { targetId, animProgress: i / 54 })).share; screen(v3()); const o = vfx.offscreen; return (z < 0 ? s : 0) + (o.shown ? o.marks[0].alpha : 0); }; let back = 0;
+      for (let i = 0; i <= 54; i++) { const at = i >= 6 && i < 12 ? 77 : 1, n = signs(i, at); if (at === 77) expect(n, `${where}, step ${i}`).toBe(0); else { expect(n, `${where}, step ${i}`).toBeGreaterThan(0); if (i >= 12) back++; } } expect(back).toBe(43);
+      for (let i = 0; i < 14; i++) { see(her(z, { anim: 'bowRelease', telegraph: undefined })); screen(v3()); } expect(vfx.offscreen.shown, 'the arrow has left').toBe(0); }
+  });
 });

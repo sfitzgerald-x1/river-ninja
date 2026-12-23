@@ -47,7 +47,7 @@ const OVER = [Math.PI / 2, 0, Math.PI, -Math.PI / 2];
 const CHEST = 1.2;
 const RECTS = 24;
 
-interface Tell { /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
+interface Tell { /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -100,7 +100,7 @@ const before = (a: Tell, b: Tell) => {
   const d = left(a) - left(b); if (Math.abs(d) > 1e-6) return d < 0;
   return flies(a.kind) !== flies(b.kind) ? flies(a.kind) : a.age > b.age;
 };
-const newTell = (): Tell => ({ over: false, sx: 0, sy: 0, held: 0, live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, angle: 0, alpha: 0, at: NaN });
+const newTell = (): Tell => ({ aside: false, over: false, sx: 0, sy: 0, held: 0, live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, angle: 0, alpha: 0, at: NaN });
 const newMark = () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0, over: false, sx: 0, sy: 0 });
 /** How far past the ellipse a mark at `a` goes: in the lower half out towards the screen's corners, where the eye looks for it; above, the
  *  corners are the HUD's (his health, the dials, the clock). */
@@ -134,7 +134,7 @@ export class OffscreenTells {
       if (!slot) slot = this.tells.find(t => !t.live);
       if (!slot) this.tells.push(slot = newTell()); // (one per attacker at most: never pushes a live warning out)
       slot.live = true; slot.id = id; slot.kind = kind; slot.age = 0; slot.duration = Math.max(0.05, duration);
-      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false; slot.held = 0; // (nothing of the last warning lives on in a new one)
+      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false; slot.held = 0; slot.aside = false; // (nothing of the last warning lives on in a new one)
       if (fresh) slot.at = NaN;
       slot.x = pos.x; slot.y = pos.y; slot.z = pos.z;
       return slot;
@@ -183,7 +183,8 @@ export class OffscreenTells {
       let a: CharacterView | undefined;
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
       if (a) {
-        if (a.hp <= 0 || (flies(t.kind) && elsewhere(a, him))) { t.live = false; continue; }
+        if (a.hp <= 0) { t.live = false; continue; }
+        t.aside = flies(t.kind) && elsewhere(a, him); // (the warning lives on for as long as he draws: he may turn back, and says nothing new then)
         t.x = a.pos.x; t.y = a.pos.y; t.z = a.pos.z; t.viewed = true;
       } else if (t.viewed) { t.live = false; continue; } // (he was there and is gone from the game: so is his strike)
       if (t.ended >= 0) {
@@ -223,7 +224,7 @@ export class OffscreenTells {
     const { cx, cy, rx: ex, ry: ey } = markEllipse(w, h);
     const order = this.order; order.length = 0;
     for (const t of this.tells) {
-      if (!t.live || !t.checked || this.hidden(t.id)) { t.at = NaN; continue; }
+      if (!t.live || !t.checked || t.aside || this.hidden(t.id)) { t.at = NaN; t.held = 0; continue; }
       v.set(t.x, t.y + CHEST, t.z).project(camera);
       t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
       if (t.over) { // on screen: its own tell shows it, or the mark does (and stays a moment, for one who slips in and out of sight)
