@@ -107,7 +107,8 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
 
   // ---------------------------------------------------------------- one run: the player, the enemies a row names, and everything that is watched
   /** One of the white's strikes, from its warning on. */
-  interface Tell { /** its warning opened outside the picture */ outside: boolean; /** s in which he saw the white, or a mark at the edge of the picture for him */ drawn: number }
+  interface Tell { /** its warning opened outside the picture */ outside: boolean; /** s in which he saw the white, or a mark at the edge of the picture for him */ drawn: number;
+    /** s in which the white was in the picture but behind something, and s outside it with no mark */ hidden: number; unmarked: number; /** where the cut fell, where he was then, and m between them */ cut: Vec3 | null; him: Vec3 | null; gap: number }
   interface GaveUp { his: Vec3; him: Vec3; secs: number }
 
   const stage = (grade: Grade, seed: number, ids: readonly number[], at: P2, yaw: number) => {
@@ -149,13 +150,13 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     sim.events.onAny((type, e) => log.push({ type, p: e as unknown as Record<string, unknown>, time: sim.time }));
     sim.events.on('ambush', (e) => { if (e.groupId === H.white.group) o.woke ??= sim.time; });
     sim.events.on('teleport', (e) => { if (e.actorId === WHITE && e.phase === 'appear') stray('appears', e.to); });
-    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === WHITE) { o.begun++; tell = { outside: !framed(e.pos), drawn: 0 }; } });
+    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === WHITE) { o.begun++; tell = { outside: !framed(e.pos), drawn: 0, hidden: 0, unmarked: 0, cut: null, him: null, gap: NaN }; } });
     sim.events.on('teleportCancelled', (e) => { if (e.actorId === WHITE) tell = null; });
     // (he publishes every cut as a `swipe`, whether it lands on somebody or not)
     sim.events.on('swipe', (e) => {
       if (e.ownerId !== WHITE) return;
       stray('lands and strikes', white.pos);
-      if (tell) o.strikes.push(tell); else o.unannounced++;
+      if (tell) o.strikes.push(Object.assign(tell, { cut: { ...white.pos }, him: { ...p.pos }, gap: Math.hypot(white.pos.x - p.pos.x, white.pos.z - p.pos.z) })); else o.unannounced++;
       tell = null;
     });
     // (the blow is published after the death it brings)
@@ -207,6 +208,8 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
       // (in the picture but behind a trunk is not seen, and there is no mark for him either. A mark is never left out, so with him outside the picture and one shown it is his, or shared with him)
       const eyes = eye.cam.position, seen = inPicture && sim.physics.lineOfSight(eyes, { x: white.pos.x, y: white.pos.y + 1.2, z: white.pos.z });
       if (tell && (seen || (!inPicture && tells.shown > 0))) tell.drawn += FIXED_DT;
+      else if (tell && inPicture) tell.hidden += FIXED_DT;
+      else if (tell) tell.unmarked += FIXED_DT;
 
       if (o.woke === null && men.some((m) => m !== white && m.awareness() !== 'unaware')) o.early = true;
       if (!p.alive()) return;
@@ -294,12 +297,17 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     }
     const top = most([...s.hunted.keys()]);
     return {
-      seed, met, barred: cuts >= 2 && !hurried, toFire, toOpening, cuts, hurried, onWay: s.byHim - byHim0, taken: s.taken, woke: s.woke !== null, early: s.early,
+      seed, met, barred: cuts >= 2 && !hurried, toFire, toOpening, cuts, hurried, pause, fell: s.strikes.slice(struck, struck + cuts), onWay: s.byHim - byHim0, taken: s.taken, woke: s.woke !== null, early: s.early,
       died: s.died && { at: s.died, by: s.killer }, lost: s.lost, reached,
       there: there !== null, secs: sim.time - fled, gaveUp: s.gaveUp, at: { ...p.pos },
       top, topSecs: s.hunted.get(top) ?? 0, both: s.both, pairs: s.pairs, wasOut: s.wasOut, late: s.late, strays: s.strays, inside: s.inside, where: s.where,
     };
   };
+  /** TRACE=1: every cut of one flight, how it was warned of and how far from him it fell */
+  const trace = (q: ReturnType<typeof fleeOnce>, whole: boolean): string => [
+    `TRACE ${whole ? 'alive' : 'dead'} run ${q.seed}`, `stood ${q.pause.toFixed(2)} s`, `hit ${q.onWay}`,
+    ...q.fell.map((k) => `cut at ${pt(k.cut!)}, he at ${pt(k.him!)}, ${k.gap.toFixed(1)} m off; seen or marked ${k.drawn.toFixed(2)} s, hidden ${k.hidden.toFixed(2)}, unmarked ${k.unmarked.toFixed(2)}`),
+  ].join(' | ');
   const flee = (grade: Grade, whole: boolean, seed: number) => {
     const key = `${grade.name} ${whole} ${seed}`, r = flights.get(key) ?? fleeOnce(grade, whole, seed);
     flights.set(key, r);
@@ -386,6 +394,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
 
   for (const whole of [false, true]) it(`${whole ? 3 : 2}: he who never rolls, the camp ${whole ? 'alive' : 'dead'}`, () => {
     const r = seeds((n) => flee(PLAIN, whole, n), whole ? 301 : 201), hurt = r.filter((q) => q.onWay > 0).length;
+    if (env.TRACE === '1') for (const q of r) console.log(trace(q, whole));
     console.log([
       `WHITE ${whole ? 3 : 2} he who never rolls, the camp ${whole ? 'alive' : 'dead'}`, `hit by the white on his way out in ${hurt}/${RUNS}`, `two cuts before the opening in ${counted(r, (q) => q.barred)} (cuts ${r.map((q) => q.cuts).join(' ')})`,
       `hearts lost: median ${med(r.map((q) => q.lost))}, worst ${most(r.map((q) => q.lost))}`, `died ${counted(r, (q) => !!q.died)}`,
