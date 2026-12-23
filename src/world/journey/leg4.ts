@@ -16,6 +16,7 @@ import { Parts, fallenSpan } from './kit';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
+import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
@@ -632,16 +633,19 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // contiguous block of appended solids (fortress.ts)
   // (one feature with its ground: built only with the fortress ground's late edit — `FORTRESS_GROUND_ON`, as the loop with its)
   if (FORTRESS_GROUND_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFortress(ctx), ninja: FORTRESS.ninja, group: FORTRESS.group }];
-  // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), LAST of all: no id moves (leg3.ts)
-  // (laid out also when it is switched off: the Empress's woods keep clear of its trunks either way)
+  // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), after everything built before it: no id moves (leg3.ts)
+  // (laid out also when it is switched off: the Empress's woods and the far bank keep clear of its trunks either way)
   const gatesWood = journeyGatesWood(ctx);
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: gatesWood, ninja: 0, group: 0 }];
-  // THE WOODS BEHIND THE BANDIT CAMP (leg 1's; campWoods.ts): planting only, last, so nothing already built renumbers
+  // THE WOODS BEHIND THE BANDIT CAMP (leg 1's; campWoods.ts): planting only, after the gates' wood, so nothing already built renumbers
   if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
   // THE WOODS ROUND THE DRAGON EMPRESS's CASTLE (leg 2's; empressWoods.ts): planting only, after both
   if (EMPRESS_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyEmpressWoods(ctx, gatesWood.solids), ninja: 0, group: 0 }];
   // THE STREAM DECK's other slices (leg 3's oriented deck: the user's "keep with the path"), after the wood: no id moves
   if (STREAM_DECK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyStreamDeck(ctx), ninja: 0, group: 0 }];
+  // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), last of what is on by default: no id moves (farBank.ts)
+  // (its trees keep off the wood's whether the wood is switched on or not: neither planting depends on the other's switch)
+  if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), gatesWood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
   // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all: no id moves (summerTown.ts)
   if (SUMMER_TOWN_ON.on) {
     const town = journeySummerTown(ctx);

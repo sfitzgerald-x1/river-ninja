@@ -94,7 +94,11 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   const isBridge = (so: Level['solids'][number]) => so.leg === 3 && /^bridge-(slice|sill|rail)$/.test(so.tag ?? '');
   const idFree = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_ROOF.tag || isBridge(so) || isWood(lv, so);
   const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !idFree(lv, so)) && !(loopOn.solid(so) && !idFree(lv, so))).map((so) => `${idFree(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}${so.slideTop ? '|slide-off' : ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
-  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'camp woods' || z.tag === 'empress woods' ? { ...z, id: 0 } : z)); // (the camp's and the Empress's dense growth is late too: all but its ids)
+  // (the camp's and the Empress's dense growth is late too: all but its ids)
+  // (the far bank's slow ground — leg 3's late structure, after the gates' wood: its zones' ids shift TOGETHER when the fortress's late
+  // block is not built. Each is compared by its place after the first of them, and by everything else; `farBankIdFaults` holds that the
+  // ids themselves are the level's own, unique and in order — Sol's review of #513)
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'far-bank' ? { ...z, id: z.id - firstFarBank(lv) } : z.tag === 'camp woods' || z.tag === 'empress woods' ? { ...z, id: 0 } : z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
   // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
@@ -241,6 +245,47 @@ describe("the late woods' trunk columns are compared by geometry, only their ids
   }, 2_400_000);
 });
 
+const FAR_BANK_ZONE = (z: Level['zones'][number]) => z.tag === 'far-bank';
+function firstFarBank(lv: Level): number {
+  return Math.min(...lv.zones.filter(FAR_BANK_ZONE).map((z) => z.id));
+}
+/** what is wrong with the far bank's zone ids: one used twice in the level, or not one after the other in the order they were built */
+function farBankIdFaults(lv: Level): string[] {
+  const uses = new Map<number, number>();
+  for (const z of lv.zones) uses.set(z.id, (uses.get(z.id) ?? 0) + 1);
+  const ids = lv.zones.filter(FAR_BANK_ZONE).map((z) => z.id);
+  return ids.flatMap((id, i) => [...(uses.get(id)! > 1 ? [`zone id ${id} is used ${uses.get(id)} times`] : []), ...(i && id !== ids[i - 1] + 1 ? [`zone id ${id} follows ${ids[i - 1]}`] : [])]);
+}
+
+describe("the far bank's slow-ground zones are compared by everything but where their ids start", () => {
+  it('buildJourney, seed 1: a zone deleted, its top raised 4 m, no longer dense, or its id used twice, taken or out of order, is caught', () => {
+    const off = withEdits(false, () => buildJourney(1));
+    const on = withEdits(true, () => PATHS[0][1](1));
+    // (it must touch no edited ground: the comparison leaves out thickets that do, and the rows below would then catch nothing)
+    const zone = on.level.zones.find((z) => z.tag === 'far-bank' && z.box.min.x > 76 && z.box.max.z < 330);
+    expect(zone, 'a far-bank zone').toBeDefined();
+    const parts = JOURNEY_PARTS.get(on.level);
+    const having = (zones: Level['zones']) => {
+      const lv = { ...on.level, zones };
+      if (parts) JOURNEY_PARTS.set(lv, parts);
+      return outsideDiff(off, lv, on.removed).zones.length;
+    };
+    const change = (f: (z: Level['zones'][number]) => Level['zones'][number]) => having(on.level.zones.map((z) => (z === zone ? f(z) : z)));
+    expect(having([...on.level.zones]), 'unchanged: no difference').toBe(0);
+    expect(having(on.level.zones.filter((z) => z !== zone)), `#${zone!.id} deleted: caught`).toBeGreaterThan(0);
+    expect(change((z) => ({ ...z, box: { min: { ...z.box.min }, max: { ...z.box.max, y: z.box.max.y + 4 } } })), `#${zone!.id} raised: caught`).toBeGreaterThan(0);
+    expect(change((z) => ({ ...z, dense: false })), `#${zone!.id} no longer dense: caught`).toBeGreaterThan(0);
+    // the ids
+    expect(farBankIdFaults(off), 'without the edits').toEqual([]);
+    expect(farBankIdFaults(on.level), 'with them').toEqual([]);
+    const withId = (id: number) => farBankIdFaults({ ...on.level, zones: on.level.zones.map((z) => (z === zone ? { ...z, id } : z)) });
+    const older = on.level.zones.find((z) => !FAR_BANK_ZONE(z))!;
+    expect(withId(zone!.id + 1).join(), "its neighbour's id: caught").toContain('used 2 times');
+    expect(withId(older.id).join(), "an older zone's id: caught").toContain('used 2 times');
+    expect(withId(Math.max(...on.level.zones.map((z) => z.id)) + 5).length, 'out of order: caught').toBeGreaterThan(0);
+  }, 600_000);
+});
+
 describe("the coping on the Ronin's gatehouse is compared by its shape, only its ids exempt", () => {
   it('buildJourney, seed 1: a stone deleted, moved 10 cm, made 10 cm lower or no longer slide-off is caught', () => {
     const off = withEdits(false, () => buildJourney(1));
@@ -274,6 +319,7 @@ describe('the late ground edits change nothing outside their own cells', () => {
         expect(d.decor, 'decor outside the edited cells').toEqual([]);
         expect(d.solids, 'solids outside the edited cells').toEqual([]);
         expect(d.zones, 'zones outside the edited cells').toEqual([]);
+        expect([...farBankIdFaults(off), ...farBankIdFaults(on)], "the far bank's zone ids").toEqual([]);
         expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
       }, 2_400_000);
 });

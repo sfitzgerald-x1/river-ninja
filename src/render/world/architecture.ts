@@ -1041,10 +1041,14 @@ export abstract class Architecture {
       this.recordRoof(start);
       this.sweep('#bd9961',3.31,0,3.88,.05,.067,.363,2);
       const paper=this.paperRanges?.get(d);
-      for(let j=-6;j<=6;j+=2) {
+      // The chase lens swings out nearly to the posts at a bend. Hang
+      // the tunnel's paper under the upswept eaves, outside both posts.
+      const tunnel=d.tag==='tunnel';
+      const strips=tunnel ? [-3.24,-2.88,2.88,3.24] : [-3,-2,-1,0,1,2,3].map(j=>j/3*1.79);
+      for(const x of strips) {
         paper?.push(this.points.length);
-        const u=j/6;
-        for(const side of [-1,1]) this.box('#f4eadd',u*1.79,3.15+.31*u*u+.068*side,0,.088,.163,.027,.57*side);
+        const y=tunnel ? 4.51+.43*(x/3.52)**4 : 3.15+.31*(x/1.79)**2;
+        for(const side of [-1,1]) this.box('#f4eadd',x,y+.068*side,0,.088,.163,.027,.57*side);
       }
       paper?.push(this.points.length);
     } else return false;
