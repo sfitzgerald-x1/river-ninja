@@ -92,6 +92,49 @@ describe('the sorcerer\'s fire', () => {
       frame([v]); expect(there().length).toBeGreaterThan(4); expect(low().n).toBe(0); for (let i = 0; i < 32; i++) frame([v]); expect(there()).toHaveLength(0); const l = low(); expect(l.n).toBeGreaterThan(8); expect(l.his).toBe(l.n);
     }
   });
+  describe('a bolt of his that hits and sets nothing alight (`burns: false`)', () => {
+    const f = FLAMES.ochre, v = him({ hp: 3 }), tell = (o: object = {}) => ({ ownerId: 5, kind: 'fireDisc', tellId: 8, litEvent: true, a: v3(2, 0, -5), radius: 0.85, dangerStart: 0.8, duration: 0.8, ...o }) as GameEvents['groundTell'];
+    type Inside = { encounters: { water: (x: number, z: number) => number; clearTo: () => number }; sample: (x: number, z: number) => { y: number; normal: { x: number; y: number; z: number } } };
+    const stage = (o: { water?: (x: number) => number; ground?: (x: number) => number; shut?: boolean } = {}) => { const r = rig(), i = r.vfx as unknown as Inside; r.frame([v]); if (o.water) i.encounters.water = x => o.water!(x); if (o.shut) i.encounters.clearTo = () => 0.2; if (o.ground) i.sample = x => ({ y: o.ground!(x), normal: { x: 0, y: 1, z: 0 } }); return { ...r, there: () => [...r.small(f.small, 2, -5, 3), ...r.small(f.spark, 2, -5, 3)] }; };
+    const land = (r: ReturnType<typeof stage>) => { r.bus.emit('groundTellLit', { ownerId: 5, tellId: 8 }); r.bus.emit('groundTellEnd', { ownerId: 5, tellId: 8 }); };
+    it('until it lands it is the very same warning as one that will burn: every small flame of it, on every frame (the Lead)', () => {
+      const a = stage(), b = stage(); a.bus.emit('groundTell', tell()); b.bus.emit('groundTell', tell({ burns: false }));
+      for (let i = 0; i < 47; i++) { a.frame([v]); b.frame([v]); const now = b.there(); expect(now.length, `frame ${i}`).toBeGreaterThan(4); expect(now).toEqual(a.there()); }
+    });
+    it('it lands: one flare, no burning flame at any moment, and nothing left after a third of a second; called off, the same', () => {
+      for (const off of [false, true]) { const r = stage(); r.bus.emit('groundTell', tell({ burns: false })); for (let i = 0; i < 20; i++) r.frame([v]); if (off) r.bus.emit('groundTellCancel', { ownerId: 5, tellId: 8 }); else land(r); r.frame([v]); expect(r.there().length).toBeGreaterThan(4); for (let i = 0; i < 20; i++) { r.frame([v]); expect(r.low().n, `frame ${i}`).toBe(0); } expect(r.there()).toHaveLength(0); }
+    });
+    it('over water it stands on the surface, and on both halves of a spot by a bank; a fire that would lie there still shows none on the water', () => {
+      const water = (x: number) => (x < 2 ? 0.4 : NaN), ground = (x: number) => (x < 2 ? -1.2 : 0.45), at = v3(2, 0.4, -5);
+      const r = stage({ water, ground }); r.bus.emit('groundTell', tell({ a: at, burns: false })); let wet = 0, dry = 0; for (let i = 0; i < 30; i++) { r.frame([v]); for (const q of r.there()) { if (q.x < 2) wet++; else dry++; expect(q.y).toBeGreaterThan(0.4); expect(q.y).toBeLessThan(1); } } expect(wet).toBeGreaterThan(60); expect(dry).toBeGreaterThan(60);
+      const burns = stage({ water, ground }); burns.bus.emit('groundTell', tell({ a: at })); for (let i = 0; i < 30; i++) { burns.frame([v]); for (const q of burns.there()) expect(q.x).toBeGreaterThan(1.9); }
+    });
+    it('nothing shields a part of it from its middle: the bolt hits whoever it touches as it comes down; a step at its side is marked for as far as a body there reaches up to it', () => {
+      const r = stage({ shut: true }); r.bus.emit('groundTell', tell({ burns: false })); let out = 0; for (let i = 0; i < 20; i++) { r.frame([v]); for (const q of r.there()) out = Math.max(out, Math.hypot(q.x - 2, q.z + 5)); } expect(out).toBeGreaterThan(0.6); expect(out).toBeLessThan(0.87);
+      const sides = (low: number) => { const q = stage({ ground: x => (x < 2 ? low : 0) }); q.bus.emit('groundTell', tell({ burns: false })); let n = 0; for (let i = 0; i < 20; i++) { q.frame([v]); n += q.there().filter(o => o.x < 1.95).length; } return n; }; expect(sides(-1.4)).toBeGreaterThan(20); expect(sides(-2.5)).toBe(0); expect(sides(0.4)).toBeGreaterThan(20); expect(sides(1.2)).toBe(0);
+    });
+    describe('and its slant: the strip on which it hits as it comes in (`b`, `halfWidth`; the captain has approved its look)', () => {
+      const a = v3(2, 0, -5), H = 0.85, slants: [string, ReturnType<typeof v3>][] = [['short', v3(2.6, 0, -6.1)], ['as mostly', v3(1, 0, -8.2)], ['the longest', v3(-3, 0, -10.7)]];
+      const strip = (b: ReturnType<typeof v3>, o: object = {}) => tell({ a, b, halfWidth: H, ...o }), flames = (r: ReturnType<typeof stage>) => [...r.small(f.small), ...r.small(f.spark)];
+      const at = (b: ReturnType<typeof v3>) => { const long = Math.hypot(a.x - b.x, a.z - b.z), ux = (a.x - b.x) / long, uz = (a.z - b.z) / long; return { long, of: (q: { x: number; z: number }) => ({ u: (q.x - b.x) * ux + (q.z - b.z) * uz, v: (q.z - b.z) * ux - (q.x - b.x) * uz }), point: (u: number, v: number) => ({ x: b.x + ux * u - uz * v, z: b.z + uz * u + ux * v }) }; };
+      it('wherever he stands on it there is a flame beside him, on every frame; none stands outside it; more of them toward the landing', () => {
+        for (const [name, b] of slants) for (const burns of [undefined, false]) { const r = stage(), s = at(b); r.bus.emit('groundTell', strip(b, burns === false ? { burns } : {})); let far = 0, near = 0, first = 0, last = 0, sum = 0, n = 0; const where: number[] = [];
+          for (let i = 0; i < 46; i++) { r.frame([v]); const all = flames(r); expect(all.length, `${name}, frame ${i}`).toBeGreaterThan(8);
+            for (const q of all) { const { u, v: off } = s.of(q); if (Math.hypot(q.x - a.x, q.z - a.z) < 0.9) continue; expect(Math.abs(off), `${name}: beside it`).toBeLessThan(H); expect(u, `${name}: before it`).toBeGreaterThan(-0.05); expect(u).toBeLessThan(s.long); (u < s.long / 3 ? () => first++ : u > s.long / 3 * 2 ? () => last++ : () => {})(); where.push(off); }
+            for (let u = 0; u <= s.long; u += 0.25) for (const off of [-0.6, 0, 0.6]) { const p = s.point(u, off), d = Math.min(...all.map(q => Math.hypot(q.x - p.x, q.z - p.z))); far = Math.max(far, d); sum += d; n++; if (d < 0.6) near++; } }
+          console.log(`the slant, ${name} (${s.long.toFixed(1)} m${burns === false ? ', burns nothing' : ''}): the nearest flame ${(sum / n).toFixed(2)} m off, at worst ${far.toFixed(2)}, within 0.6 m ${(100 * near / n).toFixed(1)} %; first third ${first}, last third ${last}`);
+          expect(far, name).toBeLessThan(1.2); expect(near / n, name).toBeGreaterThan(0.85); if (s.long > 5) expect(last / (s.long / 3 - 0.9), 'per metre').toBeGreaterThan(1.3 * first / (s.long / 3)); if (s.long > 2) { const sides = [-1, -0.33, 0.33].map(k => where.filter(q => q >= k * H && q < (k + 0.67) * H).length / where.length); for (const part of sides) expect(part, `${name}: strewn over its whole width, in no row`).toBeGreaterThan(0.18); } }
+      });
+      it('it goes with the hit, whether the ground then burns or not; and called off, with the rest', () => {
+        for (const how of ['burns', 'burns nothing', 'called off']) { const b = slants[1][1], s = at(b), r = stage(), on = () => flames(r).filter(q => s.of(q).u < s.long - 0.95).length; r.bus.emit('groundTell', strip(b, how === 'burns nothing' ? { burns: false } : {})); for (let i = 0; i < 30; i++) r.frame([v]); expect(on(), how).toBeGreaterThan(3);
+          if (how === 'called off') r.bus.emit('groundTellCancel', { ownerId: 5, tellId: 8 }); else land(r); r.frame([v]); if (how !== 'called off') expect(on(), how).toBe(0); for (let i = 0; i < 14; i++) r.frame([v]); expect(on(), how).toBe(0); }
+      });
+      it('without one the spot is what it was, flame for flame; on the water the strip stands on the surface', () => {
+        const x = stage(), y = stage(); x.bus.emit('groundTell', tell()); y.bus.emit('groundTell', tell({ b: v3(1.9, 0, -5.1), halfWidth: H })); for (let i = 0; i < 40; i++) { x.frame([v]); y.frame([v]); expect(flames(y)).toEqual(flames(x)); }
+        const w = stage({ water: () => 0.4, ground: () => -1 }), b = v3(1, 0.4, -8.2); w.bus.emit('groundTell', tell({ a: v3(2, 0.4, -5), b, halfWidth: H, burns: false })); let n = 0; for (let i = 0; i < 40; i++) { w.frame([v]); for (const q of flames(w)) { expect(q.y).toBeGreaterThan(0.4); n++; } } expect(n).toBeGreaterThan(400);
+      });
+    });
+  });
   it('the same for anyone else\'s thrown fire, in the fire\'s own colours; it goes out by itself if nothing is ever heard of it', () => {
     const { bus, frame, small, low } = rig(), boss = { ...him({ id: 3 }), kind: 'shogun', ninjaClass: undefined, boss: 'shogun' } as unknown as CharacterView, spark = new T.Color('#ffce59'), there = () => small(spark, 2, -5, 3).length; frame([boss]);
     bus.emit('groundTell', { ownerId: 3, kind: 'fireDisc', tellId: 1, litEvent: true, a: v3(2, 0, -5), radius: 2.2, dangerStart: 0.3, duration: 0.3 } as GameEvents['groundTell']); frame([boss]); expect(there()).toBeGreaterThan(12); expect(small(FLAMES.ochre.small, 2, -5, 3)).toHaveLength(0);
@@ -168,11 +211,20 @@ describe('his fire says where it will burn, and nothing else does (Sol on caea3f
         if (i > 6) for (const v of rings) { const x = 40 * (v.id - 4), at = [...small(one, x, -40, 9.2), ...small(two, x, -40, 9.2)]; for (let q = 0; q < 4; q++) expect(at.filter(o => Math.floor((Math.atan2(o.z + 40, o.x - x) / Math.PI + 1) * 2) % 4 === q).length, `${many} rings (${whose}), ring ${v.id}, quarter ${q}, frame ${i}`).toBeGreaterThan(5); } }
       most = Math.max(most, all(scene)); } expect(most).toBeLessThan(6500);
   });
-  it('once it burns, the ground under his fire is that of the Empress\'s, which the user approved: nothing on it that hers has not, burning, burning out and in the ring', () => {
-    const phases: Record<string, number[]> = {}; for (const [who, v] of [['hers', him({ ninjaClass: 'red' })], ['his', him()]] as const) { const { bus, vfx, scene, frame } = rig(); vfx.setGroundSampler(floor); frame([v]); const most = { burning: 0, 'burning out': 0, ring: 0 };
-      bus.emit('fireZone', { id: 70, ownerId: 5, faction: 'enemy', pos: v3(1, 0, -4), radius: 0.75, duration: 0.8 } as GameEvents['fireZone']); for (let i = 0; i < 260; i++) { frame([v]); const k = i < 45 ? 'burning' : 'burning out'; most[k] = Math.max(most[k], laid(scene)); } expect(laid(scene), `${who}: gone`).toBe(0);
+  it('ground that burns already takes nothing from a warning elsewhere; and with seven rings and 440 other landings at once, the last bolt is never dark', () => {
+    const f = FLAMES.ochre, own = (r: ReturnType<typeof rig>) => [...r.small(f.small, 1, -4, 1), ...r.small(f.spark, 1, -4, 1)].length, bolt = (r: ReturnType<typeof rig>) => r.bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(1, 0, -4), radius: 0.75, duration: 0.8, dangerStart: 0.8, tellId: 9000, litEvent: true } as GameEvents['groundTell']);
+    const lone = rig(), amid = rig(), full = rig(); for (const r of [lone, amid, full]) { r.vfx.setGroundSampler(floor); r.frame([him()]); }
+    for (let i = 0; i < 24; i++) amid.bus.emit('fireZone', { id: 100 + i, ownerId: 5, faction: 'enemy', pos: v3(-60 + 5 * i, 0, -30), radius: 2.2, duration: 9 } as GameEvents['fireZone']); const zones = Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, pos: v3(-60 + 5 * i, 0, -30), radius: 2.2, duration: 9, age: 0.2, faction: 'enemy' }) as FireZoneView);
+    const casters = Array.from({ length: 7 }, (_, i) => him({ id: 5 + i })); full.frame(casters); for (const v of casters) full.bus.emit('groundTell', { ...ring(v.id, 40 * (v.id - 4), -40), radius: 8, halfWidth: 1.1 });
+    for (let i = 0; i < 440; i++) full.bus.emit('groundTell', { ownerId: 6, kind: 'fireDisc', a: v3(-50 + 2.5 * (i % 40), 0, -70 - 2.5 * Math.floor(i / 40)), radius: 0.75, duration: 0.8, dangerStart: 0.8, tellId: 100 + i, litEvent: true } as GameEvents['groundTell']);
+    for (const r of [lone, amid, full]) bolt(r); let least = Infinity; for (let i = 0; i < 46; i++) { lone.frame([him()]); amid.frame([him()], [], zones.map(z => ({ ...z, age: 0.2 + i / 60 }))); full.frame(casters); expect(own(amid), `beside burning ground, frame ${i}`).toBe(own(lone)); least = Math.min(least, own(full)); }
+    console.log('LEAST of the last bolt, among 440 landings and seven rings: ' + least); expect(least).toBeGreaterThan(0);
+  });
+  it('once it burns, the ground under his fire is that of the Empress\'s, which the user approved: nothing on it that hers has not, burning, burnt out and in the ring', () => {
+    const phases: Record<string, number[]> = {}; for (const [who, v] of [['hers', him({ ninjaClass: 'red' })], ['his', him()]] as const) { const { bus, vfx, scene, frame } = rig(); vfx.setGroundSampler(floor); frame([v]); const most = { burning: 0, 'burnt out': 0, ring: 0 };
+      bus.emit('fireZone', { id: 70, ownerId: 5, faction: 'enemy', pos: v3(1, 0, -4), radius: 0.75, duration: 0.8 } as GameEvents['fireZone']); for (let i = 0; i < 260; i++) { frame([v]); const k = i < 45 ? 'burning' : i < 52 ? undefined : 'burnt out'; if (k) most[k] = Math.max(most[k], laid(scene)); } expect(laid(scene), `${who}: gone`).toBe(0);
       bus.emit('groundTell', ring(5, 0)); for (let i = 0; i < 71; i++) frame([v]); bus.emit('groundTellLit', { ownerId: 5, tellId: 1 } as GameEvents['groundTellLit']); for (let i = 0; i < 28; i++) { frame([v]); most.ring = Math.max(most.ring, laid(scene)); } phases[who] = Object.values(most); }
-    console.log('LAID burning, burning out, ring: ' + JSON.stringify(phases)); expect(phases.hers.every(n => n > 0)).toBe(true); phases.his.forEach((n, i) => expect(n).toBeLessThanOrEqual(phases.hers[i]));
+    console.log('LAID burning, burnt out, ring: ' + JSON.stringify(phases)); expect(phases.hers).toEqual([2, 1, 48]); phases.his.forEach((n, i) => expect(n).toBeLessThanOrEqual(phases.hers[i]));
   });
   it('the run is over: he stands frozen in his charge, and neither his staff nor his palm burns under the results', () => {
     const f = FLAMES.ochre, { bus, vfx, scene, count, frame } = rig(), tips = new Map([[5, new T.Vector3(0.9, 3.4, -14)]]), over = () => { const x = vfx as unknown as { charges: unknown[]; farSigns: unknown[] }; return x.charges.length + x.farSigns.length; }, v = him({ pos: v3(0, 1.5, -14), castPhase: 'charge', castT: 1, telegraph: 'fire' });
