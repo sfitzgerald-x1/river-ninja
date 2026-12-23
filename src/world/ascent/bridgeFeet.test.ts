@@ -1,5 +1,5 @@
 // The first bridge from below (bridgeFeet.ts): Sol's 490 approaches from the stream on both sides, crouched, standing and sliding: the game never puts him back, and he can still get
-// through under the middle. (Standing he does not fit under it at all; wading he cannot slide: read `under` in the lines before a zero is taken for a proof.) The control: the level without the feet.
+// through under the middle. (Standing he does not fit under it at all, and the open middle is water, which ends a slide: Sol's 849 slides on seeds 1 to 3 never got under it.) The control: the level without the feet.
 import { describe, expect, it } from 'vitest';
 import { CROUCH_HEIGHT, FIXED_DT, type Level } from '../../core/contract';
 import { Sim } from '../../core/sim';

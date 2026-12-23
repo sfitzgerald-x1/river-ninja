@@ -148,6 +148,7 @@ src/world/ascent/ascent.seeds.test.ts	111	src/world/ascent/knownGaps.testkit.ts 
 src/world/ascent/ascent.seeds2.test.ts	107	src/world/ascent/knownGaps.testkit.ts src/world/ascent/route.ts src/world/ascent/validate.ts	nightly
 src/world/ascent/ascent.squads.test.ts	125	src/world/ascent/validate.ts	nightly
 src/world/ascent/ascent.test.ts	35	src/world/airReach.ts src/world/ascent/build.ts src/world/ascent/closure.ts src/world/ascent/route.ts src/world/ascent/validate.ts src/world/slideTop.ts src/world/wallReach.ts	pr	ascent-assembly
+src/world/ascent/bridgeFeet.test.ts	69	src/core/physics.ts src/mechanics/player/enclosure.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/bridgeFeet.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/realTries.testkit.ts	pr	bridge-feet
 src/world/ascent/buildOrder.test.ts	26	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/landforms.ts	nightly
 src/world/ascent/coplanar.test.ts	50	src/world/ascent/validate.ts	nightly
 src/world/ascent/curtain.test.ts	38	src/world/ascent/validate.ts src/world/water.ts	nightly
