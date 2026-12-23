@@ -268,6 +268,11 @@ export class WandererActor implements EnemyActor {
   /** THE FLOOR (W.first.still): s he could not begin although the player sees all of him but his feet; s he has hardly left `spot`. */
   private footless = 0;
   private stuck = { at: { x: 0, z: 0 }, t: 0 };
+  /** COVER KEPT BETWEEN THEM (W.trunk): when his last attack began (none yet: when the fight did), whether a blow of the player's has landed on
+   *  him since, and the way round he is taking: `at` the place with a free line he makes for, looked for anew at `next`. */
+  private begunAt = -Infinity;
+  private stung = false;
+  private round: { side: 1 | -1; at: Vec3 | null; next: number } | null = null;
   /** Nothing of his begins before this moment, neither blade nor shuriken (Infinity: he is still in that leap). */
   private quietTo = -Infinity;
 
@@ -453,6 +458,11 @@ export class WandererActor implements EnemyActor {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level === 'unaware') {
+      this.begunAt = -Infinity;
+      this.stung = false;
+      this.round = null;
+    } else if (level === 'alert' && this.begunAt === -Infinity) this.begunAt = ctx.time;
     this.steer.resetEpisode();
     this.prog = null;
     this.perch = null;
@@ -674,6 +684,7 @@ export class WandererActor implements EnemyActor {
     const held = breaker && this.braced > 0 && byPlayer && this.fromFront(hit, p) && !this.isOpen() ? W.guard.bracedMul : 1;
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage * held);
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
+    if (byPlayer && r.damage > 0 && !isBurnTick(hit)) this.stung = true;
     if (byPlayer && r.damage > 0 && this.standing) {
       this.challenged = true;
       this.decideIn = Math.min(this.decideIn, 0.4);
@@ -760,6 +771,7 @@ export class WandererActor implements EnemyActor {
     if (covered && !corner) return this.block(ctx, p, hit.kind !== 'fire' && !isThrownHit(hit));
     const r = this.health.damage(hit.damage);
     if (r.damage > 0) this.squad?.noteHurt(ctx.time);
+    if (r.damage > 0 && !isBurnTick(hit)) this.stung = true;
     if (r.killed) {
       this.die(false, hit);
       return { applied: true, damage: r.damage, killed: true };
@@ -871,6 +883,9 @@ export class WandererActor implements EnemyActor {
   private beginTurn(ctx: SimContext, secs: number): void {
     this.fresh = false;
     this.footless = this.stuck.t = 0;
+    this.begunAt = ctx.time;
+    this.stung = false;
+    this.round = null;
     this.turnShot = null;
     this.squad?.turn?.begin(this.id, ctx.time, ctx.time + secs + 0.1);
   }
@@ -1281,6 +1296,7 @@ export class WandererActor implements EnemyActor {
       return;
     }
     if (this.squad?.turn && this.decideIn <= 0 && !refused && level && this.seen && d < W.draw.maxRange && this.notForGood(ctx, at)) return;
+    if (this.keepClear(ctx, at, d)) return;
     // his next attack is not due, or he waits for the player to have him in sight: on guard, on light feet
     // (or he is close, and the player looks elsewhere: he works round into his sight instead of cutting him in the back)
     const unseen = d <= W.draw.minRange && !this.wholeInView(ctx, this.fresh);
@@ -1932,6 +1948,64 @@ export class WandererActor implements EnemyActor {
     this.path = way;
     const sp = walkerSpeed(ctx, this.pos, F.speed * (this.braced > 0 ? F.braced : 1));
     this.wish = { x: v.x * sp, z: v.z * sp };
+  }
+  /** Struck by a player who has given him no attack for W.trunk.after s, alone with him: from here `keepClear` may help. */
+  private stalled(ctx: SimContext, at: Vec3): boolean {
+    return this.stung && this.aware === 'alert' && !this.squad?.turn && ctx.time - this.begunAt >= W.trunk.after - 1e-9 && distXZ(this.pos, at) <= W.draw.maxRange;
+  }
+  /** The line his attacks ask for first (see `choose`), from `q`. */
+  private lineFrom(ctx: SimContext, q: Vec3, at: Vec3): boolean {
+    return ctx.physics.lineOfSight({ x: q.x, y: q.y + CHEST, z: q.z }, { x: at.x, y: at.y + 1, z: at.z });
+  }
+  /** THE FIRST CURE (trunk.clear): something solid is between them, so he can begin nothing, and in the player's reach he would only be struck. He keeps
+   *  that far off, guard up, his face to the player, and goes round at the blade's pace, by the side on which the nearest place with a free line lies.
+   *  Not while a cut is all he may begin (his answer, or after three draws): for that he has to come close. False: he fights on as ever. */
+  private keepClear(ctx: SimContext, at: Vec3, d: number): boolean {
+    const C = W.trunk.clear, p = ctx.player;
+    if (C <= 0 || !p || d < 1e-3 || this.answer || this.drawsInARow >= 3 || !this.stalled(ctx, at) || this.lineFrom(ctx, this.pos, at)) return false;
+    if (!this.round || ctx.time >= this.round.next) this.round = this.wayRound(ctx, at, this.round?.side ?? -1);
+    const { side, at: goal } = this.round;
+    if (!goal) return false;
+    // (a walking player is not heard from here, and he would lose the one who has just struck him; not through Phase, nor one who hides or gets away)
+    if (d <= C + 1.5 && !isPhased(p) && !stealthOf(p).hidden && !edgeBetween(ctx, this, p)) {
+      this.know(p.pos, ctx.time);
+      this.sinceSeen = 0;
+    }
+    if (this.hop) this.wish = { x: this.hop.x, z: this.hop.z };
+    else if (this.grounded) {
+      const out = { x: (this.pos.x - at.x) / d, z: (this.pos.z - at.z) / d };
+      const pull = clamp((C - d) * 1.5, -0.6, 1.5);
+      const x = out.z * side + out.x * pull, z = -out.x * side + out.z * pull, l = Math.hypot(x, z);
+      const v = { x: x / l, z: z / l };
+      if (this.freeStep(ctx, v, W.foot.look)) {
+        const sp = walkerSpeed(ctx, this.pos, W.chaseSpeed * this.variance.speed);
+        this.wish = { x: v.x * sp, z: v.z * sp };
+        this.path = Math.atan2(v.x, v.z); // (light feet go on from here)
+      } else {
+        this.path = null;
+        this.go(ctx, goal, W.chaseSpeed, 0.3); // (the cover is wider than his circle: by a planned way)
+      }
+    }
+    this.wantYaw = yawToward(this.pos, at);
+    return true;
+  }
+  /** The nearest place at trunk.clear m round the player with a free line and a free lane for the draw. `first`: the side asked first; to begin with
+   *  his left, since the draw's body passes the player on that side. */
+  private wayRound(ctx: SimContext, at: Vec3, first: 1 | -1): { side: 1 | -1; at: Vec3 | null; next: number } {
+    const C = W.trunk.clear, from = yawToward(at, this.pos), next = ctx.time + 0.5;
+    for (let k = 1; k <= 12; k++)
+      for (const side of [first, -first] as (1 | -1)[]) {
+        const o = forwardFromYaw(from + side * deg(15 * k));
+        const x = at.x + o.x * C, z = at.z + o.z * C;
+        const g = { x, y: ctx.physics.groundHeight(x, z, this.pos.y + 1.5).y, z };
+        if (Math.abs(g.y - this.pos.y) > AI.sameLevel || this.offGround(ctx, g) || !this.lineFrom(ctx, g, at) || !this.supported(ctx, g, g.x, g.z, AI.laneDrop) || !this.goodSpot(ctx, g, [])) continue;
+        // (both edges of his body on the lane he would run from there, see `laneYaw`)
+        const yaw = yawToward(g, at) + Math.asin(W.draw.bodyOffset / Math.max(C, W.draw.bodyOffset * 2));
+        const f = forwardFromYaw(yaw), r = rightFromYaw(yaw), far = C + W.draw.minPast;
+        const free = [-R, R].every((s) => ctx.physics.lineOfSight({ x: g.x + r.x * s, y: g.y + CHEST, z: g.z + r.z * s }, { x: g.x + r.x * s + f.x * far, y: g.y + CHEST, z: g.z + r.z * s + f.z * far }));
+        if (free) return { side, at: g, next };
+      }
+    return { side: first, at: null, next };
   }
   private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[]): 'draw' | 'cut' | null {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return null;
