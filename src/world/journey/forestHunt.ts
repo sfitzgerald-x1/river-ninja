@@ -20,6 +20,7 @@ import { box3, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
+import { placeForestCamps } from './forestCamps';
 import { dropWithin } from './forestLoop';
 import { FOREST_DESIGN } from './forestHunt.design';
 import { smoothWay } from './smoothWay';
@@ -556,6 +557,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   ];
   (leg4.checks as LegStructures['checks'] & { huntOmitted?: { x: number; z: number; why: string }[] }).huntOmitted = rec.omitted;
   FOREST_HUNT_OF.set(level, rec);
+  placeForestCamps(level, stretch);
 };
 
 /** THE HUNT's REACH (the lead's ruling on the closed edges): every 0.5 m cell a body can stand on (terrain within the walk

@@ -5,6 +5,7 @@ import { expect } from 'vitest';
 import type { Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
+import { FOREST_CAMP_LIST } from './forestCamps';
 import { FOREST_HUNT, huntReach } from './forestHunt';
 
 export const RAD = { walk: [9, 12], sprint: [14, 16], sneak: [3, 3] } as const;
@@ -180,17 +181,11 @@ export function leastNoticed(G: Grid, M: bigint[], sx: number, sz: number, to: {
   return { len, first45, woken: pop(seen), points: path.map((u) => ({ x: G.x0 + (u % G.C) + 0.5, z: G.z0 + Math.floor(u / G.C) + 0.5 })) };
 }
 /** WHO ELSE WATCHES THE MAZE (the lead: "a walk that meets a camp and a blue is not quiet"): the camps, blues and ronin below the
- *  cliff, one group each, where they are to stand and look. PLANNED: they come with their own commit; from then on the level says it. */
-export const WATCHERS: readonly { name: string; eyes: readonly { x: number; z: number; to: readonly [number, number]; range: number }[] }[] = [
-  { name: 'camp 1', eyes: [{ x: -24, z: 598, to: [-25, 584], range: 16 }, { x: -18, z: 594, to: [-14, 609], range: 16 }] },
-  { name: 'camp 2', eyes: [{ x: 28, z: 640.5, to: [9, 641], range: 16 }, { x: 25, z: 643.5, to: [25, 630], range: 16 }, { x: 28, z: 636.5, to: [42, 641], range: 16 }] },
-  { name: 'camp 3', eyes: [{ x: 95, z: 612.5, to: [90, 628], range: 14 }] },
-  { name: 'blue 1', eyes: [{ x: -8, z: 577, to: [10, 576], range: 14 }] },
-  { name: 'blue 2', eyes: [{ x: 66, z: 630, to: [56, 642], range: 14 }] },
-  { name: 'the ronin at the side trail', eyes: [{ x: 7, z: 593.3, to: [18, 588], range: 14 }] },
-  { name: 'the ronin before shrine 2', eyes: [{ x: 0.5, z: 622, to: [1, 613], range: 14 }] },
-  { name: 'the ronin past the glade', eyes: [{ x: -37.8, z: 633.7, to: [-50, 621], range: 14 }] },
-];
+ *  cliff, one group each, where they stand and look. All twelve of `forestCamps.ts`, whether its switches are on or off. */
+export const WATCHERS: readonly { name: string; eyes: readonly { x: number; z: number; to: readonly [number, number]; range: number }[] }[] = [...new Set(FOREST_CAMP_LIST.map((p) => p.group))].map((group) => {
+  const men = FOREST_CAMP_LIST.filter((p) => p.group === group);
+  return { name: men[0].watch, eyes: men.map(({ x, z, to, class: c }) => ({ x, z, to, range: { blade: 16, heavy: 14, wanderer: 18 }[c] })) };
+});
 /** Per cell, the watchers (one bit each, in their order) who SEE him there (the shared perception's rules: the range, 50° to each
  *  side of where they look, a clear line; within 6 m in the thick growth) or hear him (3 m at a walk, 10 m at a sprint). */
 export function watched(L: Level, G: Grid, pace: 'walk' | 'sprint' | 'sneak'): bigint[] {
