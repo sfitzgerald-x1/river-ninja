@@ -912,6 +912,10 @@ export interface Fort {
    *  shuts the gate (so never raises the wards) while any body is inside a ward box. Level validators must keep them
    *  clear of every spawn and standing spot, and butt-join them at corners rather than overlapping. Absent = none. */
   wards?: Box3[];
+  /** The archers posted at this fort (EnemySpawn.fortId) keep the bow from before the 40 m one, at all times and whoever has
+   *  thrown at them: they shoot up to 30 m and see 34 m when alarmed. For a fort whose posts would otherwise shoot at each
+   *  other's attackers across its court. Absent = the ordinary reach (and still the 30 m while the fort's own boss fights). */
+  shortBows?: true;
 }
 
 /** A CROSSING THAT NEEDS A POWER (the user: "we should find a way to hint at using phaze though so players dont get
@@ -982,7 +986,7 @@ export interface Checkpoint {
    *  drawing applies; it is no plain checkpoint either: coming near it does nothing, and it is never a hazard-return anchor.
    *  Level rules: inside its own boss's arena or past its seal, never in another boss's arena, and listed among the
    *  checkpoints where it comes on the route; a valid place to stand, clear of every door's swing; nobody who can still be
-   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m), and in no ambush's trigger.
+   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m, 44 m for an archer), and in no ambush's trigger.
    *  At most one per fort, never the Shogun's. */
   bossExit?: number;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
@@ -1600,6 +1604,9 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** The lock-on target is farther than a thrown shuriken (E) can hit: the throw still flies at it and drops short.
+   *  The HUD draws the lock's mark differently (dimmer or broken). Absent/false = within reach, or no lock. */
+  lockOutOfReach?: boolean;
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
