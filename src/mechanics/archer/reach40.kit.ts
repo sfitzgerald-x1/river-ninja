@@ -358,7 +358,7 @@ const parts = (a: Run, b: Run): number => {
   for (let i = 0; i < Math.max(a.steps.length, b.steps.length); i++) if (a.steps[i] !== b.steps[i]) return i;
   return -1;
 };
-const whole = (r: Run): string => (r.steps.reduce((h, s) => mix(h, s), 2166136261) >>> 0).toString(16);
+export const whole = (r: Run): string => (r.steps.reduce((h, s) => mix(h, s), 2166136261) >>> 0).toString(16);
 /** The same encounters with the old reach and with the new one (and its turn), printed run by run. THE KING's FORT (group 2) KEEPS ITS SHORT BOWS
  *  (Fort.shortBows; the lead, f827d2bd): there every fight is the same, step for step. (Its first 20 with the 40 m bow missed his bar, at most 2
  *  more deaths and half a heart at the median: 6 to 9, 10 to 17 and 2 to 4 of 20 died. The bar stays for the day the fort learns it.) */

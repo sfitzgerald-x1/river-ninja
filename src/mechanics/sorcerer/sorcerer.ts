@@ -205,7 +205,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private seenTurn = 0;
   private lastKnownAt = -Infinity;
   private prevPlayerPos: Vec3 | null = null;
-  /** where the player has stayed since `since` (seen from above: hopping on the spot is standing), and his last spells begun: SORCERER.ringFor */
+  /** where the player has stayed since `since` (seen from above: hopping on the spot is standing), and his last spells begun: SORCERER.ringFor. Counted only while
+   *  he is alert and sees him: after a death, a return, a time behind cover or in a new fight it begins anew */
   private stay: { at: Vec3; since: number } | null = null;
   private last: Spell[] = [];
   private prevReturns: number | null = null;
@@ -461,6 +462,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!this.dead && !this.retired) {
       this.breakOff(ctx);
       this.prevPlayerPos = null;
+      this.stay = null;
       this.shoutIn = null;
       this.noiseAt = null;
       if (this.aware !== 'unaware') this.becomeUnaware(ctx);
@@ -520,6 +522,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.meter = 0;
     this.stim = null;
     this.stillLeft = this.setBack = 0;
+    this.stay = null;
+    this.last = [];
     this.releaseClaims();
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
@@ -553,6 +557,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     };
     const lost = () => this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && this.act !== 'charge';
     if (!p) {
+      this.stay = null;
       drain();
       if (lost()) this.lose(ctx);
       return;
@@ -562,14 +567,16 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const moved = n !== undefined ? this.prevReturns !== null && n !== this.prevReturns : !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > SORCERER_AI.respawnJump;
     this.prevReturns = n ?? null;
     this.prevPlayerPos = { ...p.pos };
-    if (!this.stay || distXZ(this.stay.at, p.pos) > SORCERER.ringFor.within) this.stay = { at: { ...p.pos }, since: ctx.time };
     if (moved) {
+      this.stay = null;
       this.breakOff(ctx);
       this.fire.cutBolts(ctx);
       if (this.aware === 'alert') this.lose(ctx);
     }
     const awake = this.aware === 'alert' || this.aware === 'searching';
     const s = canSee(ctx, this, p, { range: awake ? NINJA.visionRangeAlert : NINJA.visionRange, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: awake ? 90 : NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight });
+    if (!s.seen || this.aware !== 'alert') this.stay = null;
+    else if (!this.stay || distXZ(this.stay.at, p.pos) > SORCERER.ringFor.within) this.stay = { at: { ...p.pos }, since: ctx.time };
     this.heard = canHear(this.pos, p) && !edgeBetween(ctx, this, p); // (canSee asks it by itself)
     if (s.seen) {
       this.seen = true;
@@ -959,6 +966,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private busySorcerer(ctx: SimContext): boolean {
     return ctx.actors.some((a) => a !== this && a instanceof SorcererActor && !a.retired && a.casting());
   }
+  /** Is anybody else of his group left? (hp, not alive(): a white between two portals is) */
+  private mateLeft(): boolean {
+    for (const m of this.squad!.members.values()) if (m.id !== this.id && ((m as { hp?(): number }).hp?.() ?? (m.alive() ? 1 : 0)) > 0) return true;
+    return false;
+  }
   /** Which spell, if any, he may cast at a player standing at `P` now. */
   private pickSpell(ctx: SimContext, P: Vec3): { spell: Spell; ground: Vec3 | null } | null {
     const ground = terrainUnder(ctx.physics, P);
@@ -966,7 +978,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const ring = ground && !(w && w.depth > 0.05) ? ground : null;
     const R = SORCERER.ringFor;
     // (in a heart battle only when nobody else of his is left: a ring is over sooner than bolts in the air, and he would have more than his share of the turns)
-    const shares = !!this.squad?.turn && [...this.squad.members.values()].some((m) => m !== (this as unknown) && m.alive());
+    const shares = !!this.squad?.turn && this.mateLeft();
     const stands = R.on && !shares && ring !== null && this.stay !== null && ctx.time - this.stay.since >= R.still && !(this.last.length >= R.running && this.last.every((q) => q === 'ring'));
     if (wholeOnScreen(ctx, this.pos) && !stands) return { spell: 'fan', ground: null };
     return ring ? { spell: 'ring', ground: ring } : null;

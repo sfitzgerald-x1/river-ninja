@@ -29,7 +29,7 @@ const main=/void main\s*\(\s*\)\s*\{/;
 // centre. Include the entire chain (2.53 m, 3.37 for phantom) and .106 m
 // half-width even when the last gust sends the scarf sideways. The masters'
 // scaled mantle and the valley shogun's scarf are longer still.
-function guardRadius(a:CharacterView) {
+export function guardRadius(a:CharacterView) {
   if(a.kind==='shogun') {
     if(!a.boss || a.boss==='shogun') return 4.5;
     return 3.6; // King, Empress and Ronin: widest overhead silhouette 3.11 m

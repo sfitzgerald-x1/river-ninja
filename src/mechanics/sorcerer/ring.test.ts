@@ -1,6 +1,6 @@
 // THE RING IN A DUEL (the user: "the sorceror needs a second attack"). A player who stands still gets the closing ring round his feet, also with the
 // sorcerer whole on his screen; one who moves gets the bolts; and never more than two rings running.
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Action, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -84,4 +84,34 @@ it('on planks, where no ring can burn, he throws the bolts at one who stands as 
   const r = duel(10, 25, () => ({}), planks, 0.4);
   expect(r.rings).toHaveLength(0);
   expect(r.spells.filter((q) => q === 'fan').length).toBeGreaterThan(3);
+});
+
+// (the review: he remembered where a player had stood before he died, and met him with a ring 0.43 s after he was back)
+describe('standing begins anew', () => {
+  const stands = (w: Arena) => scriptedInput([], [], [], Math.atan2(w.sorcerers[0].pos.x - w.player.pos.x, w.sorcerers[0].pos.z - w.player.pos.z));
+  const shut = solid(box3(-6, 0, 4, 6, 9, 4.4));
+  for (const [name, happens, secs] of [
+    ['after a death on the same spot', (w: Arena) => (w.sim.events.emit('playerDied', { pos: { ...w.player.pos } }), w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } } as never), w.alertAll()), 0],
+    ['after a hazard has put him back on the same spot', (w: Arena) => void (w.player as unknown as { hazardReturns: number }).hazardReturns++, 0],
+    ['after half a second behind something solid', (w: Arena) => w.sim.physics.setDynamicSolids([shut]), 0.5],
+  ] as [string, (w: Arena) => void, number][])
+    it(`${name}: no ring begins sooner than ${SORCERER.ringFor.still} s after it`, () => {
+      let [soonest, rings] = [Infinity, 0];
+      for (let k = 0; k < 20; k++) {
+        const w = arena([spawn(301, at(0, 0, 0), 0)], at(0, 0, 10), { level: flat(), yaw: Math.PI, maxHp: 500 });
+        w.step();
+        w.alertAll();
+        for (let t = 0; t < 4 + k * 0.21; t += FIXED_DT) w.step(stands(w));
+        happens(w);
+        for (let t = 0; t < secs; t += FIXED_DT) w.step(stands(w));
+        if (secs) w.sim.physics.setDynamicSolids([]);
+        const from = w.sim.time;
+        for (let t = 0; t < 12; t += FIXED_DT) w.step(stands(w));
+        const first = w.events('groundTell', (e) => e.kind === 'fireRing').find((e) => e.time > from + 1e-9);
+        if (first) (soonest = Math.min(soonest, first.time - from)), rings++;
+      }
+      console.log(`[ring] ${name}: 20 moments, a ring followed in ${rings}, the soonest ${soonest.toFixed(2)} s after it`);
+      expect(rings).toBeGreaterThan(10);
+      expect(soonest).toBeGreaterThanOrEqual(SORCERER.ringFor.still - 1e-6);
+    });
 });

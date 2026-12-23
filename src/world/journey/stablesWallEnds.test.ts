@@ -1,9 +1,10 @@
 // NOBODY GETS ROUND THE FORTRESS WALL (the captain, 2026-12-23: the wall ends at a hill on either side, and whoever stood up there came down behind it, past all
 // four gatekeepers). The reach closure on the finished level, with every ability, gate 20 shut:
-//  - from the road, the yard, the Stables shrine, the lookout and the maze, AND set down on the heights at the valley's west edge (from the yard the closure gets
-//    up there: seeds 1 and 2), it reaches no place behind the wall and none on the hills beside its two ends;
+//  - from the road, the yard, the Stables shrine, the lookout and the maze, from every shrine and exit back to the Hollow Ronin's fort, AND set down on the heights
+//    at the valley's west edge (he gets up there from the yard), it reaches no place behind the wall and none on the hills beside its two ends. The high ground of
+//    the west runs on to the south past the Ronin's fort and is one with the hill at the wall's end: whoever got up onto it there would come round the wall;
 //  - THE CONTROL: with the gate open it does get behind the wall.
-// Not in the closure: a bounce off an enemy (the arena audit's and the movement audit's own searches).
+// Not in the closure: a bounce off an enemy, and whoever starts south of z 330 (the arena audit's and the movement audit's own searches).
 import { describe, expect, it } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
@@ -21,11 +22,16 @@ describe('the fortress wall has no way round it', () => {
     const wall = L.solids.filter((s) => s.tag === 'curtain' || s.tag === 'g0-gatehouse' || s.tag === 'water-gate').map((s) => s.box);
     const x0 = Math.min(...wall.map((b) => b.min.x)), x1 = Math.max(...wall.map((b) => b.max.x)), z0 = Math.min(...wall.map((b) => b.min.z)), z1 = Math.max(...wall.map((b) => b.max.z));
     const top = Math.max(...wall.map((b) => b.max.y));
-    const dom = { x0: -125, z0: 560, x1: 150, z1: 800 };
-    const starts = STARTS.map(([x, z]) => ({ x, z, y: hf.height(x, z) }));
-    expect(CLOSURE_OPTS.phase).toBe('auto'); // (with Phase: he has it from the Hollow Ronin's bell on)
+    const dom = { x0: -140, z0: 330, x1: 150, z1: 800 };
+    const back = L.checkpoints.filter((c) => c.pos.z > 335 && c.pos.z < 700).map((c) => ({ ...c.pos }));
+    expect(back.length).toBeGreaterThan(4);
+    const starts = [...STARTS.map(([x, z]) => ({ x, z, y: hf.height(x, z) })), ...back];
     const look = (doors: typeof gate.bar) => {
-      const cl = reachClosure(L, dom, starts, [...doors]);
+      // (with Phase everywhere: he may go back south with it)
+      const was = CLOSURE_OPTS.phase;
+      CLOSURE_OPTS.phase = 'always';
+      let cl: ReturnType<typeof reachClosure>;
+      try { cl = reachClosure(L, dom, starts, [...doors]); } finally { CLOSURE_OPTS.phase = was; }
       const got = cl.nodes.map((n, i) => ({ ...n, i })).filter((n) => cl.reached[n.i]);
       /** the hills beside the wall's ends: as high as its top or nearly, up to 50 m before it */
       const hill = (n: { x: number; y: number; z: number }) => (n.x < x0 + 3 || n.x > x1 - 3) && n.z > z0 - 50 && n.z <= z1 && n.y > top - 5;

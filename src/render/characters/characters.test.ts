@@ -729,6 +729,48 @@ describe('Archer star evasion', () => {
     rig.dispose();
   });
 
+  it.each([-1, 1])('carries a running plant through the lateral bound %i', (side) => {
+    // Both supports, touchdown and flight, including the worst phases in a 49-start sweep.
+    for (const ticks of [20, 22, 25, 27, 48, 53, 55, 63]) {
+      const rig = new Rig(library, 'ninja', 'archer');
+      const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert', anim: 'run' };
+      const feet = [rig.parts.footL, rig.parts.footR];
+      const last = [new T.Vector3(), new T.Vector3()];
+      const point = new T.Vector3();
+      let worst = 0, contacts = 0, peak = 0;
+      for (let i = -ticks; i <= 30; i++) {
+        v.animTime = (ticks + i) * FIXED_DT;
+        v.vel.z = i <= 0 ? 6.5 : 0;
+        v.pos.z = Math.min(i, 0) * 6.5 * FIXED_DT;
+        if (i >= 0) {
+          const x = side * 1.05 * (1 - Math.cos(Math.PI * i / 30));
+          v.vel.x = (x - v.pos.x) / FIXED_DT;
+          v.pos.x = x;
+          v.anim = i === 0 || Math.abs(v.vel.x) > 4 ? 'run' : 'walk';
+          v.starEvade = { n: 1, t: i / 30, kind: 'step', fromYaw: 0 };
+        }
+        rig.pose(v, FIXED_DT);
+        if (i < -1) continue;
+        for (const [j, foot] of feet.entries()) {
+          point.setFromMatrixPosition(foot.matrixWorld).add(v.pos);
+          if (i >= 0) {
+            const travel = Math.hypot(last[j].x - point.x, last[j].z - point.z);
+            peak = Math.max(peak, travel);
+            if (Math.max(last[j].y, point.y) < 0.05) {
+              contacts++;
+              worst = Math.max(worst, travel);
+            }
+          }
+          last[j].copy(point);
+        }
+      }
+      expect(contacts).toBeGreaterThanOrEqual(15);
+      expect(worst, `run ${ticks}`).toBeLessThan(0.0005);
+      expect(peak, `swing ${ticks}`).toBeLessThan(0.32);
+      rig.dispose();
+    }
+  });
+
   it.each([-1, 1])('plants through a side step %i even when a star restarts the cue', (side) => {
     const rig = new Rig(library, 'ninja', 'archer');
     const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert' };
