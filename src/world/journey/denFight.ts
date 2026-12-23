@@ -24,6 +24,11 @@
 // tower leads past). The lead's row: (1) three shurikens and all of Ink Fire thrown at each of the three from there: nobody loses health, each throw
 // is visibly turned; (2) written down: whether a throw from outside wakes the waiting ronin; none of the three leaves the ground or stands helpless
 // at its edge under the fence; (3) nothing of theirs reaches him up there unwarned, the sorcerer's cast above all. The drop-in starts there too.
+// BY THE RIVER AND THE EDGE (the lead): each of the three knocked in at (46, 255) is out and fighting again within 3 s, 20 of 20; the player knocked in
+// is never stuck between river and battle; in 20 fights: how often the berserker is knocked over an edge, back within 3 s each time, the player's hit
+// turned for that in at most 1; no rush of his is begun that would end outside the ground.
+// THE BEGINNING (the lead): one member struck or assassinated before the start: the others are awake within half a second, and the first warning comes
+// in the player's view; nothing of the berserker's before the player is on the ground and has had him in the picture for half a second.
 import type { Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
 import { box3, yawOf, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -65,6 +70,10 @@ export const DEN_FIGHT = {
   gap: 0.4,
   /** at most two on foot within 6 m of him by their own steps: the third leaves him room to dodge */
   pressing: { max: 2, within: 6 },
+  /** how it begins (the lead: like the first well, which the user played and liked): nothing of theirs for 1.5 s, then for the first 5 s only one
+   *  near him, and only one in his view begins anything. No `first`: whoever he sees; the ronin stands by. For a battle begun by a blow at least
+   *  0.5 s must always pass before the first warning; this is more */
+  opening: { quiet: 1.5, alone: 5 },
   /** how many of the others must fall before the ronin joins: the first */
   fallen: 1,
   /** the clearing: the great tree's middle and the glade's radius (15). The battle's ground is this circle, but for its strip along the river */
@@ -130,6 +139,7 @@ export const denFightAfterStretch: PostStretchJob = (level: Level, _parts, stret
     groupId: F.group,
     gap: F.gap,
     pressing: { ...F.pressing },
+    opening: { ...F.opening },
     ground: denGround(well.y),
     standBy: [{ id: F.ronin.id, fallen: F.fallen }],
     well,

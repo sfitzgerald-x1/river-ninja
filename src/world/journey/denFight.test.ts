@@ -120,8 +120,8 @@ for (const seed of [1, 2, 3])
     // (c)
     it('c. the entry: the group, who stands by, the well, and no other rule', () => {
       const { ground: boxes, well, ...rest } = on.battles![0];
-      expect(rest).toEqual({ groupId: 271, gap: 0.4, pressing: { max: 2, within: 6 }, standBy: [{ id: 2254, fallen: 1 }] });
-      expect(Object.keys(rest).sort()).toEqual(['gap', 'groupId', 'pressing', 'standBy']);
+      expect(rest).toEqual({ groupId: 271, gap: 0.4, pressing: { max: 2, within: 6 }, opening: { quiet: 1.5, alone: 5 }, standBy: [{ id: 2254, fallen: 1 }] });
+      expect(Object.keys(rest).sort()).toEqual(['gap', 'groupId', 'opening', 'pressing', 'standBy']);
       expect(well).toEqual({ x: 66.5, y: Math.round(h(...WELL) * 1000) / 1000, z: 248 });
       expect(boxes).toEqual(denGround(well!.y));
     });
