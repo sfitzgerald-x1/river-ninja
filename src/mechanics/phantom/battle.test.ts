@@ -309,6 +309,28 @@ describe('c. called off, and started over', () => {
     expect(f.turn().current()).toBeNull();
     clean(f);
   });
+  it('callOff in mid-leap beside another member, 20 runs: the turn stays held and no other warning opens before it has landed', () => {
+    for (let k = 0; k < 20; k++) {
+      const wid = 9001 + k, rid = 7801 + k;
+      const f = build([white(wid, 0, 18), blade(rid, (k % 2 ? 1 : -1) * 1.8, 12.5)], at(0, 0, 12), battle({ ground: [GROUND], opening: { quiet: 0.1, first: wid, alone: 0 } })), a = f.a[0];
+      f.wake();
+      expect(until(f, 'leap'), `run ${k}: leap`).toBe(true);
+      // advance 1..10 steps into the leap so callOff hits different moments in mid-air
+      for (let j = 0; j < 1 + (k % 10); j++) if (a.debug().seq === 'leap') f.step();
+      expect(a.debug().seq, `run ${k}: still in leap`).toBe('leap');
+      const before = f.tells(rid).length;
+      a.callOff(f.w.ctx());
+      expect(f.turn().current(), `run ${k}: turn stays held`).toBe(wid);
+      while (a.debug().seq === 'leap') {
+        expect(f.turn().current(), `run ${k}: held through leap`).toBe(wid);
+        expect(f.tells(rid).length, `run ${k}: no other warning before landing`).toBe(before);
+        f.step();
+      }
+      expect(f.tells(rid).length, `run ${k}: none on landing step either`).toBe(before);
+      expect(f.turn().current(), `run ${k}: free after landing`).toBeNull();
+      clean(f, `run ${k}`);
+    }
+  });
   it('callOff of one who waits unseen brings nobody up', () => {
     const f = build([white(9001, 0, 20, true)], at(0, 0, -1), battle()), a = f.a[0];
     expect(absent(a)).toBe(true);
