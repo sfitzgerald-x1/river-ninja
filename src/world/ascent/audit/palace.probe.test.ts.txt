@@ -1,0 +1,36 @@
+// THE PALACE, gate by gate, seed 1, on the mended search exactly as pushed: which courts he comes to while the rest is shut.
+import { it } from 'vitest';
+import { writeFileSync } from 'node:fs';
+import type { Box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { CLOSURE_OPTS, gapEdge, reachClosure, type CNode } from './closure';
+import { buildJourney } from './journey';
+import { fortGraph } from '../journey/palace/graph';
+const r2 = (v: number) => Math.round(v * 100) / 100;
+it('the palace, gate by gate', { timeout: 9_000_000 }, () => {
+  const L = buildJourney(Number(process.env.SEED)), g = fortGraph(L), gates = L.barredGates ?? [], B = L.bounds, dom = { x0: B.min.x, z0: Math.max(B.min.z, 700), x1: B.max.x, z1: Math.min(B.max.z, 1010) }, ph = new PhysicsWorld(L), out: unknown[] = [];
+  const wallOf = (b: Box3): Box3 => { const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2, over = L.solids.find((v) => cx > v.box.min.x && cx < v.box.max.x && cz > v.box.min.z && cz < v.box.max.z && Math.abs(v.box.min.y - b.max.y) < 0.3)?.box; if (!over) return b; const alongX = b.max.x - b.min.x < b.max.z - b.min.z;
+    return { min: { x: alongX ? over.min.x : b.min.x, y: b.min.y, z: alongX ? b.min.z : over.min.z }, max: { x: alongX ? over.max.x : b.max.x, y: over.max.y, z: alongX ? b.max.z : over.max.z } }; };
+  const inBox = (b: Box3, q: CNode) => q.x > b.min.x && q.x < b.max.x && q.z > b.min.z && q.z < b.max.z && q.y + 0.05 > b.min.y && q.y + 0.05 < b.max.y;
+  const top = (q: CNode) => q.y > 79.5 && !!q.solid && !/rock|door/.test(q.solid.tag ?? '');
+  const spaceOf = (q: CNode) => [...g.spaces.filter((v) => (v.parts ?? [v.box]).some((b) => inBox(b as Box3, q))).map((v) => v.id as string), ...(top(q) ? ["a barrier's top"] : [])];
+  const box = ['K0', 'K1', 'K2', 'EW'], drill = [...box, 'KD', 'W1', 'W2'], lane = [...drill, 'K3', 'W3'], garden = [...lane, 'K5', 'W4', 'TERRACE', 'S3', 'K6', 'K9', 'K8', 'K7'], hall = [...garden, 'HALL', 'W5'], all = [...hall, 'NW'];
+  const stagesOf: [string, number[], string[]][] = [['every gate shut', [], box], ['G-SANMON open', [1], drill], ['and G-D', [1, 2], lane], ['and G3', [1, 2, 3], garden], ['and G5, the drawbridge', [1, 2, 3, 4], hall], ['and G-H, the barricade', [1, 2, 3, 4, 5], hall], ['and G6: only his doors shut', [1, 2, 3, 4, 5, 6], all]];
+  const at = (x: number, z: number) => ({ x, z, y: ph.groundHeight(x, z).y });
+  const pick = (process.env.STAGES ?? '0,1,2,3,4,5,6').split(',').map(Number);
+  // (THE CONTROL: with every gate open he comes to every court: else a "holds" says nothing)
+  for (const k of [...pick, ...(process.env.NOCONTROL ? [] : [-1])]) for (const tops of (k < 0 ? ['touch'] : ['touch']) as ('touch' | 'stand')[]) {
+    const [name, open, want] = k < 0 ? ['CONTROL: every gate open', gates.map((q) => q.id), all] as [string, number[], string[]] : stagesOf[k], t0 = performance.now();
+    const shut = k < 0 ? [] : gates.filter((q) => !open.some((i) => gates.find((m) => m.id === i)!.groups.join() === q.groups.join())), bars = shut.flatMap((q) => q.bar.map(wallOf));
+    Object.assign(CLOSURE_OPTS, { phase: 'always', enemies: true, slideTops: tops, crouch: true });
+    const G = globalThis as { ORIGIN?: Map<number, string>; NOGIFT?: boolean }, ORIGIN = (G.ORIGIN = new Map<number, string>()); G.NOGIFT = !!process.env.NOGIFT;
+    const cl = reachClosure(L, dom, [at(28.5, 755.5), ...(k >= 3 ? [at(56.5, 947.5)] : [])], bars, { exact: true }), cap = (cl as { cap?: ArrayLike<number> }).cap;
+    const depth = (i: number) => { let n = 0; for (let q = i; q >= 0 && n < 900; q = cl.parent[q]) n++; return n; }, first = new Map<string, number>(), count = new Map<string, number>();
+    cl.nodes.forEach((q, i) => { if (!cl.reached[i] || cap?.[i]) return; for (const v of spaceOf(q)) { count.set(v, (count.get(v) ?? 0) + 1); if (!first.has(v) || depth(i) < depth(first.get(v)!)) first.set(v, i); } });
+    const extra = [...first.keys()].filter((v) => !want.includes(v)).map((v) => { const way: unknown[] = []; for (let i = first.get(v)!, c = 0; i >= 0 && c < 900; i = cl.parent[i], c++) { const n = cl.nodes[i], p = cl.parent[i]; way.unshift([[r2(n.x), r2(n.y), r2(n.z)], (n.solid ? `${n.solid.tag ?? 'solid'} ${n.solid.id}` : 'ground') + (cap?.[i] ? ' (only touched)' : '') + (ORIGIN.has(i) ? ` <= the flight began at ${ORIGIN.get(i)}` : ''), cl.wall[i] > 0 ? 'wall run' : 'hop', p >= 0 ? r2(gapEdge(cl.nodes[p], n)) : 0, p >= 0 ? r2(n.y - cl.nodes[p].y) : 0, spaceOf(n).join('+')]); } return { space: v, places: count.get(v), way }; });
+    // (World Construction, ff5d74f8: what he reaches beside the audience hall, x -40 to 8, z 868 to 912, by height)
+    const aroundHall = cl.nodes.filter((n, i) => cl.reached[i] && !cap?.[i] && n.x > -45 && n.x < 12 && n.z > 864 && n.z < 936 && n.y > 74).map((n) => [r2(n.x), r2(n.y), r2(n.z), n.solid ? `${n.solid.tag ?? 'solid'} ${n.solid.id}` : 'ground']).sort((a, b) => (b[1] as number) - (a[1] as number));
+    out.push({ hall: { n: aroundHall.length, top: aroundHall.slice(0, 6) }, dom, edge: cl.nodes.filter((n, i) => cl.reached[i] && (n.z < dom.z0 + 2 || n.z > dom.z1 - 2)).length, stage: name, tops, shut: shut.map((q) => q.id), reached: cl.reached.reduce((a, v) => a + v, 0), missing: want.filter((v) => !first.has(v)), extra, seconds: r2((performance.now() - t0) / 1000) });
+    writeFileSync(process.env.OUT!, JSON.stringify({ seed: process.env.SEED, out }));
+  }
+});

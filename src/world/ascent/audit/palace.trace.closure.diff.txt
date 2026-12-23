@@ -1,0 +1,25 @@
+343c343
+<   interface Label { d: number; y0: number; run: number; ph: boolean; foe: number; flown: boolean; bent: boolean }
+---
+>   interface Label { o?: string; d: number; y0: number; run: number; ph: boolean; foe: number; flown: boolean; bent: boolean }
+957c957
+<       best = { d: Math.min(q.d, L.d), y0: Math.max(q.y0, L.y0), run: Math.max(q.run, L.run), ph: q.ph || L.ph, foe: Math.max(q.foe, L.foe), flown: false, bent: false };
+---
+>       best = { o: `${L.o} [merged with ${q.o}]`.slice(0, 400), d: Math.min(q.d, L.d), y0: Math.max(q.y0, L.y0), run: Math.max(q.run, L.run), ph: q.ph || L.ph, foe: Math.max(q.foe, L.foe), flown: false, bent: false };
+966a967
+>     { const O = (globalThis as { ORIGIN?: Map<number, string> }).ORIGIN; if (O && cap[ui] && !cap[vi]) { const f = run ? undefined : (spent[ui] ?? []).find((q) => fitsOne(q, ui, vi)); O.set(vi, run ? `a wall run started off a touched top` : f ? `${f.o}; flown ${f.d} m before this top, height counted from ${f.y0}` : 'round a wall'); } } // PROBE ONLY
+990,991c991,992
+<     const afresh = (vi: number): Label => ({ d: 0, y0: halfUp(nodes[vi].y), run: runOf(ui), ph: nodes[ui].z > pz || nodes[vi].z > pz, foe: nearEnemy[ui], flown: false, bent: false });
+<     const known = (vi: number): boolean => (cap[vi] ? !news(vi, afresh(vi)) : !!reached[vi]);
+---
+>     const afresh = (vi: number): Label => ({ o: `GIFT: wall run from ${spotOf(ui)}${cap[ui] ? ' (itself only touched)' : ''} onto ${spotOf(vi)}`, d: 0, y0: halfUp(nodes[vi].y), run: runOf(ui), ph: nodes[ui].z > pz || nodes[vi].z > pz, foe: nearEnemy[ui], flown: false, bent: false });
+>     const known = (vi: number): boolean => (cap[vi] ? ((globalThis as { NOGIFT?: boolean }).NOGIFT || !news(vi, afresh(vi))) : !!reached[vi]); // PROBE ONLY: NOGIFT
+1069c1070,1071
+<   const takeOff = (i: number): Label => ({ d: 0, y0: nodes[i].y, run: runOf(i), ph: nodes[i].z > pz, foe: nearEnemy[i], flown: false, bent: false });
+---
+>   const spotOf = (i: number): string => `(${nodes[i].x.toFixed(1)}, ${nodes[i].y.toFixed(1)}, ${nodes[i].z.toFixed(1)}) ${nodes[i].solid ? `${nodes[i].solid!.tag} ${nodes[i].solid!.id}` : 'ground'}`; // PROBE ONLY
+>   const takeOff = (i: number): Label => ({ o: `a stand at ${spotOf(i)}`, d: 0, y0: nodes[i].y, run: runOf(i), ph: nodes[i].z > pz, foe: nearEnemy[i], flown: false, bent: false });
+1079c1081
+<     return { d: halfDown(L.d + (climb ? 0 : he)), y0: halfUp(climb ? Math.max(L.y0, v.y) : L.y0), run: L.run, ph: L.ph || u.z > pz, foe: Math.max(L.foe, nearEnemy[ui]), flown: false, bent: false };
+---
+>     return { o: L.o, d: halfDown(L.d + (climb ? 0 : he)), y0: halfUp(climb ? Math.max(L.y0, v.y) : L.y0), run: L.run, ph: L.ph || u.z > pz, foe: Math.max(L.foe, nearEnemy[ui]), flown: false, bent: false };

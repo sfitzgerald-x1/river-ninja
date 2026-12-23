@@ -1,0 +1,51 @@
+// THE LEAD's LIST (353698a7): every thin wall or coping 4 to 6.7 m over ground he can stand on that parts two grounds. Read off the built level, no jump search.
+import { it } from 'vitest';
+import { writeFileSync } from 'node:fs';
+import type { Level, Solid } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { box3, type Box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { buildJourney } from './journey';
+const G = 0.5, STEP = 0.45, r2 = (v: number) => Math.round(v * 100) / 100;
+it('the 89.2 m tops round the storehouse alleys', { timeout: 3_000_000 }, () => {
+  const L = buildJourney(Number(process.env.SEED)), shutBoxes: [string, Box3][] = [];
+  for (const f of L.forts) { for (const b of f.seal ?? []) shutBoxes.push([`seal of fort ${f.id}`, b]); if (f.gate) shutBoxes.push([`door of fort ${f.id}`, f.gate]); }
+  for (const g of L.barredGates ?? []) for (const b of g.bar) shutBoxes.push([`barred gate ${g.id}`, b]);
+  const ph = new PhysicsWorld({ ...L, solids: [...L.solids, ...shutBoxes.map(([tag, box], i): Solid => ({ id: 970_000 + i, box, material: 'wood', tag, slideTop: true }))] } as Level);
+  const body = (x: number, y: number, z: number, h = 1.7) => box3(x - 0.34, y + STEP, z - 0.34, x + 0.34, y + h, z + 0.34);
+  const stands = (x: number, z: number, g: { y: number; solid: Solid | null }) => Number.isFinite(g.y) && !(g.solid as { slideTop?: boolean } | null)?.slideTop && (g.solid || ph.terrain.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) && (ph.isFree(body(x, g.y, z)) || ph.isFree(body(x, g.y, z, 1.05)));
+  // ---- the grounds, by foot: steps of at most 0.45 m either way, his body free between; every seal, door and bar shut
+  const B = L.bounds, nx = Math.ceil((B.max.x - B.min.x) / G), nz = Math.ceil((B.max.z - B.min.z) / G), at: Int32Array = new Int32Array(nx * nz + 1);
+  const Y: number[] = [], X: number[] = [], Z: number[] = [];
+  const drowned = (L.zones ?? []).filter((q) => q.kind === 'deepWater' || q.kind === 'killVolume'), dead = (x: number, y: number, z: number) => drowned.some((q) => x > q.box.min.x && x < q.box.max.x && z > q.box.min.z && z < q.box.max.z && y + 1 > q.box.min.y && y < q.box.max.y);
+  /** on foot from one place to the next in steps of 0.1 m, each at most 0.45 m up or down (a stair with short treads) */
+  const walks = (i: number, j: number): boolean => { let y = Y[i]; for (let q = 1; q <= 5; q++) { const x = X[i] + ((X[j] - X[i]) * q) / 5, z = Z[i] + ((Z[j] - Z[i]) * q) / 5, g = ph.groundHeight(x, z, y + STEP); if (Math.abs(g.y - y) > STEP || (g.solid as { slideTop?: boolean } | null)?.slideTop || !(ph.isFree(body(x, g.y, z)) || ph.isFree(body(x, g.y, z, 1.05)))) return false; y = g.y; } return Math.abs(y - Y[j]) < 0.05; };
+  for (let k = 0; k < nx * nz; k++) { at[k] = Y.length; const x = B.min.x + ((k % nx) + 0.5) * G, z = B.min.z + (Math.floor(k / nx) + 0.5) * G; if (x < B.min.x + 0.35 || x > B.max.x - 0.35 || z < B.min.z + 0.35 || z > B.max.z - 0.35) continue; let from = 1e4;
+    for (let q = 0; q < 20; q++) { const g = ph.groundHeight(x, z, from); if (!Number.isFinite(g.y)) break; if (stands(x, z, g) && !dead(x, g.y, z)) { Y.push(g.y); X.push(x); Z.push(z); } if (!g.solid) break; from = Math.min(g.y, g.solid.box.min.y) - 0.01; } }
+  at[nx * nz] = Y.length;
+  const up = Int32Array.from(Y, (_, i) => i), root = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+  for (let k = 0; k < nx * nz; k++) for (const o of [1, nx]) { const m = k + o; if (m >= nx * nz || (o === 1 && m % nx === 0)) continue;
+    for (let i = at[k]; i < at[k + 1]; i++) for (let j = at[m]; j < at[m + 1]; j++) { if (Math.abs(Y[i] - Y[j]) > STEP) { if (Math.abs(Y[i] - Y[j]) < 1.2 && root(i) !== root(j) && (walks(i, j) || walks(j, i))) up[root(i)] = root(j); continue; } const y = Math.max(Y[i], Y[j]);
+      if (ph.isFree(body((X[i] + X[j]) / 2, y, (Z[i] + Z[j]) / 2)) || ph.isFree(body((X[i] + X[j]) / 2, y, (Z[i] + Z[j]) / 2, 1.05))) { const a = root(i), b = root(j); if (a !== b) up[a] = b; } } }
+  const size = new Map<number, number>(); for (let i = 0; i < Y.length; i++) { const q = root(i); size.set(q, (size.get(q) ?? 0) + 1); }
+  const groundAt = (x: number, y: number, z: number): number => { let best = -1, d = 1.3; const c = Math.floor((x - B.min.x) / G), r = Math.floor((z - B.min.z) / G);
+    for (let rr = r - 2; rr <= r + 2; rr++) for (let cc = c - 2; cc <= c + 2; cc++) if (rr >= 0 && cc >= 0 && rr < nz && cc < nx) for (let i = at[rr * nx + cc]; i < at[rr * nx + cc + 1]; i++) { const e = Math.hypot(X[i] - x, Z[i] - z, (Y[i] - y) * 2); if (e < d) { d = e; best = root(i); } } return best; };
+  // ---- what a ground is: whose court, which gate's court, which stretch of the main road
+  const inXZ = (b: Box3, x: number, z: number) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z, facts = new Map<number, Record<string, number>>();
+  const say = (g: number, w: string) => { const m = facts.get(g) ?? {}; m[w] = (m[w] ?? 0) + 1; facts.set(g, m); };
+  for (let i = 0; i < Y.length; i++) { const g = root(i); for (const f of L.forts) if (inXZ(f.courtyard, X[i], Z[i]) && Y[i] > f.courtyard.min.y - 1.5 && Y[i] < f.courtyard.min.y + 3) say(g, `court of fort ${f.id}`); for (const q of L.barredGates ?? []) if (inXZ(q.court, X[i], Z[i]) && Y[i] > q.court.min.y - 0.2 && Y[i] < q.court.max.y) say(g, `court of barred gate ${q.id}`); }
+  for (const p of (L.paths ?? []).filter((q) => q.main)) for (const v of p.points) { const g = groundAt(v.x, v.y, v.z); if (g >= 0) say(g, `road ${p.id}`); }
+  { const s = L.spawns.player, g = groundAt(s.x, s.y, s.z); if (g >= 0) say(g, 'START'); }
+  // THE LEAD (fcf609c4): round every top at 88.8 to 89.6 m of the palace's west: each ground with a standing place within 14 m of it in plan, its highest place there, and how far under the top it lies
+  const tops = L.solids.filter((q) => q.box.max.y > 79.5 && q.box.max.y < 89.6 && !/trunk|rock|pagoda/.test(q.tag ?? '') && q.box.max.z > 786 && q.box.min.z < 940 && q.box.min.x < -28), rows: Record<string, unknown>[] = [];
+  const m2 = (g: number) => (size.get(g) ?? 0) * G * G, inK6 = (x: number, z: number) => x > -62.5 && z > 833;
+  for (const s of tops) { const b = s.box, best = new Map<number, { i: number; d: number }>(); let water: Record<string, unknown> | null = null;
+    for (let i = 0; i < Y.length; i++) { const d = Math.hypot(Math.max(b.min.x - X[i], X[i] - b.max.x, 0), Math.max(b.min.z - Z[i], Z[i] - b.max.z, 0)); if (d > 14) continue; const g = root(i), was = best.get(g); if (!was || Y[i] > Y[was.i] + 1e-6 || (Math.abs(Y[i] - Y[was.i]) < 1e-6 && d < was.d)) best.set(g, { i, d }); }
+    for (const q of L.zones ?? []) if (/water|kill/i.test(q.kind)) { const w = q.box, d = Math.hypot(Math.max(b.min.x - w.max.x, w.min.x - b.max.x, 0), Math.max(b.min.z - w.max.z, w.min.z - b.max.z, 0)); if (d <= 14 && w.max.y > 40 && w.max.y < 95) water = { ...(water ?? {}), [`${q.kind} ${r2(w.min.x)}..${r2(w.max.x)} z ${r2(w.min.z)}..${r2(w.max.z)}`]: [r2(w.max.y), r2(d)] }; }
+    rows.push({ id: s.id, tag: s.tag, box: [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(r2), sheds: !!(s as { slideTop?: boolean }).slideTop, climb: !!s.climbable, water,
+      near: [...best].map(([g, { i, d }]) => { const sol = ph.groundHeight(X[i], Z[i], Y[i] + 0.05).solid; return { g, m2: r2(m2(g)), facts: Object.keys(facts.get(g) ?? {}), at: [X[i], Y[i], Z[i]].map(r2), under: r2(b.max.y - Y[i]), d: r2(d), on: sol ? `${sol.tag ?? 'solid'} ${sol.id}` : 'ground', onTop: Y[i] > 79.5, outside: !inK6(X[i], Z[i]) }; }).sort((p, q) => p.under - q.under) }); }
+  // the west side by itself: everything he can stand on at x -110 to -58, z 850 to 950, by ground: how big, how high, what it is joined to on foot
+  const west = new Map<number, { n: number; lo: number; hi: number; at: number }>(); for (let i = 0; i < Y.length; i++) if (X[i] > -110 && X[i] < -58 && Z[i] > 850 && Z[i] < 950) { const g = root(i), w = west.get(g) ?? { n: 0, lo: 1e9, hi: -1e9, at: i }; w.n++; if (Y[i] < w.lo) w.lo = Y[i]; if (Y[i] > w.hi) { w.hi = Y[i]; w.at = i; } west.set(g, w); }
+  const x0 = (g: number) => { let a = 1e9, b = -1e9, c = 1e9, e = -1e9; for (let i = 0; i < Y.length; i++) if (root(i) === g) { a = Math.min(a, X[i]); b = Math.max(b, X[i]); c = Math.min(c, Z[i]); e = Math.max(e, Z[i]); } return [a, b, c, e].map(r2); };
+  writeFileSync(process.env.OUT!, JSON.stringify({ seed: process.env.SEED, tops: rows, west: [...west].sort((p, q) => q[1].n - p[1].n).slice(0, 14).map(([g, w]) => ({ g, m2here: w.n * G * G, m2: r2(m2(g)), lo: r2(w.lo), hi: r2(w.hi), highestAt: [X[w.at], Y[w.at], Z[w.at]].map(r2), facts: Object.keys(facts.get(g) ?? {}), span: x0(g) })) }));
+});

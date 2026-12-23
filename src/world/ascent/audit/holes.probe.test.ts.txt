@@ -1,0 +1,560 @@
+// HOLES IN THE WALLS THAT SHUT A BOSS OR A COURT, looked for in the built level without any jump: a body as wide as the player is pushed through
+// the free air on a fine grid, against the physics' own shapes (round posts round), from one side of a shut wall to the other.
+// A MISSED HOLE IS THE BAD ERROR; a false one costs a look. Run: SEED=1 OUT=/tmp/holes-s1.json npx vitest run <this file> (skipped without both).
+//
+// THE WALL's TOP, AND THE WAY OVER IT. Every plan cell has a TOP: the highest solid or ground under the body's width there. From the start side and
+// the goal side the plan is filled by rising top (a watershed); where the two meet is the CREST LINE: every way over the wall under the open sky
+// crosses it, and the tops along it are the wall's own, spot by spot (a tree beside the wall does not count: the line goes round it).
+//  - The body may not cross the crest line UNDER THE OPEN SKY where the top there is LOW (2 m) or more over the start's floor: that is a way OVER, the
+//    jump search's business. So a spot where the wall is lower is shut above its own top and does not flood the window, and the band can go on to
+//    the HIGHEST top along the line (or `limit`), not only to the lowest: a hole above a low spot's height is seen too.
+//  - Where the top on the line is under 2 m there is no wall but a slot, a gap or a step: he may cross at any height.
+//  - Under anything (a lintel, a coping, a beam) he may cross at any height: that is a hole through the wall.
+//  - Ground or steps that climb through a gap to 2 m and more would pass for "over": a second search WALKS the tops (steps of at most 0.45 m, up or
+//    down, no ground steeper than he can walk) and tells such a way as "on foot".
+//
+// THE SIZE. 0.1 m in plan, 0.2 m in height. A court's window is 12 x 12 m: 121 x 121 = 14,641 columns, at most (20 + 4) / 0.2 + 1 = 121 levels:
+// 1.77 million cells, 0.9 to 1.2 million for a wall of 8 to 12 m. A seal's or a door's is the widest: (its width + 28) x 14 m, for 10 m 381 x 141 columns by
+// at most 91 levels: 4.9 million. Three typed arrays, 9 bytes a cell: 44 MB, made once and kept. Cells found free for one body stay free for the
+// next, narrower one, so the later searches ask the physics little.
+import { writeFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import { CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG } from '../../../core/contract';
+import type { Level, Solid } from '../../../core/contract';
+import { box3 } from '../../../core/math';
+import type { Box3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { buildJourney } from '../journey';
+
+declare const process: { env: Record<string, string | undefined> };
+const env = process.env;
+
+const S = 0.1, U = 0.2;
+/** a top this far over the start's floor is a wall */
+const LOW = 2;
+/** a court's window: this far into the court and out of it, this long, and the step to the next */
+const IN = 3, OUT = 9, LONG = 12, STEP = 8;
+/** how far past the ends of a seal or a door its window reaches, and to either side of it */
+const FLANK = 14, DEEP = 7;
+/** the lid begins this far UNDER the top: `isFree` lets a body sink a hair into it, and the first run read that as a hole 2 cm under the top of two walls. Under
+ *  the open sky there is no hole in the last quarter metre of a wall */
+const RIM = 0.25;
+/** the feet's lift off the grid's level, as in the palace's probe */
+const LIFT = 0.02;
+/** THE BODIES, the widest first. Each is tested one grid step (0.2 m) SHORTER than it is: only so does every opening as high as the body hold a
+ *  level of the grid. An opening up to 0.2 m too low for him can therefore be told as one: a look, not a miss. */
+const BODIES = [
+  { name: 'upright 0.7 wide', width: 0.7, tall: 1.7 - U },
+  { name: 'crouched 0.7 wide', width: 0.7, tall: CROUCH_HEIGHT - U },
+  { name: 'crouched 0.6 wide', width: 0.6, tall: CROUCH_HEIGHT - U },
+  { name: 'crouched 0.5 wide', width: 0.5, tall: CROUCH_HEIGHT - U },
+  { name: 'crouched 0.4 wide', width: 0.4, tall: CROUCH_HEIGHT - U },
+];
+type Body = (typeof BODIES)[number];
+
+interface Rect { x0: number; z0: number; x1: number; z1: number }
+interface Win extends Rect {
+  name: string;
+  /** what is shut in the world it is tested in */
+  state: string;
+  /** the start side's and the goal side's strips */
+  from: Rect[];
+  to: Rect[];
+  /** the start's floor where the level states it (the ground at the start counts too: the higher holds) */
+  floor: number;
+  /** the band ends at most this far over the floor */
+  limit: number;
+}
+interface World { ph: PhysicsWorld; solids: Solid[] }
+/** the window's plan for one width of body */
+interface Plan {
+  nx: number;
+  nz: number;
+  /** the highest top under the body in this column */
+  top: Float64Array;
+  /** 1 = that top is the ground's */
+  earth: Uint8Array;
+  /** 1 = the start's side of the crest line, 2 = the goal's */
+  side: Uint8Array;
+  /** 1 = the start's strip, 2 = the goal's */
+  role: Uint8Array;
+  floor: number;
+  /** how much of the crest line is wall (0 … 1) */
+  walled: number;
+  /** the lowest and the highest top of the WALL along the line, and where the lowest is */
+  lowest: { top: number; x: number; z: number } | null;
+  highest: number;
+}
+interface Band { floor: number; base: number; cap: number; ny: number; groundBelow: boolean }
+type P3 = [number, number, number];
+interface Way { path: P3[]; crossing: { at: P3; underTheSky: boolean } | null }
+interface Result {
+  name: string;
+  state: string;
+  verdict: 'closed' | 'open' | 'near' | 'on foot' | 'not tested';
+  box: number[];
+  floor: number;
+  band: [number, number];
+  groundBelowTheBand: boolean;
+  cells: number;
+  walled: number;
+  lowestTop: Plan['lowest'];
+  highestTop: number;
+  /** columns of the start's and the goal's strip with any free cell, and with one within 3 m of the floor */
+  startColumns: [number, number];
+  goalColumns: [number, number];
+  widest: string | null;
+  /** every body that gets through (a narrower one always does where a wider one did) */
+  through: string[];
+  ways: Record<string, Way>;
+  onFoot: P3[] | null;
+  /** courts: how far the window was moved out to find a wall, and what was seen before that */
+  movedOut?: number;
+  passedOver?: string[];
+  note?: string;
+}
+
+const r2 = (v: number): number => Math.round(v * 100) / 100;
+const within = (rects: readonly Rect[], x: number, z: number): boolean => rects.some((r) => x >= r.x0 - 1e-6 && x <= r.x1 + 1e-6 && z >= r.z0 - 1e-6 && z <= r.z1 + 1e-6);
+const thin = (path: P3[]): P3[] => {
+  if (path.length <= 40) return path;
+  return Array.from({ length: 40 }, (_, n) => path[Math.round((n * (path.length - 1)) / 39)]);
+};
+/** the four ways on in plan */
+const DI = [1, -1, 0, 0], DK = [0, 0, 1, -1];
+
+// ---------------------------------------------------------------------------------------------------------------------- the plan
+function planOf(w: World, win: Win, width: number): Plan {
+  const ph = w.ph, h = width / 2, q = h * 0.9;
+  const nx = Math.round((win.x1 - win.x0) / S) + 1, nz = Math.round((win.z1 - win.z0) / S) + 1, n = nx * nz;
+  const top = new Float64Array(n), earth = new Uint8Array(n), side = new Uint8Array(n), role = new Uint8Array(n), grounds: number[] = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+    const c = k * nx + i, x = win.x0 + i * S, z = win.z0 + k * S;
+    // (the ground as `isFree` asks it: the centre and four corners at 0.9 of the half-width)
+    const g = Math.max(ph.terrainHeight(x, z), ph.terrainHeight(x - q, z - q), ph.terrainHeight(x + q, z - q), ph.terrainHeight(x - q, z + q), ph.terrainHeight(x + q, z + q));
+    let t = g;
+    for (const s of ph.querySolids(box3(x - h, -1e4, z - h, x + h, 1e4, z + h))) t = Math.max(t, s.box.max.y);
+    top[c] = t;
+    earth[c] = t === g ? 1 : 0;
+    role[c] = within(win.from, x, z) ? 1 : within(win.to, x, z) ? 2 : 0;
+    if (role[c] === 1) grounds.push(ph.terrainHeight(x, z));
+    lo = Math.min(lo, t);
+    hi = Math.max(hi, t);
+  }
+  grounds.sort((a, b) => a - b);
+  const floor = Math.max(win.floor, grounds.length ? grounds[grounds.length >> 1] : -Infinity);
+  // THE WATERSHED: both sides rise together, 0.1 m at a time; on a flat top they meet in its middle
+  const levels: number[][] = Array.from({ length: Math.ceil((hi - lo) / 0.1) + 2 }, () => []);
+  const level = (c: number): number => Math.max(0, Math.ceil((top[c] - lo) / 0.1 - 1e-6));
+  for (let c = 0; c < n; c++) if (role[c]) levels[level(c)].push(c * 2 + role[c] - 1);
+  for (let l = 0; l < levels.length; l++) {
+    const row = levels[l];
+    for (let p = 0; p < row.length; p++) {
+      const c = row[p] >> 1, who = row[p] & 1;
+      if (side[c]) continue;
+      side[c] = who + 1;
+      const i = c % nx, k = (c - i) / nx;
+      for (let d = 0; d < 4; d++) {
+        const i2 = i + DI[d], k2 = k + DK[d];
+        if (i2 < 0 || k2 < 0 || i2 >= nx || k2 >= nz) continue;
+        const c2 = k2 * nx + i2;
+        if (!side[c2]) levels[Math.max(l, level(c2))].push(c2 * 2 + who);
+      }
+    }
+  }
+  let pairs = 0, walls = 0, highest = -Infinity, lowest: Plan['lowest'] = null;
+  for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) for (const [a, b] of [[1, 0], [0, 1]]) {
+    if (i + a >= nx || k + b >= nz) continue;
+    const c = k * nx + i, c2 = (k + b) * nx + i + a;
+    if (side[c] === side[c2]) continue;
+    const t = Math.max(top[c], top[c2]);
+    pairs++;
+    if (t < floor + LOW) continue;
+    walls++;
+    highest = Math.max(highest, t);
+    if (!lowest || t < lowest.top) lowest = { top: r2(t), x: r2(win.x0 + i * S), z: r2(win.z0 + k * S) };
+  }
+  return { nx, nz, top, earth, side, role, floor, walled: pairs ? walls / pairs : 0, lowest, highest };
+}
+
+/** from the lowest ground in the window (at most 4 m under the floor: a gorge beside a wall is not searched to its bottom) to the crest's highest top */
+function bandOf(w: World, win: Win, plan: Plan): Band {
+  let low = Infinity;
+  for (let k = 0; k < plan.nz; k += 2) for (let i = 0; i < plan.nx; i += 2) low = Math.min(low, w.ph.terrainHeight(win.x0 + i * S, win.z0 + k * S));
+  const floor = plan.floor, base = Math.max(low, floor - 4);
+  const cap = Math.min(floor + win.limit, Math.max(floor + 3, plan.highest));
+  return { floor, base, cap, ny: Math.floor((cap - base) / U) + 1, groundBelow: low < base - 1e-6 };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- the flood
+/** one set of arrays for every window. `known`: 1 = free (for this body and every narrower or shorter one), 2 = not free for this one */
+let known = new Uint8Array(0), before = new Int32Array(0), queue = new Int32Array(0);
+function room(cells: number): void {
+  if (known.length < cells) (known = new Uint8Array(cells)), (before = new Int32Array(cells)), (queue = new Int32Array(cells));
+  known.fill(0, 0, cells);
+}
+function askFree(w: World, win: Win, plan: Plan, band: Band, body: Body, c: number): boolean {
+  if (known[c]) return known[c] === 1;
+  const i = c % plan.nx, rest = (c - i) / plan.nx, k = rest % plan.nz, m = (rest - k) / plan.nz, h = body.width / 2;
+  const x = win.x0 + i * S, z = win.z0 + k * S, y = band.base + m * U + LIFT;
+  const ok = w.ph.isFree(box3(x - h, y, z - h, x + h, y + body.tall, z + h));
+  known[c] = ok ? 1 : 2;
+  return ok;
+}
+
+/** from the start's strip (`from` 1) to the goal's, or back (`from` 2); `all`: do not stop at the goal */
+function flood(w: World, win: Win, plan: Plan, band: Band, body: Body, from: 1 | 2 = 1, all = false): Way | null {
+  const { nx, nz, top, side, role } = plan, flat = nx * nz, cells = flat * band.ny, goal = from === 1 ? 2 : 1;
+  for (let c = 0; c < cells; c++) if (known[c] === 2) known[c] = 0;
+  before.fill(-2, 0, cells);
+  let head = 0, tail = 0, hit = -1;
+  for (let p = 0; p < flat; p++) if (role[p] === from) for (let m = 0; m < band.ny; m++) {
+    const c = m * flat + p;
+    if (askFree(w, win, plan, band, body, c)) (before[c] = -1), (queue[tail++] = c);
+  }
+  while (head < tail) {
+    const c = queue[head++], p = c % flat, m = (c - p) / flat, i = p % nx, k = (p - i) / nx, feet = band.base + m * U + LIFT;
+    if (role[p] === goal && !all) { hit = c; break; }
+    for (let d = 0; d < 6; d++) {
+      let c2: number;
+      if (d < 4) {
+        const i2 = i + DI[d], k2 = k + DK[d];
+        if (i2 < 0 || k2 < 0 || i2 >= nx || k2 >= nz) continue;
+        const p2 = k2 * nx + i2;
+        c2 = m * flat + p2;
+        if (before[c2] !== -2) continue;
+        // (THE LID: over the crest under the open sky, where the crest is a wall's top)
+        if (side[p] !== side[p2]) { const t = Math.max(top[p], top[p2]); if (t >= band.floor + LOW && feet >= t - RIM) continue; }
+      } else {
+        const m2 = d === 4 ? m + 1 : m - 1;
+        if (m2 < 0 || m2 >= band.ny) continue;
+        c2 = m2 * flat + p;
+        if (before[c2] !== -2) continue;
+      }
+      if (!askFree(w, win, plan, band, body, c2)) { before[c2] = -3; continue; }
+      before[c2] = c;
+      queue[tail++] = c2;
+    }
+  }
+  if (hit < 0) return null;
+  const cellsOn: number[] = [];
+  for (let c = hit; c >= 0; c = before[c]) cellsOn.push(c);
+  cellsOn.reverse();
+  const at = (c: number): P3 => { const p = c % flat, i = p % nx; return [r2(win.x0 + i * S), r2(band.base + ((c - p) / flat) * U), r2(win.z0 + ((p - i) / nx) * S)]; };
+  // (where it goes through: the last step over the crest line)
+  let crossing: Way['crossing'] = null;
+  for (let n = 1; n < cellsOn.length; n++) {
+    const p = cellsOn[n - 1] % flat, p2 = cellsOn[n] % flat;
+    if (side[p] !== side[p2]) { const y = at(cellsOn[n]); crossing = { at: y, underTheSky: y[1] + LIFT >= Math.max(top[p], top[p2]) - 0.02 }; }
+  }
+  return { path: thin(cellsOn.map(at)), crossing };
+}
+
+/** along the tops, on foot: from strip to strip in steps of at most 0.45 m up or down, on no ground too steep to walk */
+function onFoot(w: World, win: Win, plan: Plan): P3[] | null {
+  const { nx, nz, top, earth, role } = plan, prev = new Int32Array(nx * nz).fill(-2), q: number[] = [];
+  const stands = (c: number): boolean => { const i = c % nx; return !earth[c] || w.ph.terrain.slopeDeg(win.x0 + i * S, win.z0 + ((c - i) / nx) * S) <= MAX_WALK_SLOPE_DEG; };
+  for (let c = 0; c < nx * nz; c++) if (role[c] === 1 && top[c] < plan.floor + LOW && stands(c)) (prev[c] = -1), q.push(c);
+  for (let head = 0; head < q.length; head++) {
+    const c = q[head], i = c % nx, k = (c - i) / nx;
+    if (role[c] === 2) {
+      const path: P3[] = [];
+      for (let a = c; a >= 0; a = prev[a]) path.push([r2(win.x0 + (a % nx) * S), r2(top[a]), r2(win.z0 + Math.floor(a / nx) * S)]);
+      return thin(path.reverse());
+    }
+    for (let d = 0; d < 4; d++) {
+      const i2 = i + DI[d], k2 = k + DK[d], c2 = k2 * nx + i2;
+      if (i2 < 0 || k2 < 0 || i2 >= nx || k2 >= nz || prev[c2] !== -2 || Math.abs(top[c2] - top[c]) > 0.45 || !stands(c2)) continue;
+      prev[c2] = c;
+      q.push(c2);
+    }
+  }
+  return null;
+}
+
+/** columns of a strip with any free cell for the full body, and with one within 3 m of the floor */
+function freeColumns(w: World, win: Win, plan: Plan, band: Band, which: 1 | 2): [number, number] {
+  const flat = plan.nx * plan.nz;
+  let any = 0, near = 0;
+  for (let p = 0; p < flat; p++) {
+    if (plan.role[p] !== which) continue;
+    for (let m = 0; m < band.ny; m++) if (askFree(w, win, plan, band, BODIES[0], m * flat + p)) {
+      any++;
+      if (band.base + m * U <= band.floor + 3) near++;
+      break;
+    }
+  }
+  return [any, near];
+}
+
+function probe(w: World, win: Win, plan = planOf(w, win, BODIES[0].width)): Result {
+  const band = bandOf(w, win, plan), cells = plan.nx * plan.nz * band.ny;
+  room(cells);
+  const startColumns = freeColumns(w, win, plan, band, 1), goalColumns = freeColumns(w, win, plan, band, 2), tested = startColumns[0] > 0 && goalColumns[0] > 0;
+  const ways: Result['ways'] = {}, through: string[] = [];
+  let mine = plan, width = BODIES[0].width;
+  if (tested) for (let n = 0; n < BODIES.length; n++) {
+    const body = BODIES[n];
+    if (body.width !== width) {
+      // (the narrower body's own tops and crest; the floor and the band stay the full one's)
+      mine = planOf(w, win, body.width);
+      width = body.width;
+    }
+    const way = flood(w, win, mine, band, body);
+    if (!way) continue;
+    ways[body.name] = way;
+    through.push(...BODIES.slice(n).map((b) => b.name));
+    break; // (the widest that passes says it)
+  }
+  const foot = tested ? onFoot(w, win, plan) : null, widest = through[0] ?? null;
+  const verdict: Result['verdict'] = !tested ? 'not tested' : widest && BODIES.find((b) => b.name === widest)!.width === BODIES[0].width ? 'open' : foot ? 'on foot' : widest ? 'near' : 'closed';
+  return {
+    name: win.name, state: win.state, verdict,
+    box: [win.x0, win.z0, win.x1, win.z1].map(r2), floor: r2(band.floor), band: [r2(band.base), r2(band.cap)], groundBelowTheBand: band.groundBelow, cells,
+    walled: r2(plan.walled), lowestTop: plan.lowest, highestTop: r2(Number.isFinite(plan.highest) ? plan.highest : plan.floor),
+    startColumns, goalColumns, widest, through, ways, onFoot: foot,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- the windows
+/** the window across a seal, a door or a bar: from the side its court lies on to the other, `flank` past both ends */
+function across(name: string, state: string, b: Box3, court: Box3, flank: number, deep: number, floor: number, alongX = b.max.x - b.min.x >= b.max.z - b.min.z): Win {
+  const [t0, t1] = alongX ? [b.min.x, b.max.x] : [b.min.z, b.max.z], mid = alongX ? (b.min.z + b.max.z) / 2 : (b.min.x + b.max.x) / 2;
+  const inner = (alongX ? (court.min.z + court.max.z) / 2 : (court.min.x + court.max.x) / 2) < mid ? -1 : 1;
+  const rect = (a0: number, a1: number, n0: number, n1: number): Rect => (alongX ? { x0: a0, x1: a1, z0: n0, z1: n1 } : { x0: n0, x1: n1, z0: a0, z1: a1 });
+  const strip = (sgn: number, a0: number, a1: number): Rect => rect(a0, a1, mid + (sgn < 0 ? -deep : deep - 0.5), mid + (sgn < 0 ? -deep + 0.5 : deep));
+  // (he starts right before it, no further to the side than 2 m: further out the strip may already lie beyond a wall that bends. The goal is the whole far side)
+  return { ...rect(t0 - flank, t1 + flank, mid - deep, mid + deep), name, state, from: [strip(inner, t0 - 2, t1 + 2)], to: [strip(-inner, t0 - flank, t1 + flank)], floor, limit: 14 };
+}
+
+const EDGES = [
+  { name: 'south', axis: 'z', sgn: -1 },
+  { name: 'north', axis: 'z', sgn: 1 },
+  { name: 'west', axis: 'x', sgn: -1 },
+  { name: 'east', axis: 'x', sgn: 1 },
+] as const;
+type Edge = (typeof EDGES)[number];
+
+/** `n` metres out of the court's edge (negative: into it) */
+const span = (at: number, sgn: number, a: number, b: number): [number, number] => (sgn > 0 ? [at + a, at + b] : [at - b, at - a]);
+
+function edgeWindow(name: string, state: string, court: Box3, e: Edge, t0: number, t1: number, out: number): Win {
+  const n = e.axis, t = n === 'x' ? 'z' : 'x', at = e.sgn > 0 ? court.max[n] : court.min[n], inn = Math.min(IN, court.max[n] - court.min[n] - 0.6);
+  const rect = (a: [number, number], b: [number, number]): Rect => (n === 'x' ? { x0: a[0], x1: a[1], z0: b[0], z1: b[1] } : { x0: b[0], x1: b[1], z0: a[0], z1: a[1] });
+  const inside: [number, number] = [Math.max(t0, court.min[t] + 0.4), Math.min(t1, court.max[t] - 0.4)];
+  return {
+    ...rect(span(at, e.sgn, out - inn, out + OUT), [t0, t1]),
+    name: `${name}, ${e.name} side, ${t} ${r2(t0)} … ${r2(t1)}`, state,
+    from: [rect(span(at, e.sgn, out - inn, out - inn + 0.5), inside)], to: [rect(span(at, e.sgn, out + OUT - 0.5, out + OUT), [t0, t1])],
+    floor: court.min.y + 0.5, limit: 20,
+  };
+}
+function cornerWindow(name: string, state: string, court: Box3, ex: Edge, ez: Edge, ox: number, oz: number): Win {
+  const ax = ex.sgn > 0 ? court.max.x : court.min.x, az = ez.sgn > 0 ? court.max.z : court.min.z;
+  const ix = Math.min(IN, court.max.x - court.min.x - 0.6), iz = Math.min(IN, court.max.z - court.min.z - 0.6);
+  const [x0, x1] = span(ax, ex.sgn, ox - ix, ox + OUT), [z0, z1] = span(az, ez.sgn, oz - iz, oz + OUT);
+  const [sx0, sx1] = span(ax, ex.sgn, ox - ix, ox - ix + 1.5), [sz0, sz1] = span(az, ez.sgn, oz - iz, oz - iz + 1.5);
+  const [gx0, gx1] = span(ax, ex.sgn, ox + OUT - 0.5, ox + OUT), [gz0, gz1] = span(az, ez.sgn, oz + OUT - 0.5, oz + OUT);
+  return {
+    x0, x1, z0, z1, name: `${name}, ${ez.name}-${ex.name} corner`, state,
+    from: [{ x0: sx0, x1: sx1, z0: sz0, z1: sz1 }], to: [{ x0: gx0, x1: gx1, z0, z1 }, { x0, x1, z0: gz0, z1: gz1 }],
+    floor: court.min.y + 0.5, limit: 20,
+  };
+}
+
+/** THE WALK ROUND A COURT. A side's windows are 12 m long, 8 m apart, the last flush with the side's end; each corner has its own. A court's box does
+ *  not always end at its wall (the garden's east wall stands 24 m out of it): where the crest line of a window is less than a quarter wall, or its far
+ *  strip is solid, the window moves 6 m out, to 24 m at most. What it passed over is told: an edge with no wall is never silently "closed". */
+function walkRound(w: World, name: string, state: string, court: Box3, note: string | undefined, tell: (r: Result, win: Win) => void): void {
+  const ends = new Map<string, [number, number]>();
+  for (const e of EDGES) {
+    const t = e.axis === 'x' ? 'z' : 'x', a = court.min[t], b = court.max[t], offs: number[] = [], starts: number[] = [];
+    if (b - a <= LONG) starts.push((a + b - LONG) / 2);
+    else {
+      for (let v = a; v < b - LONG - 1e-6; v += STEP) starts.push(v);
+      starts.push(b - LONG);
+    }
+    for (const t0 of starts) {
+      const passedOver: string[] = [];
+      let first: { win: Win; plan: Plan } | null = null, best: { win: Win; plan: Plan; out: number } | null = null;
+      for (let out = 0; out <= 24 && !best; out += 6) {
+        const win = edgeWindow(name, state, court, e, t0, t0 + LONG, out), plan = planOf(w, win, BODIES[0].width);
+        first ??= { win, plan };
+        const band = bandOf(w, win, plan);
+        room(plan.nx * plan.nz * band.ny);
+        const s = freeColumns(w, win, plan, band, 1)[0], g = freeColumns(w, win, plan, band, 2)[0];
+        if (plan.walled >= 0.25 && s && g) best = { win, plan, out };
+        else passedOver.push(`${out} m out: ${Math.round(plan.walled * 100)} % wall${s ? '' : ', no free start'}${g ? '' : ', no free goal'}`);
+      }
+      // (none found: the one at the court's own edge speaks, open or not tested)
+      const { win, plan } = best ?? first!, out = best?.out ?? 0;
+      offs.push(out);
+      tell({ ...probe(w, win, plan), movedOut: out, ...(passedOver.length ? { passedOver } : {}), ...(note ? { note } : {}) }, win);
+    }
+    ends.set(e.name, [offs[0], offs[offs.length - 1]]);
+  }
+  // (a corner stands where its two sides' walls were found: the west and south ends of a side are its first window)
+  for (const ez of EDGES.slice(0, 2)) for (const ex of EDGES.slice(2)) {
+    const oz = ends.get(ez.name)![ex.sgn < 0 ? 0 : 1], ox = ends.get(ex.name)![ez.sgn < 0 ? 0 : 1];
+    // (where a side's wall was found further out, the corner moved with it may start OUTSIDE a ward that stands close to the court: so the court's own corner is tested as well)
+    for (const [dx, dz] of ox || oz ? [[0, 0], [ox, oz]] : [[0, 0]]) {
+      const win = cornerWindow(name, state, court, ex, ez, dx, dz);
+      if (dx || dz) win.name += ` moved ${dx}, ${dz} m`;
+      tell({ ...probe(w, win), movedOut: Math.max(dx, dz), ...(note ? { note } : {}) }, win);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- the planted hole
+interface Cut { solid: Solid; alongX: boolean; at: number; y: number }
+/** a place in a wall of a CLOSED window where a hole would join what the start reaches to what the goal reaches: a box solid alone in its thickness */
+function placeForAHole(w: World, win: Win): Cut | null {
+  const plan = planOf(w, win, BODIES[0].width), band = bandOf(w, win, plan), flat = plan.nx * plan.nz, cells = flat * band.ny, ph = w.ph;
+  room(cells);
+  const reached = (from: 1 | 2): Uint8Array => { flood(w, win, plan, band, BODIES[0], from, true); return Uint8Array.from(before.subarray(0, cells), (v) => (v >= -1 ? 1 : 0)); };
+  const fore = reached(1), back = reached(2);
+  for (const s of ph.querySolids(box3(win.x0, band.floor, win.z0, win.x1, band.cap, win.z1))) {
+    // (not a closer itself: the hole belongs in the wall beside it)
+    if (s.shape === 'cylinder' || CLOSERS.has(s.tag ?? '')) continue;
+    for (const alongX of [true, false]) {
+      const t = alongX ? 'x' : 'z', n = alongX ? 'z' : 'x', w0 = alongX ? win.x0 : win.z0, w1 = alongX ? win.x1 : win.z1, d0 = alongX ? win.z0 : win.x0, d1 = alongX ? win.z1 : win.x1;
+      const B = s.box, n0 = B.min[n], n1 = B.max[n];
+      if (n0 < d0 + 1 || n1 > d1 - 1) continue;
+      for (let j = Math.ceil((Math.max(B.min[t], w0) + 0.8 - w0) / S); w0 + j * S < Math.min(B.max[t], w1) - 0.8; j += 3) {
+        // (3 cm off the grid, so that nothing rests on an exact fit)
+        const at = w0 + j * S + 0.03, spot = (a: number, b: number): [number, number] => (alongX ? [a, b] : [b, a]);
+        let y = -Infinity, ground = -Infinity;
+        for (const b of [n0 - 0.5, n1 + 0.5]) for (const a of [at - 0.35, at, at + 0.35]) y = Math.max(y, ph.groundHeight(...spot(a, b), band.floor + LOW).y);
+        for (let b = n0 - 0.8; b <= n1 + 0.8; b += 0.1) for (const a of [at - 0.35, at, at + 0.35]) ground = Math.max(ground, ph.terrainHeight(...spot(a, b)));
+        if (y > band.floor + LOW || ground > y || B.min.y > y || B.max.y < y + 2.1) continue;
+        const [x0, z0] = spot(at - 0.4, n0 - 0.9), [x1, z1] = spot(at + 0.4, n1 + 0.9);
+        if (ph.querySolids(box3(x0, y + 0.01, z0, x1, y + 1.8, z1)).some((q) => q !== s)) continue;
+        const m = Math.ceil((y - band.base) / U), a = Math.floor((n0 - 0.5 - d0) / S), b = Math.ceil((n1 + 0.5 - d0) / S);
+        const cell = (v: number): number => m * flat + (alongX ? v * plan.nx + j : j * plan.nx + v);
+        if (m < 0 || m >= band.ny || !((fore[cell(a)] && back[cell(b)]) || (fore[cell(b)] && back[cell(a)]))) continue;
+        return { solid: s, alongX, at, y };
+      }
+    }
+  }
+  return null;
+}
+/** the solid with a piece `wide` x 1.8 m taken out through its whole thickness: what is left of it beside, over and under the hole */
+function withHole(solids: readonly Solid[], c: Cut, wide: number): Solid[] {
+  const B = c.solid.box, t = c.alongX ? 'x' : 'z', lo = c.at - wide / 2, hi = c.at + wide / 2;
+  const piece = (a0: number, a1: number, y0: number, y1: number): Box3 => (c.alongX ? box3(a0, y0, B.min.z, a1, y1, B.max.z) : box3(B.min.x, y0, a0, B.max.x, y1, a1));
+  const parts = [piece(B.min[t], lo, B.min.y, B.max.y), piece(hi, B.max[t], B.min.y, B.max.y), piece(lo, hi, c.y + 1.8, B.max.y), piece(lo, hi, B.min.y, c.y)];
+  return [...solids.filter((s) => s !== c.solid), ...parts.filter((b) => b.max.y - b.min.y > 1e-6).map((box, n): Solid => ({ ...c.solid, id: 990_000 + n, box }))];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- the run
+const CLOSERS = new Set(['probe-seal', 'probe-door', 'probe-bar', 'probe-ward']);
+let nextId = 960_000;
+const shut = (boxes: readonly Box3[], tag: string): Solid[] => boxes.map((box): Solid => ({ id: nextId++, box, material: 'stone', tag }));
+const union = (b: readonly Box3[]): Box3 =>
+  box3(Math.min(...b.map((q) => q.min.x)), Math.min(...b.map((q) => q.min.y)), Math.min(...b.map((q) => q.min.z)), Math.max(...b.map((q) => q.max.x)), Math.max(...b.map((q) => q.max.y)), Math.max(...b.map((q) => q.max.z)));
+
+interface Control { name: string; expected: string; got: string; ok: boolean }
+
+it.skipIf(!env.SEED || !env.OUT)('holes in the walls that shut a boss or a court', () => {
+  const seed = Number(env.SEED), file = env.OUT!, L: Level = buildJourney(seed), gates = L.barredGates ?? [];
+  const windows: Result[] = [], controls: Control[] = [], planted = { seal: false, court: false };
+  const save = (done: boolean): void => writeFileSync(file, JSON.stringify({ seed, commit: env.COMMIT ?? null, done, grid: [S, U], bodies: BODIES, controls, windows }));
+  const world = (extra: readonly Solid[], own: readonly Solid[] = L.solids): World => { const solids = [...own, ...extra]; return { ph: new PhysicsWorld({ ...L, solids }), solids }; };
+  const control = (name: string, expected: string, got: string, ok: boolean): void => {
+    controls.push({ name, expected, got, ok });
+    if (!ok) console.log(`HOLES seed ${seed}: CONTROL FAILED: ${name}: expected ${expected}, got ${got}`);
+    save(false);
+  };
+  const tell = (r: Result): void => {
+    windows.push(r);
+    const way = r.widest ? r.ways[r.widest] : undefined, at = way?.crossing?.at ?? r.onFoot?.[r.onFoot.length >> 1];
+    if (r.verdict !== 'closed') console.log(`HOLES ${r.verdict.toUpperCase()}: ${r.name} [${r.state}]${r.widest ? ` ${r.widest}` : ''}${at ? ` at (${at.join(', ')})` : ''}${r.verdict === 'not tested' ? ` start ${r.startColumns[0]}, goal ${r.goalColumns[0]} free columns` : ''}${r.note ? `; ${r.note}` : ''}`);
+    else if (r.movedOut && r.passedOver) console.log(`HOLES CLOSED ONLY ${r.movedOut} m OUT: ${r.name} [${r.state}] (${r.passedOver.join('; ')})`);
+    save(false);
+  };
+  /** the planted hole, in the first closed window of its kind that has a wall to put it in */
+  const plant = (kind: 'seal' | 'court', w: World, win: Win, r: Result): void => {
+    if (planted[kind] || r.verdict !== 'closed') return;
+    const cut = placeForAHole(w, win);
+    if (!cut) return;
+    planted[kind] = true;
+    const where = `${win.name}, solid ${cut.solid.id} (${cut.solid.tag ?? 'no tag'}) at ${cut.alongX ? 'x' : 'z'} ${r2(cut.at)}, y ${r2(cut.y)}`;
+    const wide = probe(world([], withHole(w.solids, cut, 0.8)), win), slim = probe(world([], withHole(w.solids, cut, 0.6)), win);
+    control(`a hole 0.8 m wide planted: ${where}`, BODIES[0].name, wide.widest ?? 'nothing', wide.widest === BODIES[0].name);
+    control(`a hole 0.6 m wide planted: ${where}`, 'not 0.7, but 0.5', slim.widest ?? 'nothing', !slim.through.includes(BODIES[1].name) && slim.through.includes('crouched 0.5 wide'));
+  };
+  const opens = (name: string, w: World, win: Win): void => {
+    const r = probe(w, win);
+    control(`${name} taken out`, BODIES[0].name, r.verdict === 'not tested' ? r.verdict : r.widest ?? 'nothing', r.widest === BODIES[0].name);
+  };
+
+  // 1. THE SEALS (every seal shut; no fight on, so no door and no ward; no bar)
+  const sealOf = new Map(L.forts.map((f) => [f.id, shut(f.seal ?? [], 'probe-seal')])), seals = [...sealOf.values()].flat(), sealed = world(seals);
+  for (const f of L.forts) if (f.seal?.length) {
+    // (which way the wall runs is not read off the seal's box: fort 3's is longer along the way through than across it. The window with the more wall in it is the one)
+    const both = [true, false].map((ax) => across(`fort ${f.id}'s seal`, 'every seal shut', union(f.seal!), f.courtyard, FLANK, DEEP, -Infinity, ax)), walled = both.map((q) => planOf(sealed, q, BODIES[0].width).walled);
+    console.log(`HOLES fort ${f.id}'s seal: wall in the window along x ${r2(walled[0])}, along z ${r2(walled[1])}`);
+    const win = both[walled[1] > walled[0] ? 1 : 0], r = probe(sealed, win);
+    tell(r);
+    opens(`fort ${f.id}'s seal`, world(seals.filter((s) => !sealOf.get(f.id)!.includes(s))), win);
+    plant('seal', sealed, win, r);
+    // THE HOLE IN THE SEAL ITSELF, at every seal: beside them stand rocks and earth, no wall to cut. Its floor is the highest footing along the way through
+    if (r.verdict === 'closed') for (const own of sealOf.get(f.id)!) {
+      const ax = win === both[0], B = own.box, t = ax ? 'x' : 'z', n = ax ? 'z' : 'x', at = Math.round((B.min[t] + B.max[t]) * 5) / 10 + 0.03, off = world(seals.filter((q) => q !== own)).ph;
+      let y = -Infinity;
+      for (let b = B.min[n] - 0.8; b <= B.max[n] + 0.8; b += 0.1) for (const a of [at - 0.35, at, at + 0.35]) y = Math.max(y, ax ? off.groundHeight(a, b, B.min.y + 3).y : off.groundHeight(b, a, B.min.y + 3).y);
+      if (B.max.y - y < 2.1 || B.max[t] - B.min[t] < 2) { control(`a hole in fort ${f.id}'s seal`, 'made', `no room (y ${r2(y)})`, false); continue; }
+      planted.seal = true;
+      const cut: Cut = { solid: own, alongX: ax, at, y }, wide = probe(world([], withHole(sealed.solids, cut, 0.8)), win), slim = probe(world([], withHole(sealed.solids, cut, 0.6)), win), where = `in fort ${f.id}'s seal at ${t} ${r2(at)}, y ${r2(y)}, ${r2(B.max[n] - B.min[n])} m through`;
+      control(`a hole 0.8 m wide ${where}`, BODIES[0].name, wide.widest ?? 'nothing', wide.widest === BODIES[0].name);
+      control(`a hole 0.6 m wide ${where}`, 'not 0.7, but 0.5', slim.widest ?? 'nothing', !slim.through.includes(BODIES[1].name) && slim.through.includes('crouched 0.5 wide'));
+    }
+  }
+
+  // (ONLY=seals: the first part alone, minutes instead of hours; ONLY=gates: the first and the third without the second)
+  if (env.ONLY === 'seals') { save(true); console.log(`HOLES seed ${seed}: the seals alone: ${windows.map((r) => `${r.name} ${r.verdict}`).join('; ')}; controls ${controls.filter((c) => c.ok).length} of ${controls.length}`); expect(controls.filter((c) => !c.ok).map((c) => c.name)).toEqual([]); return; }
+
+  // 2. THE DOORS AND THE FORTS' COURTS. In the game a fort's wards stand exactly while its door is shut; a hole in the wall behind a ward is only covered
+  // by it, so a fort with wards is walked round twice, with them and without.
+  for (const f of env.ONLY === 'gates' ? [] : L.forts) {
+    const door = shut(f.gate ? [f.gate] : [], 'probe-door'), wards = shut(f.wards ?? [], 'probe-ward');
+    const states: [string, Solid[]][] = wards.length ? [['its door shut, its wards up (as in the fight)', [...door, ...wards]], ['its door shut, the walls alone', door]] : [[door.length ? 'its door shut' : 'no door', door]];
+    for (const [state, extra] of states) {
+      const w = world([...seals, ...extra]);
+      if (f.gate) tell(probe(w, across(`fort ${f.id}'s door`, state, f.gate, f.courtyard, FLANK, DEEP, f.gate.min.y)));
+      walkRound(w, `fort ${f.id}'s court`, state, f.courtyard, door.length ? undefined : 'this fort has no door: its court stands open by design', (r, win) => { tell(r); plant('court', w, win, r); });
+    }
+    if (f.gate) opens(`fort ${f.id}'s door`, sealed, across(`fort ${f.id}'s door`, 'out', f.gate, f.courtyard, FLANK, DEEP, f.gate.min.y));
+  }
+
+  // 3. THE BARRED COURTS (every bar and seal shut), each once though several gates name it; and each bar by itself, for its control
+  // (a bar's window is only its opening, 3 m to either side: further out, W2's door and the drill gate would lead round each other)
+  const barsOf = new Map(gates.map((g) => [g.id, shut(g.bar, 'probe-bar')])), bars = [...barsOf.values()].flat(), barred = world([...seals, ...bars]);
+  const GOES = 832.6; // (the Lead, 44fa92bf)
+  for (const g of gates) {
+    if (g.court.min.z >= GOES) continue;
+    const lifted = world([...seals, ...bars.filter((s) => !barsOf.get(g.id)!.includes(s))]);
+    g.bar.forEach((b, n) => {
+      const name = `gate ${g.id}'s bar${g.bar.length > 1 ? ` ${n + 1}` : ''}`, win = across(name, 'every bar shut', b, g.court, 0.4, 3, b.min.y);
+      tell(probe(barred, win));
+      opens(name, lifted, win);
+    });
+  }
+  const courts = new Map<string, { court: Box3; ids: number[] }>();
+  for (const g of gates) {
+    if (g.court.min.z >= GOES) continue;
+    const c = g.court, key = [c.min.x, c.min.y, c.min.z, c.max.x, c.max.y, c.max.z].join();
+    const at = courts.get(key);
+    if (at) at.ids.push(g.id);
+    else courts.set(key, { court: c, ids: [g.id] });
+  }
+  for (const { court, ids } of courts.values()) walkRound(barred, `the court of gate ${ids.join(' + ')}`, 'every bar shut', court, undefined, (r, win) => { tell(r); plant('court', barred, win, r); });
+
+  for (const kind of ['seal', 'court'] as const) if (!planted[kind]) control(`a hole planted in a ${kind === 'seal' ? "seal's flanking" : "court's"} wall`, 'made', 'no closed window had a wall to put it in', false);
+  save(true);
+  const count = (v: Result['verdict']): number => windows.filter((r) => r.verdict === v).length, failed = controls.filter((c) => !c.ok);
+  console.log(`HOLES seed ${seed}: ${windows.length} windows: ${count('closed')} closed (${windows.filter((r) => r.verdict === 'closed' && r.passedOver).length} of them only further out), ${count('open')} open, ${count('on foot')} open on foot, ${count('near')} for a narrower body only, ${count('not tested')} not tested; the largest ${Math.max(0, ...windows.map((r) => r.cells))} cells, all ${windows.reduce((a, r) => a + r.cells, 0)}; controls ${controls.length - failed.length} of ${controls.length}`);
+  // (an open window is a finding to look at, not a failure; a failed control means that "closed" says nothing)
+  expect(failed.map((c) => c.name)).toEqual([]);
+}, 4 * 3_600_000);
