@@ -362,6 +362,19 @@ it('where a bolt ends on the edge of a step, who stands on any place of its land
   }
 });
 
+// (He hangs right over the player's head and throws straight down: the bolt covers no ground at all, and its mark was lost for that)
+it('a bolt that falls straight down, or nearly so, marks every place of its landing', () => {
+  const world = arena([spawn(HIM, at(0, 0, 40), Math.PI)], at(0, 0, 50), { level: flat(), yaw: 0 }).sim.physics;
+  const a = at(3, 0, -2);
+  const m: Mark = { a, radius: 0.6, burns: false, since: 0, places: [] };
+  const all = placesOf(world, m);
+  expect(all.length / 3).toBeGreaterThan(30);
+  for (const lean of [0, 1e-9, 1e-7, 1e-5, 0.001, 0.05, 0.2, 0.5]) for (const turn of [0, 0.7, 2, 4]) {
+    const flown = Array.from({ length: 12 }, (_, i) => ({ x: a.x + Math.cos(turn) * lean * (1 - i / 11), y: 2.8 * (1 - i / 11), z: a.z + Math.sin(turn) * lean * (1 - i / 11) }));
+    expect(placesOf(world, { ...m, flown }), `lean ${lean}, turn ${turn}`).toEqual(all);
+  }
+});
+
 it('the places of a mark are the same whether every river of the level is asked or only those near it', () => {
   const bend = (): Level => flat({
     height: (x, z) => (Math.abs(z - 6 * Math.sin(x / 9)) < 4 ? -0.9 : 0),

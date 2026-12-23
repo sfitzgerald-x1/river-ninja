@@ -71,7 +71,7 @@ function meets(world: PhysicsWorld, m: Mark, x: number, y: number, z: number): b
   if (!q || q.length < 2) return true;
   const e = q[q.length - 1];
   const l = distXZ(q[0], e);
-  const by = BODY_SIZE.player.radius + 0.25 - MARK.inside;
+  const by = BODY_SIZE.player.radius + 0.25 - MARK.inside + 1e-6;
   let [from, to] = [0, l];
   for (const [p, d, at] of [[q[0].x, e.x - q[0].x, x], [q[0].z, e.z - q[0].z, z]]) {
     if (Math.abs(d) < 1e-6) {
@@ -81,8 +81,9 @@ function meets(world: PhysicsWorld, m: Mark, x: number, y: number, z: number): b
     const [s, t] = [((at - by - p) / d) * l, ((at + by - p) / d) * l];
     [from, to] = [Math.max(from, Math.min(s, t)), Math.min(to, Math.max(s, t))];
   }
-  if (from > to || heightOn(q, to) > y + MARK.reach) return false;
-  const h = heightOn(q, from);
+  // (one that falls straight down covers no ground: there its beginning and its end are at the same place, and it goes through every height between)
+  if (from > to || (to >= l - 1e-6 ? e.y : heightOn(q, to)) > y + MARK.reach) return false;
+  const h = from <= 1e-6 ? q[0].y : heightOn(q, from);
   if (h >= y + 0.02) return true;
   if (h < y - 0.25) return false;
   // (it comes to him lower than his feet, up a slope or against the edge of the step he stands on: as the projectile does, only with a free line to him)
