@@ -58,7 +58,8 @@ export function without<Q extends { id: number }>(list: readonly Q[], r: Range):
   return list.filter((q) => !within(q, r)).map((q) => (q.id >= r[1] ? { ...q, id: q.id - (r[1] - r[0]) } : q));
 }
 
-/** every solid, plant and zone of the planting that is missing, or not where and as it was planted (the stretch's own move allowed for) */
+/** every solid, plant and zone of the planting that is missing, or not where and as it was planted (the stretch's own move allowed for).
+ *  NOT ALLOWED FOR: the new valley's lift (`northLift.ts`). For a planting north of z 658 (`NORTH_LIFT.z`) on the finished valley every piece would look changed */
 export function lateFaults(on: Level, own: LateOwn): string[] {
   // (a spread copy of the level has no stretch record: north of a cut every piece would look moved, and any check would "catch" it)
   if (!JOURNEY_PARTS.has(on)) throw new Error('not the level that was built: a copy of it loses its build and stretch records');

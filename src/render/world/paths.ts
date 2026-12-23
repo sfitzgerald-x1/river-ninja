@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Decor, Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
+import type { Decor, Hunt, Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
 import { riverSample, riverSampleInto } from '../../core/physics';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -46,7 +46,8 @@ class Stroke {
   readonly maxX: number;
   readonly maxZ: number;
   readonly turn:number;
-  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number, radius:number, bend=1) {
+  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number, radius:number, bend=1,
+    private readonly joinStart=false, private readonly joinEnd=false) {
     const a=path.points[i-1], b=path.points[i];
     this.length=Math.hypot(b.x-a.x,b.z-a.z);
     this.dx=(b.x-a.x)/this.length; this.dz=(b.z-a.z)/this.length;
@@ -59,7 +60,9 @@ class Stroke {
     this.maxX=Math.max(a.x,b.x)+r; this.maxZ=Math.max(a.z,b.z)+r;
   }
 
-  // Inset from the edge: positive inside. Square the two open ends.
+  // Inset from the edge: positive inside. Square the two open ends. An end
+  // that joins another branch stays round: squared, both fade out on the
+  // shared point and the tread line is drawn straight across the way.
   inset(x:number,z:number) {
     const a=this.path.points[this.i-1];
     const along=(x-a.x)*this.dx+(z-a.z)*this.dz;
@@ -71,19 +74,42 @@ class Stroke {
     const beyond=Math.max(0,-along,along-this.length);
     const alongPath=this.start+along;
     return Math.min(this.radius+cut-Math.sqrt(beyond*beyond+across*across),
-      alongPath+.18,this.total-alongPath+.18);
+      this.joinStart?Infinity:alongPath+.18,this.joinEnd?Infinity:this.total-alongPath+.18);
   }
+}
+
+/** Two worn edges meet in a round crook, not a V. Insets in metres, positive
+ * inside; `r` is the crook's radius. Never less than the plain union. */
+export function crook(a:number,b:number,r:number) {
+  if(a<=-r || b<=-r) return Math.max(a,b);
+  return Math.max(a,b,Math.hypot(r+a,r+b)-r);
 }
 
 export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
-  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[]) {
+  /** Where three trails or more meet: the crooks are rounded there. */
+  private readonly forks:{x:number;z:number}[]=[];
+  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Pick<Hunt,'trails'|'clearings'>) {
     if (!paths) return;
+    // A forest crossing is 'boards' from node to node, far past its deck.
+    // Tread the ground up to the planks; texture() clips the built deck.
+    if(hunt) paths=paths.map(p=>p.surface==='boards' && hunt.trails.includes(p.id) ? {...p,surface:'earth' as const} : p);
     // The fallback palace also has an A2-floor and a matching lintel, but
     // only Journey has the leg-2 approach. Leave the older bent route alone.
     const approach=paths.find(p=>p.leg===2 && p.id==='court-approach' && p.points.length>1 &&
       p.points.every(q=>q.x===p.points[0].x));
-    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
+    // Where the hunt's trails meet each other, or the road at the forest's
+    // edge, the earth runs on. Dead ends keep their square ends.
+    const key=(p:{x:number;z:number})=>`${p.x},${p.z}`;
+    const met=new Map<string,{ends:number;trail:boolean}>();
+    if(hunt) for(const {id,surface,width,points} of paths) if(surface==='earth' && width>0 && points.length>1)
+      for(const p of [points[0],points.at(-1)!]) {
+        const m=met.get(key(p));
+        met.set(key(p),{ends:(m?.ends??0)+1,trail:!!m?.trail || hunt.trails.includes(id)});
+      }
+    for(const [k,m] of met) if(m.trail && m.ends>2) { const [x,z]=k.split(',').map(Number); this.forks.push({x,z}); }
+    const joins=(p:{x:number;z:number})=>{const m=met.get(key(p));return !!m && m.trail && m.ends>1;};
+    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='bridge-span'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
     for(const path of paths) {
       if (!(path.width>0)) continue;
       const points=trail(path);
@@ -107,6 +133,7 @@ export class WalkingPaths {
         distance.push(distance[i-1]+Math.hypot(b.x-a.x,b.z-a.z));
       }
       const total=distance.at(-1)!;
+      const earth=path.surface==='earth', joinStart=earth && joins(path.points[0]), joinEnd=earth && joins(path.points.at(-1)!);
       // Ease the wider spur into the straight approach during the final
       // quarter turn so its inner shoulder doesn't pull the wash off axis.
       const end=points.at(-1);
@@ -135,9 +162,26 @@ export class WalkingPaths {
           wander=taper*.15*wave*wave*bend;
         }
         const width=join ? T.MathUtils.lerp(approach.width,path.width,T.MathUtils.smoothstep(total-s,1,5)) : path.width;
-        this.strokes.push(new Stroke(clean,i,distance[i-1],total,width*.5*(1+wander),bend));
+        this.strokes.push(new Stroke(clean,i,distance[i-1],total,width*.5*(1+wander),bend,joinStart,joinEnd));
       }
     }
+  }
+
+  // The hunt samples every quarter square metre. Index the very same
+  // curved strokes we paint instead of scanning the whole valley per root.
+  localMask(pad:number) {
+    const bins=new Map<number,Stroke[]>();
+    for(const s of this.strokes) {
+      for(let j=Math.floor((s.minZ-pad)/4); j<=Math.floor((s.maxZ+pad)/4); j++)
+        for(let i=Math.floor((s.minX-pad)/4); i<=Math.floor((s.maxX+pad)/4); i++) {
+          const key=i+j*65536, bin=bins.get(key);
+          if(bin) bin.push(s); else bins.set(key,[s]);
+        }
+    }
+    return (x:number,z:number)=>{
+      const bin=bins.get(Math.floor(x/4)+Math.floor(z/4)*65536);
+      return !!bin && this.overlaps(x,z,pad,bin);
+    };
   }
 
   // Every small plant asks this once while the level loads. Asking every
@@ -242,12 +286,14 @@ export class WalkingPaths {
   /** Bake only the stroke bounds, once. Max-union is independent of order
    * and of point density. Separate channels survive mip filtering at joins.
    * No terrain decal, additional draw or per-frame segment search. */
-  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = []) {
+  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = [], roots?:Float32Array, furrow?: (id:string)=>boolean) {
     const w=(data.cols-1)*data.cellSize, h=(data.rows-1)*data.cellSize;
     const width=Math.min(2048,Math.ceil(w*6)), height=Math.min(2048,Math.ceil(h*6));
     const sx=width/w, sz=height/h;
     if (!this.strokes.some(s=>s.path.surface==='earth' || s.path.surface==='stone')) return;
-    const bytes=new Uint8Array(2*width*height);
+    const channels=this.hunt ? 4 : 2;
+    const bytes=new Uint8Array(channels*width*height);
+    const trails=new Set(this.hunt?.trails);
     // Cut both channels after the entire painted union, not along the axis
     // of each approach segment. A short turn can put several older segments
     // inside the opening. Never extend the cut beyond the built width.
@@ -258,7 +304,12 @@ export class WalkingPaths {
       const x1=Math.min(width,Math.ceil((s.maxX-data.originX+.35)*sx));
       const z0=Math.max(0,Math.floor((s.minZ-data.originZ-.35)*sz));
       const z1=Math.min(height,Math.ceil((s.maxZ-data.originZ+.35)*sz));
-      const channel=surface==='earth'?0:1;
+      const channel=surface==='earth'?(trails.has(s.path.id)?2:0):1;
+      // Keep one pressure scale through the snow, including side branches.
+      const worn=main || channel===2;
+      // Blue snow already masks earth. Mirror its coverage in the otherwise
+      // unused earth channel where the new pressure replaces the old wash.
+      const pressed=channel===2 && furrow?.(s.path.id);
       const feather=Math.min(.34,s.radius*.24);
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
         const x=data.originX+(i+.5)/sx, z=data.originZ+(j+.5)/sz;
@@ -266,8 +317,8 @@ export class WalkingPaths {
           const a=s.path.points[s.i-1];
           const along=(x-a.x)*s.dx+(z-a.z)*s.dz;
           if (along>=0 && along<=s.length && Math.abs((x-a.x)*s.dz-(z-a.z)*s.dx)<=s.radius) {
-            const k=2*(i+j*width);
-            bytes[k]=bytes[k+1]=0;
+            const k=channels*(i+j*width);
+            bytes.fill(0,k,k+channels);
           }
           continue;
         }
@@ -275,20 +326,57 @@ export class WalkingPaths {
         if(inset<=-feather) continue;
         const edge=T.MathUtils.smoothstep(inset,-feather,feather);
         const wear=T.MathUtils.smoothstep(inset/s.radius,.35,.93);
-        const k=2*(i+j*width)+channel;
-        bytes[k]=Math.max(bytes[k],Math.round(edge*((main?186:133)+wear*69)));
+        const k=channels*(i+j*width)+channel;
+        const amount=Math.round(edge*((worn?186:133)+wear*69));
+        bytes[k]=Math.max(bytes[k],amount);
+        if(pressed) bytes[k-2]=Math.max(bytes[k-2],amount);
+      }
+    }
+    // At a fork the max-union leaves a hard V between two branches. Wear it
+    // round, as feet do: only near the fork, only between different paths.
+    for(const f of this.forks) {
+      const reach=9, r=2.4, near=new Map<string,Stroke[]>();
+      for(const s of this.strokes) if(s.path.surface==='earth' && trails.has(s.path.id) &&
+        s.maxX>f.x-reach && s.minX<f.x+reach && s.maxZ>f.z-reach && s.minZ<f.z+reach) {
+        const list=near.get(s.path.id);
+        if(list) list.push(s); else near.set(s.path.id,[s]);
+      }
+      const pressed=furrow && [...near.keys()].some(furrow);
+      const z0=Math.max(0,Math.floor((f.z-reach-data.originZ)*sz)), z1=Math.min(height,Math.ceil((f.z+reach-data.originZ)*sz));
+      const x0=Math.max(0,Math.floor((f.x-reach-data.originX)*sx)), x1=Math.min(width,Math.ceil((f.x+reach-data.originX)*sx));
+      for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
+        const x=data.originX+(i+.5)/sx, z=data.originZ+(j+.5)/sz, d=Math.hypot(x-f.x,z-f.z);
+        if(d>reach) continue;
+        let first=-Infinity, second=-Infinity, radius=1;
+        for(const list of near.values()) {
+          let best=-Infinity, at=1;
+          for(const s of list) { const q=s.inset(x,z); if(q>best) { best=q; at=s.radius; } }
+          if(best>first) { second=first; first=best; radius=at; } else if(best>second) second=best;
+        }
+        // Ease the rounding out before the edge of the patch.
+        const w=r*(1-T.MathUtils.smoothstep(d,reach-3,reach));
+        if(w<=0 || second<=-w) continue;
+        const inset=crook(first,second,w), feather=Math.min(.34,radius*.24);
+        if(inset<=first+1e-6 || inset<=-feather) continue;
+        const edge=T.MathUtils.smoothstep(inset,-feather,feather), wear=T.MathUtils.smoothstep(inset/radius,.35,.93);
+        const k=channels*(i+j*width)+2;
+        bytes[k]=Math.max(bytes[k],Math.round(edge*(186+wear*69)));
+        if (pressed) bytes[k-2]=Math.max(bytes[k-2],bytes[k]);
       }
     }
     // World’s steps can be wider than the walked band, and authored deck
     // points can be on the first/last plank rather than at their edges.
-    for(const {tag,box:{min,max}} of solids) {
-      if (tag!=='bridge' && tag!=='temple-step') continue;
+    for(const {tag,leg,group,box:{min,max}} of solids) {
+      if (tag!=='bridge' && tag!=='bridge-span' && tag!=='temple-step') continue;
+      // The narrow brook crossing runs along Z. Let a texel of the trail
+      // continue beneath each dry landing, hiding the tread's closing line.
+      const lap=this.hunt && tag==='bridge' && leg===4 && group===9632 ? Math.max(.5,1/sz) : 0;
       const left=Math.max(0,Math.ceil((min.x-data.originX)*sx-.5));
       const right=Math.min(width,Math.ceil((max.x-data.originX)*sx-.5));
-      const first=Math.max(0,Math.ceil((min.z-data.originZ)*sz-.5));
-      const end=Math.min(height,Math.ceil((max.z-data.originZ)*sz-.5));
+      const first=Math.max(0,Math.ceil((min.z+lap-data.originZ)*sz-.5));
+      const end=Math.min(height,Math.ceil((max.z-lap-data.originZ)*sz-.5));
       if (right<=left) continue;
-      for(let j=first;j<end;j++) bytes.fill(0,2*(j*width+left),2*(j*width+right));
+      for(let j=first;j<end;j++) bytes.fill(0,channels*(j*width+left),channels*(j*width+right));
     }
     // A ford slab can extend onto dry land; the gaps between stones and
     // the shoulders beyond the slab can be underwater. Follow the bank,
@@ -301,14 +389,34 @@ export class WalkingPaths {
       const first=Math.max(0,Math.floor((Math.min(a.y,b.y)-r-data.originZ)*sz));
       const end=Math.min(height,Math.ceil((Math.max(a.y,b.y)+r-data.originZ)*sz));
       for(let j=first;j<end;j++) for(let i=left;i<right;i++) {
-        const k=2*(j*width+i);
-        if(!bytes[k] && !bytes[k+1]) continue;
+        const k=channels*(j*width+i);
+        if(!bytes[k] && !bytes[k+1] && (channels===2 || !bytes[k+2])) continue;
         const x=data.originX+(i+.5)/sx,z=data.originZ+(j+.5)/sz;
         const hit=riverSampleInto(river,x,z,sample);
-        if(hit && hit.dist<=hit.halfWidth && ground.height(x,z)<hit.surfaceY) bytes[k]=bytes[k+1]=0;
+        if(hit && hit.dist<=hit.halfWidth && ground.height(x,z)<hit.surfaceY) bytes.fill(0,k,k+channels);
       }
     }
-    const map=new T.DataTexture(bytes,width,height,T.RGFormat);
+    // Branches meet in the clearing, not under the sight-breaking island.
+    for(const {pos,island} of this.hunt?.clearings??[]) if(island) {
+      const cx=pos.x-data.originX, cz=pos.z-data.originZ;
+      for(let j=Math.max(0,Math.floor((cz-island)*sz));j<Math.min(height,(cz+island)*sz);j++)
+        for(let i=Math.max(0,Math.floor((cx-island)*sx));i<Math.min(width,(cx+island)*sx);i++)
+          if(((i+.5)/sx-cx)**2+((j+.5)/sz-cz)**2<=island**2) bytes[channels*(i+j*width)+2]=0;
+    }
+    // The hunt already needs the third channel; use its spare alpha for
+    // short shadows in the snow. No extra draw, sampler or decor records.
+    if(this.hunt && roots) for(let n=0;n<roots.length;n+=4) {
+      const x=roots[n]-data.originX,z=roots[n+2]-data.originZ;
+      const reach=.67+.54*roots[n+3];
+      for(let j=Math.max(0,Math.floor((z-.56)*sz));j<Math.min(height,(z+.56)*sz);j++)
+        for(let i=Math.max(0,Math.floor((x-.4)*sx));i<Math.min(width,(x+reach)*sx);i++) {
+          const u=(i+.5)/sx-x, v=(j+.5)/sz-z+.17*u;
+          const dark=Math.exp(-((u<0?12:2/(reach*reach))*u*u+9*v*v));
+          const k=4*(i+j*width)+3;
+          bytes[k]=Math.max(bytes[k],Math.round(255*dark));
+        }
+    }
+    const map=new T.DataTexture(bytes,width,height,this.hunt?T.RGBAFormat:T.RGFormat);
     map.magFilter=T.LinearFilter; map.minFilter=T.LinearMipmapLinearFilter;
     map.generateMipmaps=true; map.needsUpdate=true;
     return map;

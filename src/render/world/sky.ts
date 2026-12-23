@@ -256,7 +256,7 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
   mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(clouds.length*3),3);
   clouds.forEach(({ scale: s, pos, tag }, i) => {
     const cold=tag==='ronin',veil=tag==='river-veil';
-    mesh.instanceColor!.setXY(i,cold?1:0,veil?1:0);
+    mesh.instanceColor!.setXYZ(i,cold?1:0,veil?1:0,0);
     if(veil) mesh.setMatrixAt(i,m.makeScale(10*s,2.03*s,14*s).setPosition(pos.x,pos.y,pos.z));
     else mesh.setMatrixAt(i,m.makeScale(16*s,(cold?1.6:2.8)*s,8*s).setPosition(pos.x,pos.y+(cold?.48:1)*s,pos.z));
   });

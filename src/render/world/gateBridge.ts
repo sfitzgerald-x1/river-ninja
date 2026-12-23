@@ -160,10 +160,11 @@ function cobbles(add:Add,r:Rng,path:number,span:number,band:number) {
   g.dispose();
 }
 
-/** Six square posts centred 1.61 m from the road axis. The collision
+/** Square posts centred 1.61 m from the road axis. The collision
  * line follows the red handrail; the bronze finials are ornamental. */
 function railing(box:Box,add:Add,x:number,extent:number) {
-  const bays=5, step=2*extent/bays;
+  // Keep the same ~1.6 m rhythm on the longer far-bank crossing.
+  const bays=Math.max(5,Math.round(2*extent/1.6)), step=2*extent/bays;
   box(rust,x,.182,0,.155,.15,2*extent+.145);
   box(lacquer,x,.257,0,.172,.055,2*extent+.145);
   box(lacquer,x,.555,0,.106,.084,2*extent+.11);

@@ -13,6 +13,7 @@ import { longForm } from '../mode';
 import { GARDEN_COURT, ISLAND_TOP, LAKE_BRIDGES } from './garden';
 import { bodyFree, searchAppearPoint } from '../../../mechanics/phantom/appear';
 import { StubPlayer } from '../../../mechanics/shared/testing/stubs';
+import { asBuilt } from './lift.testkit';
 import { ISLAND_LOOP } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
@@ -32,7 +33,7 @@ function walk(L: Level, route: [number, number][]): { ok: boolean; at: string; f
 describe('the garden of still water: the island loop (I-1 (iii-b))', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L = buildJourney(seed);
+      const L = asBuilt(() => buildJourney(seed));
       // THE CROSSINGS: one `lake-bridge` each, flush (≤ 1.0 m over the ice), filled to it
       const br = L.solids.filter((s) => s.tag === 'lake-bridge').sort((a, b) => a.box.min.x - b.box.min.x);
       expect(br.length).toBe(LAKE_BRIDGES.length);

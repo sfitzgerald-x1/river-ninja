@@ -18,6 +18,20 @@ export function barFrame({min,max}:Box3, court:Box3) {
     w:Math.max(dx,dz), h:max.y-min.y, d:Math.min(dx,dz) };
 }
 
+// A doorway normally has a single slab. The yard supplies a collision box
+// per leaf instead. Share one frame and centre seal only for matching halves;
+// disjoint doors that open on the same event keep their own frames.
+function openings({look,bar}:BarredGate):readonly Box3[] {
+  if(look!=='doors'||bar.length!==2) return bar;
+  const [a,b]=bar;
+  if(a.min.y!==b.min.y||a.max.y!==b.max.y) return bar;
+  const span=a.max.x-a.min.x>=a.max.z-a.min.z?'x':'z', depth=span==='x'?'z':'x';
+  if(a.min[depth]!==b.min[depth]||a.max[depth]!==b.max[depth]) return bar;
+  const [lo,hi]=a.min[span]<b.min[span]?[a,b]:[b,a];
+  if(lo.max[span]!==hi.min[span]||Math.abs(lo.max[span]-(lo.min[span]+hi.max[span])*.5)>.001) return bar;
+  return [{min:lo.min,max:hi.max}];
+}
+
 // One draw for the whole palace. The only upload when a court clears is
 // that gate's interval in the instance clock, including every box it owns.
 class Bars {
@@ -141,7 +155,7 @@ class Bars {
   }
 
   add(gate:BarredGate) {
-    for(const box of gate.bar) {
+    for(const box of openings(gate)) {
       this.f=barFrame(box,gate.court);
       const {x,y,z,w,h,d}=this.f;
       const r=Math.max(w,h)+d+1;

@@ -6,10 +6,13 @@ import type { Level, SimContext } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { HILLSIDE } from '../../world/journey/palace/hillsideReturn';
+import { NORTH_LIFT } from '../../world/northLift';
 import { landingOk } from '../phantom/appear';
 import { MOVE } from '../shared/tuning';
 import { groundTopY, hazardAt, safeFooting, safeTravel, Steering, surfaceTravel } from './steer';
 
+/** the new valley raises the whole palace, its return zones with it */
+const LIFT = NORTH_LIFT.on ? NORTH_LIFT.dy : 0, TOP = HILLSIDE.y1 + LIFT;
 const L = buildJourney(1), bare: Level = { ...L, zones: L.zones.filter((z) => !z.returnOnly) };
 const withZones = new PhysicsWorld(L), without = new PhysicsWorld(bare);
 const WEST = [-60, -30, 0, 30, 60].map((d) => ({ x: -Math.cos((d * Math.PI) / 180), y: 0, z: Math.sin((d * Math.PI) / 180) }));
@@ -17,7 +20,7 @@ const WEST = [-60, -30, 0, 30, 60].map((d) => ({ x: -Math.cos((d * Math.PI) / 18
 /** Places on the floors inside the west walls, 0.4 to 3 m from the inner face. */
 function* places(): Generator<{ x: number; y: number; z: number; hall: boolean }> {
   for (const [outer, z0, z1] of HILLSIDE.strips) for (let z = z0 + 1; z < z1 - 1; z += 1.5) for (const d of [0.4, 0.8, 1.5, 3]) {
-    const x = outer + 1 + d, g = without.groundHeight(x, z, 74);
+    const x = outer + 1 + d, g = without.groundHeight(x, z, 74 + LIFT);
     if (Number.isFinite(g.y) && !hazardAt(without, { x, y: g.y, z })) yield { x, y: g.y, z, hall: outer === -42 };
   }
 }
@@ -47,14 +50,14 @@ describe('return zones behind a wall', () => {
     let inside = 0, above = 0, wouldDo = 0;
     const letIn: string[] = [];
     for (const [outer, z0, z1] of HILLSIDE.strips) for (let z = z0 + 1; z < z1 - 1; z += 1) for (let x = outer - 0.6; x > outer - 8; x -= 0.5) {
-      const y = without.groundHeight(x, z, HILLSIDE.y1).y;
-      if (!Number.isFinite(y) || y > HILLSIDE.y1 - 1) continue;
+      const y = without.groundHeight(x, z, TOP).y;
+      if (!Number.isFinite(y) || y > TOP - 1) continue;
       inside++;
       const p = { x, y, z };
       expect(hazardAt(withZones, p)).toBe(true);
       // (on the steep rock a corner of the footprint may lie above the zone's top: a body there stands ON that, over the zone, not in it)
       const top = groundTopY(without, x, z, y + MOVE.stepHeight + 0.05);
-      if (top - 0.5 >= HILLSIDE.y1) above++;
+      if (top - 0.5 >= TOP) above++;
       else if (safeFooting(withZones, p, x, z)) letIn.push(`(${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}) with its footprint's top at ${top.toFixed(2)}`);
       expect(landingOk(ctx(withZones, L), p)).toBe(false);
       if (landingOk(ctx(without, bare), p)) wouldDo++;

@@ -122,6 +122,24 @@ export function moveArenas(l: Level, dz: (z: number) => number): void {
     }),
   );
 }
+/** THE GROUND NORTH OF `z` WENT UP by `dy` (the new valley's lift, `northLift.ts`): the floor heights the records keep as plain numbers go up with
+ *  it, or every rule reads the Shogun's hall 12 m under its floor. An arena on both sides of the line is an error. Fresh objects, as in `moveArenas`;
+ *  the seal is the fort's own box when the fort has one (already lifted with the level). */
+export function liftArenas(l: Level, z: number, dy: number): void {
+  keepArenas(
+    l,
+    arenasOf(l).map((a) => {
+      const zs = [a.entry[1], ...(a.exit ? [a.exit[1]] : []), ...[...a.kickPairs.map((k) => k.lane), ...a.chargeLanes.map((c) => c.rect), ...a.perimeter, ...(a.pad ? [a.pad] : [])].flatMap((r) => [r.z0 + 1e-6, r.z1 - 1e-6])];
+      const up = a.entry[1] >= z;
+      const torn = zs.find((q) => q >= z !== up);
+      if (torn !== undefined) throw new Error(`arena ${a.stop}: its records lie across the lift's line at z ${z} (z ${torn})`);
+      if (!up) return a;
+      const own = l.forts.some((f) => f.id === a.fortId && a.seal && f.seal?.includes(a.seal));
+      const seal = a.seal && !own ? { min: { ...a.seal.min, y: a.seal.min.y + dy }, max: { ...a.seal.max, y: a.seal.max.y + dy } } : a.seal;
+      return { ...a, floorY: a.floorY + dy, seal };
+    }),
+  );
+}
 /** The arenas of a level built by buildAscent (or of a copy of one). */
 export const arenasOf = (l: Level): ArenaInfo[] => ARENAS_OF.get(l) ?? ARENAS_BY_KEY.get(levelKey(l)) ?? [];
 

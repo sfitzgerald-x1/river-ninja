@@ -69,6 +69,22 @@ class Range {
     this.add(box, ink, x - 19.5, y + 9.45, z + 9.89, 91, .32, .19);
   }
 
+  // Shallow wall version of the shrine's stone lantern: amber paper behind
+  // ink bars, a brass lozenge, and a snow-capped shade. No post in the lane.
+  lantern(x: number, y: number, z: number) {
+    this.add(box, ink, x, y, z + .01, .66, .96, .06);
+    this.add(box, '#ffcc79', x, y, z + .12, .58, .74, .18);
+    for (const s of sides) {
+      this.add(box, black, x + s * .29, y, z + .208, .045, .81, .04);
+      this.add(box, ink, x, y + s * .39, z + .13, .72, .08, .24);
+      this.add(box, gold, x, y + s * .32, z + .216, .56, .035, .02);
+    }
+    this.add(box, umber, x, y, z + .219, .18, .18, .03, 0, 0, Math.PI / 4);
+    this.add(cylinder, gold, x, y, z + .237, .06, .02, .06, halfPi);
+    this.add(box, '#49525e', x, y + .46, z + .11, .87, .09, .28, .19);
+    this.add(box, '#ccd5e6', x, y + .525, z + .11, .87, .05, .28, .19);
+  }
+
   ground(field: Heightfield, x: number, z: number) {
     const floor = new T.PlaneGeometry(22, 14.45, 44, 29).rotateX(halfPi);
     const p = floor.attributes.position;
@@ -161,6 +177,12 @@ export function drillYard(solids: readonly Solid[], field: Heightfield) {
   if (!posts.length) return;
   const x = centre(posts[0]), z = depth(posts[0]);
   const range = new Range();
+  // The long face from the stair to the Sanmon. Anchor to the actual walk,
+  // not the camera or a terrain mesh, and keep clear of the corner and stair.
+  const wall = solids.find(s => s.tag === 'walk-deck' && s.box.max.x < x &&
+    Math.abs(s.box.max.z - (z - 20)) < .05 && s.box.max.x - s.box.min.x > 16);
+  const lamps = wall && new T.Vector4(wall.box.max.x - 7, wall.box.max.y - 1, wall.box.max.z, 5);
+  if (lamps) for (const side of sides) range.lantern(lamps.x + side * lamps.w, lamps.y, lamps.z);
   range.standards(x, field.height(x, z), z);
   range.ground(field, x + 9, z - 2.775);
   posts.forEach((s, i) => range.post(centre(s), s.box.max.y, depth(s), i % 2 === 0));
@@ -179,6 +201,7 @@ export function drillYard(solids: readonly Solid[], field: Heightfield) {
   const ready = new Promise<void>(resolve => {
     const url = new URL('./drillYard.webp', import.meta.url);
     const atlas = new T.TextureLoader().load(url.href, () => { material.visible = true; resolve(); }, undefined, () => {
+      if (lamps) lamps.w = 0; // No light pools if the fittings never appear.
       console.warn('Drill yard atlas unavailable; keeping the original posts and dais');
       resolve();
     });
@@ -187,5 +210,5 @@ export function drillYard(solids: readonly Solid[], field: Heightfield) {
     material.map = atlas;
     material.addEventListener('dispose', () => atlas.dispose());
   });
-  return { mesh, ready };
+  return { mesh, ready, lamps };
 }

@@ -14,6 +14,7 @@ import type { Box3, Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { buildJourney } from '../world';
+import { NORTH_LIFT } from '../world/northLift';
 import { GateKeepers, HIDDEN_S } from './gateKeepers';
 import { components } from './registry';
 
@@ -21,6 +22,8 @@ const T = { timeout: 1_800_000 };
 /** s from his first step in the court within which each has to rise (or he would be marked while still down), and how much of that he stands in each of the first two places. */
 const RISE_S = HIDDEN_S, STAND_S = 3;
 const BUILT = buildJourney(1);
+/** m by which the new valley raises the palace: its places below are written at the heights it is built at. */
+const LIFT = NORTH_LIFT.on ? NORTH_LIFT.dy : 0;
 /** Every court whose gates wait for all its enemies, with those gates' ids (some open two). */
 const COURTS = (() => {
   const m = new Map<string, { g: BarredGate; ids: number[] }>();
@@ -127,9 +130,9 @@ describe('everybody who hides in a barred court rises with the player in it', ()
 describe('the garden (gate 4): its three in sight killed, its two whites still in hiding', () => {
   const garden = BUILT.barredGates!.find((g) => g.id === 4)!;
   /** The foot of the gorge stair, east of the court: the whites stay down with him there. */
-  const STAIR = { x: 47, y: 68, z: 838 };
+  const STAIR = { x: 47, y: 68 + LIFT, z: 838 };
   /** The garden's south wall-walk. It lies over the court's footprint and the whites' leash. */
-  const WALK = { x: 0, y: 70.5, z: 834.8 };
+  const WALK = { x: 0, y: 70.5 + LIFT, z: 834.8 };
   const come = (to: Vec3) => {
     const r = start(memberIds(BUILT, garden), [1, 2, 3, 11, 12, 13]); // (the way he came is open)
     const at = { x: to.x, y: r.sim.physics.groundHeight(to.x, to.z, to.y + 1).y + 0.01, z: to.z };

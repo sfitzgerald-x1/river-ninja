@@ -1,15 +1,27 @@
 import * as T from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
+import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world/ascent/journey';
+import { NORTH_LIFT, NORTH_LIFT_OF } from '../../world/northLift';
 import { RoofMask } from '../vfx/snow';
 import { audienceHall } from './audienceHall';
 import { ground } from './ground';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-it('dresses the real hall in one opaque draw, with sheltered boards clear of the fallback and no level changes', async () => {
-  const level = buildJourney(1), field = new Heightfield(level.terrain);
+it.each([false, true])('dresses the hall in one draw without changing the level (north lift: %s)', async (lift) => {
+  const previous = NORTH_LIFT.on;
+  let level: ReturnType<typeof buildJourney>;
+  try {
+    NORTH_LIFT.on = lift;
+    level = buildJourney(1);
+  } finally {
+    NORTH_LIFT.on = previous;
+  }
+  const field = new Heightfield(level.terrain);
+  const dy = lift ? NORTH_LIFT.dy : 0;
+  expect(NORTH_LIFT_OF.get(level)?.dy ?? 0).toBe(dy);
   const snapshot = () => JSON.stringify([level.solids, level.drawn, level.barredGates, level.spawns]);
   const before = snapshot();
   const atlas = new T.Texture<HTMLImageElement>();
@@ -41,7 +53,7 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
   // Through a hoop and bare paper on each wall, the front facet must
   // stand clear of the next layer rather than flicker down the middle.
   for (const side of [-1, 1]) for (const y of [73.05, 73.22]) {
-    const origin = new T.Vector3((side < 0 ? roof.min.x : roof.max.x) - side, y, 838.69);
+    const origin = new T.Vector3((side < 0 ? roof.min.x : roof.max.x) - side, y + dy, 838.69);
     const hits = new T.Raycaster(origin, new T.Vector3(side, 0, 0)).intersectObject(mesh);
     expect(hits[0].distance).toBeCloseTo(1 - .203 - (y === 73.05 ? .045 : .033), 2);
     expect(hits[1].distance - hits[0].distance).toBeGreaterThan(.01);
@@ -62,6 +74,7 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
     .filter(b => b.max.x >= -42 && b.min.x <= -28 && b.max.z >= 832 && b.min.z <= 871)
     .map(b => new T.Box3(new T.Vector3().copy(b.min), new T.Vector3().copy(b.max)));
   const p = new T.Vector3(), { position, uv } = g.attributes;
+  const edge = level.solids.find(s => s.tag === 'hall-edge')!.box;
   let reach = 0, error = 0, boards = 0, ash = 0;
   for (let i = 0; i < position.count; ++i) {
     p.fromBufferAttribute(position, i);
@@ -69,7 +82,8 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
     // The two floor rectangles in the atlas: cedar inside and ash outside.
     const cedar = uv.getX(i) < .5 && uv.getY(i) > .235;
     if (cedar || (uv.getX(i) > .5 && uv.getY(i) > .31 && uv.getY(i) < .59)) {
-      error = Math.max(error, Math.abs(p.y - ground - .012));
+      const support = cedar && p.x > edge.min.x && p.z >= Math.floor(edge.min.z) ? 68 + dy : ground;
+      error = Math.max(error, Math.abs(p.y - support - .012));
       if (cedar) ++boards; else ++ash;
     }
     let gap = Math.abs(p.y - ground);
@@ -80,6 +94,18 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
   expect(ash).toBeGreaterThan(0);
   expect(error).toBeLessThan(1e-4);
   expect(reach).toBeLessThanOrEqual(.25);
+
+  // One continuous cedar surface through the join, including the first half quad.
+  // The drawbridge approach outside must still show the snowy strip.
+  const floor = new T.Raycaster(undefined, new T.Vector3(0, -1, 0), 0, .3);
+  for (const x of [-30.01, -29.99, -29.5, -29.01]) {
+    for (const z of [836.51, 844, cover.max.z - .26]) {
+      floor.ray.origin.set(x, 68.1 + dy, z);
+      expect(floor.intersectObject(mesh)[0]?.point.y).toBeCloseTo(68.012 + dy, 4);
+    }
+  }
+  floor.ray.origin.set(-29.5, 68.1 + dy, 855);
+  expect(floor.intersectObject(mesh)).toHaveLength(0);
 
   // Shoot down just behind the nose of each stair, not under the next
   // (overlapping) solid. Cover both the cedar flight and the burnt steps.
@@ -107,15 +133,42 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
     expect(hits, `actor ${id}`).toBe(0);
   }
 
+  // The upper edge of the silk beside the burnt doorway must move with
+  // the northern plateau. A buried screen can pass the support check.
+  const silkTop = new T.Vector3(-39.08 + 1.05, 71.5 + 7.05 + dy, 865.86);
+  let nearest = Infinity;
+  for (let i = 0; i < position.count; ++i) nearest = Math.min(nearest, p.fromBufferAttribute(position, i).distanceTo(silkTop));
+  expect(nearest).toBeLessThan(.0001);
   const mask = new RoofMask();
   mask.setCover([cover]);
-  mask.build(undefined, -35, 70, 842);
+  mask.build(undefined, -35, 70 + dy, 842);
   for (let x = roof.min.x; x <= roof.max.x; x += .5) {
-    for (let z = roof.min.z; z <= roof.max.z; z += .5) expect(mask.covered(x, 80, z)).toBe(1);
+    for (let z = roof.min.z; z <= roof.max.z; z += .5) expect(mask.covered(x, 80 + dy, z)).toBe(1);
   }
-  expect(mask.covered(-35, 70, 852)).toBe(0);
+  expect(mask.covered(-35, 70 + dy, 852)).toBe(0);
   expect(mask.covered(-35, roof.max.y + 1, 842)).toBe(0);
   mask.dispose();
+  // The public build parses a fresh object without the builder's WeakMap.
+  // Compare all vertices too: a roof or a stair may still set an extreme
+  // even if a painting between them has slipped under the floor.
+  const shipped = parsePrebuilt(prebuiltJson(level));
+  expect(NORTH_LIFT_OF.has(shipped)).toBe(false);
+  const base = ground(shipped.terrain, new T.MeshBasicMaterial(), shipped.solids);
+  load.mockImplementationOnce((_url, onLoad) => {
+    const copy = new T.Texture<HTMLImageElement>();
+    onLoad?.(copy);
+    return copy;
+  });
+  const parsed = audienceHall(shipped, new Heightfield(shipped.terrain), base.geometry)!;
+  await parsed.ready;
+  const back = parsed.mesh.geometry;
+  g.computeBoundingBox(); back.computeBoundingBox();
+  expect(back.boundingBox!.min.y).toBe(g.boundingBox!.min.y);
+  expect(back.boundingBox!.max.y).toBe(g.boundingBox!.max.y);
+  expect(back.attributes.position.count).toBe(position.count);
+  expect(position.array.every((v, i) => v === back.attributes.position.array[i])).toBe(true);
+  back.dispose(); parsed.mesh.material.dispose();
+  base.geometry.dispose(); base.material.dispose();
   g.dispose(); mesh.material.dispose();
   expect(dispose).toHaveBeenCalledTimes(1);
 }, 60_000);

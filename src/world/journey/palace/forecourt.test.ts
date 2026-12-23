@@ -14,6 +14,7 @@ import { buildJourney } from '../../ascent/journey';
 import { capExitProblems, drawnProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { FORECOURT } from './forecourt';
+import { asBuilt } from './lift.testkit';
 import { palaceSolids, slots } from './stage.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
@@ -25,7 +26,7 @@ const NAMED_ON_FLOOR = new Set(['forecourt-gate-pier', 'lantern-post', 'forecour
 describe('the forecourt (I-1 (v))', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L: Level = buildJourney(seed);
+      const L: Level = asBuilt(() => buildJourney(seed));
       const F = FORECOURT, C = F.court;
       const inK8 = (s: Solid) => { const cx = (s.box.min.x + s.box.max.x) / 2, cz = (s.box.min.z + s.box.max.z) / 2; return cx > C.x0 + 0.6 && cx < C.x1 - 0.6 && cz > C.z0 + 0.6 && cz < C.z1; };
       // NOTHING STANDABLE IN K8 ABOVE 79.0 but its floor (a flagged top or a trunk is no standing place)

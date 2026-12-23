@@ -73,8 +73,8 @@ export class Village {
   private spin=new T.Matrix4();
   private turning:T.Matrix4[]=[];
 
-  constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight) {
-    const solids=level.solids.filter(s=>villageSolid(s)&&!passRock(s)), markers=level.decor.filter(d=>d.tag==='village-front');
+  constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight,stable?:ReadonlySet<Solid>) {
+    const solids=level.solids.filter(s=>villageSolid(s)&&!passRock(s)&&!stable?.has(s)), markers=level.decor.filter(d=>d.tag==='village-front');
     const banners=level.decor.filter(d=>d.kind==='routeMarker'&&d.tag==='banner'&&(d.leg===3||d.leg===4));
     for(const face of runFaces(level.solids)) if(passRock(face)) solids.push(face);
     const houses=new Map<string,{yaw:number;straw:boolean}>();
@@ -85,6 +85,14 @@ export class Village {
     const props=new Map<string,Occluder[]>();
     const furnishings=new Set<T.BufferGeometry>();
     let proxies=0;
+    // Stables have their own painted mesh, but their roofs and walls still
+    // use the hamlet's cheap shared box shadows, including off-camera ones.
+    if(stable) for(const s of stable) if(s.group!==undefined) {
+      const box=new T.Box3(new T.Vector3().copy(s.box.min),new T.Vector3().copy(s.box.max)),p=center(s);
+      const transform=new T.Matrix4().makeScale(...box.getSize(new T.Vector3()).toArray()).setPosition(p);
+      this.range.add({key:'',transform,caster:true,bound:box.getBoundingSphere(new T.Sphere())},p.x,p.z);
+      proxies++;
+    }
     // Bake the fixed facades and furnishings of each hamlet together. Keep
     // repeated courses, rice and the moving wheel independently instanced.
     const facade=(shape:string|T.BufferGeometry,m:T.Matrix4,leg=0,caster=false,decor?:Decor)=>{
@@ -126,12 +134,23 @@ export class Village {
     }
     for(const s of solids) {
       const {min:a,max:b}=s.box,home=s.group===undefined?undefined:houses.get(houseKey(s));
-      const key=s.tag==='village-roof'?(home?.straw?'straw':'tiles'):s.tag==='farm-tile'?'farm-thatch':s.tag!;
+      let key=s.tag==='village-roof'?(home?.straw?'straw':'tiles'):s.tag==='farm-tile'?'farm-thatch':s.tag!;
       let yaw=(home&&(homes.includes(s.tag!)||s.tag==='village-roof'||s.tag==='porch'))?home.yaw:
         (horizontal(s)!==(s.tag==='broken-bridge')?0:Math.PI/2);
       // These short stumps extend along Z, regardless of whether the
       // remaining planks are longer or shorter than the gap is wide.
-      if(key==='broken-bridge'&&s.leg===3) yaw=0;
+      if(key==='broken-bridge') {
+        if(s.leg===3) yaw=0;
+        // A stub narrower along travel than across it is ambiguous. An
+        // adjoining span on X gives us both the axis and the bearing end.
+        const span=level.solids.find(({tag,box:{min,max}})=>tag==='bridge-span' &&
+          Math.abs(max.y-b.y)<.01 && Math.abs(min.z-a.z)<.01 && Math.abs(max.z-b.z)<.01 &&
+          (Math.abs(max.x-a.x)<.01 || Math.abs(min.x-b.x)<.01));
+        if(span) {
+          key='snapped-end';
+          yaw=span.box.min.x<a.x?Math.PI/2:-Math.PI/2;
+        }
+      }
       if(key==='broken-bridge-post') {
         const stub=solids.find(p=>p.tag==='broken-bridge'&&p.leg===s.leg&&
           p.box.min.x<=a.x&&p.box.max.x>=b.x&&Math.max(p.box.min.z-b.z,a.z-p.box.max.z)<1);

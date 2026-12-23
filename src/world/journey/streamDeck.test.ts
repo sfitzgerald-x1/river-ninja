@@ -45,7 +45,8 @@ const expectBlock = (was: readonly Solid[], now: readonly Solid[], own: (s: Soli
 /** the same solids, two of them with each other's id */
 const swapped = (ss: readonly Solid[], a: number, b: number): Solid[] => ss.map((s) => (s.id === a ? { ...s, id: b } : s.id === b ? { ...s, id: a } : s));
 const isRail = (s: Solid) => s.tag === 'bridge-rail';
-const isBridge = (s: Solid) => s.leg === 3 && /^bridge/.test(s.tag ?? '');
+/** the deck's own pieces, by leg, tag and place (the fork's footbridge further north is tagged `bridge` too) */
+const isBridge = (s: Solid) => s.leg === 3 && /^bridge/.test(s.tag ?? '') && s.box.max.z > 320 && s.box.min.z < 360;
 
 for (const seed of SEEDS)
   describe(`the stream bridge, seed ${seed}`, () => {

@@ -584,6 +584,26 @@ describe('the well through a run', () => {
     expect(p.said('wellDrunk').length).toBe(1);
   });
 
+  it('kills on: the win’s last kill is his sixtieth and gives the seventh heart, the well the eighth; the same after a death and a reload (the captain)', { timeout: 60_000 }, () => {
+    let p = page(stored({ counted: Array.from({ length: 57 }, (_, i) => 300 + i) }));
+    expect(p.hp()).toEqual([6, 6]);
+    winIt(p);
+    expect(p.player.maxHp()).toBe(7);
+    p.go(BY_WELL);
+    p.hush();
+    p.wait(LID_S + DRINK_S + 0.1, holdV());
+    expect(p.said('maxHealthUp', 'wellDrunk')).toEqual([
+      ['maxHealthUp', { maxHp: HEARTS_MAX, kills: 60, nextAt: null, prevAt: 60, gained: true, source: 'well' }],
+      ['wellDrunk', { groupId: G, pos: WELL, maxHp: HEARTS_MAX }],
+    ]);
+    expect(p.hp()).toEqual([8, 8]);
+    p.die();
+    expect(p.hp()).toEqual([8, 8]);
+    expect(p.disk()).toMatchObject({ hearts: 7, wells: [G] });
+    p = page(p.snapshot());
+    expect(p.hp()).toEqual([8, 8]);
+  });
+
   it('kills off: a new run has only its wells, an old one keeps its six; the same after a death and a reload', { timeout: 60_000 }, () => {
     for (const [counted, base] of [[null, START], [30, 6]] as const) {
       const ids = Array.from({ length: counted ?? 0 }, (_, i) => 300 + i);

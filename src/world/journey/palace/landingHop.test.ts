@@ -27,6 +27,7 @@ import { HEAVY, NINJA } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { DRILL_YARD } from './drillYard';
+import { asBuilt } from './lift.testkit';
 import { LADDER } from './kit';
 import { PALACE_STAGES } from './palace';
 
@@ -35,7 +36,7 @@ const T = { timeout: 1_800_000 };
 function built(on: boolean): Level {
   const was = PALACE_STAGES.lowLanding;
   PALACE_STAGES.lowLanding = on;
-  try { return buildJourney(1); } finally { PALACE_STAGES.lowLanding = was; }
+  try { return asBuilt(() => buildJourney(1)); } finally { PALACE_STAGES.lowLanding = was; }
 }
 interface Built { name: 'NEW' | 'OLD'; level: Level; landing: number }
 const NEW: Built = { name: 'NEW', level: built(true), landing: DRILL_YARD.w1Door.landing };

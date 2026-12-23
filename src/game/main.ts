@@ -48,6 +48,7 @@ import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
 import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
 import { endLinks, pauseMenu } from './menuWiring';
@@ -93,6 +94,7 @@ if (debugStart) applyDebugStart(level, debugStart);
 // ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
+setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas unannounced, and arriving in view: off until the hunters come (whiteAmbush.ts)
 const storage = ((): SaveStorage | null => {
   try {
     return window.localStorage;
@@ -632,6 +634,14 @@ function resumeAfterDeath(si: SimContext['input']): void {
   saveDue = true;
 }
 
+/** Five seconds in stone and his net found no place: back as a death puts him back, but unhurt and with no death counted. */
+function freeFromStone(si: SimContext['input']): void {
+  const hp = player.hp();
+  comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+  player.keepHearts?.(hp); // (the way back fills them: he gains none by it)
+  toast(shrineTracker.last !== null ? 'Freed. Back at the shrine.' : 'Freed. Back at the start.');
+}
+
 // dev / ?debug only: drive a death and read the save from a headless check (window.__rnRun.kill() / .save())
 if (DEBUG_UI)
   (window as unknown as { __rnRun?: unknown }).__rnRun = {
@@ -643,6 +653,7 @@ if (DEBUG_UI)
     save: () => buildSave(),
     stored: () => new RunStore(storage, levelKey(params), false).load(),
     role: () => store.role,
+    events: sim.events,
   };
 
 // a brief game-side toast (shrine names); the ink HUD has no slot for it yet
@@ -819,6 +830,7 @@ const loop = new Loop({
     stepSavedNote(FIXED_DT);
     // (a boss who fell in this very step: the gates' step and the save point come before the world goes back)
     if (run.takeResume()) comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+    else if (!runEnded && player.stuckInStone) freeFromStone(si);
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands

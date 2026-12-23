@@ -1,7 +1,8 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
-import { Rng } from '../../core/math';
+import { type Box3, Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
+import { STRETCH_OF } from '../../world/stretch';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
 // exclude the gutter. Plain timber samples the white chip in the corner.
@@ -20,6 +21,8 @@ class Hall {
   private rgb: number[] = [];
   private uv: number[] = [];
   private triangles: number[] = [];
+
+  constructor(private readonly edge?: Box3) {}
 
   private stamp(shape: T.BufferGeometry, tile: Tile, colour: string, matrix: T.Matrix4) {
     const { position, normal, uv } = shape.attributes;
@@ -46,11 +49,18 @@ class Hall {
   }
 
   floor(tile: Tile, field: Heightfield, x: number, z: number, w: number, d: number) {
+    const edge = tile === cedar ? this.edge : undefined;
     // Keep the paint clear of the ground even along the unrecessed threshold
     // and in the outside ash patch. The ground sampler still owns foot height.
     const plane = new T.PlaneGeometry(w, d, Math.ceil(w), Math.ceil(d)).rotateX(-Math.PI / 2);
     const p = plane.attributes.position;
-    for (let i = 0; i < p.count; ++i) p.setY(i, field.height(x + p.getX(i), z + p.getZ(i)));
+    for (let i = 0; i < p.count; ++i) {
+      const px = x + p.getX(i), pz = z + p.getZ(i);
+      // Carry the last level board across the sunken strip, not down the moat slope.
+      // Include the row under the landing: the strip begins halfway through a quad.
+      const across = edge && px > edge.min.x && px <= edge.max.x && pz >= Math.floor(edge.min.z) && pz <= edge.max.z;
+      p.setY(i, field.height(across ? edge.min.x : px, pz));
+    }
     this.stamp(plane, tile, '#fff', new T.Matrix4().makeTranslation(x, .012, z));
     plane.dispose();
   }
@@ -103,7 +113,7 @@ class Hall {
     for (const z of [838.7, 844.58, 850.46, 859]) this.lamp(x + inward * .203, z);
   }
 
-  ruin(field: Heightfield) {
+  splinters(field: Heightfield) {
     // Fallen splinters are only a few centimetres deep, scattered along
     // the west edge of the open court, away from the stair and the door.
     const rng = new Rng(508);
@@ -113,6 +123,15 @@ class Hall {
       m.scale(new T.Vector3(rng.range(.05, .153), .057, rng.range(.06, .65)));
       this.stamp(cube, white, i % 4 ? soot : wood, m.setPosition(x, field.height(x, z) + .0285, z));
     }
+  }
+
+  // Only these details were painted at absolute palace elevations. The roof,
+  // steps, floor and loose splinters already follow lifted solids or terrain.
+  wallArt(left: number, right: number, dy: number) {
+    const start = this.xyz.length;
+    this.endScreen();
+    this.screens(left, 1);
+    this.screens(right, -1);
     // Split beams lie along the wall. The flames and moving gate are separate.
     for (const [z, y, tilt, length] of [[860.6, 70.86, .56, 8.1], [861.1, 69.73, -.39, 6.9],
       [854, 73.64, .36, 5.72], [845, 74.7, .41, 4.63]]) {
@@ -129,6 +148,7 @@ class Hall {
     }
     this.box(ink, -34.5, 77.86, 865.91, 6.84, .71, .28);
     this.box(ochre, -34.5, 77.97, 865.81, 6.66, .066, .105);
+    for (let i = start + 1; i < this.xyz.length; i += 3) this.xyz[i] += dy;
   }
 
   finish() {
@@ -177,7 +197,7 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
       p.setY(k, p.getY(k) - .05);
     }
   }
-  const art = new Hall();
+  const art = new Hall(level.solids.find(s => s.tag === 'hall-edge')?.box);
   art.box(soot, x, min.y + .57, z, w, .46, d);
   for (let i = 0; i < 10; ++i) art.box(umber, x, min.y + .18, min.z + .27 + i * 1.91, w, .36, .29);
   art.floor(cedar, field, x, z, w, d);
@@ -200,10 +220,9 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
     art.box(soot, cx, b.y - .15, dry ? b.z : a.z, width, .30, .056);
     if (dry) art.box(ochre, cx, b.y - .025, b.z + .033, width, .036, .011);
   }
-  art.endScreen();
-  art.screens(min.x, 1);
-  art.screens(max.x, -1);
-  art.ruin(field);
+  // The shipped level restores the stretch record, not the build-only lift map.
+  art.wallArt(min.x, max.x, STRETCH_OF.get(level)?.lift?.dy ?? 0);
+  art.splinters(field);
   // RoofMask blends four neighbouring half-metre samples. Start the fade
   // outside the eave, so even the last centimetre of cedar stays sheltered.
   const cover = new T.Box3(new T.Vector3().copy(min), new T.Vector3().copy(max));

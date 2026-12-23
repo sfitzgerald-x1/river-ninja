@@ -12,7 +12,7 @@ import { buildRiverValley } from '../../world';
 import { inPlayerView } from '../shared/perception';
 import { StubPlayer } from '../shared/testing/stubs';
 import { MOVE, PHANTOM } from '../shared/tuning';
-import { APPEAR, landingFor, leapPoint, searchAppearPoint, type AppearSearch } from './appear';
+import { APPEAR, bestFirst, checkAppear, landingFor, leapPoint, searchAppearPoint, type AppearFilter, type AppearSearch } from './appear';
 import { flatLevel, solid, zone } from './testkit';
 
 const R = BODY_SIZE.ninja.radius;
@@ -210,6 +210,41 @@ describe('appear-point search: every chosen point is valid (independent checker)
     expect(r.bad).toEqual([]);
     expect(r.found / list.length).toBeGreaterThan(0.6);
   }, 120_000);
+
+  // The search checks the place it likes best first and stops at the first good one. Here every place is checked, and the lowest score of the
+  // good ones taken, the first of equals: how it was done before (and what it cost: 10 to 20 ms in one step in the forest).
+  it('it picks the very place it would pick with every one checked, and checks far fewer', () => {
+    const list = [...settings(), ...valleySituations(80)], blocked: AppearFilter = (q) => Math.floor(q.x * 3 + q.z * 5) % 4 !== 0;
+    let same = 0, none = 0, looked = 0, all = 0;
+    for (const [k, s] of list.entries()) {
+      const sim = new Sim(s.level), player = new StubPlayer({ spawn: s.at, yaw: s.yaw }), seed = 1000 + k, accept = k % 2 ? blocked : undefined;
+      sim.add(player);
+      player.pos = { ...s.at };
+      const ctx = sim.context(emptyInput(), FIXED_DT), got = searchAppearPoint(ctx, null, player, s.at, seed, accept, true), full = searchAppearPoint(ctx, null, player, s.at, seed, accept);
+      const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
+      let want = -1, best = Infinity;
+      for (const [i, c] of got.candidates.entries()) {
+        const score = c.category * 10 + rng.next();
+        if (checkAppear(ctx, null, player, s.at, c.pos, undefined, accept) === null && score < best) (best = score), (want = i);
+      }
+      expect([k, got.chosen ? got.candidates.indexOf(got.chosen) : -1]).toEqual([k, want]);
+      // (asked for all of them it says of every one why not, and chooses the same)
+      expect([k, full.chosen ? full.candidates.indexOf(full.chosen) : -1, full.candidates.every((c) => c.ok || c.reason !== null)]).toEqual([k, want, true]);
+      same++;
+      if (want < 0) none++;
+      looked += got.candidates.filter((c) => c.ok || c.reason !== null).length;
+      all += got.candidates.length;
+      // (nothing found: every one was looked at, and says why not)
+      if (want < 0) expect([k, got.candidates.every((c) => c.reason !== null)]).toEqual([k, true]);
+    }
+    console.log(`[phantom] best first: the same place in ${same} of ${list.length} situations (nothing found in ${none}); looked at ${looked} of ${all} places`);
+    expect(none).toBeGreaterThan(0);
+    expect(looked).toBeLessThan(all / 2);
+  }, 120_000);
+
+  it('of two places it likes equally the first is it, as before', () => {
+    expect(bestFirst([3, 1, 2, 1, 0.5, 0.5])).toEqual([4, 5, 1, 3, 2, 0]);
+  });
 
   it('the search is deterministic (same seed → same point)', () => {
     const s = settings()[25];

@@ -1021,7 +1021,7 @@ export abstract class Architecture {
     } else if(d.kind==='stoneLantern') {
       for(const [y,w,h] of [[.09,.8,.18],[.26,.55,.17],[.73,.31,.83],[1.17,.69,.17],[1.29,.78,.1],[1.91,.8,.12]])
         this.add(round,stone,0,y,0,w,h,w);
-      this.box(d.tag==='ronin'?'#90cafa':lamp,0,1.59,0,.41,.53,.41);
+      this.box(d.tag==='ronin'?'#90cafa':d.tag==='forest-lantern-dark'?ink:lamp,0,1.59,0,.41,.53,.41);
       for(const x of [-.2,.2]) for(const z of [-.2,.2]) this.box(ink,x,1.59,z,.085,.56,.085);
       this.add(point,stone,0,2.04,0,1.19,.41,1.19);
       this.add(bead,ink,0,2.29,0,.25,.28,.25);

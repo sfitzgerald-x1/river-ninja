@@ -15,7 +15,7 @@ for(const production of [true,false])for(const touch of ['hit','notice'] as cons
   // Also record eventual ownership after the earlier actor finally gets a turn.
   let ownerThrow:string|null=null;try{first.update(w.ctx());}catch(e){ownerThrow=String(e);}
   console.log('DUP SECOND FIRST',JSON.stringify({observed,eventual:{ownerThrow,firstAdmission:a(first).admission,secondAdmission:a(second).admission,owner:a(first).squad?.members.get(first.id)===first,handlers:hc(w)}}));
-  expect(observed.secondAlive).toBe(false);expect(observed.secondHp).toBe(20);expect(observed.secondAwareness).toBe('unaware');expect(observed.events).toEqual([]);
+  expect(observed.secondAlive).toBe(false);expect(observed.secondHp).toBe(second.maxHp());expect(observed.secondAwareness).toBe('unaware');expect(observed.events).toEqual([]);
   if(production){expect(thrown).toBe(null);expect(observed.logged).toBe(1);}else expect(thrown).toMatch(/duplicate/);
  }finally{err.mockRestore();vi.unstubAllEnvs();}
 });

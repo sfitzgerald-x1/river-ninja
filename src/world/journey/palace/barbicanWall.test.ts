@@ -21,6 +21,7 @@ import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { BARBICAN_WALLS, barbicanWalls, COPING, COPINGS_OF } from './copings';
 import { DRILL_YARD } from './drillYard';
+import { asBuilt } from './lift.testkit';
 import { PALACE_BY } from './kit';
 import { PALACE_STAGES } from './palace';
 
@@ -28,7 +29,7 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 3_600_000;
 function built(seed: number, on: boolean): Level {
   Object.assign(PALACE_STAGES, { barbicanWall: on });
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { barbicanWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { barbicanWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {

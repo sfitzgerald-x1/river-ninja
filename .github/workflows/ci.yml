@@ -144,16 +144,21 @@ jobs:
           plan=$(jq -ce '.jobs' <<< "$result")
           sentinels=$(jq -ce '.sentinels | if . == [] or . == ["movement"] or . == ["world-geometry"] or . == ["movement","world-geometry"] then . else error("invalid sentinel matrix") end' <<< "$result")
           echo "slow plan: $plan; sentinel plan: $sentinels"
-          # One value, at most eight jobs, contiguous shard IDs, and at most one extended job, queued first.
+          # Up to eight regular jobs, plus both standalone Ronin parts (or one legacy extended step).
           jq -es '
             length == 1 and (.[0] |
-              type == "array" and length <= 8
+              type == "array" and length <= 10
               and ([.[].shard] | sort) == [range(1; length + 1)]
               and all(.[]; (.extended | type) == "boolean"
                 and (.seconds | type == "number" and . >= 0 and . == floor)
                 and (if .normal == 0 then .extended and .seconds == 0 else .seconds > 0 end))
-              and ([.[] | select(.extended)] | length) <= 1
-              and ([.[].normal | select(. != 0)] as $n | all($n[]; . == ($n | length)))
+              and ([.[] | select(has("longPart"))] as $parts |
+                if ($parts | length) == 0 then ([.[] | select(.extended)] | length) <= 1
+                else ($parts | map(.longPart)) == [1, 2]
+                  and all($parts[]; .extended and .normal == 0)
+                  and ([.[] | select(.extended)] | length) == 2 end)
+              and ([.[].normal | select(. != 0)] as $n | ($n | length) <= 8
+                and all($n[]; . == ($n | length)))
               and . == sort_by([(if .extended then 0 else 1 end), -.seconds, .shard]))
           ' <<< "$plan" > /dev/null || { echo "missing or malformed slow plan"; exit 1; }
           echo "slow-plan=$plan" >> "$GITHUB_OUTPUT"
@@ -231,12 +236,12 @@ jobs:
       && github.event.action == 'labeled' && github.event.label.name == 'ready'
       && needs.types-build.outputs.slow-plan != '' && needs.types-build.outputs.slow-plan != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.extended && 65 || 30 }}
+    timeout-minutes: ${{ matrix.longPart && 20 || matrix.extended && 65 || 30 }}
     strategy:
       fail-fast: false
       max-parallel: 5 # concurrency, not the maximum size of the slow plan
       matrix:
-        include: ${{ fromJSON(needs.types-build.outputs.slow-plan) }} # [{ shard, normal, extended, seconds }] in queue order
+        include: ${{ fromJSON(needs.types-build.outputs.slow-plan) }} # in queue order; optional longPart for Ronin
     steps:
       - uses: actions/checkout@v4
         with:
@@ -259,8 +264,13 @@ jobs:
         run: node scripts/test-suites.mjs pr --shard=${{ matrix.shard }}/${{ matrix.normal }}
       - name: the pr-long test
         if: ${{ !cancelled() && matrix.extended && steps.install.outcome == 'success' }} # also when the shard failed
-        timeout-minutes: 35
-        run: node scripts/test-suites.mjs pr-long
+        timeout-minutes: ${{ matrix.longPart && 17 || 35 }}
+        env:
+          LONG_PART: ${{ matrix.longPart }}
+        run: |
+          args=()
+          if [[ -n "$LONG_PART" ]]; then args+=("--long-part=$LONG_PART"); fi
+          node scripts/test-suites.mjs pr-long "${args[@]}"
   # Drafts and unrelated labels must not publish even a skipped job under the required check name.
   check:
     name: >-

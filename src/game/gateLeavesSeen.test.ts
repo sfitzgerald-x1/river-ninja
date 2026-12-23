@@ -14,6 +14,7 @@ import { createPlayer } from '../mechanics/player';
 import { Sight } from '../render/ink/sight';
 import { SwingGate } from '../render/world/gate';
 import { buildJourney } from '../world/ascent/journey';
+import { NORTH_LIFT } from '../world/northLift';
 import { DoorScreens } from './doorScreens';
 
 const T = { timeout: 180_000 }; // (the first row to run builds the level)
@@ -40,6 +41,8 @@ interface Pose {
 interface Leaf { covers: boolean; fade: number }
 interface Frame { n: number; time: number; feet: Vec3; still: boolean; dist: number; leaves: Leaf[] }
 
+/** the terrace before the Shogun's gate: 78 as the palace is built, and the new valley raises all of it */
+const TERRACE = 78 + (NORTH_LIFT.on ? NORTH_LIFT.dy : 0);
 const RONIN = { x: 42, z: 490 }, EMPRESS = { x: -20, z: 216 }, SHOGUN = { x: 0, z: 936 };
 /** (these gates all stand in their arena's south wall: he is inside them at a greater z, and looks straight in at yaw 0) */
 const inside = (m: number) => (g: Box3) => ({ x: (g.min.x + g.max.x) / 2, z: g.max.z + m });
@@ -48,8 +51,8 @@ const POSES: Record<string, Pose> = {
   Ronin: { near: RONIN, feet: () => ({ x: 42, z: 491.6 }) },
   // (a slow walk, 1.7 m/s: at a run he would be through the doorway in 0.4 s, and the gate would open again instead of shutting)
   'Shogun, walking backwards': { near: SHOGUN, feet: () => ({ x: 0, z: 939 }), walk: { x: 0, y: -0.49 } },
-  'Shogun, back to the gate': { near: SHOGUN, feet: () => ({ x: 0, z: 936.45 }), y: 78 },
-  'Shogun, back to the gate, turned': { near: SHOGUN, feet: () => ({ x: -3.8, z: 936.4 }), y: 78, yaw: (338 * Math.PI) / 180 },
+  'Shogun, back to the gate': { near: SHOGUN, feet: () => ({ x: 0, z: 936.45 }), y: TERRACE },
+  'Shogun, back to the gate, turned': { near: SHOGUN, feet: () => ({ x: -3.8, z: 936.4 }), y: TERRACE, yaw: (338 * Math.PI) / 180 },
   ...Object.fromEntries([1, 2, 3, 6].map((m, i) => [EMPRESS_FILMS[i], { near: EMPRESS, feet: inside(m) }])),
   'Empress, broken off': { near: EMPRESS, feet: inside(2), brokenOff: 5 },
 };

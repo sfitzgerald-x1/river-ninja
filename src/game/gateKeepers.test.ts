@@ -1018,6 +1018,11 @@ describe('the palace’s own gates', () => {
       keepers.step({ pos: him, alive: true }, FIXED_DT);
       const v = keepers.view([])!;
       const members = memberIds(level, g.def);
+      if (g.def.keepers) { // (gatekeepers: every one is marked at once, and the line counts the fallen: "Defeat the gatekeepers: 0 of 4")
+        expect([v.gateId, v.says, v.total, v.fallen, v.living.map((l) => l.id).sort((a, b) => a - b)], `gate ${g.def.id}`).toEqual([g.def.id, undefined, members.size, 0, [...members].sort((a, b) => a - b)]);
+        tell.push(`${g.def.id}: ${members.size} gatekeepers`);
+        continue;
+      }
       expect([v.gateId, v.says, v.living.length], `gate ${g.def.id}`).toEqual([g.def.id, { kind: 'all', left: members.size, court: g.def.courtName }, members.size === 1 ? expect.any(Number) : 0]);
       const besides = sim.actors.filter((a) => a.faction === 'enemy' && !members.has(a.id) && a.pos.x > c.min.x && a.pos.x < c.max.x && a.pos.z > c.min.z && a.pos.z < c.max.z).length;
       others += besides;
@@ -1025,7 +1030,7 @@ describe('the palace’s own gates', () => {
     }
     console.log(`GATES ${tell.join(', ')}`);
     expect(others, 'some court has men who do not count').toBeGreaterThan(0);
-    const g = barred.facts()[0], one = sim.actors.find((a) => a.id === g.holders![0].id)!, was = g.holders!.length;
+    const g = barred.facts().find((f) => f.holders)!, one = sim.actors.find((a) => a.id === g.holders![0].id)!, was = g.holders!.length;
     one.receiveHit({ attackerId: 1, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...one.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
     barred.step();
     expect(g.holders!.length).toBe(was - 1);

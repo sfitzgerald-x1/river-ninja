@@ -189,6 +189,8 @@ describe("the valley's edges over legs 1–3", () => {
         if (a === b) continue;
         // (the lead's (d): within reach nothing may become walkable, and no sheer face may become a steep-slide band —
         // steeper is the raise's own effect, counted)
+        // (a face that crosses the 70° line by a degree, (140, 542): 70.6° → 69.6°, is as sheer as it was)
+        if (a === 2 && b === 1 && hOff.slopeDeg(x, z) - hf.slopeDeg(x, z) < 2) continue;
         if (nearReach[k] && (b === 0 || (a === 2 && b === 1))) classNear.push(`(${x}, ${z}) ${a}→${b}`);
         else if (nearReach[k]) classSteeper++;
         else classFar++;

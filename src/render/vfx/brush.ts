@@ -154,6 +154,18 @@ export function portalFlick(c: Ctx, x: number, y: number, angle: number, progres
   c.restore();
 }
 
+/** A cut out of frame that he could still run into: its own wedge, pointing to where it lies — a solid fan, not the
+ *  hunter's chevron. Amber while its aim can move, red once committed (the outline's own colours). */
+export function cutFlick(c: Ctx, x: number, y: number, angle: number, scale: number, committed: boolean) {
+  c.save(); c.translate(x, y); c.rotate(angle); c.scale(scale, scale);
+  c.beginPath(); c.moveTo(-22, 0); c.arc(-22, 0, 44, -Math.PI / 3, Math.PI / 3); c.closePath();
+  c.lineJoin = 'round';
+  c.globalAlpha = 1; c.strokeStyle = P.paper; c.lineWidth = 11; c.stroke();
+  c.strokeStyle = P.ink; c.lineWidth = 7; c.stroke();
+  c.fillStyle = committed ? P.scarfRed : P.gold; c.fill();
+  c.restore();
+}
+
 /** Brush punctuation, deliberately independent of installed fonts. */
 export function mark(c: Ctx, alert: boolean) {
   c.rotate(0.12);
