@@ -436,6 +436,13 @@ export interface EnemySpawn {
    *  hold back. When the others have let the player go, those holding back go home with them, and the next alarm chooses
    *  afresh. Unaware, every member is an ordinary guard. Absent = today's rules exactly. */
   reserve?: { hold: number; joinAfter: number };
+  /** CALLED BY A GATE ('blade' only; other classes ignore it). The first step on which the player's feet are inside one of `gates` while he is
+   *  neither sneaking nor in Phase calls every living member of the group to that spot, as a mate's shout does, with the usual sign on them.
+   *  They run there before they begin to search. Once; armed again after a death. Until then they are ordinary, visible guards. Every spawn
+   *  of the group carries the same field. A Phase step across a gate is going through it, in the state in which he began it
+   *  (sneaking: unnoticed; upright: not). Ignored on a spawn with `ambush`,
+   *  `guardBox` or `reserve`: those say where he stays. Absent = today's rules exactly. */
+  alarm?: { gates: Box3[] };
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
@@ -1772,6 +1779,9 @@ export interface GameEvents {
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
+  /** A gate has called its guards (EnemySpawn.alarm): once per alarm, on the step they are called. `gate`: the middle of the box he crossed;
+   *  `from`: the middle of the group that is called, where it was. Never when he goes through in stealth, nor when all are after him already. */
+  gateAlarm: { groupId: number; gate: Vec3; from: Vec3 };
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
