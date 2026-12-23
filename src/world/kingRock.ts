@@ -5,14 +5,20 @@
 // ITS FRONT CORNER GOES, down to the road's level: the nearest place to stand is then 22 m and more from the parapet, on every seed. Not raised instead:
 // a higher front would stand before the red sun in the view from inside the fort. The pillar of rock beside the stairs, x -34 to -30, stays whole, and so
 // do the road and the bandits' posts on it. The rock's edge wanders from seed to seed, so what goes is whatever stands over `rock` inside the box.
-// A LATE edit (`deferLateTerrain`): nothing outside its own cells changes. It only ever digs.
-import { Heightfield } from '../core/terrain';
+// WHAT IS LEFT HAS TO READ AS GROWN ROCK from the road (the pictures of 0c4d4a6b did not: a ruled back wall, a notch down to a low place nobody saw
+// before, and bare rock paint beside the old moss): `back` digs three vertices more, so the wall steps in and out; `crest` closes the notch with a
+// ridge that falls from the pillar; and the faces keep the paint the old cliff had. Nothing of it brings rock nearer to the fort.
+// A LATE edit (`deferLateTerrain`): nothing outside its own cells changes.
 import type { LevelBuilder } from './builder';
 
 export const KING_ROCK_ON = { on: true };
 export const KING_ROCK = {
   /** the vertices it may lower, edges included */
   box: { x0: -28, x1: -12, z0: -108, z1: -98 },
+  /** ... and these behind it [x, z] */
+  back: [[-24, -96], [-22, -96], [-16, -96]] as [number, number][],
+  /** the ridge beside the pillar, raised to at least this [x, z, y], where there is rock */
+  crest: [[-30, -96, 20.6], [-28, -96, 20.2], [-26, -96, 19.8], [-28, -94, 18.6]] as [number, number, number][],
   /** higher than this is rock */
   rock: 12,
   /** the new ground: the road's (6.0) and a little more, rising towards the new face */
@@ -33,22 +39,25 @@ export function applyKingRock(b: LevelBuilder, king: boolean, clear: ClearEdited
   const { box, rock, floor, rise } = KING_ROCK;
   const t = b.terrain, cs = t.cellSize, before = Float64Array.from(t.heights), changed = new Uint8Array(t.cols * t.rows);
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
-  const down: number[] = [];
-  for (let z = box.z0; z <= box.z1; z += cs)
-    for (let x = box.x0; x <= box.x1; x += cs) {
-      const i = at(x, z);
-      if (before[i] <= rock) continue;
-      t.heights[i] = floor + rise * Math.max(0, z - box.z0 - 4) + KING_ROCK.rough * rough(x, z);
-      changed[i] = 1;
-      down.push(i);
-      // (the ground in front of it, as the road's shoulder is painted; the new face below)
-      if (t.paint) t.paint[i] = t.paint[at(x, box.z0 - cs)];
-    }
-  if (t.paint) {
-    const hf = new Heightfield(t);
-    for (const i of down)
-      for (const j of [i, i - 1, i + 1, i - t.cols, i + t.cols]) if (hf.slopeDeg(t.originX + (j % t.cols) * cs, t.originZ + Math.floor(j / t.cols) * cs) > 35) t.paint[j] = 2;
+  let cells = 0;
+  const dig = (x: number, z: number) => {
+    const i = at(x, z);
+    if (before[i] <= rock) return;
+    t.heights[i] = floor + rise * Math.max(0, z - box.z0 - 4) + KING_ROCK.rough * rough(x, z);
+    changed[i] = 1;
+    cells++;
+    // (the ground in front of it, as the road's shoulder is painted; the faces behind keep the old cliff's)
+    if (t.paint) t.paint[i] = t.paint[at(x, box.z0 - cs)];
+  };
+  for (let z = box.z0; z <= box.z1; z += cs) for (let x = box.x0; x <= box.x1; x += cs) dig(x, z);
+  for (const [x, z] of KING_ROCK.back) dig(x, z);
+  for (const [x, z, y] of KING_ROCK.crest) {
+    const i = at(x, z);
+    if (before[i] <= rock || before[i] >= y) continue;
+    t.heights[i] = y;
+    changed[i] = 1;
+    cells++;
   }
-  Object.assign(KING_ROCK_LAST, { cells: down.length, cleared: clear(b, changed, before) });
-  return down.length;
+  Object.assign(KING_ROCK_LAST, { cells, cleared: clear(b, changed, before) });
+  return cells;
 }

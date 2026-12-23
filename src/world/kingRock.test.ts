@@ -136,7 +136,10 @@ describe('the rock north of the Bandit King’s road', () => {
         if (Math.abs(d) < 1e-9) return;
         cut++;
         const [x, z] = [t.originX + (i % t.cols) * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize];
-        if (d > 0 || x < BOX.x0 || x > BOX.x1 || z < BOX.z0 || z > BOX.z1) note(`(${x}, ${z}) changed by ${d.toFixed(2)}`);
+        const inBox = x >= BOX.x0 && x <= BOX.x1 && z >= BOX.z0 && z <= BOX.z1;
+        // (dug: the front and the three points behind it; raised: only the ridge beside the pillar, and no higher than named)
+        const right = d < 0 ? inBox || KING_ROCK.back.some(([a, b]) => a === x && b === z) : KING_ROCK.crest.some(([a, b, y]) => a === x && b === z && h <= y + 1e-6);
+        if (!right) note(`(${x}, ${z}) changed by ${d.toFixed(2)}`);
       });
       if (cut < 10) note(`only ${cut} points cut`);
       let [nearest, limit] = [Infinity, 0];
@@ -144,7 +147,7 @@ describe('the rock north of the Bandit King’s road', () => {
         for (let x = ROCK.x0 + 0.1; x <= ROCK.x1; x += 0.25) {
           const [y, s] = [hf.height(x, z), hf.slopeDeg(x, z)];
           if (y > 13 && s <= 53.7) nearest = Math.min(nearest, fromParapet(x, z));
-          if (z < BOX.z1 && y < 13 && Math.abs(s - 50.74) < 3 && Math.abs(new Heightfield(off.terrain).height(x, z) - y) > 0.01) limit++;
+          if (z < BOX.z1 + 4 && y < 13 && Math.abs(s - 50.74) < 3 && Math.abs(new Heightfield(off.terrain).height(x, z) - y) > 0.01) limit++;
         }
       if (nearest < 20) note(`a place to stand ${nearest.toFixed(1)} m from the parapet`);
       // THE SEARCH
@@ -176,6 +179,6 @@ describe('the rock north of the Bandit King’s road', () => {
       const off = built(seed, false);
       const c = tries(lowered(off, 6), search(off).rock.map((g) => ({ x: g.x, y: g.y - 6, z: g.z })), fort, 600, 6);
       console.log(`KING ROCK CONTROL seed ${seed}, the old rock 6 m lower: ${told(c)}`);
-      expect(c.got, 'the control: on the lowered rock').toBeGreaterThan(30);
+      expect(c.got, 'the control, of 600 tries on the old rock 6 m lower: he gets onto it').toBeGreaterThan(30);
     }, 1_800_000);
 });
