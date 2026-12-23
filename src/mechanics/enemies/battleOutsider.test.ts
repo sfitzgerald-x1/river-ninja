@@ -132,7 +132,7 @@ describe('whoever goes in the middle of his warning gives the shared turn back i
     level.spawns.enemies = spawns;
     const w = arena(spawns, he, { level, player: 'real' }), e = w.enemies[0], s: Stage = { w, player: w.player as Player, out: e, member: e }, turn = squadFor(w.sim.physics, G).turn!;
     w.alertAll();
-    expect(held(s, he, null, 25, () => turn.current() === IN && !!e.view().telegraph), 'he warns, and the turn is his').toBe(true);
+    expect(held(s, he, null, 25, () => turn.current() === IN && !!e.view().telegraph && (how !== 'killed by the player' || e.alive())), 'he warns, and the turn is his').toBe(true);
     const t = w.sim.time;
     if (how === 'killed by the player') {
       for (const kind of ['swipe', 'shuriken', 'fire', 'spin'] as const) if (e.hp() > 0) hit(s, e, kind, 999, he);
@@ -207,7 +207,7 @@ describe('those who keep to it are spared across it, as before', () => {
 });
 
 describe('an arrow across the edge', () => {
-  it('an archer outside looses at him outside, he steps onto the ground: it lands there, and his answer from the ground lands too', () => {
+  it('an archer outside looses at him outside, he steps onto the ground: it lands there, and his answer from the ground is turned (archer keeps to the edge)', () => {
     // GUARDS shared/battle.ts hitCrossesEdge(): `keepsToEdge(...)`, for the class whose hits cross an edge most easily
     let arrows = 0;
     for (let k = 0; k < 10; k++) {
@@ -223,7 +223,7 @@ describe('an arrow across the edge', () => {
         if (!s.w.arrowHits().length) continue;
         arrows++;
         expect(s.player.pos.z, `run ${k}: on the ground`).toBeGreaterThan(0);
-        expect(hit(s, s.out, 'shuriken', 5, s.player.pos).applied, `run ${k}: his answer`).toBe(true);
+        expect(hit(s, s.out, 'shuriken', 5, s.player.pos).applied, `run ${k}: his answer is turned`).toBe(false);
         break;
       }
     }

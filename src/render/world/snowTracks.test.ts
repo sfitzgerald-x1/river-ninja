@@ -1,7 +1,8 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import * as T from 'three';
 import type { CharacterView, Level } from '../../core/contract';
 import { box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { SnowTracks } from './snowTracks';
@@ -135,6 +136,30 @@ it('keeps steps, landings and the whole roll brush off covered floors without sh
   for(let i=0;i<g.instanceCount;i++) {
     const right=attr.origin.getX(i)+Math.abs(attr.axes.getX(i))+Math.abs(attr.axes.getZ(i));
     expect(right).toBeLessThanOrEqual(0);
+  }
+});
+
+it('reuses contact buffers without carrying cover or water onto the next patch of snow',()=>{
+  const {tracks}=setup(l=>{
+    l.solids=[{id:1,box:box3(-4,70,-1,-2,71,1),material:'roof'}];
+    l.rivers=[{points:[{x:0,y:-4},{x:0,y:4}],widths:[3,3],surfaceY:[67,67],flow:1}];
+  });
+  const solids=vi.spyOn(PhysicsWorld.prototype,'queryInto');
+  const water=vi.spyOn(PhysicsWorld.prototype,'waterAt');
+  try {
+    for(let i=0;i<100;i++) {
+      expect(tracks.snowOnSurface(-3,66,0)).toBe(false); // under cover
+      expect(tracks.snowOnSurface(0,66,0)).toBe(false);  // river
+      expect(tracks.snowOnSurface(3,66,0)).toBe(true);   // open bank
+    }
+    expect(solids).toHaveBeenCalledTimes(300);
+    expect(new Set(solids.mock.calls.map(c=>c[1])).size).toBe(1);
+    expect(water).toHaveBeenCalledTimes(200);
+    const out=water.mock.calls[0][2];
+    expect(out).toBeDefined();
+    expect(water.mock.results.every((r,i)=>r.value===(i%2 ? null : out))).toBe(true);
+  } finally {
+    solids.mockRestore(); water.mockRestore();
   }
 });
 

@@ -137,6 +137,36 @@ describe('Level.runLines: curving palisade wall runs', () => {
     expect(ran).toBe(0);
   });
 
+  it('a kick off a slideTop runLine gains the same height as a kick off a plain wall (real wall kick, not double jump)', () => {
+    // Straight slideTop fence with a runLine vs an identical plain wall at x = 0, facing +X
+    const slideWall = { id: 8901, box: box3(-0.3, -0.5, -2, 0, 4, 22), material: 'wood', tag: 'camp-watch-palisade', slideTop: true, runLineId: 'straight-1' } as Solid;
+    const plainWall: Solid = { id: 8902, box: box3(-0.3, -0.5, -2, 0, 4, 22), material: 'wood', tag: 'fence' };
+    const line: RunLineSpec = { id: 'straight-1', pts: [{ x: 0, z: -2, topY: 4 }, { x: 0, z: 22, topY: 4 }], side: -1 };
+    const runKickPeak = (solids: Solid[], withLine: boolean) => {
+      const level = (l: Level) => {
+        flatLevel(solids)(l);
+        l.bounds = box3(-30, -10, -20, 30, 40, 40);
+        if (withLine) (l as Level & { runLines?: RunLineSpec[] }).runLines = [line];
+      };
+      const r = rig({ x: 2.0, y: 0, z: 0 }, { yaw: -0.45, level });
+      let ran = 0, kicked = false, kickY0 = 0, peakY = 0, hadCue = false;
+      for (let k = 0; k < 160; k++) {
+        if (r.p.body.mode === 'wallRun' && (r.p.hud().affordances ?? []).includes('wallJump')) hadCue = true;
+        const jumpNow = ran === 15 && !kicked;
+        r.step(inp({ yaw: -0.45, down: ['forward', 'sprint'], pressed: jumpNow ? ['jump'] : [], held: { sprint: k * FIXED_DT } }));
+        if (r.p.body.mode === 'wallRun') ran++;
+        if (jumpNow) { kicked = true; kickY0 = r.p.pos.y; }
+        if (kicked) peakY = Math.max(peakY, r.p.pos.y);
+      }
+      return { gain: peakY - kickY0, kicked, hadCue };
+    };
+    const onLine = runKickPeak([slideWall], true);
+    const onPlain = runKickPeak([plainWall], false);
+    expect(onLine.kicked).toBe(true);
+    expect(onLine.hadCue, 'wallJump cue advertised on slideTop runLine').toBe(true);
+    expect(Math.abs(onLine.gain - onPlain.gain), `line gain ${onLine.gain.toFixed(3)} vs plain ${onPlain.gain.toFixed(3)}`).toBeLessThan(0.15);
+  });
+
   it('a wall placed across the curve stops the run cleanly instead of passing through it', () => {
     const blocker: Solid = { id: 8999, box: box3(-6, -0.5, 6.5, 4, 5, 7.2), material: 'stone' };
     const { level } = curvedFence({ withLine: true, blocker });

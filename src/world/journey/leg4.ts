@@ -34,6 +34,7 @@ import { journeySummerSide, SUMMER_SIDE_ON } from './summerSide';
 import { journeySummerTown, SUMMER_TOWN_ON } from './summerTown';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
+import { AUTUMN_PATH_MAPLES_ON, autumnPathMaplesAfterStretch } from './autumnPathMaples';
 import { bossExitsAfterStretch } from './bossExits';
 import { forestHuntAfterStretch } from './forestHunt';
 import { mournersAfterStretch } from './mourners';
@@ -705,6 +706,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, bossExitsAfterStretch);
   // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
   if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
+  // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
+  // It takes no id
+  if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);
   return P.out;
 }
 

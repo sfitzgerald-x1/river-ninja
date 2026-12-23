@@ -26,6 +26,7 @@ import { buildJourney } from './ascent/journey';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
+import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -68,6 +69,7 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
 //  flight of steps are built only with the maze: off with it)
 // (one switch to a line, in alphabetical order, so that two level changes do not meet here)
 const LATER: Record<string, { on: boolean }> = {
+  AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
   EMPRESS_WOODS_ON,

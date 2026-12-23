@@ -284,7 +284,9 @@ export function sameFace(a: FaceKey, b: FaceKey): boolean {
   return a.nx * b.nx + a.nz * b.nz > FACE_SAME_COS && Math.abs(a.c - b.c) < 0.15 && a.lo - FACE_GAP < b.hi && b.lo - FACE_GAP < a.hi;
 }
 
-/** Structural mirror of `RunLine` (contract.ts) so motor.ts compiles cleanly before and after the contract patch lands. */
+/** Structural mirror of `RunLine` (contract.ts) so motor.ts compiles cleanly before and after the contract patch lands.
+ *  Note for level authors: the player body is an axis-aligned box (half-width BODY_R = 0.35 m), so on a slanting stretch
+ *  the line should sit a further `BODY_R * (|nx| + |nz| - 1)` m outward (up to 14.5 cm at 45°) clear of box corners. */
 interface RunLineView {
   id: string;
   pts: readonly { x: number; z: number; topY: number }[];
@@ -3380,7 +3382,8 @@ export class Motor implements MotorView {
    * maxKicks, rearmed), else the double jump if it is unspent (pushing off a little) — exactly what the cue advertises.
    */
   private wallSpace(n: Vec3, k: Ctl): boolean {
-    if (k.d.allowParkour && this.attachSolid && this.stickable(this.attachSolid, n) && this.kickReady()) {
+    // (off a run line he kicks as off any wall, though its pieces shed him)
+    if (k.d.allowParkour && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, n)) && this.kickReady()) {
       this.kick(n, this.attachSolid, k);
       return true;
     }
@@ -5934,7 +5937,7 @@ export class Motor implements MotorView {
     // wallJump only when Space would really kick (or leap off a climb); otherwise the double jump, if that is what Space does
     if (m === 'climb') out.push('wallJump');
     else if (m === 'wallRun' || m === 'wallSlide') {
-      if (this.kickReady() && this.attachSolid && this.stickable(this.attachSolid, this.attachN)) out.push('wallJump');
+      if (this.kickReady() && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, this.attachN))) out.push('wallJump');
       else if (this.airJumpAvailable) out.push('doubleJump');
     }
     if (m === 'ledgeHang') out.push('ledge', 'mantle');
