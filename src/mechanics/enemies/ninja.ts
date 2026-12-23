@@ -25,6 +25,8 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
+import type { WayPlanner } from '../shared/wayOnFoot';
+import { footPlanner, mayWalk, Trail, WAY, WayHome } from './wayHome';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
@@ -307,7 +309,7 @@ export class NinjaActor implements EnemyActor {
 
   private readonly rng: Rng;
   private readonly steer: Steering;
-  /** Guard post (or where it gave up returning to an unreachable one). */
+  /** Guard post. A place where it merely gave up on the way there never becomes it (wayHome.ts). */
   private post: Vec3;
   private readonly postYaw: number;
   private patrolRoute: Vec3[] | null;
@@ -404,6 +406,12 @@ export class NinjaActor implements EnemyActor {
   private lookSide: 1 | -1 = 1;
   private searchT = 0;
   private returning = false;
+  /** THE WAY HOME of one that was stuck on its straight way there (wayHome.ts); null: it was not. An alert, a noise, a call or its death ends it. */
+  private wayHome: WayHome | null = null;
+  /** The way it came since it left its post or its patrol (null: it has never been away). */
+  private trail: Trail | null = null;
+  /** Makes its planner when it asks for the first time in a way home (tests hand in their own). */
+  wayPlanner: (phys: SimContext['physics']) => WayPlanner = footPlanner;
   private flourish = 0;
   private shoutIn: number | null = null;
   private shoutFlash = 0;
@@ -656,6 +664,7 @@ export class NinjaActor implements EnemyActor {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    this.wayHome = null;
     this.squad?.setStirred(this.id, level !== 'unaware'); // (E-SLEEP: a stirred member keeps its whole squad awake)
     this.episodeReason = reason;
     this.steer.resetEpisode();
@@ -747,6 +756,7 @@ export class NinjaActor implements EnemyActor {
     this.meter = 0;
     this.stim = null;
     this.returning = true;
+    this.wayHome = null; // (a stand-down finds it unaware already)
     if (this.patrolRoute) this.routePause = 0;
     this.setAwareness(ctx, 'unaware', this.episodeReason);
   }
@@ -1010,6 +1020,7 @@ export class NinjaActor implements EnemyActor {
     this.interruptAction();
     this.squad?.releaseClimb(this.id);
     this.dead = true;
+    this.wayHome = null;
     this.diedAt = time;
     this.stopListening();
     // its shurikens still in flight are cut at the squad's next stand-down (it no longer hears the player's death)
@@ -1135,8 +1146,8 @@ export class NinjaActor implements EnemyActor {
     const reach = !!at && this.guardReaches(ctx, at, seen);
     if (felt && reach) this.guardLetGo = false;
     if (this.guardIgnores) {
-      // (lost to it only as seen from its post: its own walk home behind a wall is not him going away)
-      this.guardUnseen = felt || this.returning ? 0 : this.guardUnseen + ctx.dt;
+      // (lost to it only as seen from its post: its own walk home behind a wall is not him going away; one that stands for the time being watches)
+      this.guardUnseen = felt || (this.returning && this.wayHome?.phase !== 'wait') ? 0 : this.guardUnseen + ctx.dt;
       if ((felt && reach) || this.guardUnseen >= NINJA.trackGrace + NINJA.loseSightTime) this.guardIgnores = false;
       return this.guardIgnores;
     }
@@ -1322,6 +1333,7 @@ export class NinjaActor implements EnemyActor {
     }
     this.integrate(ctx);
     this.trackSurface(ctx);
+    this.keepTrail();
     if (this.squad?.climbers.has(this.id)) {
       this.climbHeldAt = ctx.time;
       this.squad.reportClimbHeld(this.id, ctx.time);
@@ -1843,6 +1855,7 @@ export class NinjaActor implements EnemyActor {
     // old blade never strips a fresh same-id blade that has taken its place
     const owns = !!this.squad && this.squad.members.get(this.id) === this;
     if (!owns) this.squad = null;
+    this.wayHome = null;
     this.interruptAction();
     this.releaseTokens();
     this.clearRoute();
@@ -2048,7 +2061,7 @@ export class NinjaActor implements EnemyActor {
    * Walk toward `goal` and report 'stuck' after NINJA_AI.giveUpTime without net progress (the distance to the goal has
    * not shrunk by NINJA_AI.netProgress), or when steering gave up.
    */
-  private travel(ctx: SimContext, goal: Vec3, speed: number, arrive: number, cap: number): SteerResult | 'stuck' {
+  private travel(ctx: SimContext, goal: Vec3, speed: number, arrive: number, cap: number, capDirect = false): SteerResult | 'stuck' {
     // ONE absolute watchdog per goal (B8): only a material improvement of the best straight-line distance, or of the
     // farthest a detour has carried the body from where it first had to leave the straight line, buys more time
     // (NINJA_AI.giveUpTime); local steering transitions never do; the goal's total time is capped at `cap`.
@@ -2061,7 +2074,7 @@ export class NinjaActor implements EnemyActor {
       this.detourBest = 0;
     }
     this.travelT += ctx.dt;
-    const r = this.moveTo(ctx, goal, speed, arrive);
+    const r = this.moveTo(ctx, goal, speed, arrive, capDirect);
     if (r === 'arrived') {
       this.travelGoal = null;
       return r;
@@ -2100,6 +2113,68 @@ export class NinjaActor implements EnemyActor {
     return best;
   }
 
+  /** A few points of the way it goes while it is away from its post, or from its patrol (wayHome.ts). Nothing for one that never leaves. */
+  private keepTrail(): void {
+    // (on a way home only while he walks a new one: no point is dropped where he stands and asks, or he would go "back" to his own feet)
+    if (this.dead || !this.grounded || (this.wayHome !== null && this.wayHome.phase !== 'walk')) return;
+    if (!this.trail?.n) {
+      const p = this.post, dx = this.pos.x - p.x, dz = this.pos.z - p.z, d2 = dx * dx + dz * dz;
+      if (this.patrolRoute ? this.aware === 'unaware' : d2 <= WAY.leave * WAY.leave) return;
+      this.trail ??= new Trail();
+      // (it has just stepped off its post: the way back ends there. One that was put down farther off has not come from it)
+      if (!this.patrolRoute && d2 <= (WAY.leave + 0.5) ** 2) this.trail.add(p.x, p.y, p.z);
+    }
+    this.trail!.add(this.pos.x, this.pos.y, this.pos.z);
+  }
+
+  /** It is there: the way home and the way it came are forgotten. */
+  private endWayHome(): void {
+    this.wayHome = null;
+    this.trail?.clear();
+  }
+
+  /** Stuck on its straight way: from the next step on it looks for another (findHome). */
+  private startWayHome(ctx: SimContext): void {
+    this.wayHome = new WayHome(this.wayPlanner(ctx.physics), this.trail);
+    this.steer.resetEpisode();
+  }
+
+  /**
+   * One step of the way home of one that was stuck (wayHome.ts says where to; this walks). 'home': it is at `to`; 'back': it is back where
+   * the way it came began; else null. It is unaware all the while, awake (`returning`, or a patrol) and perceives as ever.
+   */
+  private findHome(ctx: SimContext, to: Vec3, arrive: number): 'home' | 'back' | null {
+    const w = this.wayHome!;
+    const there = () => distXZ(this.pos, to) <= arrive + 0.05 && Math.abs(this.pos.y - to.y) < 1;
+    if (there()) return 'home'; // (put back on it while it stood, too)
+    // over climbs and drops first, as ever, when the post is on another surface: before every question
+    if (!this.patrolRoute && w.asking(ctx.time) && this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, to, true)) {
+      w.drop();
+      return null;
+    }
+    const phys = ctx.physics;
+    const box = this.guardBox;
+    const limits = { closed: this.steer.closed, inBox: box && ((x: number, z: number) => insideBox({ x, y: 0, z }, box)) };
+    const may = (from: Vec3, route: readonly Vec3[]) => mayWalk(phys, from, route, limits);
+    const goal = w.step(ctx.time, this.pos, to, may, (p) => canWalk(phys, this.pos, p) && may(this.pos, [p]));
+    if (!goal) {
+      this.role = w.phase === 'wait' ? 'guard' : 'return';
+      if (w.phase === 'wait' && !this.patrolRoute) this.wantYaw = this.postYaw;
+      return null; // (no steering request: it stands)
+    }
+    const r = this.travel(ctx, goal, NINJA.patrolSpeed, w.atLast() ? arrive : WAY.arrive, NINJA_AI.returnCap, true);
+    if (r === 'arrived') {
+      this.steer.resetEpisode();
+      const end = w.reached(ctx.time);
+      return end === 'back' && there() ? 'home' : end;
+    }
+    if (r === 'stuck') {
+      w.failed(ctx.time);
+      this.steer.resetEpisode();
+    }
+    return null;
+  }
+
   private behaveUnaware(ctx: SimContext): void {
     if (this.returning) {
       this.role = 'return';
@@ -2107,11 +2182,20 @@ export class NinjaActor implements EnemyActor {
         this.routeIdx = this.nearestRoutePoint();
         this.routePause = 0;
         this.returning = false;
+      } else if (this.wayHome) {
+        this.role = 'return';
+        if (this.findHome(ctx, this.post, 0.25) === 'home') {
+          this.endWayHome();
+          this.returning = false;
+          this.wantYaw = this.postYaw;
+        }
+        return;
       } else {
         // home by links (drops) when the post is on another surface
         if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
         const r = this.travel(ctx, this.post, NINJA.patrolSpeed, 0.25, NINJA_AI.returnCap);
         if (r === 'arrived' || (r === 'stuck' && this.rearm)) {
+          if (r === 'arrived') this.endWayHome();
           this.returning = false;
           this.wantYaw = this.postYaw;
           if (this.rearm) {
@@ -2122,10 +2206,8 @@ export class NinjaActor implements EnemyActor {
             this.seated = false;
           }
         } else if (r === 'stuck') {
-          // the post itself is unreachable: stand guard where it is
-          this.post = { ...this.pos };
-          this.returning = false;
-          this.wantYaw = this.postYaw;
+          // the straight way is no way: look for another (its post stays its post)
+          this.startWayHome(ctx);
         }
         return;
       }
@@ -2138,6 +2220,16 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     this.role = 'patrol';
+    if (this.wayHome) {
+      const w = this.wayHome, stood = w.phase === 'wait';
+      const end = this.findHome(ctx, this.patrolRoute[this.routeIdx], 0.2);
+      if (end !== null) {
+        // on its round again (back where it had left it: from there the straight ways first)
+        this.endWayHome();
+        if (end === 'home') this.routePause = NINJA_AI.patrolPause;
+      } else if (w.phase === 'wait' && !stood) this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length; // (its next try is for the next point)
+      return;
+    }
     if (this.routePause > 0) {
       this.routePause -= ctx.dt;
       if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length;
@@ -2147,13 +2239,15 @@ export class NinjaActor implements EnemyActor {
     const r = this.travel(ctx, this.patrolRoute[this.routeIdx], NINJA.patrolSpeed, 0.2, NINJA_AI.returnCap);
     if (r === 'arrived') {
       this.routeFails = 0;
+      this.trail?.clear();
       this.routePause = NINJA_AI.patrolPause;
     } else if (r === 'stuck' || r === 'blocked') {
-      // unreachable patrol point: skip it; if none is reachable, stand guard here
+      // unreachable patrol point: skip it; if none is reachable straight on, look for a way (its round stays its round)
+      this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length;
       if (++this.routeFails >= this.patrolRoute.length) {
-        this.patrolRoute = null;
-        this.post = { ...this.pos };
-      } else this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length;
+        this.routeFails = 0;
+        this.startWayHome(ctx);
+      }
       this.steer.resetEpisode();
     }
   }

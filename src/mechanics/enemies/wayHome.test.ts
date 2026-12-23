@@ -1,0 +1,273 @@
+// THE WAY HOME of a red who has lost the player (wayHome.ts, the Lead's 26e4bf82): the palace's case in a small room. Its north wall
+// has one open door at x 0; the posts lie 25 m beyond it, far to one side, so the straight way home meets the wall beside the door.
+// GUARDS: each row names the code that makes it green.
+import { describe, expect, it } from 'vitest';
+import type { Solid } from '../../core/contract';
+import { box3, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import type { NinjaActor } from './index';
+import { at, flatLevel, setup, solid, spawn, zone, type World } from './testkit';
+import type { WayPlanner } from '../shared/wayOnFoot';
+import { mayWalk, Trail, WAY, WayHome, type WayPhase } from './wayHome';
+
+/** What the rows read of a red's inside. */
+interface Inside {
+  wayHome: WayHome | null;
+  trail: Trail | null;
+  returning: boolean;
+  rng: object;
+  keepTrail(): void;
+  startWayHome(ctx: unknown): void;
+}
+const of = (n: NinjaActor) => n as unknown as Inside;
+const phase = (n: NinjaActor): WayPhase | null => of(n).wayHome?.phase ?? null;
+
+const FAR = at(-50, 0, -50); // where the player stands, out of everything
+/** The room: x -10..20, z -12..0, its door `width` m wide round x 0 in the north wall (z 0..1). */
+const room = (width = 1): Solid[] => [
+  solid(box3(-11, 0, 0, -width / 2, 5, 1)),
+  solid(box3(width / 2, 0, 0, 21, 5, 1)),
+  solid(box3(-11, 0, -13, 21, 5, -12)),
+  solid(box3(-11, 0, -12, -10, 5, 0)),
+  solid(box3(20, 0, -12, 21, 5, 0)),
+];
+const POST = at(17, 0, 26);
+
+/** Put him there, having heard something on the very spot: he looks round, and turns for home about 4 s later. */
+function leaveAt(w: World, n: NinjaActor, p: Vec3): void {
+  n.pos.x = p.x;
+  n.pos.z = p.z;
+  n.notice(w.ctx(), { ...p }, 'noise');
+}
+/** Lure him on his own feet from noise to noise. */
+function lead(w: World, n: NinjaActor, points: readonly Vec3[]): void {
+  for (const p of points) {
+    n.notice(w.ctx(), { ...p }, 'noise');
+    expect(until(w, 20, () => distXZ(n.pos, p) < 1), `lured to ${p.x}, ${p.z}; he is at ${n.pos.x.toFixed(1)}, ${n.pos.z.toFixed(1)}`).toBeLessThan(Infinity);
+  }
+}
+/** Seconds until `ok` (Infinity: not within `max`). */
+function until(w: World, max: number, ok: () => boolean): number {
+  const t0 = w.sim.time;
+  for (let i = 0; i < max * 60; i++) {
+    if (ok()) return w.sim.time - t0;
+    w.step();
+  }
+  return ok() ? w.sim.time - t0 : Infinity;
+}
+const isHome = (n: NinjaActor, post: Vec3) => n.awareness() === 'unaware' && !of(n).returning && distXZ(n.pos, post) < 0.4;
+
+describe('a red who has lost the player gets home', () => {
+  // GUARDS: startWayHome / findHome, WayHome.ask and 'walk'. Without them he is stuck at the wall and does not come home.
+  it('a wall with one open door 3 to 14 m beside his straight way: home within 90 s from 20 of 20 places', () => {
+    let home = 0, asked = 0;
+    const failed: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const x = 3 + (11 * i) / 19;
+      const w = setup([spawn(900 + i, POST, 0)], FAR, flatLevel(room()));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      leaveAt(w, n, at(x, 0, -1));
+      let did = false;
+      const t = until(w, 90, () => {
+        did ||= of(n).wayHome !== null;
+        return isHome(n, POST);
+      });
+      if (did) asked++;
+      if (t < Infinity) home++;
+      else failed.push(`x ${x.toFixed(1)}: at ${n.pos.x.toFixed(1)}, ${n.pos.z.toFixed(1)} (${phase(n)})`);
+      expect(n.debug().post).toEqual(POST);
+    }
+    console.log(`WAY HOME: ${home} of 20 home, ${asked} of them had been stuck`);
+    expect(failed).toEqual([]);
+    expect(asked, 'the straight way does fail here: else this row guards nothing').toBeGreaterThan(9);
+  });
+
+  // GUARDS: one planner for each red (startWayHome makes it), and the re-asking of WayHome.failed.
+  it('two at once, as at the palace: neither keeps the other in the door', () => {
+    const posts = [POST, at(20, 0, 28)];
+    const w = setup(posts.map((p, i) => spawn(930 + i, p, 0)), FAR, flatLevel(room()));
+    w.run(0.05);
+    w.ninjas.forEach((n, i) => leaveAt(w, n, at(4 + 2 * i, 0, -1)));
+    expect(until(w, 120, () => w.ninjas.every((n, i) => isHome(n, posts[i])))).toBeLessThan(Infinity);
+  });
+
+  // GUARDS: the order in behaveUnaware (straight on until stuck) and keepTrail, which may change nothing he does. Red once a planner is made,
+  // a random number drawn or a step altered before he is stuck.
+  it('a clear way home: no question, and step for step the same with a wall far away, and without the trail', () => {
+    const trace = (solids: Solid[], bare: boolean): string[] => {
+      const w = setup([spawn(940, at(0, 0, 0), 1)], FAR, flatLevel(solids));
+      const n = w.ninjas[0];
+      n.wayPlanner = () => {
+        throw new Error('he asked, though his way is clear');
+      };
+      if (bare) of(n).keepTrail = () => {};
+      w.run(0.05);
+      n.notice(w.ctx(), at(3, 0, 14), 'noise');
+      const out: string[] = [];
+      w.run(25, undefined, () => out.push(JSON.stringify([n.pos, n.vel, n.yaw, of(n).returning, of(n).rng])));
+      expect(isHome(n, at(0, 0, 0))).toBe(true);
+      expect(of(n).trail?.n ?? 0, 'the way he came is forgotten at home').toBe(0);
+      return out;
+    };
+    const plain = trace([], false);
+    expect(trace([solid(box3(-50, 0, 50, 50, 5, 51))], false)).toEqual(plain);
+    expect(trace([], true)).toEqual(plain);
+  });
+
+  // GUARDS: keepTrail and phase 'back'. Without them he stands in the room for good: this planner never finds a way.
+  it('a planner that proves nothing: he goes back the way he came', () => {
+    const w = setup([spawn(950, POST, 0)], FAR, flatLevel(room(2)));
+    const n = w.ninjas[0];
+    n.wayPlanner = (): WayPlanner => ({ path: () => 'unproven' });
+    w.run(0.05);
+    lead(w, n, [at(0, 0, 4), at(0, 0, -4), at(8, 0, -4)]);
+    let back = false;
+    expect(until(w, 200, () => {
+      back ||= phase(n) === 'back';
+      return isHome(n, POST);
+    })).toBeLessThan(Infinity);
+    expect(back).toBe(true);
+  });
+
+  // GUARDS: WayHome.open and keepTrail's 'walk' (without them 46 m in two minutes); phase 'wait' and its clock, the post that stays (behaveUnaware), noWay's "no running to and fro", the planner's sync with the
+  // dynamic solids. On main his post was the place where he gave up, and he never came home.
+  it('his post walled in for good: he stands, awake, his post unchanged; the wall opens: home after the next try', () => {
+    const w = setup([spawn(960, POST, 0)], FAR, flatLevel());
+    const n = w.ninjas[0];
+    w.run(0.05);
+    lead(w, n, [at(17, 0, 12)]);
+    const ring = [box3(15, 0, 24, 19, 5, 24.5), box3(15, 0, 27.5, 19, 5, 28), box3(15, 0, 24.5, 15.5, 5, 27.5), box3(18.5, 0, 24.5, 19, 5, 27.5)].map((b) => solid(b));
+    w.sim.physics.setDynamicSolids(ring);
+    // (once round the walls on his straight way, once back along his path to where it is shut: 25 s, not 40)
+    expect(until(w, 120, () => phase(n) === 'wait'), 'he stands').toBeLessThan(30);
+    w.run(0.5); // (he comes to a stand)
+    let path = 0, last = { ...n.pos };
+    w.run(120, undefined, () => {
+      path += distXZ(n.pos, last);
+      last = { ...n.pos };
+      // the Lead's limit a: standing for the time being he is neither asleep nor at home
+      if (n.canSleep(w.ctx()) !== false || n.atRest() || n.holdReady()) throw new Error('he sleeps');
+    });
+    expect(path, 'm in two minutes').toBeLessThan(1);
+    expect(of(n).wayHome!.tries, 'he did try again').toBeGreaterThan(1);
+    expect(n.debug().post).toEqual(POST);
+    w.sim.physics.setDynamicSolids([]);
+    expect(until(w, 60 + 30, () => isHome(n, POST))).toBeLessThan(Infinity);
+  });
+
+  // GUARDS: `wayHome = null` in setAwareness (and that `post` was never overwritten).
+  it('noticed on the way: he fights at once, and afterwards goes to his OLD post', () => {
+    const w = setup([spawn(970, POST, 0)], FAR, flatLevel(room()));
+    const n = w.ninjas[0];
+    w.run(0.05);
+    leaveAt(w, n, at(8, 0, -1));
+    expect(until(w, 90, () => phase(n) === 'walk' && distXZ(n.vel, at(0, 0, 0)) > 1)).toBeLessThan(Infinity);
+    const f = forwardFromYaw(n.yaw);
+    w.player.pos = at(n.pos.x + f.x * 3, 0, Math.min(-0.6, n.pos.z + f.z * 3));
+    const t = until(w, 2, () => {
+      if (n.awareness() !== 'unaware') expect(of(n).wayHome).toBe(null);
+      return n.awareness() === 'alert';
+    });
+    expect(t).toBeLessThan(Infinity);
+    w.player.pos = { ...FAR };
+    expect(until(w, 150, () => isHome(n, POST))).toBeLessThan(Infinity);
+    expect(n.debug().post).toEqual(POST);
+  });
+  it('a noise and a call end it too, while he stands and waits', () => {
+    for (const why of ['noise', 'group'] as const) {
+      const w = setup([spawn(975, POST, 0)], FAR, flatLevel(room()));
+      const n = w.ninjas[0];
+      n.wayPlanner = (): WayPlanner => ({ path: () => 'none' });
+      w.run(0.05);
+      leaveAt(w, n, at(8, 0, -4));
+      expect(until(w, 150, () => phase(n) === 'wait')).toBeLessThan(Infinity);
+      n.notice(w.ctx(), at(5, 0, -8), why);
+      expect(of(n).wayHome).toBe(null);
+      expect(n.awareness()).toBe(why === 'noise' ? 'suspicious' : 'alert');
+    }
+  });
+
+  // GUARDS: the patrol's part of behaveUnaware. On main its route was null for good.
+  it('a patrol behind a shut door stands, and goes on with its round when the door opens', () => {
+    const round = [at(4, 0, 10), at(-4, 0, 10)];
+    const w = setup([spawn(980, round[0], 0, { patrol: round })], FAR, flatLevel(room(2)));
+    const n = w.ninjas[0];
+    w.run(0.05);
+    w.sim.physics.setDynamicSolids([solid(box3(-1, 0, 0, 1, 5, 1))]);
+    leaveAt(w, n, at(3, 0, -5));
+    expect(until(w, 400, () => phase(n) === 'wait')).toBeLessThan(Infinity);
+    expect(n.debug().route).toEqual(round);
+    w.sim.physics.setDynamicSolids([]);
+    const seen = new Set<number>();
+    expect(until(w, 60 + 60, () => {
+      round.forEach((p, i) => distXZ(n.pos, p) < 0.4 && seen.add(i));
+      return seen.size === 2;
+    })).toBeLessThan(Infinity);
+  });
+
+  // Prints only. Three ask on one step: one with the wall and its door in his way, all of them on cold cells.
+  it('the cost of three who ask on the same step', () => {
+    const posts = [POST, at(14, 0, 26), at(20, 0, 28)];
+    const w = setup(posts.map((p, i) => spawn(990 + i, p, 0)), FAR, flatLevel(room()));
+    w.run(0.05);
+    w.ninjas.forEach((n, i) => leaveAt(w, n, at(4 + 3 * i, 0, -2)));
+    expect(until(w, 10, () => w.ninjas.every((n) => of(n).returning))).toBeLessThan(Infinity);
+    for (const n of w.ninjas) of(n).startWayHome(w.ctx());
+    let worst = 0, steps = 0;
+    for (let i = 0; i < 600; i++) {
+      if (w.ninjas.some((n) => phase(n) === 'ask')) steps++;
+      const t = performance.now();
+      w.step();
+      worst = Math.max(worst, performance.now() - t);
+    }
+    console.log(`WAY HOME cost: ${worst.toFixed(2)} ms the longest step, ${steps} steps with a question open`);
+  });
+});
+
+describe('what he may not cross (the Lead\'s limit b)', () => {
+  const a = at(0, 0, 0), route = [at(0, 0, 5), at(0, 0, 10)];
+  const free = { inBox: null };
+  // GUARDS: mayWalk, one check each.
+  it('the edge of a battle\'s ground, his guard box, deep water, a kill volume, a deep river, a wall before the goal', () => {
+    const open = new PhysicsWorld(flatLevel());
+    expect(mayWalk(open, a, route, free)).toBe(true);
+    expect(mayWalk(open, a, route, { ...free, closed: (from, _x, z) => from.z < 7 && z >= 7 })).toBe(false);
+    expect(mayWalk(open, a, route, { inBox: (_x, z) => z < 7 })).toBe(false);
+    // (thinner than the planner's cells are apart)
+    for (const kind of ['deepWater', 'killVolume'] as const) expect(mayWalk(new PhysicsWorld(flatLevel([], [zone(kind, box3(-5, -2, 7, 5, 1, 7.2))])), a, route, free), kind).toBe(false);
+    for (const [surface, ok] of [[1.5, false], [0.5, true]] as const) {
+      const l = flatLevel();
+      l.rivers.push({ points: [{ x: -20, y: 7 }, { x: 20, y: 7 }], widths: [2, 2], surfaceY: [surface, surface], flow: 0 });
+      expect(mayWalk(new PhysicsWorld(l), a, route, free), `water ${surface} m deep`).toBe(ok);
+    }
+    expect(mayWalk(new PhysicsWorld(flatLevel([solid(box3(-5, 0, 8, 5, 5, 8.6))])), a, route, free)).toBe(false);
+  });
+  // GUARDS: WayHome.ask's `may`, and the question once the other way round.
+  it('a route across one of them is no way: he asks once from the other end, then goes no way', () => {
+    const asked: Vec3[] = [];
+    const h = new WayHome({ path: (from, to) => (asked.push({ ...from }), [{ ...to }]) }, null);
+    for (let i = 0; i < 3; i++) expect(h.step(i / 60, a, route[1], () => false, () => false)).toBe(null);
+    expect(asked).toEqual([a, route[1]]);
+    expect(h.phase).toBe('wait');
+    expect(h.nextAt).toBeCloseTo(1 / 60 + WAY.waits[0]);
+  });
+});
+
+describe('the way he came', () => {
+  // GUARDS: Trail.add / thin: never more than WAY.crumbs, the ends and the corner kept, a loop forgotten.
+  it('at most 24 points, the ends and the corner among them', () => {
+    const t = new Trail();
+    for (let z = 0; z <= 100; z++) t.add(0, 0, z);
+    for (let x = 1; x <= 100; x++) t.add(x, 0, 100);
+    expect(t.n).toBe(WAY.crumbs);
+    expect(t.at(0)).toEqual(at(0, 0, 0));
+    expect(distXZ(t.last()!, at(100, 0, 100))).toBeLessThan(WAY.crumbEvery);
+    expect(Array.from({ length: t.n }, (_, i) => t.at(i))).toContainEqual(at(0, 0, 100));
+  });
+  it('back at an older point, what lay between is forgotten', () => {
+    const t = new Trail();
+    for (const [x, z] of [[0, 0], [0, 4], [4, 4], [4, 0], [0.2, 0.1]]) t.add(x, 0, z);
+    expect(t.n).toBe(1);
+  });
+});
