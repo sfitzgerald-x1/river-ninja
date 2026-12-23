@@ -27,6 +27,7 @@ import { longForm } from './journey/mode';
 import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
 import { crestRock } from '../render/world/crestRock';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
+import { VALLEY_GORGE } from './valleyGorge';
 
 const PICK = ((globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}).JOURNEY_SEEDS;
 const ASKED = (PICK ?? '').split(',').map(Number).filter((q) => q > 0);
@@ -159,11 +160,14 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       const gone = { solids: new Set(rec.removed.solids), decor: new Set(rec.removed.decor) };
       for (const s of off.solids) if (gone.solids.has(s.id) && !beside((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)) note(`solid #${s.id} cleared outside`);
       for (const d of off.decor) if (gone.decor.has(d.id) && !beside(d.pos.x, d.pos.z)) note(`decor #${d.id} cleared outside`);
-      const strip = (l: Level) => ({ ...l, terrain: 0, solids: l.solids.filter((s) => !(l === on && mine.has(s.id)) && !gone.solids.has(s.id)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
+      // (ONE EXCEPTION, by name and for its id alone: the new valley's rib beside the fortress tower takes the lowest id nobody has, after the stones took theirs
+      //  (`valleyGorge.ts`). Its shape, place and flags are compared like every other solid's; that no two solids share an id is its own check below)
+      const rib = (s: Level['solids'][number]) => s.tag === VALLEY_GORGE.rib.tag;
+      const strip = (l: Level) => ({ ...l, terrain: 0, solids: l.solids.filter((s) => !(l === on && mine.has(s.id)) && !gone.solids.has(s.id) || rib(s)).map((s) => (rib(s) ? { ...s, id: 0 } : s)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
       const [a, b] = [strip(off), strip(on)];
       for (const k of Object.keys(a) as (keyof Level)[]) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) note(`the level's ${String(k)} changed`);
       if (new Set(on.solids.map((s) => s.id)).size !== on.solids.length) note('two solids with one id');
-      const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id));
+      const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id) && !rib(s));
       if (taken.length) note(`stones on ids in use: ${taken.map((s) => s.id).join(', ')}`);
 
       if (REMOVED[seed]) expect([gone.solids.size, gone.decor.size], 'rocks and trees, plants taken away').toEqual(REMOVED[seed]);
