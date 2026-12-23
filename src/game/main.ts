@@ -34,7 +34,7 @@ import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
-import { trialWell } from './trialWell'; // TRIAL
+import { TRIAL_BATTLE, trialWell } from './trialWell'; // TRIAL
 import { deliverHit, makeHit } from '../mechanics/shared/damage'; // TRIAL
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
 import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
@@ -64,7 +64,7 @@ const stage = createStage();
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
 const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
-trialWell(level, new URLSearchParams(gatedSearch()).get('reds')); // TRIAL
+const TRIAL_OPEN = trialWell(level, new URLSearchParams(gatedSearch())); // TRIAL: ?well=open, the fight is won and he stands at the well
 // the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
 // debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
 rememberAuthoredZones(level);
@@ -141,7 +141,8 @@ const groups = fortGroups(level, loadSpawns);
 const shrineTracker = new ShrineTracker(resumePointsOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
 // the heart battles and their wells (Level.battles): before the save takes the members of a battle he has won out of the level
-const battles = new HeartBattles(level, saved, { sim, spawn: (spawns) => components.spawnSome(sim, level, spawns), placed: (id) => prevPos.delete(id) });
+const battles = new HeartBattles(level, saved ?? (TRIAL_OPEN ? { battles: [TRIAL_BATTLE] } : null), { sim, spawn: (spawns) => components.spawnSome(sim, level, spawns), placed: (id) => prevPos.delete(id) });
+if (!saved && TRIAL_OPEN) level.spawns.enemies = level.spawns.enemies.filter((e) => e.groupId !== TRIAL_BATTLE); // TRIAL (as applySaveToLevel does for a battle won)
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
