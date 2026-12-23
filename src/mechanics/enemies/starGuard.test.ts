@@ -296,6 +296,30 @@ describe('he moves', () => {
     }
   });
   // GUARDS: `hidden` in starWay
+  // GUARDS: view().starEvade while he evades (Characters, b7691f0d)
+  it('the picture is told of his first move too, and a star that finds him rolling does not start the roll anew', () => {
+    for (const d of [12, 3]) {
+      const { w, a } = alerted(6450 + d, d);
+      star(w, a);
+      expect(a.starGuard.n, 'it landed').toBe(0);
+      expect(until(w, () => evades(a), 1)).toBe(true);
+      const kind = d > 4 ? 'roll' : 'parry';
+      let t = -1, seen = 0;
+      while (evades(a)) {
+        const e = a.view().starEvade;
+        expect(e, `${kind}: shown on every step`).toMatchObject({ kind, n: a.starGuard.n });
+        expect(e!.t).toBeGreaterThanOrEqual(t);
+        t = e!.t;
+        if (kind === 'roll' && ++seen === 8) {
+          star(w, a);
+          expect(a.starGuard.n, 'evaded in the roll').toBe(1);
+          expect(a.view().starEvade).toMatchObject({ kind, n: 1, t });
+        }
+        step(w);
+      }
+      expect(t, `${kind}: to its end`).toBeGreaterThan(0.85);
+    }
+  });
   it('with cover on one side he rolls behind it', () => {
     for (const side of [1, -1]) {
       // (a screen between him and the thrower that leaves the throw's own line open)

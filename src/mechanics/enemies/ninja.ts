@@ -469,6 +469,8 @@ export class NinjaActor implements EnemyActor {
   readonly starGuard = makeStarGuard('blade');
   private starOwed: StarOwed | null = null;
   private starRoll: StarRoll | null = null;
+  /** The direction the star came from that he evades or has been struck by: for the picture (view().starEvade). */
+  private starFrom = 0;
   private brakeNext = false;
   private noRouteTo = GROUND - 2;
   private noRouteUntil = -Infinity;
@@ -1014,6 +1016,7 @@ export class NinjaActor implements EnemyActor {
     // he learns from it where it came from, as from a hit; it is no damage (noteHurt, guardHurtAt, struckInReserve are not told)
     const origin = this.blowOrigin(star.hit, ctx);
     this.becomeAlert(ctx, 'hit', origin.pos, null, origin.seen ? KNOW.sight : KNOW.hit);
+    this.starFrom = star.fromYaw;
     const left = TACTICS.starRollTime - this.actionT;
     if (this.action === 'starRoll' && !star.near && left >= TACTICS.starGoesOn) return { kind: 'roll', time: left };
     return this.beginEvasion(ctx, star);
@@ -1024,6 +1027,7 @@ export class NinjaActor implements EnemyActor {
     const near = star.near || (!!p && p.alive() && this.seen && dist3(p.pos, this.pos) <= STAR.near);
     const way = near ? null : starWay(ctx.physics, this.id, this.pos, this.vel, star, this.starBounds(ctx));
     if (this.evadingStar()) this.endEvasion(); // (from a roll into a parry he does not slide)
+    this.starFrom = star.fromYaw;
     // (set directly, not through interruptAction: he gives no token away for it)
     this.action = way ? 'starRoll' : 'starParry';
     this.actionT = 0;
@@ -4539,7 +4543,9 @@ export class NinjaActor implements EnemyActor {
     const fv = v as CharacterView & { finishable?: boolean; wounded?: boolean };
     fv.finishable = this.finishable();
     fv.wounded = this.wounded();
-    if (this.starGuard.last !== null) {
+    // (also his first move, after the star that landed: `n` is then as it was. `t` is the move's own, so a star that finds him rolling does not start it anew)
+    if (this.evadingStar()) v.starEvade = { n: this.starGuard.n, kind: this.starRoll !== null ? 'roll' : 'parry', fromYaw: this.starFrom, t: this.progress() };
+    else if (this.starGuard.last !== null) {
       const starEvade = starEvadeView(this.starGuard, this.lastUpdateAt);
       if (starEvade) v.starEvade = starEvade;
     }
