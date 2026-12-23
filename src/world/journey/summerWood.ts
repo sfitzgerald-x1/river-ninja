@@ -585,7 +585,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const { x: [x0, x1], z, h } = K.reds.stacks;
     for (let k = 1; k < z.length; k++) {
       const g = P.range(x0, z[k - 1], x1, z[k]);
-      P.solid(box3(x0, g.min - 0.4, z[k - 1], x1, g.max + h, z[k]), 'wood', { tag: 'log-pile', key: `bank-log-pile-${k}` }).slideTop = true;
+      P.solid(box3(x0, g.min - 0.4, z[k - 1], x1, g.max + h[k - 1], z[k]), 'wood', { tag: 'log-pile', key: `bank-log-pile-${k}` }).slideTop = true;
     }
   }
 

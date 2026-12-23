@@ -326,12 +326,27 @@ describe('the lieutenant over the river (printed only)', () => {
         w.step(emptyInput());
         for (const id of [L, ...MEN]) w.wake(id);
         let best = Infinity;
-        const look = () => { best = Math.min(best, far(w.by(L).pos, xz(K.knight.at))); };
+        // (how far ahead of him the runner is on the way: at the river's near bank, on the far one, where the paths fork and at the knight)
+        const at: string[] = [];
+        const [wet, dry]: number[][] = [[], []];
+        let was = { x: w.by(L).pos.x, z: w.by(L).pos.z };
+        const marks = [[-31, 'near bank'], [-18, 'x -18'], [-4, 'far bank'], [5, 'fork'], [15, 'knight']] as const;
+        const look = () => {
+          best = Math.min(best, far(w.by(L).pos, xz(K.knight.at)));
+          // (and how fast he is in the river, and on the ground, while he is after him)
+          const p = w.by(L).pos;
+          const v = far(p, was) / FIXED_DT;
+          if (v > 2 && v < 20) (w.sim.physics.waterAt(p.x, p.z) ? wet : dry).push(v);
+          was = { x: p.x, z: p.z };
+          const m = marks[at.length];
+          if (m && w.player.pos.x >= m[0]) at.push(`${m[1]} ${w.sim.time.toFixed(1)} s ${far(w.by(L).pos, w.player.pos).toFixed(1)} m ahead, he ${far(w.by(L).pos, w.spawns.find((e) => e.id === L)!.pos).toFixed(0)} m from his post`);
+        };
         const z = rng.range(50, 58);
         const r = run(w, [[-18, z], [-4, z], [5, 59], [16, 63]], sprint, 60, look);
         if (r.there) there++;
         wait(w, 15, look); // (he stands by the knight's post: does the lieutenant come?)
         nearest.push(best);
+        if (seed <= 2) console.log(`KEPT the runner at a ${sprint ? 'sprint' : 'run'} #${seed}: ${at.join('; ')}; the lieutenant ${med(dry).toFixed(1)} m/s on the ground, ${med(wet).toFixed(1)} in the river (${wet.length} steps)`);
         if (best <= 20) close++;
         await breathe();
       }
@@ -693,9 +708,10 @@ describe('the three reds before the open gate, all three alive', () => {
     const [za, zb] = [z[0], z[z.length - 1]];
     const held: string[] = [];
     let [drops, longest] = [0, 0];
+    const over = (q: number) => h[Math.max(0, z.findIndex((e) => e > q) - 1)]; // (each stack its own height)
     for (let q = za + 0.2; q < zb; q += LONG ? 0.25 : 1) for (const x of [x0 + 0.1, (x0 + x1) / 2, x1 - 0.1]) for (const keys of ['none', 'along', 'back along'] as const) {
       const under = new PhysicsWorld(PLAIN).terrainHeight(x, q);
-      const w = world(PLAIN, () => false, { x, y: under + h + 1.2, z: q }, 0, 99);
+      const w = world(PLAIN, () => false, { x, y: under + over(q) + 1.2, z: q }, 0, 99);
       drops++;
       let up = 0;
       for (let k = 0; k < 4 / FIXED_DT; k++) {
@@ -704,7 +720,7 @@ describe('the three reds before the open gate, all three alive', () => {
         w.step(i);
         // (up there: his feet nearer to the top than to the ground, and over the stacks or against them)
         const p = w.player.pos;
-        if (p.y - w.sim.physics.terrainHeight(p.x, p.z) > h - 0.8 && p.x > x0 - 0.6 && p.x < x1 + 0.6 && p.z > za - 0.6 && p.z < zb + 0.6) up += FIXED_DT;
+        if (p.y - w.sim.physics.terrainHeight(p.x, p.z) > 2.6 - 0.8 && p.x > x0 - 0.6 && p.x < x1 + 0.6 && p.z > za - 0.6 && p.z < zb + 0.6) up += FIXED_DT;
       }
       longest = Math.max(longest, up);
       if (up > 1.5) held.push(`${say({ x, z: q })} ${keys}: ${up.toFixed(1)} s`);

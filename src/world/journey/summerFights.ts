@@ -49,8 +49,9 @@ export const SUMMER_KEEPERS = {
     camp: 'bridge guard', box: [-69, 118, -54, 133.5],
     /** TIMBER STACKS along their bank, end to end (x from and to, the ends in z, height): from inside the gate he threw at them from 24 to 37 m, and
      *  they throw 18 m; what he does not see he cannot throw at (the Mechanics Lead, 2026-12-23). Their ground ends short of the line through the
-     *  open gate, and these two stand clear of it and of the stacks. From the top of the bridge he looks over, within their 18 m */
-    stacks: { x: [-54.8, -54], z: [118, 123.3, 128.6, 133.9], h: 2.6 },
+     *  open gate, and these two stand clear of it and of the stacks. From the top of the bridge he looks over, within their 18 m. `h`: each its own,
+     *  as timber is stacked; none lower than 2.6 */
+    stacks: { x: [-54.8, -54], z: [118, 123.3, 128.6, 133.9], h: [2.75, 3.1, 2.6] },
     posts: { 2047: [-62.7, 132], 2048: [-55.8, 131.8] } as Readonly<Record<number, readonly [number, number]>>,
   },
   /** AN INK CACHE where the two paths meet, in the open beside the road; `cache` is its own switch (measured with it and without) */
