@@ -16,6 +16,7 @@ import { WalkingPaths } from './paths';
 import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
+import { moatCulvert } from './moatCulvert';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
@@ -206,6 +207,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
+    const culvert=moatCulvert(level);
+    if(culvert) batch(new T.Box3().setFromObject(culvert).min,f=>f.litter(culvert.geometry,true));
     if(crossing) batch(crossing.deck.points[0], f=>f.streamBridge(crossing.deck,crossing.slice,terrain,crossing.sill));
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
