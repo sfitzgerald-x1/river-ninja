@@ -15,7 +15,7 @@ import type { Actor } from '../../core/contract';
 export const BERSERK_RESPECT = {
   /** The classes that follow the rule. A class adds its word in the LAST commit of its own change, after its count (as with a battle's
    *  ready list): without its word a class is 'none' always, and its fights are step for step what they were. */
-  classes: new Set<string>(['berserker', 'wanderer']) as ReadonlySet<string>,
+  classes: new Set<string>(['berserker', 'wanderer', 'heavy', 'lieutenant']) as ReadonlySet<string>,
   /** Of his full health: more than this lost to ONE Berserk and he breaks away. The user's number. */
   share: 0.5,
   /** WARY. He backs away from the player no faster than this (m/s; the player runs 8.5), and never begins an attack. * */

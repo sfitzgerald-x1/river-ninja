@@ -7,14 +7,13 @@ import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { alarmPapers } from './alarmPapers';
 import { drinkingWells } from './drinkingWell';
-import type { BattleView, CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
+import type { BattleView, CharacterView, GameEvents, Level, ProjectileView, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
-import { mausoleum } from './cemetery/mausoleum';
 import { stoneCrossing } from './collapsedBridge';
 import { isMemorial, mourners } from './cemetery/mourners';
 import { MOURNERS } from '../../world/journey/mourners';
@@ -41,12 +40,14 @@ import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
 import { winterBridges } from './winterBridges';
+import { timberBridges } from './timberBridges';
 import { Pond, stillWater } from './pond';
-import { pondBridge, pondStone } from './pondBridge';
+import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
-import { isPortalPost } from './portal';
+import { isPortalPost, matchingPost, portalPosts } from './portal';
+import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
@@ -124,6 +125,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private animated: T.ShaderMaterial[] = [];
   private rubble: T.Mesh[] = [];
   private ponds: Pond[] = [];
+  private koi?: Koi;
   private renderer?: T.WebGLRenderer;
   private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
@@ -165,7 +167,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.animated.push(this.clouds.material);
     }
     const plots=paddies(level);
-    this.ponds=Pond.planes(level.rivers.filter(r=>stillWater(r)&&!plots.has(r)),field,level.rivers,terrain,level.falls);
+    const pools=level.rivers.filter(r=>stillWater(r)&&!plots.has(r));
+    this.ponds=Pond.planes(pools,field,level.rivers,terrain,level.falls);
     const surfaces=this.ponds.flatMap(p=>p.strips);
     if(plots.size) {
       const surface=terraceWash(plots,field,b);
@@ -175,6 +178,7 @@ export class InkWorldRenderer implements WorldRenderer {
       }
     }
     for(const pond of surfaces) this.root.add(pond.mesh);
+    this.koi=new Koi(this.root,pools,terrain,level.solids,events);
     const camp = sakuraCamp(level.decor);
     const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
@@ -359,14 +363,14 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const crossingArt=firstBridge(walls);
     if(crossingArt) this.root.add(...crossingArt.meshes);
+    const timber=timberBridges(walls);
+    for(const span of timber.spans) this.root.add(...span.meshes);
     const winter=winterBridges(walls,terrain,level.rivers);
     if(winter) this.root.add(...winter.meshes);
     const fitted=rockJoints(walls);
-    const tomb=mausoleum(walls,terrain);
-    if(tomb) batch(tomb.origin,tomb.draw);
     const memorials=cemeterySolids(walls);
     if(memorials) {
-      const {markers,floor,lamps}=cemetery(memorials,terrain,tomb?.parts);
+      const {markers,floor,lamps}=cemetery(memorials,terrain);
       markers.computeBoundingSphere();
       const center=markers.boundingSphere!.center;
       batch(center,f=>f.litter(markers,true));
@@ -389,18 +393,27 @@ export class InkWorldRenderer implements WorldRenderer {
     const patio=this.patio=forecourt(level,events,eventTime);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
-    const pondPart=pondBridge(level);
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
+    // Only the thousand gates share this opening. Keep the original solid
+    // shafts (including downhill feet) and the decorative lintels together.
+    const tunnel=level.decor.filter(d=>d.kind==='torii' && d.tag==='tunnel');
+    const shafts=new Set<Solid>();
+    for(const d of tunnel) for(const post of portalPosts(d)) {
+      const shaft=matchingPost(portalSolids,post,d.scale);
+      if(shaft?.tag==='torii-post') shafts.add(shaft);
+    }
+    if(tunnel.length) batches.set('tunnel',[f=>{
+      for(const shaft of shafts) f.solid(shaft,terrain);
+      for(const gate of tunnel) f.decor(gate,terrain,portalSolids);
+    }]);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
+      if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
-      if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
+      if(s.tag==='torii-top' || (memorial && isMemorial(s))) continue;
+      if(summerFork?.parts.has(s)) continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
-      if(pondPart?.(s)) {
-        batch(s.box.min,f=>f.litter(pondStone(s)));
-        continue;
-      }
       if (rampart?.parts.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       const face=gorge?.faces.get(s);
@@ -412,7 +425,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
       }
-      if(crossingArt?.parts.has(s) || winter?.parts.has(s)) continue;
+      if(crossingArt?.parts.has(s) || winter?.parts.has(s) || timber.parts.has(s)) continue;
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
@@ -432,6 +445,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const d of level.decor) {
       if(d===memorial?.tree) continue;
       if(d.kind==='pagoda' && d.tag==='garden-pagoda') continue; // carved in FindStones
+      if(d.kind==='torii' && d.tag==='tunnel') continue;
       if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
       if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {
@@ -524,8 +538,9 @@ export class InkWorldRenderer implements WorldRenderer {
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     this.papers=events && alarmPapers(level,events);
     forms.paperRanges=this.papers?.ranges;
+    const hallFloor = formMaterial ? courtFloor(level, wash, formMaterial) : undefined;
     if(formMaterial) {
-      forms.hallEaves = courtFloor(level, wash, formMaterial);
+      forms.hallEaves = hallFloor;
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
@@ -630,7 +645,15 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
-      if(mesh.geometry.hasAttribute('loose')) {
+      if(key==='tunnel') {
+        const lacquer=formMaterial!.clone(), {chest,fringe}=this.grove.fade;
+        lacquer.uniforms={...formMaterial!.uniforms,groveChest:chest,groveFringe:fringe};
+        Object.assign(lacquer.defaultAttributeValues,{sightFade:[0]});
+        lacquer.fragmentShader=treeSight+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
+          if(groveChest.w>0. && treeCoverage(p-cameraPosition)<groveThreshold()) discard;`);
+        mesh.name='Thousand gates';
+        mesh.material=lacquer;
+      } else if(mesh.geometry.hasAttribute('loose')) {
         if(!looseWash) {
           looseWash=formMaterial!.clone();
           looseWash.uniforms={...formMaterial!.uniforms};
@@ -675,6 +698,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
     // Forms, including the last instanced roofs, have now recorded their eaves.
     if (b.snow) {
+      hallFloor?.projectSnow?.(this.cover);
       this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined,
         this.cover, audience?.bare);
       this.root.add(this.tracks.mesh);
@@ -758,7 +782,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
-  update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+  update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
     this.bars?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
@@ -802,6 +826,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.sun.position.copy(target).add(this.sunOffset);
     }
     for (const m of this.animated) m.uniforms.time.value = time;
+    this.koi?.update(camera,dt,actors,projectiles);
     for(const pond of this.ponds) pond.update(this.renderer!,camera,time);
   }
 
@@ -824,6 +849,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.papers?.dispose(); this.papers=undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
+    this.koi?.off(); this.koi=undefined;
     for(const pond of this.ponds) pond.dispose();
     this.ponds=[]; this.renderer=undefined;
     if (this.forest) {

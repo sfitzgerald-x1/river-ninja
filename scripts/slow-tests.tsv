@@ -213,6 +213,7 @@ src/world/forestHang.test.ts	30	src/world/bodySurvey.ts	nightly
 src/world/forestRunGap.test.ts	24	src/mechanics/player/index.ts src/world/forestRunGap.ts	nightly
 src/world/fortressCap.test.ts	201	src/world/fortressCap.ts src/world/slideTop.ts	nightly
 src/world/journey/archerFields.test.ts	24	src/mechanics/archer/archer.ts src/mechanics/shared/tuning.ts	nightly
+src/world/journey/autumnPatches.test.ts	88	src/world/journey/autumnPatches.ts src/world/journey/leg4.ts src/world/journey/den.ts src/world/journey/empressWoods.ts src/world/journey/gatesFork.ts	pr	autumn-patches
 src/world/journey/autumnPathMaples.test.ts	58	src/world/journey/autumnPathMaples.ts src/world/journey/leg4.ts src/world/journey/den.ts	pr	autumn-path-maples
 src/world/journey/bossExits.only.test.ts	48	src/world/ascent/journey.ts src/world/journey/bossExits.ts	pr	boss-exit-isolation
 src/world/journey/bossExits.test.ts	52	src/game/shrineBarriers.ts src/world/ascent/arena1.ts src/world/ascent/journey.ts src/world/journey/bossExits.ts	pr	boss-exit-checkpoints
@@ -361,7 +362,6 @@ src/world/valleyRockTop.test.ts	387	src/world/forestGround.ts src/world/valleyGo
 src/world/valleyShelf.test.ts	525	src/world/forestGround.ts src/world/newValley.ts src/world/northLift.ts src/world/realTries.testkit.ts src/world/valleyShelf.ts	nightly
 src/world/views.test.ts	44	src/world/ascent/layout.ts src/world/relief.ts	nightly
 src/world/waterRun.test.ts	43	src/world/relief.draft.ts src/world/relief.ts src/world/water.ts	nightly
-src/world/coveRim.test.ts	55	src/world/coveRim.ts src/world/relief.ts	nightly
 src/game/sakuraHiddenWall.test.ts	301	src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-hidden-wall
 src/game/sakuraKeepers.test.ts	96	src/core/barredGates.ts src/game/registry.ts src/game/runSave.ts src/game/worldReset.ts src/mechanics/bandit/lieutenant.ts src/mechanics/berserker/index.ts src/mechanics/heavy/heavy.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-gate-keepers
 src/game/sakuraSave.test.ts	375	src/core/barredGates.ts src/game/mapEdition.ts src/game/mapRosters/edition5.json src/game/mapRosters/shrines.json src/game/resume.ts src/game/runSave.ts src/game/shrineBarriers.ts src/game/worldReset.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-save-migration
@@ -383,4 +383,3 @@ src/world/journey/campfireTree.test.ts	131	src/core/physics.ts src/mechanics/pla
 # The shipped maze keeps its live anti-bypass and stuck-recovery checks required for exact source changes.
 src/game/sakuraTower.test.ts	127	src/core/camera.ts src/core/physics.ts src/mechanics/bandit/bandit.ts src/mechanics/bandit/groundPath.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-tower
 src/world/journey/sakuraRules.test.ts	208	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/validate.ts src/world/banditMoat.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts src/world/shrines.ts src/world/slideTop.ts	pr	sakura-gate-and-shrine-rules
-src/world/journey/mausoleum.test.ts	140	src/world/journey/mausoleum.ts src/world/journey/cemetery.ts src/world/coveRim.ts src/world/slideTop.ts	nightly
