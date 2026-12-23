@@ -104,7 +104,10 @@ describe('the bandits’ wooden lookout',()=>{
     const meshes=pieces.map(p=>p.m);
     for(const [x,z] of [[-1,0],[1,0],[0,1],[0,-1],[-.45,-1]]) {
       const dir=new T.Vector3(x,0,z).normalize();
-      const ray=new T.Raycaster(archer.clone().addScaledVector(dir,2.5),dir.negate(),0,2.5);
+      // Start beyond the east return (2.9 m from the deck centre), not
+      // inside it where the front-face ray would miss the outer boards.
+      const distance=x===1?3.1:2.5;
+      const ray=new T.Raycaster(archer.clone().addScaledVector(dir,distance),dir.negate(),0,distance);
       // Only the solid return on the east face closes the old sight line.
       const hits=ray.intersectObjects(meshes);
       if(x===1 && camp.some(s=>s.tag==='camp-watch-steps')) {

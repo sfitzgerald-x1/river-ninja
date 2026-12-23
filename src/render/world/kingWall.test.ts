@@ -33,7 +33,11 @@ it('closes the untowered meadow elbow with a single coping surface',()=>{
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
   for(const z of [-85.08,-84.82,-84.79,-84.58,-84.32,-84.07,-83.63]) {
     ray.ray.origin.set(28.13,19,z);
-    const caps=ray.intersectObject(mesh).filter(h=>Math.abs(h.point.y-17.08)<.0001);
+    // A merlon's underside sits on the coping at exactly the same height.
+    // It has a single dark atlas sample; only a coping top spans a tile.
+    const uv=mesh.geometry.attributes.uv;
+    const caps=ray.intersectObject(mesh).filter(({point,face})=>Math.abs(point.y-17.08)<.0001 && face &&
+      (uv.getX(face.a)!==uv.getX(face.b) || uv.getX(face.a)!==uv.getX(face.c)));
     expect(caps).toHaveLength(1);
   }
   expect(walls).toEqual(before);
