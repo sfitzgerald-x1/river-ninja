@@ -17,6 +17,7 @@ import type { Level } from '../core/contract';
 import { prepareNav } from '../mechanics/enemies';
 import { InkWorldRenderer } from '../render/world';
 import { buildRiverValley, MAIN_ROUTE } from '../world';
+import { census } from './census';
 import { gameSim, serveShippedAssets, stubCanvas } from './headless';
 import { Rail, type RailPoint } from './route';
 import { percentile } from './stats';
@@ -37,6 +38,11 @@ export const BUDGET = {
   /** world draw calls in view from the chase camera (main pass, after culling): worst sample on the route */
   drawsMax: 420,
   drawsMean: 260,
+  /** world triangles in view from the chase camera, worst sample on the route: counted like the draw calls, main pass after culling,
+   *  WITHOUT characters, VFX, post and shadows (the captain, 2026-12-23), so a fight does not change what the world may use. The journey's
+   *  dense views are counted in the browser by the same rule (pages/perf.html?census=1, less its character and VFX rows). With everybody
+   *  in it, a view over 6 M triangles, or over 12 ms a frame at normal speed, goes to the captain. */
+  trisMax: 5_000_000,
   /** bytes allocated per fixed sim step (60 / s), route average. Valley on main 2026-12-18: 1.82 MB/step (107 MB/s,
    *  the whole game's GC churn); the proposed physics + steer fixes measure 0.98 MB/step. Lower this as they land. */
   allocPerStep: 2_100_000,
@@ -127,6 +133,7 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     const extras: number[] = [];
     let t = 0;
     let worst = { n: 0, at: '' };
+    let most = { tris: 0, at: '' };
     for (let s = 0; s <= rail.length; s += 15) {
       const p = rail.sample(s);
       const y = level.terrain.heights.length ? terrainY(level, p.x, p.z) : 0;
@@ -140,7 +147,10 @@ describe.each(levelCases)('perf budget: $name', (c) => {
       const n = countDraws(scene, cam) + extra;
       draws.push(n);
       extras.push(extra);
-      if (n > worst.n) worst = { n, at: `s=${s.toFixed(0)} m (${p.x.toFixed(0)}, ${p.z.toFixed(0)})` };
+      const at = `s=${s.toFixed(0)} m (${p.x.toFixed(0)}, ${p.z.toFixed(0)})`;
+      if (n > worst.n) worst = { n, at };
+      const { tris } = census(scene, cam);
+      if (tris > most.tris) most = { tris, at };
     }
     world.dispose?.();
     const mean = draws.reduce((a, b) => a + b, 0) / draws.length;
@@ -148,7 +158,10 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     console.log(
       `[perf] ${c.name}: world draws along the route (shipped forest, ${trees} trees; main pass + pond reflections) mean ${mean.toFixed(0)}, max ${worst.n} at ${worst.at} (${draws.length} views; reflection passes ${extraPasses}, their draws mean ${extraMean.toFixed(1)}, max ${Math.max(0, ...extras)})`,
     );
+    console.log(`[perf] ${c.name}: world triangles along the route (main pass): max ${(most.tris / 1e6).toFixed(2)} M at ${most.at}`);
     expect(worst.n).toBeLessThanOrEqual(BUDGET.drawsMax);
+    expect(most.tris).toBeGreaterThan(0);
+    expect(most.tris).toBeLessThanOrEqual(BUDGET.trisMax);
     expect(mean).toBeLessThanOrEqual(BUDGET.drawsMean);
   }, 120_000);
 

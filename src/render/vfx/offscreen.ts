@@ -41,8 +41,10 @@ export const EXPIRE_FADE = 0.3;
 const AIR_SPARE = 0.5;
 const CHEST = 1.2;
 const RECTS = 24;
+/** Not an actor: the id of a mark to a landing spot. */
+const SPOT = -2;
 
-interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
+interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -93,7 +95,7 @@ const before = (a: Tell, b: Tell) => {
   const d = left(a) - left(b); if (Math.abs(d) > 1e-6) return d < 0;
   return flies(a.kind) !== flies(b.kind) ? flies(a.kind) : a.age > b.age;
 };
-const newTell = (): Tell => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, angle: 0, alpha: 0, at: NaN });
+const newTell = (): Tell => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, spot: false, owner: -1, tell: -1, angle: 0, alpha: 0, at: NaN });
 const newMark = () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0 });
 /** How far past the ellipse a mark at `a` goes: in the lower half out towards the screen's corners, where the eye looks for it; above, the
  *  corners are the HUD's (his health, the dials, the clock). */
@@ -125,12 +127,19 @@ export class OffscreenTells {
       if (!slot) slot = this.tells.find(t => !t.live);
       if (!slot) this.tells.push(slot = newTell()); // (one per attacker at most: never pushes a live warning out)
       slot.live = true; slot.id = id; slot.kind = kind; slot.age = 0; slot.duration = Math.max(0.05, duration);
-      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false;
+      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false; slot.spot = false;
       if (fresh) slot.at = NaN;
       slot.x = pos.x; slot.y = pos.y; slot.z = pos.z;
       return slot;
     };
     const settle = (owner: number, id: number) => { for (const g of this.strikes) if (g.left > 0 && g.owner === owner && g.id === id) g.left = 0; };
+    // A thrown fire (the sorcerer's fan, the Shogun's bolts) comes down where nobody stands: a mark to that spot, until it burns there or is
+    // called off. An upright phone shows hardly any of a fan's outer spots, and the small flames there warn only who sees them.
+    const land = (e: GameEvents['groundTell']) => {
+      let t = this.tells.find(q => !q.live); if (!t) this.tells.push(t = newTell());
+      Object.assign(t, newTell(), { live: true, id: SPOT, spot: true, owner: e.ownerId, tell: e.tellId ?? -1, kind: 'fire', duration: Math.max(0.05, e.dangerStart ?? e.duration), seen: true, checked: true, x: e.a.x, y: e.a.y, z: e.a.z });
+    };
+    const landed = (owner: number, id: number) => { for (const t of this.tells) if (t.live && t.spot && t.owner === owner && t.tell === id && t.ended < 0) t.ended = 0; };
     // (he is down, or his leap was called off)
     const down = (id: number, landing: number) => { for (const t of this.tells) if (t.live && t.id === id && t.air > 0 && t.landing === landing) { t.air = 0; t.ended = 0; } };
     return [
@@ -139,6 +148,7 @@ export class OffscreenTells {
       bus.on('groundTell', e => {
         if (e.kind !== 'landing') {
           if (e.kind === 'wispRise') return; // (where a wisp will rise: no strike)
+          if (e.kind === 'fireDisc') land(e);
           let g = this.strikes.find(q => q.left <= 0); if (!g) this.strikes.push(g = { owner: 0, id: 0, left: 0 });
           g.owner = e.ownerId; g.id = e.tellId ?? -1; g.left = e.duration + (e.tellId === undefined ? 0 : AIR_SPARE);
           // Announced on the ground alone (her falling dragon): a mark of its own.
@@ -148,7 +158,7 @@ export class OffscreenTells {
         const t = this.tells.find(q => q.live && q.id === e.ownerId) ?? open(e.ownerId, 'slam', e.a, e.dangerStart ?? e.duration);
         t.air = (e.dangerStart ?? e.duration) + AIR_SPARE; t.landing = e.tellId ?? -1; t.seen = true; t.ended = -1;
       }),
-      bus.on('groundTellLit', e => down(e.ownerId, e.tellId)), bus.on('groundTellEnd', e => { down(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }), bus.on('groundTellCancel', e => { down(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }),
+      bus.on('groundTellLit', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); }), bus.on('groundTellEnd', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }), bus.on('groundTellCancel', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }),
       bus.on('hit', e => { if (e.killed) drop(e.targetId); }),
       bus.on('assassinate', e => drop(e.targetId)),
       bus.on('playerDied', () => this.clear()),
@@ -170,6 +180,10 @@ export class OffscreenTells {
     for (const g of this.strikes) if (g.left > 0) g.left -= simDt;
     for (const t of this.tells) {
       if (!t.live) continue;
+      if (t.spot) { // (its thrower may fall meanwhile: it comes down all the same)
+        if (t.ended >= 0) { if ((t.ended += simDt) > END_FADE) t.live = false; } else if ((t.age += simDt) > t.duration + (t.tell < 0 ? 0 : AIR_SPARE)) t.ended = 0;
+        continue;
+      }
       let a: CharacterView | undefined;
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
       if (a) {
@@ -214,8 +228,8 @@ export class OffscreenTells {
     const order = this.order; order.length = 0;
     for (const t of this.tells) {
       if (!t.live || !t.checked || this.hidden(t.id)) { t.at = NaN; continue; }
-      v.set(t.x, t.y + CHEST, t.z).project(camera);
-      if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) { t.at = NaN; continue; } // on screen: its own tell shows it
+      v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
+      if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) { t.at = NaN; continue; } // on screen: its own tell shows it (at a landing spot, the small flames)
       const dx = t.x - player.pos.x, dz = t.z - player.pos.z;
       const side = dx * rx + dz * rz, ahead = dx * fx + dz * fz;
       // One steeply above him is up, one steeply below down: from 45° on his bearing gives way to that, so that overhead, where a step to
@@ -311,11 +325,11 @@ function blocked(x: number, y: number, r: number, rects: Float32Array, n: number
   return false;
 }
 
-/** The touch layer's buttons and hint, as rectangles in CSS px (zero-size ones, hidden, are skipped). */
+/** The touch layer's buttons and hint, and the two menu buttons beside it (pause, whose word "Menu" hangs out of its own box, and full screen), as rectangles in CSS px (zero-size ones, hidden, are skipped). */
 function readTouchButtons(out: Float32Array, max: number) {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
   let n = 0;
-  const nodes = document.querySelectorAll('.rn-touch button, .rn-touch .touch-hint, .rn-touch-pause');
+  const nodes = document.querySelectorAll('.rn-touch button, .rn-touch .touch-hint, .rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen');
   for (let i = 0; i < nodes.length && n < max; i++) {
     const b = nodes[i].getBoundingClientRect();
     if (b.width < 1 || b.height < 1) continue;
