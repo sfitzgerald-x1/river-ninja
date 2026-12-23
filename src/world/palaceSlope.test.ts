@@ -117,6 +117,8 @@ describe("the strip outside the palace's west walls", () => {
       // to nothing beyond them)
       const beyond = (q: { x: number; y: number; z: number }) => q.x < -90 || q.z < 786 || q.z > 936;
       let out = 0;
+      // (345 to 382 on seeds 1 to 12. With none, 0 places from 0 starts would pass the check in the loop: the palace owner found that on the raised valley)
+      if (starts.length < 300) note(`only ${starts.length} places to start from on the hillside: this row has looked at too little`);
       for (const open of [[1], [1, 2], [1, 2, 3]]) {
         const bars = G.filter((g) => !open.includes(g.id)).flatMap((g) => g.bar);
         for (const phase of ['never', 'always'] as const) {
