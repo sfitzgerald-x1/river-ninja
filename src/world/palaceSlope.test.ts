@@ -56,7 +56,37 @@ const STRIP: [string, [number, number, number, number], [number, number, number]
   ['beside the hall', [-90, 833, -42, 869], [-36, 68, 850]],
   ['beside the alleys and the north-west yard', [-90, 869, -58, 935], [-52, 72.5, 890]],
 ];
+/** the level without the zones that give him back out there */
+const withoutReturn = (level: Level): Level => {
+  const zones = level.zones.filter((z) => z.tag !== HILLSIDE.tag);
+  expect(zones.length, 'the return zones are in the level').toBe(level.zones.length - HILLSIDE.strips.length);
+  return { ...level, zones };
+};
 describe("the strip outside the palace's west walls", () => {
+  // THE CONTROL (seed 1): the same search, with the west walls taken out of the level. From the hillside it must get into the courts, and from the courts out
+  // onto the hillside, or the rows below would hold nothing
+  it('the control, seed 1: without the west walls the search does get in and out', () => {
+    const on = built(1, true);
+    const hf = new Heightfield(on.terrain);
+    const inWall = (b: Level['solids'][number]['box']) => S.walls.some((w) => (b.min.x + b.max.x) / 2 > w.x0 - 0.3 && (b.min.x + b.max.x) / 2 < w.x1 + 0.3 && (b.min.z + b.max.z) / 2 > w.z0 - 0.3 && (b.min.z + b.max.z) / 2 < w.z1 + 0.3);
+    const dry = withoutReturn(on);
+    const open: Level = { ...dry, solids: dry.solids.filter((q) => !inWall(q.box)) };
+    const hill = (q: { x: number; y: number; z: number }) => q.x < face(q.z) - 2 && q.z > 790 && q.z < 934 && q.y < 77;
+    const court = (q: { x: number; y: number; z: number }) => q.y > 60 && q.z > 790 && q.z < 934 && q.x > face(q.z) + 2;
+    const at: { x: number; y: number; z: number }[] = [];
+    for (let z = 792; z <= 932; z += 4) for (let x = -88; x <= -44; x += 4) if (outside(x, z) && hf.height(x, z) <= 76 && stands(hf, x, z)) at.push({ x, y: hf.height(x, z), z });
+    CLOSURE_OPTS.phase = 'never';
+    try {
+      const got = (L: Level, from: typeof at, to: typeof hill) => { const c = reachClosure(L, { x0: -100, z0: 770, x1: 40, z1: 960 }, from, []); return { places: c.reached.filter(Boolean).length, there: c.nodes.filter((n, i) => c.reached[i] && to(n)).length }; };
+      const home = [{ x: -36, y: 68, z: 806 }, { x: -36, y: 68, z: 850 }, { x: -52, y: 72.5, z: 890 }];
+      const [inn, out, zoned] = [got(open, at, court), got(open, home, hill), got(on, at, court)];
+      console.log(`SLOPE CONTROL seed 1: ${dry.solids.length - open.solids.length} pieces of the west walls out: from ${at.length} starts on the hillside ${inn.there} places in the courts of ${inn.places}; from the courts ${out.there} on the hillside of ${out.places}; with the return zones left in, the walls standing, the search gets to ${zoned.places} places`);
+      expect(inn.there, 'into the courts').toBeGreaterThan(100);
+      expect(out.there, 'onto the hillside').toBeGreaterThan(100);
+    } finally {
+      CLOSURE_OPTS.phase = 'auto';
+    }
+  }, 1_200_000);
   for (const seed of SEEDS)
     it(`seed ${seed}: shut gates stay shut, and he is brought back`, () => {
       const on = built(seed, true);
@@ -76,6 +106,9 @@ describe("the strip outside the palace's west walls", () => {
           top = Math.max(top, hf.height(x, z));
         }
       // (1) THE GATES (he comes here with Phase, from the Ronin: with it and without it are both his own kit)
+      // WITHOUT THE RETURN ZONES: the model makes no place inside one, so with them in the level every start out here is gone and the search looks at
+      // nothing (the test budget coder's find, 2026-12-23: green for nothing since the zones came in with #487). The walls and the ground have to hold alone
+      const dry = withoutReturn(on);
       const G = on.barredGates!;
       // (behind gate 1: the first court's south wall stands at z 787.8 – 788.6; before it is the way in)
       const inCourt = (q: { x: number; y: number; z: number }) => q.y > 60 && q.z > 788.6 && q.z < 936 && q.x > face(q.z);
@@ -89,12 +122,14 @@ describe("the strip outside the palace's west walls", () => {
         for (const phase of ['never', 'always'] as const) {
           CLOSURE_OPTS.phase = phase;
           try {
-            const c = reachClosure(on, { x0: -100, z0: 770, x1: 40, z1: 960 }, starts, bars);
+            const c = reachClosure(dry, { x0: -100, z0: 770, x1: 40, z1: 960 }, starts, bars);
+            const places = c.reached.filter(Boolean).length;
+            if (places < starts.length) note(`gates ${open.join(', ')} open${phase === 'always' ? ', with Phase' : ''}: the search got to ${places} places from ${starts.length} starts: it has looked at nothing`);
             const stray = c.nodes.filter((n, i) => c.reached[i] && c.parent[i] < 0 && n.y > 77);
             if (stray.length) note(`${stray.length} starts not on the ground: (${stray[0].x}, ${stray[0].y}, ${stray[0].z})`);
             const inside = c.nodes.filter((n, i) => c.reached[i] && inCourt(n));
             out = Math.max(out, c.nodes.filter((n, i) => c.reached[i] && beyond(n)).length);
-            got.push(`${open.join('+')}${phase === 'always' ? ' with Phase' : ''}: ${inside.length}`);
+            got.push(`${open.join('+')}${phase === 'always' ? ' with Phase' : ''}: ${inside.length} of ${places} places from ${starts.length} starts`);
             for (const n of inside.slice(0, 3)) note(`gates ${open.join(', ')} open${phase === 'always' ? ', with Phase' : ''}: from the hillside the model gets to (${n.x}, ${n.y.toFixed(1)}, ${n.z}) ${n.solid ? `#${n.solid.id} ${n.solid.tag}` : ''}`);
           } finally {
             CLOSURE_OPTS.phase = 'auto';
@@ -108,9 +143,11 @@ describe("the strip outside the palace's west walls", () => {
       for (const phase of ['never', 'always'] as const) {
       CLOSURE_OPTS.phase = phase;
       try {
-        const c = reachClosure(on, { x0: -110, z0: 690, x1: 100, z1: 960 }, before.map((q) => ({ x: q.x, y: q.y, z: q.z })), G.flatMap((g) => g.bar));
+        const c = reachClosure(dry, { x0: -110, z0: 690, x1: 100, z1: 960 }, before.map((q) => ({ x: q.x, y: q.y, z: q.z })), G.flatMap((g) => g.bar));
+        const places = c.reached.filter(Boolean).length;
+        if (places < 5000) note(`from before gate 1${phase === 'always' ? ' with Phase' : ''}: the search got to ${places} places only`); // (19,900 on 2026-12-22)
         const onto = c.nodes.filter((n, i) => c.reached[i] && n.x < -40.5 && n.z > 770 && n.z < 940);
-        got.push(`from before gate 1${phase === 'always' ? ' with Phase' : ''} (${before.length} starts, ${c.reached.filter(Boolean).length} places) onto the hillside: ${onto.length}`);
+        got.push(`from before gate 1${phase === 'always' ? ' with Phase' : ''} (${before.length} starts, ${places} places) onto the hillside: ${onto.length}`);
         for (const n of onto.slice(0, 3)) note(`from before gate 1${phase === 'always' ? ' with Phase' : ''} the model gets onto the hillside: (${n.x}, ${n.y.toFixed(1)}, ${n.z})`);
       } finally {
         CLOSURE_OPTS.phase = 'auto';
@@ -154,8 +191,7 @@ describe('the two flights over the west walls', () => {
     it(`seed ${seed}`, () => {
       const whole = built(seed, true);
       // (the zone that gives him back out there is the second lock, `hillsideReturn.test.ts`: here the walls have to hold without it)
-      const on = { ...whole, zones: whole.zones.filter((z) => z.tag !== HILLSIDE.tag) };
-      expect(on.zones.length).toBeLessThan(whole.zones.length);
+      const on = withoutReturn(whole);
       const hf = new Heightfield(on.terrain);
       const P: { x: number; y: number; z: number }[] = [];
       for (let z = 790; z <= 934; z += 1) for (let x = -80; x <= -41.5; x += 0.5) if (outside(x + BODY + 0.05, z) && hf.height(x, z) <= 76 && stands(hf, x, z) && !S.walls.some((w) => x > w.x0 - 0.5 && x < w.x1 + 0.5 && z > w.z0 - 0.5 && z < w.z1 + 0.5)) P.push({ x, y: hf.height(x, z), z });
