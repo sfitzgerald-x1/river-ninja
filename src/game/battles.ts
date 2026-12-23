@@ -5,7 +5,7 @@
 //            (runSave.ts: `HeldBattles`, the one question of a load, a death and a save point)
 //   drunk    one heart more and full hearts, once a run, and saved in that step. Like a find it is no part of the save point
 // A level without battles: `any` is false and nothing here need be asked, but what a save from another map has won stays in it.
-import type { Actor, BattleView, EnemySpawn, GameEvents, HudView, InputState, Level, SimContext } from '../core/contract';
+import type { Actor, BattleView, EnemySpawn, GameEvents, HudView, InputState, Level, SimContext, Solid } from '../core/contract';
 import { BOSS_NAMES } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
@@ -13,7 +13,6 @@ import { forgetSquad } from '../mechanics/enemies';
 import { Battles } from '../mechanics/enemies/battle';
 import { forgetWhites } from '../mechanics/phantom';
 import { isBossActor } from '../mechanics/shared/enemy';
-import { clearTo } from './finds';
 import { replaceGroups } from './resume';
 import { heldBattles, wonBattles, type HeldBattles, type RunSave } from './runSave';
 
@@ -25,9 +24,12 @@ export const WELL_M = 3;
 export const DRINK_STILL_M = 0.3;
 /** m within which nobody alive may be alert while he drinks. */
 export const DRINK_ALERT_M = 30;
-/** m over the well's spot up to which its own rim may stand: the clear line goes to a point over that, not into the stone. */
-const RIM_M = 1.2;
-const RIM_LIFT = 0.25;
+/** m over the well's spot: where the clear line goes to, at a ring's height. */
+const LOOK_M = 1;
+/** m over that spot at which the well's own body may begin at most. A floor over it begins higher: it is in the way. */
+const FOOT_M = 0.3;
+/** m under the top of his head: his second line starts there (as in finds.ts). */
+const HEAD_DROP = 0.1;
 
 type Line = NonNullable<HudView['keepers']>;
 type Body = Pick<Actor, 'pos' | 'alive' | 'bounds'>;
@@ -153,15 +155,21 @@ export class HeartBattles {
   // ---------------------------------------------------------------- the well
   /** The nearest well he stands at, not drunk yet, with a clear line to it; `open`: only one he may drink from. */
   private wellAt(p: Body, open = false): (Well & { d: number }) | null {
-    const { physics } = this.host.sim;
     let best: (Well & { d: number }) | null = null;
     for (const w of this.wells) {
       const d = dist(p.pos, w.pos);
       if (d > WELL_M || (best && d >= best.d) || this.drunk.has(w.groupId) || (open && !this.won.has(w.groupId))) continue;
-      const { x, y, z } = w.pos;
-      if (clearTo(physics, p, { x, y: physics.groundHeight(x, z, y + RIM_M).y + RIM_LIFT, z })) best = { ...w, d };
+      if (this.clear(p, w.pos)) best = { ...w, d };
     }
     return best;
+  }
+
+  /** Is nothing between him and the well but the well: a free line from the middle of his body, or from just under the top of his head?
+   *  Its own body is no obstacle, however high: it may be closed from the ground to its roof (world/journey/heartWell.ts). */
+  private clear(p: Body, { x, y, z }: Vec3): boolean {
+    const own = ({ box: { min, max } }: Solid): boolean => min.x <= x && x <= max.x && min.z <= z && z <= max.z && min.y <= y + FOOT_M;
+    const { min, max } = p.bounds(), to = { x, y: y + LOOK_M, z };
+    return [(min.y + max.y) / 2, max.y - HEAD_DROP].some((from) => !this.host.sim.physics.raycast({ x: p.pos.x, y: from, z: p.pos.z }, to, own));
   }
 
   /** Is somebody after him: anyone alive and alert near him? (By HP: a white assassin between two places lives.) */

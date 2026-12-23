@@ -670,6 +670,23 @@ describe('drinking', () => {
     expect(r.drink(FULL)).toBe(1);
   });
 
+  // (as world/journey/heartWell.ts builds it: one body, closed from under the ground to the roof's underside, and the roof on it)
+  it('the well as it is built, closed up to its roof: he drinks from every side; a wall, or a floor over it, is still in the way', () => {
+    const at = (r: number, y0: number, y1: number, id: number) => ({ id, box: box3(WELL.x - r, y0, WELL.z - r, WELL.x + r, y1, WELL.z + r), material: 'stone', shape: 'cylinder', climbable: false, slideTop: true }) as Solid;
+    const built = [at(1.15, -0.6, 2.37, 1), at(1.35, 2.37, 3.6, 2)];
+    for (let k = 0; k < 16; k++) {
+      const r = rig({ solids: built }), a = (k * Math.PI) / 8;
+      Object.assign(r.him.pos, { x: WELL.x + 2.2 * Math.sin(a), z: WELL.z + 2.2 * Math.cos(a) });
+      expect([r.line()?.says?.kind, r.drink(FULL)], `side ${k}`).toEqual(['wellOpen', 1]);
+    }
+    const wall = { id: 3, box: box3(-3, 0, 28.4, 3, 3, 28.5), material: 'stone' } as Solid;
+    expect(rig({ solids: [...built, wall] }).drink(3 * FULL), 'a wall between').toBe(0);
+    const r = rig({ solids: [at(0.6, -0.6, 0.9, 1), { id: 3, box: box3(-3, 2.2, 27, 3, 2.4, 33), material: 'wood' } as Solid] });
+    r.him.pos.y = 2.4;
+    r.him.pos.z = WELL.z - 1;
+    expect(r.drink(3 * FULL), 'he stands on a floor over it').toBe(0);
+  });
+
   it('two wells beside each other, the key held through: only the nearer; after letting go the other', () => {
     const r = rig({ wells: [v(1, 28.5), v(-2, 28)] });
     expect([r.drink(4 * FULL), r.battles.saved().wells]).toEqual([1, [G]]);
