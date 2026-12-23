@@ -226,6 +226,8 @@ export interface Solid {
   group?: number;
   /** Optional id of a `Level.runLines` polyline: allows wall-running along that guide even when `slideTop` is true or each piece is narrower than `wallRunMinWidth`. */
   runLineId?: string;
+  /** Explicit opt-in along-only wall-run permission on a `slideTop` solid (`true` = all upright faces ≥ wallRunMinWidth, or specific outward face labels). */
+  runSide?: boolean | readonly ('+x' | '-x' | '+z' | '-z')[];
   /**
    * Collision shape (default 'box'). 'cylinder' = a vertical cylinder inscribed in the box's x/z footprint
    * (radius = min(half-width x, half-width z), centred, full box height) — round tree trunks / bamboo stems / posts,

@@ -26,6 +26,7 @@ import { buildJourney } from './ascent/journey';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
+import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { CAMPFIRES_OPEN } from './journey/campfiresOn';
@@ -40,6 +41,8 @@ import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
 import { WOOD_BRIDGE_ON } from './journey/woodBridge';
+import { DEN_ON } from './journey/den';
+import { EMPRESS_DEN_ON } from './empressDen';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
@@ -71,10 +74,13 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
 //  flight of steps are built only with the maze: off with it)
 // (one switch to a line, in alphabetical order, so that two level changes do not meet here)
 const LATER: Record<string, { on: boolean }> = {
+  AUTUMN_PATCHES_ON,
   AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
   CAMPFIRES_OPEN,
+  DEN_ON,
+  EMPRESS_DEN_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
