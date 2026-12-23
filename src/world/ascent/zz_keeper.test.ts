@@ -1,25 +1,33 @@
 // @ts-nocheck
-// PROBE ONLY: how far is the toll-road keeper (the teaching heavy) from every archer's post?
-import { it } from 'vitest';
-import { buildJourney } from './journey';
-import { buildAscent } from './build';
+// PROBE ONLY: archer 115 on the King's fort and the teaching heavy on the toll road (39.3 m): from where on her post does she see the player where, and from how far? Her eyes 1.55 m
+// over her feet, anywhere within 2.5 m of her post on the same surface; the player anywhere within 14 m (his leash) of the heavy, seen at any of three heights (0.4, 1.0, 1.6 m).
+import { expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
-it('the keeper and the archers', { timeout: 1_200_000 }, () => {
-  for (const seed of [1, 2, 3]) for (const [name, build] of [['journey', buildJourney], ['today', buildAscent]]) {
-    const L = build(seed), E = L.spawns.enemies, by = new Map();
-    for (const e of E) by.set(e.groupId, [...(by.get(e.groupId) ?? []), e]);
-    const inFort = (p) => L.forts.some((f) => p.x >= f.bounds.min.x && p.x <= f.bounds.max.x && p.z >= f.bounds.min.z && p.z <= f.bounds.max.z);
-    const lone = [...by.values()].filter((g) => g.length === 1 && g[0].class === 'heavy' && g[0].kind !== 'shogun' && !inFort(g[0].pos)).map((g) => g[0]);
-    const archers = E.filter((e) => e.class === 'archer');
-    const ph = new PhysicsWorld(L), C = L.checkpoints.filter((c) => c.shrine);
-    for (const c of C) {
-      const host = L.forts.find((f) => c.pos.x >= f.bounds.min.x && c.pos.x <= f.bounds.max.x && c.pos.z >= f.bounds.min.z && c.pos.z <= f.bounds.max.z);
-      const see = archers.map((a) => ({ a, d: Math.hypot(a.pos.x - c.pos.x, a.pos.z - c.pos.z) })).filter((q) => q.d < 49 && ph.lineOfSight({ x: q.a.pos.x, y: q.a.pos.y + 1.55, z: q.a.pos.z }, { x: c.pos.x, y: c.pos.y + 1.2, z: c.pos.z })).sort((p, q) => p.d - q.d);
-      console.log(`KEEPER ${name} seed ${seed}: shrine ${c.id} ${c.name} at (${c.pos.x.toFixed(1)}, ${c.pos.z.toFixed(1)}), ${host ? `INSIDE fort ${host.id}'s box` : 'outside every fort'}: ${see.length} archers under 49 m with a clear line${see.map((q) => `; ${q.a.id} ${q.d.toFixed(1)} m${q.d < 39 ? '' : ' (NEW over 39)'}`).join('')}`);
-    }
-    for (const h of lone) {
-      const d = archers.map((a) => ({ id: a.id, d: Math.hypot(a.pos.x - h.pos.x, a.pos.z - h.pos.z), at: `(${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})` })).sort((p, q) => p.d - q.d);
-      console.log(`KEEPER ${name} seed ${seed}: heavy ${h.id} at (${h.pos.x.toFixed(1)}, ${h.pos.z.toFixed(1)}); ${archers.length} archers, under 49 m: ${d.filter((q) => q.d < 49).length}; nearest ${d.slice(0, 3).map((q) => `${q.id} ${q.d.toFixed(1)} m ${q.at}`).join(', ')}`);
+import { buildJourney } from './journey';
+it('115 and the keeper', { timeout: 1_200_000 }, () => {
+  let checked = 0;
+  for (const seed of [1, 2, 3]) {
+    const L = buildJourney(seed), ph = new PhysicsWorld(L), by = (id) => L.spawns.enemies.find((e) => e.id === id), h = by(112);
+    for (const id of [115, 113, 114]) {
+      const a = by(id), stands = [];
+      for (let x = -2.5; x <= 2.5; x += 0.5) for (let z = -2.5; z <= 2.5; z += 0.5) if (Math.hypot(x, z) <= 2.5) { const y = ph.groundHeight(a.pos.x + x, a.pos.z + z, a.pos.y + 0.6).y; if (Math.abs(y - a.pos.y) < 0.1) stands.push({ x: a.pos.x + x, y: y + 1.55, z: a.pos.z + z }); }
+      for (const [name, r] of [['his own place', 0.4], ['within 4 m of him', 4], ['within his 8.5 m yard', 8.5], ['within 14 m of him', 14]]) {
+        let places = 0, seen40 = 0, seen44 = 0, near = Infinity, at = '';
+        for (let x = -r; x <= r + 1e-9; x += 1) for (let z = -r; z <= r + 1e-9; z += 1) {
+          if (Math.hypot(x, z) > r) continue;
+          const p = { x: h.pos.x + x, z: h.pos.z + z }, y = ph.groundHeight(p.x, p.z, h.pos.y + 1.5).y;
+          if (Math.abs(y - h.pos.y) > 2) continue;
+          places++;
+          let best = Infinity;
+          for (const s of stands) { const d = Math.hypot(p.x - s.x, y + 0.9 - s.y, p.z - s.z); if (d < best && [0.4, 1, 1.6].some((u) => ph.lineOfSight(s, { x: p.x, y: y + u, z: p.z }))) best = d; }
+          if (best <= 40) seen40++;
+          if (best <= 44) seen44++;
+          if (best < near) (near = best), (at = `(${p.x.toFixed(1)}, ${y.toFixed(1)}, ${p.z.toFixed(1)})`);
+        }
+        checked += places;
+        console.log(`KEEPER seed ${seed}: archer ${id} (${stands.length} places on her post), the player ${name}: ${places} places; she sees him at ${seen44} from within 44 m, at ${seen40} from within 40 m; the nearest she sees ${near === Infinity ? 'none at any distance' : `${near.toFixed(1)} m, at ${at}`}`);
+      }
     }
   }
+  expect(checked).toBeGreaterThan(1000);
 });
