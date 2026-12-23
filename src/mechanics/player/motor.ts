@@ -29,6 +29,7 @@ import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } 
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
+import { footprintHeight, tooSteepToStand } from '../../core/standing';
 import { fireField } from '../shared/fire';
 import { applyGravity, arriveOnCap, isSlideTop, nearestOffCap, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
 import { denseDepth, denseShare } from '../shared/growth';
@@ -124,8 +125,6 @@ export const LOCAL = {
   waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach): down up to this at each join, up out of this ONE budget per run
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
-  /** The uphill sample of the lip exception must be within this of the footprint support (m). */
-  steepLipTol: 0.1,
   /** Normal-y hysteresis for a body that is already grounded (≈ 0.75° of slope): no flicker on a wobbling ≈ 50° bank. */
   steepGroundHyst: 0.01,
   /** The no-walking-into-refused-ground guard looks at least this far ahead along the step (m). */
@@ -1806,52 +1805,14 @@ export class Motor implements MotorView {
     return Math.max(0, (MOVE.gravity * (sinT - STEEP.friction * ny)) / STEEP.drag);
   }
 
-  /** Core's terrain support under a footprint at (x, z): the highest of the centre and the four 0.9 R corners. */
+  /** Core's terrain support under a footprint at (x, z). */
   private footprintTerrain(x: number, z: number): number {
-    const t = this.ctx.physics.terrain;
-    const r = BODY_R * 0.9;
-    return Math.max(t.height(x, z), t.height(x - r, z - r), t.height(x - r, z + r), t.height(x + r, z - r), t.height(x + r, z + r));
+    return footprintHeight(this.ctx.physics.terrain, x, z);
   }
 
-  /**
-   * Is the terrain at (x, z) (centre normal `n`) really too steep to stand on? Also steep a body radius UPHILL: a steep
-   * centre normal with the flat top right uphill is a rounded lip the footprint already stands on, not a slope.
-   */
+  /** Is the terrain at (x, z) (centre normal `n`) really too steep to stand on? The rule and its reasons: core/standing.ts. */
   private steepTerrain(x: number, z: number, n: Vec3, lim: number = STEEP_NY): boolean {
-    if (n.y >= lim) return false;
-    const h = Math.hypot(n.x, n.z);
-    if (h < 1e-9) return true;
-    if (this.behindEdge(x, z, n, lim)) return false;
-    const t = this.ctx.physics.terrain;
-    const ux = x - (n.x / h) * BODY_R;
-    const uz = z - (n.z / h) * BODY_R;
-    if (t.normal(ux, uz).y < lim) return true;
-    // the lip exception needs the walkable uphill sample to BE the support (S1b): within steepLipTol of the five-point
-    // footprint support there — an unrelated shelf nearby does not count
-    return Math.abs(t.height(ux, uz) - this.footprintTerrain(x, z)) > LOCAL.steepLipTol;
-  }
-
-  /**
-   * BEHIND A CLIFF'S TOP EDGE: the terrain normal is taken over half a grid cell to each side (1 m on the journey), so there it averages
-   * the drop into the gentle ground his feet are on, and calls that too steep. Where that ground rises toward the edge he hung there: too
-   * steep to stand, and "downhill" by the average was uphill under his feet. So the ground under his feet decides, but only
-   *  - where the average looks further than his own footprint does (on a finer grid it is no average over an edge);
-   *  - where that ground does not climb the way the average calls uphill, and as far as the average looks that way nothing stands higher than
-   *    a step over it: the steepness is the drop's. At the FOOT of a bank it is the bank's, and nothing changes there;
-   *  - and only when all five points core stands him on (the centre, the four corners) are joined by ground within the walk limit: a ledge
-   *    narrower than his feet never is.
-   */
-  private behindEdge(x: number, z: number, n: Vec3, lim: number): boolean {
-    const t = this.ctx.physics.terrain, r = BODY_R * 0.9;
-    const reach = t.data.cellSize * 0.5, h = Math.hypot(n.x, n.z);
-    if (reach <= r) return false;
-    const c = t.height(x, z);
-    for (let d = 0.25; d <= 1; d += 0.25) if (t.height(x - (n.x / h) * reach * d, z - (n.z / h) * reach * d) > c + MOVE.stepHeight) return false;
-    const nw = t.height(x - r, z - r), ne = t.height(x + r, z - r), sw = t.height(x - r, z + r), se = t.height(x + r, z + r);
-    if ((ne + se - nw - sw) * -n.x + (sw + se - nw - ne) * -n.z > 1e-6) return false;
-    const grade = Math.sqrt(1 - lim * lim) / lim, side = 2 * r * grade, half = Math.SQRT2 * r * grade;
-    return Math.max(Math.abs(nw - ne), Math.abs(sw - se), Math.abs(nw - sw), Math.abs(ne - se)) <= side &&
-      Math.max(Math.abs(c - nw), Math.abs(c - ne), Math.abs(c - sw), Math.abs(c - se)) <= half;
+    return tooSteepToStand(this.ctx.physics.terrain, x, z, n, lim);
   }
 
   /**

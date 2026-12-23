@@ -1,4 +1,4 @@
-// CLIFF LIP: `behindEdge` in motor.ts. The journey's ground has a 2 m grid, so the terrain normal looks 1 m to each side and, just behind a cliff's
+// CLIFF LIP: `behindEdge` in core/standing.ts, as the motor uses it. The journey's ground has a 2 m grid, so the terrain normal looks 1 m to each side and, just behind a cliff's
 // top edge, averages the drop into gentle ground. Where that ground rises toward the edge he hung there in the air, motionless, for seconds.
 // Rows 1 to 3: he stands there, walks off there and never hangs there. Rows 4 to 7: nothing else became ground (the foot of a bank, a ledge in a
 // face, the top of a bank he could not reach, a slope that really is too steep).
@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import { BODY_SIZE, MAX_WALK_SLOPE_DEG, type Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { terrainFromFn } from '../../core/terrain';
+import { behindEdge } from '../../core/standing';
+import { terrainFromFn, type Heightfield } from '../../core/terrain';
 import { rig, type InputSpec, type Rig } from './testkit';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -16,13 +17,28 @@ const WALK_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const HELD_NY = WALK_NY - 0.01;
 const FOOT = BODY_SIZE.player.radius * 0.9; // how far out the four corner supports are
 
-/** The two private questions of the motor these rows are about, and nothing else of it. */
+/** The private question of the motor these rows are about, and nothing else of it. */
 interface Ground {
-  behindEdge(x: number, z: number, n: Vec3, lim: number): boolean;
   steepTerrain(x: number, z: number, n: Vec3, lim?: number): boolean;
 }
 const ground = (r: Rig): Ground => r.p.body as unknown as Ground;
-const never = (): boolean => false;
+
+/** FROZEN: the motor's rule as it was WITHOUT `behindEdge` (its three conditions). Not to be changed along with core/standing.ts. */
+function steepWithoutEdge(t: Heightfield, x: number, z: number, n: Vec3, lim: number = WALK_NY): boolean {
+  if (n.y >= lim) return false;
+  const h = Math.hypot(n.x, n.z);
+  if (h < 1e-9) return true;
+  const ux = x - (n.x / h) * BODY_SIZE.player.radius;
+  const uz = z - (n.z / h) * BODY_SIZE.player.radius;
+  if (t.normal(ux, uz).y < lim) return true;
+  const support = Math.max(t.height(x, z), t.height(x - FOOT, z - FOOT), t.height(x - FOOT, z + FOOT), t.height(x + FOOT, z - FOOT), t.height(x + FOOT, z + FOOT));
+  return Math.abs(t.height(ux, uz) - support) > 0.1;
+}
+/** Switches `behindEdge` off for this player: from here on his motor asks the frozen rule. */
+function edgeRuleOff(r: Rig): void {
+  const t = r.sim.physics.terrain;
+  ground(r).steepTerrain = (x, z, n, lim) => steepWithoutEdge(t, x, z, n, lim);
+}
 
 /** Bare ground 60 × 60 m about the origin, with a vertex ON the origin, and nothing else in the level. */
 const bare =
@@ -54,14 +70,14 @@ const cliff = (deg: number, e: Edge) =>
     const s = x * e.d.x + z * e.d.z;
     return s <= 0 ? tan(deg) * s : Math.max(-12, -6 * s);
   });
-/** The player `back` m behind the edge, his feet `over` m above what will hold him up, facing the drop; `rule` false: `behindEdge` always says no. */
+/** The player `back` m behind the edge, his feet `over` m above what will hold him up, facing the drop; `rule` false: without `behindEdge`. */
 function atEdge(deg: number, e: Edge, back: number, over: number, rule: boolean): Rig {
   const x = -back * e.d.x;
   const z = -back * e.d.z;
   const r = rig({ x, y: 0, z }, { yaw: Math.atan2(e.d.x, e.d.z), level: cliff(deg, e), settle: 0 });
   const t = r.sim.physics.terrain;
   r.p.pos.y = over + Math.max(t.height(x, z), t.height(x - FOOT, z - FOOT), t.height(x - FOOT, z + FOOT), t.height(x + FOOT, z - FOOT), t.height(x + FOOT, z + FOOT));
-  if (!rule) ground(r).behindEdge = never;
+  if (!rule) edgeRuleOff(r);
   return r;
 }
 const past = (r: Rig, e: Edge) => r.p.pos.x * e.d.x + r.p.pos.z * e.d.z;
@@ -192,15 +208,12 @@ describe('CLIFF LIP: nothing else became ground', () => {
         const r = rig({ x: 0, y: tan(g) * -6 + 0.5, z: -6 }, { settle: 1, level: bare(2, (_x, z) => (z <= 0 ? tan(g) * z : Math.min(b.high, tan(b.deg) * z))) });
         const t = r.sim.physics.terrain;
         const m = ground(r);
-        const rule = m.behindEdge;
         const brink = 2 * Math.ceil(b.high / tan(b.deg) / 2 - 1e-9); // the first vertex at full height
         for (let i = -30; i <= brink * 20; i++) {
           const z = i * 0.05;
           const n = t.normal(0, z);
           for (const lim of [WALK_NY, HELD_NY]) {
-            m.behindEdge = never;
-            const before = m.steepTerrain(0, z, n, lim);
-            m.behindEdge = rule;
+            const before = steepWithoutEdge(t, 0, z, n, lim);
             const now = m.steepTerrain(0, z, n, lim);
             if (before) steep++;
             if (now !== before) changed.push(`${g}° ground, ${b.deg}° bank ${b.high.toFixed(1)} m high, z ${z.toFixed(2)}, limit ${lim.toFixed(3)}: too steep was ${before}, is ${now}`);
@@ -219,7 +232,7 @@ describe('CLIFF LIP: nothing else became ground', () => {
     const scan = (what: string, cell: number, top: number, face: (z: number) => number): ((z: number) => boolean) => {
       const r = rig({ x: 0, y: 0.5, z: -6 }, { settle: 1, level: bare(cell, (_x, z) => (z <= 0 ? 0 : face(Math.min(z, top)))) });
       const t = r.sim.physics.terrain;
-      const yes = (z: number) => [WALK_NY, HELD_NY].some((lim) => ground(r).behindEdge(0, z, t.normal(0, z), lim));
+      const yes = (z: number) => [WALK_NY, HELD_NY].some((lim) => behindEdge(t, 0, z, t.normal(0, z), lim));
       for (let i = 0; i * 0.05 <= top + 1e-9; i++) if (yes(i * 0.05)) footholds.push(`${what}: z ${(i * 0.05).toFixed(2)}`);
       return yes;
     };
@@ -239,7 +252,7 @@ describe('CLIFF LIP: nothing else became ground', () => {
       const up: number[] = [];
       for (let i = 0; i < 12; i++) {
         const r = rig({ x: 0, y: 0, z: -1.5 - i * 0.5 }, { settle: 0, level: bare(cell, (_x, z) => (z <= 0 ? 0 : Math.min(high, tan(65) * z))) });
-        if (!rule) ground(r).behindEdge = never;
+        if (!rule) edgeRuleOff(r);
         for (let k = 0; k < 140; k++) {
           // run; jump after 15 steps, again at the top of it, and once more for the wall kick; each held through its rise, let go one step before the next
           const jump = k === 15 || k === 34 || k === 56;
@@ -262,7 +275,7 @@ describe('CLIFF LIP: nothing else became ground', () => {
     // (the slope rises along +z from y 0 at the end of the terrain, clear of the level's lower bound; he starts 50 m up it and slides about 10 m)
     const onSlope = (deg: number, cell: number, rule: boolean): Rig => {
       const r = rig({ x: 0, y: tan(deg) * (50 + FOOT) + 0.1, z: 20 }, { settle: 0, level: bare(cell, (_x, z) => tan(deg) * (z + 30)) });
-      if (!rule) ground(r).behindEdge = never;
+      if (!rule) edgeRuleOff(r);
       return r;
     };
     for (const cell of [0.5, 2])
