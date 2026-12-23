@@ -8,7 +8,7 @@
 # Fast game save/map-edition/roster/boss-exit unit proofs stay in fast; the live mapShrines journey proof is selected below.
 # The live companion is optional on PRs and always runs in scheduled integration.
 # The forest loop hit its 30 s per-test timeout on #560; 30 is a lower bound, not an uncensored finishing time.
-# fallsHill, lateHooks and ringGround: seconds estimated from a Mac run (62, 98 and 86 s, times 1.6 as for lateEdits), until a GitHub run has timed them.
+# fallsHill, lateHooks, ringGround and the six summer files of the village: seconds estimated from a Mac run (times 1.6, as for lateEdits), until a GitHub run has timed them.
 src/core/barredGates.test.ts	55	src/core/barredGates.ts src/core/gates.ts src/core/walkAreas.ts	pr	barred-gates
 src/game/bossCourt.test.ts	93	src/core/gates.ts src/game/bossPowers.ts src/game/resume.ts src/game/runSave.ts src/game/worldReset.ts	pr	boss-court-resume
 src/game/bossPowersFights.test.ts	45	src/game/bossPowers.ts	pr	boss-power-awards
@@ -293,6 +293,12 @@ src/world/journey/pondCrossing.test.ts	215	src/world/ascent/build.ts src/world/a
 src/world/journey/stables.test.ts	148	src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	pr	stables-gate
 src/world/journey/stablesWallEnds.test.ts	45	src/core/terrain.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/fortressCap.ts src/world/journey/fortress.ts src/world/journey/gatekeepers.ts src/world/journey/mode.ts src/world/journey/stables.ts src/world/newValley.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyRock.ts src/world/valleyShelf.ts src/world/wallReach.ts	pr	stables-gate
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
+src/world/journey/summerCaches.test.ts	45	src/world/journey/apply.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/ringGround.ts	nightly
+src/world/journey/summerHouses.test.ts	227	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerTown.ts src/world/slideTop.ts	nightly
+src/world/journey/summerRing.test.ts	88	src/world/ascent/build.ts src/world/journey/summerTown.ts src/world/relief.ts src/world/ringGround.ts	nightly
+src/world/journey/summerRoofRows.test.ts	1115	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerTown.ts src/world/slideTop.ts	nightly
+src/world/journey/summerSide.test.ts	78	src/world/journey/leg4.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerSide.ts src/world/journey/summerTown.ts	nightly
+src/world/journey/summerTown.test.ts	430	src/world/ascent/journey.ts src/world/fallsHill.ts src/world/journey/apply.ts src/world/journey/leg4.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/ringGround.ts	nightly
 src/world/journey/validate.test.ts	36	src/world/journey/leg2.ts src/world/journey/validate.ts	pr	journey-validation
 src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	nightly
 src/world/kingRock.test.ts	180	src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/kingRock.ts src/world/relief.ts	pr	king-north-rock
