@@ -1014,6 +1014,7 @@ describe('the palace’s own gates', () => {
     expect(barred.facts().length).toBeGreaterThan(6);
     for (let i = 0; i < 30; i++) { sim.step(emptyInput(), FIXED_DT); barred.step(); }
     for (const g of barred.facts()) {
+      if (g.def.bar[0].min.z < 740) continue; // (not the palace's, which begins at z 752: the sakura maze's toll gate names its keepers one by one, `sakuraKeepers.test.ts`)
       const b = g.def.bar[0], c = g.def.court, him = { x: (b.min.x + b.max.x) / 2, y: b.min.y + 0.5, z: (b.min.z + b.max.z) / 2 };
       keepers.step({ pos: him, alive: true }, FIXED_DT);
       const v = keepers.view([])!;
