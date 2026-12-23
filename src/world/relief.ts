@@ -17,6 +17,7 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
+import { applyBanditMoat } from './banditMoat';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
@@ -4456,6 +4457,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
+      // (and the moat round the Bandit King's fort, where that fort stands: see `banditMoat.ts`; switched off: nothing)
+      deferLateTerrain(b, (bb) => applyBanditMoat(bb, info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
