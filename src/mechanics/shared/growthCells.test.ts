@@ -183,6 +183,33 @@ describe('dense zones by square: the same answers as a walk over all of them', (
   });
 });
 
+describe('dense zones by square: places no map has (Sol, the review of 7d35de28)', () => {
+  // (a square's number + 1 is the same number out there: walking such squares never ended, in filing a zone and in asking)
+  it('zones, spots and bodies at huge coordinates are answered, as by the walk over all zones', () => {
+    for (const far of [8.1e6, 2 ** 56, 1e300]) for (const s of [1, -1]) {
+      const c = s * far;
+      const w = world([patch(0, 0, 10, 10), patch(c - far / 4, -5, c + far / 4, 5), patch(-5, c, 5, c), patch(c, c, c, c)]);
+      for (const x of [0, 5, c, c / 2]) for (const z of [0, 5, c, c / 2]) {
+        depth(w, x, z);
+        touched(w, body(x - 0.35, z - 0.35, x + 0.35, z + 0.35));
+      }
+      expect(depth(w, 5, 5)).toBe(DENSE_MAX_DEPTH);
+      expect(depth(w, c, 0)).toBe(DENSE_MAX_DEPTH);
+      expect(touched(w, body(c - far / 8, -1, c + far / 8, 1))).toBe(true);
+    }
+  });
+
+  it('a place that is not a number is answered as it always was: NaN deep where any dense zone is at his height, and touching none', () => {
+    const w = world([patch(0, 0, 10, 10)]);
+    for (const [x, z] of [[NaN, 5], [5, NaN], [NaN, NaN]]) {
+      expect(depth(w, x, z)).toBe(NaN);
+      expect(depth(w, x, z, 50)).toBe(0);
+      expect(touched(w, body(x, z, x + 1, z + 1))).toBe(false);
+    }
+    for (const v of [Infinity, -Infinity]) expect(depth(w, v, 5)).toBe(0);
+  });
+});
+
 describe('dense zones by square: always the squares of the level that is asked', () => {
   const FIRST = patch(0, 0, 10, 10);
   const NEXT = patch(100, 100, 110, 110);

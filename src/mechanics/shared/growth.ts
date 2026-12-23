@@ -23,6 +23,8 @@ const KEY = 4096;
 const BOX_CELL = 8;
 /** A zone (or a body) over more squares than this, or not finite, is never spread over them: memory and time stay bounded. */
 const BOX_CELLS_MAX = 4096;
+/** Squares this far from the origin (8,000 km) are off any map. Much farther out a square's number + 1 is the same number: no walk over them would end. */
+const BOX_CELL_FAR = 1e6;
 const EPS = 1e-9;
 
 // (read structurally until the contract's two optional flags land)
@@ -89,8 +91,10 @@ function groundOf(level: Level, h: Growth, glades: Hunt['glades'] = []): Ground 
   return { bounds: h.bounds, half, segs: Float64Array.from(segs), cells, disks: [...(h.clearings ?? []), ...glades] };
 }
 
-/** Are these squares (first to last, both counted) few enough to walk? False too for a range that is not finite or runs backwards. */
-const fewCells = (x0: number, x1: number, z0: number, z1: number): boolean => x1 >= x0 && z1 >= z0 && (x1 - x0 + 1) * (z1 - z0 + 1) <= BOX_CELLS_MAX;
+/** Can a map have this square? False too for one that is not a number. */
+const onMap = (cell: number): boolean => cell >= -BOX_CELL_FAR && cell <= BOX_CELL_FAR;
+/** Are these squares (first to last, both counted) on a map, and few enough to walk? False too for a range that runs backwards. */
+const fewCells = (x0: number, x1: number, z0: number, z1: number): boolean => onMap(x0) && onMap(x1) && onMap(z0) && onMap(z1) && x1 >= x0 && z1 >= z0 && (x1 - x0 + 1) * (z1 - z0 + 1) <= BOX_CELLS_MAX;
 
 /** Files the dense zones by square. Two far-off squares sharing a key would only add zones to the walk: each is still tested in full. */
 function fileBoxes(boxes: readonly Zone[]): Pick<Prepared, 'cells' | 'wide'> {
@@ -190,7 +194,8 @@ function boxesTouched(boxes: readonly Zone[], b: Box3): boolean {
 
 // WHY THE SQUARES GIVE THE SAME ANSWERS as a walk over every zone: one takes a maximum, the other an "any", so neither the order nor
 // meeting a zone twice matters. A zone that holds the point (or overlaps the body) is filed in a square the point (or the body) is in.
-// One that does not hold the point is worth 0 or less, and the maximum starts from 0. (Only a NaN x or z differs: 0 here, not NaN.)
+// One that does not hold the point is worth 0 or less, and the maximum starts from 0. A point or a body off any map, or whose place is
+// not a number, is answered by that walk itself.
 
 /** How deep (m) a body with its FEET at `pos` (Actor.pos) stands in dense growth: 0 when clear, at most DENSE_MAX_DEPTH. A level
  *  with none answers after one map lookup. */
@@ -204,7 +209,10 @@ export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3
   if (d > 0 && pos.y >= ctx.physics.terrainHeight(pos.x, pos.z) + HUNT_GROWTH_TOP) d = 0;
   if (p.boxes.length === 0) return d;
   if (WATCH_ZONES) watchZones(p);
-  const near = p.cells.get(Math.floor(pos.x / BOX_CELL) * KEY + Math.floor(pos.z / BOX_CELL));
+  const ix = Math.floor(pos.x / BOX_CELL);
+  const iz = Math.floor(pos.z / BOX_CELL);
+  if (!onMap(ix) || !onMap(iz)) return boxesDepth(p.boxes, pos, d);
+  const near = p.cells.get(ix * KEY + iz);
   if (near) d = boxesDepth(near, pos, d);
   return boxesDepth(p.wide, pos, d);
 }
