@@ -141,6 +141,7 @@ function gateBar(level: Level): void {
   const [x0, z0, x1, z1] = K.gate.court;
   (level.barredGates ??= []).push({
     id: gates.main, bar: [box3(M.x - K.gate.bar, bridge.top, M.z0, M.x + K.gate.bar, M.head, M.z1)], court: box3(x0, -20, z0, x1, 80, z1), groups, only, keepers: true,
+    look: 'doors', // (cedar leaves with iron bands: plainly shut; the gates artist)
   });
 }
 
