@@ -18,6 +18,6 @@ const row: OutsideClass = {
 };
 const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env;
 // (only when a test runner has asked for this folder by name, or ROWS=1: in an ordinary test run it is skipped)
-if ((env.PATHS ?? '').includes('dodgerows3') || env.ROWS === '1') Object.assign(env, { DODGE: 'lieutenant', DODGE_V: '2', ST_BASE: 'c2d06c3ee' });
+if ((env.PATHS ?? '').includes('dodgerows3') || env.ROWS === '1') Object.assign(env, { DODGE: 'lieutenant', DODGE_V: '2', ST_BASE: '250045f5d' });
 Object.assign(globalThis, { DODGE_CLASS: row });
 await import('../dodgerates.bench.test');
