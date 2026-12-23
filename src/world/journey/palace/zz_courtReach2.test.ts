@@ -44,6 +44,13 @@ for (const seed of [2])
     const bad = [], must = [];
     const levels = [['as built', L], ['without the foot', without(FOOT)], ['without the filling and the gap', without(FILL, GAP)]];
     for (const [what, level] of levels) for (const from of what === 'as built' ? Object.keys(START) : ['the strip']) for (const mode of ['touch', 'none']) if (tell(what, from, mode, run(level, from, mode, later))) bad.push(`${what}, from ${from}, ${mode}`);
+    // EVERY STANDING PLACE BEFORE THE WALL, within 55 m of it and over the court's floor: the starts for the Movement Audit's flights (the lead's bar 9cb1c9d6)
+    const all = run(L, Object.keys(START), 'none', later), off = (n) => Math.min(...wall.map((b) => Math.hypot(Math.max(b.min.x - n.x, 0, n.x - b.max.x), Math.max(b.min.z - n.z, 0, n.z - b.max.z))));
+    const stand = all.nodes.filter((n, i) => all.reached[i] && !behind(n) && n.y > 68.4 && off(n) <= 55);
+    for (const w of wayPatches(stand.map((n) => ({ x: n.x, y: n.y, z: n.z, on: null }))).sort((a, b) => b.y[1] - a.y[1]).slice(0, 40)) {
+      const own = stand.filter((n) => n.x >= w.x[0] && n.x <= w.x[1] && n.z >= w.z[0] && n.z <= w.z[1] && n.y >= w.y[0] - 0.05 && n.y <= w.y[1] + 0.05), top = own.reduce((a, b) => (b.y > a.y ? b : a));
+      console.log(`COURT seed ${seed}, STAND: ${w.n} places x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}, ${Math.min(...own.map(off)).toFixed(1)} m from the inner wall; on ${[...new Set(own.map((n) => (n.solid ? name(n.solid) ?? n.solid.tag : 'ground')))].slice(0, 5).join(', ')}; highest ${pt(top)}, the wall's top ${(Math.max(...wall.map((b) => b.max.y)) - top.y).toFixed(1)} m over it`);
+    }
     // THE CONTROLS: the same search, the same starts
     if (tell('CONTROL, foot, filling and gap away', 'the strip', 'none', run(without(FOOT, FILL, GAP), 'the strip', 'none', later))) must.push('stairwell');
     if (tell('CONTROL, the grille open', 'the entrance platform', 'none', run(L, 'the entrance platform', 'none', later.filter((b) => !grille.bar.includes(b))))) must.push('grille');
