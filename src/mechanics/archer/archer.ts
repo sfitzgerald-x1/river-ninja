@@ -327,7 +327,7 @@ export const ARCHER_AI = {
   /** THE 60 m BOW, BY NAME (the lead's ruling 7336d487): empty on today's map until each post gets its marks and cover;
    *  every other non-shortBows archer keeps the 40 m bow and 44 m alert sight (`ordinaryBow`). */
   ordinaryBow: { maxRange: 40, sight: 44 },
-  longBow: new Set<number>(),
+  longBow: new Set<number>([2260]), // (play-only branch: post G on the snow hill)
   /** THE OUTPOST's ALARM (outpostAlarm): a living, alert member of her OWN group in clear line within this (m, and never past her own bow)
    *  for `outpostCallDelay` s alerts her; killed or out of her line before that, he has told her nothing. */
   outpostAlertRange: 60,
