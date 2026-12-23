@@ -8,6 +8,7 @@ import { PALETTE as P } from '../core/palette';
 import { streak } from '../render/vfx/brush';
 import { keycap, keyWidth } from './controls';
 import { powers } from './run';
+import { gap, taken } from './keepers';
 
 type Ctx = CanvasRenderingContext2D;
 /** What the line says, in order; `key` is drawn as a keycap, just where he needs it. */
@@ -18,6 +19,7 @@ const FADE = 0.18;
 
 export class PhaseHint {
   private at = -1; private on = false; private alpha = 0;
+  private room?: ReturnType<typeof taken>; private size = ''; private age = 0;
   attach(bus: EventBus<GameEvents>) {
     return [
       bus.on('hint', e => { if (e.stage && !e.lacksPower) { this.at = e.id; this.on = true; } else if (e.id === this.at) this.on = false; }),
@@ -25,11 +27,23 @@ export class PhaseHint {
     ];
   }
   clear() { this.on = false; this.alpha = 0; }
-  update(dt: number) { const d = Math.max(0, dt); this.alpha = clamp(this.alpha + (this.on ? d : -d) / FADE, 0, 1); }
+  update(dt: number) { const d = Math.max(0, dt); this.age += d; this.alpha = clamp(this.alpha + (this.on ? d : -d) / FADE, 0, 1); }
   /** While it shows, it has the captions' place: no other lesson beside it. */
   get showing() { return this.alpha > 0; }
   draw(c: Ctx, w: number, h: number, touch: boolean) {
-    const scale = clamp(h / 720, 0.82, 1.28); if (this.alpha > 0) line(c, hintRows(touch), w, h - (touch ? 150 : 74) * scale, scale, this.alpha);
+    if (!this.showing) return;
+    const scale = clamp(h / 720, 0.82, 1.28);
+    if (!touch) return line(c, hintRows(false), w, h - 74 * scale, scale, this.alpha);
+    if (!this.room || this.age > 1 || this.size !== `${w}x${h}`) {
+      this.room = taken(); this.age = 0; this.size = `${w}x${h}`;
+    }
+    // Beside the powers in landscape; above their padded bounds in portrait.
+    const base = h - 150 * scale;
+    const y = w > h ? base : Math.max(170 * scale, Math.min(base, this.room.top - 5 - 40 * scale));
+    const [left, right] = gap(w, y - 60 * scale, y + 40 * scale, this.room.all);
+    c.save(); c.translate(left, 0);
+    line(c, hintRows(true), right - left, y, scale, this.alpha);
+    c.restore();
   }
 }
 /** The captions' own look: words in ink on a brushed paper streak, a red stroke beneath. */

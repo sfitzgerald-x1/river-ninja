@@ -74,7 +74,7 @@ export function bearing(project: ScreenProjector, from: Vec3, to: Vec3): number 
 /** Touch: what its buttons take of the screen, as they really lie there (any phone, notch and all). The action buttons fill the
  *  corner right of `left` and below `top`; `bar` = the left edge of the menu buttons beside the clock. */
 interface Taken { left: number; top: number; bar: number; /** every button, and the word under the pause button: left, top, right, bottom */ all: number[][] }
-function taken(): Taken {
+export function taken(): Taken {
   const t: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] }; if (typeof document === 'undefined') return t;
   for (const [what, menu] of [['.rn-touch button', false], ['.rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen', true]] as const) for (const el of document.querySelectorAll(what)) {
     const b = el.getBoundingClientRect(); if (!b.width) continue; t.all.push([b.left - 4, b.top - 4, b.right + 4, b.bottom + 4]);
@@ -95,7 +95,7 @@ interface Block { rows: string[]; wide: number; all: number; fit: number; x: num
 /** The letters never get smaller than this (of 23 px); what does not fit even so is not drawn. */
 const SMALLEST = 0.42;
 /** What is free of `rects` between the heights `t` and `b`: the widest stretch across the screen. */
-function gap(w: number, t: number, b: number, rects: readonly number[][]): [number, number] {
+export function gap(w: number, t: number, b: number, rects: readonly number[][]): [number, number] {
   let best: [number, number] = [0, 0], from = 0;
   for (const r of rects.filter(q => q[1] < b && q[3] > t).sort((p, q) => p[0] - q[0])) { if (r[0] - from > best[1] - best[0]) best = [from, r[0]]; from = Math.max(from, r[2]); }
   return w - from > best[1] - best[0] ? [from, w] : best;
