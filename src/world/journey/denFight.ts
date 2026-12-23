@@ -50,8 +50,9 @@ export const DEN_FIGHT = {
   ronin: { id: 2254, class: 'wanderer', at: [71, 248], faces: ENTRY } as Post,
   /** at the clearing's south edge, out of the way of the berserker's rush */
   sorcerer: { id: 2255, class: 'sorcerer', at: [66, 237], faces: ENTRY } as Post,
-  /** west of the trunk, with the floor before the trail's end free for his rush */
-  berserker: { id: 2256, class: 'berserker', at: [52.5, 252.5], faces: ENTRY } as Post,
+  /** west of the trunk, with the floor before the trail's end free for his rush, and over 6 m from every edge of the ground (the lead: one
+   *  knockback and a step; at the edge the first good hit put him over it). Further north the trunk stands in his way: 0.7 m at z 252.5 */
+  berserker: { id: 2256, class: 'berserker', at: [57, 248], faces: ENTRY } as Post,
   /** m: the sorcerer hovers, his chest so high over his post. For the sight rows of the test; his height in the fight is his class's */
   hover: 4.7,
   /** the single reds on the trail, each a group of his own, so that neither calls the other nor the three. Each looks back down the trail.

@@ -24,7 +24,7 @@ type Solid = Level['solids'][number];
 
 // (the brief's numbers once more, by hand: a change in the constant has to be made here too. Saves use the ids and the groups)
 const TREE: P2 = [62, 248], WELL: P2 = [66.5, 248], ENTRY: P2 = [52, 237];
-const RONIN: P2 = [71, 248], SORCERER: P2 = [66, 237], BERSERKER: P2 = [52.5, 252.5];
+const RONIN: P2 = [71, 248], SORCERER: P2 = [66, 237], BERSERKER: P2 = [57, 248];
 const THREE: { who: string; id: number; class: string; at: P2 }[] = [
   { who: 'ronin', id: 2254, class: 'wanderer', at: RONIN },
   { who: 'sorcerer', id: 2255, class: 'sorcerer', at: SORCERER },
@@ -146,6 +146,8 @@ for (const seed of [1, 2, 3])
       }
       for (const [who, p] of [...THREE.map((q) => [q.who, q.at] as const), ['well', WELL] as const])
         for (let k = 0; k < 16; k++) expect(onGround(G, p[0] + Math.sin((k * Math.PI) / 8), p[1] + Math.cos((k * Math.PI) / 8)), `1 m from the ${who}, ${k * 22.5}°`).toBe(true);
+      // (the lead: at least 6 m from the berserker to every edge, so that no single knockback puts him over it)
+      for (let k = 0; k < 72; k++) for (let r = 0.25; r <= 6; r += 0.25) expect(onGround(G, BERSERKER[0] + r * Math.sin((k * Math.PI) / 36), BERSERKER[1] + r * Math.cos((k * Math.PI) / 36)), `${r} m from the berserker, ${k * 5}°`).toBe(true);
     });
 
     it('c. no other enemy of the level has his post, a watch point or his patrol on the ground', () => {
