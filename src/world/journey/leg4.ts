@@ -24,11 +24,14 @@ import { journeyStreamDeck, STREAM_DECK_ON } from './streamDeck';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import { FORTRESS, journeyFortress } from './fortress';
+import { journeySummerTown, SUMMER_TOWN_ON } from './summerTown';
+import { journeySummerWood, SUMMER_WOOD_ON } from './summerWood';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { bossExitsAfterStretch } from './bossExits';
 import { addPostStretch } from './postStretch';
 import { palaceAfterStretch } from './palace/palace';
+import { pondCrossingAfterStretch } from './pondCrossing';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -640,17 +643,25 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (EMPRESS_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyEmpressWoods(ctx, gatesWood.solids), ninja: 0, group: 0 }];
   // THE STREAM DECK's other slices (leg 3's oriented deck: the user's "keep with the path"), after the wood: no id moves
   if (STREAM_DECK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyStreamDeck(ctx), ninja: 0, group: 0 }];
-  // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), LAST of all: no id moves (farBank.ts)
+  // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), last of what is on by default: no id moves (farBank.ts)
   // (its trees keep off the wood's whether the wood is switched on or not: neither planting depends on the other's switch)
   if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), gatesWood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
+  // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all: no id moves (summerTown.ts)
+  if (SUMMER_TOWN_ON.on) {
+    const town = journeySummerTown(ctx);
+    P.out.late = [...(P.out.late ?? []), { structures: town, ninja: 0, group: 205 }];
+    if (SUMMER_WOOD_ON.on) P.out.late.push({ structures: journeySummerWood(ctx, town), ninja: 0, group: 210 });
+  }
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered after the leg's other post-stretch jobs
   addPostStretch(P.out, palaceAfterStretch);
-  // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
+  // THE MINI-BOSSES' EXITS (bossExits.ts), the last job that sets checkpoints: their ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);
+  // THE POND's STONE BRIDGE (pondCrossing.ts), after the palace and the exits: the last job of all, so no existing id moves (it sets no checkpoint)
+  addPostStretch(P.out, pondCrossingAfterStretch);
   return P.out;
 }
 

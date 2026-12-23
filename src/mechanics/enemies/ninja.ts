@@ -5,7 +5,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
+import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf, boxCenter } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
@@ -51,6 +51,8 @@ export const NINJA_AI = {
   reserveNear: 4, // m (XZ) from one that holds back (nor is one this near him chosen) …
   reserveBand: 3, // m: … within this height
   reserveMiss: 2, // m: the player's projectile strikes a solid this close to one's body
+  gateStep: 7, // m he may move in one step and still have gone through what lies between (a Phase step is 6 m); more is a respawn
+  gateArrive: 1.5, // m from the spot a gate called it to: it is there, and begins to look for him
   giveUpTime: 6, // s of walking without net progress before an investigation / search / return gives up
   netProgress: 0.5, // m the distance to a travel goal must shrink to count as progress
   unreachableTime: 2, // s without progress toward the player → hold and throw
@@ -329,6 +331,21 @@ export class NinjaActor implements EnemyActor {
   private readonly guardBox: Box3 | null;
   /** EnemySpawn.reserve (else null: nothing of the reserve's rules runs). */
   private readonly reserve: { hold: number; joinAfter: number } | null;
+  /** THE GATE'S CALL (EnemySpawn.alarm): its gates; the spot he crossed at, until it has acted on it; has it been called since the last death? */
+  private readonly alarm: readonly Box3[] | null;
+  private gateAt: Vec3 | null = null;
+  private gateBox: Box3 | null = null;
+  /** His way in this step, and the time it was read. */
+  private readonly gateFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  private readonly gateTo: Vec3 = { x: 0, y: 0, z: 0 };
+  private gateAsked = -Infinity;
+  /** Was he in stealth at the end of the last step asked about, and does this step's way count as in stealth? */
+  private quietThen = false;
+  private quietWay = false;
+  private gateSpent = false;
+  /** Sent to that spot: the clock that lets an unseen player go waits until it is there, or until this time. */
+  private calledTo: Vec3 | null = null;
+  private calledUntil = 0;
   /** s he has been noticed while beyond the box and out of reach. */
   private guardOut = 0;
   /** Noticed out there for long enough: he is ignored until he comes in, comes within reach, hurts it, or is lost to it. */
@@ -372,6 +389,8 @@ export class NinjaActor implements EnemyActor {
   private playerId: number | null = null;
   private meter = 0;
   private seen = false;
+  /** When it last really saw him (`seen` is cleared as each step's perception begins; a call or a shout is no sight). */
+  private sawAt = -Infinity;
   private heard = false;
   private sighting: Sighting | null = null;
   private sinceSeen = Infinity;
@@ -535,6 +554,7 @@ export class NinjaActor implements EnemyActor {
     this.spawnPos = { ...spawn.pos };
     this.guardBox = spawn.guardBox ?? null;
     this.reserve = spawn.reserve ?? null;
+    this.alarm = spawn.alarm?.gates.length && !spawn.ambush && !spawn.guardBox && !spawn.reserve ? spawn.alarm.gates : null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
@@ -757,8 +777,11 @@ export class NinjaActor implements EnemyActor {
     this.unreachable = false;
     this.cutThrown();
     this.lastKnown = null;
+    this.gateAt = this.calledTo = null;
+    this.gateSpent = false; // (armed again)
     this.sighting = null;
     this.seen = false;
+    this.sawAt = -Infinity;
     this.heard = false;
     this.sinceSeen = Infinity;
     this.lostToStealth = false;
@@ -1402,6 +1425,7 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     this.discoverBodies(ctx);
+    if (this.alarm !== null) this.gateCall(ctx);
     const lostBefore = this.sinceSeen >= NINJA.trackGrace; // he was out of perception (phased, hidden, behind cover)
     const alertish = this.aware === 'alert' || this.aware === 'searching';
     const vision = {
@@ -1433,6 +1457,7 @@ export class NinjaActor implements EnemyActor {
     }
     if (s.seen) {
       this.seen = true;
+      this.sawAt = ctx.time;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       // REAPPEARANCE (v4.1 S5b): an alert blade that had LOST him to his STEALTH (phased / hidden, beyond the tracking
       // grace) reacts as to a fresh detection — the same 'alerted' reaction becomeAlert plays — before any new wind-up;
@@ -1469,7 +1494,8 @@ export class NinjaActor implements EnemyActor {
           this.know(p.pos, null, ctx.time, KNOW.heard); // heard: a perceived position
           this.squad?.share(p.pos, ctx.time, KNOW.heard);
         }
-        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && !this.climbing()) this.becomeSearching(ctx); // a climber finishes the climb first
+        if (this.calledTo && (s.seen || this.heard || this.unreachable || ctx.time >= this.calledUntil || distXZ(this.pos, this.calledTo) <= NINJA_AI.gateArrive || (this.lastKnown && distXZ(this.lastKnown, this.calledTo) > 1))) this.calledTo = null; // (there, or it knows better)
+        if (!this.calledTo && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && !this.climbing()) this.becomeSearching(ctx); // a climber finishes the climb first
         break;
       case 'searching':
         if (s.seen) this.becomeAlert(ctx, 'sight', p.pos, p.vel, KNOW.sight); // searching ─seen→ alert, immediately
@@ -1505,6 +1531,7 @@ export class NinjaActor implements EnemyActor {
     // an inert duplicate or a retired instance never acts: let the Sim skip it (it is never ticked at full rate)
     if (this.admission === 'inert' || this.retired) return true;
     if (!this.placed || !this.squad || this.neverSleeps || this.standDownPending || this.rearm) return false;
+    if (this.alarm !== null && ctx && this.gateCrossed(ctx)) return false; // (asked of a sleeper too, on every step)
     // a body keeps ticking until it has expired (its expiry clock runs in update: a dormant corpse would never expire
     // and could be "discovered" long after the full-rate run had removed it — E-SLEEP.1)
     if (this.dead) return this.grounded && this.corpseExpired();
@@ -2201,6 +2228,73 @@ export class NinjaActor implements EnemyActor {
     this.stride = 0;
   }
 
+  // ---------------------------------------------------------------- the gate's call (EnemySpawn.alarm)
+  /** Did his feet pass through one of the gates in this step, he neither sneaking nor in Phase? The whole way of the step counts: a Phase step
+   *  is up to 6 m long and would jump over a gate. The spot is kept until its own next update. Asked of a sleeper too: allocates nothing. */
+  private gateCrossed(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (this.gateAt) return true;
+    // (back at its post and calm, by itself: the gate can call it again, on every visit; one still on its way home it cannot)
+    if (this.gateSpent && this.aware === 'unaware' && !this.returning) this.gateSpent = false;
+    if (this.gateSpent || !p || !p.alive() || this.dead) return false;
+    const a = this.gateFrom, b = this.gateTo;
+    if (this.gateAsked !== ctx.time) {
+      // (not on the step before: he came from nowhere: a respawn, or it was not asked for a while)
+      const last = ctx.time - this.gateAsked < 0.05 && dist3(b, p.pos) < NINJA_AI.gateStep ? b : p.pos;
+      a.x = last.x;
+      a.y = last.y;
+      a.z = last.z;
+      b.x = p.pos.x;
+      b.y = p.pos.y;
+      b.z = p.pos.z;
+      this.gateAsked = ctx.time;
+      // (a Phase step belongs to the state in which he began it, the Lead 7bf7b7f2; nothing else moves him a metre in one step)
+      const quiet = stealthOf(p).sneaking || isPhased(p);
+      this.quietWay = dist3(a, b) > 1 ? this.quietThen : quiet;
+      this.quietThen = quiet;
+    }
+    const n = Math.max(1, Math.ceil(dist3(a, b) / 0.25));
+    for (let i = 1; i <= n; i++) {
+      const f = i / n, x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, z = a.z + (b.z - a.z) * f;
+      for (const g of this.alarm!) if (x >= g.min.x && x <= g.max.x && y >= g.min.y && y <= g.max.y && z >= g.min.z && z <= g.max.z) {
+        if (this.quietWay) return false;
+        this.gateAt = { x, y, z };
+        this.gateBox = g;
+        return true;
+      }
+    }
+    return false;
+  }
+  private gateCall(ctx: SimContext): void {
+    if (!this.gateCrossed(ctx)) return;
+    const at = this.gateAt!;
+    this.gateAt = null;
+    // (one of them is after him with him in sight, or was a moment ago: nobody needs a call, the gate says nothing, and none is used up)
+    for (const m of this.squad?.members.values() ?? []) if (m instanceof NinjaActor && m.alive() && m.aware === 'alert' && ctx.time - m.sawAt <= NINJA.trackGrace) return;
+    // (what an earlier fight left behind: he was out of its reach then)
+    this.unreachable = false;
+    this.resetProgress();
+    this.notice(ctx, at, 'group');
+    if ((this.aware as Awareness) !== 'alert') return;
+    this.gateSpent = true;
+    // (each of the group hears it for itself, on the same step: the first one says it for all)
+    const sq = this.squad;
+    if (sq && Math.abs(ctx.time - sq.gateAlarmAt) > 0.5) {
+      sq.gateAlarmAt = ctx.time;
+      const from = { x: 0, y: 0, z: 0 };
+      let n = 0;
+      for (const m of sq.members.values()) if (m.alive() && (m === this || !(m instanceof NinjaActor && m.gateSpent))) { // (those it calls now)
+        from.x += m.pos.x;
+        from.y += m.pos.y;
+        from.z += m.pos.z;
+        n++;
+      }
+      if (n) ctx.events.emit('gateAlarm', { groupId: this.groupId, gate: boxCenter(this.gateBox!), from: { x: from.x / n, y: from.y / n, z: from.z / n } });
+    }
+    this.calledTo = at;
+    this.calledUntil = ctx.time + 3 + (2 * distXZ(this.pos, at)) / NINJA.chaseSpeed; // (the way there may wind)
+  }
+
   // ---------------------------------------------------------------- the reserve (EnemySpawn.reserve)
   /** Going alert: the first of its group to do so (no other is alert or searching) chooses who holds back in this alarm; at
    *  least two always attack. */
@@ -2307,7 +2401,8 @@ export class NinjaActor implements EnemyActor {
       const lk = this.lastKnown;
       this.role = 'chase';
       if (!lk) return;
-      this.trackProgress(ctx, Math.hypot(distXZ(this.pos, lk), lk.y - this.pos.y), distXZ(this.pos, lk), lk.y - this.pos.y, true, lk);
+      // (sent to a gate it goes on round whatever is in the way: `calledUntil` bounds it)
+      if (!this.calledTo) this.trackProgress(ctx, Math.hypot(distXZ(this.pos, lk), lk.y - this.pos.y), distXZ(this.pos, lk), lk.y - this.pos.y, true, lk);
       this.moveTo(ctx, lk, NINJA.chaseSpeed, 0.8);
       return;
     }

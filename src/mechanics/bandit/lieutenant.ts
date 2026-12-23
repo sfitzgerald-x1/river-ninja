@@ -32,6 +32,7 @@ import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, MOVE } from '../shared/tuning';
+import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
 import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
 
@@ -83,8 +84,7 @@ export const LIEUTENANT = {
     stepWait: 1.5, // …this long in vain: out of reach, though less than BANDIT_AI.overhead up
     stepKeep: 3, // m round that place in which it stays so: up there again, the guard is up at once…
     stepLose: 3.5, // …and, once it is up, stays up this far from it
-    balkNear: 1, // m round a place he could not get to though it looked walkable: the guard goes up without another look…
-    balkLose: 1.4, // …and stays up this far from it
+    gain: 0.5, // m nearer to the player than ever in this try: that is headway, less is not
     stepDrop: 0.8, // m: a player no higher than this, once he walks on, is within his swing again (it goes up at BANDIT_AI.swingDy)
     hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
   },
@@ -112,6 +112,16 @@ export function breaksGuard(hit: HitInfo): boolean {
   return !!hit.heavy || !!m.pierce || hit.kind === 'spin' || hit.kind === 'sprintSlash' || hit.kind === 'drop' || hit.kind === 'legSweep';
 }
 
+/** The bandits' ground planner, in the words of the shared question. (1: a route ends on a floor within 1 m of the goal's height.) */
+const wayPlanner = (p: GroundPlanner): WayPlanner => ({
+  path: (from, to, now) => {
+    const r = p.path(from, to, 1, now);
+    if (r === PENDING) return 'unknown';
+    if (isPartial(r)) return 'unproven';
+    return r ?? 'none';
+  },
+});
+
 export class LieutenantActor extends BanditActor implements SquadLeader {
   override readonly health = new Health(LIEUTENANT.hp);
   protected override readonly stand = LIEUTENANT.height;
@@ -137,15 +147,17 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private belowAt: Vec3 | null = null;
   private belowY = 0;
   /** HIS LEGS HAVE THE LAST WORD: the look ahead knows slopes, heights and room, not all they refuse (deep water, tops that shed him).
-   *  `balk`: the player's place he is making for, the nearest he has come to it, and s since that shrank; `vain`: the place he then
-   *  gave up. `wentAt`: when he last walked straight at the player. */
-  private balk: { at: Vec3; near: number; t: number } | null = null;
-  private vain: Vec3 | null = null;
+   *  `balk`: where it says he can walk, the nearest he has come to the player in this try, and s without headway (HIS headway: the
+   *  player's pacing and hopping up there do not touch it). `vain`: then he believes it no longer, until the player has left the place
+   *  (`belowAt`). `wentAt`: when he last walked straight at the player. */
+  private balk: { near: number; t: number } | null = null;
+  private vain = false;
   private wentAt = -Infinity;
   /** The player's place where he stood below him in vain or was hit from up there. His legs' word counts there, not the grid's
    *  (its cells are 1.5 m: a steep bank of 1.2 m looks like two easy steps to it). */
   private stepSpot: { at: Vec3 } | null = null;
-  private wayUp: GroundPlanner | null = null;
+  private wayUp: WayPlanner | null = null;
+  private readonly perchAsk = newWayAsker();
   /** Seconds left in which he answers his broken guard. They run from the end of his stagger (or fall), whatever the player does. */
   private answer = 0;
   /** Bench counters. */
@@ -176,24 +188,13 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** Is there no way to walk to `at`? (null: not known yet) Asked from up there DOWN to him, with drops no deeper than the
    *  rises a body walks: the same ways both ways, and a perch's few cells are searched at once where his whole ground is not. */
   private noWayTo(ctx: SimContext, at: Vec3): boolean | null {
-    this.wayUp ??= new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise);
-    // (the question stands until it is answered, however they move meanwhile: a new one would start the search over)
-    const q = (this.ask ??= { at: { ...at }, me: { ...this.pos } });
-    const r = this.wayUp.path(q.at, q.me, 1, ctx.time);
-    if (r === PENDING) return null;
-    this.ask = null;
-    if (isPartial(r)) return distXZ(this.pos, at) < 8; // (none proven: near by he takes it as none, farther off he goes and sees)
-    if (r === null) return true;
-    // a way comes down from HIS height to this one's, step by step (one at the rim over one at its foot are neighbours in
-    // plan: the planner calls that arrived)
-    let y = q.at.y;
-    for (const p of [...r, q.me]) {
-      if (Math.abs(y - p.y) > GRID.maxRise + 0.1) return true;
-      y = p.y;
-    }
-    return false;
+    this.wayUp ??= wayPlanner(new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise));
+    const way = wayOnFoot(this.perchAsk, this.wayUp, at, this.pos, ctx.time, GRID.maxRise + 0.1);
+    if (way === 'unknown') return null;
+    // HIS OWN GUESS, not the shared answer's: none proven, so near by he takes it as none, farther off he goes and sees
+    if (way === 'unproven') return distXZ(this.pos, at) < 8;
+    return way === 'none';
   }
-  private ask: { at: Vec3; me: Vec3 } | null = null;
   /** Going straight on from where he stands NOW to where he halts to fight, does he come within `reach` m of the height of `at`? A
    *  solid he can jump onto counts as a way, as it does for his steering. (On a hill of 30 degrees he does; on a hillside of 45 he
    *  halts 1.5 m off with the player still too high, and at the foot of a steeper bank he does not get there.) */
@@ -256,8 +257,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     // A STEP UP, too high for his swing and not yet a perch: the same, once he has stood below him in vain for a moment (a block
     // of that height he jumps onto; a steep bank he does not)
     // (the player has walked away from there: it is over. A hop off the bank and back is no leaving)
-    if (this.belowAt && t.actor.view().grounded && distXZ(this.belowAt, t.at) > LIEUTENANT.perch.stepLose) this.belowAt = null;
-    if (this.vain && distXZ(this.vain, t.at) > LIEUTENANT.perch.stepLose) this.vain = null;
+    if (this.belowAt && t.actor.view().grounded && distXZ(this.belowAt, t.at) > LIEUTENANT.perch.stepLose) this.leftBelow();
     const off = distXZ(this.pos, t.at);
     // (behind his raised guard he does not try: no such time counts)
     if (!this.siege && this.grounded && dy > BANDIT_AI.swingDy && off <= LIEUTENANT.perch.stepNear) {
@@ -269,15 +269,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       }
       this.belowT += ctx.dt;
       if (this.belowT >= LIEUTENANT.perch.stepWait) this.stepSpot = { at: { ...t.at } };
-      const b = this.balk;
-      if (!b || distXZ(b.at, t.at) > LIEUTENANT.perch.balkNear || off < b.near - 0.2) this.balk = { at: { ...t.at }, near: off, t: 0 };
-      else if (ctx.time - this.wentAt < 0.1 || off <= BANDIT_AI.engageDistance + 0.3) b.t += ctx.dt;
-      if (this.balk!.t >= LIEUTENANT.perch.stepWait) {
-        this.vain = { ...t.at };
-        this.stepSpot = { at: { ...t.at } };
-        this.balk = null;
+      if (!this.vain && (ctx.time - this.wentAt < 0.1 || off <= BANDIT_AI.engageDistance + 0.3) && this.walksInto(ctx, t.at, BANDIT_AI.swingDy)) {
+        if (!this.balk || off < this.balk.near - LIEUTENANT.perch.gain) this.balk = { near: off, t: 0 };
+        else this.stalls(ctx, t.at);
       }
-    } else if (this.siege) this.balk = null;
+    } else if (!this.siege && !this.vain && this.balk && this.grounded && dy > BANDIT_AI.swingDy && ctx.time - this.wentAt < 0.1) this.stalls(ctx, t.at); // (along a shore, looking for a way round: no headway either)
     // The remembered place, judged from where he stands NOW: the guard goes up at a player above his swing whom he does not get at
     // by going on, and comes down only once he would have him well within it: two bars, or it would flicker with every small step.
     // Fallen back onto higher ground he keeps it up, if going on leads him down to the foot of the bank again.
@@ -285,7 +281,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     let stepUp = false;
     if (S && distXZ(S.at, t.at) <= (this.siege ? LIEUTENANT.perch.stepLose : LIEUTENANT.perch.stepKeep)) {
       const bar = this.siege ? LIEUTENANT.perch.stepDrop : BANDIT_AI.swingDy;
-      const vain = this.vain !== null && dy > bar && distXZ(this.vain, t.at) <= (this.siege ? LIEUTENANT.perch.balkLose : LIEUTENANT.perch.balkNear);
+      const vain = this.vain && dy > bar;
       // (behind the guard, the player no longer above him: it is over, whatever lies between them, unless the way to him leads down to
       // where he would be above him again)
       stepUp = vain || (dy > bar ? !this.walksInto(ctx, t.at, bar) : this.siege !== null && (this.walk(ctx, t.at), t.at.y - this.walkY > bar));
@@ -317,6 +313,19 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   protected override moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     if (ctx.player && distXZ(goal, ctx.player.pos) < 0.5) this.wentAt = ctx.time;
     return super.moveTo(ctx, goal, speed, arrive);
+  }
+  private stalls(ctx: SimContext, at: Readonly<Vec3>): void {
+    this.balk!.t += ctx.dt;
+    if (this.balk!.t < LIEUTENANT.perch.stepWait) return;
+    this.vain = true;
+    this.stepSpot = { at: { ...at } };
+  }
+  /** The place below the player, and everything counted there, forgotten. */
+  private leftBelow(): void {
+    this.belowAt = null;
+    this.belowT = 0;
+    this.balk = null;
+    this.vain = false;
   }
   /** Guard up toward the perch, men behind him: nothing begins until the player has landed. */
   private holdPerch(ctx: SimContext, at: Readonly<Vec3>): void {
@@ -381,6 +390,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.reaping && (this.action === 'windup' || this.action === 'active') && this.alive() && hit.kind !== 'finisher') {
       const r = this.health.damage(hit.damage);
       if (r.killed) this.die(false, hit);
+      else if (his && r.damage > 0) this.keepAfter(ctx); // LETS GO
       return { applied: true, damage: r.damage, killed: r.killed };
     }
     return super.receiveHit(hit, ctx);
@@ -402,11 +412,28 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.aware === 'unaware') {
       // (the fight is over, by the player's death too: nothing of it is remembered)
       this.stepSpot = null;
-      this.belowAt = this.balk = this.vain = null;
+      this.leftBelow();
     }
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);
     if (this.action !== 'stagger') this.broken = false;
     if (this.action !== 'windup' && this.action !== 'active' && this.action !== 'recover') this.reaping = false;
+  }
+  /** LETS GO (bandit.ts): all he holds against this player is dropped, so that a new fight opens like the first, and his men turn
+   *  round with him. (`stats` are the bench's; `wayUp` is only the map.) */
+  protected override onLetGo(ctx: SimContext): void {
+    this.reaping = this.broken = this.opened = this.guardUp = false;
+    this.swings = LIEUTENANT.opensWithReap ? 2 : 0;
+    this.guardT = this.guardLen = 0;
+    this.guardAgain = this.yieldUntil = -Infinity;
+    this.bounced = [];
+    this.answer = 0;
+    this.siege = null;
+    this.siegeSeen = this.siegeAsk = this.wentAt = -Infinity;
+    this.upT = this.belowY = 0;
+    this.leftBelow();
+    this.stepSpot = null;
+    this.perchAsk.held = null;
+    for (const m of this.squad!.members.values()) if (m instanceof BanditActor && m !== this) m.letGoWithLeader(ctx);
   }
   private menAlive(): boolean {
     for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return true;

@@ -1,0 +1,832 @@
+// THE GATE KEEPERS, PLAYED (summerFights.ts `SUMMER_KEEPERS`): the real player, the real enemies, the level of seed 1 with the keepers on. The
+// built level itself: summerKeepers.test.ts. Every printed row starts with `KEPT`.
+// The players are the Hunt Bench's frozen ones (phantom/stretchPlayersV2.testkit.ts), imported as they are. JUDGED: the knight against the decent
+// player, the gate, the saves, and that nobody wakes a man who comes back at the shrine. PRINTED ONLY: every row with the lieutenant, the
+// knight's with the ordinary player (nobody has frozen those players for them yet), and what follows a man who sprints to the shrine.
+// A run that gets nowhere for 60 s is STUCK: counted apart, never as a loss.
+// The rows of twenty with JOURNEY_LONG=1; without it two runs a row, printed and not judged, so that the file proves itself.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, type Actor, type EnemySpawn, type InputState, type Level } from '../../core/contract';
+import { BarredGates, LIFT_CLEAR_S } from '../../core/barredGates';
+import { emptyInput } from '../../core/input';
+import { box3, Rng, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { components } from '../../game/registry';
+import { previousShrinePos, resolveResumePose, resumeAt, resumePlayer, resumePoint, resumePointsOf, routeFacts, ShrineTracker } from '../../game/resume';
+import { applySaveToLevel, levelShape, parseSave, provenWins, resumePoseOf, serializeSave, type RunSave } from '../../game/runSave';
+import type { BenchEvent } from '../../mechanics/combat/bench';
+import { GameEye, senseFor, viewOf } from '../../mechanics/combat/fighter';
+import { lagFrames } from '../../mechanics/phantom/standardPlayers.copy.testkit';
+import { stretchPlayerV2 } from '../../mechanics/phantom/stretchPlayersV2.testkit';
+import { COMBAT, NINJA } from '../../mechanics/shared/tuning';
+import { buildJourney } from '../ascent/journey';
+import { longForm } from './mode';
+import { worldRewind } from './palace/rewind.testkit';
+import { SUMMER_KEEPERS as K, TOWN_FIGHTS } from './summerFights';
+import { TOWN_ROAD } from './summerRoad';
+import { SUMMER_TOWN } from './summerTown';
+import { LEFT_PATH, SUMMER_WOOD, summerSwitches } from './summerWood';
+
+type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type XZ = readonly [number, number];
+const T = 3_600_000;
+const LONG = longForm();
+const N = LONG ? 20 : 2;
+const GATE = SUMMER_TOWN.gates.main;
+const [L, H] = [K.lieutenant.id, K.knight.id];
+const MEN = [2040, 2042];
+const SECOND = SUMMER_WOOD.quiet.second.id;
+const KEY = { level: 'journey', seed: 1 };
+
+const keep = K as { on: boolean };
+const quiet = SUMMER_WOOD.quiet as { on: boolean };
+const AMMO = COMBAT as unknown as { shurikenMax: number };
+const were = { keep: keep.on, quiet: quiet.on, ammo: AMMO.shurikenMax };
+let back = (): void => undefined;
+let PLAIN: Level;
+let FOUR: Level;
+let OLD: Level;
+beforeAll(() => {
+  back = summerSwitches(true);
+  const build = (on: boolean, four: boolean) => { keep.on = on; quiet.on = four; return buildJourney(1); };
+  OLD = build(false, false);
+  FOUR = build(true, true);
+  PLAIN = build(true, false);
+  AMMO.shurikenMax = 3;
+}, T);
+afterAll(() => { back(); keep.on = were.keep; quiet.on = were.quiet; AMMO.shurikenMax = were.ammo; });
+
+const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+const xz = (p: XZ) => ({ x: p[0], z: p[1] });
+const say = (p: { x: number; z: number }) => `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`;
+const med = (a: number[]) => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)] ?? NaN;
+/** vitest's worker must answer its master now and then */
+const breathe = () => new Promise((done) => setTimeout(done, 0));
+
+/** The real player at `at`, those of `ids` at their posts, the gate's controller. */
+function world(from: Level, ids: (e: EnemySpawn) => boolean, at: Vec3, yaw: number, hearts = 4) {
+  const l = structuredClone(from);
+  l.spawns.player = { ...at };
+  l.spawns.playerYaw = yaw;
+  const spawns = l.spawns.enemies.filter(ids);
+  const sim = new Sim(l, { activation: true });
+  const gates = new BarredGates(sim, { opened: [], warn: () => {}, error: () => {} });
+  const player = components.createPlayer(sim, l) as unknown as Actor & B;
+  player.health.max = player.health.hp = hearts;
+  player.health.heal = () => {}; // (no heart comes back by waiting)
+  components.spawnSome(sim, l, spawns);
+  const foes = sim.actors.filter((a) => a !== player);
+  const log: BenchEvent[] = [];
+  sim.events.onAny((type, p) => void log.push({ type, p: p as unknown as Record<string, unknown>, time: sim.time }));
+  const by = (id: number): Actor & B => sim.actors.find((a) => a.id === id)!;
+  const step = (i: InputState) => { sim.step(i, FIXED_DT); gates.step(); };
+  const wake = (id: number) => by(id).notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
+  const kill = (id: number) => {
+    const a = by(id);
+    a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
+    expect(a.hp(), `enemy ${id}`).toBe(0);
+  };
+  return { l, sim, gates, player, foes, spawns, log, by, step, wake, kill };
+}
+type World = ReturnType<typeof world>;
+const onGround = (l: Level, x: number, z: number): Vec3 => ({ x, y: new PhysicsWorld(l).groundHeight(x, z, 40).y, z });
+const wait = (w: World, seconds: number, each: () => boolean | void = () => undefined): void => { for (let k = 0; k < seconds / FIXED_DT; k++) { w.step(emptyInput()); if (each() === true) return; } };
+
+/** He holds forward (and sprint) along `pts`; held up by a trunk he steps round it and jumps. */
+function run(w: World, pts: readonly XZ[], sprint: boolean, maxS: number, each: () => boolean | void = () => undefined): { there: boolean; secs: number } {
+  let [i, still, n] = [0, 0, 0];
+  let mark = { x: w.player.pos.x, z: w.player.pos.z };
+  for (; i < pts.length && n * FIXED_DT < maxS && w.player.alive(); n++) {
+    const [dx, dz] = [pts[i][0] - w.player.pos.x, pts[i][1] - w.player.pos.z];
+    if (Math.hypot(dx, dz) < 1.2) { i++; n--; continue; }
+    if (far(w.player.pos, mark) > 0.6) [mark, still] = [{ x: w.player.pos.x, z: w.player.pos.z }, 0];
+    else still++;
+    const inp = emptyInput();
+    inp.cameraYaw = Math.atan2(dx, dz);
+    inp.move = { x: 0, y: 1 };
+    inp.down.forward = true;
+    if (sprint) { inp.down.sprint = true; inp.held.sprint = n * FIXED_DT; }
+    if (still > 20) {
+      inp.move = { x: still % 240 < 120 ? 0.8 : -0.8, y: 0.6 };
+      if (still % 60 === 30) inp.pressed.jump = inp.down.jump = true;
+    }
+    w.step(inp);
+    if (each() === true) break;
+  }
+  return { there: i >= pts.length, secs: n * FIXED_DT };
+}
+
+/** THE CROSSHAIR ON A MAN, as a player at the mouse holds it. Up to COMBAT.throwAutoRange (24 m) the game picks the target itself; beyond it a star flies
+ *  where the crosshair points, and `BotSense.aim` turns him to the man but leaves the camera tilted down: the star would strike the ground before
+ *  him. `eye.cam` rests at `rest` when it is made. He holds over him by what a star drops on the way */
+function crosshair(eye: GameEye, rest: number, inp: InputState, at: Vec3): InputState {
+  const c = eye.cam.position;
+  const flat = Math.hypot(at.x - c.x, at.z - c.z);
+  const fall = Math.max(0, flat / COMBAT.shurikenSpeed - COMBAT.shurikenFlatTime);
+  inp.cameraYaw = Math.atan2(at.x - c.x, at.z - c.z);
+  inp.cameraPitch = Math.atan2(at.y + 0.5 * COMBAT.shurikenGravity * fall * fall - c.y, flat) - rest;
+  return inp;
+}
+
+/** Has his CROSSHAIR a clear line to `at` when he stands at `p` and holds it there? The camera looks over his shoulder: a trunk that is out of his
+ *  hand's way may stand in its way, and then the star flies into the trunk (a player steps aside) */
+function sights(ph: PhysicsWorld, p: Vec3, at: Vec3): boolean {
+  const eye = new GameEye(ph, { pos: { ...p } } as unknown as Actor, Math.atan2(at.x - p.x, at.z - p.z));
+  const rest = eye.cam.pitch;
+  for (let k = 0; k < 40; k++) eye.see(crosshair(eye, rest, emptyInput(), at));
+  return ph.lineOfSight({ ...eye.cam.position }, at);
+}
+/** how near any star of his is to the middle of a man right now, m */
+const starTo = (w: World, man: Vec3): number => (w.sim.projectiles as unknown as { view(): { owner: string; stuck?: boolean; pos: Vec3 } }[]).map((q) => q.view()).filter((v) => v.owner === w.player.faction && !v.stuck)
+  .reduce((m, v) => Math.min(m, Math.hypot(v.pos.x - man.x, v.pos.y - man.y - 1, v.pos.z - man.z)), Infinity);
+/** (the Mechanics Lead, 2026-12-23: a row in which he throws from beyond 24 m says where his crosshair points, and is red if no star comes near its man) */
+const NEAR = 3;
+
+// ---------------------------------------------------------------------------------------------------------------- the fights
+interface Fight { end: 'won' | 'died' | 'stuck'; lost: number; secs: number; joined: string }
+/** One keeper, awake, against one of the frozen players. `joins`: who may not come in while the fight is within 14 m of the post */
+function duel(from: Level, id: number, who: 'decent' | 'ordinary', seed: number, at: Vec3, joins: number | null = null): Fight {
+  const post = from.spawns.enemies.find((e) => e.id === id)!.pos;
+  const yaw = Math.atan2(post.x - at.x, post.z - at.z);
+  const w = world(from, (e) => e.id === id || e.id === joins, at, yaw);
+  if (w.player.hud().shuriken !== 3) throw new Error(`he has ${w.player.hud().shuriken} shurikens, not 3`);
+  const { sim, player, log } = w;
+  const one = w.by(id);
+  const eye = new GameEye(sim.physics, player, yaw);
+  const him = stretchPlayerV2(who, { eye, seed, physics: sim.physics, view: viewOf([one]) });
+  const lag = lagFrames(seed);
+  const queue: (InputState | null)[] = [];
+  w.step(eye.see(null));
+  w.wake(id);
+  let [seen, moved, joined] = [0, sim.time, ''];
+  const over = (end: Fight['end']): Fight => ({ end, secs: sim.time, joined, lost: log.filter((e) => e.type === 'playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0) });
+  for (;;) {
+    const events = log.slice(seen);
+    seen = log.length;
+    if (events.some((e) => e.type === 'hit' && (e.p.damage as number) > 0)) moved = sim.time;
+    if (!player.alive()) return over('died');
+    if (one.hp() <= 0) return over('won');
+    if (sim.time - moved > 60 || sim.time > 300) return over('stuck');
+    if (joins !== null && !joined && far(player.pos, xz(K.knight.at)) <= 14 && w.by(joins).awareness() !== 'unaware') joined = `at ${sim.time.toFixed(1)} s, he at ${say(player.pos)}`;
+    queue.push(him.decide(senseFor(sim, player, [one], events)));
+    w.step(eye.see(queue.length > lag ? queue.shift()! : null));
+  }
+}
+const row = (rs: Fight[]) => {
+  const n = (e: Fight['end']) => rs.filter((r) => r.end === e).length;
+  const fought = rs.filter((r) => r.end !== 'stuck');
+  return { won: n('won'), stuck: n('stuck'), lost: med(fought.map((r) => r.lost)), text: `won ${n('won')} of ${rs.length}, died ${n('died')}, stuck ${n('stuck')}; hearts lost at the median ${med(fought.map((r) => r.lost))}; seconds at the median ${med(fought.map((r) => r.secs)).toFixed(0)}` };
+};
+
+describe('each keeper alone, 4 hearts and 3 shurikens', () => {
+  // (from where the way to him comes in: the road before the camp; the trail past the fork)
+  const FROM: Record<number, XZ> = { [L]: [-31.2, 51], [H]: [9.4, 60.6] };
+  for (const [id, what] of [[H, 'the knight'], [L, 'the lieutenant']] as const) for (const who of ['decent', 'ordinary'] as const) {
+    const judged = id === H && who === 'decent';
+    it(`${what}, the ${who} player${judged ? '' : ' (printed only)'}`, async () => {
+      const rs: Fight[] = [];
+      for (let seed = 1; seed <= N; seed++) {
+        const rng = new Rng(0x6b31 + seed * 131);
+        rs.push(duel(PLAIN, id, who, seed, onGround(PLAIN, FROM[id][0] + rng.range(-0.6, 0.6), FROM[id][1] + rng.range(-0.6, 0.6))));
+        await breathe();
+      }
+      const r = row(rs);
+      console.log(`KEPT ${what}, ${who}, ${judged && LONG ? 'judged' : 'printed only'}: ${r.text} (asked: ${who === 'decent' ? 'at least 16 of 20, at most 2 hearts' : 'at least 10 of 20'})`);
+      expect(rs.length).toBe(N);
+      if (!judged || !LONG) return;
+      expect(r.won).toBeGreaterThanOrEqual(16);
+      expect(r.lost).toBeLessThanOrEqual(2);
+    }, T);
+  }
+
+  it("the knight's fight anywhere within 14 m of his post: the second sentry never joins", async () => {
+    const ph = new PhysicsWorld(FOUR);
+    const rs: Fight[] = [];
+    const from: string[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const rng = new Rng(0x2f17 + seed * 977);
+      // (anywhere on open ground there: the trail, his ring, the clearing's mouth and the wood between)
+      let at: Vec3 | null = null;
+      for (let k = 0; k < 400 && !at; k++) {
+        const [a, d] = [rng.range(-Math.PI, Math.PI), rng.range(3, 13.5)];
+        const p = { x: K.knight.at[0] + Math.sin(a) * d, y: 0, z: K.knight.at[1] + Math.cos(a) * d };
+        p.y = ph.terrainHeight(p.x, p.z);
+        if (standable(ph, p) && ph.lineOfSight({ ...p, y: p.y + 1.5 }, { x: K.knight.at[0], y: ph.terrainHeight(...K.knight.at) + 1.5, z: K.knight.at[1] })) at = p;
+      }
+      if (!at) throw new Error('no place to begin the fight');
+      from.push(say(at));
+      rs.push(duel(FOUR, H, 'decent', seed, at, SECOND));
+      await breathe();
+    }
+    const joined = rs.flatMap((r, k) => (r.joined ? [`#${k + 1} ${r.joined}`] : []));
+    console.log(`KEPT the knight's fight with ${SECOND} on his round, from ${from.join(' ')}: ${row(rs).text}; he joins in ${joined.length} of ${rs.length}${joined.length ? `: ${joined.join('; ')}` : ''}`);
+    expect(joined).toEqual([]);
+  }, T);
+});
+
+function standable(ph: PhysicsWorld, p: Vec3): boolean {
+  const r = BODY_SIZE.player.radius;
+  return ph.terrain.normal(p.x, p.z).y >= Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180) && !ph.waterAt(p.x, p.z) && ph.isFree(box3(p.x - r, p.y + 0.45, p.z - r, p.x + r, p.y + BODY_SIZE.player.height, p.z + r));
+}
+
+// ---------------------------------------------------------------------------------------------------------------- over the river
+describe('the lieutenant over the river (printed only)', () => {
+  it('THE THROWER: a minute of shurikens from the far bank', async () => {
+    const ph = new PhysicsWorld(PLAIN);
+    const post = PLAIN.spawns.enemies.find((e) => e.id === L)!.pos;
+    const chest = { x: post.x, y: post.y + 1.1, z: post.z };
+    const wet = (p: Vec3) => { for (let t = 0.02; t < 1; t += 0.02) if (ph.waterAt(p.x + (chest.x - p.x) * t, p.z + (chest.z - p.z) * t)) return true; return false; };
+    const all: Vec3[] = [];
+    for (let i = 1; i <= 40; i++) for (let j = -40; j <= 40; j++) {
+      const p = { x: Math.round(post.x) + i, y: 0, z: Math.round(post.z) + j };
+      p.y = ph.terrainHeight(p.x, p.z);
+      if (far(p, post) <= 40 && standable(ph, p) && wet(p) && ph.lineOfSight({ ...p, y: p.y + 1.5 }, chest)) all.push(p);
+    }
+    // (he sees over the bank's edge from places where his hand does not reach over it: a star starts at the chest and drops half a metre on the way)
+    const hand = (p: Vec3) => ph.lineOfSight({ ...p, y: p.y + 1.1 }, { ...post, y: post.y + 1 }) && ph.lineOfSight({ ...p, y: p.y + 1.1 }, { ...post, y: post.y + 0.4 });
+    const free = all.filter(hand);
+    console.log(`KEPT the far bank, within 40 m of the lieutenant: he sees him from ${all.length} places, and a level throw gets there from ${free.length}${free.length ? '' : ': the row throws in an arc instead, aiming up to 1.6 m over him'}`);
+    // (up to three, the nearest first, 6 m apart)
+    const spots: Vec3[] = [];
+    let looked = 0;
+    for (const p of (free.length ? free : all).sort((a, b) => far(a, post) - far(b, post))) if (spots.length < 3 && spots.every((q) => far(p, q) >= 6)) {
+      looked++;
+      if (sights(ph, p, { ...post, y: post.y + 1 })) spots.push(p);
+    }
+    console.log(`KEPT the far bank: ${spots.length} places taken, where his crosshair reaches the lieutenant too, of ${looked} looked at`);
+    if (!spots.length) console.log('KEPT the thrower: no place on the far bank with a clear line to the lieutenant within 40 m; the row is empty');
+    const wide: string[] = [];
+    for (const at of spots) {
+      let [hit, answered, killed, closest] = [0, 0, 0, Infinity];
+      const lost: number[] = [];
+      const took: number[] = [];
+      for (let seed = 1; seed <= N; seed++) {
+        const w = world(PLAIN, (e) => e.id === L || MEN.includes(e.id), at, Math.atan2(post.x - at.x, post.z - at.z), 99);
+        const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
+        const rest = eye.cam.pitch;
+        const one = w.by(L);
+        const rng = new Rng(0x51d3 + seed * 977);
+        let [next, seen, first, answer, bare] = [0.5 + rng.range(0, 1), 0, -1, -1, 0];
+        while (w.sim.time < 60 && one.hp() > 0) {
+          const s = senseFor(w.sim, w.player, [one], w.log.slice(seen));
+          seen = w.log.length;
+          const mark = s.enemies[0];
+          const go = !!mark && s.t >= next && s.ammo > 0;
+          if (go) next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
+          const [n, up, near] = [w.log.length, one.view().guard === 'deflect', far(one.pos, w.player.pos) < 4];
+          const over = free.length ? 0 : rng.range(0, 1.6);
+          const aim = mark && { ...s.chest(mark), y: s.chest(mark).y + over };
+          w.step(eye.see(aim ? crosshair(eye, rest, s.aim(aim, [], go ? ['throw'] : []), aim) : null));
+          closest = Math.min(closest, starTo(w, one.pos));
+          for (const e of w.log.slice(n)) if (e.type === 'hit' && e.p.targetId === L && e.p.kind === 'shuriken' && (e.p.damage as number) > 0) {
+            if (first < 0) first = w.sim.time;
+            if (!up && !near) bare += e.p.damage as number; // (he was neither at him nor behind his guard)
+          }
+          if (first >= 0 && answer < 0 && (one.view().guard === 'deflect' || far(one.pos, w.player.pos) < 4)) answer = w.sim.time;
+        }
+        if (seed <= 2) {
+          const n: Record<string, number> = {};
+          for (const e of w.log) {
+            const k = e.type === 'hit' && e.p.kind === 'shuriken' ? `hit on ${e.p.targetId} for ${e.p.damage}` : /shuriken|throw|star|stuck|deflect|guard/i.test(e.type) ? e.type : '';
+            if (k) n[k] = (n[k] ?? 0) + 1;
+          }
+          // what his stars came to rest in, or on whom
+          const mine = new Set(w.log.filter((e) => e.type === 'throw' && e.p.ownerId === w.player.id).map((e) => e.p.projectileId));
+          for (const e of w.log) if (e.type === 'projectileImpact' && mine.has(e.p.projectileId)) {
+            const q = e.p.pos as Vec3;
+            const s = w.l.solids.find(({ box: b }) => q.x > b.min.x - 0.3 && q.x < b.max.x + 0.3 && q.y > b.min.y - 0.3 && q.y < b.max.y + 0.3 && q.z > b.min.z - 0.3 && q.z < b.max.z + 0.3);
+            const k = `${e.p.onEntity ? 'on somebody' : s ? s.tag ?? s.material : 'the ground'} at ${say(q)}, ${(q.y - w.sim.physics.terrainHeight(q.x, q.z)).toFixed(1)} m up, ${far(q, at).toFixed(0)} m from him`;
+            n[k] = (n[k] ?? 0) + 1;
+          }
+          console.log(`KEPT the thrower at ${say(at)} #${seed}: ${JSON.stringify(n)}; at the end the lieutenant at ${say(one.pos)}, ${one.awareness()}, ${one.hp()} health; stars left ${w.player.hud().shuriken}`);
+        }
+        if (first >= 0) hit++;
+        if (one.hp() <= 0) killed++;
+        if (first >= 0 && answer >= 0 && answer - first <= 4) answered++;
+        if (first >= 0) took.push(answer >= 0 ? answer - first : Infinity);
+        lost.push(bare);
+        await breathe();
+      }
+      if (hit === 0 && closest > NEAR) wide.push(`${say(at)}: ${closest.toFixed(1)} m`);
+      console.log(`KEPT the thrower at ${say(at)}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20), after ${took.map((t) => t.toFixed(1)).join(' ')} s; health lost to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
+    }
+    expect(spots.length).toBeLessThanOrEqual(3);
+    expect(wide, 'places from which no star came near him').toEqual([]);
+  }, T);
+
+  // THE RUNNER: straight across the river, the hard case (about 30 of its 55 m lie in slow growth, which holds him as it holds them), and by the road and the
+  // stepping stones, the way a player takes. `letGo` in the config is judged; the other values are printed beside it
+  for (const way of ['straight', 'over the stones'] as const) it(`THE RUNNER from his camp toward the knight, ${way}: the lieutenant goes home`, async () => {
+    const PATH = LEFT_PATH as readonly XZ[];
+    const last = PATH[PATH.length - 1];
+    const a = TOWN_ROAD.findIndex(([, z]) => z > 56);
+    const b = TOWN_ROAD.reduce((m, q, k) => (far(xz(q as XZ), xz(last)) < far(xz(TOWN_ROAD[m] as XZ), xz(last)) ? k : m), 0);
+    const fork = PATH.reduce((m, q, k) => (far(xz(q), { x: 5, z: 59 }) < far(xz(PATH[m]), { x: 5, z: 59 }) ? k : m), 0);
+    const round: XZ[] = [...(TOWN_ROAD.slice(a, b + 1) as readonly XZ[]), ...PATH.slice(fork).reverse()].filter((_, k) => k % 2 === 0);
+    const sweep = [K.lieutenant.letGo, ...[25, 30, 35].map((post) => ({ post, gap: 8 }))];
+    const bad: string[] = [];
+    for (const letGo of sweep) {
+      const l = structuredClone(PLAIN);
+      for (const e of l.spawns.enemies) if (e.id === L || MEN.includes(e.id)) e.letGo = { ...letGo };
+      for (const sprint of [false, true]) {
+        let [close, there] = [0, 0];
+        const [nearest, turned, home, gaps]: number[][] = [[], [], [], []];
+        const stray: string[] = [];
+        for (let seed = 1; seed <= (letGo === K.lieutenant.letGo ? N : 2); seed++) {
+          const rng = new Rng(0x7a05 + seed * 131);
+          const start = way === 'straight' ? onGround(l, -36.8 + rng.range(-0.8, 0.8), 53.1 + rng.range(-0.5, 0.5)) : onGround(l, TOWN_ROAD[a][0], TOWN_ROAD[a][1]);
+          const w = world(l, (e) => e.id === L || MEN.includes(e.id), start, Math.PI / 2, 99);
+          w.step(emptyInput());
+          for (const id of [L, ...MEN]) w.wake(id);
+          const post = w.spawns.find((e) => e.id === L)!.pos;
+          let [best, most, back] = [Infinity, 0, -1];
+          let passed = false;
+          const look = () => {
+            const p = w.by(L).pos;
+            best = Math.min(best, far(p, xz(K.knight.at)));
+            most = Math.max(most, far(p, post));
+            if (back < 0 && most > 8 && far(p, post) < 2) back = w.sim.time;
+            if (!passed && way === 'straight' && w.player.pos.x > -4) { passed = true; gaps.push(far(p, w.player.pos)); }
+          };
+          const z = rng.range(50, 58);
+          const pts: XZ[] = way === 'straight' ? [[-18, z], [-4, z], [5, 59], [16, 63]] : [...round, [5, 59], [16, 63]];
+          if (run(w, pts, sprint, 90, look).there) there++;
+          if (way === 'straight') gaps.push(far(w.by(L).pos, w.player.pos));
+          wait(w, 20, look); // (he stands by the knight's post: does the lieutenant come?)
+          nearest.push(best); turned.push(most); if (back >= 0) home.push(back);
+          // (all three at home again, calm and whole, a minute later at the latest)
+          wait(w, 60, () => [L, ...MEN].every((id) => far(w.by(id).pos, w.spawns.find((e) => e.id === id)!.pos) < 2 && w.by(id).awareness() === 'unaware'));
+          const late = [L, ...MEN].filter((id) => far(w.by(id).pos, w.spawns.find((e) => e.id === id)!.pos) >= 2 || w.by(id).hp() < w.by(id).health.max);
+          if (late.length) stray.push(`#${seed} ${late.map((id) => `${id} at ${say(w.by(id).pos)}, ${w.by(id).awareness()}, ${w.by(id).hp()} health`).join(', ')}`);
+          if (best <= 20) close++;
+          await breathe();
+        }
+        const mine = letGo === K.lieutenant.letGo;
+        console.log(`KEPT the runner ${way} at a ${sprint ? 'sprint' : 'run'}, letGo ${letGo.post} / ${letGo.gap}${mine && LONG ? ', judged' : ', printed only'}: there in ${there} of ${nearest.length}; the lieutenant within 20 m of the knight's post in ${close} (asked: at most 2 of 20), nearest at the median ${med(nearest).toFixed(0)} m; at most ${med(turned).toFixed(0)} m from his own post at the median, ${Math.max(...turned).toFixed(0)} at the worst; ${stray.length ? `NOT HOME AND WHOLE: ${stray.slice(0, 3).join('; ')}; ` : 'all three home and whole; '}he is home again in ${home.length}${home.length ? ` after ${med(home).toFixed(0)} s` : ''}${gaps.length ? `; the player ahead of him past the river ${gaps.filter((_, k) => k % 2 === 0).map((g) => g.toFixed(1)).slice(0, 6).join(' ')}, by the knight ${gaps.filter((_, k) => k % 2 === 1).map((g) => g.toFixed(1)).slice(0, 6).join(' ')} m` : ''}`);
+        if (mine && close > 2) bad.push(`${sprint ? 'sprint' : 'run'}: ${close} of ${N}`);
+      }
+    }
+    if (LONG) expect(bad).toEqual([]);
+  }, T);
+
+  it('printed only: a player who keeps the lieutenant within 8 m of him on purpose, straight across the river', async () => {
+    const nearest: number[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const w = world(PLAIN, (e) => e.id === L || MEN.includes(e.id), onGround(PLAIN, -36.8, 53.1), Math.PI / 2, 99);
+      w.step(emptyInput());
+      for (const id of [L, ...MEN]) w.wake(id);
+      let best = Infinity;
+      const pts: XZ[] = [[-18, 54], [-4, 54], [5, 59], [16, 63]];
+      for (let i = 0, k = 0; i < pts.length && k < 90 / FIXED_DT; k++) {
+        const [dx, dz] = [pts[i][0] - w.player.pos.x, pts[i][1] - w.player.pos.z];
+        if (Math.hypot(dx, dz) < 1.4) { i++; continue; }
+        const inp = emptyInput();
+        // (he waits for him whenever he is more than 6 m ahead)
+        if (far(w.by(L).pos, w.player.pos) < 6) { inp.cameraYaw = Math.atan2(dx, dz); inp.move = { x: 0, y: 1 }; inp.down.forward = true; }
+        w.step(inp);
+        best = Math.min(best, far(w.by(L).pos, xz(K.knight.at)));
+      }
+      nearest.push(best);
+      await breathe();
+    }
+    console.log(`KEPT the player who takes him along on purpose, printed only: the lieutenant's nearest to the knight's post ${nearest.map((q) => q.toFixed(0)).join(' ')} m`);
+    expect(nearest.length).toBe(N);
+  }, T);
+});
+
+describe('the knight, the other way round', () => {
+  it("THE RUNNER from the knight's post toward the lieutenant's camp: the knight does not come along", async () => {
+    const post = PLAIN.spawns.enemies.find((e) => e.id === L)!.pos;
+    for (const sprint of [false, true]) {
+      let [close, there] = [0, 0];
+      const nearest: number[] = [];
+      for (let seed = 1; seed <= N; seed++) {
+        const rng = new Rng(0x2e61 + seed * 131);
+        const w = world(PLAIN, (e) => e.id === H, onGround(PLAIN, 14.5 + rng.range(-0.8, 0.8), 62.4 + rng.range(-0.5, 0.5)), -Math.PI / 2, 99);
+        w.step(emptyInput());
+        w.wake(H);
+        let best = Infinity;
+        const look = () => { best = Math.min(best, far(w.by(H).pos, post)); };
+        const z = rng.range(50, 58);
+        if (run(w, [[5, 59], [-4, z], [-18, z], [-36.8, 53.1]], sprint, 60, look).there) there++;
+        wait(w, 15, look); // (he stands by the camp: does the knight come?)
+        nearest.push(best);
+        if (best <= 20) close++;
+        await breathe();
+      }
+      console.log(`KEPT the runner from the knight at a ${sprint ? 'sprint' : 'run'}: he gets across in ${there} of ${N}; the knight comes within 20 m of the lieutenant's post in ${close} (asked: at most 2 of 20), nearest at the median ${med(nearest).toFixed(0)} m`);
+      if (LONG) { expect(there).toBeGreaterThan(N / 2); expect(close).toBeLessThanOrEqual(2); }
+    }
+  }, T);
+});
+
+// ---------------------------------------------------------------------------------------------------------------- the gate and the saves
+const RED_GATE: XZ = SUMMER_WOOD.sight.from;
+const crossed = (w: World) => { const M = SUMMER_TOWN.main; const y = SUMMER_TOWN.bridge.top + 1; const z = (M.z0 + M.z1) / 2; return w.sim.physics.lineOfSight({ x: M.x - 2, y, z }, { x: M.x + 2, y, z }); };
+const keepersIn = (e: EnemySpawn) => [L, H, ...MEN].includes(e.id);
+
+describe('the gate', () => {
+  it('shut with neither, one or the other down; open once both are, in either order; a living bandit does not hold it', () => {
+    for (const order of [[L, H], [H, L]]) {
+      const w = world(PLAIN, keepersIn, onGround(PLAIN, ...RED_GATE), 0, 99);
+      w.gates.restore();
+      const state = () => [w.gates.isOpen(GATE), crossed(w)];
+      wait(w, LIFT_CLEAR_S + 1);
+      expect(state(), 'neither').toEqual([false, false]);
+      w.kill(order[0]);
+      wait(w, LIFT_CLEAR_S + 2);
+      expect(state(), `only ${order[0]}`).toEqual([false, false]);
+      w.kill(order[1]);
+      wait(w, LIFT_CLEAR_S + 2);
+      expect(MEN.map((id) => w.by(id).hp() > 0), 'his bandits live').toEqual([true, true]);
+      expect(state(), `${order[0]}, then ${order[1]}`).toEqual([true, true]);
+    }
+    console.log('KEPT the gate: shut with neither and with either one down, open with both in either order, two bandits alive');
+  }, T);
+});
+
+/** a run saved on `level` at the resume point `shrine` (null: none yet), with these dead */
+function saved(level: Level, shrine: number | null, killed: number[], opened: number[] = []): RunSave {
+  const points = resumePointsOf(level);
+  const k = points.findIndex((c) => c.id === shrine);
+  const at = k < 0 ? null : points[k];
+  const beaten = at ? level.forts.filter((f) => at.pos.z > f.courtyard.max.z || f.id === at.bossExit).map((f) => ({ fortId: f.id })) : [];
+  const s: RunSave = {
+    v: 1, ...KEY, shrine, shrines: points.slice(0, k + 1).map((c) => c.id), pose: at && { ...at.pos, yaw: 0 }, shape: levelShape(level), time: 600, kills: killed.length, deaths: 1, bosses: 0, beaten,
+    rung: [], abilities: [], killed, counted: killed, spent: [], opened, savedAt: 0,
+  };
+  return provenWins(parseSave(serializeSave(s), KEY)!, level); // (through the store, as every load)
+}
+/** the page's load, in main.ts's order: the bars, the resume point, the dead out, the player, who stands, the gates */
+function load(s: RunSave, who: (e: EnemySpawn) => boolean) {
+  const l = structuredClone(PLAIN);
+  const sim = new Sim(l, { activation: true });
+  const gates = new BarredGates(sim, { opened: s.opened ?? [], warn: () => {}, error: () => {} });
+  const route = routeFacts(l, sim.physics);
+  const all = l.spawns.enemies.map((e) => ({ ...e }));
+  const start = { pos: { ...l.spawns.player }, yaw: l.spawns.playerYaw };
+  applySaveToLevel(l, s);
+  const last = resumeAt(l, s, route);
+  const pt = resumePoint(l, last, start);
+  const pose = resolveResumePose(sim.physics, pt, last !== null && last === s.shrine ? resumePoseOf(s, l) : null, start.pos, previousShrinePos(l, pt.shrineId));
+  const player = components.createPlayer(sim, l);
+  components.spawnSome(sim, l, l.spawns.enemies.filter(who));
+  resumePlayer(player, pose.pos, sim.context(emptyInput(), FIXED_DT));
+  gates.restore();
+  const step = (n: number) => { for (let k = 0; k < n; k++) { sim.step(emptyInput(), FIXED_DT); gates.step(); } };
+  return { l, sim, gates, player, last, pt, pose, step, all, start };
+}
+const living = (sim: Sim) => sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0).map((a) => a.id);
+
+describe('the saves', () => {
+  it('one has fallen: loaded again, the gate is shut and the other still holds it', () => {
+    for (const [dead, other] of [[L, H], [H, L]]) {
+      const r = load(saved(PLAIN, null, [dead]), keepersIn);
+      r.step(180);
+      expect(r.gates.isOpen(GATE)).toBe(false);
+      expect(living(r.sim)).toContain(other);
+      expect(living(r.sim)).not.toContain(dead);
+    }
+  }, T);
+
+  it('both have fallen and the shrine is reached: open, both still fallen, after a load and after a death in the village', () => {
+    const c = PLAIN.checkpoints.find((q) => q.id === K.shrine.id)!;
+    const near = (e: EnemySpawn) => keepersIn(e) || far(e.pos, c.pos) < 70;
+    const w = world(PLAIN, near, onGround(PLAIN, ...RED_GATE), 0, 99);
+    w.gates.restore();
+    const rewind = worldRewind({ sim: w.sim, level: w.l, player: w.player, gates: w.gates, spawns: w.spawns, runSpawn: { pos: w.l.spawns.player, yaw: 0 } });
+    w.kill(L);
+    w.kill(H);
+    wait(w, LIFT_CLEAR_S + 1);
+    expect(w.gates.isOpen(GATE)).toBe(true);
+    // he walks through the gateway: the zone behind the bar lights the shrine, nothing before it does
+    const tracker = new ShrineTracker(resumePointsOf(w.l), w.sim.physics);
+    const reached: { id: number; x: number }[] = [];
+    const M = SUMMER_TOWN.main;
+    const z = (M.z0 + M.z1) / 2;
+    resumePlayer(w.player, { x: M.x - 6, y: w.sim.physics.groundHeight(M.x - 6, z, 27).y, z }, w.sim.context(emptyInput(), FIXED_DT));
+    run(w, [[M.x + 9, z]], false, 10, () => {
+      const s = tracker.step({ pos: w.player.pos, alive: w.player.alive(), grounded: w.player.motor.grounded }, false);
+      if (s) { reached.push({ id: s.id, x: w.player.pos.x }); rewind.take(); }
+    });
+    expect(reached.map((q) => q.id)).toEqual([K.shrine.id]);
+    expect(reached[0].x).toBeGreaterThan(M.x + K.gate.bar);
+    // a death in the village
+    const { pose } = rewind.rewind(K.shrine.id);
+    wait(w, 2);
+    expect(far(pose.pos, c.pos)).toBeLessThan(3.5);
+    expect([w.gates.isOpen(GATE), crossed(w)]).toEqual([true, true]);
+    expect(living(w.sim).filter((id) => id === L || id === H)).toEqual([]);
+    // and a load of the same save
+    const r = load(saved(PLAIN, K.shrine.id, [...rewind.point.killed], [...rewind.point.opened]), near);
+    r.step(120);
+    expect(r.last).toBe(K.shrine.id);
+    expect(far(r.pose.pos, c.pos)).toBeLessThan(3.5);
+    expect(r.gates.isOpen(GATE)).toBe(true);
+    expect(living(r.sim).filter((id) => id === L || id === H)).toEqual([]);
+    console.log(`KEPT the saves: the shrine lights at x ${reached[0].x.toFixed(1)}, behind the bar at ${M.x}; after a death he stands at ${say(pose.pos)}, after a load at ${say(r.pose.pos)}, the gate open, both keepers fallen`);
+  }, T);
+
+  it("a run saved at the River shrine's old id comes back before the gate, on open ground, the gate shut", () => {
+    const old = OLD.checkpoints.find((c) => c.name === TOWN_FIGHTS.shrines.outside.name)!;
+    const r = load(saved(OLD, old.id, []), keepersIn);
+    r.step(120);
+    const p = r.pose.pos;
+    expect(r.last).not.toBeNull();
+    expect(r.last).toBe(PLAIN.retiredShrines!.find((q) => q.id === old.id)!.to);
+    expect(p.x < SUMMER_TOWN.main.x || p.z < SUMMER_TOWN.main.z0, 'before the gate').toBe(true);
+    expect(r.sim.physics.isFree(box3(p.x - 0.35, p.y + 0.1, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35))).toBe(true);
+    expect(r.gates.isOpen(GATE)).toBe(false);
+    console.log(`KEPT an old save at ${old.id}: he comes back at ${r.last} '${r.pt.name}', ${say(p)}, the gate shut`);
+  }, T);
+});
+
+// ---------------------------------------------------------------------------------------------------------------- at the new shrine
+describe('at the shrine behind the gate', () => {
+  const village = (e: EnemySpawn) => far(e.pos, xz(K.shrine.at)) < 90 && e.pos.z > 84;
+
+  it('he comes back there and stands still for a minute: nobody of the village notices him', async () => {
+    const noticed: string[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const r = load(saved(PLAIN, K.shrine.id, [L, H], [GATE]), village);
+      expect(living(r.sim).length).toBeGreaterThan(5);
+      // (a load is the same every time, so the runs differ in how much longer than the minute he stands: up to 10 s)
+      const steps = Math.round((60 + new Rng(0x1c4b + seed * 977).range(0, 10)) / FIXED_DT);
+      for (let k = 0; k < steps; k++) {
+        r.step(1);
+        const up = r.sim.actors.filter((a) => a.faction === 'enemy' && a.awareness() !== 'unaware');
+        if (!up.length) continue;
+        noticed.push(`#${seed} ${up.map((a) => `${a.id} ${a.awareness()} from ${far(a.pos, r.player.pos).toFixed(0)} m`).join(', ')} after ${(k * FIXED_DT).toFixed(1)} s`);
+        break;
+      }
+      await breathe();
+    }
+    console.log(`KEPT standing at the shrine for a minute: unnoticed in ${N - noticed.length} of ${N}${noticed.length ? `; ${noticed.join('; ')}` : ''}`);
+    expect(noticed).toEqual([]);
+  }, T);
+
+  it('printed only: he sprints past everybody, the gate open, and stands at the shrine for 20 s: the first blow', async () => {
+    const [sx, sz] = K.shrine.at;
+    const gateAt = TOWN_ROAD.findIndex(([x, z]) => x > -35.5 && z > 130);
+    const from = TOWN_ROAD.findIndex(([, z]) => z > RED_GATE[1]);
+    const way: XZ[] = [...TOWN_ROAD.slice(from, gateAt + 1).filter((_, i) => i % 2 === 0), [-35, 137.5], [sx, sz]];
+    for (let seed = 1; seed <= N; seed++) {
+      const at = onGround(PLAIN, way[0][0], way[0][1]);
+      // (both keepers have fallen, or the gate would not stand open; everybody else of the leg is in)
+      const w = world(PLAIN, (e) => (e.leg === 2 && ![L, H].includes(e.id as never)), at, 0, 99);
+      w.gates.restore();
+      wait(w, LIFT_CLEAR_S + 1 + new Rng(0x33a1 + seed * 131).range(0, 6));
+      const open = w.gates.isOpen(GATE);
+      const blows = () => w.log.filter((e) => e.type === 'hit' && e.p.targetId === w.player.id && (e.p.damage as number) > 0);
+      const r = run(w, way, true, 90);
+      const [t0, before] = [w.sim.time, blows().length];
+      wait(w, 20);
+      const first = blows()[before];
+      const awake = w.foes.filter((a) => a.hp() > 0 && a.awareness() !== 'unaware').map((a) => a.id);
+      const whose = first && w.l.spawns.enemies.find((e) => e.id === first.p.attackerId);
+      console.log(`KEPT the sprint #${seed}: the gate ${open ? 'open' : 'SHUT'}, ${r.there ? `there in ${r.secs.toFixed(1)} s` : `NOT THERE after ${r.secs.toFixed(1)} s, at ${say(w.player.pos)}`}, ${before} blows on the way; at the shrine the first ${first ? `after ${(first.time - t0).toFixed(1)} s by ${first.p.attackerId} (${whose?.class ?? '?'}, ${first.p.kind})` : 'never lands in 20 s'}; awake then: ${awake.join(', ') || 'nobody'}`);
+      expect(open).toBe(true);
+      await breathe();
+    }
+  }, T);
+});
+
+// ---------------------------------------------------------------------------------------------------------------- the three reds before the gate
+// (the Mechanics Lead, 2026-12-23: nobody strikes a player who rests at a shrine, and nobody alert comes within 15 m of it after him)
+describe('the three reds before the open gate, all three alive', () => {
+  const REDS: readonly number[] = SUMMER_WOOD.camps.find((c) => c.key === K.reds.camp)!.who.map(([id]) => id);
+  const S = xz(K.shrine.at);
+  const RING = 15;
+  /** both keepers have fallen, the gate stands open; the reds and the player are the only ones about */
+  const open = (at: Vec3, seed: number, hearts = 99): World => {
+    const w = world(PLAIN, (e) => e.id === L || e.id === H || REDS.includes(e.id), at, -Math.PI / 2, hearts);
+    w.gates.restore();
+    w.kill(L);
+    w.kill(H);
+    wait(w, LIFT_CLEAR_S + 2 + new Rng(0x33a1 + seed * 131).range(0, 6));
+    if (!w.gates.isOpen(GATE)) throw new Error('the gate is shut');
+    return w;
+  };
+  /** what of theirs reached him, or came down, within the ring from `t` on */
+  const inRing = (w: World, t: number) => {
+    const theirs = new Set(w.log.filter((e) => e.type === 'throw' && REDS.includes(e.p.ownerId as number)).map((e) => e.p.projectileId));
+    return {
+      blows: w.log.filter((e) => e.type === 'hit' && e.time >= t && REDS.includes(e.p.attackerId as number) && e.p.targetId === w.player.id && (e.p.damage as number) > 0 && far(e.p.pos as Vec3, S) <= RING).length,
+      stars: w.log.filter((e) => e.type === 'projectileImpact' && e.time >= t && theirs.has(e.p.projectileId) && far(e.p.pos as Vec3, S) <= RING).length,
+    };
+  };
+
+  it('he sprints past them to the shrine: no blow and no shuriken within 15 m of it', async () => {
+    const gateAt = TOWN_ROAD.findIndex(([x, z]) => x > -35.5 && z > 130);
+    const from = TOWN_ROAD.findIndex(([, z]) => z > 104);
+    const way: XZ[] = [...TOWN_ROAD.slice(from, gateAt + 1).filter((_, i) => i % 2 === 0), [-35, 137.5], [S.x, S.z]];
+    let [there, woke, blows, stars, came, outside] = [0, 0, 0, 0, 0, 0];
+    // (the Lead: a star that left the hand while he was still outside the ring may land after he has run in; none may be thrown at him inside it)
+    let unfair = 0;
+    const fell: string[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const w = open(onGround(PLAIN, way[0][0], way[0][1]), seed);
+      let [up, close] = [false, false];
+      const look = () => {
+        up ||= REDS.some((id) => w.by(id).awareness() === 'alert');
+        close ||= REDS.some((id) => far(w.by(id).pos, S) <= RING);
+      };
+      const path: { t: number; at: Vec3 }[] = [];
+      if (run(w, way, true, 60, () => { look(); path.push({ t: w.sim.time, at: { ...w.player.pos } }); }).there) there++;
+      wait(w, 20, look);
+      const r = inRing(w, 0);
+      // (where each star within the ring came down, and where he was when it left the hand)
+      for (const e of w.log) if (e.type === 'projectileImpact' && far(e.p.pos as Vec3, S) <= RING) {
+        const t = w.log.find((q) => q.type === 'throw' && q.p.projectileId === e.p.projectileId && REDS.includes(q.p.ownerId as number));
+        if (!t) continue;
+        const was = path.reduce((a, b) => (Math.abs(b.t - t.time) < Math.abs(a.t - t.time) ? b : a));
+        if (far(was.at, S) <= RING) unfair++;
+        fell.push(`#${seed} ${t.p.ownerId} from ${say(t.p.pos as Vec3)} at him at ${say(was.at)}, down at ${say(e.p.pos as Vec3)}, ${far(e.p.pos as Vec3, S).toFixed(1)} m from the shrine`);
+      }
+      blows += r.blows; stars += r.stars;
+      outside += w.log.filter((e) => e.type === 'hit' && e.p.targetId === w.player.id && (e.p.damage as number) > 0).length - r.blows;
+      if (up) woke++;
+      if (close) came++;
+      await breathe();
+    }
+    console.log(`KEPT past the three reds at a sprint, the gate open: there in ${there} of ${N}, they woke in ${woke}; within 15 m of the shrine ${blows} blows, a red in ${came}, ${unfair} shurikens thrown at him there (asked: none), ${stars} came down there in all; on the way before it he is struck ${outside} times in all${fell.length ? `; ${fell.join('; ')}` : ''}`);
+    if (LONG) { expect(there).toBe(N); expect(woke, 'a run past sleeping men proves nothing').toBeGreaterThan(N / 2); expect([blows, unfair, came]).toEqual([0, 0, 0]); }
+  }, T);
+
+  it('he rests at the shrine for a minute, the three alert outside: not struck, none of them inside the gate', async () => {
+    let [struck, inside, near] = [0, 0, Infinity];
+    for (let seed = 1; seed <= N; seed++) {
+      const w = open(onGround(PLAIN, S.x, S.z), seed);
+      for (const id of REDS) w.wake(id);
+      expect(REDS.map((id) => w.by(id).awareness())).toEqual(REDS.map(() => 'alert'));
+      let came = false;
+      const t = w.sim.time;
+      wait(w, 60, () => {
+        for (const id of REDS) { const p = w.by(id).pos; near = Math.min(near, far(p, S)); came ||= p.x > SUMMER_TOWN.main.x; }
+      });
+      if (w.log.some((e) => e.type === 'hit' && e.time >= t && e.p.targetId === w.player.id && (e.p.damage as number) > 0)) struck++;
+      if (came) inside++;
+      await breathe();
+    }
+    console.log(`KEPT resting at the shrine for a minute, the three alert outside: struck in ${struck} of ${N}, one of them inside the gate in ${inside} (asked: none); the nearest any came to the shrine ${near.toFixed(1)} m`);
+    if (LONG) expect([struck, inside]).toEqual([0, 0]);
+  }, T);
+
+  // INSIDE THE GATE: the timber stacks on their bank hide them (`K.reds.stacks`), and the arch of the gate's bridge helps. Whoever moves the men, the
+  // stacks or the bridge runs it again. ON TOP OF THE BRIDGE he looks over the stacks, and stands within the 18 m they throw
+  for (const inside of [true, false]) it(inside ? 'from inside the gate he throws at them for a minute: none dies without having thrown back' : 'from the top of the bridge he throws at them for a minute: they answer, none dies without having thrown', async () => {
+    const ph = new PhysicsWorld(PLAIN);
+    const M = SUMMER_TOWN.main;
+    const men = REDS.map((id) => PLAIN.spawns.enemies.find((e) => e.id === id)!.pos);
+    // (alert, they come to the edge of their ground: he may stand anywhere he can aim at a man at his post, or at one standing there)
+    const [, bz0, bx1, bz1] = K.reds.box;
+    const edge: Vec3[] = [];
+    for (let z = bz0 + 0.5; z < bz1; z += 1) { const q = { x: bx1 - 0.3, y: ph.terrainHeight(bx1 - 0.3, z), z }; if (standable(ph, q)) edge.push(q); }
+    const marks = [...men, ...edge].map((q) => ({ ...q, y: q.y + 1 }));
+    const all: { at: Vec3; sees: boolean }[] = [];
+    // (the gateway of `ph` is barred, so the lines are asked with the bar taken out)
+    const open1 = structuredClone(PLAIN);
+    const bars = open1.barredGates!.find((g) => g.id === GATE)!.bar;
+    const mid = (a: number, b: number) => (a + b) / 2;
+    open1.solids = open1.solids.filter(({ box: b }) => {
+      const [x, y, z] = [mid(b.min.x, b.max.x), mid(b.min.y, b.max.y), mid(b.min.z, b.max.z)];
+      return !bars.some((q) => x > q.min.x && x < q.max.x && y > q.min.y && y < q.max.y && z > q.min.z && z < q.max.z);
+    });
+    const sight = new PhysicsWorld(open1);
+    const B = SUMMER_TOWN.bridge;
+    const [X0, X1, Z0, Z1] = inside ? [M.x + 1, -12, M.z0 - 4, M.z1 + 4] : [-50, -43, M.z0 + 0.8, M.z1 - 0.8];
+    for (let x = X0; x <= X1; x += 0.5) for (let z = Z0; z <= Z1; z += 0.5) {
+      const p = { x, y: ph.groundHeight(x, z, B.top + 1).y, z };
+      if (standable(ph, p)) all.push({ at: p, sees: marks.some((q) => sight.lineOfSight({ ...p, y: p.y + 1.1 }, q) && sights(sight, p, q)) });
+    }
+    const clear = all.filter((p) => p.sees);
+    const from = clear.length ? clear : all;
+    let [thrown, hits, dead, mute, back, closest] = [0, 0, 0, 0, 0, Infinity];
+    const off: number[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const rng = new Rng(0x51d3 + seed * 977);
+      const w = open(rng.pick(from).at, seed);
+      const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
+      const rest = eye.cam.pitch;
+      for (const id of REDS) w.wake(id);
+      const t = w.sim.time;
+      let [next, seen, silent] = [t + rng.range(0, 1), w.log.length, false];
+      const gone = new Set<number>();
+      while (w.sim.time - t < 60 && w.player.alive() && gone.size < REDS.length) {
+        const living = REDS.filter((id) => w.by(id).hp() > 0).map((id) => w.by(id));
+        const s = senseFor(w.sim, w.player, living, w.log.slice(seen));
+        seen = w.log.length;
+        if (s.ammo <= 0) w.player.combat.refill(); // (the bell's own refill, without its hearts)
+        const marks = s.enemies.filter((v) => w.sim.physics.lineOfSight(s.chest(s.me), s.chest(v)) && w.sim.physics.lineOfSight({ ...eye.cam.position }, s.chest(v))).sort((a, b) => s.dist(a) - s.dist(b));
+        const mark = marks[0] ?? s.enemies[0];
+        const go = marks.length > 0 && s.t >= next && s.ammo > 0;
+        if (go) { next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2); off.push(s.dist(mark)); }
+        w.step(eye.see(mark ? crosshair(eye, rest, s.aim(s.chest(mark), [], go ? ['throw'] : []), s.chest(mark)) : null));
+        for (const id of REDS) if (!gone.has(id)) closest = Math.min(closest, starTo(w, w.by(id).pos));
+        for (const id of REDS) if (!gone.has(id) && w.by(id).hp() <= 0) {
+          gone.add(id);
+          if (!w.log.some((e) => e.type === 'throw' && e.p.ownerId === id)) silent = true;
+        }
+      }
+      thrown += w.log.filter((e) => e.type === 'throw' && e.p.ownerId === w.player.id).length;
+      hits += w.log.filter((e) => e.type === 'hit' && e.p.attackerId === w.player.id && e.p.kind === 'shuriken' && REDS.includes(e.p.targetId as number)).length;
+      back += w.log.filter((e) => e.type === 'throw' && REDS.includes(e.p.ownerId as number)).length;
+      dead += gone.size;
+      if (silent) mute++;
+      await breathe();
+    }
+    console.log(`KEPT throwing at the three from ${inside ? 'inside the gate' : 'the top of the bridge'} for a minute: ${clear.length} of ${all.length} places there see one at his post or at the edge of their ground, all three alert as it begins; ${thrown} thrown, his crosshair on the chest of the nearest he sees, the nearest star ${closest.toFixed(1)} m from one; he throws from ${off.length ? `${Math.min(...off).toFixed(1)} to ${Math.max(...off).toFixed(1)}` : 'no'} m, median ${med(off).toFixed(1)} (a red throws up to ${NINJA.throwRangeMax} m); ${hits} hit, ${dead} dead in ${N} runs, they threw back ${back}; ONE DEAD WITHOUT HAVING THROWN in ${mute} (asked: ${inside ? 'at most 2 of 20' : 'none'})${thrown ? '' : '; HE NEVER HAD A LINE'}`);
+    if (thrown) expect(closest, 'stars that never came near a man prove nothing').toBeLessThanOrEqual(NEAR);
+    if (inside) expect(clear.map((q) => say(q.at)), 'places inside from which he can aim at one').toEqual([]);
+    if (LONG) expect(mute).toBeLessThanOrEqual(inside ? 2 : 0);
+  }, T);
+
+  it('the timber stacks: he slides off their tops everywhere, is not held between them and the river, and the road to the bridge is as wide as before', async () => {
+    const { x: [x0, x1], z, h } = K.reds.stacks;
+    const [za, zb] = [z[0], z[z.length - 1]];
+    const held: string[] = [];
+    let [drops, longest] = [0, 0];
+    const over = (q: number) => h[Math.max(0, z.findIndex((e) => e > q) - 1)]; // (each stack its own height)
+    for (let q = za + 0.2; q < zb; q += LONG ? 0.25 : 1) for (const x of [x0 + 0.1, (x0 + x1) / 2, x1 - 0.1]) for (const keys of ['none', 'along', 'back along'] as const) {
+      const under = new PhysicsWorld(PLAIN).terrainHeight(x, q);
+      const w = world(PLAIN, () => false, { x, y: under + over(q) + 1.2, z: q }, 0, 99);
+      drops++;
+      let up = 0;
+      for (let k = 0; k < 4 / FIXED_DT; k++) {
+        const i = emptyInput();
+        if (keys !== 'none') { i.cameraYaw = keys === 'along' ? 0 : Math.PI; i.move = { x: 0, y: 1 }; i.down.forward = i.down.sprint = true; i.held.sprint = k * FIXED_DT; }
+        w.step(i);
+        // (up there: his feet nearer to the top than to the ground, and over the stacks or against them)
+        const p = w.player.pos;
+        if (p.y - w.sim.physics.terrainHeight(p.x, p.z) > 3.1 - 0.8 && p.x > x0 - 0.6 && p.x < x1 + 0.6 && p.z > za - 0.6 && p.z < zb + 0.6) up += FIXED_DT;
+      }
+      longest = Math.max(longest, up);
+      if (up > 1.5) held.push(`${say({ x, z: q })} ${keys}: ${up.toFixed(1)} s`);
+      if (drops % 40 === 0) await breathe();
+    }
+    // between the stacks and the river: he walks out to the bridge's foot
+    const out: string[] = [];
+    let walks = 0;
+    const ph = new PhysicsWorld(PLAIN);
+    for (let q = za + 0.5; q < zb; q += 1.5) {
+      const at = { x: x1 + 0.6, y: ph.terrainHeight(x1 + 0.6, q), z: q };
+      if (!standable(ph, at)) continue;
+      walks++;
+      const w = world(PLAIN, () => false, at, 0, 99);
+      if (!run(w, [[x1 + 0.6, zb + 0.6], [x1 - 0.2, zb + 2]], false, 15).there) out.push(`${say(at)}, he got to ${say(w.player.pos)}`);
+    }
+    // the road's four metres before the bridge: free, as wide as the bridge
+    const M = SUMMER_TOWN.main;
+    const narrow = PLAIN.solids.filter((q) => q.tag === 'log-pile' && q.box.max.x > -60 && q.box.min.x < -53 && q.box.max.z > M.z0 - 0.5 && q.box.min.z < M.z1 + 0.5);
+    console.log(`KEPT the timber stacks: ${drops} drops on their tops, up there ${longest.toFixed(1)} s at the longest (asked: 1.5); held in ${held.length}${held.length ? `: ${held.slice(0, 6).join('; ')}` : ''}; between them and the river ${walks} starts, not out in ${out.length}${out.length ? `: ${out.slice(0, 4).join('; ')}` : ''}`);
+    expect(narrow.map((q) => q.box)).toEqual([]);
+    expect(walks).toBeGreaterThan(3);
+    expect(held).toEqual([]);
+    expect(out).toEqual([]);
+  }, T);
+
+  it('printed only: the fight with the three, before the stacks and with them, 4 hearts and 3 shurikens', async () => {
+    // before: the same built level without the stacks, their ground and their posts as they were
+    const BEFORE = structuredClone(PLAIN);
+    const st = K.reds.stacks;
+    BEFORE.solids = BEFORE.solids.filter((q) => !(q.tag === 'log-pile' && q.box.min.x > st.x[0] - 0.1 && q.box.max.x < st.x[1] + 0.1 && q.box.min.z > st.z[0] - 0.1));
+    expect(PLAIN.solids.length - BEFORE.solids.length).toBe(st.z.length - 1);
+    for (const e of BEFORE.spawns.enemies) if (REDS.includes(e.id)) {
+      e.guardBox!.max.z = 142;
+      e.pos = { ...OLD.spawns.enemies.find((q) => q.id === e.id)!.pos };
+    }
+    for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE the stacks', BEFORE], ['WITH them', PLAIN]] as const) {
+      const rs: Fight[] = [];
+      for (let seed = 1; seed <= N; seed++) {
+        const rng = new Rng(0x3d17 + seed * 131);
+        const at = onGround(l, -59.4 + rng.range(-0.8, 0.8), 119.5 + rng.range(-0.8, 0.8));
+        const w = world(l, (e) => REDS.includes(e.id), at, 0);
+        const foes = REDS.map((id) => w.by(id));
+        const eye = new GameEye(w.sim.physics, w.player, 0);
+        const him = stretchPlayerV2(who, { eye, seed, physics: w.sim.physics, view: viewOf(foes) });
+        const lag = lagFrames(seed);
+        const queue: (InputState | null)[] = [];
+        w.step(eye.see(null));
+        w.wake(REDS[0]);
+        let [seen, moved, end] = [0, w.sim.time, null as Fight['end'] | null];
+        while (!end) {
+          const events = w.log.slice(seen);
+          seen = w.log.length;
+          if (events.some((e) => e.type === 'hit' && (e.p.damage as number) > 0)) moved = w.sim.time;
+          if (!w.player.alive()) end = 'died';
+          else if (foes.every((f) => f.hp() <= 0)) end = 'won';
+          else if (w.sim.time - moved > 60 || w.sim.time > 300) end = 'stuck';
+          else {
+            queue.push(him.decide(senseFor(w.sim, w.player, foes, events)));
+            w.step(eye.see(queue.length > lag ? queue.shift()! : null));
+          }
+        }
+        rs.push({ end, secs: w.sim.time, joined: '', lost: w.log.filter((e) => e.type === 'playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0) });
+        await breathe();
+      }
+      console.log(`KEPT the fight with the three reds, ${who}, ${what}, printed only: ${row(rs).text}`);
+      expect(rs.length).toBe(N);
+    }
+  }, T);
+});

@@ -4,6 +4,7 @@ import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
+import { alarmPapers } from './alarmPapers';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
@@ -21,10 +22,12 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
+import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
+import { partitionGates, VillageGates } from './villageGates';
 import { CourtBars } from './palaceGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
@@ -50,6 +53,8 @@ import { ambushRustle } from './rustle';
 import { snowAt } from '../../core/snow';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
+import { townWall } from './townWall';
+import { forkBridge } from './forkBridge';
 import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
 import { clearElevation, wetWash } from './wetWash';
 
@@ -62,8 +67,10 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
+  private villageGates?: VillageGates;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
+  private papers?: ReturnType<typeof alarmPapers>;
   private mistBed?: ReturnType<typeof shrineFog>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
@@ -211,7 +218,12 @@ export class InkWorldRenderer implements WorldRenderer {
     if(crossing) batch(crossing.deck.points[0], f=>f.streamBridge(crossing.deck,crossing.slice,terrain,crossing.sill));
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    const { walls, hanging } = vineRoutes(courtCourses(solids), level.zones);
+    const town=townWall(level.solids);
+    if(town) this.root.add(town.mesh);
+    const fork=forkBridge(level.solids);
+    if(fork) this.root.add(fork.mesh);
+    const structures=town ? solids.filter(s=>!town.parts.has(s) && s.tag!=='town-hillside') : solids;
+    const { walls, hanging } = vineRoutes(courtCourses(structures), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {
@@ -248,8 +260,14 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const pondPart=pondBridge(level);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
+      if(fork?.parts.has(s)) continue;
       if(s.tag==='find-stone') continue;
+      if(pondPart?.(s)) {
+        batch(s.box.min,f=>f.litter(pondStone(s)));
+        continue;
+      }
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -341,6 +359,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasRites = level.forts.some(f => f.seal?.length);
     const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    this.papers=events && alarmPapers(level,events);
+    forms.paperRanges=this.papers?.ranges;
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
@@ -363,6 +383,11 @@ export class InkWorldRenderer implements WorldRenderer {
       this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight);
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
+    }
+    const { village, palace } = partitionGates(level.barredGates ?? []);
+    if (village) {
+      this.villageGates = new VillageGates(village.entry, village.exit, field, eventTime, events);
+      this.root.add(this.villageGates.mesh);
     }
     const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
     this.hearth = campfires(sites,field,camp,toll?.camp);
@@ -397,8 +422,8 @@ export class InkWorldRenderer implements WorldRenderer {
       fittings.receiveShadow=fittings.castShadow=true;
       this.root.add(fittings,patio.glow);
     }
-    if (level.barredGates?.length) {
-      this.bars = new CourtBars(level.barredGates, field, events, eventTime);
+    if (palace.length) {
+      this.bars = new CourtBars([...palace], field, events, eventTime);
       this.root.add(this.bars.mesh);
     }
     forms.dressForest(walls,level.paths);
@@ -424,6 +449,7 @@ export class InkWorldRenderer implements WorldRenderer {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
       finds.bind(mesh.geometry);
+      this.papers?.bind(mesh.geometry);
       this.sight.staticBatch(mesh,forms.props);
       forms.props=[];
       // Write the fort and village silhouettes before shading the ground behind them.
@@ -512,6 +538,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
+    this.papers?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -520,6 +547,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    this.villageGates?.update(time);
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
@@ -554,7 +582,9 @@ export class InkWorldRenderer implements WorldRenderer {
     this.finds?.dispose(); this.finds = undefined;
     this.patio?.off?.(); this.patio = undefined;
     this.rites = undefined;
+    this.villageGates?.dispose(); this.villageGates = undefined;
     this.rustle?.off(); this.rustle = undefined;
+    this.papers?.dispose(); this.papers=undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
     for(const pond of this.ponds) pond.dispose();

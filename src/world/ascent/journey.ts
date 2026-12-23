@@ -14,6 +14,8 @@ import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
 import type { JourneyCtx, LegStructures } from '../journey/types';
+import { townRoad } from '../journey/summerRoad';
+import { SUMMER_TOWN_ON } from '../journey/summerTown';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
@@ -179,6 +181,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
+  // THE WALLED VILLAGE's road, and what it takes away (summerRoad.ts; off by default: nothing runs)
+  if (SUMMER_TOWN_ON.on) townRoad(level, P?.legs.find((s) => s.leg === 2));
   // THE STRETCH (the user's + 100 m; the terrain coder's `stretch.ts`): the finished level, moved north of three cuts
   stretchJourney(level, P ?? undefined);
   // (the arenas' side records and the walked chain moved with it, by their own block: Sol on #481)

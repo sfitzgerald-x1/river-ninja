@@ -33,10 +33,12 @@ const make = (seed: number, on: boolean, rails: boolean): Level => {
   }
 };
 const bare = (ss: readonly Solid[]) => ss.map((s) => JSON.stringify({ ...s, id: 0 }));
-/** The level's solids, the palace's own without their ids: it is built after the bridge's railings and counts on from the highest id there is,
- *  so 56 posts more move its numbers (and nothing else: that is what is compared). Nothing saved hangs on a solid's id. */
+/** the late jobs that add solids after the railings: they count on from the highest id there is */
+const LATE = new Set(['the palace', 'the pond crossing']);
+/** The level's solids, those jobs' own without their ids: they are built after the bridge's railings and count on from the highest id there is,
+ *  so 56 posts more move their numbers (and nothing else: that is what is compared). Nothing saved hangs on a solid's id. */
 const numbered = (L: Level): Solid[] => {
-  const later = new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && q.by === 'the palace').map((q) => Number(q.id)));
+  const later = new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && LATE.has(q.by)).map((q) => Number(q.id)));
   return L.solids.map((s) => (later.has(s.id) ? { ...s, id: -1 } : s));
 };
 
@@ -62,10 +64,10 @@ for (const seed of SEEDS)
 
     it('the railings add their posts and move nothing; every other solid and plant is as with the old deck, ids and all', () => {
       expect(numbered(on).filter((s) => s.tag !== 'bridge-rail')).toEqual(numbered(plain));
-      // (and the palace's own numbers: every one moved on by exactly the new posts, none for another reason)
-      const nums = (L: Level) => (STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && q.by === 'the palace').map((q) => Number(q.id));
+      // (and those jobs' own numbers: every one moved on by exactly the new posts, none for another reason)
+      const nums = (L: Level) => (STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && LATE.has(q.by)).map((q) => Number(q.id));
       const [withRails, without] = [nums(on), nums(plain)];
-      expect(withRails.length, 'the palace: as many solids with the railings as without').toBe(without.length);
+      expect(withRails.length, 'the late jobs: as many solids with the railings as without').toBe(without.length);
       expect([...new Set(withRails.map((id, i) => id - without[i]))], 'every one moved on by the new posts, no other way').toEqual(without.length ? [on.solids.length - plain.solids.length] : []);
       for (const k of Object.keys(plain) as (keyof Level)[]) if (k !== 'solids') expect(on[k], `Level.${k}`).toEqual(plain[k]);
       const old = make(seed, false, false);
