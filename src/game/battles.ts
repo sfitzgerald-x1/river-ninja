@@ -11,6 +11,7 @@ import type { Box3, Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
 import { forgetSquad } from '../mechanics/enemies';
 import { Battles } from '../mechanics/enemies/battle';
+import { forgetWhites } from '../mechanics/phantom';
 import { isBossActor } from '../mechanics/shared/enemy';
 import { clearTo } from './finds';
 import { replaceGroups } from './resume';
@@ -127,6 +128,7 @@ export class HeartBattles {
       emitDisengage: () => undefined,
       spawnFresh: () => {
         forgetSquad(sim.physics, groupId);
+        forgetWhites(sim.physics, groupId); // (else its old squad would hold the one pursuit for good)
         this.host.spawn(members.map((s) => ({ ...s, pos: { ...s.pos } })));
       },
     });
