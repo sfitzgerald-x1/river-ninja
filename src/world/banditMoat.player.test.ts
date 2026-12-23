@@ -214,7 +214,7 @@ function waysOut(q: XZ): Way[] {
 }
 const nearestWay = (q: XZ): Way => waysOut(q).reduce((a, b) => (Math.hypot(b.foot.x - q.x, b.foot.z - q.z) < Math.hypot(a.foot.x - q.x, a.foot.z - q.z) ? b : a));
 /** ticks: 8 s, and 20 s in the south where the hill's rock stands behind the water */
-const timeFor = (q: XZ) => (q.x >= M.west.bed[1] && q.x <= 6 && q.z < -161.5 ? 1200 : 480);
+const timeFor = (q: XZ) => (q.x >= M.west.bed[0] && q.x <= 6 && q.z < -161.5 ? 1200 : 480);
 /** walking from point to point, no jump but the one asked for: 'out', 'no', or what the game did to him */
 function walk(w: Walker, points: readonly XZ[], ticks: number, jump = false, done: () => boolean = w.out): string {
   const q = w.p.pos;

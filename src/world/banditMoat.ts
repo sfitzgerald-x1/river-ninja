@@ -5,7 +5,7 @@
 // a new one is cut along the south wall, where the hill's foot steps back for it. Still water at `water` fills it, a step of its own. In the east the
 // river closes the ring. A LATE edit (`deferLateTerrain`): nothing outside its own cells changes. It only ever digs.
 //  - THE FORT'S SIDE falls steeply from the walls' foot, which keeps its height, into the water: nobody stands there. `steep` names those strips.
-//  - THE OUTER SIDE he walks up everywhere it is not rock: 30 degrees in the west; in the north beside the road at `out`, at the corner and up both
+//  - THE OUTER SIDE he walks up everywhere it is not rock: 27 degrees in the west; in the north beside the road at `out`, at the corner and up both
 //    sides of the causeway beside the culvert's fronts; in the south from x 8 on. West of that the hill's rock stands right behind the water, 34 m long: there he wades on to
 //    either end.
 //  - DRY as before: the road and its two bandits (z -110), the causeway before the north breach, the toll bridge and its stones.
@@ -23,13 +23,15 @@ export const BANDIT_MOAT = {
   bed: 2.7,
   /** the fort's floor, the walls' foot and the road */
   floor: 6,
-  /** west: bed columns, then the bank's two */
-  west: { bed: [-30, -28, -26], bank: [[-32, 3.85], [-34, 5]], z0: -164, z1: -122 },
+  /** west: bed columns, then the bank's three, the first of them under water. AT MOST 1 M UP A CELL: the King's and the bandits' planner takes no more than
+   *  0.9 m on 1.5 m, and they have to get out here after the player (the bandit coder: 0.75) */
+  west: { bed: [-28, -26], bank: [[-30, 3], [-32, 4], [-34, 5]], z0: -164, z1: -122 },
   /** the corner by the road to the stairs, which keeps its height at x -34: the bank is one column */
-  corner: { x: -32, y: 4.35, z0: -120, z1: -114 },
+  corner: { x: -32, y: 4.35, bed: -30, z0: -120, z1: -114 },
   /** north: bed rows, from the corner to the causeway and from the causeway to the river. The row along the wall runs right up to the causeway, to the
-   *  culvert's mouths; in the row beside the road the causeway's sides stay a way up out of the water: [metres from the causeway, height] */
-  north: { bed: [-116, -114], x0: -30, x1: 16, causeway: [-6, 2], up: { z: -114, at: [[2, 4.6], [4, 3.9], [6, 3.2]] } },
+   *  culvert's mouths; in the row beside the road the causeway's sides stay a way up out of the water,
+   *  for the King too (1 m a cell): [metres from the causeway, height] */
+  north: { bed: [-116, -114], x0: -30, x1: 16, causeway: [-6, 2], up: { z: -114, at: [[2, 5], [4, 4], [6, 3]] } },
   /** THE CULVERT's two stone fronts, [x0, z0, x1, z1], for whoever builds them: solid blocks from the walls' foot to the way up, a sheer face to the
    *  water, the top level with the road (6.0; built at 6.02, so that no grass shows through). The ground behind them is the causeway: no gap, and nothing runs through. The arch on them is drawn,
    *  its middle at z -115.85: there the water is 1.15 m wide */
@@ -54,7 +56,10 @@ export function banditMoatTargets(): Map<string, { x: number; z: number; y: numb
   for (let z = M.west.z0; z <= M.west.z1; z += 2) for (const [x, y] of M.west.bank) low(x, z, y);
   for (let z = M.west.z0 - 2; z <= M.north.bed[1]; z += 2) for (const x of M.west.bed) low(x, z, M.bed);
   low(M.corner.x, M.south.bed[0], M.corner.y);
-  for (let z = M.corner.z0; z <= M.corner.z1; z += 2) low(M.corner.x, z, M.corner.y);
+  for (let z = M.corner.z0; z <= M.corner.z1; z += 2) {
+    low(M.corner.x, z, M.corner.y);
+    low(M.corner.bed, z, M.bed);
+  }
   const [c0, c1] = M.north.causeway;
   for (const z of M.north.bed)
     for (let x = M.north.x0; x <= M.north.x1; x += 2) {
