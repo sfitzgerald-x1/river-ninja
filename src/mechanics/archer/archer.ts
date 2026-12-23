@@ -3032,6 +3032,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       // the forced-move rule for separation pushes too (airborne or not): never into a hazard it was not already in
       if (!wasInHazard && (this.pos.x !== before.x || this.pos.z !== before.z || this.pos.y !== before.y) && hazardAt(ctx.physics, this.pos)) this.pos = before;
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.footingOk(ctx.physics, this.pos.x, this.pos.z) && this.footingOk(ctx.physics, before.x, before.z)) this.pos = before;
+      // evading a star, nobody shoves her over a battle's edge or into deep water either (Sol: a heavy did, before her own step was asked)
+      if (this.evasion && (this.pos.x !== before.x || this.pos.z !== before.z) && this.starBarred(ctx, { x: before.x, y: this.supportY, z: before.z }, this.pos.x, this.pos.z)) this.pos = before;
       // never off its surface: not by steering, not by a knockback, not by a push
       if (this.vel.x !== 0 || this.vel.z !== 0) {
         const nx = this.pos.x + this.vel.x * dt;

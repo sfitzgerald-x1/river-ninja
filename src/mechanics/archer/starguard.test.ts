@@ -427,7 +427,42 @@ describe('on her platform', () => {
     }
   });
 
-  it("on the way too: another group's battle wakes while she steps, a brook narrower than her samples, and a push: she stops at the edge", T, () => {
+  it('nor does another body shove her over it while she evades: a battle\'s edge, a brook; without them it does (the control)', T, () => {
+    const G = 77;
+    /** She ducks (he is near), and a man of another group stands half in her for all of it, on the side away from the edge: how far past x -0.8 she gets. */
+    const shoved = (what: 'edge' | 'brook' | 'nothing', id: number): number => {
+      const level: Level = { ...flatLevel() };
+      if (what === 'edge') level.battles = [{ groupId: G, gap: 0.4, ground: [box3(-40, 0, -40, -0.8, 0, 60)] }];
+      if (what === 'brook') level.rivers = [{ points: [{ x: -0.88, y: -70 }, { x: -0.88, y: 70 }], widths: [0.16, 0.16], surfaceY: [1.2, 1.2], flow: 0 }] as Level['rivers'];
+      const w = arena([archerSpawn(id, at(0, 0, 3), Math.PI), bladeSpawn(id + 500, at(30, 0, 30), 0, { groupId: 5 })], at(0, 0, 0), { level });
+      const a = w.archers[0];
+      const b = w.blades[0];
+      w.run(0.05);
+      a.notice(w.ctx(), { ...w.player.pos }, 'group');
+      inner(a).cooldown = 9;
+      a.pos.x = -0.7;
+      a.pos.z = 3;
+      a.vel.x = a.vel.z = 0;
+      guard(w, a);
+      star(w, a);
+      let most = -Infinity;
+      for (let s = 0; s < 18; s++) {
+        b.pos.x = a.pos.x + 0.25;
+        b.pos.y = a.pos.y;
+        b.pos.z = a.pos.z;
+        b.vel.x = b.vel.z = 0;
+        step(w);
+        most = Math.max(most, -0.8 - a.pos.x);
+      }
+      return most;
+    };
+    const rows = (['nothing', 'edge', 'brook'] as const).map((what) => ({ what, most: Array.from({ length: 10 }, (_, k) => shoved(what, 5800 + k)) }));
+    for (const r of rows) say(`shoved by another body while she ducks, ${r.what}: past the line by ${Math.max(...r.most).toFixed(3)} m at most, ${Math.min(...r.most).toFixed(3)} m at least`);
+    for (const m of rows[0].most) expect(m, 'he does shove her').toBeGreaterThan(0.1);
+    for (const r of rows.slice(1)) for (const m of r.most) expect(m, r.what).toBeLessThanOrEqual(1e-6);
+  });
+
+  it("on the way too: another group's battle wakes while she steps, and a brook narrower than her samples: she stops at the edge", T, () => {
     // (thrown from -z, she steps along x: the edge lies 0.8 m from her on both sides; whichever step it wakes on, she is never beyond it)
     const G = 77;
     const over: number[] = [];
