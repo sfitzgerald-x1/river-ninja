@@ -16,7 +16,7 @@ export const TOUCH_M = 0.6;
 export const AREA_M = 30;
 /** m: he stands at a boss's seal (with a clear line to it, or touching it). */
 export const SEAL_M = 8;
-/** s of calm with the player over the court for which its last one, still in hiding, is left alone before he is marked. */
+/** s of calm in a row, with the player over the court, for which its last one, still in hiding, is left alone before he is marked. */
 export const HIDDEN_S = 10;
 /** s for which the number is told at once, wherever he is, when one has died and only those in hiding are left. */
 export const TOLD_S = 8;
@@ -78,6 +78,7 @@ export const sealsOf = (level: Pick<Level, 'forts' | 'spawns'>): Seal[] =>
     return boss && f.seal?.length ? [{ fortId: f.id, boxes: f.seal, name: BOSS_NAMES[boss.boss ?? 'shogun'].replace(/^The /, 'the ') }] : [];
   });
 
+const NOBODY: readonly Actor[] = [];
 /** Has he a body to mark? (A white assassin between two places has none.) */
 const bodily = (a: Actor): boolean => a.alive() && !(a as Actor & { withdrawn?(): boolean }).withdrawn?.() && (a.view().presence ?? 1) > 0;
 /** Lying in wait: a mark would give him away. */
@@ -86,6 +87,8 @@ const hiding = (a: Actor): boolean => !!(a as Actor & { inAmbush?(): boolean }).
 export class GateKeepers {
   private readonly reached: Set<number>;
   private shown: GateFacts | Seal | null = null;
+  /** The court whose line would be due if anybody were left in it: its gate lifts in a moment, and then that is told. */
+  private emptied: GateFacts | null = null;
   private opened: { gate: GateFacts; left: number } | null = null;
   /** Per court (gate id): whom it waited for at the last step. */
   private readonly held = new Map<number, readonly Actor[]>();
@@ -131,6 +134,7 @@ export class GateKeepers {
     this.alone.clear();
     this.strays.clear();
     this.shown = null;
+    this.emptied = null;
     this.opened = null;
   }
 
@@ -143,7 +147,7 @@ export class GateKeepers {
 
   /** A court's two clocks: the number told at once, and the wait for its last one in hiding. */
   private clocks(g: GateFacts, p: Fact, dt: number): void {
-    const id = g.def.id, held = g.shut ? this.living(g) : [], inside = inCourt(p.pos, g);
+    const id = g.def.id, held = (g.shut && g.holders) || NOBODY, inside = inCourt(p.pos, g);
     const fell = !!this.held.get(id)?.some((a) => a.hp() <= 0); // (dead, not merely given up by the gate)
     this.held.set(id, held);
     const told = this.told.get(id);
@@ -158,7 +162,7 @@ export class GateKeepers {
     }
     const last = held.length === 1 && hiding(held[0]) ? held[0].id : null;
     if (last === null || !p.alive || !inside) this.alone.delete(id);
-    else this.alone.set(id, { id: last, for: was?.id === last ? was.for + (this.fighting(p.pos) ? 0 : dt) : 0 });
+    else this.alone.set(id, { id: last, for: was?.id === last && !this.fighting(p.pos) ? was.for + dt : 0 });
   }
 
   /** Is any living enemy round here on alert, of whatever group? (By hp, not alive(): a white assassin between two places fights on.
@@ -175,21 +179,31 @@ export class GateKeepers {
 
   /** Who holds the gate from outside its court. It begins only with the player over the court, so nobody is marked because a fight
    *  spills out with him; once marked he stays so, wherever the player goes, until he is back in the court, hides or holds it no longer.
-   *  Having reached any gate of the court will do: else the mark would go at a second one that he comes to from outside, looking for him. */
+   *  Having reached any gate of the court will do: else the mark would go at a second one that he comes to from outside, looking for him.
+   *  The last one, in hiding out there, is marked by the wait for him alone, no gate reached. */
   private watch(g: GateFacts, p: Fact): void {
     const was = this.strays.get(g.def.id);
     if (!g.shut || !g.outsiders.size) {
       if (was) this.strays.delete(g.def.id);
       return;
     }
-    const begins = p.alive && inCourt(p.pos, g) && this.gates.some((q) => this.reached.has(q.def.id) && sameCourt(q.def, g.def));
-    const now = (g.holders ?? []).filter((a) => g.outsiders.has(a.id) && (begins || was?.has(a.id)) && (!hiding(a) || this.overdue(g, a)));
+    const inside = p.alive && inCourt(p.pos, g);
+    const begins = inside && this.gates.some((q) => this.reached.has(q.def.id) && sameCourt(q.def, g.def));
+    const now = (g.holders ?? []).filter((a) => g.outsiders.has(a.id) && (hiding(a) ? this.overdue(g, a) && (inside || was?.has(a.id)) : begins || was?.has(a.id)));
     this.strays.set(g.def.id, new Set(now.map((a) => a.id)));
   }
 
   /** Is he marked as one who holds the gate from outside? */
   private astray(g: GateFacts, a: Actor): boolean {
     return !!this.strays.get(g.def.id)?.has(a.id) && bodily(a);
+  }
+
+  /** Has this court a mark to show him where he is now: one outside it, or, while he is in there, its last one whom he could not find? */
+  private hasMark(g: GateFacts, p: Fact): boolean {
+    const id = g.def.id;
+    if (!g.shut || (!this.strays.get(id)?.size && !((this.alone.get(id)?.for ?? 0) >= HIDDEN_S - 1e-6))) return false; // (nearly always)
+    const inside = inCourt(p.pos, g);
+    return !!g.holders?.some((a) => this.astray(g, a) || (inside && this.overdue(g, a) && bodily(a)));
   }
 
   /** Every keeper who has fallen, however he died; at an open gate all of them. A save point keeps them as dead
@@ -206,11 +220,13 @@ export class GateKeepers {
   step(p: Fact, dt: number): boolean {
     let news = false;
     if (this.opened && (this.opened.left -= dt) <= 0) this.opened = null;
-    if (this.shown && 'def' in this.shown && this.shown.open && p.alive) this.opened = { gate: this.shown, left: OPEN_S };
+    const due = this.emptied?.open ? this.emptied : this.shown;
+    if (due && 'def' in due && due.open && p.alive) this.opened = { gate: due, left: OPEN_S };
     this.shown = null;
+    this.emptied = null;
     this.telling = false;
     for (const g of this.gates) if (!g.def.keepers) this.clocks(g, p, dt);
-    let best = Infinity;
+    let best = Infinity, bestEmptied = Infinity;
     for (const g of p.alive ? this.gates : []) {
       if (g.open || !g.shut) continue; // (a way in that stands open, BarredGate.shutsBehind: nothing bars his way yet)
       const d = toBar(p.pos, g.def.bar);
@@ -220,7 +236,10 @@ export class GateKeepers {
       }
       // (outside a court without keepers he must see its bar, or touch it, at this moment: not through the wall beside it)
       const here = inCourt(p.pos, g) || d <= TOUCH_M || (d <= AREA_M && (!!g.def.keepers || sees(this.sight, p.pos, g.def.bar)));
-      if (this.reached.has(g.def.id) && d < best && (g.def.keepers || g.holders) && here) {
+      if (!this.reached.has(g.def.id) || !here || !(g.def.keepers || g.holders)) continue;
+      if (!g.def.keepers && !g.holders!.length) { // (it lifts in a moment and has nothing to say until then: the next gate speaks)
+        if (d < bestEmptied) [bestEmptied, this.emptied] = [d, g];
+      } else if (d < best) {
         best = d;
         this.shown = g;
       }
@@ -231,6 +250,7 @@ export class GateKeepers {
       best = d;
       this.shown = s;
     }
+    if (bestEmptied >= best) this.emptied = null; // (another line was nearer all along)
     if (!p.alive) this.opened = null;
     // a gate held in view by a mark alone, reached or not: that of one outside its court, or, while he is in there, of its last one
     // whom he could not find. Only while no other line is due, that of a gate just opened included
@@ -238,8 +258,7 @@ export class GateKeepers {
     best = Infinity;
     for (const g of this.gates) {
       this.watch(g, p);
-      const sought = (a: Actor): boolean => this.astray(g, a) || (inCourt(p.pos, g) && this.overdue(g, a) && bodily(a));
-      if (!free || g.def.keepers || !this.living(g).some(sought)) continue;
+      if (!free || g.def.keepers || !this.hasMark(g, p)) continue;
       const d = toBar(p.pos, g.def.bar);
       if (d >= best) continue;
       best = d;

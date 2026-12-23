@@ -1572,8 +1572,8 @@ export interface HudView {
    *  moment he is out there with the player over the court until he falls, hides or is back in it, wherever the player goes
    *  meanwhile. While there is such a mark the line stays as well, unless another gate's is due.
    *  NONE ON ONE IN HIDING, wherever he is, but the last one, once the player has been over the court for 10 s without leaving it
-   *  while he was that (the clock stands still while a living enemy within 30 m of him is alert); then until he is out of hiding or holds the gate
-   *  no longer, outside the court like any other out there. In the court this mark brings the line with it, at a gate he has
+   *  while he was that (10 s in a row: a living enemy within 30 m of him on alert starts them again); then until he is out of hiding
+   *  or holds the gate no longer, outside the court like any other out there. In the court this mark brings the line with it, at a gate he has
    *  not reached too. `left` is never 0 while the gate is shut.
    *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
    *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
