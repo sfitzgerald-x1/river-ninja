@@ -425,14 +425,40 @@ describe('one fight on one ground', () => {
       expect(won).toEqual([]);
     }
   });
+  it('the old dead and the fresh one under the same id, there together for a step: he who lives has not fallen', () => {
+    // GUARDS battle.ts step(): `run.stood` holds actors, not ids (Sol on f81fab23)
+    const sp = [spawn(7801, at(0, 0, 6), PI, { groupId: 78 })];
+    for (const order of [0, 1]) {
+      const l = level(), w = world(sp, at(0, 0, 5), l), b = new Battles(l), won: number[] = [], old = w.ninjas[0];
+      stand(w, 5, 1.5, () => void won.push(...b.step(w.ctx()).won));
+      deliverHit(w.ctx(), old, makeHit(w.player, old, { kind: 'swipe', damage: 999, knockback: 0 }));
+      b.restart(78);
+      // (the fresh one is after him: only a battle that has begun can be won at all. Sol on 87f138a7: unaware, he let this row pass without its guard)
+      const other = world(sp, at(0, 0, 5), level()), fresh = other.ninjas[0];
+      other.run(0.1);
+      fresh.notice(other.ctx(), other.player.pos, 'group');
+      expect(fresh.awareness()).toBe('alert');
+      for (let i = 0; i < 5; i++) {
+        won.push(...b.step({ ...w.ctx(), actors: [w.player, ...(order ? [fresh, old] : [old, fresh])] } as never).won);
+        expect(b.reports()[0].state, 'both are there').toBe('fighting');
+      }
+      for (let i = 0; i < 5; i++) won.push(...b.step({ ...w.ctx(), actors: [w.player, fresh] } as never).won);
+      expect(won, order ? 'the fresh one first' : 'the old one first').toEqual([]);
+      deliverHit(w.ctx(), fresh, makeHit(w.player, fresh, { kind: 'swipe', damage: 999, knockback: 0 }));
+      expect(fresh.hp()).toBe(0);
+      expect(b.step({ ...w.ctx(), actors: [w.player, fresh] } as never).won, 'and when he falls it is won').toEqual([78]);
+    }
+  });
   it('the level check refuses a battle on or beside deep water, a river or a zone; shallow or farther off is fine', () => {
-    // GUARDS shared/battle.ts deepWater()
+    // GUARDS shared/battle.ts deepWater(). (A deck or a bridge over deep water is refused as well: it sees only the terrain under the water. That is the
+    // safe side, and wanted: the Lead a6bb6c66. Whoever is refused for that alone asks him.)
     const wet = (change: Partial<Level>) => battleProblems({ ...level(), ...change, spawns: { ...level().spawns, enemies: [spawn(7801, at(0, 0, 6), PI, { groupId: 78 })] } }).filter((p) => p.includes('water'));
     const bed = (deep: number, z: number): Partial<Level> => ({ ...flatLevel([], [], (_x, q) => (Math.abs(q - z) < 3 ? -deep : 0)), rivers: [{ points: [{ x: -50, y: z }, { x: 50, y: z }], widths: [5, 5], surfaceY: [0, 0], flow: 0 }], battles: level().battles });
     expect(wet({})).toEqual([]);
     expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(4, -3, 5, 9, 3, 11) }] }).length, 'a zone on it').toBe(1);
     expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(11, -3, 5, 15, 3, 11) }] }).length, 'a zone 1 m from it').toBe(1);
     expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(14, -3, 5, 18, 3, 11) }] })).toEqual([]);
+    expect(wet({ battles: [{ groupId: 78, gap: 0.4, ground: [box3(-10, 0, 0, 10.2, 0, 12)] }], zones: [{ id: 9100, kind: 'deepWater', box: box3(12.1, -3, -5, 30, 3, 30) }] }).length, 'a zone 1.9 m from it, between two samples').toBe(1);
     expect(wet(bed(1.5, 8)).length, 'a river across it').toBe(1);
     expect(wet(bed(1.5, -4)).length, 'a river 1.5 m from it').toBe(1);
     expect(wet(bed(1.5, -8)), 'a river 5.5 m from it').toEqual([]);
