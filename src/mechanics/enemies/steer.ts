@@ -60,6 +60,13 @@ export interface Walker {
   readonly radius: number;
   readonly height: number;
   readonly jumps: boolean;
+  /**
+   * Water he does not walk into: is it too deep for him where his feet would stand at (x, y, z)? Such a place is a wall to him; he goes round it
+   * or stays on the bank. One who stands in it already (knocked in) is let out: then water stops him in no direction. `y` matters: on a
+   * bridge he stands over the river, not in it (PhysicsWorld.waterAt knows no height). The class asks in its own way (the bandits' waterAtNear
+   * is the cheap one; importing it here would make a circle). Absent: rivers mean nothing to the steering, as ever.
+   */
+  readonly tooDeep?: (phys: PhysicsWorld, x: number, y: number, z: number) => boolean;
 }
 
 // ALLOCATIONS (perf budget): the hot probes below fill module scratch boxes / ground results that the physics queries
@@ -302,8 +309,13 @@ export class Steering {
   private readonly feelTop: number;
   private readonly jumps: boolean;
 
+  private readonly tooDeep: Walker['tooDeep'];
+  /** this seek: he stands in water that is too deep for him */
+  private inDeep = false;
+
   constructor(side: 1 | -1 = 1, walker?: Walker) {
     this.side = side;
+    this.tooDeep = walker?.tooDeep;
     this.feelR = walker ? walker.radius * 0.98 : R * 0.85;
     // (the feeler starts a step's height over the ground: a given body's ends at the top of his head, so he walks under what he fits under)
     this.feelH = walker ? walker.height - MOVE.stepHeight - 0.02 : H - 0.05;
@@ -358,6 +370,7 @@ export class Steering {
       // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
       if (rise < -MOVE.stepHeight * 0.25 && !gSolid && pos.y - steepDescentBottom(phys, x, z, dir, pos.y + JUMP_CLEARANCE) > STEER.maxDrop) return probeResult(false, jump);
       if (hazardAtXYZ(phys, x, gy, z, STEER.hazardMargin, true)) return probeResult(false, jump);
+      if (this.tooDeep && !this.inDeep && this.tooDeep(phys, x, gy, z)) return probeResult(false, jump);
       const step = rise > MOVE.stepHeight;
       if (step && !gSolid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return probeResult(false, jump); // steep terrain = wall
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
@@ -434,6 +447,7 @@ export class Steering {
     const v = Math.min(speed, brake);
     const goalYaw = yawOf({ x: dx, y: 0, z: dz });
     const goalDir = forwardFromYaw(goalYaw);
+    if (this.tooDeep) this.inDeep = this.tooDeep(phys, body.pos.x, body.pos.y, body.pos.z);
     let dir: Vec3 | null = null;
     let jump = false;
     const direct = this.probe(phys, body.pos, goalDir, capDirect ? dist : Infinity);
