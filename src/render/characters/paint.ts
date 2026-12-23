@@ -509,10 +509,10 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
           if(k==21.) col=mix(vec3(.47,.26,.111),vec3(.99,.803,.56),v);
           #ifdef SORCERER
-            vec3 deep=vec3(.278,.164,.035), silk=vec3(.89,.657,.107), trim=vec3(1.,.875,.54);
+            vec3 deep=vec3(.042,.035,.059), silk=vec3(.242,.223,.27);
             float fold=clamp(.21+.74*v+.22*stain+.24*fibre,0.,1.);
             if(k==60.) col=mix(deep,silk,fold);
-            if(k==61.) col=mix(silk,trim,fold);
+            if(k==61.) col=mix(vec3(.24,.077,.38),vec3(.61,.306,.84),fold);
             if(k==62.) col=mix(deep*.48,silk,.63*fold);
             if(k==90.) {
               // Four-sided staff blade: worn gilt on the two outer ridges.
