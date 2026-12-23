@@ -167,13 +167,14 @@ for (const seed of SEEDS)
       }
       // (in front of it: the maze's side, up to the hillsides too steep to stand on; loose rocks and all)
       const front = (x: number, z: number) => (z < -84 ? x > (z < -170.2 ? 14 : z < -157.2 ? 38.3 : z < -104 ? 32.8 : 28.8) : x > 24.8);
+      // (`camp-watch-run` is no place to stand: every one lies under a cap of its own plan that sheds him, the row on the palisade)
       const low: string[] = [];
       let worst = Infinity;
       for (const { key, run: [a, b, c, d], top } of W.runs) {
         const away = (x: number, z: number) => { const dx = c - a, dz = d - b, t = Math.max(0, Math.min(1, ((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - a - dx * t, z - b - dz * t); };
         const over = (y: number, m: number, what: string) => { const left = top - y - W.over + (m > W.within ? W.farther : 0); worst = Math.min(worst, left); if (left < -0.05) low.push(`${key}: ${what} at y ${y.toFixed(1)}, ${m.toFixed(0)} m off, leaves ${(top - y).toFixed(1)} m`); };
         for (let x = 12; x < 76; x++) for (let z = -212; z < -60; z++) { const m = away(x, z); if (m > 1 && m <= W.reach && front(x, z) && slope(x, z) < 46 && h(x, z) < 14.5) over(h(x, z), m, `ground (${x}, ${z})`); }
-        for (const s of level.solids) if (!s.slideTop && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) {
+        for (const s of level.solids) if (!s.slideTop && s.tag !== 'camp-watch-run' && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) {
           const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], m = away(x, z) - Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
           if ((s.tag === 'camp-watch-roof' || s.tag === 'camp-watch-steps') && key in W.roofShort) continue; // (by name: the row on the tower's roof, and the steps up to it, all lower)
           if (m <= W.reach && front(x, z) && z < -60 && z > -212 && s.box.max.y < 22) over(s.box.max.y, m, `${s.tag} ${s.id} (${x.toFixed(0)}, ${z.toFixed(0)})`);
@@ -183,7 +184,7 @@ for (const seed of SEEDS)
       // from the maze's floor and the tower's roof)
       const spots: { x: number; y: number; z: number; high: boolean }[] = [];
       for (let x = 12; x < 76; x++) for (let z = -212; z < -60; z++) if (front(x, z) && slope(x, z) < 46) spots.push({ x, y: h(x, z), z, high: h(x, z) >= 14.5 });
-      for (const s of level.solids) if (!s.slideTop && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) { const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]; if (front(x, z) && x < 76 && z < -60 && z > -212) spots.push({ x, y: s.box.max.y, z, high: s.box.max.y >= 22 }); }
+      for (const s of level.solids) if (!s.slideTop && s.tag !== 'camp-watch-run' && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) { const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]; if (front(x, z) && x < 76 && z < -60 && z > -212) spots.push({ x, y: s.box.max.y, z, high: s.box.max.y >= 22 }); }
       const got = new Set(spots.filter((q) => !q.high)), queue = [...got], left = new Set(spots.filter((q) => q.high));
       for (let q = queue.pop(); q; q = queue.pop()) for (const t of left) if (t.y - q.y <= W.over && Math.hypot(t.x - q.x, t.z - q.z) <= 12) { left.delete(t); got.add(t); queue.push(t); }
       const reached = spots.filter((q) => q.high && got.has(q)), high = spots.filter((q) => q.high);
@@ -346,11 +347,18 @@ for (const seed of SEEDS)
       expect(wide, 'the opening lets him in').toBeGreaterThan(1.2);
       expect(text(gaps([[K.screen[0][0] + half, K.screen[0][1]], [K.screen[1][0] - half, K.screen[1][1]]])), 'the screen').toEqual([]);
       const path = fine(sakuraTrail(), 0.1);
-      for (const s of watch('palisade')) expect(Math.min(...path.map(([x, z]) => boxD(s.box, x, z))), `piece ${s.id} at ${text([middle(s.box)])}`).toBeGreaterThanOrEqual(1.9);
+      for (const s of [...watch('palisade'), ...watch('run')]) expect(Math.min(...path.map(([x, z]) => boxD(s.box, x, z))), `piece ${s.id} at ${text([middle(s.box)])}`).toBeGreaterThanOrEqual(1.9);
     });
 
     it('nobody rests on its palisade, carts or posts, and no trunk or plant crowds it', () => {
-      const shed = ['palisade', 'cart', 'post'].flatMap(watch), all = [...shed, ...watch('roof'), ...watch('floor'), ...watch('stair')];
+      const shed = ['palisade', 'cap', 'cart', 'post'].flatMap(watch), all = [...shed, ...watch('run'), ...watch('roof'), ...watch('floor'), ...watch('stair')];
+      // (the straight fence: a wall he can run along, wide enough for it, and on each piece a cap of the same plan that sheds him: nobody stands on this one either)
+      const runs = watch('run'), caps = watch('cap');
+      expect(runs.length).toBeGreaterThanOrEqual(8);
+      for (const r of runs) {
+        expect(!r.slideTop && r.climbable === false && Math.max(r.box.max.x - r.box.min.x, r.box.max.z - r.box.min.z) >= 1.2, `run ${r.id}`).toBe(true);
+        expect(caps.some(({ box: c }) => c.min.x === r.box.min.x && c.max.x === r.box.max.x && c.min.z === r.box.min.z && c.max.z === r.box.max.z && c.min.y === r.box.max.y), `run ${r.id} has its cap`).toBe(true);
+      }
       expect(watch('cart')).toHaveLength(2);
       for (const s of shed) expect(s.slideTop === true && s.climbable === false, `${s.tag} ${s.id}`).toBe(true);
       const close: string[] = [];

@@ -71,6 +71,12 @@ export const SAKURA_MAZE = {
     /** along the outside of the bend, `off` from the path's middle, from z `from` on the way down to z `to` on the way on, in short pieces
      *  that overlap (`step`: none leans in nearer than 1.9 m) */
     palisade: { off: 2.6, high: 3.4, thick: 0.3, from: -98, to: -93, step: 0.5 },
+    /** … but by the approach it runs straight, and there he can run along it (the user: "I cannot wall run the fence near the bandit camp, which is strange - and ruins and oppertunity for a cool
+     *  entrance with a strike downward"). No wall that sheds him can be run on, and neither can a piece under 1.2 m wide: so long pieces from the curve at z `z0` north along `x` to the corner at `z1`,
+     *  and from there west along `z1` to the opening at `x0`. Only their uppermost `cap` metres shed him: nobody stands on this fence either. He kicks off the first leg to the north-west, over the
+     *  second, and comes down at the fire. The second lies farther from the path and lower than the curve did, so it is as much higher as it must be: the archer (`eye` over her floor) sees nobody `tall` on
+     *  his way to the opening. `jamb`: from its west end a short piece like the curve's leads back to the opening's old edge, so the way in is no wider than it was. (Five places were tried, twelve kinds of player each: from this one all of them hit in 44 to 54 of 60, from x 63 and z -78.6 in 19 to 48: sakuraFence.test.ts) */
+    straight: { x: 62, z0: -85.4, z1: -76.9, x0: 55.9, piece: 1.8, cap: 0.4, eye: 1.6, tall: 1.6, jamb: [55.87, -79.05] as P2 },
     /** … its one opening: x, z, and no part of it nearer than this */
     opening: [54, -77, 1.7] as readonly [number, number, number],
     /** and a screen just inside it, so the opening shows nothing of the tower */
@@ -207,6 +213,13 @@ export const sakuraTrail = (): readonly P2[] => (walked ??= smoothWay(SAKURA_MAZ
 
 /** the palisade's line round the bend, whole (its opening is left out of the pieces, not of the line) */
 export const watchLine = (): P2[] => {
+  const { straight: q, palisade: { thick, step } } = SAKURA_MAZE.watch, m = thick / 2, line = watchCurve(), a = line.findIndex((p) => inStraight(p)), b = line.length - [...line].reverse().findIndex((p) => inStraight(p));
+  return [...line.slice(0, a), ...inSteps([[q.x + m, q.z0], [q.x + m, q.z1 + m], [q.jamb[0], q.z1 + m], q.jamb], step), ...line.slice(b)];
+};
+/** where the straight fence stands in the curve's place */
+const inStraight = ([x, z]: P2): boolean => x > SAKURA_MAZE.watch.straight.x0 - 0.3 && z > SAKURA_MAZE.watch.straight.z0;
+/** the line as it was before the straight fence, all of it `off` from the path: the wood is still planted round this one */
+const watchCurve = (): P2[] => {
   const trail = sakuraTrail(), { off, from, to, step } = SAKURA_MAZE.watch.palisade;
   const first = trail.findIndex(([, z]) => z >= from);
   let last = trail.length - 1;
@@ -228,10 +241,12 @@ const inSteps = (line: readonly P2[], step: number): P2[] => line.flatMap((p, i)
 /** metres from a box, in plan */
 const boxD = (b: Box3, x: number, z: number): number => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
 
+/** `plant`: 'before', it is never built, the wood is only planted round it; 'after', it is built, and does not count while the wood is planted */
+interface WatchPiece { box: Box3; tag: string; slide: boolean; plant?: 'before' | 'after' }
 /** the watchtower camp's solids on this ground, and the height of the tower's floor */
-function watchPieces(P: Parts): { floor: number; pieces: { box: Box3; tag: string; slide: boolean }[] } {
-  const K = SAKURA_MAZE.watch, pieces: { box: Box3; tag: string; slide: boolean }[] = [];
-  const put = (tag: string, slide: boolean, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => { pieces.push({ box: box3(x0, y0, z0, x1, y1, z1), tag, slide }); };
+function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
+  const K = SAKURA_MAZE.watch, pieces: WatchPiece[] = [];
+  const put = (tag: string, slide: boolean, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, plant?: WatchPiece['plant']) => { pieces.push({ box: box3(x0, y0, z0, x1, y1, z1), tag, slide, ...(plant ? { plant } : {}) }); };
   /** from under the ground to `high` over it */
   const stand = (tag: string, high: number, x0: number, z0: number, x1: number, z1: number) => { const g = P.range(x0, z0, x1, z1); put(tag, true, x0, g.min - K.foot, z0, x1, g.max + high, z1); };
 
@@ -251,7 +266,7 @@ function watchPieces(P: Parts): { floor: number; pieces: { box: Box3; tag: strin
   // (the second flight: landing, treads, and the place to turn, which is two boxes round the tower's corner at one height)
   if (SAKURA_STEPS_ON.on) {
     const q = K.steps, rise = K.roof.top / q.risers;
-    const solid = (up: number, x0: number, z0: number, x1: number, z1: number) => put('camp-watch-steps', false, x0, Math.min(P.range(x0, z0, x1, z1).min, floor) - K.foot, z0, x1, mm(floor + rise * up), z1);
+    const solid = (up: number, x0: number, z0: number, x1: number, z1: number) => put('camp-watch-steps', false, x0, Math.min(P.range(x0, z0, x1, z1).min, floor) - K.foot, z0, x1, mm(floor + rise * up), z1, 'after');
     solid(0, q.x0, t.z1, t.x0, q.z1);
     for (let i = 1; i < q.risers - 1; i++) solid(i, t.x0 + q.tread * (i - 1), t.z1, t.x0 + q.tread * i, q.z1);
     solid(q.risers - 1, t.x0 + q.tread * (q.risers - 2), t.z1, q.x1, q.z1);
@@ -263,10 +278,30 @@ function watchPieces(P: Parts): { floor: number; pieces: { box: Box3; tag: strin
   const fence = (line: readonly P2[], gap: boolean) => {
     for (let i = 1; i < line.length; i++) {
       const [a, b] = [line[i - 1], line[i]], x0 = Math.min(a[0], b[0]) - half, x1 = Math.max(a[0], b[0]) + half, z0 = Math.min(a[1], b[1]) - half, z1 = Math.max(a[1], b[1]) + half;
-      if (!gap || boxD(box3(x0, 0, z0, x1, 0, z1), ox, oz) >= clear) stand('camp-watch-palisade', K.palisade.high, x0, z0, x1, z1);
+      if (gap && boxD(box3(x0, 0, z0, x1, 0, z1), ox, oz) < clear) continue;
+      stand('camp-watch-palisade', K.palisade.high, x0, z0, x1, z1);
+      if (gap && inStraight([(x0 + x1) / 2, (z0 + z1) / 2])) pieces[pieces.length - 1].plant = 'before';
     }
   };
-  fence(watchLine(), true);
+  fence(watchCurve(), true);
+  fence(inSteps([[K.straight.jamb[0], K.straight.z1 + half], K.straight.jamb], K.palisade.step), false);
+  // (the straight one: each piece a wall he can run along, up to `cap` under its top, and over that one that sheds him)
+  const q = K.straight, way = inSteps(sakuraTrail().filter(([x, z]) => z > -99 && z < q.z1 && x > 53), 0.4), run = (x0: number, z0: number, x1: number, z1: number) => {
+    const g = P.range(x0, z0, x1, z1), [ex, ez] = SAKURA_MAZE.camps.hollow.men[2].at;
+    let top = g.max + K.palisade.high;
+    // (as high as her line to him runs over this piece: where the line from her to a place on the path crosses it in plan, at its end nearer to him)
+    for (const [px, pz] of way) {
+      const dx = px - ex, dz = pz - ez, tx = [(x0 - 0.3 - ex) / dx, (x1 + 0.3 - ex) / dx].sort((a, b) => a - b), tz = [(z0 - ez) / dz, (z1 - ez) / dz].sort((a, b) => a - b), from = Math.max(tx[0], tz[0], 0), to = Math.min(tx[1], tz[1], 1);
+      if (from < to) top = Math.max(top, Math.max(...[from, to].map((t) => floor + q.eye + (P.hf.height(px, pz) + q.tall - floor - q.eye) * t)));
+    }
+    top = mm(top);
+    put('camp-watch-run', false, x0, g.min - K.foot, z0, x1, top - q.cap, z1, 'after');
+    put('camp-watch-cap', true, x0, top - q.cap, z0, x1, top, z1, 'after');
+  };
+  for (const [from, to, along] of [[q.z0, q.z1 + 2 * half, true], [q.x0, q.x, false]] as const) {
+    const n = Math.round((to - from) / q.piece);
+    for (let i = 0; i < n; i++) { const a = mm(from + ((to - from) * i) / n), b = mm(from + ((to - from) * (i + 1)) / n); if (along) run(q.x, a, q.x + 2 * half, b); else run(a, q.z1, b, q.z1 + 2 * half); }
+  }
   const [a, b] = K.screen;
   fence(inSteps([[a[0] + half, a[1]], [b[0] - half, b[1]]], K.palisade.step), false);
   for (const [x, z] of K.carts) stand('camp-watch-cart', K.cart.high, x - K.cart.x / 2, z - K.cart.z / 2, x + K.cart.x / 2, z + K.cart.z / 2);
@@ -398,17 +433,19 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   }
 
   // --- the watchtower camp: up before the cherries, so the wood grows round it
-  for (const { box, tag, slide: off } of watch.pieces) {
+  for (const { box, tag, slide: off, plant } of watch.pieces) {
+    if (plant === 'before') { standing.push(box); continue; }
     const s = P.solid(box, 'wood', { tag, group: S.group });
     if (off) Object.assign(s, { climbable: false, slideTop: true });
+    else if (tag === 'camp-watch-run') s.climbable = false;
     // (the roof, and the place to turn beside it, one riser under it: a heavy blow or a rush carries a bandit over the rim, the Mechanics Lead b7914a6f)
     const W = S.watch, turn = watch.floor + (W.roof.top * (W.steps.risers - 1)) / W.steps.risers;
     if (tag === 'camp-watch-roof' || (tag === 'camp-watch-steps' && box.max.y > turn - 0.01)) s.throwOff = true;
-    if (tag !== 'camp-watch-steps') standing.push(s.box);
+    if (plant !== 'after') standing.push(s.box);
   }
-  // (the second flight does not count while the wood is planted: every tree draws from the same dice, so one tree refused beside it would move every tree after it, in the whole maze, and the
-  // user likes the wood as it is. What stands too near to it goes afterwards)
-  const flight = watch.pieces.filter((q) => q.tag === 'camp-watch-steps'), camp = watch.pieces.filter((q) => q.tag !== 'camp-watch-steps');
+  // (the second flight and the straight fence do not count while the wood is planted: every tree draws from the same dice, so one tree refused beside them would move every tree after it, in the whole maze, and the
+  // user likes the wood as it is. What stands too near to them goes afterwards)
+  const flight = watch.pieces.filter((q) => q.plant === 'after'), camp = watch.pieces.filter((q) => q.plant !== 'after');
   const offWatch = (x: number, z: number, m: number) => camp.every((q) => boxD(q.box, x, z) > m);
   const tower = towerMiddle();
   /** no trunk here: it would crowd the camp's solids, or its crown would hide the tower from the path */

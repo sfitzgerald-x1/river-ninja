@@ -141,7 +141,7 @@ describe.each(SEEDS)('the King’s wall at the meadow, seed %i', (seed) => {
       const ask = (to: typeof need, y: number, m: number, why: string) => { const n = y + W.over - (m > W.within ? W.farther : 0); if (m > 1 && m <= W.reach && n > to.y) (to.y = n), (to.why = `${key}: ${why} at y ${y.toFixed(2)}, ${m.toFixed(1)} m off`); };
       const steep = (x: number, z: number) => (Math.atan(Math.hypot(ph.terrainHeight(x + 1, z) - ph.terrainHeight(x - 1, z), ph.terrainHeight(x, z + 1) - ph.terrainHeight(x, z - 1)) / 2) * 180) / Math.PI;
       for (let x = 25; x < 76; x++) for (let z = -130; z < -60; z++) if (front(x, z) && steep(x, z) < 46 && ph.terrainHeight(x, z) < 14.5) ask(need, ph.terrainHeight(x, z), away(x, z), `ground (${x}, ${z})`);
-      for (const q of level.solids) if (!q.slideTop && q.tag !== 'trunk' && q.tag !== 'king-wall' && !q.tag?.startsWith('sakura-') && q.box.max.y < 22) {
+      for (const q of level.solids) if (!q.slideTop && q.tag !== 'camp-watch-run' && q.tag !== 'trunk' && q.tag !== 'king-wall' && !q.tag?.startsWith('sakura-') && q.box.max.y < 22) {
         const x = (q.box.min.x + q.box.max.x) / 2, z = (q.box.min.z + q.box.max.z) / 2, m = away(x, z) - Math.max(q.box.max.x - q.box.min.x, q.box.max.z - q.box.min.z) / 2;
         if (front(x, z) && z < -60 && z > -130) ask(q.tag === 'camp-watch-roof' ? roof : need, q.box.max.y, m, `${q.tag} ${q.id} (${x.toFixed(0)}, ${z.toFixed(0)})`);
       }

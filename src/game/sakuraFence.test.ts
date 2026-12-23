@@ -1,0 +1,79 @@
+// THE FENCE OF THE WATCHTOWER CAMP (the user, version 10: "I cannot wall run the fence near the bandit camp, which is strange - and ruins and oppertunity for a cool entrance with a strike downward"):
+// the real player comes up the path, runs along its straight leg, kicks off, flies over the camp's side and comes down on one of the two bandits at the fire with the drop attack. The captain's bar
+// (09383932): a player who aims at it hits one of the two in 15 of 20, and nobody is ever left standing on the fence. RUNS=20, SEEDS=1 for more.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Action, Level } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { scriptedInput } from '../core/input';
+import { Rng } from '../core/math';
+import { Sim } from '../core/sim';
+import { buildJourney } from '../world/ascent/journey';
+import { SAKURA_HIDDEN_ON } from '../world/journey/sakuraHidden';
+import { SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail } from '../world/journey/sakuraMaze';
+import { SAKURA_GROUND_ON } from '../world/sakuraGround';
+import { components } from './registry';
+
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+const RUNS = Number(env.RUNS ?? 20), SEEDS = (env.SEEDS ?? '1').split(',').map(Number), Q = S.watch.straight, CAMP = S.camps.hollow.ids, BANDITS = CAMP.slice(0, 2);
+
+const trail = sakuraTrail().filter(([x, z]) => z > -100 && z < -80 && x > 55);
+/** One entrance. He knows the way and aims at the nearer bandit; where he starts, how he meets the fence, how near the corner he kicks off and when he jumps and dives vary as a hand does */
+const entrance = (level: Level, seed: number) => {
+  const r = new Rng(seed * 7919 + 5), at = { x: r.range(60.2, 61.6), z: r.range(-93.5, -91.5) }, leave = r.range(1, 2.5), meet = r.range(1.2, 3), hop = r.range(0.8, 1.6), corner = r.range(1, 4), second = r.range(0.35, 0.55), dash = r.range(0.15, 0.3), off = (r.range(-4, 4) * Math.PI) / 180, near = r.range(2.4, 3.6);
+  const sim = new Sim(level), p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: { x: at.x, y: sim.physics.groundHeight(at.x, at.z).y + 0.01, z: at.z }, playerYaw: 0 } });
+  components.spawnSome(sim, level, level.spawns.enemies.filter((e) => CAMP.includes(e.id)));
+  const motor = (p as unknown as { motor: { mode: string } }).motor, body = p as unknown as { vel: { y: number } }, aim = sim.actors.find((a) => a.id === BANDITS[1])!, fence = level.solids.filter((s) => s.tag === 'camp-watch-cap' || s.tag === 'camp-watch-palisade');
+  const o = { ran: 0, over: false, dived: false, hit: new Set<number>(), stood: 0, high: 0, at: '' };
+  sim.events.on('hit', (e) => { if (e.attackerId === p.id && o.dived) o.hit.add(e.targetId); });
+  sim.events.on('dropImpact', () => { o.at = `(${p.pos.x.toFixed(1)}, ${p.pos.z.toFixed(1)})`; });
+  let runs = -1, kicked = -1, jumped = false, twice = -1, dashed = false;
+  for (let t = 0; t < 5; t += FIXED_DT) {
+    const press: Action[] = [], down: Action[] = ['forward', 'sprint'], far = Math.hypot(aim.pos.x - p.pos.x, aim.pos.z - p.pos.z);
+    let yaw = 0;
+    if (motor.mode === 'wallRun') { if (runs < 0) runs = t; o.ran += FIXED_DT; }
+    if (kicked < 0) {
+      // (along the path till just before the straight leg, then for a place on it, with a hop just before)
+      if (runs < 0) {
+        const on = trail.find(([, z]) => z > p.pos.z + 1.5)!;
+        yaw = p.pos.z < Q.z0 - leave ? Math.atan2(on[0] + (at.x - 60.9) * 0.5 - p.pos.x, on[1] - p.pos.z) : Math.atan2(Q.x - p.pos.x, Math.max(0.3, Q.z0 + meet - p.pos.z));
+      }
+      if (!jumped && runs < 0 && Q.x - p.pos.x < hop) { press.push('jump'); jumped = true; }
+      if (jumped) down.push('jump');
+      if (motor.mode === 'wallRun' && t - runs > 0.15 && p.pos.z > Q.z1 - corner) { press.push('jump'); kicked = t; }
+    } else {
+      yaw = Math.atan2(aim.pos.x - p.pos.x, aim.pos.z - p.pos.z) + off;
+      down.push('jump');
+      if (far < 1.2) down.splice(0, 2);
+      if (twice < 0 && t - kicked >= second) { press.push('jump'); twice = t; }
+      if (twice >= 0 && !dashed && t - twice >= dash && far > 5) { press.push('dodge'); dashed = true; }
+      if (o.over && !o.dived && far < near && body.vel.y < 0) press.push('attack');
+    }
+    sim.step(scriptedInput(down, press, [], yaw), FIXED_DT);
+    if ((p.view() as unknown as { anim: string }).anim === 'dropAttack') o.dived = true;
+    o.high = Math.max(o.high, p.pos.y - sim.physics.terrainHeight(p.pos.x, p.pos.z));
+    if (kicked >= 0 && p.pos.z > Q.z1 + 0.6 && p.pos.x < Q.x) o.over = true;
+    if (p.view().grounded && fence.some(({ box: b }) => Math.abs(b.max.y - p.pos.y) < 0.1 && p.pos.x > b.min.x - 0.35 && p.pos.x < b.max.x + 0.35 && p.pos.z > b.min.z - 0.35 && p.pos.z < b.max.z + 0.35)) o.stood++;
+    if (!p.alive() || (o.at && o.dived)) break;
+    if (o.over && p.view().grounded) break;
+  }
+  for (let t = 0; t < 0.2; t += FIXED_DT) sim.step(scriptedInput([], [], [], 0), FIXED_DT);
+  return o;
+};
+
+describe.each(SEEDS)('the fence of the watchtower camp, seed %i', (seed) => {
+  let level: Level;
+  beforeAll(() => {
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on, SAKURA_STEPS_ON.on];
+    SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = SAKURA_HIDDEN_ON.on = SAKURA_STEPS_ON.on = true;
+    try { level = buildJourney(seed); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on, SAKURA_STEPS_ON.on] = was; }
+  }, 600_000);
+  it('he runs along it, leaps over the camp’s side and comes down on a bandit at the fire', () => {
+    const r = Array.from({ length: RUNS }, (_, n) => entrance(level, n + 1)), n = (f: (q: (typeof r)[number]) => boolean) => r.filter(f).length;
+    const hit = n((q) => BANDITS.some((b) => q.hit.has(b)));
+    console.log(`FENCE seed ${seed}: of ${RUNS} he ran along it for 0.2 s in ${n((q) => q.ran >= 0.2)}, came over it in ${n((q) => q.over)}, dived in ${n((q) => q.dived)}, hit a bandit in ${hit}, both in ${n((q) => BANDITS.every((b) => q.hit.has(b)))}; stood on it in ${n((q) => q.stood > 0)}; up to ${Math.max(...r.map((q) => q.high)).toFixed(1)} m over the ground`);
+    r.forEach((q, i) => { if (!BANDITS.some((b) => q.hit.has(b))) console.log(`FENCE   run ${i + 1}: ran ${q.ran.toFixed(2)} s, ${q.over ? 'over' : 'not over'}, ${q.dived ? `dived at ${q.at}` : 'no dive'}, ${q.high.toFixed(1)} m high`); });
+    expect(n((q) => q.ran >= 0.2), 'he runs along it').toBeGreaterThanOrEqual(Math.ceil(0.9 * RUNS));
+    expect(hit, 'he hits one of the two').toBeGreaterThanOrEqual(Math.ceil(0.75 * RUNS));
+    expect(n((q) => q.stood > 0), 'he stands on the fence').toBe(0);
+  }, 600_000);
+});
