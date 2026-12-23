@@ -240,6 +240,8 @@ const PLACES = [
   { name: 'causeway 5', at: [5, -115.5], from: 'north', king: [[-2, -113.3], ...EAST_SIDE], bandit: [[-2, -113.3], ...EAST_SIDE], outs: [['outer side', [...back(EAST_SIDE), [4, -111], [15, -110]]], ['causeway', [...back(EAST_SIDE), [-2, -113], [-14, -110.5]]]] },
   { name: 'south trench -10', at: [-10, -165], from: 'west', king: [...TO_WEST, ...TO_SOUTH], bandit: TO_SOUTH, outs: [['west end', 'west']] },
   { name: 'south trench 0', at: [0, -165], from: 'west', king: [...TO_WEST, ...TO_SOUTH], bandit: TO_SOUTH, outs: [['east end', 'east']] },
+  // the resting place in the middle of the wider south arm (rest: x -12 to -8, z -172): dry, rock behind it and on both sides, no way on
+  { name: 'south rest', dry: true, at: [-10, -171.5], from: 'west', king: [...TO_WEST, ...TO_SOUTH, [-12, -166], [-10, -168]], bandit: [...TO_SOUTH, [-12, -166], [-10, -168]], outs: [['west end', [[-10, -168], [-14, -166], [-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]]]] },
 ];
 const WEST_END = [[-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]];
 /** the way out of the south trench by an end */
@@ -291,7 +293,7 @@ const wetSpot = (B, at, b) => freeSpot(B.ph, at, b, (q) => under(B.ph, q) > 0.2)
 function inPlan(B, who, place) {
   return once(B, `in ${who} ${place.name}`, () => {
     const ph = B.ph, b = BODY[who], notes = [];
-    const spot = wetSpot(B, place.at, PLAYER);
+    const spot = place.dry ? feet(B.ph, place.at[0], place.at[1], PLAYER) : wetSpot(B, place.at, PLAYER);
     if (!spot) throw new Error(`no free place in the water within 4 m of (${place.at})`);
     // the King: his court before the north breach. The bandit: the road before the causeway, the one stretch of road 6 m and more from the water; or the west bank
     const wants = who === 'King' ? [[-2, -124]] : place.from === 'north' ? [[-2, -110], [-2, -109]] : [[-39, -140], [-39, -134], [-38.5, -128], [-38, -119.5]];
@@ -765,7 +767,7 @@ describe('the moat round the Bandit King: into it, in it, out of it (proof)', ()
         for (const place of PLACES) {
           follow(B, who, place);
           await breathe();
-          for (const told of [true, false]) {
+          if (!place.dry) for (const told of [true, false]) {
             pushed(B, who, place, told);
             await breathe();
           }
