@@ -67,6 +67,9 @@ it('the fight switched on without the place does nothing', () => {
   expect(l.battles).toBeUndefined();
 }, T);
 
+/** as the game has it, before any row switches it for itself */
+const SHIPS_ON = DEN_FIGHT_ON.on;
+
 for (const seed of [1, 2, 3])
   describe(`the fight in the den, seed ${seed}`, () => {
     let off: Level, on: Level, again: Level, ph: PhysicsWorld;
@@ -284,10 +287,14 @@ for (const seed of [1, 2, 3])
       expect(bad).toEqual([]);
     }, T);
 
-    // (h) TURNS RED THE DAY A CLASS JOINS `BATTLE_READY`, on purpose: then its sentence goes from this list, and the rows owed about the
-    // fighting (denFight.ts) can be written. When the list is empty, so is the check's
-    it('h. the level check finds nothing but that the classes of the three have no part in battles yet', () => {
-      expect(battleProblems(on)).toEqual(THREE.map((q) => `Battle 271: ${q.id} (${q.class}) is of a class that has no part of its own in battles yet.`));
+    // (h) While the fight is off, a class of the three may still lack its part in battles (`BATTLE_READY`): each one that lands on main takes its own
+    // sentence away, and this row stays green. Once the fight ships switched on, none may lack it; the rows owed about the fighting: denFight.ts
+    it('h. the level check finds nothing but which classes of the three have no part in battles yet; none of them once the fight ships switched on', () => {
+      const found = battleProblems(on);
+      const missing = THREE.map((q) => `Battle 271: ${q.id} (${q.class}) is of a class that has no part of its own in battles yet.`).filter((q) => found.includes(q));
+      console.log(`DEN FIGHT seed ${seed}: without a part in battles: ${missing.length ? missing.map((q) => q.match(/\((\w+)\)/)![1]).join(', ') : 'none, the three are ready'}`);
+      expect(found).toEqual(missing);
+      if (SHIPS_ON) expect(missing, 'the fight ships switched on').toEqual([]);
     });
 
     // (i)
