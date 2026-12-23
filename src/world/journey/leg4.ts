@@ -18,7 +18,7 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
-import { GATE_TOPS_ON, journeyGateTops } from './gateTops';
+import { GATE_TOPS_ON, gateTopsFindAfterStretch, journeyGateTops } from './gateTops';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
@@ -654,6 +654,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered after the leg's other post-stretch jobs
   addPostStretch(P.out, palaceAfterStretch);
+  // (the hidden shuriken on the last of the gate tops)
+  if (GATE_TOPS_ON.on) addPostStretch(P.out, gateTopsFindAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);

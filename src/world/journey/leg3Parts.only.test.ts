@@ -8,6 +8,7 @@
 // by all but the id, in order (`renumbered`).
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
+import { findProblems } from '../../game/finds';
 import { buildJourney } from '../ascent/journey';
 import { TORII } from '../ascent/kit';
 import { inShort, levelDiff, same } from '../featureOnly.testkit';
@@ -178,18 +179,23 @@ function controls(on: Level, kept: Level, from: From, left: (l: Level) => string
 }
 
 /** A PART THAT IS BUILT LAST OF ALL, over the same level: `off` less what its clears take is `on` less its own */
-function onlyAdds(on: Level, off: Level, own: LateOwn, paths: readonly string[]) {
+function onlyAdds(on: Level, off: Level, own: LateOwn, paths: readonly string[], find?: number) {
   const mine = (id: string) => paths.includes(id);
   // (it has no zones of its own: every zone keeps its id)
   const from: From = { solids: own.solids[0], decor: own.decor[0], zones: Infinity };
   const taken = takes(own.structure.clear, off);
   const was = bare(off, { parts: [], paths: () => false, clears: own.structure.clear });
-  const kept = (l: Level) => bare(l, { parts: [own], paths: mine, clears: [] });
+  // (its own hidden find goes too; a level without any has no such list)
+  const kept = (l: Level) => {
+    const { finds, ...rest } = bare(l, { parts: [own], paths: mine, clears: [] });
+    const theirs = finds?.filter((f) => f.id !== find);
+    return theirs?.length ? { ...rest, finds: theirs } : rest;
+  };
   const left = (l: Level) => [...twice(l), ...differs(was, kept(l), from)];
   return { from, taken, kept, left, paths: pathIds(on, mine) };
 }
 const FORK_KINDS = ['torii-post', 'stepping-stone', 'bridge', 'fork-rail', 'torii/tunnel', 'stoneLantern', 'maple/shrub'];
-const TOPS_KINDS = ['torii-post', GATE_TOPS.piece.tag, 'crate', 'torii/tunnel'];
+const TOPS_KINDS = ['torii-post', GATE_TOPS.piece.tag, 'crate', 'torii/tunnel', `routeMarker/${GATE_TOPS.find.marker}`];
 const count = (l: Lists, own: LateOwn, name: string) => names(pieces(l, own)).filter((q) => q === name).length;
 
 it('ids: a moved id alone is no difference; a later record missing, there twice, moved, altered or out of order is', () => {
@@ -248,13 +254,18 @@ for (const seed of [1, 2, 3])
     it('THE RUN ON THE GATE TOPS: its own pieces, no path; it takes what its clears take, and nothing else differs', T, () => {
       const [off, on] = [level('fork'), level('tops')];
       const own = OWN.tops(on);
-      const c = onlyAdds(on, off, own, []);
+      const c = onlyAdds(on, off, own, [], GATE_TOPS.find.id);
       console.log(`ONLY tops seed ${seed}: added ${tally(names(pieces(on, own)))}, no paths; taken away ${tally(names(c.taken))}; else ${c.left(on).join(' | ') || 'no difference'}`);
       expect(c.left(on)).toEqual([]);
       expect(lateFaults(on, own), 'its own pieces stand as built').toEqual([]);
       expect(strangers(on, own, TOPS_KINDS)).toEqual([]);
       const fresh = GATE_TOPS.road.at.length;
       expect(['torii/tunnel', 'torii-post', 'crate'].map((k) => count(on, own, k))).toEqual([fresh, 2 * fresh, GATE_TOPS.crates.length]);
+      // (one hidden find, exactly where its marker stands, on the beam)
+      const marks = pieces(on, own).decor.filter((d) => d.tag === GATE_TOPS.find.marker);
+      expect(marks.length).toBe(1);
+      expect(on.finds?.filter((f) => !off.finds?.some((q) => q.id === f.id))).toEqual([{ id: GATE_TOPS.find.id, kind: 'shuriken', pos: marks[0].pos }]);
+      expect(findProblems(on)).toEqual([]);
       expect(own.structure.zones).toEqual([]);
       // (it takes no gate)
       expect(c.taken.decor.filter((d) => d.kind === 'torii')).toEqual([]);

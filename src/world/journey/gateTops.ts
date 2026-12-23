@@ -6,6 +6,7 @@
 // beams are solid, across their whole width and no deeper than they are drawn (everywhere else a gate's beams are only drawn).
 // Running, he needs one jump: a gate is left out near the start. A miss drops him on the road, unhurt.
 import { box3 } from '../../core/math';
+import type { PostStretchJob } from '../ascent/journey';
 import { TORII } from '../ascent/kit';
 import { Parts } from './kit';
 import type { JourneyCtx, LegStructures } from './types';
@@ -24,6 +25,9 @@ export const GATE_TOPS = {
   piece: { r: 0.345, every: 0.4, v: 3.4, thick: 0.2, tag: 'torii-top' },
   /** the way up, at the last gate by the waystation, on the side away from the well: [off the road's line, along it, size, on the one before] */
   crates: [[3.2, 0.5, 1.25, false], [3.15, 0.45, 1, true], [3.9, 1.35, 1.1, false]] as [number, number, number, boolean][],
+  /** THE HIDDEN SHURIKEN, in the middle of the last beam. Its id is fixed for good (a save keeps it); the marker is what World Art lays its
+   *  cloth by, and stays when he has taken it */
+  find: { id: 703, marker: 'find-beam' },
 } as const;
 
 /** every gate of the run, from the waystation down to the red bridge: x, z, heading */
@@ -60,6 +64,8 @@ export function journeyGateTops(ctx: JourneyCtx): LegStructures {
       P.solid(box3(bx - B.r, top - B.thick, bz - B.r, bx + B.r, top, bz + B.r), 'wood', { tag: B.tag, shape: 'cylinder' });
     }
   });
+  const end = row[row.length - 1];
+  P.decor('routeMarker', end.x, end.z, { y: th(end.x, end.z) + G.beam.top, yaw: end.yaw, tag: G.find.marker });
   // the crates
   const g = row[0];
   let under = 0;
@@ -73,3 +79,11 @@ export function journeyGateTops(ctx: JourneyCtx): LegStructures {
   }
   return P.out;
 }
+
+/** THE HIDDEN SHURIKEN lies exactly where its marker ends up: the marker goes through the stretch with the beam, a find has no way through it */
+export const gateTopsFindAfterStretch: PostStretchJob = (level) => {
+  const { id, marker } = GATE_TOPS.find;
+  const at = level.decor.find((d) => d.kind === 'routeMarker' && d.tag === marker);
+  if (!at) throw new Error('the run on the gate tops: the marker of its find is not there');
+  level.finds = [...(level.finds ?? []), { id, kind: 'shuriken', pos: { ...at.pos } }];
+};
