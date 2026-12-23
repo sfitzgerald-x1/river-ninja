@@ -7,6 +7,7 @@ import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, st
 import { markRim } from './architecture';
 import { crestRock } from './crestRock';
 import { shrineStage, stele } from './sunken';
+import { logPile } from './logPile';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
 import { portalPosts } from './portal';
@@ -569,6 +570,22 @@ export class Forms extends TollKit {
     const foot=s.material==='stone' ? 0 : lift; // stone foot fitted in rockJoints
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
     this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
+    if (s.tag === 'log-pile') {
+      const length = Math.max(w, d), depth = Math.min(w, d);
+      this.yaw = w < d ? Math.PI / 2 : 0;
+      const logs = logPile(length, h, depth, r);
+      this.add(logs, ink, 0, 0, 0, 1, 1, 1);
+      logs.dispose();
+      this.box(ink, 0, (h - .15) / 2, 0, length - .09, h - .15, depth * .54);
+      for (const side of [-1, 1]) for (const end of [-1, 1]) {
+        const x = end * length * .327, z = side * (depth / 2 - .064), high = h - r.range(.35, .59);
+        this.box(timber, x, high / 2, z, .155, high, .128);
+        this.box('#bd9768', x, high, z, .151, .018, .126);
+        for (const drop of [.14, .19, .24]) this.box('#96734a', x, high - drop, z - side * .011, .18, .038, .15);
+      }
+      this.yaw = 0;
+      return;
+    }
     if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d, s.material === 'roof');
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
