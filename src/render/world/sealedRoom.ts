@@ -11,9 +11,9 @@ import type { Village } from './village';
 export interface Room { fort:Fort; box:T.Box3; court:Box3; floor:number; ceiling:number }
 type Hall=Room & { gate:SwingGate; outside:T.Object3D[] };
 
-// A lens nearer to a wall than its near plane's corner (0.16 m, more on a
-// very wide screen) looks through it, into the valley.
-const CLEAR=.3;
+// A lens nearer to a wall than its near plane's corner looks through it, into
+// the valley: 0.16 m at 16:9, 0.33 m across three such screens in a row.
+const CLEAR=.4;
 
 const covers=(over:Box3,under:Box3)=>over.min.x<=under.min.x && over.max.x>=under.max.x &&
   over.min.z<=under.min.z && over.max.z>=under.max.z;
@@ -131,7 +131,7 @@ export class SealedRooms {
     }
   }
 
-  /** After the gates' own update, before anything of this frame is drawn. */
+  /** After the gates' and Sight's own update, before anything of this frame is drawn. */
   update(camera:T.Camera) {
     let now:Hall|undefined;
     if(!camera.userData.overview) for(let i=0;i<this.rooms.length;i++) if(this.closed(this.rooms[i],camera.position)) {

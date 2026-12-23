@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Fort, Level, Solid } from '../../core/contract';
+import type { CharacterView, Fort, Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
@@ -138,7 +138,7 @@ describe('the switch',()=>{
     ['in a side wall',9.5,2,10],['in the gate',0,2,.5],['over the underside of the roof',0,8.1,10],
     ['under the paving',0,-.1,10],['outside',0,2,-20],
     // Its near plane reaches through whatever is this close.
-    ['25 cm from a wall',8.75,2,10],['25 cm from the gate',0,2,1.25],['25 cm under the roof',0,7.75,10],['25 cm over the paving',0,.25,10],
+    ['35 cm from a wall',8.65,2,10],['35 cm from the gate',0,2,1.35],['35 cm under the roof',0,7.65,10],['35 cm over the paving',0,.35,10],
   ] as const)('draws everything with the camera %s',(_,x,y,z)=>{
     shut();
     expect(lacks(far)).toBe(true);
@@ -148,9 +148,9 @@ describe('the switch',()=>{
     expect(lacks(far)).toBe(true);
   });
 
-  it('is active again 35 cm from the walls, the roof and the paving',()=>{
+  it('is active again 45 cm from the walls, the roof and the paving',()=>{
     shut();
-    for(const [x,y,z] of [[8.65,2,10],[-8.65,2,10],[0,2,1.35],[0,2,18.65],[0,7.65,10],[0,.35,10]]) {
+    for(const [x,y,z] of [[8.55,2,10],[-8.55,2,10],[0,2,1.45],[0,2,18.55],[0,7.55,10],[0,.45,10]]) {
       camera.position.set(x,y,z);rooms.update(camera);
       expect(lacks(far),`${x}, ${y}, ${z}`).toBe(true);
     }
@@ -250,6 +250,26 @@ describe('in the world renderer',()=>{
     expect(old.filter(lacks)).toEqual([]);
     world.dispose();
     expect(fresh.filter(lacks)).toEqual([]);
+  });
+
+  it('has the valley back on the very frame in which Sight opens the shut gate',async()=>{
+    const level=small(), scene=new T.Scene(), camera=new T.PerspectiveCamera();
+    world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+    await world.ready;
+    camera.position.set(1.5,2,5);
+    const player={id:1,kind:'player',pos:{x:1.5,y:0,z:9},vel:{x:0,y:0,z:0},yaw:0,height:1.7,hp:5,awareness:'alert'} as unknown as CharacterView;
+    let time=0;
+    const frame=()=>{world.update(camera,time+=1/60,1/60,[player]);return missing(scene);};
+    world.setGateClosed(1,true);
+    for(let i=0;i<30;i++) frame();
+    expect(frame().length).toBeGreaterThan(0);
+    // He is beyond the leaf now, the lens still inside: it fades from this frame on.
+    player.pos.z=-3;
+    const now=frame();
+    let ghosts=0;
+    scene.traverse(o=>{if(o instanceof T.Mesh && o.layers.isEnabled(GHOST_LAYER)) ghosts++;});
+    expect(ghosts).toBeGreaterThan(0);
+    expect(now).toEqual([]);
   });
 
   it('leaves the forest out of the real hall, and nothing that can stand in it',async()=>{

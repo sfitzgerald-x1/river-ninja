@@ -643,7 +643,6 @@ export class InkWorldRenderer implements WorldRenderer {
     this.rites?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
-    this.sealed?.update(camera);
     this.sky?.position.copy(camera.position);
     if (this.clouds) this.clouds.material.uniforms.aboveActors.value = clearElevation(camera.position, actors);
     this.updateFog?.(camera.position.y, camera.userData.overview);
@@ -663,6 +662,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
+    // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
+    this.sealed?.update(camera);
     if(camera.userData.overview) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
