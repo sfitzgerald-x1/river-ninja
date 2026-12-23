@@ -7,20 +7,39 @@ export const contractPath = 'src/core/contract.ts';
 export const contractRuntimeChanged = (before, after) =>
   stripTypeScriptTypes(before, { mode: 'transform' }) !== stripTypeScriptTypes(after, { mode: 'transform' });
 
+const playerDirectory = 'src/mechanics/player/';
+const playerSources = (names) => names.map((name) => `${playerDirectory}${name}.ts`);
+
 export const movement = new Set([
   // Sim advances actors and gate time; Loop picks live fixed-step cadence; EventBus delivers gate/boss state changes.
   ...['contract', 'events', 'gates', 'loop', 'math', 'physics', 'sim', 'terrain'].map((name) => `src/core/${name}.ts`),
-  ...['kinematics', 'player', 'separation', 'tuning'].map((name) => `src/mechanics/shared/${name}.ts`),
+  ...['growth', 'kinematics', 'player', 'separation', 'tuning'].map((name) => `src/mechanics/shared/${name}.ts`),
   ...['abilities', 'playerCombat'].map((name) => `src/mechanics/combat/${name}.ts`),
-  ...['enclosure', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit'].map((name) => `src/mechanics/player/${name}.ts`),
+  ...playerSources(['enclosure', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit']),
   'src/poc/world/fixtures/a3SealJumps.json',
 ]);
+
+// Reach models have their own proofs; helpers/fixtures and the barrel are not motor implementations.
+const playerModelOrTestKit = new Set(playerSources([
+  'airReach', 'airReachTable', 'ceilingReach', 'crossing', 'dir8', 'dir8b', 'flowline', 'reach', 'reachTable',
+  'slotReach', 'wallReach', 'wallReachTable', 'waterRuns', 'testkit', 'stairFootFixture.data', 'index',
+]));
+
+export function validatePlayerMovementCoverage(paths) {
+  for (const path of paths) {
+    if (path.startsWith(playerDirectory) && path.endsWith('.ts') && !/\.(?:test|spec)\.ts$/.test(path)
+      && !path.startsWith(`${playerDirectory}fixtures/`) && !movement.has(path) && !playerModelOrTestKit.has(path)) {
+      throw new Error(`${path}: classify as a movement trigger or a named model/test-kit exception`);
+    }
+  }
+}
 const sentinelInfrastructure = new Set([
   '.github/workflows/ci.yml', 'scripts/mechanic-proofs.mjs', 'scripts/test-suites.mjs', 'scripts/proof-cases.json',
 ]);
 export const worldGeometry = (path) => path.startsWith('src/world/') && path.endsWith('.ts') && !/\.(?:test|spec)\.ts$/.test(path);
 
 export function selectSentinels(changed, cases) {
+  validatePlayerMovementCoverage(changed);
   const updatesRunner = changed.some((file) => sentinelInfrastructure.has(file));
   return [
     ...(updatesRunner || changed.some((file) => movement.has(file) || Object.hasOwn(cases.movement, file)) ? ['movement'] : []),

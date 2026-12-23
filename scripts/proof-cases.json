@@ -608,6 +608,11 @@
   ],
   "sentinels": {
     "movement": {
+      "src/mechanics/player/denseGrowth.test.ts": {
+        "required": [
+          "dense growth slows him > a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more"
+        ]
+      },
       "src/mechanics/player/doorline.battery.test.ts": {
         "required": [
           "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress lip — stand [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",

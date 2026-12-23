@@ -81,7 +81,7 @@ slow roster and the long form on four shards, with **270 minutes** per combined 
   it runs after the regular tests in shard eight. If the `pr` ones don't fit on eight, the plan step fails, names each test
   left over with its seconds (`NOT PLANNED`), and the PR's check is red.
 - **`nightly` candidates never enter the required PR jobs.** The closing check lists each matching optional test by name as not run. Use *Tests on demand* to run any of them before merging.
-- **Two short sentinel sets run on the PR without waiting for `ready`.** Exact movement and collision files trigger seed-one live containment and reach checks. Any non-test TypeScript file under `src/world/` triggers just the seed-one assembled all-seals and boss-exit cases by directory. A newly added geometry file is covered without a roster edit. Neither short set replaces the full proof when its own mechanic changes.
+- **Two short sentinel sets run on the PR without waiting for `ready`.** Exact movement and collision files trigger seed-one live containment and reach checks. Any non-test TypeScript file under `src/world/` triggers just the seed-one assembled all-seals and boss-exit cases by directory. A newly added geometry file is covered without a roster edit. Neither short set replaces the full proof when its own mechanic changes. A new non-test TypeScript file under `src/mechanics/player/`, outside `fixtures/`, must be named in the movement set or explicitly classified as a model/test helper in `scripts/mechanic-proofs.mjs`.
 
 `scripts/proof-cases.json` names the deciding cases of the required save, boss door, and gate proofs. In these full-file
 runs, a missing listed case or any skip fails the check unless the skip is explicitly optional with a reason in the same
