@@ -1,6 +1,6 @@
 // THE SAKURA MAZE'S ROWS THE MECHANICS LEAD ASKED FOR: no fight follows him into the next one, the platform camp can be passed, and the
 // keepers' ground holds (no perch over them, headroom, room for the lieutenant's men behind him). One line a row, `ROWS …`.
-// MEASURE=1 (RUNS=20) (BOXES=1) npx vitest run <this file>
+// MEASURE=1 (RUNS=20) npx vitest run <this file>
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -111,9 +111,8 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the Mechanics Lead's rows"
   const count = (r: Past[], is: (q: Past) => boolean) => `${r.filter(is).length}/${r.length}`;
   const went = (r: Past[]) => `arrived ${count(r, (q) => q.there)}, died ${count(r, (q) => q.died)}`;
 
-  // THE ENEMIES READ `guardBox` ONLY ONCE THEIR CODERS' CHANGES ARE IN (bandits do not yet): until then they follow him and this row fails.
-  // BOXES=1 asks it.
-  it.runIf(env.BOXES === '1')("1: the ford's three do not follow him to the heavy", () => {
+  // (no ground of their own holds them: where they rise and what they can see of him must do it)
+  it("1: the ford's three do not follow him to the heavy", () => {
     // (the maze's own trail begins on the ford's far bank, past the three: he comes down the bamboo road, as he does in the game)
     const line: P2[] = [...level.paths!.find((q) => q.id === 'grove')!.points.filter((q) => q.z > -245 && q.z < trail[0][1] - 1).map((q) => [q.x, q.z] as const), ...trail];
     const heavy = post(S.heavy.id), to = shortOf(line, heavy, 12, line.length - trail.length), text: string[] = [], bad: string[] = [];

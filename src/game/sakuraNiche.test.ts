@@ -1,6 +1,6 @@
 // THE NICHE IN THE CAVE BEHIND THE WATCHTOWER, where the find lies: no slot on the way round its corner; nothing in it to stand on; the corner
 // and the foot of the rock hold nobody, whatever he does there; and chased in by the camp's two bandits he takes the find and gets out again.
-// The cave's own walk, stones and shelf: sakuraCave.test.ts. JOURNEY_LONG=1: all eight headings at the corner. BOXES=1: the chase.
+// The cave's own walk, stones and shelf: sakuraCave.test.ts. JOURNEY_LONG=1: all eight headings at the corner.
 import { describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level } from '../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../core/contract';
@@ -18,7 +18,6 @@ import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { PICKUP_HEIGHT, PICKUP_RADIUS } from './pickups';
 import { components } from './registry';
 
-const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 type P2 = readonly [number, number];
 type Held = Actor & { health: { hp: number; max: number } };
 type Foe = Actor & { notice(c: unknown, at: Vec3, why: string): void };
@@ -270,11 +269,9 @@ describe('the niche in the cave behind the watchtower', () => {
       expect(r.bad).toEqual([]);
     }, 600_000);
 
-    // WAITS FOR THE BANDITS' CODER: they do not read `EnemySpawn.guardBox` yet, so today they follow him in and this row fails. BOXES=1 runs it;
-    // once their change is on main, take the `runIf` away.
-    it.runIf(env.BOXES === '1')('chased in by both bandits: neither comes into the last 5 m of the trail, and he gets out in all 20 runs', () => {
+    // (bandits have no ground of their own: they may follow him to the find, and the line above says how often. What is asked is that it is no trap)
+    it('chased in by both bandits: he gets out in all 20 runs', () => {
       const r = rows('chased in', true);
-      expect(r.entered).toEqual([]);
       expect(r.bad).toEqual([]);
       expect(r.atFind, 'her arrows at the find').toBe(0);
     }, 900_000);

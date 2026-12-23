@@ -183,7 +183,7 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
     if (starts) men.forEach((m, n) => Object.assign(m.pos, { ...starts[n], y: starts[n].y + 0.01 }));
     for (const m of men) m.notice(sim.context(emptyInput(), FIXED_DT), { ...p.pos }, 'group');
   };
-  /** his input with the crosshair on `q` (as sakuraEdge.measure.test.ts aims) */
+  /** his input with the crosshair on `q` */
   const aim = (p: Player, q: Vec3, pressed: Action[] = []): InputState => {
     const f = chestOf(p), d = { x: q.x - f.x, y: q.y - f.y, z: q.z - f.z }, l = Math.hypot(d.x, d.y, d.z) || 1, u = { x: d.x / l, y: d.y / l, z: d.z / l };
     const i = scriptedInput([], pressed, [], yawOf(u));

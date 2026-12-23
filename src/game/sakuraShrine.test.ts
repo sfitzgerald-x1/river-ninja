@@ -242,7 +242,7 @@ describe('4. its quiet', () => {
   /** m round the shrine within which she may begin no draw at him */
   const SAFE = 5;
   const cls = (e: EnemySpawn) => e.boss ?? e.class ?? (e.kind === 'shogun' ? 'shogun' : 'blade');
-  const MAZE = new Set([...Object.values(S.camps).flatMap((q) => q.ids), S.heavy.id, ...S.grounds.flatMap((q) => q.ids)]);
+  const MAZE = new Set([...Object.values(S.camps).flatMap((q) => q.ids), S.heavy.id, /* the ford's three */ 109, 110, 111]);
   type Awake = Actor & { notice(c: unknown, at: Vec3, why: string): void };
   const actorOf = (sim: Sim, id: number) => sim.actors.find((a) => a.id === id) as Awake;
   const ground = (ph: PhysicsWorld, x: number, z: number, y: number): Vec3 => ({ x, y: ph.groundHeight(x, z, y + 2.5).y, z });

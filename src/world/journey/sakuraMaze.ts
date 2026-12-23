@@ -109,10 +109,9 @@ export const SAKURA_MAZE = {
   /** THE GATE'S THREE KEEPERS (the user: "the 3 required fights are the blue knight, the bandit lieutenant, and the berserker"): the first of each
    *  camp marked `keeper`, and the toll-road's heavy, who has stood in his yard since before the maze (layout.ts) */
   heavy: { group: 18, id: 112 },
-  /** OWN GROUND (`EnemySpawn.guardBox`; the Mechanics Lead: a fight he may pass must not follow him into the next one), x0, z0, x1, z1: the ford's three;
-   *  the berserker, who would else keep only to the gate's box, the whole maze; and the watchtower's two bandits, short of the ground behind it.
-   *  (berserkers and bandits read the field once their coders' changes are in: until then it does nothing) */
-  grounds: [{ ids: [109, 110, 111], box: [48, -236, 76, -198] }, { ids: [2506], box: [34.5, -153, 51.5, -136.5] }, { ids: [2507, 2508], box: [45, -80, 64, -62.5] }] as { ids: number[]; box: readonly [number, number, number, number] }[],
+  /** OWN GROUND (`EnemySpawn.guardBox`), x0, z0, x1, z1: the berserker, who would else keep only to the gate's box, the whole maze. The bandits have none
+   *  (the Mechanics Lead, 2026-12-23: a player who steps back and forth over its edge beat them 20 times of 20): their fights are kept apart by where they stand */
+  grounds: [{ ids: [2506], box: [34.5, -153, 51.5, -136.5] }] as { ids: number[]; box: readonly [number, number, number, number] }[],
   /** the trunks that bait the berserker's rush (with his coder: the rush ends where the growth begins, so the one at (49, -152) has a small clearing
    *  of its own in front of it, `growth.clear`) */
   bait: [[44, -138], [49, -152], [40.6, -151], [39.4, -138.6]] as P2[],
