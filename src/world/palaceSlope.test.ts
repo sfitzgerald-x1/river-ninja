@@ -346,6 +346,7 @@ describe("the hillside outside the palace's west walls", () => {
           }
         }
       console.log(`SLOPE seed ${seed}: ${cells} vertices, down by ${(-deepest).toFixed(1)} m at most; too high before ${before} (every 0.5 m), after ${after} (every 12 cm); floor back to x ${Math.min(...rec.floor.map((q) => q[1]))} … ${Math.max(...rec.floor.map((q) => q[1]))}; ${rec.seated} plants set down, ${rec.removed.decor} gone, rocks and trees gone ${rec.removed.solids.length}; walls ${least.toFixed(2)} m in the ground at least; ${falls} falls (${moved} moved by the game, not counted), ${landed} came down on the hillside, highest on his feet ${highest.toFixed(1)}`);
+      if (!falls) note('the real player was let fall nowhere: the row has tested nothing');
       if (landed < falls / 2) note(`only ${landed} of ${falls} falls came down on the hillside: the row has tested nothing`);
       console.log(`SLOPE WALLS seed ${seed}: ${grown.join('; ') || 'none changed'}`);
       expect(bad).toEqual([]);
