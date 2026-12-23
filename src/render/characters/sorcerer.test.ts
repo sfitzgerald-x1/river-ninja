@@ -343,15 +343,16 @@ describe('Sorcerer', () => {
         v.vel.x = i < 60 ? (pattern === 'fan' ? 3 : -3) : 0;
         v.animTime += FIXED_DT;
         renderer.sync([v], FIXED_DT, (time += FIXED_DT));
-        if (i % 3 === 0) sample();
+        sample();
       }
     }
-    expect(glide.trail).toBeGreaterThan(1.1);
-    expect(rest.trail).toBeLessThan(0.65);
-    expect(rest.drop).toBeGreaterThan(glide.drop + 0.08);
-    expect(tip).toBeGreaterThan(0.45);
-    expect(thigh).toBeGreaterThan(0.125);
-    expect(shin).toBeGreaterThan(0.083);
+    const measurements = JSON.stringify({ rest, glide, tip, thigh, shin });
+    expect(glide.trail, measurements).toBeGreaterThan(1.1);
+    expect(rest.trail, measurements).toBeLessThan(0.65);
+    expect(rest.drop, measurements).toBeGreaterThan(glide.drop + 0.08);
+    expect(tip, measurements).toBeGreaterThan(0.45);
+    expect(thigh, measurements).toBeGreaterThan(0.125);
+    expect(shin, measurements).toBeGreaterThan(0.083);
   });
   it('keeps all seam links inextensible and clear of the legs and spell hand through flight and death', () => {
     const v = mage();
@@ -551,17 +552,30 @@ describe('Sorcerer', () => {
     expect(palms.size).toBe(0);
     expect(tips.size).toBe(0);
   });
-  it('shares one socket mesh for the two passes without a skinned body or separate props', () => {
-    const v = mage();
-    renderer.sync([v, { ...v, id: 82 }], FIXED_DT, (time += FIXED_DT));
-    const a = actors.get(81)!.root.children as T.Mesh[],
-      b = actors.get(82)!.root.children as T.Mesh[];
-    expect(a).toHaveLength(2);
-    expect(a[0].geometry).toBe(a[1].geometry);
-    expect(b[0].geometry).toBe(a[0].geometry);
-    expect(a.some((x) => x instanceof T.SkinnedMesh)).toBe(false);
-    const red = model('ninja', 'blade');
-    expect(a[0].geometry.index!.count).toBeLessThan(red.index!.count + 8328 * 3);
-    red.dispose();
+  it('keeps the collar, coat and staff in the same two passes at 25 and 40 m', () => {
+    const player: CharacterView = { ...mage(), id: 1, kind: 'player', ninjaClass: undefined };
+    const casters = [25, 40, -25, -40].map((z, i) => ({ ...mage(), id: 81 + i, pos: { x: 0, y: 0, z } }));
+    renderer.sync([player, ...casters], FIXED_DT, (time += FIXED_DT));
+    const shared = (actors.get(81)!.root.children[0] as T.Mesh).geometry;
+    for (const caster of casters) {
+      const { root } = actors.get(caster.id)!;
+      expect(root.visible).toBe(true);
+      expect(root.children).toHaveLength(2);
+      for (const mesh of root.children as T.Mesh[]) {
+        expect(mesh.visible).toBe(true);
+        expect(mesh).not.toBeInstanceOf(T.SkinnedMesh);
+        expect(mesh.geometry).toBe(shared);
+      }
+      expect(scene.userData.sorcererTips.has(caster.id)).toBe(true);
+    }
+    const { swatch } = shared.attributes;
+    const violet = new Set<number>();
+    for (let i = 0; i < swatch.count; ++i) {
+      if (swatch.getY(i) === 61) violet.add(swatch.getX(i));
+    }
+    expect(violet.has(joints.indexOf('chest'))).toBe(true);
+    expect(violet.has(joints.indexOf('topString'))).toBe(true);
+    // The previous ochre figure used 7,420 triangles per pass at this range.
+    expect(shared.index!.count / 3).toBeLessThanOrEqual(7420);
   });
 });

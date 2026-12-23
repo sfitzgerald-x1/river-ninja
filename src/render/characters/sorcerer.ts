@@ -30,13 +30,24 @@ class Coat extends Robe {
       const reach = smoothstep(0.42, 0.91, (back[0].z - back[j].z) / t);
       for (let i = 0; i < 12; i++) {
         const { x, z, points, length } = this.seams[i];
-        const train = reach * (1 - Math.max(0, z)) * t;
+        // Only the back and side gores feed the train. Pulling the leading
+        // corners aft would sweep their lining straight across the knees.
+        const train = reach * (1 - smoothstep(0, 0.5, z)) * t;
         const scale = (0.762 + wind * (length - 0.762)) / length;
+        // Open over the thighs before the lower folds catch the wind.
+        // Leave the sash fixed and lift even the shorter side panels.
+        const clearance = 0.095 * (1 - t);
+        const flare = drop * 0.305 - clearance;
         const p = points[j];
+        const dx = (p.x - points[0].x) * scale - x * flare;
+        const dz = (p.z - points[0].z) * scale - z * flare - train * 0.48;
+        // Hold the upper lining ahead of the bent leg while banking.
+        // Taper the constraint to zero so the tips can still swing.
+        const side = Math.sign(x);
         this.offsets[i * points.length + j].set(
-          (p.x - points[0].x) * scale - x * drop * 0.305,
-          p.y * scale + drop,
-          (p.z - points[0].z) * scale - z * drop * 0.305 - train * 0.48,
+          z > -0.1 ? side * Math.max(side * dx, clearance) : dx,
+          p.y * scale + drop + reach * t * 0.055,
+          z > 0.4 ? Math.max(dz, clearance) : dz,
         );
       }
     }
