@@ -173,7 +173,9 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // (leg 3's FORK in the thousand gates, gatesFork.ts, on top of both — World Construction's yes, 2026-12-23: 14894 / 14951 / 14950 before it. It takes
 // three gates and some trees away and adds one gate: 18 / 15 / 13 places come and 15 / 13 / 11 go, each where one of those stood or stands, none inside
 // her fort: gatesFork.test.ts holds that on seed 1)
-const WOOD_PINS: Record<number, string> = { 1: '2803d2aa2ba9ea9c:14897', 2: '7f23749530f24bab:14953', 3: 'c22a814755ffc9cd:14952' };
+// (ground 1 taken again, 2026-12-23: #705 moved two of its trees over the river, for the view of the den. Six places beside their new and old trunks went, four came where
+//  they had stood or beside a new one; all on the ground. Measured on main before and after that commit, without the sakura maze)
+const WOOD_PINS: Record<number, string> = { 1: 'f9ecbee3a2285855:14895', 2: '7f23749530f24bab:14953', 3: 'c22a814755ffc9cd:14952' };
 /** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
  *  river bed before the Hollow Ronin's seal. The same standing and crouched.
  *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
