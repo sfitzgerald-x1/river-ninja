@@ -4,7 +4,7 @@ import { Rng } from '../../core/math';
 
 type Point = [number, number, number];
 const ink = '#2d201c', cedar = '#754631', red = '#b0341d', brass = '#dc9d48', hemp = '#cca66f';
-const planks = ['#a77148','#ad7951','#976443','#926142','#946b4d','#a47453'];
+const planks = ['#aa7248','#b58055','#96613f','#895639','#94694b','#ac7856'];
 const midX = ({box:b}: Solid) => (b.min.x+b.max.x)/2;
 const midZ = ({box:b}: Solid) => (b.min.z+b.max.z)/2;
 
@@ -80,26 +80,29 @@ export function firstBridge(solids:readonly Solid[]) {
   const {min:a,max:b}=spans[0].box;
   const timber=new Faces(), paper=new Faces(), lights:Point[]=[];
   const rng=new Rng(1320);
-  // Keep the two broad planks at either end and the narrow ones between.
-  // Seams and pegs are inlaid in the walking plane, never above the boots.
+  // Stagger the joints so the ink lines stay distinct in the foreshortened
+  // road view. Each cut is shared by both boards, exactly on the deck plane.
   const y=b.y;
-  for(const [lo,hi,width] of [[a.z,a.z+1,.5],[a.z+1,b.z-1,.25],[b.z-1,b.z,.5]]) {
+  for(const [lo,hi,width] of [[a.z,a.z+1,.5],[a.z+1,b.z-1,.375],[b.z-1,b.z,.5]]) {
     const count=Math.round((hi-lo)/width);
-    for(let i=0;i<count;i++) {
-      const z=lo+i*width, color=rng.pick(planks), end=z+width;
+    let z=lo;
+    for(let i=1;i<=count;i++) {
+      const end=i===count?hi:lo+i*width+rng.range(-.07,.07);
+      const color=rng.pick(planks), seam=z+.037;
       const strip=(l:number,r:number,s:number,e:number,c:string,k=1)=>
         timber.quad([l,y,s],[l,y,e],[r,y,e],[r,y,s],c,k);
-      strip(a.x,b.x,z,z+.012,ink);
-      strip(a.x+.39,b.x-.39,z+.012,end,color);
+      strip(a.x,b.x,z,seam,ink);
+      strip(a.x+.39,b.x-.39,seam,end,color);
       for(const side of [-1,1]) {
         const edge=side<0?a.x:b.x, at=(d:number)=>edge-side*d;
         const wash=1+.9*Math.exp(-Math.min(z-a.z,b.z-z));
-        strip(edge,at(.39),z+.012,z+.1,color,.76*wash);
+        strip(edge,at(.39),seam,z+.1,color,.76*wash);
         strip(edge,at(.31),z+.1,z+.14,color,.79*wash);
         strip(at(.31),at(.35),z+.1,z+.14,ink);
         strip(at(.35),at(.39),z+.1,z+.14,color,.92*wash);
         strip(edge,at(.39),z+.14,end,color,.84*wash);
       }
+      z=end;
     }
   }
   for(const x of [a.x,b.x]) timber.quad([x,y,a.z],[x,y,b.z],[x,a.y,b.z],[x,a.y,a.z],cedar);
