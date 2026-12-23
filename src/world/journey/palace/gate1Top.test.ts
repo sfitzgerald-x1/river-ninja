@@ -13,7 +13,9 @@ import { buildJourney } from '../../ascent/journey';
 import { capDrops, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
+import { NORTH_LIFT_OF } from '../../northLift';
 import { COPING, GATE1, GATE1_CAPS_OF, gate1Tops } from './copings';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -21,7 +23,7 @@ const T = 10_800_000;
 function built(seed: number, on: boolean): Level {
   // (the gorge's fill and the outer wall's pieces are built after these: left out on both sides, so only gate 1's tops differ)
   Object.assign(PALACE_STAGES, { gate1Tops: on, gorgeFill: false, outerWall: false, lowWall: false, barbicanWall: false });
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gate1Tops: true, gorgeFill: true, outerWall: true, lowWall: true, barbicanWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { gate1Tops: true, gorgeFill: true, outerWall: true, lowWall: true, barbicanWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {
@@ -45,10 +47,11 @@ function places(L: Level, far: number): { x: number; y: number; z: number; d: nu
 for (const seed of SEEDS)
   describe(`gate 1's top, seed ${seed}`, () => {
     const L = built(seed, true), bare = built(seed, false);
+    const dy = NORTH_LIFT_OF.get(L)?.dy ?? 0; // (the new valley raises the whole palace)
     const caps = [...(GATE1_CAPS_OF.get(L) ?? [])].map(([c, b]) => ({ cap: L.solids.find((s) => s.id === c)!, base: L.solids.find((s) => s.id === b)! }));
 
     it('nothing looks different: the lintel and the four posts and their caps are their old outlines, drawn as one, no id has moved, and the rules for slide-off tops hold', () => {
-      const olds = gate1Tops(bare);
+      const olds = gate1Tops(bare, dy);
       expect(olds.map((s) => s.tag).sort()).toEqual(['lintel', 'temple-gate-post', 'temple-gate-post', 'temple-gate-post', 'temple-gate-post']);
       expect(caps.length).toBe(5);
       for (const old of olds) {
@@ -59,7 +62,9 @@ for (const seed of SEEDS)
         expect([cap.box.min.x, cap.box.min.z, base.box.max.x, base.box.max.z, cap.box.min.y]).toEqual([old.box.min.x, old.box.min.z, old.box.max.x, old.box.max.z, base.box.max.y]);
       }
       const mine = new Set(caps.map((q) => q.cap.id)), changed = new Set(olds.map((s) => s.id));
-      expect(L.solids.filter((s) => !mine.has(s.id) && !changed.has(s.id))).toEqual(bare.solids.filter((s) => !changed.has(s.id)));
+      // (what is built after them, the new valley's stables, stands as before with its ids that much further on)
+      const last = Math.max(...mine);
+      expect(L.solids.filter((s) => !mine.has(s.id) && !changed.has(s.id)).map((s) => (s.id > last ? { ...s, id: s.id - mine.size } : s))).toEqual(bare.solids.filter((s) => !changed.has(s.id)));
       const drawn = courtCourses(L.solids);
       for (const old of olds) expect(drawn.find((s) => s.id === old.id)).toEqual(old);
       expect(drawn.some((s) => mine.has(s.id))).toBe(false);
@@ -69,8 +74,8 @@ for (const seed of SEEDS)
 
     it('let go on it anywhere, still and moving, with every air move he has: no foothold, no rest, unhurt; put back by the game only to where he last stood (`capDrops`)', () => {
       const sim = new Sim(shut(L)), from = { x: 28, y: 0, z: 776 };
-      from.y = sim.physics.groundHeight(from.x, from.z, 75).y;
-      const r = capDrops(sim, realPlayer(sim).p, caps.map((q) => q.cap.box), 17, (q) => q.y > 79, { grid: longForm() ? 0.5 : 1, back: { from, ok: (q) => q.z < GATE1.z0 } });
+      from.y = sim.physics.groundHeight(from.x, from.z, 75 + dy).y;
+      const r = capDrops(sim, realPlayer(sim).p, caps.map((q) => q.cap.box), 17, (q) => q.y > 79 + dy, { grid: longForm() ? 0.5 : 1, back: { from, ok: (q) => q.z < GATE1.z0 } });
       console.log(`GATE 1 TOP seed ${seed}: ${r.drops} drops, ${r.touched} touch it, ${r.unplaced} without a clear start, ${r.doubles} double jumps, ${r.footholds.length} footholds, ${r.rescued} put back; faults ${r.faults.length}: ${r.faults.slice(0, 5).join(' | ')}`);
       expect(r.drops).toBeGreaterThan(100);
       expect(r.touched / r.drops).toBeGreaterThan(0.9);
@@ -81,9 +86,9 @@ for (const seed of SEEDS)
       const sim = new Sim(shut(L)), { p } = realPlayer(sim), lintel = caps.find((q) => q.base.tag === 'lintel')!.cap.box;
       let before = 0, inside = 0, other = 0;
       for (let x = lintel.min.x + 0.2; x < lintel.max.x; x += 0.4) for (let z = lintel.min.z + 0.1; z < lintel.max.z; z += 0.2) {
-        p.respawn({ x, y: GATE1.top + 1.2, z }, sim.context(emptyInput(), FIXED_DT));
-        for (let k = 0; k < 600 && !(p.body.grounded && p.pos.y < 79); k++) sim.step(emptyInput(), FIXED_DT);
-        if (!p.body.grounded || p.pos.y > 79) other++;
+        p.respawn({ x, y: GATE1.top + dy + 1.2, z }, sim.context(emptyInput(), FIXED_DT));
+        for (let k = 0; k < 600 && !(p.body.grounded && p.pos.y < 79 + dy); k++) sim.step(emptyInput(), FIXED_DT);
+        if (!p.body.grounded || p.pos.y > 79 + dy) other++;
         else if (p.pos.z < (GATE1.z0 + GATE1.z1) / 2) before++;
         else inside++;
       }

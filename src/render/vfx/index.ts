@@ -5,7 +5,7 @@ import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, Groun
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
-import { crescent, finisher, glint, mark, portalFlick } from './brush';
+import { crescent, finisher, glint, mark, cutFlick, portalFlick } from './brush';
 import { Batch, ROUND, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm, SMALL_FLAMES } from './encounters';
@@ -14,6 +14,8 @@ import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { HuntMarks } from './huntMarks';
+import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
@@ -27,6 +29,10 @@ import { snowAt } from '../../core/snow';
 import { PhysicsWorld } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
 import { EnemySwipes, enemyCutLife } from './enemySwipes';
+import { forestWeight } from '../ink/forest';
+
+/** World Art's forest snow weight (src/render/ink/forest.ts `forestWeight`): 0..1, 1 where its own snow fully replaces the stock flakes. */
+export type ForestWeight = (scene: T.Scene | undefined, player: Vec3 | undefined, camera: T.Camera) => number;
 
 const scuffStride = 1.1;
 
@@ -239,6 +245,16 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  /** The hunt's ground warnings drawn over the canes (the 2D overlay): see huntMarks.ts. */
+  readonly huntMarks = new HuntMarks();
+  private actorFn = (id: number) => this.actor(id);
+  private cueCtx?: CanvasRenderingContext2D; private cueW = 0; private cueH = 0;
+  private cutCueFn = (middle: Vec3, committed: boolean) => this.portalCue(this.cueCtx!, this.cueW, this.cueH, middle, 1, committed ? 'cutRed' : 'cut');
+  private arrivalCueFn = (owner: number, spot: Vec3) => {
+    for (const k of this.strokes) if (k.life && k.type === 'appear' && k.id === owner) return; // (its portal draws it)
+    this.p.set(spot.x, spot.y + 1.05, spot.z);
+    this.portalCue(this.cueCtx!, this.cueW, this.cueH, this.p, 1, 'portal');
+  };
   private lowFire?: LowFire;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
@@ -360,7 +376,7 @@ export class InkVfx implements VfxSystem {
   private w = new T.Vector3(); private side = new T.Vector3();
   private roll = new T.Quaternion();
 
-  setGroundSampler(sample: GroundSampler) { this.sample = sample; }
+  setGroundSampler(sample: GroundSampler) { this.sample = sample; this.huntMarks.setGroundSampler(sample); }
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
@@ -384,12 +400,26 @@ export class InkVfx implements VfxSystem {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
+    clearWhites();
+    for (const e of level.spawns?.enemies ?? []) if (e.class === 'phantom' && !this.roninSquads.has(e.groupId)) noteWhite(e.id, true);
     this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? [], (level.solids ?? []).map(o => o.box), this.wardGround);
   }
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
   wards?: Wards;
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
+  /** World Art's forest (its own one-pass snow inside the bamboo forest): 0..1 where that snow takes over, read every
+   *  frame. The stock flakes fade by (1 − weight) so nothing falls twice; outside the forest (0, or no hook) they are
+   *  unchanged, as are the snow line, the roof exclusion and the pollen (which follows the altitude snow, not this). */
+  setForestWeight(weight: ForestWeight | undefined = forestWeight) { this.forestWeight = weight; }
+  private forestWeight?: ForestWeight = forestWeight; // (0 wherever World Art registers no forest weather)
+  /** This frame's STOCK falling snow, 0..1: the altitude snow less what the forest's own snow takes over. */
+  get stockSnowIntensity() {
+    const snow = this.snowIntensity;
+    if (!(snow > 0) || !this.forestWeight || !this.camera) return snow;
+    const w = this.forestWeight(this.scene, this.player?.pos, this.camera);
+    return Number.isFinite(w) ? snow * (1 - clamp(w, 0, 1)) : snow;
+  }
   /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
   setPollenIntensity(intensity?: number) { this.pollenOverride = intensity; }
   /** Pollen hangs in the air below the snow line and thins out as the snow comes in. */
@@ -437,7 +467,8 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id); o.unseen = id => this.noSign.has(id); o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
+    o.hidden = id => this.portals.multiple(id) || silent(id); o.unseen = id => this.noSign.has(id); // (`silent` keeps a mark away on purpose, `unseen` puts one where nothing else warns: the first goes before)
+    o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
     return o;
   })();
   /** The lights of the battles' wells (wells.ts). */
@@ -464,7 +495,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear(); this.huntMarks.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1271,7 +1302,7 @@ export class InkVfx implements VfxSystem {
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
       bus.on('battleReset', e => { for (const at of e.posts) this.stroke('anew', at, 0.6); }),
-      bus.on('runStart', () => { this.clear(); this.ended = false; }),
+      bus.on('runStart', () => { this.clear(); this.huntMarks.reset(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
       // The boss ward rises over the gate's swing and is released when the gate opens again.
       bus.on('gate', e => this.wards?.gate(e.fortId, e.closed, e.closeIn, e.seal, this.eventTime?.() ?? this.previousTime ?? 0)),
@@ -1328,6 +1359,7 @@ export class InkVfx implements VfxSystem {
         if (pending >= 0) this.endsAfter.add(pending);
         if (this.bossActor >= 0) this.endsAfter.add(this.bossActor);
       }),
+      bus.on('hunt', e => this.huntMarks.hunt(e)),
       bus.on('groundTell', e => {
         // A leaper's announced landing (the Bandit King's chop leap).
         if (e.kind === 'landing') { this.landingTell(e); return; }
@@ -1456,6 +1488,9 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
+        // A hunter's marked arrival during a hunt: its spot and its cut drawn over the canes; its vanish withdraws it.
+        if (e.phase === 'appear') this.huntMarks.appear(e, (this.actor(e.actorId)?.ninjaClass ?? 'phantom') === 'phantom');
+        else this.huntMarks.withdraw(e.actorId);
         // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
         if (e.phase === 'vanish') {
           const echo = this.actor(e.actorId), struck = this.struckAt.get(e.actorId);
@@ -1484,6 +1519,7 @@ export class InkVfx implements VfxSystem {
         s.pos.y += 1.05;
       }),
       bus.on('teleportCancelled', e => {
+        this.huntMarks.withdraw(e.actorId); // (withdrawn on the step the hunt withdraws it)
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
         // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
@@ -1508,7 +1544,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('swipe', e => {
         // An enemy's swipe is published on its hurting tick: its telegraph's cue is drawn through this frame, then gone.
-        this.resolveTells(e.ownerId);
+        this.resolveTells(e.ownerId); this.huntMarks.struck(e.ownerId);
         this.swipe(e);
       }),
       bus.on('chargeStart', e => {
@@ -1521,9 +1557,10 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
-      bus.on('hit', e => { this.resolveTells(e.attackerId); this.struckAt.set(e.targetId, this.eventTime?.() ?? this.previousTime ?? 0); this.hit(e); }),
+      bus.on('hit', e => { this.resolveTells(e.attackerId); this.huntMarks.struck(e.attackerId); this.struckAt.set(e.targetId, this.eventTime?.() ?? this.previousTime ?? 0); this.hit(e); }),
       bus.on('deflect', e => {
         this.resolveTells(e.attackerId); // (its contact: a guarded or dodged strike has resolved too)
+        this.huntMarks.struck(e.attackerId);
         if (e.guard) {
           // What met the guard is `kind` alone (#246; read optionally until the contract has it): a thrown shuriken or
           // Fire ricochets, anything else (a sword, or no kind) only clangs. No trail is touched here: the projectile's
@@ -1666,6 +1703,7 @@ export class InkVfx implements VfxSystem {
         }
       }),
       bus.on('enemyTelegraph', e => {
+        this.huntMarks.telegraph(e, this.eventTime?.() ?? this.previousTime ?? 0); // (when a hunter's strike cuts)
         // Her fan's release cue (at his spot; its duration is the flight to a body standing still there, NOT the impact:
         // running at the bolts meets them sooner — the Lead's ruling: the warning is the wind-up + the bolts' visible
         // flight). Not a tell on her body: a steady target marker there, BOUND TO ITS VOLLEY — pinned until that volley's
@@ -1806,6 +1844,7 @@ export class InkVfx implements VfxSystem {
   }
   private portal(s: Stroke, t: number) {
     const opening = s.type === 'appear';
+    if (opening && silent(s.id)) return; // (no rift: only its puff of ink as it arrives, portalBurst)
     if (s.color === spectral || s.color === roninInk || s.color === masterGold) {
       this.p.copy(s.pos); this.p.y -= 1.05;
       const strength = opening ? 0.45 + 0.55 * t : 1 - t * t;
@@ -1869,7 +1908,7 @@ export class InkVfx implements VfxSystem {
       if (this.player) dir.subVectors(this.player.pos, s.pos).setY(0).normalize();
       const cold = s.color === frost;
       this.scatter(s.pos, dir, 39, 5.16, 0.19, cold ? coldInk : ink, Stamp.Brush, true);
-      this.scatter(s.pos, dir, 16, 4.8, 0.085, cold ? spectral : red, Stamp.Bead, true);
+      if (!silent(s.id)) this.scatter(s.pos, dir, 16, 4.8, 0.085, cold ? spectral : red, Stamp.Bead, true);
       this.scatter(s.pos, dir, 11, 1.45, 0.96, cold ? coldInk : ink, Stamp.Mist, true);
     }
   }
@@ -1885,14 +1924,15 @@ export class InkVfx implements VfxSystem {
     c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
     c.strokeText('Strike now', x, y, span); c.fillText('Strike now', x, y, span); c.restore();
   }
-  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'master' | 'strike') {
+  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'master' | 'strike' | 'cut' | 'cutRed') {
     const camera = this.camera!;
     const p = this.p.copy(pos).applyMatrix4(camera.matrixWorldInverse);
     const scale = clamp(Math.min(w / 1120, h / 660), 0.59, 1.4);
     // Use signed camera coordinates, not a divided projection: points behind us would
     // otherwise point left when they are actually on the player's right, and vice versa.
     const x = p.x * camera.projectionMatrix.elements[0], y = -p.y * camera.projectionMatrix.elements[5];
-    if (mode !== 'strike' && p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
+    const cut = mode === 'cut' || mode === 'cutRed';
+    if (mode !== 'strike' && !cut && p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
       // The small eye shines even through occluding foliage. The cut itself is depth-tested.
       const eye = scale * (11 + 11 * t * t + 9 * unit((3 + p.z) / 2));
       const px = w * (1 - x / p.z) * 0.5, py = h * (1 - y / p.z) * 0.5;
@@ -1906,7 +1946,7 @@ export class InkVfx implements VfxSystem {
     const rear = T.MathUtils.smoothstep(p.z, elevation, 2 * elevation);
     let dy = (y * (1 - rear) + p.z * rear) * h;
     if (Math.abs(dx) + Math.abs(dy) < 1e-5) dy = 1; // at the eye: use rear, never the centre
-    const inset = Math.min(27 * scale, w / 4, h / 4);
+    const inset = Math.min((cut ? 104 : 27) * scale, w / 4, h / 4); // (a cut's fan sits inside the hunter's arrow)
     const d = Math.max(Math.abs(dx) / (w / 2 - inset), Math.abs(dy) / (h / 2 - inset));
     const px = w / 2 + dx / d;
     let py = h / 2 + dy / d;
@@ -1917,6 +1957,7 @@ export class InkVfx implements VfxSystem {
       if (px < 295 * scale) py = Math.max(py, Math.min(h * 0.48, 185 * scale + 26));
       else if (px > w - 263 * scale) py = Math.max(py, Math.min(h * 0.48, 80 * scale + 22));
     }
+    if (cut) { cutFlick(c, px, py, Math.atan2(dy, dx), scale, mode === 'cutRed'); return; }
     portalFlick(c, px, py, Math.atan2(dy, dx), t, scale, mode !== 'portal' && mode !== 'master');
     if (mode === 'strike') {
       const side = Math.abs(dx) > Math.abs(dy);
@@ -2525,7 +2566,7 @@ export class InkVfx implements VfxSystem {
     if (s.struckAt === s.struckAt) return;
     s.struckAt = Infinity; this.tellsAfter.add(s);
   }
-  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); this.strokesAfter.drawn(); this.tellsAfter.drawn(); }
+  private framesDrawn() { this.huntMarks.drawn(); this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); this.strokesAfter.drawn(); this.tellsAfter.drawn(); }
   private endEncounterFn = (id: number) => this.endEncounter(id);
   private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
@@ -2835,9 +2876,13 @@ export class InkVfx implements VfxSystem {
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
     this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke); this.tellsAfter.run(dropStroke);
+    this.huntMarks.update();
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again, and no ground burns there again (Sol on 082f6d16).
     if (this.ended) projectiles = fireZones = undefined;
     this.views = views; this.projectiles = projectiles;
+    noteBodies(views);
+    if (WHITE_AMBUSH.on) for (const v of views) noteWhite(v.id, v.ninjaClass === 'phantom' && v.summonedBy === undefined && !this.spirit(v.id));
+    this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
@@ -2866,7 +2911,7 @@ export class InkVfx implements VfxSystem {
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     // Under a roof (the live physics' solids, else the level's) it never falls.
-    const snow = this.snowIntensity;
+    const snow = this.stockSnowIntensity;
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
@@ -2881,7 +2926,7 @@ export class InkVfx implements VfxSystem {
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
       if (enc.tellCount >= enc.tells.length) break;
-      if (v.kind === 'player' || v.hp <= 0 || !v.telegraph) continue;
+      if (v.kind === 'player' || v.hp <= 0 || !v.telegraph || silent(v.id)) continue;
       enc.tells[enc.tellCount].set(v.pos.x, v.pos.y + v.height * 0.6, v.pos.z); enc.tellSize[enc.tellCount++] = v.height * 0.6;
     }
     let great = 0; for (const w of this.warnings) if (w.remaining) great += w.wants; const share = Math.min(1, GREAT_FIRES / Math.max(1, great)); this.stamps.held = SMALL_FLAMES;
@@ -3036,6 +3081,7 @@ export class InkVfx implements VfxSystem {
           }
         }
       }
+      if ((s.type === 'tell' || s.type === 'mark') && silent(s.id)) continue;
       this.drawStroke(s, time, dt, actor);
     }
     this.enemySwipes!.end();
@@ -3110,8 +3156,19 @@ export class InkVfx implements VfxSystem {
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
     }
+    // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
+    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
+    // A hunt arrival's screen cue (its eye in frame, its edge arrow off it) for its WHOLE warning (0.8 s): its portal's
+    // stroke draws it for the portal's 0.5 s; after that, while the arrival is live, it is drawn here.
+    if (this.huntMarks.active && this.camera) { this.cueCtx = c; this.cueW = w; this.cueH = h; this.huntMarks.eachArrival(this.arrivalCueFn); }
+    // A hunter's cut out of frame that he could still run into: the cut's own fan at the screen's edge.
+    if (this.huntMarks.active && this.camera && this.player) {
+      this.cueCtx = c; this.cueW = w; this.cueH = h;
+      this.huntMarks.eachHiddenCut(this.views, this.player.pos, this.previousTime ?? 0, w, h, project, this.cutCueFn);
+    }
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
+      if ((s.type === 'appear' || s.type === 'mark') && silent(s.id)) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
         this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === masterGold ? 'master' : s.color === spectral || s.color === frost || s.color === roninInk ? 'spectral' : 'portal');
       }

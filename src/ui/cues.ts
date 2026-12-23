@@ -1,5 +1,6 @@
 import type { AbilityId, AnimState, ControlCue as CoreCue, GameEvents, HudView } from '../core/contract';
 import type { EventBus } from '../core/events';
+import { onlySilentTells, silent } from '../render/vfx/whiteAmbush';
 
 // Remain exhaustive on both sides of the staged core affordance rollout.
 export type ControlCue = CoreCue | AbilityId | 'heavy' | 'launcher';
@@ -27,6 +28,8 @@ export class CueQueue {
   lockAge = 0;
   resetShown = false;
   private uses: Progress = {};
+  /** What is said once in a save, and has been. */
+  private said = new Set<string>();
   private shown = new Set<ControlCue>();
   private prior = new Set<ControlCue>();
   private available = new Set<ControlCue>();
@@ -53,11 +56,14 @@ export class CueQueue {
         const n = stored?.[id];
         if (Number.isInteger(n) && n > 0 && n <= mastery) this.uses[id] = n;
       }
+      if (Array.isArray(stored?.said)) for (const id of stored.said) if (typeof id === 'string') this.said.add(id);
     } catch { /* Private storage or a malformed save: teach in memory. */ }
   }
   private save() {
-    try { localStorage.setItem(this.key, JSON.stringify(this.uses)); } catch { /* optional persistence */ }
+    try { localStorage.setItem(this.key, JSON.stringify(this.said.size ? { ...this.uses, said: [...this.said] } : this.uses)); } catch { /* optional persistence */ }
   }
+  told(id: string) { return this.said.has(id); }
+  tell(id: string) { if (!this.said.has(id)) { this.said.add(id); this.save(); } }
   private clear() {
     this.current = this.lastMotion = undefined; this.lastTarget = null;
     this.absent.heavy = this.absent.launcher = 0;
@@ -66,7 +72,7 @@ export class CueQueue {
   }
   private reset = (e: KeyboardEvent) => {
     if (e.code !== 'KeyZ' || e.repeat || e.metaKey || e.ctrlKey || e.altKey || !this.paused) return;
-    this.clear(); this.uses = {}; this.save(); this.resetShown = true;
+    this.clear(); this.uses = {}; this.said.clear(); this.save(); this.resetShown = true;
   };
   private pause(on: boolean) {
     if (this.paused === on) return;
@@ -117,8 +123,9 @@ export class CueQueue {
         if (e.attackerId === this.player && this.arrows.delete(e.targetId)) this.used('cutArrow');
       }),
       bus.on('assassinate', e => { if (e.attackerId === this.player) this.used(this.plunge > 0 ? 'plunge' : 'assassinate'); }),
-      bus.on('enemyTelegraph', () => { this.encounter = 7; }),
-      bus.on('awareness', e => { if (e.level === 'alert') this.encounter = 7; }),
+      // (a white ninja's ambush sets off no hint, with WHITE_AMBUSH on: "tap to dodge" would warn of it)
+      bus.on('enemyTelegraph', e => { if (!silent(e.enemyId)) this.encounter = 7; }),
+      bus.on('awareness', e => { if (e.level === 'alert' && !silent(e.enemyId)) this.encounter = 7; }),
       bus.on('lockOn', e => {
         // A non-null → non-null change can also be an automatic retarget on
         // death or despawn. Do not award switch mastery without an input signal.
@@ -141,6 +148,7 @@ export class CueQueue {
     const a = v.player;
     if (v.affordances) {
       for (const id of v.affordances) now.add(id);
+      if (now.has('dodge') && onlySilentTells()) now.delete('dodge'); // (combat offers it for any wind-up in reach)
     } else {
       // Older clients have no proximity queries. Don't suggest an enemy or a
       // climbable wall just because a player can swing a sword or jump.
@@ -180,7 +188,8 @@ export class CueQueue {
   private first(group: ControlCue[]) {
     for (const id of group) if (this.ready(id)) return id;
   }
-  update(dt: number, v: HudView) {
+  /** `quiet`: the bridge's reminder has the captions' place. No lesson starts, runs out or counts as shown behind them. */
+  update(dt: number, v: HudView, quiet = false) {
     this.pause(v.paused && !v.dead);
     if (v.paused || v.dead) return;
     if (this.locked !== v.mouseLocked) { this.locked = v.mouseLocked; this.lockAge = 0; }
@@ -198,6 +207,7 @@ export class CueQueue {
     const action = player && !treading ? motion[player.anim] : undefined;
     if (action && action !== this.lastMotion) this.used(action);
     this.lastMotion = action;
+    if (quiet) return;
     this.collect(v, dt);
     // A live interaction owns the caption. Don't spend unrelated lessons behind it.
     // Distant lock/throw targets don't interrupt the first movement lessons.

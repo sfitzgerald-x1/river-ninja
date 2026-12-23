@@ -3,7 +3,7 @@
 //   deep water he cannot cross: his guard is down for about 4 s of the 20 at the median, and he loses at most 32;
 //   ponds he CAN walk round: KNOWN GAP, accepted by name: from about 12 m width he stands guard instead of walking round. It ends when
 //   he asks for a way on foot before he guards.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HitInfo } from '../../core/contract';
 import { box3, distXZ, Rng, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
@@ -14,10 +14,11 @@ type Bare = { pos: Vec3; siege: unknown; receiveHit(h: HitInfo, c: unknown): { a
 const shore = fine((_x, z) => Math.max(0, Math.min(1.3, 1.3 - 0.84 * (z - 1))));
 const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
 /** one run; half: the pond's half width (30: the whole shore) */
-function run(seed: number, span: number, half: number, throws: boolean) {
+function run(seed: number, span: number, half: number, throws: boolean, withMan = false) {
   const rng = new Rng(7001 + seed * 97), sx = rng.range(-4, 4), sz = rng.range(5, 10), first = rng.range(0, 1.5), phase = rng.range(0, 2), px = rng.range(-1, 1);
-  const w = setupReal([spawn(900, at(sx, 0, sz), Math.PI, {}, 'lieutenant')], at(px, 1.3, 0.8), { ...shore, zones: [zone('deepWater', box3(-half, -2, 1.6, half, 1.2, 2.6))] }, 0, { check: false, autoRespawn: false });
+  const w = setupReal([spawn(900, at(sx, 0, sz), Math.PI, {}, 'lieutenant'), ...(withMan ? [spawn(901, at(sx + 2, 0, sz), Math.PI)] : [])], at(px, 1.3, 0.8), { ...shore, zones: [zone('deepWater', box3(-half, -2, 1.6, half, 1.2, 2.6))] }, 0, { check: false, autoRespawn: false });
   const l = w.sim.actors.find((a) => a.id === 900) as unknown as Bare;
+  const man = w.sim.actors.find((a) => a.id === 901) as unknown as { keepOutOfLine(...a: unknown[]): void } | undefined, cover = man && vi.spyOn(man, 'keepOutOfLine');
   w.step(); l.notice(w.ctx(), { ...w.player.pos }, 'group');
   let ammo = 3, refill = 0, next = first, landed = 0, down = 0, there = -1, up = false;
   for (let i = 0; i < 20 * 60; i++) {
@@ -33,7 +34,7 @@ function run(seed: number, span: number, half: number, throws: boolean) {
     if (l.siege) up = true;
     if (there < 0 && distXZ(l.pos, w.player.pos) < 2.6 && w.player.pos.y - l.pos.y <= 1) there = t;
   }
-  return { down: down / 60, lost: landed * 8, there, up };
+  return { down: down / 60, lost: landed * 8, there, up, covered: (cover?.mock.calls.length ?? 0) / 60 };
 }
 const seeds = Array.from({ length: FULL ? 20 : 6 }, (_, n) => n);
 describe('the lieutenant and water his legs refuse', () => {
@@ -43,6 +44,14 @@ describe('the lieutenant and water his legs refuse', () => {
     if (FULL) console.log(`[deep] pacing ${span} m: guard down median ${med(r.map((q) => q.down)).toFixed(1)} s, most ${Math.max(...r.map((q) => q.down)).toFixed(1)} | health lost median ${med(r.map((q) => q.lost))}, most ${Math.max(...r.map((q) => q.lost))}, over 32 in ${over} of ${r.length}`);
     expect(med(r.map((q) => q.down)), 's of 20 without his guard, median').toBeLessThanOrEqual(4.5);
     expect(over, 'runs over 32 lost').toBeLessThanOrEqual(FULL ? 2 : 0);
+  }, 600_000);
+  // (#643, found by its reader: nobody here has the field `letGo`. This rule is every lieutenant's and his men's by the captain's word: on main 6e5b33ca, before it, his guard
+  //  was down for 20 of the 20 s at the median and his man never took cover)
+  it('with one of his men beside him, neither with a border, the thrower pacing 2.1 m: he guards, and his man takes cover with him', () => {
+    const r = seeds.map((n) => run(n, 2.1, 30, true, true));
+    console.log(`[deep, a man beside him] guard down ${r.map((q) => q.down.toFixed(1)).join(' ')} s, the man in cover ${r.map((q) => q.covered.toFixed(1)).join(' ')} s of 20`);
+    expect(med(r.map((q) => q.down)), 's of 20 without his guard, median').toBeLessThanOrEqual(4.5);
+    for (const q of r) expect(q.covered, 's of 20 his man is in cover').toBeGreaterThan(10);
   }, 600_000);
   it.each([false, true])('a pond 4 m wide: he walks round it (thrown at: %s)', (throws) => {
     const r = seeds.map((n) => run(n, 0, 2, throws));

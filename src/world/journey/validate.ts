@@ -95,20 +95,27 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   const SR = STRETCH_OF.get(level);
   const zLo = (z: number) => (SR ? z + dzOf(SR.cuts, z + 1e-6) : z);
   const zHi = (z: number) => (SR ? z + dzOf(SR.cuts, z - 1e-6) : z);
-  const span = <T extends { z0: number; z1: number }>(o: T): T => ({ ...o, z0: zLo(o.z0), z1: zHi(o.z1) });
+  // (THE HIGHER GROUND: the plan's heights in those same records are the old ones; the points and boxes were raised with the level)
+  const upAt = (z: number) => (SR?.lift && z > SR.lift.z - 1e-6 ? SR.lift.dy : 0);
+  const span = <T extends { z0: number; z1: number; y?: number; floor?: number }>(o: T): T => {
+    const d = upAt(zLo(o.z0));
+    return { ...o, z0: zLo(o.z0), z1: zHi(o.z1), ...(o.y !== undefined ? { y: o.y + d } : {}), ...(o.floor !== undefined ? { floor: o.floor + d } : {}) };
+  };
   const C0 = s.checks;
   const C: typeof C0 = !SR
     ? C0
     : {
         ...C0,
         ...(C0.gorge ? { gorge: { ...C0.gorge, entry: span(C0.gorge.entry), far: span(C0.gorge.far), pit: span(C0.gorge.pit) } } : {}),
-        ...(C0.lake ? { lake: { ...C0.lake, outline: C0.lake.outline.map(([x, z]) => [x, z + dzOf(SR.cuts, z)] as [number, number]) } } : {}),
-        ...(C0.farSide ? { farSide: C0.farSide.map((f) => ({ ...f, pad: span(f.pad) })) } : {}),
+        ...(C0.lake ? { lake: { ...C0.lake, groundY: C0.lake.groundY + upAt(C0.lake.island.z), iceY: C0.lake.iceY + upAt(C0.lake.island.z), outline: C0.lake.outline.map(([x, z]) => [x, z + dzOf(SR.cuts, z)] as [number, number]) } } : {}),
+        ...(C0.farSide ? { farSide: C0.farSide.map((f) => ({ ...f, pad: span(f.pad), floor: f.floor + upAt(zLo(f.pad.z0)) })) } : {}),
       };
   const ch = chainOf(C.road);
   if (!s.applied) return ['the leg was not applied (applyLeg) to this level'];
   const [from, to] = s.applied.solids;
-  const ours = level.solids.filter((q) => q.id >= from && q.id < to);
+  // (and a building a later step added to this leg — the stables' shed — by its own group)
+  const later = new Set(C.buildings.map((b) => b.group));
+  const ours = level.solids.filter((q) => (q.id >= from && q.id < to) || (q.id >= to && q.leg === s.leg && q.group !== undefined && later.has(q.group)));
   const wet = (x: number, z: number) => !!phys.waterAt(x, z);
   /** distance (m) to the nearest water within `r` (Infinity beyond), on a 0.5 m ring lattice */
   const waterWithin = (x: number, z: number, r: number) => {
@@ -260,6 +267,9 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       // (a shrine off the road: its activateZones each hold a point of the road, and match the checkpoint's)
       const zs = cp.activateZones ?? [];
       if (zs.length !== sh.zones.length) out.push(`shrine ${sh.name}: ${zs.length} activateZones on its checkpoint (${sh.zones.length} declared)`);
+      // (the game reads the checkpoint's: the record's must be the same boxes, in the same places)
+      const same = (p: Box3, q: Box3 | undefined) => !!q && (['x', 'y', 'z'] as const).every((k) => Math.abs(p.min[k] - q.min[k]) < 1e-6 && Math.abs(p.max[k] - q.max[k]) < 1e-6);
+      if (zs.length === sh.zones.length && !zs.every((z, i) => same(z, sh.zones![i]))) out.push(`shrine ${sh.name}: its checkpoint's activateZones are not where the record has them`);
       for (const z of sh.zones) if (!C.road.some((q) => q.x >= z.min.x - 1e-6 && q.x <= z.max.x + 1e-6 && q.z >= z.min.z - 1e-6 && q.z <= z.max.z + 1e-6)) out.push(`shrine ${sh.name}: an activate zone holds no point of the road`);
     } else if (d > R.shrineRoad) out.push(`shrine ${sh.name}: ${f2(d)} m from the road's edge (≤ ${R.shrineRoad})`);
   }
@@ -410,7 +420,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     }
     if (rl.archerOn) {
       const ridge = tops.find((t) => t.n === rl.archerOn)?.ridge?.box;
-      const archer = legEnemies.find((e) => e.class === 'archer' && ridge && e.pos.x >= ridge.min.x && e.pos.x <= ridge.max.x && e.pos.z >= ridge.min.z && e.pos.z <= ridge.max.z && Math.abs(e.pos.y - ridge.max.y) < 0.05);
+      // (on the ridge itself, or on a thin lookout board laid on it: at most 0.2 m)
+      const archer = legEnemies.find((e) => e.class === 'archer' && ridge && e.pos.x >= ridge.min.x && e.pos.x <= ridge.max.x && e.pos.z >= ridge.min.z && e.pos.z <= ridge.max.z && e.pos.y > ridge.max.y - 0.1 && e.pos.y < ridge.max.y + 0.2);
       // (held: the skeleton head spawns none of the leg's enemies — a roof line's archer is held with them, not missing)
       if (!archer && !(opts.held && legEnemies.length === 0)) out.push(`${rl.name}: no archer on ${rl.archerOn}'s ridge`);
     }
