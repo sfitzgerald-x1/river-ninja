@@ -54,6 +54,8 @@ export class ActorFilter {
 }
 /** Every actor but the untargetable ones and those across a battle's edge (the soft pick, the assassination opening, …). */
 export const targetables = new ActorFilter(lockableNow);
+/** Active targetables only (excluding `standsBy` waiters): used by `AUTO.on = false` soft cone and kill auto-retarget. */
+export const activeTargetables = new ActorFilter((a, ctx, self) => lockableNow(a, ctx, self) && !standsBy(ctx.physics, a));
 
 /** Q while locked switches only to a target at least this much nearer the screen centre (plan §1.3). */
 export const LOCK_SWITCH_MARGIN = (5 * Math.PI) / 180;

@@ -236,10 +236,18 @@ describe('AUTO TARGET: how it looks', () => {
     press(behind);
     expect(hits(behind)).toContain(50);
     expect(turns(behind)).toHaveLength(1);
+    // 80°, 3.4 m: side 3.35 m vs default 60°/16:9 half-width 5.22 m → in frame (no attackTurn)
     const beside = arena([[80, 3.4]]);
     press(beside);
     expect(hits(beside)).toContain(50);
-    expect(turns(beside)).toHaveLength(inFrame(look(beside, beside.input()), { x: HOME.x + 3.4 * Math.sin((80 * Math.PI) / 180), y: 1, z: 3.4 * Math.cos((80 * Math.PI) / 180) }) ? 0 : 1);
+    expect(turns(beside)).toHaveLength(0);
+    // same 80°, 3.4 m with a 40° vertical FOV (half-width 3.29 m < 3.35 m): outside frame while < 90° → emits attackTurn
+    const narrow = arena([[80, 3.4]]);
+    const narrowLook = (i: InputState) => Object.assign(look(narrow, i), { fovY: (40 * Math.PI) / 180 });
+    narrow.step(narrowLook(narrow.input([], ['attack'])));
+    for (let k = 0; k < 20; k++) narrow.step(narrowLook(narrow.input()));
+    expect(hits(narrow)).toContain(50);
+    expect(turns(narrow)).toHaveLength(1);
   });
 });
 

@@ -12,6 +12,7 @@ import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { COMBAT } from '../shared/tuning';
 import { AUTO, pickAutoTarget, pickConeTarget, type Blow } from './autoTarget';
+import { diveTarget } from './drop';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -443,5 +444,124 @@ describe.each(WHY.filter((y) => y.member))('the prompts: $name', ({ level, on, o
     off(allowed);
     idle(allowed);
     expect(prompt(allowed)).toBe('Finish');
+  });
+});
+
+describe('drop attack landing assist (drop.ts): battle edge and standsBy', () => {
+  useDepth(ALL_ON);
+  const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
+  const diveFrom = (w: Arena, lock: typeof w.ds[number] | null = null) => {
+    const feet = { x: w.p.pos.x, y: 8, z: w.p.pos.z };
+    const below = { x: feet.x, y: 0, z: feet.z };
+    return diveTarget(w.sim.context(look(w, w.input()), 1 / 60), w.p, feet, below, lock);
+  };
+
+  it('across an unwon battle edge: never steers onto a protected enemy (even locked); steers once won', () => {
+    // player at z = 0 (outside AHEAD), battle member 50 at z = 1.5 (inside AHEAD)
+    const w = build([{ deg: 0, r: 1.5 }], battle([AHEAD]));
+    expect(turned(w)).toBe(true);
+    expect(diveFrom(w).target).toBeNull();
+    expect(diveFrom(w, w.ds[0]).target).toBeNull();
+    setBattleWon(w.sim.physics, G, true);
+    expect(diveFrom(w).target?.id).toBe(50);
+  });
+
+  it('above a battle ground: prefers an active enemy over a nearer waiting (standsBy) ronin', () => {
+    // both within DROP.aimRadius: waiting ronin 50 closer (1.0 m), active red 51 slightly farther (2.0 m)
+    const w = build([{ deg: 0, r: 1.0 }, { deg: 0, r: 2.0 }], battle());
+    setStandsBy(w.sim.physics, 50, true);
+    expect(diveFrom(w).target?.id).toBe(51);
+    // manual lock on the waiting ronin still honours the player's choice
+    expect(diveFrom(w, w.ds[0]).target?.id).toBe(50);
+  });
+
+  it('waiting ronin alone below: steers to him as to anyone', () => {
+    const w = build([{ deg: 0, r: 1.5 }], battle());
+    setStandsBy(w.sim.physics, 50, true);
+    expect(diveFrom(w).target?.id).toBe(50);
+  });
+});
+
+describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and riposte fallback', () => {
+  useDepth(ALL_ON);
+
+  it('shuriken auto-aim and HUD mark never aim across an unwon battle edge (both passes); works once won', () => {
+    // Sol repro: player inside battle ground, non-member outsider 5 m away, 18° to the side
+    const w = build([{ deg: 18, r: 5.0, member: false }], battle());
+    idle(w, 2);
+    expect(turned(w)).toBe(true);
+    expect(w.kit.combat.hud().throwTarget, 'no HUD throw mark on outsider across edge').toBeNull();
+    w.clear();
+    press(w, 'throw', 0.35);
+    const p = w.sim.projectiles[0];
+    expect(p).toBeDefined();
+    // aimed straight along camera (+z), NOT steered 18° right toward outsider
+    expect(Math.abs(p.view().vel.x)).toBeLessThan(0.5);
+    expect(hits(w)).toEqual([]);
+    // pass 2 (first-contact promotion): outsider across edge standing in front of an active battle member is never promoted
+    const w2 = build([{ deg: 0, r: 4.0, member: false }, { deg: 0, r: 8.0, member: true }], battle());
+    idle(w2, 2);
+    expect(w2.kit.combat.hud().throwTarget, 'pass 2 must not promote outsider across edge').toBeNull();
+    // once battle is won, outsider is marked and E steers to him
+    setBattleWon(w.sim.physics, G, true);
+    idle(w, 40); // let throw cooldown clear
+    expect(w.kit.combat.hud().throwTarget).not.toBeNull();
+    w.clear();
+    press(w, 'throw', 0.35);
+    expect(hits(w)).toContain(50);
+  });
+
+  it('with AUTO off, the old soft cone picks an active enemy over a waiting (standsBy) one; falls back when alone', () => {
+    AUTO.on = false;
+    // waiting ronin (50) straight ahead & close (0°, 2.0 m), active red (51) 20° right & farther (2.5 m): active wins
+    const w = build([{ deg: 0, r: 2.0 }, { deg: 20, r: 2.5 }], battle());
+    setStandsBy(w.sim.physics, 50, true);
+    w.clear();
+    press(w, 'attack', 0.3);
+    expect(w.events('swipe')[0].dir.x, 'AUTO off: turns to active red at +20°, not closer waiter at 0°').toBeGreaterThan(0.25);
+    // waiting ronin alone at 20° right: old cone picks him
+    const alone = build([{ deg: 20, r: 2.5 }], battle());
+    setStandsBy(alone.sim.physics, 50, true);
+    alone.clear();
+    press(alone, 'attack', 0.3);
+    expect(alone.events('swipe')[0].dir.x, 'AUTO off: alone, picks the waiting ronin').toBeGreaterThan(0.25);
+  });
+
+  it('dodge riposte prefers an active enemy over a nearer waiting ronin, and uses the waiter fallback when alone', () => {
+    const riposteIn = (specs: { deg: number; r: number; member?: boolean }[], waiterIndex: number) => {
+      // measure exact roll landing point first on an empty battle arena
+      const probe = build([], battle());
+      const attacker = { id: 999, pos: AT(-20, 12) };
+      probe.step(look(probe, probe.input(['forward'], ['dodge'])));
+      idle(probe, 3);
+      deliverHit(probe.sim.context(look(probe, probe.input()), 1 / 60), probe.p, makeHit(attacker, probe.p, { kind: 'enemySlash', damage: 1, knockback: 1 }));
+      idle(probe, 2);
+      probe.clear();
+      press(probe, 'attack', 0.05);
+      const from = probe.events('swipe')[0].pos;
+      // real battle with enemies placed relative to the exact roll landing spot
+      const w = makeArena(real, HOME, 0, specs.map((s, i) => {
+        const rad = (s.deg * Math.PI) / 180;
+        const pos = { x: from.x + Math.sin(rad) * s.r, y: 0, z: from.z + Math.cos(rad) * s.r };
+        return dummy(50 + i, pos, { hp: 999, awareness: 'alert', ...(s.member === false ? {} : { battleGroup: G }) });
+      }), battle());
+      for (const d of w.ds) d.update = () => {};
+      w.settle();
+      setStandsBy(w.sim.physics, 50 + waiterIndex, true);
+      w.step(look(w, w.input(['forward'], ['dodge'])));
+      idle(w, 3);
+      deliverHit(w.sim.context(look(w, w.input()), 1 / 60), w.p, makeHit(attacker, w.p, { kind: 'enemySlash', damage: 1, knockback: 1 }));
+      expect(w.events('perfectDodge')).toHaveLength(1);
+      idle(w, 2);
+      w.clear();
+      press(w, 'attack', 0.25);
+      const swipe = w.events('swipe')[0] as unknown as { dir: Vec3; rhythm?: string };
+      expect(swipe.rhythm).toBe('riposte');
+      return swipe.dir;
+    };
+    // nearer waiting ronin (+25°, 2.4 m) vs farther active red (-25°, 3.4 m): riposte picks active red (-25°)
+    expect(riposteIn([{ deg: 25, r: 2.4 }, { deg: -25, r: 3.4 }], 0).x).toBeLessThan(-0.25);
+    // waiting ronin alone (+25°, 2.8 m): forces the waiter fallback in riposteTarget
+    expect(riposteIn([{ deg: 25, r: 2.8 }], 0).x).toBeGreaterThan(0.25);
   });
 });
