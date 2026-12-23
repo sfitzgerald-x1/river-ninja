@@ -23,7 +23,7 @@ import { fortressCap } from '../../fortressCap';
 import { capGate1, closeHallRoof, copeLowWall, copeWalls, returnFromPocket } from './copings';
 import { returnFromHillside } from './hillsideReturn';
 import { closeGorgeCorner, fillGorge } from './gorgeFill';
-import { buildTempleCourt } from './templeCourt';
+import { buildTempleCourt, TEMPLE_COURT_ON } from './templeCourt';
 
 export { PALACE_BY };
 
@@ -184,9 +184,9 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.copings && PALACE_STAGES.lowWall) copeLowWall(level); // (the last solid: no id moves)
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
-    if (PALACE_STAGES.templeCourt) buildTempleCourt(level);
+    if (TEMPLE_COURT_ON.on) buildTempleCourt(level);
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, hillside: true, gate1Tops: true, gorgeFill: true, outerWall: true, lowWall: true, templeCourt: false };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, hillside: true, gate1Tops: true, gorgeFill: true, outerWall: true, lowWall: true };

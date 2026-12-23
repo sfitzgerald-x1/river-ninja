@@ -1,14 +1,17 @@
-// THE TEMPLE's COURT (`templeCourt.ts`), seed 1, its switch on for this file's one build only: with the switch off nothing has changed; its pieces
-// neither overlap nor leave a slot; its stairs can be climbed; nothing in it is a perch; its closing walls have no hole; its posts have room.
-// What needs World Terrain's new ground (the level court, the pond, the great stair's cut) waits as `it.todo`.
+// THE TEMPLE's COURT (`templeCourt.ts`), seed 1, on World Terrain's ground: both switches on for this file's one build only. With the switch off nothing
+// has changed; its pieces neither overlap nor leave a slot; its stairs can be climbed; nothing in it is a perch but the way in and the terrace; the
+// terrace is level with the pagoda's upper room, open to the sky and 40 m from the gatehouse and the drum tower; its closing walls have no hole and
+// are all of one kind; its posts have room.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildJourney } from '../../ascent/journey';
-import { PALACE_STAGES } from './palace';
-import { COURT_GATE, COURT_POSTS, TEMPLE_COURT, TEMPLE_COURT_OF, type TempleCourtBuilt } from './templeCourt';
+import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
+import { pagodaRoofs, SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
+import { COPING } from './copings';
+import { COURT, COURT_GATE, COURT_POSTS, COURT_SPACE, courtStands, ENTRANCE_SHRINE, TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
 
 const T = 3_600_000;
 const EPS = 1e-6;
@@ -21,9 +24,9 @@ describe("the temple's court (seed 1)", () => {
   /** everything in and round the court, the great stair and the forecourt's south end */
   let near: Solid[];
   beforeAll(() => {
-    expect(PALACE_STAGES.templeCourt, 'the switch is off by default').toBe(false);
-    PALACE_STAGES.templeCourt = true;
-    try { L = buildJourney(1); } finally { PALACE_STAGES.templeCourt = false; }
+    expect([TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on], 'the switches are off by default').toEqual([false, false]);
+    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
+    try { L = buildJourney(1); } finally { TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = false; }
     C = TEMPLE_COURT_OF.get(L)!;
     ph = new PhysicsWorld(L);
     near = L.solids.filter((s) => s.box.max.x > -34 && s.box.min.x < 48 && s.box.max.z > 830 && s.box.min.z < 922);
@@ -32,12 +35,13 @@ describe("the temple's court (seed 1)", () => {
   it('with the switch off the level is the one built without the call', async () => {
     const off = buildJourney(1);
     expect(TEMPLE_COURT_OF.has(off)).toBe(false);
+    expect([courtStands(off), courtStands(L)]).toEqual([false, true]);
     // THE CONTROL: the same sources, the switch ON, the call itself doing nothing
     vi.resetModules();
     vi.doMock('./templeCourt', async (original) => ({ ...(await original<typeof import('./templeCourt')>()), buildTempleCourt: () => null }));
     try {
-      const palace = await import('./palace'), journey = await import('../../ascent/journey');
-      palace.PALACE_STAGES.templeCourt = true;
+      const court = await import('./templeCourt'), journey = await import('../../ascent/journey');
+      court.TEMPLE_COURT_ON.on = true;
       const bare = journey.buildJourney(1);
       expect(off.solids).toEqual(bare.solids);
       expect(off).toEqual(bare);
@@ -91,15 +95,14 @@ describe("the temple's court (seed 1)", () => {
 
   it('every stair: risers of at most 0.3 m, and 2 m clear over every tread', () => {
     expect(C.stairs.map((f) => f.name)).toEqual(['covered way stair', 'entrance stair', 'step down', 'great stair', 'pagoda stair']);
-    expect(C.stairs.find((f) => f.name === 'pagoda stair')!.steps.length).toBe(TEMPLE_COURT.tower.stair.steps);
+    expect(C.stairs.find((f) => f.name === 'pagoda stair')!.steps.length).toBe(COURT.pagoda.stair.steps);
+    expect(C.stairs.find((f) => f.name === 'great stair')!.steps.length).toBe(34);
     const bad: string[] = [];
     for (const f of C.stairs) {
       expect(f.steps.length, f.name).toBeGreaterThan(0);
       const tops = f.steps.map((s) => s.box.max.y).sort((p, q) => p - q);
-      if (f.name !== 'great stair') { // (its upper steps are left out where today's hill stands higher: the todo below)
-        expect(tops[tops.length - 1], `${f.name}: its head`).toBeCloseTo(f.top, 6);
-        [f.foot, ...tops].forEach((y, i, all) => { if (i && y - all[i - 1] > 0.3 + EPS) bad.push(`${f.name}: a riser of ${(y - all[i - 1]).toFixed(3)} m to ${y.toFixed(2)}`); });
-      }
+      expect(tops[tops.length - 1], `${f.name}: its head`).toBeCloseTo(f.top, 6);
+      [f.foot, ...tops].forEach((y, i, all) => { if (i && y - all[i - 1] > 0.3 + EPS) bad.push(`${f.name}: a riser of ${(y - all[i - 1]).toFixed(3)} m to ${y.toFixed(2)}`); });
       const x0 = Math.min(...f.steps.map((s) => s.box.min.x)), x1 = Math.max(...f.steps.map((s) => s.box.max.x));
       const z0 = Math.min(...f.steps.map((s) => s.box.min.z)), z1 = Math.max(...f.steps.map((s) => s.box.max.z));
       for (let x = x0 + 0.05; x < x1; x += 0.2)
@@ -113,17 +116,18 @@ describe("the temple's court (seed 1)", () => {
     expect(bad).toEqual([]);
   });
 
-  it('nothing to stand on in the court over 68.3 but the way in, the wall walk and the pagoda', () => {
+  it('nothing to stand on in the court over 68.3 but the way in, the wall walk, the pagoda and its terrace', () => {
     // (the covered way's own floor and flight lead to the platform: they are part of "the platform and its stairs")
-    const WAY_IN = new Set(['platform', 'covered way floor', 'covered way stair', 'entrance stair', 'step down']);
+    const MAY = new Set(['platform', 'covered way stair', 'entrance stair', 'step down', 'pagoda', 'pagoda stair', 'terrace']);
+    const may = (s: Solid) => MAY.has(C.partOf.get(s.id) ?? '') || s.tag === 'court-platform' || s.tag?.startsWith('pagoda');
     // (the one flight of the south wall walk that stays; its deck and parapet stand south of z 836.5)
-    const K = TEMPLE_COURT.keptFlight;
+    const K = COURT.keptFlight;
     const walk = (s: Solid) => s.tag === 'walk-stair' && s.box.min.x > K.x0 && s.box.max.x < K.x1 && s.box.max.z < K.z1;
     const bad: string[] = [];
     for (const s of near) {
       const B = s.box;
-      if (B.max.x <= -28 + EPS || B.min.x >= 43 - EPS || B.max.z <= 836.5 + EPS || B.min.z >= 895 - EPS) continue;
-      if (B.max.y <= 68.3 + EPS || isUnstandableTop(s) || walk(s) || WAY_IN.has(C.partOf.get(s.id) ?? '') || C.partOf.get(s.id) === 'pagoda stair' || s.tag?.startsWith('pagoda')) continue;
+      if (B.max.x <= -28 + EPS || B.min.x >= 42 - EPS || B.max.z <= 836.5 + EPS || B.min.z >= 895 - EPS) continue;
+      if (B.max.y <= 68.3 + EPS || isUnstandableTop(s) || walk(s) || may(s)) continue;
       // open to the air anywhere: no other piece lies on it there
       let open: string | null = null;
       for (let x = B.min.x + 0.05; x < B.max.x && !open; x += 0.25)
@@ -139,32 +143,121 @@ describe("the temple's court (seed 1)", () => {
     const column = (what: string, x: number, z: number, top: number, from = -Infinity) => {
       for (let y = Math.max(from, ph.terrainHeight(x, z)) + 0.05; y < top; y += 0.25) if (!near.some((s) => holds(s, x, y, z))) { holes.push(`${what} at (${x}, ${y.toFixed(2)}, ${z})`); return; }
     };
-    const { inner, west, east, gatehouse } = TEMPLE_COURT, bar = COURT_GATE.bar[0];
+    const { inner, west, east, gatehouse } = COURT, bar = COURT_GATE.bar[0];
     for (let x = inner.west[0]; x <= inner.east[1] + EPS; x += 0.25) {
       const opening = x > bar.min.x && x < bar.max.x;
       column('inner wall', x, (inner.z0 + inner.z1) / 2, inner.top, opening ? gatehouse.head : undefined);
     }
+    // (north of the east wall World Terrain's rock closes the court)
+    for (let z = TEMPLE_COURT_GROUND.rock.z0; z <= TEMPLE_COURT_GROUND.rock.z1; z += 0.25) { const y = ph.terrainHeight(TEMPLE_COURT_GROUND.rock.x, z); if (y < TEMPLE_COURT_GROUND.rock.least - 0.01) holes.push(`the rock at z ${z}: ${y.toFixed(2)}`); }
     // (the hall's own wall raised, the stair tower S3, then the court's own; at z 903 the last stairwell's south wall takes over)
     for (let z = west.raised[0]; z <= west.own.z1 + EPS; z += 0.25) column('west wall', -28.5, z, west.top);
     for (let z = east.z0; z <= east.z1 + EPS; z += 0.25) column('east wall', (east.x0 + east.x1) / 2, z, east.top);
     expect(holes).toEqual([]);
   });
 
+  it('one kind of closing wall: a plain body, the last 0.3 m a slide-off piece over the whole of it, the foot at 67.4 or lower', () => {
+    const tops: Record<string, number> = { 'inner wall': COURT.inner.top, 'west wall': COURT.west.top, 'east wall': COURT.east.top, 'walls beside the great stair': COURT.beside.top, 'end wall': COURT.endWall.top, gatehouse: COURT.gatehouse.top };
+    const all = L.solids.filter((s) => C.partOf.has(s.id)), bad: string[] = [];
+    for (const [name, top] of Object.entries(tops)) {
+      const own = all.filter((s) => C.partOf.get(s.id) === name), caps = own.filter((s) => s.slideTop), bodies = own.filter((s) => !s.slideTop);
+      expect([caps.length > 0, bodies.length > 0], name).toEqual([true, true]);
+      for (const s of caps) {
+        if (Math.abs(s.box.max.y - top) > EPS || Math.abs(s.box.max.y - s.box.min.y - COPING.high) > EPS) bad.push(`${name}: the coping ${show(s)}`);
+        if (Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > SLIDE_TOP_MAX_WIDTH + EPS) bad.push(`${name}: too wide, ${show(s)}`);
+      }
+      for (const s of bodies) {
+        const B = s.box;
+        // (what fills the drawbridge's doorway ends under the lintel, and the lintels hang)
+        if (B.max.y < top - COPING.high - EPS) { if (!near.some((q) => q !== s && holds(q, (B.min.x + B.max.x) / 2, B.max.y + 0.01, (B.min.z + B.max.z) / 2))) bad.push(`${name}: ends low, ${show(s)}`); continue; }
+        if (B.max.y > top - COPING.high + EPS) bad.push(`${name}: no coping, ${show(s)}`);
+        const hangs = s.tag === 'lintel' || B.min.y === COURT.gatehouse.head || name === 'end wall';
+        if (!hangs && B.min.y > COURT.foot + EPS) bad.push(`${name}: its foot, ${show(s)}`);
+        for (let x = B.min.x + 0.05; x < B.max.x; x += 0.25)
+          for (let z = B.min.z + 0.05; z < B.max.z; z += 0.25) if (!caps.some((q) => holds(q, x, top - 0.01, z))) { bad.push(`${name}: no coping at (${x.toFixed(2)}, ${z.toFixed(2)})`); x = Infinity; break; }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  describe('the terrace', () => {
+    const T = COURT.terrace;
+    it('is level with the ring and the floor of the upper door: from the room to its middle without a step over 0.05 m', () => {
+      const top = pagodaRoofs(L)[0].box.max.y, body = { pos: { x: -16, y: top, z: 849.6 }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 }, bad: string[] = [];
+      const to = { x: (T.x0 + T.x1) / 2, z: (T.z0 + T.z1) / 2 }, dt = 1 / 60;
+      for (let i = 0; i < 1200 && Math.hypot(to.x - body.pos.x, to.z - body.pos.z) > 0.06; i++) {
+        // (straight out through the door, then to the middle)
+        const d = body.pos.x < T.x0 ? { x: 1, z: 0 } : { x: to.x - body.pos.x, z: to.z - body.pos.z }, l = Math.hypot(d.x, d.z), y = body.pos.y;
+        Object.assign(body.vel, { x: (3 * d.x) / l, y: -1, z: (3 * d.z) / l });
+        const c = ph.moveAndCollide(body, dt, { wasGrounded: true, stepHeight: 0.05, snapDown: 0.05 });
+        if (!c.grounded || Math.abs(body.pos.y - y) > 0.05 || Math.abs(body.pos.y - top) > 0.05) { bad.push(`at (${body.pos.x.toFixed(2)}, ${body.pos.y.toFixed(3)}, ${body.pos.z.toFixed(2)})${c.grounded ? '' : ', no floor'}`); break; }
+      }
+      expect(bad).toEqual([]);
+      expect(Math.hypot(to.x - body.pos.x, to.z - body.pos.z), 'he got there').toBeLessThanOrEqual(0.06);
+    });
+    it('has nothing over it for 4.5 m but its own railing', () => {
+      const top = pagodaRoofs(L)[0].box.max.y;
+      const over = L.solids.filter((s) => s.tag !== 'court-rail' && s.box.max.x > T.x0 + EPS && s.box.min.x < T.x1 - EPS && s.box.max.z > T.z0 + EPS && s.box.min.z < T.z1 - EPS && s.box.max.y > top + EPS && s.box.min.y < top + 4.5 - EPS);
+      expect(over.map(show)).toEqual([]);
+    });
+    it('is at least 40 m from the gatehouse and from the drum tower, at every point', () => {
+      for (const name of ['gatehouse', 'drum tower']) {
+        const own = C.added.filter((s) => C.partOf.get(s.id) === name);
+        expect(own.length, name).toBeGreaterThan(0);
+        const d = Math.min(...own.map((s) => Math.hypot(Math.max(s.box.min.x - T.x1, T.x0 - s.box.max.x, 0), Math.max(s.box.min.z - T.z1, T.z0 - s.box.max.z, 0))));
+        expect(d, name).toBeGreaterThanOrEqual(40 - EPS);
+      }
+    });
+    it('lies in the court’s space, whoever stands on it', () => {
+      const top = pagodaRoofs(L)[0].box.max.y;
+      expect(T.x0 >= COURT_SPACE.x0 && T.x1 <= COURT_SPACE.x1 && T.z0 >= COURT_SPACE.z0 && T.z1 <= COURT_SPACE.z1 && top > COURT_SPACE.y0 && top < COURT_SPACE.y1).toBe(true);
+    });
+  });
+
+  it('the barracks, the storehouse and the stable end at 73.5', () => {
+    for (const name of ['barracks', 'storehouse', 'stable']) expect(Math.max(...C.added.filter((s) => C.partOf.get(s.id) === name).map((s) => s.box.max.y)), name).toBe(73.5);
+  });
+
+  it('the closed pockets give him back, and no zone of theirs touches a floor he may stand on', () => {
+    const zones = L.zones.filter((q) => q.returnOnly && COURT.pockets.some((p) => p.min.x === q.box.min.x && p.min.z === q.box.min.z && p.max.x === q.box.max.x));
+    expect(zones.length).toBe(COURT.pockets.length);
+    // (the game's own test: a body's box, half a metre wider, `Motor.placedSafe`)
+    const touched = (x: number, y: number, z: number) => zones.some((q) => x + 0.85 > q.box.min.x && x - 0.85 < q.box.max.x && z + 0.85 > q.box.min.z && z - 0.85 < q.box.max.z && y + 1.7 > q.box.min.y && y < q.box.max.y);
+    const bad: string[] = [];
+    const floor = (what: string, x0: number, z0: number, x1: number, z1: number, y: number) => {
+      for (let x = x0 + 0.35; x <= x1 - 0.35 + EPS; x += 0.25) for (let z = z0 + 0.35; z <= z1 - 0.35 + EPS; z += 0.25) if (touched(x, y, z)) { bad.push(`${what} at (${x.toFixed(2)}, ${z.toFixed(2)})`); return; }
+    };
+    floor('the court', COURT_SPACE.x0, COURT.inner.z0 - 8, COURT_SPACE.x1, COURT.inner.z0, 68);
+    floor('the great stair', COURT.great.x0, COURT.great.z0, COURT.great.x1, COURT.great.head, 70);
+    floor('the forecourt and the annex', -21.4, 906.6, 30, 916, 78);
+    floor('the platform', COURT.platform.x0, COURT.platform.z0, COURT.platform.x1, COURT.platform.z1, 73);
+    floor('the covered way', COURT.way.x0, COURT.way.z0 + COURT.way.wall, COURT.way.x1, COURT.way.z1 - COURT.way.wall, 70);
+    expect(bad).toEqual([]);
+    for (const [x, y, z] of [[-24, 68, 900], [-16, 68, 902], [16, 68, 902], [34, 68, 902], [34, 68, 911], [22, 70.5, 834.5]]) expect(touched(x, y, z), `(${x}, ${z})`).toBe(true);
+  });
+
   describe('every post has a floor and room for a body', () => {
     for (const p of COURT_POSTS) {
-      const [x, y, z] = p.at, what = `${p.id}, ${p.class}, at (${x}, ${y}, ${z})`;
-      if (p.id === 3080) {
-        it.todo(`${what}: he stands on the pond, whose basin (67.7) is World Terrain's; today the garden's island is there`);
-        continue;
-      }
-      it(what, () => {
+      const [x, y, z] = p.at;
+      it(`${p.id}, ${p.class}, at (${x}, ${y}, ${z})`, () => {
         const floor = ph.groundHeight(x, z, y + 0.1).y;
         expect(Math.abs(floor - y), `the floor under him, ${floor.toFixed(3)}`).toBeLessThanOrEqual(0.1);
         expect(ph.isFree(box3(x - 0.5, floor + 0.01, z - 0.5, x + 0.5, floor + 2, z + 0.5)), 'room for a body 0.5 in radius and 2 high').toBe(true);
       });
+      it(`${p.id} is in the court's space`, () => expect(x >= COURT_SPACE.x0 && x <= COURT_SPACE.x1 && z >= COURT_SPACE.z0 && z <= COURT_SPACE.z1 && y >= COURT_SPACE.y0 && y <= COURT_SPACE.y1).toBe(true));
     }
+    it('and the shrine at the entrance', () => {
+      const { x, y, z } = ENTRANCE_SHRINE;
+      expect(Math.abs(ph.groundHeight(x, z, y + 0.1).y - y)).toBeLessThanOrEqual(0.05);
+      expect(ph.isFree(box3(x - 0.5, y + 0.01, z - 0.5, x + 0.5, y + 2, z + 0.5))).toBe(true);
+    });
   });
 
-  it.todo("the great stair's 34 risers from 68 to 78: its upper steps are inside today's hill until World Terrain cuts x −9 … 9, z 897 … 915");
-  it.todo('no ground in the court over 68.3 (the island, the banks and the terrace face): the level court at 68 is World Terrain’s');
+  it('no ground in the court over 68.3, and the gatehouse’s passage is level', () => {
+    const bad: string[] = [];
+    for (let x = COURT_SPACE.x0; x <= COURT_SPACE.x1; x += 0.5) for (let z = COURT_SPACE.z0; z <= COURT_SPACE.z1; z += 0.5) { const y = ph.terrainHeight(x, z); if (y > 68.3) bad.push(`(${x}, ${z}) at ${y.toFixed(2)}`); }
+    const G = COURT.gatehouse;
+    for (let x = G.open[0]; x <= G.open[1]; x += 0.5) for (let z: number = G.z0; z <= G.z1; z += 0.5) { const y = ph.terrainHeight(x, z); if (Math.abs(y - 68) > 0.02) bad.push(`the passage (${x}, ${z}) at ${y.toFixed(2)}`); }
+    expect(bad.slice(0, 20)).toEqual([]);
+  });
 });
