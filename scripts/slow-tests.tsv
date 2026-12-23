@@ -236,7 +236,6 @@ src/world/journey/palace/shrines.test.ts	62	src/game/resume.ts src/game/shrineBa
 src/world/journey/palace/torii.test.ts	574	src/mechanics/phantom/appear.ts src/mechanics/shared/damage.ts src/render/world/forecourt.ts src/world/journey/palace/copings.ts src/world/journey/palace/forecourt.ts src/world/journey/palace/palace.ts src/world/slideTop.ts	nightly
 src/world/journey/palace/twoGates.test.ts	49	src/core/barredGates.ts src/core/walkAreas.ts src/game/gateKeepers.ts src/mechanics/enemies/ninja.ts src/world/ascent/journey.ts src/world/journey/palace/arrowWalk.ts src/world/journey/palace/garden.ts src/world/journey/palace/garrison.ts src/world/journey/palace/gates.ts src/world/journey/palace/palace.ts	pr	palace-shared-court-gates
 src/world/journey/palace/westWing.test.ts	40	src/world/journey/palace/palace.ts src/world/journey/palace/stage.testkit.ts src/world/journey/palace/westWing.ts	nightly
-src/world/journey/firstBridge.test.ts	769	src/world/ascent/build.ts src/world/ascent/validate.ts src/world/journey/firstBridge.ts src/world/realTries.testkit.ts src/world/slideTop.ts	nightly
 src/world/journey/pondCrossing.test.ts	215	src/world/ascent/build.ts src/world/ascent/validate.ts src/world/journey/pondCrossing.ts src/world/realTries.testkit.ts	nightly
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
 src/world/kingRock.test.ts	180	src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/kingRock.ts src/world/relief.ts	pr	king-north-rock
