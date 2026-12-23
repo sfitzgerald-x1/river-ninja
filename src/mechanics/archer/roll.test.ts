@@ -1,0 +1,390 @@
+// A ROLL ON HER WARNING WORKS, WHICHEVER WAY HE ROLLS. The real player (real key presses, his camera on her as a player holds it)
+// against a real archer on flat ground. A roll begun during her draw breaks her lead: she shoots at the place where he began it, and
+// past his side if he rolls toward her or away. Without a roll in a draw nothing may differ, step for step (ArcherActor.rollBreaksLead:
+// the switch for these tests). Every row is printed (`[roll]`) before anything of its test is asserted.
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT, type Action, type InputState } from '../../core/contract';
+import { distXZ, Rng, type Vec3 } from '../../core/math';
+import { yawToward } from '../shared/targeting';
+import { ARCHER } from '../shared/tuning';
+import type { ArcherActor } from './archer';
+import { solveShot } from './ballistics';
+import { arena, archerSpawn, at, bladeSpawn, flatLevel, type Arena } from './testkit';
+
+const PI = Math.PI;
+const T = { timeout: 900_000 };
+/** (nothing writes to it: one level for every arena) */
+const LEVEL = flatLevel();
+const pct = (h: number, n: number) => `${h}/${n} (${Math.round((100 * h) / Math.max(1, n))} %)`;
+
+type Gait = 'stand' | 'stroll' | 'run' | 'sprint';
+const GAITS: Gait[] = ['stand', 'stroll', 'run', 'sprint'];
+type Way = 'on' | 'back' | 'left' | 'right' | 'toward' | 'away';
+const WAYS: Way[] = ['on', 'back', 'left', 'right', 'toward', 'away'];
+const DISTANCES = [7, 12, 15, 25, 30, 35, 39.5];
+const MOMENTS = [0.33, 0.6, 0.75, 0.85];
+const OPPOSITE: Partial<Record<Action, Action>> = { left: 'right', right: 'left', forward: 'back', back: 'forward' };
+/** The keys of a roll, his camera on her. */
+const keysOf = (way: Way, heading: Action[]): Action[] =>
+  way === 'on' ? heading : way === 'back' ? heading.map((k) => OPPOSITE[k]!) : way === 'toward' ? ['forward'] : way === 'away' ? ['back'] : [way];
+/** The ways he may be going: across her line; at the middle distances slantwise too (nearer he would run into her, farther out of her sight). */
+const headings = (d: number): Action[][] => (d >= 15 && d <= 30 ? [['left'], ['right'], ['left', 'forward'], ['right', 'forward'], ['left', 'back'], ['right', 'back']] : [['left'], ['right']]);
+
+const healed = (w: Arena): void => (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5);
+const struck = (w: Arena, id: unknown): boolean => w.events('projectileImpact', (p) => p.projectileId === id && p.onEntity === true).length > 0;
+function moving(w: Arena, gait: Gait, keys: Action[], pressed: Action[] = [], released: Action[] = []): InputState {
+  const i = w.input(gait === 'sprint' ? [...keys, 'sprint'] : keys, pressed, released);
+  if (gait === 'stroll') i.move = { x: i.move.x * 0.45, y: i.move.y * 0.45 };
+  return i;
+}
+function pin(a: { pos: Vec3; vel?: Vec3 }, x: number, z: number): void {
+  a.pos.x = x;
+  a.pos.z = z;
+  if (a.vel) a.vel.x = a.vel.z = 0;
+}
+
+interface Plan {
+  id: number;
+  d: number;
+  gait: Gait;
+  heading: Action[];
+  /** The roll: this long (s) after her draw began. */
+  roll?: { t: number; way: Way };
+  /** Turns round every 0.5 s. */
+  zigzag?: boolean;
+  /** false: without the rule. */
+  change?: boolean;
+}
+interface Shot {
+  time: number;
+  vel: Vec3;
+  hit: boolean;
+}
+/**
+ * ONE ARROW, in a fresh arena. Until her draw begins she keeps the distance named from him (so that it is that distance, whatever
+ * his gait); from then on she stands where she is. A string: she loosed none, and why.
+ */
+function shoot(o: Plan): Shot | string {
+  const d = o.d + 0.02; // (a hair more: at under 7 m she runs)
+  const w = arena([archerSpawn(o.id, at(0, 0, d), PI, { watch: [at(0, 1.2, 0)] })], at(0, 0, 0), { level: LEVEL });
+  const a = w.archers[0];
+  a.rollBreaksLead = o.change ?? true;
+  w.run(0.1);
+  w.alertAll();
+  let drawAt: number | null = null;
+  let place = { x: 0, z: d };
+  let keys = o.heading;
+  let rolled = false;
+  let letGo = false;
+  const input = (t: number): InputState => {
+    if (drawAt === null) {
+      drawAt = a.drawStartedAt();
+      place = drawAt === null ? { x: w.player.pos.x, z: w.player.pos.z + d } : { x: a.pos.x, z: a.pos.z };
+    }
+    pin(a, place.x, place.z);
+    w.setCamera(yawToward(w.player.pos, a.pos));
+    if (o.roll && !rolled && drawAt !== null && t >= drawAt + o.roll.t - 1e-9) {
+      rolled = letGo = true;
+      keys = keysOf(o.roll.way, o.heading); // (and he goes on that way at his gait)
+      return moving(w, o.gait, keys, ['dodge']);
+    }
+    const up: Action[] = letGo ? ['dodge'] : [];
+    letGo = false;
+    if (o.gait === 'stand') return w.input([], [], up);
+    return moving(w, o.gait, o.zigzag && Math.floor(t / 0.5) % 2 ? o.heading.map((k) => OPPOSITE[k]!) : keys, [], up);
+  };
+  w.run(8, input, () => {
+    const r = w.releases()[0];
+    if (r) return w.sim.time > r.time + ARCHER.arrowLife || w.events('projectileImpact', (p) => p.projectileId === r.p.projectileId).length > 0;
+    return drawAt !== null && a.drawStartedAt() === null; // (called off)
+  });
+  const r = w.releases()[0];
+  if (!r) return drawAt === null ? 'no draw' : (Object.entries(a.aborts).find(([, n]) => n > 0)?.[0] ?? 'nothing');
+  return { time: r.time, vel: { ...(r.p.vel as Vec3) }, hit: struck(w, r.p.projectileId) };
+}
+
+describe('a roll on her warning', () => {
+  it('dodges the arrow in at least 9 of 10, whichever way he rolls, at every distance', T, () => {
+    let id = 1000;
+    const cell = (d: number, way: Way, moments: readonly (readonly [number, number])[], seeds: number, change = true) => {
+      const rng = new Rng(d * 7919 + WAYS.indexOf(way) * 131 + moments.length);
+      const c = { n: 0, missed: 0, none: [] as string[], hits: [] as string[] };
+      for (const gait of GAITS)
+        for (const [lo, hi] of moments)
+          for (let s = 0; s < seeds; s++) {
+            const t = rng.range(lo, hi);
+            const heading = rng.pick(headings(d));
+            const r = shoot({ id: id++, d, gait, heading, roll: { t, way }, change });
+            const what = `${gait} ${heading.join('+')} ${t.toFixed(2)} s`;
+            if (typeof r === 'string') c.none.push(`${what}: ${r}`);
+            else {
+              c.n++;
+              if (r.hit) c.hits.push(what);
+              else c.missed++;
+            }
+          }
+      return c;
+    };
+    const exact = MOMENTS.map((t) => [t, t] as const);
+    const cells: { name: string; n: number; share: number }[] = [];
+    for (const d of DISTANCES) {
+      const row: string[] = [];
+      for (const way of WAYS) {
+        const c = cell(d, way, exact, 2);
+        cells.push({ name: `${way} at ${d} m`, n: c.n, share: c.missed / Math.max(1, c.n) });
+        row.push(`${way} ${pct(c.missed, c.n)}`);
+        if (c.hits.length) console.log(`[roll]   hit, ${way} at ${d} m: ${c.hits.join(' · ')}`);
+        if (c.none.length) console.log(`[roll]   no arrow, ${way} at ${d} m: ${c.none.join(' · ')}`);
+      }
+      const old = cell(d, 'on', exact, 2, false);
+      console.log(`[roll] missed him at ${d} m: ${row.join(' · ')} | before the rule, on: ${pct(old.missed, old.n)}`);
+    }
+    // (printed, not judged: a roll in the last moment before she lets go)
+    const last = [[ARCHER.drawTelegraph - 0.1, ARCHER.drawTelegraph - 0.02]] as const;
+    for (const d of DISTANCES) {
+      const row = WAYS.map((way) => {
+        const c = cell(d, way, last, 1);
+        return `${way} ${c.missed}/${c.n}`;
+      });
+      console.log(`[roll] 0.02 to 0.1 s before the release, at ${d} m: ${row.join(' · ')}`);
+    }
+    for (const c of cells) {
+      expect(c.n, `${c.name}: arrows`).toBeGreaterThanOrEqual(20);
+      expect(c.share, `${c.name}: the share that misses`).toBeGreaterThanOrEqual(0.9);
+    }
+  });
+
+  it('who does not roll is shot at exactly as before, arrow by arrow', T, () => {
+    const N = 40;
+    const rows: { name: string; now: (Shot | string)[]; before: (Shot | string)[] }[] = [];
+    const who: { name: string; gait: Gait; zigzag?: boolean }[] = [
+      { name: 'runs across', gait: 'run' },
+      { name: 'sprints across', gait: 'sprint' },
+      { name: 'strolls', gait: 'stroll' },
+      { name: 'stands', gait: 'stand' },
+      { name: 'zig-zags', gait: 'run', zigzag: true },
+    ];
+    const hits = (l: (Shot | string)[]) => l.filter((s) => typeof s !== 'string' && s.hit).length;
+    const loosed = (l: (Shot | string)[]) => l.filter((s) => typeof s !== 'string').length;
+    for (const o of who)
+      for (const d of [12, 25, 39.5]) {
+        const all = (change: boolean) => Array.from({ length: N }, (_, k) => shoot({ id: 4000 + k, d, gait: o.gait, zigzag: o.zigzag, heading: [k % 2 ? 'left' : 'right'], change }));
+        const r = { name: `${o.name} at ${d} m`, now: all(true), before: all(false) };
+        rows.push(r);
+        console.log(`[roll] no roll, ${r.name}: hit ${pct(hits(r.now), loosed(r.now))} · before ${pct(hits(r.before), loosed(r.before))}`);
+      }
+    for (const r of rows) {
+      expect(loosed(r.now), `${r.name}: arrows`).toBe(N);
+      expect(r.now, r.name).toEqual(r.before);
+    }
+  });
+});
+
+interface Loosed {
+  by: ArcherActor;
+  time: number;
+  /** When the arrow is over the point she aimed at. */
+  lands: number;
+  window: { from: number; to: number };
+}
+/** `seconds` of a player who runs to and fro before the archers standing at `posts` and rolls on every warning, some way or other. */
+function roller(posts: Vec3[], seconds: number, seed: number, change: boolean) {
+  const w = arena(posts.map((p, k) => archerSpawn(6000 + seed * 10 + k, p, PI, { watch: [at(0, 1.2, 0)] })), at(0, 0, 0), { level: LEVEL });
+  for (const a of w.archers) a.rollBreaksLead = change;
+  w.run(0.1);
+  w.alertAll();
+  const warnings = () => w.events('enemyTelegraph', (p) => p.kind === 'shoot');
+  let warned = 0;
+  let dir = 1;
+  let letGo = false;
+  let presses: { at: number; radial: boolean; side: Action; archer: ArcherActor }[] = [];
+  const arrows: Loosed[] = [];
+  const input = (t: number): InputState => {
+    w.archers.forEach((a, k) => pin(a, posts[k].x, posts[k].z));
+    w.setCamera(0);
+    const p = w.player.pos;
+    if (p.x * dir > 5) dir = -dir;
+    const due = presses.find((q) => t >= q.at - 1e-9);
+    if (due) {
+      presses = presses.filter((q) => q !== due);
+      letGo = true;
+      w.setCamera(yawToward(p, due.archer.pos));
+      // (toward her or away: the one that brings him back to his line)
+      return w.input([due.radial ? (p.z > 0 ? 'back' : 'forward') : due.side], ['dodge']);
+    }
+    const i = w.input([dir > 0 ? 'left' : 'right'], [], letGo ? ['dodge'] : []);
+    letGo = false;
+    return i;
+  };
+  w.run(seconds, input, () => {
+    healed(w);
+    if (w.archers.some((a) => a.awareness() !== 'alert')) w.alertAll();
+    for (const e of warnings().slice(warned)) {
+      // (seeded by the warning's number: the same plan with the rule and without)
+      const rng = new Rng(seed * 6151 + warned++ * 97);
+      presses.push({ at: e.time + rng.range(0.33, 0.85), radial: rng.chance(0.4), side: rng.chance(0.5) ? 'left' : 'right', archer: w.archers.find((a) => a.id === e.p.enemyId)! });
+    }
+    for (const r of w.releases().slice(arrows.length)) {
+      const by = w.archers.find((a) => a.id === r.p.ownerId)!;
+      const v = r.p.vel as Vec3;
+      arrows.push({ by, time: r.time, lands: r.time + distXZ(r.p.pos as Vec3, by.debug().predicted!) / Math.hypot(v.x, v.z), window: by.landingWindows()[0] });
+    }
+  });
+  const stats = w.archers.reduce((s, a) => ({ reaimed: s.reaimed + a.rollStats.reaimed, kept: s.kept + a.rollStats.kept, calledOff: s.calledOff + a.rollStats.calledOff }), { reaimed: 0, kept: 0, calledOff: 0 });
+  const aborts = w.archers.map((a) => Object.entries(a.aborts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ') || 'none').join(' | ');
+  return { arrows, stats, aborts, warned, rolls: w.events('dodge', (p) => p.id === w.player.id).length, hits: w.arrowHits().length };
+}
+
+describe('it is no switch', () => {
+  it('a minute of rolls on every warning: no fewer arrows than without the rule, no draw called off by it', T, () => {
+    const rows: { name: string; now: ReturnType<typeof roller>; before: ReturnType<typeof roller> }[] = [];
+    for (const d of [15, 30])
+      for (const seed of [1, 2, 3]) {
+        const r = { name: `at ${d} m, seed ${seed}`, now: roller([at(0, 0, d)], 60, seed, true), before: roller([at(0, 0, d)], 60, seed, false) };
+        rows.push(r);
+        console.log(`[roll] a minute ${r.name}: ${r.now.arrows.length} arrows in ${r.now.warned} draws, ${r.now.rolls} rolls, ${r.now.hits} hits (called off by the rule ${r.now.stats.calledOff}; aborts: ${r.now.aborts}) · before ${r.before.arrows.length} in ${r.before.warned}, ${r.before.hits} hits (aborts: ${r.before.aborts})`);
+      }
+    for (const r of rows) {
+      expect(r.now.stats.reaimed, `${r.name}: he did roll`).toBeGreaterThan(5);
+      expect(r.now.arrows.length, r.name).toBeGreaterThanOrEqual(r.before.arrows.length);
+      expect(r.now.stats.calledOff, r.name).toBe(0);
+    }
+  });
+
+  it('two archers of one squad, 12 m apart, at the same roller: their arrows still land shotSpacing apart', T, () => {
+    const rows = [1, 2, 3].map((seed) => {
+      const r = roller([at(-6, 0, 25), at(6, 0, 25)], 90, seed, true);
+      let lands = Infinity;
+      let booked = Infinity;
+      for (let k = 1; k < r.arrows.length; k++) {
+        const [a, b] = [r.arrows[k - 1], r.arrows[k]];
+        if (a.by === b.by) continue;
+        lands = Math.min(lands, Math.abs(b.lands - a.lands));
+        booked = Math.min(booked, Math.max(b.window.from - a.window.to, a.window.from - b.window.to));
+      }
+      console.log(`[roll] two archers, seed ${seed}: ${r.arrows.length} arrows, ${r.rolls} rolls, turned to his place ${r.stats.reaimed}, kept ${r.stats.kept}, called off ${r.stats.calledOff} (aborts: ${r.aborts}); nearest landings ${lands.toFixed(2)} s apart, windows ${booked.toFixed(2)} s`);
+      return { r, lands, booked };
+    });
+    for (const { r, lands, booked } of rows) {
+      expect(new Set(r.arrows.map((a) => a.by)).size, 'both shot').toBe(2);
+      expect(r.stats.reaimed).toBeGreaterThan(5);
+      expect(lands).toBeLessThan(Infinity);
+      expect(lands).toBeGreaterThanOrEqual(ARCHER.shotSpacing - 1e-6);
+      expect(booked).toBeGreaterThanOrEqual(ARCHER.shotSpacing - 1e-6);
+    }
+  });
+});
+
+describe('an ally in the new line', () => {
+  /** She at 25 m, a blade of another group (unaware, its back to him) held at `ally()`; he rolls 0.75 s into the draw. */
+  function withAlly(id: number, gait: Gait, way: Way, ally: (rolledAt: Vec3 | null) => { x: number; z: number }) {
+    const w = arena([archerSpawn(id, at(0, 0, 25), PI, { watch: [at(0, 1.2, 0)] }), bladeSpawn(id + 1, at(-40, 0, 40), 0, { groupId: 2 })], at(gait === 'stand' ? 0 : -8, 0, 0), { level: LEVEL });
+    const a = w.archers[0];
+    w.run(0.1);
+    a.notice(w.ctx(), { ...w.player.pos }, 'group'); // (her alone)
+    let from: Vec3 | null = null;
+    let letGo = false;
+    let drawn = false;
+    let clear: boolean | null = null;
+    const heading: Action[] = ['left']; // (camera yaw 0: +x)
+    w.run(8, (t) => {
+      const s = a.drawStartedAt();
+      if (s !== null) drawn = true;
+      const press = from === null && s !== null && t >= s + 0.75 - 1e-9;
+      if (press) from = { ...w.player.pos };
+      pin(a, 0, 25);
+      const p = ally(from);
+      pin(w.blades[0], p.x, p.z);
+      const keys = from ? keysOf(way, heading) : heading;
+      if (press) {
+        letGo = true;
+        return w.input(keys, ['dodge']);
+      }
+      const up: Action[] = letGo ? ['dodge'] : [];
+      letGo = false;
+      return gait === 'stand' ? w.input([], [], up) : moving(w, gait, keys, [], up);
+    }, () => {
+      const r = w.releases()[0];
+      if (r && clear === null) {
+        const bow = r.p.pos as Vec3;
+        clear = !a.friendOnPath(w.ctx(), bow, solveShot(bow, a.debug().predicted!));
+      }
+      return r !== undefined || (drawn && a.drawStartedAt() === null);
+    });
+    return { a, clear: clear as boolean | null, predicted: a.debug().predicted, stats: a.rollStats, aborts: a.aborts };
+  }
+  /** Half way between her and the place he rolled from; far off until he rolls. */
+  const between = (rolledAt: Vec3 | null) => (rolledAt ? { x: rolledAt.x / 2, z: (rolledAt.z + 25) / 2 } : { x: -40, z: 40 });
+
+  it('she does not shoot him: the other side, the old aim if it cannot catch the roll, else no arrow', T, () => {
+    const seeds = [0, 1, 2, 3, 4, 5];
+    const on = seeds.map((s) => withAlly(8000 + s * 10, 'run', 'on', between));
+    const back = seeds.map((s) => withAlly(8100 + s * 10, 'run', 'back', between));
+    // (1.1 m beside the line to him: free of the straight shot, in the way of the one past that side)
+    const beside = seeds.map((s) => ({ side: s % 2 ? 1 : -1, r: withAlly(8200 + s * 10, 'stand', 'toward', () => ({ x: (s % 2 ? 1 : -1) * 1.1, z: 12.5 })) }));
+    const row = (name: string, l: ReturnType<typeof withAlly>[]) =>
+      console.log(`[roll] an ally in the line, ${name}: ${l.map((r) => `${r.clear === null ? 'no arrow' : r.clear ? 'clear of him' : 'THROUGH HIM'} (turned ${r.stats.reaimed}, kept ${r.stats.kept}, off ${r.stats.calledOff})`).join(' · ')}`);
+    row('he rolls on', on);
+    row('he rolls back', back);
+    row('he rolls toward her, the ally beside the line', beside.map((b) => b.r));
+    for (const r of [...on, ...back, ...beside.map((b) => b.r)]) expect(r.clear).not.toBe(false);
+    for (const r of on) {
+      expect(r.stats.reaimed).toBe(0);
+      expect(r.stats.kept + r.stats.calledOff).toBe(1);
+      if (r.clear === null) expect(r.aborts.friendly).toBe(1);
+    }
+    expect(on.some((r) => r.clear === null), 'a lead that would catch him is not loosed').toBe(true);
+    for (const r of back) {
+      expect(r.stats.kept, 'the old aim is kept').toBe(1);
+      expect(r.clear, 'and loosed').toBe(true);
+    }
+    for (const { side, r } of beside) {
+      expect(r.stats.reaimed).toBe(1);
+      expect(r.clear).toBe(true);
+      expect(r.predicted!.x * side, 'past his other side').toBeLessThan(0);
+    }
+  });
+});
+
+describe('nobody rolls', () => {
+  it('60 s of a fight with two archers and a blade: step for step the same', T, () => {
+    const play = (change: boolean) => {
+      const w = arena([archerSpawn(9001, at(-8, 0, 22), PI), archerSpawn(9002, at(8, 0, 22), PI), bladeSpawn(9003, at(0, 0, 12), PI)], at(0, 0, 0), { level: LEVEL });
+      for (const a of w.archers) a.rollBreaksLead = change;
+      w.run(0.1);
+      w.alertAll();
+      const rng = new Rng(4711);
+      let keys: Action[] = [];
+      let until = 0;
+      const steps: string[] = [];
+      // (he runs, sprints, turns, stops and jumps; no blows: the archers are to live and shoot for the whole minute)
+      w.run(60, (t) => {
+        const pressed: Action[] = [];
+        if (t >= until) {
+          until = t + rng.range(0.3, 1.2);
+          const p = w.player.pos;
+          const x: Action = Math.abs(p.x) > 12 ? (p.x > 0 ? 'right' : 'left') : rng.pick<Action>(['left', 'right']);
+          const z: Action = Math.abs(p.z) > 12 ? (p.z > 0 ? 'back' : 'forward') : rng.pick<Action>(['forward', 'back']);
+          keys = rng.pick<Action[]>([[x], [x], [z], [x, z], [x, 'sprint'], [x, z, 'sprint'], []]);
+          if (rng.chance(0.2)) pressed.push('jump');
+        }
+        return w.input(keys, pressed);
+      }, () => {
+        healed(w);
+        steps.push([w.player, ...w.enemies].map((a) => {
+          const v = a.view();
+          return `${v.pos.x},${v.pos.y},${v.pos.z},${v.yaw},${v.anim},${v.hp},${v.aim ? `${v.aim.x},${v.aim.y},${v.aim.z}` : '-'}`;
+        }).join(';') + `|${w.kit.projectiles().map((p) => `${p.view().pos.x},${p.view().pos.y},${p.view().pos.z}`).join(';')}`);
+      });
+      return { steps, arrows: w.releases().length, hits: w.arrowHits().length, rolls: w.events('dodge', (p) => p.id === w.player.id).length };
+    };
+    const now = play(true);
+    const before = play(false);
+    const differs = now.steps.findIndex((s, k) => s !== before.steps[k]);
+    console.log(`[roll] nobody rolls: ${now.steps.length} steps, ${now.arrows} arrows, ${now.hits} hits, ${now.rolls} rolls · before ${before.arrows} arrows, ${before.hits} hits · first step that differs: ${differs < 0 ? 'none' : `${differs} (${(differs * FIXED_DT).toFixed(2)} s)`}`);
+    expect(now.steps.length).toBe(before.steps.length);
+    expect(now.rolls).toBe(0);
+    expect(now.arrows).toBeGreaterThan(5);
+    expect(differs).toBe(-1);
+  });
+});
