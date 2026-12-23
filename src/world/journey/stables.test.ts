@@ -114,6 +114,8 @@ for (const seed of SEEDS)
         for (const o of now.solids) {
           if (o === s || (s.group !== undefined && s.group === o.group && s.leg === o.leg) || (s.tag === 'stable-fence' && o.tag === 'stable-fence') || s.tag === 'stable-lookout') continue;
           const g = gapXZ(s.box, o.box);
+          // (hay pushed right up against a fence leaves no slot: touching only, not a centimetre off it)
+          if (g < 1e-6 && [s.tag, o.tag].sort().join() === 'stable-fence,stable-hay') continue;
           if (g < 1.4 && Math.min(s.box.max.y, o.box.max.y) - Math.max(s.box.min.y, o.box.min.y) > 0.4) slots.push(`#${s.id} ${s.tag} ↔ #${o.id} ${o.tag ?? o.material} ${g.toFixed(2)}`);
         }
       expect(slots).toEqual([]);
