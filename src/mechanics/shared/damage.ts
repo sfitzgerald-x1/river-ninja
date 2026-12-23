@@ -287,7 +287,7 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
       // the blow's direction (as in `hit`), and whether it met a GUARD rather than invulnerability
       dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d,
       ...(res.deflected ? { guard: true } : null),
-      ...(res.swordOnly ? { swordOnly: true as const } : null),
+      ...(res.swordOnly ? { swordOnly: true as const, by: 'guard' as const } : null),
       kind: hit.kind, // what was deflected: a sword swing bounces, a thrown weapon ricochets
     });
   }

@@ -139,7 +139,8 @@ describe('stars from afar', () => {
   it('the spark says that only the sword helps now exactly when the limit turns a star, never on an ordinary guarded one, and not after a cut', () => {
     const s = stage(at(0, 0, 14), 0);
     const hold = (n: number) => { for (let i = 0; i < n; i++) { Object.assign(s.he.pos, at(0, 0, 0)); s.step(); } };
-    const flags = () => s.w.events('deflect', (e) => e.targetId === s.he.id).map((e) => e.p.swordOnly === true);
+    const sparks = () => s.w.events('deflect', (e) => e.targetId === s.he.id).map((e) => e.p);
+    const flags = () => sparks().map((p) => p.swordOnly === true);
     // (each star that lands is followed after 1 s by one that meets his guard)
     for (let k = 0; k < 4; k++) {
       hold(192);
@@ -158,6 +159,8 @@ describe('stars from afar', () => {
     hold(60);
     expect(s.star().applied).toBe(false);
     expect(flags().slice(5), 'an ordinary guard again').toEqual([false]);
+    // (the same stroke for all of them: the renderer picks it by `by`)
+    expect(sparks().map((p) => p.by)).toEqual(Array(6).fill('guard'));
   });
 
   it.each([8, 6])('one who runs ahead of him at his gap, %s m, for 60 s, a star as often as they come back: it costs him 32 at most', (gap) => {
