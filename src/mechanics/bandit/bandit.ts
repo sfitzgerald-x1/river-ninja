@@ -123,6 +123,8 @@ export const BANDIT_AI = {
   ledgeAfter: 0.5, // s standing above him before it counts as on a ledge
   hitRevealRange: 4,
   respawnJump: 6,
+  hangs: 0.3, // s at rest on a solid, alert, before it looks whether its middle is past the edge
+  hurledDrop: 40, // m: over the rim of a roof marked throwOff, by a heavy blow or a rush
   pushFriction: 20, // m/s² while knocked back (≈ 2 m of travel from a 9 m/s push)
   // --- G2 balance (review of 27c20c5: "aimed mash is nearly free"): hp, flinchImmunity, commitFrac, pushFlinch,
   // spreadDeg and holdDistance are in shared BANDIT now ---
@@ -225,6 +227,8 @@ const SEEK_ROUND: readonly (readonly [number, number])[] = (() => {
       for (let dj = -m; dj <= m; dj++) if (Math.max(Math.abs(di), Math.abs(dj)) === m && di !== 0 && dj !== 0 && Math.abs(di) !== Math.abs(dj)) out.push([di, dj]);
   return out;
 })();
+/** The player's own heavy strokes: not Fire, not anything thrown. */
+const MELEE_THROWS: ReadonlySet<HitInfo['kind']> = new Set<HitInfo['kind']>(['heavy', 'swipe', 'spin', 'drop']);
 /** Where knownFloor looks next, and what its legs did not get to. */
 interface FloorSeek {
   seek: number;
@@ -336,6 +340,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private ledgeT = 0;
   private ledged = false;
   private pushing = false;
+  /** …by a blow that may carry it over the rim of a roof marked for it (Solid.throwOff), and the solid it last stood on. */
+  private hurled = false;
+  private stoodOn: Solid | null = null;
   /** When a blow last carried it. */
   private pushedAt = -Infinity;
   /** Sliding off an un-standable top (a trunk / ward): the shared helper chose a safe exit; its own guards stand aside. */
@@ -717,6 +724,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.setAction(hit.heavy ? 'stagger' : 'hurt', hit.heavy ? NINJA.staggerTime : NINJA.hurtTime);
     this.vel = { x: hit.knockback.x, y: Math.max(this.vel.y, Math.min(hit.knockback.y, 4)), z: hit.knockback.z };
     this.pushing = true;
+    this.hurled = !isThrownHit(hit) && (hit.kind === 'rush' || hit.kind === 'heavy' || (!!hit.heavy && MELEE_THROWS.has(hit.kind)));
     this.pushedAt = ctx.time;
     return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
   }
@@ -1958,6 +1966,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       return;
     }
     const t = this.target(ctx);
+    if (this.stepsIn(ctx)) return;
     if (this.takeWayUp(ctx, t)) return;
     if (!t) {
       this.releaseMelee();
@@ -2127,6 +2136,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private highPlan: WayPlanner | null = null;
   /** The higher map does not know the floor under it (a platform with the roof over it): first to the nearest it knows, then the question. */
   private toMap: (FloorSeek & { spot: Vec3 | null; until: number; there: boolean }) | null = null;
+  /** s it has stood still on a solid (stepsIn), and the place it steps in to. */
+  private hangT = 0;
+  private inTo: { at: Vec3; until: number } | null = null;
   /** The map the question it waits on was put to. */
   private askedHigh = false;
   /** A gate opened or closed while it was on its way to `at`: the new question goes on, half-way up too, whatever becomes of the old way.
@@ -2253,6 +2265,28 @@ export class BanditActor implements EnemyActor, HoldMember {
       m.until = ctx.time + distXZ(this.pos, q) / BANDIT.walkSpeed + 1;
     }
     return true;
+  }
+  /** Thrown or shoved, it has come to rest with its middle past an edge: from there its footing rule refuses every way, and it would stand
+   *  there for good. First a step in, onto what holds it. True: on that step. (Nobody in a Bandit King's squad: his fight is as it was.) */
+  private stepsIn(ctx: SimContext): boolean {
+    const s = this.inTo;
+    if (s) {
+      const d = distXZ(this.pos, s.at);
+      if (d > 0.1 && ctx.time < s.until && this.grounded) {
+        const v = Math.min(BANDIT.walkSpeed, 4 * d) / d;
+        this.wish = { x: (s.at.x - this.pos.x) * v, z: (s.at.z - this.pos.z) * v };
+        this.jumpWish = false;
+        return true;
+      }
+      this.inTo = null;
+    }
+    const still = this.grounded && this.onSolid && !this.ledged && this.action === 'none' && Math.hypot(this.vel.x, this.vel.z) < 0.1 && this.findsWays();
+    this.hangT = still ? this.hangT + ctx.dt : 0;
+    if (this.hangT < BANDIT_AI.hangs) return false;
+    this.hangT = 0;
+    const at = this.stepHolding(ctx);
+    if (at) this.inTo = { at, until: ctx.time + BANDIT_AI.wayGiveUp };
+    return false;
   }
   /** A floor higher over the ground than the ordinary map knows? */
   private standsHigh(ctx: SimContext, q: Readonly<Vec3>): boolean {
@@ -3147,6 +3181,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.grounded = c.grounded;
     if (c.grounded) {
       this.onSolid = !!c.groundSolid;
+      this.stoodOn = c.groundSolid;
       this.stoodY = this.pos.y;
     }
     this.walls = c.walls;
@@ -3166,8 +3201,13 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
   }
 
+  /** The deepest drop its motor lets it go over now. */
+  private edgeLimit(): number {
+    if (!this.pushing) return this.dropLimit;
+    return this.hurled && this.stoodOn?.throwOff ? BANDIT_AI.hurledDrop : BANDIT_AI.maxDrop;
+  }
   protected supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
-    return supportedAt(ctx.physics, from, x, z, R, this.stand, this.pushing ? BANDIT_AI.maxDrop : this.dropLimit);
+    return supportedAt(ctx.physics, from, x, z, R, this.stand, this.edgeLimit());
   }
 
   /** Move the body in place (the motor's Body shares this.pos). */
@@ -3189,7 +3229,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return gFrom - gNew <= maxDrop + 0.02;
   }
   /** The move from `before` to the current pose is acceptable (or `before` itself was already unsafe: never trapped). */
-  private safeMove(ctx: SimContext, before: Vec3, maxDrop: number = this.pushing ? BANDIT_AI.maxDrop : this.dropLimit): boolean {
+  private safeMove(ctx: SimContext, before: Vec3, maxDrop: number = this.edgeLimit()): boolean {
     if (this.safePose(ctx, this.pos, this.pos, maxDrop) && this.safePose(ctx, before, this.pos, maxDrop)) return true;
     return !this.safePose(ctx, before, before, maxDrop);
   }
