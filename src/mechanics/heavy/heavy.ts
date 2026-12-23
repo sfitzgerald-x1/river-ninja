@@ -15,7 +15,7 @@
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
 //   IN A BATTLE (Level.battles names his group) he takes the shared turn (shared/turn.ts) and a place near the player, and the battle's
 //   ground takes the place of his leash; he sees, hears, steps and begins no attack across its edge. Beside another group's battle he is the
-//   ordinary enemy he always was, until his class has its part (keepsToEdge): never one who is deaf over an edge the player's hits cross.
+//   ordinary enemy he always was, until his class has its part (`bound`): never one who is deaf over an edge the player's hits cross.
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
@@ -1130,7 +1130,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
-    if (!ctx.level.battles || this.retired || this.inert || !keepsToEdge(ctx.physics, this)) return this.step(ctx);
+    if (!ctx.level.battles || this.retired || this.inert || !this.bound(ctx)) return this.step(ctx);
     const from = { ...this.pos };
     this.held = heldGround(ctx.physics, this);
     this.keeps = !this.dead && standsBy(ctx.physics, this);
@@ -1142,9 +1142,14 @@ export class HeavyActor implements EnemyActor {
     this.settleTurn(ctx);
   }
 
-  /** Does an edge HE KEEPS TO lie between him and the player? */
+  /** Do the battles' rules bind him? A MEMBER of any battle, also of one without a ground (it has the turn, standing by and its sleep), and one
+   *  whose class has its part. Anyone else is the ordinary enemy he always was, beside another group's edge too. */
+  private bound(ctx: SimContext): boolean {
+    return !!ctx.level.battles && (!!battleOf(ctx.level, this.groupId) || keepsToEdge(ctx.physics, this));
+  }
+  /** Does an edge that binds him lie between him and the player, or does his battle sleep? */
   private edge(ctx: SimContext, him: Actor | null): boolean {
-    return !!ctx.level.battles && keepsToEdge(ctx.physics, this) && edgeBetween(ctx, this, him);
+    return this.bound(ctx) && edgeBetween(ctx, this, him);
   }
 
   // ---------------------------------------------------------------- in a battle: the shared turn (shared/turn.ts), its ground, standing by
@@ -1269,7 +1274,7 @@ export class HeavyActor implements EnemyActor {
     this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
-      this.steer.closed = ctx.level.battles && keepsToEdge(ctx.physics, this) ? closedGround(ctx.physics, this) : undefined;
+      this.steer.closed = this.bound(ctx) ? closedGround(ctx.physics, this) : undefined;
       // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
       // inherits none of its tokens, slot, slash reservation or intervals
       const prev = this.squad.members.get(this.id);
@@ -1382,7 +1387,7 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.keeps && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
-    else if (ctx.level.battles && keepsToEdge(ctx.physics, this) && this.comeIn(ctx)) this.evadeTo = null;
+    else if (this.bound(ctx) && this.comeIn(ctx)) this.evadeTo = null;
     else if (this.evadeTo && ctx.time <= this.evadeUntil) {
       if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.endEvade(ctx);
     } else if (this.evadeTo) {
@@ -2334,7 +2339,7 @@ export class HeavyActor implements EnemyActor {
    * and only in his turn (`owed`: an answer to the player's blows goes first; refused, he stays as he is, guard up, and asks again).
    */
   private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor, owed = id === 'shove'): boolean {
-    if (ctx.level.battles && keepsToEdge(ctx.physics, this) && (this.keeps || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
+    if (this.bound(ctx) && (this.keeps || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
     // NOTHING of his STARTS while he slides off a trunk / ward top (an attack or a queued riposte waits for real ground;
     // a riposte whose window has passed by then is simply dropped)
     if (this.topExit) return false;
