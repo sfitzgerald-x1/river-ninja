@@ -76,6 +76,20 @@ describe('a return never crosses a barrier', () => {
     expect(far.x).toBeGreaterThan(2);
     expect(Math.abs(far.z), 'past the crowd').toBeGreaterThan(3);
   });
+  it('he last stood at the very edge of a bridge, his middle past it: back onto the bridge beside that spot, not to the place before it', () => {
+    // (the deck begins at x 3, 14 m over the gorge; he stood at x 2.7, on the rim of his footprint alone)
+    const deck = (gap = 0): Solid[] => [{ id: 9010, box: box3(3 + gap, -1, -8, 12, 0, 8), material: 'wood', tag: 'bridge-span' } as Solid];
+    const gorge = (x: number) => (x > 2 && x < 13 ? -14 : 0), spot = { x: 2.7, y: 0, z: 0 };
+    for (const taken of [true, false]) {
+      const p = back(deck(), { spot, terrain: gorge, taken });
+      expect(Math.abs(p.y), `returned to ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`).toBeLessThan(0.1);
+      expect(p.x, 'on the deck').toBeGreaterThan(2.6);
+      expect(Math.hypot(p.x - spot.x, p.z - spot.z), 'beside the spot').toBeLessThan(2);
+    }
+    // (and a wall along that edge still bars it: what the rim reaches over is no gap, but a wall is a wall)
+    const barred = back([...deck(), block(9011, 3.05, -8, 3.35, 8)], { spot, terrain: gorge });
+    expect(barred.x, 'not past the wall').toBeLessThan(3.05);
+  });
   it('the spot itself, when it is free, is where he goes, wall or no wall', () => {
     for (const solids of [[], [block(9000, 4, -30, 4.3, 30)], [...ends(0.9), block(9000, 4, -30, 5, 30)]]) {
       const p = back(solids, { taken: false });
