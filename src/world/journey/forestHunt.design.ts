@@ -111,6 +111,9 @@ const DRAWN = {
     // (… and the corner between the trail's end and the rock, and the strip toward the tree)
     { x: 108.7, z: 576.9, r: 2.9, graves: true },
     { x: 103.0, z: 581.6, r: 2.2, graves: true },
+    // (and two slips of bamboo at the rock's foot: from 4 to 6 m up the trail they stood before the graves at the back of the hollow)
+    { x: 111.2, z: 574.9, r: 1.4, graves: true },
+    { x: 108.9, z: 579.2, r: 1.3, graves: true },
   ] as readonly ({ x: number; z: number; r: number } & WithGraves)[],
   /** the trails: centre lines (x, z), meandered as drawn — `smoothWay` makes one flowing curve of the lit way; `lit` = the lit way (the way of rest and rewards); `bridge`: straight
    *  over a river deck, bank to bank */
