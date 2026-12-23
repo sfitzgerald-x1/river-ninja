@@ -259,14 +259,15 @@ export function watchTower(solids:readonly Solid[]) {
     const inner=W.walk.at-W.walk.r, outer=B.at;
     const from=(B.to-360)*rad, to=B.from*rad, y=top(walk[0]);
     const n=divisions((to-from)*outer);
+    // Adjacent slabs must share the exact moss endpoint on each spoke.
+    // Separate lengths along the same ray leave a crack after Float32 rounding.
+    const moss=(i:number)=>outer-.52-.13*Math.cos(i*2.6);
     for(let i=0;i<n;i++) {
       const a=from+(to-from)*i/n, b=from+(to-from)*(i+1)/n;
-      const strip=(c:string,r:number,s:number)=>paint(c,1,at(a,y,r),at(a,y,s),at(b,y,s),at(b,y,r));
+      const strip=(c:string,r:number,s:number,u=r,v=s)=>paint(c,1,at(a,y,r),at(a,y,s),at(b,y,v),at(b,y,u));
       strip(chalk,inner,inner+.065);
-      // A broken line of damp green where the gallery meets the wall.
-      const edge=outer-.52-.13*Math.cos(i*2.6);
-      strip(ash[i%ash.length],inner+.065,edge);
-      strip(['#6b7044','#777854','#61663c','#868366'][i%4],edge,outer);
+      strip(ash[i%ash.length],inner+.065,moss(i),inner+.065,moss(i+1));
+      strip(['#6b7044','#777854','#61663c','#868366'][i%4],moss(i),outer,moss(i+1),outer);
       paint(slate,1,at(b,high,inner),at(a,high,inner),at(a,y,inner),at(b,y,inner));
     }
     for(const a of [from,to]) {
