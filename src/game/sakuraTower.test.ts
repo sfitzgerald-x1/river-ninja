@@ -337,21 +337,26 @@ describe('the watchtower camp in the sakura maze', () => {
   }, 1_800_000);
 
   // THE EXCEPTION BY NAME (`KING_WALL.roofShort`; the Mechanics Lead 61c2228a, 9f8cb650): the wall's last 26 m, 16.25 high, and the two runs before them, 17.5, may be no higher beside the high shelf
-  // and are up to 1.45 m short of the 8.2 m rule from this roof. It holds on this row: he arrives 4 m under the lowest of these tops at the least, nobody gets over, half the tries have Phase and its
-  // steps in the air are counted, and the same three made lower let him over
-  it('nor over the King’s wall or the toll gate: off the roof to the west, with everything he has; and over a wall made lower he does get', () => {
+  // and are up to 1.45 m short of the 8.2 m rule from this roof. It holds on this row: in flight he never comes near them, or 4 m under the lowest of their tops at the least, nobody gets over, half the tries have Phase and its
+  // steps in the air are counted, and the same three moved nearer let him over
+  it('nor over the King’s wall or the toll gate: off the roof to the west, with everything he has; and over a wall moved nearer he does get', () => {
     const TRIES = 660, PHASE = ['Phase', 'Phase and everything'], REST = ['double jump', 'double jump and dash', 'dash, then double jump', 'wall kicks', 'wall kicks and dash', 'spin', 'drop attack'];
-    /** `tries` at the wall as `on` has it: how high he still is within 2.5 m of its face, how far west he gets, and how many are over */
-    const at = (on: Level, tries: number) => {
-      const out = { west: Infinity, worst: '', high: -Infinity, near: '', over: 0, steps: 0, phase: 0 };
+    /** `tries` at the wall as `on` has it: how many are over, how far west he gets; and of the flight alone, until he first lands, how near its face he comes and how high he still is there (a
+     *  man who has landed runs on to the wall's foot, and that is no height he jumped to) */
+    const at = (on: Level, tries: number, nearer = 0) => {
+      const out = { west: Infinity, worst: '', high: -Infinity, near: '', air: Infinity, last: '', over: 0, steps: 0, phase: 0 };
       for (let n = 0; n < tries; n++) {
         const phase = n % 2 === 1, k = Math.floor(n / 2);
-        let over = false;
+        let [over, left, landed] = [false, false, false];
         if (phase) out.phase++;
         flight(n, -Math.PI / 2 + new Rng(8901 + n).range(-0.6, 0.6), (p, how) => {
-          const face = p.pos.z < -84 ? 28.75 : 24.75;
+          const face = (p.pos.z < -84 ? 28.75 : 24.75) + nearer;
           if (p.pos.x < out.west) (out.west = p.pos.x), (out.worst = how);
-          if (p.pos.x < face + 2.85 && p.pos.y > out.high) (out.high = p.pos.y), (out.near = how);
+          const up0 = (p as unknown as { view(): { grounded?: boolean } }).view().grounded;
+          if (!up0 && p.pos.x < deck.min.x - 1) left = true;
+          if (left && up0) landed = true;
+          if (left && !landed && p.pos.x - face < out.air) (out.air = p.pos.x - face), (out.last = `${how}, ${(p.pos.y - h(p.pos.x, p.pos.z)).toFixed(1)} m over the ground`);
+          if (!landed && p.pos.x < face + 2.85 && p.pos.y > out.high) (out.high = p.pos.y), (out.near = how);
           if (p.pos.x < face - 1.5 - 0.35) over = true;
         }, false, { level: on, how: (phase ? PHASE : REST)[k % (phase ? PHASE : REST).length], stepped: () => out.steps++ });
         if (over) out.over++;
@@ -359,23 +364,23 @@ describe('the watchtower camp in the sakura maze', () => {
       return out;
     };
     const r = at(level, TRIES), top = 16.25;
-    console.log(`WATCH at the wall from the roof: ${TRIES} tries, ${r.phase} with Phase, ${r.steps} steps of it really taken in the air | feet at most at y ${r.high.toFixed(2)} within 2.5 m of its face, ${(top - r.high).toFixed(2)} m under its top: ${r.near} | over it ${r.over}, farthest west x ${r.west.toFixed(1)}: ${r.worst}`);
+    console.log(`WATCH at the wall from the roof: ${TRIES} tries, ${r.phase} with Phase, ${r.steps} steps of it really taken in the air | in flight he comes to ${r.air.toFixed(1)} m from its face at the nearest: ${r.last}; ${r.high > -Infinity ? `within 2.5 m of it his feet at most at y ${r.high.toFixed(2)}, ${(top - r.high).toFixed(2)} m under its top: ${r.near}` : 'never within 2.5 m of it'} | over it ${r.over}, farthest west x ${r.west.toFixed(1)}: ${r.worst}`);
     expect(r.over).toBe(0);
     expect(r.west, r.worst).toBeGreaterThan(24.75);
+    expect(r.air, 'he left the roof at all').toBeLessThan(33);
     expect(top - r.high, r.near).toBeGreaterThanOrEqual(4);
     expect(r.steps, 'steps in the air').toBeGreaterThan(r.phase);
-    // (the control: the same flights at the same wall, lower and lower, until somebody is over)
-    // (down to the ground, y 6.2 to 7.4 there, and at last the wall gone: he arrives so low that 220 tries got nobody over a top at y 8)
+    // (the control: the same flights at the same wall moved nearer and nearer to the tower, 12 high, which is some 5 m over the ground before it and still a wall, until somebody is over it. Made
+    //  lower where it stands it shows nothing: nobody reaches it in flight, and over a top at y 7 he simply runs)
     let gets = 0;
     const text: string[] = [];
-    for (const low of [9, 8, 7.5, 7, 6.5, 6, 1]) {
-      const c = at({ ...level, solids: level.solids.map((q) => (q.tag === 'king-wall' && q.box.max.x < 30 && q.box.min.z > -106 ? { ...q, box: { min: q.box.min, max: { ...q.box.max, y: Math.max(q.box.min.y + 0.2, low) } } } : q)) }, 220);
-      text.push(`${low === 1 ? 'gone' : low}: ${c.over} of 220 (feet at most ${c.high.toFixed(2)} there, farthest west x ${c.west.toFixed(1)})`);
-      if (c.over) { gets = low; break; }
+    for (const nearer of [5, 10, 15, 20, 24]) {
+      const c = at({ ...level, solids: level.solids.map((q) => (q.tag === 'king-wall' && q.box.max.x < 30 && q.box.min.z > -106 ? { ...q, box: { min: { ...q.box.min, x: q.box.min.x + nearer }, max: { ...q.box.max, x: q.box.max.x + nearer, y: 12 } } } : q)) }, 220, nearer);
+      text.push(`${nearer} m nearer: ${c.over} of 220 (in flight ${c.air.toFixed(1)} m off at the nearest)`);
+      if (c.over) { gets = nearer; break; }
     }
-    console.log(`WATCH the wall lowered in the test, over it at a top of y ${text.join(', ')}`);
-    expect(gets, 'no wall is low enough: this row shows nothing').toBeGreaterThan(0);
-    expect(gets).toBeLessThanOrEqual(top - 4);
+    console.log(`WATCH the wall moved nearer in the test, 12 high, over it ${text.join(', ')}`);
+    expect(gets, 'no wall is near enough: this row shows nothing').toBeGreaterThan(0);
   }, 3_600_000);
 
   // (the kill from above wants his feet 0.6 m over her head, and the roof is 0.5 m over it: he jumps off, turns in the air and strikes)
