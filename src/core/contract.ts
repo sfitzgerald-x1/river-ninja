@@ -1602,10 +1602,10 @@ export interface HudView {
    *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing.
    *  A WELL (`Battle.well`): only while he stands within 3 m of it with a clear line to it, and not once it is drunk; `gateId` is the
    *  battle's `groupId`, `living` is empty, `open` false. 'well' = locked: "Defeat its guardians to open the well: `left` left", `left` =
-   *  the members still to fall, those who wait unseen included; 'wellShut' = its battle is asleep: "The well is shut while `name` hunts
-   *  you" ("the Bandit King"); 'wellWaits' = a member is gone from the game without having fallen, so the battle cannot be fought now: "The
-   *  well stays shut until its last guard returns"; 'wellOpen': "Hold V to drink", `drinking` 0..1 = how far he has drunk, 0 while he does
-   *  not. The nearest of gate, seal and well speaks. */
+   *  the members still to fall, those who wait unseen included; once they have all fallen, its wisps still to fall; 'wellShut' = its battle
+   *  is asleep: "The well is shut while `name` hunts you" ("the Bandit King"); 'wellWaits' = a member is gone from the game without
+   *  having fallen, so the battle cannot be fought now: "The well stays shut until its last guard returns"; 'wellOpen': "Hold V to
+   *  drink", `drinking` 0..1 = how far he has drunk, 0 while he does not. The nearest of gate, seal and well speaks. */
   keepers?: {
     /** BarredGate.id; for 'boss' minus the fort's id; for a well its battle's groupId. */
     gateId: number;
