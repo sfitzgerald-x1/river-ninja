@@ -193,6 +193,7 @@ export const PHANTOM_AI = {
   // + 3.8  that one place refused as its portal should open: away for withdrawnMin again, and a second cue
   // = 7.6, and a few steps (the search queue, the step a blind cue waits): 7 + 7.6 + 0.1 = 14.7
   courtBlindAfter: 7,
+  areaBlindAfter: 5, // (CONTROL: nothing reads it)
   perchPhaseOut: 2.0, // s with no valid strike of any kind against a visible, engaged player before it phases out and holds
   fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
   /** THE HUNT (the contract's `Hunt`): its radii, thresholds and slots (hunt.ts) */
