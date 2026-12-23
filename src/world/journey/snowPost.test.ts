@@ -53,6 +53,8 @@ describe('first 60 m archer post (meadow C) and outpost', () => {
         expect(d, `outpost ${b.id} distance`).toBeGreaterThanOrEqual(40);
         expect(d, `outpost ${b.id} distance`).toBeLessThanOrEqual(55);
         expect(onGround(grounds, b.pos), `outpost ${b.id} outside other groups' ground`).toBe(false);
+        const nearestOther = Math.min(...L.spawns.enemies.filter((e) => e.groupId !== SNOW_POST.group).map((e) => Math.hypot(e.pos.x - b.pos.x, e.pos.z - b.pos.z)));
+        expect(nearestOther, `outpost ${b.id} separated from every other group`).toBeGreaterThanOrEqual(25);
         expect(ph.lineOfSight(eye, target), `LOS to outpost ${b.id}`).toBe(true);
         const shot = solveShot(eye, target, LONG);
         expect(shot.reachable && flightClear(ph, eye, shot.vel, shot.flight, 0.6, LONG), `60 m arc to outpost ${b.id}`).toBe(true);
