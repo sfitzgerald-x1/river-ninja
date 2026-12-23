@@ -24,9 +24,9 @@ export const GARDEN_PLAN = {
   lake: { x: -3, z: 873, rx: 17.5, rz: 9.6, ice: 66.9 },
   /** the spring corner's small lake: open water, waded everywhere, 0.6 to 0.75 m (an enemy refuses more than 0.9) */
   shallow: { x: 53.2, z: 890, rx: 6.6, rz: 4.5, bed: 67.2, surface: 67.85 },
-  /** THE TERRACE he comes in over, a place to look: from gate 3 straight up `up`, then `floor` high, then broad steps down into the garden. Outside the battle's
+  /** THE TERRACE he comes in over, a place to look: from gate 3 straight up `up`, then `floor` high (NOT DEEP: with the chase camera behind him a deep one hides the garden), then broad steps down into the garden. Outside the battle's
    *  ground, whose edge runs along its foot. `view`: where the first look is taken from, 28 degrees to the right of north */
-  terrace: { top: 70.4, up: { x0: 28, z0: 836.5, x1: 36, z1: 840 }, floor: { x0: 25, z0: 840, x1: 42, z1: 848.5 }, down: { x0: 26, z0: 848.5, x1: 38, z1: 852.5 }, steps: 8, view: [36, 841.5] as P2 },
+  terrace: { top: 70.4, up: { x0: 28, z0: 836.5, x1: 36, z1: 840 }, floor: { x0: 25, z0: 840, x1: 42, z1: 844.5 }, down: { x0: 26, z0: 844.5, x1: 38, z1: 848.5 }, steps: 8, view: [35, 843.4] as P2 },
   /** THE FOUR SEASONS, each round its corner's point; they run into each other over about ten metres, nowhere in a straight line */
   seasons: { summer: [44, 843] as P2, autumn: [-10, 847] as P2, spring: [53, 888] as P2, winter: [-4, 885] as P2, blend: 10 },
   /** the red arched bridge over the lake, the ronin's: along z, `crown` over the floor in its middle */
@@ -64,14 +64,14 @@ export const GARDEN_PLAN = {
 
   // ------------------------------------------------------------------ MAY STILL MOVE
   /** the main path's middle line, from gate 3 over the bridge to the gate; 3 m wide */
-  path: [[32, 836.5], [32, 840], [32, 848.5], [31, 852.5], [27.5, 855.6], [21, 857.2], [14, 858.8], [8.5, 859.8], [5, 862], [5, 884.5], [3.5, 888.5], [0, 891.5], [0, 895]] as readonly P2[],
+  path: [[32, 836.5], [32, 840], [32, 844.5], [31.5, 848.5], [27.5, 854], [21, 857.2], [14, 858.8], [8.5, 859.8], [5, 862], [5, 884.5], [3.5, 888.5], [0, 891.5], [0, 895]] as readonly P2[],
   pathWide: 3,
   sidePathWide: 2,
   sidePaths: [
-    [[36, 852.6], [43, 854], [50.5, 853], [56, 851]],
+    [[36, 849], [43, 851.5], [50.5, 852], [56, 850.5]],
     [[14, 858.8], [18, 866.5], [18.5, 877], [20, 885.5], [33, 887.5], [42.5, 886], [48.5, 884.2]],
     [[8.5, 859.8], [0, 860.2], [-12, 860], [-21.5, 863], [-23.6, 873], [-20, 885.6], [-8, 889.4], [0, 891.5]],
-    [[-12, 860], [-13, 850], [-11, 840], [2, 839.4], [14, 842.5], [20, 848.5], [27.5, 855.6]],
+    [[-12, 860], [-13, 850], [-11, 840], [2, 839.4], [14, 842.5], [20, 848.5], [27.5, 854]],
   ] as readonly (readonly P2[])[],
   /** COVER from the tower's fire: 2.3 m high, about 3 by 2 m, their tops shed him */
   rocks: [[22.5, 860.5], [32.5, 863], [43.5, 861], [26, 871], [37, 872.5], [48.5, 869.5], [30.5, 881.5], [41, 882], [53, 859.5], [50.8, 877.8]] as readonly P2[],
@@ -87,7 +87,7 @@ export const GARDEN_PLAN = {
     spring: [[44.4, 888.6], [46, 894.8], [59.3, 886.2], [60, 895], [34.6, 893.2], [45.2, 885.9]] as readonly P2[],
     winter: [[12.8, 885.2], [-10.8, 885.6], [-18.5, 889.4], [-24.6, 882.4], [-25, 870], [10.9, 893.2], [22.4, 893.6], [-23.4, 893.8]] as readonly P2[],
   },
-  lanterns: [[24.6, 840.4], [42.6, 846.6], [25.2, 852.8], [38.9, 852.8], [19, 861], [1.6, 861.7], [8.8, 862.2], [1.6, 885.2], [8.8, 885.2], [-3.6, 890.6], [47.2, 887.4], [12.2, 848.8]] as readonly P2[],
+  lanterns: [[24.6, 840.4], [42.6, 846.6], [25.2, 849], [38.9, 849], [19, 861], [1.6, 861.7], [8.8, 862.2], [1.6, 885.2], [8.8, 885.2], [-3.6, 890.6], [47.2, 887.4], [12.2, 848.8]] as readonly P2[],
   /** bamboo, only drawn, no solids, in its season's dress; none within a descent's or a gate's clear ground */
   bamboo: {
     summer: [{ x0: 43, z0: 833.6, x1: 60.8, z1: 835.6 }, { x0: 58.9, z0: 836.2, x1: 60.9, z1: 841.5 }, { x0: 10, z0: 833.6, x1: 27, z1: 835.4 }, { x0: 55.2, z0: 844.6, x1: 60.6, z1: 846 }] as readonly Rect[],
