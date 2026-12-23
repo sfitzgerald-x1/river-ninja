@@ -871,6 +871,25 @@ describe('the lieutenant and his men turn round together', () => {
     }
   });
 
+  it.each(['gone before it strikes', 'gone and back within the 4 s'] as const)('a throw from up there, the player %s: it holds nobody, all go home', (how) => {
+    const s = three(at(0, 0, 60), 0, [solid(box3(-0.75, 0, 33.25, 12, 2.5, 34.75))], { letGo: { post: 20, gap: 6 } });
+    Object.assign(s.he.pos, at(0, 0, 26.2));
+    Object.assign(s.men[0].pos, at(-1.5, 0, 24.5));
+    Object.assign(s.men[1].pos, at(1.5, 0, 24.5));
+    const top = at(0, 2.5, 34), away = at(4.2, 2.5, 34);
+    const gone = how === 'gone before it strikes';
+    step(s.w, gone ? away : top);
+    for (const a of s.all) alertOn(s.w, a);
+    deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'shuriken', damage: COMBAT.shurikenDamage, knockback: 0 }), thrownFrom: at(0, 3.6, 34) } as never);
+    let left = Infinity;
+    for (let i = 0; i < 9 * 60 && left === Infinity; i++) {
+      step(s.w, gone || (i > 30 && i < 90) ? away : top);
+      if (going(s.he)) left = i * DT;
+    }
+    console.log(`[perch] thrown from up there, ${how}: he turns for home after ${left.toFixed(1)} s`);
+    expect(left).toBeLessThan(BANDIT_AI.letGoHit + 2.5);
+  });
+
   it('gap 6 m, followed home 7 m behind: never unaware with the player in sight, he sees him; 20 of 20', () => {
     const saw: number[] = [];
     let unaware = 0;

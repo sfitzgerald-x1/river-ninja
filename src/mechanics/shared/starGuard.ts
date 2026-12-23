@@ -79,7 +79,7 @@ export function underStarRule(target: Actor): Ruled | null {
 }
 
 /** The player's blade, whatever the stroke (combat's own list, and the finisher, which may land as an ordinary cut). */
-const SWORD: ReadonlySet<HitKind> = new Set<HitKind>(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop', 'finisher']);
+export const SWORD: ReadonlySet<HitKind> = new Set<HitKind>(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop', 'finisher']);
 const byPlayer = (ctx: SimContext, hit: MechanicsHitInfo): boolean => !!ctx.player && hit.attackerId === ctx.player.id;
 /** (An Ink Fire bolt is thrown too, but it is of kind 'fire'; an enemy's star is 'enemyShuriken'.) */
 const isHisStar = (ctx: SimContext, hit: MechanicsHitInfo): boolean => hit.kind === 'shuriken' && byPlayer(ctx, hit);

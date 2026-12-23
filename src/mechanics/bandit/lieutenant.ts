@@ -31,7 +31,7 @@ import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '..
 import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import { yawToward } from '../shared/targeting';
-import { onStarGuard, underStarRule, type StarEvasion, type StarThrow } from '../shared/starGuard';
+import { onStarGuard, SWORD, underStarRule, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { BANDIT, MOVE, STAR } from '../shared/tuning';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
@@ -210,11 +210,14 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** LETS GO: where the player threw at him from, up out of his reach. As long as he stays there he is not left alone: each throw would call him back, and
    *  send his men to and fro. One who sits up there and does nothing he leaves. */
   private thrownFromUp: Vec3 | null = null;
-  protected override keepAfter(ctx: SimContext): void {
+  protected override keepAfter(ctx: SimContext, from?: Readonly<Vec3>): void {
     super.keepAfter(ctx);
-    const p = ctx.player;
-    if (p && p.pos.y - this.pos.y > BANDIT_AI.overhead) this.thrownFromUp = { ...p.pos };
+    if (!from) return;
+    // (the ground he threw from, not where he is by the time it strikes)
+    const y = groundTopY(ctx.physics, from.x, from.z, from.y);
+    if (y - this.pos.y > BANDIT_AI.overhead) this.thrownFromUp = { x: from.x, y, z: from.z };
   }
+  /** (asked every step, update(): once the player has left the place it is over, also if he comes back) */
   protected override heldHere(ctx: SimContext): boolean {
     const p = ctx.player;
     if (this.thrownFromUp && (!p || !p.alive() || distXZ(p.pos, this.thrownFromUp) > LIEUTENANT.perch.stepKeep || p.pos.y - this.pos.y <= BANDIT_AI.overhead)) this.thrownFromUp = null;
@@ -406,7 +409,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   }
   /** (his guard against the sword, already up, answers a star itself, as ever) */
   override starBusy(ctx: SimContext): boolean | 'star' | 'rise' {
-    return super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
+    // (his limit is reached: receiveHit answers, not the guard of 3 s, or one who throws all the time would never be told that only the sword helps now)
+    return this.starsSpent() || super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
+  }
+  private starsSpent(): boolean {
+    return this.starsTaken >= LIEUTENANT.stars.most - 1e-9 && this.health.hp < this.health.max;
   }
   override evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
     super.evadeStar(ctx, star); // (it tells him where the thrower is, and keeps him after one who throws at him)
@@ -421,7 +428,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (!p || hit.attackerId !== p.id || !underStarRule(this)) return this.takeHit(hit, ctx);
     if (hit.kind !== 'shuriken') {
       const r = this.takeHit(hit, ctx);
-      if (r.applied && !isThrownHit(hit) && hit.kind !== 'fire') this.starsTaken = 0;
+      if (r.applied && r.damage > 0 && SWORD.has(hit.kind) && !isThrownHit(hit)) this.starsTaken = 0;
       return r;
     }
     if (this.health.hp >= this.health.max) this.starsTaken = 0; // (whole again: a new fight)
@@ -451,7 +458,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
         this.squad?.wake();
         this.becomeAlert(ctx, 'hit', { ...p.pos });
-        this.keepAfter(ctx); // LETS GO: a hit he turns keeps him after the player as one that lands does
+        this.keepAfter(ctx, (hit as MechanicsHitInfo).thrownFrom); // LETS GO: a hit he turns keeps him after the player as one that lands does
         this.stats.bounces++;
         if (hit.kind !== 'shuriken') {
           this.bounced = this.bounced.filter((t) => ctx.time - t <= LIEUTENANT.guard.bounceWindow);
@@ -478,7 +485,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.reaping && (this.action === 'windup' || this.action === 'active') && this.alive() && hit.kind !== 'finisher') {
       const r = this.health.damage(hit.damage);
       if (r.killed) this.die(false, hit);
-      else if (his && r.damage > 0) this.keepAfter(ctx); // LETS GO
+      else if (his && r.damage > 0) this.keepAfter(ctx, (hit as MechanicsHitInfo).thrownFrom); // LETS GO
       return { applied: true, damage: r.damage, killed: r.killed };
     }
     return super.receiveHit(hit, ctx);
@@ -493,6 +500,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   // ---------------------------------------------------------------- update
   override update(ctx: SimContext): void {
     const reeling = this.action === 'stagger' || this.action === 'down' || this.action === 'getUp';
+    this.heldHere(ctx);
     super.update(ctx);
     if (!reeling && this.answer > 0) this.answer = Math.max(0, this.answer - ctx.dt);
     if (this.squad && LEADER_OF_SQUAD.get(this.squad) !== this) LEADER_OF_SQUAD.set(this.squad, this);
