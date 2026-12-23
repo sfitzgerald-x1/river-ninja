@@ -101,6 +101,7 @@ export function berserkerTrial(level: Level, q: URLSearchParams): EnemySpawn[] |
   const make = (id: number, cls: 'berserker' | 'bandit', ahead: number, side: number): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: spot(ahead, side), yaw: yaw + Math.PI, groupId: 9700 });
   const his = kind === 'pair' ? [make(9701, 'berserker', 12, -3), make(9702, 'berserker', 12, 3)] : [make(9701, 'berserker', 12, 0), ...(kind === 'bandits' ? [make(9711, 'bandit', 11, -4), make(9712, 'bandit', 11, 4)] : [])];
   const near = new Set(level.spawns.enemies.filter((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < 45).map((e) => e.groupId));
+  for (const b of level.battles ?? []) near.delete(b.groupId); // (a heart battle keeps its members: the game would bring them back)
   return [...level.spawns.enemies.filter((e) => !near.has(e.groupId)), ...his];
 }
 

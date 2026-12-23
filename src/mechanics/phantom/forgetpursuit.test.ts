@@ -44,6 +44,48 @@ function passes(forget: boolean): number[] {
   return sprung;
 }
 
+/** Group 1 is pursuing him as ITS BATTLE starts over (its members leave, its squad is forgotten, fresh ones come in; group 2 lies in wait
+ *  all the while); then he runs on into group 2's trigger. `forget`: the group forgetWhites is called for. Who pursues before and after? */
+function startsOver(forget: number | null): { before: number[]; kept: number[]; after: number[] } {
+  const spawns = [...pair(1, -20), ...pair(2, 25)], flat = flatLevel();
+  const level = { ...flat, paths: [ROAD], spawns: { ...flat.spawns, enemies: spawns } } as B;
+  const w = setup(spawns, at(0, 0, -45), level) as B;
+  const actors = () => w.sim.actors.filter((a: B) => 'pursuingNow' in a && !a.dead), pursue = (): number[] => [...new Set<number>(actors().filter((h: B) => h.pursuingNow).map((h: B) => h.groupId))];
+  const go = (s: number, z: number) => {
+    for (let k = s * 60; k > 0; w.step()) {
+      const d = z - w.player.pos.z;
+      Object.assign(w.player.pos, at(0, 0, w.player.pos.z + Math.sign(d) * Math.min(Math.abs(d), 0.25)));
+      w.player.health.hp = w.player.health.max;
+      if (d === 0) k--;
+    }
+  };
+  go(0.5, -45);
+  go(1, -20);
+  go(0.5, -5); // (out of group 1's trigger: its fresh members must not spring at once)
+  const before = pursue(), ctx = w.ctx(), old = w.phantoms.filter((h: B) => h.groupId === 1), squad = old[0].squad;
+  if (forget === 2) forgetWhites(w.sim.physics, 2); // (another group's battle: not this pursuit's)
+  go(0.5, -5);
+  const kept = pursue();
+  for (const h of old) h.retire(ctx);
+  for (const h of old) w.sim.actors.splice(w.sim.actors.indexOf(h), 1);
+  forgetSquads(w.sim.physics);
+  if (forget !== null) forgetWhites(w.sim.physics, forget);
+  for (const q of spawns.filter((e) => e.groupId === 1)) w.sim.add(createPhantom(q, level, { shuriken: stubShuriken } as B));
+  go(0.5, -5);
+  expect(actors().filter((h: B) => h.groupId === 1).length, 'the fresh ones are there').toBe(2);
+  expect(actors().some((h: B) => h.squad === squad), 'under a new squad').toBe(false);
+  go(1.5, 25);
+  return { before, kept, after: pursue() };
+}
+
+describe('a battle starts over while its group is pursuing him', () => {
+  it('another group can pursue him afterwards; without forgetWhites(world, its group), or with another group\u2019s id, nobody ever does', () => {
+    expect(startsOver(1)).toEqual({ before: [1], kept: [1], after: [2] });
+    expect(startsOver(null).after).toEqual([]);
+    expect(startsOver(2)).toEqual({ before: [1], kept: [1], after: [] });
+  }, 120_000);
+});
+
 describe('the world goes back while a group is pursuing him', () => {
   it('the same group springs and pursues again, as at a load; without forgetWhites its old pursuit is held for good and it never does', () => {
     expect(passes(true)).toEqual([1]);
