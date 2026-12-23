@@ -15,21 +15,33 @@ export const movement = new Set([
   ...['contract', 'events', 'gates', 'loop', 'math', 'physics', 'sim', 'terrain'].map((name) => `src/core/${name}.ts`),
   ...['growth', 'kinematics', 'player', 'separation', 'tuning'].map((name) => `src/mechanics/shared/${name}.ts`),
   ...['abilities', 'playerCombat'].map((name) => `src/mechanics/combat/${name}.ts`),
-  ...playerSources(['enclosure', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit']),
+  // index.ts supplies the live player factory used by the game registry.
+  ...playerSources(['enclosure', 'index', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit']),
   'src/poc/world/fixtures/a3SealJumps.json',
 ]);
 
-// Reach models have their own proofs; helpers/fixtures and the barrel are not motor implementations.
+// Reach models have their own proofs. Only named test helpers/fixtures are exempt, not a directory.
 const playerModelOrTestKit = new Set(playerSources([
   'airReach', 'airReachTable', 'ceilingReach', 'crossing', 'dir8', 'dir8b', 'flowline', 'reach', 'reachTable',
-  'slotReach', 'wallReach', 'wallReachTable', 'waterRuns', 'testkit', 'stairFootFixture.data', 'index',
+  'slotReach', 'wallReach', 'wallReachTable', 'waterRuns', 'testkit', 'stairFootFixture.data',
+  'fixtures/ascentPondSeam',
+  'fixtures/valleyBankEast',
+  'fixtures/valleyBankFar',
+  'fixtures/valleyBankNorth',
+  'fixtures/valleyBankSouth',
+  'fixtures/valleyBankWest',
+  'fixtures/valleyCliffBand',
+  'fixtures/valleyFalls',
+  'fixtures/valleyHeron',
+  'fixtures/valleyKeep',
+  'fixtures/valleyKeepRear',
 ]));
 
 export function validatePlayerMovementCoverage(paths) {
   for (const path of paths) {
     if (path.startsWith(playerDirectory) && path.endsWith('.ts') && !/\.(?:test|spec)\.ts$/.test(path)
-      && !path.startsWith(`${playerDirectory}fixtures/`) && !movement.has(path) && !playerModelOrTestKit.has(path)) {
-      throw new Error(`${path}: classify as a movement trigger or a named model/test-kit exception`);
+      && !movement.has(path) && !playerModelOrTestKit.has(path)) {
+      throw new Error(`${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.`);
     }
   }
 }

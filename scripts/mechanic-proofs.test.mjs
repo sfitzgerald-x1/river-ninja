@@ -82,12 +82,23 @@ test('growth-only changes run the short no-sprint proof but not the full dense-g
   ]);
 });
 
+test('changing the live player factory selects the movement sentinel', () => {
+  assert.deepEqual(makePrPlan(roster, ['src/mechanics/player/index.ts']).sentinels, ['movement']);
+});
+
+test('new TypeScript under player fixtures still needs classification', () => {
+  const path = 'src/mechanics/player/fixtures/standing.ts';
+  assert.throws(() => makePrPlan(roster, [path]), {
+    message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.`,
+  });
+});
+
 test('an unclassified player source fails selection, but declared models, tests and fixtures do not trigger movement', () => {
   for (const path of ['src/mechanics/player/standing.ts', 'src/mechanics/player/runtime/newClock.ts']) {
-    assert.throws(() => makePrPlan(roster, [path]), { message: `${path}: classify as a movement trigger or a named model/test-kit exception` });
+    assert.throws(() => makePrPlan(roster, [path]), { message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.` });
   }
   const plan = makePrPlan(roster, ['src/mechanics/player/reach.ts', 'src/mechanics/player/testkit.ts',
-    'src/mechanics/player/player.test.ts', 'src/mechanics/player/debug.spec.ts', 'src/mechanics/player/fixtures/slope.ts']);
+    'src/mechanics/player/player.test.ts', 'src/mechanics/player/debug.spec.ts', 'src/mechanics/player/fixtures/valleyCliffBand.ts']);
   assert.deepEqual(plan.sentinels, []);
 });
 
