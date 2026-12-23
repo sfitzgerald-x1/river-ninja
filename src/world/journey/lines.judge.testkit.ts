@@ -8,6 +8,8 @@ import { emptyInput } from '../../core/input';
 import { Rng } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
+import { slashReach } from '../../mechanics/enemies/tactics';
+import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
 import { farBankTrail } from './farBank';
 import { GATES_FORK, GATES_FORK_ON } from './gatesFork';
@@ -28,8 +30,9 @@ const linesOf = (OUT: XZ[]): { name: string; pts: XZ[] }[] => [
 ];
 
 /** (with the fork, for one who misses the bridge: through the river close beside it, on the south side, and up to the meeting) */
+const REACH: Record<string, number> = { slash: slashReach(), throw: NINJA.throwRangeMax, shoot: ARCHER.maxRange };
 const RIVER_OUT: XZ[] = [[104, 410], [93, 412.5], [84, 413.2], [72, 413.6], ...GATES_FORK.top.line.slice(1)];
-interface Hit { t: number; group: number; id: number; deck: boolean; river: boolean; cost: number; x: number; z: number; d: number; kind: string }
+interface Hit { t: number; group: number; id: number; deck: boolean; river: boolean; cost: number; x: number; z: number; d: number; kind: string; running: { id: number; kind: string; d: number; reach: number; group: number }[] }
 function run(L: Level, route: readonly XZ[], seed: number, hearts: number) {
   const hits: Hit[] = [];
   const warns: { t: number; end: number; group: number; id: number; kind: string; d: number }[] = [];
@@ -63,7 +66,7 @@ function run(L: Level, route: readonly XZ[], seed: number, hearts: number) {
     if (res.applied && res.damage > 0) {
       const a = foes.find((q) => q.id === hit.attackerId);
       const B = GATES_FORK.bridge;
-      hits.push({ t: n * FIXED_DT, group: groupOf.get(hit.attackerId) ?? -1, id: hit.attackerId, deck: p.pos.x > B.x0 && p.pos.x < B.x1 && Math.abs(p.pos.z - B.z) < 1.6 && p.pos.y > 50.5, river: p.pos.x > B.x0 - 2 && p.pos.x < B.x1 + 2 && Math.abs(p.pos.z - B.z) < 9 && (sim.physics.waterAt(p.pos.x, p.pos.z)?.surfaceY ?? -Infinity) > p.pos.y + 0.1, cost: res.damage, x: p.pos.x, z: p.pos.z, d: a ? Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) : -1, kind: hit.kind });
+      hits.push({ t: n * FIXED_DT, group: groupOf.get(hit.attackerId) ?? -1, id: hit.attackerId, deck: p.pos.x > B.x0 && p.pos.x < B.x1 && Math.abs(p.pos.z - B.z) < 1.6 && p.pos.y > 50.5, river: p.pos.x > B.x0 - 2 && p.pos.x < B.x1 + 2 && Math.abs(p.pos.z - B.z) < 9 && (sim.physics.waterAt(p.pos.x, p.pos.z)?.surfaceY ?? -Infinity) > p.pos.y + 0.1, cost: res.damage, x: p.pos.x, z: p.pos.z, d: a ? Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) : -1, kind: hit.kind, running: warns.filter((w) => w.end >= n * FIXED_DT).map((w) => { const o = foes.find((q) => q.id === w.id); return { id: w.id, kind: w.kind, group: w.group, d: o ? Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) : Infinity, reach: REACH[w.kind] ?? 0 }; }) });
       blows.push(`${(n * FIXED_DT).toFixed(1)}s (${p.pos.x.toFixed(0)},${p.pos.z.toFixed(0)}) -${res.damage} ${hit.kind} by ${hit.attackerId}${a ? ` from ${Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z).toFixed(0)} m` : ''}`);
     }
     return res;
@@ -130,5 +133,32 @@ export function twoGroups(on: boolean): void {
       console.log(`${tag} walk ${k}: ${f.h.t.toFixed(1)} s (${f.h.x.toFixed(0)}, ${f.h.z.toFixed(0)}) hit ${f.h.id} ${f.h.kind} from ${f.h.d.toFixed(0)} m | ${f.by}${all.length > 1 ? ` | and ${all.length - 1} more` : ''}`);
     }
     console.log(`${tag} SUM: ${[...where].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w}: ${n}`).join(' ; ') || 'none'}; the second within 5 m in ${near} walks`);
+  }
+}
+
+/** THE MECHANICS LEAD's PAIR (2026-12-23, 14:34 UTC): a hit of one group within 1 s of a hit of another, or while a warning of another group is RUNNING
+ *  whose owner has him within his own attack's reach at that moment. Beside it my first, looser count. It only prints. */
+export function pairs(on: boolean): void {
+  GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = on;
+  const L = buildJourney(1);
+  const name = (id: number) => { const e = L.spawns.enemies.find((q) => q.id === id); return `${e?.class ?? 'blade'} ${id} (group ${e?.groupId}, post ${e?.pos.x.toFixed(0)}, ${e?.pos.z.toFixed(0)})`; };
+  console.log(`PAIRS reach: ${Object.entries(REACH).map(([k, v]) => `${k} ${v.toFixed(2)} m`).join(', ')}`);
+  for (const l of linesOf(on ? NEW_OUT : OLD_OUT)) {
+    const tag = `PAIRS fork ${on ? 'ON ' : 'OFF'} ${l.name}`, where = new Map<string, number>();
+    let [loose, sharp, both] = [0, 0, 0];
+    for (let k = 1; k <= 100; k++) {
+      const q = run(L, l.pts, k, 6);
+      const hh = q.hits.flatMap((h) => q.hits.filter((o) => o !== h && o.group !== h.group && o.t >= h.t && o.t - h.t <= 1).map((o) => ({ h, o })));
+      const hw = q.hits.flatMap((h) => h.running.filter((w) => w.group !== h.group && w.d <= w.reach).map((w) => ({ h, w })));
+      if (hh.length || q.hits.some((h) => q.warns.some((w) => w.group !== h.group && w.t <= h.t + 1 && w.end >= h.t - 1))) loose++;
+      if (!hh.length && !hw.length) continue;
+      sharp++;
+      if (hh.length) both++;
+      const at = (hh[0] ?? hw[0]).h, second = hh[0]?.o.id ?? hw[0].w.id, key = `${at.id} + ${second} at (${Math.round(at.x / 5) * 5}, ${Math.round(at.z / 5) * 5})`;
+      where.set(key, (where.get(key) ?? 0) + 1);
+      for (const { h, o } of hh) console.log(`${tag} walk ${k} HIT AND HIT: ${h.t.toFixed(2)} s at (${h.x.toFixed(1)}, ${h.z.toFixed(1)}) ${name(h.id)} ${h.kind} from ${h.d.toFixed(1)} m; ${o.t.toFixed(2)} s at (${o.x.toFixed(1)}, ${o.z.toFixed(1)}) ${name(o.id)} ${o.kind} from ${o.d.toFixed(1)} m; all his hits: ${q.blows.join(' ; ')}`);
+      for (const { h, w } of hw) console.log(`${tag} walk ${k} hit and warning: ${h.t.toFixed(2)} s at (${h.x.toFixed(1)}, ${h.z.toFixed(1)}) ${h.id} ${h.kind} from ${h.d.toFixed(1)} m; ${w.id} warns of a ${w.kind} at ${w.d.toFixed(1)} m`);
+    }
+    console.log(`${tag} SUM: the Lead's pair in ${sharp} walks of 100 (${both} of them hit and hit), my first count ${loose}; ${[...where].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w}: ${n}`).join(' ; ') || 'none'}`);
   }
 }
