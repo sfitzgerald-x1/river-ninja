@@ -252,7 +252,8 @@ describe('the Shogun is hurt only in his hall', () => {
   });
 
   it('3b2. a real shuriken in flight while he lets go of the fight: still judged where it was let go', () => {
-    const across = (from: number, to: number) => {
+    // `forget`: the record wiped at the reset, as before the boss review (the control)
+    const across = (from: number, to: number, forget = false) => {
       const w = fresh(at(0, 0, from));
       engage(w);
       throwShuriken(w.ctx(), createShuriken, { ownerId: w.player.id, faction: 'player', pos: w.player.center(), vel: { x: 0, y: 0, z: COMBAT.shurikenSpeed }, damage: COMBAT.shurikenDamage, hitKind: 'shuriken', poiseDamage: COMBAT.shurikenPoise });
@@ -260,14 +261,21 @@ describe('the Shogun is hurt only in his hall', () => {
       const landed = () => w.events('hit', (p) => p.targetId === MASTER_ID).length + deflects(w).length;
       expect(landed()).toBe(0); // (in the air)
       (w.master as B).disengage(w.ctx());
+      if (forget) (w.master as B).throwsFrom.clear();
       moveTo(w, to);
-      for (let i = 0; i < 60 && !landed(); i++) w.step();
+      // (let go of the fight, he wakes to a player inside at once and steps out of the shuriken's line: he is held in it)
+      const stand = { ...w.master.pos };
+      for (let i = 0; i < 60 && !landed(); i++) {
+        Object.assign(w.master.pos, stand);
+        w.step();
+      }
       expect(landed()).toBe(1);
       return w.events('hit', (p) => p.targetId === MASTER_ID).length;
     };
     const cameIn = across(LINE - 1, LINE + 4), wentOut = across(LINE + 1, LINE - 1.5);
     console.log(`[hall] 3b2 across his reset: let go outside, landing with him inside: ${cameIn} hits; let go inside, landing with him outside: ${wentOut}`);
     expect([cameIn, wentOut]).toEqual([0, 1]);
+    expect([across(LINE - 1, LINE + 4, true), across(LINE + 1, LINE - 1.5, true)], 'without the record: judged where he stands').toEqual([1, 0]);
   });
 
   it('3c. a burn tick is judged where he stands at the tick (nothing links it to its throw)', () => {
