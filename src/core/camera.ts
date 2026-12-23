@@ -60,6 +60,10 @@ export interface Headroom {
   covers(s: Solid): boolean;
 }
 
+/** Widest free-standing piece tagged 'fades' (m) the camera looks past; a wider one stops it like any solid. A box counts corner to corner, because a piece
+ *  drawn at an angle has a box of the map's axes that is narrower than the piece itself; a cylinder counts by its diameter. */
+export const FADES_M = 1.5;
+
 /** Widest tree trunk (m, across) the camera looks past; a duel's tree (`Solid.cameraTag`) at any width. */
 export const SLIM_TRUNK_M = 2;
 
@@ -68,11 +72,16 @@ export const SLIM_TRUNK_M = 2;
  * dense wood one always stands between the lens and the player, and stopping at it jams the lens at his back. The renderer melts the trunks in that line
  * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera,
  * except the one great tree men fight around (`cameraTag: 'duel-tree'`): the renderer melts that one too.
+ * And a free-standing piece tagged 'fades', up to `FADES_M` across, whatever it is made of: the renderer fades it.
  */
 export function cameraPasses(s: Solid): boolean {
+  const { min, max } = s.box;
+  if (s.cameraTag === 'fades') {
+    const w = max.x - min.x, d = max.z - min.z;
+    return (s.shape === 'cylinder' ? Math.max(w, d) : Math.hypot(w, d)) <= FADES_M;
+  }
   if (s.tag !== 'trunk' || s.material !== 'wood') return false;
   if (s.cameraTag === 'duel-tree') return true;
-  const { min, max } = s.box;
   return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
 }
 

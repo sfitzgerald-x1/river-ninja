@@ -174,10 +174,12 @@ const WOOD_PINS: Record<number, string> = { 1: 'e1e519a08558b936:14894', 2: '8a5
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)
  *  THE ROCK NORTH OF THE KING'S ROAD cut back (`kingRock.ts`, 2026-12-23): with it 155 / 145 / 174 of those surfaces go and 151 / 138 / 168 come on seeds
- *  1 / 2 / 3, every one of them on the cut ground or within 1.4 m of it (x -32.5 to -13.5, z -108.5 to -91); switched off, the values before it. */
+ *  1 / 2 / 3, every one of them on the cut ground or within 1.4 m of it (x -32.5 to -13.5, z -108.5 to -91); switched off, the values before it.
+ *  ITS RIDGE LOWERED, so that it is no blade (`crest` and `trim`): 30 / 29 / 30 of them lie at another height or beside where they were, all on the ridge or
+ *  within 1.4 m of it, and the counts stay; with the heights before it, the values before it. */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: 'a4242dcbcf01f2b9:18649', 2: 'bf4e789db15d9df3:18709', 3: '32ffaf28405aaa9e:18665' },
-  crouched: { 1: 'f48c4be48dcae27e:18653', 2: '30344d307a94999e:18713', 3: 'a1153415d9be4ce3:18669' },
+  standing: { 1: '1c17076c678ff5fe:18649', 2: '1f19bae35932eb65:18709', 3: '276d1d2d559f8163:18665' },
+  crouched: { 1: '68c600ab35ff2d91:18653', 2: 'a233b63e81ae59c8:18713', 3: 'cfeb7104a9d419da:18669' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
