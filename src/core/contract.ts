@@ -264,7 +264,7 @@ export interface Zone {
   box: Box3;
   tag?: string;
   /** True on a 'deepWater' zone that lies behind a court's wall only to give back whoever comes down there (the strip outside the
-   *  palace's west walls). For a body that is IN it nothing changes: it returns the player like any other. Code that looks AHEAD, to see
+   *  palace's west walls), or on a ledge nobody is meant to reach (the spring's shelf). For a body that is IN it nothing changes: it returns the player like any other. Code that looks AHEAD, to see
    *  whether a step, a lunge or a walk would end in deep water, passes over it (`PhysicsWorld.inZone` with `ahead`): it looks through walls,
    *  and nothing outside a wall may change a fight inside it. */
   returnOnly?: true;

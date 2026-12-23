@@ -437,13 +437,14 @@ export class PhysicsWorld {
     }
     return out;
   }
-  /** Does the box touch a zone of this kind? `ahead`: asked for a place he may get to, not for where a body is: `Zone.returnOnly` is passed over. */
+  /** Does the box touch a zone of this kind? `ahead`: asked for a place he may get to, not for where a body is: deep water that is
+   *  `Zone.returnOnly` is passed over (deep water only: a kill volume marked by mistake stays one). */
   inZone(b: Box3, kind: ZoneKind, ahead = false): boolean {
     const zs = this.level.zones;
     const zc = this.zoneOut;
     for (let k = 0, n = this.zoneCandidates(b); k < n; k++) {
       const i = zc[k];
-      if (zs[i].kind === kind && !(ahead && zs[i].returnOnly) && boxesOverlap(zs[i].box, b)) return true;
+      if (zs[i].kind === kind && !(ahead && kind === 'deepWater' && zs[i].returnOnly) && boxesOverlap(zs[i].box, b)) return true;
     }
     return false;
   }
