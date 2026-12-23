@@ -550,3 +550,75 @@ it('a gate that opens in the throw adds no place, one that shuts shelters who is
     expect.soft(told).toBe(gate === 'shuts' ? n : 0);
   }
 });
+
+// (Sol: the list was right, but a flame at the rim was drawn a hand past the leaf. And a leaf just short of the landing place stops the bolt there)
+it('a gate that shuts right across the place where a bolt lands: on the step after, a live flame stands behind the leaf only where a place is left, and on planks none is', { timeout: 600_000 }, () => {
+  for (const [floor, level] of [['planks', PLANKS], ['ground that burns', () => flat()]] as [string, () => Level][])
+    for (const off of [-0.45, -0.25, -0.05, 0.15, 0.35]) {
+      let [n, frames, past, bad, places, near, deepest] = [0, 0, 0, 0, 0, 0, 0];
+      for (let k = 0; k < 6; k++) {
+        const w = arena([spawn(301, at(0, 0, 0), Math.PI)], at((k % 3) - 1, 0, -8 - k * 0.7), { level: level(), yaw: 0, maxHp: 500 });
+        const ph = w.sim.physics;
+        const s = w.sorcerers[0];
+        const tells: GameEvents['groundTell'][] = [];
+        const fx = effects();
+        const bus = new EventBus<GameEvents>();
+        fx.vfx.attach(bus);
+        let its = -1;
+        let live = true;
+        let left: readonly number[] = [];
+        w.sim.events.onAny((type, p) => {
+          const e = p as { ownerId?: number; tellId?: number; kind?: string };
+          if (type === 'groundTell' && e.ownerId === 301 && e.kind === 'fireDisc') return void tells.push(p as GameEvents['groundTell']);
+          if (String(type).startsWith('groundTell') && e.ownerId === 301 && e.tellId !== its) return;
+          if (type === 'groundTellPlaces') left = (p as GameEvents['groundTellPlaces']).places;
+          if (['groundTellLit', 'groundTellCancel', 'groundTellEnd'].includes(String(type)) && e.tellId === its) live = false;
+          bus.emit(type, p as never);
+        });
+        fx.vfx.init(fx.scene, fx.camera);
+        fx.vfx.setLevel(w.level);
+        fx.vfx.setPhysics(ph);
+        fx.vfx.setGroundSampler(((x: number, z: number, y: number) => ({ y: ph.groundHeight(x, z, y + 0.5).y, normal: { x: 0, y: 1, z: 0 } })) as never);
+        const draw = () => {
+          const [c, f] = [w.rig.position, w.rig.forward()];
+          fx.camera.position.set(c.x, c.y, c.z);
+          fx.camera.lookAt(c.x + f.x, c.y + f.y, c.z + f.z);
+          fx.camera.updateMatrixWorld(true);
+          fx.vfx.update(FIXED_DT, w.sim.actors.map((q) => q.view()), w.sim.time, w.sim.projectiles.map((p) => p.view()), []);
+        };
+        const face = () => scriptedInput([], [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z));
+        w.step();
+        w.alertAll();
+        if (!w.run(20, face, () => (s.debug().act === 'charge' && draw(), s.stats.casts.fan === 1))) continue;
+        const tell = tells[1]; // the middle bolt: it flies toward -z
+        if (!tell?.places) continue;
+        n++;
+        its = tell.tellId!;
+        left = tell.places;
+        bus.emit('groundTell', tell);
+        Object.assign(w.player.pos, { x: 30, y: w.player.pos.y, z: 30 });
+        w.run(0.3, face, () => (draw(), false));
+        // (`off` m before its landing place, seen from him; below 0: behind it)
+        const z = tell.a.z + off;
+        ph.setDynamicSolids([solid(box3(-20, -0.25, z - 0.025, 20, 4, z + 0.025))]);
+        w.step(face());
+        draw();
+        for (let i = 0; i < left.length; i += 3) left[i + 2] < z - 0.025 ? places++ : near++;
+        w.run(2, face, () => {
+          if (live) {
+            frames++;
+            const over = fx.beads().filter((b) => b.z < z - 0.025);
+            if (over.length) past++, (deepest = Math.max(deepest, ...over.map((b) => z - 0.025 - b.z)));
+            if (over.some((b) => { for (let i = 0; i < left.length; i += 3) if (left[i + 2] < z - 0.025 && Math.hypot(left[i] - b.x, left[i + 2] - b.z) < 0.35) return false; return true; })) bad++;
+          }
+          draw();
+          return !live;
+        });
+      }
+      console.log(`[across] ${floor}, the leaf ${Math.abs(off).toFixed(2)} m ${off > 0 ? 'before' : 'behind'} the landing place: ${n} fans, ${near} places left before it, ${places} behind it; a live flame behind it in ${past} of ${frames} frames (at most ${deepest.toFixed(3)} m), ${bad} with no place there`);
+      expect.soft(n).toBeGreaterThan(3);
+      expect.soft(near).toBeGreaterThan(0);
+      expect.soft(bad).toBe(0);
+      if (floor === 'planks') expect.soft(places).toBe(0);
+    }
+});
