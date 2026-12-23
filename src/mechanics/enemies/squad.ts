@@ -662,8 +662,36 @@ export class Squad {
     return this.holds.has(id);
   }
 
-  /** `valid` refused a standable point on this bearing for want of a clear line from the player (openTo). */
+  /** A point of this bearing has no clear line from the player: a standable one (`valid`, openTo), or one refused for a wall (`walledOff`). */
   private hidden = false;
+  /** `valid` refused the point for what is there (its ground, a solid, a hazard), not because another stands there. */
+  private refused = false;
+  /** `walledOff` per point, for the centre and the gates it was asked with. */
+  private readonly walledMemo = new Map<string, boolean>();
+  private walledFrom: Vec3 | null = null;
+  private walledRev = NaN;
+  /**
+   * TACTICS.openPlaces: does a SOLID shut the LEVEL line from the player to the far side of a body at `q`? Then the point was refused for a wall
+   * it stands in or against. Over a ledge or a terrace edge that line is clear, and rising ground is no wall: there all is as without the rule. Asked once per point while he and the gates stay as they are.
+   */
+  private walledOff(phys: PhysicsWorld, q: Vec3): boolean {
+    const c = this.center!, from = this.walledFrom, rev = phys.dynamicVersion();
+    if (!from || from.x !== c.x || from.y !== c.y || from.z !== c.z || this.walledRev !== rev) {
+      this.walledMemo.clear();
+      this.walledFrom = c; // (`share` replaces the centre, it never moves it)
+      this.walledRev = rev;
+    }
+    const key = `${q.x.toFixed(3)},${q.z.toFixed(3)}`;
+    let shut = this.walledMemo.get(key);
+    if (shut === undefined) {
+      const u = 1 + R / Math.max(Math.hypot(q.x - c.x, q.z - c.z), 1e-6);
+      const hit = phys.raycast({ x: c.x, y: c.y + 1, z: c.z }, { x: c.x + (q.x - c.x) * u, y: c.y + 1, z: c.z + (q.z - c.z) * u });
+      shut = hit !== null && hit.solid !== null;
+      if (this.walledMemo.size > 4096) this.walledMemo.clear();
+      this.walledMemo.set(key, shut);
+    }
+    return shut;
+  }
   /** Static part of `valid` (support, solids, hazards) memoised per x/z/centre height: slots repeat every step. */
   private readonly standMemo = new Map<string, Vec3 | null>();
   /** The gates and seals (PhysicsWorld.dynamicVersion) `standMemo` was filled with. */
@@ -671,6 +699,7 @@ export class Squad {
   /** A standable destination at `q`: support within 1 m of the centre height, body clear of solids and hazards. */
   private valid(phys: PhysicsWorld | null, q: Vec3, placed: Vec3[]): Vec3 | null {
     this.candidateChecks++;
+    this.refused = false;
     if (placed.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < TACTICS.slotMinDist && Math.abs(o.y - q.y) < H)) return null;
     if (!phys || !this.center) return q;
     if (TACTICS.openPlaces && phys.dynamicVersion() !== this.standRev) {
@@ -684,7 +713,10 @@ export class Squad {
       if (this.standMemo.size > 4096) this.standMemo.clear();
       this.standMemo.set(key, memo);
     }
-    if (!memo) return null;
+    if (!memo) {
+      this.refused = true;
+      return null;
+    }
     if (!openTo(phys, this.center, { x: q.x, y: memo.y, z: q.z })) {
       this.hidden = true;
       return null; // (asked anew each time: the memo knows nothing of where he stands)
@@ -715,13 +747,21 @@ export class Squad {
     this.hidden = false;
     const d = Math.hypot(p.x - c.x, p.z - c.z);
     const inner = Math.min(1, 1.2 / Math.max(d, 1e-6));
+    let asked = !TACTICS.openPlaces;
     for (let k = 0; k <= 16; k++) {
       const f = 1 - (k / 16) * (1 - inner);
       // a place hidden from him is not moved up to the front of what hides it, into his sword's reach or off the ring asked for
       // (an outer place onto the inner ring, behind an attacker): another bearing instead
       if (this.hidden && d * f < d - TACTICS.exposureMargin) return null;
-      const q = this.valid(phys, { x: c.x + (p.x - c.x) * f, y: c.y, z: c.z + (p.z - c.z) * f }, placed);
+      const at: Vec3 = { x: c.x + (p.x - c.x) * f, y: c.y, z: c.z + (p.z - c.z) * f };
+      const q = this.valid(phys, at, placed);
       if (q) return q;
+      // a point IN a wall hides as one beyond it does. One question for the whole march: the level line to a nearer point is a part of
+      // the line to this one, so if this one is clear they all are
+      if (!asked && phys && this.refused && !this.hidden) {
+        asked = true;
+        this.hidden = this.walledOff(phys, at);
+      }
     }
     return null;
   }

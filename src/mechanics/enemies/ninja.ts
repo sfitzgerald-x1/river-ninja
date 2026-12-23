@@ -17,12 +17,12 @@ import { isPlayerActor } from '../shared/player';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REACH, REWARD, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
-import { openTo, ringRadius, slashReach, swipeReach, TACTICS } from './tactics';
+import { openTo, playerReach, ringRadius, slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTopY, hazardAt, hazardAtXYZ, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
@@ -475,6 +475,9 @@ export class NinjaActor implements EnemyActor {
   private heardSeq = 0;
   private throwCornered = false;
   private pincerWait = 0;
+  /** TACTICS.openPlaces: the flank bearing round the player taken on the last step, and where he stood when it was chosen. Good for the next
+   *  step only: a token given back, the lead's part, an action, a hit or a death each leave a gap, and it is forgotten. */
+  private pincerLast: { yaw: number; him: Vec3; time: number } | null = null;
   /** A ringer without a place, on its way up to the outer ring's distance (TACTICS.openPlaces). */
   private comingUp = false;
   /** Seconds left in which light hits deal damage but do not interrupt (after a flinch ends: anti-stunlock). */
@@ -2873,46 +2876,76 @@ export class NinjaActor implements EnemyActor {
     const hold = Math.min(swipeReach() + TACTICS.pincerHoldMargin, slashReach() - 0.15);
     // S37: the flank point must be on the attacker's current surface (no step off a terrace, roof or wall-walk): the
     // opposite bearing first, then others that still keep pincerMinDeg from the lead; with none, it strikes from where it
-    // stands if that is such a place (TACTICS.openPlaces), else comes up to the ring at most and gives the secondary token
-    // back after TACTICS.pincerNoSpotWait
-    let spot: Vec3 | null = null;
+    // stands if that is such a place (TACTICS.openPlaces), else it waits at the ring's distance (from farther off it comes up,
+    // from within his reach it backs off) and gives the secondary token back after TACTICS.pincerNoSpotWait
+    const him = TACTICS.openPlaces ? this.groundUnder(ctx, target) : target; // (where his clear lines start)
+    const flankAt = (yaw: number): Vec3 | null => {
+      const f = forwardFromYaw(yaw);
+      const cand = { x: target.x + f.x * hold, y: this.pos.y, z: target.z + f.z * hold };
+      return this.spotOnSurface(ctx, cand, him) ? cand : null;
+    };
+    // while the opposite bearing is refused, the last one goes before the others: the lead's every degree must not send it to the other side
+    const last = this.pincerLast;
+    const keep = TACTICS.openPlaces && last !== null && ctx.time - last.time <= ctx.dt * 1.5 && distXZ(last.him, target) <= TACTICS.pincerKeepMove && Math.abs(angleDiff(last.yaw, leadBearing)) >= deg(TACTICS.pincerMinDeg) - 1e-6 ? last : null;
+    let kept = false;
+    let yaw = leadBearing + Math.PI;
+    let spot = flankAt(yaw);
+    if (!spot && keep && (spot = flankAt(keep.yaw))) {
+      kept = true;
+      yaw = keep.yaw;
+    }
     const span = Math.PI - deg(TACTICS.pincerMinDeg);
-    for (let k = 0; k <= 8 && !spot; k++) {
-      for (const sgn of k === 0 ? [1] : [1, -1]) {
-        const f = forwardFromYaw(leadBearing + Math.PI + sgn * (k / 8) * span);
-        const cand = { x: target.x + f.x * hold, y: this.pos.y, z: target.z + f.z * hold };
-        if (this.spotOnSurface(ctx, cand, target)) {
-          spot = cand;
-          break;
-        }
+    for (let k = 1; k <= 8 && !spot; k++) {
+      for (const sgn of [1, -1]) {
+        yaw = leadBearing + Math.PI + sgn * (k / 8) * span;
+        spot = flankAt(yaw);
+        if (spot) break;
       }
     }
+    this.pincerLast = TACTICS.openPlaces && spot ? { yaw, him: kept && keep ? keep.him : { ...target }, time: ctx.time } : null;
     const sep = Math.abs(angleDiff(yawToward(target, this.pos), leadBearing));
     const placed = sep >= deg(TACTICS.pincerMinDeg) && dxz <= slashReach() && Math.abs(dy) <= NINJA_AI.meleeLevel;
-    // (its own place needs his clear line too: no warning begins behind a pillar or a trunk)
-    const here = TACTICS.openPlaces && !spot && placed && this.grounded && this.seen && openTo(ctx.physics, target, this.pos);
+    // (its own place needs his clear line too, with a flank point or without: no warning begins behind a pillar, a trunk or a low wall)
+    const covered = TACTICS.openPlaces && placed && !openTo(ctx.physics, him, this.pos);
+    const ready = placed && this.grounded && this.seen && !covered;
+    const here = TACTICS.openPlaces && ready;
     if (!spot && !here) {
       this.pincerNoSpot += ctx.dt;
       this.wantYaw = yawToward(this.pos, target);
       if (TACTICS.openPlaces) {
-        if (!placed) this.pincerWait = 0;
+        if (!placed || covered) this.pincerWait = 0;
+        let comes = false; // on its way up to him
         if (dxz > ringRadius()) {
           // not rooted far off while the wait runs: up to the ring's distance on its own side (a defensive move: never off its surface)
           const u = ringRadius() / dxz;
           const goal = { x: target.x + (this.pos.x - target.x) * u, y: this.pos.y, z: target.z + (this.pos.z - target.z) * u };
-          this.pincerSpot = this.moveTo(ctx, this.onSurface(ctx, goal).goal, NINJA.chaseSpeed, 0.35) === 'moving';
+          const r = this.moveTo(ctx, this.onSurface(ctx, goal).goal, NINJA.chaseSpeed, 0.35);
+          this.pincerSpot = r === 'moving';
+          comes = r !== 'arrived';
+        } else if ((!placed || covered) && dxz < playerReach() && dxz > 1e-3) {
+          // nor idle within his sword's reach: back to the ring's distance on its own side, if that is a place on its surface with his clear
+          // line; else it stays. (Placed and in the open it only turns to him or lands, and strikes from there.)
+          const u = ringRadius() / dxz;
+          const goal = { x: target.x + (this.pos.x - target.x) * u, y: this.pos.y, z: target.z + (this.pos.z - target.z) * u };
+          if (this.spotOnSurface(ctx, goal, him)) {
+            this.pincerSpot = this.moveTo(ctx, goal, NINJA.chaseSpeed, 0.35) === 'moving';
+            this.wantYaw = yawToward(this.pos, target);
+          }
         }
+        // waiting here is no lack of headway (trackProgress); coming up without getting nearer is, and so is a player overhead
+        if (!comes && !(dy > OVERHEAD && dxz < 4)) this.resetProgress();
       }
       if (this.pincerNoSpot >= TACTICS.pincerNoSpotWait) {
         this.squad!.releaseMelee(this.id);
         this.meleeRearm = TACTICS.meleeRearm;
         this.pincerNoSpot = 0;
+        this.pincerLast = null;
       }
       return;
     }
     this.pincerNoSpot = 0;
     this.pincerSpot = true;
-    if (placed && this.grounded && this.seen) {
+    if (ready) {
       this.pincerWait += ctx.dt;
       // S38: shuffle the feet first, THEN face the observed target (moveTo would turn it toward its travel)
       if (spot && distXZ(this.pos, spot) > 0.5) this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3);
@@ -2924,9 +2957,18 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     if (!spot) return; // (its own place was judged above: placed, on its feet and seeing him)
-    if (!placed) this.pincerWait = 0;
+    if (!placed || covered) this.pincerWait = 0;
     // in position (or arriving) it watches the player — its strike cue needs a sighting
-    if (this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3) !== 'moving' || placed) this.wantYaw = yawToward(this.pos, target);
+    // (behind cover it goes all the way: 0.3 m short of the point the cover may still stand between them)
+    if (this.moveTo(ctx, spot, NINJA.chaseSpeed, covered ? 0.05 : 0.3) !== 'moving' || placed) this.wantYaw = yawToward(this.pos, target);
+  }
+
+  /** The player's feet for the clear lines to flank points: in a jump the ground under him, not his height in the air (from up there he looks
+   *  over walls that shut the line again when he lands). Standing (any part of his feet on it), or with no ground within a jump below him: `him`. */
+  private groundUnder(ctx: SimContext, him: Vec3): Vec3 {
+    if (him.y - groundTopY(ctx.physics, him.x, him.z, him.y + 0.05) <= 0.05) return him;
+    const y = ctx.physics.groundHeight(him.x, him.z, him.y).y;
+    return him.y - y <= REACH.jumpHeight + 0.1 ? { x: him.x, y, z: him.z } : him;
   }
 
   /** A flank point reachable on the attacker's current surface: standable, no hazard, and no edge on the way. `him`: the player's

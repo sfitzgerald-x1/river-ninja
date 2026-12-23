@@ -26,6 +26,8 @@ export const TACTICS = {
   openPlaces: true,
   /** With openPlaces: a ringer without a place comes up once farther from him than the outer ring, and stops this far (m) inside it. */
   comeUpSlack: 0.3,
+  /** With openPlaces: the second attacker keeps his last flank bearing until the player is this far (m) from where it was chosen. */
+  pincerKeepMove: 2,
   /** Candidate bearings for a ring repair, every this many degrees (S32 / S34). */
   ringBearingStepDeg: 5, // a repair moves a slot ≈ 0.4 m at the ring radius, not a jump
   /** A repair looks this far round from the slot's bearing (inner, then outer ring) before crossing the circle. */
