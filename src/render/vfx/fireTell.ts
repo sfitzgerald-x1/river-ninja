@@ -294,7 +294,7 @@ export class FireTell {
 
   /** Lit at `time` with a published warning phase (`dangerStart`): past its warning, so it may have hurt on a step of
    *  this frame. (A tell published without one cannot say when it hurts: never counted lit here.) */
-  litAt(time: number) { return this.remaining > 0 && this.armed && !this.endDone && !this.warningAt(time); }
+  litAt(time: number) { return this.remaining > 0 && this.armed && !(this.endDone && time > this.struck) && !this.warningAt(time); }
   /** Whether it is still a warning at `time` (it cannot hurt yet). */
   warningAt(time: number) {
     return this.remaining > 0 && (this.dropAt === this.dropAt || (this.announced && !this.litSeen) || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil));

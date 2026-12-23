@@ -3243,7 +3243,8 @@ describe('the two-stage Shogun’s tells', () => {
     const hers = harness();
     hers.bus.emit('bossEngaged', { enemyId: 3, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
     hers.bus.emit('groundTell', { ...line, ownerId: 3 }); hers.vfx.update(0.5, [], 0.5);
-    expect(Math.max(...positions(hers.stamps).map(p => p.x))).toBeCloseTo(9.1, 1); // her lane burns its caps too
+    // her lane burns its caps too (it asked for a stroke exactly on the outline, at 9.1; now small flames stand just inside it)
+    const far = Math.max(...positions(hers.stamps).map(p => p.x)); expect(far).toBeGreaterThan(8.9); expect(far).toBeLessThanOrEqual(9.1);
   });
 
   it('marks where each of his bolts will strike while it flies, closing as it arrives, and clears when it is gone', () => {
@@ -3845,7 +3846,8 @@ describe('the door line\'s push (gateNudge)', () => {
 // hurting tick before the damage), is drawn on that frame, and is gone after its groundTellEnd (same tick); a cancel
 // never lights it. Replayed in the emitters' own order.
 describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the wisps\' charge)', () => {
-  const low = (vfx: InkVfx) => (vfx as unknown as { lowFire: { count: number; shape: Float32Array } }).lowFire;
+  /** The flames drawn on the last frame: how many, and the tallest (m). */
+  const low = (vfx: InkVfx) => { const f = (vfx as unknown as { lowFire: { mesh: T.Mesh<T.InstancedBufferGeometry>; shape: Float32Array } }).lowFire, count = f.mesh.visible ? f.mesh.geometry.instanceCount : 0; return { count, tall: Math.max(0, ...Array.from({ length: count }, (_, i) => f.shape[4 * i + 1])) }; };
   type Priv = { warnings: { remaining: number; owner: number; litAt(t: number): boolean; warningAt(t: number): boolean }[]; cutMarks: { count: number; litCount: number }; wispTells: { count: number; lit(o: number, t: number): boolean } };
   const priv = (vfx: InkVfx) => vfx as unknown as Priv;
   const line = { ownerId: 3, kind: 'fireLine', a: v3(-4, 0, -8), b: v3(4, 0, -8), halfWidth: 1, duration: 1.3, dangerStart: 1.1, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell'];
@@ -3870,7 +3872,7 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
     vfx.update(1 / 60, [], 1.1667); expect(lines(vfx), 'the hurting frame').toHaveLength(1); expect(lines(vfx)[0].litAt(1.1667)).toBe(true);
     // (It asked for nothing at all from the next frame. A strike of one step would then be seen for one frame: its flames sink for 0.22 s, no
     // longer lit, lower and lower, and are gone.)
-    const tallest = () => Math.max(0, ...Array.from({ length: low(vfx).count }, (_, i) => low(vfx).shape[4 * i + 1])), full = tallest(); expect(full).toBeGreaterThan(0.3);
+    const tallest = () => low(vfx).tall, full = tallest(); expect(full).toBeGreaterThan(0.3);
     vfx.update(1 / 60, [], 1.1833); for (const w of lines(vfx)) { expect(w.litAt(1.1833)).toBe(false); expect(w.warningAt(1.1833)).toBe(false); }
     vfx.update(0.15, [], 1.3333); expect(tallest()).toBeLessThan(0.75 * full); vfx.update(0.08, [], 1.4133); expect(tallest()).toBe(0); expect(lines(vfx)).toHaveLength(0);
   });
