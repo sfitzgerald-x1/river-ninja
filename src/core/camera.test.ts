@@ -50,6 +50,16 @@ describe('the camera in a dense wood', () => {
     expect(lens(trunk(-3, 1.5, { tag: 'post', cameraTag: 'duel-tree' }))).toBeLessThan(3);
   });
 
+  it("looks past a free-standing piece tagged 'fades', whatever it is made of, but not past a wide one", () => {
+    const cover = (half: number, extra: Partial<Solid> = {}) => trunk(-3, half, { tag: 'pillar', material: 'stone', shape: undefined, ...extra });
+    expect(lens(cover(0.6))).toBeLessThan(4);
+    expect(lens(cover(0.6, { cameraTag: 'fades' }))).toBeCloseTo(6.5, 6);
+    expect(lens(cover(0.6, { cameraTag: 'fades', material: 'wood' }))).toBeCloseTo(6.5, 6);
+    // Tagged by mistake, a wall or anything else wider than 1.5 m still stops the camera.
+    expect(lens(cover(0.8, { cameraTag: 'fades' }))).toBeLessThan(4);
+    expect(lens(at(-4, 0.25, { material: 'stone', cameraTag: 'fades' }))).toBeLessThan(4.2);
+  });
+
   it('stops at a slim trunk the renderer cannot melt, and only at that one', () => {
     const grave = trunk(-3);
     const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: [grave, trunk(-1.5, 0.4, { id: 2 })], zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50) } as unknown as Level);

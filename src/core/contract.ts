@@ -211,8 +211,10 @@ export interface Solid {
   /** Renderer / gameplay tag, e.g. 'cliff', 'fort-wall', 'roof', 'bridge', 'house', 'rock', 'tower', 'gate', 'beam', 'pillar'. */
   tag?: string;
   /** The great tree in the middle of a duel's clearing (the maple by the Empress's castle, the snowy tree in the bamboo valley): the
-   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'. */
-  cameraTag?: 'duel-tree';
+   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'.
+   *  'fades': a free-standing piece one can walk round (a post, a pillar, a piece of cover; at most 1.5 m across): the camera looks past it, and the
+   *  renderer fades it while it stands between the lens and the player. Never on a wall, a floor or a roof: he would see through the building. */
+  cameraTag?: 'duel-tree' | 'fades';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
   /**
