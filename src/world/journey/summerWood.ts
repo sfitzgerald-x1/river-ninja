@@ -94,7 +94,7 @@ export const SUMMER_WOOD = {
   /** the find's id (`Find.id`), FIXED FOR GOOD: the save keeps it; never counted, never changed, never given to another find
    *  (701 spring, 702 summer, 703 autumn, 704 winter: the game shell) */
   findId: 702,
-  /** what stands behind it, so that a man who comes up the trail knows the spot is meant: an old garden pagoda of five tiers, `back` m past
+  /** what stands by it, so that a man who comes up the trail knows the spot is meant: an old garden pagoda of five tiers, wished for `back` m past
    *  the find and `side` m to the left of it, so that the blade and its glint stand against the dark growth. No lantern: those are the village's lamps and the shrines that save. `scale`: 1.67 m to its tip, less than a man */
   findMark: { back: 1.4, side: 1.3, scale: 0.085 },
   /** the stone it lies on: half its width, and its top over the ground (he steps up 0.4 m) */
@@ -586,10 +586,22 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   P.solid(box3(fx - half, P.range(fx - half, fz - half, fx + half, fz + half).min - 0.4, fz - half, fx + half, top, fz + half), 'rock', { tag: 'find-stone', key: 'summer-find-stone' });
   P.out.finds = [{ id: W.findId, kind: 'shuriken', pos: { x: fx, y: top, z: fz } }];
   const [ux, uz] = [Math.sin(toFind), Math.cos(toFind)]; // (ahead; to his left: (uz, -ux), as in `rightFromYaw`)
-  const [mx, mz] = [fx + ux * W.findMark.back + uz * W.findMark.side, fz + uz * W.findMark.back - ux * W.findMark.side];
-  // (its foot on the lowest ground under it: on a slope no corner hangs)
-  P.decor('pagoda', mx, mz, { y: P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35).min - 0.03, yaw: toFind + Math.PI, scale: W.findMark.scale, tag: 'garden-pagoda' });
-  for (const [x, z, k] of keepers ? [[r3(fx + 1.8), r3(fz + 0.9), 0.8], [r3(fx + 0.6), r3(fz + 2), 0.6], [r3(fx - 1.6), r3(fz + 1.6), 0.5]] : [[39.8, 71.9, 0.8], [38.6, 73, 0.6], [36.4, 72.6, 0.5]]) P.decor('rock', x, z, { scale: k });
+  const low = keepers ? [[r3(fx + 1.8), r3(fz + 0.9), 0.8], [r3(fx + 0.6), r3(fz + 2), 0.6], [r3(fx - 1.6), r3(fz + 1.6), 0.5]] : [[39.8, 71.9, 0.8], [38.6, 73, 0.6], [36.4, 72.6, 0.5]];
+  // THE PAGODA's PLACE (the user, 2026-12-23: "move this forward a hair so its not clipping into the valley side"): as near to `findMark` as the ground lets its
+  // whole foot stand level: beside the find or behind it, never before it, off the trail and off the low stones
+  let [mx, mz, worth] = [fx + ux * W.findMark.back + uz * W.findMark.side, fz + uz * W.findMark.back - ux * W.findMark.side, Infinity];
+  const wish = [mx, mz];
+  for (let back = 0.1; back <= 2; back += 0.1) for (let side = -2.2; side <= 2.2; side += 0.1) {
+    const [x, z] = [fx + ux * back + uz * side, fz + uz * back - ux * side];
+    if (Math.hypot(back, side) < 1.2 || segD(x, z, FIND) < 1.2 || low.some(([a, b]) => Math.hypot(a - x, b - z) < 0.9)) continue;
+    const g = P.range(x - 0.45, z - 0.45, x + 0.45, z + 0.45);
+    const cost = Math.max(0, g.max - g.min - 0.05) * 20 + Math.hypot(x - wish[0], z - wish[1]);
+    if (cost < worth) [mx, mz, worth] = [r3(x), r3(z), cost];
+  }
+  const foot = P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35);
+  // (its lowest step, 9 cm high, shows all round; its base reaches 8 cm under it, so no corner hangs)
+  P.decor('pagoda', mx, mz, { y: r3(Math.min(foot.max, foot.min + 0.07)), yaw: toFind + Math.PI, scale: W.findMark.scale, tag: 'garden-pagoda' });
+  for (const [x, z, k] of low) P.decor('rock', x, z, { scale: k });
   // (the older trees, shrubs and boulders of the ground go from the clearing, and from nowhere else: boxes that fill its circle)
   const rings: readonly (readonly [number, number, number])[] = keepers ? [...K.oval, [K.knight.at[0], K.knight.at[1], K.knight.clear]] : [W.clear.find(([x, z]) => x === fx && z === fz)!];
   for (const [rx, rz, open] of rings) for (let k = 1; k < 18; k++) {

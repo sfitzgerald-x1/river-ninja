@@ -186,7 +186,7 @@ for (const seed of SEEDS) for (const four of [false, true])
         if (g.gap > 0.5 && g.gap < 1.4) slots.push(`${g.gap.toFixed(2)} m between ${what(a)} and ${what(b)}`);
       }));
       expect(slots).toEqual([]);
-      // THE OLD THING: 1 to 3 m past the find for who comes up the trail, less than a man high
+      // THE OLD THING: beside the find or past it for who comes up the trail, clear of it, less than a man high, its whole foot on level ground
       const [bx, bz]: XZ = TRAIL[TRAIL.length - 2];
       const len = Math.hypot(FX - bx, FZ - bz);
       const marks = l.decor.filter((d) => d.kind === 'pagoda' && toFind(d.pos.x, d.pos.z) < CLEARING);
@@ -194,7 +194,22 @@ for (const seed of SEEDS) for (const four of [false, true])
       const m = marks[0];
       const past = ((m.pos.x - FX) * (FX - bx) + (m.pos.z - FZ) * (FZ - bz)) / len;
       const tall = (DECOR_SIZE.pagoda.h + 2.15) * m.scale; // (its size is given to the last roof; the spire over it is drawn to 19.65)
-      expect(past).toBeGreaterThan(1);
+      expect(past).toBeGreaterThan(0);
+      expect(toFind(m.pos.x, m.pos.z), 'clear of the stone').toBeGreaterThan(1.1);
+      const under: number[] = [];
+      for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) under.push(ph.terrainHeight(m.pos.x + i * 0.117, m.pos.z + j * 0.117));
+      const [lo, hi] = [Math.min(...under), Math.max(...under)];
+      console.log(`${name}, the pagoda at (${at(m.pos.x)}, ${at(m.pos.z)}), ${toFind(m.pos.x, m.pos.z).toFixed(1)} m from the find: the ground under its foot from ${(lo - m.pos.y).toFixed(2)} to ${(hi - m.pos.y).toFixed(2)} m of it`);
+      expect(hi - m.pos.y, 'the ground over its lowest step (the user: "not clipping into the valley side")').toBeLessThan(0.08);
+      expect(m.pos.y - lo, 'its foot hangs').toBeLessThan(0.08);
+      // (printed: every small piece of the maze whose foot stands on a slant)
+      const slant = (x: number, z: number, r: number) => { const h = [[-r, -r], [r, -r], [-r, r], [r, r], [0, 0]].map(([a, b]) => ph.terrainHeight(x + a, z + b)); return Math.max(...h) - Math.min(...h); };
+      const inMaze = (x: number, z: number) => x > -90 && x < 60 && z > -70 && z < 146;
+      const small = [
+        ...l.decor.filter((d) => ['stoneLantern', 'lantern', 'campfire', 'pagoda', 'torii', 'banner'].includes(d.kind) && inMaze(d.pos.x, d.pos.z)).map((d) => ({ what: `${d.kind}${d.tag ? ` ${d.tag}` : ''}`, x: d.pos.x, z: d.pos.z, s: slant(d.pos.x, d.pos.z, 0.35), sunk: ph.terrainHeight(d.pos.x, d.pos.z) - d.pos.y })),
+        ...l.solids.filter((s) => ['log-pile', 'lookout-deck', 'find-stone'].includes(s.tag ?? '') && inMaze(s.box.min.x, s.box.min.z)).map((s) => { const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]; const hs = [s.box.min.x, x, s.box.max.x].flatMap((a) => [s.box.min.z, z, s.box.max.z].map((b) => ph.terrainHeight(a, b))); return { what: `${s.tag}, ${(s.box.max.y - Math.max(...hs)).toFixed(1)} m over its highest ground`, x, z, s: Math.max(...hs) - Math.min(...hs), sunk: 0 }; }),
+      ];
+      console.log(`${name}, ${small.length} small pieces; on a slant of more than 0.2 m or sunk more than 0.15 m: ${small.filter((q) => q.s > 0.2 || Math.abs(q.sunk) > 0.15).sort((a, b) => b.s - a.s).map((q) => `${q.what} (${at(q.x)}, ${at(q.z)}) slant ${q.s.toFixed(2)}, sunk ${q.sunk.toFixed(2)}`).join('; ') || 'none'}`);
       expect(past).toBeLessThan(CLEARING);
       expect(tall).toBeLessThan(BODY_SIZE.player.height);
       expect(Math.abs(m.pos.y - ph.terrainHeight(m.pos.x, m.pos.z))).toBeLessThan(0.3);
