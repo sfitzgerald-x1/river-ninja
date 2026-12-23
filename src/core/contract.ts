@@ -1216,11 +1216,14 @@ export interface Battle {
    *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
   opening?: { quiet: number; first?: number; alone: number; mourning?: true };
   /** IN ACTS, in their order (the garden): it begins as he steps on its ground, seen or not. `keeper`: a member's id, who stands by, turning every blow, until
-   *  his act opens; only the first act may have none. Act 2 opens with two of wave 1 left or 40 s after act 1, each later one 4 s after a keeper's fall. Won
-   *  as the last keeper falls: the reds still up break off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one fight from first to last. */
-  acts?: { keeper?: number }[];
-  /** The waves of a battle in acts, at most one an act, waves[k] in acts[k]: `ids` are its reds (six, of this group, in no other wave). The first comes as act 1
-   *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
+   *  his act opens; only the first act may have none. `company`: who else comes with the act, but not down the walls (that is `waves`): by the gate, on the
+   *  wall-walk, warping in. They are no spawns of the level: the game brings them in as they are called. `caster`: the one of `company` who warps in, and to whom
+   *  every second turn of the far lane belongs. Act 2 opens with one of act 1 left or 40 s after act 1, each later one 1 s after a keeper's fall, whose company
+   *  breaks off with it. Won as the last keeper falls: whoever is still up breaks off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one
+   *  fight from first to last. */
+  acts?: { keeper?: number; company?: number[]; caster?: number }[];
+  /** Who comes down the walls in a battle in acts, at most one list an act, waves[k] in acts[k] (of this group, in no other list; four in an act without a
+   *  keeper). They are called as their act opens, 2 at a time while fewer than 8 of the acts' people are on the floor, the keeper among them. */
   waves?: { ids: number[] }[];
   /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
    *  different members within `sep` s (absent: 1). Absent = one turn for all. */
