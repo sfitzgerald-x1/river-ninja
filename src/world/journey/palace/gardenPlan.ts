@@ -55,6 +55,8 @@ export const GARDEN_PLAN = {
   },
   /** buttresses on the east wall's face north of that gate, full height, their tops shedding: no plain run longer than 8 m is left toward the inner wall */
   buttresses: { deep: 0.5, wide: 1, z: [878.5, 885, 891] as readonly number[] },
+  /** the ronin on the ice, where the bridge doesn't hide him from the terrace */
+  ronin: [-8, 868] as P2,
   /** act 3's sorcerer warps in here: in view from the open ground's middle, 22 m from it */
   sorcererPost: [27.5, 888] as P2,
   /** act 4's wisps rise here, at the lake's edge, at least 5 m from one another and in view from the duel's ground */
@@ -74,7 +76,7 @@ export const GARDEN_PLAN = {
     [[-12, 860], [-13, 850], [-11, 840], [2, 839.4], [14, 842.5], [20, 848.5], [27.5, 854]],
   ] as readonly (readonly P2[])[],
   /** COVER from the tower's fire: 2.3 m high, about 3 by 2 m, their tops shed him */
-  rocks: [[22.5, 860.5], [32.5, 863], [43.5, 861], [26, 871], [37, 872.5], [48.5, 869.5], [30.5, 881.5], [41, 882], [53, 859.5], [50.8, 877.8]] as readonly P2[],
+  rocks: [[22.5, 860.5], [32.5, 863], [43.5, 861], [26, 871], [37, 872.5], [48.5, 869.5], [30.5, 881.5], [41, 882], [51, 861.5], [50.8, 877.8]] as readonly P2[],
   /** low stones at the water, under his knee */
   stones: [[-22.5, 868.5], [-8, 884.8], [14.5, 866.6], [45.6, 888.4], [51, 885]] as readonly P2[],
   /** THE TREES, by season: summer full and green, autumn red and golden maples, spring cherries in blossom without snow, winter pines (first, third, ...) and cherries
@@ -83,11 +85,11 @@ export const GARDEN_PLAN = {
   trunk: 2.2,
   trees: {
     summer: [[21.5, 837.6], [17.2, 842.6], [46.4, 837.4], [47.2, 844.4], [53.5, 838], [57.6, 843.2], [40.8, 847.6], [22.6, 842.6]] as readonly P2[],
-    autumn: [[-22, 837.4], [-25, 845], [-21.5, 851.8], [-12.5, 837.2], [-2.5, 836.6], [7.5, 837], [-14.6, 846.4], [-14.4, 860.6], [-24.4, 859], [13.4, 846.4]] as readonly P2[],
-    spring: [[44.4, 888.6], [46, 894.8], [59.3, 886.2], [60, 895], [34.6, 893.2], [45.2, 885.9]] as readonly P2[],
-    winter: [[12.8, 885.2], [-10.8, 885.6], [-18.5, 889.4], [-24.6, 882.4], [-25, 870], [10.9, 893.2], [22.4, 893.6], [-23.4, 893.8]] as readonly P2[],
+    autumn: [[-22, 837.4], [-25, 845], [-21.5, 851.8], [-12.5, 837.2], [-2.5, 836.6], [7.5, 837], [-14.6, 846.4], [-14.8, 857.4], [-24.4, 859], [13.4, 846.4]] as readonly P2[],
+    spring: [[44.4, 888.6], [46, 894.8], [59.3, 886.2], [60, 895], [34.6, 893.2], [45.4, 887]] as readonly P2[],
+    winter: [[12.8, 885.2], [-10.8, 885.6], [-18.5, 889.4], [-24.6, 882.4], [-25.6, 870], [10.9, 893.2], [22.4, 893.6], [-23.4, 893.8]] as readonly P2[],
   },
-  lanterns: [[24.6, 840.4], [43.6, 846], [25.2, 849], [38.9, 849], [19, 861], [1.6, 861.7], [8.8, 862.2], [1.6, 885.2], [8.8, 885.2], [-3.6, 890.6], [47.2, 887.4], [12.2, 848.8]] as readonly P2[],
+  lanterns: [[24.6, 840.4], [43.6, 846], [25.4, 848], [38.6, 848], [19, 861], [1.6, 861.7], [8.8, 862.2], [1.6, 885.2], [8.8, 885.2], [-4.2, 888.4], [47.2, 887.4], [12.2, 848.8]] as readonly P2[],
   /** bamboo, only drawn, no solids, in its season's dress; none within a descent's or a gate's clear ground */
   bamboo: {
     summer: [{ x0: 43, z0: 833.6, x1: 60.8, z1: 835.6 }, { x0: 58.9, z0: 836.2, x1: 60.9, z1: 841.5 }, { x0: 10, z0: 833.6, x1: 27, z1: 835.4 }, { x0: 55.2, z0: 844.6, x1: 60.6, z1: 846 }] as readonly Rect[],
