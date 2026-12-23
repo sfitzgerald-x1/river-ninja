@@ -3,7 +3,7 @@
 // rest; the rocks and everything built before are as they were. Each row runs on the level WITHOUT the fill too, where he must be held.
 // Seed 1; JOURNEY_LONG=1: seeds 1-3, closer together. (The gorge way itself: `reach.test.ts`, `fullWalk.test.ts`, `k9.test.ts`.)
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Level } from '../../../core/contract';
+import { FIXED_DT, type InputState, type Level } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
@@ -67,7 +67,8 @@ const shakes = (all: { q: P3; g: boolean }[]): boolean => {
 };
 
 /** THE LEAD'S FINAL WORDS (23 Dec), told apart, for a track with a direction held all the time: some 2 s in which he stays within 0.75 m of where they began, and
- *  HANG: off his feet for all of them; SHAKE: at least four changes between on his feet and off them; TRAPPED: neither, but off his feet for some of them.
+ *  HANG: off his feet for all of them; SHAKE: at least four changes between on his feet and off them; TRAPPED: neither, but off his feet for some of them. (That last
+ *  one is also what a landing looks like when he then runs on against a wall: so it is told apart, and whoever ends like that must be free once he lets go.)
  *  (Swimming and hanging by his hands are not off his feet.) `still`: the most ticks in the air without moving 3 cm */
 interface Words { hang: boolean; shake: boolean; trapped: boolean; still: number }
 type Tick = { q: P3; off: boolean };
@@ -276,7 +277,7 @@ for (const seed of SEEDS)
       expect(on.over).toBeLessThanOrEqual(flat.over);
     }, T);
 
-    it('off the north end of the east rock, the reviewer’s way: by every chain of moves he neither hangs nor shakes nor is trapped', () => {
+    it('off the north end of the east rock, the reviewer’s way: by every chain of moves he neither hangs nor shakes, and he stands free once he lets go', () => {
       // (THE FAULT he found on 32f170ac: chains 5 and 8 from here left him in the air beside the bare cliff for 179 and 178 ticks. It was the drop attack that stalls
       //  beside a steep cliff, cured in the motor by #548, not the fill: with the old height it came more often)
       const track = (l: Level, start: P3, yaw: number, c: (typeof CHAINS)[number] | null) => {
@@ -290,17 +291,19 @@ for (const seed of SEEDS)
           else { const i = { ...emptyInput(), cameraYaw: yaw, move: { x: 0, y: 1 } }; i.down = { ...i.down, forward: true }; sim.step(i, FIXED_DT); }
           log.push({ q: { ...p.pos }, off: !p.body.grounded && p.body.mode !== 'swim' && p.body.mode !== 'ledgeHang' });
         }
-        return words(log);
+        // (he lets go: on his feet within a second)
+        for (let k = 0; k < 60; k++) sim.step(emptyInput(), FIXED_DT);
+        return { ...words(log), stands: p.body.grounded };
       };
       const from = { x: (E.min.x + E.max.x) / 2, y: E.max.y + 0.02, z: E.max.z - 0.6 }, yaw = Math.PI / 2 - 0.9;
       const all = CHAINS.map((c) => track(L, from, yaw, c));
       // THE CONTROLS: the measure on written tracks, and on the crack behind the rock without the fill, where he does hang
       const written = (off: (k: number) => boolean) => said(words(Array.from({ length: 120 }, (_, k) => ({ q: { x: 0, y: 0, z: 0 }, off: off(k) }))));
       const crack = [880, 890, 900, 910].map((z) => track(bare, { x: E.max.x + 0.35, y: E.max.y + 1.6, z }, Math.PI / 2, null));
-      console.log(`GORGE seed ${seed}, the reviewer's way: ${all.map((w, i) => `${i + 1}: ${said(w)} ${w.still}`).join(', ')} (ticks still in the air); without the fill, in the crack: ${crack.map((w) => `${said(w)} ${w.still}`).join(', ')}`);
+      console.log(`GORGE seed ${seed}, the reviewer's way: ${all.map((w, i) => `${i + 1}: ${said(w)} ${w.still}${w.stands ? '' : ' NOT ON HIS FEET after letting go'}`).join(', ')} (ticks still in the air); without the fill, in the crack: ${crack.map((w) => `${said(w)} ${w.still}`).join(', ')}`);
       expect([written(() => true), written((k) => k % 48 >= 24), written((k) => k >= 60), written(() => false)]).toEqual(['HANG', 'SHAKE', 'TRAPPED', 'free']);
       expect(crack.filter((w) => w.hang).length).toBeGreaterThan(0);
-      expect(all.map(said)).toEqual(CHAINS.map(() => 'free'));
+      expect(all.map((w) => [w.hang, w.shake, w.stands])).toEqual(CHAINS.map(() => [false, false, true]));
       expect(Math.max(...all.map((w) => w.still))).toBeLessThanOrEqual(30);
     }, T);
 
@@ -321,7 +324,7 @@ for (const seed of SEEDS)
             const press = at2.includes(k - c[0]);
             if (press) pressed++;
             // (the chain's own tick, with F pressed in it)
-            const withPhase = { step: (i: Parameters<Sim['step']>[0], dt: number) => sim.step(press ? { ...i, pressed: { ...i.pressed, ability3: true } } : i, dt) } as unknown as Sim;
+            const withPhase = { step: (i: InputState, dt: number) => sim.step(press ? { ...i, pressed: { ...i.pressed, ability3: true } } : i, dt) } as unknown as Sim;
             chainStep(withPhase, p, yaw, k, c);
             feet = Math.max(feet, p.pos.y);
             if (p.body.grounded && p.pos.y > high) high = p.pos.y;
