@@ -3,8 +3,9 @@
 // over where he stands: 2.8 m under the coping, where 3.5 is asked for.
 //  (1) THE BANK: from the low wall to the brook's slope, and north to where the rock begins, nothing stands over 68.9. Only ever lower, by 0.9 m at most. What
 //      is higher than `rock` closes the ward at z 840 and stays.
-//  (2) THE BROOK BY THE MILL, where those two cross it: 0.91 m deep, and an enemy refuses water over 0.9. Its bed comes up to `deep` under its surface, all along
-//      the bank, so that they are not left with one ford. Only ever higher, and always under water.
+//  (2) THE BROOK BY THE MILL, where those two cross it: 0.91 m deep there and 0.95 beside the low wall. The coming rule for all enemies has them refuse water over
+//      0.9 (today only the Bandit King does): this lands ahead of it. Its bed comes up to `deep` under its surface from z 778, clear of the fall's lip (z 774), to
+//      840, so that they are not left with one ford; and the player wades there, where he swam. Only ever higher, and always under water.
 // Two switches, so that the ward's fights can be compared with either and without. A step of the palace's own ground, after the west hillside: before anything of
 // the palace is built, so its walls' feet follow. Stretched coordinates.
 import type { Level } from '../core/contract';
@@ -16,7 +17,7 @@ import { RiverIndex } from './water';
 export const PALACE_BANK_ON = { on: true };
 export const PALACE_BROOK_ON = { on: true };
 export const PALACE_BANK = { x0: 60, x1: 70, z0: 774, z1: 840, y: 68.9, rock: 70 };
-export const PALACE_BROOK = { x0: 72, x1: 82, z0: 790, z1: 840, deep: 0.75 };
+export const PALACE_BROOK = { x0: 72, x1: 82, z0: 778, z1: 840, deep: 0.75 };
 export interface PalaceBankRecord { bank: number[]; brook: number[]; removed: { solids: number[]; decor: number }; seated: number; structures: string[] }
 export const PALACE_BANK_OF = new WeakMap<Level, PalaceBankRecord>();
 
