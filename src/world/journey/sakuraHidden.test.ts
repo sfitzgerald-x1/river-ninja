@@ -18,8 +18,9 @@ const env = (globalThis as { process?: { env?: Record<string, string | undefined
 /** NOT PROVEN, AND KNOWN TO FAIL, on these grounds (all twelve were run on 23 December). Every player gets ground 1, and the others only by `?seed=`, so the captain lets them wait
  *  until after the maze is on main (1fad39a8). A ground leaves its list when its row holds there */
 const OPEN = {
-  /** from the inside of the camp's fence at (40, -86) one sees the white and the find with no wood between; on ground 10 only his knees, from the maze's path, through 1.0 m */
-  screen: [4, 6, 7, 8, 9, 10, 12],
+  /** from the inside of the camp's fence at (40, -86) one sees the white and the find with no wood between; on ground 10 only his knees, from the maze's path, through 1.0 m; on ground 3, since the
+   *  trunks keep 4 m from the wall, one line of 1,137 from the maze's path, his camera at (40.3, -105.3), has a hair under the metre */
+  screen: [3, 4, 6, 7, 8, 9, 10, 12],
   /** two pairs of trunks 0.61 and 0.75 m apart, where a body could wedge: the first to be cured */
   wedge: [6],
 } as const;

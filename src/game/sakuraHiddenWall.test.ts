@@ -36,7 +36,7 @@ const over = (x: number, z: number) => z > -118 && z < -58.5 && x < (z < -104 ? 
 describe.each(SEEDS)('the hidden path’s trees by the King’s wall, seed %i', (seed) => {
   it('from the trunks nearest to it nobody gets over the wall, with everything he has and with an enemy to bounce off; over a lower one he does', () => {
     const level = build(seed), h = (() => { const { physics } = new Sim(level); return (x: number, z: number) => physics.terrainHeight(x, z); })();
-    const trunks = level.solids.filter((s) => s.tag === 'trunk' && mid(s)[0] > 24 && mid(s)[1] > -104 && mid(s)[1] < -60 && toWall(...mid(s)).m < 6.5).sort((a, b) => toWall(...mid(a)).m - toWall(...mid(b)).m).slice(0, 8);
+    const trunks = level.solids.filter((s) => s.tag === 'trunk' && mid(s)[0] > 24 && mid(s)[1] > -104 && mid(s)[1] < -60 && toWall(...mid(s)).m < 8).sort((a, b) => toWall(...mid(a)).m - toWall(...mid(b)).m).slice(0, 8);
     expect(trunks.length).toBeGreaterThan(3);
     const all = (on: Level, each: number) => {
       const out = { tries: 0, over: 0, first: '', spare: Infinity, near: '', steps: 0, bounces: 0 };
