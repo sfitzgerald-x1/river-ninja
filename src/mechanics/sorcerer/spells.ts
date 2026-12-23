@@ -46,6 +46,7 @@ export const SORCERER = {
   early: false as boolean, // OFF, kept for his next version (the Captain): his first charge begins while he is still rising, as soon as he has seen somebody
   ready: 0.3, // s from noticing the player to his first charge at the soonest (1.0: alone, a player with nothing but his sword felled him before a spell in 30 of 40 fights)
   // --- struck ---
+  warp: { on: true as boolean }, // THE FLAG (the user: "He should warp before getting hit and can only be hit while mid cast with a shuriken"): true = outside a cast he is gone before anything lands and casts again where he arrives, mid-cast only a shuriken lands and the spell goes on (sorcerer.ts `evades`; the warp's own numbers: warp.ts); false = he takes every blow, as before (reel, shaken, CLOSE.staff.light / shuriken)
   reel: 0.55, // s thrown about in the air by any hit (it breaks a charge) …
   reelHard: 0.9, // … by a heavy one
   shaken: 2.0, // s at least from a hit to his next charge

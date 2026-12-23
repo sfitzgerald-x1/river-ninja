@@ -10,16 +10,21 @@
 //     dashes out from under a player who stays near him → THE WARNING, 1.2 s, backing off from who comes on → the spell leaves him → …
 //     (The user: "sorcerors now stay at too far of a distance to attack, that needs to change". SORCERER.close = false is the way he
 //     moved before: 15–18 m away, backing off faster than the player runs, darting away whenever he gets near, no opening)
-//   A LIGHT blow or a shuriken sets the charge back a little, together by 1.2 s at most: light blows alone never stop a warning that runs.
-//     (Between his opening and his warning, hits less than 0.55 s apart do keep the warning from beginning: with a hand of 7 he falls
-//     without a spell in 3 fights of 40; the lead leaves it so.) A blow WITH WEIGHT
-//     (a drop attack, Ink Fire) breaks it: he is thrown about, dashes away and begins from nothing. He never lands until he is killed: then
-//     he falls out of the sky.
+//   HE EVADES (the user: "no hes easier because forcing him to warp keeps him from attacking. He should warp before getting hit and can only
+//     be hit while mid cast with a shuriken"; SORCERER.warp.on, `evades`):
+//     - outside a cast nothing reaches him once he is alert: he is gone in violet smoke BEFORE the blow lands (warp.ts, 0.35 s), and where he
+//       arrives he begins his next cast at once, with its full warning. So a warp never costs him an attack, it brings the next one sooner;
+//     - mid-cast (from the first step of the warning to the end of the casting pose) a SHURIKEN lands and costs him health, and the spell goes on
+//       as if nothing had been; anything else makes him warp, and he finishes the same cast from his new place;
+//     - who strikes him unseen (he is not alert yet) still lands his blow, and may assassinate him at his post.
+//     He never lands until he is killed: then he falls out of the sky.
+//     (SORCERER.warp.on = false, or SORCERER.close = false: the way he took blows before. A light one or a shuriken set the charge back, by 1.2 s
+//     at most in all; one with weight, a drop attack or Ink Fire, broke it and threw him about)
+//   IN THE PLAYER'S BERSERK (shared/berserkRespect.ts, once 'sorcerer' is on its list) he hovers back and begins no charge until 0.5 s after it ends.
 //   With EnemySpawn.fightAt he WAITS in one place (it may hang in the air, above a roof) and FIGHTS over another: roused he glides
 //     across (flight.ts `Crossing`), casting nothing on the way; calm again he glides back.
 //
-// No sword reaches him from the ground, only from a jump. Aloft he cannot be assassinated, felled or executed; a dive
-// from higher up strikes him in passing. Before he takes off he is a light enemy like any other. The player's shurikens refill all through a fight (COMBAT.shurikenRegen), so he can always be hit.
+// Aloft he cannot be assassinated, felled or executed. Before he has noticed the player he is a light enemy like any other. The player's shurikens refill all through a fight (COMBAT.shurikenRegen), so there is one again for a later cast.
 //
 // WHAT MAKES HIM FAIR, in code (not only by placement):
 //  - one sorcerer at a time has a cast or fire in the air (`busySorcerer`); each cast also takes one of the archers' shared
@@ -35,7 +40,7 @@
 //  - he keeps a clear line to the player and stays inside throwing and lock-on range;
 //  - where his fire may burn: spells.ts `patchAllowed`.
 //
-// WHERE HE MAY STAND (the Lead's rules for whoever places him; NOT checked here):
+// WHERE HE MAY STAND (the Lead's rules for whoever places him; NOT checked here. The seconds and spells below were measured before SORCERER.warp):
 //  - alone he is the light one (the user finds him easy one on one, and leaves it so): against a player who only runs in and strikes he
 //    falls in about 6 s, after one spell. But he does get his spell off, against the sword or any hand of shurikens, in 9 fights of 10;
 //  - never with an archer who has a clear shot at the same ground, nor with a heavy; with a ronin, a berserker or a second
@@ -55,6 +60,7 @@ import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArche
 import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
 import { NinjaActor, squadFor, type Squad } from '../enemies';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { closedGround, edgeBetween, heldGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { applyGravity, arriveOnCap, isUnstandableTop, nearestOffCap, offTrunkTop } from '../shared/kinematics';
@@ -64,6 +70,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { DROP, KNOCKDOWN, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { Crossing, FLIGHT, Ground } from './flight';
 import { CAGE_HALF, CLOSE, Fire, inGlade, nearestOn, nearShrine, onSteps, PALM, SORCERER, terrainUnder, wholeOnScreen, type Cage, type Spell } from './spells';
+import { beginWarp, cancelWarp, pickWarpSpot, stepWarp, WARP, warpPresence, type WarpSpotOpts, type WarpState } from './warp';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -90,6 +97,8 @@ export const SORCERER_AI = {
   risen: 0.1, // m short of his height: near enough to be up again after an opening
   waits: 0.6, // s at most by which a spell that was set back waits for a mate's blow promised for the same moment
   settled: 0.5, // s: the last of a charge, in which his height over the ground is kept: the place a spell comes from must not shift
+  warpLater: 0.05, // s of warning left at least after the second and any later warp in one cast (after the first: WARP.afterCharge)
+  afterBerserk: 0.5, // s from the end of the player's Berserk to his next charge at the soonest
 } as const;
 
 type Act = 'none' | 'charge' | 'cast';
@@ -113,6 +122,8 @@ export interface SorcererDebug {
   darting: boolean;
   /** backing off from a player who came too near (SORCERER.close) */
   giving: boolean;
+  /** between his vanishing and his being whole again */
+  warping: boolean;
   lastKnown: Vec3 | null;
 }
 
@@ -263,6 +274,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private waiting: string | null = null;
 
   // struck, dead, lifecycle
+  /** he is on his way from one place to another: nothing touches him (warp.ts) */
+  private warp: WarpState | null = null;
+  /** mid-cast: what `actT` is when he arrives */
+  private warpTo = 0;
+  /** warps in this cast so far */
+  private castWarps = 0;
+  /** 0..1, how much of him is there (read by the player's combat as well as by the view) */
+  presence = 1;
+  private readonly respect = new BerserkRespect(SORCERER.hp, 'sorcerer');
+  /** no charge begins before this (the player's Berserk has just ended) */
+  private holdUntil = -Infinity;
   private struck: Struck | null = null;
   private struckT = 0;
   private struckFor = 0;
@@ -290,7 +312,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him, his opening after each: a cage counts as ONE fan, as its last one leaves */ casts: { fan: 0, ring: 0 }, /** … and cages that rose */ cages: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him, his opening after each: a cage counts as ONE fan, as its last one leaves */ casts: { fan: 0, ring: 0 }, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -352,17 +374,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     return this.lift > 0.3;
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && !this.aloft() && (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+    return this.alive() && !this.warp && !this.aloft() && (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
   }
   /** Executable only before he is aloft: staggered or swept off his feet. */
   finishable(): boolean {
-    return this.alive() && !this.aloft() && (this.struck === 'stagger' || this.struck === 'down');
+    return this.alive() && !this.evasive() && !this.aloft() && (this.struck === 'stagger' || this.struck === 'down');
   }
   wounded(): boolean {
-    return this.alive() && !this.aloft() && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
+    return this.alive() && !this.evasive() && !this.aloft() && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
   }
   debug(): SorcererDebug {
-    return { act: this.act, actT: this.actT, struck: this.struck, lift: this.lift, awareness: this.aware, meter: this.meter, spell: this.spell, restLeft: this.restLeft, waiting: this.waiting, darting: this.dartUntil > (this.lastCtx?.time ?? 0), giving: this.gave !== null, lastKnown: this.lastKnown };
+    return { act: this.act, actT: this.actT, struck: this.struck, lift: this.lift, awareness: this.aware, meter: this.meter, spell: this.spell, restLeft: this.restLeft, waiting: this.waiting, darting: this.dartUntil > (this.lastCtx?.time ?? 0), giving: this.gave !== null, warping: this.warp !== null, lastKnown: this.lastKnown };
   }
 
   /** The archers' turn budget reads him as a shooter: from the charge to `turnTail` after the cast. Reads only. */
@@ -385,7 +407,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   atRest(): boolean {
     if (this.admission === 'inert' || this.retired) return true;
     if (this.dead || !this.ground || this.route || this.fire.live()) return false;
-    if (this.aware !== 'unaware' || this.meter > 0 || this.act !== 'none' || this.struck || this.trail.length) return false;
+    if (this.aware !== 'unaware' || this.meter > 0 || this.act !== 'none' || this.struck || this.warp || this.trail.length) return false;
     if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0) return false;
     if ((this.way || this.perched) && (this.crossed || this.over > 0 || this.pos.y !== this.calmY())) return false;
     if (this.restLeft > 0 || this.slotLeft > 0 || this.flourish > 0 || this.shoutIn !== null || this.noiseAt) return false;
@@ -484,6 +506,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const reg = LIVE.get(ctx.physics);
     if (reg?.get(this.id) === this) reg.delete(this.id);
     this.fire.clear(ctx);
+    if (this.warp) cancelWarp(ctx, this.id, this.pos, 'retired');
+    this.warp = null;
     for (const u of this.unlisten) u();
     this.unlisten = [];
     if (this.squad?.members.get(this.id) !== this) return;
@@ -709,12 +733,19 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead || !this.admit(ctx)) return NO_HIT;
+    if (this.warp) return EVADED;
+    if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED; // (one dive strikes him once)
     const pl = ctx.player;
     const his = !!pl && hit.attackerId === pl.id;
+    if (this.evades(hit)) {
+      this.evade(ctx, hit, his);
+      return EVADED;
+    }
     if (hit.kind === 'finisher') {
       const tier3 = (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
       if (his && pl.alive() && (this.finishable() || tier3)) {
         const r = this.health.damage(Math.max(hit.damage, this.health.hp));
+        this.respect.took(r.damage);
         this.fire.cutBolts(ctx);
         this.finished = true;
         this.yaw = this.wantYaw = yawToward(this.pos, pl.pos);
@@ -723,13 +754,18 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       }
       hit = { ...hit, kind: 'swipe', heavy: false };
     }
-    if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED; // (one dive strikes him once)
     this.assassinated = hit.kind === 'assassination';
     const r = this.health.damage(this.assassinated ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    this.respect.took(r.damage);
     if (his && r.damage > 0) this.answers.push(ctx.time);
     if (r.killed) {
       this.die(ctx, hit);
       return { applied: true, damage: r.damage, killed: true };
+    }
+    if (this.evasive() && this.act !== 'none') {
+      // A SHURIKEN MID-CAST: it costs him health, and that is all. The spell goes on to its time
+      this.learnFromHit(ctx, hit, his);
+      return { applied: true, damage: r.damage, killed: false };
     }
     // struck: thrown along the blow; a heavy one or his own fire breaks the charge, any other sets it back (SORCERER.close)
     const breaks = !SORCERER.close || hit.heavy || hit.kind === 'fire';
@@ -759,6 +795,141 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (surprised && SORCERER.close) this.rest(Math.max(this.restLeft, SORCERER.shaken));
     return { applied: true, damage: r.damage, killed: false, ...(this.struck !== 'hurt' ? { staggered: true } : {}) };
   }
+  // ---- HE EVADES (SORCERER.warp)
+  /** He watches for blows: he is alert, or in a cast. */
+  private evasive(): boolean {
+    return SORCERER.warp.on && SORCERER.close && (this.aware === 'alert' || this.act !== 'none');
+  }
+  /** Is he gone before this one lands? THE RULE, in one place: outside a cast before any of them, mid-cast before all but a shuriken. */
+  private evades(hit: HitInfo): boolean {
+    return this.evasive() && hit.kind !== 'assassination' && !(this.act !== 'none' && hit.kind === 'shuriken');
+  }
+  /** He vanishes before the blow lands. A spell he is charging goes on meanwhile, but never so far that he would release it sooner than the player can
+   *  read his new place: WARP.afterCharge s after the first arrival in a cast, SORCERER_AI.warpLater after any later one. */
+  private evade(ctx: SimContext, hit: HitInfo, his: boolean): void {
+    if (his) this.answers.push(ctx.time); // (he was struck at, and may answer as if it had landed)
+    this.learnFromHit(ctx, hit, his);
+    const P = ctx.player?.alive() ? ctx.player.pos : this.lastKnown;
+    // (on his way across there is no ground of his to arrive on: he is back where he was)
+    const to = P && !this.onWay() ? this.warpSpot(ctx, P) : null;
+    this.stats.warps++;
+    this.struck = null;
+    this.struckFor = 0;
+    this.flourish = 0;
+    this.endGive(ctx);
+    this.heading = null;
+    this.planAt = 0;
+    this.dartUntil = -Infinity;
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.warp = beginWarp(ctx, this.id, this.pos, to ?? this.pos);
+    if (this.act !== 'charge') {
+      this.stillLeft = 0;
+      return;
+    }
+    const fan = this.fanIn(); // (into a cage that stands; else the spell itself)
+    const due = fan === null ? SORCERER.charge : this.actT + fan;
+    const runs = this.actT + WARP.gone;
+    this.warpTo = Math.min(runs, due - (this.castWarps++ === 0 ? WARP.afterCharge : SORCERER_AI.warpLater));
+    if (runs - this.warpTo > SAME) {
+      // (it comes later than was told: his mates hear of it, and a ring or a cage is marked anew, where it was, for the time that is now left)
+      this.warpTo -= this.rebook(ctx, runs - this.warpTo);
+      const warn = WARP.gone + due - this.warpTo;
+      const ring = this.fire.ring;
+      const cage = this.spell === 'cage' ? this.fire.cage : null;
+      if (ring && ring.litAt === null) {
+        this.fire.dropRing(ctx);
+        this.fire.warnRing(ctx, ring.centre, warn);
+      }
+      if (cage && cage.litAt === null) {
+        this.fire.dropCage(ctx);
+        this.fire.warnCage(ctx, cage.centre, warn);
+        this.fire.cage!.lies = cage.lies;
+      }
+    }
+    this.actT = Math.min(this.actT, this.warpTo);
+  }
+  /** Where he comes out: 4 to 10 m from here, in the player's picture. If there is no such place (the player looks away, or he is shut in), one round
+   *  the player; if there is none either, null. */
+  private warpSpot(ctx: SimContext, P: Vec3): Vec3 | null {
+    const G = this.ground!;
+    const was = { afoot: G.afoot, homeward: G.homeward, head: G.head };
+    Object.assign(G, { afoot: false, homeward: false, head: null }); // (asked of the open air at his height, whatever he does now)
+    const o: WarpSpotOpts = {
+      pos: this.pos,
+      player: P,
+      height: SORCERER.height,
+      ground: G,
+      floor: (c, x, z) => this.floor(c, x, z),
+      sees: (c, x, z, p) => this.sees(c, x, z, p),
+      rng: this.rng,
+      // (one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
+      ...(this.way || this.perched ? { inside: (x: number, z: number) => G.open(ctx, this.pos, { x, y: 0, z }) } : {}),
+      ...(this.respect.state() === 'away' ? { minFromPlayer: BERSERK_RESPECT.keep } : {}),
+    };
+    const to = pickWarpSpot(ctx, o) ?? pickWarpSpot(ctx, { ...o, hider: true });
+    Object.assign(G, was);
+    return to;
+  }
+  /** One step of a warp. True: he is whole again and free to act in this very step. */
+  private stepEvade(ctx: SimContext): boolean {
+    const s = this.warp!;
+    const there = s.appeared;
+    if (this.act === 'cast') this.stepCast(ctx); // (the spell has left him: only the pose runs out)
+    else if (this.act === 'charge') this.chargeOn(ctx);
+    const done = stepWarp(ctx, this.id, s, (to) => this.arrive(ctx, s.from, to));
+    if (!there && s.appeared && this.act === 'charge') this.warnFromHere(ctx, WARP.gone - s.t);
+    this.presence = warpPresence(s);
+    if (!done) return false;
+    this.warp = null;
+    this.presence = 1;
+    this.struck = null;
+    this.struckFor = 0;
+    if (this.act === 'charge') {
+      this.actT = this.warpTo; // (from the next step on it runs as ever)
+      return false;
+    }
+    // THE WARP NEVER COSTS HIM AN ATTACK: his next charge begins at once
+    this.rest(0);
+    this.stillLeft = this.setBack = 0;
+    this.dashEnd = -Infinity;
+    return this.act === 'none';
+  }
+  /** While he is gone his spell goes on, and a cage goes along with the player. */
+  private chargeOn(ctx: SimContext): void {
+    this.pose = Math.max(0, this.pose - ctx.dt);
+    this.actT = Math.min(this.actT + ctx.dt, this.warpTo);
+    const P = this.target(ctx);
+    if (P) this.takeAlong(ctx, P); // (the cast may end here: the bolts in its place cannot be seen)
+  }
+  private arrive(ctx: SimContext, from: Vec3, to: Vec3): void {
+    if (distXZ(from, to) < SAME) return;
+    const tracks = this.aware !== 'unaware' && !this.route;
+    if (tracks) this.crumb();
+    this.pos = { ...to };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.lift = SORCERER.height;
+    this.raised = this.dip = this.under = this.nearFor = 0;
+    if (tracks) this.crumb();
+    const P = this.target(ctx) ?? this.lastKnown;
+    if (P) this.yaw = this.wantYaw = yawToward(this.pos, P);
+  }
+  /** His warning, told anew from the place where he comes out, `back` s before he is whole again. */
+  private warnFromHere(ctx: SimContext, back: number): void {
+    const fan = this.fanIn();
+    const left = back + (fan === null ? SORCERER.charge : this.actT + fan) - this.warpTo;
+    if (fan === null) this.warnAgain(ctx, left);
+    else if (left <= SORCERER.charge) this.tellFan(ctx, left);
+  }
+  /** THE PLAYER'S BERSERK: he hovers back, slower than the player runs, keeps him in sight and begins nothing. */
+  private holdBack(ctx: SimContext, P: Vec3): void {
+    this.waiting = 'berserk';
+    this.endGive(ctx);
+    this.dartUntil = -Infinity;
+    const d = distXZ(this.pos, P);
+    if (d < BERSERK_RESPECT.keep || d > CLOSE.keepMax || !this.sees(ctx, this.pos.x, this.pos.z, P) || this.ground!.bank(ctx, this.pos.x, this.pos.z)) this.takeWay(ctx, P, d, BERSERK_RESPECT.giveGround, BERSERK_RESPECT.keep);
+    else this.go(null, 0);
+  }
+
   /** The staff is empty. In his opening that is all: its clock runs on, he stays where he is, and it lasts as long as it would have. Else he is
    *  free to go: his dash out is ready, if the player is still near him when he has caught himself. */
   private fromNothing(ctx: SimContext): void {
@@ -831,8 +1002,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** The warning lasts until the spell leaves him, set back or not: told anew with what is left of it (its sign went out up to 1.2 s early, and
    *  who rolled at it rolled too soon). */
-  private warnAgain(ctx: SimContext): void {
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: SORCERER.charge - this.actT });
+  private warnAgain(ctx: SimContext, left = SORCERER.charge - this.actT): void {
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: left });
   }
   private rest(s: number): void {
     this.restLeft = this.restFrom = s;
@@ -948,6 +1119,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!this.dead) {
       this.strikeByDive(ctx);
       if (!this.dead) this.perceive(ctx);
+      const was = this.respect.state();
+      if (this.respect.step(inBerserk(ctx.player), this.aware === 'alert') === 'none' && was !== 'none') this.holdUntil = ctx.time + SORCERER_AI.afterBerserk;
     }
     if (this.dead) {
       this.fall(ctx);
@@ -966,6 +1139,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.struck && (this.struckT += dt) >= this.struckFor - 1e-9) this.struck = null;
+    if (this.warp && !this.stepEvade(ctx)) {
+      this.updateAnim(dt);
+      return;
+    }
     if (SORCERER.close && !this.keeps) this.stepClose(ctx);
     if (this.act !== 'none') this.stepCast(ctx);
     if (this.fightAt) this.watchFooting(ctx);
@@ -1216,6 +1393,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     };
     if (!this.seen || edgeBetween(ctx, this, p)) return no('sight');
     if (this.stillLeft > 0) return no('his opening');
+    if (this.fire.ring) return no('his ring still closes'); // (after a warp he is ready sooner than that: a second would take its place, and its mark would never end)
     if (this.lift < (SORCERER.early && Number.isNaN(this.stats.chargeAt) ? 0.3 : SORCERER.height - (SORCERER.close ? SORCERER_AI.risen : 1))) return no('taking off');
     if (SORCERER.close && ctx.time < this.dashEnd + CLOSE.afterDash) return no('just come out of his dash');
     // (come across, he settles at his fighting height first)
@@ -1277,7 +1455,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.castAt = { ...(pick.ground ?? P) };
     this.last = [...this.last, pick.spell].slice(-SORCERER.ringFor.running);
     this.act = 'charge';
-    this.actT = 0;
+    this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, and the longest flight. `settleTurn` ends it when it is really over)
     sq.turn?.begin(this.id, ctx.time, ctx.time + whole + CLOSE.staff.most + SORCERER_AI.waits + SORCERER.fan.life + 0.3);
     if (Number.isNaN(this.stats.chargeAt)) [this.stats.chargeAt, this.stats.chargeFrom] = [ctx.time, distXZ(this.pos, P)];
@@ -1409,7 +1587,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!P) return;
     this.wantYaw = yawToward(this.pos, P);
     if (this.keeps) return this.go(null, 0);
-    if (this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
+    if (this.respect.state() !== 'none') return this.holdBack(ctx, P);
+    if (ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
     this.keepAway(ctx, P);
   }
   /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? */
@@ -1520,9 +1699,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.takeWay(ctx, P, d, S.fly);
   }
   /** At `speed` along the bearing that best mends his distance and his line to the player, chosen anew every SORCERER_AI.replan. */
-  private takeWay(ctx: SimContext, P: Vec3, d: number, speed: number): void {
+  private takeWay(ctx: SimContext, P: Vec3, d: number, speed: number, nearest = 0): void {
     const G = this.ground!;
     const S = SORCERER.close ? CLOSE : SORCERER;
+    const keepMin = Math.max(S.keepMin, nearest);
     if (ctx.time < this.planAt && this.heading && G.reach(ctx, this.pos, this.heading, 0.8) >= 0.8 - 1e-6) return this.go(this.heading, speed);
     this.planAt = ctx.time + SORCERER_AI.replan;
     // (off a bank he should not be over he goes first of all, and down: every way that ends lower gains)
@@ -1530,7 +1710,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const here = G.top(ctx, this.pos.x, this.pos.z);
     const cost = (x: number, z: number): number => {
       const q = Math.hypot(x - P.x, z - P.z);
-      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + (G.bank(ctx, x, z) ? 8 + 2 * (G.top(ctx, x, z) - here) : 0) + this.crowd(ctx, x, z) * 1.5;
+      return (q < keepMin ? (keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + (G.bank(ctx, x, z) ? 8 + 2 * (G.top(ctx, x, z) - here) : 0) + this.crowd(ctx, x, z) * 1.5;
     };
     let best: { x: number; z: number } | null = null;
     let least = Infinity;
@@ -1547,7 +1727,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       best = { x: f.x, z: f.z };
     }
     // (with the player near, the best way is taken even when it gains nothing: along the edge of his ground, not hanging at it)
-    if (best && (banked || d < S.keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, speed);
+    if (best && (banked || d < keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, speed);
     else this.go(null, 0);
   }
   /** One committed dart to wherever, within its reach, leaves the player farthest behind. */
@@ -1846,6 +2026,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       hp: this.health.hp,
       maxHp: this.health.max,
       invulnerable: false,
+      ...(this.warp ? { presence: this.presence } : {}),
       hitFlash: this.health.flash01,
       awareness: this.aware,
       hidden: false,
@@ -1853,7 +2034,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       finishable: this.finishable(),
       wounded: this.wounded(),
-      ...(charging && (fanIn === null || fanIn <= SORCERER.charge) ? { telegraph: 'fire' as const } : {}),
+      ...(charging && !this.warp && (fanIn === null || fanIn <= SORCERER.charge) ? { telegraph: 'fire' as const } : {}),
       ...(gathers || ((charging || leaving) && this.spell)
         ? { castPattern: this.spell ?? ('fan' as const),
              castPhase: leaving ? ('release' as const) : ('charge' as const), castT: t, ...(this.castAt && this.spell ? { castAim: yawToward(this.pos, this.castAt) } : {}) }
