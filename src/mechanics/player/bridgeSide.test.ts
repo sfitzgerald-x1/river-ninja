@@ -1,7 +1,8 @@
 // MEASURING ONLY, NEVER MERGED: the trap at the side of the first bridge (seed 1, Sol's places): what he stands on there, what stops him, and which way
 // leads out. He is put on the bank and walks into it by himself; nothing else is staged.
 import { expect, it } from 'vitest';
-import type { Action, Level, Vec3 } from '../../core/contract';
+import type { Action, Level } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { Sim } from '../../core/sim';
 import { buildJourney } from '../../world/ascent/journey';
@@ -9,24 +10,34 @@ import { createCombatKit } from '../combat/kit';
 import { createPlayer } from './index';
 import { inp } from './testkit';
 
-const CASES: readonly [string, Vec3, number][] = [
-  ['west 1', { x: 54.43, y: 4.536, z: -357.677 }, 113], ['west 2', { x: 54.43, y: 4.552, z: -357.493 }, 113],
-  ['west 3', { x: 54.43, y: 2.578, z: -357.31 }, 113], ['west 4', { x: 54.43, y: 2.593, z: -357.127 }, 135],
-  ['east 1', { x: 62.247, y: 4.561, z: -369.627 }, 293], ['east 2', { x: 62.247, y: 4.561, z: -369.443 }, 293],
+// (Sol's wedge-compare.log, REPRO lines whose `without` is a return: today's bridge does it too. The last column: where the game put him back from)
+const CASES: readonly [string, Vec3, number, string][] = [
+  ['west 1', { x: 54.43, y: 2.53014, z: -357.86 }, 135.0, '55.88, 2.04, -365.81'],
+  ['west 2', { x: 54.43, y: 2.53014, z: -357.86 }, 157.5, '55.88, 2.38, -366.68'],
+  ['west 3', { x: 54.43, y: 4.52014, z: -357.86 }, 135.0, '55.88, 2.02, -365.77'],
+  ['west 4', { x: 54.43, y: 4.52014, z: -357.86 }, 157.5, '55.88, 2.42, -366.79'],
+  // (from his full list of the changed bridge: whether they trap him on today's, the trace shows)
+  ['east 1', { x: 61.33, y: 2.7, z: -370.36 }, 337.5, '60.98, 2.27, -360.48'],
+  ['east 2', { x: 61.33, y: 2.66, z: -370.18 }, 292.5, '60.98, 1.63, -362.40'],
+  ['east 3', { x: 61.33, y: 2.66, z: -370.18 }, 315, '60.98, 1.97, -361.36'],
 ];
 const LEVEL = structuredClone(buildJourney(1)) as Level;
 LEVEL.spawns.enemies = [];
 const at = (v: Vec3): string => `(${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)})`;
 const start = (q: Vec3, deg: number) => {
-  const sim = new Sim(LEVEL), p = createPlayer({ spawn: { ...q }, yaw: (deg * Math.PI) / 180, combat: createCombatKit().combat });
+  // (as Sol starts him: he stands on the bridge for 5 steps and is then put at the place)
+  const sim = new Sim(LEVEL), p = createPlayer({ spawn: { x: 58.43, y: 3.071, z: -363.56 }, yaw: (deg * Math.PI) / 180, combat: createCombatKit().combat });
   sim.add(p);
+  for (let k = 0; k < 5; k++) sim.step(inp({}), FIXED_DT);
+  Object.assign(p.pos, q);
+  Object.assign(p.vel, { x: 0, y: 0, z: 0 });
   return { sim, p };
 };
 type Run = ReturnType<typeof start>;
 /** Forward until he has not moved 5 cm for half a second (or is put back): the step, or null. */
 function intoTrap(r: Run, deg: number): number | null {
   const yaw = (deg * Math.PI) / 180, past: Vec3[] = [];
-  for (let k = 0; k < 400; k++) {
+  for (let k = 0; k < 400 && Math.abs(r.p.pos.x - 58.43) < 6; k++) {
     r.sim.step(inp({ yaw, down: ['forward'] }), FIXED_DT);
     if (r.p.unstuckReturns) return null;
     past.push({ ...r.p.pos });
@@ -37,7 +48,7 @@ function intoTrap(r: Run, deg: number): number | null {
 }
 it('what he stands on, what stops him, and the ways out', () => {
   let trapped = 0;
-  for (const [name, q, deg] of CASES) {
+  for (const [name, q, deg, sols] of CASES) {
     const r = start(q, deg), k = intoTrap(r, deg);
     if (k === null) { console.log(`BRIDGE ${name}: from ${at(q)} toward ${deg} deg: not trapped, at ${at(r.p.pos)}, put back ${r.p.unstuckReturns}`); continue; }
     trapped++;
@@ -48,7 +59,7 @@ it('what he stands on, what stops him, and the ways out', () => {
     };
     const touch = ph.querySolids({ min: { x: P.x - R - 0.03, y: P.y - 0.05, z: P.z - R - 0.03 }, max: { x: P.x + R + 0.03, y: P.y + tall + 0.05, z: P.z + R + 0.03 } });
     const w = ph.waterAt(P.x, P.z);
-    console.log(`BRIDGE ${name}: trapped after ${(k * FIXED_DT).toFixed(1)} s at ${at(P)}, mode ${m.mode}, grounded ${m.grounded}, body ${tall.toFixed(2)} m high (he stands ${BODY_SIZE.player.height}), a standing body fits there: ${ph.isFree({ min: { x: P.x - R, y: P.y + 0.02, z: P.z - R }, max: { x: P.x + R, y: P.y + BODY_SIZE.player.height, z: P.z + R } })}, speed ${Math.hypot(m.vel.x, m.vel.y, m.vel.z).toFixed(2)}, water ${w ? (w.surfaceY - P.y).toFixed(2) + ' m deep at his feet' : 'none'}; he walks up to ${MAX_WALK_SLOPE_DEG} deg`);
+    console.log(`BRIDGE ${name} (Sol: put back from ${sols}): trapped after ${(k * FIXED_DT).toFixed(1)} s at ${at(P)}, mode ${m.mode}, grounded ${m.grounded}, body ${tall.toFixed(2)} m high (he stands ${BODY_SIZE.player.height}), a standing body fits there: ${ph.isFree({ min: { x: P.x - R, y: P.y + 0.02, z: P.z - R }, max: { x: P.x + R, y: P.y + BODY_SIZE.player.height, z: P.z + R } })}, speed ${Math.hypot(m.vel.x, m.vel.y, m.vel.z).toFixed(2)}, water ${w ? (w.surfaceY - P.y).toFixed(2) + ' m deep at his feet' : 'none'}; he walks up to ${MAX_WALK_SLOPE_DEG} deg`);
     console.log(`BRIDGE ${name}: ground under his middle ${slope(P.x, P.z)}; his corners ${[[-R, -R], [R, -R], [-R, R], [R, R]].map(([a, b]) => ph.terrainHeight(P.x + a, P.z + b).toFixed(2)).join(' ')}`);
     for (const s of touch) console.log(`BRIDGE ${name}: touches #${s.id} ${s.tag ?? '-'} ${s.shape ?? 'box'}, y ${s.box.min.y.toFixed(2)}..${s.box.max.y.toFixed(2)} = ${(s.box.min.y - P.y).toFixed(2)} to ${(s.box.max.y - P.y).toFixed(2)} m over his feet${s.box.min.y > P.y + 0.3 && s.box.min.x < P.x + R - 0.01 && s.box.max.x > P.x - R + 0.01 && s.box.min.z < P.z + R && s.box.max.z > P.z - R ? ' (OVER HIM)' : ' (beside him)'}, x ${s.box.min.x.toFixed(2)}..${s.box.max.x.toFixed(2)}, z ${s.box.min.z.toFixed(2)}..${s.box.max.z.toFixed(2)}`);
     // the ways out: the same walk in again each time, then one way for 1.5 s (less than the net's 2 s in all is not needed: a return is counted apart)
@@ -72,5 +83,5 @@ it('what he stands on, what stops him, and the ways out', () => {
     }
   }
   console.log(`BRIDGE ${trapped} of ${CASES.length} trapped`);
-  expect(trapped, 'the trap was found').toBeGreaterThan(0);
+  expect(trapped, 'the trap was found').toBeGreaterThan(3);
 }, 900_000);
