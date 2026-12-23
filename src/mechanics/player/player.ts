@@ -64,6 +64,8 @@ const UNSTUCK_IN_S = 0.5, UNSTUCK_IN_D = 0.02;
 const UNSTUCK_IN_WAIT_S = 1.5;
 /** ... and stepping out beside a solid never lifts him by more than this (m). */
 const UNSTUCK_OUT_RISE = 1.0;
+/** ... and a gate or ward guards the edge of its court that lies within this of it (m). */
+const UNSTUCK_EDGE = 0.5;
 /** The net's THIRD test, CONFINED (the Lead, d98b8f4a): over UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
  *  (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go ≥ UNSTUCK_CONF_PRESSES times, and his PLAN position
  *  never left a disc of radius UNSTUCK_CONF_R (height ignored: a wall run up and a slide back down stay in it). */
@@ -1268,13 +1270,12 @@ export class Player implements PlayerActor {
 
   /** Just outside a solid he is in, on the side of its middle plane he is on already, a few places along it: on his side of everything he is
    *  in, through nothing he is not in, past no barrier, no higher than he could have walked. He gains nothing by it, so neither the least distance nor the sight rule of
-   *  the fallbacks holds here. The sealed box does (never into or out of a fight), unless a gate or ward itself has shut on him: in its own
-   *  doorway his side of it decides. */
+   *  the fallbacks holds here. The sealed box does (never into or out of a fight), but for the one edge guarded by the very gate or ward he
+   *  steps out of (itsOwnEdge): in its own doorway his side of it decides. */
   private stepOut(ctx: SimContext, at: Vec3, floor: number, inBox: (v: Vec3) => boolean): Vec3 | null {
     const ph = ctx.physics, inside = this.innerBox(), S = ph.querySolids(inside);
     if (!S.length) return null;
     const r = (inside.max.x - inside.min.x) / 2 + UNSTUCK_IN_D + 0.05, planes = S.map((q) => planeOf(q.box));
-    const shutOn = S.some((q) => q.tag === 'gate' || q.tag === 'ward');
     for (let i = 0; i < S.length; i++) {
       const b = S[i].box, { ax, at: mid } = planes[i], l = ax === 'x' ? 'z' : 'x', d = at[ax] - mid;
       if (Math.abs(d) <= 1e-6) continue; // (exactly in the middle he is on neither side: only ground he walked)
@@ -1287,12 +1288,26 @@ export class Player implements PlayerActor {
         const q = this.body.placedSafe(v, ph) ?? this.standsAt(ctx, v);
         // (never a way up, the Lead: a step, or 45 degrees over the way, at most 1 m, and every step of it one he takes on foot. Stairs begin
         // right outside the Ronin's gate)
-        if (!q || (!shutOn && !inBox(q)) || q.y <= floor || q.y - at.y > Math.min(UNSTUCK_OUT_RISE, Math.max(UNSTUCK_FALLBACK_RISE, distXZ(q, at))) + 1e-9 || !this.onFoot(ctx, at, q, S)) continue;
+        if (!q || (!inBox(q) && !this.itsOwnEdge(ctx, S[i], ax, at, q)) || q.y <= floor || q.y - at.y > Math.min(UNSTUCK_OUT_RISE, Math.max(UNSTUCK_FALLBACK_RISE, distXZ(q, at))) + 1e-9 || !this.onFoot(ctx, at, q, S)) continue;
         if (planes.some((p) => Math.abs(at[p.ax] - p.at) > 1e-6 && (at[p.ax] - p.at) * (q[p.ax] - p.at) <= 0)) continue;
         if (!this.barrierBetween(ctx, at, q, this.innerBox())) return q;
       }
     }
     return null;
+  }
+
+  /** Does the way from `a` to `b` cross a sealed court's edge only where `s`, the gate or ward he steps out of, stands on it: that fort's own
+   *  edge, across `s`'s thin axis, and no other? (Sol: with any door overlapping him he was let across an edge it has nothing to do with.) */
+  private itsOwnEdge(ctx: SimContext, s: Solid, ax: 'x' | 'z', a: Vec3, b: Vec3): boolean {
+    if (s.tag !== 'gate' && s.tag !== 'ward') return false;
+    const f = ctx.level.forts?.find((q) => q.id === s.group), c = f && (f.sealInside ?? f.courtyard), l = ax === 'x' ? 'z' : 'x';
+    if (!c) return false;
+    const A = this.sealedBoxAt(ctx, a), B = this.sealedBoxAt(ctx, b);
+    if ((A && A !== c) || (B && B !== c) || Math.min(a[l], b[l]) < c.min[l] || Math.max(a[l], b[l]) > c.max[l]) return false;
+    const low = a[ax] < c.min[ax] !== b[ax] < c.min[ax], high = a[ax] > c.max[ax] !== b[ax] > c.max[ax];
+    if (low === high) return false;
+    const edge = low ? c.min[ax] : c.max[ax];
+    return edge >= s.box.min[ax] - UNSTUCK_EDGE && edge <= s.box.max[ax] + UNSTUCK_EDGE;
   }
 
   /** Where he can STAND at `v`, though it is no "safe" place to be returned to from afar (placedSafe asks for one flat top under his middle: on a
