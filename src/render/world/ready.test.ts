@@ -1,3 +1,4 @@
+import { portalPosts } from './portal';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as T from 'three';
 import { makeTestLevel } from '../../core/testLevel';
@@ -70,6 +71,48 @@ it('passes a hidden sorcerer landing from VFX to the intervening crate material'
       expect(opening.w,`victory frame ${i}`).toBe(0);
     }
   } finally { vfx.dispose(); }
+});
+
+it('opens only the tunnel beams and their own posts, keeping downhill feet and the guard screen',()=>{
+  const level=makeTestLevel(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
+  level.terrain=terrainFromFn(-24,-24,1,49,49,(x)=>x*.1);
+  level.zones=[];level.forts=[];level.rivers=[];level.paths=[];
+  const gate={id:1,kind:'torii' as const,tag:'tunnel',scale:1,yaw:0,seed:1,pos:{x:0,y:0,z:0}};
+  const other={...gate,id:2,tag:'ronin',pos:{x:14,y:2,z:0}};
+  level.decor=[gate,other];
+  // Only the left post has a solid. Its foot extends well below the sampled slope.
+  const left={...portalPosts(gate)[0],id:3};
+  left.box.min.y=-1.25;
+  const stray={...portalPosts({...gate,pos:{x:-12,y:0,z:0}})[1],id:4};
+  level.solids=[left,stray,...portalPosts(other).map((post,i)=>({...post,id:5+i}))];
+  const original=structuredClone(level.solids);
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  expect(level.solids).toEqual(original);
+  const mesh=scene.getObjectByName('Thousand gates') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+  const posts=[0,0], p=mesh.geometry.attributes.position;
+  let low=Infinity,high=-Infinity;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i);
+    expect(Math.abs(x)).toBeLessThan(4);
+    if(y<1) posts[Number(x>0)]++;
+    low=Math.min(y,low);high=Math.max(y,high);
+  }
+  expect(low).toBeCloseTo(-1.25);expect(high).toBeGreaterThan(5);
+  expect(posts[0]).toBeGreaterThan(0);expect(posts[0]).toEqual(posts[1]);
+  const others=scene.getObjectsByProperty('isMesh',true).filter(o=>o!==mesh &&
+    ((o as T.Mesh).material as T.ShaderMaterial).defines?.WELDED) as T.Mesh<T.BufferGeometry,T.ShaderMaterial>[];
+  const xs=others.flatMap(o=>Array.from(o.geometry.attributes.position.array).filter((_,i)=>i%3===0));
+  expect(xs.some(x=>x<-9)).toBe(true);expect(xs.some(x=>x>12)).toBe(true);
+  expect(xs.some(x=>Math.abs(x)<4)).toBe(false);
+  const {groveChest,groveFringe}=mesh.material.uniforms;
+  const player={id:1,kind:'player',pos:{x:0,y:0,z:1},vel:{x:0,y:0,z:0},yaw:0,anim:'idle',height:1.7,hp:5,maxHp:5,grounded:true} as CharacterView;
+  const guard:CharacterView={...player,id:2,kind:'ninja',pos:{x:0,y:0,z:4}};
+  camera.position.set(0,1,-5);camera.lookAt(0,1,1);camera.updateMatrixWorld();
+  world.update(camera,0,1/60,[player]);
+  expect(groveChest.value.w).toBe(1);expect(groveFringe.value).toBe(1);
+  world.update(camera,1,1/60,[player,guard]);expect(groveFringe.value).toBe(0);
+  camera.userData.overview=true;
+  world.update(camera,2,1/60,[player]);expect(groveChest.value.w).toBe(0);
 });
 
 it('publishes static world-space cover on init and drops it on level change',()=>{

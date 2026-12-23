@@ -14,7 +14,7 @@ import { logPile } from './logPile';
 import { watchCloth, watchHem } from './watchCloth';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
-import { portalPosts } from './portal';
+import { matchingPost, portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
@@ -1614,12 +1614,7 @@ export class Forms extends TollKit {
     // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
     if (d.kind === 'torii' || d.tag === 'temple-gate') {
       for (const post of portalPosts(d, ground)) {
-        const { min, max } = post.box;
-        if (!posts.some(({ box }) => Math.abs(box.min.x + box.max.x - min.x - max.x) < .01 &&
-          Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 &&
-          // On sloped steps a sanmon post can finish below the roof base
-          // (4.90) but still meet the underside of its gold bracket (4.295).
-          box.max.y >= max.y - (post.tag==='temple-gate-post'?.605*d.scale:0) - .01 && box.min.y < max.y)) {
+        if (!matchingPost(posts,post,d.scale)) {
           this.solid({ id: d.id, ...post });
         }
       }
