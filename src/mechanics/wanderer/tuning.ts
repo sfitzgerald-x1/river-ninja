@@ -189,6 +189,25 @@ export const WANDERER = {
     backMin: 0.5, // s after it ends before his next warning …
     backMax: 0.9,
   },
+  /** THE PLAYER IS BERSERK, THE SHARED RULE (shared/berserkRespect.ts: its half of his health, 5 m/s, 9 m and 1 s are read there). It takes the
+   *  place of `fury` once 'wanderer' is on that list. WARY: he backs off, begins nothing, and guards as ever: light blows from the front
+   *  glance off, heavy ones, blows from behind and those in an opening land. AWAY: he leaps out of reach, and again when the player is near. */
+  respect: {
+    ring: 6, // m: wary, this far off he only circles
+    look: 0.9, // m ahead: ground, room and growth
+    near: 5, // m: away, the player this close again and he is off once more
+    step: 6, // m/s on his feet between two leaps
+    minRun: 2, // m of a leap away; its time is leap.time
+    maxRun: 8,
+    again: 0.1, // s on his feet between two
+    retry: 0.25, // s until he looks again, having found no way
+    least: 5.5, // m from the player he lands at least …
+    gain: 1.5, // … and so much farther than he was
+    pass: 1, // m beside the player, when the way out is past him
+    show: 0.35, // s out of the player's picture, and he comes back into it (a leap takes 0.45: under BERSERK_RESPECT.unseen in all)
+    others: 24, // m: never so near to a post of another living group
+    after: 0.5, // s from the end of Berserk to his next warning, at least
+  },
   /** s he searches after losing the player before he stands down (reds: 5). ITS PURPOSE (the lead's ruling): he does not stand
    *  down while a Phase that began in his sight could still be running, so waiting it out behind him never makes him
    *  assassinable: NINJA.trackGrace + loseSightTime + this > ABILITY.phase.invisible (3.1 + 8 > 10). A test reads both. */
