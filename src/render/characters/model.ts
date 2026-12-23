@@ -1,5 +1,7 @@
 import * as T from 'three';
 import { wanderer } from './wanderer';
+import { tideMirror } from './tide';
+import { bindRobe } from './robe';
 import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
@@ -11,7 +13,7 @@ import { masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
 import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
-export type Costume = NinjaClass | 'wanderer' | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
+export type Costume = NinjaClass | 'sorceress' | 'wanderer' | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
 // The costume is an indexed mesh. The named sockets are children of UAL
 // bones, sampled together for two batched draws (wash and broken outline).
@@ -60,7 +62,8 @@ export class Brush {
   private idx: number[] = [];
 
   private seams: [number, number][] = [];
-  loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0], squared = false) {
+  loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0], squared = false,
+    fold?: (p: T.Vector3, row: number, u: number) => void) {
     const centers = path.map(([x, y, z]) => new T.Vector3(x, y, z));
     const axis = new T.Vector3(...guide);
     for (let i = 0; i < path.length; i++) {
@@ -82,6 +85,7 @@ export class Brush {
           .clone()
           .addScaledVector(a, r * (squared ? Math.sign(x) * Math.pow(Math.abs(x), 0.39) : x))
           .addScaledVector(b, depth * (squared ? Math.sign(z) * Math.pow(Math.abs(z), 0.39) : z));
+        fold?.(p, i, u);
         this.pos.push(p.x, p.y, p.z);
         this.uv.push(u, i / (path.length - 1));
         this.swatch.push(joints.indexOf(this.joint), color, line);
@@ -661,6 +665,19 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
   if (variant === 'wisp') {
     paperVow(b);
     return b.geometry();
+  }
+  if (variant === 'sorceress') {
+    tideMirror(b);
+    const g = bindRobe(b.geometry(), joints.indexOf('topString'), joints.indexOf('bottomString'), joints.indexOf('arrow'));
+    // Her pendulous cuffs use the same four springs as the short sorcerer
+    // sleeves. Spread their deflection over the full drop, not just the wrist.
+    const { position, weave, swatch } = g.attributes;
+    const right = joints.indexOf('bottomString'), left = joints.indexOf('arrow');
+    for (let i = 0; i < weave.count; i++) {
+      if (swatch.getX(i) === right || swatch.getX(i) === left)
+        weave.setW(i, 4 * T.MathUtils.clamp((-position.getY(i) - .065) / .94, 0, 1));
+    }
+    return g;
   }
   if (variant === 'wanderer') return wanderer(b);
   if (variant === 'heavy') {

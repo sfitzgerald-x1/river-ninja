@@ -4,6 +4,8 @@ import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 import { templeWash, plume, steel } from './shogun';
 import { wandererWash } from './wanderer';
+import { tideWash } from './tide';
+import { bendRobe, robePoints } from './robe';
 import { shatter } from './fracture';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
@@ -235,6 +237,10 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         varying float warmth;
       #endif
       uniform vec2 updraft;
+      #ifdef TIDE
+        uniform vec3 pleat[${robePoints}];
+        attribute vec4 weave;
+      #endif
       attribute vec3 swatch;
       varying vec3 dye,n;
       varying float grazing;
@@ -311,6 +317,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               point.y+=t*(.51*wind+.095*wave);
             }
           }
+          vec3 clothNormal = normal;
+          #ifdef TIDE
+            if(swatch.x==${sockets.indexOf('topString')}.) {
+              float t=smoothstep(.08,.69,-position.y);
+              joint=sockets[${sockets.indexOf('hips')}]*(1.-t)+joint*t;
+            }
+            ${bendRobe}
+          #endif
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
           if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
@@ -340,7 +354,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               p=joint[3].xyz+joint[2].xyz*position.z+mat3(edge)*vec3(position.xy,0.);
             }
           #endif
-          vec3 norm=normalize(mat3(joint)*normal);
+          vec3 norm=normalize(mat3(joint)*clothNormal);
           #ifdef TEMPLE
             ${shatter}
           #endif
@@ -481,6 +495,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
           if(k==21.) col=mix(vec3(.47,.26,.111),vec3(.99,.803,.56),v);
+          #ifdef TIDE
+            ${tideWash}
+          #endif
           #ifdef WANDERER
             ${wandererWash}
           #endif

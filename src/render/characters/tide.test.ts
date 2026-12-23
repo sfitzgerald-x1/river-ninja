@@ -1,0 +1,166 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as T from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FIXED_DT, type GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import { InkCharacterRenderer } from './index';
+import { mirrorHeight } from './tide';
+import type { TideView } from './tidePose';
+
+beforeAll(async () => {
+  const fs = await import('node:' + 'fs/promises');
+  vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async (url) => {
+    const bytes: Uint8Array = await fs.readFile('public' + url);
+    return new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer, '');
+  });
+});
+afterAll(() => { vi.restoreAllMocks(); });
+
+async function fitting() {
+  const scene = new T.Scene();
+  const chars = new InkCharacterRenderer();
+  const events = new EventBus<GameEvents>();
+  chars.init(scene);
+  chars.attach(events);
+  await chars.ready;
+  const view: TideView = {
+    id: 2251, kind: 'ninja', anim: 'levitate', tide: { ward: 'up' },
+    pos: { x: 30, y: 78, z: 738 }, vel: { x: 0, y: 0, z: 0 }, yaw: 2.36,
+    animTime: 0, animProgress: 0, comboIndex: 0, charge: 0, grounded: false,
+    wallNormal: null, climbDir: null, height: 1.7, hp: 6, maxHp: 6,
+    invulnerable: false, hitFlash: 0, awareness: 'alert', hidden: false, aim: null, targetId: 1,
+  };
+  let time = 0;
+  function pose(overrides: Partial<TideView> = {}, steps = 1) {
+    const v = { ...view, ...overrides };
+    for (let i = 0; i < steps; i++) chars.sync([v], FIXED_DT, (time += FIXED_DT));
+    return chars['actors'].get(view.id)!;
+  }
+  return { scene, chars, view, events, pose };
+}
+
+describe('Tide Mirror', () => {
+  it('binds all three cloth edges to the same wash and outline, without a ninja scarf or sword pass', async () => {
+    const { chars, scene, pose } = await fitting();
+    try {
+      const actor = pose();
+      expect(actor.root.children).toHaveLength(2);
+      expect(actor.scarf).toBeUndefined();
+      expect(scene.userData.weaponTips.size).toBe(0);
+      const robe = actor.rig.tide!.robe;
+      const seams = robe.offsets.map(p => p.clone());
+      for (const pass of actor['coats']) expect(pass.uniforms.pleat.value).toBe(robe.offsets);
+      pose({}, 45);
+      for (const end of [4, 64, 69]) expect(robe.offsets[end].distanceTo(seams[end])).toBeGreaterThan(.001);
+    } finally { chars.dispose(); }
+  });
+
+  it('anchors a double-sided mirror and three separated lights in world space even while the ward is down', async () => {
+    const { chars, scene, view, pose } = await fitting();
+    try {
+      for (const yaw of [0, 1.25, 3.13, -1.88]) {
+        const { root, rig } = pose({ yaw, tide: { ward: 'down', left: 1.5 } });
+        root.updateMatrixWorld();
+        const ward = rig.tide!.ward;
+        expect(scene.userData.sorceressWards.get(view.id)).toBe(ward);
+        const centre = new T.Vector3(0, mirrorHeight, .042).applyMatrix4(rig.parts.bow.matrixWorld).applyMatrix4(root.matrixWorld);
+        expect(centre.distanceTo(ward.mirror)).toBeLessThan(.0001);
+        expect(ward.centre.y).toBeCloseTo(view.pos.y + 1.1);
+        expect(ward.lights).toHaveLength(3);
+        for (const [i, light] of ward.lights.entries()) {
+          expect(Math.abs(light.distanceTo(ward.centre) - ward.radius)).toBeLessThan(.015);
+          expect(light.distanceTo(ward.lights[(i + 1) % 3])).toBeGreaterThan(.65);
+        }
+      }
+    } finally { chars.dispose(); }
+  });
+
+  it('keeps the high mirror above the head, dips and recovers without moving the hover point', async () => {
+    const { chars, pose, view } = await fitting();
+    try {
+      const high: Partial<TideView> = {
+        tide: { ward: 'mirror', spell: 'lights' }, castPhase: 'charge', castT: .98, telegraph: 'fire',
+      };
+      const actor = pose(high, 18);
+      const { mirror, lights } = actor.rig.tide!.ward;
+      const peak = mirror.clone();
+      const head = new T.Vector3().setFromMatrixPosition(actor.rig.parts.hood.matrixWorld);
+      expect(peak.y - view.pos.y).toBeGreaterThan(head.y * actor.root.scale.y + .46);
+      for (const light of lights) expect(light.distanceTo(peak)).toBeGreaterThan(.5);
+      pose({ ...high, anim: 'hurt', animProgress: .32 });
+      const dip = mirror.y;
+      expect(peak.y - dip).toBeGreaterThan(.14);
+      pose(high, 16);
+      expect(Math.abs(mirror.y - peak.y)).toBeLessThan(.06);
+      pose({ anim: 'stagger', animProgress: .35 }, 12);
+      expect(mirror.y).toBeLessThan(dip - .36);
+      expect(actor.root.position.toArray()).toEqual([view.pos.x, view.pos.y, view.pos.z]);
+    } finally { chars.dispose(); }
+  });
+
+  it('separates an ordinary charge from the burst in the first third, then throws the wrists wide', async () => {
+    const { chars, pose } = await fitting();
+    try {
+      const early: Partial<TideView> = { castPhase: 'charge', castT: .29 };
+      const burst: TideView['tide'] = { ward: 'mirror', spell: 'burst' };
+      const { handL, handR, arrow } = pose(early).rig.parts;
+      const span = () => handL.matrixWorld.elements[12] - handR.matrixWorld.elements[12];
+      expect(span()).toBeGreaterThan(.8);
+      pose({ ...early, tide: burst }, 14);
+      expect(span()).toBeLessThan(-.12);
+      pose({ castPhase: 'release', castT: .32, tide: burst }, 12);
+      expect(span()).toBeGreaterThan(1.28);
+      pose({ yaw: 3.02 });
+      const lag = Math.abs(arrow.matrixWorld.elements[6]);
+      expect(lag).toBeGreaterThan(.1);
+      pose({ yaw: 3.02 }, 36);
+      expect(Math.abs(arrow.matrixWorld.elements[6])).toBeLessThan(.02);
+    } finally { chars.dispose(); }
+  });
+
+  it('peels into ink, reappears at the other end and dissolves on death', async () => {
+    const { chars, pose, scene } = await fitting();
+    try {
+      const slip = (t: number) => pose({ anim: 'shadowStep', tide: { ward: 'down', slip: t, left: 1 } });
+      const actor = slip(.24);
+      const amount = actor['coats'][0].uniforms.presence;
+      expect(amount.value).toBeGreaterThan(0);
+      expect(amount.value).toBeLessThan(1);
+      expect(slip(.5).root.visible).toBe(false);
+      expect(scene.userData.sorceressWards.size).toBe(0);
+      expect(slip(.89).root.visible).toBe(true);
+      expect(amount.value).toBeGreaterThan(.8);
+      pose({ anim: 'dead', hp: 0, animTime: .4 });
+      expect(actor.rig.tide!.lean).toBeGreaterThan(.4);
+      expect(scene.userData.sorceressWards.size).toBe(0);
+      expect(pose({ anim: 'dead', hp: 0, animTime: 1.35 }).root.visible).toBe(false);
+    } finally { chars.dispose(); }
+  });
+
+  it('removes every stale socket on hiding, death, replacement and disposal', async () => {
+    const { chars, scene, view, pose, events } = await fitting();
+    const wards = scene.userData.sorceressWards;
+    try {
+      pose();
+      expect(wards.size).toBe(1);
+      pose({ hidden: true });
+      expect(wards.size).toBe(0);
+      pose();
+      pose({ hp: 0, anim: 'dead' });
+      expect(wards.size).toBe(0);
+      pose();
+      events.emit('playerRespawn', { pos: view.pos });
+      expect(wards.size).toBe(0);
+      pose();
+      const { tide: _ward, ...ninja } = view;
+      chars.sync([ninja], FIXED_DT, 1);
+      expect(wards.size).toBe(0);
+      pose();
+      chars.sync([], FIXED_DT, 2);
+      expect(wards.size).toBe(0);
+      pose();
+    } finally { chars.dispose(); }
+    expect(wards.size).toBe(0);
+    expect(scene.userData.sorceressWards).toBeUndefined();
+  });
+});

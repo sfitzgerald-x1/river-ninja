@@ -24,6 +24,7 @@ import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
 import { WandererLight } from './wandererLight';
+import { isTide, type TideMirror } from './tidePose';
 import { spectralPaint, vapor } from './paperVow';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
@@ -136,6 +137,18 @@ class ActorInk {
   // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
+    if (this.rig.tide) {
+      const presence = this.rig.tide.presence(v);
+      this.root.visible = presence > 0 && this.coverage > 0;
+      this.wash.presence.value = presence;
+      this.wash.portal.value.copy(v.pos).y += 1.1;
+      this.wash.fade.value = this.coverage;
+      this.root.position.copy(v.pos);
+      this.root.rotation.y = v.yaw;
+      if (this.root.visible) this.rig.pose(v, dt, dt, time);
+      else this.rig.tide.reset();
+      return;
+    }
     const wisp = this.rig.wisp;
     if (wisp) {
       // The ground mark stays fixed. Translate the entire spirit, including
@@ -244,10 +257,19 @@ class ActorInk {
       ? (['body', 'line', 'veil'] as const).map((pass) => spectralPaint(this.wash, this.rig.matrices, pass))
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
-    if (kind !== 'player') this.weapon = new WeaponTip();
+    if (kind !== 'player' && !this.rig.tide) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
+    if (this.rig.tide) {
+      this.root.scale.setScalar(1.08);
+      for (const m of this.coats) {
+        m.defines.TIDE = 1;
+        m.uniforms.pleat = { value: this.rig.tide.robe.offsets };
+      }
+      scene.add(this.root);
+      return;
+    }
     if (veil) {
       // No base skin, boots or red ninja scarf under the spectral shroud.
       this.root.add(new T.Mesh(veil, this.coats[2]));
@@ -552,6 +574,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private actors = new Map<number, ActorInk>();
   private readonly weaponTips = new Map<number, WeaponTip>();
   private readonly cleaverTips = new Map<number, CleaverTips>();
+  private readonly wards = new Map<number, TideMirror['ward']>();
   private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
   // Avoid rebuilding a Set (and destructuring a Map entry per enemy)
@@ -664,6 +687,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.scene = scene;
     scene.userData.weaponTips = this.weaponTips;
     scene.userData.cleaverTips = this.cleaverTips;
+    scene.userData.sorceressWards = this.wards;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
@@ -694,6 +718,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offRespawn?.();
     // Unbeaten groups can be replaced between syncs with the same spawn IDs.
     this.offRespawn = events.on('playerRespawn', () => {
+      this.wards.clear();
       this.cleaverTips.clear();
       for (const [id, actor] of this.actors) {
         if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
@@ -735,6 +760,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    this.wards.clear();
     this.cleaverTips.clear();
     this.clearBlade();
     if (!this.library) return;
@@ -750,7 +776,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     for (let i = 0; i < views.length; i++) {
       const v = views[i];
       let actor = this.actors.get(v.id);
-      const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
+      const variant = isTide(v) ? 'sorceress' : v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
       const temple = variant === 'shogun' && v.height > 2;
       const armoured = temple || (variant === 'heavy' && v.guard !== undefined);
       if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured) {
@@ -787,6 +813,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      if (actor.rig.tide && actor.root.visible && v.hp > 0 && v.anim !== 'dead') {
+        this.wards.set(v.id, actor.rig.tide.publish(actor.rig, actor.root));
+      }
       if (v.boss === 'shogun' && actor.root.visible) {
         const { quaternion, position } = actor.root;
         const { sword, offhand } = actor.rig.parts;
@@ -891,6 +920,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offRespawn?.();
     this.cleaverTips.clear();
     if (this.scene?.userData.cleaverTips === this.cleaverTips) delete this.scene.userData.cleaverTips;
+    this.wards.clear();
+    if (this.scene?.userData.sorceressWards === this.wards) delete this.scene.userData.sorceressWards;
     this.weaponTips.clear();
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());

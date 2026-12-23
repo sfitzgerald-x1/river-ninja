@@ -23,6 +23,7 @@ import { TempleCuts } from './templeCuts';
 import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { Silks } from './silks';
 import { Wanderer } from './wandererPose';
+import { TideMirror } from './tidePose';
 import { Ronin } from './ronin';
 import { Wisp } from './wisp';
 import { KingStep } from './kingStep';
@@ -219,6 +220,7 @@ export class Rig {
   private templeCuts?: TempleCuts;
   private swipeCue?: GameEvents['swipe'];
   readonly wanderer?: Wanderer;
+  readonly tide?: TideMirror;
   readonly ronin?: Ronin;
   readonly silks?: Silks;
   readonly motion?: Motion;
@@ -334,6 +336,7 @@ export class Rig {
       this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
+    if (variant === 'sorceress') this.tide = new TideMirror();
     if (variant === 'wanderer') {
       this.scale = 0.98;
       this.wanderer = new Wanderer();
@@ -375,7 +378,7 @@ export class Rig {
     socket(
       'hood',
       'Head',
-      b ? 0.396 : variant === 'hollowRonin' ? 0.656 : 0.437,
+      b ? 0.396 : this.tide ? 1 : variant === 'hollowRonin' ? 0.656 : 0.437,
       b ? -0.022 : 0.097,
       0.015,
     ).rotation.x = -0.155;
@@ -383,6 +386,10 @@ export class Rig {
     socket('hips', 'pelvis', b ? 0.425 : 1, b ? 0.001 : 0.019).rotation.x = -0.2;
     socket('chest', 'spine_01', b ? 0.445 : 1, 0, 0.004);
     if (b) this.parts.chest.scale.set(legacy ? 0.358 : 0.397, 0.507, legacy ? 0.419 : 0.385);
+    if (this.tide) {
+      this.parts.chest.scale.x = .85;
+      this.parts.hips.scale.x = .83;
+    }
     socket('sash', 'pelvis').rotation.x = -0.26;
     socket('sword', 'hand_r', b ? 0.52 : 0.716, 0.094, 0.01);
     socket('offhand', 'hand_l', 0.716, 0.094, 0.01);
@@ -433,6 +440,7 @@ export class Rig {
     const a = v.anim;
     // Even the Heavy must bypass his usual idle base on the kill tick.
     if (a === 'finished') return actions.finished!;
+    if (this.tide) return 'Idle_Loop';
     if (this.wanderer) return this.wanderer.clip(v) ?? actions[a] ?? 'Idle_Loop';
     if (this.fall?.active) return this.fall.clip;
     if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
@@ -1270,6 +1278,10 @@ export class Rig {
       this.scene.scale.x *= this.variant ? 0.9 : 0.79;
       this.scene.scale.z *= this.variant ? 0.92 : 0.82;
     }
+    if (this.tide) {
+      this.tide.prepare(v, dt);
+      this.tilt(this.tide.lean, this.tide.gaze);
+    }
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
@@ -1444,9 +1456,7 @@ export class Rig {
       momentumCut ||
       a === 'berserk' ||
       (a === 'rush' && !this.wanderer) ||
-      a === 'levitate' ||
-      (a === 'cast' && !throwing(v)) ||
-      a === 'shadowStep'
+      (!this.tide && (a === 'levitate' || (a === 'cast' && !throwing(v)) || a === 'shadowStep'))
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
     this.ronin?.dress(this);
@@ -1538,6 +1548,7 @@ export class Rig {
     if (this.variant === 'bandit' && !this.fall?.active) this.fitCord();
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
+    this.tide?.advance(this, v, this.contacts, dt);
     if (raider && fitting) raider.rest(v, this, dt);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
