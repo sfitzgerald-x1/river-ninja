@@ -10,6 +10,7 @@ import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
 import { iceWash } from './ice';
 import { hallWash } from './courtFloor';
+import { keepersWash } from './keepersWash';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
 import type { Backdrop, Fall, River, Solid } from '../../core/contract';
@@ -231,6 +232,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       ${shadowFragment}
       ${inkWash}
       ${hallWash}
+      ${keepersWash}
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
@@ -547,6 +549,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
           float across=p.x+p.z;
+          #ifdef KEEPERS
+          if(finish< -5.5) {
+            paperInk=blockFace(p,N,grain,pool,finish> -6.5);
+            nib=.64;
+          } else
+          #endif
           if(finish<-.5) {
             // Tilted mineral bands across the bank, not vertical streaks
             // around each cylinder. Lift the dry nib at the pale crown.
@@ -1048,6 +1056,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // Reserve paper in broken islands first. Keep normal, grain and
           // altitude independent: neither wind nor ink can snow below the line.
           float snow=snowAt(p.y);
+          #ifdef KEEPERS
+            if(indoors(p)) snow=0.;
+          #endif
           #ifdef SHOGUN_HALL
             if (sheltered(p)) snow=0.;
           #endif
@@ -1086,7 +1097,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               rockFace*=1.-mask;
             #endif
           #else
-            float rockFace=(finish<-.5 || (finish>10.5 && finish<14.5))?slope:0.;
+            float rockFace=((finish<-.5 && finish> -5.5) || (finish>10.5 && finish<14.5))?slope:0.;
             if(finish>15.125 && tint.b>.25 && tint.b<.75)
               rockFace=slope*smoothstep(.12,.37,abs(tint.g-.58));
           #endif
@@ -1168,7 +1179,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
-            if (finish < -3.5) {
+            if (finish < -3.5 && finish> -5.5) {
               // Split the white crest too, or a flat disc reads as masonry
               // from the road below. Blue is height within the outcrop.
               float fault=.19*(p.x-p.z)-.39*tint.b+.25*abs(tint.b-.66)+.054*pool+.034*grain;
@@ -1224,6 +1235,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           }
         #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
+        #ifdef KEEPERS
+          #ifdef TERRAIN
+            if(indoors(p)) gl_FragColor.rgb=cedarFloor(p,grain);
+          #elif defined(FROST) && defined(WELDED)
+            if(indoors(p) && plank>.5 && N.y>.9) gl_FragColor.rgb=cedarFloor(p,grain);
+          #endif
+          gl_FragColor.rgb=curtainLight(gl_FragColor.rgb,p,grain);
+        #endif
         ${sightAlpha}
         #ifdef YARD_LAMPS
           // Static pools on the actual snow and wall, not billboards over

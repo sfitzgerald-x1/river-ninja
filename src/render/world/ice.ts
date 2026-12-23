@@ -5,6 +5,9 @@ export const iceWash=`
     varying vec2 freeze; // coverage and distance from either shoreline
     uniform vec3 winterCherry; // centre in XZ, scale (0 without an island)
     uniform vec2 islandY; // level of the ice, height of the island
+    #ifdef COURT_ICE
+      uniform vec2 courtPond;
+    #endif
     vec2 floe(vec2 uv) {
       vec2 cell=floor(uv), f=fract(uv);
       float first=8., next=8.;
@@ -49,6 +52,18 @@ export const iceWash=`
       float blown=.69*brush.b+.76*(brush.r-.5)+.37*(brush.g-.5);
       float frost=smoothstep(.13,.49,blown+.71*pressure+.22*vein+.23*(1.-deep));
       vec3 wash=mix(paper,glass,edge*(1.-(.88-.29*deep)*frost));
+      #ifdef COURT_ICE
+        // No island in the court. Preserve the slate blue right up to the
+        // snowy stones, with brushed sky and fine, intermittent ice veins.
+        if(distance(pos,courtPond)<16.) {
+          vec3 clearIce=mix(vec3(.095,.245,.36),vec3(.29,.575,.68),haze);
+          float sky=smoothstep(.27,.8,brush.r+.21*brush.b+.4*pressure);
+          clearIce=mix(clearIce,vec3(.77,.93,1.),skim*(.11+.29*sky));
+          clearIce=mix(clearIce,vec3(.86,.97,1.),split*(.19+.52*broken));
+          float lip=smoothstep(.06,.51,freeze.x+.18*pressure);
+          return mix(paper,clearIce,lip);
+        }
+      #endif
       // A fractured basalt belt follows the actual mound, not a second
       // raised ring of meshes. Snow covers the summit and settles in seams.
       float radius=distance(pos,winterCherry.xy);
