@@ -31,7 +31,7 @@ import { chestOf } from '../shared/targeting';
 import { scriptedInput } from '../../core/input';
 import { yawOf } from '../../core/math';
 import { MOVE } from '../shared/tuning';
-import { sees } from './seen.testkit';
+import { sees, inFrame, BODY_POINTS } from './seen.testkit';
 import * as Appear from '../phantom/appear';
 import * as PhantomKit from '../phantom/testkit';
 import { beforeBlow, everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type Notice } from './fighter';
@@ -121,6 +121,12 @@ interface Variant {
 /** one enemy's post moved; the run checks that it is open floor */
 const MOVED = new Set<number>();
 const post = (id: number, x: number, z: number, y?: number, yaw?: number) => (s: EnemySpawn[]): EnemySpawn[] => { MOVED.add(id); return s.map((e) => (e.id === id ? { ...e, pos: { x, y: y ?? e.pos.y, z }, yaw: yaw ?? e.yaw } : e)); };
+/** 3046 in group 523, waiting: the yard's circle (its middle, 16 m), its red's group 519 first, the yard as his ground */
+const waiting3046 = (at: { x: number; z: number; yaw: number } | null) => (s: EnemySpawn[]): EnemySpawn[] => {
+  if (s.some((e) => e.groupId === 523)) throw new Error('group 523 is taken');
+  const q = at ? post(3046, at.x, at.z, undefined, at.yaw)(s) : s;
+  return q.map((e) => (e.id === 3046 ? { ...e, groupId: 523, ambush: { at: { x: -45, y: 72.5, z: 927 }, radius: 16, armAfter: [519], leash: { min: { x: -57, y: 72, z: 919.8 }, max: { x: -33.4, y: 76, z: 934 } } } } : e));
+};
 /** ANOTHER PLAYER, who has learnt the heavy's attacks: the same fighter, but he rolls when THIS attack's blow is about to land, not 0.25 s
  *  after its wind-up starts (20 % missed, ± 0.04 s). A roll protects 0.03 … 0.30 s after its press, and his presses are 0 … 0.05 s late,
  *  so the press aims at the blow's own window: measured from the warning, a sweep lands at 0.70 … 0.84 s, an overhead 0.80 … 0.92, a thrust
@@ -180,7 +186,7 @@ const NOTICES: Record<string, (() => Notice) | null> = {
 };
 const STANDARD: PlayerSettings = { ...DECENT, react: Number(ENV.PC_REACT ?? DECENT.react), miss: Number(ENV.PC_MISS ?? DECENT.miss), heavyLate: Number(ENV.PC_HEAVYLATE ?? DECENT.heavyLate) };
 /** A court's heavy that stands in a group of his own (he waits, then comes): the court's group, and his id. */
-const OWN_HEAVY: Record<number, number> = { 508: 3020, 512: 3030 };
+const OWN_HEAVY: Record<number, number> = { 508: 3020, 512: 3030, 519: 3046 };
 /** The court with such a heavy's own group in its place: the second to fight, or behind him, as the court's group is. */
 const resolved = (c: CourtDef, all: EnemySpawn[]): CourtDef => {
   const own = (q: number) => { const h = OWN_HEAVY[q] === undefined ? undefined : all.find((e) => e.id === OWN_HEAVY[q])?.groupId; return h === undefined || h === q ? [] : [h]; };
@@ -249,6 +255,10 @@ const VARIANTS: Record<string, Variant> = {
   lone3006: { spawns: (s) => s.filter((e) => e.id === 3006 || e.groupId < 500 || e.groupId > 540) },
   // the hall as it was before 4da2e34b: without the closed hillside's zones (outside its west wall), with its east wall 1 m lower, or both
   nohill: { level: (l) => { const n = l.zones.length; l.zones = l.zones.filter((z) => z.tag !== 'closed hillside'); if (l.zones.length === n) throw new Error('no return zone to take out'); } },
+  // the north-west yard's heavy waits as the hall's does (a group of his own, `ambush` with its red's group in `armAfter`): at his post, or
+  // in the yard's far corner, where the doorway's 6 m do not reach him
+  waits: { spawns: waiting3046(null) },
+  waitsfar: { spawns: waiting3046({ x: -36.5, z: 931, yaw: Math.atan2(-48.5 + 36.5, 921 - 931) }) },
   nolowwall: { stage: 'lowWall' },
   wall81: { level: (l) => hallWall81(l) },
   nohill81: { level: (l) => { l.zones = l.zones.filter((z) => z.tag !== 'closed hillside'); hallWall81(l); } },
@@ -395,6 +405,8 @@ interface Out {
   draws: number;
   /** her draws whose warning ran at the same time as one of the court's */
   overlaps: number;
+  /** PC_STAND: how often he took a stand */
+  stands: number;
   arrows: number;
   /** arrows that hit him while he stood at each halt */
   haltHits: number[];
@@ -666,7 +678,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   const heavyRolls: HeavyRoll[] = [];
   const bot = waits ? patientBot(new Set(spawns.filter((e) => e.class === 'heavy').map((e) => e.id)), seed, heavyRolls) : decentBot(hintFor())(new Rng(seed));
   const queued: (InputState | null)[] = [];
-  const o: Out = { seed, guard: { white: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 }, red: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 } }, end: 'timeout', lost: 0, left: hp, secs: 0, killer: '-', by: {}, alertAt: -1, firstDown: -1, roseAt: -1, endAt: -1, rises: 0, onHim: 0, joins: [], waited: 0, firstTell: -1, firstHit: -1, letGo: [], threeOnHim: 0, lostBeforeRise: 0, healed: 0, draws: 0, overlaps: 0, arrows: 0, haltHits: (c.halts ?? []).map(() => 0), lostAtGate: 0, awakeAtGate: [], wokeAfter: [], gateAt: -1, clearAt: -1, warnings, assassinated: 0, others: [], joined: [], atOnce: 0, kills: 0, notByHim: [], why: [], rolls: '', heavyStarts: 0, climbs: 0, knocked: [], heavyLife: -1, heavyCame: null, heavyNear: -1, heavyWhy: '', heavyOnSteps: 0, heavyTop: -Infinity, farS: 0, farHits: 0, heavyFar: 0, outOfBox: {}, boxSteps: 0, away: {}, offSteps: 0, deathAt: '', unanswered: 0, unansweredHit: 0, portals: 0, where: '', alive: '' };
+  const o: Out = { seed, guard: { white: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 }, red: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 } }, end: 'timeout', lost: 0, left: hp, secs: 0, killer: '-', by: {}, alertAt: -1, firstDown: -1, roseAt: -1, endAt: -1, rises: 0, onHim: 0, joins: [], waited: 0, firstTell: -1, firstHit: -1, letGo: [], threeOnHim: 0, lostBeforeRise: 0, healed: 0, draws: 0, overlaps: 0, stands: 0, arrows: 0, haltHits: (c.halts ?? []).map(() => 0), lostAtGate: 0, awakeAtGate: [], wokeAfter: [], gateAt: -1, clearAt: -1, warnings, assassinated: 0, others: [], joined: [], atOnce: 0, kills: 0, notByHim: [], why: [], rolls: '', heavyStarts: 0, climbs: 0, knocked: [], heavyLife: -1, heavyCame: null, heavyNear: -1, heavyWhy: '', heavyOnSteps: 0, heavyTop: -Infinity, farS: 0, farHits: 0, heavyFar: 0, outOfBox: {}, boxSteps: 0, away: {}, offSteps: 0, deathAt: '', unanswered: 0, unansweredHit: 0, portals: 0, where: '', alive: '' };
   let seen = 0, wp = 1, lastBlow = 'the level', quietAt = sim.time, quietPos: Vec3 = { ...player.pos }, clearAt = -1;
   let onT = -1;
   let halt = 0, haltT = -1;
@@ -679,6 +691,8 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   let resSince = -1, resHeld = new Set<number>(), resJoined = false, wasFree = false;
   const startT = sim.time;
   let heavyUp = -1;
+  /** his health at the start, and as he comes */
+  let heavyWas: [number, number] = [0, 0], redDown = -1, heavyDown = -1;
   const post0: Vec3 = myHeavy ? { ...myHeavy.pos } : { x: 0, y: 0, z: 0 }, boxed = spawns.filter((e) => e.guardBox && court.includes(e.groupId));
   let climb = -1, climbT = 0;
   let hitT = -9, hitY = 0;
@@ -686,6 +700,30 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   const killedByHim = new Set<number>();
   /** where he stood at the start of each of her draws, and at each arrow that hit him */
   const herDraws: string[] = [], herHits: string[] = [];
+  // (each of her draws as he has it before him, step by step: her body in his picture with nothing solid before it; in the picture but hidden;
+  //  or outside it, where the arrow at the screen's edge stands for her)
+  interface Drawn { t: number; seen: number; hidden: number; outside: number; off: number }
+  const drawn = new Map<number, Drawn[]>(), wasDrawing = new Map<number, boolean>(), eyeOf = eye;
+  const watchDraws = () => {
+    if (!eyeOf) return;
+    const v = eyeOf.view(), look = Math.atan2(v.forward.x, v.forward.z);
+    for (const a of over as B[]) {
+      const on = !gone(a) && a.shot === 'draw', list = drawn.get(a.id) ?? drawn.set(a.id, []).get(a.id)!;
+      if (on && !wasDrawing.get(a.id)) list.push({ t: sim.time, seen: 0, hidden: 0, outside: 0, off: 0 });
+      wasDrawing.set(a.id, on);
+      if (!on) continue;
+      const k = list[list.length - 1], pts = BODY_POINTS.map((up) => ({ x: a.pos.x, y: a.pos.y + up, z: a.pos.z })).filter((q) => inFrame(v as never, q));
+      if (!pts.length) k.outside++;
+      else if (pts.some((q) => sim.physics.lineOfSight(v.pos, q))) k.seen++;
+      else k.hidden++;
+      const d = Math.atan2(a.pos.x - player.pos.x, a.pos.z - player.pos.z) - look;
+      k.off = Math.round((Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180) / Math.PI);
+    }
+  };
+  /** the draw this arrow came from: her last one that had run its 0.9 s */
+  const readOf = (id: number, t: number) => { const k = (drawn.get(id) ?? []).filter((q) => q.t + 0.85 <= t).pop(); return k ? `${k.seen}/${k.hidden}/${k.outside}/${k.off}` : '?'; };
+  const STAND = Number(ENV.PC_STAND ?? 0);
+  let standTo = -9;
   const warned: { t: number; to: number; hers: boolean; hit: boolean }[] = [];
   for (let n = 0; n < Math.round(240 / FIXED_DT); n++) {
     const events = log.slice(seen);
@@ -713,7 +751,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
         lastBlow = b ? `${name.get(b.attackerId) ?? `#${b.attackerId}`} ${b.kind}` : 'the level (no blow)';
         o.lost += q.amount;
         if (o.roseAt < 0) o.lostBeforeRise += q.amount;
-        if (b?.kind === 'enemyArrow') { herHits.push(`${(e.time as number).toFixed(1)}@${player.pos.x.toFixed(1)},${player.pos.y.toFixed(1)},${player.pos.z.toFixed(1)}`); o.arrows++; if (haltT >= 0) o.haltHits[halt]++; }
+        if (b?.kind === 'enemyArrow') { herHits.push(`${(e.time as number).toFixed(1)}@${player.pos.x.toFixed(1)},${player.pos.y.toFixed(1)},${player.pos.z.toFixed(1)}~${readOf(b.attackerId, e.time)}`); o.arrows++; if (haltT >= 0) o.haltHits[halt]++; }
         o.by[lastBlow] = (o.by[lastBlow] ?? 0) + q.amount;
         hitT = sim.time;
         hitY = player.pos.y;
@@ -765,13 +803,15 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
       const q = myHeavy.pos;
       o.heavyTop = Math.max(o.heavyTop, q.y);
       if (c.gate === 5 && ((q.x >= -35.3 && q.x <= -32 && q.z >= 833 && q.z <= 836.5) || q.y > 68.3)) o.heavyOnSteps++;
+      if (heavyUp < 0) heavyWas = [heavyWas[0] || myHeavy.hp(), myHeavy.hp()];
       if (heavyUp < 0 && awake(myHeavy)) { heavyUp = sim.time; 
         o.heavyNear = Math.hypot(myHeavy.pos.x - player.pos.x, myHeavy.pos.z - player.pos.z);
         const alive = reds.filter((a) => a !== myHeavy && !gone(a)).length, hit = log.some((e) => e.type === 'hit' && e.p.targetId === myHeavy.id && e.p.attackerId === player.id && sim.time - e.time < 0.05);
         o.heavyWhy = hit ? 'a hit' : o.heavyNear <= 6.05 ? 'within 6 m' : alive ? 'neither' : 'the reds dead';
         say(`the heavy comes (${o.heavyWhy}); reds alive ${alive}, he is ${o.heavyNear.toFixed(1)} m off`);
       }
-      if (heavyUp >= 0 && o.heavyLife < 0 && gone(myHeavy)) o.heavyLife = sim.time - heavyUp;
+      if (heavyUp >= 0 && o.heavyLife < 0 && gone(myHeavy)) { o.heavyLife = sim.time - heavyUp; heavyDown = sim.time; }
+      if (redDown < 0 && reds.filter((a) => a !== myHeavy).every(gone)) redDown = sim.time;
     }
     if (trace && n === 0) for (const e of spawns) if (MOVED.has(e.id)) say(`${name.get(e.id)} is posted at ${p1(e.pos)}`);
     if (o.alertAt < 0 && [...grp, ...over].some(awake)) { o.alertAt = sim.time; say(`first alert: ${[...grp, ...over].filter(awake).map((a) => name.get(a.id)).join(', ')}; he is at ${p1(player.pos)}`); }
@@ -885,11 +925,17 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
       const g = c.detour?.(player.pos) ?? c.way[wp];
       inp = alongYaw(player, Math.atan2(g[0] - player.pos.x, g[1] - player.pos.z), null, ['forward']);
     }
+    // (PC_STAND=3: once he presses a swing he keeps his place for that long, swinging and rolling as he would, and only then walks again)
+    if (STAND > 0 && inp && o.alertAt >= 0 && clearAt < 0 && climb < 0) {
+      if (inp.pressed.attack && sim.time >= standTo + 0.25) { standTo = sim.time + STAND; o.stands++; }
+      if (sim.time < standTo && !inp.pressed.dodge) inp = { ...inp, move: { x: 0, y: 0 }, down: { ...inp.down, forward: false, back: false, left: false, right: false, sprint: false } };
+    }
     if (inp && !eye && inp.cameraPos.x === 0 && inp.cameraPos.z === 0) inp = null;
     if (!eye) inp ??= idle();
     if (inp) camYaw = inp.cameraYaw;
     queued.push(inp);
     step(queued.length > reactFrames ? queued.shift()! : null);
+    watchDraws();
     if (trace && n % 60 === 0) say(`he ${p1(player.pos)} ${player.motor?.mode}/${player.view().anim} hp ${player.hp()} | ${[...warm.filter((a) => !gone(a)), ...grp, ...over, ...rest.filter((a) => awake(a) && Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < 40)].map((a) => `${a.id}:${gone(a) ? 'DEAD' : `${a.awareness()} ${p1(a.pos)}`}`).join(' ')}`);
   }
   o.endAt = sim.time;
@@ -930,7 +976,8 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
     console.log(`PCR ${court0.name} | ${hp} | ${seed} | auto ${AUTO!.on ? 'on' : 'off'} | swings ${g.length} | at the heavy ${g.filter(his).length} | of these by the auto-turn ${g.filter(byAuto).length} | turned by his guard ${g.filter((q) => q.turned).length} | of these by the auto-turn ${g.filter((q) => q.turned && byAuto(q)).length} | recoils ${guard.recoils.length} | hits within 1 s of a recoil ${guard.hits} | hearts by them ${guard.hearts} | lost ${o.lost} | ${o.end} | ${o.secs.toFixed(1)} s`);
   }
   if (zoneWho.on && zoneWho.told.length) console.log(`PCL ${court0.name} | ${hp} | ${seed} | ${zoneWho.told.join(' ')}`);
-  if (herDraws.length) console.log(`PCU ${court0.name} | ${hp} | ${seed} | alert ${o.alertAt.toFixed(1)}, whites ${o.roseAt.toFixed(1)}, clear ${clearAt.toFixed(1)}, end ${o.endAt.toFixed(1)} ${o.end} | draws ${herDraws.join(' ')} | hits ${herHits.join(' ')}`);
+  if (herDraws.length) console.log(`PCU ${court0.name} | ${hp} | ${seed} | alert ${o.alertAt.toFixed(1)}, whites ${o.roseAt.toFixed(1)}, clear ${clearAt.toFixed(1)}, end ${o.endAt.toFixed(1)} ${o.end} | draws ${herDraws.join(' ')} | hits ${herHits.join(' ')} | stands ${o.stands} | all draws, steps seen/hidden/outside: ${[...drawn.values()].flat().map((k) => `${k.t.toFixed(1)}:${k.seen}/${k.hidden}/${k.outside}`).join(' ')}`);
+  if (myHeavy) console.log(`PCY ${court0.name} | ${hp} | ${seed} | alert ${o.alertAt.toFixed(2)} | the heavy comes ${heavyUp.toFixed(2)}, ${o.heavyWhy || 'never'}, ${o.heavyNear.toFixed(1)} m off, health ${heavyWas[1]} of ${heavyWas[0]} | the reds dead ${redDown.toFixed(2)} | he is dead ${heavyDown.toFixed(2)} | lost ${o.lost} | ${o.end} | ${o.secs.toFixed(1)} s`);
   // (one short line a fight, for a log that can't carry them all: the hash of every step's hash)
   if (behind.on) console.log(`PCB ${court0.name} | seed ${seed} | accepted: flank ${behind.asked.flank}, slot ${behind.asked.slot} | behind something: ${behind.hits.length} | ${behind.hits.join(' ; ')}`);
   if (digest.length) { let k = 2166136261; for (const q of digest.join(' ')) k = Math.imul(k ^ q.charCodeAt(0), 16777619); console.log(`PCH ${court0.name} | ${hp} | ${seed} | ${digest.length} steps | ${(k >>> 0).toString(36)}`); }
