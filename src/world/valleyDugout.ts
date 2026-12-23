@@ -24,8 +24,10 @@ export const VALLEY_DUGOUT = {
   /** the vertex whose colour the bay takes: D5's own ground, the clearing's snow (it lies between two columns of the grid, x -38 and -36: the one nearer the bay) */
   snow: [-38, 650] as [x: number, z: number],
   /** z, and on that row the x and the height it is set to; `true`: this one goes up, all others go down */
+  // ((-54, 642) is left as the valley has it: dug to 88 beside (-52, 642) it left a gentle piece of ground right at a drop, where a falling player was held;
+  // World Terrain, 1,955 falls a seed: 1 / 2 / 1 held with it, none without)
   rows: [
-    [642, [[-44, 68.0, true], [-46, 68.7, true], [-54, 88], [-56, 74], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 73], [-66, 86]]],
+    [642, [[-44, 68.0, true], [-46, 68.7, true], [-56, 74], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 73], [-66, 86]]],
     [644, [[-44, 69.3, true], [-46, 68.2, true], [-48, 68.5, true], [-50, 79, true], [-54, 80], [-56, 66.5], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 66.5], [-66, 66.5], [-68, 77], [-70, 91]]],
     [646, [[-42, 68.9, true], [-44, 69.6, true], [-48, 66.5], [-50, 66.5], [-52, 66.5], [-54, 66.5], [-56, 66.5], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 66.5], [-66, 66.5], [-68, 66.5], [-70, 66.5], [-72, 88]]],
     [648, [[-42, 69.6, true], [-48, 66.5], [-50, 66.5], [-52, 66.5], [-54, 66.5], [-56, 66.5], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 66.5], [-66, 66.5], [-68, 66.5], [-70, 66.5], [-72, 75]]],

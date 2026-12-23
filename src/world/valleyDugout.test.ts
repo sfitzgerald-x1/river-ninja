@@ -1,5 +1,5 @@
 // THE DUGOUT BESIDE THE MAZE (`valleyDugout.ts`) on the finished journey, against the same level without it:
-//  a. HEIGHTS: the 82 vertices of the table and no other, each at its height; the rows z 640 and z 656 and all beyond them untouched;
+//  a. HEIGHTS: the 81 vertices of the table and no other, each at its height; the rows z 640 and z 656 and all beyond them untouched;
 //  b. NOTHING ELSE: what does not stand on an edited cell is identical, ids included; nothing built stands there; the same enemies. Switched off there is
 //     no record, and the ground is the one of a build that never heard of the step;
 //  c. STANDING: nowhere on the bay's sides, with 3° to spare; the spur stays low, and the cliff's edge north of it far over it;
@@ -33,7 +33,7 @@ const SEEDS = [1, 2, 3];
 const T = 2_400_000;
 /** the table as it was ordered, on purpose not read from the step's own data: z, and on that row x, height, and `1` where the ground goes up */
 const LISTED: readonly (readonly [z: number, at: readonly (readonly [x: number, y: number, up?: 1])[]])[] = [
-  [642, [[-44, 68.0, 1], [-46, 68.7, 1], [-54, 88], [-56, 74], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 73], [-66, 86]]],
+  [642, [[-44, 68.0, 1], [-46, 68.7, 1], [-56, 74], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 73], [-66, 86]]],
   [644, [[-44, 69.3, 1], [-46, 68.2, 1], [-48, 68.5, 1], [-50, 79, 1], [-54, 80], [-56, 66.5], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 66.5], [-66, 66.5], [-68, 77], [-70, 91]]],
   [646, [[-42, 68.9, 1], [-44, 69.6, 1], [-48, 66.5], [-50, 66.5], [-52, 66.5], [-54, 66.5], [-56, 66.5], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 66.5], [-66, 66.5], [-68, 66.5], [-70, 66.5], [-72, 88]]],
   [648, [[-42, 69.6, 1], [-48, 66.5], [-50, 66.5], [-52, 66.5], [-54, 66.5], [-56, 66.5], [-58, 66.5], [-60, 66.5], [-62, 66.5], [-64, 66.5], [-66, 66.5], [-68, 66.5], [-70, 66.5], [-72, 75]]],
@@ -280,14 +280,14 @@ function climbTries(level: Level, seed: number) {
 
 describe('the dugout beside the maze', () => {
   for (const seed of SEEDS) {
-    it(`seed ${seed}: a. the 82 vertices, each at its height, and no other`, () => {
+    it(`seed ${seed}: a. the 81 vertices, each at its height, and no other`, () => {
       const { off, on } = levels(seed);
       const [a, b] = [off.terrain, on.terrain];
       expect([b.originX, b.originZ, b.cellSize, b.cols, b.rows, b.heights.length]).toEqual([a.originX, a.originZ, a.cellSize, a.cols, a.rows, a.heights.length]);
       const at = indexOf(a);
       const want = new Map<number, { y: number; up: boolean }>();
       for (const [z, row] of LISTED) for (const [x, y, up] of row) want.set(at(x, z), { y, up: !!up });
-      expect(want.size).toBe(82);
+      expect(want.size).toBe(81);
       expect([...want.values()].filter((w) => w.up).length).toBe(10);
       expect([...want.keys()].every((i) => Number.isInteger(i)), 'the table lies on the grid').toBe(true);
       const bad = collector();
@@ -314,9 +314,9 @@ describe('the dugout beside the maze', () => {
       const flat = changed.filter((i) => !steep(i));
       const wrong = changed.filter((i) => paint[i] !== (steep(i) ? 2 : snow)).length;
       if (snow === undefined || !flat.length || wrong) bad.note(`its colour: ${flat.length} level vertices, the clearing's colour ${snow}, ${wrong} vertices in another than they should have`);
-      console.log(`DUGOUT seed ${seed} a: ${changed.length} vertices changed (${there} of the 82 were there already), by at most ${down.toFixed(1)} m down and ${up.toFixed(1)} m up; ${flat.length} level ones in the clearing's colour (${snow}), ${changed.length - flat.length} steep ones rock; ${bad.n} faults`);
+      console.log(`DUGOUT seed ${seed} a: ${changed.length} vertices changed (${there} of the 81 were there already), by at most ${down.toFixed(1)} m down and ${up.toFixed(1)} m up; ${flat.length} level ones in the clearing's colour (${snow}), ${changed.length - flat.length} steep ones rock; ${bad.n} faults`);
       expect(bad.texts).toEqual([]);
-      expect(changed.length).toBe(82 - there);
+      expect(changed.length).toBe(81 - there);
       expect([...VALLEY_DUGOUT_OF.get(on)!.edited].sort((p, q) => p - q)).toEqual(changed);
       expect(VALLEY_DUGOUT_OF.has(off), 'built without it').toBe(false);
     }, T);
