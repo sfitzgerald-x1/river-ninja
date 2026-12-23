@@ -11,6 +11,7 @@ import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
+import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { flameOf, handFlame, isSorcerer, isTumbling, palmOf, TUMBLE } from './sorcerer';
@@ -21,7 +22,7 @@ import { GateDust, GatePuff } from './barredGate';
 import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
-import { PhysicsWorld, riverSampleInto } from '../../core/physics';
+import { PhysicsWorld } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
 import { EnemySwipes, enemyCutLife } from './enemySwipes';
 
@@ -95,7 +96,7 @@ const rageEps = 1e-6;
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and a ring that hurts must be drawn. */
-const WARNING_STAMPS = 2560;
+const WARNING_STAMPS = 3600;
 type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
@@ -233,6 +234,7 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  private lowFire?: LowFire;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -244,7 +246,6 @@ export class InkVfx implements VfxSystem {
   private pollenOverride?: number;
   private scene?: T.Scene;
   private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
-  private riverHit = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
   private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
@@ -359,6 +360,10 @@ export class InkVfx implements VfxSystem {
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
   /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
+  /** How far from `from` to `to` nothing solid stands in the way (0..1): what fire is sheltered from. */
+  private readonly clearTo = (from: Vec3, to: Vec3) => (this.physics ?? this.levelPhysics())?.raycast(from, to)?.t ?? 1;
+  /** Seconds until this enemy's own fire can hurt again (her openings; 0: it can now). */
+  private readonly fireHeld = (id: number) => (this.actor(id) as (CharacterView & { fireHeldFor?: number }) | undefined)?.fireHeldFor ?? 0;
   private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
@@ -411,22 +416,15 @@ export class InkVfx implements VfxSystem {
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
-    // The top support surface for ground marks: the game's ground sampler, or a river's surface
-    // where water covers it (a depth-writing water mesh would hide a mark on the bed).
-    this.encounters.support = (x, z, nearY, out) => {
-      const g = this.sample?.(x, z, nearY);
-      out.y = g?.y ?? nearY; out.nx = g?.normal.x ?? 0; out.ny = g?.normal.y ?? 1; out.nz = g?.normal.z ?? 0;
-      for (const river of this.level?.rivers ?? []) {
-        const s = riverSampleInto(river, x, z, this.riverHit);
-        if (s && s.dist <= s.halfWidth && s.surfaceY > out.y && s.surfaceY <= nearY + 0.5) { out.y = s.surfaceY; out.nx = 0; out.ny = 1; out.nz = 0; }
-      }
-    };
+    this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface;
+    this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
+    this.lowFire?.dispose(); this.lowFire = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
@@ -1241,8 +1239,8 @@ export class InkVfx implements VfxSystem {
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
         // A live warning is never overwritten (a camp may hold several casters): the pool grows, so it allocates rarely.
-        if (slot.remaining > 0) this.warnings.push(slot = new FireTell());
-        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface,
+        if (slot.remaining > 0) { this.warnings.push(slot = new FireTell()); slot.low = this.lowFire; }
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface, this.clearTo,
           isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined);
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
@@ -1285,7 +1283,7 @@ export class InkVfx implements VfxSystem {
       bus.on('fireZone', e => {
         const his = isSorcerer(this.actor(e.ownerId)); // (ids are not reused within a run)
         if (his) this.sorcererZones.add(e.id);
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, this.tintOf(e.id));
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, e.ownerId, this.tintOf(e.id));
         // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
         if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, his ? 9 : 18, his ? 2.6 : 3.5, his ? 0.11 : 0.15, his ? flameOf(this.scene).spark : ember, Stamp.Brush, true);
       }),
@@ -2771,7 +2769,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.encounters!.hazards(simDt, fireZones, this.sample, this.tintOf);
+    this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
@@ -2913,7 +2911,7 @@ export class InkVfx implements VfxSystem {
         this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
       }
     }
-    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
+    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush(); this.lowFire?.flush(this.camera, time);
     this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
   }
 

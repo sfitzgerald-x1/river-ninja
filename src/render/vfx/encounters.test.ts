@@ -3,6 +3,7 @@ import * as T from 'three';
 import { Encounters } from './encounters';
 import { BurstMask } from './cover';
 import { type Batch, Stamp } from './ink';
+import type { LowFire } from './lowFire';
 
 // Read the instance stream without allocating WebGL resources or painting a DOM canvas.
 function stream() {
@@ -16,8 +17,11 @@ const camera = new T.PerspectiveCamera(55, 16 / 9, 0.05, 300);
 const center = new T.Vector3(), up = new T.Vector3(0, 1, 0);
 const stamps = stream(), ribbons = stream(), decals = stream();
 const fx = new Encounters(camera, stamps.batch, ribbons.batch, decals.batch);
+/** The flames of the enemies' fire (lowFire.ts), as they are handed over. */
+const flames: { x: number; y: number; z: number; w: number; h: number }[] = [];
+fx.low = { add: (x: number, y: number, z: number, _seed: number, w: number, h: number) => { flames.push({ x, y, z, w, h }); } } as unknown as LowFire;
 beforeEach(() => {
-  fx.clear(); camera.position.set(0, 2, 6.5); camera.lookAt(center); fx.begin(1.2);
+  flames.length = 0; fx.clearTo = undefined; fx.water = undefined; fx.clear(); camera.position.set(0, 2, 6.5); camera.lookAt(center); fx.begin(1.2);
   stamps.list.length = ribbons.list.length = decals.list.length = 0;
 });
 
@@ -39,8 +43,8 @@ it('keeps a full radius fire boundary to the last tick and removes it at expiry'
 });
 
 it('preserves zone duration through hit stop, updates in place and clears quenched paint immediately', () => {
-  fx.ignite(1, center, 1, 2, false); fx.ignite(1, center, 1, 2, false);
-  fx.ignite(2, center, 2, 0.8, false); fx.hazards(0);
+  fx.ignite(1, center, 1, 2, true); fx.ignite(1, center, 1, 2, true);
+  fx.ignite(2, center, 2, 0.8, true); fx.hazards(0);
   expect(ribbons.list).toHaveLength(8); ribbons.list.length = 0;
   fx.hazards(0); expect(ribbons.list).toHaveLength(8); ribbons.list.length = 0;
   fx.hazards(0.81); expect(ribbons.list).toHaveLength(4); ribbons.list.length = 0;
@@ -128,53 +132,8 @@ it('anchors the dragon to her raised position but the heat shimmer to the ground
   expect(Math.min(...mists)).toBeLessThan(0.5); // the shimmer
 });
 
-it('marks the ground under her charge: an ink pool and a brushed ring that closes as the charge fills', () => {
-  const floor = -0.5, raised = center.clone().setY(2.5);
-  fx.support = undefined;
-  const mark = (power: number) => {
-    ribbons.list.length = decals.list.length = 0;
-    fx.dragonCast(raised.clone().setX(power), 0, 2.1, power, floor); // a new position: resample
-    const brushes = decals.list.filter(d => d.kind === Stamp.Brush);
-    return { brushes: brushes.length, ribbons: ribbons.list.length,
-      pool: Math.max(...decals.list.map(d => new T.Vector3().setFromMatrixColumn(d.transform, 0).length())),
-      heights: decals.list.map(d => d.transform.elements[13]) };
-  };
-  const early = mark(0.2), full = mark(1);
-  // The clock is 24 brush segments of three layers when full; a fifth of that early.
-  expect(full.brushes).toBe(72); expect(early.brushes).toBe(15); expect(full.ribbons).toBe(0);
-  expect(full.pool).toBeGreaterThan(early.pool * 1.5);
-  // On the floor below her raised body (lifted 5–6 cm), not at her feet.
-  for (const y of [...early.heights, ...full.heights]) { expect(y).toBeGreaterThan(floor + 0.049); expect(y).toBeLessThan(floor + 0.061); }
-  // Several metres across at release: readable from 20 m.
-  expect(full.pool).toBeGreaterThan(5);
-});
-
-it('fits the charge mark to a 15 % slope and lifts it onto water that covers the floor', () => {
-  const raised = center.clone().setY(3);
-  const normal = new T.Vector3(-0.15, 1, 0).normalize();
-  const height = (x: number) => 0.15 * x;
-  for (const water of [undefined, 0.15]) {
-    let calls = 0;
-    fx.support = (x, _z, _near, out) => {
-      calls++;
-      const ground = height(x);
-      if (water !== undefined && water > ground) Object.assign(out, { y: water, nx: 0, ny: 1, nz: 0 });
-      else Object.assign(out, { y: ground, nx: normal.x, ny: normal.y, nz: normal.z });
-    };
-    decals.list.length = 0;
-    fx.dragonCast(raised.clone().setZ(water === undefined ? 0 : 5), 0, 2.1, 1, 0);
-    expect(calls).toBe(1 + 24 * 3);
-    for (const d of decals.list.filter(e => e.kind === Stamp.Brush)) {
-      const p = new T.Vector3().setFromMatrixPosition(d.transform);
-      // Every ring segment rides 5–6 cm above the top surface, on the slope or on the water.
-      const top = Math.max(height(p.x), water ?? -Infinity);
-      expect(p.y - top).toBeGreaterThan(0.03); expect(p.y - top).toBeLessThan(0.09);
-    }
-    // Sampled once per hover position, not every frame.
-    calls = 0; decals.list.length = 0;
-    fx.dragonCast(raised.clone().setZ(water === undefined ? 0 : 5), 0, 2.1, 1, 0); expect(calls).toBe(0);
-  }
-  fx.support = undefined;
+it('lays nothing on the ground under her charge: the dragon in her hand says it', () => {
+  for (const power of [0.2, 0.6, 1]) { decals.list.length = ribbons.list.length = 0; fx.dragonCast(center.clone().setY(2.5), 0, 2.1, power, -0.5); expect(decals.list).toHaveLength(0); expect(ribbons.list).toHaveLength(0); }
 });
 
 // Sol on #440 (class 4): her A2 repro had 37 live patches against 24 paint slots, a 2.50 m disc at (-13.367, 30, 226)
@@ -185,12 +144,11 @@ it('paints every live patch at once — 37 of them (her A2 repro): the pool grow
     id: 100 + i, faction: 'enemy' as const, pos: { x: -13.367 + ((i % 7) - 3) * 2.6, y: 30, z: 226 + (Math.floor(i / 7) - 2) * 2.6 },
     duration: 6, radius: 1.25, age: 1, dangerStart: 0.5, hurtHeight: 0.6 }));
   expect(snaps.some(p => Math.abs(p.pos.x + 13.367) < 1e-9 && p.pos.z === 226)).toBe(true);
-  const at = new T.Vector3();
   for (let frame = 0; frame < 2; frame++) {
-    ribbons.list.length = 0;
+    flames.length = 0;
     fx.hazards(1 / 60, snaps as never);
     for (const p of snaps) {
-      const painted = ribbons.list.some(r => { at.setFromMatrixPosition(r.transform); return Math.hypot(at.x - p.pos.x, at.z - p.pos.z) < 0.3; });
+const painted = flames.filter(f => Math.hypot(f.x - p.pos.x, f.z - p.pos.z) < 1.25).length > 8;
       expect(painted, `patch ${p.id} at ${p.pos.x.toFixed(2)}, ${p.pos.z.toFixed(2)} (frame ${frame})`).toBe(true);
     }
   }
@@ -198,21 +156,50 @@ it('paints every live patch at once — 37 of them (her A2 repro): the pool grow
 
 // Sol on #440 (class 3): lit by the SAME test as its damage (fire.ts: lit once time + 1e-9 >= born + grace).
 it('paints a patch lit exactly when the mechanics count it lit: at age 0.4999999999999982 of a 0.5 s grace it burns', () => {
-  const col = new T.Vector3(), row = new T.Vector3();
-  const flames = () => stamps.list.filter(s => s.kind === Stamp.Rise && col.setFromMatrixColumn(s.transform, 1).length() > 1.3 * row.setFromMatrixColumn(s.transform, 0).length());
   const snap = (age: number) => [{ id: 5, faction: 'enemy', pos: { x: 0, y: 0, z: 0 }, duration: 4, radius: 1.2, age, dangerStart: 0.5, hurtHeight: 0.6 }];
   fx.hazards(0, snap(0.4999999999999982) as never);
-  expect(flames().length).toBeGreaterThan(0); // the tick it takes a pip: drawn burning
-  fx.clear(); stamps.list.length = ribbons.list.length = decals.list.length = 0;
+  expect(flames.length).toBeGreaterThan(0); // the tick it takes a pip: drawn burning
+  fx.clear(); stamps.list.length = ribbons.list.length = decals.list.length = flames.length = 0;
   fx.hazards(0, snap(0.4999) as never);
-  expect(flames()).toHaveLength(0); // still its grace: catching
+  expect(flames).toHaveLength(0); // still its grace: catching
 });
 
 it('reads the mechanics\' own lit state when the patch carries it (FireZoneView.lit), as-is', () => {
-  const col = new T.Vector3(), row = new T.Vector3();
-  const flames = () => stamps.list.filter(s => s.kind === Stamp.Rise && col.setFromMatrixColumn(s.transform, 1).length() > 1.3 * row.setFromMatrixColumn(s.transform, 0).length());
   const snap = (age: number, lit: boolean) => [{ id: 6, faction: 'enemy', pos: { x: 0, y: 0, z: 0 }, duration: 4, radius: 1.2, age, dangerStart: 0.5, hurtHeight: 0.6, lit }];
-  fx.hazards(0, snap(0.45, true) as never); expect(flames().length).toBeGreaterThan(0); // lit says burning: burning
-  fx.clear(); stamps.list.length = ribbons.list.length = decals.list.length = 0;
-  fx.hazards(0, snap(0.6, false) as never); expect(flames()).toHaveLength(0); // lit says not yet: catching
+  fx.hazards(0, snap(0.45, true) as never); expect(flames.length).toBeGreaterThan(0); // lit says burning: burning
+  fx.clear(); stamps.list.length = ribbons.list.length = decals.list.length = flames.length = 0;
+  fx.hazards(0, snap(0.6, false) as never); expect(flames).toHaveLength(0); // lit says not yet: catching
+});
+
+// The user: "if the whole area is going to be flamed, then the little warning flames should appear". So on every patch of an enemy's.
+const patch = (o: object = {}) => [{ id: 9, faction: 'enemy', pos: { x: 0, y: 0, z: 0 }, duration: 4, radius: 1.4, age: 0.2, dangerStart: 0.5, hurtHeight: 0.6, ...o }] as never;
+const small = () => stamps.list.filter(s => s.kind === Stamp.Bead && s.alpha > 0.1).map(s => ({ x: s.transform.elements[12], y: s.transform.elements[13], z: s.transform.elements[14] }));
+const gap = (of: { x: number; z: number }[], R: number, ok: (x: number, z: number) => boolean = () => true) => {
+  let g = 0; for (let x = -R; x <= R; x += 0.1) for (let z = -R; z <= R; z += 0.1) if (Math.hypot(x, z) <= R && ok(x, z)) g = Math.max(g, Math.min(...of.map(f => Math.hypot(f.x - x, f.z - z)))); return g;
+};
+it('a patch about to burn: small flames all over it, none past its edge, nothing burning and nothing drawn round it', () => {
+  for (const age of [0, 0.25, 0.49]) {
+    fx.clear(); stamps.list.length = ribbons.list.length = flames.length = 0; fx.hazards(0, patch({ age }));
+    expect(flames).toHaveLength(0); expect(ribbons.list).toHaveLength(0); expect(gap(small(), 1.4)).toBeLessThan(0.9); for (const f of small()) expect(Math.hypot(f.x, f.z)).toBeLessThan(1.4);
+  }
+});
+it('then it burns in those same places: all over, the higher flames along its rim, none reaching past its edge, none much higher than it hurts', () => {
+  fx.hazards(0, patch({ age: 1 })); expect(small()).toHaveLength(0); expect(gap(flames, 1.4)).toBeLessThan(0.75); expect(ribbons.list).toHaveLength(0);
+  for (const f of flames) { for (const k of [-0.47, 0.47]) expect(Math.hypot(f.x + k * f.w, f.z)).toBeLessThan(1.41); expect(f.y + f.h).toBeLessThan(0.7); }
+  const mean = (l: typeof flames) => l.reduce((n, f) => n + f.h, 0) / l.length, out = (f: { x: number; z: number }) => Math.hypot(f.x, f.z); expect(mean(flames.filter(f => out(f) > 1))).toBeGreaterThan(1.15 * mean(flames.filter(f => out(f) < 0.8)));
+});
+it('no flame, small or burning, behind a wall, in water or on ground out of its reach', () => {
+  const ground = (x: number, z: number) => ({ y: z < -0.7 ? 3 : 0, normal: { x: 0, y: 1, z: 0 } }); // (a ledge 3 m up at the back)
+  fx.clearTo = (_from, to) => (to.x > 0.6 ? 0.6 / to.x : 1); fx.water = x => (x < -0.8 ? 0.3 : NaN);
+  for (const age of [0.25, 1]) {
+    fx.clear(); stamps.list.length = flames.length = 0; fx.hazards(0, patch({ age }), ground as never); const all = age < 0.5 ? small() : flames; expect(all.length).toBeGreaterThan(8);
+    for (const f of all) { expect(f.x).toBeGreaterThan(-0.82); expect(f.x).toBeLessThan(0.72); expect(f.z).toBeGreaterThan(-0.72); expect(f.y).toBeLessThan(1); }
+  }
+});
+it('in her opening her patches hurt nobody: embers and smoke, no flame; small flames again for the last 0.5 s; then they burn', () => {
+  const at = (held: number) => { stamps.list.length = flames.length = 0; fx.hazards(0, undefined, undefined, owner => (owner === 7 ? held : 0)); return { burning: flames.length, widest: Math.max(0, ...stamps.list.filter(s => s.kind === Stamp.Bead).map(s => new T.Vector3().setFromMatrixColumn(s.transform, 0).length())) }; };
+  fx.ignite(9, center, 1.4, 4, false, undefined, 0, 0.6, 7); fx.hazards(0); expect(flames.length).toBeGreaterThan(20);
+  for (const held of [1.4, 0.8, 0.51]) { const v = at(held); expect(v.burning).toBe(0); expect(v.widest).toBeLessThan(0.07); } // (embers, 6 cm across)
+  for (const held of [0.5, 0.2, 0.01]) { const v = at(held); expect(v.burning).toBe(0); expect(v.widest).toBeGreaterThan(0.12); }
+  expect(at(0).burning).toBeGreaterThan(20);
 });
