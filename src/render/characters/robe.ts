@@ -152,7 +152,7 @@ export class Robe {
   reset() {
     this.fresh = true;
   }
-  advance(v: CharacterView, dt: number, clock: number, lift: number, power: number) {
+  advance(v: CharacterView, dt: number, clock: number, lift: number, power: number, pull = 0) {
     const fresh = this.fresh || dt > 0.12 || this.origin.distanceToSquared(v.pos) > 6.25;
     if (!fresh && !dt) return;
     const turn = fresh ? 0 : clamp(angleDiff(this.yaw, v.yaw) / dt, -7, 7);
@@ -176,7 +176,11 @@ export class Robe {
         ? -0.35 + air * (0.14 * ripple - 0.33 * power - 0.23 * sink) - 0.32 * dz * drag
         : 0.3 + wind + air * (0.13 - 0.14 * z + 0.105 * ripple + 0.34 * power + 0.38 * sink + 0.037 * Math.abs(turn));
       const sweep = (dz * x - dx * z) * drag * 0.66 - turn * 0.093 + air * (0.11 * ripple + power * 0.19);
-      seam.update(this.offsets, fresh ? 0 : dt, fresh, air, bend, sweep);
+      // Wind toward the raised crook (+X): resolve it along each panel's
+      // radius and tangent. The cuffs lift and curl in the same gust.
+      const liftBend = sleeve ? 0.48 : 0.3 * x + 0.12;
+      const liftSweep = sleeve ? (index === panels ? 0.42 : -0.42) : 0.42 * z;
+      seam.update(this.offsets, fresh ? 0 : dt, fresh, air, bend + pull * liftBend, sweep + pull * liftSweep);
     }
   }
 }

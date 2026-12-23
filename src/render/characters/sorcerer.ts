@@ -12,6 +12,14 @@ const upperBody = ['chest', 'neck', 'hood', 'upperR', 'upperL', 'armR', 'armL', 
  * The spare archery sockets carry the crook and the swinging hem. */
 export class Sorcerer {
   readonly palm = new T.Vector3();
+  readonly tip = new T.Vector3();
+  staffVisible = false;
+  private grip = 0;
+  private tension = 0;
+  private warning = 0;
+  private readonly across = new T.Vector3();
+  private readonly staffRotation = new T.Quaternion();
+  private readonly gripRotation = new T.Quaternion();
   readonly robe = new Robe();
   resting = false;
   lift = 0;
@@ -48,23 +56,36 @@ export class Sorcerer {
     const flying = !v.grounded && (!loose || a === 'dead');
     this.clock += dt;
     const pulse = Math.sin(3.7 * this.clock + v.id);
-    // The same last four tenths signal the end of both the long opening
-    // after a spell and the shorter one when the player stands underneath.
-    // Hits and death own their whole pose, even if the opening is still live.
-    const hanging = flying && v.exposed && (a === 'levitate' || a === 'cast');
-    const spent = hanging ? smoothstep(0, 0.4, v.exposedLeft ?? 0.4) : 0;
-    const cast = !v.exposed && (v.castPhase === 'charge' || v.castPhase === 'release');
-    const power = cast ? (v.castPhase === 'charge' ? smoothstep(0, 0.6, v.castT ?? 0) : 1) : 0;
-    const ring = v.castPattern === 'ring' ? power : 0;
-    const release = a === 'cast' && !v.exposed ? smoothstep(0, 0.24, v.animProgress) : 0;
-    this.ember = flying && (a === 'levitate' || a === 'cast') ? power : 0;
+    const charging = flying && v.castPhase === 'charge' && (a === 'levitate' || a === 'hurt');
+    const casting = a === 'cast' && v.castPhase === 'release';
     const p = v.animProgress;
-    const reel =
-      flying && (a === 'hurt' || a === 'stagger') ? smoothstep(0, 0.16, p) * (1 - smoothstep(0.32, 1, p)) : 0;
+    const hit = flying && (a === 'hurt' || a === 'stagger') ? smoothstep(0, 0.16, p) * (1 - smoothstep(0.32, 1, p)) : 0;
+    // A gliding caster can hold the same charge indefinitely. Follow the
+    // published fraction, not clip time. Ease a shuriken's lost progress back
+    // under the knock; only a broken spell releases the second hand.
+    const t = clamp(v.castT ?? 0, 0, 1);
+    if (charging) {
+      this.tension = this.grip ? Math.max(t, this.tension - dt * 1.6) : t;
+      const warn = +(v.telegraph === 'fire');
+      this.warning = this.grip ? this.warning + clamp(warn - this.warning, -dt * 6, dt * 6) : warn;
+    }
+    this.staffVisible = !loose;
+    if (charging) this.grip = this.started ? Math.min(1, this.grip + dt * 6) : 1;
+    else this.grip = flying && !loose ? Math.max(0, this.grip - dt * 11) : 0;
+    const hold = smoothstep(0, 1, this.grip);
+    const rise = smoothstep(0.05, 0.85, this.tension);
+    const snap = this.warning * smoothstep(0.75, 0.96, this.tension);
+    const knock = charging ? hit : 0;
+    const reel = charging ? 0 : hit;
+    const pull = hold * (0.18 + 0.46 * rise + 0.36 * snap) * (1 - 0.65 * knock);
+    const power = casting ? 1 : charging ? this.tension * (1 - 0.45 * knock) : 0;
+    const ring = v.castPattern === 'ring' ? power : 0;
+    const release = casting ? smoothstep(0, 0.24, p) : 0;
+    this.ember = power;
     const breeze = this.started ? 1 - Math.exp(-8 * dt) : 1;
     this.started = true;
     const air = flying ? 0.78 + 0.16 * power + 0.66 * reel + 0.07 * pulse : 0;
-    this.lift += (air * (1 - spent) - this.lift) * breeze;
+    this.lift += (air - this.lift) * breeze;
     // Recoil has an immediate silhouette. The skirt lags the impact, like
     // the last step of a walk. Keep the bottom weighted below the knees.
     const hem = topString.matrixWorld;
@@ -92,8 +113,14 @@ export class Sorcerer {
             1.29 + 0.027 * pulse + 0.26 * power - 0.32 * ring - 0.19 * release - 0.54 * reel,
             0.33 + 0.28 * release - 0.12 * ring,
           );
-        if (spent) w.lerp(this.reach.set(i ? 0.47 : -0.4, i ? 0.83 : 0.77, i ? 0.43 : 0.36), spent);
-        c.solve(hand, w, false, this.pole.set(i ? 1 : -1, -1.1, -0.8));
+        if (hold) {
+          // Seat the shaft broadside above the brow, then lever the crook
+          // high with the left hand. Keep the elbows outside the lapels.
+          const x = i ? 0.39 - 0.12 * rise - 0.06 * snap : -0.36 + 0.06 * rise - 0.055 * snap;
+          const y = i ? 1.68 + 0.18 * rise + 0.13 * snap - 0.36 * knock : 1.64 - 0.035 * rise - 0.2 * snap;
+          w.lerp(this.reach.set(x, y, 0.32 - 0.065 * rise + 0.09 * knock), hold);
+        }
+        c.solve(hand, w, false, this.pole.set((i ? 1 : -1) * (1 + hold), -1.1, -0.8));
       }
       w.setFromMatrixPosition(hand.matrixWorld);
       const dir = this.reach.subVectors(w, this.elbow.setFromMatrixPosition(arm.matrixWorld));
@@ -117,19 +144,41 @@ export class Sorcerer {
         }
       }
     }
-    if (spent) {
-      // Fold only the upper body. Boots and belt stay upright, unlike the
-      // full-body roll of a falling mage. Let the empty palm hang open.
+    if (hold) {
+      // Use the solved wrists, not the targets: at full extension the IK
+      // can shorten the reach. Keep the crook's opening toward the player.
+      const left = this.point.setFromMatrixPosition(offhand.matrixWorld);
+      const right = this.elbow.setFromMatrixPosition(sword.matrixWorld);
+      const shaft = this.across.setFromMatrixColumn(bow.matrixWorld, 1)
+        .lerp(this.reach.subVectors(left, right).normalize(), hold).normalize();
+      const x = this.axis.set(shaft.y, -shaft.x, 0).normalize();
+      bow.matrixWorld.makeBasis(x, shaft, this.normal.crossVectors(x, shaft)).setPosition(left);
+      offhand.matrixWorld.copy(bow.matrixWorld);
+      // Curl the open casting hand over the lower grip.
+      const grip = this.gripRotation.setFromRotationMatrix(bow.matrixWorld);
+      const rot = this.staffRotation;
+      grip.multiply(rot.setFromAxisAngle(this.axis.set(0, 0, 1), Math.PI / 2));
+      rot.setFromRotationMatrix(sword.matrixWorld).slerp(grip, hold);
+      sword.matrixWorld.makeRotationFromQuaternion(rot).scale(this.scale.set(1, 1, 1 - 0.52 * hold)).setPosition(right);
       const pivot = this.point.setFromMatrixPosition(hips.matrixWorld);
-      this.turn.makeRotationX((0.72 + 0.035 * pulse) * spent);
+      const lean = 0.09 * hold + 0.15 * pull - 0.13 * knock;
+      this.turn.makeRotationFromEuler(this.angles.set(lean, 0, -0.1 * pull));
       this.turn.setPosition(this.elbow.copy(pivot).sub(this.reach.copy(pivot).applyMatrix4(this.turn)));
       for (const joint of upperBody) r.parts[joint].matrixWorld.premultiply(this.turn);
-      sword.matrixWorld.multiply(this.turn.makeRotationX(0.61 * spent));
-      // The crook tips out to the side; the ferrule passes in front of
-      // the skirt. Reattach at the lowered grip, not the old wrist socket.
-      const staff = bow.matrixWorld.makeRotationZ(-0.115 - 0.68 * spent);
-      staff.elements[6] = -0.25;
-      staff.premultiply(this.turn.makeRotationX(-0.48 * spent)).copyPosition(offhand.matrixWorld);
+      bow.matrixWorld.premultiply(this.turn);
+      hood.matrixWorld.multiply(this.turn.makeRotationX(-lean));
+      // Final 8% (~0.2 s on the 2–3 s charge): drive
+      // the shoulders up from the belt. Stretch only the crossed lapels;
+      // the hood, crook and two grips travel together as rigid pieces.
+      const thrust = hold * this.warning * smoothstep(0.92, 0.985, this.tension) * (1 - knock);
+      if (thrust) {
+        const extension = 0.14 * thrust;
+        this.turn.makeScale(1, 1 + extension / 0.52, 1).setPosition(0, -pivot.y * extension / 0.52, 0);
+        r.parts.chest.matrixWorld.premultiply(this.turn);
+        this.turn.makeTranslation(0, extension, 0);
+        for (const joint of upperBody) if (joint !== 'chest') r.parts[joint].matrixWorld.premultiply(this.turn);
+        bow.matrixWorld.premultiply(this.turn);
+      }
     }
     // Rotate the costumed figure about its belt, not about the feet. The
     // motor supplies all height and travel. Face the player below the hood
@@ -158,7 +207,8 @@ export class Sorcerer {
       for (const m of r.matrices) m.premultiply(this.turn);
     }
     this.palm.set(0, 0.032, 0.067).applyMatrix4(sword.matrixWorld);
+    this.tip.set(0.03, 0.62, 0).applyMatrix4(bow.matrixWorld);
     this.robe.fitStaff(bow.matrixWorld, hips.matrixWorld);
-    this.robe.advance(v, dt, this.clock, this.lift, power);
+    this.robe.advance(v, dt, this.clock, this.lift, power, pull);
   }
 }
