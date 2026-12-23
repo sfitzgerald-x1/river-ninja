@@ -25,6 +25,8 @@ const T = 1_800_000;
 const BODY = 0.35;
 const ROAD = BANDIT_MOAT.floor;
 const [C0, C1] = BANDIT_MOAT.north.causeway;
+/** the stones laid last, on the lowest free numbers (lateEdits.test.ts compares them so too) */
+const COPING = new Set(['ledge-cap', 'gatehouse-coping']);
 type Front = (typeof BANDIT_MOAT.fronts)[number];
 const isFront = (s: Solid) => s.tag === MOAT_FRONTS.tag;
 const say = (row: string, seed: number, text: string) => console.log(`FRONTS ${row} seed ${seed}: ${text}`);
@@ -257,6 +259,8 @@ function withSlot(level: Level, front: Front): { level: Level; at: Vec3 } {
 
 // ------------------------------------------------------------------------------------------------ e
 const WALL_WALK = 12;
+/** what the search is given to stand in the way (a gate, a seal, `fromTheRoad`'s fill): their tops are no places of the fort */
+const PUT = 'door';
 const fort1 = (level: Level) => level.forts.find((f) => f.id === 1)!;
 const shut = (level: Level): Box3[] => { const f = fort1(level); return [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]; };
 /** the places at or over the wall-walk's height inside the fort's bounds: those the search reached, and how many there are */
@@ -269,7 +273,7 @@ function high(level: Level, search: () => Closure): { reached: Set<string>; all:
     const reached = new Set<string>();
     let all = 0;
     c.nodes.forEach((n, i) => {
-      if (n.y < WALL_WALK - 1e-6 || n.x < b.min.x || n.x > b.max.x || n.z < b.min.z || n.z > b.max.z) return;
+      if (n.solid?.tag === PUT || n.y < WALL_WALK - 1e-6 || n.x < b.min.x || n.x > b.max.x || n.z < b.min.z || n.z > b.max.z) return;
       all++;
       if (c.reached[i]) reached.add(`${n.x.toFixed(2)},${n.z.toFixed(2)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`);
     });
@@ -283,8 +287,7 @@ const fromAnywhere = (level: Level) => high(level, () => {
   const b = fort1(level).bounds;
   return reachFrom(level, { x0: b.min.x - 75, z0: b.min.z - 75, x1: b.max.x + 75, z1: b.max.z + 75 }, shut(level));
 });
-/** FROM OUTSIDE ONLY. The fort's own stairs lead up to its walls, so the search above may well have every high place without the blocks, and then no
- *  step could open one. Here the fort is filled up and its breach shut: what is left of it is the north wall's outer parapet, and the start is the road */
+/** FROM OUTSIDE ONLY: the fort is filled up and its breach shut. What is left of it is the north wall's outer parapet, and the start is the road */
 const fromTheRoad = (level: Level) => high(level, () => {
   const b = fort1(level).bounds;
   const [, face, , z1] = BANDIT_MOAT.fronts[0];
@@ -313,11 +316,24 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
 
         const { L, bare, built, cleared } = made(seed);
         expect(hasBanditMoat(L.terrain)).toBe(true);
-        // THE MOAT MOVES NO NUMBER: every solid of the level without it stands in the level with it, the same to the last field, but those the digging took away
-        const there = new Set(L.solids.map((s) => JSON.stringify(s)));
-        const other = off.solids.filter((s) => !there.has(JSON.stringify(s)) && !cleared.includes(s.id)).map((s) => `${s.tag ?? s.material} ${s.id}`);
-        say('a', seed, `the level without the moat: ${off.solids.length} solids, ${cleared.length} taken away by the digging, ${other.length} others changed or renumbered${other.length ? `: ${other.slice(0, 12).join(', ')}` : ''}`);
+        // THE MOAT MOVES NO NUMBER: every solid of the level without it stands in the level with it, the same to the last field, but those the digging took away.
+        // The copings' stones alone are compared by all but their number: they are built last and take the lowest free ones, and a tree the digging takes frees one
+        const key = (s: Solid) => JSON.stringify(COPING.has(s.tag ?? '') ? { ...s, id: 0 } : s);
+        const missing = (level: Level) => { // (each as often as it is there, so that two of one shape cannot stand for each other)
+          const there = new Map<string, number>();
+          for (const s of level.solids) there.set(key(s), (there.get(key(s)) ?? 0) + 1);
+          return off.solids.filter((s) => { const n = there.get(key(s)) ?? 0; there.set(key(s), n - 1); return n < 1 && !cleared.includes(s.id); }).map((s) => `${s.tag ?? s.material} ${s.id}`);
+        };
+        const other = missing(L);
+        const exact = new Set(L.solids.map((s) => JSON.stringify(s)));
+        const renumbered = off.solids.filter((s) => COPING.has(s.tag ?? '') && !exact.has(JSON.stringify(s))).length;
+        // the control: one stone of a coping 10 cm further on, one gone
+        const stones = L.solids.filter((s) => COPING.has(s.tag ?? ''));
+        const moved = missing({ ...L, solids: L.solids.map((s) => (s === stones[0] ? { ...s, box: box3(s.box.min.x + 0.1, s.box.min.y, s.box.min.z, s.box.max.x + 0.1, s.box.max.y, s.box.max.z) } : s)) }).length;
+        const gone = missing({ ...L, solids: L.solids.filter((s) => s !== stones[1]) }).length;
+        say('a', seed, `the level without the moat: ${off.solids.length} solids, ${cleared.length} taken away by the digging, ${renumbered} of ${stones.length} coping stones with another number, ${other.length} others changed or renumbered${other.length ? `: ${other.slice(0, 12).join(', ')}` : ''}; control: a stone moved ${moved}, a stone gone ${gone}`);
         expect(other.slice(0, 12)).toEqual([]);
+        expect([moved, gone]).toEqual([1, 1]);
         const before = structuredClone(bare.solids);
         // (called on a copy without them too, so that this row is the function's own also once `buildJourney` calls it)
         const again: Level = { ...bare, solids: [...bare.solids] };
@@ -424,19 +440,27 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         expect(held.map((h) => h.what)).toEqual([]);
       }, T);
 
-      it('e. no new way on to the wall', () => {
+      // THE FORT IS MEANT TO BE CLIMBED: he has every high place of it without the blocks, by its stairs and from the road up the outside of the wall. So no
+      // block can open a new one, and that is what this row holds: nothing is left up there that he does not reach. (Its control was a 4 m step on a block; it
+      // could never open anything, for the same reason.) The control now: a pillar he cannot climb has to be missed. The real player: P6 in banditMoat.player.test.ts
+      it('e. no new way on to the wall: he has every high place of the fort without the blocks', () => {
         const { L, bare } = made(seed);
-        const F = MOAT_FRONTS;
-        const [x0, z0, x1, z1] = BANDIT_MOAT.fronts[0];
-        const step = plus(L, box3(x0 + 0.3, F.top, z0 + 0.8, x1 - 0.3, F.top + 4, z1 - 0.8)); // the control: a step 4 m high on the west block
-        const [was, now, stepped] = [bare, L, step].map(fromAnywhere);
-        const [wasOut, nowOut, steppedOut] = [bare, L, step].map(fromTheRoad);
-        const count = (a: typeof was, b: typeof was, c: typeof was) => `${a.reached.size} of ${a.all} high places without the blocks, ${fresh(b, a).length} new with them, ${fresh(c, a).length} new with a 4 m step (control)`;
-        say('e', seed, `from anywhere: ${count(was, now, stepped)}; from the road, the fort filled up: ${count(wasOut, nowOut, steppedOut)}`);
+        const b = fort1(L).bounds;
+        const [x0, face] = BANDIT_MOAT.fronts[0];
+        const [mx, mz] = [(b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2];
+        const inside = plus(bare, box3(mx - 1, 0, mz - 1, mx + 1, 40, mz + 1));
+        const outside = plus(bare, box3(x0 - 6, MOAT_FRONTS.wallTop, face - 0.75, x0 - 4, 40, face + 1)); // (on the parapet, past the fill)
+        const [was, now, odd] = [bare, L, inside].map(fromAnywhere);
+        const [wasOut, nowOut, oddOut] = [bare, L, outside].map(fromTheRoad);
+        const left = (q: typeof was) => q.all - q.reached.size;
+        say('e', seed, `from anywhere ${was.reached.size} of ${was.all} high places without the blocks, ${now.reached.size} of ${now.all} with them, ${left(odd)} missed with a pillar 40 m high (control); from the road, the fort filled up: ${wasOut.reached.size} of ${wasOut.all}, ${nowOut.reached.size} of ${nowOut.all}, ${left(oddOut)} missed (control)`);
+        expect([left(was), left(wasOut)], 'missed without the blocks').toEqual([0, 0]);
         expect(fresh(now, was)).toEqual([]);
         expect(fresh(nowOut, wasOut)).toEqual([]);
-        // (the control counts on either search: on the first there may be nothing left to open, see `fromTheRoad`)
-        expect(fresh(stepped, was).length + fresh(steppedOut, wasOut).length).toBeGreaterThan(0);
+        expect(was.all).toBeGreaterThan(100);
+        expect(wasOut.all).toBeGreaterThan(5);
+        expect(left(odd)).toBeGreaterThan(0);
+        expect(left(oddOut)).toBeGreaterThan(0);
       }, T);
     });
 });
