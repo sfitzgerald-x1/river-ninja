@@ -145,15 +145,15 @@ for (const seed of [1, 8])
       const home = (w: ReturnType<typeof world>, what: string) => {
         const posts = w.reds.map((n) => L.spawns.enemies.find((e) => e.id === n.id)!.pos);
         const t = w.sim.time;
-        // (far down the road: nobody sees or hears him)
+        // (down the alley at the foot of the stairs, out of their sight and hearing; not farther: the game puts to sleep whoever is far from him)
+        w.put(GX, Z0 - 34);
         for (let i = 0; i < 180 / FIXED_DT; i++) {
           w.step(emptyInput());
-          Object.assign(w.player.pos, { x: 42, y: 40, z: -230 });
           if (w.reds.every((n, j) => n.awareness() === 'unaware' && far(n.pos, posts[j].x, posts[j].z) < 1.5)) break;
         }
         expect(w.reds.map((n, j) => [n.awareness(), far(n.pos, posts[j].x, posts[j].z) < 1.5]), what).toEqual([['unaware', true], ['unaware', true]]);
         homes.push(w.sim.time - t);
-        for (let i = 0; i < 3 / FIXED_DT; i++) { w.step(emptyInput()); Object.assign(w.player.pos, { x: 42, y: 40, z: -230 }); }
+        for (let i = 0; i < 3 / FIXED_DT; i++) w.step(emptyInput());
       };
       const inAgain = (w: ReturnType<typeof world>, x: number) => {
         w.turn(true);

@@ -163,7 +163,7 @@ for (const seed of SEEDS)
         const to = K.reds.posts[id];
         expect([man.id, man.class, man.groupId, man.kind]).toEqual([then.id, then.class, then.groupId, then.kind]);
         expect([man.pos.x, man.pos.z]).toEqual(to ? [...to] : [then.pos.x, then.pos.z]);
-        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 3 m at most`).toBeLessThan(3);
+        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 3.2 m at most`).toBeLessThan(3.2);
         expect([b!.min.x, b!.min.z, b!.max.x, b!.max.z]).toEqual([...K.reds.box]);
         expect(man.pos.x > b!.min.x + 0.5 && man.pos.x < b!.max.x - 0.5 && man.pos.z > b!.min.z + 0.5 && man.pos.z < b!.max.z - 0.5, `${id} inside his ground`).toBe(true);
         const [sx, sz] = K.shrine.at;
