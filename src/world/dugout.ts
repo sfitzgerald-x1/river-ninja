@@ -1,5 +1,5 @@
 // WHAT STANDS IN AND BEFORE THE HIDDEN DUGOUT beside the bamboo maze's dead end D5 (-37, 650): six boulders in two loose heaps on the spur before
-// the gap, the blue knight in the bay, and behind him the find on its stone between two of the mourners' candles. The ground is World Terrain's
+// the gap, the blue knight in the bay, and behind him the find on its stone between two candles. The ground is World Terrain's
 // (`valleyDugout.ts`), which has also cleared what stood there: this step takes nothing away.
 //
 // THE BOULDERS are hunters' ground: every one is a slide-off top, so nobody rests where no white assassin reaches him. Tag 'outcrop', drawn exactly
@@ -46,12 +46,9 @@ export const DUGOUT_PIECES = {
   /** half of it is let into the bay's back wall; `under`, `over`: the floor */
   stone: { tag: 'find-stone', x0: -71, x1: -69.4, z0: 647.7, z1: 648.3, under: 0.2, over: 0.5 },
   find: { id: 704, x: -69.7, z: 648 },
-  candles: { tag: 'mourners-candle', at: [[-68.6, 646.6], [-68.6, 649.6]] as readonly (readonly [number, number])[] },
+  /** a tag of their own: the graveyard's candles are the Mourners' offerings, counted in their battle and drawn only with the graveyard */
+  candles: { tag: 'dugout-candle', at: [[-68.6, 646.6], [-68.6, 649.6]] as readonly (readonly [number, number])[] },
 };
-
-/** `Level.finds` is not in this checkout's contract yet. Typed here and pushed through `unknown`, so that this compiles without the field and with it */
-export interface DugoutFind { id: number; kind: 'shuriken'; pos: Vec3 }
-export type WithFinds = { finds?: DugoutFind[] };
 
 export interface DugoutBoulder {
   /** null: left out */
@@ -166,7 +163,7 @@ export function addDugout(level: Level, stretch?: StretchRecord): void {
   const stone = addSolid({ box: box3(S.x0, r3(floor - S.under), S.z0, S.x1, top, S.z1), material: 'rock', tag: S.tag, slideTop: true });
 
   // 4. THE FIND on it
-  ((level as unknown as WithFinds).finds ??= []).push({ id: D.find.id, kind: 'shuriken', pos: { x: D.find.x, y: top, z: D.find.z } });
+  (level.finds ??= []).push({ id: D.find.id, kind: 'shuriken', pos: { x: D.find.x, y: top, z: D.find.z } });
 
   // 5. THE CANDLES beside it
   const candles = D.candles.at.map(([x, z], i) => {

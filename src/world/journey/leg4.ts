@@ -24,6 +24,7 @@ import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF
 import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
+import { bossExitsAfterStretch } from './bossExits';
 import { forestHuntAfterStretch } from './forestHunt';
 import { mournersAfterStretch } from './mourners';
 import { addPostStretch } from './postStretch';
@@ -648,9 +649,12 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, newValleyAfterStretch);
   addPostStretch(P.out, forestHuntAfterStretch);
   addPostStretch(P.out, mournersAfterStretch);
-  // THE GROVE west of the stables' yard, only drawn (yardGrove.ts): LAST, after the hunt, which clears bamboo, and after every job that numbers
+  // THE GROVE west of the stables' yard, only drawn (yardGrove.ts): after the hunt, which clears bamboo, and after every job that numbers
   // decor: no id of theirs moves
   addPostStretch(P.out, yardGroveAfterStretch);
+  // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
+  // next free ones (saves name them): any job that does so must run before this one
+  addPostStretch(P.out, bossExitsAfterStretch);
   return P.out;
 }
 

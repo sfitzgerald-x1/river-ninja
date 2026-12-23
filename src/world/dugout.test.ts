@@ -14,9 +14,10 @@ import { box3, type Box3, type Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
+import { findProblems } from '../game/finds';
 import { denseDepth } from '../mechanics/shared/growth';
 import { buildJourney } from './ascent/journey';
-import { DUGOUT_OF, DUGOUT_PIECES, type WithFinds } from './dugout';
+import { DUGOUT_OF, DUGOUT_PIECES } from './dugout';
 import { DUGOUT } from './dugoutOn';
 import { realStandable } from './forestGround';
 import { highTops } from './journey/forestTops.test';
@@ -582,10 +583,11 @@ for (const seed of SEEDS)
         ...on.solids.filter((s) => !rec.added.solids.includes(s.id) && (touches(s.box, GAP) || touches(s.box, BAY)) && stands(s.box)).map((s) => `${s.tag ?? s.material} #${s.id}`),
         ...on.decor.filter((d) => !rec.added.decor.includes(d.id) && open(d.pos.x, d.pos.z)).map((d) => `${d.kind} ${d.id} at ${show(d.pos)}`),
       ];
-      const finds = (on as unknown as WithFinds).finds?.filter((f) => f.id === 704) ?? [];
+      const finds = on.finds?.filter((f) => f.id === 704) ?? [];
+      expect(findProblems(on), 'the game’s own check of the finds').toEqual([]);
       const stone = solidOf(on, rec.stone).box;
       expect(finds).toEqual([{ id: 704, kind: 'shuriken', pos: { x: -69.7, y: stone.max.y, z: 648 } }]);
-      expect(rec.candles.map((id) => on.decor.find((d) => d.id === id)?.tag)).toEqual(['mourners-candle', 'mourners-candle']);
+      expect(rec.candles.map((id) => on.decor.find((d) => d.id === id)?.tag)).toEqual(['dugout-candle', 'dugout-candle']); // (never 'mourners-candle': those are the offerings in the Mourners' battle)
       say(seed, '3', `the knight #${e.id}, group ${e.groupId}; left standing: ${left.join(', ') || 'nothing'}`);
       expect(left).toEqual([]);
     }, T);
@@ -619,7 +621,7 @@ for (const seed of SEEDS)
       p.respawn({ x: D5.x, y: sim.physics.terrainHeight(D5.x, D5.z), z: D5.z }, sim.context(emptyInput(), FIXED_DT));
       const inside: [number, number][] = [[-53, 648], [MIDDLE.x, MIDDLE.z]];
       const wrong = [walkAll(sim, p, [...[...WAY].reverse(), ...inside]), walkAll(sim, p, [...[...inside].reverse(), ...WAY])].filter(Boolean);
-      const find = (on as unknown as WithFinds).finds!.find((f) => f.id === 704)!.pos;
+      const find = on.finds!.find((f) => f.id === 704)!.pos;
       p.respawn({ x: -66, y: sim.physics.terrainHeight(-66, 648), z: 648 }, sim.context(emptyInput(), FIXED_DT));
       const far = () => Math.hypot(p.pos.x - find.x, p.pos.y - find.y, p.pos.z - find.z);
       let near = far();

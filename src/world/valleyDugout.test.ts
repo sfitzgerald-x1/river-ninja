@@ -17,6 +17,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
+import { DUGOUT_OF } from './dugout';
 import { DUGOUT } from './dugoutOn';
 import { realStandable } from './forestGround';
 import { huntBoundsOf, huntReach } from './journey/forestHunt';
@@ -349,17 +350,22 @@ describe('the dugout beside the maze', () => {
       same('solid', off.solids, on.solids, boxed);
       same('decor', off.decor, on.decor, (d) => edited(d.pos.x, d.pos.z, d.pos.x, d.pos.z));
       same('zone', off.zones, on.zones, boxed);
-      same('enemy', off.spawns.enemies, on.spawns.enemies, () => false);
+      // (THE KNIGHT is the one enemy more, by the id in his step's record; his boulders, the stone and the candles stand on edited cells)
+      const { knight } = DUGOUT_OF.get(on)!;
+      const others = on.spawns.enemies.filter((e) => e.id !== knight.id);
+      same('enemy', off.spawns.enemies, others, () => false);
       const rec = VALLEY_DUGOUT_OF.get(on)!;
       console.log(`DUGOUT seed ${seed} b: ${counts.join(', ')}; ${rec.removed.length} trunks and rocks gone; standing there: ${rec.standing.join(', ') || 'none'}; ${bad.n} faults`);
-      // (THE HUNTERS' AREA is worked out from the finished ground, and what stands in the bay is another step's: printed, no fault)
+      // (THE HUNTERS' AREA is worked out from the finished ground: printed, no fault)
       const [was, is] = [off, on].map((l) => areaOf(huntBoundsOf(huntReach(l))));
       const canes = on.decor.filter((d) => d.kind === 'bamboo' && inBay(d.pos)).length;
-      const foes = on.spawns.enemies.filter((e) => inBay(e.pos)).length;
-      console.log(`DUGOUT seed ${seed} b: the hunters' area ${was.toFixed(0)} → ${is.toFixed(0)} m² (${is > was ? 'it grew' : is < was ? 'it shrank' : 'as before'}); inside the bay ${canes} canes and ${foes} enemies`);
+      const foes = on.spawns.enemies.filter((e) => inBay(e.pos)).map((e) => e.id);
+      console.log(`DUGOUT seed ${seed} b: the hunters' area ${was.toFixed(0)} → ${is.toFixed(0)} m² (${is > was ? 'it grew' : is < was ? 'it shrank' : 'as before'}); inside the bay ${canes} canes and ${foes.length} enemies`);
       expect(bad.texts).toEqual([]);
       expect(rec.standing).toEqual([]);
-      expect(JSON.stringify(on.spawns.enemies)).toBe(JSON.stringify(off.spawns.enemies)); // (in the same order too)
+      expect(JSON.stringify(others)).toBe(JSON.stringify(off.spawns.enemies)); // (in the same order too)
+      expect(foes, 'in the bay the knight, and nobody else').toEqual([knight.id]);
+      expect(canes, 'canes in the bay').toBe(0);
     }, T);
 
     it(`seed ${seed}: c. nowhere to stand on its sides, the spur low, the cliff's edge far over it`, () => {
