@@ -453,8 +453,9 @@ describe('the star rule', () => {
 });
 
 describe('without the field', () => {
-  // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws)
-  const MAIN: Record<string, string> = { 'bandit, water': '8c69ac55', 'bandit, far throws': 'c609a479', 'bandit, runaway': '12035fcb', 'lieutenant, water': '5d68bc25', 'lieutenant, far throws': 'ab207f5c', 'lieutenant, runaway': 'efa1668e' };
+  // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws;
+  //  numbers to a millimetre: the raw ones differ in the last digits between a Mac and GitHub's machines, for main's own files as well)
+  const MAIN: Record<string, string> = { 'bandit, water': 'd8fecb5a', 'bandit, far throws': 'bb0cf140', 'bandit, runaway': '440a2df3', 'lieutenant, water': '8d902c38', 'lieutenant, far throws': 'a13f29f9', 'lieutenant, runaway': '081e5727' };
   // (the lieutenant: but for his guard against stars and his run-in, both switched off here. The ordinary bandit has not taken the star rule)
   it.each(['bandit', 'lieutenant'] as const)('a %s without it is step for step as on main: in water, under throws from 27 m, after a player who runs away', (kind) => {
     if (kind === 'lieutenant') {
@@ -470,7 +471,8 @@ describe('without the field', () => {
         step(w, player(i * DT, b));
         each(i, w, b);
         const v = b.view();
-        const s = JSON.stringify([b.pos, b.vel, b.yaw, b.hp(), b.awareness(), v.anim, v.guard ?? null, b.debug().lastKnown]);
+        // (to a millimetre: the last digits differ from machine to machine)
+        const s = JSON.stringify([b.pos, b.vel, b.yaw, b.hp(), b.awareness(), v.anim, v.guard ?? null, b.debug().lastKnown], (_k, n) => (typeof n === 'number' ? Math.round(n * 1e3) / 1e3 : n));
         for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619) >>> 0;
       }
       got[`${kind}, ${name}`] = h.toString(16).padStart(8, '0');
