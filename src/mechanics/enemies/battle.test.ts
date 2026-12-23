@@ -4,7 +4,7 @@ import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { applySaveToLevel } from '../../game/runSave';
-import { battleProblems, setBattleAsleep, standsBy } from '../shared/battle';
+import { battleProblems, setBattleAsleep, setBattleWon, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { LAUNCH } from '../shared/tuning';
@@ -672,7 +672,7 @@ describe('one fight on one ground', () => {
     }
   });
   it('on a tree trunk at the edge with walls on the three other sides: no way off at all, and he is at his post within 3 s', () => {
-    // GUARDS shared/kinematics.ts offTrunkTop(): `|| opts?.shut` (a trunk is no flagged top; the Lead, d6f6f086)
+    // GUARDS shared/kinematics.ts offTrunkTop(): `|| EXIT_WAY.shut` (a trunk is no flagged top; the Lead, d6f6f086)
     const l = level(), wall = (b: ReturnType<typeof box3>) => solid(b);
     l.solids = [{ ...solid(box3(-0.3, 0, 0, 0.3, 2, 0.6), 'wood'), tag: 'trunk' }, wall(box3(-1, 0, -0.5, -0.4, 4, 1.6)), wall(box3(0.4, 0, -0.5, 1, 4, 1.6)), wall(box3(-1, 0, 1, 1, 4, 1.6))];
     const post = at(0, 0, 6), w = world([spawn(7801, post, PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0];
@@ -681,6 +681,41 @@ describe('one fight on one ground', () => {
     w.run(3);
     expect(n.pos.y).toBeLessThan(0.1);
     expect(Math.hypot(n.pos.x - post.x, n.pos.z - post.z), 'm from his post').toBeLessThan(1);
+  });
+  it('on an ordinary trunk or ward top walled in all round, in a level whose battle refuses him nothing: step for step as without a battle', () => {
+    // GUARDS shared/kinematics.ts offTrunkTop(): `EXIT_WAY.shut`, not `opts?.shut` (the Lead, 9ee0602c: every level with a battle hands a `shut` in, and he was put
+    // back at his post after 0.25 s, where without a battle he is not)
+    const near = [box3(-6, 0, 36, 6, 0, 40.3)], far = [box3(-60, 0, -60, -50, 0, -50)];
+    const levels: Record<string, { battles?: Level['battles']; set?: (w: World) => void }> = {
+      'no battle': {},
+      'a far one': { battles: [{ groupId: 78, gap: 0.4, ground: far }] },
+      'a won one, its edge across the top': { battles: [{ groupId: 78, gap: 0.4, ground: near }], set: (w) => setBattleWon(w.sim.physics, 78, true) },
+      'one asleep, its edge across the top': { battles: [{ groupId: 78, gap: 0.4, ground: near }], set: (w) => setBattleAsleep(w.sim.physics, 78, true) },
+      'an empty list': { battles: [] },
+    };
+    for (const tag of ['trunk', 'ward'] as const) for (const v of [0, 3]) {
+      const ways = Object.entries(levels).map(([name, { battles, set }]) => {
+        const l: Level = { ...flatLevel([]), ...(battles ? { battles } : {}) };
+        const top = { ...solid(box3(-0.3, 0, 40, 0.3, 2, 40.6), 'wood'), tag } as Level['solids'][0];
+        l.solids = [top, solid(box3(-1, 0, 39, -0.4, 5, 41.6)), solid(box3(0.4, 0, 39, 1, 5, 41.6)), solid(box3(-1, 0, 41, 1, 5, 41.6)), solid(box3(-1, 0, 39, 1, 5, 39.6))];
+        const w = world([spawn(7901, at(5, 0, 50), PI, { groupId: 79 })], at(0, 0, -40), l), n = w.ninjas[0], out: string[] = [];
+        set?.(w);
+        w.run(0.1);
+        Object.assign(n.pos, at(0, 2.01, 40.3));
+        Object.assign(n.vel, { x: v, y: 0, z: 0 });
+        let home = false;
+        for (let i = 0; i < 180; i++) {
+          w.step(emptyInput());
+          out.push(JSON.stringify([n.pos, n.vel]));
+          home ||= Math.hypot(n.pos.x - 5, n.pos.z - 50) < 1;
+        }
+        return { name, out, home };
+      });
+      for (const { name, out, home } of ways) {
+        expect(home, `${tag}, ${v} m/s, ${name}: put back at his post`).toBe(false);
+        expect(out.findIndex((q, i) => q !== ways[0].out[i]), `${tag}, ${v} m/s, ${name}: the first step that differs`).toBe(-1);
+      }
+    }
   });
   it('far from any battle, on an ordinary trunk with a free way off: he comes down step for step as in a level without one', () => {
     // GUARDS shared/kinematics.ts offTrunkTop(): that `shut` bites only at an edge or with every way blocked (the Lead, 850ff296: closedGround is
