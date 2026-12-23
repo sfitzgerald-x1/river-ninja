@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { makeTestLevel } from '../../core/testLevel';
 import { terrainFromFn } from '../../core/terrain';
 import { mapleLeaves } from './leaves';
+import { windAt } from '../vfx/wind';
 import { cultivar } from './nature';
 
 it('sheds from dense crowns across cell seams, not from isolated trees or the cliff above',()=>{
@@ -31,6 +32,30 @@ it('sheds from dense crowns across cell seams, not from isolated trees or the cl
   expect(mesh.visible).toBe(false);
   update(eye.set(7,0,0),2);
   expect(mesh.instanceMatrix.array).toBe(array);
+  mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
+});
+
+it('follows shared drift to each landing without moving the carpet or reuploading a stationary view',()=>{
+  const level=makeTestLevel(),eye=new T.Vector3(0,2,0);
+  level.terrain=terrainFromFn(-16,-16,1,33,33,()=>0);
+  level.decor=[{kind:'blossom',seed:91,id:1,scale:2,yaw:0,pos:{x:0,y:0,z:0}}];
+  const {mesh,update}=mapleLeaves(level);
+  update(eye,0);
+  const data=mesh.instanceMatrix.array.slice(), version=mesh.instanceMatrix.version;
+  const table:Float32Array=mesh.material.uniforms.before.value;
+  expect(table.length).toBeGreaterThanOrEqual(2*(1+Math.ceil(1/.044)));
+  for(const t of [0,20,40,60,80,100,120.25,0]) {
+    update(eye,t);
+    const now=windAt(t);
+    expect(mesh.material.uniforms.before.value).toBe(table);
+    for (const s of [0,1,7,13,23]) {
+      const end=windAt(t+s);
+      expect(table[2*s]).toBeCloseTo(now.driftX-end.driftX,5);
+      expect(table[2*s+1]).toBeCloseTo(now.driftZ-end.driftZ,5);
+    }
+  }
+  expect(mesh.instanceMatrix.version).toBe(version);
+  expect(mesh.instanceMatrix.array).toEqual(data);
   mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
 });
 
