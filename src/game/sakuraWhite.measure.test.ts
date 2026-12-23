@@ -1,0 +1,386 @@
+// THE WHITE NINJA AT THE HIDDEN SHURIKEN (sakuraHidden.ts): the fight in his clearing, the grab and the run, the flight back through the living camp, his border, and his footing.
+// The user decided that he chases the player all the way into the camp, whoever is alive there. Seed 1, the real player (4 hearts, 3 shurikens, no abilities), the real enemies at their posts.
+// One line a row and grade, `WHITE …`, and up to three example runs under it.
+//
+// THE PLAYERS. "decent" fights with `decentBot` (bench.ts), but not bare: that bot rolls only out of a wind-up within 3.2 m and never answers a strike out of a portal, which is nearly all the white
+// does (fighter.test.ts: "decentBot never answers one"). So both grades are the shared fighter (fighter.ts) round decentBot: its swings, its share of missed warnings, and the game's own camera, by
+// which the white chooses where he appears. Both WAIT FOR THE BLOW as the lieutenant's and the berserker's bench players do: 0.25 s after a warning is too early for a cut that lands after 0.8 s.
+//   decent    reacts 0.25 s after a warning at the earliest, rolls 0.15 s before the cut, misses one warning in five (decentBot's own share).
+//   ordinary  bench.ts calls no bot the average one, so this is the decent one reacting 0.12 s later and missing one in four. The later reaction hardly shows, because he waits for the blow anyway:
+//             never against the white (0.8 s of warning), seldom against a bandit (0.55 s). The misses tell the grades apart.
+//             Rolling 0.12 s later instead would be too late for nearly every cut.
+// Neither throws, for decentBot does not. ARROWS: `sakuraTowerThree` is not in this tree, so both grades roll 0.25 s after she lets go and miss one in five.
+// MEASURE=1 (RUNS=20) npx vitest run <this file>
+import * as T from 'three';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Action, Actor, InputState, Level } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { emptyInput, scriptedInput } from '../core/input';
+import { Rng, type Box3, type Vec3 } from '../core/math';
+import { bodyBox, PhysicsWorld } from '../core/physics';
+import { Sim } from '../core/sim';
+import { decentBot, hintFor, type BenchEvent } from '../mechanics/combat/bench';
+import { fighterBot, GameEye, senseFor, viewOf, type Notice } from '../mechanics/combat/fighter';
+import { isUnstandableTop, onCapAt } from '../mechanics/shared/kinematics';
+import { MOVE } from '../mechanics/shared/tuning';
+import { OffscreenTells } from '../render/vfx/offscreen';
+import { buildJourney } from '../world/ascent/journey';
+import { hiddenWay, SAKURA_HIDDEN as H, SAKURA_HIDDEN_ON } from '../world/journey/sakuraHidden';
+import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
+import { SAKURA_GROUND_ON } from '../world/sakuraGround';
+import { Finds } from './finds';
+import { components } from './registry';
+
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+const RUNS = Number(env.RUNS ?? 20), LONG = 3_000_000;
+type P2 = readonly [number, number];
+type XZ = { x: number; z: number };
+
+const WHITE = H.white.id, CAMP = S.camps.hollow.ids, ARCHER = CAMP[2];
+const GRADES = [{ name: 'decent', slow: 0, miss: 0.2 }, { name: 'ordinary', slow: 0.12, miss: 0.25 }] as const;
+type Grade = (typeof GRADES)[number];
+
+const ROW = {
+  /** s: the fight's limit; what he may take to reach the find; the whole of a flight */
+  fight: 90, grab: 25, flight: 75,
+  /** s he runs on past the last place while the white still hunts him: letting go takes 3 s outside, and that place is reached sooner */
+  tail: 8,
+  /** s before the cut at which he rolls (`beforeBlow`), and the spread of it; the reaction to a warning, and to an arrow, with the share of arrows missed */
+  lead: 0.15, spread: 0.04, react: 0.25, arrow: { react: 0.25, miss: 0.2 },
+  /** m: a wind-up answered from this near. The white's leap from the ground starts from up to 6 m (PHANTOM_AI.groundLeapMax), a bandit's swing from decentBot's 3.2 */
+  windup: { white: 6.5, other: 3.2 },
+  /** m from a place of the flight at which he has reached it */
+  by: 2.5,
+  /** his border: s outside before the white must have let go, s to spare for the order of a step, and m of grace */
+  border: { secs: 3, spare: 0.1, grace: 0.5 },
+  /** standing: degrees, m of water, m between his feet and the ground under his middle (a body on a slope rests on its uphill corner) */
+  stand: { slope: 45, wade: 0.8, gap: 0.5 },
+  body: { r: 0.35, h: 1.7 },
+  screen: { w: 1280, h: 720 },
+  bars: { decent: { wins: 16, hearts: 2 }, ordinary: { wins: 10, hearts: Infinity }, taken: 16 },
+} as const;
+const PLACES = { bend: [38.4, -69.2], fire: [48.6, -69], opening: [54, -77] } as const satisfies Record<string, P2>;
+type Place = keyof typeof PLACES;
+const NAMES = Object.keys(PLACES) as Place[], LAST: P2 = [40, -107];
+
+const med = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? NaN;
+const most = (v: number[]) => v.reduce((a, b) => Math.max(a, b), 0), sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
+const bar = (of20: number) => Math.ceil((of20 * RUNS) / 20);
+const off = (p: P2, q: XZ) => Math.hypot(p[0] - q.x, p[1] - q.z);
+const pt = (q: Vec3) => `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
+const nearest = (line: readonly P2[], [x, z]: P2, from = 0) => line.reduce((b, p, i) => (i >= from && off(p, { x, z }) < off(line[b], { x, z }) ? i : b), from);
+const counted = <Q>(r: readonly Q[], is: (q: Q) => boolean) => `${r.filter(is).length}/${r.length}`;
+const seeds = <Q>(run: (seed: number) => Q, from: number) => Array.from({ length: RUNS }, (_, n) => run(from + n));
+
+describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
+  let level: Level, physics: PhysicsWorld, area: readonly Box3[];
+  const way = hiddenWay(), trail = sakuraTrail();
+  // (out along the path, west round the fire and the cart, through the camp's opening, and on along the maze's trail; `last`: where it comes to LAST. The trail goes on behind that)
+  const opening = nearest(trail, [54, -79.5]), last = nearest(trail, LAST, opening);
+  const camp: P2[] = [[48.4, -71.6], [49, -74.4], [51.8, -74.6], [54, -77]];
+  const back: P2[] = [[H.clearing[0], H.clearing[1]], ...[...way].reverse(), ...camp], out: P2[] = [...back, ...trail.slice(opening)], outLast = back.length + last - opening;
+
+  // (not at collection: whoever leaves MEASURE off does not pay for a level)
+  beforeAll(() => {
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on];
+    try {
+      SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = SAKURA_HIDDEN_ON.on = true;
+      level = buildJourney(1);
+    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on] = was; }
+    physics = new PhysicsWorld(level);
+    area = level.spawns.enemies.find((e) => e.id === WHITE)!.ambush!.pursueArea!;
+  }, 300_000);
+
+  const inArea = (q: XZ, grace = 0) => area.some((b) => q.x >= b.min.x - grace && q.x <= b.max.x + grace && q.z >= b.min.z - grace && q.z <= b.max.z + grace);
+
+  // ---------------------------------------------------------------- one run: the player, the enemies a row names, and everything that is watched
+  /** One of the white's strikes, from its warning on. */
+  interface Tell { /** its warning opened outside the picture */ outside: boolean; /** s in which he saw the white, or a mark at the edge of the picture for him */ drawn: number }
+  interface GaveUp { his: Vec3; him: Vec3; secs: number }
+
+  const stage = (grade: Grade, seed: number, ids: readonly number[], at: P2, yaw: number) => {
+    const sim = new Sim(level), log: BenchEvent[] = [], dice = new Rng(seed * 4447 + 11);
+    const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: { x: at[0], y: sim.physics.groundHeight(at[0], at[1]).y + 0.01, z: at[1] }, playerYaw: yaw } });
+    // (as the game wires them: a find raises what he can carry)
+    const finds = new Finds(level.finds!, 3, 1);
+    components.setShurikenMax(3, false);
+    sim.events.on('maxShurikenUp', (e) => components.setShurikenMax(e.shurikenMax, e.gained));
+    components.spawnSome(sim, level, level.spawns.enemies.filter((e) => ids.includes(e.id)));
+    const men = ids.map((id) => sim.actors.find((a) => a.id === id)!), white = men[ids.indexOf(WHITE)];
+    if (men.some((m) => !m)) throw new Error(`not all of ${ids.join(', ')} are on the level`);
+
+    // the player: one fighter for the fight and the flight, so his dice are one stream. In flight he does nothing but roll, on the way he already runs
+    let fighting = false;
+    const eye = new GameEye(sim.physics, p, yaw);
+    const notice: Notice = (s) => ({ at: Math.max(s.shownAt + ROW.react + grade.slow, s.landsAt - ROW.lead + (s.u * 2 - 1) * ROW.spread), way: fighting ? 'in' : 'moving' });
+    const bot = fighterBot({
+      eye, seed, physics: sim.physics, view: viewOf(men), notice, miss: grade.miss, windupWithin: (v) => (v.id === WHITE ? ROW.windup.white : ROW.windup.other),
+      swords: (rng) => { const his = decentBot(hintFor())(rng); return (s) => (fighting ? his(s) : emptyInput()); },
+    });
+    const lag = seed % 4, queue: { input: InputState | null; roll: boolean }[] = [], arrows = new Map<number, number>();
+
+    const o = {
+      sim, p, men, white, lost: 0, taken: false, /** sim s of the white's cue */ woke: null as number | null, /** somebody of the camp stirred before that */ early: false,
+      strikes: [] as Tell[], /** cuts of his with no warning at all */ unannounced: 0, gaveUp: null as GaveUp | null, died: null as Vec3 | null, killer: null as number | null,
+      /** s with so many of them alert at once */ hunted: new Map<number, number>(), /** steps on which the white's warning and another's ran, and on which any two did */ both: 0, pairs: 0,
+      /** row 4: s he has been outside without a break, whether that ever came to 3 s, and what broke the rule */ outside: 0, wasOut: false, late: 0, strays: [] as string[],
+      /** row 5: steps with the white's body in a solid, and the first */ inside: 0, where: '',
+      step,
+    };
+
+    // the white's strikes, and whether the picture warned of them: the game's own marks, laid out for the game's own camera
+    let tell: Tell | null = null;
+    const tells = new OffscreenTells(), lens = new T.PerspectiveCamera(eye.cam.fov, ROW.screen.w / ROW.screen.h, 0.1, 500), chest = new T.Vector3();
+    tells.readButtons = () => 0;
+    tells.attach(sim.events);
+    const stray = (what: string, q: Vec3) => { if (!inArea(q, ROW.border.grace)) o.strays.push(`${what} at ${pt(q)}, t ${sim.time.toFixed(1)}`); };
+    sim.events.onAny((type, e) => log.push({ type, p: e as unknown as Record<string, unknown>, time: sim.time }));
+    sim.events.on('ambush', (e) => { if (e.groupId === H.white.group) o.woke ??= sim.time; });
+    sim.events.on('teleport', (e) => { if (e.actorId === WHITE && e.phase === 'appear') stray('appears', e.to); });
+    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === WHITE) tell = { outside: !framed(e.pos), drawn: 0 }; });
+    sim.events.on('teleportCancelled', (e) => { if (e.actorId === WHITE) tell = null; });
+    // (he publishes every cut as a `swipe`, whether it lands on somebody or not)
+    sim.events.on('swipe', (e) => {
+      if (e.ownerId !== WHITE) return;
+      stray('lands and strikes', white.pos);
+      if (tell) o.strikes.push(tell); else o.unannounced++;
+      tell = null;
+    });
+    // (the blow is published after the death it brings)
+    sim.events.on('hit', (e) => { if (e.targetId === p.id && e.killed) o.killer = e.attackerId; });
+    sim.events.on('playerDamaged', (e) => { o.lost += e.amount; });
+    sim.events.on('playerDied', () => { o.died = { ...p.pos }; });
+
+    /** is his chest in the picture? (the marks' own question, offscreen.ts) */
+    function framed(q: Vec3): boolean {
+      const c = eye.cam.position, f = eye.cam.forward();
+      lens.position.set(c.x, c.y, c.z);
+      lens.lookAt(c.x + f.x, c.y + f.y, c.z + f.z);
+      lens.updateMatrixWorld();
+      chest.set(q.x, q.y + 1.2, q.z).project(lens);
+      return chest.z < 1 && Math.abs(chest.x) <= 1 && Math.abs(chest.y) <= 1;
+    }
+
+    /** One step: he fights, runs to `goal`, or stands (null). In flight he answers strikes with a roll, and arrows always. */
+    function step(goal: 'fight' | P2 | null, gait: 'run' | 'sprint' | 'sneak' = 'run'): void {
+      fighting = goal === 'fight';
+      const events = log.splice(0), s = senseFor(sim, p, men, events);
+      const walk = (pressed: Action[] = []): InputState | null => {
+        if (!goal || goal === 'fight') return null;
+        return scriptedInput(gait === 'run' ? ['forward'] : ['forward', gait], pressed, [], Math.atan2(goal[0] - p.pos.x, goal[1] - p.pos.z));
+      };
+      let input = bot.decide(s), roll = !!input?.pressed.dodge;
+      for (const a of s.projectiles) if (a.kind === 'arrow' && !arrows.has(a.id)) arrows.set(a.id, dice.next() < ROW.arrow.miss ? Infinity : sim.time + ROW.arrow.react);
+      for (const [id, due] of arrows) {
+        if (due > sim.time) continue;
+        arrows.set(id, Infinity);
+        if (roll || !s.projectiles.some((a) => a.id === id)) continue;
+        input = walk(['dodge']) ?? scriptedInput([dice.next() < 0.5 ? 'left' : 'right'], ['dodge'], [], eye.cam.yaw);
+        roll = true;
+      }
+      // (what he decides comes 0 to 3 steps late, by the seed, as in the other benches; where he runs does not)
+      // (in flight the bot's idle input is dropped: it looks north, and would turn the camera by which the white picks his place)
+      queue.push({ input: fighting || roll ? input : null, roll });
+      const due = queue.length > lag ? queue.shift()! : { input: null, roll: false }, before = { ...white.pos }, was = white.awareness();
+      sim.step(eye.see(fighting || due.roll ? due.input : walk()), FIXED_DT);
+      if (finds.step(p, sim.physics, sim.events)) o.taken = true;
+      watch(before, was);
+    }
+
+    function watch(before: Vec3, was: ReturnType<Actor['awareness']>): void {
+      const views = men.map((m) => m.view()), living = men.filter((m) => m.hp() > 0);
+      tells.update(FIXED_DT, [p.view(), ...views]);
+      const inPicture = framed(white.pos);
+      tells.layout(ROW.screen.w, ROW.screen.h, lens, p.view(), FIXED_DT);
+      // (in the picture but behind a trunk is not seen, and there is no mark for him either. A mark is never left out, so with him outside the picture and one shown it is his, or shared with him)
+      const eyes = eye.cam.position, seen = inPicture && sim.physics.lineOfSight(eyes, { x: white.pos.x, y: white.pos.y + 1.2, z: white.pos.z });
+      if (tell && (seen || (!inPicture && tells.shown > 0))) tell.drawn += FIXED_DT;
+
+      if (o.woke === null && men.some((m) => m !== white && m.awareness() !== 'unaware')) o.early = true;
+      if (!p.alive()) return;
+      const n = living.filter((m) => m.awareness() === 'alert').length, warn = living.filter((m) => m.view().telegraph);
+      o.hunted.set(n, (o.hunted.get(n) ?? 0) + FIXED_DT);
+      if (warn.length > 1) o.pairs++;
+      if (warn.length > 1 && warn.includes(white)) o.both++;
+      const hunts = white.hp() > 0 && white.awareness() !== 'unaware';
+      if (was !== 'unaware' && white.hp() > 0 && !hunts) o.gaveUp ??= { his: before, him: { ...p.pos }, secs: sim.time - (o.woke ?? sim.time) };
+      o.outside = inArea(p.pos) ? 0 : o.outside + FIXED_DT;
+      if (o.outside >= ROW.border.secs) o.wasOut = true;
+      if (hunts && o.outside >= ROW.border.secs + ROW.border.spare) o.late++;
+      if (white.alive()) {
+        // (a hair inside his own body: standing on a thing or touching a trunk is not being in it)
+        const b = white.bounds(), e = 0.03, hit = sim.physics.querySolids({ min: { x: b.min.x + e, y: b.min.y + 0.05, z: b.min.z + e }, max: { x: b.max.x - e, y: b.max.y - e, z: b.max.z - e } });
+        if (hit.length && !o.inside++) o.where = `in ${hit[0].tag ?? hit[0].material} ${hit[0].id} at ${pt(white.pos)}, t ${sim.time.toFixed(1)}`;
+      }
+    }
+    return o;
+  };
+  type Stage = ReturnType<typeof stage>;
+
+  /** Goes along a line: the place he makes for now. A roll or a blow may throw him past a point, so one nearer to the next has passed it. */
+  const follow = (line: readonly P2[], p: Actor) => {
+    const f = { k: 0, next: (): P2 => { while (f.k < line.length - 1 && (off(line[f.k], p.pos) < 1.2 || off(line[f.k + 1], p.pos) < off(line[f.k], p.pos))) f.k++; return line[f.k]; } };
+    return f;
+  };
+  /** Why the white does not stand where he is, or null. */
+  const footing = ({ white: w, sim }: Stage): string | null => {
+    const { x, y, z } = w.pos, g = sim.physics.groundHeight(x, z, y + ROW.stand.gap), water = sim.physics.waterAt(x, z), at = pt(w.pos), who = w.hp() > 0 ? 'alive' : 'dead';
+    if (Math.abs(y - g.y) > ROW.stand.gap) return `${who}, ${(y - g.y).toFixed(1)} m over the ground at ${at}`;
+    if (isUnstandableTop(g.solid) || onCapAt(sim.physics, x, y, z, ROW.body.r, ROW.body.h)) return `${who}, on a top nobody stands on at ${at}`;
+    if (!g.solid && sim.physics.terrain.slopeDeg(x, z) >= ROW.stand.slope) return `${who}, on a slope of ${sim.physics.terrain.slopeDeg(x, z).toFixed(0)} degrees at ${at}`;
+    return water && water.surfaceY - y > ROW.stand.wade ? `${who}, in the water at ${at}` : null;
+  };
+
+  // ---------------------------------------------------------------- the fight in the clearing (rows 1 and 5)
+  const fights = new Map<string, ReturnType<typeof fightOnce>>(), flights = new Map<string, ReturnType<typeof fleeOnce>>();
+  const fightOnce = (grade: Grade, seed: number) => {
+    const rng = new Rng(seed * 7919 + 17), at: P2 = [way[0][0] + rng.range(-0.6, 0.6), way[0][1] + rng.range(-0.6, 0.6)], wait = rng.range(0, 1.5);
+    const s = stage(grade, seed, [WHITE], at, Math.atan2(way[2][0] - at[0], way[2][1] - at[1])), { sim, p, white } = s, middle: P2 = [H.clearing[0], H.clearing[1]], line = follow([...way, middle], p);
+    while (sim.time < wait) s.step(null);
+    for (const end = sim.time + ROW.grab; sim.time < end && p.alive() && off(middle, p.pos) > 2;) s.step(line.next());
+    const began = s.woke ?? sim.time;
+    while (sim.time - began < ROW.fight && p.alive() && white.hp() > 0) s.step('fight');
+    const r = { seed, won: p.alive() && white.hp() <= 0, died: !p.alive(), woke: s.woke !== null, lost: s.lost, secs: sim.time - began, strikes: [...s.strikes], unannounced: s.unannounced };
+    // (row 5 asks where he ends: he is given time to come down, and out of a portal)
+    const over = sim.time;
+    while (sim.time - over < 5 && (sim.time - over < 1.5 || !(white.hp() <= 0 || white.alive()) || !white.view().grounded)) s.step(null);
+    return { ...r, inside: s.inside, where: s.where, footing: footing(s) };
+  };
+  const fight = (grade: Grade, seed: number) => {
+    const key = `${grade.name} ${seed}`, r = fights.get(key) ?? fightOnce(grade, seed);
+    fights.set(key, r);
+    return r;
+  };
+
+  // ---------------------------------------------------------------- the grab and the flight (rows 2 to 5)
+  /** `whole`: all four are alive, and he starts between the two cherries and sneaks to the bend. Else only the white is, and he runs in from the fire. He sprints out. */
+  const fleeOnce = (grade: Grade, whole: boolean, seed: number) => {
+    const rng = new Rng(seed * 7919 + 17), from = whole ? nearest(way, [46, -68.55]) : 0, bend = nearest(way, PLACES.bend), wait = rng.range(0, whole ? 1 : 1.5);
+    const at: P2 = [way[from][0] + rng.range(-0.5, 0.5), way[from][1] + rng.range(-0.5, 0.5)], side = rng.next() < 0.5 ? -1.8 : 1.8;
+    const s = stage(grade, seed, whole ? [WHITE, ...CAMP] : [WHITE], at, Math.atan2(way[from + 2][0] - at[0], way[from + 2][1] - at[1])), { sim, p, white } = s;
+    // (round the white, who stands straight before the find)
+    const inward = follow([...way.slice(from), [H.white.at[0] + side, H.white.at[1]], [H.find.at[0], H.find.at[1]]], p);
+    while (sim.time < wait) s.step(null);
+    for (const end = sim.time + ROW.grab; sim.time < end && p.alive() && !s.taken;) { const to = inward.next(); s.step(to, whole && s.woke === null && inward.k < bend - from ? 'sneak' : 'run'); }
+    const fled = sim.time, line = follow(out, p), reached: Partial<Record<Place, number>> = {};
+    let there: number | null = null;
+    while (sim.time - fled < ROW.flight && p.alive()) {
+      const to = line.next();
+      if (line.k >= outLast) there ??= sim.time;
+      if (there !== null && (white.hp() <= 0 || white.awareness() === 'unaware' || sim.time - there >= ROW.tail)) break;
+      s.step(to, 'sprint');
+      if (p.alive()) for (const name of NAMES) if (reached[name] === undefined && off(PLACES[name], p.pos) < ROW.by) reached[name] = s.lost;
+    }
+    const top = most([...s.hunted.keys()]);
+    return {
+      seed, taken: s.taken, woke: s.woke !== null, early: s.early,
+      died: s.died && { at: s.died, by: s.killer }, lost: s.lost, reached,
+      there: there !== null, secs: sim.time - fled, gaveUp: s.gaveUp, at: { ...p.pos },
+      top, topSecs: s.hunted.get(top) ?? 0, both: s.both, pairs: s.pairs, wasOut: s.wasOut, late: s.late, strays: s.strays, inside: s.inside, where: s.where,
+    };
+  };
+  const flee = (grade: Grade, whole: boolean, seed: number) => {
+    const key = `${grade.name} ${whole} ${seed}`, r = flights.get(key) ?? fleeOnce(grade, whole, seed);
+    flights.set(key, r);
+    return r;
+  };
+  type Flight = ReturnType<typeof fleeOnce>;
+  const ended = (q: Flight) => (q.died ? `died at ${pt(q.died.at)} by ${q.died.by ?? 'no enemy'}` : `alive at ${pt(q.at)}`);
+  const quit = (g: GaveUp | null) => (g ? `gave up at ${pt(g.his)}, he at ${pt(g.him)}, ${g.secs.toFixed(1)} s after his cue` : 'never gave up');
+
+  // ---------------------------------------------------------------- the rows
+  it('0: the lines the player runs are free', () => {
+    const bad: string[] = [], step = MOVE.stepHeight, r = ROW.body.r;
+    const line: P2[] = [...back, ...trail.slice(opening, last + 1)];
+    for (let i = 1; i < line.length; i++) for (let k = 0, n = Math.ceil(Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]) / 0.25) || 1; k <= n; k++) {
+      const x = line[i - 1][0] + ((line[i][0] - line[i - 1][0]) * k) / n, z = line[i - 1][1] + ((line[i][1] - line[i - 1][1]) * k) / n;
+      const y = Math.max(...[-r, 0, r].flatMap((a) => [-r, 0, r].map((b) => physics.terrainHeight(x + a, z + b))));
+      // (what he steps up onto is not in his way)
+      const hit = physics.querySolids(bodyBox({ pos: { x, y: y + step, z }, radius: r, height: ROW.body.h - step }))[0];
+      if (hit) bad.push(`${hit.tag ?? hit.material} ${hit.id} at (${x.toFixed(1)}, ${z.toFixed(1)})`);
+    }
+    expect([...new Set(bad)]).toEqual([]);
+  }, 300_000);
+
+  for (const grade of GRADES) it(`1: the camp first, then the path: the fight in the clearing, ${grade.name}`, () => {
+    const r = seeds((n) => fight(grade, n), 101), all = r.flatMap((q) => q.strikes), limit = ROW.bars[grade.name], bad: string[] = [];
+    const wins = r.filter((q) => q.won).length, hearts = med(r.map((q) => q.lost)), secs = r.map((q) => q.secs);
+    // (he always appears where the camera does not look, by his class: so "out of view" by itself is no fault, and what the bar asks is whether anything was drawn)
+    const blind = all.filter((k) => k.drawn === 0).length + sum(r.map((q) => q.unannounced)), shortest = all.reduce((a, k) => Math.min(a, k.drawn), Infinity);
+    console.log([
+      `WHITE 1 the fight, ${grade.name}`, `won ${wins}/${RUNS}, died ${counted(r, (q) => q.died)}, not over in ${ROW.fight} s ${counted(r, (q) => !q.won && !q.died)}`,
+      `hearts lost: median ${hearts}, worst ${most(r.map((q) => q.lost))}`, `seconds: median ${med(secs).toFixed(1)}, longest ${most(secs).toFixed(1)}`,
+      `his strikes ${all.length}, warned from outside the picture ${all.filter((k) => k.outside).length}, with nothing drawn ${blind}`,
+      `his first strike with nothing drawn in ${counted(r, (q) => q.strikes[0]?.drawn === 0)}`, `the shortest time a warning was drawn ${shortest.toFixed(2)} s`,
+    ].join(' | '));
+    for (const q of r.filter((k) => !k.won).slice(0, 3)) {
+      console.log(`  run ${q.seed}: ${q.died ? 'died' : 'not over'} after ${q.secs.toFixed(1)} s, ${q.lost} hearts lost, ${q.strikes.length} strikes`);
+    }
+    if (!all.length) bad.push('he never struck, so this shows nothing');
+    if (r.some((q) => !q.woke)) bad.push(`he never woke in ${counted(r, (q) => !q.woke)}`);
+    if (wins < bar(limit.wins)) bad.push(`won ${wins} of ${RUNS}, the bar is ${bar(limit.wins)}`);
+    if (hearts > limit.hearts) bad.push(`${hearts} hearts lost at the median, the bar is ${limit.hearts}`);
+    if (blind) bad.push(`${blind} strikes with nothing drawn`);
+    expect(bad).toEqual([]);
+  }, LONG);
+
+  for (const grade of GRADES) it(`2: grab and run, ${grade.name}`, () => {
+    const r = seeds((n) => flee(grade, false, n), 201), taken = r.filter((q) => q.taken).length, gone = r.flatMap((q) => (q.gaveUp ? [q.gaveUp] : [])), lost = r.map((q) => q.lost);
+    // (the hearts are those lost up to the place, by the runs that came there alive)
+    const places = NAMES.map((name) => {
+      const h = r.flatMap((q) => q.reached[name] ?? []);
+      return `alive at the ${name} ${h.length}/${RUNS}, lost by then: median ${med(h)}, worst ${most(h)}`;
+    });
+    console.log([
+      `WHITE 2 grab and run, ${grade.name}`, `taken ${taken}/${RUNS}`, ...places, `came to (${LAST.join(', ')}) ${counted(r, (q) => q.there)}, died ${counted(r, (q) => !!q.died)}`,
+      `hearts lost in all: median ${med(lost)}, worst ${most(lost)}`, `he gave up in ${gone.length}/${RUNS}, ${med(gone.map((g) => g.secs)).toFixed(1)} s after his cue at the median`,
+    ].join(' | '));
+    for (const q of r.slice(0, 3)) console.log(`  run ${q.seed}: ${q.taken ? 'taken' : 'not taken'}, ${q.lost} hearts lost, ${ended(q)}; the white ${q.woke ? quit(q.gaveUp) : 'never woke'}`);
+    expect(r.some((q) => q.woke), 'he never woke, so this shows nothing').toBe(true);
+    expect(taken, 'runs in which the find was taken').toBeGreaterThanOrEqual(bar(ROW.bars.taken));
+  }, LONG);
+
+  for (const grade of GRADES) it(`3: the flight back through the living camp, ${grade.name} (a report, no bar)`, () => {
+    const r = seeds((n) => flee(grade, true, n), 301), dead = r.filter((q) => q.died), lost = r.map((q) => q.lost), lead = most(r.map((q) => q.top));
+    const tops = [0, 1, 2, 3, 4].map((n) => `${n} in ${r.filter((q) => q.top === n).length}`).join(', '), long = med(r.filter((q) => q.top === lead).map((q) => q.topSecs));
+    console.log([
+      `WHITE 3 through the living camp, ${grade.name}`, `died ${dead.length}/${RUNS}, taken ${counted(r, (q) => q.taken)}, came to (${LAST.join(', ')}) ${counted(r, (q) => q.there)}`,
+      `hearts lost: median ${med(lost)}, worst ${most(lost)}`, `most hunting him at once: ${tops}; ${lead} at once for ${long.toFixed(1)} s at the median`,
+      `steps with the white's warning and another's (a bandit's, or the draw of ${ARCHER}): ${sum(r.map((q) => q.both))}, in ${counted(r, (q) => q.both > 0)}`,
+      `steps with any two warnings ${sum(r.map((q) => q.pairs))}`,
+      `the camp stirred before the white woke in ${counted(r, (q) => q.early)}`, `died at ${dead.map((q) => `${pt(q.died!.at)} by ${q.died!.by ?? 'no enemy'}`).join(', ') || 'no place'}`,
+    ].join(' | '));
+    for (const q of [...dead, ...r.filter((k) => !k.died)].slice(0, 3)) {
+      console.log(`  run ${q.seed}: ${q.lost} hearts lost, ${ended(q)}, ${q.top} at once for ${q.topSecs.toFixed(1)} s; the white ${q.woke ? quit(q.gaveUp) : 'never woke'}`);
+    }
+    expect(r.some((q) => q.woke), 'he never woke, so this shows nothing').toBe(true);
+  }, LONG);
+
+  // THIS ROW FAILS IN THIS TREE. The code that reads `ambush.pursueArea` is not here: phantom.ts still ends a pursuit by the 25 m corridor round the path, so nothing holds him to the boxes.
+  // It is a test of its own, so that the other rows run and pass without it (npx vitest run <this file> -t '1:').
+  for (const grade of GRADES) it(`4: his border, ${grade.name}`, () => {
+    const r = [...seeds((n) => flee(grade, false, n), 201), ...seeds((n) => flee(grade, true, n), 301)];
+    const late = r.filter((q) => q.late), strays = r.filter((q) => q.strays.length);
+    console.log([
+      `WHITE 4 his border, ${grade.name}`, `the player was outside for ${ROW.border.secs} s in ${counted(r, (q) => q.wasOut)}`,
+      `the white still hunted him then in ${late.length}/${r.length}, at most ${(most(r.map((q) => q.late)) * FIXED_DT).toFixed(1)} s too long`,
+      `appeared, landed or struck outside in ${strays.length}/${r.length}, ${sum(r.map((q) => q.strays.length))} times`,
+    ].join(' | '));
+    for (const q of [...new Set([...strays, ...late])].slice(0, 3)) {
+      console.log(`  run ${q.seed}: ${(q.late * FIXED_DT).toFixed(1)} s too long; ${q.strays[0] ?? 'nothing outside'}; ${quit(q.gaveUp)}`);
+    }
+    expect(r.some((q) => q.wasOut), `he was never outside for ${ROW.border.secs} s, so this shows nothing`).toBe(true);
+    expect({ late: late.length, strays: strays.length }).toEqual({ late: 0, strays: 0 });
+  }, LONG);
+
+  for (const grade of GRADES) it(`5: never in the scenery, and on his feet after the fight, ${grade.name}`, () => {
+    const f = seeds((n) => fight(grade, n), 101), r = [...f, ...seeds((n) => flee(grade, false, n), 201), ...seeds((n) => flee(grade, true, n), 301)];
+    const stuck = r.filter((q) => q.inside), fallen = f.filter((q) => q.footing);
+    console.log([
+      `WHITE 5 his footing, ${grade.name}`, `steps with his body in a solid ${sum(r.map((q) => q.inside))}, in ${stuck.length}/${r.length} runs`,
+      `after the fight on ground he can stand on ${counted(f, (q) => !q.footing)}`,
+    ].join(' | '));
+    for (const text of [...stuck.map((q) => `run ${q.seed}: ${q.where}`), ...fallen.map((q) => `run ${q.seed}: ${q.footing}`)].slice(0, 3)) console.log(`  ${text}`);
+    expect({ stuck: stuck.length, fallen: fallen.length }).toEqual({ stuck: 0, fallen: 0 });
+  }, LONG);
+});
