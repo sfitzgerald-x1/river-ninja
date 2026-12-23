@@ -1066,6 +1066,25 @@ export const SHOGUN_MASTER = {
   leash: 30,
 } as const;
 
+/**
+ * THE HUNTING FIRE DRAGON (shared/huntDragon.ts): one dragon of fire a boss casts. The user:
+ * "It would be cool if her and the shogun had a fire dragon that chased you a bit and forced you to flee to evade"
+ */
+export const HUNT_DRAGON = {
+  coil: 0.9, // s: the whole warning; it coils where it was born, moves nowhere, hurts nobody
+  hunt: 3.5, // s of flight: with `speed`, a runner is never caught (8.5 m/s from the warning's start, and 0.4 s late)
+  speed: 10.5, // m/s in the chase: faster than his run, but not by enough to make up the warning's head start within `hunt`
+  turnRadius: 7, // m: wide, so a corner or a pillar beats it in the chase
+  strikeRange: 5, // m: nearer than this it strikes like a snake: a player who stands and rolls is hit at least 7 in 10
+  strikeSpeed: 8, // m/s in the strike: slower than his run (8.5), so running still works
+  strikeTurnRadius: 0.7, // m: almost on the spot, so one well-timed roll (3.8 m) does not shake it off
+  length: 3, // m of body behind the head: what burns is drawn, no longer
+  halfWidth: 1.2, // m to each side of its line: what burns is drawn, no wider
+  hurtHeight: 3.0, // m above its ground: above a single jump (2.2 m), below a double jump (3.8 m), which clears it
+  damage: 1, // pips: one hit, and it bursts
+  minBirth: 10, // m: never born nearer to the player, so the warning is always worth its full head start (the CASTER keeps this)
+} as const;
+
 /** Reaction to the slide attack's leg cut (HitKind 'legSweep'). Every enemy module implements its own row. */
 export const KNOCKDOWN = {
   down: 0.7, // s on the ground (anim 'knockdown'): cannot act, attacks and tokens released; takes normal damage

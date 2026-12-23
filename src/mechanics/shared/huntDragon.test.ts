@@ -1,5 +1,5 @@
 // The hunting fire dragon (huntDragon.ts): its rules, one test each, and the bars it was designed to (20 seeded duels each
-// against the REAL player on a flat floor), then report rows `[dragon-row]` that only print (but one).
+// against the REAL player on a flat floor), then report rows `[dragon-row]` that only print (but e), then water, a deck, a plinth and a runner at its head.
 //   DRAGON_SWEEP=1 npx vitest run src/mechanics/shared/huntDragon.test.ts     # the bars over other strikes, one line each
 import { describe, expect, it } from 'vitest';
 import { BODY_SIZE, FIXED_DT, type Action, type InputState, type Level } from '../../core/contract';
@@ -10,7 +10,7 @@ import type { MechanicsHitInfo } from './damage';
 import { fireField } from './fire';
 import { clearRuns, HUNT_DRAGON, HuntDragon, twoWaysOut, type HuntDragonEnd, type HuntDragonNumbers, type HuntDragonSpec, type HuntDragonView } from './huntDragon';
 import type { StubPlayer } from './testing/stubs';
-import { MOVE } from './tuning';
+import { FIRE, MOVE } from './tuning';
 
 const ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const T = { timeout: 120_000 };
@@ -19,6 +19,15 @@ const SEARCH = { timeout: 600_000 };
 const OWNER = 501;
 /** Shared by every duel: nothing writes to a level without zones or rivers. */
 const FLAT = flatLevel();
+
+/** m: a round pond on the flat floor, WATER deep right up to its edge, POND from its middle. */
+const POND = 3;
+const WATER = 0.2;
+const pondLevel = (x: number, z: number, solids: Level['solids'] = []): Level => ({
+  ...flatLevel(solids),
+  // (a river of 2 cm with round ends; a river's widths are full widths)
+  rivers: [{ points: [{ x: x - 0.01, y: z }, { x: x + 0.01, y: z }], widths: [2 * POND, 2 * POND], surfaceY: [WATER, WATER], flow: 0 }],
+});
 
 const make = (pos: Vec3, yaw: number, extra: Partial<HuntDragonSpec> = {}): HuntDragon => new HuntDragon({ ownerId: OWNER, at: pos, yaw, mayHurt: () => true, ...extra });
 const stepsOf = (seconds: number): number => Math.round(seconds / FIXED_DT);
@@ -244,11 +253,13 @@ describe('rules', () => {
       hit: () => scene(at(0, 0, 10)),
       berserk: () => scene(at(0, 0, 10), { berserk: true }),
       wall: () => scene(at(0, 0, 10), { wall: true }),
+      water: () => scene(at(0, 0, 50), { water: true }),
       time: () => scene(at(0, 0, 50)),
       owner: () => scene(at(0, 0, 50), { endAt: 90 }),
     };
-    function scene(p: Vec3, o: { berserk?: boolean; wall?: boolean; endAt?: number } = {}): { w: Arena; d: HuntDragon } {
-      const w = arena([], p, { player: 'real', level: o.wall ? flatLevel([solid(box3(-4, 0, 5, 4, 4, 5.6))]) : FLAT });
+    function scene(p: Vec3, o: { berserk?: boolean; wall?: boolean; water?: boolean; endAt?: number } = {}): { w: Arena; d: HuntDragon } {
+      const level = o.wall ? flatLevel([solid(box3(-4, 0, 5, 4, 4, 5.6))]) : o.water ? pondLevel(0, 8) : FLAT;
+      const w = arena([], p, { player: 'real', level });
       if (o.berserk) w.player.grantAbility?.('berserk');
       w.run(0.5);
       const d = make(at(0, 0, 0), 0);
@@ -293,6 +304,33 @@ describe('rules', () => {
     expect(d.endedBy()).toBe('hit');
     expect(ask.last - ask.first).toBeCloseTo(0.5, 6);
     expect(ask.n).toBe(stepsOf(0.5) + 1); // (asked on every step)
+    expect(fireHits(w)).toBe(1);
+  });
+
+  it("mayHurt is only a question: asked on every step he rolls through too; that a hit landed is told once, by endedBy()", T, () => {
+    const w = arena([], at(0, 0, 10), { player: 'stub', level: FLAT });
+    w.run(0.2);
+    const p = w.player as StubPlayer;
+    const THROUGH = 10;
+    let asked = 0, through = 0, landed = 0;
+    // (5 m of body: he stays in its shape for all these steps)
+    const d = make(at(0, 0, 0), 0, { numbers: { length: 5 }, mayHurt: () => (asked++, true) });
+    for (let k = 0; k < 300; k++) {
+      const before = asked;
+      const was = d.endedBy();
+      w.step();
+      p.dodgeInvulnerable = asked < THROUGH; // a roll's protection (the stub clears it at each of its own steps)
+      d.update(w.ctx());
+      if (asked > before && d.alive()) {
+        through++;
+        expect(fireHits(w), `step ${k}: asked, rolled through`).toBe(0);
+      }
+      if (was === null && d.endedBy() === 'hit') landed++;
+    }
+    console.log(`[dragon] mayHurt is a question: asked ${asked} times, ${through} of them rolled through, landed ${landed}, hits ${fireHits(w)}`);
+    expect(through).toBe(THROUGH);
+    expect(asked).toBe(THROUGH + 1); // (and never again once it is gone)
+    expect(landed).toBe(1);
     expect(fireHits(w)).toBe(1);
   });
 
@@ -516,9 +554,9 @@ describe('room to run', () => {
     const ways = [twoWaysOut(open, o, threat), twoWaysOut(corridor, o, threat), twoWaysOut(open, o, threat, { inside: (p) => p.z < 3 && p.x < 3 })];
     // a step he can take does not end a run, a higher one does
     const step = (high: number): number => clearRuns(arena([], at(0, 0, 0), { player: 'stub', level: flatLevel([solid(box3(-20, 0, 3, 20, high, 40))]) }).ctx(), o, {})[0];
-    const stepped = [step(0.45), step(0.6)];
-    expect(stepped).toEqual([12, 2.5]);
-    console.log(`[dragon] room: open ${Math.min(...free)}–${Math.max(...free)} m, toward the wall ${walled[0]} m, ring ${ring[0]} m, over a step of 0.45 m ${stepped[0]} m, of 0.6 m ${stepped[1]} m, two ways out: open ${ways[0]}, corridor ${ways[1]}, corner ${ways[2]}`);
+    const stepped = [step(MOVE.stepHeight), step(MOVE.stepHeight + 0.02), step(0.6)];
+    expect(stepped).toEqual([12, 2.5, 2.5]);
+    console.log(`[dragon] room: open ${Math.min(...free)}–${Math.max(...free)} m, toward the wall ${walled[0]} m, ring ${ring[0]} m, over a step of ${MOVE.stepHeight} m ${stepped[0]} m, 2 cm higher ${stepped[1]} m, of 0.6 m ${stepped[2]} m, two ways out: open ${ways[0]}, corridor ${ways[1]}, corner ${ways[2]}`);
     expect(free).toEqual(Array<number>(24).fill(12));
     expect(walled[0]).toBe(4.5); // (his body's front at 4.85; the next sample would be in the wall)
     expect(walled[12]).toBe(12);
@@ -561,9 +599,11 @@ interface Duel {
   far: number;
   /** m/s: his fastest step. */
   top: number;
+  /** Where its head was last seen (the step that ends it shows nothing). */
+  last: Vec3;
 }
-/** Where a duel is fought: the level, and the bearing it is born on if it is not the seed's own. */
-type Site = (seed: number, bearing: number) => { level: Level; bearing?: number };
+/** Where a duel is fought: the level, the bearing it is born on if it is not the seed's own, and how high he stands (0). */
+type Site = (seed: number, bearing: number) => { level: Level; bearing?: number; stand?: number };
 /** Which side a duel leans to, so both are played. */
 const side = (seed: number): 1 | -1 => (seed % 2 ? 1 : -1);
 const yawTo = (from: Vec3, to: Vec3): number => yawOf(at(to.x - from.x, 0, to.z - from.z));
@@ -580,8 +620,8 @@ function duel(seed: number, numbers: Numbers, play: Play, site: Site = () => ({ 
   const drawn = rng.range(0, Math.PI * 2);
   const yawError = rng.range(-0.2, 0.2);
   const react = rng.int(0, 2);
-  const { level, bearing = drawn } = site(seed, drawn);
-  const w = arena([], at(0, 0, 0), { player: 'real', level });
+  const { level, bearing = drawn, stand = 0 } = site(seed, drawn);
+  const w = arena([], at(0, stand, 0), { player: 'real', level });
   w.player.grantAbility?.('phase');
   w.run(0.5);
   const me = { ...w.player.pos };
@@ -592,9 +632,11 @@ function duel(seed: number, numbers: Numbers, play: Play, site: Site = () => ({ 
   const act = play();
   const most = stepsOf(d.numbers.coil + d.numbers.hunt) + 5;
   let near = Infinity, far = 0, top = 0;
+  let last = born;
   for (let k = 0; k < most; k++) {
     const view = d.view();
     if (!view) break;
+    last = view.line[0];
     const was = { ...w.player.pos };
     if (view.phase === 'hunt') near = Math.min(near, toLine(view.line, was));
     tick(w, d, act({ w, k, react, view, head: distXZ(view.line[0], was), away, start: me, seed }));
@@ -610,6 +652,7 @@ function duel(seed: number, numbers: Numbers, play: Play, site: Site = () => ({ 
     near,
     far,
     top,
+    last,
   };
 }
 const duels = (numbers: Numbers, play: Play, site?: Site): Duel[] => Array.from({ length: SEEDS }, (_, i) => duel(i + 1, numbers, play, site));
@@ -882,6 +925,110 @@ describe('rows', () => {
   it('h: runs along a wall at his back', T, () => {
     const ds = duels({}, wallRunner, wallSite);
     report('h. runs along a wall at his back', ds, burstOn(ds));
+  });
+});
+
+describe('water, a deck, a plinth, his heels', () => {
+  it('standing in ankle-deep water 3 m from its edge: never hit, every dragon goes out at the edge', T, () => {
+    const ds = duels({}, () => idle, () => ({ level: pondLevel(0, 0) }));
+    const past = ds.map((d) => POND - distXZ(d.last, at(0, 0, 0)));
+    console.log(`[dragon] ankle-deep water: hit ${hitsOf(ds)}/${SEEDS} (${ends(ds)}), its head last seen ${Math.min(...past).toFixed(2)} to ${Math.max(...past).toFixed(2)} m past the edge`);
+    expect(hitsOf(ds)).toBe(0);
+    expect(ds.every((d) => d.end === 'water')).toBe(true);
+    expect(Math.max(...past)).toBeLessThanOrEqual(0.2);
+    expect(Math.min(...past)).toBeGreaterThan(-0.2); // (it did come up to the water)
+  });
+
+  it('a body in the water within reach of a head on the bank is not even asked about; born on water it ends on its first step of flight', T, () => {
+    const p = at(0, 0, -(POND - 0.6));
+    const w = arena([], p, { player: 'stub', level: pondLevel(0, 0) });
+    w.run(0.2);
+    let asked = 0;
+    const d = make(at(0, 0, -12), 0, { mayHurt: () => (asked++, true) });
+    let near = Infinity;
+    for (let k = 0; k < 300 && d.alive(); k++) {
+      near = Math.min(near, toLine(seen(d).line, p));
+      tick(w, d, emptyInput(), p);
+    }
+    expect(d.endedBy()).toBe('water');
+    expect(near).toBeLessThan(HUNT_DRAGON.halfWidth); // (its shape did cover him)
+    expect([asked, fireHits(w)]).toEqual([0, 0]);
+
+    const w2 = arena([], at(0, 0, 20), { player: 'stub', level: pondLevel(0, 0) });
+    w2.run(0.2);
+    const d2 = make(at(0, 0, 0), 0);
+    let steps = 0;
+    for (; steps < 300 && d2.alive(); steps++) tick(w2, d2, emptyInput(), at(0, 0, 20));
+    console.log(`[dragon] in the water ${near.toFixed(2)} m from it: asked ${asked} times, hits ${fireHits(w)}; born on water: ended by ${d2.endedBy()} on step ${steps - 1} (flight starts on ${stepsOf(HUNT_DRAGON.coil)})`);
+    expect(d2.endedBy()).toBe('water');
+    expect(steps - 1).toBe(stepsOf(HUNT_DRAGON.coil));
+  });
+
+  it('a deck over that water: it flies along it, and a man on the deck does not stand in the river', T, () => {
+    const TOP = 0.6;
+    const row: string[] = [];
+    for (const [name, z] of [['beyond the water', 8], ['over its middle', 0]] as const) {
+      const w = arena([], at(0, TOP, z), { player: 'real', level: pondLevel(0, 0, [solid(box3(-2, 0.4, -14, 2, TOP, 14))]) });
+      w.run(0.5);
+      const d = make(at(0, TOP, -10), 0);
+      let over = 0;
+      for (let k = 0; k < 300 && d.alive(); k++) {
+        const head = seen(d).line[0];
+        const water = w.sim.physics.waterAt(head.x, head.z);
+        if (water && water.depth > FIRE.waterDepth) over++;
+        expect(head.y).toBeCloseTo(TOP, 6);
+        tick(w, d);
+      }
+      row.push(`he stands ${name}: ${over} steps over the water, ended by ${d.endedBy()}`);
+      expect(over, name).toBeGreaterThan(5);
+      expect(d.endedBy(), name).toBe('hit');
+    }
+    console.log(`[dragon] deck: ${row.join(' · ')}`);
+  });
+
+  it('i: stands in the middle of a plinth of 3 × 3 m, 1 m high (report only)', T, () => {
+    const ds = duels({}, () => idle, () => ({ level: flatLevel([solid(box3(-1.5, 0, -1.5, 1.5, 1, 1.5))]), stand: 1 }));
+    report('i. stands on a plinth 1 m high', ds, `each: ${ds.map((d) => d.end).join(', ')}`);
+  });
+
+  it('at his heels: born 5 m behind a runner without a warning it never hits him, and never stalls', T, () => {
+    let hits = 0, min = Infinity, max = 0, slowest = Infinity;
+    const changes: number[] = [];
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const rng = new Rng(seed * 7919 + 13);
+      const yaw = rng.range(0, Math.PI * 2);
+      const yawError = rng.range(-0.2, 0.2);
+      const w = arena([], at(0, 0, 0), { player: 'real', level: FLAT });
+      w.run(0.5);
+      for (let k = 0; k < stepsOf(0.5); k++) w.step(go(w, yaw)); // up to his full run
+      const f = forwardFromYaw(yaw);
+      const me = { ...w.player.pos };
+      const d = make(at(me.x - f.x * 5, 0, me.z - f.z * 5), yaw + yawError, { numbers: { coil: 0 } });
+      let changed = 0;
+      for (let k = 0; k < stepsOf(HUNT_DRAGON.hunt) + 5; k++) {
+        if (k) {
+          const from = { ...w.player.pos };
+          w.step(go(w, yaw));
+          expect(distXZ(from, w.player.pos) / FIXED_DT, `seed ${seed}, step ${k}: his speed`).toBeCloseTo(MOVE.runSpeed, 2);
+        }
+        const was = seen(d);
+        d.update(w.ctx()); // (it flies on its very first update: he is 5 m from its head then)
+        const now = d.view();
+        if (!now) break;
+        slowest = Math.min(slowest, distXZ(was.line[0], now.line[0]) / FIXED_DT);
+        const gap = distXZ(now.line[0], w.player.pos);
+        min = Math.min(min, gap);
+        max = Math.max(max, gap);
+        if (k && was.striking !== now.striking) changed++;
+      }
+      hits += fireHits(w);
+      changes.push(changed);
+      expect(d.endedBy(), `seed ${seed}`).toBe('time');
+    }
+    console.log(`[dragon] at his heels: hits ${hits}/${SEEDS}, ${min.toFixed(2)}–${max.toFixed(2)} m from its head to him, its slowest step ${slowest.toFixed(2)} m/s, chase ↔ strike ${Math.min(...changes)}–${Math.max(...changes)} times a flight`);
+    expect(hits).toBe(0);
+    expect(slowest).toBeGreaterThanOrEqual(HUNT_DRAGON.strikeSpeed - 1e-6); // (it never hangs in the air)
+    expect(max).toBeLessThan(HUNT_DRAGON.strikeRange + 0.2); // (nor falls behind)
   });
 });
 
