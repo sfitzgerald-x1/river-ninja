@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type HitInfo } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
+import { GameEye, senseFor } from '../combat/fighter';
+import { COMBAT } from '../shared/tuning';
 import { isBandit } from './bandit';
 import { breaksGuard, isLieutenant, LIEUTENANT, type LieutenantActor } from './lieutenant';
 import { at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
@@ -238,6 +240,135 @@ describe('a player on a perch out of their reach', () => {
       expect(Math.abs(m.pos.x), `${id}`).toBeGreaterThan(3.5);
       expect(walled.sim.physics.lineOfSight(at(0, 4.2, 0), { x: m.pos.x, y: m.pos.y + 1, z: m.pos.z }), `${id}`).toBe(false);
     }
+  });
+  it('a player 1.2 to 1.5 m up on a bank too steep to climb (his swing ends at 1.0 m) meets the guard within 3 s of him standing below', () => {
+    for (const top of [1.2, 1.5]) {
+      // (terrain, 2 m of flat top, then about 63 degrees down to his ground)
+      const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+      const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, top, 1.2), bank, 0, { check: false, autoRespawn: false });
+      w.step();
+      L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+      let below = 0;
+      let bare = 0;
+      for (let i = 0; i < 20 * 60; i++) {
+        w.step();
+        const near = Math.hypot(L(w).pos.x - w.player.pos.x, L(w).pos.z - w.player.pos.z) < 3.5 && w.player.pos.y - L(w).pos.y > 1.0;
+        below = near && L(w).view().guard !== 'deflect' ? below + 1 : 0;
+        bare = Math.max(bare, below);
+      }
+      expect(L(w).stats.sieges, `${top} m`).toBeGreaterThan(0);
+      expect(bare / 60, `${top} m: s he stood below him with no guard up`).toBeLessThan(3);
+      expect(L(w).view().guard).toBe('deflect');
+    }
+  });
+  it('thrown at from such a bank as fast as they refill: before his guard at most the hand and the first to refill land, after it none', () => {
+    const kit = COMBAT as { shurikenMax: number };
+    const had = kit.shurikenMax;
+    kit.shurikenMax = 3; // (the hand he is met with)
+    try {
+      for (const top of [1.2, 1.5]) {
+        const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+        const w = setupReal([spawn(900, at(0, 0, 11), Math.PI, {}, 'lieutenant')], at(0, top, 1), bank, 0, { check: false, autoRespawn: false });
+        const eye = new GameEye(w.sim.physics, w.player, 0);
+        w.step();
+        L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+        const landed = { before: 0, after: 0 };
+        let next = w.sim.time;
+        for (let i = 0; i < 40 * 60; i++) {
+          const s = senseFor(w.sim, w.player, [L(w)], []);
+          const go = !!s.enemies[0] && s.ammo > 0 && s.t >= next;
+          if (go) next = s.t + COMBAT.throwCooldown + 0.02;
+          const guarded = L(w).view().guard === 'deflect';
+          const hp = L(w).hp();
+          w.step(eye.see(s.enemies[0] ? s.aim(s.chest(s.enemies[0]), [], go ? ['throw'] : []) : null));
+          if (L(w).hp() < hp) landed[guarded ? 'after' : 'before']++;
+        }
+        expect(L(w).stats.sieges, `${top} m`).toBe(1);
+        expect(landed.before, `${top} m`).toBeGreaterThan(0);
+        expect(landed.before, `${top} m`).toBeLessThanOrEqual(4);
+        expect(landed.after, `${top} m`).toBe(0);
+      }
+    } finally {
+      kit.shurikenMax = had;
+    }
+  });
+  it('a player who hops up such a bank, throws and drops at once: that hit marks the place, and he meets the guard the next time', () => {
+    const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+    const w = setupReal([spawn(900, at(0, 0, 4.2), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), bank, 0, { check: false, autoRespawn: false });
+    const stand = (p: Vec3, s: number, each: () => void = () => {}) => {
+      for (let i = 0; i < s * 60; i++) {
+        Object.assign(w.player.pos, p);
+        Object.assign(w.player.vel, at(0, 0, 0));
+        (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+        w.step();
+        each();
+      }
+    };
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    stand(at(0, 1.3, 1), 0.15);
+    expect(w.player.pos.y - L(w).pos.y, 'the player is above his reach…').toBeGreaterThan(1.05);
+    expect(distXZ(L(w).pos, w.player.pos), '…and he close below').toBeLessThan(3.5);
+    expect(w.player.view().grounded).toBe(true);
+    expect(L(w).stats.sieges, 'no stand-off yet: he has not waited, and nothing has hit him').toBe(0);
+    expect(L(w).receiveHit({ kind: 'shuriken', damage: 8, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx()).applied).toBe(true);
+    expect((L(w) as unknown as { stepSpot: unknown }).stepSpot, 'the hit marks the place').not.toBeNull();
+    stand(at(1.6, 0, 2.3), 0.4); // (gone by the next step: down the bank, before him)
+    expect(L(w).stats.sieges).toBe(0);
+    stand(at(0, 1.3, 1), 0.2);
+    expect(L(w).stats.sieges).toBe(1);
+    expect(L(w).view().guard).toBe('deflect');
+    // he holds his place at first, and falls back once the player stays
+    const from = L(w).pos.z;
+    stand(at(0, 1.3, 1), 0.8);
+    expect(Math.abs(L(w).pos.z - from)).toBeLessThan(0.3);
+    stand(at(0, 1.3, 1), 3);
+    expect(distXZ(L(w).pos, w.player.pos)).toBeGreaterThan(5);
+  });
+  it('a player on a kerb of 0.5 m, whom his swing reaches, is fought, not stood off', () => {
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 0.5, 0), flatLevel([solid(box3(-1.5, 0, -1.5, 1.5, 0.5, 1.5))]), 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < 12 * 60; i++) {
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+    }
+    expect(L(w).stats.sieges).toBe(0);
+    expect(w.events('enemyTelegraph').length).toBeGreaterThan(1);
+  });
+  it.each([
+    [0.4, 1.5],
+    [0.55, 2.5],
+  ])('a hill he can walk up is no step (%f m a metre, %f m high): he goes up and fights, hit on the way or not', (slope, top) => {
+    const hill = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - slope * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
+    const w = setupReal([spawn(900, at(0, 0, 10), Math.PI, {}, 'lieutenant')], at(0, top, 1.4), hill, 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let near = false;
+    for (let i = 0; i < 15 * 60; i++) {
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      // (every 2 s, and once at the moment he has come close and the player is still above his reach)
+      const close = !near && distXZ(L(w).pos, w.player.pos) < 3.4 && w.player.pos.y - L(w).pos.y > 1.02;
+      if (close) near = true;
+      if (close || i % 120 === 60) L(w).receiveHit({ kind: 'shuriken', damage: 1, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx());
+      w.step();
+    }
+    if (slope > 0.5) expect(near, 'he was hit close below, the player above his reach').toBe(true);
+    expect(w.events('enemyTelegraph').length, 'swings').toBeGreaterThan(1);
+    expect(w.events('hit', (p) => p.targetId === w.player.id).length, 'he reached him').toBeGreaterThan(0);
+    expect(L(w).stats.sieges).toBe(0);
+  });
+  it('a block of that height he still jumps onto', () => {
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 1.4, 0), flatLevel([solid(box3(-2.5, 0, -2.5, 2.5, 1.4, 2.5))]), 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let up = false;
+    for (let i = 0; i < 20 * 60 && !up; i++) {
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+      up = L(w).pos.y > 1.3 && L(w).view().grounded === true;
+    }
+    expect(up).toBe(true);
   });
   it('nothing begins until he has landed; then the fight goes on', () => {
     const w = perched();

@@ -335,7 +335,8 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
     it('3: can he be killed for free?', () => {
       // THE LEAD (2ed2db0f): a perch is a fault only if the player gains from it. Where the keeper strikes him it is ground like any other; where he
       // cannot, he may lose `FREE` before hits are turned (a stand-off), not more. (`could`: all he can throw in the time, every one a clean hit)
-      const FREE = 24;
+      // (32 for the lieutenant: three shurikens in hand and the first to refill, the Lead, 2026-12-23)
+      const FREE = k.name === 'the lieutenant' ? 32 : 24;
       const could = (ROW.shoot.ammo + Math.floor(ROW.shoot.secs / COMBAT.shurikenRegen)) * COMBAT.shurikenDamage * k.taken;
       const list = some(), sheds = new Set(entersOf(k).filter((e) => e.sheds).map((e) => e.pl)), bad: string[] = [];
       for (const c of k.crews) {
