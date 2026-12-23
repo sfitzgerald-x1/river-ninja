@@ -8,7 +8,7 @@ import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { denseDepth } from '../shared/growth';
 import { PHANTOM } from '../shared/tuning';
 import { arrivalRank, WHITE_ARRIVAL } from './appear';
-import { PHANTOM_AI } from './phantom';
+import { createPhantom, PHANTOM_AI } from './phantom';
 import { at, flatLevel, setup, spawn } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -289,6 +289,46 @@ describe('the white who guards a find', () => {
     expect(called.length).toBeGreaterThanOrEqual(15);
     expect(after.length).toBeGreaterThanOrEqual(10);
     expect(Math.min(...after)).toBeGreaterThanOrEqual(0.5);
+  }, 300_000);
+
+  // (the captain and Perf: his search ahead of a runner is the dearest one, and it has its step alone. With the ordinary budget of two a
+  //  step the others' fall on the same one)
+  it('z. he bars the way while five other whites want to search on every step: nobody searches on his step, and all are served', () => {
+    WHITE_ARRIVAL.inView = true;
+    let his = 0, shared = 0, theirs = 0, empty = 0;
+    for (const n of SEEDS) {
+      const g = atTheFind(n), r = new Rng(n * 53), others: B[] = [];
+      for (let k = 0; k < 5; k++) {
+        const o: B = createPhantom(spawn(801 + k, at(r.range(4, 9), 0, r.range(-30, -10)), 0, 'phantom', { groupId: 80 + k }), g.w.sim.level, {} as B);
+        g.w.sim.add(o);
+        others.push(o);
+      }
+      lead(g.w, stay(FIND), 1 / 30);
+      // (they ask on every step: no place is ever good enough for them, and nothing else holds them back)
+      const ask = (o: B) => { o.nextTry = o.tries = o.untilVanish = 0; o.fallback = false; if (o.aware !== 'alert') o.notice(g.w.ctx(), { ...g.w.player.pos }, 'group'); };
+      for (const o of others) {
+        Object.assign(o, { placeFilter: () => () => false, startGapOk: () => true, lockFree: () => true, cooling: () => false, inReach: () => true, tryGroundLeap: () => {} });
+        ask(o);
+      }
+      let ahead = false;
+      const own = g.h.barSearch.bind(g.h);
+      g.h.barSearch = (...x: B[]) => { ahead = true; const got = own(...x); if (!got) empty++; return got; };
+      const count = () => others.map((o) => o.debug().searches as number).reduce((q, v) => q + v, 0);
+      let was = count();
+      take(g.w);
+      lead(g.w, along(g.way, g.speed), 4.5, () => {
+        const now = count();
+        if (ahead) { his++; if (now > was) shared++; }
+        theirs += now - was;
+        was = now;
+        ahead = false;
+        for (const o of others) ask(o);
+      });
+    }
+    console.log(`[guard] z. his searches ahead ${his} (nothing found in ${empty}), another white on the same step ${shared}; the others searched ${theirs} times`);
+    expect(his).toBeGreaterThanOrEqual(20);
+    expect(theirs).toBeGreaterThanOrEqual(5000); // (two on nearly every step)
+    expect(shared).toBe(0);
   }, 300_000);
 
   // (the captain: on for him, off for every other white, whose fights were measured without it. Without the first half his strikes differ

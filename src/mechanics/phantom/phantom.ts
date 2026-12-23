@@ -267,10 +267,12 @@ export interface PhantomDebug {
  * S4: at most SEARCHES_PER_STEP full appear searches per fixed step per Sim (keyed by its physics world), FIFO-fair:
  * a deferred phantom keeps its place in the queue and is served first on a later step. A deferred search does not
  * advance the search seed, the failure counter or the cooldown and holds no lock. Deterministic (no wall clock).
+ * One that bars a runner's way (`barsWay`) takes the WHOLE step: its search is the dearest, and Perf's limit is one such a step. Who comes
+ * second waits for the next; nobody behind it in the queue goes first.
  */
 export const SEARCHES_PER_STEP = 2;
-const searchBudget = new WeakMap<object, { time: number; used: number; queue: { id: number; lastAsk: number }[] }>();
-function takeSearch(ctx: SimContext, id: number): boolean {
+const searchBudget = new WeakMap<object, { time: number; used: number; queue: { id: number; lastAsk: number; whole: boolean }[] }>();
+function takeSearch(ctx: SimContext, id: number, whole = false): boolean {
   let b = searchBudget.get(ctx.physics);
   if (!b) searchBudget.set(ctx.physics, (b = { time: NaN, used: 0, queue: [] }));
   if (b.time !== ctx.time) {
@@ -279,12 +281,14 @@ function takeSearch(ctx: SimContext, id: number): boolean {
     b.queue = b.queue.filter((q) => q.lastAsk >= ctx.time - 1.5 * ctx.dt); // drop those that stopped asking
   }
   let me = b.queue.find((q) => q.id === id);
-  if (!me) b.queue.push((me = { id, lastAsk: ctx.time }));
+  if (!me) b.queue.push((me = { id, lastAsk: ctx.time, whole }));
   me.lastAsk = ctx.time;
+  me.whole = whole;
   const ahead = b.queue.indexOf(me);
   if (b.used >= SEARCHES_PER_STEP || ahead >= SEARCHES_PER_STEP - b.used) return false;
+  if (whole ? b.used > 0 || ahead > 0 : b.queue.slice(0, ahead).some((q) => q.whole)) return false;
   b.queue.splice(ahead, 1);
-  b.used++;
+  b.used += whole ? SEARCHES_PER_STEP : 1;
   return true;
 }
 
@@ -2504,7 +2508,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       }
       const ph = ctx.player!;
       if (this.nextTry <= 0 && this.lockFree() && this.startGapOk(ctx)) {
-        if (!takeSearch(ctx, this.id)) return; // a throttled search neither starts nor resets the clock
+        if (!takeSearch(ctx, this.id, this.barsWay(ctx))) return; // a throttled search neither starts nor resets the clock
         this.claimStrikeWindow(ctx);
         this.searches++;
         const blind = this.areaSees && (this.blindStrike || this.blindDue(ctx));
@@ -2582,7 +2586,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (!this.inReach(target)) return;
     const p = ctx.player!;
     if (this.nextTry <= 0 && this.lockFree() && this.startGapOk(ctx)) {
-      if (!takeSearch(ctx, this.id)) return; // S4: deferred to a later step (no seed / counter / cooldown / lock change)
+      if (!takeSearch(ctx, this.id, this.barsWay(ctx))) return; // S4: deferred to a later step (no seed / counter / cooldown / lock change)
       this.claimStrikeWindow(ctx);
       this.searches++;
       // (pursuit) EVERY arrival at a fast-moving player is led ahead of him along its path (the Lead's ruling)
@@ -3432,7 +3436,7 @@ export class PhantomActor implements EnemyActor, Hunter {
             WHITE_ARRIVAL.kept.lost++;
             break;
           }
-          if (!takeSearch(ctx, this.id)) break;
+          if (!takeSearch(ctx, this.id, this.barsWay(ctx))) break;
           this.strikeNoticed = true;
           this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
           this.searches++;
@@ -3710,7 +3714,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // (a LED place, ahead of a runner: kept if it is in view now — he is on his way to it; he has turned: chosen again as any)
       const led = this.hunter && this.huntLed;
       if (!led || arrivalRank(ctx, p, at) === null) {
-        if (!takeSearch(ctx, this.id)) {
+        if (!takeSearch(ctx, this.id, this.barsWay(ctx))) {
           WHITE_ARRIVAL.kept.waited++;
           this.squad?.cancelSlash(this.id); // (S4, as below: stay gone, the reservation released and tried again; maxHold bounds it)
           return;
@@ -3796,7 +3800,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.backToHold(ctx); // (a withdrawn white's return: where its cue played or nowhere — away again, at least withdrawnMin)
       return;
     } else if (!this.spotOk(ctx, at, this.appearFilter())) {
-      if (p && target && !takeSearch(ctx, this.id)) {
+      if (p && target && !takeSearch(ctx, this.id, this.barsWay(ctx))) {
         // S4: no search allowance this step — stay gone (the reservation is released and retried; maxHold bounds it)
         this.squad?.cancelSlash(this.id);
         return;
