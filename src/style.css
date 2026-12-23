@@ -263,6 +263,57 @@ canvas#overlay {
   .rn-newrun { font-size: 13px; padding-block: 0.23em; }
 }
 @media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
+/* The live count (pause screen, top right): "12 ninjas ascending", the quiet answer to More games across the sheet.
+   Plain ink text on the same line as that pill (it is not a button), with a small seal-red dot. Even-width digits and a
+   fixed right edge, so a changing number moves nothing. */
+.rn-ascending {
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  top: max(16px, env(safe-area-inset-top));
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: calc(0.6em + 1px) 0;
+  font: italic 400 14px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(21, 18, 15, 0.78);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rn-ascending::before {
+  content: "";
+  flex: none;
+  width: 0.46em;
+  height: 0.46em;
+  border-radius: 50%;
+  background: #b22a1a;
+}
+.rn-ascending[hidden] { display: none; }
+/* Touch: the round resume button owns the top right corner (a 48 px box 9 px in and 6 px down; the ink drawn in it
+   stops about 15 px from the screen's edge). The line stands to its left in the same 48 px row and ends about as far
+   from the button's ink as that ink is from the edge. ascendingLine.ts then sets the letters level with the button's
+   centre, and each row's last letter on that edge, by measure (a row's box is not where its letters are).
+   A narrow phone held upright has less room there than the line is long (the centred "Paused" title reaches towards
+   the button), so there it is set in two rows, "12 ninjas" over "ascending", flush right and without the dot. It stays
+   in the title's row at every size: the lists under the title start higher the shorter the screen is. */
+.rn-ascending.touch {
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  right: calc(65px + env(safe-area-inset-right, 0px));
+  height: 48px;
+  padding: 0;
+  font-size: 12px;
+}
+.rn-ascending.touch span { position: relative; }
+@media (max-width: 560px) {
+  .rn-ascending.touch { text-align: right; line-height: 1.15; }
+  .rn-ascending.touch::before { display: none; }
+  .rn-ascending.touch > span > span { display: block; }
+}
+@media (max-width: 359px) { .rn-ascending.touch { font-size: 10.5px; letter-spacing: 0; } } /* the narrowest phones: clear of the title at four figures */
 @media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }
 
 /* The map-update card (updateCard.ts), over the loading screen (z-index 50): a paper sheet, "Start fresh" as the pause
