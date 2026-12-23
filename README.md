@@ -43,7 +43,8 @@ them. Both commands need Node 22.18 or newer.
   fast checks passed and only the label is missing. Add the `ready` label to run fast and selected slow tests together
   on that version. Adding the label is a one-time action, not a standing approval: after a push, remove it and add it
   again once review is complete. No label is needed if nothing slow is selected. Other labels do not run jobs or cancel
-  CI. Draft PRs skip CI, and converting a PR back to draft cancels its in-flight run.
+  CI. Draft PRs skip CI, and converting a PR back to draft cancels its in-flight run. We only target `main`; retargeting
+  or advancing `main` does not rerun a PR's CI, and Nightly checks the integrated `main`.
 - **Every `main` commit**: typecheck, build and the fast tests.
 - **Nightly**: the whole slow roster, and the journey's long form. A red Nightly run must be fixed before anything else merges.
 - **Any pushed commit, by hand**: the *Tests on demand* workflow. Name the test files you need, slow ones included:
@@ -97,7 +98,10 @@ slow roster and the long form on four shards, with **270 minutes** per combined 
 of the *typecheck + build* job logs each one as `DEFERRED <path>`, and the run's summary page lists them. Run them with *Tests
 on demand* before merging; otherwise the next nightly is the first to run them.
 
-A file whose tests are all skipped passes, but proves nothing: the log (`NOTHING RAN`) and the run's summary page name it.
+If all tests in a file are skipped, the log (`NOTHING RAN`) and the run's summary page name it. This fails selected slow
+files on PRs (including `pr-long`) and in Nightly's slow roster. Fast files still warn. The only opt-in exemption is
+`src/mechanics/bandit/lieutenant.measure.test.ts` if listed as `nightly`: its timing rows only run when `MEASURE` is set.
+The exemption never hides assertion failures.
 
 
 Character animation: Quaternius Universal Animation Library 1+2 (CC0) — see `public/models/LICENSE-UAL.txt`.

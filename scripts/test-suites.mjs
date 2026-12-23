@@ -29,6 +29,10 @@ const MAX_CRITICAL_JOBS = 8; // ...and as many as this when its "pr" and "pr-lon
 // roster seconds per wall-clock second. CI allows 30 minutes to accommodate slower runners and setup.
 const PR_SHARD_SECONDS = 9 * 60 * 2.7;
 const TIERS = ['pr', 'nightly', 'pr-long']; // all of them are slow, and run on a pull request that touches them
+// Exact opt-in diagnostics only; no exemption for a critical row or for a failing diagnostic.
+const MEASUREMENT_ONLY = new Map([
+  ['src/mechanics/bandit/lieutenant.measure.test.ts', 'the lieutenant timing rows run only when MEASURE is set'],
+]);
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // code units: the same order on every machine
 const stat = (path) => lstatSync(resolve(ROOT, path), { throwIfNoEntry: false });
@@ -243,7 +247,7 @@ function reportDeferred(deferred) {
   summarize('Slow tests deferred', title, deferred.map(({ test, seconds }) => `\`${test}\` (${seconds} s)`));
 }
 
-/** Names every file that passed without running a test. That isn't a failure (long-form tests skip themselves), nor a proof. */
+/** Names every file that ran no test, including required slow files that will fail the run. */
 function reportIdle(idle) {
   if (!idle.length) return;
   const title = `${idle.length} test file(s) ran no test, as all of theirs are skipped: they prove nothing here`;
@@ -276,7 +280,7 @@ function parseShard(text) {
 }
 
 /** Runs exactly these specifications. Sets process.exitCode on any failure, and never back to 0. */
-async function run(vitest, specs, budget) {
+async function run(vitest, specs, { budget, slowTiers }) {
   await vitest.standalone(); // initializes the reporters
   const { unhandledErrors } = await vitest.runTestSpecifications(specs);
   const problems = [];
@@ -292,8 +296,15 @@ async function run(vitest, specs, budget) {
     }
     const state = module.state();
     if (!module.ok() || (state !== 'passed' && state !== 'skipped')) problems.push(`${path}: ${state}`);
-    // not `state`: a file whose tests skip themselves while running counts as passed
-    else if (![...module.children.allTests()].some((test) => test.result().state === 'passed')) idle.push(path);
+    // Not `state`: a file whose tests skip themselves while running counts as passed in Vitest.
+    else if (![...module.children.allTests()].some((test) => test.result().state === 'passed')) {
+      idle.push(path);
+      if (slowTiers) {
+        const reason = slowTiers.get(path) === 'nightly' && MEASUREMENT_ONLY.get(path);
+        if (reason) log(`NOTHING RAN allowed for ${path}: ${reason}`);
+        else problems.push(`${path}: no test ran in a selected slow file`);
+      }
+    }
     // `duration` starts after the import, so the three don't overlap; collect holds the level builds done at import
     const { setupDuration, collectDuration, duration } = module.diagnostic();
     const ms = setupDuration + collectDuration + duration;
@@ -393,7 +404,10 @@ async function main() {
     log(`${command} ${part.index}/${part.count}: ${tests.length} of ${tier.length} test files`);
     if (!tests.length) throw new Error('no test file is selected: this is not a pass');
     if (values.list) console.log(tests.sort(byName).join('\n'));
-    else await run(vitest, tests.flatMap((test) => specs.get(test)), values.budget);
+    else await run(vitest, tests.flatMap((test) => specs.get(test)), {
+      budget: values.budget,
+      slowTiers: fast ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
+    });
   } catch (error) {
     fail(error); // before closing, so that a hanging close can't hide it
   } finally {

@@ -79,6 +79,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - if: matrix.shard == 1
+        run: node --test scripts/test-suites.activity.test.mjs
       - run: npm run test:fast -- --shard=${{ matrix.shard }}/3 --budget # shard 1 also checks the critical rows' watched paths
   slow:
     name: slow tests ${{ matrix.shard }}
