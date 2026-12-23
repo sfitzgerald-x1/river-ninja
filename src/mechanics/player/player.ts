@@ -11,6 +11,7 @@ import { denseDepth } from '../shared/growth';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { arriveOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { watchArrivals } from '../shared/arrival';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { regenSuppressed } from '../shared/engagement';
 import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
@@ -501,6 +502,7 @@ export class Player implements PlayerActor {
   bindEvents(events: SimContext['events']): void {
     if (this.spawnBus === events) return;
     this.spawnBus = events;
+    watchArrivals(events); // (before the game announces its start: ranged enemies ask `justArrived`)
     events.on('playerSpawn', (e) => this.onSpawn(e));
     // the door-line rule (the captain's GateController): addressed to him, for the next step only
     events.on('gateNudge', (e) => {
