@@ -61,7 +61,7 @@ import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { campfireCherry } from './campfireCherry';
-import { denMaple } from './denMaple';
+import { denCarpet, denMaple } from './denMaple';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
@@ -198,6 +198,12 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.rearValley={value:rear};
     }
     if(spill) gorgeBanks.set(scene,spill);
+    const denTree=level.decor.find(d=>d.kind==='maple' && d.tag==='den-maple');
+    if(denTree) {
+      wash.defines.DEN_MAPLE=1;
+      wash.uniforms.denRoot={value:new T.Vector3().copy(denTree.pos)};
+      wash.uniforms.denCarpet={value:denCarpet(denTree,level.decor)};
+    }
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
       wash.defines.GLADE=1;
