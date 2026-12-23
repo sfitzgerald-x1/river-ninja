@@ -15,6 +15,8 @@ import { MOVED, NEAR, RECORDING, apart, names, placeToday, rostersOf, rowOf, wri
 /** Ids given to another enemy on purpose, and why. */
 const SWAPS: Record<number, string> = {
   2212: "the old forecourt's red (group 264) stands in the palace's first squad (group 500): both groups are in edition 2's `changed`, so he stands again for a run that continues",
+  2100: "the white ninja of the knight's clearing (group 230) moved to (114, 422) on the far bank to make room for the blue knight (group 239): group 230 is in edition 5's `changed`, so he stands again for a run that continues",
+  2108: "the far bank's first red (group 234) moved 8.1 m south to (86, 304) to stay >= 24 m from the ronin's ground (group 240): group 234 is in edition 5's `changed`, so he stands again for a run that continues",
 };
 
 export function reusedIds(old: readonly Row[], now: readonly Row[], edition: number, moved: readonly Moved[], swaps: Record<number, string>): string[] {

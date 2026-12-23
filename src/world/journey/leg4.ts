@@ -21,6 +21,7 @@ import { DEN_ON, journeyDen } from './den';
 import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
+import { journeyKeepersGate, KEEPERS_GATE_ON, keepersGateAfterStretch } from './gatesForkGate';
 import { GATE_TOPS_ON, gateTopsFindAfterStretch, journeyGateTops } from './gateTops';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
@@ -673,6 +674,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // stands before it keeps its number; what the build adds after the legs gets another one, with the same shape (601 solids on ground 1; no save names
   // a solid). Its last step is `finishSakuraMaze` (sakuraMaze.ts)
   if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.lieutenant.ids[0], group: SAKURA_MAZE.camps.lieutenant.group }];
+  // THE KEEPERS' GATE before the slot gorge (leg 3's; gatesForkGate.ts): its frame and wall, after the sakura maze so nothing built before it renumbers
+  if (KEEPERS_GATE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyKeepersGate(ctx), ninja: 0, group: 0 }];
   // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all, after the den and the sakura maze too: no id moves (summerTown.ts)
   if (SUMMER_TOWN_ON.on) {
     const town = journeySummerTown(ctx);
@@ -709,6 +712,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);
+  // (the keepers' gate itself, its two keepers, and the two ninjas who make room for them: explicit ids too)
+  if (KEEPERS_GATE_ON.on) addPostStretch(P.out, keepersGateAfterStretch);
   return P.out;
 }
 

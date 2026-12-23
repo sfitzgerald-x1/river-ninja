@@ -32,6 +32,7 @@ import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
 import { GATES_FORK_ON } from './journey/gatesFork';
+import { KEEPERS_GATE_ON } from './journey/gatesForkGate';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
@@ -76,6 +77,7 @@ const LATER: Record<string, { on: boolean }> = {
   FALLS_HILL_ON,
   FAR_BANK_ON,
   GATE_TOPS_ON,
+  KEEPERS_GATE_ON,
   KING_ROCK_ON,
   KNIGHT_POSTS_ON,
   LESSON_GONE,
