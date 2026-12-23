@@ -278,6 +278,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private warp: WarpState | null = null;
   /** mid-cast: what `actT` is when he arrives */
   private warpTo = 0;
+  /** shuriken hits already landed in the current cast (at most SORCERER.warp.perCast) */
+  private castHits = 0;
   /** warps in this cast so far */
   private castWarps = 0;
   /** 0..1, how much of him is there (read by the player's combat as well as by the view) */
@@ -741,6 +743,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.evade(ctx, hit, his);
       return EVADED;
     }
+    const midCastStar = this.evasive() && this.act !== 'none' && hit.kind === 'shuriken';
+    if (midCastStar && SORCERER.warp.perCast > 0 && this.castHits >= SORCERER.warp.perCast) {
+      this.learnFromHit(ctx, hit, his);
+      return { applied: false, damage: 0, killed: false, deflected: true };
+    }
     if (hit.kind === 'finisher') {
       const tier3 = (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
       if (his && pl.alive() && (this.finishable() || tier3)) {
@@ -756,11 +763,21 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.assassinated = hit.kind === 'assassination';
     const r = this.health.damage(this.assassinated ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    const prevR = this.respect.state();
     this.respect.took(r.damage);
-    if (his && r.damage > 0) this.answers.push(ctx.time);
+    const nextR = this.respect.step(inBerserk(ctx.player), this.aware === 'alert');
+    if (his && r.damage > 0) {
+      this.answers.push(ctx.time);
+      if (midCastStar) this.castHits++;
+    }
     if (r.killed) {
       this.die(ctx, hit);
       return { applied: true, damage: r.damage, killed: true };
+    }
+    if (his && prevR !== 'away' && nextR === 'away') {
+      this.breakOff(ctx);
+      this.evade(ctx, hit, his);
+      return { applied: true, damage: r.damage, killed: false };
     }
     if (this.evasive() && this.act !== 'none') {
       // A SHURIKEN MID-CAST: it costs him health, and that is all. The spell goes on to its time
@@ -1454,6 +1471,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.freeAt = null;
     this.castAt = { ...(pick.ground ?? P) };
     this.last = [...this.last, pick.spell].slice(-SORCERER.ringFor.running);
+    this.castHits = 0;
     this.act = 'charge';
     this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, and the longest flight. `settleTurn` ends it when it is really over)

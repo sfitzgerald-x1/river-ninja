@@ -334,15 +334,13 @@ describe("6. the player's Berserk (with 'sorcerer' on the list for these tests o
       charging(w, 0.2);
       berserk(w);
       expect(act(w)).toBe('charge');
-      for (let k = 0; k < 3; k++) expect(strike(w, 'shuriken')).toMatchObject({ applied: true });
-      expect(SORCERER.hp - him(w).hp()).toBeGreaterThan(SORCERER.hp * BERSERK_RESPECT.share);
-      // (the charge that ran already is finished)
-      until(w, () => act(w) === 'cast', 2);
-      until(w, () => act(w) === 'none', 2);
-      expect(inBerserk(w.player)).toBe(true);
       const from = { ...him(w).pos };
-      expect(strike(w, 'swipe', 10)).toMatchObject({ applied: false, evaded: true });
+      expect(strike(w, 'shuriken', 24)).toMatchObject({ applied: true });
+      expect(SORCERER.hp - him(w).hp()).toBeGreaterThan(SORCERER.hp * BERSERK_RESPECT.share);
+      // (Lead's rule: going away breaks the cast he is in and warps >= 9 m clear of the player)
+      expect(act(w)).toBe('none');
       fair(w, from, ports(w).at(-1)!.to, BERSERK_RESPECT.keep);
+      expect(inBerserk(w.player)).toBe(true);
       let ended = NaN;
       until(w, () => {
         if (Number.isNaN(ended) && !inBerserk(w.player)) ended = w.sim.time;
