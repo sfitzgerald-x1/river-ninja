@@ -16,7 +16,7 @@ export const SAKURA_HIDDEN = {
   /** the two trees behind the fire, as the user photographed them: they stand on every seed, their crowns over the way in */
   gate: [[45.9, -70.3], [46.1, -66.8]] as P2[],
   /** (no farther north: on seeds 5 and 11 the rock's foot lies at z -67.8) */
-  way: [[48.6, -69], [46, -68.6], [43.5, -68.9], [40.8, -69.1], [38.4, -69.2], [36.5, -70], [35.6, -71.4], [35.5, -72.4]] as P2[],
+  way: [[48.6, -69], [46.8, -68.5], [45.2, -68.5], [43.2, -68.8], [40.8, -69.1], [38.4, -69.2], [36.5, -70], [35.6, -71.4], [35.5, -72.4]] as P2[],
   /** the worn earth, and how far from its middle nothing stands */
   width: 1.8,
   bare: 1.5,
@@ -32,7 +32,7 @@ export const SAKURA_HIDDEN = {
   area: [[25, -84.4, 38.5, -64], [37, -78, 47, -64], [45, -75.8, 66, -63]] as readonly (readonly [number, number, number, number])[],
   /** the wood round it: where it may stand, the cherries (closer than the maze's 3.15 m, and still 1.2 m from bark to bark), and two staggered rows of tall shrubs round the clearing, for at chest
    *  height the crowns hide nothing. Near a marked path the shrubs are not drawn (1.8 x their scale from its edge: the woods artist), so they stand round the clearing and not along the way */
-  wood: { x0: 26, x1: 47.8, z0: -91, z1: -63.5, space: 2.2, bark: 1.2, scale: [1, 1.25] as P2, path: 1.45, ring: 0.7, foot: 8.5, slope: 35, trail: 2.6 },
+  wood: { x0: 26, x1: 47.8, z0: -91, z1: -63.5, space: 2.2, bark: 1.2, scale: [1, 1.25] as P2, path: 1.45, ring: 0.7, foot: 8.5, slope: 35, trail: 2.6, camp: 0.7 },
   hedge: { rows: [1.0, 2.3], step: 1.15, scale: [2.3, 2.6] as P2, mouth: 2.1 },
   under: { step: 1.25, scale: [1.6, 2.5] as P2, ring: 0.5, path: 0.5 },
 } as const;
@@ -71,9 +71,14 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   /** on the path or in the clearing, with `m` to spare */
   const open = (x: number, z: number, m: number) => wayD(way, x, z) < H.bare + m || ringD(x, z) < m;
 
+  /** the strip between clearing and camp: the screen stands here, close up to the camp's open ground */
+  const screens = (x: number, z: number) => x > 41.5 && x < W.x1 && z < -69.5 && z > -80;
+
   // --- its ground is cleared: of the maze's own trees and plants, and of whatever the valley had there
   const own = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
-  const goes = new Set(P.out.decor.filter((d) => d.kind !== 'campfire' && d.kind !== 'stoneLantern' && ((own(d.tag) ? wayD(way, d.pos.x, d.pos.z) < W.path + 0.5 || ringD(d.pos.x, d.pos.z) < W.ring + 0.6 : open(d.pos.x, d.pos.z, 0.3))
+  const goes = new Set(P.out.decor.filter((d) => d.kind !== 'campfire' && d.kind !== 'stoneLantern' && ((own(d.tag) ? wayD(way, d.pos.x, d.pos.z) < W.path + 0.5 || ringD(d.pos.x, d.pos.z) < W.ring + 0.6
+    // (the maze's own here face the camp and are bare below 3.7 m: they hide nothing, and stand in the screen's place)
+    || screens(d.pos.x, d.pos.z) : open(d.pos.x, d.pos.z, 0.3))
     || (own(d.tag) && H.gate.some(([x, z]) => Math.hypot(d.pos.x - x, d.pos.z - z) < W.space)))));
   P.out.decor = P.out.decor.filter((d) => !goes.has(d));
   const bare = new Set([...goes].filter((d) => own(d.tag)).map((d) => `${d.pos.x},${d.pos.z}`));
@@ -97,14 +102,14 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   /** room for a trunk: on gentle ground at the valley's floor, and no gap beside it that would hold a body (a metre and more, or none) */
   const steep = (x: number, z: number, m: number) => Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6).some((a) => g.slope(x + Math.cos(a) * m, z + Math.sin(a) * m) > 50);
   const fits = (x: number, z: number, r: number) => x > W.x0 && x < W.x1 && z > W.z0 && z < W.z1 && h(x, z) < W.foot && g.slope(x, z) < W.slope && !steep(x, z, r + 0.6) && !steep(x, z, r + W.bark)
-    && wayD(way, x, z) - r > W.path && ringD(x, z) - r > W.ring && g.edge(x, z) - r > W.trail && g.watch(x, z) - r > W.bark && g.rock(x, z) - r > W.bark && g.wall(x, z) - r > 0.75 + W.bark && !g.hidesTower(x, z)
+    && wayD(way, x, z) - r > W.path && ringD(x, z) - r > W.ring && g.edge(x, z) - r > (screens(x, z) ? W.camp : W.trail) && g.watch(x, z) - r > W.bark && g.rock(x, z) - r > W.bark && g.wall(x, z) - r > 0.75 + W.bark && !g.hidesTower(x, z)
     && stand.every(([a, b, q]) => { const d = Math.hypot(a - x, b - z); return d > W.space && d - q - r > W.bark; });
   /** on the rock's side of the path. Only there a tree by the path is one bare below 3.7 m, for the camera's sake: those on the camp's side carry blossom from 1.5 m up, for they are the screen */
   const north = (x: number, z: number) => z > way.reduce((p, q) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(p[0] - x, p[1] - z) ? q : p))[1];
   const spots: [number, number, number][] = [];
   for (let x = W.x0; x < W.x1; x += 0.6) for (let z = W.z0; z < W.z1; z += 0.6) spots.push([x + rng.range(0, 0.6), z + rng.range(0, 0.6), rng.next()]);
   // (first the camp's side, whose screen may have no hole; then the nearest to the clearing, so the ring closes tight; the rest as the dice fall)
-  const turn = ([x, z]: readonly [number, number, number]) => (x > 41.5 && z < -70 && z > -80 ? 0 : ringD(x, z) < 2.6 ? 1 : 2);
+  const turn = ([x, z]: readonly [number, number, number]) => (screens(x, z) ? 0 : ringD(x, z) < 2.6 ? 1 : 2);
   spots.sort((a, b) => turn(a) - turn(b) || a[2] - b[2]);
   for (const [x, z] of spots) {
     const scale = rng.range(...W.scale), seed = rng.int(1, 1 << 30), trail = wayD(way, x, z) < 3 && ringD(x, z) > 2 && north(x, z);
