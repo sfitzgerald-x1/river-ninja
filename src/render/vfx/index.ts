@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
 import { OffscreenTells } from './offscreen';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -1583,6 +1584,24 @@ export class InkVfx implements VfxSystem {
     this.billboard(p, Stamp.Star, size, size, 0, color, 1);
     this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
   }
+  /** This frame's signs of attackers far off (farSign.ts), painted by `drawScreen`. */
+  private farSigns: FarSign[] = [];
+  /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
+   *  no spell; and a staff that reaches into a wall beside him hides nothing.) */
+  private inSight(at: T.Vector3, v: CharacterView) {
+    const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
+    const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
+    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; return physics.lineOfSight(from, to);
+  }
+  /** A drawn bow at a distance (see farSign.ts). */
+  private bowSigns(views: readonly CharacterView[], time: number) {
+    for (const v of views) {
+      if (!drawsBow(v)) continue;
+      const at = bowOf(v, this.p), k = farness(this.depth(at)); if (k <= 0 || !this.inSight(at, v)) continue;
+      this.farSigns.push({ x: at.x, y: at.y, z: at.z, share: k * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)), color: P.enemyRed, heart: P.eyeWhite, flash: k * flashes(v.animProgress) });
+    }
+  }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
               lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir, wet = false) {
     this.tangent.crossVectors(normal, dir);
@@ -2168,8 +2187,9 @@ export class InkVfx implements VfxSystem {
         const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
         const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
-        this.glint(s.pos, Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
-        if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
+        const near = draw ? 1 - farness(this.depth(s.pos)) : 1; if (near <= 0) break; // (at a distance: `bowSigns`)
+        this.glint(s.pos, near * Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
+        if (draw) this.billboard(s.pos, Stamp.Brush, near * size * (0.5 + t), 0.054, -0.19, paper, 0.92);
         break;
       }
       case 'siphon': {
@@ -2698,6 +2718,7 @@ export class InkVfx implements VfxSystem {
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time);
+    this.farSigns.length = 0; if (!this.ended) this.bowSigns(views, time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
@@ -2919,6 +2940,7 @@ export class InkVfx implements VfxSystem {
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
+    for (const q of this.farSigns) { const p = project(q); if (p.visible) paintSign(c, p.x, p.y, q.share * signHeight(w, h), q.color, q.heart, q.flash); }
     // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
     this.cutMarks.drawScreen(c, this.previousTime ?? 0, project, this.chipSeen);
     if (this.camera) {
