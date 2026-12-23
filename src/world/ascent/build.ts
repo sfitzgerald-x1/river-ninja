@@ -25,6 +25,7 @@ import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as s
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
 import { inCorridor, newComposer, resetCorridorField } from './relief';
+import { ringGroundEdges } from '../ringGround';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
@@ -1323,6 +1324,7 @@ function dropCrowdedTrees(b: LevelBuilder): void {
  * `TerrainData.arenaEdges` (renderer-only): the grid edges across an arena-exit escarpment — for every vertex on a
  * containment line (the relief's `containD` 0) each cardinal neighbour across an arena shelf's step (the lip on a shelf
  * above an arena group, the foot on it or below), LIP FIRST, and only where the lip stands strictly above the foot.
+ * (On the journey the list also holds the new face on the summer village's right bank: `ringGroundEdges`.)
  * (On the journey the list also holds the faces of the rock cut back beside the Bandit King's road: `kingRockEdges`.)
  */
 export function arenaEdgesOf(t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number; heights: number[] }, info: ReliefInfo): number[] {
@@ -1996,7 +1998,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   if (info.farTerrain) level.farTerrain = info.farTerrain;
   const lateFrom = b.nextSolidId; // (the late solids take ids from here: a removed solid's id stays unused, never reused)
   const edges = arenaEdgesOf(level.terrain, info);
-  level.terrain.arenaEdges = [...edges, ...kingRockEdges(level.terrain, edges)];
+  const withRing = [...edges, ...ringGroundEdges(level.terrain, edges)];
+  level.terrain.arenaEdges = [...withRing, ...kingRockEdges(level.terrain, withRing)];
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)

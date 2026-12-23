@@ -8,6 +8,7 @@
 # Fast game save/map-edition/roster/boss-exit unit proofs stay in fast; the live mapShrines journey proof is selected below.
 # The live companion is optional on PRs and always runs in scheduled integration.
 # The forest loop hit its 30 s per-test timeout on #560; 30 is a lower bound, not an uncensored finishing time.
+# fallsHill, lateHooks and ringGround: seconds estimated from a Mac run (62, 98 and 86 s, times 1.6 as for lateEdits), until a GitHub run has timed them.
 src/core/barredGates.test.ts	55	src/core/barredGates.ts src/core/gates.ts src/core/walkAreas.ts	pr	barred-gates
 src/game/bossCourt.test.ts	93	src/core/gates.ts src/game/bossPowers.ts src/game/resume.ts src/game/runSave.ts src/game/worldReset.ts	pr	boss-court-resume
 src/game/bossPowersFights.test.ts	45	src/game/bossPowers.ts	pr	boss-power-awards
@@ -203,6 +204,7 @@ src/world/climbRocks.test.ts	27	src/mechanics/player/jumpkit.ts src/mechanics/pl
 src/world/curtain.test.ts	54	src/world/relief.draft.ts src/world/relief.ts src/world/water.ts	nightly
 src/world/empressDen.test.ts	97	src/world/empressDen.ts src/world/journey/empressWoods.ts src/world/relief.ts src/world/roninLedge.ts	nightly
 src/world/empressGround.test.ts	28	src/world/ascent/arena2.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/relief.ts	pr	empress-back-ground
+src/world/fallsHill.test.ts	98	src/world/fallsHill.ts src/world/relief.ts src/world/rockNotch.ts	nightly
 src/world/forestBridges.test.ts	24	src/mechanics/phantom/phantom.ts src/mechanics/player/index.ts src/mechanics/player/testkit.ts src/world/ascent/validate.ts src/world/forestBridges.ts src/world/forestGround.ts src/world/valleyGorge.ts	nightly
 src/world/forestFalls.test.ts	24	src/mechanics/player/index.ts src/mechanics/player/testkit.ts src/world/northLift.ts src/world/valleyGorge.ts	nightly
 src/world/forestGround.test.ts	787	src/world/forestGround.ts src/world/forestRunGap.ts src/world/journey/forestHunt.ts src/world/northLift.ts src/world/relief.ts src/world/stretch.ts	nightly
@@ -299,6 +301,7 @@ src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/wor
 src/world/kingRock.test.ts	180	src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/kingRock.ts src/world/relief.ts	pr	king-north-rock
 src/world/landforms.test.ts	25	src/world/bench.ts src/world/landforms.ts src/world/riverValley.ts src/world/route.ts src/world/validate.ts	nightly
 src/world/lateEdits.test.ts	188	src/world/ascent/roninRoof.ts src/world/empressDen.ts src/world/relief.ts src/world/roninLedge.ts src/world/stretch.ts	nightly
+src/world/lateHooks.test.ts	155	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/banditMoat.ts src/world/empressDen.ts src/world/fallsHill.ts src/world/kingRock.ts src/world/relief.ts src/world/ringGround.ts	pr	ground-edits-run
 src/world/lineReport.test.ts	47	src/world/relief.draft.ts src/world/relief.ts	nightly
 src/world/northLift.reach.test.ts	106	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyShelf.ts	pr	north-lift
 src/world/northLift.test.ts	54	src/world/newValley.ts src/world/northLift.ts src/world/valleyShelf.ts	pr	north-lift
@@ -315,6 +318,7 @@ src/world/relief.journey.test.ts	268	src/world/ascent/relief.ts src/world/journe
 src/world/relief.legs.test.ts	47	src/world/journey/compose.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/terrain.ts	pr	terrain-leg-partition
 src/world/relief.test.ts	71	src/world/bench.ts src/world/builder.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/sites.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/relief1a.test.ts	36	src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
+src/world/ringGround.test.ts	136	src/world/ascent/build.ts src/world/relief.ts src/world/ringGround.ts	nightly
 src/world/riverValley.test.ts	34	src/world/relief.ts src/world/riverValley.ts src/world/route.ts src/world/terrain.ts src/world/validate.ts src/world/water.ts	pr	river-valley-build
 src/world/roninLedge.test.ts	1240	scripts/ronin-pr-parts.mjs src/mechanics/player/player.ts src/render/world/crestRock.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/reachPins.testkit.ts src/world/ascent/roninRoof.ts src/world/journey/bossExits.ts src/world/newValley.ts src/world/realTries.testkit.ts src/world/roninLedge.ts src/world/slideTop.ts src/world/stretch.ts src/world/valleyGorge.ts src/world/wallReach.ts	pr-long	ronin-ridge
 src/world/runGapCrease.test.ts	25	src/mechanics/player/enclosure.ts src/world/bodySurvey.ts	nightly

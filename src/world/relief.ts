@@ -16,6 +16,8 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
+import { applyFallsHill, fallsHillRock, FALLS_HILL_ON } from './fallsHill';
+import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
 import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
 import { type TreeKind } from './forest';
 import { applyBanditMoat, BANDIT_MOAT_FACES, BANDIT_MOAT_ON } from './banditMoat';
@@ -4450,6 +4452,13 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       applySpawnValley(b, info);
       // (and the ground at the Empress's back gate and her west rim, reshaped last: see `applyEmpressGround`)
       deferLateTerrain(b, (bb) => applyEmpressGround(bb, info));
+      // (and the hillside by the falls camp, off by default: see `fallsHill.ts` — before the valley's edges, whose crest its west end meets:
+      // it must come out the same with them on or off)
+      deferLateTerrain(b, (bb) => {
+        const n = applyFallsHill(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(...fallsHillRock().map((rect): ReliefFeature => ({ kind: 'cliff', name: 'the cliff by the falls camp', rect })));
+        return n;
+      });
       // (and the valley's head at the top of the map, variant B: after the rocks' rounding — its cluster and gap passes read
       // the ground — see `applyValleyHead`)
       // (and the valley's edges over legs 1–3, the user's study: a raise-only crest at the playable rim — BEFORE the valley
@@ -4460,6 +4469,12 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
+      // (and the ground round the summer village's ring, off by default: see `ringGround.ts`; its faces declared, as the falls' are)
+      deferLateTerrain(b, (bb) => {
+        const n = applyRingGround(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(...RING_GROUND_LAST.rock.map((rect): ReliefFeature => ({ kind: 'cliff', name: 'the rock round the summer ring', rect })));
+        return n;
+      });
       // (and the rock north of the Bandit King's road, cut back from his fort's parapet: see `kingRock.ts`)
       // (on the journey only: the older one-stage level stays as it is)
       deferLateTerrain(b, (bb) => {
@@ -7765,7 +7780,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges|^the clearing for the den: solid cliff corner/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges|^the cliff by the falls camp|^the clearing for the den: solid cliff corner/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   // (on a stretched journey the query is in the stretched coordinates: the shapes are read at the old z; a post-stretch edit's
   // own faces are declared by it)
@@ -9491,8 +9506,9 @@ export const VALLEY_HEAD_ON = { on: true };
 /** The vertices the valley head's late pass changed, by the terrain they belong to (the checks that read a built level). */
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
- *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
+ *  stands outside their cells must be identical. In the order they run (`ascentLandforms`). A new late edit adds its switch
+ *  here and its row in `lateHooks.test`. */
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
