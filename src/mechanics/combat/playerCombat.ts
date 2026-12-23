@@ -17,11 +17,12 @@ import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../cor
 import type { Box3, Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
 import { attackBegan } from '../shared/arrival';
+import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
+import { assassinationSnap, findAssassinationTarget, inFrame, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
@@ -30,8 +31,8 @@ import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
-import { AUTO, inPicture, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
-import { hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
+import { AUTO, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
+import { activeTargetables, hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
 import { isCuttable, Shuriken } from './shuriken';
 
 /**
@@ -259,6 +260,8 @@ interface PlungeAction {
   yaw: number;
   /** The motor has left the ground since the plunge began (stepping off a ledge takes a few steps). */
   airborne: boolean;
+  /** Target became protected mid-plunge (standsBy / battle edge): stop horizontal homing and fall straight down. */
+  untracked?: boolean;
   /** Estimated fall time to the target's head (anim progress 0 → STRIKE_PROGRESS over it, clamped until contact). */
   est: number;
   /** A2: started while PHASED — the prompt's rule (a phased player may assassinate an alerted light enemy) holds at the
@@ -656,6 +659,10 @@ export class PlayerCombat implements PlayerCombatModule {
    *  `noBodyContact` flag and its `presence` field when it keeps one (the Hollow Ronin, the phantom, the Bandit King);
    *  an actor without the field always has its body) */
   private readonly bodied = (a: Actor): boolean => !cheapBodyless(a) && !untargetableNow(a); // (the throw / Fire pick: bodied and targetable)
+  /** In a level with battles, free throw / Fire auto-aim also skips enemies across an unwon battle's edge (outside a battle: `this.bodied` unchanged). */
+  private throwFilter(ctx: SimContext, self: Actor): (a: Actor) => boolean {
+    return ctx.level.battles ? (a) => this.bodied(a) && !hitCrossesEdge(ctx, a, self.id) : this.bodied;
+  }
   /** A2: the sim time of the last ability-clock tick (the Player skips combat.update while hurt: the clocks catch up). */
   private abilityTime = NaN;
   /** B1: the look and stick at the last accepted attack / heavy press (what a buffered press executes with). */
@@ -1121,7 +1128,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // dodge: a wind-up in sight whose attack can reach the player from where it stands
       if (tel && d3 <= TELEGRAPH_REACH[tel]) telegraph = true;
       if (d3 <= COMBAT.lockRange) lockable++;
-      if (d3 <= 25 && angleTo(ctx.input.cameraPos, ctx.input.aimDir, c) <= COMBAT.aimAssistAngle) throwable = true;
+      if (d3 <= 25 && !hitCrossesEdge(ctx, o, self.id) && angleTo(ctx.input.cameraPos, ctx.input.aimDir, c) <= COMBAT.aimAssistAngle) throwable = true;
     }
     if ((strikable && free) || windowOpen) out.push('attack');
     // HEAVY / LAUNCHER cues: the heavy against armour (a major, a heavy samurai) or a COMMITTED wind-up; the launcher when
@@ -1156,6 +1163,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // a live LOCK owns the aim: the mark is the first body the throw at it would contact (S1)
       intended = ctx.physics.lineOfSight(motor.center(), chestOf(tl0)) ? tl0 : null;
       if (intended && DEPTH.throwAuto) intended = this.firstBodyOnThrow(ctx, self, motor, intended);
+      if (intended && hitCrossesEdge(ctx, intended, self.id)) intended = null;
     } else if (throwReady && this.throwPossible && DEPTH.throwAuto) {
       // T1.5: the shuriken's OWN mark (its resolved target, when its preview contacts it)
       this.resolveAim(ctx, self, motor, 'shuriken');
@@ -1169,8 +1177,10 @@ export class PlayerCombat implements PlayerCombatModule {
     const fireHeld = !!this.casting?.holding;
     if (DEPTH.throwAuto && (fireHeld || (!(throwReady && this.throwPossible) && fireNow))) {
       const lt = this.lockLive(ctx);
-      if (lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt))) intended = this.firstBodyOnThrow(ctx, self, motor, lt, true);
-      else {
+      if (lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt))) {
+        intended = this.firstBodyOnThrow(ctx, self, motor, lt, true);
+        if (intended && hitCrossesEdge(ctx, intended, self.id)) intended = null;
+      } else {
         this.resolveAim(ctx, self, motor, 'fire');
         intended = this.wAim.fire.mark;
       }
@@ -1184,15 +1194,18 @@ export class PlayerCombat implements PlayerCombatModule {
     if (DEPTH.throwAuto && throwReady && this.throwPossible && fireNow) {
       const lt = this.lockLive(ctx);
       let mR: Actor | null;
-      if (lt) mR = !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt)) ? this.firstBodyOnThrow(ctx, self, motor, lt, true) : null;
-      else {
+      if (lt) {
+        mR = !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt)) ? this.firstBodyOnThrow(ctx, self, motor, lt, true) : null;
+        if (mR && hitCrossesEdge(ctx, mR, self.id)) mR = null;
+      } else {
         this.resolveAim(ctx, self, motor, 'fire');
         mR = this.wAim.fire.mark;
       }
       if (mR && mR !== intended && onScreenMark(ctx.input, chestOf(mR))) this.fireTargetNow = chestOf(mR);
     }
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
-    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
+    // (in a level with battles: only whom Q would take)
+    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx.level.battles ? targetables.of(ctx, self) : ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
     else if (this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher())) out.push(CUE_FINISH);
@@ -1386,6 +1399,7 @@ export class PlayerCombat implements PlayerCombatModule {
           this.action = null; // gone / dead / too long: abort (no event, no hit, invulnerability ends this step)
           return false;
         }
+        if (hitCrossesEdge(ctx, t, self.id) || standsBy(ctx.physics, t)) a.untracked = true;
         const gap = motor.pos.y - t.bounds().max.y;
         if (motor.pos.y < t.pos.y - PLUNGE_BELOW) {
           this.action = null; // fell past it (or it was lifted away): no strike from below
@@ -1393,12 +1407,15 @@ export class PlayerCombat implements PlayerCombatModule {
         }
         if (!motor.grounded) a.airborne = true;
         if (gap <= PLUNGE_STRIKE_GAP || (motor.grounded && a.airborne)) {
-          // the strike needs contact: close horizontally, nothing in between, the target still unaware
+          // the strike needs contact: close horizontally, nothing in between, the target still unaware, and no battle's
+          // rule turning the blow (he stands by now, or its edge lies between them): else an ordinary landing
           const contact =
             gap <= PLUNGE_ABORT_GAP &&
             distXZ(motor.pos, t.pos) <= COMBAT.assassinAboveRadius &&
             clearPath(ctx, motor.center(), t.bounds()) &&
-            (isUnawareForAssassination(t.awareness()) || !!a.viaPhase);
+            (isUnawareForAssassination(t.awareness()) || !!a.viaPhase) &&
+            !standsBy(ctx.physics, t) &&
+            !hitCrossesEdge(ctx, t, self.id);
           if (contact) this.assassinate(ctx, self, t, yawToward(motor.pos, t.pos), null, a.t);
           else this.action = null;
         }
@@ -1419,6 +1436,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The drop's phases: hang → dive (until the ground, water or the target's head) → landing recovery. */
   private advanceDrop(ctx: SimContext, self: PlayerActor, motor: MotorView, a: DropAction): void {
     a.phaseT += ctx.dt;
+    // As soon as the dive's target is protected by an unwon battle's edge, stop tracking it and keep heading down to a.to.
+    if (a.target && hitCrossesEdge(ctx, a.target, self.id)) a.target = null;
     if (a.phase === 'hang') {
       if (a.phaseT >= DROP.startup - EPS) {
         a.phase = 'dive';
@@ -1597,7 +1616,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
     if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
     // (filtered BEFORE choosing: a phased-out phantom never hides the next opening)
-    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx), self);
+    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx, self), self);
     if (canStartAttack(motor)) return found();
     if (!ATTACHED_MODES.includes(motor.mode)) return null;
     const o = found();
@@ -2002,7 +2021,7 @@ export class PlayerCombat implements PlayerCombatModule {
     c.step = ctx.time;
     if (this.pickStep !== ctx.time) {
       this.pickStep = ctx.time;
-      this.pickNow = DEPTH.throwAuto ? this.autoAim.update(ctx, self, motor.center(), ctx.input, this.bodied) : null;
+      this.pickNow = DEPTH.throwAuto ? this.autoAim.update(ctx, self, motor.center(), ctx.input, this.throwFilter(ctx, self)) : null;
     }
     let T = this.pickNow;
     let mark: Actor | null = null;
@@ -2015,7 +2034,7 @@ export class PlayerCombat implements PlayerCombatModule {
           mark = T;
           break;
         }
-        if (!hit || pass === 1 || untargetableNow(hit) || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
+        if (!hit || pass === 1 || untargetableNow(hit) || hitCrossesEdge(ctx, hit, self.id) || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
         T = hit;
       }
     }
@@ -2067,15 +2086,17 @@ export class PlayerCombat implements PlayerCombatModule {
     this.comboTarget = t;
     if (!t || this.lockLive(ctx) || !AUTO.on) return {};
     // (behind him he may still be in the picture — between him and the camera: more than a quarter turn off the look counts)
-    if (!inPicture(ctx.input, chestOf(t)) || offYaw(motor.pos, t.pos, ctx.input.cameraYaw) > Math.PI / 2) ctx.events.emit('attackTurn' as never, { targetId: t.id, pos: { ...t.pos } } as never);
+    if (!inFrame(ctx.input, chestOf(t)) || offYaw(motor.pos, t.pos, ctx.input.cameraYaw) > Math.PI / 2) ctx.events.emit('attackTurn' as never, { targetId: t.id, pos: { ...t.pos } } as never);
     return this.wide(ctx, motor, t) && (motor.mode === 'ground' || motor.mode === 'air' || motor.mode === 'dodge') ? { turnFrom: motor.yaw } : {};
   }
 
   /** The soft target of an attack: the old cone under the rules of AUTO TARGET (mayTurnTo). AUTO off: the
-   *  shared pickSoftTarget as it was — never an UNTARGETABLE one (a phased-out phantom): ranked over the targetable
-   *  actors only (filtered before the ranking; a reused context, only when one is excluded). */
+   *  shared pickSoftTarget as it was — never an UNTARGETABLE one (a phased-out phantom) nor one across a battle's edge,
+   *  and in a heart battle active enemies outrank those who stand by (as in pickConeTarget). */
   private softPick(ctx: SimContext, self: Actor, dir: Vec3, blow: Blow, range?: number): Actor | null {
-    return AUTO.on ? pickConeTarget(ctx, self, dir, blow, this.comboKeep(), range) : pickSoftTarget(targetables.of(ctx), self, dir, range);
+    if (AUTO.on) return pickConeTarget(ctx, self, dir, blow, this.comboKeep(), range);
+    if (!ctx.level.battles) return pickSoftTarget(targetables.of(ctx, self), self, dir, range);
+    return pickSoftTarget(activeTargetables.of(ctx, self), self, dir, range) ?? pickSoftTarget(targetables.of(ctx, self), self, dir, range);
   }
   /** A sight line of the cues: with AUTO on it shares the picks' memory of this step (the same answer, asked once). */
   private inSight(ctx: SimContext, from: Vec3, a: Actor, chest: Vec3): boolean {
@@ -2349,24 +2370,32 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /** The riposte's target: the nearest living hostile within DEPTH.riposteRange in sight (the one just dodged, as a rule),
-   *  whom the counter `blow` and its dash may turn to (mayTurnTo: never a hidden ambusher). */
+   *  whom the counter `blow` and its dash may turn to (mayTurnTo: never a hidden ambusher). One who stands by only
+   *  if there is nobody else, as in the picks of AUTO TARGET. */
   private riposteTarget(ctx: SimContext, self: PlayerActor, blow: Blow): Actor | null {
     const o = chestOf(self), keep = this.comboKeep();
-    let best: Actor | null = null;
-    let bestD = DEPTH.riposteRange;
+    let best: Actor | null = null, waiter: Actor | null = null;
+    let bestD = DEPTH.riposteRange, waiterD = bestD;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || untargetableNow(a)) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || untargetableNow(a) || hitCrossesEdge(ctx, a, self.id)) continue;
+      const waits = standsBy(ctx.physics, a);
+      if (waits && best) continue;
       const c = chestOf(a);
       const d = Math.hypot(c.x - o.x, c.z - o.z);
       // (only inside the soft cone around the camera bearing: nothing behind / beside the camera is auto-faced)
       const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
       if (off > COMBAT.softHalfAngle + EPS) continue;
-      if (d <= bestD && (AUTO.on ? mayTurnTo(ctx, self, a, blow, keep) : ctx.physics.lineOfSight(o, c))) {
-        bestD = d;
-        best = a;
+      if (d <= (waits ? waiterD : bestD) && (AUTO.on ? mayTurnTo(ctx, self, a, blow, keep) : ctx.physics.lineOfSight(o, c))) {
+        if (waits) {
+          waiterD = d;
+          waiter = a;
+        } else {
+          bestD = d;
+          best = a;
+        }
       }
     }
-    return best;
+    return best ?? waiter;
   }
 
   private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
@@ -2871,7 +2900,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The throw direction: auto-targeted (lock → auto pick → straight along the aim, led) or, with DEPTH.throwAuto off,
    *  the old crosshair-biased throwDirection. */
   private throwDir(ctx: SimContext, self: PlayerActor, origin: Vec3, input: SimContext['input'], auto: Actor | null = this.autoAim.target): Vec3 {
-    if (!DEPTH.throwAuto) return throwDirection(ctx, self, origin, input, this.lock.target);
+    if (!DEPTH.throwAuto) return throwDirection(ctx.level.battles ? targetables.of(ctx, self) : ctx, self, origin, input, this.lock.target);
     // an unseen lock and no auto pick: along the frozen last-seen line
     if (this.lockUnseen && this.lockSeen && !(auto && auto.alive())) {
       const dx = this.lockSeen.x - origin.x;
@@ -2918,13 +2947,15 @@ export class PlayerCombat implements PlayerCombatModule {
     const chest = motor.center();
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
-    // Only a still-bodied, present auto pick is re-led. The unseen explicit lock keeps its frozen last-seen line.
-    const auto = th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
+    // Only a still-bodied, present, unprotected auto pick is re-led. If a battle edge now protects the pressed auto
+    // target, stop following it and throw straight where the player looks (never keeping the bent press line).
+    const edgeBlocked = !!th.target && hitCrossesEdge(ctx, th.target, self.id);
+    const auto = !edgeBlocked && th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
     const lockOwns = !!lt && (this.lockUnseen || !!this.throwLock(ctx));
-    let dir = lockOwns || auto ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
+    let dir = lockOwns || auto || edgeBlocked ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
     // T1.5 rule 3: an auto target is met by the re-led vector or the committed one, else counted; T1.5.1: a pressed
     // auto target lost at the release keeps the press's line (as before) and is counted too
-    if (!lockOwns && th.target && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
+    if (!lockOwns && th.target && !edgeBlocked && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -3098,7 +3129,7 @@ export class PlayerCombat implements PlayerCombatModule {
       if (d) d.invulnerable = true;
     }
     if (d) {
-      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, this.bodied);
+      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, this.throwFilter(ctx, self));
       this.cues = this.affordances(ctx, self, motor, d);
     }
     const to = { ...motor.pos };
@@ -3209,11 +3240,12 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     const chest = motor.center();
     const t0 = c.target;
-    const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
-    let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
+    const edgeBlocked = !!t0 && hitCrossesEdge(ctx, t0, self.id);
+    const seen = !edgeBlocked && !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
+    let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : edgeBlocked ? this.boltDir(ctx, chest, ctx.input, null) : c.dir;
     // T1.5 rule 3: the pressed target is met by the re-led vector or the committed one, else counted (never the lock's)
     // (T1.5.1: a pressed target lost at the release — vanished, dead, or out of sight — keeps the press's line, counted)
-    if (t0 && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, seen ? dir : null, c.dir);
+    if (t0 && !edgeBlocked && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, seen ? dir : null, c.dir);
     const spec = {
       ownerId: self.id,
       faction: self.faction,
@@ -3325,7 +3357,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let best: Actor | null = null;
     let bestD: number = (REWARD.finisher as { lungeRange?: number }).lungeRange ?? REWARD.finisher.range;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a)) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a) || standsBy(ctx.physics, a) || hitCrossesEdge(ctx, a, self.id)) continue;
       const c = chestOf(a);
       const dist = Math.hypot(c.x - o.x, c.z - o.z); // (horizontal: a LAUNCHED target is executed out of the air …)
       if (dist > bestD + EPS) continue;
@@ -3742,8 +3774,8 @@ export class PlayerCombat implements PlayerCombatModule {
         const t = a.target;
         const head = t.bounds().max.y;
         const remain = Math.max(MIN_IMPACT_TIME, (motor.pos.y - head) / COMBAT.assassinPlungeSpeed);
-        let vx = (t.pos.x - motor.pos.x) / remain;
-        let vz = (t.pos.z - motor.pos.z) / remain;
+        let vx = a.untracked ? 0 : (t.pos.x - motor.pos.x) / remain;
+        let vz = a.untracked ? 0 : (t.pos.z - motor.pos.z) / remain;
         const sp = Math.hypot(vx, vz);
         if (sp > PLUNGE_MAX_XZ) {
           vx *= PLUNGE_MAX_XZ / sp;
