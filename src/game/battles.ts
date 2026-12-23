@@ -86,7 +86,11 @@ export class HeartBattles {
     this.wells = (level.battles ?? []).flatMap((b) => (b.well ? [{ groupId: b.groupId, pos: b.well }] : []));
     this.spawns = level.spawns.enemies.filter((e) => this.held.groups.has(e.groupId)).map((e) => ({ ...e, pos: { ...e.pos } }));
     this.runner = this.any ? new Battles(level) : null;
-    for (const groupId of this.held.groups.keys()) if (this.won.has(groupId)) this.runner?.setWon(host.sim.physics, groupId);
+    for (const [groupId, ids] of this.held.groups) {
+      if (!this.won.has(groupId)) continue;
+      if (!ids.size) console.error(`[battle ${groupId}] built after the save was applied: its well would be gone (HeartBattles comes before applySaveToLevel)`);
+      this.runner?.setWon(host.sim.physics, groupId);
+    }
     if (this.wells.length) host.sim.events.on('playerDamaged', () => (this.hurt = true));
   }
 

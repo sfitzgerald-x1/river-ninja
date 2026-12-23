@@ -225,6 +225,25 @@ describe('won', () => {
     expect([q.living(), q.state()], 'the battle is there after the load, and won').toEqual([[201], 'won']);
   });
 
+  it('built in the game’s order it knows a battle won in the save; built after the save was applied it says so in the console', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const save = parseSave(stored({ battles: [G], killed: THREE }), KEY)!;
+      const build = (first: boolean) => {
+        const level = makeLevel(), sim = new Sim(level);
+        if (!first) applySaveToLevel(level, save);
+        const b = new HeartBattles(level, save, { sim, spawn: () => undefined });
+        if (first) applySaveToLevel(level, save);
+        return b.list().map((r) => r.state);
+      };
+      expect([build(true), errors.mock.calls.length]).toEqual([['won'], 0]);
+      build(false);
+      expect(errors.mock.calls.length).toBe(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('a battle without a well: won and saved, and nothing said of one', { timeout: 60_000 }, () => {
     const p = page(null, makeLevel({ well: undefined }));
     winIt(p);
