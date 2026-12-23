@@ -136,7 +136,8 @@ export const SUMMER_WOOD = {
 } as const;
 
 /** THE SLOW BOXES [x0, z0, x1, z1], overlapping on purpose (the growth's depth counts inside each box alone). Chosen greedily over a
- *  1 m grid of the wood: every cell stands 2.5 m deep in one of them, or as deep as the wood is there. */
+ *  1 m grid of the wood: every cell stands 2.5 m deep in one of them, or as deep as the wood is there; then the 45 that added least taken
+ *  out again (leg 2 may have 160 zones): 28 of 9,041 m² at the edges are no longer slow. */
 export const SUMMER_WOOD_DENSE: readonly (readonly [number, number, number, number])[] = [
   [12, -13, 28, 60], [-62, 22, -31, 48], [-10, 70, 33, 83], [-73, 73, -50, 96], [-7, -13, 36, 0], [-21, 75, 63, 83], [-10, 26, -1, 61],
   [-54, 102, -41, 121], [8, -13, 28, 35], [-61, -2, -48, 50], [-49, 60, -26, 69], [-2, 66, 22, 83], [-8, 6, 1, 27], [-48, -13, -32, -6],
@@ -408,11 +409,11 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
 
   // ---- the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');
-  // (3.2 m clear of the River shrine, as every shrine: what reaches past it from the river's side starts behind that)
+  // (3.5 m clear of the River shrine, as every shrine: what reaches past it from the river's side starts behind that)
   const [sx, sz] = TOWN_FIGHTS.shrines.outside.at;
   const slow = [...SUMMER_WOOD_DENSE, ...(M.on ? M.dense : []), ...beds].map((b): Rect => {
     const [x0, z0, x1, z1] = b;
-    return z0 < sz + 3.2 && z1 > sz - 3.2 && x0 < sx + 3.2 && x1 > sx + 3.2 ? [sx + 3.2, z0, x1, z1] : [x0, z0, x1, z1];
+    return z0 < sz + 3.5 && z1 > sz - 3.5 && x0 < sx + 3.5 && x1 > sx + 3.5 ? [sx + 3.5, z0, x1, z1] : [x0, z0, x1, z1];
   });
   for (const [x0, z0, x1, z1] of W.quiet.on ? slow.flatMap((b) => around(b, W.quiet.first.open)) : slow) {
     const g = P.range(x0, z0, x1, z1);
