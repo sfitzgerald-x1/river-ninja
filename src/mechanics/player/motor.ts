@@ -111,7 +111,7 @@ export const LOCAL = {
   snapMaxDist: 4.5,
   /** m: a hazard return settles no higher than this above the shore / last safe ground it searches around (M-RETURN). */
   returnMaxRise: 1.0,
-  /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
+  /** Feet at least this far under the surface count as wading (upright: speed × waterSpeedMul, loud; sneaking: × waterSneakMul, quiet). */
   wadeMinDepth: 0.05,
   /**
    * W-ENTRY: a sprint that walks off DRY ground into water starts a water run with the feet up to this far under the
@@ -526,7 +526,7 @@ export class Motor implements MotorView {
   /** Running on the water surface (mode 'ground', anim 'waterSkim'). */
   skimming = false;
   private skimT = 0;
-  /** Standing / walking with the feet in shallow water (speed × waterSpeedMul, splashes, loud). */
+  /** Standing / walking with the feet in shallow water, with splashes (upright: speed × waterSpeedMul, loud; sneaking: × waterSneakMul, quiet). */
   wading = false;
   /** W-ENTRY: the last grounded tick stood on dry ground (no water over the feet) — this tick's water is an entry. */
   private dryPrev = false;
@@ -5021,7 +5021,7 @@ export class Motor implements MotorView {
     let top: number = this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
     // (dense growth: the crouch and the walk have their own slower speeds; a run is held by denseV)
     if (this.denseK > 0 && (this.crouched || top === MOVE.walkSpeed)) top = lerp(top, this.crouched ? MOVE.dense.sneak : MOVE.dense.walk, this.denseK);
-    if (this.wading) top *= MOVE.waterSpeedMul;
+    if (this.wading) top *= this.crouched ? MOVE.waterSneakMul : MOVE.waterSpeedMul;
     if (d.maxSpeed !== undefined) top = Math.min(top, d.maxSpeed);
     const turnLock = d.snapYaw !== undefined || d.setVelXZ !== undefined;
     if (strafing) this.yaw = dampAngle(this.yaw, d.faceYaw!, MOVE.faceTurnRate, dt);

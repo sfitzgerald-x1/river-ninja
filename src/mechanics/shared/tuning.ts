@@ -136,7 +136,8 @@ export const MOVE = {
   swimStroke: 0.6, // s between stroke splashes
   swimEnterDepth: 0.6,
   swimExitHysteresis: 0.1,
-  waterNoiseMul: 2, // wading / swimming is loud, even when sneaking
+  waterSneakMul: 0.8, // sneaking through water he can wade: 1.76 m/s, 50 m in 28 s
+  waterNoiseMul: 2, // wading upright is loud; sneaking through it is as quiet as on land
   splashWade: 0.3,
   splashSkim: 1,
   splashStroke: 0.35,
