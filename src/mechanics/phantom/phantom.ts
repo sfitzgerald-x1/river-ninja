@@ -73,8 +73,11 @@ const NOTICE_REARM = new WeakMap<Squad, number>();
 /** … when that pause began, and how far (m, in plan) he then was from each member's post, by id (null after a respawn): it ends
  *  noticeRearmMax later at the latest, and as soon as he has come nearer to one of them. */
 const NOTICE_FROM = new WeakMap<Squad, { t: number; far: Map<number, number> | null }>();
-/** … how long (s, at most noticeLoudFor) he has been LOUD, falling off half as fast while he is not. */
-const NOTICE_LOUD = new WeakMap<Squad, number>();
+/** How LOUD he is, as one listener keeps it (a waiting group; one on patrol). `s`: how long he has been loud (s, at most noticeLoudFor),
+ *  falling off half as fast while he is not; `r`: the noise radius (m) he had when he last was, 0 once nothing of it carries; `at`: when. */
+interface Loudness { s: number; r: number; at: number }
+/** … what the group has heard of his loudness (see loudRadius). */
+const NOTICE_LOUD = new WeakMap<Squad, Loudness>();
 /** The eyes of one that lies in wait: every unaware phantom's. */
 const WAITING_EYES: VisionParams = { range: NINJA.visionRange, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight };
 /** (`ambush.leash`) where he stood when a court's group re-armed with him inside its trigger (see courtRearmed). */
@@ -140,14 +143,16 @@ export const PHANTOM_AI = {
   // IT LOOKS AND LISTENS (the user ran straight past one that lay in wait; the Mechanics Lead's rules). LOUD = isLoud().
   noticeLoudMul: 2, // × the meter's fill for a LOUD player in view: 1 s at the end of its sight becomes 0.5 s, so no runner crosses it unseen
   noticeLoudFor: 0.2, // s he must have been LOUD for one that lies in wait: a run, never the quick step of a sword stroke (0.08 s, measured)
+  noticeAirFor: 1.5, // s after he was last LOUD that a jump out of a run still carries it (a held jump lasts 0.7 s): a long fall is not a run
   noticeHold: 4, // s: a group that noticed him beyond ambushLeash does not let go for that alone before this: time for its vanish, mark and first cut
   noticeRearm: 2, // s out of its sight and hearing before a group that has let go notices him again: longer than any gap in a sprinter's noise
   noticeRearmMax: 4, // s after it let go it may notice him again, though he never left its sight
   noticeNearer: 0.5, // m nearer to a member's post than when it let go: he is coming back, and it may notice him at once (less is a jitter)
+  noticeClose: 8, // m from a member's post: whoever is this close when its group lets go is still faced (it stands by, it does not turn its back)
   noticeShrine: 15, // m round a shrine …
   noticeBossExit: 25, // … and round a boss's exit where one that lies in wait notices nobody (the Lead's 24 m, and a step more)
   noticeHeard: 0.3, // s of hearing a LOUD player before one on patrol is alert, not only suspicious: a run past it, never one footfall
-  noticeHeardGap: 0.25, // s of quiet that ends such a hearing: a hop or a turn in his run does not
+  noticeHeardGap: 0.25, // s of quiet that ends such a hearing: a turn in his run does not (nor a hop: noticeAirFor)
   // THE LEASH (the Mechanics Lead's ruling: an ambush group is tied to its thicket). THE ROAD NEVER SETS MORE THAN ONE
   // GROUP ON HIM: a group sprung by its road trigger (or a squadmate's shout, or its boss) makes every other awake group
   // let go on that tick, and lets go itself when the player has been beyond ambushLeash of its point for ambushLetGo —
@@ -473,13 +478,16 @@ export class PhantomActor implements EnemyActor {
   private readonly hunter: boolean;
   /** (lying in wait) it notices him on this step: it hears him run, or its meter is full and it sees him */
   private noticing = false;
-  /** (lying in wait) STANDING BY: it has noticed him, and another group's fight with him holds it back. It turns to him at its post, begins
+  /** (lying in wait) STANDING BY: it has noticed him, and another group's fight with him holds it back; or its own group has just let go of
+   *  him within noticeClose of its post. It turns to him at its post, begins
    *  nothing, and cannot be found or assassinated (but by a phased one) — and when it last saw or heard him. */
   private standsBy = false;
   private standsBySensed = 0;
   /** (on patrol) s it has heard him LOUD, and s since it last did (PHANTOM_AI.noticeHeard / noticeHeardGap) */
   private heardFor = 0;
   private heardGap = 0;
+  /** (on patrol) how loud he is, as it keeps it (loudRadius) */
+  private readonly loudness: Loudness = { s: 0, r: 0, at: -Infinity };
   private playerId: number | null = null;
   private role: PhantomRole = 'guard';
 
@@ -605,7 +613,8 @@ export class PhantomActor implements EnemyActor {
   awareness(): Awareness {
     return this.aware;
   }
-  /** Light enemy: unaware and not standing by, or the attacker is PHASED (it cannot perceive him) — with the assassination geometry. */
+  /** Light enemy: unaware and not standing by, or the attacker is PHASED (it cannot perceive him) — with the assassination geometry.
+   *  (One that lies in wait looks and listens: whoever it has noticed finds it risen or standing by.) */
   canBeAssassinatedBy(attacker: Actor): boolean {
     return this.alive() && ((isUnawareForAssassination(this.awareness()) && !this.standsBy) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
   }
@@ -814,9 +823,10 @@ export class PhantomActor implements EnemyActor {
     return may && !ctx.actors.some((a) => isBossActor(a) && a.groupId === this.groupId);
   }
   /** EVERY waiting member of the group looks and listens, once per step for all: a LOUD player inside his noise's radius is
-   *  noticed at once (LOUD: for noticeLoudFor now); one in view fills its meter, twice as fast when LOUD, and a full one notices him while it sees him.
+   *  noticed at once (LOUD: for noticeLoudFor now, and through the hops of such a run); one in view fills its meter, twice as fast when LOUD, and a full one notices him while it sees him.
    *  Hidden or phased he fills nothing. Judged anew every step (`noticing`). One that another group's fight holds back STANDS BY
-   *  (`standsBy`) until that is over, and then notices him wherever he is within its sight's range. */
+   *  (`standsBy`) until that is over, and then notices him wherever he is within its sight's range, unless he is hidden or phased. After a
+   *  let-go it stands by through the pause (NOTICE_REARM) in the same way. */
   private lookAndListen(ctx: SimContext, p: Actor, group: PhantomActor[]): void {
     const sq = this.squad!;
     const last = NOTICE_AT.get(sq);
@@ -826,9 +836,11 @@ export class PhantomActor implements EnemyActor {
     const dt = last === undefined ? ctx.dt : Math.min(ctx.dt, ctx.time - last);
     const st = stealthOf(p);
     // (a run lasts; a stroke's step-in is over at once, and between two it is forgotten: neither eyes nor ears take it for one)
-    const was = NOTICE_LOUD.get(sq) ?? 0, ran = isLoud(p) ? Math.min(PHANTOM_AI.noticeLoudFor, was + dt) : Math.max(0, was - dt / 2);
-    NOTICE_LOUD.set(sq, ran);
-    const loud = isLoud(p) && ran >= PHANTOM_AI.noticeLoudFor - 1e-9;
+    let l = NOTICE_LOUD.get(sq);
+    if (!l) NOTICE_LOUD.set(sq, (l = { s: 0, r: 0, at: -Infinity }));
+    const radius = loudRadius(l, p, ctx.time, dt);
+    const loud = radius > 0 && l.s >= PHANTOM_AI.noticeLoudFor - 1e-9;
+    const perceivable = !st.hidden && !st.phased;
     const rearm = NOTICE_REARM.has(sq);
     let sensed = false;
     for (const a of group) {
@@ -837,20 +849,21 @@ export class PhantomActor implements EnemyActor {
         a.standsBy = false;
         continue;
       }
-      const s = !st.hidden && !st.phased && distXZ(a.pos, p.pos) <= WAITING_EYES.range ? canSee(ctx, a, p, WAITING_EYES) : null;
+      const s = perceivable && distXZ(a.pos, p.pos) <= WAITING_EYES.range ? canSee(ctx, a, p, WAITING_EYES) : null;
       const sees = !!s && s.seen;
-      const hears = loud && canHear(a.pos, p);
+      const hears = loud && hearsWithin(a.pos, p, radius);
       sensed ||= sees || hears;
       if (s && sees && !rearm) a.meter = Math.min(1, a.meter + detectionRate(s, p, NINJA) * (loud ? PHANTOM_AI.noticeLoudMul : 1) * dt);
       else a.meter = Math.max(0, a.meter - NINJA.detectDrain * dt);
       a.noticing = !rearm && (hears || (sees && a.meter >= 1 - 1e-9));
       if (!a.standsBy) continue;
       if (sees || hears) a.standsBySensed = ctx.time;
+      if (rearm) continue; // (its group has just let go of him: it faces him, no more, until the pause is over)
       if (ctx.time - a.standsBySensed >= PHANTOM_AI.noticeRearm - 1e-9) {
         // (he is gone: it turns back and waits as before)
         a.standsBy = false;
         a.wantYaw = a.postYaw;
-      } else if (distXZ(a.pos, p.pos) <= WAITING_EYES.range) a.noticing = true;
+      } else if (perceivable && distXZ(a.pos, p.pos) <= WAITING_EYES.range) a.noticing = true;
     }
     if (rearm) {
       if (sensed) NOTICE_REARM.set(sq, ctx.time);
@@ -869,7 +882,9 @@ export class PhantomActor implements EnemyActor {
       //  has sprung already (a found one stays passive) or still waits for others to die)
       const cfg = this.pursuitCfg(ctx);
       const sheltered = (!!cfg && this.sheltered(ctx, p)) || this.atRestPlace(ctx, p);
-      const busy = this.otherAwake(ctx).length > 0 || (!!cfg && sq.ambushAt === null && this.validSlot(ctx) !== null);
+      // (a group his own hit woke has no distance leash and may stay up for good: once he has left its ground it holds nobody back)
+      const holdsBack = (o: PhantomActor) => !AMBUSH_BY_HIT.has(o.squad!) || o.livingMembers(ctx).some((a) => distXZ(p.pos, a.post) <= PHANTOM_AI.leash);
+      const busy = this.otherAwake(ctx).some(holdsBack) || (!!cfg && sq.ambushAt === null && this.validSlot(ctx) !== null);
       if (sheltered || busy)
         for (const a of group) {
           if (a.noticing && !a.standsBy && !sheltered && sq.ambushAt === null && !a.prerequisiteLives(ctx)) {
@@ -879,8 +894,8 @@ export class PhantomActor implements EnemyActor {
           a.noticing = false;
         }
     }
-    // (it keeps facing him; one who is phased it cannot follow)
-    for (const a of group) if (a.standsBy && !st.phased && distXZ(a.pos, p.pos) > 0.3) a.wantYaw = yawToward(a.pos, p.pos);
+    // (it keeps facing him; one who is phased or hidden it cannot follow: it stays turned to where it last knew him)
+    for (const a of group) if (a.standsBy && perceivable && distXZ(a.pos, p.pos) > 0.3) a.wantYaw = yawToward(a.pos, p.pos);
   }
   /** (the Mechanics Lead) He is at a shrine, or where the game goes on after a boss: only its circle or his hit wakes a waiting one there. */
   private atRestPlace(ctx: SimContext, p: Actor): boolean {
@@ -1057,7 +1072,8 @@ export class PhantomActor implements EnemyActor {
   private livingMembers(ctx: SimContext): PhantomActor[] {
     return ctx.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && !a.dead && !a.retired);
   }
-  /** (one group awake) the OTHER ambush groups awake now: sprung, with a living member — one member of each. */
+  /** (one group awake) the OTHER ambush groups awake now: sprung, with a living member — one member of each. (Whites on patrol are no
+   *  such group: their fights hold nobody back.) */
   private otherAwake(ctx: SimContext): PhantomActor[] {
     const seen = new Map<number, PhantomActor>();
     for (const a of ctx.actors)
@@ -1087,18 +1103,24 @@ export class PhantomActor implements EnemyActor {
     if (p && ms.some((a) => a.noticing) && ms.every((a) => distXZ(p.pos, a.ambush!.at) > PHANTOM_AI.ambushLeash)) NOTICE_HOLD.set(sq, ctx.time + PHANTOM_AI.noticeHold);
   }
   /** The group lets go: a strike under way is cancelled WITH its tell (the sequencer's path); each living member vanishes
-   *  home — hidden at its post from this tick, as after a shrine resume; the group re-arms (a fresh cue on re-entry). */
+   *  home — hidden at its post from this tick, as after a shrine resume; the group re-arms (a fresh cue on re-entry).
+   *  One whose post he is close to STANDS BY from this step: else its turned back would be a free kill. */
   private letGoGroup(ctx: SimContext, group: PhantomActor[]): void {
     const sq = this.squad!;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const st = p && stealthOf(p);
     for (const a of group) {
       if (a.seq !== 'none') a.cancelSequence(ctx, 'blocked');
       if (a.aware !== 'unaware') ctx.events.emit('teleport', { actorId: a.id, phase: 'vanish', from: { ...a.pos }, to: { ...a.post }, duration: PHANTOM.vanishTime });
       a.rehide(ctx);
+      if (!p || distXZ(p.pos, a.post) > PHANTOM_AI.noticeClose || !a.noticesPassers(ctx, sq)) continue;
+      a.standsBy = true;
+      a.standsBySensed = ctx.time;
+      if (!st!.hidden && !st!.phased && distXZ(p.pos, a.post) > 0.3) a.wantYaw = yawToward(a.post, p.pos);
     }
     sq.ambushAt = null;
     AMBUSH_REARM.set(sq, 'check');
     NOTICE_REARM.set(sq, ctx.time);
-    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     NOTICE_FROM.set(sq, { t: ctx.time, far: p ? new Map(group.map((a) => [a.id, distXZ(p.pos, a.post)] as const)) : null });
     NOTICE_HOLD.delete(sq);
     AMBUSH_FAR.delete(sq);
@@ -1858,8 +1880,11 @@ export class PhantomActor implements EnemyActor {
     });
     this.heard = canHear(this.pos, p);
     // (on patrol or standing, not yet alert) a LOUD player it hears or sees
-    const loud = !this.ambush && !alertish && (this.heard || s.seen) && isLoud(p) && this.noticesPassers(ctx, this.squad!);
-    if (loud && this.heard) {
+    // (`hears`: on the ground just what `heard` says; through a hop out of a run, by the radius that run had)
+    const radius = this.ambush ? 0 : loudRadius(this.loudness, p, ctx.time, dt);
+    const hears = radius > 0 && hearsWithin(this.pos, p, radius);
+    const loud = !alertish && (hears || s.seen) && radius > 0 && this.noticesPassers(ctx, this.squad!);
+    if (loud && hears) {
       this.heardFor += dt;
       this.heardGap = 0;
     } else {
@@ -3777,7 +3802,7 @@ export class PhantomActor implements EnemyActor {
    * the pursuit slot, the player is alive (his death / respawn is handled in update), he is not within any of its group's
    * road-trigger radii + TRIGGER_WAKE_MARGIN (so the spring is judged at full rate), no other body is close enough to
    * push it, and its squad is wholly at rest (Squad.atRest: nobody stirred, no boss in the group — so a boss's escorts
-   * never sleep). While all that holds its update is a no-op: hidden, blind to noise, the group resolved by whichever
+   * never sleep). While all that holds its update is a no-op: hidden, he out of its sight and hearing, the group resolved by whichever
    * member is awake. A dead body keeps ticking (its clock); a retired instance never acts. Events (a hit, a squad-mate's
    * shout, the group's spring) change these fields directly, so the very next evaluation sees them without an update.
    */
@@ -3874,7 +3899,36 @@ export const phantomForward = (p: PhantomActor): Vec3 => forwardFromYaw(p.yaw);
  *  wakes nobody but by its hit), and neither sneaks nor is hidden or phased. */
 function isLoud(p: Actor): boolean {
   const st = stealthOf(p);
-  return st.noiseRadius >= STEALTH.noiseRun && Math.hypot(p.vel.x, p.vel.z) > MOVE.walkSpeed + 0.25 && !st.sneaking && !st.hidden && !st.phased;
+  return st.noiseRadius >= STEALTH.noiseRun && fasterThanWalk(p) && !st.sneaking && !st.hidden && !st.phased;
+}
+
+/** The radius (m) within which he is heard as LOUD on this step, 0 = he is not; keeps `l` (call it once per step). On the ground his own
+ *  noise. IN THE AIR he makes none, so there his LOUDNESS CARRIES: whoever leaves the ground loud keeps that radius while he flies faster
+ *  than a walk, for noticeAirFor at most, and his clock runs on as on the ground (its readers ask whether it is full). A jump
+ *  from standing, walking or sneaking carries nothing. */
+function loudRadius(l: Loudness, p: Actor, now: number, dt: number): number {
+  if (isLoud(p)) {
+    l.s = Math.min(PHANTOM_AI.noticeLoudFor, l.s + dt);
+    l.r = stealthOf(p).noiseRadius;
+    l.at = now;
+    return l.r;
+  }
+  const st = stealthOf(p);
+  if (l.r > 0 && now - l.at <= PHANTOM_AI.noticeAirFor + 1e-9 && !playerStanding(p) && fasterThanWalk(p) && !st.sneaking && !st.hidden && !st.phased) {
+    l.s = Math.min(PHANTOM_AI.noticeLoudFor, l.s + dt); // (a hop goes on with the run: whoever only touches the ground for a step at a time is no quieter)
+    return l.r;
+  }
+  l.r = 0;
+  l.s = Math.max(0, l.s - dt / 2);
+  return 0;
+}
+/** canHear's own measure of distance, for a given radius. */
+function hearsWithin(from: Vec3, p: Actor, r: number): boolean {
+  const b = p.bounds();
+  return Math.hypot((b.min.x + b.max.x) / 2 - from.x, (b.min.y + b.max.y) / 2 - from.y - 1, (b.min.z + b.max.z) / 2 - from.z) <= r;
+}
+function fasterThanWalk(p: Actor): boolean {
+  return Math.hypot(p.vel.x, p.vel.z) > MOVE.walkSpeed + 0.25;
 }
 
 /** (`ambush.leash`) `p` inside the closed rectangle, in XZ only. */

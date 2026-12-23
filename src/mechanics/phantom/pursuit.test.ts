@@ -5,7 +5,8 @@
 // nothing, (e) his death — and then its living members go home hidden, re-armed, at their current health. ONE PURSUIT:
 // while it lives every other pursuing group's road trigger is SUPPRESSED (not queued) — so a sprinter who never fights is
 // chased by the FIRST group only and passes the others; the step the slot frees he is checked against those triggers
-// again. A hit on a hidden member wakes a second group as today, on today's leash, never a second pursuit.
+// again, and a group that still has him in its sight's range (it stood by) rises then: only out of
+// its sight is he past it. A hit on a hidden member wakes a second group as today, on today's leash, never a second pursuit.
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -134,7 +135,7 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(near).toBeGreaterThan(0);
   });
 
-  it('ONE PURSUIT: a sprinter who never fights is chased by the FIRST group only — the second group’s trigger is suppressed (not queued) and does not spring behind him later', () => {
+  it('ONE PURSUIT: a sprinter who never fights is chased by the FIRST group only — the second group’s trigger is suppressed (not queued) and, once he is out of its sight, does not spring behind him later', () => {
     const w = rig([...trio(1, -30), ...trio(2, 10)]);
     hold(w, 1.0, 0, -32);
     expect(pursuing(w, 1)).toBe(true);

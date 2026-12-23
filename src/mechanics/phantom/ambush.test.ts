@@ -1,5 +1,6 @@
 // THE PHANTOM AMBUSH (EnemySpawn.ambush, the contract's semantics; the journey's snowy bamboo forest): hidden and passive
-// until its group springs — the road trigger (`at`, `radius`, |dy| ≤ 3 m) or a hit on an ambusher; ONE 'ambush' event
+// until its group springs — the road trigger (`at`, `radius`, |dy| ≤ 3 m), a hit on an ambusher, or one of them seeing or
+// hearing him (notice.test); ONE 'ambush' event
 // (≥ 0.6 s tell); no strike before 0.8 s; a player within 2 m of a still-hidden one has FOUND it (passive, assassinable,
 // kept while within 3 m). A phantom without the flag is unchanged.
 import { describe, expect, it } from 'vitest';
