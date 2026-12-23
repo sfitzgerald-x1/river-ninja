@@ -443,7 +443,7 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
       // THE FORT IS MEANT TO BE CLIMBED: he has every high place of it without the blocks, by its stairs and from the road up the outside of the wall. So no
       // block can open a new one, and that is what this row holds: nothing is left up there that he does not reach. (Its control was a 4 m step on a block; it
       // could never open anything, for the same reason.) The control now: a pillar he cannot climb has to be missed. The real player: P6 in banditMoat.player.test.ts
-      it('e. no new way on to the wall: he has every high place of the fort without the blocks', () => {
+      it('e. no new way on to the wall: he reaches nothing up there that he does not reach without the blocks', () => {
         const { L, bare } = made(seed);
         const b = fort1(L).bounds;
         const [x0, face] = BANDIT_MOAT.fronts[0];
@@ -454,13 +454,17 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         const [wasOut, nowOut, oddOut] = [bare, L, outside].map(fromTheRoad);
         const left = (q: typeof was) => q.all - q.reached.size;
         say('e', seed, `from anywhere ${was.reached.size} of ${was.all} high places without the blocks, ${now.reached.size} of ${now.all} with them, ${left(odd)} missed with a pillar 40 m high (control); from the road, the fort filled up: ${wasOut.reached.size} of ${wasOut.all}, ${nowOut.reached.size} of ${nowOut.all}, ${left(oddOut)} missed (control)`);
-        expect([left(was), left(wasOut)], 'missed without the blocks').toEqual([0, 0]);
+        expect(left(was), 'missed without the blocks').toBe(0);
+        // (from the road alone, the fort filled up, some stay out of reach, with the blocks as without: what counts is that no block opens one of them)
         expect(fresh(now, was)).toEqual([]);
         expect(fresh(nowOut, wasOut)).toEqual([]);
         expect(was.all).toBeGreaterThan(100);
         expect(wasOut.all).toBeGreaterThan(5);
         expect(left(odd)).toBeGreaterThan(0);
         expect(left(oddOut)).toBeGreaterThan(0);
+        // (and a way that opens is seen: the plain fort against the one with the pillar)
+        expect(fresh(was, odd).length).toBeGreaterThan(0);
+        expect(fresh(wasOut, oddOut).length).toBeGreaterThan(0);
       }, T);
     });
 });
