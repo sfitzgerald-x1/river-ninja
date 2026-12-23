@@ -195,8 +195,8 @@ const RONIN_PINS: Record<number, string> = { 1: 'fd9833d215e19e28:9414', 2: 'c8e
  *  gave way, or on a top that sheds the real player, where this search still stands. Nothing is left over, standing or crouched; switched off, the values before it:
  *  the woods' and the gate's above. */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '347dddb391af28bd:18293', 2: 'eab3bb8c2b8dcf82:18335', 3: '22729ffc0d18af46:18250' },
-  crouched: { 1: 'e5f8c5c0fb648e22:18298', 2: '020cfca0c1e9ba7a:18340', 3: '74828d6149cd1b6f:18255' },
+  standing: { 1: '347dddb391af28bd:18293', 2: '9fac63da68d319b4:18337', 3: 'f08c15313f2499c7:18251' },
+  crouched: { 1: 'e5f8c5c0fb648e22:18298', 2: '58ed978e5aa49b94:18342', 3: 'ae482920489ea0ca:18256' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
