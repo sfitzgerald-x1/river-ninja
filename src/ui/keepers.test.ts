@@ -6,7 +6,7 @@ import { v3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { GATE_LINE } from './gates';
 import { InkHud } from './index';
-import { bearing, OPEN_LINE } from './keepers';
+import { bearing, gateLine, OPEN_LINE } from './keepers';
 
 const W = 1280, H = 720;
 type Keepers = NonNullable<HudView['keepers']>;
@@ -33,7 +33,7 @@ function rig() {
     const v = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player: { id: 1, kind: 'player', pos: eye.me, vel: v3(), anim: 'idle', hp: 4, grounded: true }, ...(k === undefined ? {} : { keepers: k }), ...o } as unknown as HudView;
     hud.update(dt, v); hud.draw(c, w, h, 0, eye.project);
     // (each pointed seal: its tip, then its own disc)
-    return { rows: rows.filter(q => /gate|Defeat|^\d+ left/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
+    return { rows: rows.filter(q => /gate|Defeat|^\d+ left|well|drink|hunts|guard/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
   };
   return { show, bus, hud, rigged };
 }
@@ -42,6 +42,26 @@ class DOMMatrixLike { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
   move(x: number, y: number) { const p = this.at(x, y); this.e = p.x; this.f = p.y; } grow(x: number, y: number) { this.a *= x; this.b *= x; this.c *= y; this.d *= y; }
   turn(t: number) { const { a, b, c, d } = this, k = Math.cos(t), s = Math.sin(t); this.a = a * k + c * s; this.b = b * k + d * s; this.c = c * k - a * s; this.d = d * k - b * s; } }
 const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+/** Every line beside a well, and its words. */
+const WELL: [NonNullable<Keepers['says']>, string][] = [
+  [{ kind: 'well', left: 2 }, 'Defeat its guardians to open the well: 2 left'], [{ kind: 'wellShut', name: 'the Dragon Empress' }, 'The well is shut while the Dragon Empress hunts you'],
+  [{ kind: 'wellWaits' }, 'The well stays shut until its last guard returns'], [{ kind: 'wellOpen', drinking: 0 }, 'Hold V to drink'], [{ kind: 'wellHunted' }, 'You cannot drink while an enemy hunts you'],
+];
+describe('beside the well of a battle for a heart', () => {
+  const well = (says: Keepers['says']) => keepers({ gateId: 7, total: 6, fallen: 4, says });
+  it('each of its lines, whole, and never the gatekeepers\'', () => {
+    for (const [says, words] of WELL) { expect(gateLine(well(says)).join(' ')).toBe(words); const { show } = rig(), r = show(well(says)); expect(r.rows.map(q => q.t).join(' ')).toBe(words); expect(r.marks).toHaveLength(0); expect(r.words.join(' ')).not.toContain('gatekeeper'); }
+  });
+  it('there is no V on a phone', () => {
+    expect(gateLine(well({ kind: 'wellOpen', drinking: 0 }), true).join(' ')).toBe('Hold the button to drink'); vi.stubGlobal('document', { querySelectorAll: () => [], createElement: () => ({ getContext: () => null }) });
+    try { const { show } = rig(), words = show(well({ kind: 'wellOpen', drinking: 0 }), view(), 0.3, { touchControls: true } as Partial<HudView>, 390, 844).words.join(' '); expect(words).toContain('Hold the button to drink'); expect(words).not.toContain('Hold V'); } finally { vi.unstubAllGlobals(); }
+  });
+  it('from one to the next: hunted, then open again, then gone', () => {
+    const { show } = rig(); expect(show(well({ kind: 'wellOpen', drinking: 0.6 })).rows.map(q => q.t)).toEqual(['Hold V to drink']); expect(show(well({ kind: 'wellHunted' }), view(), 1 / 60).rows.map(q => q.t).join(' ')).toBe('You cannot drink while an enemy hunts you'); expect(show(well({ kind: 'wellOpen', drinking: 0 }), view(), 1 / 60).rows.map(q => q.t)).toEqual(['Hold V to drink']); expect(show(null).rows).toHaveLength(0);
+  });
+  it('drinking does not lay the line out anew on every frame', () => { const { show, rigged } = rig(); show(well({ kind: 'wellOpen', drinking: 0 })); const n = rigged.measured; for (let i = 0; i <= 60; i++) show(well({ kind: 'wellOpen', drinking: i / 60 }), view(), 1 / 60); expect(rigged.measured).toBe(n); });
+});
 
 describe('the gatekeepers', () => {
   it('the line says who must fall and counts at once; one alone is not counted; the open gate is said, without marks; then it goes', () => {
@@ -100,7 +120,7 @@ describe('the gatekeepers', () => {
     const el = (left: number, top: number, q = 48, u = q) => ({ getBoundingClientRect: () => ({ left, top, width: q, height: u, right: left + q, bottom: top + u }) });
     // (the menu buttons where touch.css puts them on each: down the left side, or at the top; the word "Menu" hangs out under the pause button)
     const screens: [number, number, ReturnType<typeof el>[], ReturnType<typeof el>[]][] = [[390, 400, [el(196, 250), el(250, 196), el(304, 250), el(250, 304)], [el(6, 130), el(6, 170, 48, 18), el(6, 196)]], [360, 360, [el(170, 212), el(225, 160), el(280, 212), el(225, 264)], [el(6, 130), el(6, 170, 48, 18), el(6, 196)]], [568, 260, [el(385, 100), el(440, 60), el(500, 100), el(440, 150)], [el(328, 4), el(273, 4)]]];
-    const lines: [string, Keepers][] = [['named', keepers({ total: 12, fallen: 0, living: [], says: { kind: 'all', left: 12, court: 'the drill yard' } })], ['court', court(12)], ['boss', boss('the Dragon Empress')], ['keepers', keepers({ total: 3 })], ['open', { ...court(0), open: true }]]; let named = 0, drawn = 0;
+    const lines: [string, Keepers][] = [['named', keepers({ total: 12, fallen: 0, living: [], says: { kind: 'all', left: 12, court: 'the drill yard' } })], ['court', court(12)], ['boss', boss('the Dragon Empress')], ['keepers', keepers({ total: 3 })], ['open', { ...court(0), open: true }], ...WELL.map(([says]) => [says.kind, keepers({ gateId: 7, total: 6, says })] as [string, Keepers])]; let named = 0, drawn = 0;
     try {
       for (const [w, h, buttons, menu] of screens) for (const [name, k] of lines) for (const card of [false, true]) {
         vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? menu : buttons), createElement: () => ({ getContext: () => null }) });
@@ -114,7 +134,7 @@ describe('the gatekeepers', () => {
         }
       }
     } finally { vi.unstubAllGlobals(); }
-    expect(drawn).toBeGreaterThan(15); console.log(`the smallest phones: ${drawn} of 30 drawn, the court's name said in ${named} of 6`);
+    expect(drawn).toBeGreaterThan(15); console.log(`the smallest phones: ${drawn} of ${6 * lines.length} drawn, the court's name said in ${named} of 6`);
   });
   it('its text is measured once, not on every frame: again only when the line, the screen or the scale changes', () => {
     const { show, rigged } = rig(); show(court(12)); const first = rigged.measured; expect(first).toBeGreaterThan(0); for (let i = 0; i < 60; i++) show(court(12), view(), 1 / 60); expect(rigged.measured).toBe(first);

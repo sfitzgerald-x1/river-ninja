@@ -135,6 +135,10 @@ it('switches the mist geometry without drawing the other region or changing the 
   expect(snow).not.toBe(courtBanks);
   expect(snow.instanceCount*snow.index!.count/3).toBeLessThan(15000);
   const {anchor,shape}=snow.attributes;
+  // Only the tree gets a contact fade. The outer ring retains the full
+  // winter bank (height in shape.y, opacity in shape.w), even on a gust.
+  expect(windows[windows.length-1]).toMatchObject({x:tree.x,z:tree.z});
+  expect(fog.mesh.material.vertexShader).toContain('density*=smoothstep(1.5,2.85,length(root))');
   let approach=0,roots=0,graves=0,hollow=0;
   // Paired gusts must reach each exposed arc, not just the original inner oval.
   const ring=[[98,548],[89,553],[87,562],[87,571],[91,579],[98,579]];
@@ -145,7 +149,12 @@ it('switches the mist geometry without drawing the other region or changing the 
     if(z>571 && x>=99 && x<107 && height>1.15){approach++;expect(height).toBeLessThan(1.7);}
     if(Math.hypot(x-tree.x,z-tree.z)<4 && height>1.65)roots++;
     if(height>1.7) {
-      if(x>114)hollow++;
+      if(x>114) {
+        hollow++;
+        expect(height).toBeGreaterThanOrEqual(1.78);
+        expect(height).toBeLessThanOrEqual(2.32);
+        expect(shape.getW(i)).toBeCloseTo(.88);
+      }
       ring.forEach(([a,b],j)=>{if(Math.hypot(x-a,z-b)<3) cover[j]++;});
     }
   }
