@@ -5,9 +5,10 @@
 // THE BIGGER VALLEY (the user's map `new-valley-draft3.png`, 2026-12-22): the lit way as he plays it now from the stair to J17,
 // then east over the river (B1W → B1E), up the broad slope cut into the cliff on the east bank (E1 → E2), and back over the second bridge (B2E → B2W) to the village (X1). STEP 1: this way alone, no side trail and no hunter.
 // Never a height here: `forestHunt.ts` takes each from the finished ground (the high ground is lifted first).
+import { DUGOUT } from '../dugoutOn';
 import { GRAVEYARD } from './mournersOn';
-/** `graves`: only with the Mourners' graveyard (true), only without it (false); absent: always */
-type WithGraves = { graves?: boolean };
+/** `graves`: only with the Mourners' graveyard (true), only without it (false); absent: always. `dugout`: the same for the dugout behind D5 */
+type WithGraves = { graves?: boolean; dugout?: boolean };
 export type ForestNodeKind = 'entry' | 'junction' | 'deadEnd' | 'glade' | 'exit';
 /** (no clump of canes at any node's centre — the contract's `island`: the user: "I dont like the bamboo in the way of the path") */
 export type ForestNode = { id: string; kind: ForestNodeKind; x: number; z: number; r: number } & WithGraves;
@@ -81,6 +82,12 @@ const DRAWN = {
     // two gaps along the lit way where he sees the cliff's face
     { x: 29.5, z: 651.0, r: 5.0 },
     { x: -9.0, z: 651.0, r: 4.5 },
+    // THE DUGOUT behind the dead end D5: its gap in the rock and the bay behind it, open snow. Nothing is open BEFORE the gap, and no trail leads
+    // there: the thicket stands as thick as anywhere (the user: "The entrance should be thickly covered in bamboo to hide it")
+    { x: -53.0, z: 648.0, r: 3.4, dugout: true },
+    { x: -58.0, z: 648.0, r: 6.5, dugout: true },
+    { x: -63.0, z: 648.0, r: 6.5, dugout: true },
+    { x: -69.0, z: 648.0, r: 3.6, dugout: true },
     // THE MOURNERS' CLEARING on the far bank (the user's graveyard): an oval of 24 × 34 m round (98, 563) and the hollow's mouth, as
     // discs; the ring round it stays thick (`mourners.ts` has the same discs, for the growth south of the hunt)
     { x: 98.0, z: 563.0, r: 12.0, graves: true },
@@ -211,12 +218,18 @@ const DRAWN = {
     { x: 2.9, z: 681.5, lit: true },
   ] as readonly { x: number; z: number; lit: boolean }[],
 } as const;
-/** a list with the graveyard and without it, chosen when it is READ: a test may turn the switch at any time */
-const byGraves = <T extends WithGraves>(all: readonly T[]) => {
-  const [on, off] = [all.filter((q) => q.graves !== false), all.filter((q) => q.graves !== true)];
-  return (): readonly T[] => (GRAVEYARD.on ? on : off);
+/** a list as the two switches stand when it is READ, so that a test may turn them at any time; kept for each setting, the planting reads it
+ *  thousands of times */
+const bySwitch = <T extends WithGraves>(all: readonly T[]) => {
+  const kept = new Map<string, readonly T[]>();
+  return (): readonly T[] => {
+    const key = `${GRAVEYARD.on} ${DUGOUT.on}`;
+    let list = kept.get(key);
+    if (!list) kept.set(key, (list = all.filter((q) => (q.graves ?? GRAVEYARD.on) === GRAVEYARD.on && (q.dugout ?? DUGOUT.on) === DUGOUT.on)));
+    return list;
+  };
 };
-const [nodes, opens, trails] = [byGraves(DRAWN.nodes), byGraves(DRAWN.opens), byGraves(DRAWN.trails)];
+const [nodes, opens, trails] = [bySwitch(DRAWN.nodes), bySwitch(DRAWN.opens), bySwitch(DRAWN.trails)];
 export const FOREST_DESIGN = {
   ...DRAWN,
   get nodes() { return nodes(); },
