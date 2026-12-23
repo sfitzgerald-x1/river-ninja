@@ -19,6 +19,8 @@ import { buildJourney } from './ascent/journey';
 import { realStandable } from './forestGround';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
 import { VALLEY_SHELF, VALLEY_SHELF_OF } from './valleyShelf';
+import { DUGOUT_OF } from './dugout';
+import { DUGOUT } from './dugoutOn';
 
 const SEEDS = [1, 2, 3];
 const T = 2_400_000;
@@ -82,6 +84,8 @@ const TRIES = 3000;
 const SPRINT = 12.5;
 
 type At = { x: number; y: number; z: number };
+/** a take-off that is always one of them. `touch`: a top that sheds him: put on it at full sprint with every move left, more than any real touch leaves him */
+type Extra = At & { kind: string; touch?: true };
 const show = (q: At) => `(${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`;
 /** every fault counted, the first 30 kept as texts */
 const collector = (): { n: number; texts: string[]; note: (s: string) => void } => {
@@ -109,6 +113,32 @@ const levels = (seed: number) => {
   if (!l) LEVELS.set(seed, (l = { off: build(seed, false), on: build(seed, true) }));
   return l;
 };
+
+/** the finished level WITH THE HIDDEN DUGOUT beside the maze, for row (h) alone: every other row stays without it */
+const WITH_DUGOUT = new Map<number, Level>();
+const withDugout = (seed: number): Level => {
+  let l = WITH_DUGOUT.get(seed);
+  if (!l) {
+    const was = DUGOUT.on;
+    DUGOUT.on = true;
+    try {
+      WITH_DUGOUT.set(seed, (l = build(seed, true)));
+    } finally {
+      DUGOUT.on = was;
+    }
+  }
+  return l;
+};
+/** what the dugout adds to stand on or touch, every one a take-off of its own: the bay's floor, the hump before it and the boulders' tops, read from the level */
+function dugoutStarts(level: Level): Extra[] {
+  const hf = new Heightfield(level.terrain);
+  const out: Extra[] = [];
+  for (let x = -69; x <= -49; x += 4) for (const z of [645, 649]) if (hf.height(x, z) < 67.5) out.push({ kind: 'the bay', x, y: hf.height(x, z), z });
+  for (let x = -47; x <= -41; x += 2) for (let z = 643; z <= 651; z += 2) if (hf.height(x, z) > 67.5) out.push({ kind: 'the hump', x, y: hf.height(x, z), z });
+  // (each boulder twice: there are only a few)
+  for (const b of DUGOUT_OF.get(level)!.boulders) if (b.id !== null) for (let k = 0; k < 2; k++) out.push({ kind: 'the boulders', x: b.x, y: b.top, z: b.z, touch: true });
+  return out;
+}
 
 /** (c) the share of a shelf that is steeper than 45°, every 0.125 m, from the heights 0.25 m to either side */
 function steepShare(t: TerrainData, { W, WHOLE }: Shelf): number {
@@ -175,9 +205,9 @@ function simOf(level: Level) {
 
 /** the tries that press Phase, by where they start: 9 m and more to the rock before the shelf (a step has room), or nearer. `rock`: no step made, and refused for the rock in front of him */
 interface Presses { tries: number; stepped: number; got: number; rock: number }
-interface Tries { tries: number; got: number; feet: string[]; highest: number; fired: number; twice: number; refused: Record<string, number>; phased: number; spins: number; starts: At[]; room: number; far: Presses; near: Presses; named: boolean; unplaced: number; upper: number }
+interface Tries { /** tries by the kind of the caller's take-offs */ by: Record<string, number>; tries: number; got: number; feet: string[]; highest: number; fired: number; twice: number; refused: Record<string, number>; phased: number; spins: number; starts: At[]; room: number; far: Presses; near: Presses; named: boolean; unplaced: number; upper: number }
 /** (e) aimed leaps at a shelf from the places in front of it, all of them under `UNDER`. `upper`: how many ended in the upper valley */
-function tries(level: Level, seed: number, shelf: Shelf): Tries {
+function tries(level: Level, seed: number, shelf: Shelf, extra: Extra[] = []): Tries {
   const { W, NAMED, AIM, AROUND, UNDER } = shelf;
   const { sim, p, ev, airSpins, refused } = simOf(level);
   const hf = sim.physics.terrain;
@@ -241,6 +271,9 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     for (let u = 0.5; u < d; u += 0.25) if (hf.height(q.x + ((tx - q.x) * u) / d, q.z + ((tz - q.z) * u) / d) > q.y + 2.5) return u;
     return d;
   };
+  // … and the ones named by the caller, all of them on which he stands
+  const kinds = new Map<At, string>();
+  for (const q of extra) if (q.touch || usable(q)) starts.push(q), kinds.set(q, q.kind);
   let more = 0;
   for (const { q } of costs) {
     if (more === 10) break;
@@ -254,7 +287,7 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
   // (Phase on top of what the chain does, pressed from tick `at` on until the game lets him: pressed for one tick only it was refused in five tries of six, in the middle of a stroke or right at the rock)
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
-  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, twice: 0, refused, phased: 0, spins: 0, starts, room: room.length, far: { tries: 0, stepped: 0, got: 0, rock: 0 }, near: { tries: 0, stepped: 0, got: 0, rock: 0 }, named, unplaced: 0, upper: 0 };
+  const out: Tries = { by: {}, tries: 0, got: 0, feet: [], highest: -Infinity, fired: 0, twice: 0, refused, phased: 0, spins: 0, starts, room: room.length, far: { tries: 0, stepped: 0, got: 0, rock: 0 }, near: { tries: 0, stepped: 0, got: 0, rock: 0 }, named, unplaced: 0, upper: 0 };
   const spins0 = airSpins();
   const rng = new Rng(shelf.RNG * seed); // (the same choices on both builds and in every run)
   const turns = new Map<At[], number>();
@@ -271,11 +304,17 @@ function tries(level: Level, seed: number, shelf: Shelf): Tries {
     const c = rng.int(0, CHAINS.length - 1);
     const at = rng.int(8, 67);
     const [, ...rest] = CHAINS[c];
-    if (!stand(from)) {
+    const touch = (from as Extra).touch;
+    if (touch) {
+      p.respawn({ x: from.x, y: from.y + 1.2, z: from.z }, sim.context(emptyInput(), FIXED_DT));
+      Object.assign(p.pos, { x: from.x, y: from.y + 0.02, z: from.z });
+      p.body.airJumpAvailable = p.body.airDashAvailable = true;
+    } else if (!stand(from)) {
       out.unplaced++;
       continue;
     }
     out.tries++;
+    if (kinds.has(from)) out.by[kinds.get(from)!] = (out.by[kinds.get(from)!] ?? 0) + 1;
     const yaw = Math.atan2(aim.x - p.pos.x, aim.z - p.pos.z) + spread;
     // (the run-up as in the pattern: he has his full sprint on the spot, one tick before the jump. More than he has from a small place: it can only help him)
     Object.assign(p.body.vel, { x: Math.sin(yaw) * SPRINT, y: 0, z: Math.cos(yaw) * SPRINT });
@@ -495,6 +534,39 @@ describe('the broken shelves', () => {
       expect(now.least).toBeGreaterThanOrEqual(RIB.over);
       expect(was.least, 'the control: the old rib').toBeLessThan(RIB.over);
     }, T);
+
+  // (h) WITH THE HIDDEN DUGOUT beside the maze (switched on for these rows only): its bay cuts into the rib's strip, and its floor, the hump and the boulders are new
+  // ground to come at the shelf from. The two rows the shelf hangs on, (g) and (e), once more on that level
+  for (const seed of SEEDS) {
+    it(`seed ${seed}: h. with the dugout the rib still stands ${RIB.over} m over the second shelf`, () => {
+      const level = withDugout(seed);
+      expect(DUGOUT_OF.has(level), 'the dugout is there').toBe(true);
+      expect(DUGOUT_OF.has(levels(seed).on), 'and only here').toBe(false);
+      const [now, without] = [ribOver(level.terrain), ribOver(levels(seed).on.terrain)];
+      console.log(`SHELF seed ${seed} h: the rib WITH THE DUGOUT: least ${now.least.toFixed(2)} m, ${now.at} (${now.places} places); without it ${without.least.toFixed(2)} m`);
+      expect(now.places).toBeGreaterThan(100);
+      expect(now.least).toBeGreaterThanOrEqual(RIB.over);
+    }, T);
+
+    it(`seed ${seed}: h. with the dugout nobody gets onto the second shelf from below, nor within 3 m of it`, () => {
+      const level = withDugout(seed), shelf = SHELVES[1], extra = dugoutStarts(level);
+      const r = tries(level, seed, shelf, extra), { low } = stepUp(level.terrain, shelf);
+      const kinds = ['the bay', 'the hump', 'the boulders'];
+      console.log(`SHELF seed ${seed} h: from below WITH THE DUGOUT: ${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} within 2.5 m of it, ${(low.y - r.highest).toFixed(2)} m under its lowest place ${show(low)}; ${kinds.map((k) => `${r.by[k] ?? 0} tries from ${k}`).join(', ')}; Phase from 9 m and more: ${r.far.stepped} of ${r.far.tries} stepped; from nearer: ${r.near.stepped} of ${r.near.tries}; ${r.upper} into the upper valley; ${r.unplaced} without a stand`);
+      console.log(`SHELF seed ${seed} h: the take-offs WITH THE DUGOUT: ${r.starts.map(show).join(' ')}`);
+      // (every kind really tried: a dugout without its boulders, or a bay he cannot stand in, would prove nothing)
+      for (const k of kinds) expect(r.by[k] ?? 0, `tries from ${k}`).toBeGreaterThan(100);
+      expect(r.tries).toBeGreaterThan(TRIES * 0.95);
+      expect(r.far.tries, 'tries with Phase from 9 m and more').toBeGreaterThan(TRIES / 4);
+      expect(r.far.stepped, 'Phase really stepped').toBeGreaterThan(r.far.tries / 3);
+      expect(r.spins, 'spins really fired').toBeGreaterThan(300);
+      expect(r.feet).toEqual([]);
+      expect(r.got).toBe(0);
+      expect(r.upper, 'leaps from below into the upper valley').toBe(0);
+      // (nearer than that and the rib's east end has to be closed: the lead, 2026-12-23)
+      expect(low.y - r.highest, 'his feet under the shelf, m').toBeGreaterThanOrEqual(3);
+    }, T);
+  }
 
   it('seed 1: f. the control: with the old heights put back all are flat', () => {
     const { off, on } = levels(1);

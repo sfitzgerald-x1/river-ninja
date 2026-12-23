@@ -23,8 +23,10 @@ import { forestCanes } from './forestCanes';
 import { trodden } from './trodden';
 import { forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
+import { dugoutTrail } from './dugoutTrail';
 import { SnowTracks } from './snowTracks';
 import { forestReeds } from './forestReeds';
+import { driftFoot, dugoutLights, dugoutStone } from './dugout';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
@@ -159,6 +161,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
     if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
+    const dugout=level.canePatches?.length && level.solids.some(dugoutStone);
+    if(dugout) wash.defines.DUGOUT_BANK=1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
@@ -185,8 +189,10 @@ export class InkWorldRenderer implements WorldRenderer {
     const stand=hunt && plantFloor(level,hunt,terrain,paths);
     const ways=level.paths ?? [];
     const lines=ways.filter(p=>p.surface==='earth' && forestWay(p.id) && snow?.trails.includes(p.id));
+    const clue=snow && dugoutTrail(level.decor);
+    if(clue) lines.push(clue);
     const pressed=new Set(lines.map(p=>p.id));
-    const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots,id=>pressed.has(id));
+    const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots,id=>pressed.has(id),clue);
     if(stand) {
       wash.defines.CANE_FLOOR=1;
       const apron=new T.Box2();
@@ -288,6 +294,17 @@ export class InkWorldRenderer implements WorldRenderer {
     const gorge=stoneCrossing(walls);
     const stable = stablePieces(walls);
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
+    if(dugout) {
+      const candles=dugoutLights(level.decor,terrain);
+      batch({x:-62,y:0,z:648},f=>{
+        f.litter(driftFoot(terrain),true);
+        if(candles) f.litter(candles.bases,true);
+      },true);
+      if(candles) {
+        this.root.add(candles.lights);
+        this.animated.push(candles.lights.material);
+      }
+    }
     const crossingArt=firstBridge(walls);
     if(crossingArt) this.root.add(...crossingArt.meshes);
     const fitted=rockJoints(walls);

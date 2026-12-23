@@ -1,7 +1,7 @@
 // THE NEW VALLEY's ORDER — the one place that says what runs when (the forest owner's rule), after the leg's other post-stretch
 // jobs and before the hunters' forest:
 //   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the hillside by the climb → the lower
-//   river's bed → THE HOLLOW behind the graves → THE BROKEN SHELVES → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → THE GATEKEEPERS → the hunt.
+//   river's bed → THE HOLLOW behind the graves → THE BROKEN SHELVES → THE DUGOUT beside the maze → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → THE GATEKEEPERS → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
 import { liftArenas } from './ascent/arenaKit';
@@ -10,6 +10,7 @@ import { RELIEF_OF } from './ascent/build';
 import type { PostStretchJob } from './ascent/journey';
 import { addForestBridges, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
 import { climbRocks } from './climbRocks';
+import { dugoutCurtain } from './dugoutCurtain';
 import { openForestBrook } from './forestBrook';
 import { joinGorgeRiver } from './gorgeRiver';
 import { addGatekeepers } from './journey/gatekeepers';
@@ -17,6 +18,8 @@ import { addStables } from './journey/stables';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { snowRocks } from './snowRocks';
 import { addStoneBridge, STONE_BRIDGE } from './stoneBridge';
+import { addDugout } from './dugout';
+import { valleyDugout } from './valleyDugout';
 import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
 import { valleyHillside } from './valleyHillside';
 import { valleyRecess } from './valleyRecess';
@@ -45,15 +48,18 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   wadeRiver(level);
   valleyRecess(level, stretch); // (the hollow in the rock face behind the graves: on the lift's finished ground, before the hunters are laid)
   valleyShelf(level, stretch); // (the four flat tops seen from the lookout, broken into slabs of rock: upwards only)
+  valleyDugout(level, stretch); // (the hidden bay in the cliff beside the maze's dead end D5; switched off: nothing)
   // (the stone bridge, on the finished rims)
   if (VALLEY_GORGE.on) addStoneBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) }, STONE_BRIDGE, stretch);
   valleyRock(level, stretch);
   // (OUR ROCKS, on the finished ground; before the stables, whose test counts what follows them)
   snowRocks(level, stretch); // (the lookout at the cliff's edge)
   climbRocks(level, stretch); // (the quick line beside the climb)
+  addDugout(level, stretch); // (the boulders before the hidden bay, the blue knight, and the find on its stone; switched off: nothing)
   addStables(level, parts, stretch);
   declareShaped(level, before);
   addGatekeepers(level, stretch); // (the four and the shut main gate, in the finished yard; switched off: nothing)
+  dugoutCurtain(level);
 };
 
 /** ITS ROCK, DECLARED for the validators (`reliefFeatures`), as the palace's ground is: a cell beside a point where this valley changed the SLOPE by 0.25 m and

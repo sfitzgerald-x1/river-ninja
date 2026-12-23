@@ -5,7 +5,7 @@
 //    the river too), connected to the stair top's S0 without crossing the open edges, is INSIDE `Level.hunts[0].bounds` and
 //    ≥ 3 m from every CLOSED edge: the polygon runs into the rock or the deep water, on both banks;
 //  - the OPEN edges stay on their lines: the stair's top step (z 562), the cliff (z 658), and THE CLIMB's EDGE (`climbEdge`: x 96
-//    from z 646 on) — past them he has left the hunt;
+//    from z 646 on) — past them he has left the hunt; so has he in THE DUGOUT behind D5 (`inDugout`, only with it on);
 //  - THE GLADE (the lead's rule from the boss reviewer's read): no hunter's post within 3 m of a glade's edge (the phantom's
 //    "found" radius 2 m + 1 m), no `hunter-hide` thicket overlapping a glade — the smallest gap printed;
 // AND THE LEVEL's REPORT (the lead: the accepted limit — from a top no hunter can reach he can hit each hunter within 24 m
@@ -18,7 +18,7 @@ import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
 import { FOREST_DESIGN } from './forestHunt.design';
-import { FOREST_HUNT, FOREST_HUNT_OF, climbEdge, inPolygon } from './forestHunt';
+import { FOREST_HUNT, FOREST_HUNT_OF, climbEdge, inDugout, inPolygon } from './forestHunt';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const Z0 = 562;
@@ -89,7 +89,7 @@ describe("the hunt's bounds run past every place a body can stand or wade (the l
       const closed = B.map((a, i) => [a, B[(i + 1) % B.length]] as const).filter(
         ([a, b]) => !((a.z === Z0 && b.z === Z0) || (a.z === Z1 && b.z === Z1) || (open(a) && open(b))),
       );
-      const cells = bodyReach(L, { keep: (x, z) => x <= climbEdge(z) });
+      const cells = bodyReach(L, { keep: (x, z) => x <= climbEdge(z) && !inDugout(x, z) });
       // (the village stays out: none of its houses nor its shrine is hunting ground)
       for (const c of L.checkpoints) if (c.shrine && /village/i.test(c.name ?? '')) expect(inPolygon(B, c.pos.x, c.pos.z)).toBe(false);
       expect(L.solids.filter((s) => s.tag === 'village-roof' && inPolygon(B, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)).map((s) => s.id)).toEqual([]);
