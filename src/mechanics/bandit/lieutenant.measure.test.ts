@@ -5,7 +5,7 @@
 // second after he sees it; light = he never uses the heavy; spam = he only swings and never dodges.
 import { describe, expect, it } from 'vitest';
 import type { CharacterView } from '../../core/contract';
-import { box3, Rng } from '../../core/math';
+import { box3, forwardFromYaw, rightFromYaw, Rng } from '../../core/math';
 import { backKiterBot, decentBot, heavyMashBot, hintFor, kiteBot, mixedMashBot, slideLoopBot, spamBot, sprintLoopBot, sprintMashBot, type BotMaker } from '../combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf } from '../combat/fighter';
 import { COMBAT } from '../shared/tuning';
@@ -136,6 +136,11 @@ function perch(spec: string): string {
   const n = Number(o.n ?? 20);
   const top = Number(o.h ?? 3);
   const half = o.wide === '1' ? 3 : 1.5; // `move=1`: he walks to the edge nearest to his mark; `wide=1`: on a perch 6 m wide
+  // `bank=1`: no block (he jumps onto a low one) but steep natural ground, about 63 degrees
+  const bank = o.bank === '1' ? (x: number, z: number) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - half))) : undefined;
+  let struck = 0;
+  let ups = 0;
+  const above: number[] = []; // what he lost while the player stood higher than his swing reaches
   const lost: number[][] = [];
   let dead = 0;
   let thrown = 0;
@@ -144,11 +149,13 @@ function perch(spec: string): string {
   for (let seed = 1; seed <= n; seed++) {
     const rng = new Rng(0x9e4c + seed * 131);
     const j = (x: number, z: number) => at(x + rng.range(-1.5, 1.5), 0, z + rng.range(-1.5, 1.5));
-    const w = setupReal([spawn(900, j(0, 6), Math.PI, {}, 'lieutenant'), spawn(901, j(-3, 6), Math.PI), spawn(902, j(3, 6), Math.PI)], at(0, top, 0), flatLevel([solid(box3(-half, 0, -half, half, top, half)), ...(o.wall === '1' ? [solid(box3(-6, 0, 9, 6, 2.6, 9.4))] : [])]), 0, { check: false, autoRespawn: false });
-    const foes = [900, 901, 902].map((id) => w.sim.actors.find((a) => a.id === id)!) as unknown as LieutenantActor[];
+    const w = setupReal([spawn(900, j(0, 6), Math.PI, {}, 'lieutenant'), ...(o.men === '0' ? [] : [spawn(901, j(-3, 6), Math.PI), spawn(902, j(3, 6), Math.PI)])], at(0, top, 0), flatLevel([...(o.bank === '1' ? [] : [solid(box3(-half, 0, -half, half, top, half))]), ...(o.wall === '1' ? [solid(box3(-6, 0, 9, 6, 2.6, 9.4))] : [])], [], bank), 0, { check: false, autoRespawn: false });
+    const foes = (o.men === '0' ? [900] : [900, 901, 902]).map((id) => w.sim.actors.find((a) => a.id === id)!) as unknown as LieutenantActor[];
     const eye = new GameEye(w.sim.physics, w.player, 0);
     w.step();
     for (const f of foes) f.notice(w.ctx(), { ...w.player.pos }, 'group');
+    let up = 0;
+    let goUp = false;
     let next = w.sim.time + 2; // (the fight is on: they have had 2 s to see him up there)
     for (let i = 0; i < 62 * 60; i++) {
       const s = senseFor(w.sim, w.player, foes, []);
@@ -168,18 +175,41 @@ function perch(spec: string): string {
         const a = Math.atan2(gx, gz) - Math.atan2(mark.pos.x - w.player.pos.x, mark.pos.z - w.player.pos.z);
         if (Math.hypot(gx, gz) > 0.35) keys = [...(Math.cos(a) > 0.38 ? ['forward'] : Math.cos(a) < -0.38 ? ['back'] : []), ...(Math.sin(a) > 0.38 ? ['left'] : Math.sin(a) < -0.38 ? ['right'] : [])];
       }
-      w.step(eye.see(mark ? s.aim(s.chest(mark), keys as never, go ? ['throw'] : []) : null));
+      const hp0 = foes[0].hp();
+      const high = w.player.pos.y - foes[0].pos.y > 1.0;
+      const input = eye.see(mark ? s.aim(s.chest(mark), keys as never, go ? ['throw'] : []) : null);
+      if (o.jump === '1') {
+        // he really runs off the bank and jumps up it again, as fast as his legs do it (`h=0`: the same run on level ground), throwing all the while
+        const hp = (w.player as unknown as { health: { hp: number; max: number } }).health;
+        hp.hp = hp.max;
+        const p = w.player.pos;
+        const hi = half - 0.6;
+        const lo = half + 0.6 + 0.7;
+        const stands = w.player.view().grounded;
+        if (goUp && stands && Math.abs(p.z - hi) < 0.4 && p.y > top - 0.15) { goUp = false; ups++; }
+        else if (!goUp && stands && p.z > lo - 0.4) goUp = true;
+        const d = { x: -p.x, z: (goUp ? hi : lo) - p.z };
+        const l = Math.max(1, Math.hypot(d.x, d.z));
+        const rt = rightFromYaw(input.cameraYaw);
+        const fw = forwardFromYaw(input.cameraYaw);
+        input.move = { x: (d.x * rt.x + d.z * rt.z) / l, y: (d.x * fw.x + d.z * fw.z) / l };
+        if (goUp && stands && top > 0 && p.y < top - 0.3 && p.z < lo + 0.3) input.pressed.jump = input.down.jump = true;
+      }
+      w.step(input);
+      if (high) up += hp0 - foes[0].hp();
       if (w.player.pos.y < top - 0.5) down++;
     }
     thrown += w.events('throw', (p) => p.ownerId === w.player.id).length;
+    struck += w.events('enemyTelegraph').length;
+    above.push(up);
     hurt += w.events('hit', (p) => p.targetId === w.player.id).length;
-    lost.push(foes.map((f) => f.maxHp() - Math.max(0, f.hp())));
+    lost.push([0, 1, 2].map((k) => (foes[k] ? foes[k].maxHp() - Math.max(0, foes[k].hp()) : 0)));
     dead += foes.filter((f) => !f.alive()).length;
   }
   (LIEUTENANT.perch as { on: boolean }).on = true;
   const col = (k: number) => lost.map((l) => l[k]);
   const men = lost.map((l) => Math.max(l[1], l[2]));
-  return `[row] ${spec} | fallen ${dead} of ${n * 3} | he lost most ${Math.max(...col(0))}, in ${col(0).filter((v) => v > 0).length} stands | a man lost most ${Math.max(...men)}, over 16 in ${men.filter((v) => v > 16).length} stands, median ${med(men)} | thrown ${(thrown / n).toFixed(0)} a stand | the player was hit ${hurt} times, off his perch ${down} steps`;
+  return `[row] ${spec} | fallen ${dead} of ${n * (o.men === '0' ? 1 : 3)} | he lost most ${Math.max(...col(0))}, median ${med(col(0))}, over 24 in ${col(0).filter((v) => v > 24).length} stands, in ${col(0).filter((v) => v > 0).length} stands | FROM ABOVE most ${Math.max(...above)}, over 24 in ${above.filter((v) => v > 24).length} | a man lost most ${Math.max(...men)}, over 16 in ${men.filter((v) => v > 16).length} stands, median ${med(men)} | thrown ${(thrown / n).toFixed(0)} a stand | the player was hit ${hurt} times, their swings begun ${struck}, off his perch ${down} steps${o.jump === '1' ? ` | he got up there ${(ups / n).toFixed(0)} times a stand` : ''}`;
 }
 function row(spec: string): string {
   if (spec.trim().startsWith('perch')) return perch(spec);
