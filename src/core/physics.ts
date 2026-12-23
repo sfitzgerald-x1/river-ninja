@@ -211,6 +211,12 @@ export interface MoveOptions {
   wasGrounded?: boolean;
 }
 
+export interface WaterHit {
+  surfaceY: number;
+  depth: number;
+  river: River;
+}
+
 export interface RayHit {
   point: Vec3;
   normal: Vec3;
@@ -341,7 +347,7 @@ export class PhysicsWorld {
   private readonly byOrder = (p: Solid, q: Solid): number => (this.order.get(p) ?? 0) - (this.order.get(q) ?? 0);
 
   /** querySolids into the first n entries of `out` (later entries are stale: never read them); returns n. */
-  private queryInto(b: Box3, out: Solid[]): number {
+  queryInto(b: Box3, out: Solid[]): number {
     const x0 = Math.floor(b.min.x / CELL);
     const x1 = Math.floor(b.max.x / CELL);
     const z0 = Math.floor(b.min.z / CELL);
@@ -546,15 +552,22 @@ export class PhysicsWorld {
 
   private readonly river = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
 
-  /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river. */
-  waterAt(x: number, z: number): { surfaceY: number; depth: number; river: River } | null {
+  /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river.
+   *  A hit fills and returns `out` if supplied, otherwise a fresh record. A miss leaves `out` untouched. */
+  waterAt(x: number, z: number, out?: Partial<WaterHit>): WaterHit | null {
     for (const r of this.level.rivers) {
       if (!riverReaches(r, x, z)) continue;
       // no cached broad phase: River points / widths may be edited in place (contract), so every call reads them live
       const s = riverSampleInto(r, x, z, this.river);
       if (s && s.dist <= s.halfWidth) {
         const depth = s.surfaceY - this.terrain.height(x, z);
-        if (depth > 0) return { surfaceY: s.surfaceY, depth, river: r };
+        if (depth > 0) {
+          if (!out) return { surfaceY: s.surfaceY, depth, river: r };
+          out.surfaceY = s.surfaceY;
+          out.depth = depth;
+          out.river = r;
+          return out as WaterHit;
+        }
       }
     }
     return null;

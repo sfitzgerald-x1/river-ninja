@@ -19,6 +19,11 @@ Reference art (local paths on this machine; view them):
 - Very fast parkour (run, jump, wall-run, climb chained together); short sword shadow-swipe + circular charge attack;
   shurikens; dodge-based combat with NO blocking; small health bar; stealth assassinations; red ninja squads; slow,
   hard-hitting, damage-resistant shogun bosses inside scalable forts.
+- **Walls and fences can be run along** (the user, 2026-12-23: "all fences like this should allow it, and in general most structures
+  should be runnable"). Whatever looks like a wall or a fence and is tall enough takes a wall run, from its first post to its last.
+  An exception needs a named reason: it would let him round a boss, past a shut gate or out of the map.
+- **Everything built makes sense where it stands** (the user, about the temple court and the autumn village): no building without a
+  purpose, no camp fire against a wall, tent or shrub, no path as steep and tilted as the hill it crosses.
 
 ## The contract
 

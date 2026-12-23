@@ -297,14 +297,15 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     const byId = (p: number, q: number) => p - q;
     return { changed: changed.sort(byId), near: near.sort(byId) };
   };
-  it('the journey (seed 1): only 113, 115, 2008, 2101 and the palace\'s 3012, 3013 and 3014 have a zone within their range (+ 2209 once he stands by the forest hunt)', () => {
+  it('the journey (seed 1): only 113, 114, 115, 2008, 2101, the maze\'s 2509 and the palace\'s 3012, 3013 and 3014 have a zone within their range (+ 2209 once he stands by the forest hunt)', () => {
     // (3012 and 3013, over the Arrow Walk: the GARDEN GATE shrine's rest circle at the edge of their range; 3014, on the pagoda: the
     // garden's hidden whites, group 507, whose box he is posted in)
     const L = buildJourney(1);
     // the hunters' forest: its hunt bounds come within the village archer 2209's range
     const village = L.hunts?.length && L.spawns.enemies.some((e) => e.id === 2209) ? [2209] : [];
-    // (the 40 m bow adds none: the nearest other, 114, has the Fort shrine's disc 43 m off)
-    expect(table('journey', L).changed).toEqual([113, 115, 2008, 2101, ...village, 3012, 3013, 3014]);
+    // (the sakura maze: 114 has the Fort shrine's disc some 38 m off since the shrine stands at the maze's gate; 2509, on the watchtower, has the circle of the white by the
+    // hidden shuriken in her camp)
+    expect(table('journey', L).changed).toEqual([113, 114, 115, 2008, 2101, ...village, 2509, 3012, 3013, 3014]);
   }, 300_000);
   it("today's layout (seed 1): within 30 m only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside it); the 40 m bow adds at most 124 and 131", () => {
     const { changed, near } = table('today', buildAscent(1));

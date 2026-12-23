@@ -17,7 +17,12 @@ import { longForm } from '../mode';
 import { fortGraph, palaceLift } from './graph';
 import { hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';
+<<<<<<< HEAD
 import { mainWay, PALACE_STAGES, WEST_WAY } from './palace';
+=======
+import { SAKURA_MAZE, SAKURA_MAZE_ON } from '../sakuraMaze';
+import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
+>>>>>>> origin/main
 import { PALACE_SHRINES, placeShrines } from './shrines';
 import { WEST } from './westWing';
 
@@ -73,9 +78,11 @@ describe("the palace's shrines", () => {
       const L = journey(seed);
       // (the exits, `Checkpoint.bossExit`, have fixed ids of their own: journey/bossExits.ts)
       const built = L.checkpoints.filter((c) => c.bossExit === undefined && !NEW.includes(c.name ?? ''));
-      // (13 was the Waystation shrine's: it is gone, its number unused)
-      expect(built.map((c) => c.id)).toEqual(built.map((_, i) => (i + 1 < 13 ? i + 1 : i + 2)));
-      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [3, 'Fort shrine'], [8, 'Hamlet shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [18, village(L)], [21, 'Temple walk shrine']]);
+      // (13 was the Waystation shrine's: it is gone, its number unused; the Fort shrine behind the sakura maze's gate has a number of its own: the old one
+      // leads back before the maze, `Level.retiredShrines`)
+      const fort = SAKURA_MAZE_ON.on ? SAKURA_MAZE.shrineIds.fort : 3;
+      expect(built.map((c) => c.id)).toEqual(built.map((_, i) => (i === 2 ? fort : i + 1 < 13 ? i + 1 : i + 2)));
+      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [8, 'Hamlet shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [18, village(L)], [21, 'Temple walk shrine']]);
       expect(NEW.map((n) => at(L, n).id)).toEqual([22, 23, 24, 25]);
       expect(shrinesOf(L).slice(-6).map((c) => c.name)).toEqual([village(L), ...NEW, 'Temple walk shrine']);
       NEW.forEach((n, i) => expect(previousShrinePos(L, at(L, n).id)).toEqual(at(L, i ? NEW[i - 1] : village(L)).pos));

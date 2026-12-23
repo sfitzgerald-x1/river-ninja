@@ -475,8 +475,8 @@ describe('the level check', () => {
     // GUARDS groundProblems(): deepWater, outsiders and leavesGround, asked of `part.ground`
     const pool: Zone = { id: 9100, kind: 'deepWater', box: box3(31, -3, 5, 35, 3, 11) };
     expect(check({ companies: two() }, four(), { zones: [pool] })).toEqual([expect.stringMatching(/company 2: water deeper/)]);
-    const archer = spawn(7901, at(-14, 0, -20), 0, { groupId: 79, class: 'archer', watch: [at(-14, 0, 0)] });
-    expect(check({ companies: two() }, [...four(), archer])).toContainEqual(expect.stringMatching(/company 1: 7901 \(archer\)/));
+    const outsider = spawn(7901, at(-14, 0, -20), 0, { groupId: 79, class: 'bandit' });
+    expect(check({ companies: two() }, [...four(), outsider])).toContainEqual(expect.stringMatching(/company 1: 7901 \(bandit\)/));
     // (the two grounds meet at x = 0: he would never leave the two together, but he leaves his own)
     const meet = [company(A, box3(-30, 0, 0, 0, 0, 20)), company(B, box3(0, 0, 0, 30, 0, 20))];
     const flies = (to: Vec3) => check({ companies: meet }, [red(7801, -14, 9, { class: 'sorcerer', fightAt: to }), ...four().slice(1)]);

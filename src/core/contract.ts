@@ -1494,7 +1494,7 @@ export interface CharacterView {
    *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
    *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
    *  the warning itself is `telegraph`, the last 1.2 s of it. */
-  castPattern?: 'bolts' | 'line' | 'fan' | 'ring';
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring' | 'cage';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
@@ -2022,7 +2022,7 @@ export interface GameEvents {
    *  up to 0.25 m from one of the published `places` (his body still stands in its flame), once they have been shown for
    *  0.5 s, with no wall between by then. Anybody else it
    *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc' | 'fireCage'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -2122,6 +2122,10 @@ export interface GameEvents {
    *  matching tell as a harmless warning with no further lit or flash rendering of it, even if a clock-driven renderer
    *  had already started lighting it. `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
+  /** The middle of an announced 'fireCage' has moved: it goes along with the player for the first part of its warning, then lies still. Never after `groundTellLit`.
+   *  'fireCage' (the sorcerer's): a closed ring of STANDING fire of `radius` round `a`, `hurtHeight` high, `halfWidth` to each side of the circle. Until it is lit it is a warning
+   *  along the circle alone; what lies inside it never burns, neither before nor after. */
+  groundTellMove: { ownerId: number; tellId: number; a: Vec3 };
   /** The places of an announced 'fireDisc' (`groundTell.places`) have become fewer while it stands: a gate has shut. The whole list as it is now, never
    *  with a place that was not in the first one; empty = none is left. The renderer's small flames go from every other place at once. */
   groundTellPlaces: { ownerId: number; tellId: number; places: readonly number[] };
@@ -2511,6 +2515,8 @@ export interface WorldRenderer {
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
+  /** Snow lying on the drawn surface at a ground contact, not falling snow at that altitude. */
+  snowOnSurface?(x: number, y: number, z: number): boolean;
   dispose(): void;
   /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
   setBattles?(list: readonly BattleView[]): void;
@@ -2571,7 +2577,7 @@ export interface VfxSystem {
   setPhysics?(physics: PhysicsWorld): void;
   /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
    *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
-  setWeatherCover?(cover: readonly Box3[]): void;
+  setWeatherCover?(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

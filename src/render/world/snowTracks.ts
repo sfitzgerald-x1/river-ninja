@@ -1,7 +1,7 @@
 import * as T from 'three';
-import type { CharacterView, Level } from '../../core/contract';
-import { box3, type Vec3 } from '../../core/math';
-import { PhysicsWorld } from '../../core/physics';
+import type { CharacterView, Level, Solid } from '../../core/contract';
+import { box3, type Box3, type Vec3 } from '../../core/math';
+import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
@@ -102,10 +102,21 @@ function trackMesh() {
 class SnowBed {
   private readonly probe=box3(0,0,0,0,0,0);
   private readonly field:PhysicsWorld;
-  constructor(private readonly level:Level,private readonly paths?:T.DataTexture) {
+  private readonly candidates:Solid[]=[];
+  private readonly water:Partial<WaterHit>={};
+  constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
+    cover:readonly Box3[], bare:readonly Box3[]) {
     const line=level.backdrop.snow!.line;
-    // No second valley-wide collision index: only obstacles reaching the snow.
-    this.field=new PhysicsWorld({...level,solids:level.solids.filter(s=>s.box.max.y>=line)});
+    // Index the drawn eaves alongside the snowy solids in this private grid.
+    // Never scan several thousand roof strips per footfall or add them to play.
+    const solids=level.solids.filter(s=>s.box.max.y>=line);
+    const mask=(box:Box3,tag:'snow-shelter'|'snow-finish')=>{
+      if(box.max.y>=line) solids.push({id:-1-solids.length,box,material:'wood',tag});
+    };
+    for(const box of cover) mask(box,'snow-shelter');
+    for(const box of bare) mask(box,'snow-finish');
+    for(const d of level.drawn??[]) mask(d.box,d.kind==='roof'?'snow-shelter':'snow-finish');
+    this.field=new PhysicsWorld({...level,solids});
   }
 
   height(x:number,z:number) {
@@ -127,19 +138,40 @@ class SnowBed {
     return this.field.terrain.height(x,z)-twist*Math.min(a*b,(1-a)*(1-b))/(n*n);
   }
 
-  supports(v:CharacterView,x:number,y:number,z:number,r:number) {
-    if(!Number.isFinite(y) || snowAt(this.level,y)<.45 || Math.abs(y-v.pos.y)>.45) return false;
-    // A toe can reach past a plank or rock while the owner stands on it.
-    if(Math.abs(this.field.terrainHeight(v.pos.x,v.pos.z)-v.pos.y)>.31) return false;
-    const {min,max}=this.probe;
-    min.x=x-r; min.y=y-.035; min.z=z-r;
-    max.x=x+r; max.y=y+.22; max.z=z+r;
-    if(this.field.querySolids(this.probe).length || this.field.waterAt(x,z)) return false;
-    for(const d of this.level.drawn??[]) {
-      const b=d.box;
-      if(d.kind==='paving' && b.max.y>=min.y && b.max.y<=max.y && b.max.x>=min.x && b.min.x<=max.x && b.max.z>=min.z && b.min.z<=max.z) return false;
+  /** Point contact for debris, or the entire terrain decal for a footprint.
+   * The latter must fit on a continuous snow bed, not bridge a step or eave. */
+  snowOnSurface(x:number,y:number,z:number,r=0) {
+    if(!Number.isFinite(y) || snowAt(this.level,y)<.45) return false;
+    const {min,max}=this.probe, pad=Math.max(r,.001);
+    min.x=x-pad; min.y=y-.035; min.z=z-pad;
+    max.x=x+pad; max.y=Infinity; max.z=z+pad;
+    let cap=false;
+    // Only the counted prefix belongs to this contact; a previous one may have hit more solids.
+    const count=this.field.queryInto(this.probe,this.candidates);
+    for(let i=0;i<count;i++) {
+      const s=this.candidates[i], b=s.box;
+      if(s.tag==='snow-finish') {
+        if(b.min.y<=y+.22) return false;
+      } else if(s.tag==='snow-shelter') {
+        if(b.max.y>y+.035) return false;
+      } else {
+        // A higher floor or roof shelters the contact. Its own exposed top
+        // still receives the winter wash. The terrain brush can't fit solids.
+        if(r || b.max.y>y+.035) return false;
+        if(s.material==='wood' || s.material==='bamboo' || s.material==='vine') return false;
+        cap=true;
+      }
     }
-    return true;
+    if(cap) return true;
+    // A stamp already used height() for its centre; the blade supplies an
+    // independent physics height, which may differ by a terrain subdivision.
+    return !this.field.waterAt(x,z,this.water) && (r>0 || Math.abs(this.height(x,z)-y)<.08);
+  }
+
+  supports(v:CharacterView,x:number,y:number,z:number,r:number) {
+    // A toe can reach past a plank or rock while the owner stands on it.
+    return Math.abs(y-v.pos.y)<=.45 && Math.abs(this.field.terrainHeight(v.pos.x,v.pos.z)-v.pos.y)<=.31 &&
+      this.snowOnSurface(x,y,z,r);
   }
 }
 
@@ -161,9 +193,12 @@ export class SnowTracks {
   private readonly drag=new Map<number,{x:number;z:number;seen:boolean}>();
   private next=0;
   private last=-Infinity;
-  constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial) {
-    this.bed=new SnowBed(level,paths);
+  constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial,
+    cover:readonly Box3[]=[],bare:readonly Box3[]=[]) {
+    this.bed=new SnowBed(level,paths,cover,bare);
   }
+
+  snowOnSurface(x:number,y:number,z:number) { return this.bed.snowOnSurface(x,y,z); }
 
   private attribute(name:string,size:number) {
     const attr=new T.InstancedBufferAttribute(new Float32Array(CAP*size),size).setUsage(T.DynamicDrawUsage);
