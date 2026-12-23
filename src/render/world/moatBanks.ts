@@ -12,7 +12,9 @@ export function moatBanks(t:TerrainData, mask?:Uint8Array) {
   // row. End it at the same x limits so the ways out stay grass.
   const foot=BANDIT_MOAT.south.bed[0];
   const hill=BANDIT_MOAT.hillRock.map(([w,s,e])=>[w,s,e,foot] as const);
-  for(const [west,south,east,north] of [...BANDIT_MOAT.steep,...hill]) {
+  // Carry the slate round the southeast corner, stopping at the gate tower.
+  const corner=[16,-162,18,-152] as const;
+  for(const [west,south,east,north] of [...BANDIT_MOAT.steep,...hill,corner]) {
     const x0=Math.max(0,Math.ceil((west-originX)/c)), x1=Math.min(cols-1,Math.floor((east-originX)/c));
     const z0=Math.max(0,Math.ceil((south-originZ)/c)), z1=Math.min(rows-1,Math.floor((north-originZ)/c));
     for(let j=z0;j<=z1;j++) for(let i=x0;i<=x1;i++) paint[j*cols+i]=255;

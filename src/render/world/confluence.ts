@@ -207,7 +207,10 @@ ${fan<0?'':`
       // Carry split blue bristles a few metres into the quiet reflection.
       float reach=still?wet.g:wet.r;
       float w=smoothstep(-5.8,-.22,reach+min(.0,reach+.22)*comb*1.15);${fan<0?'':`
-      if(fan && still) w=smoothstep(.03,.97,way.r+4.*way.r*(1.-way.r)*comb*.85);`}
+      // The baked reach is already smooth. A second smoothstep used to
+      // pinch the green/blue transition back into a short hard stripe.
+      if(fan) w=still ? way.r+way.r*(1.-way.r)*comb*1.3
+                      : smoothstep(-7.95,-.22,reach+min(.0,reach+.22)*comb*.68);`}
       vec3 blue=mix(vec3(.123,.255,.335),vec3(.6,.74,.785),smoothstep(-.29,.31,comb+.024));
       blue+=vec3(.48,.5,.46)*smoothstep(.53,.94,tip.b+.38*load.b);
       float calm=smoothstep(-.57,4.4,wet.r+.84*comb);
