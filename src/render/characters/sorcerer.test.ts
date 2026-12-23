@@ -195,6 +195,33 @@ describe('Sorcerer', () => {
     expect(glow.value).toBe(0);
     expect(point(sword).distanceTo(point(offhand))).toBeGreaterThan(0.85);
   });
+  it('leaves a clear flame pocket above a continuous two-hand grip', () => {
+    const g = model('ninja', 'sorcerer');
+    const { position, swatch } = g.attributes;
+    const index = g.index!, bow = joints.indexOf('bow');
+    const face = new T.Triangle(), closest = new T.Vector3();
+    const clearance = (p: T.Vector3) => {
+      let distance = Infinity;
+      for (let i = 0; i < index.count; i += 3) {
+        if (swatch.getX(index.getX(i)) !== bow) continue;
+        face.a.fromBufferAttribute(position, index.getX(i));
+        face.b.fromBufferAttribute(position, index.getX(i + 1));
+        face.c.fromBufferAttribute(position, index.getX(i + 2));
+        distance = Math.min(distance, face.closestPointToPoint(p, closest).distanceTo(p));
+      }
+      return distance;
+    };
+    // Check the faces, not just the vertices: a blade could span the socket.
+    const fire = clearance(new T.Vector3(0.03, 0.62, 0));
+    expect(fire).toBeGreaterThan(0.06);
+    expect(fire).toBeLessThan(0.12);
+    for (let i = 0; i <= 18; i++) {
+      const radius = clearance(new T.Vector3(0, -0.05 * i, 0));
+      expect(radius).toBeGreaterThan(0.02);
+      expect(radius).toBeLessThan(0.03);
+    }
+    g.dispose();
+  });
   it('banks away, reels further on a hard hit, then falls from flight without resurrecting', () => {
     const v = mage();
     v.anim = 'levitate';
