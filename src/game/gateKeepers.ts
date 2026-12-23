@@ -5,7 +5,7 @@
 // kinds: a gate with keepers, a court to clear, a mini-boss's seal. This decides WHEN the line and the marks show and whom they
 // mark; the HUD and touch only draw it. It never decides when a gate lifts (src/core/barredGates.ts does). Stepped once per fixed step,
 // after the gates.
-import type { GateFacts } from '../core/barredGates';
+import { sameCourt, type GateFacts } from '../core/barredGates';
 import { BOSS_NAMES, type Actor, type CharacterView, type HudView, type Level } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 
@@ -174,14 +174,15 @@ export class GateKeepers {
   }
 
   /** Who holds the gate from outside its court. It begins only with the player over the court, so nobody is marked because a fight
-   *  spills out with him; once marked he stays so, wherever the player goes, until he is back in the court, hides or holds it no longer. */
+   *  spills out with him; once marked he stays so, wherever the player goes, until he is back in the court, hides or holds it no longer.
+   *  Having reached any gate of the court will do: else the mark would go at a second one that he comes to from outside, looking for him. */
   private watch(g: GateFacts, p: Fact): void {
     const was = this.strays.get(g.def.id);
     if (!g.shut || !g.outsiders.size) {
       if (was) this.strays.delete(g.def.id);
       return;
     }
-    const begins = p.alive && this.reached.has(g.def.id) && inCourt(p.pos, g);
+    const begins = p.alive && inCourt(p.pos, g) && this.gates.some((q) => this.reached.has(q.def.id) && sameCourt(q.def, g.def));
     const now = (g.holders ?? []).filter((a) => g.outsiders.has(a.id) && (begins || was?.has(a.id)) && (!hiding(a) || this.overdue(g, a)));
     this.strays.set(g.def.id, new Set(now.map((a) => a.id)));
   }

@@ -681,6 +681,17 @@ describe('the mark over one who holds the gate from outside its court', () => {
     expect(r.line()).toEqual([7, 3, [102]]);
   });
 
+  it('two gates of one court: marked at the one, he stays so when the player comes to the other from outside', () => {
+    const WEST: BarredGate = { ...COURT, id: 9, bar: [box3(-50.5, 0, -2, -50, 4, 2)] };
+    const r = start([COURT, WEST]);
+    r.at(0, 40);
+    expect(r.line()).toEqual([7, 3, [102]]);
+    expect(r.keepers.reachedIds()).toEqual([7]);
+    r.at(-51.5, 0); // (before its bar, outside the court)
+    expect(r.keepers.reachedIds()).toEqual([7, 9]);
+    expect(r.line()).toEqual([9, 3, [102]]);
+  });
+
   it('he dies out there: the mark is gone, and the number goes down', () => {
     const r = start();
     r.at(0, 40);

@@ -1509,8 +1509,8 @@ export interface HudView {
    *  Latched per gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is
    *  alive, has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar.
    *  ALSO, for a court without keepers, reached or not and wherever he is: from the step in which one of those the gate waits for
-   *  dies and all who are left are in hiding. For 8 s, or until one of them rises, nobody is left, or he comes over the court from
-   *  outside; it carries no mark, any other line that is due goes before it, and the gate does not count as reached by it.
+   *  dies and all who are left are in hiding. For 8 s, or until one of them rises, nobody is left, or, if he was outside the court
+   *  when it began, he comes over it; it carries no mark, any other line that is due goes before it, and the gate does not count as reached by it.
    *  THE LINE, by `says`: absent = its gatekeepers (`BarredGate.keepers`): "Defeat the gatekeeper" when `total` is 1, else "Defeat
    *  the gatekeepers: `fallen` of `total`"; 'all' = a court without keepers: "Defeat all enemies to open the gate: `left` left",
    *  with `court` (`BarredGate.courtName`) "Defeat all enemies to open the gate: `left` left in `court`", `left` being exactly
