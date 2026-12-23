@@ -21,6 +21,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
+import { courtIce, courtShore } from './courtIce';
 import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -175,12 +176,17 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const scarps = escarpments(level, paths);
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+    const basin=courtIce(terrain,solids), surface=basin?.terrain??level.terrain;
+    const floor = ground(surface, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
       mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
       wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
-      const {paint,heights}=level.terrain;
+      if(basin) {
+        wash.defines.COURT_ICE=1;
+        wash.uniforms.courtPond={value:new T.Vector2(basin.x,basin.z)};
+      }
+      const {paint,heights}=surface;
       // Bank vertices may lie on the transition to snow. The lowest painted
       // point is the level of the ice, regardless of the garden's altitude.
       let line=Infinity;
@@ -206,6 +212,7 @@ export class InkWorldRenderer implements WorldRenderer {
       const gate=level.forts.find(f=>f.id===1)?.gate;
       if(gate) batch(toll.bridge.box.min,f=>f.tollJambs(gate));
     }
+    if(basin) batch(basin,f=>f.litter(courtShore(terrain,basin),true));
     for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }

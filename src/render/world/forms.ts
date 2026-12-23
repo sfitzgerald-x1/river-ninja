@@ -61,7 +61,8 @@ const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
 const finishes = new Map([[winterBank, 35], [forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 const vermilion='#ff2817', amber='#ffcc82', honey='#eaa061', stairLight='#ffd898', stairShade='#97603c';
-for(const color of [vermilion,amber,honey,stairLight,stairShade]) finishes.set(color,5);
+const powder='#f6faff';
+for(const color of [vermilion,amber,honey,stairLight,stairShade,powder]) finishes.set(color,5);
 const shrineRock='#89939b';
 finishes.set(shrineRock,36);
 
@@ -366,7 +367,9 @@ export class Forms extends TollKit {
       // not in the height of the ledge. The final ridge has a taller block.
       const count = Math.ceil(w / .56), pitch = w / count;
       for (let i = 0; i < count; i++) {
-        this.capBox(this.templeCourt ? '#edf1f7' : i % 2 ? tile : tileLight, (i + .5) * pitch - w / 2, h - .065, 0, pitch, .13, d);
+        // Let the white shoulder show from below. Keep the top exactly
+        // on the original landing and the shadowed underside clear.
+        this.capBox(this.templeCourt ? powder : i % 2 ? tile : tileLight, (i + .5) * pitch - w / 2, h-.065, 0, pitch, .13, d);
       }
       // Exposed rafters in the shadow of the roof. Their underside is the
       // head-bump plane too, so the tile tips must not hang below it.
@@ -399,9 +402,11 @@ export class Forms extends TollKit {
         for (let i = 0; i < n; i++) {
           const x = i * cell - span / 2;
           const turn = Math.pow(Math.abs(2 * (i + .5) / n - 1), 5);
-          const line = .09 + (h - .22) * (.26 + .51 * turn);
+          const shoulder=this.templeCourt ? h-.25-.043*Math.cos(i*.91+face)-.02*Math.sin(2.3*i) : h-.13;
+          const line = .09 + (this.templeCourt ? shoulder-.09 : h-.22) * (.26 + .51 * turn);
           paint(ink, x, x + cell, .09, line);
-          paint(i % 2 ? '#566170' : tile, x, x + cell, line, h - .13);
+          paint(i % 2 ? '#566170' : tile, x, x + cell, line, shoulder);
+          if(this.templeCourt) paint(powder,x,x+cell,shoulder,h-.13);
         }
         continue;
       }
