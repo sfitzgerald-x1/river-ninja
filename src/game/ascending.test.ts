@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ANSWER_MS, AscendingCount, FIRST_TRIES, HIDDEN_MS, HOLD_MS, PING_MS, REJOIN_MS, RETRY_MAX_MS, RETRY_MS,
+  ANSWER_LOOKS, ANSWER_MS, AscendingCount, FIRST_TRIES, HIDDEN_MS, HOLD_MS, PING_MS, REJOIN_MS, RETRY_MAX_MS, RETRY_MS,
   ascendingLabel, ascendingRows, bodyShift, counterUrl, inkShift, readCount, type CounterSocket,
 } from './ascending';
 
 /** A fake page: sockets the test opens, answers and drops; a clock with timers; the page's visibility. */
 function rig(opts: { refuse?: boolean } = {}) {
-  const s = { t: 0, visible: true, random: 0.5, refuse: !!opts.refuse };
+  const s = { t: 0, visible: true, random: 0.5, refuse: !!opts.refuse, asked: 0 };
   type Fake = CounterSocket & { sent: string[]; closed: boolean };
   const sockets: Fake[] = [];
   const timers: { at: number; fn: () => void; id: number }[] = [];
   let ids = 0;
   const c = new AscendingCount('wss://page.test/game/ascending', {
     open: () => {
+      s.asked += 1;
       if (s.refuse) throw new Error('no sockets here');
       const f: Fake = { onopen: null, onmessage: null, onclose: null, onerror: null, sent: [], closed: false,
         send(d) { this.sent.push(d); }, close() { this.closed = true; } };
@@ -37,10 +38,20 @@ function rig(opts: { refuse?: boolean } = {}) {
     }
     s.t = end;
   };
+  /** The page's thread is held for `ms`: no timer runs meanwhile. Once it is free, the timers that came due run
+   *  (each once: what they set waits its own time) before anything the test does next, such as a waiting answer. */
+  const held = (ms: number) => {
+    s.t += ms;
+    for (const due of timers.filter((x) => x.at <= s.t).sort((a, b) => a.at - b.at || a.id - b.id)) {
+      if (!timers.includes(due)) continue;
+      timers.splice(timers.indexOf(due), 1);
+      due.fn();
+    }
+  };
   const last = () => sockets[sockets.length - 1];
   const say = (f: Fake, data: unknown) => f.onmessage?.({ data });
   const see = (v: boolean) => { s.visible = v; c.visibilityChanged(); };
-  return { s, c, sockets, timers, pass, last, say, see };
+  return { s, c, sockets, timers, pass, held, last, say, see };
 }
 
 describe('the words', () => {
@@ -175,8 +186,8 @@ describe('AscendingCount', () => {
     expect(c.count).toBe(6);
   });
 
-  it('a counter that never answers is asked FIRST_TRIES times, each wait longer, then never again', () => {
-    const { s, c, sockets, last, pass, see } = rig();
+  it('a counter that never answers is asked FIRST_TRIES times, each wait longer, then only at the longest wait', () => {
+    const { s, c, sockets, last, pass } = rig();
     c.start();
     const opened: number[] = [0];
     for (let i = 1; i < FIRST_TRIES; i++) {
@@ -189,30 +200,102 @@ describe('AscendingCount', () => {
       expect(sockets.length).toBe(i + 1);
       opened.push(s.t);
     }
-    last().onclose?.();
-    pass(24 * 3_600_000);
-    see(false);
-    see(true);
-    expect(sockets.length).toBe(FIRST_TRIES);
-    expect(c.count).toBeNull();
     expect(opened).toEqual([0, RETRY_MS, RETRY_MS * 3]);
+    // it has never answered: from here it is asked at the longest wait, and not for the last time
+    for (let i = 0; i < 4; i++) {
+      const n = sockets.length;
+      last().onclose?.();
+      pass(RETRY_MAX_MS - 1);
+      expect(sockets.length).toBe(n);
+      pass(1);
+      expect(sockets.length).toBe(n + 1);
+    }
+    expect(c.count).toBeNull();
+    s.random = 0; // the shortest wait a page can draw: three quarters of the longest
+    const n = sockets.length;
+    last().onclose?.();
+    pass(RETRY_MAX_MS * 0.75 - 1);
+    expect(sockets.length).toBe(n);
+    pass(1);
+    expect(sockets.length).toBe(n + 1);
+  });
+
+  it('a counter that is not there costs a page in view a bounded number of tries a day, and a page out of view none', () => {
+    const { s, c, sockets, last, pass, see } = rig();
+    s.random = 0; // every wait the shortest it can be
+    c.start();
+    const day = 24 * 3_600_000;
+    for (const end = s.t + day; s.t < end; pass(1000)) if (!last().closed) last().onclose?.(); // each try refused within a second
+    expect(sockets.length).toBeGreaterThan(FIRST_TRIES + 100); // it has not stopped asking
+    expect(sockets.length).toBeLessThanOrEqual(FIRST_TRIES + Math.ceil(day / (RETRY_MAX_MS * 0.75)));
+    see(false);
+    const n = sockets.length;
+    if (!last().closed) last().onclose?.();
+    pass(day);
+    expect(sockets.length).toBe(n);
+    see(true); // back in view: asked again, once
+    expect(sockets.length).toBe(n + 1);
+    expect(c.count).toBeNull();
+    // and when at last it answers, the line is there
+    last().onmessage?.({ data: '5' });
+    expect(c.count).toBe(5);
+  });
+
+  it('a page held up past ANSWER_MS does not throw away an answer that is waiting', () => {
+    const { c, sockets, last, say, held, pass } = rig();
+    c.start();
+    last().onopen?.();
+    held(ANSWER_MS * 1.5); // 15 s with the thread held; the answer arrived meanwhile and waits behind the late timer
+    expect(last().closed).toBe(false);
+    say(last(), '2');
+    expect(c.count).toBe(2);
+    pass(ANSWER_MS * 6);
+    expect(sockets.length).toBe(1);
+    expect(last().closed).toBe(false);
+  });
+
+  it('held up again and again, the page still hears the answer: the verdict takes ANSWER_LOOKS separate turns', () => {
+    const { c, sockets, last, say, held } = rig();
+    c.start();
+    for (let i = 0; i < ANSWER_LOOKS - 1; i++) held(ANSWER_MS * 1.2); // nine long holds in a row, a late timer after each
+    expect(last().closed).toBe(false);
+    say(last(), '7');
+    expect(c.count).toBe(7);
+    expect(sockets.length).toBe(1);
+    // and with no answer at all the limit is still a limit: the last look gives the socket up
+    const silent = rig();
+    silent.c.start();
+    for (let i = 0; i < ANSWER_LOOKS - 1; i++) silent.held(ANSWER_MS * 1.2);
+    expect(silent.last().closed).toBe(false);
+    silent.held(ANSWER_MS * 1.2);
+    expect(silent.last().closed).toBe(true);
+    expect(silent.c.count).toBeNull();
   });
 
   it('a socket that opens and says no count within ANSWER_MS is closed and counts as a failure', () => {
     const { c, sockets, last, pass } = rig();
     c.start();
     last().onopen?.();
-    pass(ANSWER_MS);
+    pass(ANSWER_MS - 1);
+    expect(sockets[0].closed).toBe(false);
+    pass(1);
     expect(sockets[0].closed).toBe(true);
     expect(sockets.length).toBe(1);
     pass(RETRY_MS);
     expect(sockets.length).toBe(2);
   });
 
-  it('where a socket cannot even be made, the same rule: FIRST_TRIES tries, no line, no throw', () => {
-    const { c, sockets, pass } = rig({ refuse: true });
+  it('where a socket cannot even be made, the same rule: the first tries, then the longest wait; no line, no throw', () => {
+    const { s, c, sockets, pass } = rig({ refuse: true });
     expect(() => c.start()).not.toThrow();
+    pass(RETRY_MS * 3);
+    expect(s.asked).toBe(FIRST_TRIES);
+    pass(RETRY_MAX_MS - 1);
+    expect(s.asked).toBe(FIRST_TRIES);
+    pass(1);
+    expect(s.asked).toBe(FIRST_TRIES + 1);
     pass(24 * 3_600_000);
+    expect(s.asked).toBe(FIRST_TRIES + 1 + 144);
     expect(sockets.length).toBe(0);
     expect(c.count).toBeNull();
   });
@@ -292,5 +375,27 @@ describe('AscendingCount', () => {
     see(true);
     pass(3_600_000);
     expect(sockets.length).toBe(1);
+  });
+
+  it('no timer outlives a page that stops or leaves: while it waits for an answer, between tries, out of view', () => {
+    const waiting = rig();
+    waiting.c.start();
+    waiting.pass(ANSWER_MS * 0.35); // some looks in
+    expect(waiting.timers.length).toBe(1);
+    waiting.c.stop();
+    expect(waiting.timers.length).toBe(0);
+    const between = rig();
+    between.c.start();
+    for (let i = 0; i < FIRST_TRIES + 1; i++) { between.last().onclose?.(); between.pass(RETRY_MAX_MS * 2); }
+    between.last().onclose?.(); // waiting out the longest wait
+    expect(between.timers.length).toBe(1);
+    between.c.stop();
+    expect(between.timers.length).toBe(0);
+    const hidden = rig();
+    hidden.c.start();
+    hidden.see(false);
+    hidden.pass(HIDDEN_MS); // given up unanswered, or left: either way the socket is closed and nothing is set
+    expect(hidden.last().closed).toBe(true);
+    expect(hidden.timers.length).toBe(0);
   });
 });

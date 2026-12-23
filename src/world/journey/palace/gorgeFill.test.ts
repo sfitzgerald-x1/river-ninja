@@ -19,8 +19,8 @@ const T = 3_600_000;
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const STEP = longForm() ? 1 : 2;
 function built(seed: number, on: boolean): Level {
-  Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false });
-  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true }); }
+  Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false, lowWall: false });
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true, lowWall: true }); }
 }
 const alone = (L: Level): Level => ({ ...L, spawns: { ...L.spawns, enemies: [] }, checkpoints: [], barredGates: [] });
 type P3 = { x: number; y: number; z: number };

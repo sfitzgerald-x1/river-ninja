@@ -42,7 +42,7 @@ export class Occluder {
   private last=0;
   constructor(readonly bounds:T.Box3,readonly start=0,readonly end=0,readonly vanish=false) {}
 
-  step(eye:T.Vector3,delta:T.Vector3,dt:number,now:number) {
+  step(eye:T.Vector3,delta:T.Vector3,dt:number,now:number,inPlaneOnly=false) {
     const b=this.bounds;
     // A culled row keeps its own envelope, not the new occupant of its slot.
     // Age it while it was out of range without visiting the entire forest.
@@ -52,10 +52,11 @@ export class Occluder {
     }
     this.last=now;
     if(!this.amount && (eye.x<b.min.x-17||eye.x>b.max.x+17||eye.z<b.min.z-17||eye.z>b.max.z+17)) return 0;
-    const pad=this.held ? .54 : .36;
+    const margin=this.held && !inPlaneOnly ? .54 : .36;
     // Segment/slab test. Avoid Ray/Raycaster hits and result allocations.
     let entry=0,exit=1;
     for(let i=0;i<3;i++) {
+      const pad=inPlaneOnly && i===2 ? 0 : margin;
       const o=eye.getComponent(i), d=delta.getComponent(i);
       const lo=b.min.getComponent(i)-pad-o, hi=b.max.getComponent(i)+pad-o;
       if(Math.abs(d)<1e-6) {
