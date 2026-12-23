@@ -125,7 +125,11 @@ export class Bow {
       const corner = Math.atan2(grip.z - 0.3, grip.y - 0.75);
       // Once the wrists lift clear, follow only the launch direction.
       tilt += brace * (1 - smoothstep(0.8, 1, braceWeight(p, firing))) * Math.max(0, corner - tilt);
-      roll -= 0.85 * (1 - lift) * brace;
+      // On a cold Bow_Notch the grip starts beside the hip, not out in
+      // front as it does on a blended redraw. Carry the bow nearly flat
+      // until the wrist passes the knees, then uncant before the sill.
+      const hip = 1 - smoothstep(0.12, 0.33, grip.z);
+      roll -= (0.85 + 0.5 * hip) * (1 - lift) * brace;
     }
     this.orientation.set(tilt, 0.32 * lift, roll, 'XZY');
     bow.matrixWorld.makeRotationFromEuler(this.orientation).setPosition(grip);
