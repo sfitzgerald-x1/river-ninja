@@ -556,6 +556,49 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  private hunterStand(span: number, h: number, r: Rng) {
+    const edge = span / 2, post = edge - .151; // include the tilt of the lashings
+    const oak = [timber, wood, '#685047', '#765a47', '#594039', '#69584e'];
+    // Close the skirting behind the planks. The seams across the top are
+    // flush ink strips, not slots in the archer’s walkable surface.
+    this.box(ink, 0, (h - .13) / 2, 0, span - .23, h - .13, span - .23);
+    const seam = .013;
+    let start = -edge;
+    for (let i = 0; i < 9; i++) {
+      const end = i === 8 ? edge : span * ((i + 1) / 9 - .5) + r.range(-.048, .048);
+      const left = i ? start + seam : start;
+      if (i) this.box(ink, 0, h - .065, start + seam / 2, span, .13, seam);
+      this.box(r.pick(oak), 0, h - .065, (left + end) / 2, span, .13, end - left);
+      start = end;
+    }
+    const rise = h - .91, run = span - .49;
+    for (let side = 0; side < 4; side++) {
+      this.yaw = side * Math.PI / 2;
+      this.add(log, timber, post, (h - .13) / 2, post, .148, h - .13, .148);
+      for (const y of [h - .365, .73]) {
+        for (let i = -1; i <= 1; i++)
+          this.add(log, i ? '#987652' : '#bc9766', post, y + i * .042, post, .149, .039, .149, i * .046);
+        this.box('#73543e', post, y - .078, edge - .02, .047, .216, .037, .14);
+      }
+      this.box(timber, 0, h - .215, edge - .116, span - .38, .167, .15);
+      const high = h - .29, count = Math.round(high / .235);
+      let bottom = 0;
+      for (let i = 1; i <= count; i++) {
+        const y = i === count ? high : high * i / count + r.range(-.043, .043);
+        const z = edge - r.range(.084, .105);
+        this.box(r.pick(oak), 0, (y + bottom) / 2, z, span - .39, y - bottom - .013, .084);
+        this.box('#382e2c', r.range(-.4, .4), y - .04, z + .045, r.range(.22, .9), .012, .006, r.range(-.024, .024));
+        bottom = y;
+      }
+      this.box(timber, 0, .49 + rise / 2, edge - .037, Math.hypot(run, rise), .127, .071, Math.atan2(rise, run));
+      for (let i = 0; i < 18; i++) {
+        this.add(stone, i % 3 ? '#55613a' : '#828249', r.range(-.82, .82), r.range(.38, .605),
+          edge - .053, r.range(.09, .31), r.range(.06, .23), .096, r.range(-.38, .38));
+      }
+    }
+    this.yaw = 0;
+  }
+
   solid(s: Solid, ground?:Heightfield) {
     const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
@@ -570,6 +613,13 @@ export class Forms extends TollKit {
     const foot=s.material==='stone' ? 0 : lift; // stone foot fitted in rockJoints
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
     this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
+    // Authored keys don't survive the bake. Limit this to the fork and
+    // rice camp (the latter moved when the keepers arrived).
+    if (s.tag === 'lookout-deck' && s.material === 'wood' && s.leg === 2 &&
+        Math.abs(w - 2.2) < .001 && Math.abs(d - w) < .001) {
+      const at = (x: number, z: number) => Math.hypot(this.origin.x - x, this.origin.z - z) < .01;
+      if (at(11.4, 40.6) || at(-15.5, 96) || at(-16, 103.6)) return this.hunterStand(w, h, r);
+    }
     if (s.tag === 'log-pile') {
       const length = Math.max(w, d), depth = Math.min(w, d);
       this.yaw = w < d ? Math.PI / 2 : 0;
