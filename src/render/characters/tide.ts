@@ -175,8 +175,16 @@ export function tideMirror(b: Brush) {
 
 export const tideWash = `
   float fold = clamp(.23+.74*v+.22*stain+.24*fibre,0.,1.);
-  if(k==60.) col=mix(vec3(.012,.095,.183),vec3(.045,.64,.665),fold);
-  if(k==61.) col=mix(vec3(.14,.61,.64),vec3(.86,1.,1.),fold);
+  if(k==60.) {
+    // Borrow light from the sky across the shoulders and the crests of
+    // the pleats. Keep a deep wash in the valleys and a black outer stroke.
+    float sky=smoothstep(-.88,-.06,rest.y+.11*stain);
+    float selvedge=1.-smoothstep(.08,.55,grazing+.20*fibre);
+    col=mix(vec3(.012,.115,.19),vec3(.072,.74,.76),fold);
+    col+=vec3(.023,.175,.165)*sky;
+    col=mix(col,vec3(.45,.96,.94),selvedge*(.32+.22*fold));
+  }
+  if(k==61.) col=mix(vec3(.31,.78,.78),vec3(.92,1.,1.),fold);
   if(k==62.) col=mix(vec3(.013,.027,.084),vec3(.057,.17,.19),v);
   if(k==80.) col=mix(vec3(.012,.009,.03),vec3(.115,.112,.157),v);
   if(k==81.) col=mix(vec3(.012,.195,.25),vec3(.061,.68,.61),v);

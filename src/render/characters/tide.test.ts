@@ -103,8 +103,11 @@ describe('Tide Mirror', () => {
     try {
       const early: Partial<TideView> = { castPhase: 'charge', castT: .29 };
       const burst: TideView['tide'] = { ward: 'mirror', spell: 'burst' };
-      const { handL, handR, arrow } = pose(early).rig.parts;
-      const span = () => handL.matrixWorld.elements[12] - handR.matrixWorld.elements[12];
+      const { root, rig } = pose(early);
+      const { handL, handR, arrow } = rig.parts;
+      // The skeleton lives outside the displayed group. Measure the signed
+      // span along her own horizontal axis, in metres after costume scaling.
+      const span = () => (handL.matrixWorld.elements[12] - handR.matrixWorld.elements[12]) * root.scale.x;
       expect(span()).toBeGreaterThan(.8);
       pose({ ...early, tide: burst }, 14);
       expect(span()).toBeLessThan(-.12);
