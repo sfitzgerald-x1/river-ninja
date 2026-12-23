@@ -357,7 +357,7 @@ export class InkWorldRenderer implements WorldRenderer {
       formMaterial.uniforms.sightPass=this.sight.pass;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
     }
-    if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!,events,eventTime);
+    if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
     this.sight.attach(scene);
     // Three caches the current instancing and instanceColor flags per
     // material. Give each layout its own cache, sharing the live wash.
@@ -520,7 +520,6 @@ export class InkWorldRenderer implements WorldRenderer {
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
-    this.wells?.update(time);
     this.bars?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
