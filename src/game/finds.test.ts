@@ -97,7 +97,7 @@ const stand = (pos: Vec3, alive = true, height = BODY_SIZE.player.height) => {
   const r = BODY_SIZE.player.radius;
   return { pos, alive: () => alive, bounds: () => box3(pos.x - r, pos.y, pos.z - r, pos.x + r, pos.y + height, pos.z + r) };
 };
-const FREE = { lineOfSight: () => true };
+const FREE = { lineOfSight: () => true, groundHeight: () => ({ y: 0 }) };
 const quiet = { emit: () => undefined };
 
 /** `Finds` alone, with a stand-in for him and nothing in the way. */
@@ -187,6 +187,13 @@ describe('never through a wall or a floor', () => {
     expect(takes(deck(1.2), v(0, 0, 1.2), v(0.8, 0), CROUCH_HEIGHT)).toBe(false);
   });
 
+  it('its place set 0.3 m too low, under a thin deck, which the level check allows: his on the deck, not from under it', () => {
+    const deck = box3(-3, 1.16, -3, 3, 1.2, 3);
+    const low = v(0, 0, 1.2 - 0.299);
+    expect(findProblems(makeLevel([find(1, low)], { solids: [solid(deck)] }))).toEqual([]);
+    expect([takes(deck, low, v(0.5, 0, 1.2)), takes(deck, low, v(0.5, 0), CROUCH_HEIGHT)]).toEqual([true, false]);
+  });
+
   it('on a stone: his from the ground beside it, also where only his head is over it', () => {
     const stone = (top: number) => box3(-0.2, 0, -0.2, 0.2, top, 0.2);
     expect(takes(stone(0.4), v(0, 0, 0.4), v(0.6, 0))).toBe(true);
@@ -206,7 +213,7 @@ describe('never through a wall or a floor', () => {
 
   it('the collision is asked only about a find within his reach, and not about one he has', () => {
     let asked = 0;
-    const sight = { lineOfSight: () => { asked++; return true; } };
+    const sight = { ...FREE, lineOfSight: () => { asked++; return true; } };
     const finds = new Finds(FOUR(), 5, 4);
     finds.step(stand(HOME), sight, quiet);
     expect(asked).toBe(0);

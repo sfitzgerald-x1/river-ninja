@@ -14,7 +14,7 @@ import type { RunSave } from './runSave';
 export const OLD_RUN_SHURIKENS = 5;
 /** A find lies on a surface at most this far (m) above or below its `pos.y`. */
 const SURFACE_BAND = 0.3;
-/** m over its place: the point of a find that must be in the clear, so that the surface it lies on does not hide it. */
+/** m over that surface: the point of a find that must be in the clear, so that what it lies on does not hide it. */
 const FIND_LIFT = 0.25;
 /** m under the top of his head: the higher of the two points he reaches from. */
 const HEAD_DROP = 0.1;
@@ -32,16 +32,23 @@ export interface SecretCount {
 interface Emitter {
   emit<K extends keyof GameEvents>(type: K, payload: GameEvents[K]): void;
 }
-interface Sight {
+interface Ground {
+  groundHeight(x: number, z: number, fromY?: number): { y: number };
+}
+interface Sight extends Ground {
   lineOfSight(a: Vec3, b: Vec3): boolean;
 }
 type Taker = Pick<Actor, 'pos' | 'alive' | 'bounds'>;
 
+/** The height of what a find lies on. (Asked from just above it: the highest surface of all may be a roof over it.) */
+const surfaceUnder = (ground: Ground, { x, y, z }: Vec3): number => ground.groundHeight(x, z, y + SURFACE_BAND).y;
+
 /** Is nothing solid between him and the find: a free line from the middle of his body, or from just under the top of his head?
- *  (By his body as it is now: crouched under a low deck, his head is under it too.) */
+ *  (By his body as it is now: crouched under a low deck, his head is under it too. The
+ *  find's point is over the surface it lies on, not over its `pos`: that may be 0.3 m lower, under a thin deck.) */
 function reaches(sight: Sight, player: Taker, find: Find): boolean {
   const { min, max } = player.bounds();
-  const to = { x: find.pos.x, y: find.pos.y + FIND_LIFT, z: find.pos.z };
+  const to = { x: find.pos.x, y: surfaceUnder(sight, find.pos) + FIND_LIFT, z: find.pos.z };
   const from = (y: number): Vec3 => ({ x: player.pos.x, y, z: player.pos.z });
   return sight.lineOfSight(from((min.y + max.y) / 2), to) || sight.lineOfSight(from(max.y - HEAD_DROP), to);
 }
@@ -130,8 +137,7 @@ export function findProblems(level: Level): string[] {
   for (const { id, pos } of level.finds) {
     if (seen.has(id)) out.push(`find ${id}: another find has this id`);
     seen.add(id);
-    // (from just above it: the highest surface of all may be a roof over it)
-    const { y } = physics.groundHeight(pos.x, pos.z, pos.y + SURFACE_BAND);
+    const y = surfaceUnder(physics, pos);
     if (!(Math.abs(y - pos.y) <= SURFACE_BAND)) out.push(`find ${id}: no surface at y ${pos.y.toFixed(2)} (found ${y.toFixed(2)})`);
   }
   return out;
