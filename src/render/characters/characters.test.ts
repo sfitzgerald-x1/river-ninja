@@ -5949,6 +5949,50 @@ describe('3D character renderer', () => {
     expect(rig.silks!.lift + rig.silks!.arc + rig.silks!.sweep).toBe(0);
     rig.dispose();
   });
+  it.each([0, 13, 20])('loads the King’s rush by a quarter after %i running ticks', (steps) => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    const { hood, upperL, upperR, footL, footR, sword, offhand } = r.parts;
+    const at = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
+    const shoulders = () => at(upperL).lerp(at(upperR), 0.5);
+    for (let i = 0; i < 12; i++) r.pose(v, FIXED_DT);
+    const gaze = () => new T.Vector3().setFromMatrixColumn(hood.matrixWorld, 2).normalize();
+    const face = at(hood), shoulder = shoulders(), forward = gaze();
+    // Idle and both sides of a running stride, including a trailing lead boot.
+    v.anim = 'run';
+    v.vel.z = 4.2;
+    for (let i = 1; i <= steps; i++) {
+      v.pos.z += v.vel.z * FIXED_DT;
+      v.animTime = i * FIXED_DT;
+      r.pose(v, FIXED_DT);
+    }
+    let previous = at(hood);
+    v.vel.z = 0;
+    v.anim = 'windup';
+    v.telegraph = 'rush';
+    for (let i = 0; i <= 21; i++) {
+      v.animProgress = i / 42;
+      v.animTime = i * FIXED_DT;
+      r.pose(v, FIXED_DT);
+      const head = at(hood);
+      expect(head.distanceTo(previous)).toBeLessThan(0.19);
+      previous = head;
+      if (i < 11) continue; // first 60 Hz sample at or beyond 25% of 0.7 s
+      expect(head.y).toBeLessThan(face.y - 0.35);
+      expect(head.z).toBeGreaterThan(face.z + 0.27);
+      expect(gaze().dot(forward)).toBeGreaterThan(0.96); // brim stays up as he bows
+      expect(shoulders().y).toBeLessThan(shoulder.y - 0.25);
+      expect(shoulders().z).toBeGreaterThan(shoulder.z + 0.19);
+      expect(at(footL).z - at(footR).z).toBeGreaterThan(0.15);
+      for (const blade of [sword, offhand]) {
+        const tip = new T.Vector3(0, 0.259, 1.035).applyMatrix4(blade.matrixWorld);
+        expect(tip.y).toBeGreaterThan(0);
+        expect(tip.y).toBeLessThan(shoulders().y);
+        expect(tip.z).toBeLessThan(-0.6);
+      }
+    }
+    r.dispose();
+  });
   it('holds a wide King stance, alternates flurry hands and loads both blades for the chop', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };

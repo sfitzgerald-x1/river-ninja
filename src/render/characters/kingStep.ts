@@ -74,7 +74,11 @@ export class KingStep {
   update(v: CharacterView, r: Rig, contacts: Contacts, dt: number, tall = 0) {
     const { anim: a, animProgress: p, pos } = v;
     this.clock += dt;
-    const charge = a === 'rush' ? 1 : v.telegraph === 'rush' ? smoothstep(0, 0.86, p) : 0;
+    // The King sets the rear boot first and loads the front knee while
+    // still tracking. Release the extra crouch into the overhead clash.
+    const ram = !this.light && a === 'windup' && v.telegraph === 'rush';
+    const brace = ram ? smoothstep(0, 0.38, p) * (1 - smoothstep(0.65, 1, p)) : 0;
+    const charge = a === 'rush' ? 1 : v.telegraph === 'rush' ? smoothstep(0, ram ? 0.27 : 0.86, p) : 0;
     const stagger = a === 'stagger' ? Math.sin(v.animTime * 18) * Math.exp(-1.7 * v.animTime) : 0;
     const load = a === 'recover' ? 1 - smoothstep(0, 0.52, p) : v.telegraph === 'slam' ? smoothstep(0.14, 0.91, p) : 0;
     const hack = a === 'attack' ? Math.sin(p * Math.PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
@@ -143,17 +147,24 @@ export class KingStep {
     const spine = r.parts.chest.parent!;
     const lean = 0.27 * this.drive * (1 - charge);
     const torque = 0.31 * this.swing + 0.43 * twist + 0.21 * this.pivot;
-    if (!this.light) spine.rotateX(0.061 + 0.35 * charge + 0.18 * load + lean);
+    if (!this.light) spine.rotateX(0.061 + 0.35 * charge + 0.18 * load + lean + 0.48 * brace);
     spine.rotateY(this.light ? torque : 0.46 * hack + 0.24 * stagger + torque);
     spine.rotateZ(-0.065 * this.swing);
     r.parts.hood.parent!.rotateY(1.1 * stagger + 0.77 * twist + 0.36 * this.pivot - torque);
-    if (!this.light) r.parts.hood.parent!.rotateX(-0.54 * lean);
+    // Counter the bow at the neck. Keep the red eyes under the brim
+    // looking down the lane until the irons come together.
+    const sight = ram ? charge * (1 - smoothstep(0.72, 1, p)) : 0;
+    if (!this.light) r.parts.hood.parent!.rotateX(-0.54 * lean - 0.58 * brace - 0.35 * sight);
     const hips = r.parts.hips.matrixWorld.elements;
     if (v.grounded) {
       const bounce =
         this.drive * (0.087 * Math.sin(wave - 0.63) ** 2 - 0.025) +
         (1 - this.weight) * 0.014 * Math.sin(this.clock * 2.73);
       r.scene.position.y += (this.light ? 0.845 + 0.09 * tall : 0.839) + bounce - 0.072 * charge - 0.078 * load - 0.048 * Math.abs(hack) - hips[13];
+      if (brace) {
+        r.scene.position.y -= 0.23 * brace;
+        r.scene.position.z += 0.135 * brace;
+      }
     } else r.scene.position.y += 0.873 - hips[13];
     r.scene.updateMatrixWorld(true);
     if (!v.grounded) {
@@ -194,7 +205,7 @@ export class KingStep {
       }
       const gap = Math.hypot(b.goal.x - b.world.x, b.goal.z - b.world.z);
       if (b.phase < 1) this.index = i;
-      if (gap > error) {
+      if (gap > error || (ram && i === 1 && gap > 0.16 && p < 0.25)) {
         step = i;
         error = gap;
       }
@@ -258,7 +269,10 @@ export class KingStep {
         }
         b.phase = 1;
       } else if (b.phase < 1) {
-        b.phase = Math.min(1, b.phase + dt / (0.138 - 0.053 * Math.abs(this.pivot)));
+        // From a run the airborne boot lands first. Leave time for the
+        // opposite foot to take the weight by the quarter mark, too.
+        const plantTime = ram ? 0.099 : 0.138 - 0.053 * Math.abs(this.pivot);
+        b.phase = Math.min(1, b.phase + dt / plantTime);
         b.world.lerpVectors(b.from, b.goal, smoothstep(0, 1, b.phase));
         lift = b.release * (1 - b.phase) + 0.129 * Math.sin(Math.PI * b.phase);
         b.angle += angleDiff(b.angle, yaw) * b.phase;

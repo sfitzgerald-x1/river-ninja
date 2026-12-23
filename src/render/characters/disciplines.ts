@@ -320,6 +320,7 @@ export class Disciplines {
   }
 
   private twistMatrix = new T.Matrix4();
+  private bank = new T.Matrix4();
   private angry = false;
   private roarAt = 0;
   private clock = 0;
@@ -446,11 +447,11 @@ export class Disciplines {
       const wind = a === 'windup' ? smoothstep(0, 0.83, p) : 0;
       const rush = a === 'rush' ? 1 : preparing ? wind : 0;
       // His whole tell is committed, but the heading still tracks until rush.
-      // A slow, broad lift under the pelt; ring both irons above his head
-      // once, then let the existing run drag them back behind him. The run
+      // Trail both blades low behind his forward lean until the late lift.
+      // Ring the irons overhead, then drag them back behind him. The run
       // has no fixed duration, so release by clip seconds, not progress.
       const crown = preparing ? smoothstep(0, 0.24, p) : a === 'rush' ? 1 - smoothstep(0.055, 0.21, v.animTime) : 0;
-      const rise = preparing ? smoothstep(0, 0.81, p) : 1;
+      const rise = preparing ? smoothstep(0.48, 0.87, p) : 1;
       // Open outward first, before the backswing can cross his face.
       const ring = preparing ? smoothstep(0.67, 1, p) ** 3 : 1 - smoothstep(0.055, 0.13, v.animTime);
       // Only blend the blade back once the edges are wide. Earlier, the
@@ -514,7 +515,7 @@ export class Disciplines {
             0.44 * dizzy,
         );
         if (crown) this.point.lerp(this.dir.set(
-          side * (1.18 - 0.19 * rise - 0.44 * ring), 1.19 + 0.52 * rise + 0.13 * ring, 0.27 + 0.23 * rise + 0.15 * ring,
+          side * (0.94 + 0.05 * rise - 0.44 * ring), 0.68 + 1.03 * rise + 0.13 * ring, -0.42 + 0.92 * rise + 0.15 * ring,
         ), crown);
         contacts.solve(hand, this.point, false, this.pole.set(side, -0.41, -0.46));
         this.hold(
@@ -551,7 +552,7 @@ export class Disciplines {
           this.point.setFromMatrixPosition(hand.matrixWorld);
           const span = scale * Math.hypot(1.035 + gripOffset, 0.259);
           const close = Math.asin(Math.min(1, Math.abs(this.point.x) / span)) - Math.atan2(0.259, 1.035 + gripOffset);
-          const angle = ring * close - (1 - ring) * (1.53 - 0.69 * rise);
+          const angle = ring * close - (1 - ring) * (1.7 - 0.86 * rise);
           const c = Math.cos(angle), h = Math.sin(angle);
           // The two blades lean forward together in the YZ plane.
           this.twistMatrix.set(
@@ -560,6 +561,7 @@ export class Disciplines {
             -side * 0.96, -0.28 * h, 0.28 * c, 0,
             0, 0, 0, 1,
           );
+          if (rise < 1) this.twistMatrix.premultiply(this.bank.makeRotationY(side * 0.84 * (1 - rise)));
           this.rotation.slerp(this.twist.setFromRotationMatrix(this.twistMatrix), lift);
           this.point.addScaledVector(this.dir.copy(axis).applyQuaternion(this.rotation), gripOffset * scale);
           tool.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
