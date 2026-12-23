@@ -78,6 +78,7 @@ jobs:
       - name: slow tests, default form (plus Shogun diagnostic rows on the nightly run)
         env:
           RN_SLOW_REPORT: proof-reports/slow.json
+          RN_NIGHTLY_SEED_REPEATS: '1'
           RN_SHOGUN_DIAGNOSTICS: ${{ needs.admission.outputs.long == 'true' && '1' || '0' }}
         run: npm run test:slow -- --shard=${{ matrix.shard }}/4
       - name: journey (JOURNEY_LONG=1)

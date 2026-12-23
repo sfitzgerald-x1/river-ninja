@@ -102,6 +102,10 @@ void main(){
   // Chase-camera sight corridor is strictly visual. Narrow only stems in
   // front of the ninja, independently of their displacement in the world.
   if(d<17. && chest.y>0.) {
+    // Like CaneScreens: measure to the vertical span. Both draws share this axis.
+    float y=cameraPosition.y-root.y;
+    float dy=y-clamp(y,0.,h);
+    if(dot(rel,rel)+dy*dy<4.) { gl_Position=vec4(2.,2.,2.,1.); return; }
     vec2 eye=cameraPosition.xz, delta=bend.xy-rel;
     float gap=min(opening(chest.xz-eye,delta),
       min(opening(silk.xy-eye,delta),opening(silk.zw-eye,delta)));

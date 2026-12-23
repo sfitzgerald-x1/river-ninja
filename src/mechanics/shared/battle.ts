@@ -1,13 +1,14 @@
 // A HEART BATTLE IS ONE FIGHT ON ONE GROUND (the Mechanics Lead's rulings, 2026-12-22). `Level.battles` names a group whose members
 // share one turn (turn.ts) and, with a `ground`, fight on it alone. NOTHING CROSSES THE EDGE OF AN UNWON BATTLE'S GROUND, in either
-// direction, for its members and for everyone else alike: no sight, no hearing, no pursuit, no hit of the player's. (What was in the
-// air or already warned of still lands.) THE EDGE TURNS THE PLAYER'S HIT ONLY FOR AN ENEMY WHO HIMSELF KEEPS TO THE EDGE: WHOEVER CAN HURT HIM, HE
+// direction, for its members and for every outsider whose class keeps to it: no sight, no hearing, no pursuit, no hit of the player's. (What was in the
+// air or already warned of still lands.) FOR ANY OTHER ENEMY THERE IS NO EDGE, NEITHER FOR HIS SENSES NOR FOR THE PLAYER'S HITS: WHOEVER CAN HURT HIM, HE
 // CAN HURT (the Lead, 2101ab78); the one exception is that attack already warned of before he crossed it. Won, it is ordinary ground again. 10 s outside in one attempt: enemies/battle.ts.
 // Everything here is about the PLAYER and one enemy; in a level without battles the first check returns.
 import type { Actor, Battle, EnemySpawn, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { riverSample, type PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
+import { huntsOver, overlooking, QUIET_PLACES } from './battleOverlook';
 
 /** The battle of this group, if the level has one. */
 export function battleOf(level: Level, groupId: number | undefined): Battle | undefined {
@@ -117,7 +118,7 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
  *  not before, and only when its SEEING, its HEARING and its BEGINNING OF AN ATTACK all ask edgeBetween, its STEPS ask closedGround, and the same
  *  closedGround goes as `shut` into every offTrunkTop it calls (else one of them stays on a wall's top at the edge, and the battle hangs on him). The level check
  *  lets only these be members, and only for these is there an edge at all, for their senses and for the player's hits (edgeBetween, keepsToEdge). */
-const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer', 'sorcerer']);
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer', 'sorcerer', 'berserker']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
 const WISP_ROOM = 3.5;
@@ -153,6 +154,69 @@ function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: numbe
   return null;
 }
 
+const p1 = (p: { x: number; z: number }): string => `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`;
+const outsiders = (level: Level, b: Battle) => (b.ground ? overlooking(level, b.groupId, b.ground, classOf, (cls) => BATTLE_READY.has(cls)) : []);
+/** What whoever places a battle should know and decide himself, a plain sentence each: enemies near it whom nothing holds to their posts, and bosses who see its ground. No refusal. */
+export const battleWarnings = (level: Level): string[] =>
+  (level.battles ?? []).flatMap((b) => outsiders(level, b).filter((o) => o.how !== 'sees').map((o) => `Battle ${b.groupId}: ${o.spawn.id} (${classOf(o.spawn)}), posted at ${p1(o.from)}, ${o.how === 'free' ? `${o.far.toFixed(0)} m off, has no leash: can follow him onto this ground.` : `sees its ground at ${p1(o)}, ${o.far.toFixed(0)} m off: his fight would put this battle to sleep.`}`));
+
+/** Where the straight way from `a` to `b`, seen from above, first lies on none of these boxes; null: nowhere. (Reckoned from box to box, so that no gap is
+ *  too narrow for it.) */
+function leavesGround(ground: readonly Box3[], a: Vec3, b: Vec3): { x: number; z: number } | null {
+  const spans = ground.map((q) => {
+    let [from, to] = [0, 1];
+    for (const k of ['x', 'z'] as const) {
+      const d = b[k] - a[k];
+      if (Math.abs(d) < 1e-9) {
+        if (a[k] < q.min[k] || a[k] > q.max[k]) return null;
+        continue;
+      }
+      const [s, t] = [(q.min[k] - a[k]) / d, (q.max[k] - a[k]) / d];
+      [from, to] = [Math.max(from, Math.min(s, t)), Math.min(to, Math.max(s, t))];
+    }
+    return from <= to ? { from, to } : null;
+  });
+  for (let at = 0; ; ) {
+    const next = Math.max(at, ...spans.map((q) => (q && q.from <= at + 1e-9 ? q.to : 0)));
+    if (next >= 1) return null;
+    if (next <= at) return { x: a.x + (b.x - a.x) * at, z: a.z + (b.z - a.z) * at };
+    at = next;
+  }
+}
+/** m: two pieces of one ground nearer to each other than this were meant to meet. A body and a margin: whose middle is in a narrower gap stands on both as far as anyone can see, and
+ *  counts as outside (the Mechanics Lead 73810bed). A wider one is a hole, which everybody sees. */
+const SEAM = 1;
+/** What lies between two boxes along one axis: the stretch they share (`gap` 0), or the gap. */
+const between = (k: 'x' | 'z', a: Box3, b: Box3) => {
+  const lo = Math.max(a.min[k], b.min[k]), hi = Math.min(a.max[k], b.max[k]);
+  return { from: Math.min(lo, hi), to: Math.max(lo, hi), gap: Math.max(0, lo - hi) };
+};
+/** ONE FIGHT ON ONE GROUND: a box that is joined to the first one neither directly nor through others; null: all are. (Touching at a corner alone joins nothing: nobody gets through a point.) */
+function apart(ground: readonly Box3[]): Box3 | null {
+  const joined = new Set(ground.slice(0, 1));
+  for (const a of joined) for (const b of ground) {
+    const X = between('x', a, b), Z = between('z', a, b);
+    if (Math.max(X.gap, Z.gap) <= 1e-9 && Math.max(X.to - X.from, Z.to - Z.from) > 1e-9) joined.add(b); // (a Set grows while it is walked)
+  }
+  return ground.find((b) => !joined.has(b)) ?? null;
+}
+/** A seam between two pieces of a ground that do not quite meet, and what is left bare of it; null: none. Who crosses it is outside for a step, or not even that: a step may jump over a
+ *  few millimetres, and what asks only where he stands never sees it (Sol f73a3334). So no level may have one. (Reckoned from the boxes' edges, no spacing.) */
+function seamIn(ground: readonly Box3[]): { x: number; z: number; wide: number } | null {
+  const cuts = (k: 'x' | 'z', from: number, to: number) => [from, ...ground.flatMap((q) => [q.min[k], q.max[k]]).filter((v) => v > from && v < to), to].sort((a, b) => a - b);
+  for (const [i, a] of ground.entries()) for (const b of ground.slice(i + 1)) {
+    const X = between('x', a, b), Z = between('z', a, b), wide = Math.max(X.gap, Z.gap);
+    if (wide <= 1e-9 || wide >= SEAM) continue;
+    // (two that face each other along a mere line: a hand's breadth round it, else there is nothing to look at; Sol on d3c301a1)
+    for (const s of [X, Z]) if (s.to - s.from <= 1e-9) (s.from -= 0.005), (s.to += 0.005);
+    const xs = cuts('x', X.from, X.to), zs = cuts('z', Z.from, Z.to);
+    for (let n = 1; n < xs.length; n++) for (let m = 1; m < zs.length; m++) {
+      const x = (xs[n - 1] + xs[n]) / 2, z = (zs[m - 1] + zs[m]) / 2;
+      if (xs[n] - xs[n - 1] > 1e-9 && zs[m] - zs[m - 1] > 1e-9 && !onGround(ground, x, z)) return { x, z, wide };
+    }
+  }
+  return null;
+}
 /** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
 export function battleProblems(level: Level): string[] {
   const out: string[] = [], seen = new Set<number>();
@@ -164,6 +228,9 @@ export function battleProblems(level: Level): string[] {
       const cls = classOf(e);
       if (!BATTLE_READY.has(cls)) out.push(`${name}: ${e.id} (${cls}) is of a class that has no part of its own in battles yet.`);
     }
+    // (his class's own pairing, one warning at a time among berserkers within 30 m whatever their groups, gives way to the shared turn, and without a ground nothing keeps the fights apart)
+    if (!b.ground?.length && members.some((e) => classOf(e) === 'berserker'))
+      out.push(`${name} has a berserker but no ground: the berserkers' old pairing of warnings within 30 m, which the shared turn replaces, must be restored for such a battle before it is allowed.`);
     seen.add(b.groupId);
     if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
     for (const s of b.standBy ?? []) {
@@ -181,8 +248,21 @@ export function battleProblems(level: Level): string[] {
     // than he wades goes to the nearest dry place first. Then this does not go: it becomes "every member's class uses that rule", the Lead 97f15e8d)
     const wet = b.ground && deepWater(level, b.ground);
     if (wet) out.push(`${name}: water deeper than ${DEEP} m lies on its ground or within ${BESIDE} m of it, at (${wet.x.toFixed(1)}, ${wet.z.toFixed(1)}); no battle may stand there until the shared water rule is in.`);
+    for (const { spawn: e, from, x, z, far } of outsiders(level, b).filter((o) => o.how === 'sees'))
+      out.push(`${name}: ${e.id} (${classOf(e)}) keeps to no edge and sees its ground at ${p1({ x, z })} from ${p1(from)}, ${far.toFixed(0)} m off; he would attack into it outside its turn.`);
+    for (const { hunt, x, z } of b.ground ? huntsOver(level, b.ground, classOf, (cls) => BATTLE_READY.has(cls)) : [])
+      out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${!QUIET_PLACES.read ? 'no hunter reads quiet places yet: such a battle waits until one does' : `at ${p1({ x, z })} in none of that hunt's quiet places`}; its hunters would strike into it outside its turn.`);
+    const seam = b.ground && seamIn(b.ground);
+    if (seam) out.push(`${name}: two pieces of its ground lie ${(seam.wide * 1000).toFixed(0)} mm apart at ${p1(seam)}; let them meet or overlap.`);
+    const alone = b.ground && apart(b.ground);
+    if (alone) out.push(`${name}: its ground is not one piece; the part from ${p1(alone.min)} to ${p1(alone.max)} is joined to the rest nowhere.`);
     if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
     if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
+      else {
+        // (he flies straight from where he waits to where he fights, and stops at the edge: there he would hang for good and attack nobody)
+        const off = e.fightAt && classOf(e) === 'sorcerer' ? leavesGround(b.ground, e.pos, e.fightAt) : null;
+        if (off) out.push(`${name}: ${e.id} would leave its ground at ${p1(off)}, on the straight way from his post to where he fights.`);
+      }
   }
   return out;
 }

@@ -37,9 +37,9 @@ export class PhaseHint {
     if (!this.room || this.age > 1 || this.size !== `${w}x${h}`) {
       this.room = taken(); this.age = 0; this.size = `${w}x${h}`;
     }
-    // Beside the powers in landscape; above their padded bounds in portrait.
+    // Beside the powers in landscape; below Menu and above his head in portrait.
     const base = h - 150 * scale;
-    const y = w > h ? base : Math.max(170 * scale, Math.min(base, this.room.top - 5 - 40 * scale));
+    const y = w > h ? base : Math.min(base, this.room.menuBottom + 62 * scale);
     const [left, right] = gap(w, y - 60 * scale, y + 40 * scale, this.room.all);
     c.save(); c.translate(left, 0);
     line(c, hintRows(true), right - left, y, scale, this.alpha);

@@ -100,17 +100,24 @@ it('a light blow and a shuriken set the charge back, never by more than 1.2 s in
     w.run(20, face, () => casts(w) === 2);
     return { later: w.sim.time - t0 - WHOLE, broken: s.stats.broken, w };
   };
-  for (const when of ['open', 'warning'] as const) {
-    const r = { one: strike('swipe', when, 1).later, thrown: strike('shuriken', when, 1).later, many: strike('swipe', when, 5).later, heavy: strike('heavy', when, 1).later, fire: strike('fire', when, 1).later };
-    console.log(`[staff] struck in ${when === 'open' ? 'the opening' : 'the warning'}, the next spell comes later by: a light blow ${r.one.toFixed(2)} s, a shuriken ${r.thrown.toFixed(2)}, five light blows ${r.many.toFixed(2)}, a heavy stroke ${r.heavy.toFixed(2)}, Ink Fire ${r.fire.toFixed(2)}`);
-    expect(r.one).toBeGreaterThan(0.4);
-    expect(r.one).toBeLessThanOrEqual(0.7);
-    expect(r.thrown).toBeGreaterThan(0.2);
-    expect(r.thrown).toBeLessThanOrEqual(0.4);
-    expect(r.many).toBeLessThanOrEqual(CLOSE.staff.most + 0.15);
-    // (broken early in the opening, little is lost; broken in the warning, nearly all of it)
-    expect(r.heavy).toBeGreaterThan(when === 'open' ? 0.4 : r.many);
-    expect(r.fire).toBeGreaterThan(when === 'open' ? 0.4 : r.many);
+  // (a fan: a ring that is struck begins its whole warning anew, so any light blow costs it all it had gathered)
+  const inDuel = SORCERER.ringFor as { on: boolean };
+  inDuel.on = false;
+  try {
+    for (const when of ['open', 'warning'] as const) {
+      const r = { one: strike('swipe', when, 1).later, thrown: strike('shuriken', when, 1).later, many: strike('swipe', when, 5).later, heavy: strike('heavy', when, 1).later, fire: strike('fire', when, 1).later };
+      console.log(`[staff] struck in ${when === 'open' ? 'the opening' : 'the warning'}, the next spell comes later by: a light blow ${r.one.toFixed(2)} s, a shuriken ${r.thrown.toFixed(2)}, five light blows ${r.many.toFixed(2)}, a heavy stroke ${r.heavy.toFixed(2)}, Ink Fire ${r.fire.toFixed(2)}`);
+      expect(r.one).toBeGreaterThan(0.4);
+      expect(r.one).toBeLessThanOrEqual(0.7);
+      expect(r.thrown).toBeGreaterThan(0.2);
+      expect(r.thrown).toBeLessThanOrEqual(0.4);
+      expect(r.many).toBeLessThanOrEqual(CLOSE.staff.most + 0.15);
+      // (broken early in the opening, little is lost; broken in the warning, nearly all of it)
+      expect(r.heavy).toBeGreaterThan(when === 'open' ? 0.4 : r.many);
+      expect(r.fire).toBeGreaterThan(when === 'open' ? 0.4 : r.many);
+    }
+  } finally {
+    inDuel.on = true;
   }
   // (a ring, for a player who looks away: whatever strikes him, it never burns on less warning than 1.2 s)
   let least = Infinity;
