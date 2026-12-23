@@ -26,6 +26,7 @@ import { buildJourney } from './ascent/journey';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
+import { DUGOUT } from './dugoutOn';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -120,7 +121,8 @@ const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
 /** the valley's switches, each with what it is as played: off with what came later */
-const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD].map((q: { on: boolean }) => ({ q, played: q.on }));
+// (`DUGOUT` lives in `VALLEY`, not `LATER`, because `valleyDugout` runs inside `newValleyAfterStretch` only when `NEW_VALLEY.on` is true)
+const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD, DUGOUT].map((q: { on: boolean }) => ({ q, played: q.on }));
 function set(stretch: boolean, palace: boolean, later = true): void {
   for (const { q, played } of VALLEY) q.on = later && played;
   for (const { q, played } of LATER_PLAYED) q.on = later && played;

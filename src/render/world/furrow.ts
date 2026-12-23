@@ -78,8 +78,9 @@ export function furrow(paths:readonly SnowLine[], plate:T.DataTexture, bounds:T.
   const stroke=new Float32Array(w*h).fill(2), touched:number[]=[];
   const active:number[]=[];
   for(const {id,points,main,faint} of ways) {
-    const half=faint ? .34 : main ? .68 : .45;
+    const half=faint ? .23 : main ? .68 : .45;
     const start=points[0], end=points.at(-1)!;
+    const vx=end.x-start.x,vz=end.z-start.z,span=Math.hypot(vx,vz);
     // Two outgoing paths can share an entrance: they must not close it
     // across the approach from the Ronin or the far end of the bridge.
     const [from,to]=id.split('-').slice(-2);
@@ -109,8 +110,10 @@ export function furrow(paths:readonly SnowLine[], plate:T.DataTexture, bounds:T.
       const x=x0+i*dx,z=z0+j*dz;
       let weight=1;
       if(faint) {
-        // Only a trace in the powder. It never closes a regular trail's exit.
-        weight=.50*smooth((x-end.x)**2+(z-end.z)**2,.08,3.6);
+        // Let the narrow trace surface gradually between two drifts. Fade
+        // along the chord so even the outer corners disappear at each end.
+        const along=((x-start.x)*vx+(z-start.z)*vz)/(span||1);
+        weight=.47*smooth(along,.06,1.22)*smooth(span-along,.09,1.35);
         if(weight===0 || edge[k]<stroke[k]) { stroke[k]=2; continue; }
       } else {
         if(openStart) weight=smooth((x-start.x)**2+(z-start.z)**2,2.25,9);

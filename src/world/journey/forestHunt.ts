@@ -21,6 +21,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { dropWithin } from './forestLoop';
+import { DUGOUT } from '../dugoutOn';
 import { FOREST_DESIGN } from './forestHunt.design';
 import { smoothWay } from './smoothWay';
 import type { LegStructures } from './types';
@@ -586,6 +587,9 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 export const HUNT_REACH = { cell: 0.5, z0: 562, z1: 658, slope: MAX_WALK_SLOPE_DEG + 1, step: 1.4, wade: 0.8, x0: -130, x1: 130, margin: 4.5 };
 /** THE CLIMB's EDGE: the hunt's greatest x on a row: the climb's foot, its slope and the top belong to no hunt */
 export const climbEdge = (z: number): number => (z <= 646 ? Infinity : 96);
+/** THE DUGOUT's EDGE: the gap in the rock behind D5 and the bay behind it belong to no hunt, though a body walks in (the lead: no hunter strikes
+ *  there). The hunt ends at the rock's face; with the dugout off there is no such place */
+export const inDugout = (x: number, z: number): boolean => DUGOUT.on && x < -47.5 && z > 640 && z < 656;
 /** (`wide`: the ground the old loop stood on, both levels: what the build clears) */
 const WIDE_Z1 = 734;
 /** THE VILLAGE's EDGE: the forest's least x on a row. South of z 684 the whole valley; beside the village only the second
@@ -606,7 +610,7 @@ export function huntReach(level: Level, wide = false): { has: (x: number, z: num
       const x = X(c);
       const z = Z(r);
       const w = water.waterAt(x, z);
-      ok[k] = (wide ? x >= villageEdge(z) : x <= climbEdge(z)) && hf.slopeDeg(x, z) <= H.slope && (!w || w.depth <= H.wade) ? 1 : 0;
+      ok[k] = (wide ? x >= villageEdge(z) : x <= climbEdge(z)) && !inDugout(x, z) && hf.slopeDeg(x, z) <= H.slope && (!w || w.depth <= H.wade) ? 1 : 0;
     }
     return ok[k] === 1;
   };
