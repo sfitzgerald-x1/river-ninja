@@ -45,9 +45,11 @@ export const RING_GROUND = {
   inside: { x0: 40, x1: 78, z0: 122, z1: 150, ease: 4, from: 23.6, top: 31.5, foothold: 26 },
 };
 export type RockBox = { x0: number; z0: number; x1: number; z1: number };
-export type RingGroundInfo = { cells: number; open: string[]; rock: RockBox[]; cleared?: unknown };
+export type RingGroundInfo = { cells: number; open: string[]; rock: RockBox[]; points: number[]; cleared?: unknown };
 /** the last build's record (`open`: rows with no hill steep enough behind the floor inside its limit) */
-export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [], rock: [] };
+export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [], rock: [], points: [] };
+/** The least step the renderer sets stones on (`escarpments`: 70 degrees over a cell of 2 m). */
+const SCARP = 5.5;
 const NEAR = [-1, 0, 1];
 /** the blade rule of `relief.ts` (`deblade`): over 60° down on two opposite sides */
 export function isBlade(h: ArrayLike<number>, t: { cols: number; cellSize: number }, i: number): boolean {
@@ -123,9 +125,9 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
   const C = G.camp;
   for (let z = C.z0 - C.ease + cs; z <= C.z1; z += cs) {
     const w = Math.min(1, (z - (C.z0 - C.ease)) / C.ease);
-    // (on some seeds the bank's floor runs one cell further back already: level there too, or a low step is left before the rock)
+    // (one cell further back where the bank's floor runs there already, or where the first step up would be too low for the renderer's stones: `SCARP`)
     let x0 = C.x0;
-    while (x0 - cs >= B.limit && H[at(x0 - cs, z)] < C.y + G.wall - 1) x0 -= cs;
+    while (x0 - cs >= B.limit && H[at(x0 - cs, z)] < C.y + SCARP + 0.2) x0 -= cs;
     for (let x = x0; x <= C.x1; x += cs) {
       const i = at(x, z);
       const y = C.y + C.rough * (0.5 + 0.5 * Math.sin(x * 0.9 + z * 0.4) * Math.sin(z * 0.7 - x * 0.3));
@@ -162,13 +164,34 @@ function faces(t: LevelBuilder['terrain'], changed: Uint8Array): RockBox[] {
   return out;
 }
 
+/** THE RIGHT BANK'S NEW FACE FOR THE RENDERER, the camp's with it: `terrain.arenaEdges` is the only place it sets the mossy stones. Every step between a vertex
+ *  this edit moved there and a neighbour, lip first, that `listed` does not have yet. Drawing only. For the level built last. */
+export function ringGroundEdges(t: { cols: number; heights: ArrayLike<number> }, listed: readonly number[]): number[] {
+  const have = new Set<string>(), out: number[] = [];
+  for (let k = 0; k < listed.length; k += 2) have.add(`${listed[k]} ${listed[k + 1]}`);
+  for (const i of RING_GROUND_LAST.points)
+    for (const j of [i - 1, i + 1, i - t.cols, i + t.cols]) {
+      const [lip, foot] = t.heights[i] > t.heights[j] ? [i, j] : [j, i];
+      if (t.heights[lip] - t.heights[foot] < SCARP || have.has(`${lip} ${foot}`)) continue;
+      have.add(`${lip} ${foot}`);
+      out.push(lip, foot);
+    }
+  return out;
+}
+
 export function applyRingGround(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
+  RING_GROUND_LAST.points = [];
   if (!RING_GROUND_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const { changed, open } = shapeRingGround(b.terrain.heights, b.terrain);
   RING_GROUND_LAST.cells = changed.reduce((n, v) => n + v, 0);
   RING_GROUND_LAST.open = open;
   RING_GROUND_LAST.rock = faces(b.terrain, changed);
+  const { originX, originZ, cellSize, cols } = b.terrain;
+  changed.forEach((v, i) => {
+    const [x, z] = [originX + (i % cols) * cellSize, originZ + Math.floor(i / cols) * cellSize];
+    if (v && x <= RING_GROUND.camp.x1 && z >= RING_GROUND.bank.z0 && z <= RING_GROUND.camp.z1) RING_GROUND_LAST.points.push(i);
+  });
   RING_GROUND_LAST.cleared = clear(b, changed, before);
   return RING_GROUND_LAST.cells;
 }
