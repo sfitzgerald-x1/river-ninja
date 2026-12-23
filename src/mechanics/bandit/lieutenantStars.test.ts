@@ -204,6 +204,157 @@ describe('stars from afar', () => {
     for (const g of gaps) expect(g).toBeLessThanOrEqual(10);
   });
 
+  it('six stars in a row that do nothing to him, though his limit is not reached: the sixth says so, none before it; a cut of the sword and a star that lands start the count again', () => {
+    // (a player who always keeps 8 m ahead and throws every 2.5 s: the first lands, his guard of 3 s never comes down again)
+    const run = (cutAfter: number, pauseAfter = -1) => {
+      const s = stage(at(0, 0, 8), 1), told: number[] = [], landed: number[] = [];
+      let n = 0, next = 60;
+      for (let i = 0; i < 60 * 60; i++) {
+        const a = Math.atan2(s.he.pos.x, s.he.pos.z + 25) + 0.3, x = 25 * Math.sin(a) - s.he.pos.x, z = 25 * Math.cos(a) - 25 - s.he.pos.z, l = Math.hypot(x, z) || 1;
+        if (i === next) {
+          next += 150;
+          const had = s.w.events('deflect', (e) => e.targetId === s.he.id && e.swordOnly === true).length, r = s.star();
+          n = r.applied ? 0 : n + 1;
+          if (r.applied) landed.push(i);
+          // (he waits until the guard of 3 s has come down: the next one lands)
+          if (n === pauseAfter) {
+            next += 60;
+            pauseAfter = -1;
+          }
+          if (s.w.events('deflect', (e) => e.targetId === s.he.id && e.swordOnly === true).length > had) told.push(n);
+          if (n === cutAfter && !told.length) {
+            Object.assign(s.p.pos, s.he.pos);
+            s.p.pos.z -= 1.4;
+            if (deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'heavy', damage: 1, knockback: 0 }), heavy: true } as never).applied) n = 0;
+            cutAfter = -1;
+          }
+        }
+        s.step(at(s.he.pos.x + (x / l) * 8, 0, s.he.pos.z + (z / l) * 8));
+      }
+      return { told, landed: landed.length, taken: LIEUTENANT.hp - s.he.hp() };
+    };
+    const plain = run(-1), cut = run(4), pause = run(-1, 4);
+    console.log(`[useless] told at useless star ${plain.told[0]} (${plain.told.length} times in 60 s, ${plain.taken} health lost by stars); with a cut after the fourth, at ${cut.told[0]} counted from it; with one that lands after the fourth, at ${pause.told[0]} (${pause.landed} landed)`);
+    expect(plain.told[0]).toBe(6);
+    expect(plain.taken).toBeLessThan(LIEUTENANT.stars.most);
+    expect(cut.told[0]).toBe(6);
+    expect(pause.landed, 'the one after his pause landed').toBe(plain.landed + 1);
+    expect(pause.told[0]).toBe(6);
+  });
+
+  it('the hint changes nothing in the fight: the same minute, step for step, with it and without; and the sixth star is still judged far or near by the shared rule', () => {
+    const S = LIEUTENANT.stars as { useless: number }, was = S.useless;
+    const minute = (useless: number) => {
+      S.useless = useless;
+      try {
+        const s = stage(at(0, 0, 8), 2), trace: string[] = [];
+        for (let i = 0; i < 60 * 60; i++) {
+          if (i >= 60 && i % 150 === 60) s.star();
+          s.step(at(8 * Math.sin(i / 200) + s.he.pos.x, 0, 8 * Math.cos(i / 200) + s.he.pos.z));
+          trace.push([s.he, ...s.men].map((b) => `${b.pos.x.toFixed(6)} ${b.pos.z.toFixed(6)} ${b.hp()}`).join('|'));
+        }
+        return { trace, told: s.w.events('deflect', (e) => e.targetId === s.he.id && e.swordOnly === true).length };
+      } finally {
+        S.useless = was;
+      }
+    };
+    const on = minute(was), off = minute(Infinity);
+    expect([on.told > 0, off.told]).toEqual([true, 0]);
+    expect(on.trace).toEqual(off.trace);
+    // (the review's place: 3.873 m off and 1.95 m over his feet, just outside STAR.near by the middle of his body, just inside it by his feet + 1 m)
+    const sixth = (useless: number) => {
+      S.useless = useless;
+      try {
+        const s = stage(at(0, 0, 12), 0);
+        s.star();
+        for (let i = 0; i < 5; i++) s.star();
+        const r = s.star({ x: s.he.pos.x, y: s.he.pos.y + 1.95 - 1.4, z: s.he.pos.z + 3.873 } as Vec3);
+        return [r.applied, (s.he as unknown as { starFar: boolean }).starFar];
+      } finally {
+        S.useless = was;
+      }
+    };
+    expect(sixth(was)).toEqual(sixth(Infinity));
+    expect(sixth(was)).toEqual([false, true]);
+  });
+
+  it('told exactly once of each star that did nothing, by each way one can be turned; never of one that lands, one that is not the player\'s, or a stroke of the sword', () => {
+    const told = (s: ReturnType<typeof stage>, act: () => unknown) => {
+      const he = s.he as unknown as { starWasted(): boolean }, real = he.starWasted.bind(s.he);
+      let n = 0;
+      he.starWasted = () => (n++, real());
+      act();
+      delete (he as Partial<typeof he>).starWasted;
+      return n;
+    };
+    // his guard of 3 s
+    const a = stage(at(0, 0, 12), 1);
+    expect([told(a, () => expect(a.star().applied).toBe(true)), told(a, () => expect(a.star().deflected).toBe(true))]).toEqual([0, 1]);
+    // not the player's
+    expect(told(a, () => { for (const kind of ['shuriken', 'enemyShuriken'] as const) deliverHit(a.w.ctx(), a.he, makeHit(a.men[0] as never, a.he, { kind, damage: 8, knockback: 2.5 })); })).toBe(0);
+    // staggered by a star, he only sparks
+    const b = stage(at(0, 0, 8), 0);
+    deliverHit(b.w.ctx(), b.he, { ...makeHit(b.w.player, b.he, { kind: 'shuriken', damage: 8, knockback: 2.5 }), heavy: true, thrownFrom: at(0, 1.4, 8) } as never);
+    b.step();
+    expect((b.he as unknown as { starBusy(c: unknown): unknown }).starBusy(b.w.ctx())).toBe('star');
+    expect(told(b, () => expect(b.star().deflected).toBe(true))).toBe(1);
+    // his guard against the sword, up without any star: receiveHit turns it; a swipe it turns is no star
+    const c = stage(at(0, 0, 2.2), 0);
+    for (let i = 0; i < 20 * 60 && c.he.view().guard !== 'deflect'; i++) c.step();
+    expect(c.he.view().guard).toBe('deflect');
+    expect(told(c, () => expect(c.star().deflected).toBe(true))).toBe(1);
+    expect(told(c, () => expect(deliverHit(c.w.ctx(), c.he, makeHit(c.w.player, c.he, { kind: 'swipe', damage: 10, knockback: 3 })).deflected).toBe(true))).toBe(0);
+    // his limit
+    const d = stage(at(0, 0, 12), 0);
+    expect(d.star().applied).toBe(true);
+    (d.he as unknown as { starsTaken: number }).starsTaken = LIEUTENANT.stars.most;
+    expect(told(d, () => expect(d.star().deflected).toBe(true))).toBe(1);
+    expect(d.w.events('deflect', (e) => e.targetId === d.he.id && e.swordOnly === true)).toHaveLength(1);
+    // a stroke that lands, from behind
+    const e = stage(at(0, 0, 12), 0);
+    Object.assign(e.p.pos, at(e.he.pos.x, 0, e.he.pos.z - 1.4));
+    expect(told(e, () => expect(deliverHit(e.w.ctx(), e.he, makeHit(e.w.player, e.he, { kind: 'swipe', damage: 10, knockback: 3 })).applied).toBe(true))).toBe(0);
+  });
+
+  it('by each way a star is wasted, the sixth sparks as the five before it: `swordOnly` is only added (and off his limit it is on them all)', () => {
+    const six = (s: ReturnType<typeof stage>) => {
+      for (let i = 0; i < 6; i++) expect(s.star().deflected).toBe(true);
+      return s.w.events('deflect', (e) => e.targetId === s.he.id).slice(-6).map((e) => { const { pos: _, dir: __, ...rest } = e.p as Record<string, unknown>; return rest; });
+    };
+    const ways: Record<string, () => ReturnType<typeof stage>> = {
+      'his guard of 3 s': () => { const s = stage(at(0, 0, 12), 0); expect(s.star().applied).toBe(true); return s; },
+      'staggered by a star': () => {
+        const s = stage(at(0, 0, 8), 0);
+        deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'shuriken', damage: 8, knockback: 2.5 }), heavy: true, thrownFrom: at(0, 1.4, 8) } as never);
+        s.step();
+        expect((s.he as unknown as { starBusy(c: unknown): unknown }).starBusy(s.w.ctx())).toBe('star');
+        return s;
+      },
+      'his guard against the sword': () => { const s = stage(at(0, 0, 2.2), 0); for (let i = 0; i < 20 * 60 && s.he.view().guard !== 'deflect'; i++) s.step(); expect(s.he.view().guard).toBe('deflect'); return s; },
+      'his limit': () => { const s = stage(at(0, 0, 12), 0); expect(s.star().applied).toBe(true); (s.he as unknown as { starsTaken: number }).starsTaken = LIEUTENANT.stars.most; return s; },
+    };
+    for (const [name, begin] of Object.entries(ways)) {
+      const all = six(begin()), limit = name === 'his limit';
+      expect(all[0].by, name).toBe(name === 'his guard against the sword' ? undefined : 'guard');
+      expect(all[0].swordOnly, name).toBe(limit ? true : undefined);
+      for (const e of all.slice(1, 5)) expect(e, name).toEqual(all[0]);
+      expect(all[5], name).toEqual(limit ? all[0] : { ...all[0], swordOnly: true });
+    }
+  });
+
+  it('a heavy star has staggered him: the ones that only spark off him then count too, and the sixth says so', () => {
+    const s = stage(at(0, 0, 8), 0), told: number[] = [];
+    const first = deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'shuriken', damage: 8, knockback: 2.5 }), heavy: true, thrownFrom: at(0, 1.4, 8) } as never);
+    expect(first.applied).toBe(true);
+    s.step();
+    for (let i = 1; i <= 7; i++) {
+      expect((s.he as unknown as { starBusy(c: unknown): unknown }).starBusy(s.w.ctx()), 'staggered by a star').toBe('star');
+      expect(s.star().applied).toBe(false);
+      if (s.w.events('deflect', (e) => e.targetId === s.he.id && e.swordOnly === true).length > told.length) told.push(i);
+    }
+    expect(told).toEqual([6, 7]);
+  });
+
   it('only a hit of the player\'s sword that hurts him frees the next 32: not one without damage, not fire, not a thrown one', () => {
     for (const [name, extra, frees] of [['a swipe of 6', { kind: 'swipe', damage: 6 }, true], ['a swipe of 0', { kind: 'swipe', damage: 0 }, false], ['fire', { kind: 'fire', damage: 6 }, false], ['a thrown swipe', { kind: 'swipe', damage: 6, thrown: true }, false]] as const) {
       const s = stage(at(0, 0, 14), 0);

@@ -95,6 +95,11 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     why: 'a sloping roof in five steps: from any place he can come down on a course it is at most 0.83 m to its own edge (summerHouses.test.ts)',
     is: (s) => s.tag === 'village-roof' && s.leg === 2 && s.group !== undefined && s.group >= 592 && s.group <= 594,
   },
+  ...([['stable-barn', 'hay barn'], ['stable-long', 'long stable'], ['stable-shed', "smith's shed"]] as const).map(([tag, what]) => ({
+    name: `the stables' ${what}: its roof's courses (journey/stables.ts)`,
+    why: 'a stepped roof with no flat of its own: a course shows a tread of under 1 m at the sides and 0.28 m at the ends, its ridge is under 1.2 m wide',
+    is: (s: Solid, level: Level) => s.tag === 'village-roof' && s.group !== undefined && level.solids.some((q) => q.tag === tag && q.group === s.group && q.leg === s.leg),
+  })),
   { name: "a heart's well: its body", why: 'closed from the ground to its roof: there is no floor in it or on it', is: wellPiece(HEART_WELL.tag, HEART_WELL.body.r, HEART_WELL.body.top + HEART_WELL.body.under) },
   { name: "a heart's well: its roof", why: 'a pitched roof, drawn inside a round solid', is: wellPiece(HEART_WELL.roofTag, HEART_WELL.roof.r, HEART_WELL.roof.y1 - HEART_WELL.roof.y0) },
 ];

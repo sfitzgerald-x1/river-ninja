@@ -70,7 +70,7 @@ export const requiredWatches = {
   'src/core/gates.ts': ['src/mechanics/player/doorline.test.ts', 'src/mechanics/player/doorline.battery.test.ts', 'src/mechanics/phantom/doorline.test.ts'],
   'src/core/barredGates.ts': [
     'src/core/barredGates.test.ts', 'src/world/journey/palace/fullWalk.test.ts',
-    'src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts',
+    'src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts', 'src/world/journey/gatekeepers.test.ts',
   ],
   'src/core/walkAreas.ts': ['src/world/journey/palace/gateProof.test.ts', 'src/game/gateKeepers.test.ts'],
   'src/mechanics/phantom/phantom.ts': ['src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts'],
@@ -99,6 +99,11 @@ export const requiredWatches = {
   ],
   'src/world/journey/palace/garrison.ts': ['src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts'],
   'src/world/journey/bossExits.ts': ['src/world/journey/bossExits.test.ts'],
+  // the bamboo valley: the shut gate before the fortress, and the climb nobody gets past
+  'src/world/journey/gatekeepers.ts': ['src/world/journey/gatekeepers.test.ts'],
+  'src/world/journey/stables.ts': ['src/world/journey/stables.test.ts', 'src/world/journey/gatekeepers.test.ts'],
+  'src/world/northLift.ts': ['src/world/northLift.reach.test.ts'],
+  'src/world/valleyShelf.ts': ['src/world/northLift.reach.test.ts'],
 };
 
 export function validateRequiredWatches(roster, changed) {

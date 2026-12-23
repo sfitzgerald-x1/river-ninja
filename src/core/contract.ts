@@ -987,6 +987,13 @@ export interface Crossing {
    *  bottom is at the water's surface and its top at least 8 m above the upper face of both. VALIDATION: ordinary movement
    *  cannot get past it, and a safe return exists on either approach. Absent: the gap alone is the crossing. */
   curtain?: Box3;
+  /** Jumps that make up one bridge in one direction (a pillar between its halves), in travel order: crossings with the same `chain`
+   *  count their falls together, and only the last one's `landing` or `beyond` sets them back to zero. Their hint shows on the
+   *  first one's `near` alone. Absent = a crossing of its own. */
+  chain?: number;
+  /** Falls before the hint's line shows (user: "If the player falls 3 times, add a reminder cue"). With it set there is no ghost.
+   *  Absent = the line at once and the ghost after two falls. */
+  lineAfter?: number;
 }
 
 export interface Checkpoint {
@@ -1899,8 +1906,8 @@ export interface GameEvents {
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
     kind?: HitKind;
-    /** Set when the target takes no more shurikens until the player's SWORD has cut it (the bandit lieutenant's limit), not on an ordinary
-     *  guard's spark: the HUD's one-time hint. */
+    /** Tell the player to use his SWORD (the HUD's one-time hint). Either the target takes no more shurikens until his sword has cut it (the bandit
+     *  lieutenant's limit), or this was the sixth in a row that did nothing to it, whichever rule turned them; never on a single ordinary guard's spark. */
     swordOnly?: true;
     /** How a thrown weapon was turned away at the moment of contact: by his own move ('roll', 'step', 'duck', 'vanish', 'drift', 'parry') or by his guard.
      *  Absent = armour or an edge. The renderer picks the spark by this, never by his pose at the end of the frame. */
@@ -2225,6 +2232,8 @@ export interface GameEvents {
    *    2  the line and the ghost: the power is unlocked and at least two falls are counted, crossed before or not.
    *    1  the line, with his own key for the power: not crossed yet.
    *    0  otherwise.
+   *  With `Crossing.lineAfter` stage 1 shows from that many falls on instead, crossed before or not, and there is never a
+   *  stage 2; a `Crossing.chain` counts its jumps' falls together and shows on its first `near` alone.
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
    *  A FALL is one `playerReturned` ('water' or 'hazard') during a flight that began from `near`, by a jump or by stepping
