@@ -20,6 +20,7 @@ import { box3, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
+import { BOSS_EXITS } from './bossExits';
 import { dropWithin } from './forestLoop';
 import { FOREST_DESIGN } from './forestHunt.design';
 import { smoothWay } from './smoothWay';
@@ -35,6 +36,8 @@ export const FOREST_HUNT = {
   trailWidth: 3.5,
   /** the posts' rules (the lead, for lone hunters) */
   post: { drop: 2, dropReach: 4, water: 4, stairTop: 12, gladeEdge: 15, shrine: 20, slope: 35, search: 3 },
+  /** the quiet place where he comes back after the Hollow Ronin's fall (`Hunt.quiet`, the lead): no hunter's post, no strike within this */
+  exitQuiet: 24,
   /** a hunter's hide: a thicket this far behind it, this wide */
   hide: { behind: 3, size: 5 },
   /** the thick bamboo on the gorge's east rim: a record of its own with no hunter in it (x, z) */
@@ -418,6 +421,8 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   // (4) THE HUNTERS
   const shrines = level.checkpoints.filter((c) => c.shrine);
   const P = F.post;
+  // (the exits are built after the hunt: the place comes from the record they are made from)
+  const [exitX, exitZ] = BOSS_EXITS.find((e) => e.fort === 3)!.at;
   const wetNear = (x: number, z: number) => {
     if (water0.waterAt(x, z)) return true;
     for (let a = 0; a < 16; a++) for (const r of [2, P.water]) if (water0.waterAt(x + r * Math.cos((a * Math.PI) / 8), z + r * Math.sin((a * Math.PI) / 8))) return true;
@@ -429,6 +434,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     if (Math.hypot(x - S0.x, z - S0.z) < P.stairTop) return "the stair's top";
     if (Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + P.gladeEdge) return 'the glade';
     if (shrines.some((c) => Math.hypot(x - c.pos.x, z - c.pos.z) < P.shrine)) return 'a shrine';
+    if (Math.hypot(x - exitX, z - exitZ) <= F.exitQuiet) return "the Hollow Ronin's exit";
     if (wetNear(x, z)) return 'water';
     if (dropWithin(hf, x, z, 0, P.dropReach, th(x, z)).drop > P.drop) return 'a drop';
     const y = th(x, z);
@@ -543,6 +549,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       denseOffTrail: true,
       clearings: [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade').map((n) => ({ x: at.get(n.id)![0], z: at.get(n.id)![1], r: n.r })), ...FOREST_DESIGN.opens].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
       glades: [{ pos: { x: GLADE.x, y: feetY(GLADE.x, GLADE.z), z: GLADE.z }, radius: GLADE.r }],
+      quiet: [{ pos: { x: exitX, y: feetY(exitX, exitZ), z: exitZ }, radius: F.exitQuiet }],
     },
     // THE EAST RIM's THICK BAMBOO (the lead: nothing open there to run up on for a jump over the gorge). Growth only: it names
     // the canes' ground and the slow growth, and no hunter belongs to it. North of the crossing's approach, to the fortress
