@@ -224,7 +224,7 @@
       "the mark over one who holds the gate from outside its court > none while the player is outside too; in the court at once; it stays with the line wherever he goes, until the man is back in the court",
       "the mark over one who holds the gate from outside its court > he dies out there: the mark is gone, and the number goes down",
       "the mark over one who holds the gate from outside its court > before the player has reached the gate there is none, and none begins",
-      "the mark over one who holds the gate from outside its court > one in hiding: after HIDDEN_S with the player in the court, afresh each time he comes in; once marked he stays so",
+      "the mark over one who holds the gate from outside its court > one in hiding: never while others hold the gate too; as the last after HIDDEN_S with the player in the court, afresh each time he comes in; once marked he stays so",
       "the mark over one who holds the gate from outside its court > without a body no mark, and no line for its sake",
       "the mark over one who holds the gate from outside its court > another line that is due wins, that its gate is open and a boss’s seal included; then the first returns",
       "the mark over one who holds the gate from outside its court > `forget`: no mark until it begins again",
@@ -573,6 +573,18 @@
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 6",
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 15",
       "the ways on foot between the palace’s courts, searched once at the load > with every bar down no court is open to another; with all lifted each is joined to the next; and how long the search takes"
+    ],
+    "src/poc/vfx/courts.test.ts": [
+      "her closing ring in her own court > every hit has a flame within half a metre: gates open",
+      "her closing ring in her own court > every hit has a flame within half a metre: gates shutting",
+      "her closing ring in her own court > every hit has a flame within half a metre: gates shut",
+      "her line in her own court > every hit has a flame within half a metre: beside and behind each piece, on the floor and in a jump, gates open, shutting and shut; and where it goes on burning",
+      "the Shogun's line in his own temple > every hit has a flame within half a metre: behind and beside each pillar, wall and brazier, on top of it, and in a jump; door open",
+      "the Shogun's line in his own temple > every hit has a flame within half a metre: behind and beside each pillar, wall and brazier, on top of it, and in a jump; door shutting",
+      "the Shogun's line in his own temple > every hit has a flame within half a metre: behind and beside each pillar, wall and brazier, on top of it, and in a jump; door shut",
+      "where their bolts come down > hers: whoever burns there has a flame within half a metre, beside every piece, gates open and shut",
+      "where their bolts come down > his three bolts (2.2 m): the same, beside and on every pillar, wall and brazier, door open and shut",
+      "where their bolts come down > his fan (1.2 m): the same, beside and on every pillar, wall and brazier, door open and shut"
     ],
     "src/world/journey/gatekeepers.test.ts": [
       "the gatekeepers' yard, seed 1 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",

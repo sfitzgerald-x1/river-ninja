@@ -33,6 +33,7 @@ import { addPostStretch } from './postStretch';
 import { newValleyAfterStretch } from '../newValley';
 import { yardGroveAfterStretch } from './yardGrove';
 import { palaceAfterStretch } from './palace/palace';
+import { pondCrossingAfterStretch } from './pondCrossing';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -661,6 +662,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE GROVE west of the stables' yard, only drawn (yardGrove.ts): after the hunt, which clears bamboo, and after every job that numbers
   // decor: no id of theirs moves
   addPostStretch(P.out, yardGroveAfterStretch);
+  // THE POND'S STONE BRIDGE (pondCrossing.ts), after the palace and the valley; its pieces bring ids of their own, so no other id moves
+  addPostStretch(P.out, pondCrossingAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);
