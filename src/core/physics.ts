@@ -539,9 +539,15 @@ export class PhysicsWorld {
     // inside a solid that face can be metres behind it (and the terrain then lifts the body onto whatever it lands in).
     this.depenetrate(body, c);
     for (let i = 0; i < steps; i++) {
+      const x0 = body.pos.x;
+      const y0 = body.pos.y;
+      const z0 = body.pos.z;
+      const sy = body.vel.y === 0 && dy === 0 ? 0 : dy / steps;
       if (body.vel.x !== 0) this.stepHoriz(body, 'x', dx / steps, c, grounded ? stepH : 0);
       if (body.vel.z !== 0) this.stepHoriz(body, 'z', dz / steps, c, grounded ? stepH : 0);
-      this.stepY(body, body.vel.y === 0 && dy === 0 ? 0 : dy / steps, c);
+      const high = body.pos.y; // (a step climbed on the way is checked for head room where it is climbed)
+      this.stepY(body, sy, c);
+      if ((body.pos.y > high + Math.max(0, sy) + 1e-9 && this.overhead(body, y0)) || (sy > 0 && c.ceiling && this.sunk(body))) this.lowRoom(body, x0, y0, z0, sy, c);
       grounded = c.grounded;
     }
     // snap down slopes / stairs
@@ -563,6 +569,49 @@ export class PhysicsWorld {
     body.pos.x = Math.min(Math.max(body.pos.x, lb.min.x + body.radius), lb.max.x - body.radius);
     body.pos.z = Math.min(Math.max(body.pos.z, lb.min.z + body.radius), lb.max.z - body.radius);
     return c;
+  }
+
+  /** Does a solid that was over the body's head with its feet at `y0` overlap it where it stands now? */
+  private overhead(body: Body, y0: number): boolean {
+    const q = this.qProbe;
+    for (let i = 0, n = this.queryInto(fillBodyBox(this.bFree, body, body.pos.y), q); i < n; i++) if (q[i].box.min.y >= y0 + body.height - 2 * EPS) return true;
+    return false;
+  }
+
+  /** Are the body's feet below the terrain? (A jump stopped at the head by a beam while the slope under it went on rising: the next
+   *  step would lift the body out of the ground and into the beam.) */
+  private sunk(body: Body): boolean {
+    const g = this.groundUnder(body, body.pos.y + EPS);
+    return !!g && g.solid === null && g.y > body.pos.y + 1e-9; // (not EPS: standing is EPS OVER the ground, and the head has no more than that to spare)
+  }
+
+  /**
+   * THE GROUND NEVER LIFTS A BODY INTO WHAT IS ABOVE IT: up a slope under a beam, a bridge, a roof, the place where its head would no
+   * longer fit stops it like a wall. (It was lifted in, and the next step along the beam put it out at the beam's END, metres away.)
+   * Of the step it keeps the axis that has the room, else none of it.
+   */
+  private lowRoom(body: Body, x0: number, y0: number, z0: number, sy: number, c: Contacts): void {
+    const x1 = body.pos.x;
+    const z1 = body.pos.z;
+    for (const keep of ['x', 'z', ''] as const) {
+      body.pos.x = keep === 'x' ? x1 : x0;
+      body.pos.z = keep === 'z' ? z1 : z0;
+      body.pos.y = y0;
+      this.stepY(body, Math.min(0, sy), c);
+      if (keep && (keep === 'x' ? x1 === x0 : z1 === z0)) continue;
+      if (keep && this.overhead(body, y0)) continue;
+      const stop = (ax: 'x' | 'z', d: number): void => {
+        if (d === 0) return;
+        const normal = { x: 0, y: 0, z: 0 };
+        normal[ax] = d > 0 ? -1 : 1;
+        c.walls.push({ normal, solid: null });
+        c.impact[ax] = body.vel[ax];
+        body.vel[ax] = 0;
+      };
+      if (keep !== 'x') stop('x', x1 - x0);
+      if (keep !== 'z') stop('z', z1 - z0);
+      return;
+    }
   }
 
   /** The ground normal groundUnder reports (allocated: callers keep it in Contacts): +Y on a solid, else the terrain
@@ -629,8 +678,18 @@ export class PhysicsWorld {
    * Push a body out of the BOX solids it overlaps (its feet below their top, its head above their bottom) along the
    * shortest horizontal way that leaves it free — never upward (a step-up stays the axis sweep's, capped at stepHeight).
    * When no horizontal way is free the body stays where it is (the sweep then ignores that solid: it can walk out).
+   * AT MOST ITS OWN WIDTH in one step, all passes together: deeper in than that it stays, too. A long wall whose near side was
+   * blocked used to push it out at its END, 28 m further on and past a shut gate. Only a solid that has SHUT on the body (a gate, a
+   * ward, a seal) lets it out however thick it is, by a way no longer than from the middle of its thin side: on the side of its middle
+   * the body stands on, never to the far end of a wide one.
+   * IN THE GAME NO SOLID SHUTS ON A BODY: the gate controller (core/gates.ts) makes a gate and its wards solid only in a step in which no
+   * living body is on any of them, and a barred gate shuts again only at a rewind, which checks his place first. A test that sets a solid
+   * on him directly goes round that: where several wards overlap (the corners of the Hollow Ronin's shrine) every way out ends in the next
+   * one, and he stays in it, whatever he presses.
    */
   private depenetrate(body: Body, c: Contacts): void {
+    const sx = body.pos.x;
+    const sz = body.pos.z;
     for (let pass = 0; pass < 3; pass++) {
       const bb = fillBodyBox(this.bDepen, body, body.pos.y);
       let moved = false;
@@ -648,9 +707,11 @@ export class PhysicsWorld {
           ['z', z0 < (s.box.min.z + s.box.max.z) / 2 ? s.box.min.z - body.radius - EPS : s.box.max.z + body.radius + EPS],
         ];
         outs.sort((a, b) => Math.abs(a[1] - (a[0] === 'x' ? x0 : z0)) - Math.abs(b[1] - (b[0] === 'x' ? x0 : z0)));
+        const half = this.dynamic.includes(s) ? Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 : 0;
+        const most = Math.max(2 * body.radius, half + body.radius + 2 * EPS);
         for (const [axis, to] of outs) {
           body.pos[axis] = to;
-          if (this.isFree(fillBodyBox(this.bFree, body, body.pos.y))) {
+          if (hypot2(body.pos.x - sx, body.pos.z - sz) <= most && this.isFree(fillBodyBox(this.bFree, body, body.pos.y))) {
             const normal = { x: 0, y: 0, z: 0 };
             normal[axis] = to > (axis === 'x' ? x0 : z0) ? 1 : -1;
             c.walls.push({ normal, solid: s });
@@ -749,6 +810,27 @@ export class PhysicsWorld {
           body.pos.y = s.box.max.y + EPS;
           hit = null;
           continue;
+        }
+      }
+      // A HIT LIES ON THE WAY OF THE STEP: a face well BEHIND where the step began means the body was in this solid already, by less
+      // than the EPS asked for above. Resolved like any hit it was put at that face, a wall's whole length away. As above instead:
+      // out the near way, else the step is undone.
+      if (s.shape !== 'cylinder') {
+        const from = body.pos[ax] - d;
+        const behind = d > 0 ? from - (s.box.min[ax] - body.radius - EPS) : s.box.max[ax] + body.radius + EPS - from;
+        if (behind > 3 * EPS) {
+          hit = null;
+          // (a hair inside, sideways or at the head: it goes on along it. No deeper: a step into it is an ordinary hit, a rise is lowRoom's)
+          const o = ax === 'x' ? 'z' : 'x';
+          if (Math.min(Math.min(s.box.max[o], pre.max[o]) - Math.max(s.box.min[o], pre.min[o]), Math.min(s.box.max.y, pre.max.y) - Math.max(s.box.min.y, pre.min.y)) <= 2 * EPS) continue;
+          if ((from - (s.box.min[ax] + s.box.max[ax]) / 2) * d >= 0) continue;
+          body.pos[ax] = from;
+          const normal = { x: 0, y: 0, z: 0 };
+          normal[ax] = d > 0 ? -1 : 1;
+          c.walls.push({ normal, solid: s });
+          c.impact[ax] = body.vel[ax];
+          body.vel[ax] = 0;
+          return;
         }
       }
       break;
