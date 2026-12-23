@@ -132,6 +132,7 @@ function trees({ b }: Site): void {
 }
 
 // ---------------------------------------------------------------------------------------------- the build
+const OLD_PLANTS: ReadonlySet<Decor['kind']> = new Set<Decor['kind']>(['grass', 'reeds', 'bamboo']);
 /** What grew or lay there before goes first, all of it. */
 function clearGround(S: Site): void {
   const { b } = S, P = GARDEN_PLAN, R = GARDEN_PARTS.rock.long / 2, M = MAINS.cherry;
@@ -139,6 +140,11 @@ function clearGround(S: Site): void {
   const its = (x: number, z: number) => Math.hypot(x - M.pos.x, z - M.pos.z) < 0.05;
   removeSolids(S, (s) => s.tag === 'trunk' && its(mid(s.box).x, mid(s.box).z));
   b.removeDecor((d) => d.kind === M.kind && d.tag === M.tag && its(d.pos.x, d.pos.z));
+  // (every plant of the old ward's, wherever it stands: snowy grass and canes on summer's moss are none of the garden's. A cane's solid goes with it)
+  const inside = (x: number, z: number) => x > P.bounds.x0 && x < P.bounds.x1 && z > P.bounds.z0 && z < P.bounds.z1;
+  const old = S.level.decor.filter((d) => OLD_PLANTS.has(d.kind) && inside(d.pos.x, d.pos.z));
+  removeSolids(S, (s) => !b.added.includes(s) && old.some((d) => d.kind === 'bamboo' && Math.hypot(mid(s.box).x - d.pos.x, mid(s.box).z - d.pos.z) < 0.05));
+  b.removeDecor((d) => old.includes(d));
   b.clearAround(P.bridge.x0, P.bridge.z0, P.bridge.x1, P.bridge.z1, 1.5, 1.5);
   for (const [x, z] of P.rocks) b.clearAround(x - R, z - R, x + R, z + R, 1.5, 1.5);
   for (const [x, z] of [...P.stones, ...P.lanterns, ...gardenTrees().map((t): P2 => [t.x, t.z])]) b.clearAround(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 1.5, 1.5);

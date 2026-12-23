@@ -407,6 +407,12 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
     up = palaceLift(L);
   }, T);
   const stands = () => expect(L.solids.some((s) => s.tag === 'garden-bridge'), 'the bridge is built').toBe(true);
+  if (where !== 'alone') it('nothing of the old ward grows in it any more: no snowy grass, no reeds, no cane, but outside its walls they stand as before', () => {
+    const old = L.decor.filter((d) => d.kind === 'grass' || d.kind === 'reeds' || d.kind === 'bamboo'), B = P.bounds;
+    const inside = old.filter((d) => d.pos.x > B.x0 && d.pos.x < B.x1 && d.pos.z > B.z0 && d.pos.z < B.z1);
+    expect(inside.map((d) => `#${d.id} ${d.kind} ${d.tag ?? ''} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`)).toEqual([]);
+    expect(old.length).toBeGreaterThan(1000);
+  });
   /** on dry ground past a lake's edge */
   const ashore = (o: Parameters<typeof inLake>[0], x: number, z: number, y: number) => inLake(o, x, z) > 1 && y > P.floor + up - 0.1;
   /** the first thing in his way on a straight line out of a lake */
