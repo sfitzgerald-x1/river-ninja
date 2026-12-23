@@ -50,7 +50,7 @@ for (const seed of SEEDS)
       const kinds = (v: { kind?: string; tag?: string }[]) => [...new Set(v.map((q) => `${q.kind ?? ''} ${q.tag ?? ''}`.trim()))].sort();
       console.log(`EMPRESS WOODS seed ${seed} own: solids ${kinds(b.trunks).join(', ')}; decor ${kinds(b.plants).join(', ')}; zones ${kinds(b.growth).join(', ')}`);
       expect(kinds(b.trunks)).toEqual(['trunk']);
-      expect(kinds(b.plants)).toEqual(['grass fern', 'grass shrub', `maple summer summer-wood ${EMPRESS_WOODS_TAG}`]);
+      expect(kinds(b.plants)).toEqual(['grass fern', 'grass shrub', `maple ${EMPRESS_WOODS_TAG}`]);
       expect(legBudgetProblems(b.on)).toEqual(legBudgetProblems(b.off));
       expect(trees.length).toBeGreaterThan(150); // (the approved look: 160 … 169 on seeds 1–3)
       expect(trees.length).toBe(b.trunks.length);
