@@ -76,6 +76,7 @@ import { isShoot, youngCane, mixedDrifts } from './youngCane';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
+import { dressGarden } from './keepersWash';
 import { ambushRustle } from './rustle';
 import { snowAt } from '../../core/snow';
 import { createInkMaterial } from '../ink/material';
@@ -506,6 +507,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(formMaterial) {
       bindGarden(formMaterial,seasons);
       forms.hallEaves = courtFloor(level, wash, formMaterial);
+      if(walls.some(s=>s.tag==='pagoda-stair')) forms.dressTempleCourt(walls,dressGarden(level,wash,formMaterial));
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
