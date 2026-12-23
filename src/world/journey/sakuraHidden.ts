@@ -29,6 +29,9 @@ export const SAKURA_HIDDEN = {
   clearing: [35.5, -76.6, 7.5] as readonly [number, number, number],
   /** the find on its stone at the far end, and the white before it, his face to the way in */
   find: { id: 701, at: [35.5, -81.6] as P2, side: 0.5, high: 0.5 },
+  /** HE IS THE ONE EXCEPTION to "a waiting white looks and listens" (main #644), by decision and not by a setting (the Mechanics Lead c775e34c): only a step into his
+   *  circle (`trigger`) or a hit wakes him. That rule is there so that nobody runs past a white unnoticed; nobody can get past this one, for whoever takes the find
+   *  stands in his circle. The way was built so that he is seen only as you step in, and the user called him great like this (version 8) */
   white: { id: 2510, group: 344, at: [35.5, -79.9] as P2, face: [35.5, -70] as P2 },
   /** his circle reaches to the bend, where the player first sees him: he must wake before he can be struck from the path (the boss coder) */
   trigger: { at: [35.5, -76.2] as P2, radius: 8.5 },
