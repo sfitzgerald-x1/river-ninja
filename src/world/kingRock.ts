@@ -28,6 +28,8 @@ export const KING_ROCK = {
   rise: 0.12,
   rough: 0.5,
 };
+/** Its rock, declared to the ground's validators (`ReliefInfo.declared`), a cell round every vertex it may move: steeper than 70 degrees on purpose. */
+export const KING_ROCK_FACES = { kind: 'cliff' as const, name: "the rock north of the Bandit King's road, cut back", rect: { x0: -32, x1: -10, z0: -110, z1: -92 } };
 const rough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.71 + z * 0.37 + 1.3) * Math.sin(z * 0.53 - x * 0.29 + 0.4);
 
 /** What `clearEditedCells` (relief.ts) does: passed in, so this file reads nothing of the relief's. */

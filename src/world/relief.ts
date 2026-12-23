@@ -17,7 +17,7 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { applyKingRock, KING_ROCK_ON } from './kingRock';
+import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
@@ -4459,7 +4459,11 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
       // (and the rock north of the Bandit King's road, cut back from his fort's parapet: see `kingRock.ts`)
       // (on the journey only: the older one-stage level stays as it is)
-      deferLateTerrain(b, (bb) => applyKingRock(bb, !!journeyOf(info.layout) && info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells));
+      deferLateTerrain(b, (bb) => {
+        const n = applyKingRock(bb, !!journeyOf(info.layout) && info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells);
+        if (n) (info.declared ??= []).push(KING_ROCK_FACES); // (for the validators: every pass that shapes the ground has run)
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
