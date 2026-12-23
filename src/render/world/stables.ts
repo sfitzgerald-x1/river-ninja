@@ -34,6 +34,9 @@ const plain: Patch = [2024, 2024, 0, 0],
 const fire: Patch = [1553, 749, 476, 378],
   tack: Patch = [1553, 1143, 470, 506],
   snow: Patch = [1554, 1668, 474, 312];
+// Opaque spatter inside the cart ruts. Stretch narrow strips into fibres;
+// leave the same flecks broad and cool on weathered granite.
+const flecks: Patch = [810, 850, 215, 204];
 const ink = '#211c21',
   tar = '#352627',
   cedar = '#64412f',
@@ -83,7 +86,7 @@ class Timber {
       .makeRotationFromEuler(new T.Euler(rx, ry, rz, 'YXZ'))
       .scale(new T.Vector3(w, h, d))
       .setPosition(x, y, z);
-    const { position, normal, uv } = shape.attributes,
+    const { position, normal, uv, color: stain } = shape.attributes,
       index = shape.index!,
       base = this.xyz.length / 3;
     const p = new T.Vector3(),
@@ -112,7 +115,8 @@ class Timber {
         if (mirrorX) u = 1 - u;
         if (mirrorZ) v = 1 - v;
       }
-      this.rgb.push(t.r * light, t.g * light, t.b * light);
+      if (stain) this.rgb.push(stain.getX(i) * light, stain.getY(i) * light, stain.getZ(i) * light);
+      else this.rgb.push(t.r * light, t.g * light, t.b * light);
       this.uv.push((patch[0] + patch[2] * u) / 2048, 1 - (patch[1] + patch[3] * v) / 2048);
     }
     const target = shape === sheet ? this.decals : this.indices;
@@ -277,79 +281,139 @@ class Timber {
     this.panel(tack, front + 0.03, y + 1.07, z + 1.65, 1.74, 1.7, true);
   }
 
-  // Solid under the drifts, even with the atlas missing. A shallow hip on
-  // stone, two rounded humps over the cane: neither offers a level tread.
+  // Continuous even without the atlas. Turn the ends of the hip up over
+  // a dark eave; round and break the drift on each sheaf independently.
   private snowCap(x: number, top: number, z: number, w: number, d: number, hip: boolean) {
-    const cap = new T.BoxGeometry(w, .38, d, 6, 1, 6);
-    const p = cap.attributes.position;
+    const cap = new T.BoxGeometry(w, 1, d, 10, 1, 12), p = cap.attributes.position;
     for (let i = 0; i < p.count; i++) {
-      const u = Math.abs(2 * p.getX(i) / w), v = Math.abs(2 * p.getZ(i) / d);
-      const fall = hip ? .26 * Math.max(u, 1.7 * v - .7) : .14 * (u * u + v * v);
-      p.setY(i, p.getY(i) > 0 ? -fall : -.38);
+      const u = p.getX(i) * 2 / w, v = p.getZ(i) * 2 / d;
+      const lip = Math.max(Math.abs(u), 1.8 * Math.abs(v) - .8);
+      const wave = Math.sin(u * 7 + v * 4 + x * 2) * Math.cos(v * 12 - u * 3);
+      const fall = hip ? .36 * (1 - (1 - lip) ** 2) - .105 * (u * v) ** 4 + .034 * wave * lip
+        : .205 * u * u + .16 * v * v + .076 * wave;
+      const bottom = hip ? -.525 + .113 * (u * v) ** 4 : -.55 + .051 * wave;
+      p.setY(i, p.getY(i) > 0 ? -Math.max(0, fall) : bottom);
     }
     cap.computeVertexNormals();
-    this.stamp(cap, frost, x, top, z, 1, 1, 1);
+    this.stamp(cap, frost, x, top, z, 1, 1, 1, 0, 0, 0, hip ? snow : [1562, 1676, 174, 104]);
+    if (hip) {
+      for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) - .095);
+      this.stamp(cap, '#343339', x, top, z, .986, 1, .993);
+    }
     cap.dispose();
+  }
+
+  private lash(x: number, y: number, z: number, w: number, d: number, slope: number) {
+    const cord = (path: T.Vector3[], radius: number, closed: boolean, colour: string) => {
+      const tube = new T.TubeGeometry(new T.CatmullRomCurve3(path, closed), path.length * 2, radius, 5, closed);
+      // Tighten the curves to the sheaf: spline overshoot must not move
+      // the visible edge outside the cover the player runs against.
+      const p = tube.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        p.setX(i, T.MathUtils.clamp(p.getX(i), -w / 2, w / 2));
+        p.setZ(i, T.MathUtils.clamp(p.getZ(i), -d / 2, d / 2));
+      }
+      this.stamp(tube, colour, x, y, z, 1, 1, 1, 0, 0, 0, flecks);
+      tube.dispose();
+    };
+    const a = w / 2 - .023, b = d / 2 - .023;
+    for (let k = -1; k <= 1; k++) {
+      const path: T.Vector3[] = [];
+      for (const sign of [-1, 1]) for (const [u, v] of [[-a + .105, -b], [0, -b], [a - .105, -b], [a, -b + .105], [a, 0], [a, b - .105]]) {
+        const sag = .06 * (u * u + v * v) + slope * u * sign;
+        path.push(new T.Vector3(u * sign, sag + k * (.049 + .009 * Math.sin(v + k)), v * sign));
+      }
+      cord(path, .026, true, k ? '#d5b896' : '#f1daaf');
+    }
+    for (const sign of [-1, 1]) {
+      this.stamp(sphere, '#62472e', x, y + .022, z + sign * (b - .026), .087, .095, .046);
+      cord([[0, 0], [.043, -.114], [.018, -.2], [-.016, -.27]].map(([u, v]) => new T.Vector3(sign * u, v, sign * b)), .022, false, '#e9c496');
+    }
   }
 
   private bamboo(b: Box3) {
     const { x, z, w, d, h } = mid(b), top = b.max.y;
-    const cane = new T.CylinderGeometry(1, 1, 1, 8), joint = new T.CylinderGeometry(1, 1, 1, 8, 1, true);
-    const greens = ['#67783f', '#99a25d', '#556836', '#8b954c', '#acaa5c'];
+    const rng = new Rng(381), cane = new T.CylinderGeometry(.94, 1, 1, 8), joint = new T.CylinderGeometry(1, 1, 1, 8, 1, true);
+    const greens = ['#617364', '#829175', '#9b9966', '#98854a', '#626447', '#a6a884'];
     // Show only the outside row. The deep green centre closes the spaces
     // between stalks and the two sheaves all the way down to the snow.
-    this.box('#354527', x, b.min.y + (h - .33) / 2, z, w - .13, h - .33, d - .13);
+    this.box('#242921', x, b.min.y + (h - .35) / 2, z, w - .15, h - .35, d - .14);
     for (let i = 0; i < 12; i++) for (let j = 0; j < 7; j++) {
       if (i && i < 11 && j && j < 6) continue;
       const u = b.min.x + (i + .5) * w / 12, v = b.min.z + (j + .5) * d / 7;
-      const cut = top - .08 - ((i * 7 + j * 3) % 5) * .034;
-      this.stamp(cane, greens[(i * 3 + j) % 5], u, (cut + b.min.y) / 2, v, .094, cut - b.min.y, .094);
-      this.stamp(cane, '#dbbc78', u, cut, v, .096, .021, .096);
-      this.stamp(cane, '#3b3323', u, cut + .012, v, .065, .006, .065);
-      for (let y = cut - .23 - ((i + j * 3) % 4) * .103; y > b.min.y + .35; y -= .69)
-        this.stamp(joint, '#bdba76', u, y, v, .102, .032, .102);
+      const tall = (i === 2 && j === 0) || (i === 11 && j === 4);
+      const cut = top - (tall ? .015 : rng.range(.21, .54)), radius = rng.range(.075, .095);
+      const grain: Patch = [rng.int(810, 890), 865, 117, 161];
+      this.stamp(cane, rng.pick(greens), u, (cut + b.min.y) / 2, v, radius, cut - b.min.y, radius, 0, 0, 0, grain);
+      this.stamp(cane, '#ab925f', u, cut, v, radius, .021, radius);
+      this.stamp(cane, '#251e18', u, cut + .012, v, radius * .68, .006, radius * .68);
+      if (!j && (tall || rng.chance(.5))) this.box('#241f18', u, cut - .235, v - radius * .94, .011, .47, .009, 0, 0, .044);
+      for (let y = cut - rng.range(.14, .48); y > b.min.y + .35; y -= rng.range(.56, .83)) {
+        this.stamp(joint, '#302c23', u, y - .014, v, radius + .006, .037, radius + .006);
+        this.stamp(joint, '#8b8459', u, y, v, radius + .009, .023, radius + .009);
+      }
     }
     cane.dispose(); joint.dispose();
     for (const side of [-1, 1]) {
       const u = x + side * w / 4;
-      this.snowCap(u, top - (side < 0 ? .035 : 0), z, w / 2 - .01, d - .08, false);
-      for (const y of [top - .84, top - 2.36]) {
-        this.box('#492e1b', u, y, z, w / 2 - .006, .191, d - .018);
-        for (const off of [-.06, 0, .06]) this.box(off ? '#bc8750' : '#e0b372', u + side * .002, y + off, z, w / 2 - .004, .045, d - .008);
-        for (const face of [-1, 1])
-          this.box('#80502c', u + side * .18, y - .051, z + face * (d / 2 - .022), .112, .36, .044, 0, 0, side * .26);
-      }
+      this.snowCap(u, top - (side < 0 ? .155 : .083), z, w / 2 - .03, d - .106, false);
+      this.lash(u, top - 1.02 + side * .047, z, w / 2, d, side * .075);
+      this.lash(u, top - 2.32 - side * .034, z, w / 2, d, -side * .047);
     }
   }
 
   private lanternHouse(b: Box3) {
     const { x, z, w, d, h } = mid(b), top = b.max.y;
-    const slate = '#41454b', granite = '#83837e';
+    const slate = '#302e30', granite = '#645f54', rng = new Rng(815);
     const course = (c: string, drop: number, height: number, inset: number) =>
       this.box(c, x, top - drop - height / 2, z, w - inset * 2, height, d - inset * 2);
     // Stagger the joints of the plinth beneath one long bank of amber
     // lattice windows. No round lamp or free-standing pickup glow here.
-    course(slate, 1.45, h - 1.45, .046);
+    // Carry the backing out behind the chipped corners of the plinth.
+    course(slate, 1.28, h - 1.28, .073);
+    const moss = new T.Color('#74835f');
     for (let row = 0; row < 3; row++) {
-      const n = row % 2 ? 4 : 3, depth = (d - .06) / n;
-      for (let i = 0; i < n; i++)
-        this.box(['#717574', '#878885', '#656d70'][(row + i) % 3], x, top - 1.67 - row * .375,
-          b.min.z + .03 + (i + .5) * depth, w - .058, .356, depth - .022);
+      const n = row % 2 ? 4 : 3, depth = (d - .08) / n;
+      for (let i = 0; i < n; i++) {
+        const block = new T.BoxGeometry(1, 1, 1, 8, 4, 6), p = block.attributes.position;
+        const stone = new T.Color(rng.pick(['#b1c5d7', '#9aacbd', '#c3cbd0', '#99adc8']));
+        const rgb = new T.BufferAttribute(new Float32Array(p.count * 3), 3);
+        for (let k = 0; k < p.count; k++) {
+          const u = p.getX(k), v = p.getY(k), t = p.getZ(k);
+          const chip = Math.abs(u) + Math.abs(v) + Math.abs(t) > 1.27 ? rng.range(.89, .96) : rng.range(.974, 1);
+          p.setXYZ(k, u * chip, v * chip + rng.range(-.028, .028), t * chip);
+          const wet = Math.sin(u * 8 + t * 6 + i) + row * .29 - v + rng.range(-1.2, .2);
+          const c = stone.clone().lerp(moss, T.MathUtils.clamp(wet, 0, 1)).multiplyScalar(rng.range(.48, 1.21));
+          rgb.setXYZ(k, c.r, c.g, c.b);
+        }
+        block.setAttribute('color', rgb);
+        this.stamp(block, '#fff', x, top - 1.60 - row * .387, b.min.z + .04 + (i + .5) * depth,
+          w - .106, .387, depth, 0, 0, 0, flecks);
+        block.dispose();
+      }
     }
-    course(granite, 1.36, .17, 0);
-    course(slate, 1.29, .07, .02);
-    course('#f49741', .62, .67, .075);
-    course('#ffda82', .74, .44, .069);
+    this.stamp(cube, '#a5aeb5', x, top - 1.346, z, w - .014, .151, d - .014, 0, 0, 0, flecks);
+    course(slate, 1.225, .064, .032);
+    // Soot at both edges of the paper, only a weak amber line in the middle.
+    const paper = new T.BoxGeometry(1, 1, 1, 4, 5, 8), p = paper.attributes.position;
+    const wash = new T.BufferAttribute(new Float32Array(p.count * 3), 3);
+    for (let i = 0; i < p.count; i++) {
+      const light = 1 - 1.85 * Math.abs(p.getY(i));
+      const c = new T.Color('#613a29').lerp(new T.Color('#eca65c'), light * rng.range(.64, 1.1));
+      wash.setXYZ(i, c.r, c.g, c.b);
+    }
+    paper.setAttribute('color', wash);
+    this.stamp(paper, '#fff', x, top - .89, z, w - .21, .70, d - .21, 0, 0, 0, [1562, 1676, 174, 104]);
+    paper.dispose();
     for (const side of [-1, 1]) {
-      const u = x + side * (w / 2 - .11), v = z + side * (d / 2 - .11);
-      for (const end of [-1, 1]) this.box(granite, u, top - .955, z + end * (d / 2 - .11), .18, .70, .18);
-      for (let i = -5; i <= 5; i++)
-        this.box(i % 4 ? slate : granite, x + side * (w / 2 - .053), top - .955, z + i * .221, .054, .68, i % 4 ? .04 : .11);
-      for (const i of [-1, 0, 1]) this.box(slate, x + i * .26, top - .955, v + side * .06, .055, .68, .054);
+      const u = x + side * (w / 2 - .15), v = z + side * (d / 2 - .15);
+      for (const end of [-1, 1]) this.stamp(cube, '#81898b', u, top - .90, z + end * (d / 2 - .15), .19, .73, .19, 0, 0, 0, flecks);
+      for (let i = -3; i <= 3; i++) this.box(slate, u + side * .063, top - .89, z + i * .34, .049, .69, i % 3 ? .037 : .09);
+      for (const i of [-1, 0, 1]) this.box(slate, x + i * .29, top - .89, v + side * .063, .046, .69, .051);
     }
-    course(slate, .91, .049, .035);
-    course(granite, .50, .12, .049);
-    course(slate, .36, .14, 0);
+    course(slate, 1.065, .033, .073);
+    course(granite, .48, .19, .077);
+    course(slate, .38, .18, .051);
     this.snowCap(x, top, z, w, d, true);
   }
 
