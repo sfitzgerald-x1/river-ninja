@@ -40,12 +40,28 @@ interface Sight extends Ground {
 }
 type Taker = Pick<Actor, 'pos' | 'alive' | 'bounds'>;
 
-/** The height of what a find lies on. (Asked from just above it: the highest surface of all may be a roof over it.) */
-const surfaceUnder = (ground: Ground, { x, y, z }: Vec3): number => ground.groundHeight(x, z, y + SURFACE_BAND).y;
+/** The height of what a find lies on: of the surfaces about its place, the nearest. (Not the highest: that may be a deck close over it.) */
+function surfaceUnder(ground: Ground, { x, y, z }: Vec3): number {
+  let best = ground.groundHeight(x, z, y + SURFACE_BAND).y;
+  for (;;) {
+    const next = ground.groundHeight(x, z, best - 0.01).y; // the next one down
+    if (!(next < best) || Math.abs(next - y) >= Math.abs(best - y)) return best;
+    best = next;
+  }
+}
+
+/** The point he reaches for: over the surface, and under whatever is close above it, so that it never comes out on a deck's other side. */
+function pointOver(sight: Sight, { pos }: Find): Vec3 {
+  const floor = surfaceUnder(sight, pos);
+  const at = (lift: number): Vec3 => ({ x: pos.x, y: floor + lift, z: pos.z });
+  let lift = FIND_LIFT;
+  while (lift > 0.05 && !sight.lineOfSight(at(0.02), at(lift))) lift /= 2;
+  return at(lift);
+}
 
 /** Is nothing solid between him and the find? (The find's point is over the surface it lies on, not over its `pos`: that may be
  *  0.3 m lower, under a thin deck.) */
-const reaches = (sight: Sight, player: Taker, { pos }: Find): boolean => clearTo(sight, player, { x: pos.x, y: surfaceUnder(sight, pos) + FIND_LIFT, z: pos.z });
+const reaches = (sight: Sight, player: Taker, find: Find): boolean => clearTo(sight, player, pointOver(sight, find));
 /** A free line to `to` from the middle of his body, or from just under the top of his head? (By his body as it is now: crouched
  *  under a low deck, his head is under it too.) */
 export function clearTo(sight: Pick<Sight, 'lineOfSight'>, player: Pick<Taker, 'pos' | 'bounds'>, to: Vec3): boolean {
