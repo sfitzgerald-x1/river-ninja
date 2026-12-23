@@ -4878,7 +4878,7 @@ describe('3D character renderer', () => {
       ['sweep', 'sweep', 0.7, 0.14, 1, 0.65],
       ['slam', 'slam', 0.8, 0.12, 1.3, 0.8],
       ['thrust', 'thrust', 0.6, 0.2, 1.1, 0],
-      ['shove', 'slash', 0.4, 0.1, 0.6, 1],
+      ['shove', 'slash', 0.6, 0.1, 0.6, 1],
     ] as const) {
       const r = new Rig(library, 'ninja', 'heavy');
       const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
