@@ -51,9 +51,6 @@ interface Prepared {
   boxes: Zone[];
   cells: Map<number, Zone[]>;
   wide: Zone[];
-  /** Tests only (watchZones): x and z of every dense zone as it was filed, and the last one looked at. */
-  filed: number[];
-  look: number;
 }
 const prepared = new WeakMap<Level, Prepared>();
 
@@ -120,24 +117,22 @@ function fileBoxes(boxes: readonly Zone[]): Pick<Prepared, 'cells' | 'wide'> {
   return { cells, wide };
 }
 
-/** Tests only: each question looks at one more dense zone and fails if its box is not where it was filed. (One moved in place would
- *  hide nobody where it now stands, and still hide them where it stood: replace `level.zones` instead.) As kinematics' watchTrunks. */
-const WATCH_ZONES = import.meta.env?.MODE === 'test';
-function watchZones(p: Prepared): void {
-  const i = (p.look = (p.look + 1) % p.boxes.length);
-  const b = p.boxes[i].box;
-  const f = p.filed;
-  const k = i * 4;
-  if (!Object.is(b.min.x, f[k]) || !Object.is(b.min.z, f[k + 1]) || !Object.is(b.max.x, f[k + 2]) || !Object.is(b.max.z, f[k + 3]))
-    throw new Error(`a dense zone moved after it was filed: from x ${f[k]}..${f[k + 2]}, z ${f[k + 1]}..${f[k + 3]} to x ${b.min.x}..${b.max.x}, z ${b.min.z}..${b.max.z} (see prepare)`);
+/** A zone that is filed stays where it is, in the game too: whoever moves one afterwards gets an error on the spot, not a thicket that
+ *  hides nobody where it now stands. To move one, replace `level.zones` by a list with a new zone in it. */
+function holdStill(zone: Zone): void {
+  Object.freeze(zone.box.min);
+  Object.freeze(zone.box.max);
+  Object.freeze(zone.box);
+  Object.freeze(zone);
 }
 
-/** What is known of a level, built again when a list is replaced or changes length. (A zone moved IN PLACE is not seen: replace
- *  `level.zones`, as PhysicsWorld.zonesAt asks too.) A copy of a level is another key, so it gets squares of its own. */
+/** What is known of a level, built again when a list is replaced or changes length. (A dense zone cannot be moved IN PLACE from
+ *  here on: see holdStill.) A copy of a level is another key, so it gets squares of its own. */
 function prepare(level: Level): Prepared {
   const p = prepared.get(level);
   if (p && p.hunts === level.hunts && p.nh === (level.hunts?.length ?? 0) && p.growths === level.growths && p.ng === (level.growths?.length ?? 0) && p.zones === level.zones && p.nz === level.zones.length) return p;
   const boxes = level.zones.filter(isDenseZone);
+  boxes.forEach(holdStill);
   const q: Prepared = {
     hunts: level.hunts,
     nh: level.hunts?.length ?? 0,
@@ -148,8 +143,6 @@ function prepare(level: Level): Prepared {
     grounds: [...(level.hunts ?? []).filter(isDenseHunt).map((h) => groundOf(level, h, h.glades)), ...(level.growths ?? []).map((g) => groundOf(level, g))],
     boxes,
     ...fileBoxes(boxes),
-    filed: WATCH_ZONES ? boxes.flatMap(({ box: b }) => [b.min.x, b.min.z, b.max.x, b.max.z]) : [],
-    look: -1,
   };
   prepared.set(level, q);
   return q;
@@ -208,7 +201,6 @@ export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3
   }
   if (d > 0 && pos.y >= ctx.physics.terrainHeight(pos.x, pos.z) + HUNT_GROWTH_TOP) d = 0;
   if (p.boxes.length === 0) return d;
-  if (WATCH_ZONES) watchZones(p);
   const ix = Math.floor(pos.x / BOX_CELL);
   const iz = Math.floor(pos.z / BOX_CELL);
   if (!onMap(ix) || !onMap(iz)) return boxesDepth(p.boxes, pos, d);
@@ -253,8 +245,7 @@ function touches(physics: SimContext['physics'], g: Ground, x: number, z: number
 export function denseTouched(physics: SimContext['physics'], b: Box3): boolean {
   const p = prepare(physics.level);
   if (p.boxes.length > 0) {
-    if (WATCH_ZONES) watchZones(p);
-    const x0 = Math.floor(b.min.x / BOX_CELL);
+      const x0 = Math.floor(b.min.x / BOX_CELL);
     const x1 = Math.floor(b.max.x / BOX_CELL);
     const z0 = Math.floor(b.min.z / BOX_CELL);
     const z1 = Math.floor(b.max.z / BOX_CELL);

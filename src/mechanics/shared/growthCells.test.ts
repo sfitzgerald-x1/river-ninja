@@ -267,16 +267,26 @@ describe('dense zones by square: always the squares of the level that is asked',
     }
   });
 
-  it('MOVING A DENSE ZONE IN PLACE IS A FAILURE: whatever moves one turns its own tests red', () => {
+  it('A DENSE ZONE CANNOT BE MOVED ONCE IT IS FILED: an error on the spot, in the game too (Sol: 100 m away, main 4 m deep, the squares 0)', () => {
     for (const ask of [(w: World) => void denseDepth(w, { x: 500, y: 0, z: 500 }), (w: World) => void denseTouched(w.physics, body(500, 500, 501, 501))]) {
-      const zones = Array.from({ length: 40 }, (_, i) => patch(i * 12, 0, i * 12 + 10, 10));
-      const w = world(zones);
-      for (let i = 0; i < 100; i++) ask(w); // (zones that stay: never)
-      zones[17].box.min.x += 0.5;
-      zones[17].box.max.x += 0.5;
-      expect(() => { for (let i = 0; i < zones.length; i++) ask(w); }).toThrow(/dense zone moved after it was filed/);
-      w.level.zones = [...zones]; // (the way to move one)
-      for (let i = 0; i < 100; i++) ask(w);
+      const zone = patch(0, 0, 10, 10);
+      const huge = patch(-9000, 200, 9000, 9000); // (over too many squares to be filed: held all the same)
+      const open: Zone = { id: 7, kind: 'grass', box: box3(20, 0, 20, 30, 2, 30) };
+      const w = world([zone, huge, open]);
+      zone.box.max.x = 12; // (until the first question a level may still be edited)
+      ask(w);
+      expect(depth(w, 11, 5)).toBe(1);
+      for (const z of [zone, huge]) {
+        expect(() => { z.box.min.x += 100; }).toThrow(TypeError);
+        expect(() => { z.box.max.z += 100; }).toThrow(TypeError);
+        expect(() => { z.box.min = { x: 100, y: 0, z: 0 }; }).toThrow(TypeError);
+        expect(() => { z.box = box3(100, 0, 0, 110, 3, 10); }).toThrow(TypeError);
+      }
+      expect(depth(w, 11, 5)).toBe(1);
+      open.box.min.x = 21; // (what is not dense growth is not held)
+      w.level.zones = [{ ...zone, box: box3(100, 0, 0, 110, 3, 10) }, huge, open]; // (the way to move one)
+      expect(depth(w, 105, 5)).toBe(DENSE_MAX_DEPTH);
+      expect(depth(w, 11, 5)).toBe(0);
     }
   });
 
