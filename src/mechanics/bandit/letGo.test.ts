@@ -22,6 +22,8 @@ const DT = FIXED_DT;
 const RUN_IN = LIEUTENANT.runIn as { on: boolean };
 const PI = Math.PI;
 const FIELD = { letGo: { post: 20, gap: 8 } };
+/** s, longer than one who was hit stays on his guard against the next star */
+const STAR_GUARD_S = 3.3;
 type W = ReturnType<typeof setup>;
 type Peek = { goingHome: boolean; letGoT: number; letGoKept: number; shoutIn: number | null; aware: string; action: string; opened: boolean; prevPlayerPos: Vec3 | null; siege: Vec3 | null };
 const peek = (b: BanditActor) => b as unknown as Peek;
@@ -203,7 +205,11 @@ describe('on his way home', () => {
     const b = w.bandits()[0];
     Object.assign(b.pos, at(0, 0, 30));
     step(w, at(0, 0, 60));
-    for (let k = 0; k < UNSEEN_THROW.cap / COMBAT.shurikenDamage; k++) expect(hurl(w, b).applied).toBe(true);
+    // (each when his guard against stars, STAR_GUARD_S after the one before, is down again: or he turns it, and not the cap)
+    for (let k = 0; k < UNSEEN_THROW.cap / COMBAT.shurikenDamage; k++) {
+      if (k) until(w, () => false, STAR_GUARD_S, ahead(b, 30));
+      expect(hurl(w, b).applied).toBe(true);
+    }
     // (these landed and keep him for letGoHit s; after that he is searching, having lost him)
     until(w, () => false, BANDIT_AI.letGoHit + 0.2, ahead(b, 30));
     expect([going(b), b.awareness()]).toEqual([false, 'searching']);
@@ -446,9 +452,9 @@ describe('on the way home, and beside it', () => {
 });
 
 describe('the star rule', () => {
-  it('is the lieutenant\'s alone for now: his men and every other bandit have not taken it', () => {
+  it('every bandit has taken it: the lieutenant, his men, and one who guards a border', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0, {}, 'lieutenant'), spawn(901, at(-2, 0, 0), 0), spawn(902, at(2, 0, 0), 0, FIELD)], at(0, 0, 40), road());
-    expect(w.bandits().map((b) => underStarRule(b) !== null)).toEqual([true, false, false]);
+    expect(w.bandits().map((b) => underStarRule(b) !== null)).toEqual([true, true, true]);
   });
 });
 
@@ -456,12 +462,10 @@ describe('without the field', () => {
   // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws;
   //  numbers to a millimetre: the raw ones differ in the last digits between a Mac and GitHub's machines, for main's own files as well)
   const MAIN: Record<string, string> = { 'bandit, water': 'd8fecb5a', 'bandit, far throws': 'bb0cf140', 'bandit, runaway': '440a2df3', 'lieutenant, water': '8d902c38', 'lieutenant, far throws': 'a13f29f9', 'lieutenant, runaway': '081e5727' };
-  // (the lieutenant: but for his guard against stars and his run-in, both switched off here. The ordinary bandit has not taken the star rule)
+  // (but for the guard against stars, and the lieutenant's run-in: both switched off here)
   it.each(['bandit', 'lieutenant'] as const)('a %s without it is step for step as on main: in water, under throws from 27 m, after a player who runs away', (kind) => {
-    if (kind === 'lieutenant') {
-      STAR_RULE_OFF.add('lieutenant');
-      RUN_IN.on = false;
-    }
+    STAR_RULE_OFF.add(kind);
+    if (kind === 'lieutenant') RUN_IN.on = false;
     const got: Record<string, string> = {};
     const scene = (name: string, level: Level, secs: number, player: (t: number, b: BanditActor) => Vec3, each: (i: number, w: W, b: BanditActor) => void) => {
       const w = setup([spawn(900, at(0, name === 'water' ? -0.5 : 0, 0), 0, {}, kind)], player(0, { pos: at(0, 0, 0) } as BanditActor), level, 0, { check: false });
@@ -486,7 +490,7 @@ describe('without the field', () => {
     scene('far throws', road(), 12, () => at(0, 0, -27), (i, w, b) => void ((i === 12 || i === 14 || i === 16 || i === 18 || i === 20 || i === 90 || i === 150 || i === 210) && hurl(w, b)));
     // (a player who runs 9 m/s, 60 s: he loses him, searches, goes home)
     scene('runaway', road(), 60, (t) => at(0, 0, Math.min(190, 8 + Math.max(0, t - 2) * 14)), (i, w, b) => void (i === 2 && b.notice(w.ctx(), { ...w.player.pos }, 'boss')));
-    STAR_RULE_OFF.delete('lieutenant');
+    STAR_RULE_OFF.delete(kind);
     RUN_IN.on = true;
     for (const [k, v] of Object.entries(got)) console.log(`[as main] ${k}: ${v} (recorded ${MAIN[k]})`);
     for (const [k, v] of Object.entries(got)) expect(v, k).toBe(MAIN[k]);

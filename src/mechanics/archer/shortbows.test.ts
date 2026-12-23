@@ -48,6 +48,8 @@ describe('short bows', () => {
     expect(long.far).toBeGreaterThan(32);
     expect(free.far).toBeGreaterThan(32);
     expect(ARCHER.maxRange, 'the ordinary reach').toBe(40);
+    const over = field(42, {});
+    expect(over.far, 'without longBow she never draws beyond 40 m').toBeLessThanOrEqual(ARCHER.maxRange + 0.2);
   });
 
   it('a throw from afar does not turn her to its place, as before that bow; without the field it does', () => {
