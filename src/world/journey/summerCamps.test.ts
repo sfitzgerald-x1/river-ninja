@@ -1,11 +1,11 @@
-// THE SUMMER MAZE's RIGHT PATH, run past: how many of its two bandit camps' six men are awake at once behind a player who does not stop, and
-// what it costs him. The camps keep apart by where they stand (the design lead: bandits get no ground of their own): a bandit follows
-// until he loses the player from sight, looks for him for 5 s and goes home, so what counts between the camps is the broken line.
+// THE SUMMER MAZE's RIGHT PATH, run past: who of its two bandit camps' six men comes after a player who does not stop, and whether he may
+// stand still at the River shrine behind them (the design lead, 2026-12-23: a bandit LETS GO and walks home; at most five coming for him at
+// once, the two camps never on him together, and at the shrine nobody strikes him whom he passed more than 20 m before).
 import { describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
-import type { Vec3 } from '../../core/math';
+import { Rng, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
@@ -13,7 +13,7 @@ import { GameEye } from '../../mechanics/combat/fighter';
 import { buildJourney } from '../ascent/journey';
 import { FALLS_HILL_ON } from '../fallsHill';
 import { RING_GROUND_ON } from '../ringGround';
-import { TOWN_FIGHTS } from './summerFights';
+import { SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
 import { SUMMER_TOWN_ON } from './summerTown';
 import { SUMMER_WOOD_ON } from './summerWood';
@@ -21,7 +21,7 @@ import { SUMMER_WOOD_ON } from './summerWood';
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type XZ = readonly [number, number];
 /** in the order he meets them */
-const CAMPS = [[2043, 2044, 2045], [2040, 2041, 2042]] as const;
+const CAMPS = [[2043, 2044, 2045], [2054, 2040, 2042]] as const; // (2054: the lieutenant, in 2041's place)
 const SIX: readonly number[] = CAMPS.flat();
 const MIN = 600_000;
 
@@ -35,7 +35,7 @@ const levels = new Map<number, Level>();
 function level(seed: number): Level {
   const have = levels.get(seed);
   if (have) return have;
-  const switches: { on: boolean }[] = [SUMMER_TOWN_ON, SUMMER_WOOD_ON, FALLS_HILL_ON, RING_GROUND_ON];
+  const switches: { on: boolean }[] = [SUMMER_TOWN_ON, SUMMER_WOOD_ON, FALLS_HILL_ON, RING_GROUND_ON, SUMMER_KEEPERS as { on: boolean }]; // (as the user plays it: the lieutenant, and both camps with their border)
   const were = switches.map((s) => s.on);
   try {
     for (const s of switches) s.on = true;
@@ -57,10 +57,34 @@ function toward(p: Vec3, x: number, z: number, pace: 'run' | 'sprint', t: number
   if (pace === 'sprint') { inp.down.sprint = true; inp.held.sprint = t; }
   return inp;
 }
-/** One pass along the right path to the River shrine, `delay` steps after the start. He strikes nobody and dodges nothing. */
-function pass(seed: number, pace: 'run' | 'sprint', delay: number) {
+/** how he goes: a line of his own beside the trail's middle, a pace that changes, and where he stops on the way (m along it) */
+interface Way { pace: 'run' | 'sprint' | 'mixed'; pts: XZ[]; sprints: boolean[]; stop: number; secs: number }
+/** The trail with a sway of up to 1.2 m to either side (it is 3 m wide and more), another one for each `k`. `mixed`: run and sprint take
+ *  turns every 8 to 25 m. `halts`: he stands 1.5 to 4 s somewhere between the two camps, as one who was hit or looks round. */
+function way(pace: Way['pace'], k: number, halts: boolean): Way {
+  const rng = new Rng(0x5a3e + k * 7919 + (halts ? 1 : 0) + { run: 0, sprint: 100, mixed: 200 }[pace]);
+  const [a1, a2, p1, p2] = [rng.range(0.3, 0.8), rng.range(0.1, 0.4), rng.range(0, 6.28), rng.range(0, 6.28)];
+  const [w1, w2] = [rng.range(12, 26), rng.range(5, 11)];
+  let [along, turn, fast] = [0, rng.range(8, 25), rng.range(0, 1) < 0.5];
+  const sprints: boolean[] = [];
+  const pts = THROUGH.map(([x, z], n): XZ => {
+    const [ax, az] = THROUGH[Math.max(0, n - 1)];
+    const [bx, bz] = THROUGH[Math.min(THROUGH.length - 1, n + 1)];
+    const l = Math.hypot(bx - ax, bz - az) || 1;
+    along += n ? Math.hypot(x - ax, z - az) : 0;
+    if (along > turn) [turn, fast] = [along + rng.range(8, 25), !fast];
+    sprints.push(pace === 'mixed' ? fast : pace === 'sprint');
+    const end = Math.min(1, n / 6, (THROUGH.length - 1 - n) / 6); // (he starts and ends on the middle)
+    const off = end * (a1 * Math.sin((along / w1) * 6.28 + p1) + a2 * Math.sin((along / w2) * 6.28 + p2));
+    return [x + ((bz - az) / l) * off, z - ((bx - ax) / l) * off];
+  });
+  return { pace, pts, sprints, stop: halts ? rng.range(40, 78) : Infinity, secs: halts ? rng.range(1.5, 4) : 0 };
+}
+
+/** One pass to the River shrine, and 20 s standing there. He strikes nobody and dodges nothing. */
+function pass(seed: number, w: Way, delay: number) {
   const L = structuredClone(level(seed));
-  const [from, look] = THROUGH;
+  const [from, look] = w.pts;
   const ph = new PhysicsWorld(L);
   L.spawns.player = { x: from[0], y: ph.groundHeight(from[0], from[1], ph.terrainHeight(from[0], from[1]) + 1).y, z: from[1] };
   L.spawns.playerYaw = Math.atan2(look[0] - from[0], look[1] - from[1]);
@@ -70,42 +94,62 @@ function pass(seed: number, pace: 'run' | 'sprint', delay: number) {
   const foes = (sim.actors as Actor[]).filter((a) => SIX.includes(a.id));
   expect(foes.map((a) => a.id).sort()).toEqual([...SIX].sort());
   const eye = new GameEye(sim.physics, player, L.spawns.playerYaw);
-  const r = { there: false, secs: 0, hits: 0, lost: 0, most: 0, who: '', at: '', woke: new Set<number>(), together: 0, last: 0 };
-  sim.events.on('playerDamaged', (e) => { r.hits++; r.lost += e.amount; });
-  /** per man: m along his way where he woke, and where he gave him up; how near he was then */
-  const story = new Map(SIX.map((id) => [id, { up: false, says: [] as string[] }]));
-  let gone = 0;
+  const off = (a: Actor) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z);
+  // HOMEWARD, seen from outside: awake, and for the last second nearer to his post and farther from the player with every half second
+  const men = foes.map((a) => ({ a, camp: (CAMPS[0] as readonly number[]).includes(a.id) ? 0 : 1, post: { ...(a.pos as Vec3) }, up: false, home: false, turns: 0, again: 0, was: [] as { post: number; him: number }[], says: [] as string[], passed: NaN }));
+  const r = { there: false, secs: 0, hitsOnWay: 0, most: 0, who: '', both: 0, bothNear: 0, blows: [] as string[], late: [] as string[] };
+  let [gone, arrived] = [0, NaN];
   let was = { ...(player.pos as Vec3) };
+  sim.events.on('hit', (e) => {
+    const m = e.targetId === player.id ? men.find((q) => q.a.id === e.attackerId) : undefined;
+    if (!m) return;
+    if (Number.isNaN(arrived)) { r.hitsOnWay++; return; }
+    r.blows.push(`${m.a.id} +${(sim.time - arrived).toFixed(1)} s`);
+    if (gone - m.passed > 20) r.late.push(`${m.a.id}, passed ${(gone - m.passed).toFixed(0)} m before, +${(sim.time - arrived).toFixed(1)} s`);
+  });
+  let n = 0;
   const step = (i: InputState | null) => {
     sim.step(eye.see(i), FIXED_DT);
+    n++;
     gone += Math.hypot(player.pos.x - was.x, player.pos.z - was.z);
     was = { ...player.pos };
-    for (const a of foes) {
-      const m = story.get(a.id)!;
-      const up = a.alive() && a.awareness() !== 'unaware';
-      if (up === m.up) continue;
-      m.up = up;
-      m.says.push(`${up ? 'up' : 'down'} at ${gone.toFixed(0)} m (${Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z).toFixed(0)} m off)`);
+    for (const m of men) {
+      // (passed: where he was nearest to the man's post)
+      const near = Math.hypot(player.pos.x - m.post.x, player.pos.z - m.post.z);
+      if (Number.isNaN(m.passed) || near < (m as B).nearest) [(m as B).nearest, m.passed] = [near, gone];
+      const up = m.a.alive() && m.a.awareness() !== 'unaware';
+      if (up !== m.up) { m.up = up; m.says.push(`${up ? 'up' : 'down'} at ${gone.toFixed(0)} m (${off(m.a).toFixed(0)} m off)`); }
+      if (n % 30) continue;
+      m.was = [...m.was.slice(-2), { post: Math.hypot(m.a.pos.x - m.post.x, m.a.pos.z - m.post.z), him: off(m.a) }];
+      const back = up && m.was.length === 3 && m.was.every((q, k) => !k || (q.post < m.was[k - 1].post - 0.3 && q.post > 1.5));
+      if (back && !m.home) { m.home = true; m.turns++; m.says.push(`HOME at ${gone.toFixed(0)} m (${off(m.a).toFixed(0)} m off)`); }
+      else if (m.home && up && m.was.length === 3 && m.was.every((q, k) => !k || q.post > m.was[k - 1].post + 0.3)) { m.home = false; m.again++; m.says.push(`BACK at ${gone.toFixed(0)} m (${off(m.a).toFixed(0)} m off)`); }
+      if (!up) m.home = false;
     }
-    const up = foes.filter((a) => a.alive() && a.awareness() !== 'unaware').map((a) => a.id);
-    for (const id of up) r.woke.add(id);
-    if (CAMPS.every((c) => c.some((id) => up.includes(id)))) r.together += FIXED_DT; // (men of both camps at once)
-    if (up.length) r.last = sim.time;
-    if (up.length > r.most) [r.most, r.who, r.at] = [up.length, up.join('+'), `(${player.pos.x.toFixed(0)}, ${player.pos.z.toFixed(0)})`];
+    const coming = men.filter((m) => m.up && !m.home);
+    if (coming.length > r.most) [r.most, r.who] = [coming.length, coming.map((m) => m.a.id).join('+')];
+    if ([0, 1].every((c) => coming.some((m) => m.camp === c))) {
+      r.both += FIXED_DT;
+      if ([0, 1].every((c) => coming.some((m) => m.camp === c && off(m.a) < 8))) r.bothNear += FIXED_DT;
+    }
   };
   for (let k = 0; k < delay; k++) step(null);
   const t0 = sim.time;
-  let n = 0;
-  walk: for (const [x, z] of THROUGH.slice(1))
-    while (Math.hypot(x - player.pos.x, z - player.pos.z) >= 1.6) {
-      if (!player.alive() || ++n > 60 * 90) break walk;
-      step(toward(player.pos, x, z, pace, n * FIXED_DT));
+  let halted = false;
+  let guard = 0;
+  walk: for (let k = 1; k < w.pts.length; k++) {
+    const [x, z] = w.pts[k];
+    while (Math.hypot(x - player.pos.x, z - player.pos.z) >= 1.2) {
+      if (!player.alive() || ++guard > 60 * 90) break walk;
+      if (!halted && gone >= w.stop) { halted = true; for (let q = 0; q < w.secs * 60; q++) step(null); }
+      step(toward(player.pos, x, z, w.sprints[k] ? 'sprint' : 'run', guard * FIXED_DT));
     }
-  r.there = player.alive() && n <= 60 * 90;
+  }
+  r.there = player.alive() && guard <= 60 * 90;
   r.secs = sim.time - t0;
-  const end = sim.time;
-  while (r.there && player.alive() && sim.time - end < 20) step(null); // (at the shrine: who still comes, and for how long)
-  return { ...r, woke: [...r.woke].sort(), after: Math.max(0, r.last - end), story: SIX.map((id) => `${id} ${story.get(id)!.says.join(', ') || 'sleeps'}`).join('; ') };
+  arrived = sim.time;
+  while (r.there && player.alive() && sim.time - arrived < 20) step(null);
+  return { ...r, alive: player.alive() as boolean, turns: men.map((m) => m.turns), again: men.map((m) => m.again), story: men.map((m) => `${m.a.id} ${m.says.join(', ') || 'sleeps'}`).join('; ') };
 }
 
 for (const seed of [1, 8])
@@ -114,18 +158,21 @@ for (const seed of [1, 8])
       const l = level(seed);
       const ph = new PhysicsWorld(l);
       const eyes = (id: number): Vec3 => { const p = spawnOf(l, id).pos; return { x: p.x, y: p.y + 1.6, z: p.z }; };
-      const seen = CAMPS[0].flatMap((a) => CAMPS[1].filter((b) => ph.lineOfSight(eyes(a), eyes(b))).map((b) => `${a}-${b} ${Math.hypot(eyes(a).x - eyes(b).x, eyes(a).z - eyes(b).z).toFixed(1)} m`));
-      const near = Math.min(...CAMPS[0].flatMap((a) => CAMPS[1].map((b) => Math.hypot(eyes(a).x - eyes(b).x, eyes(a).z - eyes(b).z))));
-      console.log(`SIX seed ${seed}: nearest posts of the two camps ${near.toFixed(1)} m apart; lines between them: ${seen.join(', ') || 'none'}`);
+      const seen = CAMPS[0].flatMap((a) => CAMPS[1].filter((b) => ph.lineOfSight(eyes(a), eyes(b))).map((b) => `${a}-${b}`));
       expect(seen).toEqual([]);
     });
 
-    for (const pace of ['run', 'sprint'] as const)
-      it(`at a ${pace}: he gets through, and never more than five are awake at once`, { timeout: MIN }, () => {
-        const rows = Array.from({ length: 20 }, (_, k) => pass(seed, pace, k * 23));
-        for (const r of rows) console.log(`SIX seed ${seed}, ${pace}: ${r.there ? 'there' : 'NOT THERE'} in ${r.secs.toFixed(1)} s, hits ${r.hits} (${r.lost} health), most awake at once ${r.most} (${r.who}) at ${r.at}, both camps at once for ${r.together.toFixed(1)} s, woken ${r.woke.length}, still awake ${r.after.toFixed(1)} s after the shrine`);
-        for (const r of rows.slice(0, 3)) console.log(`SIX seed ${seed}, ${pace}, m along his way: ${r.story}`);
-        expect(rows.every((r) => r.there)).toBe(true);
-        expect(Math.max(...rows.map((r) => r.most)), 'awake at once').toBeLessThanOrEqual(5); // (the design lead's limit)
+    for (const [name, pace, halts] of [['at a run', 'run', false], ['at a sprint', 'sprint', false], ['run and sprint in turns', 'mixed', false], ['stopping between the camps', 'mixed', true]] as const)
+      it(`${name}: at most five coming, the two camps never on him together, and he may stand still at the River shrine`, { timeout: MIN }, () => {
+        const rows = Array.from({ length: 20 }, (_, k) => pass(seed, way(pace, k, halts), k * 7));
+        const span = (f: (q: (typeof rows)[number]) => number) => { const v = rows.map(f).sort((a, b) => a - b); return `${v[0].toFixed(1)} / ${v[10].toFixed(1)} / ${v[19].toFixed(1)}`; };
+        console.log(`SIX seed ${seed}, ${name}: there ${rows.filter((q) => q.there).length}/20, alive after 20 s at the shrine ${rows.filter((q) => q.alive).length}/20; least / middle / most: secs ${span((q) => q.secs)}, coming at once ${span((q) => q.most)}, both camps coming s ${span((q) => q.both)}, both within 8 m s ${span((q) => q.bothNear)}, hits on the way ${span((q) => q.hitsOnWay)}`);
+        console.log(`SIX seed ${seed}, ${name}: turned for home, per man over 20 passes: ${SIX.map((id, k) => `${id} ${rows.reduce((a, q) => a + q.turns[k], 0)} (came round again ${rows.reduce((a, q) => a + q.again[k], 0)})`).join(', ')}; blows at the shrine by one passed over 20 m before: ${rows.flatMap((q) => q.late).slice(0, 6).join('; ') || 'none'}`);
+        for (const q of rows.slice(0, 2)) console.log(`SIX seed ${seed}, ${name}, one pass: ${q.story}; blows: ${q.blows.join(', ') || 'none'}`);
+        expect(new Set(rows.map((q) => q.story)).size, 'the passes differ').toBeGreaterThan(10);
+        expect(rows.every((q) => q.there), 'he gets there').toBe(true);
+        expect(Math.max(...rows.map((q) => q.most)), 'coming at once').toBeLessThanOrEqual(5); // (the design lead's limit)
+        expect(Math.max(...rows.map((q) => q.bothNear)), 'both camps on him').toBe(0);
+        expect(rows.flatMap((q) => q.late), 'struck at the shrine by one he had passed').toEqual([]);
       });
   });
