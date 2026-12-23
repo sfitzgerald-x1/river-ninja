@@ -5,6 +5,7 @@ import { emptyInput } from '../../core/input';
 import { box3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { ARRIVAL_MOVE, justArrived } from '../shared/arrival';
+import { deliverHit, makeHit } from '../shared/damage';
 import { ARCHER } from '../shared/tuning';
 import { arena, archerSpawn, at, flatLevel, solid } from './testkit';
 
@@ -73,6 +74,30 @@ describe('JUST APPEARED: no draw begins at him', () => {
     expect(justArrived(w.ctx())).toBe(true);
     w.step(w.input([], ['throw']));
     expect(w.events('throw'), 'still in his hand').toHaveLength(0);
+    expect(justArrived(w.ctx())).toBe(false);
+  }, 60_000);
+
+  it('a throw on the very step he is put on the spot ends it', () => {
+    const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(10, 0, 18));
+    w.run(0.5);
+    const full = w.player.hud().shuriken;
+    w.sim.events.emit('playerSpawn', { pos: { ...SPOT }, yaw: 0, reason: 'respawn', duration: 0 });
+    w.step(w.input([], ['throw']));
+    expect(Math.hypot(w.player.pos.x - SPOT.x, w.player.pos.z - SPOT.z), 'he was put there on this step').toBeLessThan(0.5);
+    expect(w.player.hud().shuriken, 'and the throw was accepted on it').toBe(full - 1);
+    expect(justArrived(w.ctx())).toBe(false);
+  }, 60_000);
+
+  it('a throw that a blow stops before the shuriken has left his hand ends it all the same', () => {
+    const w = appeared(WAYS['a loaded game, or a start (playerSpawn alone)']);
+    const full = w.player.hud().shuriken;
+    w.step(w.input([], ['throw']));
+    expect(w.player.hud().shuriken, 'accepted').toBe(full - 1);
+    (w.player as unknown as { health: { invuln: number } }).health.invuln = 0;
+    deliverHit(w.ctx(), w.player, makeHit({ id: 999, pos: at(0, 0, 17) }, w.player, { kind: 'enemySlash', damage: 1, knockback: 2 }));
+    w.run(0.5);
+    expect(w.events('throw'), 'it never left his hand').toHaveLength(0);
+    expect(w.player.hud().shuriken, 'and he has it back').toBe(full);
     expect(justArrived(w.ctx())).toBe(false);
   }, 60_000);
 
