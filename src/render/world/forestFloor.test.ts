@@ -68,6 +68,36 @@ it('plants the actual tread at zero, the next 2.5 m at linear density and the de
   }
 });
 
+it('adds dense, feathered roots without moving either ordinary hunt, the trail or its clearing',()=>{
+  const {level,hunt}=fixture(),terrain=new Heightfield(level.terrain);
+  level.paths=level.paths!.filter(p=>p.id==='h'); // leave the sample strip east of the river open
+  const paths=new WalkingPaths(level.paths,level.solids,hunt);
+  const both={plots:[hunt,{...hunt,id:2,bounds:hunt.bounds.map(q=>({...q,x:q.x+50}))}],trails:hunt.trails};
+  const before=plantFloor(level,both,terrain,paths);
+  const patch={id:24,box:box3(-6,64,-10,16,66,10),perM2:6};
+  level.canePatches=[patch];
+  const after=plantFloor(level,both,terrain,paths),start=before.roots.length;
+  expect(after.area).toBe(before.area);
+  expect(after.roots.subarray(0,start)).toEqual(before.roots);
+  expect(plantFloor(level,both,terrain,paths).roots).toEqual(after.roots);
+  let core=0,edge=0;
+  for(let i=start;i<after.roots.length;i+=4) {
+    const x=after.roots[i],z=after.roots[i+2];
+    if(Math.hypot(x,z)<=5 || paths.overlaps(x,z,.15) || Math.abs(z)>10 || x< -6 || x>16 ||
+       Math.abs(x-8)<=1 || Math.hypot(x-2,z-16)<=4) throw Error(`blocked at ${x}, ${z}`);
+    if(x>10 && x<14) {
+      if(Math.abs(z)<1) core++;
+      if(Math.abs(z)>9) edge++;
+    }
+  }
+  expect(core).toBeGreaterThan(29); // about five extra per m² over 8 m²
+  expect(edge).toBeLessThan(core/2);
+  level.canePatches=[{...patch,perM2:1}];
+  expect(plantFloor(level,both,terrain,paths)).toEqual(before);
+  level.canePatches=[];
+  expect(plantFloor(level,both,terrain,paths)).toEqual(before);
+});
+
 it('leaves flat high shelves bare without moving or thinning the maze below',()=>{
   const {level,hunt,paths}=fixture();
   const terrain=new Heightfield(terrainFromFn(-25,-25,1,51,51,x=>x < -16 ? 79 : 65));
