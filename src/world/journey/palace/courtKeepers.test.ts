@@ -1,11 +1,13 @@
 // THE KEEPERS OF THE TEMPLE's GARDEN, THEIR GROUND AND THEIR GATE (`courtKeepers.ts`), seed 1, the garden and its ground both on for this file's one
-// build. Every post has its floor and lies on the one ground; as he comes in he sees all three keepers; the ground keeps clear of the entrance shrine; the real
-// player reaches each keeper on foot from there in 40 s, and the grille opens when all three have fallen, in any order, and not before.
+// build. Every post has its floor and lies on the one ground; from the terrace he sees the ronin and the sorceress, and nothing of the berserker; the ground is
+// every floor inside the walls but the terrace he comes in over; the real player reaches each keeper on foot from the shrine up there in 40 s, and the grille opens
+// when all three have fallen, in any order, and not before.
+// THE BERSERKER IS SHUT IN until his act, which is not built yet: here his leaves are taken out by hand before the player goes for him (`Stage.openYard`).
 // Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
-// WRITTEN FOR THE JOINED GARDEN: it needs World Terrain's ponds, the bridge, and the pagoda with its door, stair and balcony at the plan's place. Without
-// them the tests that say so in brackets are red.
+// WRITTEN FOR THE JOINED GARDEN: it needs World Terrain's lakes and yard, the terrace, the bridge, the berserker's gate with its walk, and the pagoda with its
+// door, stair and balcony at the plan's place. Without them the tests that say so in brackets are red.
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Actor, Level } from '../../../core/contract';
+import type { Actor, Level, Solid } from '../../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../../core/contract';
 import { BarredGates } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
@@ -16,15 +18,20 @@ import { components } from '../../../game/registry';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
+import { ARROW_WALK } from './arrowWalk';
 import { ARCHERS_KEEP_TO, COURT_GATE, COURT_GROUNDS, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, ENTRANCE_SHRINE, GARDEN_GROUND, SORCERESS_CALLED, SORCERESS_DUEL } from './courtKeepers';
-import { GARDEN_PLAN as P } from './gardenPlan';
+import { GARDEN_PLAN as P, type Rect } from './gardenPlan';
 import { palaceLift } from './graph';
-import { TEMPLE_COURT_ON } from './templeCourt';
+import { COURT, TEMPLE_COURT_ON } from './templeCourt';
 
 const T = 3_600_000, EPS = 1e-6;
-const RONIN = 3080, BERSERKER = 3081, SORCERESS = 3084, KEEPERS = [RONIN, BERSERKER, SORCERESS], ARCHERS = [3085, 3086, 3087];
+const RONIN = 3080, BERSERKER = 3081, SORCERESS = 3084, KEEPERS = [RONIN, BERSERKER, SORCERESS];
+/** her three on the balcony, and the two on the walk over the berserker's gate */
+const ARCHERS = [3085, 3086, 3087], WALK = [3088, 3089];
 const BODY = BODY_SIZE.ninja, BALCONY = 72.765;
 const F: number = P.floor, [MX, MZ] = P.pagoda, [SX, SZ] = P.shrines.entrance;
+/** the terrace: its floor's height, and the highest place a way to a keeper starts from */
+const TOP: number = P.terrace.top;
 /** the pagoda's two rooms, out to their walls' outer faces */
 const ROOMS = [box3(MX - 5.92, F, MZ - 4.85, MX + 5.92, 72.27, MZ + 4.85), box3(MX - 5.18, BALCONY, MZ - 4.24, MX + 5.18, 75.765, MZ + 4.24)];
 
@@ -44,8 +51,9 @@ const grid = (b: Box3, step: number): [number, number][] => {
   return out;
 };
 
-/** THE WAY ON FOOT over the garden's open floor, found on the built level, so that a rock or a tree that moves in the plan moves the way too: from cell to cell over
- *  dry places with room for a body, clear of whoever stands at a post, then drawn tight. Bridge and floor only: the pagoda's inside is not its business. */
+/** THE WAY ON FOOT from the terrace over the garden's open floor, found on the built level, so that a rock or a tree that moves in the plan moves the way too: from
+ *  cell to cell over dry places with room for a body, clear of whoever stands at a post, then drawn tight. Terrace, floor, ice and bridge only: the pagoda's inside
+ *  is not its business. */
 class Ways {
   private static readonly CELL = 0.5;
   private readonly known = new Map<string, number | null>();
@@ -54,13 +62,13 @@ class Ways {
   private floor(x: number, z: number): number | null {
     const key = `${x.toFixed(2)},${z.toFixed(2)}`, had = this.known.get(key);
     if (had !== undefined) return had;
-    const B = P.bounds, r = BODY.radius + 0.2, low = F + this.up;
+    const B = P.bounds, r = BODY.radius + 0.2;
     let y: number | null = null;
     if (x > B.x0 + r && x < B.x1 - r && z > B.z0 + r && z < B.z1 - r) {
-      const g = this.ph.groundHeight(x, z, low + P.bridge.crown + 0.5), w = this.ph.waterAt(x, z);
+      const g = this.ph.groundHeight(x, z, TOP + this.up + 0.5), w = this.ph.waterAt(x, z);
       const free = this.ph.isFree(box3(x - r, g.y + 0.45, z - r, x + r, g.y + BODY.height, z + r));
       const manned = COURT_POSTS.some((p) => Math.abs(p.at[1] + this.up - g.y) < 2 && Math.hypot(p.at[0] - x, p.at[2] - z) < 1.1);
-      if (!g.solid?.slideTop && g.y > low - 0.3 && !(w && w.surfaceY > g.y) && free && !manned) y = g.y;
+      if (!g.solid?.slideTop && g.y > P.lake.ice + this.up - 0.3 && !(w && w.surfaceY > g.y) && free && !manned) y = g.y;
     }
     this.known.set(key, y);
     return y;
@@ -133,22 +141,35 @@ describe("the keepers of the temple's garden (seed 1)", () => {
   const roomFor = (x: number, y: number, z: number) => ph.isFree(box3(x - BODY.radius, y + 0.02, z - BODY.radius, x + BODY.radius, y + BODY.height, z + BODY.radius));
 
   describe('every post has its floor, room for a body, and lies in the garden and on the one ground', () => {
-    for (const { id, class: cls } of COURT_POSTS) it(`${id}, ${cls} (needs the bridge, and the pagoda's balcony)`, () => {
+    for (const { id, class: cls } of COURT_POSTS) it(`${id}, ${cls} (needs the lake, the yard, the walk over its gate, and the pagoda's balcony)`, () => {
       const p = at(id), floor = ph.groundHeight(p.x, p.z, p.y + UP + 0.1).y;
       expect(Math.abs(floor - UP - p.y), `the floor under him, ${(floor - UP).toFixed(3)}`).toBeLessThanOrEqual(0.1);
       expect(roomFor(p.x, floor, p.z), 'room for a body').toBe(true);
-      const S = COURT_SPACE;
-      expect(inside(box3(S.x0, S.y0, S.z0, S.x1, S.y1, S.z1), p), "in the garden's space").toBe(true);
+      // (the space begins half a metre under the floor, and the ice lies lower: whoever stands on it is held to the ice's own height)
+      const S = COURT_SPACE, onIce = id === RONIN;
+      expect(inside(box3(S.x0, onIce ? P.lake.ice : S.y0, S.z0, S.x1, onIce ? P.lake.ice : S.y1, S.z1), p), "in the garden's space").toBe(true);
       expect(GARDEN_GROUND.some((b) => inside(b, p)), 'on the ground').toBe(true);
     });
-    it('they are the plan’s six in one group, one company, and three of them the gate’s keepers', () => {
-      expect(COURT_POSTS.map((p) => [p.id, p.group])).toEqual([...KEEPERS, ...ARCHERS].map((id) => [id, 530]));
-      expect(COURT_GROUNDS.map((c) => c.ids)).toEqual([[...KEEPERS, ...ARCHERS]]);
+    it('they are the plan’s eight in one group, one company, and three of them the gate’s keepers', () => {
+      expect(COURT_POSTS.map((p) => [p.id, p.group])).toEqual([...KEEPERS, ...ARCHERS, ...WALK].map((id) => [id, 530]));
+      expect(COURT_GROUNDS.map((c) => c.ids)).toEqual([[...KEEPERS, ...ARCHERS, ...WALK]]);
       expect([COURT_GATE.groups, COURT_GATE.keepers, COURT_GATE.only]).toEqual([[530], true, KEEPERS]);
       expect(at(SORCERESS).y + 1, 'the sorceress a metre over the balcony').toBeLessThan(COURT_SPACE.y1);
-      const B = P.bridge, G = P.berserkerGate, r = at(RONIN), b = at(BERSERKER);
-      expect([Math.abs(r.x - (B.x0 + B.x1) / 2) < EPS, Math.abs(r.z - (B.z0 + B.z1) / 2) <= 0.5], "the ronin on the bridge's crown").toEqual([true, true]);
-      expect([G.x - b.x, b.z], 'the berserker before his gate').toEqual([2.5, G.z]);
+      const K = P.lake, G = P.berserkerGate, r = at(RONIN), b = at(BERSERKER), yaw = (id: number) => COURT_POSTS.find((p) => p.id === id)!.yaw;
+      expect(r, 'the ronin on the ice').toEqual({ x: -4, y: K.ice, z: 873 });
+      expect(((r.x - K.x) / K.rx) ** 2 + ((r.z - K.z) / K.rz) ** 2, 'well within its edge').toBeLessThan(0.5);
+      expect([b.x - G.x, b.y, b.z], 'the berserker in his yard, 3 m behind the leaves').toEqual([3, F, G.z]);
+      expect(b.x, 'within its back wall').toBeLessThan(G.yard.x1 - 1);
+      expect(Math.sin(yaw(BERSERKER)), 'he faces the leaves').toBeCloseTo(-1, 3);
+      WALK.forEach((id, i) => {
+        const a = at(id), O = P.open, mid = { x: (O.x0 + O.x1) / 2, z: (O.z0 + O.z1) / 2 }, d = Math.hypot(mid.x - a.x, mid.z - a.z);
+        expect([a.x, a.y, a.z], `${id} on the walk`).toEqual([G.walk.archers[i][0], G.walk.top, G.walk.archers[i][1]]);
+        expect((Math.sin(yaw(id)) * (mid.x - a.x) + Math.cos(yaw(id)) * (mid.z - a.z)) / d, `${id} faces the open ground`).toBeCloseTo(1, 3);
+      });
+    });
+    it('nobody else in the level has one of their numbers', () => {
+      for (const { id } of COURT_POSTS) expect(L.spawns.enemies.filter((e) => e.id === id).length, `${id}`).toBe(1);
+      expect(L.spawns.enemies.filter((e) => e.groupId === 530).map((e) => e.id).sort((a, b) => a - b)).toEqual(COURT_POSTS.map((p) => p.id));
     });
     it('the archers’ posts lie where they may stand, and that is the balcony’s floor everywhere (needs the pagoda)', () => {
       for (const id of ARCHERS) expect(ARCHERS_KEEP_TO.some((b) => inside(b, at(id))), `${id}`).toBe(true);
@@ -159,34 +180,83 @@ describe("the keepers of the temple's garden (seed 1)", () => {
   });
 
   // (chest and head: the bridge's and the balcony's railings may hide their feet)
-  it('the first look: on the first stretch of his way he sees each of the three keepers (needs the pagoda and the bridge)', () => {
-    const [a, b, c] = P.path, eyes: Vec3[] = [];
-    for (const [p, q] of [[a, b], [b, c]]) for (let i = 0, n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1])); i <= n; i++) {
-      const x = p[0] + ((q[0] - p[0]) * i) / n, z = p[1] + ((q[1] - p[1]) * i) / n;
-      eyes.push({ x, y: ph.groundHeight(x, z, F + UP + 1).y + 1.6, z });
-    }
-    for (const id of KEEPERS) {
-      const p = at(id), from = eyes.find((e) => [1.2, BODY.height].every((u) => ph.lineOfSight(e, { x: p.x, y: p.y + UP + u, z: p.z })));
+  it('the first look: from the terrace he sees the ronin and the sorceress, and nothing of the berserker behind his leaves (needs the terrace, the pagoda, the bridge and the yard)', () => {
+    const [a, b, c] = P.path, V = P.terrace.view, spots: P2[] = [V];
+    for (const [p, q] of [[a, b], [b, c]]) for (let i = 0, n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1])); i <= n; i++) spots.push([p[0] + ((q[0] - p[0]) * i) / n, p[1] + ((q[1] - p[1]) * i) / n]);
+    const eyes = spots.map(([x, z]): Vec3 => ({ x, y: ph.groundHeight(x, z, TOP + UP + 0.5).y + 1.6, z }));
+    const seen = (id: number, ups: number[], all: boolean) => { const p = at(id); return eyes.find((e) => { const s = (u: number) => ph.lineOfSight(e, { x: p.x, y: p.y + UP + u, z: p.z }); return all ? ups.every(s) : ups.some(s); }); };
+    for (const id of [RONIN, SORCERESS]) {
+      const from = seen(id, [1.2, BODY.height], true);
       console.log(`FIRST LOOK: he sees ${id} ${from ? `from ${show(from)}` : 'from nowhere'}`);
       expect(from, `${id}`).toBeDefined();
     }
+    expect(seen(BERSERKER, [0.3, 1.2, BODY.height], false), 'the berserker, shut in').toBeUndefined();
   });
 
-  it('the one ground is the whole garden but for the 15 m round the entrance shrine: no hole, no overlap, water, bridge and balcony in it', () => {
-    const B = P.bounds, bad: string[] = [];
-    // (a strip ends where the circle is widest in it: up to half a metre beyond the circle may be left out, nothing within it is in)
-    for (const [x, z] of grid(box3(B.x0, 0, B.z0, B.x1, 0, B.z1), 0.25)) {
-      const r = Math.hypot(x - SX, z - SZ), on = onGround(x, z);
-      if (r < 15 - 0.001 ? on : r > 15.5 && !on) bad.push(`(${x.toFixed(2)}, ${z.toFixed(2)}), ${r.toFixed(2)} m off, is ${on ? 'on it' : 'left out'}`);
-    }
-    expect(bad.slice(0, 5)).toEqual([]);
-    for (const b of GARDEN_GROUND) expect([b.min.x >= B.x0, b.max.x <= B.x1, b.min.z >= B.z0, b.max.z <= B.z1], `the box from (${b.min.x}, ${b.min.z})`).toEqual([true, true, true, true]);
-    const laps = GARDEN_GROUND.flatMap((a, i) => GARDEN_GROUND.slice(i + 1).filter((b) => Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > EPS && Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > EPS));
-    expect(laps).toEqual([]);
-    expect([GARDEN_GROUND.every((b) => b.min.y < P.lake.bed), GARDEN_GROUND.every((b) => b.max.y > BALCONY + 1 + BODY.height)]).toEqual([true, true]);
+  describe('the one ground (needs the lakes, the terrace, the bridge, the pagoda, the yard and the walk over its gate)', () => {
+    const B = P.bounds, { up: STEPS_UP, floor: DECK, down: STEPS_DOWN } = P.terrace, Y = P.berserkerGate.yard, W = P.berserkerGate.walk, G3 = ARROW_WALK.g3;
+    const covers = (r: Rect, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+    /** what is not of it: the terrace, its two flights, and the passage of gate 3 */
+    const LEFT_OUT: readonly Rect[] = [DECK, STEPS_UP, STEPS_DOWN, { x0: G3.passage[0], z0: B.z0, x1: G3.passage[1], z1: G3.z1 }];
+    /** every height he can stand at over (x, z), as the palace is built: room for his body from a step over his feet, on nothing that sheds him. Gate 3's tower and
+     *  the walls' tops lie over the garden's space: nobody gets up there */
+    const footings = (x: number, z: number): number[] => {
+      const out: number[] = [], earth = ph.terrainHeight(x, z), r = BODY.radius;
+      for (let from = COURT_SPACE.y1 + UP; ; ) {
+        const g = ph.groundHeight(x, z, from);
+        if (g.y <= from && !g.solid?.slideTop && ph.isFree(box3(x - r, g.y + 0.45, z - r, x + r, g.y + BODY.height, z + r))) out.push(g.y - UP);
+        if (g.y <= earth + 0.05) return out;
+        from = g.y - 0.05;
+      }
+    };
+    it('every place inside the walls he can stand on is on it, at every height, and none on the terrace, its flights or in gate 3’s passage', () => {
+      const bad: string[] = [], left = LEFT_OUT.map(() => 0);
+      /** places of which he has to find some, or the walk has seen nothing of them */
+      const parts: Record<string, (x: number, y: number, z: number) => boolean> = {
+        'the floor': (_x, y) => Math.abs(y - F) < 0.02,
+        'the ice': (x, y, z) => Math.abs(y - P.lake.ice) < 0.02 && Math.hypot((x - P.lake.x) / P.lake.rx, (z - P.lake.z) / P.lake.rz) < 1,
+        'the spring lake': (x, y, z) => y < P.shallow.surface - 0.1 && Math.hypot((x - P.shallow.x) / P.shallow.rx, (z - P.shallow.z) / P.shallow.rz) < 1,
+        'the bridge': (x, y, z) => covers(P.bridge, x, z) && y > F + 1,
+        'the ice under the bridge': (x, y, z) => covers(P.bridge, x, z) && y < F - 0.5,
+        "the pagoda's ground floor": (x, y, z) => inside(ROOMS[0], { x, y, z }) && y < F + 1,
+        "the pagoda's upper room": (x, y, z) => inside(ROOMS[1], { x, y: y + 0.05, z }),
+        'the balcony': (x, y, z) => Math.abs(y - BALCONY) < 0.05 && ARCHERS_KEEP_TO.some((b) => x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z),
+        "the berserker's yard": (x, y, z) => x > B.x1 && covers({ ...Y, x0: B.x1 }, x, z) && y < F + 1,
+        'the walk over his gate': (x, y, z) => covers({ ...W, x0: B.x1 }, x, z) && Math.abs(y - W.top) < 0.05,
+        'its stair': (x, y, z) => covers({ ...P.berserkerGate.stair, x1: B.x1 }, x, z) && y > F + 1,
+      }, found = Object.fromEntries(Object.keys(parts).map((k) => [k, 0]));
+      let places = 0;
+      // (half a metre apart and a quarter off the plan's own lines: on a line he is on both sides at once)
+      for (let x = B.x0 + 0.25; x < Y.x1; x += 0.5) for (let z = B.z0 + 0.25; z < B.z1; z += 0.5) {
+        if (x > B.x1 && !covers({ ...Y, x0: B.x1 }, x, z)) continue;
+        const out = LEFT_OUT.findIndex((r) => covers(r, x, z)), on = onGround(x, z);
+        for (const y of footings(x, z)) {
+          places++;
+          if (out >= 0) left[out]++;
+          for (const k of Object.keys(parts)) if (parts[k](x, y, z)) found[k]++;
+          if (on === (out >= 0)) bad.push(`(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}) is ${on ? 'on it' : 'left out'}`);
+        }
+      }
+      console.log(`THE ONE GROUND: ${places} places; left out: the terrace ${left[0]}, its flights ${left[1]} and ${left[2]}, the passage ${left[3]}; ${Object.entries(found).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+      expect(bad.slice(0, 5)).toEqual([]);
+      expect(Object.keys(found).filter((k) => !found[k]), 'not one place found there').toEqual([]);
+      expect(left.every((n) => n > 0), 'and some on each part that is left out').toBe(true);
+    }, T);
+    it('its boxes stay inside the walls, touch and never overlap, and leave no hole', () => {
+      const area = (r: Rect) => (r.x1 - r.x0) * (r.z1 - r.z0), flat = (b: Box3): Rect => ({ x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z }), yard: Rect = { x0: B.x1, z0: Y.z0, x1: Y.x1, z1: Y.z1 };
+      const within = (a: Rect, b: Rect) => a.x0 >= b.x0 && a.x1 <= b.x1 && a.z0 >= b.z0 && a.z1 <= b.z1;
+      for (const b of GARDEN_GROUND) expect(within(flat(b), B) || within(flat(b), yard), `the box from (${b.min.x}, ${b.min.z})`).toBe(true);
+      const laps = GARDEN_GROUND.flatMap((a, i) => GARDEN_GROUND.slice(i + 1).filter((b) => Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > EPS && Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > EPS));
+      expect(laps).toEqual([]);
+      // (no overlap and the whole area: no hole. With gate 3's passage go the two halves of its gatehouse, in which nobody stands)
+      const gatehouse: Rect = { x0: STEPS_UP.x0, z0: B.z0, x1: STEPS_UP.x1, z1: STEPS_UP.z0 };
+      expect(GARDEN_GROUND.reduce((n, b) => n + area(flat(b)), 0)).toBeCloseTo(area(B) + area(yard) - area(gatehouse) - area(STEPS_UP) - area(DECK) - area(STEPS_DOWN), 6);
+      expect([GARDEN_GROUND.every((b) => b.min.y < Math.min(P.lake.ice, P.shallow.bed)), GARDEN_GROUND.every((b) => b.max.y > BALCONY + 1 + BODY.height)]).toEqual([true, true]);
+    });
+    it('the shrine he rests at lies outside it', () => expect(onGround(SX, SZ)).toBe(false));
   });
 
-  it('the sorceress’s duelling ground lies on it, 15 m from the entrance shrine, level, dry, and free but for what the plan puts there (needs the ponds)', () => {
+  it('the sorceress’s duelling ground lies on it, 15 m from the entrance shrine, level, dry, and free but for what the plan puts there (needs the lakes)', () => {
     const D = SORCERESS_DUEL, bad: string[] = [];
     expect(fromPoint(D, SX, SZ), 'the entrance shrine').toBeGreaterThanOrEqual(15);
     for (const [x, z] of grid(D, 0.5)) {
@@ -237,7 +307,7 @@ describe("the keepers of the temple's garden (seed 1)", () => {
       expect(everywhere().some((e) => sees(e, { x: MX + 5.6, y: BALCONY + UP, z: MZ - 2.3 }))).toBe(true);
     }, T);
   });
-  it('nobody waits inside the pagoda unseen: no post in its two rooms, no patrol through them, and none of the six is hidden', () => {
+  it('nobody waits inside the pagoda unseen: no post in its two rooms, no patrol through them, and none of the eight is hidden', () => {
     const bad: string[] = [], rooms = ROOMS.map((r) => box3(r.min.x, r.min.y + UP, r.min.z, r.max.x, r.max.y + UP, r.max.z));
     for (const e of L.spawns.enemies) {
       const pts = [e.pos, ...(e.patrol ?? [])], ends = e.patrol?.length ? [...pts, e.patrol[0]] : pts;
@@ -255,27 +325,36 @@ describe("the keepers of the temple's garden (seed 1)", () => {
 
   // ------------------------------------------------------------------------------------------------ the real player
   const HOME: P2 = [SX, SZ];
-  /** From the entrance shrine to within a blow of each keeper. The ronin: over the bridge and past him, for his guard is in front. The berserker: across the open
-   *  ground and round him, between him and his gate. The sorceress: by the pagoda's door, up the inner stair, round the stairwell, out by the upper door and
-   *  along the wall, clear of her archers */
+  /** From the entrance shrine, down the terrace's steps, to within a blow of each keeper. The ronin: onto the ice and behind him, for his guard is in front. The
+   *  berserker: across the open ground, through his open gate and round him in his yard. The sorceress: by the pagoda's door, up the inner stair, round the
+   *  stairwell, out by the upper door and along the wall, clear of her archers */
   const TO: Readonly<Record<number, () => P2[]>> = {
     [RONIN]: () => {
-      const B = P.bridge, r = at(RONIN), side = B.x0 + 0.9;
-      return [...ways.find(HOME, [(B.x0 + B.x1) / 2, B.z0 - 1]), [side, r.z - 3], [side, r.z + 1.4]];
+      const r = at(RONIN), { yaw } = COURT_POSTS.find((p) => p.id === RONIN)!;
+      return ways.find(HOME, [r.x - 1.5 * Math.sin(yaw), r.z - 1.5 * Math.cos(yaw)]);
     },
     [BERSERKER]: () => {
-      const b = at(BERSERKER);
-      return [...ways.find(HOME, [b.x - 2.5, b.z]), [b.x - 1.5, b.z + 2], [b.x + 1, b.z + 1.2]];
+      const b = at(BERSERKER), G = P.berserkerGate;
+      return [...ways.find(HOME, [G.x - 3, G.z]), [G.x + 0.8, b.z + 1.5], [b.x + 1, b.z + 1.2]];
     },
     [SORCERESS]: () => [...ways.find(HOME, [MX + 12.5, MZ + 2.67]), [MX - 4.2, MZ + 2.67], [MX - 4.2, MZ - 2.3], [MX + 6.3, MZ - 2.3], [MX + 6.4, MZ + 6.2]],
   };
-  /** the real player at the entrance shrine; `six`: the garden's people stand at their posts and do nothing */
-  const stage = (six: boolean) => {
-    const M: Level = { ...L, spawns: { ...L.spawns, player: { x: SX, y: F + UP, z: SZ }, playerYaw: 0, enemies: six ? L.spawns.enemies : [] } };
+  /** the real player at the entrance shrine; `people`: the garden's eight stand at their posts and do nothing */
+  const stage = (people: boolean) => {
+    // (the leaves of the berserker's gate stand among the moving solids, as the gates' bars do, so that they can be taken out while the player is under way)
+    const isLeaf = (s: Solid) => s.tag === COURT.berserker.tag;
+    let leaves = L.solids.filter(isLeaf);
+    expect(leaves.length, "the leaves of the berserker's gate").toBeGreaterThan(0);
+    const M: Level = { ...L, solids: L.solids.filter((s) => !isLeaf(s)), spawns: { ...L.spawns, player: { x: SX, y: TOP + UP, z: SZ }, playerYaw: 0, enemies: people ? L.spawns.enemies : [] } };
     const sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M), faults: string[] = [], lifts: { released?: number[] }[] = [];
     // (a level without its enemies has gates that wait for nobody: there the gates are left out)
-    const gates = six ? new BarredGates(sim, { warn: (m) => void faults.push(m), error: (m) => void faults.push(m) }) : null;
-    if (six) {
+    const gates = people ? new BarredGates(sim, { warn: (m) => void faults.push(m), error: (m) => void faults.push(m) }) : null;
+    const moving = () => sim.physics.setDynamicSolids([...(gates?.solids() ?? []), ...leaves]);
+    gates?.composeWith(moving);
+    moving();
+    /** his act, done by hand: the leaves go */
+    const openYard = () => { leaves = []; moving(); };
+    if (people) {
       components.spawnSome(sim, M, M.spawns.enemies.filter((e) => COURT_POSTS.some((q) => q.id === e.id)));
       for (const a of sim.actors) if (a !== (p as Actor)) a.update = () => {};
     }
@@ -305,6 +384,7 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     const slay = (id: number) => { const a = foe(id); deliverHit(sim.context(emptyInput(), FIXED_DT), a, makeHit(p, a, { kind: 'swipe', damage: 9999, knockback: 0, heavy: true })); };
     /** by his sword: he walks from the entrance to him, strikes until he falls (25 s at most), and walks back to the entrance */
     const fell = (id: number) => {
+      if (id === BERSERKER) openYard();
       const way = TO[id]();
       walk(way);
       const a = foe(id);
@@ -318,20 +398,28 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     const bar = COURT_GATE.bar[0], mid = { x: (bar.min.x + bar.max.x) / 2, z: (bar.min.z + bar.max.z) / 2 };
     const solid = () => !sim.physics.isFree(box3(mid.x - 0.1, F + UP + 1, mid.z - 0.1, mid.x + 0.1, F + UP + 2, mid.z + 0.1));
     const gate = () => { expect(gates!.isOpen(COURT_GATE.id), 'its bars and its word agree').toBe(!solid()); return gates!.isOpen(COURT_GATE.id) ? 'open' : 'shut'; };
-    return { p, time: () => sim.time, walk, push, wait, foe, fell, slay, gate, lifts, faults };
+    return { p, time: () => sim.time, walk, push, wait, foe, fell, slay, gate, openYard, lifts, faults };
   };
   /** from the entrance to the middle of the grille, 2 m before the gatehouse */
   const toGate = () => ways.find(HOME, [(P.gate.x0 + P.gate.x1) / 2, P.gate.z - 2]);
 
-  describe('on foot from the entrance to each keeper in 40 s at a run, the garden empty (needs the ponds, the bridge and the pagoda)', () => {
+  describe('on foot from the terrace to each keeper in 40 s at a run, the garden empty (needs the terrace, the lakes, the yard and the pagoda)', () => {
     for (const id of KEEPERS) it(`${id}`, () => {
       const s = stage(false), post = at(id), t0 = s.time();
+      expect(Math.abs(s.p.pos.y - UP - TOP), `he starts on the terrace: he is at ${show(s.p.pos)}`).toBeLessThan(0.2);
+      if (id === BERSERKER) s.openYard();
       // (the last point is where he strikes from: here he goes on to the post itself)
       s.walk(TO[id]());
       s.walk([[post.x, post.z]]);
       console.log(`THE WAY TO ${id}: ${(s.time() - t0).toFixed(1)} s at a run`);
       expect(Math.abs(s.p.pos.y - UP - post.y), `on his floor: he is at ${show(s.p.pos)}`).toBeLessThan(0.2);
       expect(s.time() - t0).toBeLessThanOrEqual(40);
+    }, T);
+    it('THE CONTROL: with the leaves shut nobody gets to the berserker', () => {
+      const s = stage(false), G = P.berserkerGate;
+      s.walk(ways.find(HOME, [G.x - 3, G.z]));
+      s.push(3, Math.PI / 2);
+      expect(s.p.pos.x, `he stands before the leaves: he is at ${show(s.p.pos)}`).toBeLessThan(G.x);
     }, T);
     it('and his way to the sorceress leads over the doorstep that calls her', () => {
       const way = TO[SORCERESS](), C = SORCERESS_CALLED, crossed = way.slice(1).some(([x1, z1], i) => {
@@ -343,7 +431,7 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     });
   });
 
-  describe('the gate: the real player, the six standing still (needs the ponds, the bridge and the pagoda)', () => {
+  describe('the gate: the real player, the eight standing still (needs the terrace, the lakes, the yard and the pagoda)', () => {
     const [a, b, c] = KEEPERS;
     for (const order of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) it(`${order.join(', ')}: shut after two, open after the third, and he walks through to the great stair's head`, () => {
       const s = stage(true);
@@ -356,7 +444,7 @@ describe("the keepers of the temple's garden (seed 1)", () => {
       s.fell(order[2]);
       s.wait(4);
       expect(s.gate()).toBe('open');
-      for (const id of ARCHERS) expect(s.foe(id).hp(), `${id} need not fall`).toBeGreaterThan(0);
+      for (const id of [...ARCHERS, ...WALK]) expect(s.foe(id).hp(), `${id} need not fall`).toBeGreaterThan(0);
       // (opened by their fall: no keeper was let go as lost, and the gate reported nothing)
       expect([s.lifts.length, s.lifts[0]?.released ?? []]).toEqual([1, []]);
       expect(s.faults.filter((m) => m.includes(`barred gate ${COURT_GATE.id}]`))).toEqual([]);
@@ -364,11 +452,11 @@ describe("the keepers of the temple's garden (seed 1)", () => {
       s.walk([...toGate(), [0, P.gate.z + 4], [S.x, S.z]]);
       expect(Math.abs(s.p.pos.y - UP - S.y), `at the shrine: he is at ${show(s.p.pos)}`).toBeLessThan(0.2);
     }, T);
-    it('THE CONTROL: the three archers fall, no keeper does, and it stays shut', () => {
+    it('THE CONTROL: the five archers fall, no keeper does, and it stays shut', () => {
       const s = stage(true);
-      for (const id of ARCHERS) s.slay(id);
+      for (const id of [...ARCHERS, ...WALK]) s.slay(id);
       s.wait(4);
-      for (const id of ARCHERS) expect(s.foe(id).hp(), `${id}`).toBeLessThanOrEqual(0);
+      for (const id of [...ARCHERS, ...WALK]) expect(s.foe(id).hp(), `${id}`).toBeLessThanOrEqual(0);
       for (const id of KEEPERS) expect(s.foe(id).hp(), `${id}`).toBeGreaterThan(0);
       expect(s.gate()).toBe('shut');
       s.walk(toGate());

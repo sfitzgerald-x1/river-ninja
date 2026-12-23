@@ -1,7 +1,6 @@
-// THE ENTRANCE SHRINE (23) IS A PLACE TO REST. It stands in the open garden, beside the mouth of gate 3's passage: on the other side of the south wall runs the lane, whose
-// gallery's archer 3013 stands 13.5 m off, let off the lead's 16 m by number: through a closed wall the line and the way decide. So: no line, nobody notices, no
-// way round, and nobody arms it from their side. The garden's own six, the nearest archer 28 m off on the balcony, do not notice him there either. Seed 1, both
-// switches on. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
+// THE ENTRANCE SHRINE (23) IS A PLACE TO REST. It stands on the terrace he comes in over, outside the battle's ground. On the other side of the south wall runs the
+// lane, whose gallery's archer 3013 stands 20 m off: no line, nobody notices, no way round, and nobody arms it from their side. The garden's own eight, the nearest
+// archer 31 m off on the balcony, do not notice him there either, though he stands 2.4 m over their floor. Seed 1, both switches on. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -25,9 +24,11 @@ import { COURT_POSTS, ENTRANCE_SHRINE, TEMPLE_COURT_ON } from './templeCourt';
 const T = 3_600_000, RUNS = 20;
 /** s he stands there: after a death, and for a rest */
 const STAND = 10, REST = 30;
+/** m a keeper or an archer of the garden may stand off his post and still be at it */
+const AT_POST = 1;
 const LANE = [503, 504], GARDEN = [...new Set(COURT_POSTS.map((p) => p.group))];
 /** who must be there, alive, for a run to count */
-const BEHIND = [3011, 3012, 3013], SIX = COURT_POSTS.map((p) => p.id);
+const BEHIND = [3011, 3012, 3013], EIGHT = COURT_POSTS.map((p) => p.id);
 type Foe = Actor & { groupId?: number };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
@@ -45,7 +46,7 @@ for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, 
     UP = palaceLift(L);
     S = { x: ENTRANCE_SHRINE.x, y: ENTRANCE_SHRINE.y + UP, z: ENTRANCE_SHRINE.z };
   }, T);
-  /** the places he can stand at in the garden, within `r` of the shrine; the passage behind the gatehouse's face is not the garden */
+  /** the places he can stand at on the terrace, within `r` of the shrine; the passage behind the gatehouse's face is not the garden */
   const places = (r: number): Vec3[] => {
     const out: Vec3[] = [], G = ARROW_WALK.g3;
     for (let x = S.x - r; x <= S.x + r; x += 0.5) for (let z = Math.max(P.bounds.z0 + 0.3, S.z - r); z <= S.z + r; z += 0.5) {
@@ -104,7 +105,8 @@ for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, 
   }, T);
 
   interface Run { groups: readonly number[]; /** who must be alive */ there: readonly number[]; /** s he stands */ stand: number; /** put down here; else where the game puts him after a death */ at?: Vec3; way?: readonly { x: number; z: number }[]; sprint?: boolean }
-  /** `groups` at their rounds, every gate shut; he is put back, stands, then goes along `way`: whatever anyone did about it */
+  /** `groups` at their rounds, every gate shut; he is put back, stands, then goes along `way`: whatever anyone did about it. While he stands the garden's eight stay
+   *  at their posts (the lane's people have rounds to walk) */
   const run = (n: number, { groups, there, stand, at, way = [], sprint = false }: Run): string => {
     const M = structuredClone(L);
     const sim = new Sim(M, { activation: true }), player = components.createPlayer(sim, M) as unknown as Player, log: string[] = [];
@@ -120,7 +122,9 @@ for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, 
     sim.events.on('enemyTelegraph', (e) => note(`warning by ${e.enemyId}`));
     sim.events.on('playerDamaged', () => note('hurt'));
     const look = () => { for (const a of foes()) if (a.awareness() !== 'unaware') note(`${a.id} ${a.awareness()} at ${show(a.pos)}, he at ${show(player.pos)}`); return log.length > 0; };
-    for (let k = Math.round(stand / FIXED_DT); k > 0 && !look(); k--) sim.step(still(), FIXED_DT);
+    // (off it to a side, or fallen from it: the sorceress may hover over hers)
+    const strayed = () => { for (const p of COURT_POSTS) { const a = foes().find((q) => q.id === p.id), off = a ? Math.max(Math.hypot(a.pos.x - p.at[0], a.pos.z - p.at[2]), p.at[1] + UP - a.pos.y) : 0; if (off > AT_POST) note(`${p.id} ${off.toFixed(1)} m off his post`); } return log.length > 0; };
+    for (let k = Math.round(stand / FIXED_DT); k > 0 && !look() && !strayed(); k--) sim.step(still(), FIXED_DT);
     if (!log.length && !at) { const off = Math.hypot(player.pos.x - S.x, player.pos.z - S.z); if (off > 0.6) note(`he stands ${off.toFixed(2)} m from the shrine`); }
     if (!log.length && way.length) {
       const raw = sim.step.bind(sim);
@@ -130,8 +134,8 @@ for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, 
     }
     return log.slice(0, 2).join('; ');
   };
-  for (const sprint of [false, true]) it(`after a death he wakes there ${RUNS} times, stands ${STAND} s, then ${sprint ? 'sprints' : 'runs'} into the garden: nobody behind the wall notices`, () => {
-    // (the plan's path, from past the shrine to before the bridge)
+  for (const sprint of [false, true]) it(`after a death he wakes there ${RUNS} times, stands ${STAND} s, then ${sprint ? 'sprints' : 'runs'} down into the garden: nobody behind the wall notices`, () => {
+    // (the plan's path, from past the shrine down the steps to before the bridge)
     const way = P.path.filter(([, z]) => z > ENTRANCE_SHRINE.z && z < P.bridge.z0).map(([x, z]) => ({ x, z })), bad: string[] = [];
     expect(way.length).toBeGreaterThan(2);
     for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: LANE, there: BEHIND, stand: STAND, way, sprint }); if (what) bad.push(`run ${n}: ${what}`); }
@@ -139,19 +143,27 @@ for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, 
     expect(bad).toEqual([]);
   }, T);
   // (standing only: once he walks on into the garden they are meant to see him. In the build that goes live, the hall before the lane, to keep this file short)
-  if (hall) it(`he rests there ${REST} s, everybody at his post, the garden's six and the lane's: ${RUNS} of ${RUNS} nobody notices`, () => {
+  if (hall) it(`after a death he wakes on the terrace with the garden's eight and the lane's people alive: ${RUNS} of ${RUNS} unnoticed for ${STAND} s`, () => {
+    const c = L.checkpoints.find((q) => q.id === ENTRANCE_SHRINE.id)!, pose = resolveResumePose(shut, resumePoint(L, c.id, { pos: c.pos, yaw: 0 }), null, c.pos, previousShrinePos(L, c.id));
+    expect([pose.source, Math.abs(pose.pos.y - UP - P.terrace.top) < 0.05], `he wakes at ${show(pose.pos)}`).toEqual(['point', true]);
+    const bad: string[] = [];
+    for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: [...LANE, ...GARDEN], there: [...BEHIND, ...EIGHT], stand: STAND }); if (what) bad.push(`run ${n}: ${what}`); }
+    console.log(`SHRINE 23 after a death: ${RUNS - bad.length} of ${RUNS} quiet for ${STAND} s${bad.length ? ` | ${bad.join(' | ')}` : ''}`);
+    expect(bad).toEqual([]);
+  }, T);
+  if (hall) it(`he rests there ${REST} s, the garden's eight at their posts, the lane's people at their rounds: ${RUNS} of ${RUNS} nobody notices`, () => {
     // WHO HAS A CLEAR LINE to him there, and from where: told, not forbidden, as long as nobody notices
     for (const p of COURT_POSTS) {
       const e = L.spawns.enemies.find((q) => q.id === p.id)!, eye = { x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z };
       console.log(`SHRINE 23: ${p.id}, ${p.class}, at ${show(e.pos)}, ${Math.hypot(e.pos.x - S.x, e.pos.z - S.z).toFixed(1)} m off, ${sees(ph, eye, S) ? 'HAS A CLEAR LINE to him' : 'has no line to him'}`);
     }
     const bad: string[] = [];
-    for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: [...LANE, ...GARDEN], there: [...BEHIND, ...SIX], stand: REST }); if (what) bad.push(`run ${n}: ${what}`); }
+    for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: [...LANE, ...GARDEN], there: [...BEHIND, ...EIGHT], stand: REST }); if (what) bad.push(`run ${n}: ${what}`); }
     console.log(`SHRINE 23 rest: ${RUNS - bad.length} of ${RUNS} quiet for ${REST} s${bad.length ? ` | ${bad.join(' | ')}` : ''}`);
     expect(bad).toEqual([]);
-    // THE CONTROL: put down on the bridge, 6 m before the ronin's face, he is noticed
-    const ronin = L.spawns.enemies.find((e) => e.id === 3080)!.pos, z = ronin.z - 6;
-    expect(run(3, { groups: GARDEN, there: SIX, stand: STAND, at: { x: ronin.x, y: ph.groundHeight(ronin.x, z, ronin.y + 0.5).y + 0.05, z } })).not.toBe('');
+    // THE CONTROL: put down on the ice, 6 m before the ronin's face, he is noticed
+    const { pos: ronin, yaw } = L.spawns.enemies.find((e) => e.id === 3080)!, x = ronin.x + 6 * Math.sin(yaw), z = ronin.z + 6 * Math.cos(yaw);
+    expect(run(3, { groups: GARDEN, there: EIGHT, stand: STAND, at: { x, y: ph.groundHeight(x, z, ronin.y + 0.5).y + 0.05, z } }), 'somebody noticed him, not only left his post').toMatch(/ at \(/);
   }, T);
   it('THE CONTROL: put down in the lane in front of the red, he is noticed', () => {
     expect(run(3, { groups: LANE, there: BEHIND, stand: STAND, at: { x: 16, y: P.floor + UP + 0.05, z: 826 } })).not.toBe('');

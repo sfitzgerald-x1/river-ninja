@@ -1687,6 +1687,12 @@ export const SHRINE_OPEN_AT: readonly { name: string; at: readonly [number, numb
     open: 1.5,
     why: "where the sakura maze puts it: the way crosses a strip only 4 m wide between the King's wall and the river; off it he would run past the shrine without saving (the Mechanics Lead, 18f7cc59; World Construction, 2ba1468a). Without the maze it stands at the bridge head, and there the rule stays 3 m",
   },
+  {
+    name: 'Garden gate shrine',
+    at: [39.2, 842],
+    open: 1.75,
+    why: 'with the temple’s garden: it stands on the terrace he comes in over, which is 4 m deep between its balustrades (0.7 m high; he looks over them) and shallow on purpose: a deeper one hid the garden from him.',
+  },
 ];
 /** Activation zones whose way down is looked for to 70 m, BY SHRINE NAME AND ZONE: wall-walk W1 behind its tower door, over the palace's
  *  drill yard (its stairs down stand over 20 m from the zone). Any other zone must be walkable from within 20 m. */

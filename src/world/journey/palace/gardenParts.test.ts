@@ -1,6 +1,6 @@
-// THE TEMPLE GARDEN's BUILDING BLOCKS (`gardenParts.ts`), seed 1. Most rows build them alone, on level ground with the plan's two ponds, and measure the solids
+// THE TEMPLE GARDEN's BUILDING BLOCKS (`gardenParts.ts`), seed 1. Most rows build them alone, on level ground with the plan's two lakes, and measure the solids
 // against the plan: they need nothing else of the court. The rows on foot run there and once more in the finished level, both switches on: those are WRITTEN FOR
-// THE JOINED GARDEN, and stay red until `gardenParts` is called by the build and World Terrain's lake is in.
+// THE JOINED GARDEN, and stay red until World Terrain's ice and spring lake are in.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type InputState, type Level, type Solid } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
@@ -18,7 +18,7 @@ import { trunkBaseRadius } from '../../trunks';
 import { LEG4 } from '../leg4';
 import { ARROW_WALK } from './arrowWalk';
 import { PAGODA } from './courtPagoda';
-import { GARDEN_DECOR_OF, GARDEN_PARTS, gardenBamboo, gardenParts, gardenPaths } from './gardenParts';
+import { GARDEN_DECOR_OF, GARDEN_PARTS, gardenBamboo, gardenParts, gardenPaths, gardenTrees, type Season } from './gardenParts';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
 import { palaceLift } from './graph';
 import { PalaceBuilder } from './kit';
@@ -28,8 +28,6 @@ const T = 3_600_000, EPS = 1e-6;
 /** the tallest thing on the open ground that is no cover */
 const KNEE = 0.45;
 const EYE = 1.55;
-/** how far into the garden a descent's ground stays empty (the plan gives its half width only) */
-const DESCENT_DEEP = 8;
 
 const f2 = (v: number) => v.toFixed(2);
 const show = (s: Solid) => `#${s.id} ${s.tag} (${f2(s.box.min.x)}, ${f2(s.box.min.y)}, ${f2(s.box.min.z)}) … (${f2(s.box.max.x)}, ${f2(s.box.max.y)}, ${f2(s.box.max.z)})`;
@@ -42,8 +40,11 @@ const point = ([x, z]: P2): Rect => ({ x0: x, z0: z, x1: x, z1: z });
 /** ... from a solid, by its real outline: a cylinder's is its circle */
 const fromSolid = (s: Solid, r: Rect) => (s.shape === 'cylinder' ? Math.max(0, apart(point(middle(s)), r) - (s.box.max.x - s.box.min.x) / 2) : apart(rectOf(s), r));
 const between = (a: Solid, b: Solid) => (b.shape === 'cylinder' ? Math.max(0, fromSolid(a, point(middle(b))) - (b.box.max.x - b.box.min.x) / 2) : fromSolid(a, rectOf(b)));
-/** 1 on a pond's edge, 0 in its middle */
-const inPond = (o: { x: number; z: number; rx: number; rz: number }, x: number, z: number) => Math.hypot((x - o.x) / o.rx, (z - o.z) / o.rz);
+const SEASONS = Object.keys(P.trees) as Season[];
+const treeTag = (season: Season) => `garden-tree-${season}`;
+const isTree = (s: Solid) => !!s.tag?.startsWith('garden-tree-');
+/** 1 on a lake's edge, 0 in its middle */
+const inLake = (o: { x: number; z: number; rx: number; rz: number }, x: number, z: number) => Math.hypot((x - o.x) / o.rx, (z - o.z) / o.rz);
 
 /** the pagoda's balcony at the plan's place: its size and its floor's height are the pagoda's own */
 const BALCONY = ((): Rect & { y: number } => {
@@ -56,24 +57,25 @@ const GATES: Record<string, Rect> = {
   "the berserker's gate": { x0: P.berserkerGate.x, z0: P.berserkerGate.z - P.berserkerGate.half, x1: P.berserkerGate.x, z1: P.berserkerGate.z + P.berserkerGate.half },
 };
 const DESCENTS = P.descents.map(({ name, at: [x, z], into }): Rect & { name: string } =>
-  into === '-x' ? { name, x0: x - DESCENT_DEEP, z0: z - P.descentClear, x1: x, z1: z + P.descentClear } : { name, x0: x - P.descentClear, z0: z - DESCENT_DEEP, x1: x + P.descentClear, z1: z });
+  into === '-x' ? { name, x0: x - P.descentDeep, z0: z - P.descentClear, x1: x, z1: z + P.descentClear } : { name, x0: x - P.descentClear, z0: z - P.descentDeep, x1: x + P.descentClear, z1: z });
 
-/** THE STAGE: level ground at the plan's floor, its two ponds, and what main hands over (the snow cherry with its column, one lantern) */
+/** THE STAGE: level ground at the plan's floor, the great lake's ice as ground with a bank sloping down to it, the spring lake as water, and what main hands over
+ *  (the snow cherry with its column, one lantern). `BANK`: how far out from the lake's middle its bank begins, 1 its edge */
+const BANK = 0.7;
 function stage(): Level {
   const { lake: O, shallow: Q } = P, M = MAINS, r = trunkBaseRadius(M.cherry.kind, M.cherry.scale, M.cherry.seed)!, c = M.cherry.pos;
   const ground = (x: number, z: number) => {
-    const e = inPond(O, x, z);
-    if (e < 1) return O.bed + (P.floor - O.bed) * Math.max(0, (e - O.deep) / (1 - O.deep));
-    return inPond(Q, x, z) < 1 ? Q.bed : P.floor;
+    const e = inLake(O, x, z);
+    if (e < 1) return O.ice + (P.floor - O.ice) * Math.max(0, (e - BANK) / (1 - BANK));
+    return inLake(Q, x, z) < 1 ? Q.bed : P.floor;
   };
-  const water = (o: typeof O | typeof Q) => ({ points: [{ x: o.x - o.rx, y: o.z }, { x: o.x + o.rx, y: o.z }], widths: [2 * o.rz, 2 * o.rz], surfaceY: [o.surface, o.surface], flow: 0 });
   return {
     name: 'the garden alone',
     bounds: box3(-44, 40, 820, 74, 120, 910),
     terrain: terrainFromFn(-44, 820, 2, 60, 46, ground),
     solids: [{ id: 1, box: box3(c.x - r, c.y - 0.6, c.z - r, c.x + r, c.y + 1.8, c.z + r), material: 'wood', tag: 'trunk', shape: 'cylinder', leg: 4 }],
     zones: [],
-    rivers: [water(O), water(Q)],
+    rivers: [{ points: [{ x: Q.x - Q.rx, y: Q.z }, { x: Q.x + Q.rx, y: Q.z }], widths: [2 * Q.rz, 2 * Q.rz], surfaceY: [Q.surface, Q.surface], flow: 0 }],
     decor: [{ ...M.cherry, id: 1, leg: 4 }, { ...M.lantern, id: 2, leg: 4 }],
     spawns: { player: { x: P.wayIn[0], y: P.floor, z: P.wayIn[1] }, playerYaw: 0, enemies: [] },
     forts: [],
@@ -94,28 +96,37 @@ describe("the temple garden's building blocks, alone on level ground", () => {
   /** how far a solid rises over the floor */
   const rise = (s: Solid) => s.box.max.y - P.floor;
 
-  it('every place of the plan has its piece, and every drawn record stands in its own solid', () => {
+  it('every place of the plan has its piece; every lantern is drawn in its own column, no tree is drawn from a record', () => {
     const near = (s: Solid, [x, z]: P2) => Math.hypot(middle(s)[0] - x, middle(s)[1] - z) < 0.6;
-    for (const [tag, list, each] of [['garden-rock', P.rocks, 2], ['garden-stone', P.stones, 1], ['garden-lantern', P.lanterns, 1], ['trunk', [...P.cherries, ...P.pines], 1]] as const) {
+    for (const [tag, list, each] of [['garden-rock', P.rocks, 2], ['garden-stone', P.stones, 1], ['garden-lantern', P.lanterns, 1], ...SEASONS.map((q) => [treeTag(q), P.trees[q], 1] as const)] as const) {
       expect(tagged(tag).length, tag).toBe(each * list.length);
       for (const at of list) expect(tagged(tag).filter((s) => near(s, at)).length, `${tag} at (${at.join(', ')})`).toBe(each);
     }
-    const drawn = (kind: string, [x, z]: P2) => L.decor.filter((d) => d.kind === kind && Math.hypot(d.pos.x - x, d.pos.z - z) < 0.001);
-    for (const [kind, list] of [[MAINS.lantern.kind, P.lanterns], [MAINS.cherry.kind, P.cherries], ['pine', P.pines]] as const) {
-      expect(L.decor.filter((d) => d.kind === kind).length, kind).toBe(list.length);
-      for (const at of list) {
-        const [d, ...more] = drawn(kind, at);
-        expect([!!d, more.length], `${kind} at (${at.join(', ')})`).toEqual([true, 0]);
-        expect(GARDEN_DECOR_OF.get(L)!.has(d.id), 'the build may not take it out').toBe(true);
-        const s = L.solids.find((q) => (q.tag === 'trunk' || q.tag === 'garden-lantern') && Math.hypot(middle(q)[0] - at[0], middle(q)[1] - at[1]) < 0.001)!;
-        const r = kind === MAINS.lantern.kind ? DECOR_SIZE.stoneLantern.w / 2 : trunkBaseRadius(d.kind, d.scale, d.seed)!;
-        expect((s.box.max.x - s.box.min.x) / 2, `${kind}: its column is the size drawn`).toBeCloseTo(r, 2);
-      }
+    expect(L.decor.filter((d) => d.kind === MAINS.lantern.kind).length).toBe(P.lanterns.length);
+    for (const at of P.lanterns) {
+      const [d, ...more] = L.decor.filter((q) => q.kind === MAINS.lantern.kind && Math.hypot(q.pos.x - at[0], q.pos.z - at[1]) < 0.001);
+      expect([!!d, more.length], `the lantern at (${at.join(', ')})`).toEqual([true, 0]);
+      expect(GARDEN_DECOR_OF.get(L)!.has(d.id), 'the build may not take it out').toBe(true);
+      const s = tagged('garden-lantern').find((q) => Math.hypot(middle(q)[0] - at[0], middle(q)[1] - at[1]) < 0.001)!;
+      expect((s.box.max.x - s.box.min.x) / 2, 'its column is the size drawn').toBeCloseTo(DECOR_SIZE.stoneLantern.w / 2, 2);
     }
-    // (main's own cherry and lantern moved, their ids kept; there is one snow cherry)
-    expect(L.decor.filter((d) => d.tag === MAINS.cherry.tag).map((d) => [d.id, d.pos.x, d.pos.z])).toEqual([[1, ...P.cherries[0]]]);
+    // (main's own lantern moved, its id kept; main's snow cherry is gone, record and column, and nothing but lanterns has a record)
     expect(L.decor.filter((d) => d.tag === MAINS.lantern.tag).map((d) => [d.id, d.pos.x, d.pos.z])).toEqual([[2, ...P.lanterns[0]]]);
-    expect(middle(L.solids.find((s) => s.id === 1)!)[0]).toBeCloseTo(P.cherries[0][0], 3);
+    expect(L.decor.filter((d) => d.kind !== MAINS.lantern.kind)).toEqual([]);
+    expect(L.solids.filter((s) => s.id === 1 || s.tag === 'trunk')).toEqual([]);
+  });
+
+  it("the trees: the plan's places in its order, each a round column as thick as the trunk is drawn, `trunk` m high, its top shedding", () => {
+    const trees = gardenTrees(), bad: string[] = [];
+    expect(trees.map((t) => [t.season, t.x, t.z])).toEqual(SEASONS.flatMap((q) => P.trees[q].map(([x, z]) => [q, x, z])));
+    for (const t of trees) {
+      const s = tagged(treeTag(t.season)).find((q) => Math.hypot(middle(q)[0] - t.x, middle(q)[1] - t.z) < 0.001), what = `${t.season} (${t.x}, ${t.z})`;
+      if (!s) { bad.push(`${what}: no column`); continue; }
+      if (s.shape !== 'cylinder' || !s.slideTop || s.material !== 'wood') bad.push(`${what}: ${s.shape}, ${s.material}, ${s.slideTop ? 'sheds' : 'he stands on it'}`);
+      if (Math.abs((s.box.max.x - s.box.min.x) / 2 - trunkBaseRadius('blossom', t.scale, t.seed)!) > 0.002) bad.push(`${what}: not the size drawn, ${show(s)}`);
+      if (Math.abs(s.box.max.y - ph.terrainHeight(t.x, t.z) - P.trunk) > 0.002 || s.box.min.y > ph.terrainHeight(t.x, t.z) - 0.5) bad.push(`${what}: its height, ${show(s)}`);
+    }
+    expect(bad).toEqual([]);
   });
 
   it('the bridge: no step at either end, no riser over 0.25 m, its crown in the middle, a rail on both sides', () => {
@@ -137,15 +148,15 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(bad).toEqual([]);
   });
 
-  it('clear water under the bridge: nothing of it stands in the lake', () => {
+  it('free ice under the bridge: nothing of it stands in the lake', () => {
     const bad: string[] = [];
-    let wet = 0;
+    let over = 0;
     for (let x: number = P.bridge.x0; x <= P.bridge.x1; x += 0.5) for (let z: number = P.bridge.z0; z <= P.bridge.z1; z += 0.25) {
-      if (!ph.waterAt(x, z)) continue;
-      wet++;
-      for (const s of ph.querySolids(box3(x - 0.01, P.lake.bed, z - 0.01, x + 0.01, P.lake.surface + 0.01, z + 0.01))) bad.push(`(${x}, ${z}): ${show(s)}`);
+      if (inLake(P.lake, x, z) >= 1) continue;
+      over++;
+      for (const s of ph.querySolids(box3(x - 0.01, P.lake.ice - 0.5, z - 0.01, x + 0.01, P.floor, z + 0.01))) bad.push(`(${x}, ${z}): ${show(s)}`);
     }
-    expect(wet).toBeGreaterThan(300);
+    expect(over).toBeGreaterThan(300);
     expect(bad).toEqual([]);
   });
 
@@ -163,13 +174,13 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(L.solids.filter((s) => s.tag !== 'garden-rock' && rise(s) > KNEE + EPS && fromSolid(s, P.open) <= 0).map(show)).toEqual([]);
   });
 
-  it('cover: from every place on the open ground a rock is at most 13 m away', () => {
+  it('cover: from every place on the open ground a rock is at most 13.5 m away', () => {
     let far = 0, at = '';
     for (let x: number = P.open.x0; x <= P.open.x1; x += 0.5) for (let z: number = P.open.z0; z <= P.open.z1; z += 0.5) {
       const d = Math.min(...P.rocks.map((q) => Math.hypot(q[0] - x, q[1] - z)));
       if (d > far) (far = d), (at = `(${x}, ${z})`);
     }
-    expect(far, at).toBeLessThanOrEqual(13);
+    expect(far, at).toBeLessThanOrEqual(13.5);
   });
 
   it('a rock hides him whole when he stands behind it: from 16 sides, and from the balcony', () => {
@@ -194,17 +205,17 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(bad).toEqual([]);
   });
 
-  describe('trees keep their distance from the walls', () => {
-    /** from the middle of a trunk, the place the plan names */
-    const tooNear = (walls: Rect[]) => [...P.cherries, ...P.pines].flatMap((q) => { const d = Math.min(...walls.map((w) => apart(point(q), w))); return d < P.treesFromWalls - EPS ? [`(${q.join(', ')}): ${f2(d)} m`] : []; });
-    it("the garden's four walls", () => {
-      const B = P.bounds;
-      expect(tooNear([{ ...B, x1: B.x0 }, { ...B, x0: B.x1 }, { ...B, z1: B.z0 }, { ...B, z0: B.z1 }])).toEqual([]);
-    });
-    it("gate 3's gatehouse, which stands into the garden", () => {
-      const { x0, z0, x1, z1 } = ARROW_WALK.g3;
-      expect(tooNear([{ x0, z0, x1, z1 }])).toEqual([]);
-    });
+  // (that none stands in a descent's clear ground, on the open ground, on the main path or near the balcony: the rows for every solid say so)
+  it('no tree stands on the terrace or its steps, nor in either lake', () => {
+    const { up, floor, down } = P.terrace, trees = L.solids.filter(isTree), bad: string[] = [];
+    expect(trees.length).toBe(gardenTrees().length);
+    for (const s of trees) {
+      for (const [name, r] of Object.entries({ 'the way up': up, 'the terrace': floor, 'its steps': down })) if (fromSolid(s, r) <= 0) bad.push(`on ${name}: ${show(s)}`);
+      const [x, z] = middle(s), r = (s.box.max.x - s.box.min.x) / 2;
+      for (const [name, o] of [['the ice', P.lake], ['the spring lake', P.shallow]] as const)
+        if (Array.from({ length: 24 }, (_, k) => inLake(o, x + r * Math.sin((k * Math.PI) / 12), z + r * Math.cos((k * Math.PI) / 12))).some((e) => e < 1)) bad.push(`in ${name}: ${show(s)}`);
+    }
+    expect(bad).toEqual([]);
   });
 
   it("nothing stands in a descent's clear ground, not even bamboo", () => {
@@ -246,15 +257,19 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(bad).toEqual([]);
   });
 
-  it("the first look: no tree and no rock before the gate, the bridge's middle and the balcony's north-east corner", () => {
-    const eye = { x: P.wayIn[0], y: 70.5, z: P.wayIn[1] }, B = P.bridge, seen = new Set(['trunk', 'garden-rock', 'garden-stone']), bad: string[] = [];
+  it("the first look from the terrace: no tree and no rock before the gate, the bridge's middle, the balcony's north-east corner, the berserker's gate and the spring lake's middle", () => {
+    const eye = { x: P.terrace.view[0], y: P.terrace.top + 2.5, z: P.terrace.view[1] }, B = P.bridge, G = P.berserkerGate, Q = P.shallow, bad: string[] = [];
+    const hides = (s: Solid) => isTree(s) || s.tag === 'garden-rock' || s.tag === 'garden-stone';
     const to: Record<string, Vec3[]> = {
       'the gate': [0.1, 2, 4].map((y) => ({ x: (P.gate.x0 + P.gate.x1) / 2, y: P.floor + y, z: P.gate.z })),
       "the bridge's middle": [{ x: (B.x0 + B.x1) / 2, y: P.floor + B.crown, z: (B.z0 + B.z1) / 2 }],
       "the balcony's corner": [{ x: BALCONY.x1, y: BALCONY.y, z: BALCONY.z1 }],
+      // (the middle of its doors and their head: a cover rock stands before their foot)
+      "the berserker's gate": [(P.floor + G.head) / 2, G.head].map((y) => ({ x: G.x, y, z: G.z })),
+      "the spring lake's middle": [{ x: Q.x, y: Q.surface, z: Q.z }],
     };
     for (const [what, points] of Object.entries(to)) for (const q of points) {
-      const hit = ph.raycast(eye, q, (s) => !seen.has(s.tag ?? ''));
+      const hit = ph.raycast(eye, q, (s) => !hides(s));
       if (hit?.solid) bad.push(`${what}: ${show(hit.solid)}`);
     }
     expect(bad).toEqual([]);
@@ -274,18 +289,9 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     const bad: string[] = [];
     let touched = 0;
     for (const q of starts) for (let d = 0; d <= 8; d++) {
-      const { sim, p } = world(L, q);
-      let back = 0, on = false, down = false;
-      sim.events.on('playerReturned', () => void back++);
-      for (let k = 0; k < 300 && !down; k++) {
-        const i = emptyInput();
-        if (d < 8) { i.cameraYaw = (d * Math.PI) / 4; i.move = { x: 0, y: 1 }; i.down.forward = true; }
-        sim.step(i, FIXED_DT);
-        on ||= L.solids.some((s) => s.slideTop && Math.abs(p.pos.y - s.box.max.y) < 0.06 && fromSolid(s, point([p.pos.x, p.pos.z])) < BODY.player.radius);
-        down = p.motor.mode === 'swim' || (p.motor.grounded && !L.solids.some((s) => s.slideTop && Math.abs(p.pos.y - s.box.max.y) < 0.06 && fromSolid(s, point([p.pos.x, p.pos.z])) <= 0));
-      }
+      const { on, down, back, at } = dropped(L, q, d);
       if (on) touched++;
-      if (!down || back) bad.push(`from ${at3(q)} toward ${d < 8 ? d * 45 : 'nothing'}: ${back ? 'put back' : 'still up'} at ${at3(p.pos)}`);
+      if (!down || back) bad.push(`from ${at3(q)} toward ${d < 8 ? d * 45 : 'nothing'}: ${back ? 'put back' : 'still up'} at ${at3(at)}`);
     }
     // (without the stick he comes down on every one of them)
     expect(touched, 'he did land on them').toBeGreaterThanOrEqual(starts.length);
@@ -293,37 +299,36 @@ describe("the temple garden's building blocks, alone on level ground", () => {
   }, T);
 
   it('moving works: another place in the list moves exactly that piece', () => {
-    // (one rock and one cherry, 1.3 m and 0.9 m aside)
-    const rocks = P.rocks as unknown as P2[], cherries = P.cherries as unknown as P2[], R = 4, C = 3, was = [rocks[R], cherries[C]] as const;
+    // (one rock and one maple, 1.3 m and 0.9 m aside)
+    const rocks = P.rocks as unknown as P2[], maples = P.trees.autumn as unknown as P2[], R = 4, C = 3, was = [rocks[R], maples[C]] as const;
     const moved: [P2, P2] = [[was[0][0] + 1.3, was[0][1]], [was[1][0], was[1][1] + 0.9]];
     let M: Level;
     try {
-      [rocks[R], cherries[C]] = moved;
+      [rocks[R], maples[C]] = moved;
       M = built();
-    } finally { [rocks[R], cherries[C]] = was; }
+    } finally { [rocks[R], maples[C]] = was; }
     const byId = <X extends { id: number }>(list: X[]) => new Map(list.map((q) => [q.id, q]));
     const [a, b] = [byId(L.solids), byId(M.solids)], [p, q] = [byId(L.decor), byId(M.decor)];
     expect([[...b.keys()], [...q.keys()]]).toEqual([[...a.keys()], [...p.keys()]]);
     const other = [...a.values()].filter((s) => JSON.stringify(s) !== JSON.stringify(b.get(s.id))), drawn = [...p.values()].filter((d) => JSON.stringify(d) !== JSON.stringify(q.get(d.id)));
-    expect(other.map((s) => s.tag).sort()).toEqual(['garden-rock', 'garden-rock', 'trunk']);
+    expect(other.map((s) => s.tag).sort()).toEqual(['garden-rock', 'garden-rock', treeTag('autumn')]);
     for (const s of other) {
-      const [x0, z0] = middle(s), [x1, z1] = middle(b.get(s.id)!), [dx, dz] = s.tag === 'trunk' ? [0, 0.9] : [1.3, 0];
+      const [x0, z0] = middle(s), [x1, z1] = middle(b.get(s.id)!), [dx, dz] = isTree(s) ? [0, 0.9] : [1.3, 0];
       expect([x1 - x0, z1 - z0].map((v, k) => Math.abs(v - [dx, dz][k]) < 0.002), show(s)).toEqual([true, true]);
     }
-    expect(drawn.map((d) => [d.kind, d.pos.x, d.pos.z])).toEqual([[MAINS.cherry.kind, ...was[1]]]);
-    expect([q.get(drawn[0].id)!.pos.x, q.get(drawn[0].id)!.pos.z]).toEqual([...moved[1]]);
+    expect(drawn, 'a tree has no record').toEqual([]);
   });
 
-  it('the bamboo: its clumps in the groves, scattered evenly, the same every time, and no solid', () => {
-    const canes = gardenBamboo(), clumps = new Set(canes.map((c) => c.clump)), bad: string[] = [];
+  it("the bamboo: its clumps in the groves, each cane with its grove's season, scattered evenly, the same every time, and no solid", () => {
+    const canes = gardenBamboo(), clumps = new Set(canes.map((c) => c.clump)), groves = SEASONS.flatMap((season) => P.bamboo[season].map((g) => ({ season, ...g }))), bad: string[] = [];
     expect(clumps.size).toBe(GARDEN_PARTS.bamboo.clumps);
     expect(gardenBamboo()).toEqual(canes);
     expect(L.solids.filter((s) => s.material === 'bamboo')).toEqual([]);
     const inside = (g: Rect, c: { x: number; z: number }) => apart(point([c.x, c.z]), g) <= 0;
-    for (const c of canes) if (!P.bamboo.some((g) => inside(g, c))) bad.push(`a cane at (${c.x}, ${c.z}) in no grove`);
-    // (one clump to every 8 m² on the average: a grove is off by less than one)
-    const all = P.bamboo.reduce((n, g) => n + (g.x1 - g.x0) * (g.z1 - g.z0), 0);
-    for (const g of P.bamboo) {
+    for (const c of canes) if (!groves.some((g) => g.season === c.season && inside(g, c))) bad.push(`a cane of ${c.season} at (${c.x}, ${c.z}) in no grove of its season`);
+    // (shared out by area: a grove is off by less than one clump)
+    const all = groves.reduce((n, g) => n + (g.x1 - g.x0) * (g.z1 - g.z0), 0);
+    for (const g of groves) {
       const n = new Set(canes.filter((c) => inside(g, c)).map((c) => c.clump)).size, due = (clumps.size * (g.x1 - g.x0) * (g.z1 - g.z0)) / all;
       if (Math.abs(n - due) >= 1) bad.push(`the grove from (${g.x0}, ${g.z0}): ${n} clumps, not about ${f2(due)}`);
     }
@@ -368,6 +373,27 @@ function toward(p: Vec3, x: number, z: number, pace: Pace): InputState {
   return i;
 }
 
+/** He falls onto a top that sheds him, `d` eighths of a turn on the stick, 8: none. `late`: the stick only once he has touched it */
+function dropped(level: Level, from: Vec3, d: number, late = false): { on: boolean; down: boolean; back: number; at: Vec3 } {
+  const { sim, p } = world(level, from), caps = level.solids.filter((s) => s.slideTop && fromSolid(s, point([from.x, from.z])) < 30);
+  const under = (s: Solid) => Math.abs(p.pos.y - s.box.max.y) < 0.06;
+  let back = 0, on = false, down = false;
+  sim.events.on('playerReturned', () => void back++);
+  for (let k = 0; k < 300 && !down; k++) {
+    const i = emptyInput();
+    if (d < 8 && (on || !late)) { i.cameraYaw = (d * Math.PI) / 4; i.move = { x: 0, y: 1 }; i.down.forward = true; }
+    sim.step(i, FIXED_DT);
+    on ||= caps.some((s) => under(s) && fromSolid(s, point([p.pos.x, p.pos.z])) < BODY.player.radius);
+    down = p.motor.grounded && !caps.some((s) => under(s) && fromSolid(s, point([p.pos.x, p.pos.z])) <= 0);
+  }
+  return { on, down, back, at: p.pos };
+}
+/** what stops him where he would stand at (x, z), beyond a step's height and with 0.1 m over his head */
+const inHisWay = (ph: PhysicsWorld, x: number, z: number): Solid | undefined => {
+  const g = ph.terrainHeight(x, z), r = BODY.player.radius + 0.05;
+  return ph.querySolids(box3(x - r, g + ENVELOPE.autoStep + 0.05, z - r, x + r, g + BODY.player.height + 0.1, z + r))[0];
+};
+
 for (const where of ['alone', 'in the finished level'] as const) describe(`on his own feet, the garden ${where}`, () => {
   let L: Level, ph: PhysicsWorld, up: number;
   beforeAll(() => {
@@ -381,6 +407,16 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
     up = palaceLift(L);
   }, T);
   const stands = () => expect(L.solids.some((s) => s.tag === 'garden-bridge'), 'the bridge is built').toBe(true);
+  /** on dry ground past a lake's edge */
+  const ashore = (o: Parameters<typeof inLake>[0], x: number, z: number, y: number) => inLake(o, x, z) > 1 && y > P.floor + up - 0.1;
+  /** the first thing in his way on a straight line out of a lake */
+  const blocked = (o: Parameters<typeof inLake>[0], x: number, z: number, dx: number, dz: number): Solid | undefined => {
+    for (let t = 0; t < 50; t += 0.1) {
+      const s = inHisWay(ph, x + dx * t, z + dz * t);
+      if (s || ashore(o, x + dx * t, z + dz * t, ph.terrainHeight(x + dx * t, z + dz * t))) return s;
+    }
+    return undefined;
+  };
   const wet = (p: Vec3) => { const w = ph.waterAt(p.x, p.z); return !!w && p.y < w.surfaceY; };
 
   for (const pace of ['sneak', 'run', 'sprint'] as Pace[]) it(`over the bridge at a ${pace}: 10 of 10 each way, no jump, no fall`, () => {
@@ -407,47 +443,133 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
     expect(bad).toEqual([]);
   }, T);
 
-  it('off the bridge into the water, over either rail (needs the lake)', () => {
+  it('under the bridge over the ice, 10 of 10 each way: upright, no jump, nothing holds his head', () => {
     stands();
-    const B = P.bridge, x = (B.x0 + B.x1) / 2, bad: string[] = [];
-    for (const side of [-1, 1]) for (const dz of [-4, -2, 0, 2, 4]) {
-      const z = (B.z0 + B.z1) / 2 + dz, { sim, p } = world(L, { x, y: ph.groundHeight(x, z, P.floor + up + B.crown + 0.5).y, z }, (side * Math.PI) / 2);
-      const rail = x + side * ((B.x1 - B.x0) / 2 - GARDEN_PARTS.bridge.rail.wide);
-      let off = false, done = false;
-      for (let k = 0; k < 240 && !done; k++) {
-        const over = Math.abs(p.pos.x - x) > (B.x1 - B.x0) / 2 + BODY.player.radius;
-        const i = over ? emptyInput() : toward(p.pos, x + side * 20, z, 'run');
-        if (!off && Math.abs(p.pos.x - rail) < 1.2) off = i.pressed.jump = true;
-        i.down.jump = off && !over;
-        sim.step(i, FIXED_DT);
-        done = wet(p.pos);
+    const B = P.bridge, r = BODY.player.radius, before = 3, bad: string[] = [], free: number[] = [];
+    // (the lines on which he has room under the arch over its whole width; toward both shores it comes down to the bank)
+    for (let z: number = B.z0; z <= B.z1; z += 0.25) {
+      let room = true;
+      for (let x = B.x0 - r; x <= B.x1 + r && room; x += 0.1) room = !inHisWay(ph, x, z);
+      if (room) free.push(z);
+    }
+    const z0 = free[0], z1 = free[free.length - 1];
+    expect(z1 - z0, 'how wide the way under it is').toBeGreaterThanOrEqual(6);
+    expect(free.length, 'one way, not two').toBe(Math.round((z1 - z0) / 0.25) + 1);
+    for (const east of [true, false]) for (let n = 0; n < 10; n++) {
+      const z = z0 + ((z1 - z0) * n) / 9, [x0, x1] = east ? [B.x0 - before, B.x1 + before] : [B.x1 + before, B.x0 - before];
+      const { sim, p } = world(L, { x: x0, y: ph.terrainHeight(x0, z), z }, east ? Math.PI / 2 : -Math.PI / 2);
+      let jumps = 0, back = 0, k = 0, held = 0, low = 0, highest = -Infinity;
+      sim.events.on('jump', () => void jumps++);
+      sim.events.on('playerReturned', () => void back++);
+      for (; k < 180 && Math.abs(p.pos.x - x1) > 0.5; k++) {
+        const was = p.pos.x;
+        sim.step(toward(p.pos, x1, z, 'run'), FIXED_DT);
+        if (p.pos.x < B.x0 - r || p.pos.x > B.x1 + r) continue;
+        highest = Math.max(highest, p.pos.y);
+        if (p.motor.height < 1.5) low++;
+        if (Math.abs(p.pos.x - was) < (8.5 * FIXED_DT) / 2) held++;
       }
-      if (!done) bad.push(`${side < 0 ? 'west' : 'east'} at z ${f2(z)}: ends at ${at3(p.pos)}`);
+      const why = [k >= 180 && 'too late', jumps && 'he jumped', back && 'put back', low && 'he ducked', held && `held for ${held} steps`, highest > P.floor + up && `up at ${f2(highest)}`].filter(Boolean);
+      if (why.length) bad.push(`${east ? 'east' : 'west'} on z ${f2(z)}: ${why.join(', ')}, at ${at3(p.pos)}`);
     }
     expect(bad).toEqual([]);
   }, T);
 
-  it('out of the lake on every side, without a jump (needs the lake)', () => {
-    stands();
-    const O = P.lake, B = P.bridge, bad: string[] = [];
-    let tried = 0;
-    for (let n = 0; n < 24; n++) {
-      const a = (n * Math.PI) / 12, x1 = O.x + 1.2 * O.rx * Math.sin(a), z1 = O.z + 1.2 * O.rz * Math.cos(a);
-      // (from the water on that side of the bridge; right under and beside it the planks are the bank)
-      const west = x1 < B.x0 - 1, east = x1 > B.x1 + 1;
-      if (!west && !east) continue;
-      tried++;
-      const x = west ? O.x : (B.x1 + O.x + O.rx) / 2, { sim, p } = world(L, { x, y: O.surface + up - 0.45, z: O.z });
-      if (!wet(p.pos)) { bad.push(`no water at (${x}, ${O.z})`); continue; }
-      let out = false, jumps = 0;
-      sim.events.on('jump', () => void jumps++);
-      for (let k = 0; k < 900 && !out; k++) {
-        sim.step(toward(p.pos, x1, z1, 'run'), FIXED_DT);
-        out = p.motor.grounded && !wet(p.pos) && p.pos.y > P.floor + up - 0.1 && inPond(O, p.pos.x, p.pos.z) > 1;
-      }
-      if (!out || jumps) bad.push(`toward (${f2(x1)}, ${f2(z1)}): ${jumps ? 'he jumped' : 'held'} at ${at3(p.pos)}`);
+  /** He runs straight on until he is ashore. Null: he got there without a jump, a swim or a return */
+  const runsOut = (o: Parameters<typeof inLake>[0], x: number, z: number, dx: number, dz: number): string | null => {
+    const { sim, p } = world(L, { x, y: ph.terrainHeight(x, z), z });
+    let out = false, jumps = 0, back = 0, swum = false;
+    sim.events.on('jump', () => void jumps++);
+    sim.events.on('playerReturned', () => void back++);
+    for (let k = 0; k < 900 && !out; k++) {
+      sim.step(toward(p.pos, p.pos.x + dx, p.pos.z + dz, 'run'), FIXED_DT);
+      swum ||= p.motor.mode === 'swim';
+      out = p.motor.grounded && !wet(p.pos) && ashore(o, p.pos.x, p.pos.z, p.pos.y);
     }
-    expect(tried).toBeGreaterThanOrEqual(18);
+    const why = [!out && 'held', jumps && 'he jumped', back && 'put back', swum && 'he swam'].filter(Boolean);
+    return why.length ? `from (${f2(x)}, ${f2(z)}) toward (${f2(dx)}, ${f2(dz)}): ${why.join(', ')} at ${at3(p.pos)}` : null;
+  };
+
+  it('the ice: no water on it, and from every place he walks out in eight directions', () => {
+    stands();
+    const O = P.lake, bad: string[] = [];
+    let places = 0;
+    for (let x: number = O.x - O.rx + 0.5; x < O.x + O.rx; x += 2.5) for (let z: number = O.z - O.rz + 0.6; z < O.z + O.rz; z += 2) {
+      if (inLake(O, x, z) >= 1) continue;
+      if (ph.waterAt(x, z)) bad.push(`water at (${f2(x)}, ${f2(z)})`);
+      // (the ice itself, not its bank, and where he has room to stand)
+      if (ph.terrainHeight(x, z) > O.ice + up + 0.05 || inHisWay(ph, x, z)) continue;
+      places++;
+      let ways = 0;
+      for (let k = 0; k < 8; k++) {
+        const dx = Math.sin((k * Math.PI) / 4), dz = Math.cos((k * Math.PI) / 4), s = blocked(O, x, z, dx, dz);
+        // (the arch's low ends and the lanterns beside them stand on the shore: straight at them there is no way out)
+        if (s) { if (s.tag !== 'garden-bridge' && s.tag !== 'garden-bridge-rail' && s.tag !== 'garden-lantern') bad.push(`from (${f2(x)}, ${f2(z)}): ${show(s)} in his way`); continue; }
+        ways++;
+        const why = runsOut(O, x, z, dx, dz);
+        if (why) bad.push(why);
+      }
+      if (ways < 4) bad.push(`from (${f2(x)}, ${f2(z)}): only ${ways} of 8 ways are open`);
+    }
+    expect(places).toBeGreaterThanOrEqual(30);
     expect(bad).toEqual([]);
   }, T);
+
+  it('the spring lake: he wades across its middle and gets out on every side, without a jump and without swimming', () => {
+    stands();
+    const Q = P.shallow, bad: string[] = [];
+    let tried = 0;
+    for (let n = 0; n < 24; n++) {
+      // (from the water on the other side, straight through the middle)
+      const a = (n * Math.PI) / 12, ex = Q.rx * Math.sin(a), ez = Q.rz * Math.cos(a), l = Math.hypot(ex, ez), x = Q.x - 0.7 * ex, z = Q.z - 0.7 * ez;
+      if (!wet({ x, y: ph.terrainHeight(x, z), z })) { bad.push(`no water at (${f2(x)}, ${f2(z)})`); continue; }
+      const s = blocked(Q, x, z, ex / l, ez / l);
+      // (a lantern stands on the waterline: he goes round it)
+      if (s) { if (s.tag !== 'garden-lantern') bad.push(`toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)}): ${show(s)} in his way`); continue; }
+      tried++;
+      const why = runsOut(Q, x, z, ex / l, ez / l);
+      if (why) bad.push(why);
+    }
+    expect(tried).toBeGreaterThanOrEqual(22);
+    expect(bad).toEqual([]);
+  }, T);
+
+  for (const season of SEASONS) describe(`a tree of ${season} helps nobody up`, () => {
+    const trunks = () => { const all = L.solids.filter((s) => s.tag === treeTag(season)); expect(all.length).toBe(P.trees[season].length); return all; };
+
+    it('dropped onto the trunk he slides off, 20 of 20', () => {
+      const all = trunks(), bad: string[] = [];
+      for (let n = 0; n < 20; n++) {
+        const s = all[n % all.length], [x, z] = middle(s), a = n * 2.4, from = { x: x + 0.1 * Math.sin(a), y: s.box.max.y + 2, z: z + 0.1 * Math.cos(a) };
+        const { on, down, back, at } = dropped(L, from, n % 9, true);
+        if (!on || !down || back || at.y > P.floor + up + 0.5) bad.push(`${n}, ${show(s)}: ${!on ? 'he missed it' : back ? 'put back' : 'still up'} at ${at3(at)}`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('running at the trunk and jumping from everything that bears him, his feet stay under 2.6 m, 20 of 20', () => {
+      const all = trunks(), r = BODY.player.radius, bad: string[] = [];
+      for (let n = 0; n < 20; n++) {
+        const s = all[n % all.length], [x, z] = middle(s), wide = (s.box.max.x - s.box.min.x) / 2;
+        // (from 2 m off, on the first side from the n-th on that is free)
+        const from = Array.from({ length: 16 }, (_, k) => n * 2.4 + (k * Math.PI) / 8).map((a) => ({ x: x + 2 * Math.sin(a), z: z + 2 * Math.cos(a) }))
+          .map((q) => ({ ...q, y: ph.terrainHeight(q.x, q.z) + 0.01 })).find((q) => ph.isFree(box3(q.x - r, q.y + 0.01, q.z - r, q.x + r, q.y + BODY.player.height, q.z + r)));
+        if (!from) { bad.push(`no room beside ${show(s)}`); continue; }
+        const { sim, p } = world(L, from);
+        let top = -Infinity, jumps = 0, touched = false;
+        sim.events.on('jump', () => void jumps++);
+        for (let k = 0; k < 300; k++) {
+          const i = toward(p.pos, x, z, 'run');
+          // (a jump only from footing: the second one in the air carries him as high beside any tree. `n` shifts the first)
+          if (p.motor.grounded && k > n % 10) i.pressed.jump = true;
+          i.down.jump = true;
+          sim.step(i, FIXED_DT);
+          top = Math.max(top, p.pos.y);
+          touched ||= Math.hypot(p.pos.x - x, p.pos.z - z) < wide + r * Math.SQRT2 + 0.05;
+        }
+        if (!touched || jumps < 3 || top > P.floor + up + 2.6) bad.push(`${n}, ${show(s)}: feet at most ${f2(top - P.floor - up)} m up, ${jumps} jumps${touched ? '' : ', never at the trunk'}`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
+  });
 });

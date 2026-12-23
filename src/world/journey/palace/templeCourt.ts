@@ -1,6 +1,6 @@
 // THE TEMPLE's GARDEN: ITS WALLS AND WHAT THEY CLOSE, solids and return zones only, behind `TEMPLE_COURT_ON` (off). Stretched coordinates, seed 1. It takes
 // the garden of still water out (its island, bridges and flights, the moat's steps, the wall walk along its south wall, the slot gorge south of z 912) and
-// closes the ground in its place: he comes out of gate 3 onto the floor (68), and leaves by the gatehouse and up the great stair to the forecourt (78).
+// closes the ground in its place: he comes out of gate 3 onto the floor (68), over a terrace into the garden, and leaves by the gatehouse and up the great stair to the forecourt (78).
 // Along the west side he finds no hold: its outer half metre is ice (`westIce`, a switch of its own in `COURT.ice`).
 // EVERY PLACE AND SIZE OF THE GARDEN IS READ FROM `gardenPlan.ts`; here stand only the measures of the walls themselves.
 // THE GROUND IS WORLD TERRAIN's (`TEMPLE_COURT_GROUND_ON`, palaceGround.ts): both switches belong together.
@@ -13,7 +13,8 @@
 //    85, from z 876 a wall of its own. The drawbridge's doorway in it (z 854 … 858) is walled up, or the garden would have a hole;
 //  - the wall walk's door into the hall (z 833.5 … 835.5) is walled up from its foot: with the walk gone its sill would be a step in the face;
 //  - the west wall ends at z 903, against the last stairwell's south wall: z 903.6 … 906 is that stairwell's inside;
-//  - the east wall's first 9 m are the palace's own (`GARDEN.east`, top 86.2): the garden's goes on from its end, on the same face.
+//  - the east wall's first 9 m are the palace's own (`GARDEN.east`, top 86.2): the garden's goes on from its end, on the same face. The berserker's yard lies
+//    behind it in the rock, and over his gate the archers' walk is let into its face.
 import type { Decor, Level, Solid } from '../../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
@@ -38,7 +39,12 @@ type Span = [number, number];
 /** the plan's ground, its gate and the berserker's (as plain numbers) */
 const GROUND: Rect = GARDEN_PLAN.bounds;
 const GATE: { x0: number; x1: number; z: number } = GARDEN_PLAN.gate;
-const BERSERKER: { z: number; half: number; head: number } = GARDEN_PLAN.berserkerGate;
+const BERSERKER: { z: number; half: number; head: number; yard: { x1: number; z0: number; z1: number }; walk: { top: number; x1: number; z0: number; z1: number }; stair: { x0: number; z0: number; z1: number; landing: number } } = GARDEN_PLAN.berserkerGate;
+const TERRACE: { top: number; up: Rect; floor: Rect; down: Rect; steps: number } = GARDEN_PLAN.terrace;
+/** the garden's own east wall: its outer face and its top */
+const EAST = { out: GROUND.x1 + 1.5, top: 86 };
+/** the stone round the berserker's yard and round the archers' walk: how thick it is, and the heights of the two ceilings */
+const HOUSING = { wall: 1, yard: 74, walk: BERSERKER.walk.top + 3.5 };
 
 /** EVERY MEASURE of the walls. What the plan holds is read from it. */
 export const COURT = {
@@ -79,15 +85,19 @@ export const COURT = {
    *  `on`: ITS OWN SWITCH, read when the garden is built (the Movement Audit flies it with and without). Off, the wall is whole and he can run along it */
   ice: { on: true, x: GROUND.x0, deep: 0.5, z: [GROUND.z0, GROUND.z1] as Span, pieces: 10, tag: 'court-ice' },
   /** on the face of the palace's own wall (`GARDEN.east`), from its end to the inner wall's outer face */
-  east: { x0: GROUND.x1, z0: GARDEN.east.z1, x1: GROUND.x1 + 1.5, z1: GROUND.z1 + 1, top: 86 },
-  /** THE BERSERKER's GATE in it: two shut leaves flush with the wall's face, `door` thick; behind them a recess `deep` m deep, the wall's own thickness and a
-   *  little more, so a housing of stone `wall` thick closes it behind, beside and above. The leaves are the only solids with `tag`: whoever opens it takes them out */
-  berserker: { z0: BERSERKER.z - BERSERKER.half, z1: BERSERKER.z + BERSERKER.half, head: BERSERKER.head, door: 0.3, deep: 1.5, wall: 1, tag: 'berserker-gate' },
+  east: { x0: GROUND.x1, z0: GARDEN.east.z1, x1: EAST.out, z1: GROUND.z1 + 1, top: EAST.top },
+  /** THE BERSERKER's GATE in it: two shut leaves flush with the wall's face, `door` thick; behind them his yard, a closed room as wide as the walk over it, its
+   *  ceiling at `ceiling` (under the walk at the gate's head). The leaves are the only solids with `tag`: whoever opens it takes them out */
+  berserker: { z0: BERSERKER.z - BERSERKER.half, z1: BERSERKER.z + BERSERKER.half, head: BERSERKER.head, door: 0.3, yard: BERSERKER.yard, ceiling: HOUSING.yard, wall: HOUSING.wall, tag: 'berserker-gate' },
+  /** THE ARCHERS' WALK over it: its floor at `top`, its ceiling at `roof`. The way in is open from its south end to the stair's `landing`, the parapet runs on from there */
+  walk: { top: BERSERKER.walk.top, x1: BERSERKER.walk.x1, z0: BERSERKER.walk.z0, z1: BERSERKER.walk.z1, roof: HOUSING.walk, landing: BERSERKER.stair.landing },
+  /** the walk's parapet and the terrace's balustrade: he looks and shoots over it, and its top sheds him */
+  parapet: { high: 0.7, thick: 0.25 },
   /** a descent's two points stand this far behind and before the wall's face: up there the middle of the metre he stands up in */
   descent: 0.5,
 
-  /** closed ground that gives him back to the court. All but the stairwell's end below every floor beside them (78), and all half a metre or more,
-   *  through the wall, from any place he can stand on this side */
+  /** closed ground that gives him back to the court. All but the stairwell's and the two roofs' end below every floor beside them (78), and all lie half a metre
+   *  or more, through the wall, from any place he can stand on this side */
   pockets: [
     // west of the great stair, between the inner wall and the last stairwell / the forecourt's south wall
     box3(GROUND.x0, 55, GROUND.z1 + 1, -21.3, 77, 903),
@@ -97,6 +107,9 @@ export const COURT = {
     box3(30, 55, 906, GROUND.x1, 77, 916),
     // the last stairwell over its filling (78), its walls 89.2, the forecourt's 81.5 and 0.6 m thick
     box3(-32.6, 77.5, 903.6, -22.3, 81.2, 934.4),
+    // on the roofs of the archers' walk and of the berserker's yard: a pit between the rock and the east wall, whose top (86) nobody up there touches it from
+    box3(EAST.out, HOUSING.walk + HOUSING.wall, BERSERKER.walk.z0 - HOUSING.wall, BERSERKER.walk.x1 + HOUSING.wall, EAST.top - 1, BERSERKER.walk.z1 + HOUSING.wall),
+    box3(BERSERKER.walk.x1 + HOUSING.wall, HOUSING.yard + HOUSING.wall, BERSERKER.yard.z0 - HOUSING.wall, BERSERKER.yard.x1 + HOUSING.wall, EAST.top - 1, BERSERKER.yard.z1 + HOUSING.wall),
   ],
 };
 
@@ -201,11 +214,12 @@ export function stepped(S: Site, r: Rect, along: 'x' | 'z', low: number, courses
 }
 
 /** a flight of exactly `n` even steps, one solid mass from `y0` (the kit's own chooses its number itself) */
-export function flight(S: Site, r: Rect, rises: '+x' | '-z', n: number, foot: number, top: number, y0: number, material: Solid['material']): Solid[] {
+export function flight(S: Site, r: Rect, rises: '+x' | '+z' | '-z', n: number, foot: number, top: number, y0: number, material: Solid['material']): Solid[] {
   const run = (rises === '+x' ? r.x1 - r.x0 : r.z1 - r.z0) / n;
   return Array.from({ length: n }, (_, k) => {
     const y = k === n - 1 ? top : r3(foot + ((top - foot) * (k + 1)) / n);
-    return S.b.solid(rises === '+x' ? box3(r3(r.x0 + run * k), y0, r.z0, r.x1, y, r.z1) : box3(r.x0, y0, r.z0, r.x1, y, r3(r.z1 - run * k)), material, 'court-stair');
+    const box = rises === '+x' ? box3(r3(r.x0 + run * k), y0, r.z0, r.x1, y, r.z1) : rises === '+z' ? box3(r.x0, y0, r3(r.z0 + run * k), r.x1, y, r.z1) : box3(r.x0, y0, r.z0, r.x1, y, r3(r.z1 - run * k));
+    return S.b.solid(box, material, 'court-stair');
   });
 }
 
@@ -272,25 +286,75 @@ function innerWall(S: Site): void {
   for (const [x0, x1] of [I.west, I.east]) wall(S, { x0, z0: I.z0, x1, z1: I.z1 }, I.top);
 }
 
-/** THE EAST WALL, in three pieces on one face: either side of the berserker's gate, and over it. */
+/** THE EAST WALL, in three pieces on one face: either side of the archers' walk, and over it. What closes it under the walk is the gate's (`berserkerGate`). */
 function eastWall(S: Site): void {
-  const { top, ...r } = COURT.east, D = COURT.berserker;
-  wall(S, { ...r, z1: D.z0 }, top);
-  wall(S, { ...r, z0: D.z0, z1: D.z1 }, top, D.head);
-  wall(S, { ...r, z0: D.z1 }, top);
+  const { top, ...r } = COURT.east, W = COURT.walk;
+  wall(S, { ...r, z1: W.z0 }, top);
+  wall(S, { ...r, z0: W.z0, z1: W.z1 }, top, W.roof);
+  wall(S, { ...r, z0: W.z1 }, top);
 }
 
-/** THE BERSERKER's GATE (`COURT.berserker`): shut leaves, and behind them a closed room without a way in. */
+/** THE BERSERKER's GATE, HIS YARD AND THE ARCHERS' WALK OVER THEM (`COURT.berserker`, `COURT.walk`): one house of stone behind the wall's face. The yard has no way in
+ *  but the leaves; the walk has none but its open front. The walk's floor carries a tag of its own: from the highest `walk-deck` the palace reads how far the
+ *  valley has lifted it (`palaceLift`). */
 function berserkerGate(S: Site): void {
-  const { b } = S, E = COURT.east, D = COURT.berserker, tag = 'berserker-recess';
-  const face = r3(E.x0 + D.door), end = r3(face + D.deep), back = r3(end + D.wall), z0 = r3(D.z0 - D.wall), z1 = r3(D.z1 + D.wall), top = r3(D.head + D.wall), m = (D.z0 + D.z1) / 2;
-  b.clearAround(E.x0, z0, back, z1);
-  b.block(E.x1, z0, back, D.z0, top, 'stone', tag);
-  b.block(E.x1, D.z1, back, z1, top, 'stone', tag);
-  b.block(end, D.z0, back, D.z1, top, 'stone', tag);
-  b.slab(E.x1, D.head, D.z0, end, top, D.z1, 'stone', tag);
+  const { b } = S, E = COURT.east, D = COURT.berserker, Y = D.yard, W = COURT.walk, p = COURT.parapet, t = D.wall, tag = 'berserker-yard', deck = 'archers-walk';
+  if (W.z0 !== Y.z0 || W.z1 !== Y.z1) throw new Error("the temple's garden: the archers' walk and the berserker's yard under it are not equally wide");
+  const back = r3(W.x1 + t), end = r3(Y.x1 + t), z0 = r3(Y.z0 - t), z1 = r3(Y.z1 + t), m = (D.z0 + D.z1) / 2, face = r3(E.x0 + D.door), inner = r3(E.x0 + p.thick);
+  b.clearAround(E.x0, z0, end, z1);
+  b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > E.x1 && d.pos.x < end && d.pos.z > z0 && d.pos.z < z1);
+  // the wall itself on either side of the opening
+  b.block(E.x0, W.z0, E.x1, D.z0, D.head, 'stone', 'court-wall');
+  b.block(E.x0, D.z1, E.x1, W.z1, D.head, 'stone', 'court-wall');
+  // round the walk: its two ends from the ground up, its back from the yard's ceiling up, its roof
+  b.block(E.x1, z0, back, W.z0, W.roof, 'stone', tag);
+  b.block(E.x1, W.z1, back, z1, W.roof, 'stone', tag);
+  b.slab(W.x1, D.head, W.z0, back, W.roof, W.z1, 'stone', tag);
+  b.slab(E.x1, W.roof, z0, back, r3(W.roof + t), z1, 'stone', tag);
+  // round the rest of the yard, and its roof
+  b.block(back, z0, end, Y.z0, D.ceiling, 'stone', tag);
+  b.block(back, Y.z1, end, z1, D.ceiling, 'stone', tag);
+  b.block(Y.x1, Y.z0, end, Y.z1, D.ceiling, 'stone', tag);
+  b.slab(back, D.ceiling, z0, end, r3(D.ceiling + t), z1, 'stone', tag);
+  // the walk's floor. (The parapet is that floor's edge too, from its underside up: a floor's edge flush under a wall is a ledge he hangs on)
+  b.slab(E.x0, D.head, W.z0, W.x1, W.top, W.landing, 'stone', deck);
+  b.slab(inner, D.head, W.landing, W.x1, W.top, W.z1, 'stone', deck);
+  b.slab(E.x0, D.head, W.landing, inner, r3(W.top + p.high), W.z1, 'stone', 'archers-parapet').slideTop = true;
+  // the shut leaves
   b.block(E.x0, D.z0, face, m, D.head, 'wood', D.tag);
   b.block(E.x0, m, face, D.z1, D.head, 'wood', D.tag);
+}
+
+/** HIS WAY UP TO THE ARCHERS, along the wall's face: a flight and its landing, solid to the ground. From the landing he turns into the walk. */
+function archersStair(S: Site): void {
+  const { b } = S, G = BERSERKER.stair, x1 = COURT.east.x0, { top } = COURT.walk, n = Math.ceil((top - COURT.floor) / LADDER.riser - 1e-9);
+  const y0 = r3(b.low(G.x0, G.z0, x1, G.landing) - 0.6);
+  S.stairs.push({ name: "archers' stair", foot: COURT.floor, top, steps: flight(S, { x0: G.x0, z0: G.z0, x1, z1: G.z1 }, '+z', n, COURT.floor, top, y0, 'stone') });
+  b.solid(box3(G.x0, y0, G.z1, x1, top, G.landing), 'stone', 'court-stair');
+}
+
+/** THE BUTTRESSES: they break the wall's face toward the inner wall. As high as the wall, and shedding him as it does. */
+function buttresses(S: Site): void {
+  const { deep, wide, z: at } = GARDEN_PLAN.buttresses, E = COURT.east;
+  for (const z of at) wall(S, { x0: r3(E.x0 - deep), z0: r3(z - wide / 2), x1: E.x0, z1: r3(z + wide / 2) }, E.top);
+}
+
+// ---------------------------------------------------------------------------------------------- the terrace
+/** THE TERRACE he comes in over: one mass of stone with a flight on either side, a balustrade along every edge that has none. On both sides of the way up the
+ *  ground between it and the south wall stays open: 7 m deep, as wide as the terrace reaches past the gatehouse, and open to the garden. */
+function terrace(S: Site): void {
+  const { b } = S, { top, floor: F, up: U, down: D, steps: n } = TERRACE, p = COURT.parapet, foot = COURT.floor;
+  const base = (r: Rect) => r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6);
+  S.stairs.push({ name: 'terrace, the way up', foot, top, steps: flight(S, U, '+z', n, foot, top, base(U), 'stone') });
+  S.stairs.push({ name: 'terrace, the way down', foot, top, steps: flight(S, D, '-z', n, foot, top, base(D), 'stone') });
+  b.solid(box3(F.x0, base(F), F.z0, F.x1, top, F.z1), 'stone', 'garden-terrace');
+  const south = r3(F.z0 + p.thick), north = r3(F.z1 - p.thick), west = r3(F.x0 + p.thick), east = r3(F.x1 - p.thick);
+  const rails: Rect[] = [
+    { x0: F.x0, z0: F.z0, x1: U.x0, z1: south }, { x0: U.x1, z0: F.z0, x1: F.x1, z1: south },
+    { x0: F.x0, z0: north, x1: D.x0, z1: F.z1 }, { x0: D.x1, z0: north, x1: F.x1, z1: F.z1 },
+    { x0: F.x0, z0: south, x1: west, z1: north }, { x0: east, z0: south, x1: F.x1, z1: north },
+  ];
+  for (const r of rails) b.solid(box3(r.x0, top, r.z0, r.x1, r3(top + p.high), r.z1), 'stone', 'garden-balustrade', { slideTop: true });
 }
 
 /** THE WEST WALL: the hall's own over z 853 … 866, raised whole (its old coping goes, so that no slide-off strip lies across the new face); then the
@@ -428,6 +492,9 @@ const PARTS: [string, (S: Site) => void][] = [
   ['west ice', westIce],
   ['east wall', eastWall],
   ["berserker's gate", berserkerGate],
+  ["archers' stair", archersStair],
+  ['buttresses', buttresses],
+  ['terrace', terrace],
   ['west gap', westGap],
   ["the last stairwell's foot", stairwellFoot],
   ["the last stairwell's filling", stairwellFilling],

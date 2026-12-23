@@ -113,7 +113,8 @@ function wayFloors(ph: PhysicsWorld, way: readonly [number, number][]): Map<stri
 }
 
 export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
-  const main = mainWay(level), court = courtStands(level), on = court ? COURT_WAY : WEST_WAY;
+  // (with the garden built the main way's last point, past gate 3, would lie on the terrace's steps: the garden's own way begins at their head)
+  const court = courtStands(level), main = mainWay(level).filter(([x, z]) => !(court && x === 32 && z === 839)), on = court ? COURT_WAY : WEST_WAY;
   const floors = wayFloors(new PhysicsWorld(level), [[28, 788], ...main, ...on, [0, 934]]);
   const y = (x: number, z: number) => floors.get(`${x},${z}`)!;
   for (const leg of legs) {

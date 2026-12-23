@@ -1,5 +1,5 @@
-// THE TEMPLE GARDEN's BUILDING BLOCKS: the arched bridge, the cover rocks, the stones at the water, the lanterns, the cherries and the pines as solids and
-// drawn records; the bamboo and the paths as places only, for the drawing. Every place comes from `gardenPlan.ts` and is read when the garden is built, never
+// THE TEMPLE GARDEN's BUILDING BLOCKS: the arched bridge, the cover rocks, the stones at the water, the lanterns and the trees of four
+// seasons as solids; the trees again, the bamboo and the paths as places, for the drawing. Every place comes from `gardenPlan.ts` and is read when the garden is built, never
 // while the modules load: a thing moves by its own line there. What a thing looks like hangs on its number in its list, not on its place, so moving one
 // changes nothing else.
 //
@@ -7,9 +7,13 @@
 import type { Decor, Level, Solid } from '../../../core/contract';
 import { box3, Rng } from '../../../core/math';
 import { DECOR_SIZE } from '../../metrics';
-import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../../trunks';
-import { GARDEN_PLAN, type P2 } from './gardenPlan';
-import { MAINS, mid, moveDecor, r3, reshape, type Site } from './templeCourt';
+import { trunkBaseRadius } from '../../trunks';
+import { GARDEN_PLAN, type P2, type Rect } from './gardenPlan';
+import { MAINS, mid, moveDecor, r3, removeSolids, type Site } from './templeCourt';
+
+/** (the order the drawing gets them in, and the groves are counted in) */
+const SEASONS = ['summer', 'autumn', 'spring', 'winter'] as const;
+export type Season = (typeof SEASONS)[number];
 
 /** What the plan leaves to the building. */
 export const GARDEN_PARTS = {
@@ -27,20 +31,25 @@ export const GARDEN_PARTS = {
   rock: { long: 3, deep: 2, high: 2.3, body: 1.3, across: 1.4, arm: [-0.5, 0.3, 0.5, -0.2, 0.1], off: [0.15, -0.2, 0, 0.2] },
   /** (he steps over 0.4 m) */
   stone: { long: 1.1, deep: 0.8, high: 0.35 },
-  /** the first cherry is main's own */
-  cherry: { tag: 'garden-cherry', scales: [1.2, 1, 1.3, 1.1] },
-  pine: { tag: 'garden-pine', scales: [1.1, 1.25, 1] },
-  bamboo: { clumps: 56, canes: [2, 3] as [number, number], /** m between a clump's middle and its canes */ spread: 0.4, /** and between its middle and the grove's edge */ edge: 0.5, seed: 0x6a2d },
+  /** a tree's scale and seed hang on its number in its season's list. `tag`: the season's name follows it */
+  tree: {
+    tag: 'garden-tree-', seedStep: 101,
+    summer: { scales: [1.2, 1, 1.1], seed: 3001 },
+    autumn: { scales: [1.1, 1.25, 1], seed: 5001 },
+    spring: { scales: [1.2, 1, 1.3, 1.1], seed: 11 },
+    winter: { scales: [1.1, 1.25, 1], seed: 7001 },
+  },
+  bamboo: { clumps: 72, canes: [2, 3] as [number, number], /** m between a clump's middle and its canes */ spread: 0.4, /** and between its middle and the grove's edge; in a grove too narrow for either they stand in a row along it */ edge: 0.5, seed: 0x6a2d },
 } as const;
 
-/** The drawn records that stand in a solid of the garden's (a tree in its trunk, a lantern in its column): `buildTempleCourt` takes out what is drawn inside
+/** The drawn records that stand in a solid of the garden's (a lantern in its column): `buildTempleCourt` takes out what is drawn inside
  *  its pieces, and has to leave these. */
 export const GARDEN_DECOR_OF = new WeakMap<Level, Set<number>>();
 
 const of = <T>(list: readonly T[], i: number): T => list[i % list.length];
 
 // ---------------------------------------------------------------------------------------------- the bridge
-/** One slab per plank, so there is open water under it; only the ends, over dry ground, go down into the bank. */
+/** One slab per plank, so he walks through under it over the ice; only the ends, over the shore, go down into the bank. */
 function bridge(S: Site): void {
   const { b } = S, B = GARDEN_PLAN.bridge, K = GARDEN_PARTS.bridge, floor = GARDEN_PLAN.floor, arch = B.crown - K.lip;
   // (a parabola is steepest at its ends: `half` planks on each side of the middle one keep the first rise within the riser)
@@ -101,42 +110,38 @@ function keep(level: Level, drawn: Set<number>, kind: Decor['kind'], x: number, 
   for (const d of level.decor) if (d.kind === kind && Math.hypot(d.pos.x - x, d.pos.z - z) < 0.01) drawn.add(d.id);
 }
 
-/** a tree's column, the size its trunk is drawn (trunks.ts); `was`: a column that stands already and moves here */
-function trunk(S: Site, kind: Decor['kind'], x: number, z: number, scale: number, seed: number, was?: Solid): number {
-  const { b } = S, r = trunkBaseRadius(kind, scale, seed)!, y = r3(b.ph.terrainHeight(x, z));
-  const box = box3(r3(x - r), r3(y - 0.6), r3(z - r), r3(x + r), r3(y + TRUNK_COLUMN_HEIGHT), r3(z + r));
-  if (was) reshape(S, was, box);
-  else b.solid(box, 'wood', 'trunk', { shape: 'cylinder', leg: 4 });
-  return y;
+export interface GardenTree { season: Season; x: number; z: number; scale: number; seed: number }
+
+/** THE TREES for the drawing, season by season in the plan's order. */
+export function gardenTrees(): GardenTree[] {
+  const T = GARDEN_PARTS.tree;
+  return SEASONS.flatMap((season) => {
+    const K: { scales: readonly number[]; seed: number } = T[season];
+    return GARDEN_PLAN.trees[season].map(([x, z], i) => ({ season, x, z, scale: of(K.scales, i), seed: K.seed + T.seedStep * i }));
+  });
 }
 
-/** The first cherry is main's snow cherry with its column, ids kept: the renderer looks for exactly one of that tag. */
-function trees(S: Site, drawn: Set<number>): void {
-  const { b, level } = S, M = MAINS.cherry;
-  GARDEN_PLAN.cherries.forEach(([x, z], i) => {
-    if (i === 0) {
-      const was = level.solids.find((s) => s.tag === 'trunk' && Math.hypot(mid(s.box).x - M.pos.x, mid(s.box).z - M.pos.z) < 0.05);
-      moveDecor(S, 'cherry', { x, y: trunk(S, M.kind, x, z, M.scale, M.seed, was), z });
-    } else {
-      const K = GARDEN_PARTS.cherry, scale = of(K.scales, i), seed = M.seed + 101 * i;
-      b.addDecor({ kind: M.kind, leg: 4, pos: { x, y: trunk(S, M.kind, x, z, scale, seed), z }, yaw: r3((i * 2.4) % 6.28), scale, seed, tag: K.tag });
-    }
-    keep(level, drawn, M.kind, x, z);
-  });
-  // (the pines' solids carry a tag of their own and have no drawn record: the drawing sets a whole cloud-pruned pine, trunk and crown, on each)
-  GARDEN_PLAN.pines.forEach(([x, z], i) => {
-    const K = GARDEN_PARTS.pine, r = trunkBaseRadius('pine', of(K.scales, i), 7001 + 101 * i)!, y = r3(b.ph.terrainHeight(x, z));
-    b.solid(box3(r3(x - r), r3(y - 0.6), r3(z - r), r3(x + r), r3(y + TRUNK_COLUMN_HEIGHT), r3(z + r)), 'wood', K.tag, { shape: 'cylinder' });
-  });
+/** Solid is only the lowest `trunk` m, a round column as thick as the trunk is drawn, and its top sheds him. NO DRAWN RECORD: the drawing sets the whole tree
+ *  on each of these solids, and a record would give it a second one. */
+function trees({ b }: Site): void {
+  for (const { season, x, z, scale, seed } of gardenTrees()) {
+    // (the radius hangs on scale and seed alone; the kind only tells a tree from bamboo)
+    const r = trunkBaseRadius('blossom', scale, seed)!, y = r3(b.ph.terrainHeight(x, z));
+    b.solid(box3(r3(x - r), r3(y - 0.6), r3(z - r), r3(x + r), r3(y + GARDEN_PLAN.trunk), r3(z + r)), 'wood', GARDEN_PARTS.tree.tag + season, { shape: 'cylinder', slideTop: true, cameraTag: 'fades' }); // (the camera looks past it, as past every slim trunk)
+  }
 }
 
 // ---------------------------------------------------------------------------------------------- the build
-/** (what grew or lay there before goes first, all of it: a piece's own clearing could take out one placed before it, main's moved trunk for example) */
-function clearGround({ b }: Site): void {
-  const P = GARDEN_PLAN, R = GARDEN_PARTS.rock.long / 2;
+/** What grew or lay there before goes first, all of it. */
+function clearGround(S: Site): void {
+  const { b } = S, P = GARDEN_PLAN, R = GARDEN_PARTS.rock.long / 2, M = MAINS.cherry;
+  // (main's snow cherry with its column: the garden's trees are all its own)
+  const its = (x: number, z: number) => Math.hypot(x - M.pos.x, z - M.pos.z) < 0.05;
+  removeSolids(S, (s) => s.tag === 'trunk' && its(mid(s.box).x, mid(s.box).z));
+  b.removeDecor((d) => d.kind === M.kind && d.tag === M.tag && its(d.pos.x, d.pos.z));
   b.clearAround(P.bridge.x0, P.bridge.z0, P.bridge.x1, P.bridge.z1, 1.5, 1.5);
   for (const [x, z] of P.rocks) b.clearAround(x - R, z - R, x + R, z + R, 1.5, 1.5);
-  for (const [x, z] of [...P.stones, ...P.lanterns, ...P.cherries, ...P.pines]) b.clearAround(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 1.5, 1.5);
+  for (const [x, z] of [...P.stones, ...P.lanterns, ...gardenTrees().map((t): P2 => [t.x, t.z])]) b.clearAround(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 1.5, 1.5);
 }
 
 export function gardenParts(S: Site): void {
@@ -147,16 +152,16 @@ export function gardenParts(S: Site): void {
   rocks(S);
   stones(S);
   lanterns(S, drawn);
-  trees(S, drawn);
+  trees(S);
 }
 
 // ---------------------------------------------------------------------------------------------- drawn only
-export interface GardenCane { x: number; z: number; /** the canes of one clump share it */ clump: number }
+export interface GardenCane { season: Season; x: number; z: number; /** the canes of one clump share it */ clump: number }
 
 /** THE BAMBOO: every grove gets clumps by its area, one to each even stretch of its longer side, so there is neither a bare patch nor a knot. Each grove
  *  scatters by itself: one that moves takes its canes along and leaves the others alone. */
 export function gardenBamboo(): GardenCane[] {
-  const B = GARDEN_PARTS.bamboo, G = GARDEN_PLAN.bamboo, area = G.map((g) => (g.x1 - g.x0) * (g.z1 - g.z0)), all = area.reduce((a, b) => a + b, 0);
+  const B = GARDEN_PARTS.bamboo, G = SEASONS.flatMap((season) => GARDEN_PLAN.bamboo[season].map((g: Rect) => ({ season, ...g }))), area = G.map((g) => (g.x1 - g.x0) * (g.z1 - g.z0)), all = area.reduce((a, b) => a + b, 0);
   const share = area.map((a) => (B.clumps * a) / all), n = share.map(Math.floor);
   // (what the rounding leaves over goes to the groves that lost most by it)
   const left = B.clumps - n.reduce((a, b) => a + b, 0);
@@ -165,14 +170,15 @@ export function gardenBamboo(): GardenCane[] {
   let clump = 0;
   G.forEach((g, i) => {
     const rng = new Rng(B.seed + i), alongX = g.x1 - g.x0 > g.z1 - g.z0, start = rng.next();
-    const [a0, a1, c0, c1] = (alongX ? [g.x0, g.x1, g.z0, g.z1] : [g.z0, g.z1, g.x0, g.x1]).map((v, k) => (k % 2 ? v - B.edge : v + B.edge));
+    const [l0, l1, w0, w1] = alongX ? [g.x0, g.x1, g.z0, g.z1] : [g.z0, g.z1, g.x0, g.x1], half = (w1 - w0) / 2;
+    const edge = Math.min(B.edge, half), across = Math.min(B.spread, half), [a0, a1, c0, c1] = [l0 + B.edge, l1 - B.edge, w0 + edge, w1 - edge];
     for (let k = 0; k < n[i]; k++, clump++) {
       // (across it by the golden section: two neighbours never stand in one line)
       const a = a0 + ((a1 - a0) * (k + rng.range(0.25, 0.75))) / n[i], c = c0 + (c1 - c0) * ((start + k * 0.618034) % 1);
       const canes = rng.int(...B.canes), turn = rng.range(0, 2 * Math.PI);
       for (let q = 0; q < canes; q++) {
-        const t = turn + (q * 2 * Math.PI) / canes, u = a + B.spread * Math.cos(t), v = c + B.spread * Math.sin(t);
-        out.push({ x: r3(alongX ? u : v), z: r3(alongX ? v : u), clump });
+        const t = turn + (q * 2 * Math.PI) / canes, u = a + B.spread * Math.cos(t), v = c + across * Math.sin(t);
+        out.push({ season: g.season, x: r3(alongX ? u : v), z: r3(alongX ? v : u), clump });
       }
     }
   });

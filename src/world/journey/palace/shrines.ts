@@ -11,6 +11,7 @@ import { STRETCH_OF } from '../../stretch';
 import { ARROW_WALK } from './arrowWalk';
 import { DRILL_YARD } from './drillYard';
 import { FORECOURT } from './forecourt';
+import { GARDEN_PLAN } from './gardenPlan';
 import { fortGraph } from './graph';
 import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
 import { COURT_HEAD_SHRINE, ENTRANCE_SHRINE, courtStands } from './templeCourt';
@@ -63,14 +64,18 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
   },
 ];
 
-/** The shrines of this level. WITH THE TEMPLE's GARDEN BUILT there are three: number 23 stands on the floor beside the way in, and number 24 (the Terrace) is not placed and never given to another. The Forecourt shrine stands in
+/** The shrines of this level. WITH THE TEMPLE's GARDEN BUILT there are three: number 23 stands on the terrace he comes in over, and number 24 (the Terrace) is not placed and never given to another. The Forecourt shrine stands in
  *  his way at the head of the great stair, before the broken torii (`COURT_HEAD_SHRINE`): the way is no wider there than its reach, so nobody walks
  *  past it, and it needs no zone (the lead's ruling: one kind of shrine). */
 export function shrinesOf(level: Level): readonly PalaceShrine[] {
   if (!courtStands(level)) return PALACE_SHRINES;
-  const E = ENTRANCE_SHRINE;
+  const E = ENTRANCE_SHRINE, T = GARDEN_PLAN.terrace;
+  // THE ENTRANCE's ZONES: gate 3's passage with the steps out of it, for everybody comes that way whichever side he hugs, and the whole terrace, for whoever
+  // jumps the first. (By its reach alone the shrine misses who keeps to the terrace's west side)
+  const wayUp = box3(G3.passage[0], GARDEN_PLAN.floor - 0.5, 833.2, G3.passage[1], T.top + 2.4, T.floor.z0);
+  const terraceFloor = over(T.floor.x0, T.floor.z0, T.floor.x1, T.floor.z1, T.top);
   return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
-    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [over(G3.passage[0], 833.2, G3.passage[1], 840, E.y)] }; // (his way out of gate 3: who hugs its west jamb misses the shrine by a hair)
+    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [wayUp, terraceFloor] };
     if (s.key === 'FORECOURT') return { ...s, x: COURT_HEAD_SHRINE.x, z: COURT_HEAD_SHRINE.z, toward: [0, 930], lantern: [-1.3, -0.4], zones: [] };
     return s;
   });

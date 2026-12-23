@@ -1,12 +1,13 @@
-// WHAT IS PLACED IN THE TEMPLE's GARDEN (seed 1, both switches on for this file's one build): its grille waits for the three keepers by name, its six stand
-// at their posts, nobody is posted in what the garden shuts off, three shrines stand in his way, each keeps the palace's rules and heals him once, and the main
-// way runs through it on the floor. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
+// WHAT IS PLACED IN THE TEMPLE's GARDEN (seed 1, both switches on for this file's one build): its grille waits for the three keepers by name, its eight stand
+// at their posts, nobody is posted in what the garden shuts off, three shrines stand in his way, the entrance's on the terrace, each keeps the palace's rules and
+// heals him once, and the main way runs through it on the floor. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { barredGateProblems } from '../../../core/barredGates';
 import { BODY_SIZE, type Level } from '../../../core/contract';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { BossFights, healAtShrine, resumeYaw, ShrineTracker, shrinesOf, validReturnPose } from '../../../game/resume';
-import { farPatches, shutGates } from '../../../game/shrineBarriers';
+import { BossFights, healAtShrine, resumeYaw, SHRINE_RADIUS, shrineInReach, ShrineTracker, shrinesOf, validReturnPose } from '../../../game/resume';
+import { farPatches, shrineZoneProblems, shutGates } from '../../../game/shrineBarriers';
 import { shrineResumeProblems } from '../../ascent/validate';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
@@ -46,14 +47,20 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
     expect(fills(B)).toBe(true);
     // THE CONTROL: half a metre too narrow, on either side, or half a metre short at the top
     expect([{ ...B, max: { ...B.max, x: B.max.x - 0.5 } }, { ...B, min: { ...B.min, x: B.min.x + 0.5 } }, { ...B, max: { ...B.max, y: B.max.y - 0.5 } }].map(fills)).toEqual([false, false, false]);
-    // (its court is the garden's bounds, and runs exactly to the bar: whoever stands at the shut grille is in it, whoever is behind is not)
+    // (its court is the garden's bounds, in the east with the berserker's yard, and runs exactly to the bar: whoever stands at the shut grille is in it, whoever is
+    // behind is not)
     const C = q.court;
-    expect([C.min.x, C.max.x, C.min.z]).toEqual([P.bounds.x0, P.bounds.x1, P.bounds.z0]);
+    expect([C.min.x, C.max.x, C.min.z]).toEqual([P.bounds.x0, P.berserkerGate.yard.x1, P.bounds.z0]);
     expect(C.max.z).toBeCloseTo(B.min.z, 6);
     // (no wall-walk's deck cuts its height)
     expect([C.min.y, C.max.y].map((y) => +(y - UP).toFixed(3))).toEqual([COURT_SPACE.y0, COURT_SPACE.y1]);
-    // (it covers every keeper at his post, the pagoda's balcony too, and the sorceress a metre over it)
-    for (const id of q.only!) { const e = L.spawns.enemies.find((s) => s.id === id)!; expect([e.pos.x > C.min.x, e.pos.x < C.max.x, e.pos.y > C.min.y, e.pos.y < C.max.y, e.pos.z > C.min.z, e.pos.z < C.max.z], `${id}`).toEqual([true, true, true, true, true, true]); }
+    // (it covers every keeper at his post, the pagoda's balcony and the yard too, and the sorceress a metre over it. Its height is the floor's band, by the contract, and
+    // the ice lies under that: a keeper counts at any height)
+    expect(barredGateProblems({ ...L, barredGates: [q] })).toEqual([]);
+    for (const id of q.only!) {
+      const e = L.spawns.enemies.find((s) => s.id === id)!, low = id === 3080 ? P.lake.ice + UP - 0.1 : C.min.y;
+      expect([e.pos.x > C.min.x, e.pos.x < C.max.x, e.pos.y > low, e.pos.y < C.max.y, e.pos.z > C.min.z, e.pos.z < C.max.z], `${id}`).toEqual([true, true, true, true, true, true]);
+    }
     expect(L.spawns.enemies.find((s) => s.id === 3084)!.pos.y + 1).toBeLessThan(C.max.y);
   });
   it('the gates on his way are the sanmon, G-D, gate 3, the grille and his doors; those of what the garden shuts off are gone', () => {
@@ -63,7 +70,7 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
     expect(ids.includes(5), 'gate 5').toBe(hall);
     for (const id of [6, 14, 15]) expect(ids, `gate ${id}`).not.toContain(id);
   });
-  it('its six stand at their posts, and nobody is posted where he cannot come', () => {
+  it('its eight stand at their posts, and nobody is posted where he cannot come', () => {
     const E = L.spawns.enemies;
     for (const p of COURT_POSTS) {
       const e = E.find((s) => s.id === p.id)!;
@@ -89,15 +96,22 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
     }
     expect([ENTRANCE_SHRINE.x, ENTRANCE_SHRINE.z, COURT_HEAD_SHRINE.x, COURT_HEAD_SHRINE.z], "the plan's places").toEqual([...P.shrines.entrance, ...P.shrines.behindTheGate]);
     expect(S(25)!.activateZones ?? []).toEqual([]);
-    // (16 m from every post, the lead's limit. Behind the south wall, 81 high, an archer of the lane's gallery stands nearer: he neither sees him there nor comes over it)
+    // (16 m from every post, the lead's limit, behind the south wall too)
     const near = L.spawns.enemies.filter((e) => [S(23)!, S(25)!].some((c) => Math.hypot(e.pos.x - c.pos.x, e.pos.z - c.pos.z) < 16 && Math.abs(e.pos.y - c.pos.y) < 6));
-    expect(near.filter((e) => e.pos.z > P.bounds.z0).map((e) => e.id), 'on his side of the wall').toEqual([]);
-    expect(near.map((e) => e.id).sort(), 'behind it').toEqual([3013]);
-    for (const e of near) { const c = S(23)!, up = (q: { x: number; y: number; z: number }) => ({ x: q.x, y: q.y + 1.5, z: q.z }); expect(ph.lineOfSight(up(e.pos), up(c.pos)), `${e.id} sees the shrine`).toBe(false); }
+    expect(near.map((e) => e.id)).toEqual([]);
   });
 
   // THE PALACE's RULES FOR A SHRINE's PLACE (`shrines.test.ts` holds its four of today to them), for the two that stand elsewhere with the garden built
-  describe('the entrance shrine keeps the palace’s rules for its place', () => {
+  describe('the entrance shrine keeps the palace’s rules for its place (needs the terrace)', () => {
+    it('it stands on the terrace, and nobody on the ground below takes it by coming near', () => {
+      const c = shrine(23), D = P.terrace.floor, took: string[] = [];
+      expect([c.pos.x > D.x0, c.pos.x < D.x1, c.pos.z > D.z0, c.pos.z < D.z1, Math.abs(c.pos.y - UP - P.terrace.top) < 0.02]).toEqual([true, true, true, true, true]);
+      for (let x = c.pos.x - SHRINE_RADIUS; x <= c.pos.x + SHRINE_RADIUS; x += 0.25) for (let z = c.pos.z - SHRINE_RADIUS; z <= c.pos.z + SHRINE_RADIUS; z += 0.25) {
+        const y = ph.groundHeight(x, z, c.pos.y + 0.5).y;
+        if (y < P.floor + UP + 0.1 && shrineInReach({ x, y, z }, c, ph)) took.push(`(${x.toFixed(2)}, ${z.toFixed(2)})`);
+      }
+      expect(took).toEqual([]);
+    });
     it('he can stand there, on level floor, and 4 m toward the way on are free', () => {
       const c = shrine(23), pose = validReturnPose(ph, c.pos), yaw = resumeYaw(L, c);
       expect(pose).not.toBeNull();
@@ -129,20 +143,28 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
       const far = farPatches({ ...L, checkpoints: [shrine(23), shrine(25)] }, 8);
       expect(far.filter((p) => p.dist <= 5 || p.counts).map((p) => `${p.shrineId}: ${p.dist.toFixed(2)} m, ${p.kind}, ${p.by}`)).toEqual([]);
     }, T);
+    it('every place in its zones has a short way to it', () => expect(shrineZoneProblems({ ...L, checkpoints: [shrine(23)] })).toEqual([]), T);
   });
-  it('however tightly he turns out of gate 3’s passage, the entrance shrine takes him', () => {
-    const G = ARROW_WALK.g3, r = BODY_SIZE.ninja.radius, [x0, x1] = [G.passage[0] + r, G.passage[1] - r], out = G.z1 + r, missed: string[] = [];
-    // (from behind the leaves up the passage, then hard along the gatehouse's face to either side)
-    for (let k = 0; k <= 10; k++) for (const side of [G.x0 - 3, G.x1 + 3]) {
-      const x = x0 + ((x1 - x0) * k) / 10, tracker = new ShrineTracker(shrinesOf(L).filter((c) => c.id === 23), ph);
-      if (!along([[x, G.z0 + 1], [x, out], [side, out]]).some(([px, pz]) => tracker.step({ pos: { x: px, y: P.floor + UP, z: pz }, alive: true, grounded: true }, false))) missed.push(`up x ${x.toFixed(2)}, then to x ${side}`);
+  it('whoever comes up the steps from gate 3 wakes the entrance shrine, whichever side he hugs (needs the terrace)', () => {
+    const G = ARROW_WALK.g3, Q = P.terrace, r = BODY_SIZE.ninja.radius, missed: string[] = [], high = Q.floor.z0 + r;
+    /** does the shrine take him on this way, his feet on the highest floor under them? */
+    const takes = (way: readonly P2[]) => {
+      const tracker = new ShrineTracker(shrinesOf(L).filter((c) => c.id === 23), ph);
+      return along(way).some(([x, z]) => tracker.step({ pos: { x, y: ph.groundHeight(x, z, Q.top + UP + 0.5).y, z }, alive: true, grounded: true }, false));
+    };
+    for (let k = 0; k <= 10; k++) for (const side of [Q.floor.x0 + r, Q.floor.x1 - r]) {
+      const at = (a: number, b: number) => a + r + ((b - a - 2 * r) * k) / 10, x = at(G.passage[0], G.passage[1]), s = at(Q.up.x0, Q.up.x1);
+      // (from behind the leaves up the passage and the steps, then hard along the terrace's south edge to either side)
+      if (!takes([[x, G.z0 + 1], [x, high], [side, high]])) missed.push(`by the passage at x ${x.toFixed(2)}, then to x ${side}`);
+      // (and with his first footing up on the terrace, whatever he jumped on the way)
+      if (!takes([[s, high], [side, high]])) missed.push(`first down on the terrace at x ${s.toFixed(2)}, then to x ${side}`);
     }
     expect(missed).toEqual([]);
     // THE CONTROL: with the leaves shut nobody takes it from the lane before them
     const shut = new PhysicsWorld(L);
     shut.setDynamicSolids(shutGates(L));
     const lane = new ShrineTracker(shrinesOf(L).filter((c) => c.id === 23), shut);
-    expect(along([[x0, G.z0 - 1], [x0, G.z0 - r], [x1, G.z0 - r]]).some(([x, z]) => lane.step({ pos: { x, y: P.floor + UP, z }, alive: true, grounded: true }, false))).toBe(false);
+    expect(along([[G.passage[0] + r, G.z0 - 1], [G.passage[0] + r, G.z0 - r], [G.passage[1] - r, G.z0 - r]]).some(([x, z]) => lane.step({ pos: { x, y: P.floor + UP, z }, alive: true, grounded: true }, false))).toBe(false);
   });
   it('the entrance shrine and the one behind the gate heal him to full, each once in a run', () => {
     const tracker = new ShrineTracker(shrinesOf(L), ph), healed: string[] = [];
@@ -164,7 +186,7 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
     const ids = new Set(g.spaces.map((s) => s.id));
     for (const l of g.links) expect([ids.has(l.a), ids.has(l.b)], `${l.a} – ${l.b}`).toEqual([true, true]);
     const court = g.spaces.find((s) => s.id === 'K5')!;
-    expect([court.box.min.x, court.box.max.x, court.box.min.z, court.box.max.z]).toEqual([P.bounds.x0, P.bounds.x1, P.bounds.z0, P.bounds.z1]);
+    expect([court.box.min.x, court.box.max.x, court.box.min.z, court.box.max.z], 'with the berserker’s yard').toEqual([P.bounds.x0, P.berserkerGate.yard.x1, P.bounds.z0, P.bounds.z1]);
     expect(g.links.filter((l) => (l.a === 'K5' && l.b === 'K8') || (l.a === 'K8' && l.b === 'K5')).length).toBe(1);
   });
   it('the main way is the plan’s path, and lies on the floor he walks on, all through the garden', () => {
