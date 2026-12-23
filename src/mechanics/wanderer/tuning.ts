@@ -85,6 +85,8 @@ export const WANDERER = {
     near: 5,
   },
   turnRate: 10,
+  /** IN A BATTLE nobody stands before the player for good: s after which one who cannot begin does something else (notForGood) */
+  first: { still: 3, clear: 5, calm: 0.5 }, // … or leaps: m from the player he lands at least, s of quiet after it (the lead)
   /** LIGHT FEET (the user: "move around a bit more nimbly rather than staying put"): between attacks, on guard and facing the
    *  player, he circles, changes direction, slips half a step in or out, hops back. Slower than any player's run: he can be
    *  cornered, and none of it lengthens or shortens an opening. */

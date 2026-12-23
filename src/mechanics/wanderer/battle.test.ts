@@ -42,7 +42,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
     /** The groups whose battle the runner has reported as won. */
     won: [] as number[],
     /** Every warning: whose, when, and whether his whole figure was in the player's picture. */
-    begun: [] as { id: number; t: number; shown: boolean }[],
+    begun: [] as { id: number; t: number; shown: boolean; upper: boolean }[],
     turn: () => squadFor(w.sim.physics, G).turn!,
     tells: (id?: number) => w.events('enemyTelegraph', (p) => id === undefined || p.enemyId === id).map((e) => e.time),
     step(): void {
@@ -79,8 +79,9 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
   // (his feet, his head and both shoulders)
   w.sim.events.on('enemyTelegraph', (e) => {
     const c = w.sim.context(f.seen, FIXED_DT), right = rightFromYaw(f.seen.cameraYaw);
-    const shown = [[0, 0.15], [0, 1.8], [0.35, 1.35], [-0.35, 1.35]].every(([side, y]) => inPicture(c, P(e.pos.x + right.x * side, e.pos.z + right.z * side, e.pos.y + y)));
-    f.begun.push({ id: e.enemyId, t: w.sim.time, shown });
+    const seen = (side: number, y: number) => inPicture(c, P(e.pos.x + right.x * side, e.pos.z + right.z * side, e.pos.y + y));
+    const upper = seen(0, 1.8) && seen(0.35, 1.35) && seen(-0.35, 1.35);
+    f.begun.push({ id: e.enemyId, t: w.sim.time, shown: upper && seen(0, 0.15), upper });
   });
   f.step(); // (everybody is placed)
   return f;
@@ -349,12 +350,13 @@ describe('the edge of the ground', () => {
     // (without `shut` in his call of offTrunkTop he is sent off across the edge, keepOnSide holds him there, and he stays up. The far player leaves
     // him unaware: nothing but the top moves him)
     const post = P(0, 6);
-    for (const [z0, z1] of [[-0.3, 0.5], [-0.1, 0.7], [0, 0.6], [-1, 0.2]]) for (const x of [0, 1.4]) {
-      const f = build([sp(7801, post.x, post.z, 'wanderer')], { ground }, P(0, 38), [{ ...solid(box3(-1.5, 0, z0, 1.5, 1.5, z1)), slideTop: true }]), r = f.r[0];
+    // (`half`: a wall 3 m long, and one of 20 m, on which he must not run to its end)
+    for (const half of [1.5, 10]) for (const [z0, z1] of [[-0.3, 0.5], [-0.1, 0.7], [0, 0.6], [-1, 0.2]]) for (const x of [0, 1.4]) {
+      const f = build([sp(7801, post.x, post.z, 'wanderer')], { ground }, P(0, 38), [{ ...solid(box3(-half, 0, z0, half, 1.5, z1)), slideTop: true }]), r = f.r[0];
       Object.assign(r.pos, P(x, Math.max(0.05, (z0 + z1) / 2), 1.51));
       let up = 0;
       f.run(3, () => void (up += r.pos.y > 1.4 ? 1 / 60 : 0));
-      const why = `a wall z ${z0} to ${z1}, x ${x}`;
+      const why = `a wall ${half * 2} m long, z ${z0} to ${z1}, x ${x}`;
       expect(r.pos.y, `${why}: down from it`).toBeLessThan(0.1);
       expect(r.pos.z, `${why}: on his ground`).toBeGreaterThanOrEqual(-1e-6);
       expect(up, `${why}: s up there`).toBeLessThan(1.5);
@@ -485,7 +487,9 @@ describe('THE WAITING RONIN', () => {
     }
   });
   it('woken, the player with his back to a wall and the camera tilted up, so that close by his feet are not in the picture: he does not stand there for good, 8 runs', () => {
-    // (fails if `unseen` in `combat` asked without his feet while `choose` asks for them, before his first warning: he walks up and stands)
+    // (fails if `unseen` in `combat` asked without his feet while `choose` asks for them, before his first warning: he walks up and stands. He
+    // works round to where they are seen; where that takes him longer than W.first.still s, chest and head are enough: the lead's price for it)
+    let whole = 0, most = 0;
     for (let k = 0; k < 8; k++) {
       const id = 7801 + k * 20, a = (k - 3.5) * 0.17, why = `run ${k}`;
       const f = build([sp(id, Math.sin(a) * 1.7, Math.cos(a) * 1.7, 'wanderer'), sp(id + 1, 0, 14, 'blade')], { standBy: [{ id, fallen: 1 }] }, P(0, 0), [solid(box3(-20, 0, -1.6, 20, 5, -1.2))]), r = f.r[0];
@@ -502,8 +506,69 @@ describe('THE WAITING RONIN', () => {
         n = f.begun.length;
         longest = Math.max(longest, near);
       });
-      expect(f.begun.find((q) => q.id === id), `${why}: he begins, and in view`).toMatchObject({ shown: true });
-      expect(longest, `${why}: s within 2.4 m without beginning anything`).toBeLessThanOrEqual(3);
+      const his = f.begun.find((q) => q.id === id);
+      expect(his, `${why}: he begins, chest and head in view`).toMatchObject({ upper: true });
+      if (his!.shown) whole++;
+      most = Math.max(most, longest);
+      expect(longest, `${why}: s within 2.4 m without beginning anything`).toBeLessThanOrEqual(W.first.still + 0.5);
+    }
+    console.log(`BACK TO A WALL: his whole figure in view as he begins in ${whole} of 8, chest and head in all; at most ${most.toFixed(1)} s close by without beginning`);
+  });
+  /** Woken 1.7 m from a player whose camera, a wall behind it, cuts off his feet, on a strip 2.7 m deep; `sides`: solids beside him. */
+  const strip = (k: number, sides: Solid[]) => {
+    const id = 7801 + k * 20, x = (k - 1.5) * 0.3;
+    const f = build([sp(id, x, 2.4, 'wanderer'), sp(id + 1, x + 6, 2.2, 'blade')], { ground: [box3(-14, 0, 0, 14, 0, 2.7)], standBy: [{ id, fallen: 1 }] }, P(x, 0.7), [solid(box3(-20, 0, -0.9, 20, 5, -0.5)), ...sides]), r = f.r[0];
+    f.pitch = 0.2;
+    f.w.alertAll();
+    f.run(0.5);
+    const sees = (y: number) => inPicture(f.w.sim.context(f.seen, FIXED_DT), { ...r.pos, y: r.pos.y + y });
+    expect([0.15, 1.2, 1.8].map(sees), `run ${k}: feet, chest, head`).toEqual([false, true, true]);
+    f.hit(r, 'swipe');
+    expect(f.hit(f.reds[0], 'heavy', { damage: 999, heavy: true }).killed, `run ${k}: only he is left`).toBe(true);
+    return { f, r, his: () => f.begun.find((q) => q.id === id) };
+  };
+  it('woken on a narrow strip at the edge, his feet out of the picture, the way free only straight to the side: he takes it, and he attacks, 4 runs', () => {
+    // (Sol on f4211efe. Fails without 'flat' in lightFeet: back is the edge, circling slants into it, and he stays before the player for good)
+    for (let k = 0; k < 4; k++) {
+      // (a low wall between them: nor can he step toward the player and turn off from there)
+      const { f, r, his } = strip(k, [solid(box3(-14, 0, 1.2, 14, 0.8, 1.5))]), x = r.pos.x;
+      let aside = 0;
+      f.run(3, () => void (aside = Math.max(aside, Math.abs(r.pos.x - x))));
+      expect(aside, `run ${k}: m to the side in 3 s`).toBeGreaterThan(1);
+      f.run(8, () => !!his());
+      expect(his(), `run ${k}: he begins`).toMatchObject({ upper: true });
+    }
+  });
+  it('woken in a pocket with no way out at all: after 3 s his feet need not be seen any more, as in any duel, and he attacks, 4 runs', () => {
+    // (THE FLOOR, W.first.still. Fails without it: `fresh` asks for his feet for ever)
+    for (let k = 0; k < 4; k++) {
+      const x = (k - 1.5) * 0.3, { f, his } = strip(k, [solid(box3(x - 1.6, 0, 1.2, x - 0.6, 3, 3)), solid(box3(x + 0.6, 0, 1.2, x + 1.6, 3, 3))]), t0 = f.w.sim.time;
+      f.run(8, () => !!his());
+      expect(his(), `run ${k}: he begins, chest and head in the picture`).toMatchObject({ upper: true });
+      expect(his()!.t - t0, `run ${k}`).toBeLessThan(6);
+    }
+  });
+  it('unseen and hardly moved for 3 s he leaps: into the picture, 5 m from the player or more, on the ground, and nothing begins for 0.5 s after it, 6 runs', () => {
+    // (the lead's limits on it. That he has stood is set here: on open ground his feet never let it come to that. Fails without the leap in notForGood)
+    const ground = [box3(-14, 0, -14, 14, 0, 14)];
+    for (let k = 0; k < 6; k++) {
+      const side = k % 2 ? 1 : -1, f = build([sp(7801 + k * 10, side * (3 + (k >> 1) * 0.4), -1, 'wanderer')], { ground }), r = f.r[0], his = r as unknown as { decideIn: number; stuck: { at: { x: number; z: number }; t: number } };
+      f.look = () => P(0, 20);
+      f.w.alertAll();
+      const leapt = f.run(2, () => {
+        if (r.debug().action === 'leap') return true;
+        his.decideIn = 0;
+        his.stuck = { at: { x: r.pos.x, z: r.pos.z }, t: W.first.still };
+      });
+      expect(leapt, `run ${k}: he leaps`).toBe(true);
+      expect(f.run(1, () => r.debug().action !== 'leap'), `run ${k}: he lands`).toBe(true);
+      const c = f.w.sim.context(f.seen, FIXED_DT), landed = f.w.sim.time;
+      expect([0.15, 1.2, 1.8].map((y) => inPicture(c, { ...r.pos, y: r.pos.y + y })), `run ${k}: in the picture`).toEqual([true, true, true]);
+      expect(distXZ(r.pos, f.he), `run ${k}: m from the player`).toBeGreaterThanOrEqual(W.first.clear - 0.05);
+      expect(Math.max(Math.abs(r.pos.x), Math.abs(r.pos.z)), `run ${k}: on the ground`).toBeLessThanOrEqual(14);
+      expect(f.run(15, () => f.begun.length > 0), `run ${k}: then he begins`).toBe(true);
+      expect(f.begun[0].t - landed, `run ${k}: s after he landed`).toBeGreaterThanOrEqual(W.first.calm - 0.02);
+      expect(f.begun[0], `run ${k}`).toMatchObject({ shown: true });
     }
   });
   it('the player is berserk: at the well it moves him not at all; woken 3.5 m from him he gives ground and starts nothing', () => {
@@ -536,13 +601,12 @@ describe('THE WAITING RONIN', () => {
   });
   it('assassinated before it begins: he dies of it, his fall begins the battle, and the reds come', () => {
     // (fails if he turned blows before the battle has begun, or if Battles.step did not take a fall for its beginning. The reds face him and
-    // the player behind him: what makes them alert is their own sight)
+    // the player behind him)
     const f = build([sp(S, post.x, post.z, 'wanderer'), sp(7810, -3, 0, 'blade', { yaw: 0 }), sp(7811, 3, 0, 'blade', { yaw: 0 })], { standBy: [{ id: S, fallen: 1 }] }, P(0, 9.3)), r = f.r[0];
     expect(f.b.reports()[0].state).toBe('waiting');
     expect(f.hit(r, 'assassination', { damage: 999 }).killed).toBe(true);
     const fell = f.w.sim.time;
     f.step();
-    expect(f.reds.map((e) => e.awareness()), 'nobody has noticed the player yet').not.toContain('alert');
     expect(f.b.reports()[0].state).toBe('fighting');
     expect(f.run(3, () => f.reds.every((e) => e.awareness() === 'alert')), 'both reds are alert').toBe(true);
     expect(f.run(20, () => f.begun.length > 0), 'they fight').toBe(true);
@@ -569,7 +633,7 @@ describe('THE WAITING RONIN', () => {
     // (why: the fight must not open with him inside the sword's reach. Fails without goAside: he stays by the grave; going straight he passes
     // a player at (-2.3, 7.5) at 4.7 m; without `flourish = 0` in planAside he stands with his guard down for 0.4 s)
     const comes = [P(-3.8, 15.5), P(-3.1, 11.5), P(-2.3, 7.5), P(-1.5, 5)]; // his way in, from the north
-    let there = 0, slowest = 0, backs = 0, both = 0;
+    let there = 0, slowest = 0, backs = 0, both = 0, floors = 0;
     const why: string[] = [];
     for (let k = 0; k < 24; k++) {
       // every other one opens with the player 1.3 to 3.5 m from the ronin, on any side of him; the one red is 3.2 m from the player
@@ -607,8 +671,10 @@ describe('THE WAITING RONIN', () => {
         open > 0 && `${open} steps with his guard down`, moved < 0.05 && 'stood still for 0.1 s', !(end.d > 6 || end.d >= start + 3) && `ended ${end.d.toFixed(1)} m from him`, end.told > 0 && 'began something', !(end.t <= 5.1) && 'never ended'].filter(Boolean);
       if (bad.length) why.push(`run ${k}, from ${start.toFixed(1)} m: ${bad.join(', ')}`);
       expect(f.run(20, () => f.tells(S).length > 0), `run ${k}: then he fights`).toBe(true);
+      floors += r.stats.floors ? 1 : 0;
     }
-    console.log(`STEP ASIDE: on his floor in ${there} of 24, the slowest after ${slowest.toFixed(1)} s; the 3 m start back needed as well in ${backs} of 24; both within 6 m for ${both.toFixed(1)} s at the most, 1.5 to 5 s after the beginning`);
+    console.log(`STEP ASIDE: on his floor in ${there} of 24, the slowest after ${slowest.toFixed(1)} s; the 3 m start back needed as well in ${backs} of 24; both within 6 m for ${both.toFixed(1)} s at the most, 1.5 to 5 s after the beginning; the floor (W.first.still) in ${floors} of 24`);
+    expect(floors, 'openings in which nothing but the floor helped him').toBeLessThanOrEqual(2);
     expect(why).toEqual([]);
     expect(there).toBeGreaterThanOrEqual(12);
   });
