@@ -7,7 +7,7 @@ import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
-import { LOW_WALL } from './copings';
+import { BARBICAN_WALL, LOW_WALL } from './copings';
 import { LADDER, PALACE_BY } from './kit';
 import { arrivalList, barrierTop } from './stage.testkit';
 
@@ -25,6 +25,10 @@ describe('the drill yard (I-1 (i))', () => {
       const lowWallHere = L.solids.filter((s) => (['x', 'z'] as const).every((a) => Math.abs(s.box.min[a] - LOW_WALL[`${a}0`]) < 0.05 && Math.abs(s.box.max[a] - LOW_WALL[`${a}1`]) < 0.05) && s.box.max.y < LOW_WALL.top + 0.05);
       expect(lowWallHere.length, 'the low wall and its coping').toBe(2);
       for (const s of lowWallHere) ours.delete(s.id);
+      // (nor is the barbican's west wall, 70 high, before gate 1: `barbicanWall.test.ts`)
+      const W0 = BARBICAN_WALL, barbican = L.solids.filter((s) => (['x', 'z'] as const).every((a) => Math.abs(s.box.min[a] - W0[`${a}0`]) < 0.05 && Math.abs(s.box.max[a] - W0[`${a}1`]) < 0.05) && s.box.max.y < W0.top + 0.05);
+      expect(barbican.length, 'the barbican wall and its coping').toBe(2);
+      for (const s of barbican) ours.delete(s.id);
       const mine = L.solids.filter((s) => ours.has(s.id));
       expect(mine.length).toBeGreaterThan(40);
       const F = DRILL_YARD.floor;

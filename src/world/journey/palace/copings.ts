@@ -68,6 +68,20 @@ export function copeLowWall(level: Level): void {
   if (w) cope(level, [w]);
 }
 
+// THE BARBICAN's WEST WALL, NORTH PIECE (the Mechanics Lead, 2026-12-23): its top, 70, runs up to the drill yard's south wall (80), and from there
+// the real player's feet came within 3.2 m of that wall's top, the best take-off left before gate 1. So it sheds him too, by the same cut; the landing
+// before gate 11's door beside it (70.5) stays his to stand on. Round it he walks by the side gate (z 768.5 to 771.5). Built last of all, so no id
+// moves; `barbicanWall.test.ts`.
+export const BARBICAN_WALL = { x0: 13.5, x1: 14.5, z0: 771.5, z1: 788.6, top: 70 };
+export function barbicanWall(level: Level): Solid | undefined {
+  const W = BARBICAN_WALL, near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  return level.solids.find((s) => s.tag === 'barbican-wall' && !s.slideTop && near(s.box.min.x, W.x0) && near(s.box.max.x, W.x1) && near(s.box.min.z, W.z0) && near(s.box.max.z, W.z1) && near(s.box.max.y, W.top));
+}
+export function copeBarbicanWall(level: Level): void {
+  const w = barbicanWall(level);
+  if (w) cope(level, [w]);
+}
+
 // GATE 1's TOP (the lead, f45be53b; the palace owner's yes): the sanmon's lintel, wall end to wall end, and its four round posts end in a slide-off
 // piece like the walls' copings: their last 0.3 m, the same outline, so nothing looks different and their faces stay as they were. IT SHEDS TO
 // EITHER SIDE, from its back half into the drill yard: what keeps him off it is its HEIGHT (80; the highest place he can stand on within 40 m
