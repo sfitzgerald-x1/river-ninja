@@ -3,7 +3,7 @@
 // best target within COMBAT.lockRetargetRange, else unlock. Emits `lockOn` on every change.
 import type { Actor, SimContext } from '../../core/contract';
 import { dist3, type Vec3 } from '../../core/math';
-import { hitCrossesEdge } from '../shared/battle';
+import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { angleTo, chestOf, lockStillValid, lockVisible, pickLockTarget } from '../shared/targeting';
 import { COMBAT, PHANTOM } from '../shared/tuning';
 
@@ -63,6 +63,8 @@ export class LockOn {
   /** The candidates a lock may rank: targetable and bodied (filtered BEFORE the ranking — a phased-out phantom at the
    *  screen centre never hides the next valid candidate). */
   private readonly lockables = new ActorFilter(lockableNow);
+  /** Automatic retarget on kill prefers active enemies over one who stands by (the Lead, 8a923a08). */
+  private readonly activeLockables = new ActorFilter((a, ctx, self) => lockableNow(a, ctx, self) && !standsBy(ctx.physics, a));
   private unseen = 0;
   /** A change made outside update() (drop on death / respawn) still owes its `lockOn` event. */
   private pendingEvent = false;
@@ -82,22 +84,28 @@ export class LockOn {
     ctx.events.emit('lockOn', { targetId: t ? t.id : null });
   }
 
-  /** Best replacement when the locked target dies: the screen-centre pick if it is close, else the nearest visible hostile. */
+  /** Best replacement when the locked target dies: the screen-centre pick if it is close, else the nearest visible hostile.
+   *  In a heart battle, automatic retarget prefers active enemies over one who stands by (only moving to a waiter if nobody
+   *  else is within lockRetargetRange; manual Q press and switch remain unchanged — the Lead, 8a923a08). */
   private retarget(ctx: SimContext, self: Actor, dead: Actor): Actor | null {
     const origin = chestOf(self);
-    const pick = seenOrNull(pickLockTarget(this.lockables.of(ctx, self), self, ctx.input, dead));
-    if (pick && dist3(chestOf(pick), origin) <= COMBAT.lockRetargetRange) return pick;
-    let best: Actor | null = null;
-    let bestD: number = COMBAT.lockRetargetRange;
-    for (const a of ctx.actors) {
-      if (a === self || a === dead || a.faction === self.faction || !a.alive() || !lockableNow(a, ctx, self) || !seen(a)) continue; // (the same rule as the pick)
-      const d = dist3(chestOf(a), origin);
-      if (d <= bestD && lockVisible(ctx, self, a)) {
-        bestD = d;
-        best = a;
+    const findFrom = (filter: ActorFilter, skipWaiters: boolean): Actor | null => {
+      const pick = seenOrNull(pickLockTarget(filter.of(ctx, self), self, ctx.input, dead));
+      if (pick && dist3(chestOf(pick), origin) <= COMBAT.lockRetargetRange) return pick;
+      let best: Actor | null = null;
+      let bestD: number = COMBAT.lockRetargetRange;
+      for (const a of ctx.actors) {
+        if (a === self || a === dead || a.faction === self.faction || !a.alive() || !lockableNow(a, ctx, self) || (skipWaiters && standsBy(ctx.physics, a)) || !seen(a)) continue; // (the same rule as the pick)
+        const d = dist3(chestOf(a), origin);
+        if (d <= bestD && lockVisible(ctx, self, a)) {
+          bestD = d;
+          best = a;
+        }
       }
-    }
-    return best;
+      return best;
+    };
+    if (!ctx.level.battles) return findFrom(this.lockables, false);
+    return findFrom(this.activeLockables, true) ?? findFrom(this.lockables, false);
   }
 
   /**

@@ -240,6 +240,28 @@ describe('Q on one who stands by: the player\'s choice', () => {
     expect(w.events('swipe')[0].dir.z).toBeGreaterThan(0.999);
     expect(turns(w)).toEqual([]);
   });
+  it('auto-retarget on kill prefers active enemies (20 of 20), and moves to the waiting ronin only when nobody else is left', () => {
+    // 20 layouts: locked red (50) at 0° closest, waiting ronin (51) near centre & close, other red (52) farther & wider off-centre
+    for (let k = 0; k < 20; k++) {
+      const roninDeg = (k % 2 === 0 ? 1 : -1) * (4 + (k % 5) * 2); // ±4°..±12° near centre
+      const redDeg = (k % 2 === 0 ? -1 : 1) * (20 + (k % 5) * 15); // ±20°..±80° wider off-centre
+      const w = build([{ deg: 0, r: 2.6 }, { deg: roninDeg, r: 3.2 }, { deg: redDeg, r: 5.0 + (k % 4) }], battle());
+      setStandsBy(w.sim.physics, 51, true);
+      press(w, 'lock', 0.05);
+      expect(lockId(w), `layout ${k} initial lock`).toBe(50);
+      deliverHit(w.sim.context(look(w, w.input()), 1 / 60), w.ds[0], makeHit(w.p, w.ds[0], { kind: 'swipe1', damage: 9999, knockback: 0 }));
+      idle(w);
+      expect(lockId(w), `layout ${k}: should retarget active red 52, not waiter 51`).toBe(52);
+    }
+    // only the waiting ronin left in lockRetargetRange: auto-retarget moves to him
+    const alone = build([{ deg: 0, r: 3.0 }, { deg: 8, r: 4.5 }], battle());
+    setStandsBy(alone.sim.physics, 51, true);
+    press(alone, 'lock', 0.05);
+    expect(lockId(alone)).toBe(50);
+    deliverHit(alone.sim.context(look(alone, alone.input()), 1 / 60), alone.ds[0], makeHit(alone.p, alone.ds[0], { kind: 'swipe1', damage: 9999, knockback: 0 }));
+    idle(alone);
+    expect(lockId(alone)).toBe(51);
+  });
 });
 
 describe('the player just outside the ground of an unwon battle, a member inside', () => {
