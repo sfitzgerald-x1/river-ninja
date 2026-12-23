@@ -58,6 +58,10 @@ export const COURT = {
   gatehouse: { x0: -9, z0: 895, x1: 9, z1: 900, top: 79, open: [-5, 5] as Span, head: 76.5 },
   /** its flight to `z1`, then a level landing to `head`, the forecourt's floor */
   great: { x0: -8, z0: 900, x1: 8, z1: 912.3, top: 78, head: 916 },
+  /** THE THRESHOLD: the ground under the landing climbs out of the stair's cut in its last 2 m (z 914 … 916), and on the ground's first edge behind it the
+   *  motor saw that cliff and held him (20 of 20 walks up the stair, at z 915.97). So the floor runs on over that edge as a slab, between and beside the
+   *  torii's piers, 2 cm over the forecourt's ground */
+  threshold: { z0: 916, z1: 917.5, top: 78.02, x: [[-10, -4.2], [-3, 3], [4.2, 10]] as Span[] },
   /** on the landing: they leave 7 m open before the broken torii, so that whoever walks up passes the shrine within its reach (`COURT_HEAD_SHRINE`) */
   headScreens: { z0: 914, z1: 914.6, top: 81.5, x: [[-8, -3.5], [3.5, 8]] as Span[] },
   /** beside the great stair and the gatehouse: walls of 1 m each */
@@ -286,6 +290,7 @@ function greatStair(S: Site): void {
 }
 /** level with the forecourt's ground, which begins at z 916 */
 const stairHead = ({ b }: Site) => { const G = COURT.great; b.block(G.x0, G.z1, G.x1, G.head, G.top, 'stone', 'forecourt-floor'); };
+const threshold = ({ b }: Site) => { const H = COURT.threshold; for (const [x0, x1] of H.x) b.slab(x0, 77.4, H.z0, x1, H.top, H.z1, 'stone', 'forecourt-floor'); };
 const headScreens = ({ b }: Site) => { const G = COURT.great, H = COURT.headScreens; for (const [x0, x1] of H.x) b.slab(x0, G.top, H.z0, x1, H.top, H.z1, 'stone', 'forecourt-screen').slideTop = true; };
 const besideStair = (S: Site) => { for (const r of COURT.beside.walls) wall(S, r, COURT.beside.top); };
 
@@ -431,6 +436,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['gatehouse', gatehouse],
   ['great stair', greatStair],
   ['head of the great stair', stairHead],
+  ['threshold at the torii', threshold],
   ['screens on the landing', headScreens],
   ['walls beside the great stair', besideStair],
   ['inner wall', innerWall],
