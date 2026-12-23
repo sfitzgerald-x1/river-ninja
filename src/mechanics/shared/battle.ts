@@ -1,9 +1,10 @@
 // A HEART BATTLE IS ONE FIGHT ON ONE GROUND (the Mechanics Lead's rulings, 2026-12-22). `Level.battles` names a group whose members
 // share one turn (turn.ts) and, with a `ground`, fight on it alone. NOTHING CROSSES THE EDGE OF AN UNWON BATTLE'S GROUND, in either
 // direction, for its members and for everyone else alike: no sight, no hearing, no pursuit, no hit of the player's. (What was in the
-// air or already warned of still lands.) Won, it is ordinary ground again. 10 s outside in one attempt: enemies/battle.ts.
+// air or already warned of still lands.) THE EDGE TURNS THE PLAYER'S HIT ONLY FOR AN ENEMY WHO HIMSELF KEEPS TO THE EDGE: WHOEVER CAN HURT HIM, HE
+// CAN HURT (the Lead, 2101ab78); the one exception is that attack already warned of before he crossed it. Won, it is ordinary ground again. 10 s outside in one attempt: enemies/battle.ts.
 // Everything here is about the PLAYER and one enemy; in a level without battles the first check returns.
-import type { Actor, Battle, Level, SimContext } from '../../core/contract';
+import type { Actor, Battle, EnemySpawn, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { riverSample, type PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
@@ -73,11 +74,25 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z));
 }
-/** A hit of the player's across it. A THROW belongs to the place he let it go from (`from`: the hit's `thrownFrom`; the Lead, 427046ef, as in the
+const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
+const KEEPS = new WeakMap<Actor, boolean>();
+/** Does this enemy himself keep to the edges? A member of a battle does (one it raises itself, a wisp, carries its group and is one), and an outsider
+ *  whose class has its part (BATTLE_READY). Of one with no spawn in the level nobody knows it: he does not, the doubt is the player's. */
+function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
+  if (battleOf(world.level, groupOf(enemy))?.ground) return true;
+  let keeps = KEEPS.get(enemy); // (asked at every hit: his spawn is looked up once)
+  if (keeps === undefined) {
+    const spawn = world.level.spawns.enemies.find((e) => e.id === enemy.id);
+    KEEPS.set(enemy, (keeps = !!spawn && BATTLE_READY.has(classOf(spawn))));
+  }
+  return keeps;
+}
+/** A hit of the player's across it, on an enemy who keeps to it; any other is an ordinary enemy to him, wherever the two stand. A THROW belongs to the place he let it go from (`from`: the hit's `thrownFrom`; the Lead, 427046ef, as in the
  *  Shogun's hall): thrown on the ground it counts although he has stepped out, thrown from outside it is turned although he has stepped in.
  *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
 export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
-  !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy' && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player);
+  !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy'
+  && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player) && keepsToEdge(ctx.physics, target);
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));
@@ -93,9 +108,11 @@ export function heldGround(world: PhysicsWorld, actor: Actor): readonly Box3[] |
 }
 /** Has his spawn a narrower box of its own? */
 const OWN_BOX = new WeakMap<Actor, boolean>();
-/** The classes that obey a battle in full: the edge (steps, hearing, springing by place) and the turn. A class joins the list with its own
- *  part, not before: the others obey it only for sight and for the player's hits. */
-const BATTLE_READY: ReadonlySet<string> = new Set(['blade']);
+/** THE ONE PLACE THAT SAYS WHO HAS HIS PART: the classes that obey a battle in full, the edge and the turn. A class joins the list with its own part,
+ *  not before, and only when its SEEING, its HEARING and its BEGINNING OF AN ATTACK all ask edgeBetween, its STEPS ask closedGround, and the same
+ *  closedGround goes as `shut` into every offTrunkTop it calls (else one of them stays on a wall's top at the edge, and the battle hangs on him). The level check
+ *  lets only these be members, and only these are spared the player's hits across an edge (keepsToEdge). */
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
 const WISP_ROOM = 3.5;
@@ -139,7 +156,7 @@ export function battleProblems(level: Level): string[] {
     const member = (id: number) => members.some((e) => e.id === id);
     if (seen.has(b.groupId)) out.push(`${name} is listed more than once.`);
     for (const e of members) {
-      const cls = e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
+      const cls = classOf(e);
       if (!BATTLE_READY.has(cls)) out.push(`${name}: ${e.id} (${cls}) is of a class that has no part of its own in battles yet.`);
     }
     seen.add(b.groupId);

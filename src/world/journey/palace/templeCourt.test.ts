@@ -355,7 +355,7 @@ describe("the temple's court (seed 1)", () => {
   });
 
   // THE CEILING OF HIS JUMPS BESIDE A PLAIN WALL: 6.33 m over where he last stood, 7.16 beside a blade he launches (highest found, no proven limit): the
-  // Movement Audit's rows, commit 252299ed on rn/movement-audit-ceiling (ceiling.test.ts WORLD=wall, bounceWall.test.ts ROW=flat FOE=launch); the Lead plans with 7.2
+  // Movement Audit's rows, commit 252299ed on rn/movement-audit-ceiling (ceiling.test.ts WORLD=wall, bounceWall.test.ts ROW=flat FOE=launch); the Lead plans with 7.3
   // and asks 3.5 m of air beside something shut. ONLY FROM A FLOOR HE STANDS ON: what a glide along a shedding roof adds is the audit's to measure
   it('no floor within 10 m of the inner wall is high enough to bring him near its top', () => {
     let high = -Infinity, at = '';
@@ -366,7 +366,7 @@ describe("the temple's court (seed 1)", () => {
       high = g.y;
       at = `(${x}, ${g.y.toFixed(2)}, ${z})`;
     }
-    expect(Math.min(COURT.inner.top, COURT.gatehouse.top) - (high + 7.2), `from ${at}`).toBeGreaterThanOrEqual(3.5);
+    expect(Math.min(COURT.inner.top, COURT.gatehouse.top) - (high + 7.3), `from ${at}`).toBeGreaterThanOrEqual(3.5);
   });
 
   it('no ground in the court over 68.3, and the gatehouse’s passage is level', () => {
@@ -400,22 +400,24 @@ describe("the temple's court (seed 1)", () => {
     /** the real player let go 2 m over the roof, a direction held for 6 s: put back by the game, or still up there? (Not from just over it: whoever is SET DOWN
      *  on a slide-off top is moved off it by the motor's reset, and that try would never see the roof.) */
     const drops = (l: Level, starts: readonly { x: number; y: number; z: number }[]) => {
-      const M: Level = { ...l, spawns: { ...l.spawns, enemies: [] } }, sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M), out = { tries: 0, back: 0, stays: 0, moved: 0, first: '' };
+      const M: Level = { ...l, spawns: { ...l.spawns, enemies: [] } }, sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M), out = { tries: 0, back: 0, stays: 0, moved: 0, touched: 0, first: '' };
       let back = 0, closed = 0;
       sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') back++; else closed++; });
       for (const q of starts) for (let d = 0; d <= 8; d++) {
         const yaw = (d * Math.PI) / 4, was = back, shut = closed;
         p.respawn(q, sim.context(emptyInput(), FIXED_DT));
         if (Math.hypot(p.pos.x - q.x, p.pos.y - q.y, p.pos.z - q.z) > 0.05) out.moved++;
-        let down = false, last = { ...q }, ticks = 0;
+        let down = false, on = false, last = { ...q }, ticks = 0;
         for (let k = 0; k < 360 && !down && back === was && closed === shut; k++) {
           const i = emptyInput();
           if (d < 8) { i.cameraYaw = yaw; i.move = { x: 0, y: 1 }; i.down.forward = i.down.sprint = true; }
           sim.step(i, FIXED_DT);
           if (back === was) (last = { ...p.pos }), (ticks = k);
+          on ||= l.solids.some((s) => s.slideTop && Math.abs(p.pos.y - s.box.max.y) < 0.06 && p.pos.x > s.box.min.x - 0.35 && p.pos.x < s.box.max.x + 0.35 && p.pos.z > s.box.min.z - 0.35 && p.pos.z < s.box.max.z + 0.35);
           down = p.pos.y < q.y - 4;
         }
         out.tries++;
+        if (on) out.touched++;
         const stays = !down && back === was && closed === shut;
         if (back > was) out.back++; else if (stays) out.stays++;
         if ((back > was || stays) && !out.first) out.first = `from (${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)}) toward ${d < 8 ? d * 45 : 'nothing'}: ${stays ? `still at (${p.pos.x.toFixed(2)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(2)})` : `put back from (${last.x.toFixed(2)}, ${last.y.toFixed(2)}, ${last.z.toFixed(2)}) after ${(ticks / 60).toFixed(1)} s`}`;
@@ -428,6 +430,8 @@ describe("the temple's court (seed 1)", () => {
       const got = drops(L, starts);
       expect(got.tries).toBeGreaterThan(150);
       expect(got).toMatchObject({ back: 0, stays: 0, moved: 0, first: '' });
+      expect(got.touched / got.tries, 'he was on the roof').toBeGreaterThan(0.9);
+      console.log('DROPS', expect.getState().currentTestName?.split(' > ').pop(), JSON.stringify(got));
     }, T);
     it("dropped on the pagoda's lowest eave", () => {
       const R = pagodaRoofs(L)[0].box, starts: { x: number; y: number; z: number }[] = [], y = R.max.y + 2;
@@ -435,6 +439,8 @@ describe("the temple's court (seed 1)", () => {
       const got = drops(L, starts);
       expect(got.tries).toBeGreaterThan(150);
       expect(got).toMatchObject({ back: 0, stays: 0, moved: 0, first: '' });
+      expect(got.touched / got.tries, 'he was on the roof').toBeGreaterThan(0.9);
+      console.log('DROPS', expect.getState().currentTestName?.split(' > ').pop(), JSON.stringify(got));
     }, T);
     it('THE CONTROL: on a level roof as wide as the barracks the same drops are put back', () => {
       const B = COURT.barracks, ids = new Set(roofs().filter((s) => s.box.min.x >= B.x0 - EPS && s.box.max.x <= B.x1 + EPS && s.box.min.z >= B.z0 - EPS && s.box.max.z <= B.z1 + EPS).map((s) => s.id));

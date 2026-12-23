@@ -45,6 +45,9 @@ const open = (L: Level): Level => ({ ...L, barredGates: [], checkpoints: [], spa
 const MOST = 69.0, WALLS = 79;
 /** before the wall: from 60 m south of it up to its face, as wide as the yard and a flight's length more in the east, where the ground is open */
 const BEFORE = { x0: -40, x1: 100, z0: 727.8, z1: 787.8 };
+/** and outside its east wall, which is as low up to z 812 (he gets there over the low wall with every gate shut): a flight's length on past that */
+const BESIDE = { x0: 62.5, x1: 100, z0: 787.8, z1: 826 };
+const OUTSIDE = [BEFORE, BESIDE];
 /** LET OFF BY NAME, seed 1: these places are higher than the rule allows. Each has its own box and its own highest value, so nothing new slips in beside
  *  them or on top of them */
 interface Named { x0: number; x1: number; z0: number; z1: number; most: number }
@@ -56,9 +59,14 @@ const ROCKS: Named[] = [
   { x0: 93.3, x1: 94.7, z0: 781.3, z1: 782.7, most: 69.66 },
 ];
 const EARTH: Named[] = [
-  // (World Terrain is lowering this one: the name goes when that is on main)
-  { x0: 60, x1: 70, z0: 774, z1: 787.8, most: 69.75 },
-  { x0: 80, x1: 95, z0: 774, z1: 787.8, most: 69.75 },
+  // (the patch in the water yard and the bank on both sides of the low wall, on outside the east wall: World Terrain is lowering them to 68.9. Until then two
+  //  bounces off a launched enemy leave 2.8 m under the east wall's top, measured, not 3.5. When that is on main these three names go)
+  { x0: 60, x1: 61, z0: 776, z1: 784, most: 69.22 },
+  { x0: 63, x1: 70, z0: 774, z1: 787, most: 69.73 },
+  { x0: 64, x1: 71, z0: 788, z1: 825, most: 69.73 },
+  // (beyond the brook, 20 m from the east wall)
+  { x0: 83, x1: 92, z0: 774, z1: 787, most: 69.73 },
+  { x0: 83, x1: 91, z0: 788, z1: 825, most: 69.7 },
 ];
 /** the names are typed to a decimetre and a centimetre: a rock's box may differ by the rounding */
 const NEAR = 0.05, HIGH = 0.005;
@@ -77,7 +85,7 @@ const breaks = (y: number) => y > MOST + 1e-6 && y < WALLS;
 /** the solids that reach into that ground: all of them, whatever their tag. A top is no footing only if it sheds everybody (`isUnstandableTop`: trunks
  *  and wards too) or a slide-off coping covers the whole of it */
 function before(L: Level): { looked: number; tops: Solid[] } {
-  const B = BEFORE, E = 1e-6, all = L.solids.filter((s) => s.box.max.z > B.z0 && s.box.min.z < B.z1 && s.box.max.x > B.x0 && s.box.min.x < B.x1), caps = L.solids.filter((s) => s.slideTop);
+  const E = 1e-6, all = L.solids.filter((s) => OUTSIDE.some((B) => s.box.max.z > B.z0 && s.box.min.z < B.z1 && s.box.max.x > B.x0 && s.box.min.x < B.x1)), caps = L.solids.filter((s) => s.slideTop);
   const covered = ({ box: b }: Solid) => caps.some(({ box: c }) => Math.abs(c.min.y - b.max.y) < E && c.min.x <= b.min.x + E && c.max.x >= b.max.x - E && c.min.z <= b.min.z + E && c.max.z >= b.max.z - E);
   return { looked: all.length, tops: all.filter((s) => !isUnstandableTop(s) && !covered(s)) };
 }
@@ -108,7 +116,7 @@ for (const seed of SEEDS)
   describe(`the low landing before gate 11, seed ${seed}`, () => {
     const L = built(seed, true), bar = (L.barredGates ?? []).find((g) => g.id === 11)!.bar[0];
 
-    it('the rule, on paper: before the drill yard\'s south wall nothing to stand on is higher than 69.0 (or it is a wall of 79 and more, or let off by name); with both changes off there is', () => {
+    it('the rule, on paper: before the drill yard\'s south wall and outside its east wall nothing to stand on is higher than 69.0 (or it is a wall of 79 and more, or let off by name); with both changes off there is', () => {
       expect(SHIPPED, 'both changes are on as the game ships').toEqual([true, true]);
       // (the names are seed 1's: on another seed the rocks and the earth lie differently, nothing is let off, and what of them is too high is printed, not
       // judged; everything that is built is judged on every seed)
@@ -121,15 +129,17 @@ for (const seed of SEEDS)
       const five = tops.filter((s) => s.box.max.y < WALLS && !letOff(s)).sort((a, b) => b.box.max.y - a.box.max.y).slice(0, 5);
       // (the ground: where he can stand on it; the rock at the west rim, too steep for that, climbs past every height)
       const ph = new PhysicsWorld(L), ground: string[] = [];
+      const places = earth.map(() => 0);
       let stands = 0, steep = 0, full = 0, soft = 0, top = { x: 0, y: -Infinity, z: 0 };
-      for (let x = BEFORE.x0; x <= BEFORE.x1; x++) for (let z = Math.ceil(BEFORE.z0); z < BEFORE.z1; z++) {
+      for (const B of OUTSIDE) for (let x = Math.ceil(B.x0); x <= B.x1; x++) for (let z = Math.ceil(B.z0); z < B.z1; z++) {
         // (his feet rest on the highest ground under his whole footprint: on a slope that is not the ground at its middle)
         const at = { x, y: Math.max(...[[0, 0], [R, R], [R, -R], [-R, R], [-R, -R]].map(([a, b]) => ph.terrainHeight(x + a, z + b))), z };
         if (ph.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) { if (breaks(at.y)) steep++; continue; }
         // (nor under or inside a solid: counted, for these places are told apart from the ones he stands at)
         if (!ph.isFree(box3(x - R, at.y + 0.02, z - R, x + R, at.y + 1.72, z + R))) { full++; continue; }
         stands++;
-        if (breaks(at.y) && earth.some((q) => earthNamed(at, q))) { soft++; continue; }
+        const name = breaks(at.y) ? earth.findIndex((q) => earthNamed(at, q)) : -1;
+        if (name >= 0) { soft++; places[name]++; continue; }
         if (at.y < WALLS && at.y > top.y) top = at;
         if (breaks(at.y)) ground.push(show(at));
       }
@@ -143,6 +153,8 @@ for (const seed of SEEDS)
       expect(rocks.map((q) => off.filter((s) => rockNamed(s, q)).length), 'rocks to each name').toEqual(rocks.map(() => 1));
       expect(stands).toBeGreaterThan(3000);
       if (named) expect(ground.slice(0, 40), `${ground.length} places on the earth`).toEqual([]);
+      // (a name whose earth has been lowered goes)
+      expect(places.map((n) => n > 0), `places to each name of the earth: ${places.join(', ')}`).toEqual(places.map(() => true));
       const landing = tops.filter((s) => s.tag === 'walk-deck' && s.box.max.x === DOOR.x1);
       expect(landing.map((s) => s.box.max.y)).toEqual([68.9]);
       // THE CONTROL: the landing, the last step of its stair and the four walls as they were
@@ -153,6 +165,9 @@ for (const seed of SEEDS)
       // (and the landing as it lay for a while, at 69.5: a slab of that height on it)
       const id = Math.max(...L.solids.map((s) => s.id)) + 1, slab: Solid = { id, box: box3(14.5, DOOR.landing, 785.8, DOOR.x1, 69.5, 788.6), material: 'stone', tag: 'walk-deck' };
       expect(over({ ...L, solids: [...L.solids, slab] }).filter((s) => s.tag === 'walk-deck').map((s) => [s.id, s.box.max.y]), 'the landing at 69.5').toEqual([[id, 69.5]]);
+      // (and a block outside the east wall)
+      const block: Solid = { id, box: box3(64, 67, 800, 66, 70, 802), material: 'stone', tag: 'block' };
+      expect(over({ ...L, solids: [...L.solids, block] }).filter((s) => s.tag === 'block').map((s) => s.id), 'a block outside the east wall').toEqual([id]);
     }, T);
 
     it('the bar reaches the new sill, 68.9 to 73.5, jamb to jamb; before it nothing to stand on is higher than the landing', () => {

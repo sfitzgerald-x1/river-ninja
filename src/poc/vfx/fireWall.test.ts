@@ -5,6 +5,8 @@ import { box3, Rng, type Vec3 } from '../../core/math';
 import { EMPRESS } from '../../mechanics/shared/tuning';
 import { court } from '../../mechanics/empress/testkit';
 import { at, masterSpawn, setup, templeHall } from '../../mechanics/boss/master/testkit';
+import { Fire, SORCERER } from '../../mechanics/sorcerer/spells';
+import { arena, spawn } from '../../mechanics/sorcerer/testkit';
 import { FireTell } from '../../render/vfx/fireTell';
 import { InkVfx } from '../../render/vfx/index';
 import type { Batch } from '../../render/vfx/ink';
@@ -95,6 +97,30 @@ describe('her real ring, and cover that shuts while it warns', () => {
   it('a panel 8 cm wide hides no fire: he is hit in clear sight beside it, and it burns there', () => { const v = closes(0); expect(v.hits).toBeGreaterThan(0); expect(Math.max(...v.beside)).toBeGreaterThan(2); });
   it('Sol on 47dadb39: a post 8 cm wide at 3.4 m, he at 5 m, a broad wall behind him at 6.25 m: he is hit, and it burns beside him', () => { const v = closes(0, 3.4, 6.25); expect(v.hits).toBeGreaterThan(0); expect(Math.max(...v.beside)).toBeGreaterThan(2); });
   it('a broad wall does: he is not hit, and nothing burns round him', () => { const v = closes(1.2); expect(v.beside).toHaveLength(30); expect(v.hits).toBe(0); expect(Math.max(...v.beside)).toBe(0); });
+});
+
+// The sorcerer's ring asks for cover once, as it is announced, and never again: a wall that shuts while it warns shelters nobody, he is hit behind it.
+// So it must burn there (Sol on 39656012). His real spell (`Fire`) and the real effects; the same ring under the Empress's name, whose damage does ask
+// again, is clipped at that wall: it is the owner alone that decides.
+describe('the sorcerer\'s real ring, and a wall that shuts while it warns', () => {
+  const closes = (boss?: 'dragonEmpress') => {
+    const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) });
+    vi.stubGlobal('Path2D', class {}); vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+    const w = arena([spawn(7, { x: 0, y: 0, z: 30 })], { x: 1.8, y: 0, z: 0 }), { sim } = w, vfx = new InkVfx(), camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 400), fire = new Fire(7);
+    camera.position.set(0, 5, -10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); vfx.attach(sim.events, () => sim.time); vfx.init(new T.Scene(), camera); vfx.setLevel(w.level); vfx.setPhysics(sim.physics); vfx.setGroundSampler((() => ({ y: 0, normal: { x: 0, y: 1, z: 0 } })) as unknown as GroundSampler);
+    const { mesh } = (vfx as unknown as { lowFire: { mesh: T.Mesh<T.InstancedBufferGeometry> } }).lowFire, step = () => { Object.assign(w.player.pos, { x: 1.8, y: 0, z: 0 }); Object.assign(w.player.vel, { x: 0, y: 0, z: 0 }); w.step(); fire.update(w.ctx()); vfx.update(FIXED_DT, [w.player.view(), { ...w.sorcerers[0].view(), ...(boss ? { boss } : {}) }], sim.time, []); };
+    for (let i = 0; i < 30; i++) step(); fire.warnRing(w.ctx(), { x: 0, y: 0, z: 0 }, 0.6); for (let i = 0; i < 18; i++) step();
+    sim.physics.setDynamicSolids([{ id: 9950, box: box3(0.7, 0, -4, 0.9, 4, 4), material: 'stone' }]); for (let i = 0; i < 18; i++) step(); const before = w.events('hit', p => p.targetId === w.player.id).length; fire.light(w.ctx());
+    const beside: number[] = [], hitAt: number[] = []; for (let i = 0; i < Math.round(SORCERER.ring.closeTime / FIXED_DT) - 1; i++) {
+      step(); if (w.events('hit', p => p.targetId === w.player.id && p.kind === 'enemyFire').length > hitAt.length) hitAt.push(i);
+      const foot = mesh.geometry.getAttribute('aFoot'); let c = 0; for (let q = 0; q < (mesh.visible ? mesh.geometry.instanceCount : 0); q++) if (foot.getX(q) > 0.9 && Math.hypot(foot.getX(q) - 1.8, foot.getZ(q)) < 0.5) c++; beside.push(c);
+    }
+    return { before, hitAt, beside };
+  };
+  it('he is hit behind it, and it burns beside him on that very step; under the Empress\'s name the drawing stops at the wall', () => {
+    const v = closes(); expect(v.before).toBe(0); expect(v.hitAt).toHaveLength(1); expect(v.beside[v.hitAt[0]]).toBeGreaterThan(2);
+    expect(Math.max(...closes('dragonEmpress').beside)).toBe(0);
+  });
 });
 
 // So that nobody has to find the next case by hand (the captain): posts and walls at random round her ring, shut while it warns, he anywhere. By

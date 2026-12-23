@@ -22,7 +22,6 @@ export interface HallPart extends HallPlan {
   keeps?: true;
 }
 
-const steps = (x0s: readonly number[], x1: number, z: Span): HallPlan[] => x0s.map((x0) => ({ tag: 'walk-stair', x: [x0, x1], z }));
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 const SOUTH: Span = [831.5, 833], WEST_X: Span = [-42, -41];
@@ -46,23 +45,31 @@ export const HALL_FIRST = {
   galleryFrom: -29,
   /** the main way's points between G-D's passage and the lane: in by the door, up the landing's flight, out, down the new flight */
   way: [[-37.5, 828.5], [-37.5, 834.75], [-30, 834.75], [-30, 825.8]] as readonly (readonly [number, number])[],
-  /** the hall's heavy: his old post stood beside the new way in; he looks at that door */
-  heavy: { id: 3020, at: [-31.5, 68, 849.5] as [number, number, number], yaw: -2.807 },
+  /** the hall's heavy: his old post stood beside the new way in. From here the whole floor lies within his 14 m, 13.4 at most, so there is no corner he
+   *  can't reach (no box holds a heavy); he looks at the new door. `to`: where the ground he waits on ends, at the wall across the hall */
+  heavy: { id: 3020, at: [-31, 68, 843] as [number, number, number], yaw: -2.565, to: 852 },
+  /** its red (the lead): side-on to the door, so that whoever sneaks in can still get to him; he keeps to the hall's floor and is not lured out */
+  red: { group: 508, id: 3021, yaw: Math.PI / 2 },
+
+  /** two flights that go, whole: the gallery's west one and the one up to the hall's north gallery. By the place they fill: their steps are counted from the
+   *  ground, which lies differently on every seed. `top`: where each ends */
+  flights: [
+    { tag: 'walk-stair', x: [-30, -26.7], z: [828, 831.5], top: 70.5 },
+    { tag: 'walk-stair', x: [-35.3, -32], z: [859.5, 863], top: 70.5 },
+  ] as (HallPlan & { top: number })[],
 
   removed: [
-    // the gallery's west flight, the hall's north gallery and its flight
-    ...steps([-30, -29.633, -29.267, -28.9, -28.533, -28.167, -27.8, -27.433, -27.067], -26.7, [828, 831.5]),
+    // the hall's north gallery
     { tag: 'walk-deck', x: [-32, -29], z: [858, 866], top: 70.5 },
-    ...steps([-35.3, -34.933, -34.567, -34.2, -33.833, -33.467, -33.1, -32.733, -32.367], -32, [859.5, 863]),
     // the landing's two merlons: from their tops the walls would have to be 82.4 high
     { tag: 'merlon', x: [-32, -30.8], z: [836.1, 836.5], top: 71.7 },
     { tag: 'merlon', x: [-30.2, -29], z: [836.1, 836.5], top: 71.7 },
   ] as HallPlan[],
 
-  /** two walls cut into parts: `whole` with its coping, as built (`top`: the coping's) */
+  /** two walls cut into parts: `whole` with its coping, as built (`top`: the coping's). `rock`: its west end is where the rock begins, on seed 1 here */
   cuts: [
     {
-      whole: { x: [-62, 24] as Span, z: SOUTH, top: 81 },
+      whole: { x: [-62, 24] as Span, z: SOUTH, top: 81 }, rock: true,
       parts: [
         { name: 'court-wall, west part', tag: 'court-wall', x: [-62, -42], z: SOUTH, top: 81, coped: true },
         { name: 'hall, west of the way in', tag: 'court-wall', x: [-42, -39.5], z: SOUTH, top: 82, coped: true },
@@ -76,7 +83,7 @@ export const HALL_FIRST = {
       ] as HallPart[],
     },
     {
-      whole: { x: WEST_X, z: [833, 869] as Span, top: 81 },
+      whole: { x: WEST_X, z: [833, 869] as Span, top: 81 }, rock: false,
       parts: [
         { name: 'hall west wall, south part', tag: 'court-wall', x: WEST_X, z: [833, 853], top: 82, coped: true, keeps: true },
         { name: 'hall west wall, north part', tag: 'court-wall', x: WEST_X, z: [853, 869], top: 81, coped: true },

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Level } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
 import { buildRiverValley } from '../world';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
@@ -119,6 +120,19 @@ describe('a skipped fort loses its whole garrison (design walk)', () => {
     for (const e of garrison) expect(ids.has(e.id)).toBe(false);
     for (const e of rest) expect(ids.has(e.id)).toBe(true);
     expect(ids.has(level.forts[1].bossSpawnId)).toBe(true);
+  });
+
+  it('a heart battle on a skipped boss’s ground keeps its members', () => {
+    const level = buildRiverValley();
+    const f = level.forts[0], mid = { x: (f.bounds.min.x + f.bounds.max.x) / 2, y: f.bounds.min.y, z: (f.bounds.min.z + f.bounds.max.z) / 2 };
+    const three = [9801, 9802, 9803].map((id) => ({ id, kind: 'ninja' as const, pos: { ...mid }, yaw: 0, groupId: 980 }));
+    level.spawns.enemies.push(...three);
+    const left = (battles: Level['battles']) => {
+      const l = { ...level, battles, forts: level.forts.map((q) => ({ ...q })), spawns: { ...level.spawns } };
+      applyDebugStart(l, resolveDebugStart(new URLSearchParams('at=arena2'), l, new PhysicsWorld(l))!);
+      return l.spawns.enemies.filter((e) => e.groupId === 980).length;
+    };
+    expect([left([{ groupId: 980, gap: 0.4 }]), left(undefined)]).toEqual([3, 0]);
   });
 
   it('skip=0 changes no enemy', () => {

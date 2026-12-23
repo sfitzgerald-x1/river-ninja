@@ -23,6 +23,7 @@ const KEYMAP: Record<string, Action> = {
   KeyX: 'ability1', // Berserk (Bandit King's ability)
   KeyR: 'ability2', // Fire (Dragon Empress's ability)
   KeyF: 'ability3', // Phase (Hollow Ronin's ability)
+  KeyV: 'drink', // hold, beside an open well
   Tab: 'pause',
   KeyP: 'pause',
   Escape: 'pause',
@@ -43,6 +44,7 @@ const PADMAP: Partial<Record<number, Action>> = {
   5: 'heavy', // RB: the heavy stroke (B still dodges)
   6: 'sneak',
   7: 'attack',
+  8: 'drink', // View / Back, held
   9: 'pause',
   10: 'sprint',
   11: 'lock',
@@ -81,6 +83,8 @@ export class Input {
   /** Mouse buttons held (attack / throw / lock), merged with keys in refresh(). */
   private mouseHeld = rec(false);
   private touchMove: Vec2 = { x: 0, y: 0 };
+  /** The on-screen stick was pushed since the last step, even if it is back at rest by now (`sample().moved`). */
+  private touchMoved = false;
   private lookAcc: Vec2 = { x: 0, y: 0 };
   /** Keyboard keys currently held, per action (KEYMAP). */
   private keyHeld: Record<Action, boolean> = rec(false);
@@ -228,6 +232,7 @@ export class Input {
     }
     this.touchMove.x = move.x;
     this.touchMove.y = move.y;
+    if (move.x || move.y) this.touchMoved = true;
   }
   /** Add a camera look delta in pixels (touch-drag look), like mouse movement under pointer lock. */
   addLook(dx: number, dy: number): void {
@@ -269,8 +274,9 @@ export class Input {
     this.padLook = { x: dz(pad.axes[2] ?? 0), y: dz(pad.axes[3] ?? 0) };
   }
 
-  /** Call once per fixed simulation step. */
-  sample(dt = FIXED_DT): InputState {
+  /** Call once per fixed simulation step. `moved`: the stick is pushed, or was since the last step, however short: that moves nobody (`move`
+   *  is what it is NOW), but it breaks off what he does standing still. */
+  sample(dt = FIXED_DT): InputState & { moved: boolean } {
     this.pollPad();
     const down = rec(false);
     const pressed = rec(false);
@@ -301,8 +307,11 @@ export class Input {
     for (const m of [this.padMove, this.touchMove]) if (Math.hypot(m.x, m.y) > Math.hypot(move.x, move.y)) move = { ...m };
     const ml = Math.hypot(move.x, move.y);
     if (ml > 1) move = { x: move.x / ml, y: move.y / ml };
+    const moved = this.touchMoved || !!(move.x || move.y);
+    this.touchMoved = false;
     const cam = this.camera;
     return {
+      moved,
       down,
       pressed,
       released,
