@@ -263,8 +263,13 @@ for (const seed of SEEDS)
       const play = (l: Level) => {
         const sim = new Sim(l);
         const { p } = realPlayer(sim);
-        const out = { stood: [] as string[], high: -Infinity, where: '', jumps: 0, kicks: 0 };
-        sim.events.on('jump', (e) => { if (e.kind === 'wall') out.kicks++; else out.jumps++; });
+        const out = { stood: [] as string[], high: -Infinity, where: '', jumps: 0, kicks: 0, offTrunks: 0, roofs: new Set<number>(), byTrunk: 0 };
+        let kicked = false; // (off one of ours, in this flight)
+        sim.events.on('jump', (e) => {
+          if (e.kind !== 'wall') { out.jumps++; return; }
+          out.kicks++;
+          if (l === on.l && trunks.some((t) => dist(p.pos.x, p.pos.z, [t.x, t.z]) < t.r + 0.6)) { out.offTrunks++; kicked = true; }
+        });
         for (const [n, from] of starts.entries()) {
           p.respawn({ ...from }, sim.context(emptyInput(), FIXED_DT));
           let yaw = 0;
@@ -280,16 +285,44 @@ for (const seed of SEEDS)
             const { x, y, z } = p.pos;
             const g = p.body.groundSolid;
             if (g && mine.has(g.id)) out.stood.push(`on trunk ${g.id} at ${say(x, z)}`);
-            if (x > 40 && y > out.high) { out.high = y; out.where = say(x, z); }
+            // (the old houses' eaves are there to be grabbed from the ground, leg2.ts: their roofs are asked about below)
+            const roof = g?.tag === 'village-roof' && g.group !== undefined;
+            if (roof) { if (kicked) out.byTrunk++; out.roofs.add(g.group!); }
+            kicked = false;
+            if (!roof && x > 40 && y > out.high) { out.high = y; out.where = say(x, z); }
           }
         }
         return out;
       };
+      /** on the level WITHOUT the wood: how many tries, from the ground round it, until he stands on this house's roof (null: never) */
+      const climbs = (group: number): number | null => {
+        const roof = off.close.filter((s) => s.tag === 'village-roof' && s.group === group);
+        const b = { x0: Math.min(...roof.map((s) => s.box.min.x)), x1: Math.max(...roof.map((s) => s.box.max.x)), z0: Math.min(...roof.map((s) => s.box.min.z)), z1: Math.max(...roof.map((s) => s.box.max.z)) };
+        const sim = new Sim(off.l);
+        const { p } = realPlayer(sim);
+        let tries = 0;
+        for (const m of [7, 5, 9]) for (const chain of CHAINS) for (const [x, z, tx, tz] of [[b.x1 + m, (b.z0 + b.z1) / 2, b.x1, (b.z0 + b.z1) / 2], [(b.x0 + b.x1) / 2, b.z1 + m, (b.x0 + b.x1) / 2, b.z1], [(b.x0 + b.x1) / 2, b.z0 - m, (b.x0 + b.x1) / 2, b.z0], [b.x0 - m, (b.z0 + b.z1) / 2, b.x0, (b.z0 + b.z1) / 2]]) {
+          const y = off.ph.terrainHeight(x, z);
+          if (!off.ph.isFree(box3(x - radius, y + 0.5, z - radius, x + radius, y + height, z + radius))) continue;
+          tries++;
+          p.respawn({ x, y: y + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
+          for (let k = 0; k < TRY + 60; k++) {
+            chainStep(sim, p, Math.atan2(tx - x, tz - z), k, chain);
+            const g = p.body.grounded ? p.body.groundSolid : null;
+            if (g?.tag === 'village-roof' && g.group === group) return tries;
+          }
+        }
+        return null;
+      };
       const [was, now] = [play(off.l), play(on.l)];
+      const without = [...now.roofs].filter((g) => !was.roofs.has(g)).map((g) => [g, climbs(g)] as const);
+      console.log(`SIDE seed ${seed}, roofs he stood on: ${[...now.roofs].join(', ') || 'none'} with the wood, ${[...was.roofs].join(', ') || 'none'} without it; kicks off our trunks ${now.offTrunks}, onto a roof by one ${now.byTrunk}; without the wood he gets up from the ground: ${without.map(([g, n]) => `house ${g} at try ${n ?? 'never'}`).join(', ') || 'not asked'}`);
       console.log(`SIDE seed ${seed}, the real player from ${starts.length} spots: ${now.jumps} jumps, ${now.kicks} wall kicks; highest he stood where x > 40: ${now.high.toFixed(2)} at ${now.where} (the same tries without the wood: ${was.high.toFixed(2)} at ${was.where})`);
       expect(starts.length).toBe(Math.min(30, trunks.length));
       expect(now.jumps).toBeGreaterThan(starts.length * 3);
       expect(now.stood).toEqual([]);
+      expect(now.byTrunk, 'onto a roof by a kick off one of our trunks').toBe(0);
+      expect(without.filter(([, n]) => n === null).map(([g]) => `house ${g}`), 'a roof he reaches only with the wood').toEqual([]);
       // (the hillside itself carries him to 30 m, wood or no wood: he may get no higher than there, a hand's breadth for another line up the same slope)
       expect(now.high, `at ${now.where}; without the wood ${was.high.toFixed(2)}`).toBeLessThanOrEqual(Math.max(TOP, was.high + 0.1));
     }, T);
