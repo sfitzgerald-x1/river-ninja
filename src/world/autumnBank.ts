@@ -153,5 +153,39 @@ export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearE
     }
   AUTUMN_BANK_LAST.cells = n;
   AUTUMN_BANK_LAST.cleared = clear(b, changed, before, true);
+  // Captain's mend #1: remove any tree/trunk left perched on the steep cut face (> 42 deg) or overhanging the cut edge (> 0.6 m),
+  // and seat surviving trees near edited cells cleanly into the new soil so no trunk ends flat above the ground.
+  const hfNew = new Heightfield(t);
+  const nearEdited = (x: number, z: number) => {
+    const cc = Math.round((x - t.originX) / t.cellSize), rr = Math.round((z - t.originZ) / t.cellSize);
+    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+      const r2 = rr + dr, c2 = cc + dc;
+      if (r2 >= 0 && r2 < t.rows && c2 >= 0 && c2 < t.cols && changed[r2 * t.cols + c2]) return true;
+    }
+    return false;
+  };
+  const TREE_KINDS = new Set<string>(['pine', 'maple', 'blossom', 'sakura', 'willow', 'cedar', 'oak', 'birch', 'deadTree', 'twisted']);
+  const dropAt: [number, number][] = [];
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if (!TREE_KINDS.has(d.kind) || !nearEdited(d.pos.x, d.pos.z)) continue;
+    const { x, z } = d.pos;
+    const yNew = hfNew.height(x, z);
+    const slope = Math.atan(Math.hypot(hfNew.height(x + 1, z) - hfNew.height(x - 1, z), hfNew.height(x, z + 1) - hfNew.height(x, z - 1)) / 2) * (180 / Math.PI);
+    const minRim = Math.min(hfNew.height(x + 0.8, z), hfNew.height(x - 0.8, z), hfNew.height(x, z + 0.8), hfNew.height(x, z - 0.8));
+    if (slope > 42 || yNew - minRim > 0.6) {
+      dropAt.push([x, z]);
+      b.decor.splice(i, 1);
+      continue;
+    }
+    if (Math.abs(d.pos.y - (yNew - 0.12)) > 0.02) d.pos.y = yNew - 0.12;
+  }
+  if (dropAt.length)
+    for (let i = b.solids.length - 1; i >= 0; i--) {
+      const s = b.solids[i];
+      if (s.tag !== 'trunk') continue;
+      const mx = (s.box.min.x + s.box.max.x) / 2, mz = (s.box.min.z + s.box.max.z) / 2;
+      if (dropAt.some(([tx, tz]) => Math.hypot(mx - tx, mz - tz) < 1.2)) b.solids.splice(i, 1);
+    }
   return n;
 }
