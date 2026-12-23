@@ -4,7 +4,7 @@
 import type { Actor, Level, ProjectileLike, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { dist3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
+import { clamp, dist3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { nextTellId } from '../boss/groundTells';
 import { flightPath, solveShot } from '../archer';
@@ -56,7 +56,7 @@ export const SORCERER = {
   // arc). Five bolts, and three aimed by how he moves at the throw, were measured: neither met every runner
   fan: { bolts: 3, react: 0.33, late: 1.35, after: 0.4, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
-  patch: { touch: 0.85, radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6, astray: 0.4 }, // touch: m: how near the place where a bolt comes down who stands there is hit by it (its 0.25 and his 0.35, across the corner): marked so far where nothing burns afterwards. astray: m: a bolt that comes down farther than this from where it was to land lights nothing
+  patch: { wide: 0.6, touch: 0.85, radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6, astray: 0.4 }, // wide: m to each side that a streak is marked, and the mark of a place where nothing burns: so far a bolt touches who stands there, however he is turned (its 0.25 and his 0.35), so no flame spares him. touch: m: the farthest it can touch him, across the corner; beyond it a bolt harms nobody (Fire.told). astray: m: a bolt that comes down farther than this from where it was to land lights nothing
   // --- fairness ---
   shotSpacing: 0.8, // s between his fire's arrival and a squad-mate's shot (the squad's shot book)
   turnTail: 2.0, // s after a cast that he still holds his archer's turn
@@ -282,6 +282,8 @@ export class Fire {
   private readonly bolts = new Map<number, Bolt>();
   /** what his bolts have announced and not yet settled, by the bolt's id */
   private readonly spots = new Map<number, Spot>();
+  /** for as long as a bolt flies: the mark that told of it, its disc's middle and where its streak begins (kept past the step that settles the tell) */
+  private readonly marks = new Map<number, { a: Vec3; b: Vec3 }>();
   private readonly patches = new Set<number>();
 
   constructor(private readonly ownerId: number) {}
@@ -410,6 +412,7 @@ export class Fire {
         gravity: F.gravity,
         flatTime: 0,
         life: F.life,
+        harms: (target: Actor) => this.told(b.id, target.pos),
       }) as Bolt;
       this.bolts.set(b.id, b);
       this.announce(ctx, b.id, from, vel, hangs);
@@ -431,13 +434,15 @@ export class Fire {
     const centre = fire ?? floor ?? (l.surface !== null ? l.at : past ? l.low!.to : { ...l.at, y: ctx.physics.groundHeight(l.at.x, l.at.z, l.at.y).y });
     const after = past ? l.low!.after : l.after;
     const tellId = nextTellId(ctx, this.ownerId);
+    const streak = l.low !== null && distXZ(l.low.from, centre) > P.touch / 2;
     this.spots.set(bolt, { tellId, centre, burns: fire !== null, surface: l.surface, past, lands: l.at, due: ctx.time + after, met: false });
+    this.marks.set(bolt, { a: centre, b: streak ? l.low!.from : centre });
     ctx.events.emit('groundTell', {
       ownerId: this.ownerId,
       kind: 'fireDisc',
       a: { ...centre },
-      radius: fire ? P.radius : P.touch,
-      ...(l.low && distXZ(l.low.from, centre) > P.touch / 2 ? { b: l.low.from, halfWidth: P.touch } : {}),
+      radius: fire ? P.radius : P.wide,
+      ...(streak ? { b: l.low!.from, halfWidth: P.wide } : {}),
       duration: after,
       dangerStart: after,
       ...(fire ? { hurtHeight: P.hurtHeight } : { burns: false as const }),
@@ -445,6 +450,15 @@ export class Fire {
       tellId,
       litEvent: true,
     });
+  }
+  /** THE USER'S RULE, "no flame means it is safe", held by construction (the lead): bolt `bolt` hurts only who is, seen from above, on its own mark
+   *  or its streak, as near as it can touch a body that stands there. In a jump, over an edge or on a wall outside them it flares on him, no more. */
+  private told(bolt: number, p: Vec3): boolean {
+    const m = this.marks.get(bolt);
+    if (!m) return false;
+    const [dx, dz] = [m.a.x - m.b.x, m.a.z - m.b.z];
+    const k = clamp(((p.x - m.b.x) * dx + (p.z - m.b.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    return Math.hypot(p.x - m.b.x - k * dx, p.z - m.b.z - k * dz) <= SORCERER.patch.touch;
   }
   /** The bolt is down at its announced place: lit, its patch if the ground takes one, ended, in one step.
    *  Called off if the ground refuses the fire by now, or he hangs too near. */
@@ -471,6 +485,7 @@ export class Fire {
     for (const [id, b] of [...this.bolts]) {
       if (b.alive()) continue;
       this.bolts.delete(id);
+      this.marks.delete(id);
       this.callOff(ctx, id);
     }
     for (const [id, s] of [...this.spots]) if ((s.met || s.surface !== null || s.past) && ctx.time >= s.due - SAME) this.lightSpot(ctx, id);
@@ -480,6 +495,7 @@ export class Fire {
       const w = ctx.physics.waterAt(pos.x, pos.z);
       if (!w || w.depth <= FIRE.waterDepth || pos.y > w.surfaceY || pos.y < w.surfaceY - w.depth) continue;
       this.bolts.delete(id);
+      this.marks.delete(id);
       b.cut?.();
       this.callOff(ctx, id); // (not where it was to come down: its own place is lit by now)
     }
@@ -489,6 +505,7 @@ export class Fire {
     const b = this.bolts.get(id);
     if (!b) return;
     this.bolts.delete(id);
+    this.marks.delete(id);
     b.cut?.(); // (a flame does not stay stuck in the ground like an arrow)
     const s = this.spots.get(id);
     if (!s) return;
@@ -604,6 +621,7 @@ export class Fire {
   cutBolts(ctx: SimContext): void {
     for (const b of this.bolts.values()) if (b.alive()) b.cut?.();
     this.bolts.clear();
+    this.marks.clear();
     for (const id of [...this.spots.keys()]) this.callOff(ctx, id);
   }
   /** Everything of his out at once (he is removed, or the player fell). */

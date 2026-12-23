@@ -6,10 +6,11 @@ import * as T from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GameEvents } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import type { Action } from '../../core/contract';
+import type { Action, Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { SORCERER } from '../../mechanics/sorcerer/spells';
-import { arena, at, spawn } from '../../mechanics/sorcerer/testkit';
+import { box3, type Vec3 } from '../../core/math';
+import { arena, at, flat, solid, spawn } from '../../mechanics/sorcerer/testkit';
 import { fireField } from '../../mechanics/shared/fire';
 import { InkVfx } from '../../render/vfx';
 import { Stamp } from '../../render/vfx/ink';
@@ -40,6 +41,24 @@ function effects() {
         if (tile.getY(i) !== Stamp.Bead || !his.some((f) => Math.abs(c.getX(i) - f.r) + Math.abs(c.getY(i) - f.g) + Math.abs(c.getZ(i) - f.b) < 1e-4)) continue;
         stamps.getMatrixAt(i, m);
         if (m.elements[13] < 1 && Math.hypot(m.elements[12] - x, m.elements[14] - z) < r) n++;
+      }
+      return n;
+    },
+    /** the small flames of a mark, its disc and its streak from b to a, that are in the picture this frame */
+    seen(a: Vec3, r: number, b?: Vec3, half = 0): number {
+      const stamps = scene.getObjectByName('Ink stamps') as T.InstancedMesh;
+      const tile = stamps.geometry.getAttribute('params');
+      const c = stamps.instanceColor!;
+      const [dx, dz] = b ? [a.x - b.x, a.z - b.z] : [0, 0];
+      let n = 0;
+      for (let i = 0; i < stamps.count; i++) {
+        if (tile.getY(i) !== Stamp.Bead || !his.some((f) => Math.abs(c.getX(i) - f.r) + Math.abs(c.getY(i) - f.g) + Math.abs(c.getZ(i) - f.b) < 1e-4)) continue;
+        stamps.getMatrixAt(i, m);
+        const p = new T.Vector3().setFromMatrixPosition(m);
+        const k = b ? Math.min(1, Math.max(0, ((p.x - b.x) * dx + (p.z - b.z) * dz) / (dx * dx + dz * dz))) : 0;
+        if (Math.hypot(p.x - a.x, p.z - a.z) > r + 0.02 && !(b && Math.hypot(p.x - b.x - k * dx, p.z - b.z - k * dz) < half + 0.02)) continue;
+        p.project(camera);
+        if (p.z < 1 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1) n++;
       }
       return n;
     },
@@ -126,7 +145,7 @@ it('who stops on an outer bolt\'s place had seen its flames, or the arrow to it,
       let hit = -1;
       w.sim.events.on('throw', (e) => { if (e.kind === 'fireBolt') bolts.push(e.projectileId); });
       w.sim.events.on('groundTell', (e) => { if (e.kind === 'fireDisc') spots.push({ id: e.tellId!, ...e.a, r: e.radius!, t: 0, flames: false, arrow: false }); });
-      w.sim.events.on('projectileImpact', (e) => { if (e.onEntity && bolts.includes(e.projectileId) && hit < 0) hit = bolts.indexOf(e.projectileId); });
+      w.sim.events.on('projectileImpact', (e) => { if (e.onEntity && !e.harmless && bolts.includes(e.projectileId) && hit < 0) hit = bolts.indexOf(e.projectileId); });
       const face = (keys: Action[] = []) => scriptedInput(keys, [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z));
       const frame = () => {
         const [c, f] = [w.rig.position, w.rig.forward()];
@@ -174,4 +193,76 @@ it('who stops on an outer bolt\'s place had seen its flames, or the arrow to it,
     expect(seen.length).toBeGreaterThan(20);
     expect(ts.filter((t) => t < 0.5)).toHaveLength(0);
   }
+});
+
+// EVERY MARK IS SEEN BY WHO IS HIT ON IT (the lead's row): whatever he stands on, the mark of that very bolt, its disc or its streak, was in his
+// picture, or the arrow to it at the edge, for at least half a second without a break until it hit him. (What stands before a flame, a railing or
+// fern, is not asked here.)
+const WATER = (): Level => flat({ height: (_x, z) => (Math.abs(z) < 40 ? -0.8 : 0), extra: { rivers: [{ points: [{ x: -80, y: 0 }, { x: 80, y: 0 }], widths: [80, 80], surfaceY: [-0.2, -0.2], flow: 0 }] as never } });
+const PLANKS = (): Level => flat({ height: () => -0.25, solids: [solid(box3(-60, -0.25, -60, 60, 0, 60), { material: 'wood' })] });
+const STEPS = (): Level => flat({ solids: Array.from({ length: 15 }, (_, k) => (k - 7) * 4).map((z) => solid(box3(-40, 0, z - 1, 40, 0.25, z + 1))) });
+it('who is hit had seen the mark of that bolt for half a second: on open ground, in water, on planks, on steps and right under him, on both screens', { timeout: 900_000 }, () => {
+  for (const [name, W, H] of [['1280 x 720', 1280, 720], ['390 x 844', 390, 844]] as const)
+    for (const [floor, level, under] of [['open ground', () => flat(), false], ['water', WATER, false], ['planks', PLANKS, false], ['steps', STEPS, false], ['right under him', () => flat(), true]] as [string, () => Level, boolean][]) {
+      const seen: { t: number; least: number; arrow: boolean }[] = [];
+      let thrown = 0;
+      for (let i = 0; i < 20; i++) {
+        const away = i % 2 === 1 && !under;
+        const wet = floor === 'water';
+        const w = arena([spawn(301 + i, at(0, 0, wet ? 42 : 0), Math.PI)], at((i % 5) - 2, wet ? -0.8 : 0, wet ? 30 : -10 - (i % 3)), { level: level(), yaw: 0, maxHp: 500 });
+        const s = w.sorcerers[0];
+        const fx = effects();
+        fx.vfx.attach(w.sim.events);
+        fx.vfx.init(fx.scene, fx.camera);
+        fx.vfx.setLevel(w.level);
+        fx.vfx.setPhysics(w.sim.physics);
+        fx.vfx.setGroundSampler(((x: number, z: number, y: number) => ({ y: w.sim.physics.groundHeight(x, z, y + 0.5).y, normal: { x: 0, y: 1, z: 0 } })) as never);
+        fx.camera.aspect = W / H;
+        fx.camera.updateProjectionMatrix();
+        const marks = new Map<number, { id: number; a: Vec3; r: number; b?: Vec3; half: number; t: number; least: number; arrow: boolean }>();
+        let bolt = -1;
+        let hit = -1;
+        w.sim.events.on('throw', (e) => void (e.kind === 'fireBolt' && (bolt = e.projectileId)));
+        w.sim.events.on('groundTell', (e) => void (e.kind === 'fireDisc' && marks.set(bolt, { id: e.tellId!, a: { ...e.a }, r: e.radius!, ...(e.b ? { b: { ...e.b } } : {}), half: e.halfWidth ?? 0, t: 0, least: Infinity, arrow: false })));
+        w.sim.events.on('projectileImpact', (e) => void (e.onEntity && !e.harmless && marks.has(e.projectileId) && hit < 0 && (hit = e.projectileId)));
+        const look = (off: boolean) => Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z) + (off ? Math.PI : 0);
+        const frame = () => {
+          const [c, f] = [w.rig.position, w.rig.forward()];
+          fx.camera.position.set(c.x, c.y, c.z);
+          fx.camera.lookAt(c.x + f.x, c.y + f.y, c.z + f.z);
+          fx.camera.updateMatrixWorld(true);
+          const views = w.sim.actors.map((q) => q.view());
+          fx.vfx.update(FIXED_DT, views, w.sim.time, w.sim.projectiles.map((p) => p.view()), fireField(w.sim.physics).views());
+          const off = fx.vfx.offscreen;
+          off.layout(W, H, fx.camera, views.find((v) => v.id === w.player.id));
+          const tells = (off as unknown as { tells: { live: boolean; tell: number; angle: number; alpha: number }[] }).tells;
+          for (const q of marks.values()) {
+            const n = fx.seen(q.a, q.r, q.b, q.half);
+            const t = tells.find((k) => k.live && k.tell === q.id);
+            const arrow = !!t && t.alpha > 0.5 && off.marks.slice(0, off.shown).some((k) => !k.quiet && Math.abs(Math.atan2(Math.sin(k.angle - t.angle), Math.cos(k.angle - t.angle))) < 0.6);
+            if (n > 3 || arrow) [q.t, q.least, q.arrow] = [q.t + FIXED_DT, Math.min(q.least, arrow ? q.least : n), q.arrow || arrow];
+            else [q.t, q.least, q.arrow] = [0, Infinity, false];
+          }
+        };
+        w.step();
+        w.alertAll();
+        const flees = () => away && ((s.debug().act === 'charge' && s.debug().actT > 0.6) || s.stats.casts.fan > 0);
+        const input = () => scriptedInput(flees() ? ['forward'] : [], [], [], look(flees()));
+        if (!w.run(20, input, () => {
+          const q = s.debug();
+          if (under && q.act === 'charge' && q.spell === 'fan' && q.actT > SORCERER.charge - 0.12) Object.assign(s.pos, { x: w.player.pos.x + Math.sin(i) * (i % 4) * 0.8, z: w.player.pos.z + Math.cos(i) * (i % 4) * 0.8 });
+          frame();
+          return s.stats.casts.fan === 1;
+        })) continue;
+        thrown++;
+        w.run(2.5, input, () => (hit < 0 && frame(), hit >= 0));
+        const q = marks.get(hit);
+        if (hit >= 0 && q) seen.push({ t: q.t, least: q.least, arrow: q.arrow });
+      }
+      const ts = seen.map((q) => q.t).sort((x, y) => x - y);
+      console.log(`[seen] ${name}, ${floor}: ${thrown} fans, ${seen.length} hits; the mark of that bolt seen without a break until then for ${ts[0]?.toFixed(2)} s at least, ${ts[ts.length >> 1]?.toFixed(2)} at the median; ${seen.filter((q) => q.arrow).length} with an arrow; by flames alone never fewer than ${Math.min(...seen.filter((q) => !q.arrow).map((q) => q.least))}`);
+      expect(thrown).toBeGreaterThanOrEqual(18);
+      expect(seen.length).toBeGreaterThan(0.6 * thrown);
+      expect(ts.filter((t) => t < 0.5)).toHaveLength(0);
+    }
 });

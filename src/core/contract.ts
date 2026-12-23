@@ -1848,7 +1848,10 @@ export interface GameEvents {
   throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3; kind?: ProjectileView['kind'] };
   /** level / radius / reach: an Ink Fire BURST only — the bolt's level, the burst radius (m) and its reach per sector (m,
    *  clipped by cover from the burst point; VFX draws the flame to it). */
-  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[] };
+  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[];
+    /** With `onEntity`: it met a body and did it NO harm, and is gone (a sorcerer's bolt that meets a player where no mark on the ground told him of
+     *  it: in a jump, over an edge, on a wall). There is no `hit` and no `deflect`. Draw it going out on him, so that it does not look like a hit. */
+    harmless?: true };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };

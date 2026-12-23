@@ -334,7 +334,7 @@ const unfair = (w: Arena): string[] => {
     if (!t) out.push(`bolt ${id}: no mark`);
     else {
       if ((t.p.dangerStart as number) < 0.5) out.push(`bolt ${id}: marked for ${(t.p.dangerStart as number).toFixed(2)} s`);
-      if ((t.p.radius as number) !== (burns(t) ? SORCERER.patch.radius : SORCERER.patch.touch)) out.push(`bolt ${id}: its mark is ${t.p.radius} m wide`);
+      if ((t.p.radius as number) !== (burns(t) ? SORCERER.patch.radius : SORCERER.patch.wide)) out.push(`bolt ${id}: its mark is ${t.p.radius} m wide`);
       const lit = fate(w, t).find((e) => e.type === 'groundTellLit');
       if (!burns(t) && lit && zones.some((z) => z.time === lit.time && dist3(z.p.pos as Vec3, centre(t)) < 0.1)) out.push(`bolt ${id}: it burns after all`);
     }
@@ -419,10 +419,10 @@ const outside = (t: Logged | null, p: Vec3): number => {
 /** A wall 6 m high, 5 m behind him (nearer, it pushes his camera in, and he who is not whole in the picture casts no fan); and a terrace whose edge is 2 m behind him, 4 m over the ground below, a wall 5 m beyond it. */
 const BEFORE_A_WALL = (): Level => flat({ solids: [solid(box3(-40, 0, -18, 40, 6, -16))] });
 const ON_A_TERRACE = (): Level => flat({ height: (_x, z) => (z < -13 ? -4 : 0), solids: [solid(box3(-40, -4, -20, 40, 8, -18))] });
-it('no bolt goes without a mark, and each that hits who has his feet on the ground hits him inside its disc or its streak: on open ground, before a wall, on a terrace', () => {
+it('no bolt goes without a mark, and each that hits him hits him inside its disc or its streak: on open ground, before a wall, on a terrace', () => {
   for (const [name, level] of [['open ground', () => flat()], ['a wall behind him', BEFORE_A_WALL], ['a terrace, a wall beyond it', ON_A_TERRACE]] as [string, () => Level][])
     for (const way of ['stands', 'goes round him', 'runs straight away'] as const) {
-      let [fans, thrown, bare, hits, disc, streak, longest, air] = [0, 0, 0, 0, 0, 0, 0, 0];
+      let [fans, thrown, bare, hits, disc, streak, longest] = [0, 0, 0, 0, 0, 0, 0];
       for (let k = 0; fans < 20 && k < 40; k++) {
         const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at((k % 5) - 2, 0, -11), { level: level(), yaw: 0, maxHp: 500 });
         w.step();
@@ -430,15 +430,11 @@ it('no bolt goes without a mark, and each that hits who has his feet on the grou
         const s = w.sorcerers[0];
         w.sim.events.on('projectileImpact', (e) => {
           const his = bolts(w);
-          if (!e.onEntity || !his.has(e.projectileId)) return;
+          if (!e.onEntity || e.harmless || !his.has(e.projectileId)) return;
           const t = his.get(e.projectileId) ?? null;
-          // (in the air, over an edge or in a jump, a bolt meets him higher than it can meet who stands: no mark on the ground says that)
-          // (how high he is, not `grounded`: the hit itself has just lifted him)
-          const q = w.player.pos;
-          if (q.y - w.sim.physics.groundHeight(q.x, q.z, q.y + 0.3).y > 0.5) return void air++;
           hits++;
           if (t && distXZ(centre(t), w.player.pos) - (t.p.radius as number) > 0.6) disc++;
-          if (outside(t, w.player.pos) > 0.6) streak++;
+          if (outside(t, w.player.pos) > 0.251) streak++; // (0.25: SORCERER.patch.touch less .wide)
         });
         const n = () => s.stats.casts.fan;
         // (away from the moment his warning is half over until the bolts are down; one fan a fight, or he would be over the edge)
@@ -455,7 +451,7 @@ it('no bolt goes without a mark, and each that hits who has his feet on the grou
         bare += all.filter((t) => t === null).length;
         for (const t of all) if (t?.p.b) longest = Math.max(longest, distXZ(centre(t), t.p.b as Vec3));
       }
-      console.log(`[slant] ${name}, ${way}: ${fans} fans, ${thrown} bolts, ${bare} without a mark; ${hits} hits, ${disc} of them outside the disc, ${streak} outside disc and streak (and ${air} in the air); the longest streak ${longest.toFixed(1)} m`);
+      console.log(`[slant] ${name}, ${way}: ${fans} fans, ${thrown} bolts, ${bare} without a mark; ${hits} hits, ${disc} of them outside the disc, ${streak} outside disc and streak; the longest streak ${longest.toFixed(1)} m`);
       expect(fans).toBeGreaterThanOrEqual(20);
       expect(bare).toBe(0);
       expect(streak).toBe(0);

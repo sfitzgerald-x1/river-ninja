@@ -1,0 +1,131 @@
+// THE USER'S RULE AT ITS WORD (the lead's four bars): who stands in a small flame of the sorcerer's is hit or burned, and who is outside every flame is
+// not hit, at any height. `drawn` = the disc, and the streak from its beginning to the landing place, as `groundTell` announces them.
+import { expect, it } from 'vitest';
+import type { Action, InputState, Level } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { box3, distXZ, Rng } from '../../core/math';
+import { arena, at, flat, solid, spawn, type Arena, type Logged } from './testkit';
+
+const HIM = 301;
+const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+const TRIES = Number(env.MARKS_TRIES ?? 60);
+const facing = (w: Arena): InputState => scriptedInput([], [], [], Math.atan2(w.sorcerers[0].pos.x - w.player.pos.x, w.sorcerers[0].pos.z - w.player.pos.z));
+const flying = (w: Arena) => w.sim.projectiles.map((p) => p.view()).filter((v) => v.kind === 'fireBolt' && !v.stuck);
+const discs = (w: Arena): Logged[] => w.events('groundTell', (p) => p.ownerId === HIM && p.kind === 'fireDisc');
+const centre = (tell: Logged): Vec3 => tell.p.a as Vec3;
+const his = (w: Arena) => new Set(w.events('throw', (p) => p.ownerId === HIM && p.kind === 'fireBolt').map((e) => e.p.projectileId as number));
+/** m that `p` lies outside what is drawn of this mark (below 0: inside). */
+const outside = (t: Logged | null, p: Vec3): number => {
+  if (!t) return Infinity;
+  const [a, b] = [centre(t), t.p.b as Vec3 | undefined];
+  const disc = distXZ(a, p) - (t.p.radius as number);
+  if (!b) return disc;
+  const [dx, dz] = [a.x - b.x, a.z - b.z];
+  const k = Math.min(1, Math.max(0, ((p.x - b.x) * dx + (p.z - b.z) * dz) / (dx * dx + dz * dz)));
+  return Math.min(disc, Math.hypot(p.x - b.x - k * dx, p.z - b.z - k * dz) - (t.p.halfWidth as number));
+};
+
+const clear = (tells: Logged[], p: Vec3) => Math.min(...tells.map((t) => outside(t, p)));
+/** One fan at a player 8 to 12 m off; as it leaves he is put somewhere outside every mark, and jumps once while it flies. */
+function leaps(where: 'anywhere' | 'under the path', run: boolean, tries: number) {
+  const r = { n: 0, hits: 0, far: 0, top: 0, highest: 0, flares: 0 };
+  const rng = new Rng(77);
+  for (let k = 0; r.n < tries && k < tries * 3; k++) {
+    const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at(((k % 5) - 2) * 1.5, 0, -8 - (k % 5)), { level: flat(), yaw: 0, maxHp: 500 });
+    w.step();
+    w.alertAll();
+    const s = w.sorcerers[0];
+    if (!w.run(20, () => facing(w), () => discs(w).length === 3 && s.stats.casts.fan === 1)) continue;
+    const tells = discs(w);
+    const mid = centre(tells[0]);
+    let q: Vec3 | null = null;
+    for (let i = 0; i < 60 && !q; i++) {
+      const a = rng.next() * Math.PI * 2;
+      const d = 6 * Math.sqrt(rng.next());
+      // (under the path: on the line from him to where a bolt comes down, up to 3 m before its streak begins, at most 0.5 m to the side)
+      const t = tells[i % 3];
+      const [b, c] = [(t.p.b as Vec3 | undefined) ?? centre(t), centre(t)];
+      const l = Math.hypot(b.x - s.pos.x, b.z - s.pos.z) || 1;
+      const [ux, uz] = [(b.x - s.pos.x) / l, (b.z - s.pos.z) / l];
+      const back = 0.86 + rng.next() * 3;
+      const aside = rng.next() - 0.5;
+      const p = where === 'anywhere' ? { x: mid.x + Math.sin(a) * d, y: 0, z: mid.z + Math.cos(a) * d } : { x: b.x - ux * back + uz * aside, y: 0, z: b.z - uz * back - ux * aside };
+      if (clear(tells, p) > 0.251 && c) q = p;
+    }
+    if (!q) continue;
+    Object.assign(w.player.pos, q);
+    Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+    const way = rng.next() * Math.PI * 2;
+    const jumpAt = w.sim.time + rng.next() * 1.1;
+    let [jumped, met] = [false, false];
+    let off = false;
+    const known = his(w);
+    w.sim.events.on('projectileImpact', (e) => {
+      if (!e.onEntity || !known.has(e.projectileId)) return;
+      if (e.harmless) return void r.flares++;
+      const far = clear(tells, w.player.pos);
+      r.far = Math.max(r.far, far);
+      if (far > 0.251) met = true;
+      else off = true; // (he has come to a mark: not this row's)
+    });
+    w.run(2, () => {
+      const go = !jumped && w.sim.time >= jumpAt;
+      if (go) jumped = true;
+      return scriptedInput([...(run ? (['forward'] as Action[]) : []), ...(jumped ? (['jump'] as Action[]) : [])], go ? ['jump'] : [], [], way);
+    }, () => ((r.highest = Math.max(r.highest, w.player.pos.y)), (r.top += w.player.pos.y > 0.5 && flying(w).length ? FIXED_DT : 0), flying(w).length === 0));
+    if (off) continue;
+    r.n++;
+    if (met) r.hits++;
+  }
+  return r;
+}
+it('who jumps outside every mark while a fan is in the air is not hit, right under a bolt\'s way too: it goes out on him', { timeout: 300_000 }, () => {
+  let flares = 0;
+  for (const where of ['anywhere', 'under the path'] as const)
+    for (const run of [false, true]) {
+      const r = leaps(where, run, TRIES);
+      flares += r.flares;
+      console.log(`[jump] ${where}, ${run ? 'at a run' : 'standing'}: hit ${r.hits} of ${r.n}, ${r.flares} bolts went out on him without harm; the farthest a hit lay outside the flames ${r.far.toFixed(2)} m`);
+      expect(r.n).toBeGreaterThan(0.6 * TRIES);
+      expect(r.top / r.n).toBeGreaterThan(0.2); // (s in the air while bolts fly: he does jump)
+      expect(r.hits).toBe(0);
+    }
+  expect(flares).toBeGreaterThan(0.1 * TRIES); // (and bolts do meet him there)
+});
+
+const PLANKS = (): Level => flat({ height: () => -0.25, solids: [solid(box3(-60, -0.25, -60, 60, 0, 60), { material: 'wood' })] });
+it('who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there', { timeout: 300_000 }, () => {
+  for (const [floor, level] of [['ground that burns', () => flat()], ['planks', PLANKS]] as [string, () => Level][]) {
+    const r = { n: 0, rim: 0, spared: [] as string[] };
+    const rng = new Rng(78);
+    for (let k = 0; r.n < 2 * TRIES && k < 6 * TRIES; k++) {
+      const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at(((k % 5) - 2) * 1.5, 0, -8 - (k % 5)), { level: level(), yaw: 0, maxHp: 500 });
+      w.step();
+      w.alertAll();
+      const s = w.sorcerers[0];
+      if (!w.run(20, () => facing(w), () => discs(w).length === 3 && s.stats.casts.fan === 1)) continue;
+      const t = discs(w)[k % 3];
+      const [a, b] = [centre(t), (t.p.b as Vec3 | undefined) ?? centre(t)];
+      const l = distXZ(a, b) || 1;
+      const [ux, uz] = [(a.x - b.x) / l, (a.z - b.z) / l];
+      // by turns anywhere in the streak and anywhere in the disc
+      const inDisc = k % 2 === 0 || !t.p.b;
+      const [turn, d] = [rng.next() * Math.PI * 2, (t.p.radius as number) * Math.sqrt(rng.next())];
+      const [along, off] = inDisc ? [l + Math.cos(turn) * d, Math.sin(turn) * d] : [rng.next() * l, (rng.next() * 2 - 1) * (t.p.halfWidth as number)];
+      Object.assign(w.player.pos, { x: b.x + ux * along - uz * off, y: a.y, z: b.z + uz * along + ux * off });
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      let harmed = false;
+      w.sim.events.on('hit', (e) => void (e.targetId === w.player.id && e.attackerId === HIM && (harmed = true)));
+      const until = t.time + (t.p.dangerStart as number) + 0.55;
+      w.run(3, () => facing(w), () => harmed || w.sim.time > until);
+      r.n++;
+      if (inDisc && d > 0.45) r.rim++;
+      if (!harmed) r.spared.push(`${(along - l).toFixed(2)} past the place, ${off.toFixed(2)} aside${inDisc ? ' (disc)' : ''}`);
+    }
+    console.log(`[in] ${floor}: ${r.n} stood in a flame, ${r.rim} of them in a disc's rim; spared ${r.spared.length}${r.spared.length ? ': ' + r.spared.slice(0, 12).join('; ') : ''}`);
+    expect(r.n).toBeGreaterThan(1.8 * TRIES);
+    expect(r.spared.length).toBeLessThanOrEqual(0.02 * r.n);
+  }
+});
