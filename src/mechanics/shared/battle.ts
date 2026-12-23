@@ -83,7 +83,7 @@ const KEEPS = new WeakMap<Actor, boolean>();
 /** Does this enemy himself keep to the edges? A member of a battle does (one it raises itself, a wisp, carries its group and is one), and an outsider
  *  whose class has its part (BATTLE_READY). Of one with no spawn in the level nobody knows it: he does not, the doubt is the player's. So a class that
  *  joins the list has to ask the sight rule with its own actor: a bare place and yaw (king.ts) is nobody here, and he would see where a hit on him is turned. */
-function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
+export function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
   if (battleOf(world.level, groupOf(enemy))?.ground) return true;
   let keeps = KEEPS.get(enemy); // (asked at every hit: his spawn is looked up once)
   if (keeps === undefined) {

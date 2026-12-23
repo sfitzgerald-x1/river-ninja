@@ -34,6 +34,7 @@ import { Heavy } from './heavy';
 import { Contacts } from './contacts';
 import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
+import { ArcherStep } from './archerStep';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -176,6 +177,7 @@ export class Rig {
   private active?: T.AnimationAction;
   private secondary?: T.AnimationAction;
   private bow?: Bow;
+  private archerStep?: ArcherStep;
   private seat?: CampSeat;
   ambushRise = false;
   readonly heavy?: Heavy;
@@ -1185,7 +1187,15 @@ export class Rig {
       this.wisp.pose(view, this.parts, time ?? view.animTime);
       return;
     }
-    const v = this.abilities?.base(view) ?? view;
+    // Do not play a forward run under a lateral bound. The archer's feet
+    // track the displacement even if another star restarts the gesture.
+    const step = view.ninjaClass === 'archer' && view.grounded &&
+      (view.anim === 'idle' || view.anim === 'run' || view.anim === 'walk' || view.anim === 'alerted') &&
+      (view.starEvade?.kind === 'step' || view.starEvade?.kind === 'duck')
+      ? (this.archerStep ??= new ArcherStep()) : undefined;
+    if (step) step.sample(view, dt);
+    else this.archerStep?.reset();
+    const v: CharacterView = step ? { ...view, anim: 'idle', animTime: 0, vel: { x: 0, y: 0, z: 0 } } : this.abilities?.base(view) ?? view;
     if ((this.variant === 'shogun' || this.king || this.berserker || this.lieutenant) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
@@ -1323,6 +1333,12 @@ export class Rig {
       const sag = 0.16 * this.fade;
       this.tilt(sag, -0.4 * sag);
       this.nodes.spine_01.rotateZ(0.4 * sag);
+    }
+    if (step) {
+      this.scene.position.y -= step.drop;
+      if (!this.restoreTorso) this.tilt(0, 0);
+      this.nodes.spine_01.rotateX(step.lean).rotateZ(step.bank);
+      this.nodes.Head.rotateX(-step.lean * 0.92).rotateZ(-step.bank * 0.8);
     }
     if (technique) {
       const p = v.animProgress,
@@ -1463,7 +1479,10 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     this.contacts.fit(v, this.nodes, this.fade);
-    if (!this.boss && !lowPlayer)
+    if (step) {
+      this.contacts.releaseFootLocks();
+      step.plant(this, this.contacts);
+    } else if (!this.boss && !lowPlayer)
       this.contacts.plant(
         v,
         this.nodes,
@@ -1517,7 +1536,7 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
-      if (!fitting || !this.ground) this.bow.pose(v, this.parts);
+      if (!fitting || !this.ground) this.bow.pose(v, this.parts, step ? up : undefined);
     }
     if (raider) {
       if (!fitting) raider.rest(v, this, dt);
