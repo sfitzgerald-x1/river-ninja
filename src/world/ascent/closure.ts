@@ -861,6 +861,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const map = new Map<string, RunLine>();
     for (const s of phys.querySolids(box3(dom.x0 - 2, -1e4, dom.z0 - 2, dom.x1 + 2, 1e4, dom.z1 + 2))) {
       if (s.shape === 'cylinder' || s.tag === 'trunk' || s.tag === 'vine') continue;
+      if (s.slideTop && CLOSURE_OPTS.slideTops !== 'stand') continue; // (the motor's `noParkour`: no run and no kick on a solid that sheds him)
       const b = s.box;
       if (b.max.y - b.min.y < WR.face.minTopGround) continue;
       for (const axis of ['x', 'z'] as const) {
