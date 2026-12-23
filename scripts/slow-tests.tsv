@@ -372,4 +372,15 @@ src/world/journey/sakuraBlend.test.ts	432	src/world/journey/sakuraBlend.ts src/w
 src/world/journey/sakuraMaze.built.test.ts	147	src/core/barredGates.ts src/world/growthRules.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-built-route
 src/world/journey/sakuraMaze.reach.test.ts	368	src/world/ascent/closure.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	nightly	sakura-reach-attribution
 src/world/journey/sakuraOff.test.ts	188	src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/campWoods.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	nightly	sakura-off-equivalence
+# Run 51444903905: the unshipped moat is off by default. Keep every row in scheduled integration;
+# require these proofs on the PR that turns it on (with the shipped Sakura maze enabled).
+src/world/ascent/moatFronts.test.ts	531	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/journey.ts src/world/ascent/moatFronts.ts src/world/banditMoat.ts	nightly	bandit-moat-fronts
+src/world/banditMoat.ground.test.ts	165	src/world/ascent/arena1.ts src/world/ascent/closure.ts src/world/ascent/moatFronts.ts src/world/banditMoat.ts src/world/relief.ts	nightly	bandit-moat-ground
+src/world/banditMoat.player.test.ts	342	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/moatFronts.ts src/world/banditMoat.ts src/world/realTries.testkit.ts	nightly	bandit-moat-traversal
+# Complete main run 51442832757: both clearing files cover the campfire, which also ships off.
+src/world/campfireGround.test.ts	102	src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/lateOrder.ts	nightly	campfire-ground
+src/world/journey/campfireTree.test.ts	131	src/core/physics.ts src/mechanics/player/motor.ts src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/campWoods.ts src/world/slideTop.ts	nightly	campfire-tree
+# The shipped maze keeps its live anti-bypass and stuck-recovery checks required for exact source changes.
+src/game/sakuraTower.test.ts	127	src/core/camera.ts src/core/physics.ts src/mechanics/bandit/bandit.ts src/mechanics/bandit/groundPath.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-tower
+src/world/journey/sakuraRules.test.ts	208	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/validate.ts src/world/banditMoat.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts src/world/shrines.ts src/world/slideTop.ts	pr	sakura-gate-and-shrine-rules
 src/world/journey/mausoleum.test.ts	140	src/world/journey/mausoleum.ts src/world/journey/cemetery.ts src/world/coveRim.ts src/world/slideTop.ts	nightly
