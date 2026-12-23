@@ -389,6 +389,8 @@ export class Squad {
   /** Up links squad-mates committed to recently (link → its start and the commit time): later pursuers prefer others. */
   readonly linkUse = new Map<number, { start: Vec3; time: number }>();
   /** Sim time of the squad's last pursuit shout. */
+  /** When a gate last called this group (NinjaActor.gateCall: said once for all of them). */
+  gateAlarmAt = -Infinity;
   pursuitShoutAt = -Infinity;
   arrive(surface: number, time: number): void {
     const t = this.surfaceArrival.get(surface);
