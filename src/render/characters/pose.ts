@@ -308,6 +308,7 @@ export class Rig {
   private brakeProgress = 0;
   private lastProgress = 0;
   private readonly bracePoint = new T.Vector3();
+  private braceFloor = 0;
   private rollHeading?: number;
   private rollProgress = 0;
   private rollEnd?: T.Vector3;
@@ -1086,9 +1087,20 @@ export class Rig {
       // Turn the stored run origin into a world-space shoe offset. Only
       // shorten the reach in flight; never pull a plant back into stance.
       p.sub(v.pos).add((left ? l : r).applyAxisAngle(up, this.yaw));
-      const height = clamp(p.y, 0.015, 0.28);
-      if (height > 0.06) p.setY(0).clampLength(0, 0.33);
-      p.y = height;
+      // The body can already be on the lower tread while the trailing
+      // shoe is still planted above it. Measure flight at the shoe.
+      const floor = () => {
+        const { x, y, z } = v.pos;
+        const h = this.groundSampler?.(x + p.x, z + p.z, y)?.y ?? y;
+        return clamp(h - y, 0, 0.4);
+      };
+      this.braceFloor = floor();
+      const height = p.y;
+      if (height - this.braceFloor > 0.06 && p.x * p.x + p.z * p.z > 0.33 ** 2) {
+        p.setY(0).setLength(0.33);
+        this.braceFloor = floor();
+      }
+      p.y = this.braceFloor + clamp(height - this.braceFloor, 0.015, 0.28);
     }
     this.lastProgress = progress;
     this.chasing = v.anim === 'run' && v.grounded && v.vel.x ** 2 + v.vel.z ** 2 > 9;
@@ -1106,7 +1118,7 @@ export class Rig {
       if (toe === this.braceFoot) {
         const step = smoothstep(0.41, 0.79, t);
         const target = this.wallAxis.copy(this.bracePoint).applyAxisAngle(up, -this.yaw);
-        target.y += (0.015 - target.y) * smoothstep(0, 0.19, t);
+        target.y += (this.braceFloor + 0.015 - target.y) * smoothstep(0, 0.19, t);
         goal.addScaledVector(target.sub(foot), 1 - step);
         // Lift before moving back, set down only after all travel ends.
         goal.y += 0.09 * Math.sin(Math.PI * clamp((t - 0.36) / 0.47, 0, 1));
