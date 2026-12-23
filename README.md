@@ -46,9 +46,10 @@ them. Both commands need Node 22.18 or newer.
   `gh workflow run on-demand.yml --ref main -f sha=<full SHA> -f tag=<name> -f paths="src/world/roninLedge.test.ts"`.
   Part of a path works too. Without `paths` it runs the whole suite (add `-f shards=8`), which is rarely needed.
 
-A new test file is fast unless a reviewed row in `scripts/slow-tests.tsv` says otherwise. CI fails a fast file that takes
-more than 30 s (import, setup, tests and hooks). The first roster took the files observed at 20 s or more, which leaves the
-others 10 s of headroom. Make a slow file faster if you can; otherwise add a row, with tabs between the four columns:
+A new test file is fast unless a reviewed row in `scripts/slow-tests.tsv` says otherwise. A fast file over **30 s**
+(import, setup, tests and hooks) is named in the GitHub log and job summary. It fails CI only over **45 s**, allowing for
+variation between GitHub runners. Follow up on every file over the target: make it faster or add a slow-roster row, with
+tabs between the four columns:
 
 ```
 src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TAB>nightly
@@ -65,7 +66,9 @@ src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TA
    - `pr-long`: always, in a step of its own, for one critical test that can't fit in a PR machine's 15 minutes. At most one
      row, with narrow watched paths.
 
-A `pr` or `pr-long` row must watch every file in `src/` that its test imports itself, by its exact path or a folder above it.
+A `pr` or `pr-long` row must watch every file in `src/` imported by the test or by any of its test kits, fixtures or
+harnesses, by its exact path or a folder above it. The check follows test helpers recursively; name broader production
+paths explicitly when an assembly or other indirect dependency can break the proof.
 `npm run test:fast` (so `npm run check` and CI too) fails and names what is missing; `node scripts/test-suites.mjs guards` runs
 only that check.
 

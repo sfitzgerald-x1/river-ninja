@@ -21,7 +21,8 @@ import { parseArgs } from 'node:util';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const MANIFEST = 'scripts/slow-tests.tsv';
-const BUDGET_MS = 30_000; // per fast test file, with --budget
+const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
+const BUDGET_MS = 45_000; // hard limit; slower GitHub hosts can push an otherwise acceptable file over the target
 const MAX_PR_JOBS = 3; // the slow machines of a pull request...
 const MAX_CRITICAL_JOBS = 6; // ...and as many as this when its "pr" and "pr-long" tests need them
 // What a regular PR shard is filled to, in the roster's seconds. A machine gets through about 2.7 of them per second, so this
@@ -88,8 +89,8 @@ function priorityOf({ test, guards }, changed) {
 
 /**
  * Fails when a critical test ("pr", "pr-long") imports a file below src/ that its row doesn't watch: a change to that file
- * wouldn't run the test on the pull request. Only the test's own imports count, of any form with a literal path: import, export
- * from, import(), type imports and Vite's import.meta.glob, where a wildcard stands for its whole folder.
+ * wouldn't run the test on the pull request. Follow literal imports through test kits, fixtures and harnesses recursively,
+ * but stop at production modules: their explicit ownership/assembly guards belong in the manifest.
  */
 async function checkGuards(manifest) {
   const { default: ts } = await import('typescript');
@@ -129,19 +130,25 @@ async function checkGuards(manifest) {
 
   const problems = [];
   const critical = manifest.filter(({ tier }) => tier !== 'nightly');
+  const fixture = /(?:^|\/)(?:[^/]*(?:testkit|fixture|harness)[^/]*|(?:fixtures?|testkits?|harness(?:es)?)\/.+)\.ts$/i;
   for (const { test, guards } of critical) {
-    for (const name of importsOf(test)) {
+    const seen = new Set([test]);
+    const files = [test];
+    for (const file of files) for (const name of importsOf(file)) {
       if (name.startsWith('!')) continue; // what a glob leaves out
-      const path = pathOfImport(name, test)?.replaceAll('\\', '/');
-      if (path === undefined && /^[./]/.test(name)) problems.push(`${test} imports ${name}, which can't be found`);
-      if (!path?.startsWith('src/') || path === test) continue; // a package, or not game code
+      const path = pathOfImport(name, file)?.replaceAll('\\', '/');
+      const from = file === test ? '' : ` via ${file}`;
+      if (path === undefined && /^[./]/.test(name)) problems.push(`${test} imports ${name}${from}, which can't be found`);
+      if (!path?.startsWith('src/') || seen.has(path)) continue; // a package, not game code, or already followed
+      seen.add(path);
       if (!guards.some((guard) => guard === path || folderCovers(guard, path))) {
-        problems.push(`${test} imports ${path}, which its row in ${MANIFEST} doesn't watch`);
+        problems.push(`${test} imports ${path}${from}, which its row in ${MANIFEST} doesn't watch`);
       }
+      if (fixture.test(path)) files.push(path);
     }
   }
   if (problems.length) throw new Error(problems.join('\n'));
-  log(`the ${critical.length} critical slow tests watch every src/ file they import`);
+  log(`the ${critical.length} critical slow tests watch all direct and test-helper imports in src/`);
 }
 
 /** The candidates: every entry whose own file or watched paths differ between the target branch and the pull request's merge. */
@@ -272,6 +279,7 @@ async function run(vitest, specs, budget) {
   const { unhandledErrors } = await vitest.runTestSpecifications(specs);
   const problems = [];
   const idle = [];
+  const overruns = [];
   if (unhandledErrors.length) problems.push(`${unhandledErrors.length} unhandled error(s), printed above`);
   for (const spec of specs) {
     const path = pathOf(vitest, spec);
@@ -287,12 +295,17 @@ async function run(vitest, specs, budget) {
     // `duration` starts after the import, so the three don't overlap; collect holds the level builds done at import
     const { setupDuration, collectDuration, duration } = module.diagnostic();
     const ms = setupDuration + collectDuration + duration;
-    if (budget && ms > BUDGET_MS) {
-      problems.push(`${path}: took ${Math.ceil(ms)} ms, over the ${BUDGET_MS} ms budget of a fast test file`);
+    if (budget && ms > BUDGET_TARGET_MS) {
+      const result = `${path}: took ${Math.ceil(ms)} ms`;
+      const status = ms > BUDGET_MS ? `exceeded the ${BUDGET_MS} ms hard limit` : `over the ${BUDGET_TARGET_MS} ms target`;
+      log(`WARNING: FAST BUDGET ${result}, ${status}`);
+      overruns.push(`${result}, ${status}`);
+      if (ms > BUDGET_MS) problems.push(`${result}, ${status}`);
     } else if (budget && ms >= 20_000) {
-      log(`NEAR BUDGET ${path}: took ${Math.ceil(ms)} ms out of ${BUDGET_MS} ms`);
+      log(`NEAR BUDGET ${path}: took ${Math.ceil(ms)} ms out of the ${BUDGET_TARGET_MS} ms target`);
     }
   }
+  if (overruns.length) summarize('Fast files over the 30-second target', 'Shrink these files or move them into the slow roster', overruns);
   reportIdle(idle);
   if (problems.length) throw new Error(problems.join('\n'));
 }
