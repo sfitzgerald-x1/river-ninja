@@ -44,6 +44,24 @@ describe('the drill yard (I-1 (i))', () => {
       console.log(`DRILL YARD seed ${seed}: ${mine.length} palace pieces; highest top in the yard ${highest.toFixed(2)} (${tops.find((s) => s.box.max.y === highest)?.tag}); barriers ${barriers.length}, lowest ${Math.min(...barriers.map((s) => s.box.max.y)).toFixed(2)}`);
       expect(low.map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`)).toEqual([]);
       expect(highest).toBeLessThanOrEqual(LADDER.barrier - LADDER.margin + E);
+      // (B) THE LANE's SOUTH WALL, which shuts G-D's court (the Mechanics Lead, 2026-12-23): 10.7 m over every footing of his before it, whatever he stands on: 7.2 m for
+      // his best flight, two bounces off a launched enemy in it, and 3.5 to spare. (`standable` leaves out what sheds him; the yard's own barriers are no footing)
+      const RULE = 10.7, D = DRILL_YARD, south = L.solids.filter((s) => barrierTags.has(s.tag ?? '') && s.box.max.z > D.lane.z0 + E && s.box.min.z < D.lane.z1 - E && s.box.min.x >= D.gd.x0 - E && s.box.max.x <= D.eastWall.x0 + E);
+      const spans = south.map((s) => ({ x0: s.box.min.x, x1: s.box.max.x, top: barrierTop(L, s) }));
+      let bare = 0, lowest = Infinity;
+      for (let x = D.gd.x0 + 0.05; x < D.eastWall.x0; x += 0.1) {
+        const over = spans.filter((s) => x >= s.x0 && x <= s.x1).map((s) => s.top);
+        if (over.length) lowest = Math.min(lowest, ...over);
+        else bare++;
+      }
+      let earth = -Infinity;
+      for (let x = F.x0 + 0.5; x < F.x1; x += 0.5) for (let z = F.z0; z < F.z1; z += 0.5) earth = Math.max(earth, ph.terrainHeight(x, z));
+      console.log(`DRILL YARD seed ${seed}: the lane's south wall in ${south.length} pieces, its lowest top ${lowest.toFixed(2)}, ${(lowest - highest).toFixed(2)} m over the highest footing; the ground at most ${earth.toFixed(2)}`);
+      expect(bare, 'places along it without a wall').toBe(0);
+      expect(lowest - highest).toBeGreaterThanOrEqual(RULE - E);
+      expect(lowest - earth).toBeGreaterThanOrEqual(RULE - E);
+      // (as it was, 80 high, it did not hold)
+      expect(LADDER.barrier - highest).toBeLessThan(RULE);
       // (C) NO PERCH: every walk deck meets a flight (≥ 2.5 m wide, risers ≤ 0.3) whose foot stands on the yard's floor; no point
       // of a deck more than 30 m along it from one
       const decks = mine.filter((s) => s.tag === 'walk-deck' && inYard(s));

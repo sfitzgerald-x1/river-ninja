@@ -1,7 +1,7 @@
 // I-1 (i): THE DRILL YARD (K-D) on the stretch's new strip, its walls and walks, every gate OPEN (fortress v2; stretched
 // coordinates). Built pieces changed in place (ids kept): the north line (the shell's `yard-wall` runs) to 80 with its two 1 m
 // slots over W0's sides closed and W1's door cut; the sanmon's four posts boxed into a closed gatehouse to 80 under a new
-// lintel. New: the west wall (x −40), the x 62 wall with the postern, the lane's south wall (80; 86.2 east of x 29, within
+// lintel. New: the west wall (x −40), the x 62 wall with the postern, the lane's south wall (82.5; 86.2 east of x 29, within
 // reach of the gorge's spine), G-D's gatehouse (its passage open), W1 (both sides of the sanmon) and W2 with their ramps,
 // stairs and broken parapets, the stair in K0 up to W1's door, the stable front (its covered passage), the dais, the well, the
 // drill posts, the racks and five low walls. Nothing here stands over 71.8 inside the yard: every barrier is 8.2 m over it.
@@ -118,24 +118,25 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   b.block(E.x0, P.z1, E.x1, E.spineFrom, W, 'stone', 'court-wall');
   b.block(E.x0, E.spineFrom, E.x1, E.z1, S, 'stone', 'court-wall');
 
-  // THE LANE's SOUTH WALL (z 822 … 823.5): west of G-D to the rim, G-D to x 29 at 80, x 29 to the x 62 wall at 86.2
+  // THE LANE's SOUTH WALL (z 822 … 823.5): west of G-D to the rim, G-D to x 29 at 82.5, x 29 to the x 62 wall at 86.2
   let wx = D.gd.x0;
-  // (its west run as high as the west wall and the gatehouse it stands between: 1 m lower, whoever came down on it at x -40 had no way off)
+  // (its west run as high as the west wall it meets: 1 m lower, whoever came down on it at x -40 had no way off)
   const lane = W + D.westWall.over;
   while (wx > D.lane.x0 && !ends(b, wx - 1, D.lane.z0, D.lane.z1, lane)) wx -= 1;
   b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, lane, 'stone', 'court-wall');
-  b.block(D.gd.x1, D.lane.z0, D.lane.spineFrom, D.lane.z1, W, 'stone', 'court-wall');
+  const L = LADDER.barrierLane;
+  b.block(D.gd.x1, D.lane.z0, D.lane.spineFrom, D.lane.z1, L, 'stone', 'court-wall');
   b.block(D.lane.spineFrom, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
-  // G-D's GATEHOUSE: a closed tower to 80 over its passage (open; its portcullis is I-2's)
+  // G-D's GATEHOUSE: a closed tower to 82.5 over its passage (open; its portcullis is I-2's)
   const G = D.gd;
-  // (its thick west jamb and the lintel over the passage stand 1 m higher: too wide for a coping)
+  // (its thick west jamb and the lintel over the passage: too wide for a coping)
   b.block(G.x0, G.z0, G.passage[0], G.z1, LADDER.thickGd, 'stone', 'gatehouse');
   // (its east jamb carries W2's DOOR: a 2 m opening at the deck's height, z 819 … 821, onto the passage — open; barred in I-2)
   const dz = G.w2Door;
-  b.block(G.passage[1], G.z0, G.x1, dz[0], W, 'stone', 'gatehouse');
-  b.block(G.passage[1], dz[1], G.x1, G.z1, W, 'stone', 'gatehouse');
+  b.block(G.passage[1], G.z0, G.x1, dz[0], L, 'stone', 'gatehouse');
+  b.block(G.passage[1], dz[1], G.x1, G.z1, L, 'stone', 'gatehouse');
   b.block(G.passage[1], dz[0], G.x1, dz[1], deck, 'stone', 'door-sill'); // (the door's sill: W2's deck carried through)
-  b.slab(G.passage[1], G.doorHead, dz[0], G.x1, W, dz[1], 'stone', 'lintel');
+  b.slab(G.passage[1], G.doorHead, dz[0], G.x1, L, dz[1], 'stone', 'lintel');
   b.slab(G.passage[0], G.head, G.z0, G.passage[1], LADDER.thickGd, G.z1, 'stone', 'lintel');
 
   // W1, THE GATE GALLERY (70.5): west of the sanmon (its rubble ramp at x −37, its stair at x 6) and east of it (stair x 50)
