@@ -14,6 +14,7 @@ import { LEG3_SLOT, slotFaces } from '../relief';
 import { SHRINE, VISION } from '../shrines';
 import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
+import { CAMPFIRES_OPEN } from './campfiresOn';
 import { LESSON_PLACE } from './lesson';
 import { oldStreamDeck, STREAM_DECK_OF, STREAM_DECK_ON, streamDeck } from './streamDeck';
 import type { JourneyCtx, LegStructures } from './types';
@@ -257,7 +258,13 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     P.solid(box3(x - 0.37, gy - 0.3, z - 0.37, x + 0.37, gy + 2.2, z + 0.37), 'stone', { tag: 'lantern', shape: 'cylinder' });
   }
   P.decor('stoneLantern', 51.4, 367.2, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
-  P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
+  if (CAMPFIRES_OPEN.on) {
+    // (out in the open square, ≥ 5.2 m from the storehouse eave and ≥ 7.8 m from the teahouse, cleared of shrubs, with seat stones)
+    P.clear(42.5, 386.0, 51.5, 395.0, { trees: true, undergrowth: true, zones: true });
+    P.decor('campfire', 47.0, 390.5, { scale: 0.9 });
+    for (const [sx, sz, syaw] of [[45.5, 389.8, 0.4], [48.3, 391.2, 1.9], [45.5, 392.3, 2.7]] as [number, number, number][])
+      P.decor('rock', sx, sz, { scale: 0.48, yaw: syaw, tag: 'seat-stone' });
+  } else P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
   {
     const S = LEG3.shrines.village;
     // (gone, its place is still cleared as `shrine` clears it: no tree, brush or thicket comes up in the square)
@@ -274,7 +281,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       members: [
         { kind: 'ninja', class: 'archer', pos: { x: ridge.x, y: ridge.y, z: ridge.z }, yaw: yawOf({ x: 52 - ridge.x, y: 0, z: 392 - ridge.z }), watch: [feet(th, 49, 372), feet(th, 58, 392)] },
         { kind: 'ninja', class: 'blade', pos: feet(th, 50, 392), yaw: Math.PI / 2, patrol: [feet(th, 50, 392), feet(th, 58, 393)] },
-        { kind: 'ninja', class: 'blade', pos: feet(th, 44, 394.5), yaw: yawOf({ x: -1.2, y: 0, z: 0.7 }), rest: 'sit' },
+        CAMPFIRES_OPEN.on ? { kind: 'ninja', class: 'blade', pos: feet(th, 45.5, 392.3), yaw: yawOf({ x: 47.0 - 45.5, y: 0, z: 390.5 - 392.3 }), rest: 'sit' } : { kind: 'ninja', class: 'blade', pos: feet(th, 44, 394.5), yaw: yawOf({ x: -1.2, y: 0, z: 0.7 }), rest: 'sit' },
       ],
     });
   }
