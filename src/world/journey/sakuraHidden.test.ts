@@ -69,8 +69,11 @@ describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) =>
     expect(eyes.length).toBeGreaterThan(0);
     for (const e of eyes) for (const up of [0.15, 1, 1.65]) expect(ph.lineOfSight(e, { ...white.pos, y: white.pos.y + up }), `${up} m up, from ${at(e.x, e.z)}`).toBe(true);
     const area = white.ambush!.pursueArea!, holds = (x: number, z: number) => area.some((b) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z);
-    const line = level.paths!.find((p) => p.id === 'sakura-hidden')!.points, out: string[] = [];
-    expect(white.ambush).toMatchObject({ pursue: true, pursuePath: ['sakura-hidden'] });
+    // (his way: the runner's from just before the camp's opening to the path's mouth, which is not drawn, and the path)
+    const named = ['sakura-hidden-out', 'sakura-hidden'].map((id) => level.paths!.filter((p) => p.id === id)), line = named.flatMap((q) => q[0].points), out: string[] = [];
+    expect(named.map((q) => q.length)).toEqual([1, 1]);
+    expect([named[0][0].width, named[1][0].width]).toEqual([0, H.width]);
+    expect(white.ambush).toMatchObject({ pursue: true, pursuePath: ['sakura-hidden-out', 'sakura-hidden'] });
     for (let i = 1; i < line.length; i++) for (let k = 0; k <= 10; k++) { const x = line[i - 1].x + ((line[i].x - line[i - 1].x) * k) / 10, z = line[i - 1].z + ((line[i].z - line[i - 1].z) * k) / 10; if (!holds(x, z)) out.push(at(x, z)); }
     expect(out, 'his way').toEqual([]);
     expect(holds(white.pos.x, white.pos.z) && holds(white.ambush!.at.x, white.ambush!.at.z)).toBe(true);

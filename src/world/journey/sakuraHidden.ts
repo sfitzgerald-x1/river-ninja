@@ -19,6 +19,9 @@ export const SAKURA_HIDDEN = {
   fence: [[43.7, -79.6], [46.3, -78.1]] as P2[],
   /** (no farther north: on seeds 5 and 11 the rock's foot lies at z -67.8) */
   way: [[48.6, -69], [46.8, -68.5], [45.2, -68.5], [43.2, -68.8], [40.8, -69.1], [38.4, -69.2], [36.5, -70], [35.6, -71.4], [35.5, -72.4]] as P2[],
+  /** the runner's way on from the path's mouth, round the fire and the cart to just before the camp's opening, from there inward: the white leads him along it (the Mechanics Lead cfbbd7fd). It has no
+   *  width, so it is not drawn: a worn trail through the camp to the two trees would give the place away */
+  out: [[51.8, -74.6], [49, -74.4], [48.4, -71.6]] as P2[],
   /** the worn earth, and how far from its middle nothing stands */
   width: 1.8,
   bare: 1.5,
@@ -150,6 +153,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   }
 
   // --- the worn path, the find's stone, and the white before it
+  P.out.paths.push({ id: 'sakura-hidden-out', width: 0, surface: 'earth', points: H.out.map(([x, z]) => ({ x, y: h(x, z), z })) });
   P.out.paths.push({ id: 'sakura-hidden', width: H.width, surface: 'earth', points: way.map(([x, z]) => ({ x, y: h(x, z), z })) });
   const [fx, fz] = H.find.at, f = H.find.side / 2, under = P.range(fx - f, fz - f, fx + f, fz + f);
   Object.assign(P.solid(box3(fx - f, under.min - 0.6, fz - f, fx + f, under.max + H.find.high, fz + f), 'rock', { tag: 'find-stone', group: H.white.group }), { climbable: false, slideTop: true });
@@ -157,7 +161,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   P.out.squads.push({
     key: 'SM-hidden',
     members: [{ id: H.white.id, kind: 'ninja', class: 'phantom', pos: { x: wx, y: h(wx, wz), z: wz }, yaw: Math.atan2(H.white.face[0] - wx, H.white.face[1] - wz),
-      ambush: { at: { x: tx, y: h(tx, tz), z: tz }, radius: H.trigger.radius, pursue: true, pursuePath: ['sakura-hidden'], pursueArea: H.area.map(([x0, z0, x1, z1]) => box3(x0, -5, z0, x1, 30, z1)) } }],
+      ambush: { at: { x: tx, y: h(tx, tz), z: tz }, radius: H.trigger.radius, pursue: true, pursuePath: ['sakura-hidden-out', 'sakura-hidden'], pursueArea: H.area.map(([x0, z0, x1, z1]) => box3(x0, -5, z0, x1, 30, z1)) } }],
   });
 }
 
