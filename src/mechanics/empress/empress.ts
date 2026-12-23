@@ -736,6 +736,9 @@ export class EmpressActor implements BossActor {
   readonly patchSrc = new Map<number, string>();
   private ignite(ctx: SimContext, pos: Vec3, radius: number, src = 'patch'): number | null {
     if (this.silenced) return null;
+    // NO PATCH ON RAISED STONE (the user: a flame means it burns here; the Lead: light none). Low fire is measured from the
+    // TERRAIN (fire.ts hurtHeight), so on a top higher than that over the ground it could burn nobody.
+    if (pos.y - ctx.physics.terrainHeight(pos.x, pos.z) > EMPRESS_AI.hurtHeight + 1e-6) return null;
     let r = radius;
     for (let k = 0; k < 16 && r > 0.3; k++) {
       const f = forwardFromYaw((k * Math.PI) / 8);
@@ -3989,6 +3992,8 @@ export class EmpressActor implements BossActor {
       ...(telegraph ? { telegraph } : {}),
       ...(telegraph && committed ? { telegraphCommitted: true } : {}),
       ...this.castView(),
+      // her opening holds every fire of hers back (openingActive): how long until it can hurt again, for VFX's embers
+      ...(this.openingActive(this.lastTime) ? { fireHeldFor: this.windowUntil - this.lastTime } : {}),
     };
   }
 

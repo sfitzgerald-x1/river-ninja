@@ -1,9 +1,13 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
+import { windAt } from '../vfx/wind';
 import { common, peel, type Washes } from './paint';
 import { bodyRadius, masterScale } from './dimensions';
 
+// Shared scratch only: sampling at time zero on each new spawn would
+// rewind VFX's bounded wind history during a long run.
+const airSample = { x: 0, z: 0, speed: 0, gust: 0, driftX: 0, driftZ: 0 };
 const count = 27;
 const ribbonCount = 2 * count - 1;
 const nodes = () => Array.from({ length: count }, () => new T.Vector3());
@@ -16,6 +20,8 @@ export class Scarf {
   still = false;
   private quietTime = 0;
   private lastYaw = 0;
+  private drift = new T.Vector3();
+  private parkedDrift = new T.Vector3();
   readonly points = nodes();
   private old = nodes();
   private delta = new T.Vector3();
@@ -94,6 +100,13 @@ export class Scarf {
               mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence*(width/.148);
             #endif
           #else
+            // A fold coming straight at the lens turns edge-on over the
+            // wearer's silhouette. Measure across the ray to the knot, not
+            // the screen centre (enemy warnings are rarely centred).
+            vec3 knot=modelViewMatrix[3].xyz;
+            float across=abs(mvPosition.x-knot.x*mvPosition.z/min(-.01,knot.z));
+            float nearFold=smoothstep(.06,.36,mvPosition.z-knot.z);
+            taper*=mix(1.,smoothstep(.08,.38,across),nearFold);
             mvPosition.xyz+=normal*uv.y*width*taper;
           #endif
           gl_Position=projectionMatrix*mvPosition;
@@ -238,8 +251,25 @@ export class Scarf {
     const wind = clamp(speed / 8, 0, 1) * (1 - 0.74 * settle);
     const surface = v.anim === 'swim' ? v.pos.y + 0.45 : null;
     const stream = v.kind !== 'shogun' && surface === null ? smoothstep(4, v.kind === 'player' ? 11 : 7.5, speed) : 0;
-    // A cross-wind opens the fold to the chase camera at rest. Let the
-    // apparent wind take over completely at running speed.
+    // Preserve the chase-camera fold in motion. At rest use world air
+    // instead, except during authored attacks, on the floor or in water.
+    const resting = v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sneak' || v.anim === 'crouch' || v.anim === 'sit';
+    const follow = resting && !this.cape && v.grounded && !floor && !v.wallNormal && !v.telegraph && !v.berserk
+      ? 1 - smoothstep(0, 4.5, speed)
+      : 0;
+    const drift = this.drift.set(0, 0, 0);
+    if (follow) {
+      const air = windAt(time, airSample);
+      // Resolve the air against the wearer's back. Wind from behind
+      // slides off the shoulder, never through the face or drawing arm.
+      // Directly behind, let it drape instead of snapping between sides.
+      const x = Math.sin(yaw), z = Math.cos(yaw);
+      const forward = (air.x * x + air.z * z) / air.speed;
+      const spill = Math.max(0, forward + 0.2);
+      const reach = len * (0.76 + 0.18 * air.speed);
+      drift.set((air.x / air.speed - x * spill) * reach, 0, (air.z / air.speed - z * spill) * reach);
+      drift.y = 0.43 * air.gust - 0.64 * smoothstep(0.25, 1, forward);
+    }
     const breeze = v.kind === 'player' && v.grounded && surface === null ? (1 - wind) * (1 - 0.58 * settle) : 0;
     // Keep the whole camera-facing strip, not just its centreline, on the
     // playable side of the contact plane. The spline uses convex weights.
@@ -251,8 +281,14 @@ export class Scarf {
     // Park the actual settled ribbon, not a canned pose. Keep its local
     // vertices on the GPU; move the knot and history together so walking
     // and waking never yank the tail back to an old world position.
-    if (!this.still || reset || Math.abs(angleDiff(yaw, this.lastYaw)) > 0.04) this.quietTime = 0;
+    // Even a distant idle needs a new pose when the wind has moved its
+    // target by a visible amount. Keep the usual walk and yaw budget.
+    if (
+      !this.still || reset || Math.abs(angleDiff(yaw, this.lastYaw)) > 0.04 ||
+      this.parkedDrift.distanceToSquared(drift) > 0.1
+    ) this.quietTime = 0;
     if (this.quietTime >= 0.32) return this.park(neck);
+    this.parkedDrift.copy(drift);
     this.lastYaw = yaw;
     if (this.still) this.quietTime += step;
     const player = v.kind === 'player';
@@ -302,6 +338,15 @@ export class Scarf {
         right.set(-Math.cos(yaw + lag), 0, Math.sin(yaw + lag));
       }
     }
+    // A sudden turn to shoot can leave the old downwind side in front
+    // of the new attack. Clip both Verlet samples to the back of the knot.
+    if (v.telegraph && !this.cape && !reset && step > 0) {
+      const back = neck.dot(fw);
+      for (let i = 1; i < count; i++) {
+        pts[i].addScaledVector(fw, Math.min(0, back - pts[i].dot(fw)));
+        prev[i].addScaledVector(fw, Math.min(0, back - prev[i].dot(fw)));
+      }
+    }
     if (reset) {
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
@@ -314,6 +359,7 @@ export class Scarf {
             : neck.y - 0.31 * f + breeze * 0.14 * Math.sin(f * 8),
           neck.z - fw.z * trail + right.z * side,
         );
+        if (follow) pts[i].lerp(this.goal.copy(neck).addScaledVector(drift, f), follow);
         if (clearPlayer && i > 0) pts[i].y += this.liftTail(pts[i], v, halfWidth, tailReach);
         prev[i].copy(pts[i]);
       }
@@ -370,6 +416,13 @@ export class Scarf {
                 v.vel.y * 0.105),
           pts[0].z + (dz / d) * trail + right.z * lateral,
         );
+        if (follow) {
+          // Keep the travelling vertical fold. Only the breeze and the
+          // cloth's inertia steer it laterally, not a periodic side force.
+          this.goal.x += follow * (pts[0].x + drift.x * f - this.goal.x);
+          this.goal.z += follow * (pts[0].z + drift.z * f - this.goal.z);
+          this.goal.y += follow * drift.y * f;
+        }
         if (this.cape) {
           const snap = v.anim === 'rush' ? 1 : wind * 0.67;
           const side = size * f * (-2.11 + snap * 1.55 + 0.09 * Math.sin(wave));
