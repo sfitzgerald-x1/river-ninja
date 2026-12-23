@@ -1,0 +1,54 @@
+// The first bridge from below (bridgeFeet.ts): Sol's 490 approaches from the stream on both sides, crouched, standing and sliding: the game never puts him back, and he can still get
+// through under the middle. The control: the level without the feet.
+import { describe, expect, it } from 'vitest';
+import { CROUCH_HEIGHT, FIXED_DT, type Level } from '../../core/contract';
+import { Sim } from '../../core/sim';
+import { inp } from '../../mechanics/player/testkit';
+import { realPlayer } from '../realTries.testkit';
+import { BRIDGE_FEET } from './bridgeFeet';
+import { buildJourney } from './journey';
+
+const l = buildJourney(1), isFoot = (s: { tag?: string }) => s.tag === BRIDGE_FEET.tag, bare: Level = { ...l, solids: l.solids.filter((s) => !isFoot(s)) };
+const D = l.solids.find((s) => s.tag === 'bridge' && s.group === BRIDGE_FEET.group)!.box;
+type Way = 'crouched' | 'standing' | 'sliding';
+function run(map: Level, way: Way, only?: [number, number, number]) {
+  const sim = new Sim(map), { p } = realPlayer(sim), c = { tries: 0, back: 0, under: 0, through: 0 };
+  const starts = only ? [only] : [-1, 1].flatMap((side) => Array.from({ length: 49 }, (_, i) => D.min.z + 1 + i * 0.25).flatMap((z) => [-0.5, -0.25, 0, 0.25, 0.5].map((t) => [side < 0 ? 54.37 : 62.47, z, (-side * Math.PI) / 2 + t] as [number, number, number])));
+  for (const [x, z, yaw] of starts) {
+    const y = sim.physics.groundHeight(x, z, D.max.y + 3).y + 0.007, side = x < D.min.x ? -1 : 1, n = p.unstuckReturns + p.hazardReturns;
+    if (y + CROUCH_HEIGHT > D.min.y + 0.25) continue;
+    p.respawn({ x, y, z }, sim.context(inp({ yaw }), FIXED_DT));
+    for (let k = 0; k < 14; k++) sim.step(inp({ yaw, down: way === 'crouched' ? ['sneak'] : [] }), FIXED_DT);
+    if (!p.body.grounded || Math.hypot(p.pos.x - x, p.pos.z - z) > 0.07) continue;
+    c.tries++;
+    let under = false;
+    for (let k = 0; k < 270 && p.unstuckReturns + p.hazardReturns === n; k++) {
+      const slide = way === 'sliding' && k >= 20;
+      sim.step(inp({ yaw, down: ['forward', ...(way === 'crouched' || slide ? ['sneak' as const] : []), ...(way === 'sliding' ? ['sprint' as const] : [])], pressed: slide && k === 20 ? ['sneak'] : [], held: way === 'sliding' ? { sprint: k * FIXED_DT } : {} }), FIXED_DT);
+      const q = p.pos;
+      if (q.y < D.min.y && q.x > D.min.x && q.x < D.max.x && q.z > D.min.z && q.z < D.max.z) under = true;
+      if (under && q.y < D.min.y && (side < 0 ? q.x > D.max.x + 0.65 : q.x < D.min.x - 0.65)) { c.through++; break; }
+    }
+    if (under) c.under++;
+    if (p.unstuckReturns + p.hazardReturns !== n) c.back++;
+  }
+  return c;
+}
+describe('under the first bridge', () => {
+  it('only the feet are new, and every other solid keeps its number', () => {
+    const feet = l.solids.filter(isFoot);
+    expect(feet.length).toBeGreaterThan(4);
+    expect(feet.every((s) => s.id < 0 && s.box.max.y === D.min.y)).toBe(true);
+    expect(new Set(l.solids.map((s) => s.id)).size).toBe(l.solids.length);
+  });
+  it.each(['crouched', 'standing', 'sliding'] as const)('%s from the stream: never put back', (way) => {
+    const [now, was] = [run(l, way), run(bare, way)];
+    console.log(`BRIDGE FEET ${way}: now ${JSON.stringify(now)}, without the feet ${JSON.stringify(was)}`);
+    expect(now.tries).toBeGreaterThan(200);
+    expect(now.back).toBe(0);
+    if (way === 'crouched') { expect(was.back).toBeGreaterThan(0); expect(now.through).toBeGreaterThan(0); }
+  }, 300_000);
+  it('the two ways through that Sol found are open again', () => {
+    for (const s of [[54.37, -363.56, 2.0707963], [62.47, -363.81, -1.0707963]] as [number, number, number][]) expect(run(l, 'crouched', s)).toMatchObject({ back: 0, through: 1 });
+  }, 300_000);
+});
