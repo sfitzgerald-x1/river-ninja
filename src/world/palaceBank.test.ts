@@ -118,6 +118,11 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
         for (let x = p.x; ; x = Math.min(q.x, x + 0.5)) { for (let z = p.z; ; z = Math.min(q.z, z + 0.5)) { if (moved(x, z)) return true; if (z >= q.z) break; } if (x >= q.x) return false; }
       };
       const plain = (v: unknown) => JSON.stringify(v);
+      /** the most the ground moved anywhere under a solid */
+      const under = ({ min: p, max: q }: Level['solids'][number]['box']) => {
+        let most = 0;
+        for (let x = p.x; ; x = Math.min(q.x, x + 0.25)) { for (let z = p.z; ; z = Math.min(q.z, z + 0.25)) { most = Math.max(most, Math.abs(h1.height(x, z) - h0.height(x, z))); if (z >= q.z) break; } if (x >= q.x) return most; }
+      };
       const now = new Map(on.solids.map((s) => [s.id, s])), gone = off.solids.filter((s) => !now.has(s.id));
       if (on.solids.length !== off.solids.length - gone.length) note(`${on.solids.length - off.solids.length + gone.length} solids are new`);
       for (const s of off.solids) {
@@ -125,7 +130,7 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
         if (!n || plain(n) === plain(s)) continue;
         const foot = n.box.min.y, was = s.box.min.y;
         if (plain({ ...n, box: { min: { ...n.box.min, y: was }, max: n.box.max } }) !== plain(s)) note(`${s.tag ?? s.material} ${s.id} is not the same piece`);
-        else if (!onMoved(s.box) || Math.abs(foot - was) > Math.max(down, up) + 1e-6) note(`the foot of ${s.tag ?? s.material} ${s.id} went from ${was.toFixed(2)} to ${foot.toFixed(2)}`);
+        else if (Math.abs(foot - was) > under(s.box) + 0.01) note(`the foot of ${s.tag ?? s.material} ${s.id} went from ${was.toFixed(2)} to ${foot.toFixed(2)}`);
       }
       for (const s of gone) {
         if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) note(`${s.tag ?? s.material} ${s.id} is gone`);
@@ -138,14 +143,22 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       const at = new Map(on.decor.map((d) => [d.id, d])), lost = off.decor.filter((d) => !at.has(d.id));
       if (lost.length !== rec.removed.decor || lost.length > 3 || on.decor.length !== off.decor.length - lost.length) note(`plants: ${lost.length} gone, ${rec.removed.decor} by the edit, ${on.decor.length - off.decor.length + lost.length} new`);
       for (const d of lost) if (!moved(d.pos.x, d.pos.z)) note(`a ${d.kind} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) is gone, and stood on no changed ground`);
-      let plants = 0;
+      let plants = 0, sunk: Level['decor'][number] | null = null;
+      /** how far a plant stands off the ground compared with how it stood before (a plant left hanging where the ground went down has not changed at all) */
+      const off2 = (d: Level['decor'][number], n: Level['decor'][number]) => Math.abs((n.pos.y - h1.height(n.pos.x, n.pos.z)) - (d.pos.y - h0.height(d.pos.x, d.pos.z)));
       for (const d of off.decor) {
         const n = at.get(d.id);
-        if (!n || plain(n) === plain(d)) continue;
+        if (!n) continue;
+        if (plain(n) !== plain(d) && (!moved(d.pos.x, d.pos.z) || plain({ ...n, pos: { ...n.pos, y: d.pos.y } }) !== plain(d))) note(`a ${d.kind} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) changed, and not only in height`);
+        if (!moved(d.pos.x, d.pos.z)) continue;
         plants++;
-        if (!moved(d.pos.x, d.pos.z) || plain({ ...n, pos: { ...n.pos, y: d.pos.y } }) !== plain(d)) note(`a ${d.kind} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) changed, and not only in height`);
-        else if (Math.abs((n.pos.y - h1.height(n.pos.x, n.pos.z)) - (d.pos.y - h0.height(d.pos.x, d.pos.z))) > 0.12) note(`a ${d.kind} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) is off the ground`);
+        if (off2(d, n) > 0.12) note(`${d.kind} ${d.id} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) stands ${off2(d, n).toFixed(2)} m off the ground`);
+        if (!sunk || off2(d, d) > off2(sunk, sunk)) sunk = d;
       }
+      // (THE CONTROL: one of them left at its old height is found)
+      expect(plants, 'plants on changed ground').toBeGreaterThan(10);
+      const hung = off2(sunk!, sunk!);
+      expect(hung, `the control: ${sunk!.kind} ${sunk!.id} left at its old height`).toBeGreaterThan(0.4);
       // (its new rock is declared to the ground's validators, as every edit's is: `empressGround.test.ts` and others count what is not)
       const faces = (l: Level) => sheerFaces(l, reliefFeatures(RELIEF_OF.get(l)!).inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`);
       if (faces(on).join() !== faces(off).join()) note(`undeclared faces: ${faces(on).join(' ') || 'none'}; before ${faces(off).join(' ') || 'none'}`);
@@ -200,7 +213,7 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
         for (let k = 0; k < 300 && p.pos.z > 828; k++) sim.step(input, FIXED_DT);
         if (p.pos.z > 828) note(`out of the dead end from (${x}, ${z}) he gets to (${p.pos.x.toFixed(2)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(2)}) only`);
       }
-      console.log(`PALACE BANK seed ${seed}: ${rec.bank.length} vertices down by up to ${down.toFixed(2)} m, ${rec.brook.length} of the brook's bed up by up to ${up.toFixed(2)} m; the highest he stands beside the walls ${high.toFixed(2)}, where it is steep, at most ${steeper.toFixed(1)} degrees steeper than before; near the walk limit ${edge} samples, ${edgeWas} before; the brook ${was.toFixed(2)} m deep before, ${deepest.toFixed(2)} now, ${lip.toFixed(2)} between the fall and z ${W.z0 + 2}; ${feet} solids on the lowered ground: ${rec.structures.join(', ') || 'none when it was cut'}; gone: solids ${rec.removed.solids.join(' ') || 'none'}, plants ${rec.removed.decor}, ${rec.seated} seated (${plants} compared); ${gone.length} solids and ${lost.length} plants fewer in the level; ${falls} falls, ${back} of them ending more than 8 m off, ${walked} times he walks away on foot, ${first} of them in the first direction tried, ${put} times put back by the game`);
+      console.log(`PALACE BANK seed ${seed}: ${rec.bank.length} vertices down by up to ${down.toFixed(2)} m, ${rec.brook.length} of the brook's bed up by up to ${up.toFixed(2)} m; the highest he stands beside the walls ${high.toFixed(2)}, where it is steep, at most ${steeper.toFixed(1)} degrees steeper than before; near the walk limit ${edge} samples, ${edgeWas} before; the brook ${was.toFixed(2)} m deep before, ${deepest.toFixed(2)} now, ${lip.toFixed(2)} between the fall and z ${W.z0 + 2}; ${feet} solids on the lowered ground: ${rec.structures.join(', ') || 'none when it was cut'}; gone: solids ${rec.removed.solids.join(' ') || 'none'}, plants ${rec.removed.decor}, ${rec.seated} seated (${plants} on changed ground, each on it; the control, ${sunk!.kind} ${sunk!.id} left at its old height, stands ${hung.toFixed(3)} m off it); ${gone.length} solids and ${lost.length} plants fewer in the level; ${falls} falls, ${back} of them ending more than 8 m off, ${walked} times he walks away on foot, ${first} of them in the first direction tried, ${put} times put back by the game`);
       expect(rec.bank.length).toBeGreaterThan(100);
       expect(rec.brook.length).toBeGreaterThan(20);
       expect(falls).toBeGreaterThan(500);
