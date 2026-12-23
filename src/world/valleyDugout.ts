@@ -1,5 +1,5 @@
 // THE DUGOUT BESIDE THE MAZE: a hidden bay in the cliff west of the bamboo maze's dead end D5 (-37, 650), uneven in outline, open to the sky. He
-// walks in on the level through a 4 m gap in the rock face (z 646 … 650, x -48). THE SPUR: a low hump of ground in front of the gap, 1.7 to 3.1 m
+// walks in on the level through a 4 m gap in the rock face (z 646 … 650, x -48). THE SPUR: a low hump of ground in front of the gap, 1.5 to 3.1 m
 // over the bay's floor, hides it from the clearing; it runs into the west cliff in the south, and he goes round or over it. The ground does nearly
 // all of it: 82 vertices of the 2 m grid, nothing is built.
 //
