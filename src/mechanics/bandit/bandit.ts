@@ -209,6 +209,8 @@ export interface SquadLeader {
   /** Where the player stands out of their reach, up on a perch — until he is down and has LANDED; else null. While it is
    *  set his men keep out of the throwing line and none of them begins a strike. */
   besieged(): Readonly<Vec3> | null;
+  /** Is he after the player now (alive and alert)? */
+  fights(): boolean;
 }
 export const LEADER_OF_SQUAD = new WeakMap<Squad, SquadLeader>();
 
@@ -764,7 +766,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const fromPlayer = !!p && p.id === hit.attackerId;
     // UNSEEN THROW: past the cap it is turned (no damage, no flinch, no push), but he still learns the place and goes for it. From
     // within his alerted sight nothing is capped: a volley into his back is stealth, and he turns and sees who threw it
-    const capped = BANDIT_AI.unseenCap && !this.kingsMan() && fromPlayer && !playerDead && !this.seen && hit.damage > 0 && this.thrownFromAfar(hit);
+    const capped = BANDIT_AI.unseenCap && this.bordered() && fromPlayer && !playerDead && !this.seen && hit.damage > 0 && this.thrownFromAfar(hit);
     const counts = capped ? this.unseenThrow.allows(hit.damage) : hit.damage;
     if (capped && counts <= 0) {
       if (this.goingHome) return TURNED; // (LETS GO: it sparks off him and he walks on)
@@ -820,7 +822,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private learnFromHit(ctx: SimContext, hit: HitInfo): void {
     const p = ctx.player;
     const his = !!p && p.id === hit.attackerId && p.alive();
-    const from = his && BANDIT_AI.throwTellsWhere && !this.kingsMan() ? hitCameFrom(hit, (x, z, y) => ctx.physics.groundHeight(x, z, y).y) : null;
+    const from = his && BANDIT_AI.throwTellsWhere && this.bordered() ? hitCameFrom(hit, (x, z, y) => ctx.physics.groundHeight(x, z, y).y) : null;
     if (from) {
       this.becomeAlert(ctx, 'hit', this.seen ? p!.pos : from, ctx.time, BANDIT_KNOW.thrown);
       return;
@@ -831,7 +833,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** UNSEEN THROW: may he swing at the place he takes the player to be at? A place he only has from a throw or from a mate is
    *  one to go to: there he must see or hear him first. */
   private strikesThere(): boolean {
-    return !BANDIT_AI.throwTellsWhere || this.kingsMan() || this.seen || this.heard || this.lastKnownRank > BANDIT_KNOW.thrown;
+    return !BANDIT_AI.throwTellsWhere || !this.bordered() || this.seen || this.heard || this.lastKnownRank > BANDIT_KNOW.thrown;
   }
   /** Every push begins here: whether it may carry him over the rim of a roof is this hit's own, never one before it. */
   private shove(hurled: boolean): void {
@@ -1924,11 +1926,11 @@ export class BanditActor implements EnemyActor, HoldMember {
    * it — dense growth's limit for the gait it asked for (walkerSpeed's gait rule). A quick bandit never outruns the limit;
    * a slow one is as much slower than it as it is in the open. Clear of dense growth: speed × variance, as ever.
    * On its feet in WATER it is as slow as the player (water.ts); growth in the water: the lower of the two, as for him.
-   * (Not a Bandit King's man.)
+   * (Only one with a border: bordered.)
    */
   private pace(ctx: SimContext, speed: number): number {
     const k = this.variance.speed;
-    const wade = this.grounded && !this.kingsMan() ? wadeSpeed(ctx.physics, this.pos) : 1;
+    const wade = this.grounded && this.bordered() ? wadeSpeed(ctx.physics, this.pos) : 1;
     if (wade < 1) return Math.min(this.dryPace(ctx, speed), speed * k * wade);
     return this.dryPace(ctx, speed);
   }
@@ -2888,7 +2890,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (!this.goingHome) {
       const siege = this.leadersPerch() !== null; // (his lieutenant holds a perch: he stays with him)
       this.letGoT = p && away && !siege && this.aware === 'alert' && distXZ(this.pos, this.post) > far.post ? this.letGoT + ctx.dt : 0;
-      if (!p || !away || siege) this.letGoCalled = false; // (within the gap he fights on, and lets go by his own clock)
+      // (within the gap he fights on, and lets go by his own clock; and the call is void once his lieutenant, struck or met on his way, fights again)
+      if (!p || !away || siege || LEADER_OF_SQUAD.get(this.squad!)?.fights()) this.letGoCalled = false;
       if (!this.letGoCalled && this.letGoT < BANDIT_AI.letGoAfter - 1e-9) return false;
       if (!this.freeToGo(ctx)) return false;
       this.startHome(ctx);
@@ -2988,11 +2991,12 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (LEADER_OF_SQUAD.get(this.squad!)?.alive()) this.health.reset();
   }
 
-  /** One of a Bandit King's squad, whether the King pursues or not: wading (pace), the cap on far throws and what a throw tells
-   *  (receiveHit, learnFromHit, strikesThere) are not for him, BY NAME AND FOR NOW, like his archers' short bows: the user has approved his fight as it is.
-   *  Lifted with the fort's own change, when his fights are counted again. */
-  private kingsMan(): boolean {
-    return !!this.squad && KING_OF_SQUAD.has(this.squad);
+  /** WADING (pace), THE CAP ON FAR THROWS and WHAT A THROW TELLS (receiveHit, learnFromHit, strikesThere) are for now only for one who has a border
+   *  (`letGo`): every other bandit, and lieutenant, is as before them (the captain: the far throws come to all with the star rule, the wading with the
+   *  fort's moat). Never for a Bandit King's man, whether his King pursues or not, BY NAME AND FOR NOW, like his archers' short bows: the user has
+   *  approved his fight as it is. Lifted with the fort's own change, when his fights are counted again. */
+  private bordered(): boolean {
+    return this.letGo !== null && !(this.squad && KING_OF_SQUAD.has(this.squad));
   }
   /** Its group's King, while he is engaged in the open camp (null otherwise, and for a bandit of no King). */
   private pursuingKing(): SquadKing | null {

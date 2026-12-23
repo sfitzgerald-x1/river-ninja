@@ -180,6 +180,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.guardUp = false;
     this.guardAgain = ctx.time + LIEUTENANT.guard.again;
   }
+  /** SquadLeader: he is after the player now. */
+  fights(): boolean {
+    return this.alive() && this.awareness() === 'alert';
+  }
   besieged(): Readonly<Vec3> | null {
     // (a step up: as long as he holds his place himself, his men hold theirs. Running out of the line at every hop cost them their turns)
     if (this.siege && this.upT < LIEUTENANT.perch.stepWait && this.siege.y - this.pos.y <= BANDIT_AI.overhead) return null;
