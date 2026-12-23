@@ -15,11 +15,13 @@ export const sightVertex=`
     void selectSurface() {
       vGhost=0.;
       #ifdef USE_INSTANCING_COLOR
-        vGhost=instanceColor.g;
+        vGhost=max(0.,instanceColor.g); // negative green encodes trunk shape, not a fade
       #elif defined(WELDED)
         vGhost=sightFade;
       #endif
-      if(sightPass>0. && (sightPass>1.5)!=(vGhost>0.)) gl_Position=vec4(2.,2.,2.,1.);
+      // At full fade a lantern must leave BOTH passes: even a transparent
+      // fragment would hide the next ghost and draw a depth contour.
+      if(sightPass>0. && (vGhost<=-1. || (sightPass>1.5)!=(vGhost!=0.))) gl_Position=vec4(2.,2.,2.,1.);
     }
   #endif`;
 export const sightSelect=`
@@ -28,7 +30,7 @@ export const sightSelect=`
   #endif`;
 export const sightAlpha=`
   #ifdef INK_SIGHT
-    if(sightPass>1.5) gl_FragColor.a=1.-.82*vGhost;
+    if(sightPass>1.5) gl_FragColor.a=1.-max(.82*vGhost,-vGhost);
   #endif`;
 
 /** One envelope per *placement*, independent of GPU compaction, camera
@@ -38,7 +40,7 @@ export class Occluder {
   private amount=0;
   private releaseFrom=0;
   private last=0;
-  constructor(readonly bounds:T.Box3,readonly start=0,readonly end=0) {}
+  constructor(readonly bounds:T.Box3,readonly start=0,readonly end=0,readonly vanish=false) {}
 
   step(eye:T.Vector3,delta:T.Vector3,dt:number,now:number,inPlaneOnly=false) {
     const b=this.bounds;
@@ -108,7 +110,10 @@ export class Sight {
 
   staticBatch(mesh:T.Mesh,rows:Occluder[]) {
     if(!rows.length) return;
-    const data=new T.BufferAttribute(new Uint8Array(mesh.geometry.attributes.position.count),1,true).setUsage(T.DynamicDrawUsage);
+    // One byte per vertex as before. Only cells containing a stone lantern
+    // need the negative half for a fade all the way to transparent.
+    const Bytes=rows.some(row=>row.vanish)?Int8Array:Uint8Array;
+    const data=new T.BufferAttribute(new Bytes(mesh.geometry.attributes.position.count),1,true).setUsage(T.DynamicDrawUsage);
     mesh.geometry.setAttribute('sightFade',data);
     this.batches.push({mesh,data,rows});
   }
@@ -158,8 +163,10 @@ export class Sight {
           if(value) active=true;
         }
       } else {
+        const scale=data.array instanceof Int8Array?127:255;
         for(let j=0;j<rows.length;j++) {
-          const row=rows[j], value=Math.round(row.step(eye,d,dt,this.now)*255);
+          const row=rows[j], amount=Math.round(row.step(eye,d,dt,this.now)*scale);
+          const value=row.vanish?-amount:amount;
           if(data.array[row.start]!==value) {
             data.array.fill(value,row.start,row.end);dirty=true;
           }

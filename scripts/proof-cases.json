@@ -381,6 +381,16 @@
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Shogun: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]"
     ],
+    "src/mechanics/sorcerer/marks.test.ts": [
+      "who jumps outside every mark while a fan is in the air is not hit, right under a bolt's way too: it goes out on him",
+      "who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there",
+      "nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit",
+      "a bolt spent on somebody before it lands: where nothing would burn its mark goes on that very step, where it burns it stays till it is due",
+      "a leaf that shuts right across the way of a bolt: on the next step only the places before it are left, and its mark goes as it is stopped; one far off changes nothing",
+      "up a stair a place keeps its word too, above all where a streak begins: who stands on it is harmed",
+      "the places of a mark are the same whether every river of the level is asked or only those near it",
+      "from afar as from near: the rule spares nobody who runs straight at him or stands at a place, and the streak is as long as the stretch on which a bolt flies low"
+    ],
     "src/mechanics/player/vineMap.test.ts": [
       "every vine takes hold of a runner > seed 1",
       "every vine takes hold of a runner > seed 2",
@@ -388,6 +398,14 @@
     ],
     "src/mechanics/sorcerer/schedule.test.ts": [
       "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
+    ],
+    "src/poc/sorcerer/throw.test.ts": [
+      "every place a real throw will burn shows its small flames before it burns, and no other place burns",
+      "who stops on an outer bolt's place had seen its flames, or the arrow to it, for half a second, on a wide screen and on an upright phone",
+      "who is hit had seen the mark of that bolt for half a second: on open ground, in water, on planks, on steps and right under him, on both screens",
+      "where a small flame stands who stands there is harmed, and who is hit has a small flame at his feet, on every kind of ground",
+      "a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt",
+      "a gate that shuts right across the place where a bolt lands: on the step after, a live flame stands behind the leaf only where a place is left, and on planks none is"
     ],
     "src/poc/world/kingSeal.movement.test.ts": [
       "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
@@ -580,6 +598,7 @@
       "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
       "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
       "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > the floor is level up to the hall's east wall, in both orders of the courts, and whoever creeps along it walks away from it; without the strip there (`HALL_EDGE`) it sinks and holds him",
       "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
       "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
     ],
@@ -639,6 +658,45 @@
       "the rock north of the Bandit King’s road > seed 3: its front is gone, and nobody gets onto it or past the seal",
       "the rock north of the Bandit King’s road > seed 1: the real player stays 3 m under it, and would get up if it were lower"
     ],
+    "src/world/palaceBank.test.ts": [
+      "the bank outside the palace's east walls, and the brook beside it > seed 1",
+      "the bank outside the palace's east walls, and the brook beside it > seed 2",
+      "the bank outside the palace's east walls, and the brook beside it > seed 1: the south edge: no walk leads onto ground without a walk back, and off the strip he walks out again",
+      "the bank outside the palace's east walls, and the brook beside it > seed 2: the south edge: no walk leads onto ground without a walk back, and off the strip he walks out again",
+      "the bank outside the palace's east walls, and the brook beside it > each switch alone, seed 1: the bank without the brook, the brook without the bank"
+    ],
+    "src/game/lastResort.test.ts": [
+      "stuck in stone in a boss fight: the fight ends as by a death > The Bandit King's ruined fort: 5 s, then the same world as after a real death",
+      "stuck in stone in a boss fight: the fight ends as by a death > The Dragon Empress's lantern court: 5 s, then the same world as after a real death",
+      "stuck in stone in a boss fight: the fight ends as by a death > The Hollow Ronin's sunken shrine: 5 s, then the same world as after a real death",
+      "stuck in stone in a boss fight: the fight ends as by a death > The Shogun's great hall: 5 s, then the same world as after a real death",
+      "a warning on the ground in the very step he is brought back > The Bandit King's ruined fort: it is settled there and then, and never lights",
+      "a warning on the ground in the very step he is brought back > The Dragon Empress's lantern court: it is settled there and then, and never lights",
+      "a warning on the ground in the very step he is brought back > The Hollow Ronin's sunken shrine: it is settled there and then, and never lights",
+      "a warning on the ground in the very step he is brought back > The Shogun's great hall: it is settled there and then, and never lights",
+      "what he has afterwards > the hearts he had, never more, and no death; shurikens and charges full, as after a death",
+      "it never comes near in known play > a gate shuts on him in a doorway on flat ground",
+      "it never comes near in known play > a gate shuts on him in a doorway in a hollow",
+      "it never comes near in known play > a mantle",
+      "it never comes near in known play > a ledge hang for 5 s",
+      "it never comes near in known play > Phase steps along a thin wall",
+      "it never comes near in known play > Phase steps against a thin wall",
+      "the count > false at 4.9 s, true at 5.1 s",
+      "the count > Phase at 3 s: it stands still while he is phased, then goes on from there",
+      "the count > free for one step: from nought again",
+      "the count > a respawn: false in the same step",
+      "the wedges the net leaves in the stone > heaps on the edge of a sealed court, no walked ground, a door in it: none: each ends after 5 s, where a death would put him",
+      "the wedges the net leaves in the stone > heaps on the edge of a sealed court, no walked ground, a door in it: of this fort: each ends after 5 s, where a death would put him",
+      "the wedges the net leaves in the stone > heaps on the edge of a sealed court, no walked ground, a door in it: of another fort: each ends after 5 s, where a death would put him",
+      "with walked ground behind him it is the net that fetches him > no key",
+      "with walked ground behind him it is the net that fetches him > forward held",
+      "with walked ground behind him it is the net that fetches him > back held",
+      "with walked ground behind him it is the net that fetches him > left held",
+      "with walked ground behind him it is the net that fetches him > right held",
+      "with walked ground behind him it is the net that fetches him > jump and dodge every half second",
+      "he drinks at a well > every well of the level, from every side he can stand at: he stands there with V held for 3 s, and neither the net nor the count moves",
+      "main.ts, as it is written (it starts the whole game, so no row can run it) > the last resort takes the very way back a death takes, in the same place of the step, and only the hearts are put back"
+    ],
     "src/mechanics/player/insideNet.test.ts": [
       "STAGED: a gate and its wards turn solid on him in the doorway > every boss arena with a gate, 279 spots walked to from outside: out within 0.5 s + 2 steps, unhurt, on the side his middle is on, never farther than a death",
       "STAGED: a gate and its wards turn solid on him in the doorway > every boss arena with a gate, 279 spots walked to from inside: out within 0.5 s + 2 steps, unhurt, on the side his middle is on, never farther than a death",
@@ -662,6 +720,52 @@
       "no way out of a fight > without Phase: 36 tries of 20 s, never on the far side of a shut barrier",
       "no way out of a fight > STAGED, with Phase: shut on him in the middle of it, 36 tries of 20 s, he stays on the side his middle was on",
       "no way out of a fight > STAGED, without Phase: shut on him in the middle of it, 36 tries of 20 s, he stays on the side his middle was on"
+    ],
+    "src/world/journey/gatekeepers.test.ts": [
+      "the gatekeepers' yard, seed 1 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
+      "the gatekeepers' yard, seed 1 > the leaves fill the gate: face to face with its posts over their whole depth, up to the lintel, let into the floor",
+      "the gatekeepers' yard, seed 1 > nothing he can stand on comes within 8.2 m of the wall's top, out to 55 m",
+      "the gatekeepers' yard, seed 1 > the yard leads nowhere, the four on: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 1 > the yard leads nowhere, the four off: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 1 > the crest stands 9.5 m over every place he can stand in the stables, the four on (the lead's reach rules)",
+      "the gatekeepers' yard, seed 1 > the crest stands 9.5 m over every place he can stand in the stables, the four off (the lead's reach rules)",
+      "the gatekeepers' yard, seed 1 > no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s",
+      "the gatekeepers' yard, seed 2 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
+      "the gatekeepers' yard, seed 2 > the leaves fill the gate: face to face with its posts over their whole depth, up to the lintel, let into the floor",
+      "the gatekeepers' yard, seed 2 > nothing he can stand on comes within 8.2 m of the wall's top, out to 55 m",
+      "the gatekeepers' yard, seed 2 > the yard leads nowhere, the four on: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 2 > the yard leads nowhere, the four off: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 2 > the crest stands 9.5 m over every place he can stand in the stables, the four on (the lead's reach rules)",
+      "the gatekeepers' yard, seed 2 > the crest stands 9.5 m over every place he can stand in the stables, the four off (the lead's reach rules)",
+      "the gatekeepers' yard, seed 2 > no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s",
+      "the gatekeepers' yard, seed 3 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
+      "the gatekeepers' yard, seed 3 > the leaves fill the gate: face to face with its posts over their whole depth, up to the lintel, let into the floor",
+      "the gatekeepers' yard, seed 3 > nothing he can stand on comes within 8.2 m of the wall's top, out to 55 m",
+      "the gatekeepers' yard, seed 3 > the yard leads nowhere, the four on: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 3 > the yard leads nowhere, the four off: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 3 > the crest stands 9.5 m over every place he can stand in the stables, the four on (the lead's reach rules)",
+      "the gatekeepers' yard, seed 3 > the crest stands 9.5 m over every place he can stand in the stables, the four off (the lead's reach rules)",
+      "the gatekeepers' yard, seed 3 > no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s"
+    ],
+    "src/world/journey/stables.test.ts": [
+      "the stables, seed 1 > no roof, fence or cart brings the fortress wall's top within his reach",
+      "the stables, seed 1 > nothing of ours stands in the rock face's strip, or leaves a gap that holds a body",
+      "the stables, seed 1 > whoever runs or sprints up the road past the Stables shrine arms it, without a step aside",
+      "the stables, seed 1 > the real player walks from the torii to the gate, round the yard, and into the paddock and out",
+      "the stables, seed 2 > no roof, fence or cart brings the fortress wall's top within his reach",
+      "the stables, seed 2 > nothing of ours stands in the rock face's strip, or leaves a gap that holds a body",
+      "the stables, seed 2 > whoever runs or sprints up the road past the Stables shrine arms it, without a step aside",
+      "the stables, seed 2 > the real player walks from the torii to the gate, round the yard, and into the paddock and out",
+      "the stables, seed 3 > no roof, fence or cart brings the fortress wall's top within his reach",
+      "the stables, seed 3 > nothing of ours stands in the rock face's strip, or leaves a gap that holds a body",
+      "the stables, seed 3 > whoever runs or sprints up the road past the Stables shrine arms it, without a step aside",
+      "the stables, seed 3 > the real player walks from the torii to the gate, round the yard, and into the paddock and out"
+    ],
+    "src/world/northLift.reach.test.ts": [
+      "the new valley: no way past the cliff but the climb > seed 1"
+    ],
+    "src/world/journey/stablesWallEnds.test.ts": [
+      "the fortress wall has no way round it > seed 1: gate 20 shut, nobody gets behind the wall or onto the hills beside its ends"
     ]
   },
   "optional": {
@@ -679,6 +783,14 @@
       "the Shogun on the palace level > decent, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests."
+    },
+    "src/world/journey/stables.test.ts": {
+      "the stables, seed 1 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 1 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 2 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 2 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 3 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 3 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him."
     }
   },
   "longSearch": {

@@ -112,10 +112,11 @@ for (const seed of SEEDS)
       expect(on.solids.at(-1)).toEqual(off.solids.at(-1));
       expect(Object.keys(on).sort()).toEqual(Object.keys(off).sort());
       for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids') expect(on[k], `Level.${k}`).toEqual(off[k]);
-      // (the stretch's list of what the late jobs did: the slabs at its end, nothing else)
+      // (the stretch's list of what the late jobs did: the slabs, one after the other, and nothing else; a later job may write behind them)
       const [a, b] = [STRETCH_OF.get(on)!.replaced ?? [], STRETCH_OF.get(off)!.replaced ?? []];
-      expect(a.slice(0, b.length)).toEqual(b);
-      expect(a.slice(b.length)).toEqual(mine.map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing', added: true })));
+      const from = a.findIndex((r) => r.by === 'the pond crossing');
+      expect(a.slice(from, from + mine.length)).toEqual(mine.map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing', added: true })));
+      expect([...a.slice(0, from), ...a.slice(from + mine.length)]).toEqual(b);
       expect([...stones, landing]).toEqual([...pondStones(off).stones, pondStones(off).landing]);
       console.log(`POND a seed ${seed}: ${mine.length} slabs, ids ${mine[0].id} … ${mine[mine.length - 1].id}; ${off.solids.length} other solids unchanged`);
     }, T);

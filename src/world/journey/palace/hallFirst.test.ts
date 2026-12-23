@@ -19,9 +19,11 @@ import { realPlayer } from '../../realTries.testkit';
 import { slideTopProblems } from '../../slideTop';
 import { STRETCH_OF } from '../../stretch';
 import { COPING } from './copings';
+import { GARDEN, HALL_EDGE } from './garden';
 import { flightOf, HALL_FIRST as H, HALL_FIRST_ON, hallIsFirst } from './hallFirst';
 import { type HallPart, type HallPlan, onPlan } from './hallIsFirst';
 import { LADDER, PALACE_BY } from './kit';
+import { asBuilt } from './lift.testkit';
 import { HALL_WAY } from './palace';
 
 const T = 3_600_000;
@@ -29,7 +31,8 @@ const T = 3_600_000;
 const SHIPPED = HALL_FIRST_ON.on;
 function built(on: boolean, seed = 1): Level {
   HALL_FIRST_ON.on = on;
-  try { return buildJourney(seed); } finally { HALL_FIRST_ON.on = SHIPPED; }
+  // (at the palace's own heights, `HALL_FIRST`'s: that the valley raises it in one piece is `lift.test.ts`)
+  try { return asBuilt(() => buildJourney(seed)); } finally { HALL_FIRST_ON.on = SHIPPED; }
 }
 const near = (a: number, b: number) => Math.abs(a - b) <= H.near;
 const on = (L: Level, q: HallPlan) => L.solids.filter((s) => onPlan(s, q));
@@ -206,6 +209,39 @@ describe('the audience hall before the lane', () => {
     expect(lifted).toEqual({ found: true, hallLane: true, hallRoom: false, laneRoom: false });
   }, T);
 
+  it('the floor is level up to the hall\'s east wall, in both orders of the courts, and whoever creeps along it walks away from it; without the strip there (`HALL_EDGE`) it sinks and holds him', () => {
+    const G = GARDEN.hall;
+    for (const [name, l] of [['as it ships', off], ['the hall first', L]] as const) {
+      const strip = l.solids.filter((s) => s.tag === HALL_EDGE.tag), open = gated(l, () => false), bare = { ...open, solids: open.solids.filter((s) => s.tag !== HALL_EDGE.tag) };
+      expect(strip.map((s) => s.box.max.y), name).toEqual([HALL_EDGE.top]);
+      /** places at the wall that lie more than a step under the floor */
+      const sunk = (q: Level) => {
+        const ph = new PhysicsWorld(q);
+        let n = 0;
+        for (let x = HALL_EDGE.x0 - 0.5; x < G.x1; x += 0.1) for (let z = HALL_EDGE.z0 + 0.05; z < G.z1; z += 0.25) if (ph.groundHeight(x, z, LADDER.floor + 0.5).y < LADDER.floor - 0.1) n++;
+        return n;
+      };
+      /** set down at the wall every 2 m he creeps west for 3 s and never jumps: how many are not 2 m further on */
+      const held = (q: Level) => {
+        const sim = new Sim(q), { p } = realPlayer(sim), out: string[] = [];
+        for (let z = 838; z < 851; z += 2) {
+          p.respawn({ x: G.x1 - 0.4, y: sim.physics.groundHeight(G.x1 - 0.4, z, LADDER.floor + 0.5).y + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
+          for (let k = 0; k < 200; k++) {
+            const i = emptyInput();
+            sim.step(k < 20 ? i : { ...i, move: { x: 0, y: 1 }, cameraYaw: -Math.PI / 2, down: { ...i.down, forward: true, sneak: true } }, FIXED_DT);
+          }
+          if (p.pos.x > G.x1 - 2.4) out.push(show(p.pos));
+        }
+        return out;
+      };
+      const [s1, s0, h1, h0] = [sunk(open), sunk(bare), held(open), held(bare)];
+      console.log(`HALL FIRST: the floor at the east wall, ${name}: ${s1} sunk places, ${s0} without the strip; held ${h1.length} of 7, ${h0.length} without it (${h0.slice(0, 2).join(' ')})`);
+      expect([s1, h1], name).toEqual([0, []]);
+      expect(s0, name).toBeGreaterThan(200);
+      expect(h0.length, name).toBeGreaterThan(3);
+    }
+  }, T);
+
   it.each([2, 3])('seed %i: it is built there too, every piece once, gate 5 in the same door', (seed) => {
     const l = built(true, seed), was = built(false, seed), five = (q: Level) => q.barredGates!.find((g) => g.id === 5)!.bar;
     expect(hallIsFirst(l)).toBe(true);
@@ -213,6 +249,8 @@ describe('the audience hall before the lane', () => {
     // (and the long wall's first part begins where the rock does)
     const there = (q: HallPart) => l.solids.filter((s) => onPlan(s, { ...q, x: q === PARTS[0] ? [s.box.min.x, q.x[1]] : q.x, top: q.coped ? q.top - COPING.high : q.top }));
     expect(PARTS[0].x[0]).toBe(H.cuts[0].whole.x[0]);
+    const long = was.solids.filter((s) => onPlan(s, { tag: 'court-wall', x: [s.box.min.x, H.cuts[0].whole.x[1]], z: H.cuts[0].whole.z, top: H.cuts[0].whole.top - COPING.high }));
+    expect(there(PARTS[0])[0].box.min.x, 'its west end is the old wall\'s').toBe(long[0].box.min.x);
     expect(PARTS.filter((q) => there(q).length !== 1).map((q) => q.name)).toEqual([]);
     const steps = H.flights.map((q) => flightOf(was, q).length);
     expect(Math.min(...steps)).toBeGreaterThan(2);

@@ -6,7 +6,7 @@
 // scripted fight is run with activation off and on, and every fixed step's trace is compared: the boss's and the
 // player's views, every actor within ACTIVATION.full of the player, and every event. Also: the step-time saving along
 // the journey's route. Heavy (builds the journey 8×): opt in with RN_ACTIVATION_TRACE=1.
-import { report, reset } from './stoneWatch';
+import { stone, report, reset } from './stoneWatch';
 import { describe, expect, it } from 'vitest';
 import type { Actor, BossId, InputState, Level } from '../core/contract';
 import { ACTIVATION, FIXED_DT } from '../core/contract';
@@ -201,10 +201,20 @@ function walk(mode: 'before' | 'net' | 'muted'): string {
   };
   const h = new H(), ev: string[] = [], marks: string[] = [];
   g.sim.events.onAny((t, p) => ev.push(`${String(t)} ${JSON.stringify(p)}`));
+  // (for the valley, the captain: how near he comes to every barred gate, and the highest count within 12 m of it or in its court; the raised palace)
+  const level = ph.level as Level, near = (level.barredGates ?? []).map((q) => ({ id: q.id, bar: q.bar[0], court: q.court, d: Infinity, top: 0, steps: 0 }));
+  const palace = { steps: 0, top: 0, low: Infinity, high: -Infinity, inside: 0 };
+  const off = (b: any): number => Math.hypot(Math.max(b.min.x - pl.pos.x, 0, pl.pos.x - b.max.x), Math.max(b.min.z - pl.pos.z, 0, pl.pos.z - b.max.z));
   while (g.s < g.rail.length) {
     const from = { ...pl.pos };
     g.step();
     steps++;
+    for (const q of near) {
+      const d = off(q.bar);
+      q.d = Math.min(q.d, d);
+      if (d < 12 || off(q.court) === 0) { q.steps++; q.top = Math.max(q.top, stone.cur); }
+    }
+    if (pl.pos.z > 740) { palace.steps++; palace.top = Math.max(palace.top, stone.cur); if (stone.cur > 0) palace.inside++; palace.low = Math.min(palace.low, pl.pos.y); palace.high = Math.max(palace.high, pl.pos.y); }
     if (!ph.isFree(inner())) {
       if (++deep === 1 || deep % 15 === 0) say(`in a solid for ${deep} steps, step ${steps}: ${p3(pl.pos)}, moved ${Math.hypot(pl.pos.x - from.x, pl.pos.y - from.y, pl.pos.z - from.z).toFixed(3)} m, mode ${pl.motor.mode}, in ${ph.querySolids(inner()).map((q: any) => `#${q.id} ${q.tag ?? q.material}`).join(' + ') || 'the ground only'}, rail s ${Number(g.s).toFixed(2)}`);
     } else deep = 0;
@@ -212,6 +222,10 @@ function walk(mode: 'before' | 'net' | 'muted'): string {
     h.add(ev.join(';'));
     ev.length = 0;
     if (steps % 500 === 0) marks.push(`${steps}:${h.hex()}`);
+  }
+  if (mode === 'net') {
+    for (const q of near) console.log(`STONE walk, gate ${q.id}: he comes within ${q.d.toFixed(1)} m of its bar, ${q.steps} steps in its court or within 12 m; the highest count there ${q.top.toFixed(3)} s`);
+    console.log(`STONE walk, palace (z over 740): ${palace.steps} steps, his feet from ${palace.low.toFixed(1)} to ${palace.high.toFixed(1)} m, ${palace.inside} steps in a solid; the highest count there ${palace.top.toFixed(3)} s`);
   }
   say(`${steps} steps, ${g.sim.actors.length} bodies, ${fires} fetches out of a solid${mode === 'muted' ? ' asked for and suppressed' : ''}, ${others} other returns; hash ${h.hex()} (${marks.join(' ')})`);
   return h.hex();

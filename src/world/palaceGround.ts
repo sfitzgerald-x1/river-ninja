@@ -21,6 +21,7 @@
 // checkpoints are reported, never moved (the palace's own pieces replace the old fortress's there).
 import type { Level } from '../core/contract';
 import { RELIEF_OF } from './ascent/build';
+import { applyPalaceBank } from './palaceBank';
 import { palaceRimVertex, shapePalaceRim } from './palaceRim';
 import { applyPalaceSlope } from './palaceSlope';
 import { PALACE_GROUND_ON } from './relief';
@@ -182,4 +183,5 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
     checkpointsOnEdited: checkpointsOnEdited.map(String),
   });
   applyPalaceSlope(level, rec); // (the hillside outside the west walls: `palaceSlope.ts`)
+  applyPalaceBank(level, rec); // (the bank outside the east walls and the brook beside it: `palaceBank.ts`)
 }
