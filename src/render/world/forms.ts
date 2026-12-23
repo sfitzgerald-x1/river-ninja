@@ -60,6 +60,8 @@ const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material=
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
 const finishes = new Map([[winterBank, 35], [forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
+const vermilion='#ff2817', amber='#ffcc82', honey='#eaa061', stairLight='#ffd898', stairShade='#97603c';
+for(const color of [vermilion,amber,honey,stairLight,stairShade]) finishes.set(color,5);
 const shrineRock='#89939b';
 finishes.set(shrineRock,36);
 
@@ -83,6 +85,7 @@ const log = indexed(new T.CylinderGeometry(.78,1,1,8));
 const unit = indexed(new T.BoxGeometry()), coping = markRim(unit.clone());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 const panel = indexed(new T.PlaneGeometry());
+const silk = indexed(new T.SphereGeometry(.5,10,8));
 
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
   s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop');
@@ -310,6 +313,52 @@ export class Forms extends TollKit {
 
   // The garden's five dwellings and their eaves each have their own solid.
   // Keep the screens flush with the wall-kick surfaces, even where torn.
+  private templeCourt=false;
+  private readonly stairRise=new Map<number,number>();
+  dressTempleCourt(walls:readonly Solid[]) {
+    // Only the new court has this gatehouse. Its north face gives us the
+    // foot of the great stair, not the entrance or the archers' flight.
+    const gate=walls.find(s=>s.tag==='temple-gatehouse');
+    this.templeCourt=!!gate;
+    this.stairRise.clear();
+    if(!gate) return;
+    const flight=walls.filter(s=>s.tag==='court-stair' && s.material==='stone' &&
+      s.box.min.z>=gate.box.max.z-.001).sort((a,b)=>a.box.max.y-b.box.max.y);
+    for(const [i,s] of flight.entries()) {
+      const previous=flight[i-1];
+      const rise=previous ? s.box.max.y-previous.box.max.y : (flight[1]?.box.max.y??s.box.max.y+.3)-s.box.max.y;
+      if(rise>0) this.stairRise.set(s.id,rise);
+    }
+  }
+
+  private stairLight(w:number,h:number,d:number,rise:number) {
+    // The solid extends back under every higher step. Replace its black
+    // projecting coping with a flush stone nose, lit across the riser.
+    const rim=Math.min(rise*.23,.065);
+    this.capBox('#867871',0,h/2,0,w,h,d);
+    const first=this.colors.length;
+    this.yaw=Math.PI;
+    this.add(panel,stairLight,0,h-rise*.5,d/2+.012,w,rise-rim,1);
+    this.yaw=0;
+    const shade=new T.Color(stairShade),pos=panel.attributes.position;
+    for(let i=0;i<pos.count;i++) if(pos.getY(i)<0) {
+      this.colors[first+i*4]=Math.round(shade.r*255);
+      this.colors[first+i*4+1]=Math.round(shade.g*255);
+      this.colors[first+i*4+2]=Math.round(shade.b*255);
+    }
+  }
+
+  private festivalLantern(x:number,z:number) {
+    this.box(ink,x,-.18,z,.046,.36,.046);
+    this.add(silk,vermilion,x,-.77,z,.76,1.02,.76);
+    for(const side of [-1,1]) {
+      this.box(ink,x,-.77+side*.47,z,.34,.09,.34);
+      this.box(lamp,x,-.77+side*.425,z,.37,.046,.37);
+    }
+    this.box('#bb2712',x,-1.44,z,.07,.32,.07);
+    this.add(stone,lamp,x,-1.33,z,.14,.16,.14);
+  }
+
   private gardenPagoda(w: number, h: number, d: number, roof: boolean) {
     if (roof) {
       const start = this.indices.length;
@@ -317,7 +366,7 @@ export class Forms extends TollKit {
       // not in the height of the ledge. The final ridge has a taller block.
       const count = Math.ceil(w / .56), pitch = w / count;
       for (let i = 0; i < count; i++) {
-        this.capBox(i % 2 ? tile : tileLight, (i + .5) * pitch - w / 2, h - .065, 0, pitch, .13, d);
+        this.capBox(this.templeCourt ? '#edf1f7' : i % 2 ? tile : tileLight, (i + .5) * pitch - w / 2, h - .065, 0, pitch, .13, d);
       }
       // Exposed rafters in the shadow of the roof. Their underside is the
       // head-bump plane too, so the tile tips must not hang below it.
@@ -327,6 +376,9 @@ export class Forms extends TollKit {
         this.box(timber, left + .88 * pitch, .045, 0, .24 * pitch, .09, d);
       }
       this.recordRoof(start);
+      // One lamp per corner, tucked just beneath the existing eaves.
+      if(this.templeCourt && h<1) for(const x of [-1,1]) for(const z of [-1,1])
+        this.festivalLantern(x*(w/2-.65),z*(d/2-.65));
     }
     for (let face = 0; face < 4; face++) {
       this.yaw = face * Math.PI / 2;
@@ -356,7 +408,7 @@ export class Forms extends TollKit {
       // LEG4.pagoda tapers by one step per storey. Use the solid's X span
       // even for the shorter side faces, never a world position or spawn id.
       const tier = Math.round((11.84 - w) / 1.488);
-      if (tier > 0 && tier < 5) {
+      if (!this.templeCourt && tier > 0 && tier < 5) {
         this.weatheredScreens(span, h, z, tier, face);
         continue;
       }
@@ -374,7 +426,13 @@ export class Forms extends TollKit {
         const cell = (right - left) / 4;
         for (let j = 0; j < 4; j++) {
           const x = left + cell * j;
-          paint(door && j < 3 ? '#263442' : i % 3 ? paper : ivory, x, x + cell - .042, sill + .16, lintel);
+          if(this.templeCourt) {
+            const glow=(i+tier)%3 ? amber : honey;
+            const middle=(sill+.16+lintel)/2;
+            paint(glow,x,x+cell-.042,sill+.16,middle-.024);
+            paint(wood,x,x+cell-.042,middle-.024,middle+.024);
+            paint(glow,x,x+cell-.042,middle+.024,lintel);
+          } else paint(door && j < 3 ? '#263442' : i % 3 ? paper : ivory, x, x + cell - .042, sill + .16, lintel);
           paint(ink, x + cell - .042, x + cell, sill + .16, lintel);
         }
         paint(timber, left, right, lintel, lintel + .16);
@@ -570,6 +628,8 @@ export class Forms extends TollKit {
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
     this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d, s.material === 'roof');
+    const rise=s.tag==='court-stair' && this.stairRise.get(s.id);
+    if(rise) return this.stairLight(w,h,d,rise);
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
