@@ -2,8 +2,9 @@
 // because my view is the wrong direction, I want attacking to feel fluid"). With no lock (Q), a sword attack goes at the
 // CLOSEST enemy the blow and its step can reach — beside him, behind him, off the screen. Nobody there: the attack goes
 // where the camera looks, as before. This file only CHOOSES; PlayerCombat turns him and steps.
-import { MAX_WALK_SLOPE_DEG, type Actor, type InputState, type SimContext } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Actor, type SimContext } from '../../core/contract';
 import { norm3, type Box3, type Vec3 } from '../../core/math';
+import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { isPlayerActor } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { COMBAT } from '../shared/tuning';
@@ -187,9 +188,10 @@ function level(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor
   return steps <= 0 || open(ctx, self, selfR, sx, sz, blow.along ? steps : Math.max(steps, gap - selfR));
 }
 
-/** The cheap rules: not too far above or below, there to be struck, not lying in wait — and not vanished: at least half
- *  visible, by the lock's own rule (it asks his view(), so it comes last). A visible one without a body stays fair. */
-const fair = (ctx: SimContext, self: Actor, a: Actor, flat: number) => Math.abs(a.pos.y - self.pos.y) <= AUTO.heightNear && !untargetableNow(a) && !lurking(a, flat) && !hiddenButAlive(ctx, a);
+/** The cheap rules: not too far above or below, there to be struck, not lying in wait, no blow at him turned by a battle's
+ *  rules (he stands by, or its edge lies between them) — and not vanished: at least half visible, by the lock's own rule (it
+ *  asks his view(), so it comes last). A visible one without a body stays fair. */
+const fair = (ctx: SimContext, self: Actor, a: Actor, flat: number) => Math.abs(a.pos.y - self.pos.y) <= AUTO.heightNear && !untargetableNow(a) && !lurking(a, flat) && !standsBy(ctx.physics, a) && !hitCrossesEdge(ctx, a, self.id) && !hiddenButAlive(ctx, a);
 /** …and those that do: on his level, in sight, with ground under the step the attack takes toward him (`gap`: to his body).
  *  `fallback`: a way he can walk is ground too, however deep the hollow. */
 function clear(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor, flat: number, gap: number, blow: Blow, keep: Actor | null, fallback: boolean): boolean {
@@ -277,18 +279,4 @@ export function pickConeTarget(ctx: SimContext, self: Actor, wantDir: Vec3, blow
   const selfR = halfWidth(self);
   for (const n of near) if (clear(ctx, self, from, selfR, n.a, n.flat, n.flat - halfWidth(n.a), blow, keep, true)) return n.a;
   return null;
-}
-
-/** Is the point inside the picture? (the view's own field when the input carries it) */
-export function inPicture(i: InputState, p: Vec3): boolean {
-  const v = i as InputState & { fovY?: number; aspect?: number };
-  const f = i.aimDir, d = { x: p.x - i.cameraPos.x, y: p.y - i.cameraPos.y, z: p.z - i.cameraPos.z };
-  const depth = d.x * f.x + d.y * f.y + d.z * f.z;
-  if (depth <= 0.05) return false;
-  const h = Math.hypot(f.x, f.z) || 1e-6, rx = -f.z / h, rz = f.x / h; // (a horizontal right-hand axis; its sign does not matter here)
-  const x = Math.abs(d.x * rx + d.z * rz);
-  const ux = -f.y * rz, uy = f.x * rz - f.z * rx, uz = f.y * rx; // up = ± right × forward
-  const y = Math.abs(d.x * ux + d.y * uy + d.z * uz);
-  const t = Math.tan((v.fovY && v.fovY > 0 ? v.fovY : Math.PI / 3) / 2);
-  return x <= depth * t * (v.aspect && v.aspect > 0 ? v.aspect : 16 / 9) && y <= depth * t;
 }

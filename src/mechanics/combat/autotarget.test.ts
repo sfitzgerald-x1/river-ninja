@@ -8,11 +8,12 @@ import { terrainFromFn } from '../../core/terrain';
 import { createPlayer } from '../player';
 import { at as point, roninSpawns, setupReal } from '../ronin/testkit';
 import { deliverHit, makeHit } from '../shared/damage';
+import { inFrame } from '../shared/perception';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { COMBAT, STROKES } from '../shared/tuning';
-import { AUTO, inPicture, offYaw, pickAutoTarget, sees } from './autoTarget';
+import { AUTO, offYaw, pickAutoTarget, sees } from './autoTarget';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -238,7 +239,7 @@ describe('AUTO TARGET: how it looks', () => {
     const beside = arena([[80, 3.4]]);
     press(beside);
     expect(hits(beside)).toContain(50);
-    expect(turns(beside)).toHaveLength(inPicture(look(beside, beside.input()), { x: HOME.x + 3.4 * Math.sin((80 * Math.PI) / 180), y: 1, z: 3.4 * Math.cos((80 * Math.PI) / 180) }) ? 0 : 1);
+    expect(turns(beside)).toHaveLength(inFrame(look(beside, beside.input()), { x: HOME.x + 3.4 * Math.sin((80 * Math.PI) / 180), y: 1, z: 3.4 * Math.cos((80 * Math.PI) / 180) }) ? 0 : 1);
   });
 });
 
@@ -318,7 +319,7 @@ describe('AUTO TARGET: the old cone keeps the new rules', () => {
       return i;
     };
     const { w, d } = onBlock(true);
-    expect(inPicture(down(w), chestOf(d))).toBe(false);
+    expect(inFrame(down(w), chestOf(d))).toBe(false);
     w.step(down(w, ['attack']));
     for (let k = 0; k < stepAt(0.6); k++) w.step(down(w));
     asLooked(w);

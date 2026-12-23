@@ -16,11 +16,12 @@ import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, Ga
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
+import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
+import { assassinationSnap, findAssassinationTarget, inFrame, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
@@ -29,7 +30,7 @@ import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
-import { AUTO, inPicture, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
+import { AUTO, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
 import { hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
 import { isCuttable, Shuriken } from './shuriken';
 
@@ -1161,7 +1162,8 @@ export class PlayerCombat implements PlayerCombatModule {
       if (mR && mR !== intended && onScreenMark(ctx.input, chestOf(mR))) this.fireTargetNow = chestOf(mR);
     }
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
-    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
+    // (in a level with battles: only whom Q would take)
+    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx.level.battles ? targetables.of(ctx, self) : ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
     else if (this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher())) out.push(CUE_FINISH);
@@ -1362,12 +1364,15 @@ export class PlayerCombat implements PlayerCombatModule {
         }
         if (!motor.grounded) a.airborne = true;
         if (gap <= PLUNGE_STRIKE_GAP || (motor.grounded && a.airborne)) {
-          // the strike needs contact: close horizontally, nothing in between, the target still unaware
+          // the strike needs contact: close horizontally, nothing in between, the target still unaware, and no battle's
+          // rule turning the blow (he stands by now, or its edge lies between them): else an ordinary landing
           const contact =
             gap <= PLUNGE_ABORT_GAP &&
             distXZ(motor.pos, t.pos) <= COMBAT.assassinAboveRadius &&
             clearPath(ctx, motor.center(), t.bounds()) &&
-            (isUnawareForAssassination(t.awareness()) || !!a.viaPhase);
+            (isUnawareForAssassination(t.awareness()) || !!a.viaPhase) &&
+            !standsBy(ctx.physics, t) &&
+            !hitCrossesEdge(ctx, t, self.id);
           if (contact) this.assassinate(ctx, self, t, yawToward(motor.pos, t.pos), null, a.t);
           else this.action = null;
         }
@@ -1552,7 +1557,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
     if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
     // (filtered BEFORE choosing: a phased-out phantom never hides the next opening)
-    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx), self);
+    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx, self), self);
     if (canStartAttack(motor)) return found();
     if (!ATTACHED_MODES.includes(motor.mode)) return null;
     const o = found();
@@ -2010,15 +2015,15 @@ export class PlayerCombat implements PlayerCombatModule {
     this.comboTarget = t;
     if (!t || this.lockLive(ctx) || !AUTO.on) return {};
     // (behind him he may still be in the picture — between him and the camera: more than a quarter turn off the look counts)
-    if (!inPicture(ctx.input, chestOf(t)) || offYaw(motor.pos, t.pos, ctx.input.cameraYaw) > Math.PI / 2) ctx.events.emit('attackTurn' as never, { targetId: t.id, pos: { ...t.pos } } as never);
+    if (!inFrame(ctx.input, chestOf(t)) || offYaw(motor.pos, t.pos, ctx.input.cameraYaw) > Math.PI / 2) ctx.events.emit('attackTurn' as never, { targetId: t.id, pos: { ...t.pos } } as never);
     return this.wide(ctx, motor, t) && (motor.mode === 'ground' || motor.mode === 'air' || motor.mode === 'dodge') ? { turnFrom: motor.yaw } : {};
   }
 
   /** The soft target of an attack: the old cone under the rules of AUTO TARGET (mayTurnTo). AUTO off: the
-   *  shared pickSoftTarget as it was — never an UNTARGETABLE one (a phased-out phantom): ranked over the targetable
+   *  shared pickSoftTarget as it was — never an UNTARGETABLE one (a phased-out phantom) nor one a battle's rules protect: ranked over the targetable
    *  actors only (filtered before the ranking; a reused context, only when one is excluded). */
   private softPick(ctx: SimContext, self: Actor, dir: Vec3, blow: Blow, range?: number): Actor | null {
-    return AUTO.on ? pickConeTarget(ctx, self, dir, blow, this.comboKeep(), range) : pickSoftTarget(targetables.of(ctx), self, dir, range);
+    return AUTO.on ? pickConeTarget(ctx, self, dir, blow, this.comboKeep(), range) : pickSoftTarget(targetables.of(ctx, self), self, dir, range);
   }
   /** A sight line of the cues: with AUTO on it shares the picks' memory of this step (the same answer, asked once). */
   private inSight(ctx: SimContext, from: Vec3, a: Actor, chest: Vec3): boolean {
@@ -2298,7 +2303,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let best: Actor | null = null;
     let bestD = DEPTH.riposteRange;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || untargetableNow(a)) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || untargetableNow(a) || standsBy(ctx.physics, a) || hitCrossesEdge(ctx, a, self.id)) continue;
       const c = chestOf(a);
       const d = Math.hypot(c.x - o.x, c.z - o.z);
       // (only inside the soft cone around the camera bearing: nothing behind / beside the camera is auto-faced)
@@ -3242,7 +3247,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let best: Actor | null = null;
     let bestD: number = (REWARD.finisher as { lungeRange?: number }).lungeRange ?? REWARD.finisher.range;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a)) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a) || standsBy(ctx.physics, a) || hitCrossesEdge(ctx, a, self.id)) continue;
       const c = chestOf(a);
       const dist = Math.hypot(c.x - o.x, c.z - o.z); // (horizontal: a LAUNCHED target is executed out of the air …)
       if (dist > bestD + EPS) continue;
