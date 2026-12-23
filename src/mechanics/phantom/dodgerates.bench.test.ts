@@ -126,7 +126,7 @@ if (env.DODGE_FROM) {
   if (!(near! > 0 && far! >= near! && far! <= 55)) throw new Error(`DODGE_FROM=${env.DODGE_FROM}: two distances on this 60 m field`);
   CLASSES[env.DODGE as Cls] = [near!, far!];
 }
-const BANDS = [[0, 20], [20, 30], [30, Infinity]] as const;
+const BANDS = [[0, 20], [20, 30], [30, 38], [38, Infinity]] as const;
 const PLAYERS: Record<WhoV2, PlayerSettings> = { decent: DECENT, ordinary: ORDINARY, never: { ...DECENT, miss: 1 } };
 const NAMES = Object.keys(PLAYERS) as WhoV2[];
 const V2 = env.DODGE_V === '2';
