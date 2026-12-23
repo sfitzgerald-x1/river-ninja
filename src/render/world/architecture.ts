@@ -52,6 +52,8 @@ function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
  * ordinary houses; even the individual cusps and pendants cost no draws. */
 export abstract class Architecture {
   constructor(protected readonly winter=false, protected readonly cover?: T.Box3[] | RoofTemplate) {}
+  /** Position-component offsets in the current cell, only for alarm gates. */
+  paperRanges?: Map<Decor, number[]>;
   protected points: number[] = [];
   protected indices: number[] = [];
   // The terrain wash needs the continuous drip line, not the sampled
@@ -1038,10 +1040,13 @@ export abstract class Architecture {
       this.sweep(red,4.75,0,7.04,.27,.43,.43);
       this.recordRoof(start);
       this.sweep('#bd9961',3.31,0,3.88,.05,.067,.363,2);
+      const paper=this.paperRanges?.get(d);
       for(let j=-6;j<=6;j+=2) {
+        paper?.push(this.points.length);
         const u=j/6;
         for(const side of [-1,1]) this.box('#f4eadd',u*1.79,3.15+.31*u*u+.068*side,0,.088,.163,.027,.57*side);
       }
+      paper?.push(this.points.length);
     } else return false;
     return true;
   }
