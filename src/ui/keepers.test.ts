@@ -91,19 +91,20 @@ describe('the gatekeepers', () => {
     const el = (left: number, top: number, s = 48) => ({ getBoundingClientRect: () => ({ left, top, width: s, height: s, right: left + s, bottom: top + s }) });
     // (as touch lies there: the action buttons at the lower right; the menu buttons beside the clock when the phone lies on its side, else below it)
     const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
-    screens.push([320, 568, [el(136, 338), el(136, 393), el(190, 386, 57), el(248, 441, 61)], [el(6, 130), el(6, 196)]]);
+    screens.push([320, 568, [el(136, 338), el(136, 393), el(190, 386, 57), el(248, 441, 61)], [el(208, 90), el(263, 90), el(262, 130, 21)]]);
     try {
       for (const [w, h, buttons, menu] of screens) for (const k of [undefined, court(50), court(7), boss('the Dragon Empress'), boss('the Bandit King'), keepers({ total: 3 })]) {
         vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? menu : buttons ?? []) });
         const r = rig();
         if (!k) r.bus.emit('hint', { id: 3, stage: 2 });
         const frame = r.show(k, view(), 0.3, { touchControls: !!buttons } as Partial<HudView>, w, h);
+        const player = !k && w < h ? [el(w / 4, h * 0.48, w / 3)] : [];
         const rows = k ? frame.rows : frame.phase, at = `${w}x${h} "${rows.map(q => q.t).join(' / ')}"`; expect(rows.length, at).toBeGreaterThan(0); expect(rows.length, at).toBeLessThan(3);
         const top = Math.min(1.3, Math.max(0.78, Math.min(h / 660, w / 480)));
         for (const q of rows) {
           const x0 = k ? q.x - 38 * q.size / 23 : q.x, up = q.y - q.size, down = q.y + 0.4 * q.size; expect(x0, at).toBeGreaterThanOrEqual(0); expect(q.end, at).toBeLessThanOrEqual(w); expect(q.size, at).toBeGreaterThan(k?.says ? 12.4 : 10);
           if (up < 100 * top) { expect(x0, at).toBeGreaterThanOrEqual(17 + 262 * top - 1); expect(q.end, at).toBeLessThanOrEqual(w - (17 + 262 * top) + 1); }
-          for (const b of [...menu, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button at ${c.left},${c.top}`).toBe(false); }
+          for (const b of [...menu, ...player, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button at ${c.left},${c.top}`).toBe(false); }
         }
       }
     } finally { vi.unstubAllGlobals(); }
