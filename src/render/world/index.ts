@@ -43,6 +43,7 @@ import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
+import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
@@ -95,6 +96,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
+  private sealed?: SealedRooms;
   private wells?: ReturnType<typeof drinkingWells>;
   private bars?: CourtBars;
   private finds?: FindStones;
@@ -598,7 +600,11 @@ export class InkWorldRenderer implements WorldRenderer {
     scene.add(this.root);
     const grove = this.grove;
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
-    if (!grove.trees.length) return;
+    const sealed = this.sealed = new SealedRooms(level, this.gates);
+    // Also after a failed load: the fallback forest is final then. Once
+    // disposed the rooms are gone and a late call lists nothing.
+    const list = () => sealed.list(this.root, { sky: this.sky, grove, stems: this.stems, village: this.village });
+    if (!grove.trees.length) { void this.ready.then(list, list); return; }
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
     const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
@@ -620,6 +626,7 @@ export class InkWorldRenderer implements WorldRenderer {
       clearTimeout(deadline);
       if (this.forestLoad === load) this.forestLoad = undefined;
     });
+    void this.ready.then(list, list);
     // Keep fallback-only callers safe without swallowing errors for warm-up.
     void this.ready.catch(err => {
       if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
@@ -675,6 +682,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
+    // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
+    this.sealed?.update(camera);
     if(camera.userData.overview) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
@@ -692,6 +701,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.sealed?.dispose(); this.sealed = undefined;
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
     this.loose.reset();
