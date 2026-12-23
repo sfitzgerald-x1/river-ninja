@@ -145,7 +145,9 @@ for (const seed of SEEDS)
       expect([N.guardBox, N.ambush]).toEqual([undefined, undefined]);
       expect(N.yaw).toBeCloseTo(Math.atan2(K.knight.faces[0] - N.pos.x, K.knight.faces[1] - N.pos.z), 6);
       const was = level(seed, { on: false });
-      for (const id of [2040, 2042]) expect(him(l, id)).toEqual(him(was, id));
+      // (his men are the men they were, and go home with him: his border is theirs)
+      for (const id of [2040, 2042]) expect(him(l, id)).toEqual({ ...him(was, id), letGo: { ...K.lieutenant.letGo } });
+      expect(L.letGo).toEqual({ ...K.lieutenant.letGo });
       expect(l.spawns.enemies.some((e) => e.id === K.lieutenant.takesThePlaceOf)).toBe(false);
       expect(l.spawns.enemies.some((e) => e.id === K.sorcerer.id || e.groupId === K.sorcerer.group), 'the sorcerer is not built yet').toBe(false);
       for (const [what, ids] of Object.entries({
@@ -153,7 +155,7 @@ for (const seed of SEEDS)
         decor: l.decor.map((d) => d.id), pickups: l.pickups!.map((p) => p.id), finds: l.finds!.map((f) => f.id), gates: l.barredGates!.map((g) => g.id),
       })) expect(new Set(ids).size, what).toBe(ids.length);
       // (whoever was there before and is no part of this stands where he stood)
-      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2041, 2054, 2055, K.archer.id, ...REDS].includes(e.id));
+      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2040, 2041, 2042, 2054, 2055, K.archer.id, ...REDS].includes(e.id));
       expect(rest(l)).toEqual(rest(was));
       // (the three reds before the gate: the same men at the same posts, each now with the ground he keeps to; its edge and a blade's reach stay out of the shrine's 15 m)
       expect(REDS.length).toBe(3);
