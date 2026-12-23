@@ -4,18 +4,20 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
 import { inShort, levelDiff } from '../featureOnly.testkit';
+import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { FAR_BANK_ON } from './farBank';
 import { GATES_FORK_ON } from './gatesFork';
 import { AUTUMN_PATH_MAPLES_ON } from './autumnPathMaples';
 import { KEEPERS_GATE_ON } from './gatesForkGate';
 import { GATE_TOPS_ON } from './gateTops';
 import { lateOwn, within, without } from './latePieces.testkit';
+import { WAYSTATION_VILLAGE_ON } from './waystationVillageOn';
 
 const T = { timeout: 1_800_000 };
 const NINJAS = [2108, 2110, 2111, 2112, 2113, 2114, 2115];
-/** what is built on the far bank or after it, off in both levels: the fork vanishes with the far bank, and would be taken for its own; the keepers'
- *  gate moves one of its ninjas and clears two of its spots */
-const LATER = [GATES_FORK_ON, GATE_TOPS_ON, AUTUMN_PATH_MAPLES_ON, KEEPERS_GATE_ON];
+/** what is built on the far bank or after it, off in both levels: the fork vanishes with the far bank, and would be taken for its own;
+ *  the waystation village clears what the far bank planted on its ground, and the keepers' gate moves one of its ninjas */
+const LATER = [GATES_FORK_ON, GATE_TOPS_ON, AUTUMN_PATCHES_ON, AUTUMN_PATH_MAPLES_ON, WAYSTATION_VILLAGE_ON, KEEPERS_GATE_ON];
 const make = (seed: number, on: boolean): Level => {
   const all = [FAR_BANK_ON, ...LATER];
   const was = all.map((s) => s.on);

@@ -9,6 +9,7 @@ import { gateBridge } from '../../render/world/forms';
 import { CLOSURE_OPTS } from '../ascent/closure';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { reachFrom } from '../ascent/reachPins.testkit';
+import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { farBankTrail } from './farBank';
 import { GATES_FORK, GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { KEEPERS_GATE_ON } from './gatesForkGate';
@@ -56,8 +57,8 @@ function follow(L: Level, pts: readonly XZ[], gait: 'run' | 'sprint' = 'sprint',
 const long = (p: readonly XZ[]) => p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
 
 describe('the fork in the thousand gates', () => {
-  // (without the run on the gate tops and the keepers' gate, which are built after it: gateTops.test.ts, gatesForkGate.test.ts)
-  const build = (on: boolean, seed = 1) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = KEEPERS_GATE_ON.on = false; try { return buildJourney(seed); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = KEEPERS_GATE_ON.on = true; } };
+  // (without the run on the gate tops, the two patches of wood and the keepers' gate, built after it)
+  const build = (on: boolean, seed = 1) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = KEEPERS_GATE_ON.on = false; try { return buildJourney(seed); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = KEEPERS_GATE_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const SEEDS = [1, 2, 3];
   /** each level is built once, when a row first asks for it: `forked` as `on`; `shipped` with every switch on */

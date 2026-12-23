@@ -41,7 +41,6 @@ import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
 import { winterBridges } from './winterBridges';
 import { Pond, stillWater } from './pond';
-import { pondBridge, pondStone } from './pondBridge';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -386,7 +385,6 @@ export class InkWorldRenderer implements WorldRenderer {
     const patio=this.patio=forecourt(level,events,eventTime);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
-    const pondPart=pondBridge(level);
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
@@ -395,10 +393,6 @@ export class InkWorldRenderer implements WorldRenderer {
       if(summerFork?.parts.has(s)) continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
-      if(pondPart?.(s)) {
-        batch(s.box.min,f=>f.litter(pondStone(s)));
-        continue;
-      }
       if (rampart?.parts.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       const face=gorge?.faces.get(s);
