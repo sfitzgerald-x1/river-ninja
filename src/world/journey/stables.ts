@@ -57,6 +57,9 @@ export const STABLES = {
     ['stable-crates', 20, 709, 21.8, 710.8, 1.6],
     ['stable-crates', 18, 727, 19.8, 728.8, 1.6],
     ['stable-hay', 30, 729.5, 32.5, 731, 1.6],
+    // (the stack that stood out by the cliff, among the bamboo; the user: "move the hay back towards the stables and out of the bamboo": in the
+    //  paddock, flush with its eastern rail, before the barn)
+    ['stable-hay', 0.28, 715, 1.88, 718, 1.6],
   ] as [string, number, number, number, number, number][],
   /** COVER beside the trail south of the rock face, as if left on the way here (the forest owner: an enemy on the open ground
    *  must be approachable from behind, through cover; the trail coder's spots, map v9): a crouching player close behind one is
