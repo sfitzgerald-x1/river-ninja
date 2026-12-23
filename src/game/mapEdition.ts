@@ -43,6 +43,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     news: 'The autumn woods across the river have grown thick, and more ninjas wait at the thousand gates.',
     changed: { groups: [234, 236, 237, 238] },
   },
+  {
+    edition: 4,
+    news: 'The forest before the fortress is now a snowy valley, and four guardians hold its gate.',
+    // the four gatekeepers (270), and the old forest's squads that are gone; the palace only stands 12 m higher and keeps its dead
+    changed: { groups: [260, 261, 262, 263, 270, 301, 302] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

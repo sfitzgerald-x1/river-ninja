@@ -15,6 +15,7 @@ import { createHollowRonin } from '../../mechanics/ronin';
 import { longForm } from '../journey/mode';
 import { slideTopProblems } from '../slideTop';
 import { buildJourney } from './journey';
+import { VALLEY_GORGE } from '../valleyGorge';
 import { RONIN_ROOF, roninGatehouse } from './roninRoof';
 
 const SEEDS = longForm() ? [1, 2, 3, 100] : [1, 100];
@@ -313,7 +314,13 @@ describe('the Hollow Ronin’s gatehouse roof is no place to stand', () => {
       const added = b.solids.filter((s) => s.tag === RONIN_ROOF.tag);
       expect(added.length).toBe(2);
       // (every other solid as it was, in its place and with its id: the coping's own ids are ones nobody had)
-      expect(b.solids.filter((s) => s.tag !== RONIN_ROOF.tag)).toEqual(a.solids);
+      // (THE ONE EXCEPTION, by name and for its id alone: the new valley's rib beside the fortress tower takes the lowest id nobody has, after the coping took
+      //  its two (`valleyGorge.ts`). Its shape, place and flags are compared like every other solid's. As text: a difference in thousands of records hangs the report)
+      const sameBut = (l: Level['solids']) => l.filter((s) => s.tag !== RONIN_ROOF.tag).map((s) => JSON.stringify(s.tag === VALLEY_GORGE.rib.tag ? { ...s, id: 0 } : s));
+      const [was, now] = [sameBut(a.solids), sameBut(b.solids)];
+      expect(now.length).toBe(was.length);
+      expect(now.filter((s, i) => s !== was[i]).slice(0, 5)).toEqual([]);
+      expect(new Set(a.solids.map((s) => s.id)).size).toBe(a.solids.length);
       expect(b.solids.length).toBe(a.solids.length + 2);
       expect(new Set(b.solids.map((s) => s.id)).size).toBe(b.solids.length);
       for (const k of Object.keys(a) as (keyof Level)[]) if (k !== 'solids') expect(b[k], `seed ${seed}: ${String(k)}`).toEqual(a[k]);

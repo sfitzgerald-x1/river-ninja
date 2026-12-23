@@ -20,6 +20,7 @@ import { buildJourney } from '../../ascent/journey';
 import { type Chain, chainStep, realPlayer } from '../../realTries.testkit';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
+import { asBuilt } from './lift.testkit';
 import { LADDER } from './kit';
 import { PALACE_STAGES } from './palace';
 
@@ -30,7 +31,7 @@ const SHIPPED = [PALACE_STAGES.lowLanding, PALACE_STAGES.barbicanWall];
 /** `on` false: the landing at the deck's height and the barbican's walls without their copings, as before */
 function built(seed: number, on: boolean): Level {
   Object.assign(PALACE_STAGES, { lowLanding: on, barbicanWall: on });
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { lowLanding: true, barbicanWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { lowLanding: true, barbicanWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {

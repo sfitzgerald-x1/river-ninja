@@ -20,6 +20,7 @@ import { airReachContain, lipContain } from '../../airReach';
 import { buildJourney } from '../../ascent/journey';
 import { bodyAt, C, cell, Flood, holds, near, show, X0, X1, Z0, Z1 } from './flood.testkit';
 import { fortGraph } from './graph';
+import { asBuilt } from './lift.testkit';
 
 /** HIS LIFT, the one number to change if the spin's extra height goes (3.84 without it): the highest his feet come over the ground he left,
  *  so the highest top or ground he LANDS on. Measured by the movement coder with the real player: a charged spin released on top of a
@@ -171,7 +172,7 @@ class Search {
 }
 
 beforeAll(() => {
-  L = buildJourney(1);
+  L = asBuilt(() => buildJourney(1));
   gates = L.barredGates!;
   F = new Flood(L);
   air = new PhysicsWorld(L);

@@ -40,7 +40,21 @@ describe("the world coder's fortress pieces", () => {
     expect(wet).toBeGreaterThan(0);
     expect(xMin).toBeGreaterThanOrEqual(s.box.min.x);
     expect(xMax).toBeLessThanOrEqual(s.box.max.x);
-    expect(s.box.max.y).toBeGreaterThanOrEqual(surf + 6.7 + 0.8);
+    // THE GATE AS IT STANDS IN THE LEVEL, raised with the north where the new valley raises it (the spec is written in the old heights, the water here is
+    // the level's own): over all of the water, its top as far over the surface as he can come up, and SHUT BELOW: along one line right across, somewhere in its
+    // depth, the bed stands over its underside. (Not under its front face: in the new valley the fall comes out of a pocket there, less than 0.9 m deep, with the
+    // rock behind it: World Terrain. A gate that hangs free all the way through is still found)
+    const built = L.solids.filter((q) => q.tag === 'water-gate');
+    expect(built.length).toBe(1);
+    const g = built[0].box;
+    const lowest = (z: number) => { let q = Infinity; for (let x = g.min.x; x <= g.max.x + 1e-9; x += 0.25) q = Math.min(q, hf.height(x, z)); return q; };
+    let shut = { z: NaN, bed: -Infinity };
+    for (let z = g.min.z; z <= g.max.z + 1e-9; z += 0.25) if (lowest(z) > shut.bed) shut = { z, bed: lowest(z) };
+    console.log(`WATER GATE as built: y ${g.min.y} … ${g.max.y}, z ${g.min.z} … ${g.max.z}, the bed under its front ${lowest(g.min.z).toFixed(2)}, at z ${shut.z} at least ${shut.bed.toFixed(2)}, ${(g.max.y - surf).toFixed(2)} m over the water`);
+    expect(g.min.y, 'its underside against the bed, along the line where it stands deepest').toBeLessThanOrEqual(shut.bed - WATER_GATE.under + 0.011);
+    expect(xMin).toBeGreaterThanOrEqual(g.min.x);
+    expect(xMax).toBeLessThanOrEqual(g.max.x);
+    expect(g.max.y).toBeGreaterThanOrEqual(surf + 6.7 + 0.8);
   });
 
   it("G0's specs are exactly an entrance gatehouse's boxes (the Empress's, today's layout)", T, () => {
