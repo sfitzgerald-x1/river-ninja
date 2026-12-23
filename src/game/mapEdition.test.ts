@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BOSS_ORDER, type Checkpoint, type EnemySpawn, type Fort, type Level } from '../core/contract';
 import type { Vec3 } from '../core/math';
-import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
+import { LOCK_WAIT_MS, applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
 import { MAP_EDITIONS, carryOver, currentEdition, editionToSave, editionsOf, unseenEditions, type MapEdition } from './mapEdition';
 import type { RouteFacts } from './resume';
 import { buildJourney } from '../world';
@@ -9,7 +9,8 @@ import { pastUnbeatenBoss, resumeAt, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
 import { EventBus } from '../core/events';
 import type { GameEvents } from '../core/contract';
-import { cardKey } from './updateCard';
+import { askUpdate, cardKey } from './updateCard';
+import mainText from './main.ts?raw';
 
 const KEY = { level: 'journey', seed: 1 };
 const EDITIONS: MapEdition[] = [
@@ -206,6 +207,68 @@ describe('two tabs and the store', () => {
     expect(plain(carryOver(again.read, again.unseen, l, facts(l)))).toEqual(plain(accepted));
     expect([again.read.killed, resumeAt(l, again.read, facts(l))]).toEqual([[100], resumeAt(l, accepted, facts(l))]);
   });
+  /** A page whose lock is answered when the test says so; what is stored; and whether a next page would ask again. */
+  const early = () => {
+    const mem = memory(), l = level();
+    mem.map.set(saveKey(KEY), serializeSave(save({ killed: [100, 200, 300] })));
+    let answer: ((lock: unknown) => void) | null = null;
+    const locks = { request: (_n: string, _o: unknown, cb: (lock: unknown) => unknown) => new Promise((done) => (answer = (lock) => done(cb(lock)))) } as unknown as LockManagerLike;
+    const store = new RunStore(mem, KEY, false, locks), read = store.load()!;
+    const text = () => mem.map.get(saveKey(KEY))!;
+    let kept: boolean | null = null;
+    return {
+      store, text, before: text(), answer: (lock: unknown) => answer!(lock), kept: () => kept,
+      press: () => void store.keep(carryOver(read, unseenEditions(read, EDITIONS), l, facts(l))).then((k) => (kept = k)),
+      asksAgain: () => unseenEditions(new RunStore(mem, KEY, false, oneLock()).load()!, EDITIONS).length > 0,
+    };
+  };
+  const turns = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+
+  it('“Continue” pressed before the lock is asked for, or before it is answered: not taken as kept until it is stored (Sol)', async () => {
+    const p = early();
+    p.press();
+    await turns();
+    expect([p.kept(), p.text() === p.before, p.asksAgain()], 'before the lock is asked for').toEqual([null, true, true]);
+    void p.store.acquire();
+    await turns();
+    expect([p.kept(), p.text() === p.before], 'asked for, not answered').toEqual([null, true]);
+    p.answer({});
+    await turns();
+    expect([p.kept(), p.asksAgain()], 'this page is the writer').toEqual([true, false]);
+  });
+  it('… with another tab as the writer, or its save moved on meanwhile: it goes on, and nothing stored is touched', async () => {
+    const other = early();
+    other.press();
+    void other.store.acquire();
+    other.answer(null);
+    await turns();
+    expect([other.kept(), other.text() === other.before, other.store.role]).toEqual([false, true, 'reader']);
+    const mem = memory(), l = level(), conflict = vi.fn();
+    mem.map.set(saveKey(KEY), serializeSave(save()));
+    const store = new RunStore(mem, KEY, false, oneLock()), read = store.load()!, kept = store.keep(carryOver(read, unseenEditions(read, EDITIONS), l, facts(l)));
+    store.onConflict = conflict;
+    const newer = serializeSave(save({ rev: 9, killed: [100] }));
+    mem.map.set(saveKey(KEY), newer);
+    void store.acquire();
+    expect([await kept, mem.map.get(saveKey(KEY)) === newer, conflict.mock.calls.length]).toEqual([false, true, 1]);
+  });
+  it('… and no answer about the lock at all: nobody is held up for good, and a late one does not write the old answer', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = early();
+      p.press();
+      void p.store.acquire();
+      await vi.advanceTimersByTimeAsync(LOCK_WAIT_MS - 1);
+      expect(p.kept()).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(p.kept()).toBe(false);
+      p.answer({});
+      await vi.advanceTimersByTimeAsync(0);
+      expect([p.store.role, p.text() === p.before], 'the run itself saves from here on').toEqual(['writer', true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('the first tab’s answer moves the save on; the second tab’s answer changes nothing stored', async () => {
     const mem = memory();
     mem.map.set(saveKey(KEY), serializeSave(save()));
@@ -223,6 +286,42 @@ describe('two tabs and the store', () => {
     expect(unseenEditions(new RunStore(mem, KEY, false, locks).load(), EDITIONS)).toEqual([]);
     a.clear(false); // Start fresh
     expect(new RunStore(mem, KEY, false, locks).load()).toBeNull();
+  });
+});
+
+describe('the card', () => {
+  /** As much of a page as the card touches. */
+  const stage = () => {
+    const node = () => ({ disabled: false, textContent: '', on: {} as Record<string, () => void>, setAttribute() {}, focus() {}, addEventListener(t: string, f: () => void) { this.on[t] = f; } });
+    const parts: Record<string, ReturnType<typeof node>> = { '#rn-update-news': node(), '.rn-update-fresh': node(), '.rn-update-continue': node() };
+    const card = { ...node(), shown: false, querySelector: (q: string) => parts[q], remove() { card.shown = false; } };
+    const keys = new Set<unknown>();
+    vi.stubGlobal('document', { createElement: () => card, body: { appendChild: () => (card.shown = true) }, activeElement: null });
+    vi.stubGlobal('window', { addEventListener: (_t: string, f: unknown) => keys.add(f), removeEventListener: (_t: string, f: unknown) => keys.delete(f) });
+    return { card, keys, fresh: parts['.rn-update-fresh'], go: parts['.rn-update-continue'] };
+  };
+  it('stays up after “Continue”, its buttons off and the keys still its own, until the answer is stored; also if that fails', async () => {
+    try {
+      for (const fails of [false, true]) {
+        const s = stage();
+        let stored!: () => void, done = false;
+        const keep = vi.fn(() => new Promise<void>((yes, no) => (stored = () => (fails ? no(new Error('x')) : yes()))));
+        void askUpdate('news', () => undefined, keep).then(() => (done = true));
+        s.go.on.click();
+        s.go.on.click();
+        s.fresh.on.click();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        expect([keep.mock.calls.length, s.card.shown, s.go.disabled, s.fresh.disabled, s.keys.size, done]).toEqual([1, true, true, true, 1, false]);
+        stored();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        expect([s.card.shown, s.keys.size, done]).toEqual([false, 0, true]);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('the game gives it the store’s `keep` (main.ts, by its text)', () => {
+    expect(mainText).toMatch(/askUpdate\([^\n]*, \(\) => store\.keep\(saved!\)\)/);
   });
 });
 
