@@ -1191,7 +1191,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #ifdef FORTRESS_SNOW
             vec2 room=(p.xz-fortressBounds.xy)*fortressBounds.zw;
             if (all(greaterThanEqual(room,vec2(0.))) && all(lessThan(room,vec2(1.)))) {
-              if (p.y < texture2D(fortressCeiling,room).r) snow=0.;
+              // Bilinear coverage softens one half-metre cell. Compare against
+              // the *covered* height, not a height interpolated down to zero.
+              vec2 roof=texture2D(fortressCeiling,room).rg;
+              if (p.y*roof.g < roof.r) snow*=1.-smoothstep(.0,.72,roof.g);
             }
           #endif
           float fleck=grain+.56*pool+.35*(f.g-.5);
