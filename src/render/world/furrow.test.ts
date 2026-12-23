@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
-import type { LevelPath } from '../../core/contract';
+import type { Decor, LevelPath } from '../../core/contract';
+import { dugoutTrail } from './dugoutTrail';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { furrow, forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
@@ -164,13 +165,30 @@ it('terminates an unfinished worker on disposal and ignores a stale reply',async
   } finally { vi.unstubAllGlobals(); map.dispose(); }
 });
 
-it('leaves a half-filled trace which vanishes before the last point',()=>{
+it('only draws the buried clue for a dugout candle and leaves path placement alone',()=>{
+  const candle:Decor={id:1,kind:'routeMarker',tag:'dugout-candle',pos:{x:0,y:0,z:0},yaw:0,scale:1,seed:1};
+  expect(dugoutTrail([])).toBeUndefined();
+  expect(dugoutTrail([{...candle,kind:'bamboo'},{...candle,tag:'ordinary'}])).toBeUndefined();
+  const clue=dugoutTrail([candle])!;
+  expect(clue.faint).toBe(true);
+  expect(clue.points.map(p=>[p.x,p.z])).toEqual([[-37,650],[-37.8,651.3],[-38.5,652.6],[-38.8,653.1]]);
+  const ways=route(), paths=new WalkingPaths(ways,[],{trails:ways.map(w=>w.id)});
+  const local={...clue,points:clue.points.map(({x,y,z})=>({x:x+42,y,z:z-650}))};
+  const before=paths.texture(level.data)!, clueMap=paths.texture(level.data,[],[],undefined,forestWay,local)!;
+  const after=paths.texture(level.data)!;
+  expect(clueMap.image.data!.some((v,i)=>v!==before.image.data![i])).toBe(true);
+  expect(after.image.data!.every((v,i)=>v===before.image.data![i])).toBe(true);
+  before.dispose();clueMap.dispose();after.dispose();
+});
+
+it('leaves a half-filled trace tapering into the powder at both ends',()=>{
   const ways=route(),map=trodden(ways,ways.map(w=>w.id),bounds);
   const {geometry}=furrow([{...ways[0],faint:true}],map,bounds,level)!;
   const {rise,position}=geometry.attributes;
   let peak=0;
   for(let i=0;i<rise.count;i++) {
     peak=Math.max(peak,rise.getX(i));
+    expect(position.getZ(i)).toBeGreaterThan(-20);
     expect(position.getZ(i)).toBeLessThan(0);
   }
   expect(peak).toBeGreaterThan(.035);

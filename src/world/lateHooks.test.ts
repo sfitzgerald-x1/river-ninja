@@ -10,6 +10,7 @@ import type { TerrainData } from '../core/contract';
 import { buildJourney } from './ascent/journey';
 import { BANDIT_MOAT_ON } from './banditMoat';
 import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { DUGOUT } from './dugoutOn';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
@@ -43,6 +44,7 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the palace’s crease', on: PALACE_CREASE_ON, points: 2, by: 0.3 },
   { name: 'the palace’s gorge rim', on: PALACE_RIM_ON, points: 165, by: 23 },
   { name: 'the palace’s west hillside', on: PALACE_SLOPE_ON, points: 350, by: 14 },
+  { name: 'the hidden dugout behind D5', on: DUGOUT, points: 60, by: 30 },
 ];
 
 const were = EDITS.map((e) => e.on.on);

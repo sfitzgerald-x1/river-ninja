@@ -286,7 +286,7 @@ export class WalkingPaths {
   /** Bake only the stroke bounds, once. Max-union is independent of order
    * and of point density. Separate channels survive mip filtering at joins.
    * No terrain decal, additional draw or per-frame segment search. */
-  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = [], roots?:Float32Array, furrow?: (id:string)=>boolean) {
+  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = [], roots?:Float32Array, furrow?: (id:string)=>boolean, clue?:LevelPath) {
     const w=(data.cols-1)*data.cellSize, h=(data.rows-1)*data.cellSize;
     const width=Math.min(2048,Math.ceil(w*6)), height=Math.min(2048,Math.ceil(h*6));
     const sx=width/w, sz=height/h;
@@ -294,10 +294,16 @@ export class WalkingPaths {
     const channels=this.hunt ? 4 : 2;
     const bytes=new Uint8Array(channels*width*height);
     const trails=new Set(this.hunt?.trails);
+    // Paint only: a hidden clue cannot open the bamboo or affect placement.
+    let strokes=this.strokes;
+    if(clue && this.hunt) {
+      trails.add(clue.id);
+      strokes=strokes.concat(new WalkingPaths([clue]).strokes);
+    }
     // Cut both channels after the entire painted union, not along the axis
     // of each approach segment. A short turn can put several older segments
     // inside the opening. Never extend the cut beyond the built width.
-    for(const cut of [false,true]) for(const s of this.strokes) {
+    for(const cut of [false,true]) for(const s of strokes) {
       const {surface,main}=s.path;
       if (cut !== (surface==='stairs' || surface==='boards')) continue;
       const x0=Math.max(0,Math.floor((s.minX-data.originX-.35)*sx));
