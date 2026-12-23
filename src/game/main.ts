@@ -16,6 +16,7 @@ import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
+import { pauseLayout } from '../ui/controls';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav, squadsOf } from '../mechanics/enemies';
 import { isEnemyActor } from '../mechanics/shared/enemy';
@@ -845,14 +846,9 @@ const loop = new Loop({
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (showNewRun) {
-      // Touch: keep the button on one line (left:50% would halve its shrink-to-fit width) and between the pause sheet's
-      // two lists on tall layouts (matching its stacked threshold), so it covers no instruction. Desktop unchanged.
-      if (touch.active && !newRunBtn.style.width) {
-        newRunBtn.style.width = 'max-content';
-        newRunBtn.style.maxWidth = '95vw';
-      }
-      const bottom = !touch.active ? '14%' : stage.width < 0.97 * stage.height ? 'calc(50% - 16px)' : '10%';
-      if (newRunBtn.style.bottom !== bottom) newRunBtn.style.bottom = bottom;
+      // Centred in the gap the pause sheet leaves for it. Whole px, so the strings compare equal: written only on change.
+      const top = `${Math.round(pauseLayout(stage.width, stage.height, touch.active, hv.secrets).newRunY)}px`;
+      if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
     }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;

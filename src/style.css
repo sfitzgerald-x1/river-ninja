@@ -123,20 +123,22 @@ canvas#overlay {
 .rn-again:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-again[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .rn-again { animation: none; opacity: 1; } }
-/* New run (pause screen, user: "make this button more stylized"): the ink twin of the end screen's pills. A dark ink
-   pill with a red hanko seal; the warning that it forgets this run sits after a brush rule. Its `bottom` is set by
-   main.ts (desktop 14%, touch between the pause sheet's lists), so its height stays near the old ~34 px. */
+/* New run: the ink twin of the end screen’s pills, centred in the gap measured by pauseLayout. Sized in em, so the whole
+   pill grows with its type: 15px at 1280×720, 22.5px at 1920×1080, 30px at 2560×1440. */
 .rn-newrun {
   position: fixed;
   left: 50%;
-  bottom: 14%;
-  transform: translateX(-50%);
+  top: 50%; /* main.ts sets the actual sheet position */
+  width: max-content;
+  max-width: 95vw;
+  transform: translate(-50%, -50%);
   z-index: 26;
   display: inline-flex;
   align-items: center;
   gap: 0.62em;
   padding: 0.42em 1.35em 0.42em 0.42em;
   font: 600 15px/1 "Iowan Old Style", Georgia, serif;
+  font-size: clamp(15px, min(1.5625vw, 2.083333vh), 30px);
   letter-spacing: 0.05em;
   color: #f4efe3;
   background: #15120f;
@@ -182,14 +184,14 @@ canvas#overlay {
 .rn-newrun:hover {
   background: #221c18;
   border-color: rgba(178, 42, 26, 0.85);
-  transform: translateX(-50%) translateY(-1px);
+  transform: translate(-50%, calc(-50% - 1px));
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 10px 26px rgba(21, 18, 15, 0.34);
 }
 .rn-newrun:hover .rn-newrun-note { color: rgba(244, 239, 227, 0.85); }
-.rn-newrun:active { transform: translateX(-50%) translateY(0); }
+.rn-newrun:active { transform: translate(-50%, -50%); }
 .rn-newrun:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-newrun[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) { .rn-newrun, .rn-newrun:hover { transition: none; transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .rn-newrun, .rn-newrun:hover, .rn-newrun:active { transition: none; transform: translate(-50%, -50%); } }
 /* Esc · Menu (desktop, bottom left, user: "a subtle, esc to see menu cue"): a quiet ink line over the world, no box,
    no pointer events, so it never covers play. */
 .rn-menucue {
@@ -221,7 +223,8 @@ canvas#overlay {
 .rn-menucue-sep { opacity: 0.6; }
 .rn-menucue[hidden] { display: none; }
 /* More games (pause screen, top left; user: a link back to play.scottfitzgerald.ai): a small paper pill, the quiet
-   twin of New run, clear of the centred "Paused" title and the two control lists. */
+   twin of New run, clear of the centred "Paused" title and the two control lists. It grows more gently: 14px at
+   1280×720, 17.5px at 1920×1080, 21px at 2560×1440. */
 .rn-moregames {
   position: fixed;
   left: max(18px, env(safe-area-inset-left));
@@ -232,6 +235,7 @@ canvas#overlay {
   gap: 0.5em;
   padding: 0.6em 1.25em 0.6em 1em;
   font: 600 14px/1 "Iowan Old Style", Georgia, serif;
+  font-size: clamp(14px, calc(7px + min(0.729167vw, 0.972222vh)), 21px);
   letter-spacing: 0.05em;
   color: #15120f;
   background: rgba(244, 239, 227, 0.94);
@@ -247,9 +251,8 @@ canvas#overlay {
 .rn-moregames:hover .rn-moregames-arrow { transform: translateX(-2px); }
 .rn-moregames:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-moregames[hidden] { display: none; }
-/* Phones (Touch thread, tested at 390×844, 320×568, 568×320): a compact More games pill clear of the title, and a
-   slimmer New run on the shortest screens so it never grazes the last instruction. */
-@media (pointer: coarse) and (max-width: 780px) {
+/* Phones and very small windows: a compact More games pill, clear of the title. */
+@media (pointer: coarse) and (max-width: 780px), (max-width: 480px) {
   .rn-moregames {
     left: max(10px, env(safe-area-inset-left));
     top: max(6px, env(safe-area-inset-top));
@@ -258,10 +261,10 @@ canvas#overlay {
     font-size: 12px;
   }
 }
-@media (pointer: coarse) and (max-height: 370px),
-       (pointer: coarse) and (orientation: portrait) and (max-height: 640px) {
-  .rn-newrun { font-size: 13px; padding-block: 0.23em; }
-}
+@media (max-width: 320px) { .rn-moregames { left: max(5px, env(safe-area-inset-left)); } }
+@media (max-height: 500px) and (orientation: portrait) { .rn-moregames { top: max(2px, env(safe-area-inset-top)); padding: 0.16em 0.42em; font-size: 11px; } }
+/* Touch: New run is always at least a 44px target; pauseLayout reserves the room. */
+@media (pointer: coarse) { .rn-newrun { box-sizing: border-box; min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }
 
