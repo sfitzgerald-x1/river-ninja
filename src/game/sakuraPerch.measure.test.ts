@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Action, Actor, InputState, Level, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput, scriptedInput } from '../core/input';
-import { clamp, dist3, distXZ, Rng, yawOf, type Vec3 } from '../core/math';
+import { clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, yawOf, type Vec3 } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { BANDIT_AI, R } from '../mechanics/bandit/bandit';
@@ -311,6 +311,34 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
     return r;
   };
 
+  /** One minute of a player who runs down to `lo` and jumps up to `hi` again and again, throwing all the while; he is healed */
+  const updown = (k: Keeper, ids: readonly number[], hi: Vec3, lo: Vec3, seed: number) => {
+    const rng = new Rng(seed * 7919 + 17), kit = COMBAT as { shurikenMax: number }, had = kit.shurikenMax;
+    kit.shurikenMax = ROW.shoot.ammo;
+    try {
+      const sim = new Sim(level), p = player(sim, hi, yawTo(hi, post(k.id))), men = spawn(sim, ids), him = men[0], hp = (p as unknown as Held).health;
+      let hits = 0, hurt = 0, lost = 0, above = 0, ups = 0, up = false, swings = 0;
+      rouse(sim, p, men, sideOf(k, hi, men.length));
+      const t0 = sim.time; let next = t0 + rng.range(0, 0.6);
+      sim.events.on('hit', (e) => { if (e.attackerId === p.id && e.targetId === k.id) hits++; if (e.targetId === p.id) hurt++; });
+      sim.events.on('enemyTelegraph', () => { swings++; });
+      while (sim.time - t0 < 60 && him.alive()) {
+        hp.hp = hp.max;
+        const mark = sim.time >= next && p.hud().shuriken > 0 ? markOn(p, him) : null;
+        if (mark) next = sim.time + COMBAT.throwCooldown + 0.02;
+        const i = aim(p, mark ?? chestOf(him), mark ? ['throw'] : []), stands = p.view().grounded, goal = up ? hi : lo;
+        if (stands && distXZ(p.pos, goal) < 0.45) { if (up) ups++; up = !up; }
+        const g = up ? hi : lo, d = { x: g.x - p.pos.x, z: g.z - p.pos.z }, l = Math.max(1, Math.hypot(d.x, d.z)), R1 = rightFromYaw(i.cameraYaw), F1 = forwardFromYaw(i.cameraYaw);
+        i.move = { x: (d.x * R1.x + d.z * R1.z) / l, y: (d.x * F1.x + d.z * F1.z) / l };
+        if (up && stands && g.y - p.pos.y > 0.4 && distXZ(p.pos, g) < 3) i.pressed.jump = i.down.jump = true;
+        const h0 = him.hp(), high = p.pos.y - him.pos.y > 1;
+        sim.step(i, FIXED_DT);
+        lost += Math.max(0, h0 - Math.max(0, him.hp())); if (high) above += Math.max(0, h0 - Math.max(0, him.hp()));
+      }
+      return { fell: !him.alive(), t: sim.time - t0, lost, above, hurt, swings, ups, hits };
+    } finally { kit.shurikenMax = had; }
+  };
+
   // ---------------------------------------------------------------- the rows
   for (const k of KEEPERS) describe(k.name, () => {
     const some = () => { const { list } = placesOf(k); expect(list.length, 'no place without a way: there is nothing to ask').toBeGreaterThan(0); return list; };
@@ -353,6 +381,22 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
         expect.soft(sum(r.map((q) => q.hits + q.bounced)), `${c.name}: no shuriken ever reached him: this shows nothing`).toBeGreaterThan(0);
       }
       expect(bad).toEqual([]);
+    }, T);
+
+    // AN OPEN FAULT, by name (the bandit coder, 2026-12-23): alone, against a player who jumps up and down the bank at (75.8, -167.9), he never swings; at three
+    // of the other places he strikes him about half as often as on the flat, or less. Printed, not asked, until his change for it is in.
+    if (k.name === 'the lieutenant') it('6: up and down', () => {
+      const list = some();
+      for (const c of k.crews) list.forEach((pl, n) => {
+        const lo = pl.flats.find((q) => pl.y - q.y > 1.05 && distXZ(q, pl) < 5) ?? pl.flats[0], far = distXZ(lo, pl);
+        const flat = pl.flats.find((q) => Math.abs(q.y - lo.y) < 0.35 && Math.abs(distXZ(q, lo) - far) < 0.6);
+        for (const [what, hi] of [['the bank', pl], ['the same run on the flat', flat]] as const) {
+          if (!hi) { console.log(`PERCH 6 ${c.name} | place ${n + 1} | ${what}: no such ground`); continue; }
+          const r = Array.from({ length: 4 }, (_, i) => updown(k, c.ids, hi, lo, 901 + i));
+          const m = (f: (q: (typeof r)[number]) => number) => r.map((q) => Math.round(f(q))).join(' ');
+          console.log(`PERCH 6 ${c.name} | place ${n + 1} | ${what}, ${(hi.y - lo.y).toFixed(1)} m up, ${far.toFixed(1)} m off | he fell in ${r.filter((q) => q.fell).length} of 4 | health lost ${m((q) => q.lost)}, from above ${m((q) => q.above)} | the player was hit ${m((q) => q.hurt)}, swings ${m((q) => q.swings)} | ups ${m((q) => q.ups)} | s ${m((q) => q.t)}`);
+        }
+      });
     }, T);
 
     it('4: can he stand there at all in play?', () => {
