@@ -19,7 +19,7 @@ import { bodyBox, type Body, type PhysicsWorld, type WallContact } from '../../c
 import { groundTopY } from '../enemies/steer';
 import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
 import { gentlePlanner, GRID, GroundPlanner, isPartial, PENDING, warmUpSearch } from './groundPath';
-import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
@@ -28,6 +28,7 @@ import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarGuard, type StarThrow } from '../shared/starGuard';
 import { yawToward } from '../shared/targeting';
+import { hitCameFrom, isFarThrow, UnseenThrow } from '../shared/unseenThrow';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { HOLD, type HoldMember } from '../enemies/squad';
@@ -124,6 +125,9 @@ export const BANDIT_AI = {
   comeDownReach: 12, // m (XZ): a drop it cannot climb back only with him this near; how far it looks for an edge to step off
   ledgeAfter: 0.5, // s standing above him before it counts as on a ledge
   hitRevealRange: 4,
+  // UNSEEN THROW, two switches (each half is measured alone):
+  throwTellsWhere: true as boolean, // a thrown hit tells him the place it was thrown from (off: the place he was struck at)
+  unseenCap: true as boolean, // hits thrown from beyond visionRangeAlert cost him at most UNSEEN_THROW.cap until he sees the player
   respawnJump: 6,
   wayRetry: 4, // s after which it asks again for a way up to a roof it has given up
   // (a blow from the steps begins a riser lower and half a metre farther off than on the ground: the player's sword reaches that far down, and
@@ -187,7 +191,10 @@ export interface BanditDebug {
 const deg = (d: number) => (d * Math.PI) / 180;
 
 /** Source ranks of a known player position (as the blades' KNOW): at an equal observation time a higher rank wins. */
-export const BANDIT_KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
+export const BANDIT_KNOW = { relayed: 0, thrown: 0.5, hit: 1, heard: 2, sight: 3 } as const; // UNSEEN THROW: thrown = the place a throw came from
+
+/** UNSEEN THROW: the answer to a thrown hit past the cap, as the lieutenant's guard answers one it turns (the spark shows). */
+const TURNED: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false, deflected: true });
 
 /** Bandit swings in progress (wind-up or strike) per squad: BANDIT.maxWindups and the spread rule read it. */
 const windups = new WeakMap<Squad, Set<number>>();
@@ -355,6 +362,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   readonly faction = 'enemy' as const;
   groupId: number;
   readonly health = new Health(BANDIT.hp);
+  /** UNSEEN THROW: what hits thrown from farther off than he can see have cost him since he last saw the player. */
+  private readonly unseenThrow = new UnseenThrow();
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -756,9 +765,19 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (this.lurking) this.spring(ctx, ctx.time);
     }
     const silent = hit.kind === 'assassination';
-    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
+    // UNSEEN THROW: past the cap it is turned (no damage, no flinch, no push), but he still learns the place and goes for it. From
+    // within his alerted sight nothing is capped: a volley into his back is stealth, and he turns and sees who threw it
+    const capped = BANDIT_AI.unseenCap && fromPlayer && !playerDead && !this.seen && hit.damage > 0 && this.thrownFromAfar(hit);
+    const counts = capped ? this.unseenThrow.allows(hit.damage) : hit.damage;
+    if (capped && counts <= 0) {
+      this.learnFromHit(ctx, hit);
+      this.seated = false;
+      return TURNED;
+    }
+    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : counts);
+    if (capped) this.unseenThrow.took(r.damage);
     if (fromPlayer && r.damage > 0 && !playerDead) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, silent ? null : hit);
@@ -766,8 +785,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if (playerDead) return { applied: true, damage: r.damage, killed: false };
     if (fromPlayer && r.damage > 0) this.keepAfter(ctx); // LETS GO
-    const seenAttacker = fromPlayer && p!.alive() && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
-    this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    this.learnFromHit(ctx, hit);
     this.seated = false;
     // DOWN (knocked down / getting up): damage only — hits never restart or extend it
     if (this.action === 'down' || this.action === 'getUp') return { applied: true, damage: r.damage, killed: false };
@@ -798,6 +816,28 @@ export class BanditActor implements EnemyActor, HoldMember {
     return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
   }
 
+  private thrownFromAfar(hit: HitInfo): boolean {
+    const eye = { x: this.pos.x, y: this.pos.y + BANDIT_AI.eyeHeight, z: this.pos.z };
+    return isThrownHit(hit) && isFarThrow((hit as MechanicsHitInfo).thrownFrom, eye, BANDIT_AI.visionRangeAlert, dist3); // (as canSee measures)
+  }
+  /** UNSEEN THROW: alert, with what the hit tells him of the player (alive). One that says where it was thrown from: that place, on
+   *  the ground there (unless he sees him: then where he is). Any other: where he is, from close by, else the place it struck. */
+  private learnFromHit(ctx: SimContext, hit: HitInfo): void {
+    const p = ctx.player;
+    const his = !!p && p.id === hit.attackerId && p.alive();
+    const from = his && BANDIT_AI.throwTellsWhere ? hitCameFrom(hit, (x, z, y) => ctx.physics.groundHeight(x, z, y).y) : null;
+    if (from) {
+      this.becomeAlert(ctx, 'hit', this.seen ? p!.pos : from, ctx.time, BANDIT_KNOW.thrown);
+      return;
+    }
+    const close = his && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
+    this.becomeAlert(ctx, 'hit', close ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+  }
+  /** UNSEEN THROW: may he swing at the place he takes the player to be at? A place he only has from a throw or from a mate is
+   *  one to go to: there he must see or hear him first. */
+  private strikesThere(): boolean {
+    return !BANDIT_AI.throwTellsWhere || this.seen || this.heard || this.lastKnownRank > BANDIT_KNOW.thrown;
+  }
   /** Every push begins here: whether it may carry him over the rim of a roof is this hit's own, never one before it. */
   private shove(hurled: boolean): void {
     this.pushing = true;
@@ -814,10 +854,11 @@ export class BanditActor implements EnemyActor, HoldMember {
     return this.action !== 'none' || !this.grounded;
   }
   evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
-    // (the one that lands tells him as well, for he may not see so far: he took the place where it struck him for the player's, and swung at that)
-    if ((!this.seen || this.aware !== 'alert') && ctx.player && !this.ignorePlayer?.(ctx.player.pos)) {
+    // (one that lands has told him already, learnFromHit; one he evades tells him the same: where it was thrown from, a place to go to and not to
+    // strike at, unless he sees him)
+    if (!star.landed && (!this.seen || this.aware !== 'alert') && ctx.player && !this.ignorePlayer?.(ctx.player.pos)) {
       const woken = this.aware !== 'alert';
-      this.notice(ctx, { x: star.from.x, y: groundTopY(ctx.physics, star.from.x, star.from.z, star.from.y), z: star.from.z }, 'hit');
+      this.becomeAlert(ctx, 'hit', { x: star.from.x, y: groundTopY(ctx.physics, star.from.x, star.from.z, star.from.y), z: star.from.z }, ctx.time, BANDIT_KNOW.thrown);
       if (woken) this.flourish = 0; // (as after a hit: it would root him)
     }
     if (star.landed) return null; // (receiveHit has woken him: he comes on as ever)
@@ -1056,6 +1097,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     const p = ctx.player;
     const s = p && p.alive() ? canSee(ctx, this, p, { range: this.visionRange(true), halfAngleDeg: 180, upDeg: BANDIT_AI.alertUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: BANDIT_AI.eyeHeight }) : null;
     if (p && s?.seen) {
+      this.seen = true; // UNSEEN THROW
+      this.unseenThrow.saw();
       this.meter = 1;
       this.becomeAlert(ctx, 'sight', p.pos);
       return;
@@ -1107,6 +1150,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   standDown(ctx: SimContext): void {
     if (this.dead) return;
     this.forgetStars();
+    this.unseenThrow.saw(); // UNSEEN THROW: a new fight
     this.shoutIn = null;
     this.lastKnown = null;
     this.lastKnownTime = -Infinity;
@@ -1230,6 +1274,7 @@ export class BanditActor implements EnemyActor, HoldMember {
    * ambush). A King's henchman is also stood down by its King (who resets the camp).
    */
   private playerDown(ctx: SimContext): void {
+    this.unseenThrow.saw(); // UNSEEN THROW: a new fight
     this.abortSwing(true);
     this.shoutIn = null;
     this.lastKnown = null;
@@ -1579,6 +1624,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    this.seen = false; // UNSEEN THROW: true only from THIS step's own perception (none while it flees, lies in wait or vaults)
     if (this.fleeTo) {
       // fleeing: no senses, no shouts, no swings — run for the exit, then leave
       if (this.action === 'none') {
@@ -1694,6 +1740,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     const told = !this.seen && alertish && this.toldAbove(ctx);
     if (told) this.know(told, ctx.time, BANDIT_KNOW.relayed);
+    if (this.seen) this.unseenThrow.saw(); // UNSEEN THROW: he saw him (or his King's pursuit made him know)
     switch (this.aware) {
       case 'unaware':
       case 'suspicious':
@@ -2166,7 +2213,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.wantYaw = want;
       return;
     }
-    if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) {
+    if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.strikesThere() && this.startSwing(ctx, tp)) {
       this.resetStuck();
       return;
     }
