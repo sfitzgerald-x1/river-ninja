@@ -194,7 +194,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     const cx = (Math.min(...K8.map((s) => s.box.min.x)) + Math.max(...K8.map((s) => s.box.max.x))) / 2;
     const cz = (Math.min(...K8.map((s) => s.box.min.z)) + Math.max(...K8.map((s) => s.box.max.z))) / 2;
     const onWall = (x: number, y: number, z: number) => K8.some((s) => y > s.box.max.y - 0.3 && x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3);
-    const bad = (x: number, y: number, z: number, g: boolean) => g && (onWall(x, y, z) || (y > 87 && Math.abs(x) < 19.2 && z > f - 0.2 && z < f + 26.2));
+    const bad = (x: number, y: number, z: number, g: boolean) => g && (onWall(x, y, z) || (y > 87 + U && Math.abs(x) < 19.2 && z > f - 0.2 && z < f + 26.2));
     let n = 0;
     for (const full of [false, true]) {
       const { sim, p } = rig(L, full);
@@ -202,7 +202,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
         const mx = (w.box.min.x + w.box.max.x) / 2, mz = (w.box.min.z + w.box.max.z) / 2;
         const thinX = w.box.max.x - w.box.min.x < w.box.max.z - w.box.min.z;
         const sx = thinX ? mx + Math.sign(cx - mx) * 3 : mx, sz = thinX ? mz : mz + Math.sign(cz - mz) * 3;
-        n += NEG(null, sim, p, sx, sz, 84, Math.atan2(mx - sx, mz - sz), full, 8, bad);
+        n += NEG(null, sim, p, sx, sz, 84 + U, Math.atan2(mx - sx, mz - sz), full, 8, bad);
       }
     }
     expect(n).toBe(0);
@@ -242,9 +242,9 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   it.skipIf(ROCK30)('(E3) seed 3, WHERE ROCK #30 IS CLEARED (the palace): the chain fails at its first link — from K9’s floor nothing reaches the fortress run-rock tops (86.5), with Phase', () => {
     const L = shut(3); const f = F(L); const { sim, p } = rig(L, true);
     expect(L.solids.some((s) => s.id === 30 || s.id === 31)).toBe(false);
-    const top = (x: number, y: number, z: number, g: boolean) => g && y > 85.5 && x > 49 && x < 61 && z > f - 50 && z < f - 18;
+    const top = (x: number, y: number, z: number, g: boolean) => g && y > 85.5 + U && x > 49 && x < 61 && z > f - 50 && z < f - 18;
     let n = 0;
-    for (const [x, z] of [[30, f - 15], [40, f - 15], [50, f - 15], [45, f + 5], [55, f - 5]] as [number, number][]) for (let h = 0; h < 4; h++) n += NEG(null, sim, p, x, z, 82, (h * Math.PI) / 2, true, 8, top);
+    for (const [x, z] of [[30, f - 15], [40, f - 15], [50, f - 15], [45, f + 5], [55, f - 5]] as [number, number][]) for (let h = 0; h < 4; h++) n += NEG(null, sim, p, x, z, 82 + U, (h * Math.PI) / 2, true, 8, top);
     expect(n).toBe(0);
   }, 600_000);
   // THE HILLSIDE ABOVE THE GORGE (seed 3): forecourt → rock #30 (a 4.4 m mantle) → with Phase the run-rock tops (86.5) → the
@@ -322,7 +322,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     const shaft = pg.reduce((a, b) => (b.box.max.y > a.box.max.y ? b : a)); const shx = (shaft.box.min.x + shaft.box.max.x) / 2, shz = (shaft.box.min.z + shaft.box.max.z) / 2;
     const rx = (r.box.min.x + r.box.max.x) / 2, rz = (r.box.min.z + r.box.max.z) / 2; const c = C(L), s0 = S(L);
     const above = (x: number, y: number, z: number, g: boolean) => g && y > ry + 0.4 && pg.some((q) => x > q.box.min.x - 0.4 && x < q.box.max.x + 0.4 && z > q.box.min.z - 0.4 && z < q.box.max.z + 0.4);
-    const plateau = (x: number, y: number, z: number, g: boolean) => g && y > 90 && x > -60 && x < -38 && z > s0 - 5 && z < c + 46;
+    const plateau = (x: number, y: number, z: number, g: boolean) => g && y > 90 + U && x > -60 && x < -38 && z > s0 - 5 && z < c + 46;
     for (const full of [false, true]) {
       const { sim, p } = rig(L, full); let n = 0;
       for (const [sx, sz] of [[r.box.min.x + 0.6, rz], [r.box.max.x - 0.6, rz], [rx, r.box.min.z + 0.6], [rx, r.box.max.z - 0.6]] as [number, number][]) n += NEG(null, sim, p, sx, sz, ry + 0.7, Math.atan2(shx - sx, shz - sz), full, 20, above, undefined, [0.5, 0.3, 0.8], ry - 0.2);
