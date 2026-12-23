@@ -44,6 +44,9 @@ export const GRID = {
   // costs ≈ 0.12 ms among a camp's solids (GitHub's machine, six awake at the sakura watchtower), so ≈ 1.8 ms: stepWork alone
   // never bound them (45 cells and 5 ms in one step)
   askCells: 15,
+  // …and all the work they may do in it (stepWork's units: cells, passage probes, expansions), likewise all of a world together: with no new cell to open a question
+  // spent the whole of stepWork on known ones, over a thousand expansions. Counted apart from the others' work, so that they wait for a King's search no longer than for stepWork
+  askWork: 40,
   edgeWork: 0.05, // units a new passage probe costs (a new cell: 1)
   expandWork: 0.08, // units an A* expansion costs (≈ 2 µs)
 };
@@ -125,8 +128,8 @@ class Store {
   }
 }
 const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
-/** The shared per-step sampling budget of a PhysicsWorld: time of the step, units spent, new cells opened by gentle planners. */
-const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number; asked: number }>();
+/** The shared per-step sampling budget of a PhysicsWorld: time of the step, units spent, by gentle planners alone: new cells opened (`asked`) and units (`mild`). */
+const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number; asked: number; mild: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
 /** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
  *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
@@ -152,7 +155,7 @@ export class GroundPlanner {
   lastExpanded = 0;
   /** The step the current query runs in (its shared sampling budget); null: unbudgeted (tests, the bench). */
   private now: number | null = null;
-  /** Its questions can wait a few steps: they share GRID.askCells new cells a step, beside the common budget. */
+  /** Its questions can wait a few steps: they share GRID.askCells new cells and GRID.askWork units a step, within the common budget. */
   gentle = false;
   /** This query honours the excluded legs (his walking route); a reach check does not (an excluded leg is no proof that
    *  the player cannot be reached: it must never make him immune). */
@@ -271,14 +274,16 @@ export class GroundPlanner {
   private spend(units: number, cell = false): boolean {
     if (this.now === null) return true;
     let b = budgets.get(this.phys);
-    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0, asked: 0 }));
+    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0, asked: 0, mild: 0 }));
     if (b.t !== this.now) {
       b.t = this.now;
       b.spent = 0;
       b.asked = 0;
+      b.mild = 0;
     }
-    if (b.spent >= GRID.stepWork || (cell && this.gentle && b.asked >= GRID.askCells)) return false;
+    if (b.spent >= GRID.stepWork || (this.gentle && (b.mild >= GRID.askWork || (cell && b.asked >= GRID.askCells)))) return false;
     if (cell && this.gentle) b.asked++;
+    if (this.gentle) b.mild += units;
     b.spent += units;
     return true;
   }

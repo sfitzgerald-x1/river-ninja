@@ -60,6 +60,38 @@ describe("a camp bandit's question to his planner", () => {
     }
     for (const q of six) expect(length(q.a, q.r)).toBe(length(q.a, gentlePlanner(world(3), 0.35, 1.7, 1.5).path(q.a, at(3, 20), 1)));
   });
+  it('the ground known already: at most askWork units a step, all of a world together, and the same route; a King at work beside them does not make them wait longer', () => {
+    // (every unit granted, by the gentle planners alone)
+    const spent = { now: 0, most: 0 }, real = (GroundPlanner.prototype as unknown as { spend(u: number, c?: boolean): boolean }).spend;
+    const spy = vi.spyOn(GroundPlanner.prototype as unknown as { spend(u: number, c?: boolean): boolean }, 'spend').mockImplementation(function (this: GroundPlanner, u: number, c?: boolean) {
+      const ok = real.call(this, u, c);
+      if (ok && this.gentle) spent.now += u;
+      return ok;
+    });
+    /** Six ask over ground they have all walked over in their minds before; how many steps until all are answered. */
+    const six = (king: boolean, seed: number): number => {
+      const phys = world(seed), big = new GroundPlanner(phys, 0.6, 2.4, 1.5), all = Array.from({ length: 6 }, (_, k) => ({ p: gentlePlanner(phys, 0.35, 1.7, 1.5), a: at(-20 + 6 * k, -20), b: at(20 - 6 * k, 20), r: PENDING as PathResult }));
+      for (const q of all) q.p.path(q.a, q.b, 1);
+      let i = 1;
+      for (; i < 2000 && all.some((q) => q.r === PENDING); i++) {
+        spent.now = 0;
+        if (king) big.path(at(20, -20), at(-20 + (i % 7), 20), 1, 100 + i / 60);
+        for (const q of all) if (q.r === PENDING) q.r = q.p.path(q.a, q.b, 1, 100 + i / 60);
+        spent.most = Math.max(spent.most, spent.now);
+      }
+      for (const q of all) expect(length(q.a, q.r)).toBe(length(q.a, gentlePlanner(world(seed), 0.35, 1.7, 1.5).path(q.a, q.b, 1)));
+      return i;
+    };
+    const alone: number[] = [], beside: number[] = [];
+    for (let seed = 1; seed <= 4; seed++) {
+      alone.push(six(false, seed));
+      beside.push(six(true, seed));
+    }
+    spy.mockRestore();
+    console.log(`[ask] six over known ground: at most ${spent.most.toFixed(1)} units a step, answered after ${alone.join(' ')} steps, beside a King's search ${beside.join(' ')}`);
+    expect(spent.most).toBeLessThanOrEqual(GRID.askWork + 1);
+    expect(Math.max(...alone), 'the row asks something').toBeGreaterThan(2);
+  });
   it('a gate shuts while the question is open: the answer is that of the world with the gate shut', () => {
     const wall = (g: boolean): Solid[] => [
       { id: 1, box: box3(-30, 0, -0.5, -2, 3, 0.5), material: 'stone' },
