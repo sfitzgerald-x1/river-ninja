@@ -22,8 +22,10 @@ it('keeps falling snow and contact effects outside every roofed fortress storey'
     return atlas;
   });
   const solids = level.solids.filter(s => s.box.max.z >= 740 && s.box.min.z <= 970);
+  // The gate's roof is decor, not part of the collision lintel.
+  const decor = level.decor.filter(d => d.kind === 'pagoda' && d.pos.z >= 740 && d.pos.z <= 970);
   try {
-    world.init({ ...level, solids, decor: [], pickups: [], forts: level.forts.filter(f => f.id !== 2) },
+    world.init({ ...level, solids, decor, pickups: [], forts: level.forts.filter(f => f.id !== 2) },
       new T.Scene(), { shadowMap: {} } as T.WebGLRenderer);
     const cover = world.weatherCover();
     mask.setCover(cover);
@@ -61,6 +63,14 @@ it('keeps falling snow and contact effects outside every roofed fortress storey'
     }
     if (solids.some(s => s.tag === 'pagoda-floor')) {
       for (const tag of ['pagoda-floor', 'pagoda-stair', 'pagoda', 'temple-gatehouse']) expect(sampled.has(tag), tag).toBe(true);
+    }
+    // The Sanmon lintel stops at 787.8 / 790.6. Only the drawn roof can
+    // shelter these two points. The open approaches must still take snow.
+    for (const [z, dry] of [[784.5, false], [787, true], [791.5, true], [794, false]] as const) {
+      const { y } = physics.groundHeight(28, z);
+      mask.build(physics, 28, y + 1.6, z);
+      expect(mask.covered(28, y + 1.8, z), `Sanmon air z=${z}`).toBe(dry ? 1 : 0);
+      expect(world.snowOnSurface(28, y, z), `Sanmon contact z=${z}`).toBe(!dry);
     }
     // Neither porch has a collision slab. Check both even if their weather entries disappear.
     const hall = solids.find(s => s.tag === 'temple-hall' && s.material === 'roof')!.box;
