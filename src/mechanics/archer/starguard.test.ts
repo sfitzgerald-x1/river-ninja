@@ -7,6 +7,7 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { box3, dist3, distXZ, yawOf, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
+import { setBattleAsleep } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { STAR_RULE_OFF } from '../shared/starGuard';
 import { chestOf } from '../shared/targeting';
@@ -424,6 +425,66 @@ describe('on her platform', () => {
       expect(r.step + r.duck, name).toBe(20);
       expect(r.step, `${name}: there is room for a step`).toBeGreaterThanOrEqual(10);
     }
+  });
+
+  it("on the way too: another group's battle wakes while she steps, a brook narrower than her samples, and a push: she stops at the edge", T, () => {
+    // (thrown from -z, she steps along x: the edge lies 0.8 m from her on both sides; whichever step it wakes on, she is never beyond it)
+    const G = 77;
+    const over: number[] = [];
+    let steps = 0;
+    for (let wake = -1; wake <= 24; wake++)
+      for (const id of [5700, 5701]) {
+        const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground: [box3(-40, 0, -40, -0.8, 0, 60), box3(0.8, 0, -40, 40, 0, 60)] }] };
+        const w = arena([archerSpawn(id, at(0, 0, 20), Math.PI)], at(0, 0, 0), { level });
+        const a = w.archers[0];
+        setBattleAsleep(w.sim.physics, G, wake >= 0);
+        w.run(0.05);
+        a.notice(w.ctx(), { ...w.player.pos }, 'group');
+        inner(a).cooldown = 9;
+        a.pos.x = 0;
+        a.pos.z = 20;
+        a.vel.x = a.vel.z = 0;
+        guard(w, a);
+        star(w, a);
+        let woke = wake < 0;
+        let most = 0;
+        for (let s = 0; s < 40; s++) {
+          if (!woke && s === wake) {
+            woke = true;
+            if (Math.abs(a.pos.x) > 0.8) break; // (it woke with her already on it: that is not this rule's)
+            setBattleAsleep(w.sim.physics, G, false);
+          }
+          step(w);
+          if (woke) most = Math.max(most, Math.abs(a.pos.x) - 0.8);
+        }
+        if (Math.abs(a.pos.x) > 0.05) steps++;
+        over.push(most);
+      }
+    // (a brook 0.1 m wide and 1.2 m deep, on both sides of her, at every place between two samples)
+    const wet: number[] = [];
+    for (let k = 0; k < 20; k++) {
+      const x = 0.3 + 0.05 * k;
+      const brook = (at: number) => ({ points: [{ x: at, y: -70 }, { x: at, y: 70 }], widths: [0.1, 0.1], surfaceY: [1.2, 1.2], flow: 0 });
+      const w = arena([archerSpawn(5750 + k, at(0, 0, 20), Math.PI)], at(0, 0, 0), { level: { ...flatLevel(), rivers: [brook(x), brook(-x)] as Level['rivers'] } });
+      const a = w.archers[0];
+      w.run(0.05);
+      a.notice(w.ctx(), { ...w.player.pos }, 'group');
+      inner(a).cooldown = 9;
+      a.pos.x = 0;
+      a.pos.z = 20;
+      guard(w, a);
+      star(w, a);
+      let most = 0;
+      for (let s = 0; s < 40; s++) {
+        step(w);
+        most = Math.max(most, Math.abs(a.pos.x) - (x - 0.05));
+      }
+      wet.push(most);
+    }
+    say(`a battle waking on each of 25 steps of her move: farthest over its edge ${Math.max(...over).toFixed(3)} m, she did step in ${steps} of ${over.length} runs; a brook of 0.1 m at 20 places: farthest into it ${Math.max(...wet).toFixed(3)} m`);
+    expect(steps, 'she does step').toBeGreaterThan(20);
+    for (const m of over) expect(m).toBeLessThanOrEqual(1e-6);
+    for (const m of wet) expect(m).toBeLessThanOrEqual(1e-6);
   });
 
   it('no room at all: she ducks', () => {

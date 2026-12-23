@@ -347,7 +347,7 @@ export const ARCHER_AI = {
    *  room than this in every direction she ducks; `stepMin`: s, the shortest step; `duck`: s; `goesOn`: s, a step with at least this much
    *  left answers the next star too; `sample`: m between the places judged along the way; `bearingDeg`: between the directions tried;
    *  `wade`: m of water she may stand in. */
-  star: { reach: STAR.step + 0.1, min: 0.6, stepMin: 0.3, duck: 0.35, goesOn: 0.25, sample: 0.15, bearingDeg: 15, wade: 0.9 },
+  star: { reach: STAR.step + 0.1, min: 0.6, stepMin: 0.3, duck: 0.35, goesOn: 0.25, sample: 0.15, wetSample: 0.03, bearingDeg: 15, wade: 0.9 },
   // --- the cornered jab ---
   jabRadius: 1.9,
   jabArcDeg: 70,
@@ -1366,7 +1366,6 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const phys = ctx.physics;
     const from = { x: this.pos.x, y: this.supportY, z: this.pos.z };
     const most = this.walkLen(phys, from, dir, maxLen);
-    const closed = closedGround(phys, this);
     const st = ARCHER_AI.star.sample;
     let y = from.y;
     let ok = 0;
@@ -1376,9 +1375,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const g = groundTopY(phys, x, z, y + MOVE.stepHeight + 0.05);
       if (Math.abs(g - y) > MOVE.stepHeight || Math.abs(g - from.y) > ARCHER_AI.stepDown) break;
       if (g - phys.groundHeight(x + dir.x * R, z + dir.z * R, g + MOVE.stepHeight + 0.05).y > ARCHER_AI.stepDown) break;
-      if (onCapAt(phys, x, g, z, R, H) || closed?.(from, x, z)) break;
-      const w = phys.waterAt(x, z);
-      if (w && w.surfaceY - g > ARCHER_AI.star.wade) break;
+      if (onCapAt(phys, x, g, z, R, H)) break;
+      if (this.starBarred(ctx, { x: from.x + dir.x * ok, y, z: from.z + dir.z * ok }, x, z)) break; // (a brook may be narrower than a sample)
       if (held && Math.hypot(x - this.post.x, z - this.post.z) > ARCHER_AI.postRadius) break;
       y = g;
       ok = i * st;
@@ -1396,6 +1394,21 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       ok = Math.min(ok, Math.max(0, along - Math.sqrt(apart * apart - off * off)));
     }
     return ok;
+  }
+  /** Does the way from `a` to x / z cross a battle's edge, or water deeper than she may stand in? Asked for the way ahead before she starts, and
+   *  for every step she really makes (integrate): a battle can wake while she is under way, and what is left of a push carries her on. */
+  private starBarred(ctx: SimContext, a: Vec3, x: number, z: number): boolean {
+    const phys = ctx.physics;
+    if (closedGround(phys, this)?.(a, x, z)) return true;
+    const l = Math.hypot(x - a.x, z - a.z);
+    const n = Math.max(1, Math.ceil(l / ARCHER_AI.star.wetSample));
+    for (let i = 1; i <= n; i++) {
+      const px = a.x + ((x - a.x) * i) / n;
+      const pz = a.z + ((z - a.z) * i) / n;
+      const w = phys.waterAt(px, pz);
+      if (w && w.surfaceY - groundTopY(phys, px, pz, a.y + MOVE.stepHeight + 0.05) > ARCHER_AI.star.wade) return true;
+    }
+    return false;
   }
   /** (every step of the way: what pushes or carries her off the line she judged does not take her off her surface) */
   private starFooting(phys: PhysicsWorld, e: Evasion, x: number, z: number): boolean {
@@ -3026,6 +3039,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         if (!this.topExit && !this.footingOk(ctx.physics, nx, nz) && this.footingOk(ctx.physics, this.pos.x, this.pos.z)) {
           this.vel.x = 0;
           this.vel.z = 0;
+        } else if (this.evasion && this.starBarred(ctx, { x: this.pos.x, y: this.supportY, z: this.pos.z }, nx, nz)) {
+          // EVADING A STAR, and the way is closed now: she stops where she is, at once, and stays low for the rest of it
+          this.vel.x = 0;
+          this.vel.z = 0;
+          this.evasion.len = 0;
         }
       }
       if (!reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
