@@ -28,7 +28,7 @@ export const KING_ROCK = {
    *  bandit, who only stands there, the player's feet come 6.8 m up, off one he can launch 7.3; 3.6 m is the least beside a way past a living boss (the Mechanics
    *  Lead, 2026-12-23).
    *  `low`: what counts as low ground. The box ends before the pillar and the stairs in the west. Only ever higher */
-  rim: { x0: -30, x1: -6, z0: -106, z1: -70, over: 10.4, low: 10.5 },
+  rim: { x0: -30, x1: -6, z0: -106, z1: -70, over: 10.9, low: 10.5 },
   /** higher than this is rock */
   rock: 12,
   /** the new ground: the road's (6.0) and a little more, rising towards the new face */
