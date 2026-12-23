@@ -134,7 +134,7 @@ export const SAKURA_MAZE = {
 /**
  * THE WALL ACROSS THE VALLEY, from the hillside south of the stream to the cliff under the northern shelf: behind it lie the bridge and the King's
  * fort. The Mechanics Lead's rule for a built wall: its top is 8.2 m over every place he can stand on in front of it (`within` 26 m; one farther off, to
- * `reach`, counts 3 m lower), a slide-off top nobody can rest on; and where it comes near the shelf, which leads past the King's seal, it stays 5 m under it.
+ * `reach`, counts 3 m lower), a slide-off top nobody can rest on; and where it comes near the shelf, which leads past the King's seal, its end stays 4.75 m under the shelf's edge.
  * Runs along one axis, [x0, z0, x1, z1] on their centre line; the two gates' masonry stands between them.
  */
 export const KING_WALL = {
@@ -159,7 +159,8 @@ export const KING_WALL = {
     // (as high as the pond's: he may stand on the watchtower's roof, y 12.3 to 12.5, 35 m off, and the rule holds from there too)
     { key: 'meadow', run: [28, -104, 28, -84], top: 18 },
     { key: 'meadow-step', run: [24, -84, 28, -84], top: 18 },
-    // (lower: it ends beside the high shelf, whose edge is at y 21, and may be no step onto it. World Terrain's real player: at 16.25 nobody in 8,200 tries, higher is not proven. From the
+    // (lower: it ends beside the high shelf, whose edge is at y 21, and may be no step onto it. World Terrain's real player: at 16.25 nobody in 8,200 tries; at 18 nobody in
+    // 13,408 either, but he came within 1.4 m of the edge, too little beside a way past a living boss: the Mechanics Lead c0300942. From the
     // watchtower's roof the rule is up to 1.4 m short here, `roofShort`: 35 m off, and he never gets that far, sakuraTower.test.ts)
     { key: 'cliff', run: [24, -84, 24, -58], top: 16.25 },
   ] as { key: string; run: readonly [number, number, number, number]; top: number }[],
