@@ -2,11 +2,11 @@
 // No player here (`banditMoat.player.test.ts` has him). Seeds 1 to 3, the long form 1 to 12. Each row has a control beside it, which shows that its
 // measure can see the fault it looks for:
 //  G1 only the moat's own points change, only lower; the road, the causeway, the bandits' posts and the ground under the toll bridge stay;
-//  G2 nothing that was dug lies more than 0.8 m under the water, but for two named places;
+//  G2 nothing that was dug lies more than 0.8 m under the water, but for two named places and the old pool's edge;
 //  G3 no wall of the fort hangs over the ground it stands on;
 //  G4 the fort's shrine keeps 3 m from any water;
-//  G5 no solid, zone or enemy changes but those named;
-//  G6 the reach search gets nobody past the King's seal.
+//  G5 no solid, zone or enemy changes but those named (the Ronin's stones may get another number, not another place);
+//  G6 the reach search gets nobody past the King's seal without Phase, and with it nowhere it does not get today.
 // The switch is on only while a level is built. THE WATER is a step of its own: where the level has none yet, the test lays still water in its copy.
 import { afterAll, describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level, River, Solid, TerrainData, Zone } from '../core/contract';
@@ -148,15 +148,22 @@ const RING: Area = { x0: -36, z0: -176, x1: 28, z1: -104 };
 const RIVER_BED: Area = { x0: 16, z0: -120, x1: 28, z1: -110 };
 const POOL: Area = { x0: 11, z0: -112, x1: 25, z1: -105 };
 const DEEP = 0.8;
-function depths(off: Level, now: TerrainData, note: Faults): { points: number; deepest: number; bed: number; pool: number } {
+function depths(off: Level, now: TerrainData, note: Faults): { points: number; deepest: number; bed: number; pool: number; edge: number } {
   const [a, b] = [new Heightfield(off.terrain), new Heightfield(now)];
-  const out = { points: 0, deepest: -Infinity, bed: -Infinity, pool: -Infinity };
+  const out = { points: 0, deepest: -Infinity, bed: -Infinity, pool: -Infinity, edge: 0 };
+  // (THE POOL's EDGE: the digging ends a grid point before the old pool's bed, and between the two the ground runs down to it. A place counts as that edge only
+  //  where a corner of its cell is bed that lies deeper than the limit and is not dug)
+  const oldBed = (x: number, z: number) => [0, 1].some((i) => [0, 1].some((j) => {
+    const cs = now.cellSize, [gx, gz] = [now.originX + (Math.floor((x - now.originX) / cs) + i) * cs, now.originZ + (Math.floor((z - now.originZ) / cs) + j) * cs];
+    return within(POOL, gx, gz) && b.height(gx, gz) < M.water - DEEP && Math.abs(b.height(gx, gz) - a.height(gx, gz)) < 1e-6;
+  }));
   for (const x of line(RING.x0, RING.x1)) for (const z of line(RING.z0, RING.z1)) {
     const depth = M.water - b.height(x, z);
     if (within(POOL, x, z)) out.pool = Math.max(out.pool, depth);
     if (b.height(x, z) > a.height(x, z) - 1e-6) continue;
     out.points++;
     if (within(RIVER_BED, x, z)) out.bed = Math.max(out.bed, depth);
+    else if (depth > DEEP + 1e-6 && !within(POOL, x, z) && oldBed(x, z)) out.edge++;
     else if (!within(POOL, x, z)) {
       out.deepest = Math.max(out.deepest, depth);
       if (depth > DEEP + 1e-6) note.add(`dug at (${x}, ${z}) it is ${depth.toFixed(2)} m deep`);
@@ -221,19 +228,22 @@ const sameBut = (a: object, b: object, ...skip: string[]) => {
   return cut(a) === cut(b);
 };
 /** what became of everything. `listed`: the differences that are allowed, each by name */
-function differences(was: Things, now: Things, cleared: Cleared, onDug: (b: Box3) => boolean, note: Faults): { listed: string[]; fronts: number } {
+const RENUMBERED = new Set(['ledge-cap', 'gatehouse-coping']);
+function differences(was: Things, now: Things, cleared: Cleared, onDug: (b: Box3) => boolean, note: Faults): { listed: string[]; fronts: number; renumbered: number } {
   const listed: string[] = [];
-  let fronts = 0;
+  let [fronts, renumbered] = [0, 0];
   const name = (s: Solid) => `${s.tag ?? s.material} ${s.id} at (${((s.box.min.x + s.box.max.x) / 2).toFixed(1)}, ${((s.box.min.z + s.box.max.z) / 2).toFixed(1)})`;
   const left = (a: readonly object[], b: readonly object[]) => { const had = new Set(b.map((q) => JSON.stringify(q))); return a.filter((q) => !had.has(JSON.stringify(q))); };
   const gone = left(was.solids, now.solids) as Solid[];
   const named = new Set(cleared.solids.map((s) => s.id));
   for (const s of left(now.solids, was.solids) as Solid[]) {
     if (s.tag === MOAT_FRONTS.tag) { fronts++; continue; }
-    // (the fronts have numbers of their own, far under zero (`addMoatFronts`), so no other piece may get another one, the stones on the ledge by the Hollow Ronin included)
+    // (the fronts have numbers of their own, far under zero (`addMoatFronts`), so no other piece may get another one. But for the Ronin's two kinds of stone, on
+    //  his ledge and on his gatehouse: they take the lowest free numbers by design, and a piece cleared here frees one. They are compared by the rest of them)
     const twin = gone.findIndex((q) => sameBut(q, s, 'id'));
     if (twin >= 0) {
       const [q] = gone.splice(twin, 1);
+      if (RENUMBERED.has(s.tag ?? '')) { renumbered++; continue; }
       note.add(`${name(q)} has another number: ${s.id}`);
       continue;
     }
@@ -258,7 +268,7 @@ function differences(was: Things, now: Things, cleared: Cleared, onDug: (b: Box3
   for (const z of left(now.zones, was.zones) as Zone[]) if (!was.zones.some((q) => q.id === z.id)) note.add(`the zone ${z.id} (${z.kind} ${z.tag ?? ''}) is new`);
   for (const e of left(was.enemies, now.enemies) as EnemySpawn[]) note.add(`the enemy ${e.id} at ${show(e.pos)} is gone or changed`);
   for (const e of left(now.enemies, was.enemies) as EnemySpawn[]) if (!was.enemies.some((q) => q.id === e.id)) note.add(`the enemy ${e.id} at ${show(e.pos)} is new`);
-  return { listed, fronts };
+  return { listed, fronts, renumbered };
 }
 
 // ------------------------------------------------------------------------------------------------ G6
@@ -343,8 +353,9 @@ describe("the moat round the Bandit King's fort: the ground", () => {
         const got = depths(off, on.terrain, note);
         const seen = faults();
         depths(off, dug(on.terrain, [[-28, -140, M.water - 1.5]]), seen);
-        say('G2', seed, `${got.points} dug places, every 0.25 m, at most ${got.deepest.toFixed(2)} m deep; the two exceptions: dug from x 16 on in the north, by the river's bed, ${got.bed.toFixed(2)} m, and the pool under the small fall ${got.pool.toFixed(2)} m; ${note.n} deeper; control: ${seen.n} deeper`);
+        say('G2', seed, `${got.points} dug places, every 0.25 m, at most ${got.deepest.toFixed(2)} m deep; the two exceptions: dug from x 16 on in the north, by the river's bed, ${got.bed.toFixed(2)} m, and the pool under the small fall ${got.pool.toFixed(2)} m; ${note.n} deeper; ${got.edge} samples on the old pool's edge; control: ${seen.n} deeper`);
         expect(got.points).toBeGreaterThan(3000);
+        expect(got.edge, "samples on the old pool's edge").toBeLessThan(100);
         expect(seen.n).toBeGreaterThan(note.n);
         expect(note.bad).toEqual([]);
       }, T);
@@ -397,11 +408,13 @@ describe("the moat round the Bandit King's fort: the ground", () => {
         spoiled.enemies[0].pos.x += 0.01;
         const seen = faults();
         differences(things(off), spoiled, cleared, onDug, seen);
-        say('G5', seed, `${off.solids.length} solids, ${off.zones.length} zones, ${off.spawns.enemies.length} enemies compared; ${got.fronts} stone fronts new; structures on the dug ground that stay: ${cleared.structures.length}; ${got.listed.length} pieces differ and may: ${got.listed.join('; ') || 'none'}; ${note.n} faults; control: ${seen.n} faults`);
+        say('G5', seed, `${off.solids.length} solids, ${off.zones.length} zones, ${off.spawns.enemies.length} enemies compared; ${got.fronts} stone fronts new; structures on the dug ground that stay: ${cleared.structures.length}; ${got.listed.length} pieces differ and may: ${got.listed.join('; ') || 'none'}; ${note.n} faults; ${got.renumbered} of the Ronin's stones have another number, by design; control: ${seen.n} faults`);
         expect(off.solids.length).toBeGreaterThan(500);
         expect(off.zones.length).toBeGreaterThan(10);
         expect(off.spawns.enemies.length).toBeGreaterThan(10);
         expect(got.fronts).toBe(2);
+        // (nothing cleared, nothing renumbered)
+        if (!cleared.solids.length) expect(got.renumbered).toBe(0);
         expect(seen.n).toBe(note.n + 3);
         expect(note.bad).toEqual([]);
       }, T);
@@ -431,6 +444,7 @@ describe("the moat round the Bandit King's fort: the ground", () => {
         const note = faults();
         const lines: string[] = [];
         const few: string[] = [];
+        const before = new Map<string, XYZ[]>();
         for (const phase of ['never', 'always'] as const)
           for (const [name, level] of [['without the moat', off], ['with it', on]] as const) {
             const got = search(level, phase, fort1(level).seal ?? []);
@@ -441,7 +455,15 @@ describe("the moat round the Bandit King's fort: the ground", () => {
               const firm = search(noSlideTops(level), phase, fort1(level).seal ?? []);
               tops = `, ${firm.past.length} of them without slide-off tops`;
               console.log(`MOAT G6 seed ${seed}: ${name}, Phase ${phase}, THE WAY PAST: ${first}`);
-              if (firm.past.length && level === on) note.add(`Phase ${phase}: ${firm.past.length} places past the seal, the first by ${way(firm.cl, firm.past[0])}`);
+              // (WITH Phase the search gets past on today's ground too; on the first way through this stretch he does not have it. The moat may add no place)
+              const at = firm.past.map((i) => ({ i, q: firm.cl.nodes[i] }));
+              if (level === off) before.set(phase, at.map(({ q }) => ({ x: q.x, y: q.y, z: q.z })));
+              else {
+                const fresh = at.filter(({ q }) => !(before.get(phase) ?? []).some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 0.75 && Math.abs(o.y - q.y) < 0.5));
+                tops += `, ${fresh.length} of them new`;
+                if (phase === 'never') note.add(`Phase never: ${firm.past.length} places past the seal, the first by ${way(firm.cl, firm.past[0])}`);
+                else if (fresh.length) note.add(`Phase always: ${fresh.length} new places past the seal, the first by ${way(firm.cl, fresh[0].i)}`);
+              }
             }
             lines.push(`${name}, Phase ${phase}: ${got.all} places, ${got.past.length} past the seal${tops} (starts: ${got.lawful} lawful, in the moat ${got.wet.join(', ') || 'none'})`);
             if (got.all <= 5000) few.push(`${name}, Phase ${phase}: only ${got.all} places`);

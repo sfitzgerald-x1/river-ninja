@@ -6,7 +6,8 @@
 //  P4 off the road he gets into it in every way, and out again;
 //  P5 the culvert is shut;
 //  P6 it opens no new way on to the fort's walls;
-//  P7 nor on to the high ground in the north-west, which leads past the King.
+//  P7 nor on to the high ground in the north-west, which leads past the King;
+//  P8 and P9 the resting place in the south, P10 the mouth into the river, P11 the old pool's edge in the north-east.
 // Each row has a control beside it, which shows that its measure can see the fault it looks for. What really happened is counted, each kind by itself.
 // The switch is on only while a level is built. THE WATER is a step of its own: where the level has none yet, the test lays still water in its copy.
 import { afterAll, describe, expect, it } from 'vitest';
@@ -980,6 +981,39 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         expect(f.placed).toBeGreaterThan(TRIES * 0.9);
         expect(f.jumped).toBeGreaterThan(TRIES / 2);
         expect(up.length, 'the control').toBeGreaterThan(0);
+        expect(note.bad).toEqual([]);
+      }, T);
+
+      // (the captain, 2026-12-23: the digging ends before the old pool under the small fall, and the bed runs down from 0.7 m of water to 1.2: over that edge,
+      //  x 13 to 14.5, z -113.5 to -112, he goes both ways)
+      it("P11 through the old pool's edge he goes both ways", () => {
+        const { on, water } = made(seed);
+        const note = faults(), did = tally();
+        const hf = new PhysicsWorld(on).terrain;
+        const cross = (v: Walker, from: XZ, to: XZ, down: readonly string[]): string => {
+          if (!v.drop(from) || !v.rest()) return 'no start';
+          const a = { ...v.p.pos };
+          let k = 0;
+          for (; k < 360 && !v.ev.back && Math.hypot(to.x - v.p.pos.x, to.z - v.p.pos.z) > 0.6; k++) v.step({ yaw: toward(v.p.pos, to), down: ['forward', ...down] as InputSpec['down'] });
+          if (v.ev.back) return v.ev.back;
+          return Math.hypot(to.x - v.p.pos.x, to.z - v.p.pos.z) <= 0.6 ? 'over' : `held at ${show(v.p.pos)}, set out from ${show(a)}`;
+        };
+        const w = walker(on);
+        const MOVES: [string, readonly string[]][] = [['walking', []], ['sneaking', ['sneak']], ['sprinting', ['sprint']]];
+        // (the moat's bed on one side, the pool's on the other)
+        const [moat, pool] = [[10, 10.75, 11.5, 12.25].map((x) => ({ x, z: -115 })), [12.5, 13.25, 14, 14.75].map((x) => ({ x, z: -110 }))];
+        const depth = (q: XZ) => M.water - hf.height(q.x, q.z);
+        for (const a of moat) for (const b of pool) for (const [name, down] of MOVES) for (const [from, to, way] of [[a, b, 'in'], [b, a, 'out']] as const) {
+          const got = cross(w, from, to, down);
+          did.add(`${name} ${way}: ${got.startsWith('held') ? 'held' : got}`);
+          if (got !== 'over') note.add(`seed ${seed}: ${name} from (${from.x}, ${from.z}) to (${to.x}, ${to.z}): ${got}`);
+        }
+        // the control: a wall across the edge
+        const cw = walker(plus(on, box3(6, 0, -113, 20, 40, -112.5)));
+        const stopped = moat.filter((a, i) => cross(cw, a, pool[i], []).startsWith('held')).length;
+        say('P11', seed, `${water}; ${Math.min(...moat.map(depth)).toFixed(2)} to ${Math.max(...moat.map(depth)).toFixed(2)} m deep in the moat, ${Math.min(...pool.map(depth)).toFixed(2)} to ${Math.max(...pool.map(depth)).toFixed(2)} in the pool; ${did.text()}; ${note.n} faults; control, a wall across it: ${stopped} of 4 held`);
+        expect(Math.min(...pool.map(depth)), 'm deep, the pool').toBeGreaterThan(0.9);
+        expect(stopped, 'the control').toBe(4);
         expect(note.bad).toEqual([]);
       }, T);
     });
