@@ -47,8 +47,9 @@ them. Both commands need Node 22.18 or newer.
   Part of a path works too. Without `paths` it runs the whole suite (add `-f shards=8`), which is rarely needed.
 
 A new test file is fast unless a reviewed row in `scripts/slow-tests.tsv` says otherwise. A fast file over **30 s**
-(import, setup, tests and hooks) is named in the GitHub log and job summary. It fails CI only over **45 s**, allowing for
-variation between GitHub runners. Follow up on every file over the target: make it faster or add a slow-roster row, with
+(import, setup, tests and hooks) is named in the GitHub log and job summary. This fails pull request CI only over **45 s**,
+allowing for runner variation. On pushes to `main`, timings only warn; test failures still fail CI. Follow up on every
+file over the target: make it faster or add a slow-roster row, with
 tabs between the four columns:
 
 ```
