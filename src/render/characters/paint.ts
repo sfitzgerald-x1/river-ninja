@@ -3,6 +3,7 @@ import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 import { templeWash, plume, steel } from './shogun';
+import { wandererWash } from './wanderer';
 import { shatter } from './fracture';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
@@ -268,7 +269,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               point.z-=t*omen.z*.52;
             }
           #endif
-          if(swatch.y==25. || swatch.y==37. || swatch.y==38.) {
+          if(swatch.y==25. || swatch.y==37. || swatch.y==38. || swatch.y==74.) {
             float loose=smoothstep(.29,1.,uv.y);
             point.z+=loose*.049*sin(7.*position.x+2.7*updraft.y+position.z*5.);
             point.x+=loose*.03*cos(3.*updraft.y+position.y*8.);
@@ -480,6 +481,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
           if(k==21.) col=mix(vec3(.47,.26,.111),vec3(.99,.803,.56),v);
+          #ifdef WANDERER
+            ${wandererWash}
+          #endif
           if(k==66.) col=mix(vec3(.175,.062,.045),vec3(.612,.232,.119),v);
           if(k==67.) col=mix(vec3(.314,.091,.038),vec3(.791,.333,.15),v);
           if(k==68.) col=mix(vec3(.641,.152,.032),vec3(1.,.468,.106),v);
