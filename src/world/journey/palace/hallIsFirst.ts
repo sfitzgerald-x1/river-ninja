@@ -97,7 +97,8 @@ export const HALL_FIRST = {
   added: [
     { name: 'fill of side gate 14\'s door', tag: 'court-wall', x: [-29, -28], z: [833.5, 835.5], foot: 70.5, top: 73.5 },
     { name: 'wall across the hall', tag: 'court-wall', x: [-41, -29], z: [852, 853], foot: 66.45, top: 82, ground: true, coped: true },
-    { name: 'wall across the lane', tag: 'court-wall', x: [-32, -31], z: [823.5, 831.5], foot: 67.16, top: 80, ground: true, coped: true },
+    // (81.3 is needed over the sill of W2's door in G-D's passage, 70.5, which he reaches before gate 5: the lead's rule, 10.8 m)
+    { name: 'wall across the lane', tag: 'court-wall', x: [-32, -31], z: [823.5, 831.5], foot: 67.16, top: 82, ground: true, coped: true },
     // (each step runs to the wall: no undercut)
     ...Array.from({ length: FLIGHT.n }, (_, k): HallPart => ({
       name: `step ${k + 1} from the top`, tag: 'walk-stair', x: OUT.x, z: [r3(831.5 - FLIGHT.tread * (k + 1)), 831.5],
