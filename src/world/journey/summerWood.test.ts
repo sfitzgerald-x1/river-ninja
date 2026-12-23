@@ -97,7 +97,15 @@ for (const seed of [1, 8])
       expect(Math.max(...banks.map(Math.abs))).toBeLessThan(0.12);
       expect(Math.max(...steps)).toBeLessThan(0.12);
       expect(LEFT_PATH.filter(([x, z]) => x > -18 && x < 0.3 && z > 0 && z < 8).every(([, z]) => z === 3)).toBe(true);
-      expect(zones.length).toBe(SUMMER_WOOD_DENSE.length + SUMMER_WOOD.reeds.beds.length + (SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense.length : 0));
+      // (a box that reached into a camp is cut round it, so it can be several: those are counted apart, the rest are what was planned)
+      const open = SUMMER_WOOD.camp.slow;
+      const atFire = (x0: number, z0: number, x1: number, z1: number) => SUMMER_WOOD.camps.some(({ fire: [x, z] }) => x0 < x + open && x1 > x - open && z0 < z + open && z1 > z - open);
+      const planned = [...SUMMER_WOOD_DENSE, ...(SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense : [])];
+      const cut = planned.filter(([x0, z0, x1, z1]) => atFire(x0, z0, x1, z1));
+      const pieces = zones.filter(({ box: q }) => cut.some(([x0, z0, x1, z1]) => q.min.x > x0 - 0.6 && q.max.x < x1 + 0.6 && q.min.z > z0 - 0.6 && q.max.z < z1 + 0.6));
+      console.log(`SUMMER WOOD seed ${seed}, slow growth: ${planned.length} boxes planned, ${cut.length} of them cut round a fire into ${pieces.length}`);
+      expect(zones.length - pieces.length).toBe(planned.length - cut.length + SUMMER_WOOD.reeds.beds.length);
+      expect(zones.filter(({ box: q }) => atFire(q.min.x + 1e-3, q.min.z + 1e-3, q.max.x - 1e-3, q.max.z - 1e-3)).length, 'slow growth at a fire').toBe(0);
       expect(trunks.length).toBeGreaterThan(120);
       expect(tight).toEqual([]);
       // the meadow by the falls is SUMMER wood, up to the pool: a cherry here and there; the terrace east of the pond is the mix (the user's two pictures)
@@ -115,6 +123,55 @@ for (const seed of [1, 8])
       expect(low.map((z) => z.id)).toEqual([]);
       console.log(`SUMMER WOOD checkpoints, seed ${seed}: ` + l.checkpoints.filter((c) => c.pos.z > -140 && c.pos.z < 330).map((c) => `${c.shrine ? 'SHRINE' : 'checkpoint'} ${c.id} '${c.name}' (${c.pos.x.toFixed(1)}, ${c.pos.z.toFixed(1)})`).join('; '));
       expect(shrines.map((c) => c.name)).toEqual([]);
+      // NO TREE ON A PATH, nor in the mouth of one (the user, 2026-12-23), whoever planted it: every trunk and every drawn tree against all the maze's paths
+      const paths = l.paths!.filter((p) => ['town-road', 'left-path', 'left-find', 'falls-trail'].includes(p.id));
+      expect(paths.length).toBe(4);
+      const line = paths.flatMap((p) => p.points.slice(1).flatMap((b, i) => {
+        const a = p.points[i];
+        const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.2);
+        return Array.from({ length: n + 1 }, (_, k) => ({ id: p.id, half: p.width / 2, x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n }));
+      }));
+      // (where the way to the falls comes out on the bank: 2.5 m on, toward the water)
+      const [e0, e1] = paths.find((p) => p.id === 'falls-trail')!.points.slice(-2);
+      const el = Math.hypot(e1.x - e0.x, e1.z - e0.z);
+      for (let k = 0; k <= 12; k++) line.push({ id: 'the mouth of falls-trail', half: 1.2, x: e1.x + ((e1.x - e0.x) / el) * k * 0.2, z: e1.z + ((e1.z - e0.z) / el) * k * 0.2 });
+      const wayOff = (x: number, z: number) => line.reduce((m, q) => { const d = Math.hypot(q.x - x, q.z - z) - q.half; return d < m.d ? { d, id: q.id } : m; }, { d: Infinity, id: '' });
+      const stand = l.solids.filter((s) => s.tag === 'trunk').map((s) => { const [x, z, r] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2, (s.box.max.x - s.box.min.x) / 2]; const o = wayOff(x, z); return { x, z, d: o.d - r, id: o.id }; })
+        .sort((a, b) => a.d - b.d);
+      const word = (q: { x: number; z: number; d: number; id: string }) => `(${q.x.toFixed(1)}, ${q.z.toFixed(1)}) ${q.d.toFixed(2)} m from ${q.id}`;
+      const drawn = l.decor.filter((d) => ['blossom', 'maple', 'pine'].includes(d.kind)).map((d) => ({ x: d.pos.x, z: d.pos.z, ...wayOff(d.pos.x, d.pos.z) })).filter((q) => q.d < 0.3);
+      console.log(`SUMMER WOOD seed ${seed}, trunks nearest to a path's edge: ${stand.slice(0, 5).map(word).join('; ')}`);
+      expect(stand.filter((q) => q.d < 0.2).map(word), 'trunks on a path').toEqual([]);
+      expect(drawn.map(word), 'drawn trees on a path').toEqual([]);
+      // (and none stands there without its trunk, or a trunk without its tree)
+      expect(l.decor.some((d) => d.kind === 'blossom' && Math.hypot(d.pos.x + 65, d.pos.z + 19.6) < 1), "the cherry of the user's picture").toBe(false);
+
+      // EVERY FIRE IS A CAMP (the user, 2026-12-23), in the maze and in the village, whoever lit it: no trunk within 3 m, no slow growth, level, and either drawn as a
+      // camp or beside a house; and somebody of it sits or stands by it
+      const roofs = l.solids.filter((s) => /roof|barn|farm|house|hut|mill/.test(s.tag ?? ''));
+      const fires = l.decor.filter((d) => d.kind === 'campfire' && d.tag !== 'brazier' && d.pos.x > -90 && d.pos.x < 80 && d.pos.z > -75 && d.pos.z < 157);
+      const wrong: string[] = [];
+      const says = fires.map(({ pos: f, tag }) => {
+        const off = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.hypot(Math.max(b.min.x - f.x, f.x - b.max.x, 0), Math.max(b.min.z - f.z, f.z - b.max.z, 0));
+        const trunk = Math.min(...l.solids.filter((s) => s.tag === 'trunk').map((s) => off(s.box)));
+        const growth = Math.min(...l.zones.filter((z) => z.kind === 'thicket' && z.dense).map((z) => off(z.box)));
+        const house = Math.min(...roofs.map((s) => off(s.box)));
+        const men = l.spawns.enemies.map((e) => Math.hypot(e.pos.x - f.x, e.pos.z - f.z)).filter((d) => d < 12).sort((a, b) => a - b);
+        const hs = Array.from({ length: 16 }, (_, k) => sim.physics.terrainHeight(f.x + Math.sin((k * Math.PI) / 8) * 2.3, f.z + Math.cos((k * Math.PI) / 8) * 2.3));
+        const slant = Math.max(...hs) - Math.min(...hs);
+        const at = `(${f.x.toFixed(1)}, ${f.z.toFixed(1)})`;
+        if (trunk < 3) wrong.push(`${at}: a trunk ${trunk.toFixed(1)} m off`);
+        if (growth < 3) wrong.push(`${at}: slow growth ${growth.toFixed(1)} m off`);
+        if (!/^camp-/.test(tag ?? '') && house > 12) wrong.push(`${at}: neither a camp nor a house`);
+        return `${at} ${tag ?? 'untagged'}: trunk ${trunk.toFixed(1)}, growth ${growth.toFixed(1)}, house ${house.toFixed(1)}, men ${men.map((d) => d.toFixed(1)).join(' ') || 'none'}, slant ${slant.toFixed(2)}`;
+      });
+      console.log(`SUMMER WOOD seed ${seed}, the fires: ${says.join('; ')}`);
+      expect(fires.length).toBeGreaterThanOrEqual(5);
+      expect(wrong, 'fires that are no camp').toEqual([]);
+      // (and where the three reds sleep, nothing grows under their cloth, before it or at the rack: the captain, 2026-12-23; the trees stay)
+      const under = l.decor.filter((d) => d.kind === 'grass' && d.pos.x > -69.8 && d.pos.x < -64 && d.pos.z > 122.3 && d.pos.z < 127.5);
+      expect(under.map((d) => `${d.tag ?? 'grass'} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`), "bushes at the reds' shelter").toEqual([]);
+
       // the camps: nobody within 16 m of a shrine, on open level ground, off the slow growth, and no camp in another's sight
       const foes = l.spawns.enemies.filter((e) => e.id >= 2040 && e.id <= 2049);
       const bad: string[] = [];

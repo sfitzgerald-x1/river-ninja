@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { lateBlockProblems } from './lateOrder';
 import { bridgeTop, FALLS_CHERRIES, SUMMER_TOWN, SUMMER_TOWN_ON, tallBoulder, TOWN_TOWERS, type TownGate } from './summerTown';
-import { HOUSE_GROUPS } from './summerFights';
+import { CAMP_ALARM, HOUSE_GROUPS } from './summerFights';
 import { summerSwitches } from './summerWood';
 import { STRETCH_OF } from '../stretch';
 import { OLD_ROAD, TOWN_ROAD, TOWN_ROAD_ID, TOWN_TAKES } from './summerRoad';
@@ -103,7 +103,10 @@ describe('the walled village', () => {
     const ids = (l: Level) => l.spawns.enemies.map((e) => e.id);
     expect(ids(a).filter((id) => !ids(b).includes(id)).sort()).toEqual([2002, 2003, 2006, 2009]);
     expect(ids(b).filter((id) => !ids(a).includes(id)).sort()).toEqual([2020, 2021, 2022, 2023, 2024]);
-    for (const e of b.spawns.enemies) { const w = a.spawns.enemies.find((q) => q.id === e.id); if (w && e.id !== 2010) expect(e, `enemy ${e.id}`).toEqual(w); }
+    // (one thing more: the last red gate calls the two reds at the pond, `CAMP_ALARM`; but for that they are who they were)
+    const called: readonly number[] = CAMP_ALARM.reds;
+    expect(b.spawns.enemies.filter((e) => e.alarm).map((e) => e.id).sort()).toEqual([...called, ...a.spawns.enemies.filter((e) => e.alarm).map((e) => e.id)].sort());
+    for (const e of b.spawns.enemies) { const w = a.spawns.enemies.find((q) => q.id === e.id); if (w && e.id !== 2010) expect(called.includes(e.id) ? { ...e, alarm: undefined } : e, `enemy ${e.id}`).toEqual(w); }
     expect({ ...b.spawns, enemies: [] }).toEqual({ ...a.spawns, enemies: [] });
     // the shrines: the same ones in the same order; two of them move
     expect(b.checkpoints.length).toBe(a.checkpoints.length);

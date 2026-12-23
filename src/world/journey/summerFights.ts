@@ -36,6 +36,12 @@ export const SUMMER_KEEPERS = {
    *  round a bend, and from the knight's ground no line runs along the trail to the sorcerer's post */
   find: [[5, 59], [16, 63], [25, 68], [31, 74.5], [38, 76], [46, 74]],
   oval: [[46, 73.5, 6.5], [40, 72.5, 5.5]],
+  /** THE TRAIL ENDS IN THE WOOD (the user, 2026-12-23: "just add some trees around the shuriken location so it feels like a forrest path deadend"): maples in a
+   *  horseshoe behind and beside the stone and the old pagoda, bushes and ferns under them, the trail its only opening; and the wood closes in along the last
+   *  stretch. The oval above stays what is free of SLOW growth. `box` [x0, z0, x1, z1]: where they may stand. In m: `ring` from the find to a trunk, `trail` from
+   *  the trail's middle to its bark, `sight` from every line on which the blade is seen from the trail, `wall` from the town's wall, `space` trunk to trunk */
+  deadEnd: { box: [32, 63, 62, 80], ring: 3.1, trail: 1.6, sight: 0.55, pagoda: 1.5, wall: 5.5, space: 2.1, scale: [1.05, 1.35], slope: 45,
+    under: { cell: 0.85, trail: 1.3, low: 1.9, find: 1.7, pagoda: 1, sight: 0.9, bush: [0.85, 1.3], fern: [0.8, 1.15] } },
   /** THE MAIN GATE, barred until both have fallen (`SUMMER_TOWN.gates.main`). `bar`: half its thickness; `court` [x0, z0, x1, z1]: both posts and
    *  the ways between them, at any height */
   gate: { bar: 0.25, court: [-70, -14, 56, 100] },
@@ -49,15 +55,17 @@ export const SUMMER_KEEPERS = {
    *  bridge, 22 m from the shrine, so that neither they nor their blades come within its 15 m (the Mechanics Lead, 2026-12-23). They have
    *  something to throw, so a box is allowed for them */
   reds: {
-    camp: 'bridge guard', box: [-63.4, 118, -54, 131.8],
+    camp: 'bridge guard', box: [-68.5, 118, -54, 130.4], // (its west edge 3.5 m off the rock: at -70 seven spots on a roof inside the gate, which sheds him, saw the edge)
     /** TIMBER STACKS along their bank, end to end (x from and to, the ends in z, height): from inside the gate he threw at them from 24 to 37 m, and
      *  they throw 18 m; what he does not see he cannot throw at (the Mechanics Lead, 2026-12-23). Their ground ends short of the line through the
      *  open gate, and these two stand clear of it and of the stacks. From the top of the bridge he looks over, within their 18 m. `h`: each its own,
-     *  as timber is stacked; none lower than 3.1. THE HEIGHT AND THE WEST EDGE HANG TOGETHER: west of x -63.4 the ground climbs by a metre, and a man up there looks over them.
-     *  THE NORTH END AND THE GROUND HANG TOGETHER: the northernmost line from inside through the gateway to
-     *  the ground's far corner passes the stacks 0.28 m inside their end. A larger ground, or shorter stacks, and he sees them again */
-    stacks: { x: [-54.8, -54], z: [118, 123.7, 129.4, 135], h: [3.2, 3.5, 3.1] },
-    posts: { 2046: [-62.8, 130.5], 2047: [-61.4, 131.2], 2048: [-55.8, 131.2] } as Readonly<Record<number, readonly [number, number]>>,
+     *  as timber is stacked; none lower than 2.6: enough on their level floor (22.5: ringGround.ts, `camp`). On the uncut hillside, which climbs from x -62 on, a man looked over them.
+     *  THE NORTH END AND THE GROUND HANG TOGETHER: the northernmost line from inside through the gateway to the ground's far corner passes the stacks
+     *  0.3 m inside their end. A larger ground, or shorter stacks, and he sees them again */
+    stacks: { x: [-54.8, -54], z: [118, 123.7, 129.4, 135], h: [2.75, 3.1, 2.6] },
+    // (2046 at the log south of the fire: on its far side he was seen from the bridge past the stacks' north end, 19 m off, and the reds throw 18:
+    //  3 of 20 runs with one dead who had not thrown back, 2 are allowed)
+    posts: { 2046: [-64.8, 125.8], 2047: [-62.7, 129.8], 2048: [-56, 129.6] } as Readonly<Record<number, readonly [number, number]>>,
   },
   /** AN INK CACHE where the two paths meet, in the open beside the road; `cache` is its own switch (measured with it and without) */
   cache: true as boolean,
@@ -121,7 +129,7 @@ export function townFights(P: Parts): void {
   const th = (x: number, z: number) => P.hf.height(x, z);
   const [fx, fz] = F.camp.fire;
   fightGround(P, 'rice camp', [fx - 1, fz]);
-  P.decor('campfire', fx, fz, { scale: 0.9 });
+  P.decor('campfire', fx, fz, { scale: 0.9, yaw: -Math.PI / 2, tag: 'camp-bandit' }); // (open toward the road, west of it)
   const [ax, az] = riceArcher();
   const s = F.camp.stand;
   const g = P.range(ax - s.half, az - s.half, ax + s.half, az + s.half);

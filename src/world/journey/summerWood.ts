@@ -94,7 +94,7 @@ export const SUMMER_WOOD = {
   /** the find's id (`Find.id`), FIXED FOR GOOD: the save keeps it; never counted, never changed, never given to another find
    *  (701 spring, 702 summer, 703 autumn, 704 winter: the game shell) */
   findId: 702,
-  /** what stands behind it, so that a man who comes up the trail knows the spot is meant: an old garden pagoda of five tiers, `back` m past
+  /** what stands by it, so that a man who comes up the trail knows the spot is meant: an old garden pagoda of five tiers, wished for `back` m past
    *  the find and `side` m to the left of it, so that the blade and its glint stand against the dark growth. No lantern: those are the village's lamps and the shrines that save. `scale`: 1.67 m to its tip, less than a man */
   findMark: { back: 1.4, side: 1.3, scale: 0.085 },
   /** the stone it lies on: half its width, and its top over the ground (he steps up 0.4 m) */
@@ -109,12 +109,19 @@ export const SUMMER_WOOD = {
   lamps: [[-32.6, -5.6], [-25.2, -12]],
   /** clearings [x, z, radius]: the three camps, the River shrine, the way from the split to the footbridge, the path beside the archer's log pile, the find */
   clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-57.4, 99.3, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
+  /** A FIRE IS A CAMP (the user, 2026-12-23: "this fire is way too close to the tree, there should be a small campsite here if there is going to be a fire"):
+   *  round every fire of the maze no trunk nearer than `trunk` m, no bush, and no slow growth within `slow`; and by its tag it is drawn with what its men need
+   *  (a log, blankets, a pot; `camp-ninja`: cloth on poles, a weapon rack). `yaw`: toward the road, that side stays open */
+  camp: { trunk: 4.2, slow: 3.5 },
+  /** ... and where the three reds sleep, behind their fire: no bush or fern under the cloth, before it or at the weapon rack (`leaves`: a bush's own width).
+   *  Trees stay: the cloth hangs between them */
+  sleep: { x: [-69.8, -64], z: [122.3, 127.5], leaves: 0.9 },
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [
-    { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], who: [[2043, -44.6, 9], [2044, -38.2, 13.6], [2045, -44.4, 14.4]] },
-    { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
-    { key: 'bridge guard', of: 'blade', fire: [-61.9, 127.9], who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
+    { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], open: -90, tag: 'camp-bandit', who: [[2043, -34.8, 8.9], [2044, -37, 11.1], [2045, -44.4, 14.4]] }, // (two by their fire, the third over the road watches it)
+    { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], open: 0, tag: 'camp-bandit', who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
+    { key: 'bridge guard', of: 'blade', fire: [-64.3, 128], open: 90, tag: 'camp-ninja', who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
   ],
   /** from the split he sees the footbridge: no trunk in this wedge of the near bank [from, bearings in degrees from +z toward +x], low growth only */
   sight: { from: [-29.3, -9], a0: 42, a1: 72, x1: -14 },
@@ -153,7 +160,7 @@ export const SUMMER_WOOD = {
   /** the open bank before the bridge */
   view: { x0: -63, x1: -46, z0: 121 },
   /** the way to the falls camp, off the first bend: open ground, a narrower path */
-  falls: [[-34, 1], [-46, -3], [-58, -10], [-66, -20]],
+  falls: [[-34, 1], [-46, -3], [-58, -10], [-66, -20], [-67.6, -23.2]], // (almost to the water: from there he must see where it begins)
   /** THE REED BEDS [z0, z1] across the river, from the wood to the town's wall: without them, wading up the middle passed every camp */
   reeds: { beds: [[101, 108], [111, 120]], cell: 1.1 },
   /** the slow shallows, shown (World Art 2): waist-high tufts, staggered from the bank out to where the slow growth ends, the water in
@@ -371,6 +378,14 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     bare.push({ box: [px0, pz0, px1, pz1], gap: W.tree.gap });
     P.clear(px0 - 0.6, pz0 - 0.6, px1 + 0.6, pz1 + 0.6, { trees: true, undergrowth: true, zones: false, rocks: true });
   }
+  const bed = { x0: W.sleep.x[0] - W.sleep.leaves, x1: W.sleep.x[1] + W.sleep.leaves, z0: W.sleep.z[0] - W.sleep.leaves, z1: W.sleep.z[1] + W.sleep.leaves };
+  P.clear(bed.x0, bed.z0, bed.x1, bed.z1, { trees: false, undergrowth: true, zones: false });
+  // (round every fire: see `camp`)
+  for (const { fire: [cx, cz] } of W.camps) {
+    const c = W.camp.trunk;
+    bare.push({ box: [cx, cz, cx, cz], gap: c });
+    P.clear(cx - c, cz - c, cx + c, cz + c, { trees: true, undergrowth: true, zones: false, rocks: true });
+  }
   const isBare = (x: number, z: number, r: number) => bare.some(({ box: [a, b, c, d], gap }) => Math.max(a - x, x - c, b - z, z - d) < gap + r);
 
   // ---- the trees: thrown over the plan alone, in an order drawn from the seed; then each is kept or dropped on its own ground
@@ -446,6 +461,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
       const d = off(x, z);
       if (!grows(x, z) || d < W.under.road || segD(x, z, glint) < 1.1 || slope(x, z) > 45 || wet(x, z, 0.5) || isBare(x, z, 0)) continue;
       if (solids.some((s) => x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4)) continue;
+      if (x > bed.x0 && x < bed.x1 && z > bed.z0 && z < bed.z1) continue;
       const k = d < W.under.low ? 1 : q.next();
       P.decor('grass', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(k < 0.5 ? q.range(0.8, 1.25) : q.range(0.7, 1.1)), tag: k < 0.5 ? 'bush' : 'fern' });
     }
@@ -586,15 +602,74 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   P.solid(box3(fx - half, P.range(fx - half, fz - half, fx + half, fz + half).min - 0.4, fz - half, fx + half, top, fz + half), 'rock', { tag: 'find-stone', key: 'summer-find-stone' });
   P.out.finds = [{ id: W.findId, kind: 'shuriken', pos: { x: fx, y: top, z: fz } }];
   const [ux, uz] = [Math.sin(toFind), Math.cos(toFind)]; // (ahead; to his left: (uz, -ux), as in `rightFromYaw`)
-  const [mx, mz] = [fx + ux * W.findMark.back + uz * W.findMark.side, fz + uz * W.findMark.back - ux * W.findMark.side];
-  // (its foot on the lowest ground under it: on a slope no corner hangs)
-  P.decor('pagoda', mx, mz, { y: P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35).min - 0.03, yaw: toFind + Math.PI, scale: W.findMark.scale, tag: 'garden-pagoda' });
-  for (const [x, z, k] of keepers ? [[r3(fx + 1.8), r3(fz + 0.9), 0.8], [r3(fx + 0.6), r3(fz + 2), 0.6], [r3(fx - 1.6), r3(fz + 1.6), 0.5]] : [[39.8, 71.9, 0.8], [38.6, 73, 0.6], [36.4, 72.6, 0.5]]) P.decor('rock', x, z, { scale: k });
+  const low = keepers ? [[r3(fx + 1.8), r3(fz + 0.9), 0.8], [r3(fx + 0.6), r3(fz + 2), 0.6], [r3(fx - 1.6), r3(fz + 1.6), 0.5]] : [[39.8, 71.9, 0.8], [38.6, 73, 0.6], [36.4, 72.6, 0.5]];
+  // THE PAGODA's PLACE (the user, 2026-12-23: "move this forward a hair so its not clipping into the valley side"): as near to `findMark` as the ground lets its
+  // whole foot stand level: beside the find or behind it, never before it, off the trail and off the low stones
+  let [mx, mz, worth] = [fx + ux * W.findMark.back + uz * W.findMark.side, fz + uz * W.findMark.back - ux * W.findMark.side, Infinity];
+  const wish = [mx, mz];
+  for (let back = 0.1; back <= 2; back += 0.1) for (let side = -2.2; side <= 2.2; side += 0.1) {
+    const [x, z] = [fx + ux * back + uz * side, fz + uz * back - ux * side];
+    if (Math.hypot(back, side) < 1.2 || segD(x, z, FIND) < 1.2 || low.some(([a, b]) => Math.hypot(a - x, b - z) < 0.9)) continue;
+    const g = P.range(x - 0.45, z - 0.45, x + 0.45, z + 0.45);
+    const cost = Math.max(0, g.max - g.min - 0.05) * 20 + Math.hypot(x - wish[0], z - wish[1]);
+    if (cost < worth) [mx, mz, worth] = [r3(x), r3(z), cost];
+  }
+  const foot = P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35);
+  // (its lowest step, 9 cm high, shows all round; its base reaches 8 cm under it, so no corner hangs)
+  P.decor('pagoda', mx, mz, { y: r3(Math.min(foot.max, foot.min + 0.07)), yaw: toFind + Math.PI, scale: W.findMark.scale, tag: 'garden-pagoda' });
+  for (const [x, z, k] of low) P.decor('rock', x, z, { scale: k });
   // (the older trees, shrubs and boulders of the ground go from the clearing, and from nowhere else: boxes that fill its circle)
   const rings: readonly (readonly [number, number, number])[] = keepers ? [...K.oval, [K.knight.at[0], K.knight.at[1], K.knight.clear]] : [W.clear.find(([x, z]) => x === fx && z === fz)!];
   for (const [rx, rz, open] of rings) for (let k = 1; k < 18; k++) {
     const [a, b] = [open * Math.cos((k * Math.PI) / 36), open * Math.sin((k * Math.PI) / 36)];
     P.clear(rx - a, rz - b, rx + a, rz + b, { trees: true, undergrowth: true, zones: false, rocks: true });
+  }
+
+  // ---- the dead end round the find (`deadEnd`): from the find outward, each tree where every rule lets it stand; a seed of its own, so no other tree moves
+  if (keepers) {
+    const D = K.deadEnd;
+    const [x0, z0, x1, z1] = D.box;
+    // (the lines on which the blade is seen: from every half metre of the trail's second half)
+    const eyes: XZ[] = [];
+    for (let k = 1; k < FIND.length; k++) {
+      const [[ax, az], [ex, ez]] = [FIND[k - 1], FIND[k]];
+      const n = Math.ceil(Math.hypot(ex - ax, ez - az) / 0.5);
+      for (let i = 0; i < n; i++) if (ax + ((ex - ax) * i) / n > 19) eyes.push([ax + ((ex - ax) * i) / n, az + ((ez - az) * i) / n]);
+    }
+    const blade: XZ = [fx, fz];
+    const inTheWay = (x: number, z: number, m: number) => eyes.some((e) => segD(x, z, [e, blade]) < m);
+    const beside = (x: number, z: number, m: number, all: readonly { box: { min: { x: number; z: number }; max: { x: number; z: number } } }[]) => all.some(({ box: b }) => Math.hypot(Math.max(b.min.x - x, x - b.max.x, 0), Math.max(b.min.z - z, z - b.max.z, 0)) < m);
+    const walls = solids.filter((s) => /^town-/.test(s.tag ?? ''));
+    const rng = new Rng((Math.imul(ctx.seed, 73856093) ^ 0x3b9d5) >>> 0 || 1);
+    const tries: { x: number; z: number; k: number; seed: number; d: number }[] = [];
+    for (let z = z0; z < z1; z += 0.6) for (let x = x0; x < x1; x += 0.6) {
+      const t = { x: r3(x + rng.range(0, 0.6)), z: r3(z + rng.range(0, 0.6)), k: rng.next(), seed: rng.int(1, 1 << 30), d: 0 };
+      tries.push({ ...t, d: Math.hypot(t.x - fx, t.z - fz) });
+    }
+    for (const { x, z, k, seed: first, d } of tries.sort((a, b) => a.d - b.d)) {
+      let seed = first;
+      while (((Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0) >>> 7) % 6 >= 2) seed++;
+      const scale = r3(D.scale[0] + (D.scale[1] - D.scale[0]) * k);
+      const r = trunkBaseRadius('maple', scale, seed) as number;
+      if (d < D.ring + r || segD(x, z, FIND) < D.trail + r || inTheWay(x, z, D.sight + r) || Math.hypot(x - mx, z - mz) < D.pagoda + r) continue;
+      if (slope(x, z) > D.slope || wet(x, z, W.tree.water) || beside(x, z, D.wall + r, walls) || beside(x, z, W.tree.gap + r, solids)) continue;
+      if (P.out.solids.some(({ box: b, tag }) => (tag === 'trunk'
+        ? Math.hypot((b.min.x + b.max.x) / 2 - x, (b.min.z + b.max.z) / 2 - z) < Math.max(D.space, (b.max.x - b.min.x) / 2 + r + W.tree.gap + 0.05)
+        : beside(x, z, W.tree.gap + r, [{ box: b }])))) continue;
+      maple(x, z, r, scale, seed, r3(k * Math.PI * 2));
+    }
+    const U = D.under;
+    const stand = P.out.solids.filter((s) => s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1);
+    for (let z = z0; z < z1; z += U.cell) for (let x = x0; x < x1; x += U.cell) {
+      const [px, pz, k, turn, size] = [r3(x + rng.range(0, U.cell)), r3(z + rng.range(0, U.cell)), rng.next(), rng.next(), rng.next()];
+      // (where the clearing was, and behind the find on to the foot of the rock, where bare ground showed between the last trees; elsewhere the wood has its own)
+      if (px < fx + 3 && !K.oval.some(([a, b, c]) => Math.hypot(px - a, pz - b) < c + 0.6)) continue;
+      const t = segD(px, pz, FIND);
+      if (t < U.trail || Math.hypot(px - fx, pz - fz) < U.find || Math.hypot(px - mx, pz - mz) < U.pagoda || inTheWay(px, pz, U.sight) || slope(px, pz) > 50 || beside(px, pz, 0.35, stand)) continue;
+      const bush = t > U.low && k < 0.65;
+      const [lo, hi] = bush ? U.bush : U.fern;
+      P.decor('grass', px, pz, { yaw: r3(turn * Math.PI * 2), scale: r3(lo + (hi - lo) * size), tag: bush ? 'bush' : 'fern' });
+    }
   }
 
   // ---- the slow ground
@@ -606,8 +681,12 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     if (keepers || z0 >= sz + 3.5 || z1 <= sz - 3.5 || x0 >= sx + 3.5 || x1 <= sx - 3.5) return [x0, z0, x1, z1];
     return ([[sx + 3.5, z0, x1, z1], [x0, z0, sx - 3.5, z1], [x0, sz + 3.5, x1, z1], [x0, z0, x1, sz - 3.5]] as Rect[]).reduce((a, b) => (area(b) > area(a) ? b : a));
   });
-  for (const [x0, z0, x1, z1] of W.quiet.on ? [...slow.flatMap((b) => around(b, W.quiet.first.open)), ...W.quiet.archer.strip] : slow) {
-    const g = P.range(x0, z0, x1, z1);
+  // (no slow ground in a camp: a box that reaches into one is cut round it)
+  const c = W.camp.slow;
+  const cut = W.camps.reduce<Rect[]>((bs, { fire: [cx, cz] }) => bs.flatMap((b) => around(b, [cx - c, cz - c, cx + c, cz + c])), slow);
+  for (const [x0, z0, x1, z1] of W.quiet.on ? [...cut.flatMap((b) => around(b, W.quiet.first.open)), ...W.quiet.archer.strip] : cut) {
+    // (over the whole metres round it: a piece cut round a fire has edges between them, and its highest corner lay between two samples)
+    const g = P.range(Math.floor(x0), Math.floor(z0), Math.ceil(x1), Math.ceil(z1));
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + W.top.rock) : m), g.max + W.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(g.min - 1), z0, x1, r3(top), z1), tag: 'summer-wood', dense: true });
   }
@@ -625,7 +704,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   // (with the keepers on the LIEUTENANT stands in 2041's place, under his own number: 2041 is RETIRED for good, no other enemy ever gets it)
   for (const c of W.camps) {
     const [fx, fz] = c.fire;
-    P.decor('campfire', fx, fz, { scale: 0.9 });
+    P.decor('campfire', fx, fz, { scale: 0.9, yaw: r3((c.open * Math.PI) / 180), tag: c.tag });
     const [bx0, bz0, bx1, bz1] = K.reds.box;
     const own = P.range(bx0, bz0, bx1, bz1); // (the rule reads x and z alone)
     const boxed = keepers && c.key === K.reds.camp ? { guardBox: box3(bx0, r3(own.min - 1), bz0, bx1, r3(own.max + 4), bz1) } : {};

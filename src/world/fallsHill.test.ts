@@ -15,6 +15,7 @@ import { reliefFeatures, sheerFaces, terrainRibs } from './relief';
 import { scanRock, standsAt, wedged } from './rockWedge.testkit';
 import { FALLS_HILL, fallsHillFoot, fallsHillRock, FALLS_HILL_LAST, FALLS_HILL_ON } from './fallsHill';
 import { longForm } from './journey/mode';
+import { RONIN_LEDGE } from './roninLedge';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = env.HILL_SEEDS ? env.HILL_SEEDS.split(',').map(Number) : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100] : [1, 8];
@@ -143,11 +144,18 @@ describe('the hillside by the falls camp', () => {
       // the water, the falls, everyone who lives there, the trails, the shrines: as they were
       for (const k of ['rivers', 'falls', 'spawns', 'paths', 'checkpoints', 'forts', 'sections', 'pickups'] as const) expect(JSON.stringify(on[k]), k).toBe(JSON.stringify(off[k]));
       // no id moves: every solid is the one it was; only trees and rocks standing on the edited cells are gone
-      const was = new Map(off.solids.map((s) => [s.id, s]));
-      const now = new Set(on.solids.map((s) => s.id));
-      for (const s of on.solids) expect({ id: s.id, tag: s.tag }).toEqual({ id: was.get(s.id)?.id, tag: was.get(s.id)?.tag });
+      // (but for the stones on the Hollow Ronin's ridge, #503: they come later and take the ids of felled trees by design, so they are read by their
+      // places: the same stones in both levels, to the millimetre)
+      const isCap = (s: Level['solids'][number]) => s.tag === RONIN_LEDGE.stone.tag;
+      const caps = (l: Level) => l.solids.filter(isCap).map(({ box: { min: a, max: b } }) => [a.x, a.y, a.z, b.x, b.y, b.z].map((v) => v.toFixed(3)).join(' ')).sort();
+      expect(caps(off).length, "stones on the Ronin's ridge").toBeGreaterThan(0);
+      expect(caps(on), 'the same stones').toEqual(caps(off));
+      const [had, has] = [off.solids.filter((s) => !isCap(s)), on.solids.filter((s) => !isCap(s))];
+      const was = new Map(had.map((s) => [s.id, s]));
+      const now = new Set(has.map((s) => s.id));
+      for (const s of has) expect({ id: s.id, tag: s.tag }).toEqual({ id: was.get(s.id)?.id, tag: was.get(s.id)?.tag });
       // (this edit runs before the valley's edges: a tree both would take is on its list, and gone from the other level too)
-      expect(off.solids.filter((s) => !now.has(s.id)).map((s) => s.id).sort()).toEqual(cleared.solids.map((s) => s.id).filter((id) => was.has(id)).sort());
+      expect(had.filter((s) => !now.has(s.id)).map((s) => s.id).sort()).toEqual(cleared.solids.map((s) => s.id).filter((id) => was.has(id)).sort());
       expect(cleared.structures).toEqual([]);
 
       // NOWHERE TO STAND ON THE CLIFF's FACE, between the camp's floor and the rim: every 6 cm
@@ -160,27 +168,33 @@ describe('the hillside by the falls camp', () => {
         const rim = z > FALLS_HILL.rim.southOf + 2 ? FALLS_HILL.rim.lo - 2 : FALLS_HILL.rim.south - 1.5;
         for (let x = foot - 3; x <= foot + 2; x += 1 / 16) if (hf.height(x, z) > 28 && hf.height(x, z) < rim && standsAt(hf, x, z)) holds.push(`(${x}, ${hf.height(x, z).toFixed(1)}, ${z})`);
       }
-      expect(holds.slice(0, 12), `places to stand on the face: ${holds.length}`).toEqual([]);
+      expect.soft(holds.slice(0, 12), `places to stand on the face: ${holds.length}`).toEqual([]);
 
       // THE ROCK IS DECLARED, and exempt from the no-blade rule by name (the Lead's conditions): every face and blade lies inside its boxes,
       // no more of them than when it was agreed, and none of their corners holds him
       const info = RELIEF_OF.get(on)!;
       const F = reliefFeatures(info);
-      expect(info.declared?.length, 'declared').toBeGreaterThan(0);
-      expect(sheerFaces(on, F.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
-      expect(terrainRibs(on, F.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+      expect.soft(info.declared?.length, 'declared').toBeGreaterThan(0);
+      expect.soft(sheerFaces(on, F.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
+      // (the whole level is read: the palace's hillsides, z 864 on, have blades of their own, with this cliff and without it. None that is not there
+      // without it, and none at all this side of the summer village's north wall)
+      const ribs = (l: Level) => terrainRibs(l, reliefFeatures(RELIEF_OF.get(l)!).ribExempt).map((f) => ({ z: f.z, at: `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m` }));
+      const [ribsOff, ribsOn] = [ribs(off), ribs(on)];
+      console.log(`seed ${seed}: blades on the whole level without the cliff ${ribsOff.length}, with it ${ribsOn.length}: ${ribsOn.map((q) => q.at).join(' ')}`);
+      expect.soft(ribsOn.map((q) => q.at).filter((q) => !ribsOff.some((o) => o.at === q)), 'blades this cliff brings').toEqual([]);
+      expect.soft(ribsOn.filter((q) => q.z < 200).map((q) => q.at), 'blades by the falls and the village').toEqual([]);
       const rock = scanRock(off, on);
       const boxes = fallsHillRock();
-      expect(rock.blades.filter((q) => !boxes.some((r) => q.x >= r.x0 && q.x <= r.x1 && q.z >= r.z0 && q.z <= r.z1)), 'blades outside the declared rock').toEqual([]);
-      expect(rock.blades.length, 'blades').toBeLessThanOrEqual((BLADES[seed - 1] ?? 8) + 3);
+      expect.soft(rock.blades.filter((q) => !boxes.some((r) => q.x >= r.x0 && q.x <= r.x1 && q.z >= r.z0 && q.z <= r.z1)), 'blades outside the declared rock').toEqual([]);
+      expect.soft(rock.blades.length, 'blades').toBeLessThanOrEqual((BLADES[seed - 1] ?? 8) + 3);
       const w = wedged(on, rock.places);
       console.log(`seed ${seed}: blades ${rock.blades.length}, places a corner could hold him ${rock.places.length}, tries ${w.tries}, held ${w.held.length}`);
-      expect(w.held.slice(0, 20), 'places that hold him').toEqual([]);
+      expect.soft(w.held.slice(0, 20), 'places that hold him').toEqual([]);
 
       const before = climb(off, 8.5);
       const after = climb(on, 8.5);
       console.log(`seed ${seed}: before ${JSON.stringify(before)} after ${JSON.stringify(after)} cells ${cells} trees and rocks removed ${cleared.solids.length}; compared with main: ${main !== null}`);
-      expect(before.high).toBeGreaterThan(50);
-      expect(after.high).toBe(-Infinity);
+      expect.soft(before.high).toBeGreaterThan(50);
+      expect.soft(after.high).toBe(-Infinity);
     }, 600_000);
 });

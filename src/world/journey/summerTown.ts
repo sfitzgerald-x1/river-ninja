@@ -23,8 +23,8 @@ import type { Solid, SolidMaterial } from '../../core/contract';
 import { Parts } from './kit';
 import { HOUSE_GROUPS, townFights } from './summerFights';
 import { BROOK_ARCH, brookTop, TOWN_ROAD } from './summerRoad';
-import { FALLS_HILL_ON } from '../fallsHill';
-import { RING_GROUND_ON } from '../ringGround';
+import { FALLS_HILL_LAST, FALLS_HILL_ON } from '../fallsHill';
+import { RING_GROUND_LAST, RING_GROUND_ON } from '../ringGround';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
@@ -57,7 +57,7 @@ export const SUMMER_TOWN = {
   /** the arched timber bridge (World Art 2's version A; agreed 2026-12-22): a ramp from x −58 (`foot`) to −52, an arch rising
    *  `crown` to x −40, level (`top`) through the gate to x −33. Nothing he can stand on is higher than y 24.5 */
   bridge: {
-    ramp: -58, x0: -52, level: -40, x1: -33, z: 137.5, width: 4, top: 23.9, foot: 22.5, crown: 0.55, thick: 0.45, tread: 0.5,
+    ramp: -58, x0: -52, level: -40, x1: -33, z: 137.5, width: 4, top: 23.9, foot: 22.5, crown: 0.55, thick: 0.45, tread: 0.5, under: 2.4,
     rail: { z: [135.72, 139.28], thick: 0.32, h: 1.22 },
     lamp: { x: [-52, -43.5], side: 0.44, h: 2.545 },
     pier: { x: [-49, -44], thick: 0.88, z0: 135.62, z1: 139.38 },
@@ -134,6 +134,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     const off = [RING_GROUND_ON.on ? '' : 'RING_GROUND_ON', FALLS_HILL_ON.on ? '' : 'FALLS_HILL_ON'].filter(Boolean).join(' and ');
     throw new Error(`half a village: SUMMER_TOWN_ON is on, ${off} off; set them together (summerSwitches, summerWood.ts)`);
   }
+  // (and both edits must have RUN: a merge once dropped their calls while the switches stayed on, and the wall stood beside uncut ground. World Terrain, 2026-12-23)
+  if (SUMMER_TOWN_ON.on && !(RING_GROUND_LAST.cells && FALLS_HILL_LAST.cells)) throw new Error('half a village: its ground edits are switched on but have not run (relief.ts: applyRingGround, applyFallsHill)');
   const S = SUMMER_TOWN;
   const P = new Parts(ctx.terrain, 2, HOUSE_GROUPS[0]); // (its groups are the three houses': the drawing sorts roofs by them)
   const g = 590; // one group for the whole ring, so the renderers can treat it as one structure
@@ -160,6 +162,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     // (a gateway's side ends flush at its opening, not half a wall's thickness into it)
     const b1 = key === 'river-corner' ? S.main.z1 : key === 'exit-north' ? S.exit.z1 : b;
     const d1 = key === 'river-1' ? S.main.z0 : d;
+    // (EACH PIECE OF THE WALL IS ONE SOLID THAT SHEDS HIM, and must stay so: he cannot run on its side, kick off it or grab it. A plain wall with a coping of
+    // its own would give him about 2 m more. Measured so, with a bandit beside him on the bridge: 4.52 m under the top, the bar is 3.5: the Movement Audit, 2026-12-23)
     slide(box3(a, low(a, b1, c, d1) - S.foot, b1, c, top, d1), 'stone', 'town-wall', `town-${key}`);
     clearRound(a, b1, c, d1);
   }
@@ -225,6 +229,19 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
       const r = B.pier.thick / 2;
       slide(box3(x - r, low(x - r, B.pier.z0, x + r, B.pier.z1) - S.foot, B.pier.z0, x + r, bridgeTop(x) - B.thick, B.pier.z1), 'wood', 'town-bridge-pier', `town-bridge-pier-${i}`);
     }
+    // THE ABUTMENTS: stone under the deck wherever less than `under` m are left between it and the bank, at the arch's outer foot and from the gate's sill to the
+    // steps inside. A player who ran in under there had no room to stand, and the push that freed him put him out on the far side of the wall
+    // (the Movement Audit, 2026-12-23: from (-35.5, 21.8, 135.5) to (-40.4, 21.7) in one step, the gate shut)
+    const abutment = (xa: number, xb: number, top: number, key: string) => slide(box3(xa, low(xa, z0, xb, z1) - S.foot, z0, xb, top, z1), 'stone', 'town-wall', key);
+    const room = (xa: number, xb: number, top: number) => top - P.range(xa, z0, xb, z1).max;
+    for (let k = 0; k < n(B.x0, B.pier.x[0] - B.pier.thick / 2); k++) {
+      const xa = B.x0 + k * B.tread;
+      const top = bridgeTop(xa + B.tread / 2) - B.thick;
+      if (room(xa, xa + B.tread, top) < B.under) abutment(xa, xa + B.tread, top, `town-bridge-abutment-out-${k}`);
+    }
+    // (inside it is closed over its whole length: the sill's inner face is where the room begins to run out)
+    const from = S.main.x + h;
+    for (let k = 0; B.under > 0 && k < 4; k++) abutment(from + ((B.x1 - from) * k) / 4, from + ((B.x1 - from) * (k + 1)) / 4, B.top - B.thick, `town-bridge-abutment-in-${k}`);
     P.clear(B.ramp - 3, z0 - 2, B.x1 + 5, z1 + 2, { trees: true, undergrowth: true, zones: true, rocks: true });
     // the first sight of the bridge and the gate, as he comes round the last bend: no tree on the bank in front of them
     P.clear(S.view.x0, S.view.z0, S.view.x1, S.view.z1, { trees: true, undergrowth: false, zones: false });

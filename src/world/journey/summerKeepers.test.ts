@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BODY_SIZE, CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { barredGateProblems } from '../../core/barredGates';
-import { box3, type Vec3 } from '../../core/math';
+import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { WalkAreas } from '../../core/walkAreas';
 import { retiredTo } from '../../game/resume';
@@ -145,7 +145,9 @@ for (const seed of SEEDS)
       expect([N.guardBox, N.ambush]).toEqual([undefined, undefined]);
       expect(N.yaw).toBeCloseTo(Math.atan2(K.knight.faces[0] - N.pos.x, K.knight.faces[1] - N.pos.z), 6);
       const was = level(seed, { on: false });
-      for (const id of [2040, 2042]) expect(him(l, id)).toEqual(him(was, id));
+      // (his men are the men they were, and go home with him: his border is theirs)
+      for (const id of [2040, 2042]) expect(him(l, id)).toEqual({ ...him(was, id), letGo: { ...K.lieutenant.letGo } });
+      expect(L.letGo).toEqual({ ...K.lieutenant.letGo });
       expect(l.spawns.enemies.some((e) => e.id === K.lieutenant.takesThePlaceOf)).toBe(false);
       expect(l.spawns.enemies.some((e) => e.id === K.sorcerer.id || e.groupId === K.sorcerer.group), 'the sorcerer is not built yet').toBe(false);
       for (const [what, ids] of Object.entries({
@@ -153,7 +155,7 @@ for (const seed of SEEDS)
         decor: l.decor.map((d) => d.id), pickups: l.pickups!.map((p) => p.id), finds: l.finds!.map((f) => f.id), gates: l.barredGates!.map((g) => g.id),
       })) expect(new Set(ids).size, what).toBe(ids.length);
       // (whoever was there before and is no part of this stands where he stood)
-      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2041, 2054, 2055, K.archer.id, ...REDS].includes(e.id));
+      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2040, 2041, 2042, 2054, 2055, K.archer.id, ...REDS].includes(e.id));
       expect(rest(l)).toEqual(rest(was));
       // (the three reds before the gate: the same men at the same posts, each now with the ground he keeps to; its edge and a blade's reach stay out of the shrine's 15 m)
       expect(REDS.length).toBe(3);
@@ -163,7 +165,7 @@ for (const seed of SEEDS)
         const to = K.reds.posts[id];
         expect([man.id, man.class, man.groupId, man.kind]).toEqual([then.id, then.class, then.groupId, then.kind]);
         expect([man.pos.x, man.pos.z]).toEqual(to ? [...to] : [then.pos.x, then.pos.z]);
-        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 3.2 m at most`).toBeLessThan(3.2);
+        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 4.2 m at most, 2046 by 5.5 (the user had the camp laid out anew)`).toBeLessThan(id === 2046 ? 5.5 : 4.2);
         expect([b!.min.x, b!.min.z, b!.max.x, b!.max.z]).toEqual([...K.reds.box]);
         expect(man.pos.x > b!.min.x + 0.5 && man.pos.x < b!.max.x - 0.5 && man.pos.z > b!.min.z + 0.5 && man.pos.z < b!.max.z - 0.5, `${id} inside his ground`).toBe(true);
         const [sx, sz] = K.shrine.at;
@@ -177,6 +179,27 @@ for (const seed of SEEDS)
       expect(ph.lineOfSight({ ...now.pos, y: now.pos.y + NINJA.eyeHeight }, { ...ground(ph, fire[0], fire[1]), y: ph.terrainHeight(fire[0], fire[1]) + 1.2 }), 'her camp in sight').toBe(true);
     }, T);
 
+    // THE CAMP OUTSIDE THE GATE (the user, 2026-12-23: "smooth out this area and make it a proper camp outside the gate, and make the path more smooth, carve into the
+    // valley side so its not ramping up"): a level floor from the road to the rock, and the road level beside it as far as the bridge's foot
+    it('the camp outside the gate and the road beside it are level, the fire has room, two men by it', () => {
+      const l = level(seed);
+      const ph = new PhysicsWorld(l);
+      const [x0, z0, x1, z1] = K.reds.box;
+      const hs: number[] = [];
+      for (let x = x0 + 0.5; x <= x1 - 4; x += 0.5) for (let z = z0 + 0.5; z <= z1; z += 0.5) hs.push(ph.terrainHeight(x, z));
+      const way = l.paths!.find((p) => p.id === 'town-road')!.points.filter((p) => p.x < -57.5 && p.z > z0 && p.z < 137.5).map((p) => ph.terrainHeight(p.x, p.z));
+      const fire = l.decor.find((d) => d.kind === 'campfire' && d.tag === 'camp-ninja')!.pos;
+      const off = (b: Box3) => Math.hypot(Math.max(b.min.x - fire.x, fire.x - b.max.x, 0), Math.max(b.min.z - fire.z, fire.z - b.max.z, 0));
+      const near = Math.min(...l.solids.filter((s) => s.box.max.y > fire.y + 0.3 && s.box.min.y < fire.y + 2).map((s) => off(s.box)));
+      const men = REDS.map((id) => him(l, id).pos).map((p) => Math.hypot(p.x - fire.x, p.z - fire.z));
+      const say = (a: number[]) => `${Math.min(...a).toFixed(2)} to ${Math.max(...a).toFixed(2)}`;
+      console.log(`KEEPERS seed ${seed}, the camp outside the gate: the floor ${say(hs)}, the road beside it ${say(way)}; the nearest solid ${near.toFixed(1)} m from the fire; men ${men.map((d) => d.toFixed(1)).join(' ')} m from it`);
+      expect(Math.max(...hs) - Math.min(...hs), 'the floor').toBeLessThan(0.35);
+      expect(Math.max(...way) - Math.min(...way), 'the road').toBeLessThan(0.35);
+      expect(near).toBeGreaterThan(3);
+      expect(men.filter((d) => d < 3.2).length).toBe(2);
+    }, T);
+
     it("from inside the gate nobody sees any of the three reds' ground, on the built level", () => {
       const l = structuredClone(level(seed));
       const M = SUMMER_TOWN.main;
@@ -188,20 +211,21 @@ for (const seed of SEEDS)
       const own: { x: number; y: number; z: number }[] = REDS.map((id) => ({ ...him(l, id).pos }));
       for (let x = x0 + 0.5; x < K.reds.stacks.x[0] - 0.3; x += 1.5) for (let z = z0 + 0.5; z < z1; z += 1.5) own.push(ground(ph, x, z));
       for (let z = z0 + 0.3; z < z1; z += 0.75) own.push(ground(ph, Math.min(x1, K.reds.stacks.x[0]) - 0.35, z));
-      const sees: string[] = [];
+      const [sees, shed]: string[][] = [[], []];
       let places = 0;
       for (let x = M.x + 1; x <= -10; x += 0.5) for (let z = 127; z <= 156; z += 0.5) {
         // (every floor he can stand on there, the houses' and the bridge's too)
-        for (const top of new Set([24, 30, 40].map((from) => ph.groundHeight(x, z, from).y))) {
+        for (const [top, sheds] of new Map([24, 30, 40].map((from) => { const g = ph.groundHeight(x, z, from); return [g.y, g.solid?.slideTop === true] as const; }))) {
           if (top > M.head) continue; // (the tops of the town wall and its towers: nobody gets up there, Movement Audit 2026-12-22)
           if (!ph.isFree(box3(x - 0.35, top + 0.1, z - 0.35, x + 0.35, top + 1.7, z + 0.35))) continue;
           places++;
           const hand = { x, y: top + 1.1, z };
           const what = own.find((q) => ph.lineOfSight(hand, { ...q, y: q.y + 1 }));
-          if (what) sees.push(`(${x}, ${z}) at ${top.toFixed(1)}: (${what.x.toFixed(1)}, ${what.z.toFixed(1)})`);
+          // (a top that sheds him is no place to stand; what he can do while he slides or hops on it is played: summerKeepers.played, THE ROOFS. The Mechanics Lead, 2026-12-23)
+          if (what) (sheds ? shed : sees).push(`(${x}, ${z}) at ${top.toFixed(1)}: (${what.x.toFixed(1)}, ${what.z.toFixed(1)})`);
         }
       }
-      console.log(`KEEPERS seed ${seed}, the three reds' ground, ${own.length} spots of it: seen from ${sees.length} of ${places} places inside the gate${sees.length ? `: ${sees.slice(0, 12).join('; ')}` : ''}`);
+      console.log(`KEEPERS seed ${seed}, the three reds' ground, ${own.length} spots of it: seen from ${sees.length} of ${places} places inside the gate${sees.length ? `: ${sees.slice(0, 12).join('; ')}` : ''}; and from ${shed.length} on tops that shed him${shed.length ? `: ${shed.slice(0, 6).join('; ')}` : ''}`);
       expect(places).toBeGreaterThan(1000);
       expect(sees).toEqual([]);
     }, T);
@@ -237,12 +261,40 @@ for (const seed of SEEDS)
       expect(fresh).toEqual([]);
     }, T);
 
-    it('the clearing: 14.5 m from the knight; no trunk and no growth in it or round him; the growth stands unbroken behind it', () => {
+    it('the clearing, a dead end in the wood (the user): 14.5 m from the knight; trees all round the find but for its trail; no slow growth in it or round him, unbroken behind it', () => {
       const l = level(seed);
       const ph = new PhysicsWorld(l);
       const edge = Math.min(...K.oval.map(([x, z, r]) => far(xz(K.knight.at), { x, z }) - r));
       const trunks = l.solids.filter((s) => s.tag === 'trunk').map((s) => ({ ...middle(s), r: (s.box.max.x - s.box.min.x) / 2 }));
-      expect(trunks.filter((t) => inOval(t.x, t.z, -t.r)).map(say), 'trunks in the oval').toEqual([]);
+      // the trail and the find itself are clear of every trunk's bark
+      const off = (q: { x: number; z: number }) => Math.min(...K.find.slice(1).map(([bx, bz], k) => {
+        const [ax, az] = K.find[k];
+        const u = Math.max(0, Math.min(1, ((q.x - ax) * (bx - ax) + (q.z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+        return Math.hypot(q.x - ax - (bx - ax) * u, q.z - az - (bz - az) * u);
+      }));
+      const find = xz(K.find[K.find.length - 1]);
+      // (the wood's own rule for every tree, 1.8 m from the trail's middle to a trunk's; a rounded box may shift that by a hair)
+      expect(trunks.filter((t) => off(t) < 1.75).map(say), 'trunks on the trail').toEqual([]);
+      expect(trunks.filter((t) => far(t, find) < 3 + t.r).map(say), 'trunks at the find').toEqual([]);
+      // the horseshoe: seen from the find, the trail is the only opening
+      const [px, pz] = K.find[K.find.length - 2];
+      const turn = (x: number, z: number) => ((((Math.atan2(z - find.z, x - find.x) - Math.atan2(pz - find.z, px - find.x)) * 180) / Math.PI) + 360) % 360;
+      const near = trunks.filter((t) => far(t, find) < 10).map((t) => turn(t.x, t.z)).sort((a, b) => a - b);
+      const wide = Math.max(...near.slice(1).map((a, k) => a - near[k]));
+      const mouth = near[0] + 360 - near[near.length - 1];
+      console.log(`${name}, the dead end: ${near.length} trunks within 10 m of the find; the widest gap beside the trail's ${wide.toFixed(0)} deg, the trail's own ${mouth.toFixed(0)} deg`);
+      expect(near.length).toBeGreaterThanOrEqual(8);
+      expect(wide, 'a second opening').toBeLessThanOrEqual(45);
+      // none helps him up: away from the village's wall, and all of them shed him
+      const [bx0, bz0, bx1, bz1] = K.deadEnd.box;
+      // (the old clearing kept every trunk's middle 0.5 m outside its rings, so whatever stands within that is one of these)
+      const mine = l.solids.filter((s) => s.tag === 'trunk' && inOval(middle(s).x, middle(s).z, -0.45) && middle(s).x > bx0 && middle(s).x < bx1 && middle(s).z > bz0 && middle(s).z < bz1);
+      const walls = l.solids.filter((s) => s.tag === 'town-wall');
+      const gap = (a: Solid, b: Solid) => Math.hypot(Math.max(b.box.min.x - a.box.max.x, a.box.min.x - b.box.max.x, 0), Math.max(b.box.min.z - a.box.max.z, a.box.min.z - b.box.max.z, 0));
+      expect(walls.length).toBeGreaterThan(0);
+      expect(mine.length).toBeGreaterThanOrEqual(8);
+      expect(mine.filter((s) => walls.some((w) => gap(s, w) < 5)).map((s) => say(middle(s))), 'trunks at the wall').toEqual([]);
+      expect(mine.filter((s) => s.climbable !== false || !s.slideTop).map((s) => say(middle(s))), 'trunks that hold him').toEqual([]);
       expect(trunks.filter((t) => far(t, xz(K.knight.at)) < K.knight.clear + t.r).map(say), 'trunks round the knight').toEqual([]);
       const deep = (x: number, z: number) => denseDepth({ level: l, physics: ph }, ground(ph, x, z)) > 0;
       const slow = [...around(K.knight.at, K.knight.clear - 0.05, 0.5), ...around([43, 73], 11, 0.5).filter(([x, z]) => inOval(x, z) && z < 79.4)].filter(([x, z]) => deep(x, z));

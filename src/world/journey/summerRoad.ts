@@ -5,8 +5,8 @@
 // brook bridge by the mill and the second gate are held in place. It replaces leg 2's drawn road only while the village is on (`townRoad`):
 // the layout keeps LEG2_ROAD, so no grading or planting moves.
 import type { Level } from '../../core/contract';
-import { box3, yawOf } from '../../core/math';
-import { keepersOn, SUMMER_KEEPERS, townRoster, townShrine } from './summerFights';
+import { box3, yawOf, type Box3 } from '../../core/math';
+import { keepersOn, SUMMER_KEEPERS, SUMMER_WOOD_ON, townRoster, townShrine } from './summerFights';
 import { SUMMER_TOWN } from './summerTown';
 import type { LegStructures } from './types';
 
@@ -115,6 +115,7 @@ export function townRoad(level: Level, leg2?: LegStructures): void {
   }
   const points = TOWN_ROAD.map(([x, z]) => ({ x, y: Math.round(h(x, z) * 1000) / 1000, z }));
   level.paths = [...(level.paths ?? []).filter((p) => !(p.leg === 2 && OLD_ROAD.includes(p.id))), { id: TOWN_ROAD_ID, leg: 2, width: 3.6, surface: 'earth', main: true, points }];
+  if (SUMMER_WOOD_ON.on) clearPaths(level);
   const start = (s: NonNullable<Level['sections']>[number]) => {
     const q = TOWN_STARTS.find((p) => p.id === s.id);
     if (!q) return s;
@@ -126,6 +127,38 @@ export function townRoad(level: Level, leg2?: LegStructures): void {
     leg2.sections = leg2.sections.map(start);
     townRecords(level, leg2, gone, points);
   }
+}
+
+/** THE MAZE's PATHS, and how far past its last point a trail that ends in the open must stay free too (its mouth) */
+export const MAZE_PATHS: Readonly<Record<string, number>> = { [TOWN_ROAD_ID]: 0, 'left-path': 0, 'left-find': 0, 'falls-trail': 2.5 };
+
+/** No tree on a path (the user, 2026-12-23: "this sakura also blocks the path directly, just remove it"). The wood's own trees keep off by themselves;
+ *  this takes out whatever stood there before the paths were drawn: the tree and its trunk, nothing in its place, no other piece renumbered */
+function clearPaths(level: Level): void {
+  const ways = (level.paths ?? []).filter((p) => p.id in MAZE_PATHS).map((p) => {
+    const q = p.points.map(({ x, z }) => ({ x, z }));
+    const [a, b] = [q[q.length - 2], q[q.length - 1]];
+    const k = MAZE_PATHS[p.id] / (Math.hypot(b.x - a.x, b.z - a.z) || 1);
+    return { half: p.width / 2, q: k > 0 ? [...q, { x: b.x + (b.x - a.x) * k, z: b.z + (b.z - a.z) * k }] : q };
+  });
+  const onPath = (x: number, z: number, r: number) => ways.some(({ half, q }) => q.some((b, i) => {
+    if (i === 0) return false;
+    const a = q[i - 1];
+    const [ex, ez] = [b.x - a.x, b.z - a.z];
+    const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez || 1)));
+    return Math.hypot(x - a.x - ex * t, z - a.z - ez * t) < half + r + 0.25;
+  }));
+  const mid = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
+  const felled: { x: number; z: number }[] = [];
+  level.solids = level.solids.filter((s) => {
+    if (s.tag !== 'trunk') return true;
+    const c = mid(s.box);
+    if (!onPath(c.x, c.z, (s.box.max.x - s.box.min.x) / 2)) return true;
+    felled.push(c);
+    return false;
+  });
+  const TREES: readonly string[] = ['blossom', 'maple', 'pine'];
+  level.decor = level.decor.filter((d) => !(TREES.includes(d.kind) && felled.some((c) => Math.hypot(c.x - d.pos.x, c.z - d.pos.z) < 0.6)));
 }
 
 /** No perch over a gate keeper to throw from: an old trunk or boulder that stands more than 1.6 m over his feet within 26 m keeps its place and

@@ -38,8 +38,8 @@ function build(seed: number): Level {
 
 /** how many of THE FOUR are awake at once (as `up` below: anything but unaware), who, and how many of them were `alert`; who was awake
  *  as he set foot on the stones; and how many of them are ENGAGED at once (the Mechanics Lead's ruling, 2026-12-23: the limit of two counts these):
- *  who is COMING FOR HIM, alert and by his OWN steps a metre or more nearer to him than a second before (the archer on her stand comes for nobody when
- *  he rolls toward her, nor does a sentry who stands at the edge of his box), or ATTACKING HIM, from the first sign of a blow, a leap, a throw or a
+ *  who is COMING FOR HIM, alert and by his OWN steps a metre or more nearer to him than a second before (the archer never does: she stays on her
+ *  stand, leaning about on it, and counts when she draws or shoots; nor does a sentry who stands at the edge of his box), or ATTACKING HIM, from the first sign of a blow, a leap, a throw or a
  *  shot until the time its warning gives (a throw out of a sentry's box is one like any other) */
 class Together {
   most = 0;
@@ -47,13 +47,10 @@ class Together {
   alert = 0;
   engaged = 0;
   engagedWho = '';
-  /** the count before the correction of 2026-12-23: nearer to him than a second before, by whosever steps */
-  engagedOld = 0;
   atStones: number[] | null = null;
   private readonly four: Actor[];
   /** where each stood, step by step; and his last attack: its kind, and until when it counts */
   private readonly off = new Map<number, Vec3[]>();
-  private readonly gap = new Map<number, number[]>();
   private readonly strike = new Map<number, { kind: string; until: number }>();
   constructor(private readonly sim: Sim, foes: readonly Actor[]) {
     this.four = foes.filter((a) => (FOUR as readonly number[]).includes(a.id));
@@ -74,20 +71,11 @@ class Together {
       const before = ds[ds.length - 1 - SECOND];
       // (both measured to where he is NOW: what his own running does to the distance is not theirs)
       const to = (q: Vec3) => Math.hypot(q.x - him.x, q.z - him.z);
-      return a.awareness() === 'alert' && before !== undefined && to(before) - to(a.pos) >= 1 ? [`${a.id} coming`] : [];
+      return a.id !== Q.archer.id && a.awareness() === 'alert' && before !== undefined && to(before) - to(a.pos) >= 1 ? [`${a.id} coming`] : [];
     });
   }
   see(him: Vec3): void {
     const at = this.engagement(him);
-    const old = this.four.filter((a) => {
-      const ds = this.gap.get(a.id) ?? [];
-      this.gap.set(a.id, ds);
-      ds.push(Math.hypot(a.pos.x - him.x, a.pos.y - him.y, a.pos.z - him.z));
-      const k = this.strike.get(a.id);
-      const b = ds[ds.length - 1 - Math.round(1 / FIXED_DT)];
-      return a.hp() > 0 && ((k && this.sim.time <= k.until) || (a.awareness() === 'alert' && b !== undefined && ds[ds.length - 1] < b));
-    }).length;
-    this.engagedOld = Math.max(this.engagedOld, old);
     if (at.length > this.engaged) [this.engaged, this.engagedWho] = [at.length, `${at.join(' + ')}, he at (${him.x.toFixed(0)}, ${him.z.toFixed(0)})`];
     const up = this.four.filter((a) => a.hp() > 0 && a.awareness() !== 'unaware');
     if (up.length > this.most) [this.most, this.who] = [up.length, up.map((a) => `${a.id} ${a.awareness()}`).join(' + ')];
@@ -95,7 +83,7 @@ class Together {
     if (!this.atStones && onStones(him)) this.atStones = up.map((a) => a.id);
   }
   /** the numbers alone: the passes are kept, their worlds are not */
-  done() { return { most: this.most, who: this.who, alert: this.alert, engaged: this.engaged, engagedOld: this.engagedOld, engagedWho: this.engagedWho, atStones: this.atStones }; }
+  done() { return { most: this.most, who: this.who, alert: this.alert, engaged: this.engaged, engagedWho: this.engagedWho, atStones: this.atStones }; }
 }
 
 /** the real player holds forward along `pts` with everyone in; who notices him, who strikes, and where he is then */
@@ -677,7 +665,7 @@ for (const seed of [1, 8])
         for (const [n, xs] of [[`at a ${pace}`, leftRuns(l, seed, pace)], [`at a ${pace}, the decent player`, dodgers(l, seed, 'left', pace, 'decent')], [`at a ${pace}, the ordinary player`, dodgers(l, seed, 'left', pace, 'ordinary')]] as [string, Runner[]][]) {
           const awake = xs.reduce((a, b) => (b.four.most > a.four.most ? b : a)).four;
           const worst = xs.reduce((a, b) => (b.four.engaged > a.four.engaged ? b : a)).four;
-          console.log(`QUIET seed ${seed}, at once on the left ${n}: awake per pass ${xs.map((x) => x.four.most).join(' ')}, the most: ${awake.who || 'nobody'} (alert at once, at most ${Math.max(...xs.map((x) => x.four.alert))}); ENGAGED per pass ${xs.map((x) => x.four.engaged).join(' ')} (counted the old way ${xs.map((x) => x.four.engagedOld).join(' ')}), the most: ${worst.engagedWho || 'nobody'}`);
+          console.log(`QUIET seed ${seed}, at once on the left ${n}: awake per pass ${xs.map((x) => x.four.most).join(' ')}, the most: ${awake.who || 'nobody'} (alert at once, at most ${Math.max(...xs.map((x) => x.four.alert))}); ENGAGED per pass ${xs.map((x) => x.four.engaged).join(' ')}, the most: ${worst.engagedWho || 'nobody'}`);
           if (worst.engaged > 2) bad.push(`${n}: ${worst.engagedWho}`);
         }
       for (const pace of ['sprint', 'run'] as const) console.log(`QUIET seed ${seed}, awake at once on the RIGHT at a ${pace}: per pass ${rightRuns(l, seed, pace).map((x) => x.most).join(' ')}`);
@@ -693,6 +681,46 @@ for (const seed of [1, 8])
           bad.push(...on.map((x) => `${n}: ${x}`));
           if (!xs.some((x) => x.four.atStones)) bad.push(`${n}: nobody reached the stones`);
         }
+      expect(bad).toEqual([]);
+    }, 1_200_000);
+    it('back from the stones, the way the user ran past him: the white one notices every runner before he is past', () => {
+      // (the user, 2026-12-23: "I ran straight past the white ninja in the summer maze and he did not notice me")
+      const l = build(seed);
+      const east = LEFT_PATH.filter(([x, z]) => x > -30 && z > 48).slice().reverse();
+      const him = l.spawns.enemies.find((e) => e.id === Q.white.id)!.pos;
+      const bad: string[] = [];
+      for (const pace of ['run', 'sprint'] as const) {
+        const ahead: number[] = [];
+        const said: string[] = [];
+        let late = 0;
+        for (let k = 0; k < 20; k++) {
+          const st = stage(l, east, (id) => id === Q.white.id);
+          const white = st.foes[0];
+          for (let n = 0; n < k * 23; n++) st.step(emptyInput());
+          let [i, seen, before] = [1, false, false];
+          for (let n = 0; i < east.length && st.player.alive() && n < 60 * 40; n++) {
+            const [x, z] = east[i];
+            if (Math.hypot(x - st.player.pos.x, z - st.player.pos.z) < 1.6) { i++; continue; }
+            st.step(toward(st.player, x, z, pace, n * FIXED_DT));
+            if (white.awareness() !== 'unaware') {
+              seen = true;
+              // (past him: farther along the way than the point of it that is nearest to his post)
+              const at = (p: { x: number; z: number }) => east.reduce((m, [a, b], j) => { const d = Math.hypot(a - p.x, b - p.z); return d < m.d ? { d, j } : m; }, { d: Infinity, j: 0 }).j;
+              const [mine, his] = [at(st.player.pos), at(him)];
+              const way = (a: number, b: number) => { let w = 0; for (let j = Math.min(a, b) + 1; j <= Math.max(a, b); j++) w += Math.hypot(east[j][0] - east[j - 1][0], east[j][1] - east[j - 1][1]); return a <= b ? w : -w; };
+              const m = way(mine, his);
+              before = m > 0;
+              ahead.push(m);
+              said.push(`(${st.player.pos.x.toFixed(1)}, ${st.player.pos.z.toFixed(1)})`);
+              break;
+            }
+          }
+          if (!seen || !before) late++;
+          if (st.struck.some((q) => q.includes('STONES'))) bad.push(`${pace} #${k}: he strikes at him on the stones`);
+        }
+        console.log(`QUIET seed ${seed}, back from the stones at a ${pace}: the white one notices him in ${ahead.length} of 20, ${ahead.length ? `${median(ahead).toFixed(1)} m of way before he is level with him at the median, ${Math.min(...ahead).toFixed(1)} at the least` : 'never'}; past him or unnoticed in ${late}; at ${said.slice(0, 4).join(' ')}`);
+        if (late) bad.push(`at a ${pace}: ${late} of 20 got past him`);
+      }
       expect(bad).toEqual([]);
     }, 1_200_000);
     it('a sneaking player with eyes', () => {
