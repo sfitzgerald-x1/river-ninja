@@ -5,12 +5,13 @@ import type { Action, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
+import { norm3, sub3 } from '../../core/math';
 import { createPlayer } from '../player';
 import { buildHudView, throwShuriken, type ShurikenFactory, type ShurikenSpec } from '../shared/enemy';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import type { DummyOptions } from '../shared/testing/stubs';
-import { COMBAT, NINJA, STEALTH } from '../shared/tuning';
+import { ABILITY, COMBAT, NINJA, STEALTH } from '../shared/tuning';
 import { createShuriken, type Cuttable } from './shuriken';
 import { AT, dummy, makeArena, wall } from './testing';
 
@@ -245,8 +246,8 @@ describe('a locked enemy beyond the reach (lock 40 m, break 46 m)', () => {
     expect(end.stuck, say).toBe(true);
     expect(end.pos.y, say).toBeLessThan(0.1);
     expect(Math.abs(end.pos.x + 20), say).toBeLessThan(0.5);
-    // (on level ground a chest-to-chest throw falls to the floor at ~35.1 m under shurikenGravity, well short of 44 m)
-    expect(end.pos.z, say).toBeGreaterThan(34);
+    // (raised against the drop, it is still in the air at the end of its life, ~39.9 m out; then it falls)
+    expect(end.pos.z, say).toBeGreaterThan(39);
     expect(end.pos.z, say).toBeLessThan(44 - 0.35);
     expect(w.ds[0].log, say).toHaveLength(0);
   });
@@ -268,6 +269,270 @@ describe('a locked enemy beyond the reach (lock 40 m, break 46 m)', () => {
     free.step(look(free, 0), 2);
     expect(hud(free).lockOn).toBeNull();
     expect(!!hud(free).lockOutOfReach).toBe(false);
+  });
+});
+
+/** The player `h` m up, locked on an enemy `up` m above level ground (held there, in the air), who then stands `d` m away. */
+const lockedOn = (d: number, h = 0, up = 0): { w: Arena; pitch: number } => {
+  const w = arena(h, [dummy(50, AT(-20, 20, up))]);
+  const pitch = (): number => {
+    const c = w.m.center();
+    const t = chestOf(w.ds[0]);
+    return Math.atan2(t.y - c.y, t.z - c.z);
+  };
+  w.step(look(w, pitch(), ['lock']));
+  w.ds[0].pos.z = d;
+  w.step(look(w, pitch()), 2);
+  if (w.kit.combat.lock.target?.id !== 50) throw new Error(`no lock at ${d} m from ${h} m up, the enemy ${up} m up`);
+  return { w, pitch: pitch() };
+};
+const outOfReach = (w: Arena): boolean => !!buildHudView(w.sim.actors, w.p).lockOutOfReach;
+
+describe('a locked enemy: the throw hits him exactly when the HUD does not say he is out of reach', () => {
+  // `sure`: every metre from 24 to here is a hit; `never`: none from here on
+  it.each([
+    { name: 'level ground', h: 0, up: 0, sure: 40, never: 41 },
+    { name: 'thrown from 5 m up', h: 5, up: 0, sure: 39, never: Infinity },
+    { name: 'the enemy 5 m up', h: 0, up: 5, sure: 39, never: Infinity },
+    { name: 'thrown from 15 m up', h: 15, up: 0, sure: 0, never: Infinity },
+    { name: 'the enemy 15 m up', h: 0, up: 15, sure: 0, never: Infinity },
+  ])('$name: every metre from 24 to 46', ({ name, h, up, sure, never }) => {
+    const bad: string[] = [];
+    let hits = 0;
+    let misses = 0;
+    for (let d = 24; d <= 46; d++) {
+      // (beyond lockBreakRange, measured in 3D chest-to-chest, there is no lock; at d = 46 on level ground the 1 mm
+      //  physics skin puts 3D distance at 46.00000001 m, so test right inside the break boundary at 45.95 m)
+      const z = h === up && d === 46 ? COMBAT.lockBreakRange - 0.05 : d;
+      if (h !== up && Math.hypot(z, h - up) >= COMBAT.lockBreakRange - 0.01) break;
+      const { w, pitch } = lockedOn(z, h, up);
+      const out = outOfReach(w);
+      const p = release(w, pitch);
+      while (p.alive() && !p.view().stuck) w.step(look(w, pitch));
+      const hit = w.ds[0].log.length > 0;
+      if (hit) hits++;
+      else misses++;
+      if (hit === out) bad.push(`${d} m: hit ${hit}, lockOutOfReach ${out}`);
+      if (d <= sure && !hit) bad.push(`${d} m: missed`);
+      if (d >= never && hit) bad.push(`${d} m: hit`);
+    }
+    expect(bad, name).toEqual([]);
+    expect(hits, `${name}: hits`).toBeGreaterThan(0);
+    expect(misses, `${name}: misses`).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('the HUD marks him as the one the throw will hit, at 39 m as at 25 m (the preview aims as the throw does)', () => {
+    for (const d of [25, 39]) {
+      const { w } = lockedOn(d);
+      const at = buildHudView(w.sim.actors, w.p).throwTarget;
+      expect(at && gap(at, chestOf(w.ds[0])), `${d} m`).toBeLessThan(1e-9);
+      expect(at, `${d} m`).toBeTruthy();
+    }
+  });
+
+  it('no jump at 24 m: straight at the chest up to there, less than 0.05° above it at 24.1 m', () => {
+    /** How far (rad) the locked shuriken leaves from the straight line to his chest. */
+    const off = (d: number): number => {
+      const { w, pitch } = lockedOn(d);
+      const line = norm3(sub3(chestOf(w.ds[0]), w.m.center()));
+      return gap(norm3(release(w, pitch).view().vel), line);
+    };
+    expect(off(23.9)).toBeLessThan(1e-12);
+    // (1 mm physics skin puts 3D chest distance at 24.00000002 m → ~4.6e-11 rad, continuous to machine precision)
+    expect(off(24)).toBeLessThan(1e-9);
+    expect(off(24.1)).toBeGreaterThan(1e-6);
+    expect(off(24.1)).toBeLessThan(D(0.05));
+  });
+
+  it('a moving enemy at 36–45 m running away or toward him at 3 m/s: the mark and the throw agree at release', () => {
+    const bad: string[] = [];
+    let awayHits = 0;
+    let awayMisses = 0;
+    let towardHits = 0;
+    let towardMisses = 0;
+    for (const vz of [3, -3] as const) {
+      for (let d = 36; d <= 45; d++) {
+        const { w, pitch } = lockedOn(d);
+        const foe = w.ds[0];
+        foe.vel = { x: 0, y: 0, z: vz };
+        // (step once with vel set so lockOutOfReach reflects the led aim before E is pressed)
+        w.step(look(w, pitch));
+        if (vz === 3 && d === 38) expect(outOfReach(w), 'Sol repro: 38 m running away at 3 m/s must be out of reach').toBe(true);
+        const out = outOfReach(w);
+        const p = release(w, pitch);
+        foe.update = (ctx) => {
+          foe.pos.z += vz * ctx.dt;
+        };
+        while (p.alive() && !p.view().stuck) w.step(look(w, pitch));
+        const hit = foe.log.length > 0;
+        if (vz === 3) {
+          if (hit) awayHits++;
+          else awayMisses++;
+        } else {
+          if (hit) towardHits++;
+          else towardMisses++;
+        }
+        if (hit === out) bad.push(`vz ${vz}, ${d} m: hit ${hit}, lockOutOfReach ${out}`);
+      }
+    }
+    expect(bad).toEqual([]);
+    expect(awayHits).toBeGreaterThan(0);
+    expect(awayMisses).toBeGreaterThan(0);
+    expect(towardHits).toBeGreaterThan(0);
+    expect(towardMisses).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('at the reach edge: oscillating ±0.1 m does not flicker lockOutOfReach (0.5 m margin on the out-of-reach side)', () => {
+    const { w, pitch } = lockedOn(40.2);
+    const foe = w.ds[0];
+    let changes = 0;
+    let prev = outOfReach(w);
+    // oscillate across the ~40.3 m edge every 6 steps for 2 s (120 steps)
+    for (let k = 0; k < 120; k++) {
+      foe.pos.z = 40.35 + (Math.floor(k / 6) % 2 === 0 ? 0.1 : -0.1);
+      w.step(look(w, pitch));
+      const now = outOfReach(w);
+      if (now !== prev) {
+        changes++;
+        prev = now;
+      }
+    }
+    expect(changes, 'edge oscillations should flip at most once into out-of-reach').toBeLessThanOrEqual(1);
+    expect(prev, 'stays on the out-of-reach side').toBe(true);
+    // moving > 0.5 m inside reach cleanly flips back to in-reach
+    foe.pos.z = 39.5;
+    w.step(look(w, pitch));
+    expect(outOfReach(w)).toBe(false);
+  });
+
+  it('known limit (accepted): a target at 36 m falling at 6 m/s is marked in reach (horizontal prediction only) while the shuriken passes above it', () => {
+    // Thrower and target both start 10 m up so a clear lane holds during the ~0.95 s flight while the target falls ~5.7 m.
+    const { w, pitch } = lockedOn(36, 10, 10);
+    const foe = w.ds[0];
+    foe.vel = { x: 0, y: -6, z: 0 };
+    w.step(look(w, pitch));
+    expect(outOfReach(w), 'horizontal-only reach prediction marks 36 m falling target in reach').toBe(false);
+    const p = release(w, pitch);
+    foe.update = (ctx) => {
+      foe.pos.y = Math.max(0, foe.pos.y - 6 * ctx.dt);
+    };
+    let passedAbove = false;
+    while (p.alive() && !p.view().stuck) {
+      w.step(look(w, pitch));
+      if (p.view().pos.z >= 36 && !passedAbove) passedAbove = p.view().pos.y > foe.bounds().max.y;
+    }
+    expect(foe.log, 'shuriken misses the falling target').toHaveLength(0);
+    expect(passedAbove, 'shuriken passes above the falling target at z = 36').toBe(true);
+  });
+});
+
+describe('Ink Fire at a locked enemy beyond the bolt', () => {
+  const R = 'ability2' as Action;
+  const FULL = Math.ceil(ABILITY.fire.levelTimes[1] / FIXED_DT) + 5;
+  const fire = (w: Arena, down: boolean, pressed = false): InputState => {
+    const i = look(w, 0, pressed ? [R] : []);
+    i.down[R] = down;
+    return i;
+  };
+  const charges = (w: Arena) => w.kit.combat.hud().abilities!.find((v) => v.id === 'fire')!.charges;
+  const bolts = (w: Arena) => w.events('throw').filter((e) => e.kind === 'fireBolt').length;
+  const grant = (w: Arena): Arena => {
+    w.kit.combat.grantAbility('fire');
+    w.clear();
+    expect(charges(w)).toBe(ABILITY.fire.charges);
+    return w;
+  };
+  /** Hold R to the full charge: lockOutOfReach after each step (`each` runs before it). */
+  const hold = (w: Arena, each: (n: number) => void = () => {}): boolean[] => {
+    const out: boolean[] = [];
+    for (let n = 0; n < FULL; n++) {
+      each(n);
+      w.step(fire(w, true, n === 0));
+      out.push(outOfReach(w));
+    }
+    expect(bolts(w), 'bolts while R is held').toBe(0);
+    return out;
+  };
+  const thrown = (w: Arena, say: string) => {
+    w.step(fire(w, false));
+    expect(bolts(w), `${say}: bolts`).toBe(1);
+    expect(charges(w), `${say}: charges`).toBe(ABILITY.fire.charges - ABILITY.fire.levels[2].charges);
+    expect(w.events('abilityDenied'), say).toEqual([]);
+  };
+
+  it.each([27, 30, 40])('locked at %i m: out of reach from the first step of the hold; the release throws and spends nothing, and is denied', (d) => {
+    const w = grant(lockedOn(d).w);
+    expect(outOfReach(w), 'the shuriken reaches him').toBe(false);
+    expect(new Set(hold(w))).toEqual(new Set([true]));
+    w.step(fire(w, false));
+    w.step(fire(w, false), 20);
+    expect(bolts(w)).toBe(0);
+    expect(w.sim.projectiles).toHaveLength(0);
+    expect(charges(w)).toBe(ABILITY.fire.charges);
+    expect(w.events('abilityUsed')).toEqual([]);
+    expect(w.events('abilityDenied')).toEqual([{ ability: 'fire', reason: 'state' }]);
+    expect(outOfReach(w), 'the shuriken again').toBe(false);
+  });
+
+  it('locked at 25 m: within reach all through the hold, and it throws', () => {
+    const w = grant(lockedOn(25).w);
+    expect(new Set(hold(w))).toEqual(new Set([false]));
+    thrown(w, '25 m');
+  });
+
+  it('locked at 25 m and running sideways (the bolt is led off his body as it stands): still within reach, and it throws', () => {
+    const w = grant(lockedOn(25).w);
+    w.ds[0].vel = { x: 5, y: 0, z: 0 };
+    expect(new Set(hold(w))).toEqual(new Set([false]));
+    thrown(w, 'running');
+  });
+
+  it.each([30, 40])('no lock, an enemy at %i m: it throws', (d) => {
+    const w = grant(arena(0, [dummy(50, AT(-20, d))]));
+    expect(new Set(hold(w))).toEqual(new Set([false]));
+    thrown(w, `${d} m`);
+  });
+
+  it('locked at 27 m, he comes to 25 m while R is held: out of reach, then within it, and it throws', () => {
+    const w = grant(lockedOn(27).w);
+    const half = Math.floor(FULL / 2);
+    const out = hold(w, (n) => {
+      if (n === half) w.ds[0].pos.z = 25;
+    });
+    expect(out).toEqual(out.map((_, n) => n < half));
+    thrown(w, 'walked in');
+  });
+
+  it('Sol repro: hold R on a visible lock at 35 m, step behind a wall before lock expires, release: still denied and 0 charges spent', () => {
+    const w = makeArena(real, AT(-20, 0), 0, [dummy(50, AT(-20, 35))], (l) => {
+      l.solids.push(wall(9002, -19, 0, 5, -15, 5, 6));
+    });
+    for (const d of w.ds) d.update = () => {};
+    w.settle();
+    w.clear();
+    grant(w);
+    w.step(look(w, 0, ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    expect(w.sim.physics.lineOfSight(w.m.center(), chestOf(w.ds[0]))).toBe(true);
+    // hold R while visible: out of reach from step 1
+    for (let n = 0; n < 30; n++) {
+      w.step(fire(w, true, n === 0));
+      expect(outOfReach(w), `visible step ${n}`).toBe(true);
+    }
+    // step sideways behind the wall (lock survives up to COMBAT.lockLoseSight = 2 s)
+    w.p.pos.x = -17;
+    expect(w.sim.physics.lineOfSight(w.m.center(), chestOf(w.ds[0]))).toBe(false);
+    for (let n = 0; n < 30; n++) {
+      w.step(fire(w, true));
+      expect(w.kit.combat.lock.target?.id, 'lock still held behind wall').toBe(50);
+      expect(outOfReach(w), `occluded step ${n}`).toBe(true);
+    }
+    w.step(fire(w, false));
+    w.step(fire(w, false), 15);
+    expect(bolts(w)).toBe(0);
+    expect(w.sim.projectiles).toHaveLength(0);
+    expect(charges(w)).toBe(ABILITY.fire.charges);
+    expect(w.events('abilityDenied')).toEqual([{ ability: 'fire', reason: 'state' }]);
   });
 });
 
