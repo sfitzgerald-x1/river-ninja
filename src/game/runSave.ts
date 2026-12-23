@@ -253,6 +253,8 @@ export type StoreRole = 'practice' | 'pending' | 'writer' | 'reader' | 'gone';
 /** Why a page is read-only: another tab holds the lock, or this browser cannot give the guarantee (no Web Locks, or the
  *  lock manager failed). */
 export type ReaderReason = 'other-tab' | 'unsupported';
+/** ms the browser has to answer about the lock before nobody waits for it any more (it always should, at once). */
+export const LOCK_WAIT_MS = 5000;
 
 /**
  * The run save for one level + seed, with ONE writer at a time (no cross-tab merging: localStorage has no
@@ -294,6 +296,11 @@ export class RunStore {
   /** ?newrun / New run asked for before the lock was granted: done when it is; `only`: for that record alone. */
   private newRunPending: { only?: string } | null = null;
   private releaseLock: (() => void) | null = null;
+  private settle!: (role: StoreRole) => void;
+  /** Resolves once with the role the lock gave this page; with 'pending' if there was no answer LOCK_WAIT_MS after it was asked for. */
+  readonly settled = new Promise<StoreRole>((done) => (this.settle = done));
+  /** `keep` had the lock and the storage refused the write (full): the player has to be told that his answer is not stored. */
+  refused = false;
   /** This page became read-only (once): another tab is the writer, or this browser cannot guarantee one writer. */
   onReader: ((reason: ReaderReason) => void) | null = null;
   readerReason: ReaderReason | null = null;
@@ -307,6 +314,7 @@ export class RunStore {
     private readonly locks: LockManagerLike | null = null,
   ) {
     this.role = practice || !storage ? 'practice' : 'pending'; // pending: read-only until the lock says otherwise
+    if (this.role === 'practice') this.settle(this.role);
   }
 
   get name(): string {
@@ -439,6 +447,7 @@ export class RunStore {
     this.releaseLock = null; // (a revoked lock is already gone)
     this.role = 'reader';
     this.readerReason = reason;
+    this.settle(this.role);
     try {
       this.onReader?.(reason);
     } catch {
@@ -454,6 +463,8 @@ export class RunStore {
       this.toReader('unsupported'); // no Web Locks: resume, but never write (fail closed)
       return Promise.resolve(this.role);
     }
+    const late = setTimeout(() => this.settle(this.role), LOCK_WAIT_MS);
+    void this.settled.then(() => clearTimeout(late));
     return new Promise<StoreRole>((resolve) => {
       const failed = () => {
         // any lock failure — before a grant, or a granted lock revoked / aborted later (the request rejects): read-only now,
@@ -487,6 +498,7 @@ export class RunStore {
             this.newRunPending = null;
             this.role = 'reader';
             this.readerReason = 'other-tab';
+            this.settle(this.role);
             resolve(this.role);
             this.onConflict?.();
             return; // the lock goes straight back (for the reloaded page)
@@ -494,6 +506,7 @@ export class RunStore {
           if (this.newRunPending) this.wipe(slot);
           this.newRunPending = null;
           this.role = 'writer';
+          this.settle(this.role);
           resolve(this.role);
           // hold the lock until release() (pagehide) or the page goes away
           return new Promise<void>((done) => (this.releaseLock = done));
@@ -511,6 +524,7 @@ export class RunStore {
     this.releaseLock?.();
     this.releaseLock = null;
     if (this.role !== 'practice') this.role = 'gone';
+    this.settle(this.role);
   }
 
   /** Write `s` as the writer. Returns whether it was written (false: not the writer, closed, unchanged, or refused). */
@@ -525,6 +539,16 @@ export class RunStore {
     if (!this.set(raw)) return false;
     this.lastBody = body;
     return true;
+  }
+
+  /** The player's answer about the save this page read, given before the run starts, maybe before the lock is even asked for: written as soon
+   *  as this page is the writer. Resolves when that is done (true), or when it is known that it will not be (false: another tab's run, no
+   *  answer about the lock, a refused write). Never written later than that: by then the run itself saves. */
+  async keep(s: RunSave): Promise<boolean> {
+    if ((await this.settled) !== 'writer') return false;
+    const kept = this.write(s);
+    this.refused = !kept && this.active;
+    return kept;
   }
 
   /** New run / ?newrun: an unconditional fresh start in the writer (asked before the lock: done once it is granted; a
