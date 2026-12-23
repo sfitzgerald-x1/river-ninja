@@ -464,7 +464,7 @@ export class Player implements PlayerActor {
     //  same id he held before included, takes over and emits its id once; this call itself emits nothing — but while he
     //  REACHES the current one — its radius or one of its activateZones, the arming predicate — it stays current, so a
     //  caller calling this every tick there is harmless: no second event, no anchor overwrite on the next tick)
-    const cur = this.checkpointId === null ? null : ph.level.checkpoints.find((c) => c.id === this.checkpointId && !c.shrine);
+    const cur = this.checkpointId === null ? null : ph.level.checkpoints.find((c) => c.id === this.checkpointId && !c.shrine && c.bossExit === undefined);
     if (!cur || reachRank(cur, this.body.pos) === null) this.checkpointId = null;
   }
   private lastPhysics: SimContext['physics'] | null = null;
@@ -1329,7 +1329,7 @@ export class Player implements PlayerActor {
    * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
    * CHANGES (P-SHRINE: two plain checkpoints in range used to alternate and emit both every tick). Shrines
    * (`Checkpoint.shrine`) are resume points for the game shell, not checkpoints: never healed at, never an event, never
-   * a respawn / hazard-return pose.
+   * a respawn / hazard-return pose. A mini-boss's exit (`Checkpoint.bossExit`) likewise: reached only by that boss's fall.
    * ZONES: a plain checkpoint's `activateZones` also count as reaching it — his feet inside any box (bounds inclusive),
    * under the same condition as the radius (alive: this runs only while he is). A zone hit WINS over proximity (the
    * first zoned checkpoint in level order, ahead of any in radius); the checkpoint stays plain — the respawn point and
@@ -1339,7 +1339,7 @@ export class Player implements PlayerActor {
     let near: Checkpoint | null = null;
     let best = Infinity;
     for (const cp of ctx.level.checkpoints) {
-      if (cp.shrine) continue;
+      if (cp.shrine || cp.bossExit !== undefined) continue;
       // (a zone hit ranks −1: ahead of every radius hit, and the first zoned one keeps it)
       const d = reachRank(cp, this.body.pos);
       if (d === null) continue;

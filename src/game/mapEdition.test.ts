@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, EnemySpawn, Level } from '../core/contract';
 import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
-import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition, type RouteFacts } from './mapEdition';
+import { MAP_EDITIONS, carryOver, currentEdition, editionToSave, editionsOf, unseenEditions, type MapEdition } from './mapEdition';
+import type { RouteFacts } from './resume';
 import { buildJourney } from '../world';
 import { pastUnbeatenBoss, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
@@ -45,6 +46,12 @@ describe('which runs are asked', () => {
     expect(unseenEditions(null, EDITIONS)).toEqual([]); // no run, a practice start, after a victory: the store loads none
     expect(unseenEditions(save(), MAP_EDITIONS.slice(0, 1))).toEqual([]); // (a map with one edition asks nobody)
     expect(unseenEditions(save(), MAP_EDITIONS).map((e) => e.edition)).toEqual([2]); // the palace
+  });
+  it('an older page that saves a newer run leaves its edition as it is, so nobody is asked twice', () => {
+    const older = EDITIONS.slice(0, 2); // (a page from before edition 3, still open)
+    expect([editionToSave(null, older), editionToSave(save(), older), editionToSave(save({ edition: 2 }), EDITIONS)]).toEqual([2, 2, 3]);
+    const kept = save({ edition: editionToSave(save({ edition: 3 }), older) });
+    expect([kept.edition, unseenEditions(parseSave(serializeSave(kept), KEY), EDITIONS)]).toEqual([3, []]);
   });
   it('the editions are numbered 1, 2, 3 …, and each after the first says what is new', () => {
     MAP_EDITIONS.forEach((e, i) => expect([e.edition, !!e.news]).toEqual([i + 1, i > 0]));
@@ -92,6 +99,12 @@ describe('Continue', () => {
     expect(carried(save({ beaten: [], bosses: 0 }))).toMatchObject({ shrine: 2, shrines: [1, 2] });
     expect(carried(save(), level(), [1, 2, 3]).shrine).toBeNull();
     expect(carried(save({ shrine: null, shrines: [] })).shrine).toBeNull();
+  });
+  it('a retired shrine: the one the table names, though another reached one is nearer; an exit is carried like a shrine', () => {
+    const l = level({ checkpoints: [shrine(1, 10), shrine(2, 50)], retiredShrines: [{ id: 3, to: 1 }] });
+    expect(carried(save(), l)).toMatchObject({ shrine: 1, shrines: [1, 2], pose: null });
+    const exits = level({ checkpoints: [shrine(1, 10), shrine(2, 50), { id: 9, pos: at(260), bossExit: 1 }], retiredShrines: [{ id: 3, to: 9 }] });
+    expect(carried(save(), exits)).toMatchObject({ shrine: 9, shrines: [1, 2, 9] });
   });
 });
 
