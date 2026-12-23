@@ -261,7 +261,7 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { /** PROOF ONLY: he throws a star every so many s, at the nearest of them, whenever he presses nothing else. */ stars?: number; maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent' | 'fort'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean; /** false: skip the bench audit's assertions (a test that stubs his internals) */ audit?: boolean } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { /** PROOF ONLY: he throws at the nearest of them whenever he presses nothing else and his pouch holds a star, at most one every so many s. */ stars?: number; maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent' | 'fort'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean; /** false: skip the bench audit's assertions (a test that stubs his internals) */ audit?: boolean } = {}): FightResult {
   // ARENA 1: the camp before the open-arena ruling (the leash and its reset) for the same-run old / new rows — only when
   // asked (a caller that set KING_TEST.legacyCamp itself keeps it: review21's pinned fights)
   const prev = KING_TEST.legacyCamp;
@@ -915,7 +915,7 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
   };
   let lastStar = -Infinity;
   const withStars = (inp: InputState): InputState => {
-    if (!opts.stars || n - lastStar < opts.stars / DT || n - lastAtk < RHYTHM || Object.values(inp.pressed).some(Boolean)) return inp;
+    if (!opts.stars || p.hud().shuriken < 1 || n - lastStar < opts.stars / DT || n - lastAtk < RHYTHM || Object.values(inp.pressed).some(Boolean)) return inp;
     const from = { x: p.pos.x, y: p.pos.y + 1.3, z: p.pos.z };
     const foe = [...living(), ...(king && king.alive() ? [king] : [])]
       .filter((a, i, all) => all.indexOf(a) === i && distXZ(a.pos, p.pos) >= 3.5 && distXZ(a.pos, p.pos) <= 30 && w.sim.physics.lineOfSight(from, { x: a.pos.x, y: a.pos.y + 1.1, z: a.pos.z }))
