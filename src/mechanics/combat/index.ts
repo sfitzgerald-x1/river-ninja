@@ -6,3 +6,4 @@ export { createCombatKit, type CombatKitEx } from './kit';
 export { createPlayerCombat, PlayerCombat, chargeFor, spinFor, type PlayerCombatDeps } from './playerCombat';
 export { createShuriken, Shuriken, isCuttable, type Cuttable } from './shuriken';
 export { LockOn } from './lockOn';
+export { AUTO, applyLookFirstParam } from './autoTarget';

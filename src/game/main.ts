@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { pauseLayout } from '../ui/controls';
 import { createTouchControls } from '../ui/touch';
+import { applyLookFirstParam } from '../mechanics/combat';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
 import { isEnemyActor } from '../mechanics/shared/enemy';
@@ -85,6 +86,7 @@ input.camera = cam;
 // moves the player spawn, skips the bosses behind it and opens their seals. Must run before the player / enemies exist.
 // The deployed site ignores every debug parameter and never mounts the menu (debugGate.ts).
 const params = gatedParams(location.search);
+applyLookFirstParam(params.get('lookfirst'));
 const DEBUG_UI = debugAllowed() && (import.meta.env.DEV || params.has('debug'));
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);

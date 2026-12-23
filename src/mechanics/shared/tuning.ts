@@ -271,6 +271,7 @@ export const COMBAT = {
   // --- soft targeting (no lock needed): swipes turn toward and step up to the CLOSEST enemy in reach, all round him (combat/autoTarget.ts); the two numbers below are the assist ahead of the look ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
   softHalfAngle: 45 * D, // around the CAMERA's look at the press: the assist when nobody is in reach (user, later: "make your attacks auto lock on the closest enemy"; before: "attack in the direction you are looking/clicking"). A live lock still wins.
+  lookFirstAngle: 15 * D, // measurement trial (behind AUTO.lookFirst, default off): half-angle around cameraYaw within which a reachable enemy beats a closer one outside it (tried at 15° and 20°)
   /**
    * FOOTWORK (user: "the extra steps during combat are also a bit too much … crabwalking"): one decisive
    * displacement per attack, and none when it is not needed.

@@ -2049,7 +2049,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private autoPick(ctx: SimContext, self: Actor, blow: Blow): Actor | null {
     const mv = ctx.input.move;
     const pref = Math.hypot(mv.x, mv.y) >= STROKES.dirDeflection - EPS ? yawOf(moveDirWorld(ctx.input)) : ctx.input.cameraYaw;
-    return pickAutoTarget(ctx, self, blow, pref, this.comboKeep());
+    return pickAutoTarget(ctx, self, blow, pref, this.comboKeep(), ctx.input.cameraYaw);
   }
   /** The target of the running combo: the picks keep him, and allow him more height (AUTO.heightNear). */
   private comboKeep(): Actor | null {

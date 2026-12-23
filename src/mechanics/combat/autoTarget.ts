@@ -12,6 +12,10 @@ import { hiddenButAlive, untargetableNow } from './lockOn';
 export const AUTO = {
   /** false: the pick as it was, inside the camera's cone only (for comparing, and for the benches). */
   on: true,
+  /** MEASUREMENT TRIAL (?lookfirst=…, `applyLookFirstParam`): true — a reachable enemy within `lookAngle` (rad) of the
+   *  camera's yaw beats a closer one outside it. false: the pick as it is on main. */
+  lookFirst: false,
+  lookAngle: COMBAT.lookFirstAngle,
   /** Two within this much of each other (m) are equally close: the one nearer to his stick, else to his look, wins. */
   tie: 0.6,
   /** Feet at most this far above or below his (m)… */
@@ -31,6 +35,16 @@ export const AUTO = {
   /** A lurking phantom this near has been found (PHANTOM_AI.ambushFound): he may be struck. */
   found: 2,
 };
+
+/** The trial's switch from the page's query: `?lookfirst=1` (on, the tuned angle), `=15` / `=20` (on, that many degrees,
+ *  up to 90); absent, `0`, `off` or anything else: off. */
+export function applyLookFirstParam(raw: string | null): void {
+  const n = raw ? Number(raw) : NaN;
+  const plain = raw === '1' || raw === 'true' || raw === 'on';
+  const degrees = !plain && n > 0 && n <= 90; // (NaN fails both)
+  AUTO.lookFirst = plain || degrees;
+  AUTO.lookAngle = degrees ? (n * Math.PI) / 180 : COMBAT.lookFirstAngle;
+}
 
 /** What a pick must know of an attack. */
 export interface Blow {
@@ -209,17 +223,18 @@ export function mayTurnTo(ctx: SimContext, self: Actor, a: Actor, blow: Blow, ke
 /**
  * The closest living enemy that `blow` can hit after its step: on his level (`level`), in sight (no wall, no shut gate
  * between), with ground under the step. `keep` — the target of the running combo — is kept while it qualifies. Height,
- * sight and footing are asked only of those who could still win.
+ * sight and footing are asked only of those who could still win. AUTO.lookFirst (trial): after `keep`, one near the middle
+ * of the look (`lookYaw`: the camera, whatever the stick in `prefYaw` does) wins over a closer one, by the same rules.
  */
-export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw: number, keep: Actor | null): Actor | null {
+export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw: number, keep: Actor | null, lookYaw: number = prefYaw): Actor | null {
   if (!AUTO.on) return null;
-  let near: { a: Actor; flat: number; gap: number; off: number; tied: boolean }[] | null = null; // (no allocation while nobody is near)
+  let near: { a: Actor; flat: number; gap: number; off: number; tied: boolean; failed: boolean }[] | null = null; // (no allocation while nobody is near)
   for (const a of ctx.actors) {
     if (a === self || a.faction === self.faction || !a.alive()) continue;
     if (Math.abs(a.pos.x - self.pos.x) > 9 || Math.abs(a.pos.z - self.pos.z) > 9) continue;
     const flat = flatDist(self, a), gap = flat - halfWidth(a);
     if (gap > blow.radius + blow.lunge - AUTO.margin + 1e-9 || !fair(ctx, self, a, flat)) continue;
-    (near ??= []).push({ a, flat, gap, off: 0, tied: false });
+    (near ??= []).push({ a, flat, gap, off: 0, tied: false, failed: false });
   }
   if (!near) return null;
   near.sort((p, q) => p.gap - q.gap || p.a.id - q.a.id);
@@ -227,7 +242,17 @@ export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw
   const ok = (n: { a: Actor; flat: number; gap: number }) => clear(ctx, self, from, selfR, n.a, n.flat, n.gap, blow, keep, false);
   const held = keep && near.find((n) => n.a === keep);
   if (held && ok(held)) return held.a;
-  const i = near.findIndex((n) => n !== held && ok(n)); // (the held one has just failed)
+  if (AUTO.lookFirst) {
+    const cone = near.filter((n) => n !== held && (n.off = offYaw(self.pos, n.a.pos, lookYaw)) <= AUTO.lookAngle + 1e-9);
+    // (to a millionth of a radian: of two right behind each other the nearer wins, not the rounding of atan2)
+    for (const n of cone) n.off = Math.round(n.off * 1e6);
+    cone.sort((p, q) => p.off - q.off || p.gap - q.gap || p.a.id - q.a.id);
+    for (const n of cone) {
+      if (ok(n)) return n.a;
+      n.failed = true; // (not asked again below)
+    }
+  }
+  const i = near.findIndex((n) => n !== held && !n.failed && ok(n)); // (the held one has just failed)
   if (i < 0) return null;
   // as close as the nearest: the smallest angle wins, so ask in that order and stop at the first who passes
   const first = near[i];
@@ -237,7 +262,7 @@ export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw
   let least = Infinity;
   for (const n of [...tie].sort((p, q) => p.off - q.off)) {
     if (n.off > least + 1e-9) break; // (only one at the very same angle still counts: of those the nearer wins)
-    if (n !== first && (n === held || !ok(n))) continue;
+    if (n !== first && (n === held || n.failed || !ok(n))) continue;
     n.tied = true;
     least = n.off;
   }
