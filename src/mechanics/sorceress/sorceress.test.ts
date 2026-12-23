@@ -1,13 +1,13 @@
 // THE SORCERESS: her own rules only. The real player and combat kit, the game's camera on her. One printed line a test, tagged [sorceress].
 import { describe, expect, it } from 'vitest';
-import type { HitKind, SimContext } from '../../core/contract';
+import type { Action, HitKind, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, dist3, distXZ } from '../../core/math';
 import { buildCourt, COURT, herSpawn, PERCH } from '../../poc/sorceress/level';
 import { fight, type BotMaker, type EnemyMaker } from '../combat/bench';
-import { squadFor } from '../enemies';
+import { createNinja, squadFor } from '../enemies';
 import { createPlayer } from '../player';
 import { onGround } from '../shared/battle';
 import { BERSERK_RESPECT, inBerserk } from '../shared/berserkRespect';
@@ -15,11 +15,11 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { COMBAT } from '../shared/tuning';
 import { SORCERER } from '../sorcerer';
 import { wholeOnScreen } from '../sorcerer/spells';
-import { solid } from '../sorcerer/testkit';
+import { solid, spawn } from '../sorcerer/testkit';
 import { WARP } from '../sorcerer/warp';
-import { createSorceress } from './index';
+import { createSorceress, SorceressActor } from './index';
 import { SORCERESS } from './spells';
-import { at, decentAgainstHer, playerAgainstHer, duel, flat, unsigned, type Duel } from './testkit';
+import { at, decentAgainstHer, playerAgainstHer, duel, flat, unsigned, waving, type Duel } from './testkit';
 
 const say = (s: string) => console.log(`[sorceress] ${s}`);
 const RUNS = 20;
@@ -44,84 +44,73 @@ const back = (d: Duel): boolean => d.until(() => !d.she.debug().gone, WARP.gone 
 const arrivals = (d: Duel) => d.w.events('teleport', (p) => p.actorId === d.she.id && p.phase === 'appear');
 
 describe('the Sorceress', { timeout: 40_000 }, () => {
-  it('1: her ward is down at first, stands after two throws in a row until the sword strikes her; the sword lands always, and only it kills her', () => {
-    expect([SORCERESS.hp, SORCERESS.bladeOnly]).toEqual([SORCERER.hp * 2, 24]);
-    const three = duel(at(0, 0, 0), at(0, 0, 9));
-    expect(three.she.debug().ward).toBe('down');
-    const a = [0, 1, 2].map(() => {
-      const r = star(three);
-      const gone = three.she.debug().gone;
-      expect(back(three)).toBe(true);
-      return { ...r, gone };
-    });
-    expect(a.map((r) => r.applied)).toEqual([true, true, false]);
-    expect(a.map((r) => r.gone), 'a throw that lands warps her at once, one that is turned does not').toEqual([true, true, false]);
-    expect([a[2].deflected, a[2].swordOnly, a[2].damage]).toEqual([true, true, 0]);
-    expect([three.she.hp(), three.she.debug().ward]).toEqual([SORCERESS.hp - 16, 'up']);
+  it('1: her shield is up at first and turns what is thrown; the blade breaks it and does not move her; the next hit within 2 s warps her, and it is up again', () => {
+    expect([SORCERESS.hp, SORCERESS.ward.open]).toEqual([SORCERER.hp * 2, 2]);
+    const d = duel(at(0, 0, 0), at(0, 0, 9));
+    expect(d.she.debug().ward).toBe('up');
+    const turned = [star(d), land(d, 'fire', 6, { thrown: true })];
+    for (const r of turned) expect([r.applied, r.damage, r.deflected, r.swordOnly]).toEqual([false, 0, true, true]);
+    expect([d.she.hp(), d.she.debug().gone, d.she.debug().ward], 'nothing thrown harms, moves or opens her').toEqual([SORCERESS.hp, false, 'up']);
 
-    // up it stays, without a clock; Ink Fire is turned too
-    three.until(() => false, 5);
-    expect(three.she.debug().ward).toBe('up');
-    expect(land(three, 'fire', 6, { thrown: true }).applied).toBe(false);
-    // the sword: up, down, and with its light in her mirror
-    const up = land(three, 'swipe', 10);
-    expect(three.she.debug().ward).not.toBe('up');
-    back(three);
-    const down = land(three, 'swipe', 10);
-    back(three);
-    expect(star(three).applied, 'open to throws again').toBe(true);
-    // a sword blow between two throws: the count begins anew
-    const mixed = duel(at(0, 0, 0), at(0, 0, 9));
-    for (const kind of ['shuriken', 'swipe', 'shuriken'] as const) {
-      expect(land(mixed, kind, 8).applied).toBe(true);
-      back(mixed);
+    // the breaking blow: its own damage, no warp. Then one hit, of either kind: a warp, and the shield is up as she arrives
+    let hp: number = SORCERESS.hp;
+    for (const kind of ['shuriken', 'swipe'] as const) {
+      const cut = land(d, 'swipe', 10);
+      expect([cut.applied, cut.damage, d.she.debug().gone]).toEqual([true, 10, false]);
+      expect(d.she.debug().ward).not.toBe('up');
+      expect(d.she.view().wardLeft).toBeCloseTo(SORCERESS.ward.open, 6);
+      const next = kind === 'shuriken' ? star(d) : land(d, 'swipe', 10);
+      expect([next.applied, d.she.debug().gone], `${kind}: it lands and warps her at once`).toEqual([true, true]);
+      expect(back(d)).toBe(true);
+      expect(d.she.debug().ward, 'up again as she arrives').toBe('up');
+      hp -= 10 + next.damage;
+      expect(d.she.hp()).toBe(hp);
     }
-    expect(mixed.she.debug().ward).not.toBe('up');
-    const drawn = duel(at(0, 0, 0), at(0, 0, 9));
-    expect(drawn.until(() => drawn.she.debug().act === 'charge' && drawn.she.debug().ward === 'drawn', 8)).toBe(true);
-    expect(star(drawn).applied).toBe(true);
-    back(drawn);
-    const cut = land(drawn, 'swipe', 10);
-    expect([up, down, cut].map((r) => r.applied)).toEqual([true, true, true]);
-    expect(drawn.she.debug().act, 'a light blow does not break her charge').toBe('charge');
-    back(drawn);
-    land(drawn, 'heavy', 14, { heavy: true });
-    expect(drawn.she.debug().act, 'one with weight does').toBe('none');
 
-    // never below 24 by what is thrown or by Ink Fire
+    // nothing lands: up again after 2 s, where she is
+    land(d, 'swipe', 10);
+    const t = d.w.sim.time;
+    const warps = arrivals(d).length;
+    expect(d.until(() => d.she.debug().ward === 'up', 3)).toBe(true);
+    const shut = ago(d, t);
+    expect(Math.abs(shut - SORCERESS.ward.open)).toBeLessThanOrEqual(2 * FIXED_DT);
+    expect(arrivals(d).length, 'without a warp').toBe(warps);
+    expect(star(d).applied).toBe(false);
+
+    // a light blow does not break her charge, one with weight does
+    const c = duel(at(0, 0, 0), at(0, 0, 9));
+    expect(c.until(() => c.she.debug().act === 'charge', 8)).toBe(true);
+    land(c, 'swipe', 10);
+    expect([c.she.debug().act, c.she.debug().ward]).toEqual(['charge', 'drawn']);
+    land(c, 'heavy', 14, { heavy: true });
+    expect(c.she.debug().act).toBe('none');
+
+    // no floor any more: blade and star, round after round, to the end; and the star may be the last of them
     const low = duel(at(0, 0, 0), at(0, 0, 9));
-    for (let k = 0; k < 60; k++) {
-      low.she.ward.lower();
-      if (k % 3 === 0) land(low, 'fire', 48, { thrown: true });
-      else if (k % 3 === 1) star(low);
-      else land(low, 'fire', 6);
-      expect(low.she.hp()).toBeGreaterThanOrEqual(SORCERESS.bladeOnly);
-      back(low);
+    let rounds = 0;
+    while (low.she.alive() && rounds < 10) {
+      rounds++;
+      land(low, 'swipe', 10);
+      if (low.she.alive()) star(low);
+      if (low.she.alive()) expect(back(low)).toBe(true);
     }
-    expect(low.she.hp()).toBe(SORCERESS.bladeOnly);
-    let blows = 0;
-    while (low.she.alive() && blows < 10) {
-      expect(land(low, 'swipe', 10).applied).toBe(true);
-      blows++;
-      back(low);
-    }
-    expect(blows).toBe(3);
-    say(`1 ward: three throws ${a.map((r) => (r.applied ? 'lands' : 'is turned')).join(', ')}; the sword lowers it; thrown things stop at ${SORCERESS.bladeOnly}, then ${blows} blows of 10 kill her`);
+    expect([low.she.alive(), rounds]).toEqual([false, 5]);
+    say(`1 shield: up at first, a throw is turned; the blade breaks it, the next hit warps her and it is up again; alone it is up after ${shut.toFixed(2)} s; ${rounds} rounds of 10 and 8 kill her`);
   });
 
-  it('2: before she has noticed him a throw lands and wakes her, and a stealth strike does not kill', () => {
+  it('2: before she has noticed him a throw is turned too, and wakes her; a stealth strike breaks the shield and does not kill', () => {
     const d = duel(at(0, 0, 0), at(0, 0, 12), { alert: false });
     expect(d.she.awareness()).toBe('unaware');
     const r = land(d, 'shuriken', 16);
-    expect([r.applied, d.she.hp(), d.she.awareness(), d.she.debug().gone]).toEqual([true, SORCERESS.hp - 16, 'alert', true]);
+    expect([r.applied, d.she.hp(), d.she.awareness(), d.she.debug().gone]).toEqual([false, SORCERESS.hp, 'alert', false]);
     const q = duel(at(0, 0, 0), at(0, 0, 12), { alert: false });
     expect(q.she.canBeAssassinatedBy()).toBe(false);
     const s = land(q, 'assassination', 9999, { heavy: true });
-    expect([s.applied, s.killed, q.she.alive(), q.she.awareness(), q.she.debug().ward]).toEqual([true, false, true, 'alert', 'down']);
+    expect([s.applied, s.killed, q.she.alive(), q.she.awareness(), q.she.debug().ward, q.she.debug().gone]).toEqual([true, false, true, 'alert', 'down', false]);
     const l = duel(at(0, 0, 0), at(0, 0, 12), { alert: false });
     const v = land(l, 'swipe', 10);
     expect([v.killed, v.damage]).toEqual([false, SORCERESS.stealth]);
-    say(`2 unaware: the throw lands, wakes her and warps her; a stealth strike takes ${s.damage}, a blow from hiding ${v.damage}, she lives`);
+    say(`2 unaware: the throw is turned and wakes her; a stealth strike takes ${s.damage}, a blow from hiding ${v.damage}, she lives`);
   });
 
   // ---------------------------------------------------------------- 3
@@ -250,7 +239,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       d = drawing(k);
       const before = d.she.stats.casts.burst;
       let struck = false;
-      let taken = false; // (her warning, taken back by that blow; her next spell begins as soon as she has warped away)
+      let taken = false; // (her warning, taken back by that blow)
       const hit = during(d, (t) => {
         if (t >= 0.4 && !struck) {
           struck = true;
@@ -276,19 +265,16 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
   });
 
   // ---------------------------------------------------------------- 6
-  it('6: the second sword blow in her opening warps her, a hider brings her to him, and she never leaves her ground', () => {
+  it('6: in her opening too the first sword blow breaks the shield and the second warps her, a hider brings her to him, and she never leaves her ground', () => {
     let slips = 0;
     let far = 0;
     for (let k = 0; k < RUNS; k++) {
       const d = duel(at(0, 0, 0), round(k, 9), { id: 360 + k });
       expect(d.until(() => d.she.debug().stillLeft > 0 && d.she.debug().act === 'none', 10)).toBe(true);
-      expect(star(d).applied, 'a throw in her opening lands').toBe(true);
-      expect(d.she.debug().gone, '… and does not move her').toBe(false);
-      for (let n = 1; n < WARP.openingBlows; n++) {
-        land(d, 'swipe', 10);
-        d.until(() => false, 0.25);
-        expect(d.she.debug().gone, 'not before the last').toBe(false);
-      }
+      expect(star(d).applied, 'her shield is up in it').toBe(false);
+      land(d, 'swipe', 10);
+      d.until(() => false, 0.25);
+      expect(d.she.debug().gone, 'the breaking blow does not move her').toBe(false);
       const from = { ...d.she.pos };
       land(d, 'swipe', 10);
       if (!d.until(() => d.she.debug().gone, 0.1)) continue;
@@ -304,12 +290,14 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     }
     expect(slips).toBeGreaterThanOrEqual(RUNS * 0.9);
 
-    // a light blow in her charge warps her, the charge runs on, and he still gets his opening
+    // broken and struck in her charge she warps, the charge runs on, and he still gets his opening
     let opened = 0;
     for (let k = 0; k < RUNS; k++) {
       const d = duel(at(0, 0, 0), round(k, 9), { id: 380 + k });
       expect(d.until(() => d.she.debug().act === 'charge' && d.she.debug().actT > 0.3, 10)).toBe(true);
       const casts = d.she.stats.casts.lights;
+      land(d, 'swipe', 10);
+      expect([d.she.debug().gone, d.she.debug().act]).toEqual([false, 'charge']);
       land(d, 'swipe', 10);
       expect([d.she.debug().gone, d.she.debug().act]).toEqual([true, 'charge']);
       back(d);
@@ -335,7 +323,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       nearest = Math.min(nearest, r);
       expect(r).toBeGreaterThan(WARP.fromPlayer - 0.1); // (8 to 12 m where there is room: nearer ones are the shared search's last resort)
       expect(r).toBeLessThan(12.1);
-      expect(d.she.debug().ward, 'no throw, no ward').not.toBe('up');
+      expect(d.she.debug().ward, 'up after this warp too').toBe('up');
       expect(d.w.sim.physics.lineOfSight(d.she.mirror(), { ...d.w.player.pos, y: 1 })).toBe(true);
       d.until(() => d.tells().some((e) => e.time > t), 5);
       const next = d.tells().find((e) => e.time > t);
@@ -364,7 +352,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       }
     }
     expect(out).toBe(0);
-    say(`6 warp: after ${WARP.openingBlows} blows in her opening ${slips} of ${RUNS}, ${(far / Math.max(1, slips)).toFixed(1)} m on average; to a hider ${hidden} of 5, never nearer than ${nearest.toFixed(1)} m, the soonest spell ${quiet.toFixed(2)} s after it; steps off her ground under heavy blows ${out}`);
+    say(`6 warp: after two blows in her opening ${slips} of ${RUNS}, ${(far / Math.max(1, slips)).toFixed(1)} m on average; to a hider ${hidden} of 5, never nearer than ${nearest.toFixed(1)} m, the soonest spell ${quiet.toFixed(2)} s after it; steps off her ground under heavy blows ${out}`);
   });
 
   // ---------------------------------------------------------------- 7
@@ -433,6 +421,19 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         expect(d.flying()).toBeGreaterThan(0);
         return d;
       },
+      'in the swelling of the wave': () => {
+        const d = waving(at(0, 0, 0), at(0, 0, 9), { hearts: 5, level: flat({ extra: { battles: battles(1) } }) });
+        expect(d).not.toBeNull();
+        d!.until(() => false, 0.5);
+        return d!;
+      },
+      'with the wave rolling': () => {
+        const d = waving(at(0, 0, 0), at(0, 0, 9), { hearts: 5, level: flat({ extra: { battles: battles(1) } }) });
+        expect(d).not.toBeNull();
+        d!.until(() => false, SORCERESS.wave.swell + SORCERESS.wave.rise + 0.2);
+        expect(d!.she.tsunami()?.phase()).toBe('roll');
+        return d!;
+      },
       'in the drawing-in': () => {
         const d = drawing(3, { hearts: 50, level: flat({ extra: { battles: battles(1) } }) });
         d.until(() => false, 0.3);
@@ -477,6 +478,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         // (called off, her lights in the air end as they would: 1.9 s at most from here, and her next spell is not due yet)
         d.until(() => false, how === 'called off' ? 2.6 : 2 * FIXED_DT);
         expect(d.flying(), `${name}: lights left`).toBe(0);
+        expect(d.she.tsunami(), `${name}: a wave left`).toBeNull();
         expect(d.she.view().telegraph, `${name}: a warning left`).toBeUndefined();
         const tells = d.tells().map((e) => e.p.duration as number);
         const back = tells.filter((s) => s === 0).length;
@@ -485,7 +487,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         expect(sq.turn!.current(), `${name}: the turn is free`).toBeNull();
         n++;
       }
-    say(`8 ends: ${n} of 16 (${Object.keys(IN).join(', ')}; ${Object.keys(END).join(', ')}) leave nothing of hers`);
+    say(`8 ends: ${n} of ${Object.keys(IN).length * Object.keys(END).length} (${Object.keys(IN).join(', ')}; ${Object.keys(END).join(', ')}) leave nothing of hers`);
   });
 
   // ---------------------------------------------------------------- 9
@@ -503,24 +505,20 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
   });
 
   // ---------------------------------------------------------------- the Mechanics Lead's four, the balcony, and his Berserk
-  it('10a: twenty throws in a row cost her 16 and no more; the next sword blow opens her to throws again', () => {
+  it('10a: twenty throws in a row cost her nothing and do not move her; a sword blow opens her to one', () => {
     const d = duel(at(0, 0, 0), at(0, 0, 9));
-    let landed = 0;
     for (let k = 0; k < 20; k++) {
       const was = { ...d.she.pos };
       const r = star(d);
-      if (r.applied) landed++;
-      else expect([r.deflected, r.swordOnly, d.she.debug().gone, distXZ(was, d.she.pos)], `throw ${k + 1} is turned and does not move her`).toEqual([true, true, false, 0]);
-      expect(d.she.hp()).toBeGreaterThanOrEqual(SORCERESS.bladeOnly);
-      back(d);
+      expect([r.applied, r.deflected, r.swordOnly, d.she.debug().gone, distXZ(was, d.she.pos)], `throw ${k + 1}`).toEqual([false, true, true, false, 0]);
       d.until(() => false, 0.1);
     }
-    expect([landed, d.she.hp(), arrivals(d).length, d.she.debug().ward]).toEqual([2, SORCERESS.hp - 16, 2, 'up']);
+    expect([d.she.hp(), arrivals(d).length, d.she.debug().ward]).toEqual([SORCERESS.hp, 0, 'up']);
     expect(land(d, 'swipe', 10).applied).toBe(true);
-    expect(d.she.debug().ward).not.toBe('up');
+    expect([star(d).applied, d.she.hp()]).toEqual([true, SORCERESS.hp - 18]);
     back(d);
-    expect([star(d).applied, d.she.hp()]).toEqual([true, SORCERESS.hp - 34]);
-    say(`10a twenty throws in a row: ${landed} land, ${SORCERESS.hp} to ${SORCERESS.hp - 16}, ${arrivals(d).length} warps with the blow and the throw after it`);
+    expect(star(d).applied, 'and to no second').toBe(false);
+    say(`10a twenty throws in a row: none lands, no warp; after one blow of the blade the next one does, and only that`);
   });
 
   it('10b: thrown at every 0.3 s for 30 s she still gets a spell off at least every 6 s, and nothing leaves her within 0.5 s of arriving', () => {
@@ -533,12 +531,13 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     let arrived = -Infinity;
     let inCharge = 0;
     let was = d.she.debug();
-    let casts = d.she.stats.casts.lights + d.she.stats.casts.burst;
+    const spells = () => d.she.stats.casts.lights + d.she.stats.casts.burst + d.she.stats.casts.wave;
+    let casts = spells();
     while (ago(d, t0) < 30) {
       d.she.health.hp = d.she.health.max; // (the count is of her spells, not of her health)
       const now = d.she.debug();
-      // (her ward is lowered, as his sword would, when a charge begins and when an opening is over: so throws keep landing in every charge)
-      if ((now.act === 'charge' && was.act !== 'charge') || (now.act === 'none' && was.stillLeft > 0 && now.stillLeft <= 0)) d.she.ward.lower();
+      // (her shield is broken, as his sword would, when a charge begins and when an opening is over: so a throw lands in every charge)
+      if ((now.act === 'charge' && was.act !== 'charge') || (now.act === 'none' && was.stillLeft > 0 && now.stillLeft <= 0)) d.she.ward.open();
       if (ago(d, t0) >= next - 1e-9) {
         next += 0.3;
         if (star(d).applied && now.act === 'charge') inCharge++;
@@ -547,7 +546,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       const gone = d.she.debug().gone;
       d.step();
       if (gone && !d.she.debug().gone) arrived = d.w.sim.time;
-      const n = d.she.stats.casts.lights + d.she.stats.casts.burst;
+      const n = spells();
       if (n === casts) continue;
       casts = n;
       longest = Math.max(longest, d.w.sim.time - last);
@@ -556,7 +555,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     }
     longest = Math.max(longest, d.w.sim.time - last);
     say(`10b thrown at every 0.3 s for 30 s: ${casts} spells, the longest wait ${longest.toFixed(2)} s, ${inCharge} throws landed in a charge, the soonest light ${soonest.toFixed(2)} s after she arrived`);
-    expect(inCharge).toBeGreaterThan(4);
+    expect(inCharge, 'one in a charge at the most now: its warp puts her shield up').toBeGreaterThanOrEqual(3);
     expect(soonest).toBeGreaterThanOrEqual(WARP.afterChargeLater - 0.02);
     expect(longest).toBeLessThanOrEqual(6);
   });
@@ -569,6 +568,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       d.until(() => false, 0.6);
       const from = { ...d.she.pos };
       const sight = eye(d);
+      d.she.ward.open();
       expect((k % 2 ? land(d, 'swipe', 10) : star(d)).applied).toBe(true);
       expect(d.she.debug().gone, `${k}: at once`).toBe(true);
       const him = { ...d.w.player.pos };
@@ -596,18 +596,20 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       let without = 0;
       let hits = 0;
       // (she listens herself: a bot is not asked any more once its player is dead, and his last hit would go uncounted)
+      let she!: SorceressActor;
       const heard: EnemyMaker = (spawn, level, deps) => {
-        const she = createSorceress(spawn, level, deps);
-        const update = she.update.bind(she);
+        she = new SorceressActor(spawn);
+        const her = she;
+        const update = her.update.bind(her);
         let clock = -1;
         let sign = -Infinity;
-        she.update = (ctx) => {
+        her.update = (ctx) => {
           if (clock < 0) {
             ctx.events.on('enemyTelegraph', (e) => {
-              if (e.enemyId === she.id) sign = e.duration > 0 ? clock : -Infinity;
+              if (e.enemyId === her.id) sign = e.duration > 0 ? clock : -Infinity;
             });
             ctx.events.on('hit', (e) => {
-              if (e.attackerId !== she.id) return;
+              if (e.attackerId !== her.id) return;
               hits++;
               if (clock - sign < 0.5 - 2 * FIXED_DT) without++;
             });
@@ -615,16 +617,27 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
           clock = ctx.time;
           update(ctx);
         };
-        return she;
+        return her;
       };
       const middle = (a: number[]) => {
         const b = [...a].sort((x, y) => x - y);
         return b.length ? (b[Math.floor((b.length - 1) / 2)] + b[Math.ceil((b.length - 1) / 2)]) / 2 : NaN;
       };
-      for (const [name, bot] of [['decent', decentAgainstHer], ['ordinary', ordinary]] as const) {
-        const r = Array.from({ length: 20 }, (_, k) => fight({ player: (q) => createPlayer({ ...q, maxHp: 5 }), enemy: heard, bot, size: 1, radius: 0, approach: 12, ground: 'flat', seed: 1 + k, vary: true, maxTime: 120 }));
+      const bar = (ok: boolean) => (ok ? 'met' : 'MISSED');
+      for (const [name, bot, least, most] of [['decent', decentAgainstHer, 16, 2], ['ordinary', ordinary, 10, Infinity]] as const) {
+        const rounds: number[] = []; // (a round: her shield broken, and the hit that warps her or fells her)
+        let waves = 0;
+        const r = Array.from({ length: 20 }, (_, k) => {
+          const f = fight({ player: (q) => createPlayer({ ...q, maxHp: 5 }), enemy: heard, bot, size: 1, radius: 0, approach: 12, ground: 'flat', seed: 1 + k, vary: true, maxTime: 120 });
+          rounds.push(she.stats.slips.blows + (f.won ? 1 : 0));
+          waves += she.stats.casts.wave;
+          return f;
+        });
         const won = r.filter((x) => x.won);
-        say(`10d bench, ${name}, seeds 1 to 20, 3 shurikens, 5 hearts: wins ${won.length} of 20 (${r.filter((x) => x.died).length} deaths, the rest out of time), clear at the median ${middle(won.map((x) => x.clear)).toFixed(1)} s, hearts lost at the median ${middle(r.map((x) => x.pipsLost))}`);
+        const lost = middle(r.map((x) => x.pipsLost));
+        const turns = middle(rounds.filter((_, k) => r[k].won));
+        say(`10d bench, ${name}, seeds 1 to 20, 3 shurikens, 5 hearts: wins ${won.length} of 20 (${r.filter((x) => x.died).length} deaths, the rest out of time), clear at the median ${middle(won.map((x) => x.clear)).toFixed(1)} s, hearts lost at the median ${lost}, rounds in the fights he wins at the median ${turns}, ${waves} waves in all`);
+        say(`10d the Lead's bars, ${name}: at least ${least} wins ${bar(won.length >= least)}${most < Infinity ? `, at most ${most} hearts at the median ${bar(lost <= most)}` : ''}, 4 to 6 rounds at the median ${bar(turns >= 4 && turns <= 6)}`);
       }
       say(`10d bench: ${hits} hits on him, ${without} without a warning of half a second`);
       expect(without).toBe(0);
@@ -633,26 +646,19 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     }
   });
 
-  it('11: on her balcony a throw from below moves her along it and does not call her down; after two her ward stands', () => {
+  it('11: on her balcony throws from below are turned and do not move her; the blade brings her down', () => {
     const d = duel({ ...COURT.start.court, y: 0 }, PERCH, { level: buildCourt(), extra: herSpawn(true) });
     d.until(() => false, 0.3);
-    const ways: number[] = [];
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < 3; k++) {
       const from = { ...d.she.pos };
-      expect(star(d).applied).toBe(true);
-      expect(d.she.debug().gone, `throw ${k + 1} warps her`).toBe(true);
-      back(d);
-      ways.push(distXZ(from, d.she.pos));
-      expect(ways[k]).toBeGreaterThanOrEqual(SORCERESS.perchWarp.near - 0.01);
-      expect(Math.abs(d.she.pos.y - PERCH.y)).toBeLessThanOrEqual(SORCERESS.perchWarp.level + 0.01);
-      expect(d.w.sim.physics.groundHeight(d.she.pos.x, d.she.pos.z, d.she.pos.y + 0.1).solid, 'the balcony is under her').toBeTruthy();
-      expect(d.she.debug().stage).toBe('perch');
+      expect(star(d).applied).toBe(false);
+      d.until(() => false, 0.1);
+      expect([dist3(from, d.she.pos), d.she.debug().stage, d.she.hp()]).toEqual([0, 'perch', SORCERESS.hp]);
     }
-    expect([star(d).applied, d.she.hp(), d.she.debug().ward, d.she.debug().stage]).toEqual([false, SORCERESS.hp - 16, 'up', 'perch']);
     land(d, 'swipe', 10);
     expect(d.she.debug().stage, 'the blade does').toBe('down');
     expect(d.until(() => d.she.debug().stage === 'ground', 6)).toBe(true);
-    say(`11 balcony: two throws move her ${ways.map((m) => m.toFixed(1)).join(' and ')} m along it, the third is turned, the blade brings her down`);
+    say('11 balcony: three throws are turned, the blade brings her down');
   });
 
   it('12: his Berserk: one never kills her from full health; away, every warp ends 9 m or more from him; no charge until 0.5 s after it', () => {
@@ -694,15 +700,22 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       for (let k = 0; k < 5; k++) {
         const d = duel(at(0, 0, 0), round(k, 9), { id: 460 + k });
         rage(d);
+        const limit = SORCERESS.hp * (1 - BERSERK_RESPECT.share);
+        // (the fifth breaks her shield and takes her past the half: that alone sends her off, without a second hit)
         for (const dmg of [10, 10, 10, 10, 10, 5, 5]) {
+          const open = d.she.debug().ward !== 'up';
+          const had = d.she.hp();
           expect(land(d, 'swipe', dmg).applied).toBe(true);
-          expect(d.she.debug().gone).toBe(true);
+          const crossed = had >= limit && d.she.hp() < limit;
+          expect(d.she.debug().gone, `${had} to ${d.she.hp()}, ${open ? 'open' : 'shield up'}`).toBe(open || crossed);
+          if (!d.she.debug().gone) continue;
           back(d);
-          if (SORCERESS.hp - d.she.hp() <= SORCERESS.hp * BERSERK_RESPECT.share) continue;
+          expect(d.she.debug().ward, 'up after every warp').toBe('up');
+          if (d.she.hp() >= limit) continue;
           expect(d.she.debug().respect).toBe('away');
-          expect(d.she.debug().ward, 'her ward does not come up for it').not.toBe('up');
           least = Math.min(least, distXZ(d.she.pos, d.w.player.pos));
         }
+        expect(least, 'she has fled').toBeLessThan(Infinity);
         while (inBerserk(d.w.player)) {
           expect(d.she.debug().act, 'no spell begins while it runs').toBe('none');
           d.step();
@@ -711,6 +724,15 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         expect(d.until(() => d.she.debug().act !== 'none', 6), 'then she fights on').toBe(true);
         soonest = Math.min(soonest, ago(d, end));
       }
+      // the blow that takes her past the half breaks a spell under way: the wave's warning is taken back
+      const w = waving(at(0, 0, 0), at(0, 0, 9), { id: 470 })!;
+      expect(w).not.toBeNull();
+      w.w.kit.combat.grantAbility!('berserk');
+      w.step(null, ['ability1']);
+      expect(w.until(() => inBerserk(w.w.player) && w.she.debug().respect === 'wary', 0.5)).toBe(true);
+      expect(w.she.debug().act).toBe('wave');
+      land(w, 'swipe', 45);
+      expect([w.she.debug().act, w.she.debug().gone, w.tells().at(-1)?.p.duration]).toEqual(['none', true, 0]);
       say(`12 Berserk: chased on foot in 10 she keeps at least ${left} of ${SORCERESS.hp} (${struck} blows in all); away, no warp ends nearer than ${least.toFixed(1)} m; her next spell begins ${soonest.toFixed(2)} s after it at the soonest`);
       expect(least).toBeGreaterThanOrEqual(BERSERK_RESPECT.keep - 0.01);
       expect(soonest).toBeGreaterThanOrEqual(SORCERESS.calm - 2 * FIXED_DT);
@@ -739,12 +761,184 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         const push = dist > 11 ? -0.4 : dist < 8 ? 0.4 : 0;
         d.step({ x: -dz / dist + (dx / dist) * push, z: dx / dist + (dz / dist) * push });
       }
-      return { spells: d.she.stats.casts.lights + d.she.stats.casts.burst, lights: d.she.stats.casts.lights, bursts: d.she.stats.casts.burst, warps: d.she.stats.slips.blows, hits };
+      return { spells: d.she.stats.casts.lights + d.she.stats.casts.burst + d.she.stats.casts.wave, lights: d.she.stats.casts.lights, bursts: d.she.stats.casts.burst, warps: d.she.stats.slips.blows, hits };
     };
     const runner = count(false);
     const attacker = count(true);
     say(`13 Captain check (30 s): runner -> ${runner.spells} spells (${runner.lights} lights, ${runner.bursts} bursts); continuous attacker -> ${attacker.spells} spells (${attacker.lights} lights, ${attacker.bursts} bursts), ${attacker.warps} warps, ${attacker.hits} hits`);
     expect(runner.spells).toBeGreaterThanOrEqual(4);
     expect(attacker.spells).toBeGreaterThanOrEqual(runner.spells);
+  });
+
+  // ---------------------------------------------------------------- the Petal Tsunami
+  const WAVE = SORCERESS.wave;
+  /** s of its warning */
+  const WARNS = WAVE.swell + WAVE.rise;
+  /** The wave has begun to swell at him, who stands 9 m from her. */
+  const swelling = (k: number, o: Parameters<typeof waving>[2] = {}, r = 9): Duel => {
+    const d = waving(at(0, 0, 0), round(k, r), { id: 500 + k, ...o });
+    expect(d, `${k}: she begins the wave`).not.toBeNull();
+    return d!;
+  };
+  /** Until it has broken and a moment more, he does `f` (`t`: s since its swelling began). Was he hit by it? */
+  const through = (d: Duel, f: (t: number) => void): boolean => {
+    const t0 = d.w.sim.time;
+    const had = d.hits().length;
+    while (d.she.debug().act === 'wave' && ago(d, t0) < 6) f(ago(d, t0));
+    expect(d.she.debug().act, 'it is over').not.toBe('wave');
+    book(d);
+    return d.hits().length > had;
+  };
+  /** Presses `keys` once, at the first step from `at` s on. */
+  const once = (from: number, keys: Action[]) => {
+    let done = false;
+    return (t: number): Action[] => (done || t < from - 1e-9 ? [] : ((done = true), keys));
+  };
+
+  it('14a: the wave: who sprints out of its width as it swells is not hit, who stands is', () => {
+    let out = 0;
+    let stood = 0;
+    for (let k = 0; k < RUNS; k++) {
+      const d = swelling(k);
+      const side = d.side();
+      const way = k % 2 ? side : { x: -side.x, z: -side.z };
+      if (through(d, (t) => (t < 0.25 ? d.step() : d.step(t < WAVE.swell ? way : null, [], t < WAVE.swell ? ['sprint'] : [])))) out++;
+      const s = swelling(k);
+      if (through(s, () => s.step())) stood++;
+    }
+    say(`14a wave, of ${RUNS}: sprinting out sideways 0.25 s after the sign, and only while it swells, hit ${out}; standing, hit ${stood}`);
+    expect(out).toBe(0);
+    expect(stood).toBe(RUNS);
+  });
+
+  it('14b: the wave: a double jump clears it; its window, pressed at each of 60 steps of a second', () => {
+    const clears: number[] = [];
+    // (he stands 9 m from her: it meets him about 2.2 s after its swelling began)
+    const first = 60;
+    for (let n = 0; n < 60; n++) {
+      const d = swelling(0);
+      const press = (first + n) * FIXED_DT;
+      const up = once(press, ['jump']);
+      const again = once(press + 0.38, ['jump']);
+      const hit = through(d, (t) => d.step(null, [...up(t), ...again(t)], t >= press && t < press + 1 ? ['jump'] : []));
+      if (!hit) clears.push(n);
+    }
+    let run = 0;
+    let best = 0;
+    for (let n = 0; n < 60; n++) best = Math.max(best, (run = clears.includes(n) ? run + 1 : 0));
+    say(`14b double jump: ${clears.length} of 60 steps clear it, ${best} of them in a row (${Math.round(best * FIXED_DT * 1000)} ms), pressed ${clears.length ? `${((first + clears[0]) * FIXED_DT).toFixed(2)} to ${((first + clears[clears.length - 1]) * FIXED_DT).toFixed(2)} s after its swelling began` : 'never'}; asked: 12 steps, 200 ms`);
+    expect(best).toBeGreaterThanOrEqual(12);
+  });
+
+  it('14c: the wave: neither a single jump nor a dodge roll avoids it, whenever it is pressed', () => {
+    let jumped = 0;
+    let rolled = 0;
+    let perfect = 0;
+    for (let k = 0; k < RUNS; k++) {
+      // (pressed from 0.6 s before it meets him where he stands until it is on him)
+      const press = WARNS + (9 - WAVE.ahead) / WAVE.speed - 0.6 + (k * 0.6) / RUNS;
+      const d = swelling(k);
+      const up = once(press, ['jump']);
+      if (through(d, (t) => d.step(null, up(t), t >= press && t < press + 0.6 ? ['jump'] : []))) jumped++;
+      const r = swelling(k);
+      const roll = once(press, ['dodge']);
+      const to = r.toHer();
+      const way = [to, { x: -to.x, z: -to.z }, r.side()][k % 3];
+      if (
+        through(r, (t) => {
+          const keys = roll(t);
+          r.step(keys.length ? way : null, keys);
+        })
+      )
+        rolled++;
+      perfect += r.w.events('perfectDodge').length;
+    }
+    say(`14c wave, of ${RUNS}: a single jump is hit ${jumped}, a roll (toward it, away, aside) ${rolled}, with ${perfect} perfect dodges`);
+    expect(jumped).toBe(RUNS);
+    expect(rolled).toBe(RUNS);
+    expect(perfect).toBe(0);
+  });
+
+  it('14d: the wave: its whole warning, two hearts once, 3 m at most and only to safe ground, none of her own, and her shield is down for 2 s', () => {
+    /** He stands and is hit: how far it carries him, and where to. */
+    const carried = (o: Parameters<typeof waving>[2] = {}): { far: number; to: Vec3; d: Duel } => {
+      const d = waving(at(0, 0, 0), at(0, 0, 9), o)!;
+      expect(d).not.toBeNull();
+      const from = { ...d.w.player.pos };
+      const t0 = d.w.sim.time;
+      let struck = NaN;
+      through(d, () => {
+        d.step();
+        if (Number.isNaN(struck) && d.hits().length) struck = ago(d, t0);
+      });
+      expect(struck, 'not before its whole warning').toBeGreaterThanOrEqual(WARNS - 2 * FIXED_DT);
+      expect(d.hits().map((h) => h.p.damage), 'two hearts, once').toEqual([WAVE.damage]);
+      const tell = d.tells().at(-1)!;
+      expect(tell.p.duration).toBeCloseTo(WARNS, 6);
+      const to = { ...d.w.player.pos };
+      return { far: distXZ(from, to), to, d };
+    };
+    const open = carried();
+    expect(open.far).toBeGreaterThan(2);
+    expect(open.far).toBeLessThanOrEqual(WAVE.push + 0.05);
+
+    // it has broken: the shield is down for 2 s, then up by itself …
+    expect([open.d.she.debug().ward, open.d.she.view().ward]).toEqual(['down', 'down']);
+    expect(open.d.she.view().openLeft).toBeCloseTo(WAVE.open, 1);
+    const t = open.d.w.sim.time;
+    expect(open.d.until(() => open.d.she.debug().ward === 'up', 3)).toBe(true);
+    const down = ago(open.d, t);
+    expect(Math.abs(down - WAVE.open)).toBeLessThanOrEqual(3 * FIXED_DT);
+    // … or one star lands without the blade, and warps her
+    const free = carried().d;
+    expect([star(free).applied, free.she.debug().gone]).toEqual([true, true]);
+    expect(back(free)).toBe(true);
+    expect(free.she.debug().ward).toBe('up');
+
+    // behind him a drop, a wall lower than the wave, and the edge of her ground
+    const cliff = carried({ level: flat({ height: (_x, z) => (z <= -3 ? -4 : 0) }) });
+    expect(cliff.to.y, 'not over a drop').toBeGreaterThan(-0.6);
+    const wall = carried({ level: flat({ solids: [solid(box3(-20, 0, -2.5, 20, 1.5, -1.5))] }) });
+    expect(wall.to.z, 'not into a wall').toBeGreaterThan(-1.5);
+    const edge = carried({ extra: { ground: [box3(-9, -5, -1.5, 9, 30, 20)] } });
+    expect(edge.to.z, 'not off her ground').toBeGreaterThanOrEqual(-1.5);
+
+    // one of her own in its way, asleep to it all
+    const w = waving(at(0, 0, 0), at(0, 0, 9), {
+      with: (sim, level, shuriken) => sim.add(createNinja(spawn(390, at(2, 0, 3), Math.PI / 2, { groupId: 2 }, 'blade'), level, { shuriken })),
+    })!;
+    expect(w).not.toBeNull();
+    through(w, () => w.step());
+    expect(w.w.events('hit', (p) => p.attackerId === w.she.id && p.targetId === 390)).toEqual([]);
+
+    // nothing rolls out of a warning that a heavy blow has broken
+    const cut = swelling(1);
+    cut.until(() => false, 0.8);
+    land(cut, 'heavy', 14, { heavy: true });
+    expect([cut.she.debug().act, cut.she.tsunami(), cut.tells().at(-1)?.p.duration]).toEqual(['none', null, 0]);
+    cut.until(() => false, 2);
+    expect(cut.hits()).toEqual([]);
+    say(`14d wave: ${WARNS.toFixed(1)} s of warning, ${WAVE.damage} hearts once, carried ${open.far.toFixed(2)} m on open ground, ${Math.hypot(cliff.to.x, cliff.to.z).toFixed(2)} before a drop, ${Math.hypot(wall.to.x, wall.to.z).toFixed(2)} before a wall, ${Math.hypot(edge.to.x, edge.to.z).toFixed(2)} before the edge; her shield down for ${down.toFixed(2)} s`);
+  });
+
+  it('14e: the wave comes 30 s into the fight at the soonest, then every 20 s at most', () => {
+    const d = duel(at(0, 0, 0), at(0, 0, 9), { hearts: 500 });
+    const t0 = d.w.sim.time;
+    const began: number[] = [];
+    let was = d.she.debug().act;
+    while (ago(d, t0) < 80) {
+      // (he keeps 8 to 11 m from her and goes round her)
+      const [to, s] = [d.toHer(), d.side()];
+      const l = d.dist() || 1;
+      const push = l > 11 ? 0.5 : l < 8 ? -0.5 : 0;
+      d.step({ x: (s.x + to.x * push) / l, z: (s.z + to.z * push) / l });
+      const act = d.she.debug().act;
+      if (act === 'wave' && was !== 'wave') began.push(ago(d, t0));
+      was = act;
+    }
+    say(`14e waves begin ${began.map((t) => t.toFixed(1)).join(', ')} s into the fight`);
+    expect(began.length).toBeGreaterThanOrEqual(2);
+    expect(began[0]).toBeGreaterThanOrEqual(WAVE.first - 2 * FIXED_DT);
+    for (let i = 1; i < began.length; i++) expect(began[i] - began[i - 1]).toBeGreaterThanOrEqual(WAVE.every - 2 * FIXED_DT);
   });
 });

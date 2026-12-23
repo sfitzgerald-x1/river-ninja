@@ -2,11 +2,13 @@
 // shield so you need to wait for the shield to drop after your first throw or attack while its attacking. However, if you run up and
 // jump to attack it, it works just fine."
 //
-//   She fights as the sorcerer does (his height, his distances, his opening, his way of giving ground), with one new question: after two
-//   THROWN hits in a row her WARD (spells.ts `Ward`) stands until the SWORD strikes her; the sword always counts, and only it kills her.
-//   Her spells: THREE LIGHTS that fly to where his chest is, hang there and come back; and, to one who stands under her, THE BURST.
-//   Every hit of his that costs her health WARPS her to another place of her ground, in his picture (sorcerer/warp.ts); in her opening the
-//   second sword blow does. So does no sight of him for 3 s. A charge under way waits for the warp and runs on from where she arrives.
+//   She fights as the sorcerer does (his height, his distances, his opening, his way of giving ground), with one new question, THE SHIELD: her WARD
+//   (spells.ts `Ward`) is up as the fight begins and turns whatever is thrown. A blow of his blade costs her its damage, breaks it and does not move
+//   her; for 2 s she is open, and THE NEXT HIT, thrown or struck, lands and WARPS her to another place of her ground, in his picture
+//   (sorcerer/warp.ts), where the shield is up again. If none comes it is up again where she is.
+//   Her spells: THREE LIGHTS that fly to where his chest is, hang there and come back; to one who stands under her, THE BURST; and, 30 s into the
+//   fight and then every 20 s at most, THE PETAL TSUNAMI (spells.ts `Tsunami`), after which her shield is down for 2 s.
+//   No sight of him for 3 s warps her too. A charge under way waits for the warp and runs on from where she arrives; the wave does not wait.
 //   While he is in BERSERK (shared/berserkRespect.ts) she gives ground and begins nothing.
 //   With EnemySpawn.fightAt she waits and casts high up at `pos` (stage 'perch'), COMES DOWN once ('down', 2 s or more) and stays down ('ground').
 //
@@ -35,7 +37,7 @@ import { CLOSE, FLIGHT, Ground, isSorcerer, SORCERER, SORCERER_AI } from '../sor
 import { Crossing } from '../sorcerer/flight';
 import { inGlade, nearShrine, wholeOnScreen } from '../sorcerer/spells';
 import { beginWarp, cancelWarp, pickWarpSpot, stepWarp, WARP, warpPresence, type WarpState } from '../sorcerer/warp';
-import { burst, isBlade, Light, SORCERESS, Ward, type SorceressSpell, type WardState } from './spells';
+import { burst, Carry, isBlade, Light, SORCERESS, Tsunami, Ward, type SorceressSpell, type WardState } from './spells';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -47,14 +49,16 @@ const MIDDLE = H / 2;
 /** Warps in one spell that its turn's time limit allows for. */
 const WARPS = 4;
 
-/** charge: the lights gather · cast: they leave · draw: the ward draws in for the burst */
-type Act = 'none' | 'charge' | 'cast' | 'draw';
+/** charge: the lights gather · cast: they leave · draw: the ward draws in for the burst · wave: the tsunami, from its swelling until it has broken */
+type Act = 'none' | 'charge' | 'cast' | 'draw' | 'wave';
 export type SorceressStage = 'perch' | 'down' | 'ground';
 export interface SorceressDebug {
   act: Act;
   actT: number;
   stage: SorceressStage;
   ward: WardState;
+  /** s until her broken shield is up again (0: it is) */
+  wardLeft: number;
   /** what she is doing about his Berserk */
   respect: Respect;
   awareness: Awareness;
@@ -63,8 +67,6 @@ export interface SorceressDebug {
   lift: number;
   restLeft: number;
   stillLeft: number;
-  /** sword blows since her last spell began */
-  blows: number;
   gone: boolean;
   waiting: string | null;
 }
@@ -126,7 +128,6 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** a hit of his has earned a warp that found no place yet: tried until then */
   private owedUntil = -Infinity;
   private quietUntil = -Infinity;
-  private blows = 0;
 
   // senses
   private aware: Awareness = 'unaware';
@@ -162,6 +163,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private actT = 0;
   private sent = 0;
   private lights: Light[] = [];
+  private wave: Tsunami | null = null;
+  /** her next wave is not before this (∞: she is in no fight) */
+  private waveAt = Infinity;
+  /** he is carried along by it */
+  private carry: Carry | null = null;
   private restLeft = 0;
   private restFrom = 0;
   private stillLeft = 0;
@@ -175,6 +181,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** his Berserk, and from when on she may begin a spell after it */
   private readonly respect = new BerserkRespect(this.health.max, 'sorceress');
   private calmFrom = -Infinity;
+  /** this Berserk has cost her more than she bears, and she has broken away from it */
+  private fled = false;
 
   // struck, dead, lifecycle
   private struckT = 0;
@@ -198,7 +206,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { lights: 0, burst: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN };
+  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN };
 
   constructor(spawn: EnemySpawn) {
     this.id = spawn.id;
@@ -266,7 +274,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     return { x: this.pos.x + r.x * SORCERESS.mirror.side, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z + r.z * SORCERESS.mirror.side };
   }
   debug(): SorceressDebug {
-    return { act: this.act, actT: this.actT, stage: this.stage, ward: this.ward.state(), respect: this.respect.state(), awareness: this.aware, lights: this.lights.filter((l) => l.alive()).length, lift: this.lift, restLeft: this.restLeft, stillLeft: this.stillLeft, blows: this.blows, gone: this.slip !== null, waiting: this.waiting };
+    return { act: this.act, actT: this.actT, stage: this.stage, ward: this.ward.state(), wardLeft: this.ward.left(), respect: this.respect.state(), awareness: this.aware, lights: this.lights.filter((l) => l.alive()).length, lift: this.lift, restLeft: this.restLeft, stillLeft: this.stillLeft, gone: this.slip !== null, waiting: this.waiting };
+  }
+  /** Her wave, from its swelling until it has broken (null: none): where it is and how high, for who draws it. */
+  tsunami(): Tsunami | null {
+    return this.wave && this.wave.phase() !== 'over' ? this.wave : null;
   }
   pressureFacts(): PressureFacts {
     const live = this.alive();
@@ -395,6 +407,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.stood = null;
     this.shoutIn = null;
     this.noiseAt = null;
+    this.carry = null;
+    this.waveAt = Infinity;
     if (this.aware !== 'unaware') this.becomeUnaware(ctx);
     else this.meter = 0;
   }
@@ -402,7 +416,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private startAgain(ctx: SimContext): void {
     if (this.dead || this.retired) return;
     this.health.hp = this.health.max;
-    this.ward.whole();
+    this.ward.raise();
     this.forgetBerserk();
     this.pos = { ...this.post };
     this.vel = { x: 0, y: 0, z: 0 };
@@ -410,7 +424,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.lift = this.perched ? SORCERER.height : 0;
     this.way = null;
     this.yaw = this.wantYaw = this.postYaw;
-    this.restLeft = this.restFrom = this.struckT = this.struckFor = this.blows = this.offFor = this.leavesFor = 0;
+    this.restLeft = this.restFrom = this.struckT = this.struckFor = this.offFor = this.leavesFor = 0;
     this.quietUntil = this.slipAt = this.owedUntil = this.dartAt = -Infinity;
     this.answers = [];
     this.settleTurn(ctx);
@@ -451,6 +465,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.alertReason = reason;
     this.flourish = this.struckFor > 0 ? 0 : SORCERER_AI.alertFlourish;
     if (this.restLeft < SORCERESS.first) this.rest(SORCERESS.first);
+    if (this.waveAt === Infinity) this.waveAt = ctx.time + SORCERESS.wave.first; // (the fight begins)
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'alert', reason);
     if (reason !== 'group') this.shoutIn ??= NINJA.shoutDelay;
@@ -458,7 +473,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private becomeUnaware(ctx: SimContext): void {
     this.meter = 0;
     this.stim = null;
-    this.stillLeft = this.setBack = this.blows = 0;
+    this.stillLeft = this.setBack = 0;
+    this.waveAt = Infinity;
     this.releaseClaims();
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
@@ -557,29 +573,35 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const his = !!ctx.player && hit.attackerId === ctx.player.id;
     return isBlade(hit) ? this.cut(ctx, hit, his) : this.shot(ctx, hit, his);
   }
-  /** Something thrown, fire, or a hazard: her ward's business, and never her death. */
+  /** Something thrown, fire, or a hazard: turned while her shield is up; once it is broken it lands as a blow does, and warps her. */
   private shot(ctx: SimContext, hit: HitInfo, his: boolean): HitResultEx {
     const thrown = isThrownHit(hit);
-    const dmg = this.ward.state() === 'up' ? 0 : Math.min(hit.damage, this.health.hp - SORCERESS.bladeOnly);
-    if (dmg <= 1e-9) {
+    if (this.ward.state() === 'up') {
       if (thrown) this.stats.bounced++;
       this.learnFromHit(ctx, hit, his);
       return { applied: false, damage: 0, killed: false, deflected: true, swordOnly: true };
     }
-    this.health.damage(dmg);
-    if (thrown) this.ward.threw();
+    const r = this.health.damage(hit.damage);
+    if (r.damage <= 0) return NO_HIT;
     if (his) {
-      this.respect.took(dmg);
+      this.respect.took(r.damage);
       this.answers.push(ctx.time);
     }
+    if (r.killed) {
+      this.die(ctx, hit);
+      return { applied: true, damage: r.damage, killed: true };
+    }
+    if (his && this.breaksAway()) this.breakOff(ctx);
     if (thrown && this.struckFor <= 0) this.strike(SORCERER.reel, false);
     this.learnFromHit(ctx, hit, his);
-    // (in her opening what is thrown lands and does not move her: that is the blade's)
-    const off = his && this.stillLeft <= 0 && this.warpOff(ctx);
-    if (!off && thrown) this.pushBack(ctx, hit.kind === 'shuriken' ? CLOSE.staff.shuriken : CLOSE.staff.light);
-    return { applied: true, damage: dmg, killed: false };
+    if (!(his && this.warpOff(ctx))) {
+      // (nothing takes her away: it was her one hit all the same)
+      this.ward.raise();
+      if (thrown) this.pushBack(ctx, hit.kind === 'shuriken' ? CLOSE.staff.shuriken : CLOSE.staff.light);
+    }
+    return { applied: true, damage: r.damage, killed: false };
   }
-  /** The blade. It lands whatever her ward does, and lowers it. */
+  /** The blade. It lands whatever her shield does: it breaks one that is up, and warps her if it was broken already. */
   private cut(ctx: SimContext, hit: HitInfo, his: boolean): HitResultEx {
     if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED; // (one dive strikes her once)
     // a stealth strike is one heavy blow, and she lives
@@ -596,11 +618,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.die(ctx, hit);
       return { applied: true, damage: r.damage, killed: true };
     }
-    this.ward.lower();
-    this.blows++;
-    const opening = this.stillLeft > 0;
-    // with weight it breaks the charge and puts out every light still there; any blow stops the drawing-in
-    const broke = this.act === 'draw' || (heavy && this.act !== 'none');
+    const open = this.ward.state() !== 'up';
+    if (!open) this.ward.open();
+    const flees = his && this.breaksAway();
+    // with weight it breaks the charge (or the wave) and puts out every light still there; any blow stops the drawing-in
+    const broke = this.act === 'draw' || ((heavy || flees) && this.act !== 'none');
     if (heavy) this.cutLights();
     if (broke) {
       this.stats.broken++;
@@ -619,7 +641,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.learnFromHit(ctx, hit, his);
     if (stealth) this.rest(Math.max(this.restLeft, SORCERER.shaken)); // (struck from hiding, her first charge begins late, once)
     if (his) this.comeDown(ctx);
-    const off = his && r.damage > 0 && (!opening || this.blows >= WARP.openingBlows) && this.warpOff(ctx);
+    const off = his && r.damage > 0 && (open || flees) && this.warpOff(ctx);
+    if (open && !off) this.ward.raise(); // (nothing takes her away: it was her one hit all the same)
     // (where nothing takes her away a light blow sets the charge back, as his staff's)
     if (!off && !broke && !heavy) this.pushBack(ctx, CLOSE.staff.light);
     return { applied: true, damage: r.damage, killed: false, ...(heavy ? { staggered: true } : {}) };
@@ -704,7 +727,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
    *  air are not its business. */
   private breakOff(ctx: SimContext): void {
     if (this.act === 'none') return;
-    if (this.act !== 'cast') this.tell(ctx, 0);
+    if (this.wave ? this.wave.warns() : this.act !== 'cast') this.tell(ctx, 0);
     this.endAct();
     this.releaseLanding();
     this.slotTo = null;
@@ -712,6 +735,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   private endAct(): void {
     this.act = 'none';
+    this.wave = null;
     this.actT = this.sent = this.setBack = 0;
     this.ward.cast(false);
   }
@@ -780,6 +804,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // (dashing, or flying to a better place, she does not gather: as his staff)
     if (this.stillLeft > 0 || Math.hypot(this.vel.x, this.vel.z) <= CLOSE.give.speed + 0.1) this.restLeft = Math.max(0, this.restLeft - dt);
     this.stillLeft = Math.max(0, this.stillLeft - dt);
+    this.ward.tick(dt);
     if (this.act === 'none' && this.slotLeft > 0 && (this.slotLeft -= dt) <= 0) this.slotTo = null;
     if (this.noiseAt) {
       if ((this.aware === 'unaware' || this.aware === 'suspicious') && !edgeBetween(ctx, this, ctx.player)) this.becomeSuspicious(ctx, this.noiseAt, 'noise');
@@ -788,6 +813,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.struckFor > 0 && (this.struckT += dt) >= this.struckFor - 1e-9) this.struckFor = 0;
     this.mend(ctx);
+    this.stepWave(ctx);
     if (this.slip) {
       this.stepSlip(ctx);
       this.updateAnim(dt);
@@ -803,13 +829,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.updateAnim(dt);
       return;
     }
-    if (this.act !== 'none') this.stepCast(ctx);
+    if (this.act !== 'none' && this.act !== 'wave') this.stepCast(ctx);
     const P = this.target(ctx);
-    if (this.aware === 'alert' && (P ?? this.lastKnown)) this.wantYaw = yawToward(this.pos, (P ?? this.lastKnown)!);
+    if (this.wave?.warns()) this.wantYaw = this.wave.yaw;
+    else if (this.aware === 'alert' && (P ?? this.lastKnown)) this.wantYaw = yawToward(this.pos, (P ?? this.lastKnown)!);
     if (this.stage === 'perch') this.watch(ctx, P);
     else {
-      if (this.struckFor > 0 || this.stillLeft > 0 || this.act === 'cast' || this.act === 'draw') {
-        // (struck she is carried; in her opening, and while a spell leaves her, she hangs still)
+      if (this.struckFor > 0 || this.stillLeft > 0 || this.act === 'cast' || this.act === 'draw' || this.act === 'wave') {
+        // (struck she is carried; in her opening, and while a spell leaves her or her wave runs, she hangs still)
       } else if (this.act === 'charge') {
         if (P && (distXZ(this.pos, P) < CLOSE.keepMin || this.ground!.bank(ctx, this.pos.x, this.pos.z))) this.keepAway(ctx, P, false);
       } else if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.home, SORCERER.drift, 0.5);
@@ -832,10 +859,39 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.offFor = off ? this.offFor + ctx.dt : 0;
     if (this.offFor < SORCERESS.whole - 1e-9 || this.health.hp >= this.health.max) return;
     this.health.hp = this.health.max;
-    this.ward.whole();
+    this.ward.raise();
   }
 
   // ---------------------------------------------------------------- her spells
+  /** Does x / z belong to her ground? (Her own boxes or her battle's, else her leash; never outside the level.) */
+  private hers(ctx: SimContext, x: number, z: number): boolean {
+    const G = this.ground!;
+    const b = ctx.level.bounds;
+    if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z || G.edge?.(x, z)) return false;
+    return G.held || distXZ({ x, y: 0, z }, this.home) <= SORCERER.leash;
+  }
+  /** Her wave as it would rise now: square to where he stands, in front of her. */
+  private newWave(ctx: SimContext, P: Vec3): Tsunami {
+    const yaw = yawToward(this.pos, P);
+    const f = forwardFromYaw(yaw);
+    const x = this.pos.x + f.x * SORCERESS.wave.ahead;
+    const z = this.pos.z + f.z * SORCERESS.wave.ahead;
+    return new Tsunami(ctx, this.id, { x, y: this.floor(ctx, x, z), z }, yaw, (a, b) => this.hers(this.lastCtx ?? ctx, a, b));
+  }
+  /** The wave goes its way wherever she is, also while she warps; when it has broken, and she is there, her shield is down. */
+  private stepWave(ctx: SimContext): void {
+    if (this.carry && !this.carry.step(ctx)) this.carry = null;
+    const w = this.wave;
+    if (!w) return;
+    w.update(ctx, (a) => (this.carry = new Carry(a, w.dir, (x, z) => this.hers(this.lastCtx ?? ctx, x, z))));
+    // (his death has put it out already)
+    if (this.wave !== w || w.phase() !== 'over' || this.slip) return;
+    this.endAct();
+    this.afterSpell();
+    this.releaseLanding();
+    this.stillLeft = SORCERESS.wave.open;
+    this.ward.open(SORCERESS.wave.open);
+  }
   private stepCast(ctx: SimContext): void {
     this.actT += ctx.dt;
     if (this.act === 'draw') {
@@ -899,7 +955,6 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   /** Her last light has left, or the ring has burst: the pause, and his opening. */
   private afterSpell(): void {
-    this.blows = 0; // (only blows in the opening count toward the two that send her off out of it)
     this.owedUntil = -Infinity;
     this.slotLeft = SORCERER.turnTail;
     this.rest(this.restTime());
@@ -945,16 +1000,22 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (sheltered && !this.answers.length) return no('shrine');
     if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
     if (!wholeOnScreen(ctx, this.pos)) return no('his picture');
-    const spell: SorceressSpell = this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : 'lights';
+    const W = SORCERESS.wave;
+    // (the wave: when it is due, on her own ground, for one who stands on it before the line it rises from, and with its way there open)
+    const wave = this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
+    const spell: SorceressSpell = this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
     // from here on she could really cast: she is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
     if (this.busyCaster(ctx)) return no('another caster');
     const L = SORCERESS.lights;
-    const warning = spell === 'burst' ? SORCERESS.burst.draw : SORCERESS.charge;
+    const warning = spell === 'burst' ? SORCERESS.burst.draw : spell === 'wave' ? W.swell + W.rise : SORCERESS.charge;
     const at = ctx.time + warning;
     const far = dist3(this.mirror(), chestOf(p));
     const spread = (L.count - 1) * L.gap;
-    const win = spell === 'burst' ? { from: at - LANDS, to: at + LANDS } : { from: at + far / L.speed - LANDS, to: at + far / L.speed + spread + LANDS };
+    /** s from the warning's end to where the spell has wholly left her (the wave: has broken, at the latest) */
+    const lasts = spell === 'burst' ? 0 : spell === 'wave' ? W.travel / W.speed : spread;
+    const meets = at + (d - W.ahead) / W.speed;
+    const win = spell === 'burst' ? { from: at - LANDS, to: at + LANDS } : spell === 'wave' ? { from: meets - LANDS, to: meets + W.thick / W.speed + LANDS } : { from: at + far / L.speed - LANDS, to: at + far / L.speed + spread + LANDS };
     const sq = this.squad!;
     // (in a heart battle the shared turn takes the place of the book: she asks on every step on which she could cast, or she loses her place in its queue)
     if (sq.turn) {
@@ -964,17 +1025,23 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       for (let t = win.from; t < win.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, win.to), ctx.time)) return no('blow spacing');
     }
     this.elig.admitAt = ctx.time;
-    if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + (spell === 'burst' ? 0 : spread) + SORCERER.turnTail)) return no('turn');
+    if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + lasts + SORCERER.turnTail)) return no('turn');
     if (!sq.requestThrow(this.id)) return no('throw token');
     if (sheltered) this.answers.shift();
     this.waiting = null;
     this.slotTo = p.id;
     this.book(ctx, win.from, win.to);
     // (at the latest: the warning set back as far as blows can set it, some warps on the way, and the last light there and back, wherever she has flown meanwhile)
-    const longest = spell === 'burst' ? warning + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
+    const longest = spell === 'burst' ? warning + 0.3 : spell === 'wave' ? warning + lasts + WARP.gone + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
     sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
-    this.act = spell === 'burst' ? 'draw' : 'charge';
-    this.actT = this.sent = this.blows = this.chargeWarps = 0;
+    this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
+    this.actT = this.sent = this.chargeWarps = 0;
+    if (spell === 'wave') {
+      this.wave = wave;
+      this.waveAt = ctx.time + W.every;
+      this.stats.casts.wave++;
+      this.endGive(ctx);
+    }
     this.ward.cast(true);
     this.wantYaw = yawToward(this.pos, P);
     this.tell(ctx, warning);
@@ -987,11 +1054,19 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const was = this.respect.state();
     const now = this.respect.step(inBerserk(ctx.player), this.aware === 'alert' || this.aware === 'searching');
     if (was !== 'none' && now === 'none') this.calmFrom = ctx.time + SORCERESS.calm;
+    if (now === 'none') this.fled = false;
+  }
+  /** Has this very hit of his taken her past what she bears of one Berserk? Once in each: she lets go of any spell and warps far away. */
+  private breaksAway(): boolean {
+    if (this.fled || this.respect.state() === 'none' || this.respect.cost() <= this.health.max * BERSERK_RESPECT.share) return false;
+    this.fled = true;
+    return true;
   }
   /** (the shared rule has no reset: a step without Berserk ends its count, and the next one begins at nothing) */
   private forgetBerserk(): void {
     this.respect.step(false, false);
     this.calmFrom = -Infinity;
+    this.fled = false;
   }
   /** m a warp of hers has to end from him: more than usual once this Berserk has cost her more than half, the very blow that did it included. */
   private keepOff(): number {
@@ -1001,7 +1076,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
 
   // ---------------------------------------------------------------- the warp
-  /** A hit of his has cost her health: she is off on this very step. False: she may not, or there is no place (it is tried again for a moment). */
+  /** A hit of his has landed on her while she was open: she is off on this very step. False: she may not, or there is no place (it is tried again for a moment). */
   private warpOff(ctx: SimContext): boolean {
     const p = ctx.player;
     if (this.dead || this.slip || this.keeps || this.stage === 'down' || !p?.alive()) return false;
@@ -1031,14 +1106,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     return true;
   }
   private beginSlip(ctx: SimContext, to: Vec3, hider: boolean): void {
-    // (the burst is for one who stands under her: gone from there, she does not draw in any more. A charge, or lights still to leave, wait)
+    // (the burst is for one who stands under her: gone from there, she does not draw in any more. A charge, or lights still to leave, wait; the wave
+    // is on its way without her)
     if (this.act === 'draw') this.breakOff(ctx);
     else if (this.act === 'cast' && this.sent >= SORCERESS.lights.count) {
       this.endAct();
       this.squad!.releaseThrow(this.id);
     }
-    this.blows = this.stillLeft = this.struckFor = 0;
-    this.struckFor = 0;
+    this.stillLeft = this.struckFor = 0;
     this.owedUntil = this.dartUntil = -Infinity;
     this.vel = { x: 0, y: 0, z: 0 };
     this.endGive(ctx);
@@ -1106,9 +1181,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     });
     if (!there) return;
     this.slip = null;
+    this.ward.raise(); // (after every warp)
     this.dartAt = Math.max(this.dartAt, ctx.time);
     if (s.hider) {
-      // (the pause is for one who has not struck her. Her ward stays as it is: hiding does not lower it)
+      // (the pause is for one who has not struck her)
       this.quietUntil = ctx.time + SORCERESS.hider.quiet;
       this.sinceSeen = 0;
       if (ctx.player?.alive()) this.becomeAlert(ctx, 'sight', ctx.player.pos);
@@ -1117,7 +1193,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.quietUntil = ctx.time;
     this.struckFor = 0;
     if (this.act === 'none') this.restLeft = 0; // struck, she answers at once
-    else this.runOn(ctx, s.t);
+    else if (this.act !== 'wave') this.runOn(ctx, s.t);
   }
   /** Arrived in the middle of a spell: it runs on from here, and nothing leaves her sooner than WARP.afterCharge from now. */
   private runOn(ctx: SimContext, gone: number): void {
@@ -1150,7 +1226,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private comeDown(ctx: SimContext): void {
     if (this.stage !== 'perch' || this.dead) return;
     this.breakOff(ctx);
-    this.stillLeft = this.blows = 0;
+    this.stillLeft = 0;
     this.stage = 'down';
     this.wayT = 0;
     this.stats.cameDownAt = ctx.time;
@@ -1216,7 +1292,6 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.way = null;
     this.vel = { x: 0, y: 0, z: 0 };
     this.lift = SORCERER.height;
-    this.blows = 0;
     this.stats.arrivedAt = ctx.time;
     this.rest(SORCERESS.first);
   }
@@ -1500,8 +1575,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- view
   private currentAnim(): AnimState {
     if (this.dead) return 'dead';
-    if (this.struckFor > 0 && (this.hard || this.act !== 'cast')) return this.hard ? 'stagger' : 'hurt';
-    if (this.act === 'cast') return 'cast';
+    const sends = this.act === 'cast' || (this.wave !== null && !this.wave.warns());
+    if (this.struckFor > 0 && (this.hard || !sends)) return this.hard ? 'stagger' : 'hurt';
+    if (sends) return 'cast';
     if (this.lift > 0) return 'levitate';
     return this.aware === 'suspicious' ? 'suspicious' : 'idle';
   }
@@ -1513,8 +1589,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   view(): CharacterView {
     const act = this.dead ? 'none' : this.act;
     const L = SORCERESS.lights;
-    const warns = act === 'charge' || act === 'draw';
-    const t = act === 'charge' ? this.actT / SORCERESS.charge : act === 'draw' ? this.actT / SORCERESS.burst.draw : act === 'cast' ? this.actT / ((L.count - 1) * L.gap + SORCERER.release) : 0;
+    const w = act === 'wave' ? this.wave : null;
+    const warns = w ? w.warns() : act === 'charge' || act === 'draw';
+    const t = w ? w.progress() : act === 'charge' ? this.actT / SORCERESS.charge : act === 'draw' ? this.actT / SORCERESS.burst.draw : act === 'cast' ? this.actT / ((L.count - 1) * L.gap + SORCERER.release) : 0;
     const castT = clamp(t, 0, 1);
     return {
       id: this.id,
@@ -1542,13 +1619,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       finishable: false,
       wounded: false,
-      // (no `wardLeft`: it comes back by his throws, not by a clock)
       ...(this.dead ? {} : { ward: this.ward.state() }),
+      ...(!this.dead && this.ward.left() > 0 ? { wardLeft: this.ward.left() } : {}),
       ...(this.dead ? {} : { stage: this.stage === 'perch' ? ('perch' as const) : this.stage === 'down' ? ('descent' as const) : ('duel' as const) }),
       ...(!this.dead && this.stillLeft > 0 ? { openLeft: this.stillLeft } : {}),
       ...(this.slip ? { presence: warpPresence(this.slip) } : {}),
       ...(warns ? { telegraph: 'fire' as const } : {}),
-      ...(act !== 'none' ? { castPattern: act === 'draw' ? ('burst' as const) : ('lights' as const), castPhase: act === 'cast' ? ('release' as const) : ('charge' as const), castT } : {}),
+      ...(act !== 'none' ? { castPattern: act === 'draw' ? ('burst' as const) : w ? ('line' as const) : ('lights' as const), castPhase: warns ? ('charge' as const) : ('release' as const), castT } : {}),
+      ...(w ? { castAim: w.yaw } : {}),
     };
   }
 }

@@ -1,8 +1,9 @@
 // POC page: THE SORCERESS on the real game stack (the real player and combat kit, ink characters / VFX / HUD) on a plain ground with the court's measures
 // (level.ts, one table). Scenes: 1 the duel, she is on her ground · 2 she starts on the balcony. N starts the scene again, T changes it.
-// Until VFX has drawn them, simple shapes made here show her ward, her lights and her burst in every state (G: with or without them).
+// Until VFX has drawn them, simple shapes made here show her ward, her lights and her burst in every state (G: with or without them). THE WAVE is drawn
+// here always (`WaveSign`, a crimson and silver stand-in) until VFX's woodblock wave takes its place.
 // URL options: ?chars=grey (the simple stand-in) · ?shapes=1 (simple ward and lights) · ?scene=1|2 · ?alert=1 · ?hp=<hearts> · ?hand=<shurikens> · ?debug=1 · ?comeback=0 (her lights go out where
-// they stop) · ?freeze=charge|out|hang|draw|down|glide (screenshots: stops there)
+// they stop) · ?wave=<s> (her first wave so soon, not after 30 s) · ?freeze=charge|out|hang|draw|down|glide|swell|roll (screenshots: stops there)
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -21,7 +22,6 @@ import { createPlayer } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyActor } from '../../mechanics/shared/enemy';
 import { fireField } from '../../mechanics/shared/fire';
 import { COMBAT, PLAYER } from '../../mechanics/shared/tuning';
-import { CLOSE } from '../../mechanics/sorcerer';
 import { WARP } from '../../mechanics/sorcerer/warp';
 import { createSorceress, isSorceress, SORCERESS } from '../../mechanics/sorceress';
 import { InkCharacterRenderer } from '../../render/characters';
@@ -31,6 +31,7 @@ import { buildCourt, COURT_SCENES } from './level';
 
 const params = new URLSearchParams(location.search);
 if (params.get('comeback') === '0') (SORCERESS.lights as { comeBack: boolean }).comeBack = false;
+if (params.has('wave')) (SORCERESS.wave as { first: number }).first = Number(params.get('wave')) || 0;
 const stage = createStage();
 const level = buildCourt();
 const sim = new Sim(level);
@@ -221,6 +222,52 @@ class Signs {
   }
 }
 const signs = new Signs();
+
+// ------------------------------------------------------------------ the wave, until VFX has drawn it
+/** Every strip of it as it is in the mechanics: a crimson wall with a silver crest and foot, as high and as thick as what hurts. */
+class WaveSign {
+  private readonly root = new THREE.Group();
+  private readonly strips: { wall: THREE.Mesh; crest: THREE.Mesh; foot: THREE.Mesh }[] = [];
+  constructor() {
+    const crimson = new THREE.MeshLambertMaterial({ color: 0xa3162e });
+    const silver = new THREE.MeshLambertMaterial({ color: 0xdfe3e8 });
+    const W = SORCERESS.wave;
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const add = (m: THREE.Material) => {
+      const o = new THREE.Mesh(box, m);
+      this.root.add(o);
+      return o;
+    };
+    for (let i = 0; i < Math.round(W.width / W.strip); i++) this.strips.push({ wall: add(crimson), crest: add(silver), foot: add(silver) });
+    this.root.visible = false;
+    stage.scene.add(this.root);
+  }
+  show(): void {
+    const w = her()?.tsunami() ?? null;
+    this.root.visible = w !== null;
+    if (!w) return;
+    const W = SORCERESS.wave;
+    const front = w.front();
+    // (as it hurts: from its front back to its thickness, never behind the line it rose from; while it warns, a low swell along that line)
+    const deep = w.warns() ? W.thick / 2 : Math.max(0.2, Math.min(W.thick, front));
+    const high = Math.max(0.05, w.height());
+    w.strips.forEach((s, i) => {
+      const o = this.strips[i];
+      for (const m of [o.wall, o.crest, o.foot]) m.visible = s.live;
+      const p = w.point(s.at, front - deep / 2);
+      const put = (m: THREE.Mesh, y: number, h: number, d: number) => {
+        m.position.set(p.x, s.floor + y + h / 2, p.z);
+        m.scale.set(W.strip, h, d);
+        m.rotation.y = w.yaw;
+      };
+      const crest = Math.min(0.3, high / 3);
+      put(o.wall, 0, high - crest, deep * 0.9);
+      put(o.crest, high - crest, crest, deep);
+      put(o.foot, 0, Math.min(0.12, high / 4), deep);
+    });
+  }
+}
+const waveSign = new WaveSign();
 let showSigns = params.get('shapes') === '1'; // (VFX draws her ward and her lights; ?shapes=1 or G: the simple shapes instead)
 
 // ------------------------------------------------------------------ keys, feel, readouts
@@ -257,7 +304,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
       ctx.textAlign = 'center';
       ctx.font = '12px monospace';
       ctx.fillStyle = '#151515';
-      ctx.fillText(`${d.awareness} ${d.stage} ${d.gone ? 'gone' : d.act} rest ${d.restLeft.toFixed(1)} blows ${d.blows}${d.waiting ? ` (waits: ${d.waiting})` : ''}`, head.x, head.y - 8);
+      ctx.fillText(`${d.awareness} ${d.stage} ${d.gone ? 'gone' : d.act} rest ${d.restLeft.toFixed(1)}${d.waiting ? ` (waits: ${d.waiting})` : ''}`, head.x, head.y - 8);
     }
   }
   ctx.textAlign = 'left';
@@ -267,23 +314,23 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   ctx.fillRect(10, y, 560, 60);
   ctx.fillStyle = '#151515';
   ctx.fillText(`Scene ${COURT_SCENES[scene].name}. ${s.alive() ? '' : 'She has fallen. '}N: again, T: other scene${frozen ? ' (frozen, Z)' : ''}`, 20, y + 18);
-  const ward = d.ward === 'up' ? 'up: throws glance off until your sword strikes her' : d.ward === 'drawn' ? 'in her fan: throws land' : 'down: throws land';
-  ctx.fillText(`Her ward: ${ward}. Health ${Math.ceil(v.hp)} of ${v.maxHp}${v.hp <= SORCERESS.bladeOnly ? ': only the sword now' : ''}`, 20, y + 36);
-  ctx.fillText(`Spells: ${s.stats.casts.lights} of lights, ${s.stats.casts.burst} bursts. You broke ${s.stats.broken}. She warped ${s.stats.slips.blows + s.stats.slips.hider} times`, 20, y + 54);
+  const ward = d.ward === 'up' ? 'UP: throws glance off, your sword breaks it' : `BROKEN for ${d.wardLeft.toFixed(1)} s more: one hit of any kind lands`;
+  ctx.fillText(`Her shield is ${ward}. Health ${Math.ceil(v.hp)} of ${v.maxHp}`, 20, y + 36);
+  ctx.fillText(`Spells: ${s.stats.casts.lights} of lights, ${s.stats.casts.burst} bursts, ${s.stats.casts.wave} waves. You broke ${s.stats.broken}. She warped ${s.stats.slips.blows + s.stats.slips.hider} times`, 20, y + 54);
 }
 
 pocOverlay('The Sorceress', [
   'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
   'Left click: sword, E: shuriken, Q: lock on. You start with three shurikens; one comes back every 2.5 seconds.',
-  `SHE WARPS at every hit of yours that costs her health, shuriken or sword, 4 to ${WARP.most} m to another place in your picture. Only in her opening (${CLOSE.staff.still} seconds after a spell) does she stay for a blow: the ${WARP.openingBlows === 2 ? 'second' : `${WARP.openingBlows}th`} one sends her off.`,
-  `THE PETAL WARD round her is down as the fight begins: your first shuriken lands. After ${SORCERESS.thrownMost} throws in a row it comes up, and turns every shuriken and Ink Fire until your sword strikes her. Then throws land again.`,
-  `She has ${SORCERESS.hp} health. The last ${SORCERESS.bladeOnly} only the sword takes. One jump and a swing reach her.`,
+  `HER SHIELD is up as the fight begins, and turns every shuriken and Ink Fire. BREAK IT WITH YOUR SWORD: one jump and a swing reach her. That blow hurts her and does not move her. Then she is open for ${SORCERESS.ward.open} seconds.`,
+  `THE NEXT HIT, shuriken or sword, lands and SHE WARPS, 4 to ${WARP.most} m to another place in your picture, with her shield up again. If you land none in time, it comes up again where she is. She has ${SORCERESS.hp} health: about five such rounds.`,
+  `THE PETAL TSUNAMI, ${SORCERESS.wave.first} seconds into the fight and then every ${SORCERESS.wave.every} at the most: a line ${SORCERESS.wave.width} m wide swells before her for ${SORCERESS.wave.swell} seconds, stands up ${SORCERESS.wave.high} m high and rolls at where you stood. ${SORCERESS.wave.damage} hearts, and it carries you along. Sprint out of its width, or DOUBLE JUMP over its crest. A single jump is too low, and a roll does not get you through. When it has broken her shield is down for ${SORCERESS.wave.open} seconds: one free hit.`,
   'THREE LIGHTS gather at her fan: count them. The first and the third fly to where you are as they leave; THE SECOND FLIES AHEAD OF YOU, to where you are running. So go sideways, turn back as the second leaves, or roll through it. Each hangs where it stops (the pale ball shrinks with the time left) and flies back to her: go round it. A pillar or a wall stops it.',
   'THE BURST: stand under her and the ring draws in on her. Roll out from under it, or hit her with the sword before it closes.',
-  'What breaks her charge: a sword blow with weight (the third stroke, the heavy stroke, a drop attack); it puts out her lights too. After a light stroke or a throw that lands it runs on from where she arrives, and no light leaves her in the first half second there.',
+  'What breaks her charge: a sword blow with weight (the third stroke, the heavy stroke, a drop attack); it puts out her lights too. If she warps in a charge it runs on from where she arrives, and no light leaves her in the first half second there. The wave rolls on without her.',
   `Struck between two spells she begins the next one as soon as she has arrived. Hide for ${SORCERESS.hider.unseen} seconds, and she warps to where she sees you.`,
-  'Scene 2: she casts from the balcony. A throw from below only moves her along it. Go up the stair, or strike her there with the sword, and she comes down for good, in 2 seconds.',
-  'T: other scene, N: start again, V: alert her, G: simple shapes on / off, B: simple figure, F1: what she is thinking, Z: freeze. ?comeback=0 in the address: her lights go out where they stop.',
+  'Scene 2: she casts from the balcony, her shield up: no throw from below harms her. Go up the stair, or strike her there with the sword, and she comes down for good, in 2 seconds.',
+  'T: other scene, N: start again, V: alert her, G: simple shapes on / off, B: simple figure, F1: what she is thinking, Z: freeze. In the address: ?wave=3, her first wave after 3 seconds; ?comeback=0, her lights go out where they stop.',
 ]);
 
 // ------------------------------------------------------------------ loop
@@ -311,6 +358,8 @@ const loop = new Loop({
     if (freeze === 'out' && d.act === 'cast' && d.actT > 0.6) frozen = true;
     if (freeze === 'hang' && sim.projectiles.some((p) => p.view().hangLeft !== undefined)) frozen = true;
     if (freeze === 'draw' && d.act === 'draw' && d.actT > 0.4) frozen = true;
+    if (freeze === 'swell' && s.tsunami()?.phase() === 'swell' && s.tsunami()!.t > 0.9) frozen = true;
+    if (freeze === 'roll' && s.tsunami()?.phase() === 'roll' && s.tsunami()!.front() > 3) frozen = true;
     if (freeze === 'down' && d.ward === 'down' && d.act === 'none' && d.awareness === 'alert') frozen = true;
     if (freeze === 'glide' && d.stage === 'down' && s.pos.y < 4.5) frozen = true;
   },
@@ -344,6 +393,7 @@ const loop = new Loop({
     if (she && !inkHer) standIn.show(she);
     else standIn.root.visible = false;
     signs.show(she, ps, t, showSigns);
+    waveSign.show();
     vfx.update(dt, views, t, ps, fireField(sim.physics).views());
     hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);

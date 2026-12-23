@@ -4,9 +4,11 @@ import type { Action, EnemySpawn, HitKind, InputState, Level } from '../../core/
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
+import type { Sim } from '../../core/sim';
 import { distXZ, forwardFromYaw, rightFromYaw } from '../../core/math';
 import type { BotMaker, BotSense } from '../combat/bench';
 import { deliverHit, makeHit } from '../shared/damage';
+import type { EnemyDeps } from '../shared/enemy';
 import { arena, at, flat, spawn } from '../sorcerer/testkit';
 import { createSorceress } from './sorceress';
 import { SORCERESS, type Light } from './spells';
@@ -19,6 +21,8 @@ export interface DuelOptions {
   extra?: Partial<EnemySpawn>;
   /** she has noticed him (true unless said) */
   alert?: boolean;
+  /** others in the fight, added after her */
+  with?: (sim: Sim, level: Level, shuriken: EnemyDeps['shuriken']) => void;
 }
 /** The player at `he`, she at `her`; his camera is on her on every step. */
 export function duel(he: Vec3, her: Vec3, o: DuelOptions = {}) {
@@ -28,6 +32,7 @@ export function duel(he: Vec3, her: Vec3, o: DuelOptions = {}) {
   level.spawns.enemies = [s];
   const she = createSorceress(s, level, { shuriken: w.kit.shuriken });
   w.sim.add(she);
+  o.with?.(w.sim, level, w.kit.shuriken);
   // every light of hers, also those that are gone
   const lights: Light[] = [];
   w.sim.events.on('throw', (e) => {
@@ -42,10 +47,10 @@ export function duel(he: Vec3, her: Vec3, o: DuelOptions = {}) {
     she,
     lights,
     look,
-    /** One step: he goes along the world direction `dir` (null: stands), presses `keys`, his camera on her. */
-    step(dir: { x: number; z: number } | null = null, keys: Action[] = []): void {
+    /** One step: he goes along the world direction `dir` (null: stands), presses `keys` and holds `held`, his camera on her. */
+    step(dir: { x: number; z: number } | null = null, keys: Action[] = [], held: Action[] = []): void {
       const cam = look();
-      const i: InputState = scriptedInput([], keys, [], cam);
+      const i: InputState = scriptedInput(held, keys, [], cam);
       const l = dir ? Math.hypot(dir.x, dir.z) : 0;
       if (dir && l > 1e-6) {
         const f = forwardFromYaw(cam);
@@ -86,6 +91,18 @@ export function duel(he: Vec3, her: Vec3, o: DuelOptions = {}) {
   return d;
 }
 export type Duel = ReturnType<typeof duel>;
+/** A duel in which her first spell is the wave (not after 30 s), up to the step its swelling begins; null: she did not begin it. */
+export function waving(he: Vec3, her: Vec3, o: DuelOptions = {}): Duel | null {
+  const W = SORCERESS.wave as { first: number };
+  const had = W.first;
+  W.first = 0;
+  try {
+    const d = duel(he, her, o);
+    return d.until(() => d.she.debug().act === 'wave', 6) ? d : null;
+  } finally {
+    W.first = had;
+  }
+}
 export { at, flat };
 
 /** Every hit of hers on him had a warning of hers at least half a second before it, one that was not taken back in between. */
@@ -99,15 +116,18 @@ export function unsigned(d: Duel): number {
 
 /**
  * A DECENT PLAYER for her bench: he answers a sign after a quarter of a second and misses one in five; circles while her lights are out and rolls through
- * the one about to reach him; rolls out from under the drawing-in ring; throws his first star at a whole ward and the rest while it is not whole; and in her
- * opening runs in, jumps twice and strikes. He reads views and events only.
+ * the one about to reach him; rolls out from under the drawing-in ring; sprints sideways out of the wave's width (missed: he stands where he is). While she
+ * sends nothing at him he runs in, jumps twice and strikes, which breaks her shield; seeing it broken he throws one star, or strikes again if he has none
+ * left. He reads views and events only.
  */
 export const playerAgainstHer = (o: { react?: number; miss?: number } = {}): BotMaker => (rng) => {
   const r0 = o.react ?? 0.25, m0 = o.miss ?? 0.2;
   const react = () => r0 + (rng.next() * 2 - 1) * 0.04;
   const lights = new Map<number, number>(); // which light → from when he answers it (∞: he missed it)
   let ring: { from: number } | null = null;
-  let throwAt = 0;
+  let wave = Infinity; // from when he answers it (∞: he missed it)
+  let broken = -1; // since when he sees her shield broken (−1: it is up)
+  let throwAt = 0; // from when he throws at it
   let up = -1; // steps since his jump
   let way: 'left' | 'right' = 'left';
   return (s: BotSense) => {
@@ -118,10 +138,18 @@ export const playerAgainstHer = (o: { react?: number; miss?: number } = {}): Bot
       if (e.type === 'enemyTelegraph') {
         if ((e.p.duration as number) <= 0) ring = null;
         else if (her.castPattern === 'burst') ring = { from: rng.next() < m0 ? Infinity : e.time + react() };
-        else way = rng.next() < 0.5 ? 'left' : 'right';
+        else {
+          way = rng.next() < 0.5 ? 'left' : 'right';
+          if (her.castPattern === 'line') wave = rng.next() < m0 ? Infinity : e.time + react();
+        }
       }
     }
     if (her.castPattern !== 'burst') ring = null;
+    if (her.ward === 'up' || her.presence !== undefined) broken = -1;
+    else if (broken < 0) {
+      broken = s.t;
+      throwAt = s.t + react();
+    }
     const look = s.chest(her);
     const d = s.dist(her);
     if (up >= 0 && ++up > 25 && s.me.grounded) up = -1;
@@ -135,15 +163,18 @@ export const playerAgainstHer = (o: { react?: number; miss?: number } = {}): Bot
       lights.set(near.id, Infinity);
       return s.aim(look, [way], ['dodge']);
     }
-    // the opening: in, up, up again, and the sword near the top of the second jump
+    if (her.castPattern === 'line') return s.aim(look, s.t >= wave ? [way, 'sprint'] : []);
+    // her shield is broken: one star, before it is up again (pressed again only if nothing came of it)
+    if (broken >= 0 && s.ammo > 0 && d < 20) {
+      const now = s.t >= throwAt;
+      if (now) throwAt = s.t + 0.5;
+      return s.aim(look, up >= 0 ? ['jump'] : mine.length ? [way] : [], now ? ['throw'] : []);
+    }
+    // in, up, up again, and the sword near the top of the second jump
     const open = her.castPattern === undefined && her.presence === undefined && !mine.some((p) => p.vel.x * (s.me.pos.x - p.pos.x) + p.vel.z * (s.me.pos.z - p.pos.z) > 0);
     if (up >= 0 || (open && d < 12)) {
       if (up < 0 && s.me.grounded && d < 5) up = 0;
       return s.aim(look, up >= 0 ? ['forward', 'jump'] : ['forward', 'sprint'], up === 0 || up === 20 ? ['jump'] : up > 24 && up % 9 === 0 ? ['attack'] : []);
-    }
-    if (s.ammo > 0 && s.t >= throwAt && d < 20 && (her.ward !== 'up' || s.ammo > 1)) {
-      throwAt = s.t + 0.7 + rng.next() * 0.5;
-      return s.aim(look, mine.length ? [way] : [], ['throw']);
     }
     return s.aim(look, mine.length || her.castPattern ? [way] : d > 14 ? ['forward'] : []);
   };

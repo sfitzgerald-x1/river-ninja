@@ -1,9 +1,9 @@
-// THE SORCERESS's numbers, her ward, her three lights and her burst (docs: the Mechanics Lead's page on her). What she shares with the
+// THE SORCERESS's numbers, her ward, her three lights, her burst and her Petal Tsunami (docs: the Mechanics Lead's page on her). What she shares with the
 // sorcerer (height, distances, how she gives ground, how blows set a charge back) is read from his SORCERER and CLOSE, never copied.
 import type { Actor, HitInfo, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { boxCenter, closestPointOnBox, dist3, inflateBox, norm3, segmentBox } from '../../core/math';
-import { deliverHit, isThrownHit, makeHit } from '../shared/damage';
+import { boxCenter, closestPointOnBox, dist3, forwardFromYaw, inflateBox, norm3, rightFromYaw, segmentBox } from '../../core/math';
+import { deliverHit, isThrownHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { hostileTo } from '../shared/hitbox';
 import { chestOf } from '../shared/targeting';
 import { SORCERER } from '../sorcerer/spells';
@@ -11,8 +11,7 @@ import { SORCERER } from '../sorcerer/spells';
 /** Her numbers. (* = a first guess; a count decides) */
 export const SORCERESS = {
   hp: SORCERER.hp * 2, // 88: twice the sorcerer's, whatever his is (the user)
-  bladeOnly: 24, // what is thrown and Ink Fire take her no lower than this: the rest is the blade's
-  thrownMost: 2, // thrown hits in a row without a sword blow between them: then her ward stands until his blade strikes her
+  ward: { open: 2.0 }, // s she stays open once his blade has broken her shield: the next hit lands and warps her; if none comes the shield is up again (the user)
   charge: 1.2, // s: the warning
   rest: 3.0, // s at least from a spell (its last light) to the next charge
   first: 1.0, // * s from noticing him, and from arriving on her ground, to her first charge
@@ -32,6 +31,28 @@ export const SORCERESS = {
     comeBack: true as boolean, // THE SWITCH: false = a light goes out where it stops (the user has not said yes to the coming back yet)
   },
   burst: { within: 4, draw: 0.8, radius: 4.5, damage: 1, knockback: 6 }, // m (over the ground); s; m, a ball round her middle; hearts; * m/s
+  // THE PETAL TSUNAMI (the user): a wave as wide as her court that rolls at him. The line it rises from is laid down as the swelling begins, and never turns
+  wave: {
+    first: 30, // s into the fight before the first …
+    every: 20, // … and s at least from the beginning of one to the beginning of the next
+    swell: 1.2, // s, knee-high: the warning …
+    rise: 0.3, // … and s in which it stands up. It hurts nobody before it rolls
+    knee: 0.5, // * m high while it swells (looks only)
+    width: 12, // m
+    ahead: 2, // * m from her to the line it rises from
+    high: 2.8, // m: over a single jump (2.2), under a double one (3.8)
+    thick: 1.5, // m, front to back
+    speed: 10, // m/s
+    travel: 20, // m at the most
+    damage: 2, // hearts (the player's health is counted in hearts, as for the lights and the burst)
+    push: 3, // m at the most that it carries him along, at its own speed
+    open: 2.0, // s her shield is down, and she hangs still, after it has broken
+    strip: 0.5, // * m: it is made of strips so wide, each of which ends where its own way ends (her ground's edge, or something as high as itself)
+    step: 0.6, // * m: what rises no more than this from the ground before it is ground to the wave (a step, a deck); a higher thing it washes over
+    brink: 1.0, // * m the ground may rise or fall over half a metre (`strip`) of its way: more is a cliff, and it ends there
+    drop: 0.5, // * m: it pushes nobody to where the ground lies so much lower
+    wet: 0.05, // m of water it pushes nobody into
+  },
   perchWarp: { near: 2, level: 0.6, about: 4 }, // m: struck by a throw on her balcony she goes at least so far along it, to a place no more than so much higher or lower, and about so far if she can
   edge: 1.5, // m inside the edge of her own ground that every warp ends
   owed: { time: 1.0, retry: 0.1 }, // s for which a warp that found no place is still tried, and between two tries
@@ -46,41 +67,39 @@ export const SORCERESS = {
   stray: 0.05, // m short of her height at which a spell may begin
 } as const;
 
-export type SorceressSpell = 'lights' | 'burst';
+export type SorceressSpell = 'lights' | 'burst' | 'wave';
 export type WardState = 'up' | 'drawn' | 'down';
 
-/** Is this hit the blade's: not thrown, not fire, not a hazard of the place? Only such a one breaks a charge, and only such a one kills her. */
+/** Is this hit the blade's: not thrown, not fire, not a hazard of the place? Only such a one breaks a charge, and only such a one breaks her shield. */
 export const isBlade = (hit: HitInfo): boolean => !isThrownHit(hit) && hit.kind !== 'fire' && hit.kind !== 'hazard';
 
-/** THE WARD. Down as the fight begins: throws land. Two of them in a row without a sword blow between, and it stands: it turns whatever is
- *  thrown, for as long as it takes, until his blade strikes her. While it is down and she casts, its light is in her mirror ('drawn'). */
+/** THE WARD. Up as the fight begins and after every warp: it turns whatever is thrown. His blade breaks it, and for `SORCERESS.ward.open` s she
+ *  is open to one hit of any kind; then it is up again. While it is broken and she casts, its light is in her mirror ('drawn'). */
 export class Ward {
-  private up = false;
-  private thrownInRow = 0;
+  /** s it stays broken; 0: it is up */
+  private broken = 0;
   private casting = false;
 
   state(): WardState {
-    return this.up ? 'up' : this.casting ? 'drawn' : 'down';
+    return this.broken <= 0 ? 'up' : this.casting ? 'drawn' : 'down';
+  }
+  /** s until it is up again (0: it is). */
+  left(): number {
+    return this.broken;
   }
   /** A cast begins, or is over. */
   cast(on: boolean): void {
     this.casting = on;
   }
   raise(): void {
-    this.up = true;
+    this.broken = 0;
   }
-  /** The blade has struck her: she is open to throws again. */
-  lower(): void {
-    this.up = false;
-    this.thrownInRow = 0;
+  /** His blade has broken it, or her wave has. */
+  open(seconds: number = SORCERESS.ward.open): void {
+    this.broken = seconds;
   }
-  /** As the fight begins. */
-  whole(): void {
-    this.lower();
-  }
-  /** Something thrown has cost her health. */
-  threw(): void {
-    if (++this.thrownInRow >= SORCERESS.thrownMost) this.raise();
+  tick(dt: number): void {
+    this.broken = this.broken - dt > 1e-9 ? this.broken - dt : 0;
   }
 }
 
@@ -227,4 +246,190 @@ export function burst(ctx: SimContext, ownerId: number, centre: Vec3): number {
     if (deliverHit(ctx, a, makeHit({ id: ownerId, pos: centre }, a, { kind: 'enemyFire', damage: B.damage, knockback: B.knockback, from: centre })).applied) n++;
   }
   return n;
+}
+
+// ---------------------------------------------------------------- the Petal Tsunami
+/** `a`'s hit, delivered as if he were not rolling (a roll or an air dash never carries him through the wave: his kit has no hit that says so, and to
+ *  ask it first would pay him for a perfect dodge). Whatever else protects him still does, and then his roll goes on as it was. */
+function throughRoll(ctx: SimContext, a: Actor, hit: MechanicsHitInfo): HitResultEx {
+  const motor = (a as { body?: { dodgeInvulnerable?: boolean } }).body;
+  if (!motor?.dodgeInvulnerable) return deliverHit(ctx, a, hit);
+  motor.dodgeInvulnerable = false;
+  const r = deliverHit(ctx, a, hit);
+  if (!r.applied) motor.dodgeInvulnerable = true;
+  return r;
+}
+
+export type WavePhase = 'swell' | 'rise' | 'roll' | 'over';
+/** One strip of it: how far to the wave's right, the floor under its front, and whether it still runs. */
+export interface WaveStrip {
+  at: number;
+  floor: number;
+  live: boolean;
+}
+
+/** THE WAVE: a thing of the ground, not of her. It stays where it was laid down, wherever she is meanwhile. */
+export class Tsunami {
+  readonly dir: { x: number; z: number };
+  readonly right: { x: number; z: number };
+  readonly strips: WaveStrip[] = [];
+  /** s since the swelling began */
+  t = 0;
+  private done = false;
+  /** who has had it, or has let it pass through him */
+  private readonly met = new Set<number>();
+
+  /** `from`: the middle of the line it rises from, on the floor. `hers`: does x / z belong to her ground? */
+  constructor(
+    ctx: SimContext,
+    private readonly ownerId: number,
+    readonly from: Vec3,
+    readonly yaw: number,
+    private readonly hers: (x: number, z: number) => boolean,
+  ) {
+    const W = SORCERESS.wave;
+    this.dir = forwardFromYaw(yaw);
+    this.right = rightFromYaw(yaw);
+    const n = Math.round(W.width / W.strip);
+    for (let i = 0; i < n; i++) this.strips.push({ at: (i + 0.5) * W.strip - W.width / 2, floor: from.y, live: true });
+    // (from the middle outward, so that each finds its floor from the one beside it)
+    for (const side of [-1, 1]) {
+      let floor = from.y;
+      for (let i = side < 0 ? n / 2 - 1 : n / 2; i >= 0 && i < n; i += side) {
+        const s = this.strips[i];
+        s.floor = floor;
+        s.live = this.advance(ctx, s, 0);
+        floor = s.floor;
+      }
+    }
+  }
+  phase(): WavePhase {
+    const W = SORCERESS.wave;
+    if (this.done) return 'over';
+    return this.t < W.swell - 1e-9 ? 'swell' : this.t < W.swell + W.rise - 1e-9 ? 'rise' : 'roll';
+  }
+  /** Its warning still runs. */
+  warns(): boolean {
+    const p = this.phase();
+    return p === 'swell' || p === 'rise';
+  }
+  /** m its front has gone from the line. */
+  front(): number {
+    const W = SORCERESS.wave;
+    return Math.min(W.travel, Math.max(0, this.t - W.swell - W.rise) * W.speed);
+  }
+  /** 0..1 through the warning, then through the way. */
+  progress(): number {
+    const W = SORCERESS.wave;
+    return this.warns() ? this.t / (W.swell + W.rise) : this.front() / W.travel;
+  }
+  /** m high now. */
+  height(): number {
+    const W = SORCERESS.wave;
+    if (this.done) return 0;
+    const [a, b] = [this.t / W.swell, (this.t - W.swell) / W.rise];
+    return b <= 0 ? W.knee * a : W.knee + (W.high - W.knee) * Math.min(1, b);
+  }
+  /** Does it run where the player stood as it was laid down? */
+  runsAhead(): boolean {
+    const m = this.strips.length / 2;
+    return this.strips[m - 1].live && this.strips[m].live;
+  }
+  point(at: number, along: number): { x: number; z: number } {
+    return { x: this.from.x + this.right.x * at + this.dir.x * along, z: this.from.z + this.right.z * at + this.dir.z * along };
+  }
+
+  /** One step. `caught`: it has struck him, and takes him along. */
+  update(ctx: SimContext, caught: (a: Actor) => void): void {
+    if (this.done || ctx.dt <= 0) return;
+    this.t += ctx.dt;
+    if (this.warns()) return;
+    const front = this.front();
+    for (const s of this.strips) if (s.live) s.live = this.advance(ctx, s, front);
+    for (const a of ctx.actors.filter(hostileTo('enemy'))) if (!this.met.has(a.id) && this.reaches(ctx, a, front)) this.strike(ctx, a, caught);
+    if (front >= SORCERESS.wave.travel - 1e-9 || !this.strips.some((s) => s.live)) this.done = true;
+  }
+  /** Take a strip's front to `along`; false: its way ends there. */
+  private advance(ctx: SimContext, s: WaveStrip, along: number): boolean {
+    const W = SORCERESS.wave;
+    const { x, z } = this.point(s.at, along);
+    if (!this.hers(x, z)) return false;
+    const y = ctx.physics.groundHeight(x, z, s.floor + W.step).y;
+    const p = this.point(s.at, along + W.strip);
+    if (Math.abs(y - s.floor) > W.brink || Math.abs(ctx.physics.groundHeight(p.x, p.z, y + W.step).y - y) > W.brink) return false;
+    s.floor = y;
+    // (as high as itself, from the ground up, of one piece or of several: a roof or a branch over it does not stop it)
+    const h = W.strip / 2;
+    let top = y;
+    const stands = ctx.physics.querySolids({ min: { x: x - h, y: y + 0.05, z: z - h }, max: { x: x + h, y: y + W.high, z: z + h } }).sort((a, b) => a.box.min.y - b.box.min.y);
+    for (const q of stands) if (q.box.min.y <= top + W.step) top = Math.max(top, q.box.max.y);
+    return top < y + W.high - 1e-6;
+  }
+  /** Is he in it now: in a strip that runs, between its front and its back, and his feet under its crest? */
+  private reaches(ctx: SimContext, a: Actor, front: number): boolean {
+    const W = SORCERESS.wave;
+    const [dx, dz] = [a.pos.x - this.from.x, a.pos.z - this.from.z];
+    const s = this.strips[Math.floor((dx * this.right.x + dz * this.right.z + W.width / 2) / W.strip)];
+    if (!s?.live) return false;
+    const body = a.bounds();
+    const r = (body.max.x - body.min.x) / 2;
+    const along = dx * this.dir.x + dz * this.dir.z;
+    if (along - r > front || along + r < Math.max(0, front - W.thick)) return false;
+    const floor = ctx.physics.groundHeight(a.pos.x, a.pos.z, s.floor + W.step).y;
+    return a.pos.y < floor + W.high - 1e-6 && body.max.y > floor;
+  }
+  private strike(ctx: SimContext, a: Actor, caught: (a: Actor) => void): void {
+    // (the knock only says which way: `caught` moves him, so that it can never take him where he must not go)
+    const from = { x: a.pos.x - this.dir.x, y: a.pos.y, z: a.pos.z - this.dir.z };
+    const res = throughRoll(ctx, a, makeHit({ id: this.ownerId, pos: from }, a, { kind: 'enemyFire', damage: SORCERESS.wave.damage, knockback: 0.01, lift: 0, from }));
+    if (res.applied) {
+      this.met.add(a.id);
+      if (!res.killed) caught(a);
+    } else if (res.evadedBy === 'phase' || res.evadedBy === 'berserk') this.met.add(a.id); // (it has gone through him; any other refusal, the moment after a hit, only puts it off)
+  }
+}
+
+/** HE IS CARRIED ALONG by the wave that struck him: at its speed, SORCERESS.wave.push m at the most, never off her ground, over a drop, into water, a
+ *  hazard or a wall. */
+export class Carry {
+  private left: number = SORCERESS.wave.push;
+
+  constructor(
+    private readonly who: Actor,
+    private readonly dir: { x: number; z: number },
+    private readonly hers: (x: number, z: number) => boolean,
+  ) {}
+  /** One step; false: it is over. */
+  step(ctx: SimContext): boolean {
+    const a = this.who;
+    if (!a.alive() || ctx.dt <= 0) return a.alive();
+    const go = Math.min(this.left, SORCERESS.wave.speed * ctx.dt);
+    if (go <= 1e-6) return false;
+    const box = a.bounds();
+    const r = (box.max.x - box.min.x) / 2;
+    if (!this.safe(ctx, a, go, r)) return false;
+    const was = { x: a.pos.x, z: a.pos.z };
+    const stands = a.view().grounded;
+    const v = go / ctx.dt;
+    ctx.physics.moveAndCollide({ pos: a.pos, vel: { x: this.dir.x * v, y: 0, z: this.dir.z * v }, radius: r, height: box.max.y - box.min.y }, ctx.dt, { wasGrounded: stands, stepHeight: stands ? 0.4 : 0, snapDown: stands ? 0.3 : 0 });
+    this.left -= go;
+    // (a wall holds him)
+    return this.left > 1e-6 && (a.pos.x - was.x) * this.dir.x + (a.pos.z - was.z) * this.dir.z > go / 2;
+  }
+  /** Is all the ground he would stand on after `go` m hers, dry, no hazard, and no drop? */
+  private safe(ctx: SimContext, a: Actor, go: number, r: number): boolean {
+    const W = SORCERESS.wave;
+    const ph = ctx.physics;
+    const here = ph.groundHeight(a.pos.x, a.pos.z, a.pos.y + 0.1).y;
+    for (const [on, side] of [[go, 0], [go + r, 0], [go + r, r], [go + r, -r]]) {
+      const x = a.pos.x + this.dir.x * on + this.dir.z * side;
+      const z = a.pos.z + this.dir.z * on - this.dir.x * side;
+      if (!this.hers(x, z) || (ph.waterAt(x, z)?.depth ?? 0) > W.wet) return false;
+      const y = ph.groundHeight(x, z, a.pos.y + 0.5).y;
+      if (y < here - W.drop) return false;
+      const spot = { min: { x: x - 0.05, y: y - 0.3, z: z - 0.05 }, max: { x: x + 0.05, y: a.pos.y + 0.5, z: z + 0.05 } };
+      if (ph.inZone(spot, 'killVolume') || ph.inZone(spot, 'deepWater')) return false;
+    }
+    return true;
+  }
 }
