@@ -12,14 +12,14 @@ type Ctx = CanvasRenderingContext2D;
 type Keepers = NonNullable<HudView['keepers']>;
 export const OPEN_LINE = 'The gate is open';
 /** The line, in the one or two parts it may be broken into on a narrow screen. Every gate that enemies keep shut says what opens it (the user). */
-export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>): [string, string?] {
+export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>): string[] {
   if (k.open) return [OPEN_LINE];
-  if (k.says?.kind === 'all') return ['Defeat all enemies', `to open the gate: ${k.says.left} left`];
+  if (k.says?.kind === 'all') return k.says.court ? ['Defeat all enemies', 'to open the gate:', `${k.says.left} left in ${k.says.court}`] : ['Defeat all enemies', `to open the gate: ${k.says.left} left`];
   if (k.says?.kind === 'boss') return [`Defeat ${k.says.name}`, 'to open the gate'];
   return [k.total === 1 ? 'Defeat the gatekeeper' : `Defeat the gatekeepers: ${k.fallen} of ${k.total}`];
 }
-/** The longer lines may shrink to this much of their size to keep to one row. */
-const LEAST = 0.72;
+/** The longer lines may shrink to this much of their size to keep to one row; with a court's name, the longest of them, to this much. */
+const LEAST = 0.72, LEAST_NAMED = 0.84;
 const FADE = 0.2, COUNT = 0.55;
 /** The "!" or "?" over an enemy who notices him (the VFX's 'mark'): how long it shows, and how far it reaches up the screen from
  *  0.45 m over his head at most (px). His seal hangs above it for that long, then settles back. */
@@ -70,16 +70,20 @@ function reach(dx: number, dy: number, l: number, t: number) {
   return k < 1 && dx * k >= l - 1e-6 && dy * k >= t - 1e-6 ? k : 1;
 }
 
+/** The gate line's way back up once the power card has gone (s). */
+const RISE = 0.18;
 export class KeeperMarks {
   /** This view's clock, and when each enemy last noticed him. */
   private clock = 0; private notices = new Map<number, number>();
   private room = FREE; private measured = -Infinity; private size = '';
   /** The last ones seen: they fade out, they do not blink off. */
   private last?: Keepers; private alpha = 0; private count = Infinity;
-  clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; }
+  /** 1 while the power card is drawn (the line stands under it), then back up to its own place in RISE s. */
+  private low = 0;
+  clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; this.low = 0; }
   notice(e: GameEvents['awareness']) { if (e.level === 'unaware') this.notices.delete(e.enemyId); else this.notices.set(e.enemyId, this.clock); }
   update(dt: number, k: Keepers | null | undefined) {
-    const d = Math.max(0, dt); this.clock += d; this.count += d;
+    const d = Math.max(0, dt); this.clock += d; this.count += d; this.low = Math.max(0, this.low - d / RISE);
     if (k) {
       if (this.last?.gateId === k.gateId && (fewer(k, this.last) || (k.open && !this.last.open))) this.count = 0;
       this.last = { ...k };
@@ -117,22 +121,29 @@ export class KeeperMarks {
       apart(edge, (a, b) => { const p = place(a.at), q = place(b.at), d = Math.hypot(q.x - p.x, q.y - p.y); return d < EDGE * s - 0.05 ? (EDGE * s - d) / Math.min(speed(a.at), speed(b.at)) : 0; }, wrap, a => a);
       for (const m of edge) { const p = place(m.at); c.save(); c.translate(p.x, p.y); c.scale(s, s); pointed(c, 9, m.hx); c.restore(); }
     }
+    if (card && card.there > 0) this.low = 1; // (for as long as any of it shows, however faint)
     const k = this.last; if (!k || this.alpha <= 0) return;
     const parts = gateLine(k), long = parts.length > 1, size = 23; c.save(); c.font = `italic bold ${size}px ${type}`; c.textAlign = 'left';
     const measure = (t: string) => c.measureText(t)?.width ?? 11 * t.length; let rows = [parts.join(' ')], wide = measure(rows[0]), all = wide + 38;
     // At the top between his health and the clock (on touch, the menu buttons); if it does not fit there, on a row of its own
-    // beneath them, left of touch's action buttons. The longer lines shrink a little first; there, they may break in two.
+    // beneath them, left of touch's action buttons. The longer lines shrink a little first; there, they may break.
     const from = 17 + 262 * top, to = Math.min(w - from, room.bar - 8), full = Math.min(top, (w - 24) / (all * 1.25)), strip = (to - from) / all;
-    const first = strip > full * (long ? LEAST : 1), row = 214 * top, y = first ? 40 * top : row + Math.max(0, (card?.foot ?? 0) + 30 * top - row) * (card?.there ?? 0);
+    const first = strip > full * (parts.length > 2 ? LEAST_NAMED : long ? LEAST : 1), row = 214 * top, y = first ? 40 * top : row + Math.max(0, (card?.foot ?? 0) + 30 * top - row) * this.low * this.low * (3 - 2 * this.low);
     const end = first || room.top > y + 30 * top ? w : Math.min(w, room.left - 6), fits = (n: number) => Math.min(top, (end - 24) / (n * 1.25));
-    if (long && !first && fits(all) < top * LEAST) { rows = parts as string[]; wide = Math.max(...rows.map(measure)); all = wide + 38; }
-    const fit = first ? Math.min(full, strip) : fits(all), two = rows.length > 1;
+    if (long && !first) {
+      const size = (t: string[]) => fits(Math.max(...t.map(measure)) + 38), broken = (t: string[]) => (size([t.join(' ')]) < top * LEAST ? t : [t.join(' ')]);
+      // A court's name takes a row more rather than smaller letters than the same line has without it.
+      if (k.says?.kind === 'all' && parts.length > 2) { const least = size(broken(gateLine({ ...k, says: { kind: 'all', left: k.says.left } }))) - 1e-6; rows = [rows, [`${parts[0]} ${parts[1]}`, parts[2]], parts].find(t => size(t) >= least) ?? parts; }
+      else rows = broken(parts);
+      wide = Math.max(...rows.map(measure)); all = wide + 38;
+    }
+    const fit = first ? Math.min(full, strip) : fits(all), more = rows.length - 1;
     c.translate(first ? (from + to) / 2 : end / 2, y - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
-    c.save(); c.translate(-0.15 * all - 26, two ? 13 : 0); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, two ? 76 : 42, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
-    c.save(); c.translate(12, two ? 13 : 0); seal(c, 12, k.open); c.restore();
+    c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
+    c.save(); c.translate(12, 13 * more); seal(c, 12, k.open); c.restore();
     c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
     // One more has fallen: a red stroke is pulled under the line, then stays thin.
-    const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, two ? 48 : 21); streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
+    const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, 21 + 27 * more); streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
   }
 }
 /** A red seal in ink on a pale ring (so it stands on blossom, leaves, snow and dark stone alike), with a torii; `open`: only its outline is left. */
