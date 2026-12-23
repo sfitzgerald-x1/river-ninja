@@ -22,6 +22,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
+import { courtIce, courtShore } from './courtIce';
 import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -177,12 +178,17 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const scarps = escarpments(level, paths);
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+    const basin=courtIce(terrain,solids), surface=basin?.terrain??level.terrain;
+    const floor = ground(surface, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
       mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
       wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
-      const {paint,heights}=level.terrain;
+      if(basin) {
+        wash.defines.COURT_ICE=1;
+        wash.uniforms.courtPond={value:new T.Vector2(basin.x,basin.z)};
+      }
+      const {paint,heights}=surface;
       // Bank vertices may lie on the transition to snow. The lowest painted
       // point is the level of the ice, regardless of the garden's altitude.
       let line=Infinity;
@@ -208,6 +214,7 @@ export class InkWorldRenderer implements WorldRenderer {
       const gate=level.forts.find(f=>f.id===1)?.gate;
       if(gate) batch(toll.bridge.box.min,f=>f.tollJambs(gate));
     }
+    if(basin) batch(basin,f=>f.litter(courtShore(terrain,basin),true));
     for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
@@ -251,6 +258,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const lantern=walls.find(s=>s.tag==='court-lantern')?.box;
     const pondPart=pondBridge(level);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
@@ -279,6 +287,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
     const paved=(p:Vec3)=>court && p.x>court.min.x && p.x<court.max.x && p.z>court.min.z && p.z<court.min.z+30;
     for (const d of level.decor) {
+      if(lantern && d.kind==='stoneLantern' && d.pos.x>=lantern.min.x && d.pos.x<=lantern.max.x &&
+        d.pos.z>=lantern.min.z && d.pos.z<=lantern.max.z) continue;
       if(d.kind==='pagoda' && d.tag==='garden-pagoda') continue; // carved in FindStones
       if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
       if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
@@ -352,6 +362,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
+      forms.dressTempleCourt(walls);
+      if(walls.some(s=>s.tag==='pagoda-stair')) wash.defines.KEEPERS = formMaterial.defines.KEEPERS = 1;
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;

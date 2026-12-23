@@ -5,7 +5,7 @@ import type { Box3 } from '../../core/math';
 
 // Local X spans the opening; +Z faces the clearing court. The four shapes
 // are all cut from a single instanced cube in the vertex shader.
-const timber=0, spike=1, stud=2, badge=3;
+const timber=0, spike=1, stud=2, badge=3, chain=4;
 const ink='#211c25', steel='#48515b', iron='#30323e', cedar='#863b28',
   red='#c0311d', gold='#d49344', umber='#512924', wood='#ab6640';
 const sides=[-1,1];
@@ -45,18 +45,27 @@ class Bars {
     this.part(timber,c,x,y,z,w,h,d,angle);
   }
 
-  private grille() {
+  private grille(great:boolean) {
     this.mode=1;
-    const {w,h,d}=this.f, bars=Math.max(5,Math.round(w/.34));
+    const {w,h,d}=this.f, bars=Math.max(5,Math.round(w/(great?.91:.34)));
     for(let i=0;i<bars;i++) {
       const x=w*((i+.5)/bars-.5);
-      this.beam(i%3?steel:iron,x,h*.5+.15,0,.097,h-.3,d*.46);
-      this.part(spike,ink,x,.25,0,.21,.5,.25,Math.PI);
+      this.beam(great?ink:i%3?steel:iron,x,h*.5+.15,0,great?.18:.097,h-.3,d*.46);
+      this.part(spike,ink,x,.25,0,great?.4:.21,.5,.25,Math.PI);
     }
-    for(const y of [.15,.43,.69,.91]) {
+    for(const y of great?[.12,.78,.94]:[.15,.43,.69,.91]) {
       this.beam(ink,0,h*y,0,w,.16,d*.65);
       for(const s of sides) for(let i=0;i<bars;i+=2)
         this.part(stud,gold,w*((i+.5)/bars-.5),h*y,d*s*.33,.10,.10,.056);
+    }
+    if(great) {
+      // Three chains meet under the lock on the court side. Carry the same
+      // lift clock and clipping plane as the ironwork, not another gate.
+      for(const dir of [-1,0,1]) {
+        const rise=h*.56*dir;
+        this.part(chain,red,0,h*.46,d*(.46+dir*.06),Math.hypot(w,rise),.32,.025,Math.atan2(rise,w));
+      }
+      return;
     }
     for(const s of sides) {
       const angle=Math.atan2(h*.46,w*.94);
@@ -151,7 +160,7 @@ class Bars {
         case 'doors': this.doors(!!gate.heal); break;
         case 'drawbridge': this.bridge(); break;
         case 'barricade': this.stakes(); break;
-        default: this.grille();
+        default: this.grille(gate.look==='portcullis' && !!gate.keepers && gate.only?.length===3);
       }
       const size=Math.min(w*.61,h*.53,2.17);
       for(const s of sides) {
@@ -256,6 +265,7 @@ function barMaterial(field:T.Texture) {
         grain=(part.w==4.?p.yx:p.xy)*vec2(.78,.18)+.37*p.z;
         mark=vec4(0.);
         margin=1.;
+        if(anchor.w==4.) mark=vec4(position.x*fit.x,-1.,position.y,0.);
         if(part.w==1.) {
           // Lift into a slot, never up through the wall-walk floor.
           p.y+=h*t;
@@ -344,6 +354,14 @@ function barMaterial(field:T.Texture) {
           if((mark.z>0.)!=gl_FrontFacing) discard;
           if(margin<1. && pigment.g>margin) discard;
           rgb=seal(vec2(mark.x*mark.z,mark.y),mark.w<0.);
+        } else if(mark.y<0.) {
+          // Alternating face-on and edge-on lacquered links in the existing
+          // opaque draw. A narrow bronze shoulder catches the stair light.
+          vec2 p=vec2(fract(mark.x/.48+.5)-.5,mark.z);
+          float ring=length(vec2(max(0.,abs(p.x)-.22),p.y*.65));
+          bool bar=abs(p.x)>.25 && abs(p.y)<.14;
+          if(!bar && (ring>.307 || ring<.128)) discard;
+          rgb=bar?vec3(.29,.029,.008):mix(vec3(.7,.026,.006),vec3(1.,.48,.08),smoothstep(.22,.46,p.y));
         } else if(mark.y>0.) {
           // Campfire's curling bristles and hot cores, cut by the field's
           // dry grain rather than replaying a second transparent pass.
