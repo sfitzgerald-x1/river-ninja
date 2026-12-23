@@ -43,8 +43,8 @@ describe("the hunters' forest on the built level", () => {
       // the record
       const ground = new Heightfield(L.terrain);
       const hunters = L.spawns.enemies.filter((e) => e.ambush?.hunt === FOREST_HUNT.id);
-      expect(hunters.length).toBe(FOREST_DESIGN.posts.length);
       expect(rec.omitted).toEqual([]);
+      expect(hunters.length).toBe(FOREST_DESIGN.posts.length);
       for (const e of hunters) {
         expect(e.class).toBe('phantom');
         // (on the FINISHED ground: steps that run after this one still shape it)

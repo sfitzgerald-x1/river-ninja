@@ -195,7 +195,7 @@ export const FOREST_DESIGN = {
     { id: 2433, group: 433, x: -19, z: 631, kind: 'lone' },
     { id: 2434, group: 434, x: 108, z: 642, kind: 'lone' },
     { id: 2435, group: 435, x: 92, z: 646, kind: 'lone' },
-    { id: 2436, group: 436, x: -53, z: 590, kind: 'lone' },
+    { id: 2436, group: 436, x: -16, z: 649, kind: 'lone' },
     { id: 2437, group: 437, x: 17, z: 655, kind: 'lone' },
   ] as readonly ForestPost[],
   /** lanterns: lit along the way — at its true exits, round the glade, at both bridges' heads, up the climb, at the village */
