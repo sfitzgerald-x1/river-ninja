@@ -23,8 +23,8 @@ import { PALACE_STAGES } from './palace';
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 3_600_000;
 function built(seed: number, on: boolean): Level {
-  PALACE_STAGES.lowWall = on;
-  try { return buildJourney(seed); } finally { PALACE_STAGES.lowWall = true; }
+  Object.assign(PALACE_STAGES, { lowWall: on, barbicanWall: false }); // (the barbican wall's coping is built after it: `barbicanWall.test.ts`)
+  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { lowWall: true, barbicanWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {
