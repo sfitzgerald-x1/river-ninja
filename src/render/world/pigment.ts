@@ -2,7 +2,7 @@ import * as T from 'three';
 import { sightAlpha, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { tributaryWash, type Junction } from './tributary';
-import { mouthWash, type confluence } from './confluence';
+import { riverWash, type Mouth } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
@@ -452,6 +452,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             cutBank=max(cutBank,rim);
           #endif
           float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
+          #ifdef MOAT_BANKS
+            // The hill eases to 40 degrees below its 4.35 m ledge. Include
+            // that last slope and the rounded fort corners in the wet wash;
+            // the 27 degree exits and horizontal crest still reject it.
+            float wetFoot=1.-smoothstep(4.35,5.6,p.y);
+            float moat=surfaceMix.a*(1.-smoothstep(.56,.66,plane.y-.23*wetFoot))
+              *step(abs(p.x+6.),25.)*step(abs(p.z+144.),30.);
+            N=normalize(mix(N,normalize(n),moat*wetFoot));
+            cliff=max(cliff,moat);
+            slope=max(slope,moat);
+          #endif
           float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
           float cliff=1.-step(.5,abs(finish-13.));
@@ -1088,6 +1099,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float fern=smoothstep(.49,.76,vein.g+.24*grain+.25*damp-.14*fault);
               vec3 moss=vec3(.125,.174,.061)*(.29+.53*level+.54*grain+.42*ledge);
               paperInk=mix(paperInk*mix(vec3(1.),vec3(1.24,1.08,.91),cliff),moss,cliff*fern*recess*.78);
+              #ifdef MOAT_BANKS
+                // Dark slate under the walls. Moss takes the broken lips;
+                // capillary stains climb unevenly out of the water.
+                float tide=1.-smoothstep(3.38,4.13,p.y+.44*(vein.g-.5)+.22*grain);
+                vec3 slate=mix(vec3(.018,.027,.034),vec3(.119,.143,.142),recess*(.16+.48*split+.36*fault));
+                slate*=.71+.47*grain+.39*cleft.r;
+                slate+=vec3(.125,.109,.077)*rim*(1.-4.*width);
+                float tuft=smoothstep(.55,.83,vein.g+.29*grain+.16*lip+.24*ledge-.22*fault);
+                slate=mix(slate,moss,tuft*recess*.87);
+                paperInk=mix(paperInk,(slate*.76+paperInk*.24)*(1.-.52*tide),moat);
+              #endif
             }
           #ifndef TERRAIN
           }
@@ -1383,7 +1405,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>, join?:Junction) {
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:Mouth|Mouth[], join?:Junction) {
+  const wash=riverWash(!mouth?[]:Array.isArray(mouth)?mouth:[mouth]);
   const f=falls.find(drop=>receives(r,drop));
   const upper=falls.find(drop=>feeds(r,drop));
   const geo=riverGeometry(r,f,upper,join?.inlet);
@@ -1427,8 +1450,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{GORGE:!!gorge,TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
-    uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
+    defines:{GORGE:!!gorge,TRIBUTARY:!!join,MOUTH:!!wash.uniforms,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    uniforms: { ...wash.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
       gorge:{value:gorge}, jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
@@ -1457,7 +1480,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       uniform float time, flow;
       uniform bool inkPass;
       ${crestWash}
-      ${mouthWash}
+      ${wash.shader}
       ${tributaryWash}
       #ifdef TOLL
         uniform vec2 landing;
