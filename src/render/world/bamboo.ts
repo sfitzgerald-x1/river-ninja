@@ -1,6 +1,8 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Stem } from './stems';
+import { Range } from './range';
+import type { Vec3 } from '../../core/math';
 
 // Integrate a gently increasing slope, reaching the leader's tangent two
 // rings before the first fork. The integral through 8 must stay exactly 1:
@@ -81,8 +83,14 @@ const reach = 1.48, takeoverMargin = .1, sideDeadband = .1;
  * crosses the root. A resting body holds them radially away. */
 export class CaneSpring {
   private readonly rest: T.Matrix4 | undefined;
-  private readonly x: number;
-  private readonly z: number;
+  readonly x: number;
+  readonly z: number;
+  rangeStamp = 0;
+  queued = false;
+  private nearest?: Body;
+  private incumbent?: Body;
+  private best = reach ** 2;
+  private incumbentD2 = Infinity;
   private vx = 0;
   private vz = 0;
   private phase = 0;
@@ -90,7 +98,7 @@ export class CaneSpring {
   private side = 0;
   private readonly shake = {age:0, duration:0, force:0, angle:0, x:0, z:0};
 
-  constructor(private readonly stem: Stem, private readonly crown?: T.Matrix4) {
+  constructor(private readonly stem: Stem, private readonly crown?: T.Matrix4, private readonly field?: CaneField) {
     this.rest = crown?.clone();
     this.x = stem.transform.elements[12];
     this.z = stem.transform.elements[14];
@@ -111,24 +119,37 @@ export class CaneSpring {
     }
     s.age=0; s.duration=duration;
     s.force=1.04*(1-T.MathUtils.smoothstep(dist,1.65,4.5));
+    this.field?.wake(this);
+  }
+
+  // Offer bodies in view order, including the unloaded outer band that
+  // remembers which side of a runner to keep. Never retain a view past step.
+  offer(a: Body) {
+    const d2 = (this.x-a.pos.x)**2 + (this.z-a.pos.z)**2;
+    if (d2 >= reach ** 2 || a.hp <= 0 || a.presence === 0 || a.pos.y > this.stem.box.max.y ||
+      a.pos.y + a.height < this.stem.box.min.y + .6) return;
+    if (a.id === this.driverId) { this.incumbent = a; this.incumbentD2 = d2; }
+    if (d2 < this.best) { this.nearest = a; this.best = d2; }
+    this.field?.wake(this);
   }
 
   update(actors: readonly Body[], dt: number, simDt=dt) {
-    // Views may be rebuilt or reordered. Track only the id across frames;
-    // the incumbent must still pass every live/range check this frame.
-    let current: Body | undefined, currentD2 = Infinity;
-    let driver: Body | undefined, best = reach ** 2;
-    for (let i=0; i<actors.length; i++) {
-      const a = actors[i];
-      const d2 = (this.x-a.pos.x)**2 + (this.z-a.pos.z)**2;
-      if (d2 >= reach ** 2 || a.hp <= 0 || a.presence === 0 || a.pos.y > this.stem.box.max.y ||
-        a.pos.y + a.height < this.stem.box.min.y + .6) continue;
-      if (a.id === this.driverId) { current = a; currentD2 = d2; }
-      if (d2 < best) { driver = a; best = d2; }
+    for (let i=0; i<actors.length; i++) this.offer(actors[i]);
+    return this.step(dt,simDt);
+  }
+
+  get active() {
+    const shaft=this.stem.transform.elements;
+    return this.driverId!==undefined || !!(this.shake.duration || this.vx || this.vz || shaft[4] || shaft[6]);
+  }
+
+  step(dt:number,simDt:number) {
+    let driver = this.nearest, best = this.best;
+    if (this.incumbent && this.incumbent !== driver && Math.sqrt(best) + takeoverMargin > Math.sqrt(this.incumbentD2) + 1e-9) {
+      driver = this.incumbent; best = this.incumbentD2;
     }
-    if (current && current !== driver && Math.sqrt(best) + takeoverMargin > Math.sqrt(currentD2) + 1e-9) {
-      driver = current; best = currentD2;
-    }
+    this.nearest = this.incumbent = undefined;
+    this.best = reach ** 2;
     if (driver?.id !== this.driverId) {
       this.driverId = driver?.id;
       this.side = 0;
@@ -206,5 +227,67 @@ export class CaneSpring {
       m[12] += x*jointFlex - joint*rx; m[14] += z*jointFlex - joint*rz;
     }
     return true;
+  }
+}
+
+// Invert the actor × stand scan: a body can touch at most four 4 m cells.
+// Keep the old camera range (including its slack and freeze on exit) separate
+// from the contact grid: the decor point may differ from the collider centre.
+export class CaneField {
+  private readonly range = new Range<CaneSpring>(130);
+  private readonly columns = new Map<number, Map<number, CaneSpring[]>>();
+  private readonly awake: CaneSpring[] = [];
+  private count = 0;
+  private stamp = 0;
+
+  add(stem:Stem, crown:T.Matrix4, x:number, z:number) {
+    const spring = new CaneSpring(stem,crown,this);
+    this.range.add(spring,x,z);
+    const i=Math.floor(spring.x/4), j=Math.floor(spring.z/4);
+    let column=this.columns.get(i);
+    if (!column) this.columns.set(i,column=new Map());
+    let cell=column.get(j);
+    if (!cell) column.set(j,cell=[]);
+    cell.push(spring);
+    this.awake.push(spring); // reserve capacity once, including for a mass rustle
+    return spring;
+  }
+
+  wake(spring:CaneSpring) {
+    if (spring.queued) return;
+    spring.queued=true;
+    this.awake[this.count++]=spring;
+  }
+
+  update(eye:Vec3, actors:readonly Body[], dt:number, simDt=dt) {
+    if (this.range.pick(eye)) {
+      this.stamp++;
+      for (let i=0; i<this.range.count; i++) this.range.nearby[i].rangeStamp=this.stamp;
+    }
+    if (!(dt>0) || !this.range.count) return false;
+    for (let k=0; k<actors.length; k++) {
+      const a=actors[k], {x,z}=a.pos;
+      if (a.hp<=0 || a.presence===0) continue;
+      const loX=Math.floor((x-reach)/4), loZ=Math.floor((z-reach)/4);
+      const dx=Math.floor((x+reach)/4)-loX, dz=Math.floor((z+reach)/4)-loZ;
+      for (let i=0; i<=dx; i++) {
+        const column=this.columns.get(loX+i);
+        if (!column) continue;
+        for (let j=0; j<=dz; j++) {
+          const cell=column.get(loZ+j);
+          if (!cell) continue;
+          for (let n=0; n<cell.length; n++) if (cell[n].rangeStamp===this.stamp) cell[n].offer(a);
+        }
+      }
+    }
+    let changed=false, keep=0;
+    for (let i=0; i<this.count; i++) {
+      const spring=this.awake[i];
+      if (spring.rangeStamp===this.stamp && spring.step(dt,simDt)) changed=true;
+      if (spring.active) this.awake[keep++]=spring;
+      else spring.queued=false;
+    }
+    this.count=keep;
+    return changed;
   }
 }

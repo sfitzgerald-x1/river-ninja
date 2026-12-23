@@ -39,7 +39,7 @@ export const TUMBLE = 0.55;
 /** How big his hand's flame is, 0..1: a low pilot light as he flies, growing through the charge, flung with the release;
  *  out while he is struck, and gone with him. */
 export function handFlame(v: CharacterView) {
-  if (v.hp <= 0 || v.presence === 0 || v.anim === 'hurt' || v.anim === 'stagger' || v.anim === 'dead') return 0;
+  if (v.hp <= 0 || v.presence === 0 || v.exposed || v.anim === 'hurt' || v.anim === 'stagger' || v.anim === 'dead') return 0;
   const t = Math.min(1, Math.max(0, v.castT ?? 0));
   return v.castPhase === 'charge' ? 0.35 + 0.65 * t : v.castPhase === 'release' ? 1 - 0.75 * t : 0.25;
 }

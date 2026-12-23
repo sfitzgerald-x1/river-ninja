@@ -7,7 +7,7 @@ import { pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
 import { crestPines, crestStand } from './crest';
-import { CaneSpring, leanCane } from './bamboo';
+import { CaneField, type CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
@@ -295,7 +295,7 @@ export class Grove {
   private readonly undergrowth=new StandRange(COVER_FAR);
   readonly fade: FoliageFade;
   private cover?:GroundCover;
-  private readonly springs=new Range<CaneSpring>(130);
+  private readonly springs=new CaneField();
   private readonly visibleStems=new Range<Stem>(forestReach);
   private readonly crowns=new Range<Crown>(forestReach);
   private projection = new T.Matrix4();
@@ -391,8 +391,7 @@ export class Grove {
           const normal=terrain.normal(p.x,p.z), lean=.056*height;
           leanCane(rigid,matrix,normal.x*lean,normal.z*lean);
         } else if (rigid.bamboo) {
-          const spring=new CaneSpring(rigid,matrix);
-          this.canes.push(spring);this.springs.add(spring,p.x,p.z);
+          this.canes.push(this.springs.add(rigid,matrix,p.x,p.z));
         }
       }
       if (rigid) {
@@ -581,12 +580,8 @@ export class Grove {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
     const horizonDistance=this.fade.horizon;
-    let bending = false;
     this.cover?.update(eye,dt,actors);
-    this.springs.pick(eye);
-    if (dt > 0) for (let i=0; i<this.springs.count; i++) {
-      if (this.springs.nearby[i].update(actors,dt,simDt)) bending = true;
-    }
+    const bending = this.springs.update(eye,actors,dt,simDt);
     const survey=surveyView(eye,camera?.userData.overview);
     // Track the runner even on frames which reuse the last visibility list.
     const chest=this.fade.chest.value;
