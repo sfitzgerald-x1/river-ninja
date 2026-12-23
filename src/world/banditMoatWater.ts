@@ -3,8 +3,8 @@
 //  - RING, from the river in the south-east round the south, the west and the north to the causeway's west front;
 //  - EAST, from the causeway's east front into the pool under the river's small fall.
 // Both end 0.3 m BEHIND the sheer faces of the culvert's fronts, so no gap shows where the stone meets the water.
-// THE RIVER beside the fort began to sink before the southern mouth: its three points there come up to 3.40, and the next one to 3.38, so that no
-// step stands where the strip's round end lies in it (`RIVER_AT_MOUTH`); it drops after them.
+// THE RIVER beside the fort began to sink before the southern mouth: its points there come up to the moat's height, so that no step stands where the
+// strip's round end lies in it, and it is wider there (`RIVER_AT_MOUTH`); it drops after them.
 // THE CAUSEWAY (x -6 … 2) stays dry earth: the culvert is only drawn (`BANDIT_MOAT_CULVERT`, src/render/world/moatCulvert.ts).
 import type { River } from '../core/contract';
 import { BANDIT_MOAT, BANDIT_MOAT_LAST, BANDIT_MOAT_ON } from './banditMoat';
@@ -16,8 +16,8 @@ export type MoatPoint = readonly [x: number, z: number, width: number];
 /** EVERY NUMBER OF THE TWO STRIPS (tuned with `banditMoatWater.test.ts`) */
 export const BANDIT_MOAT_STRIPS: { readonly ring: readonly MoatPoint[]; readonly east: readonly MoatPoint[] } = {
   ring: [
-    // the southern mouth, in the river
-    [25, -164, 7], [22, -163.7, 7], [19, -163.9, 6.6], [16.8, -165.2, 5.6], [15, -166, 6.2],
+    // the southern mouth: it opens like a fan into the bay `BANDIT_MOAT.mouth` digs, and ends inside the river
+    [24, -170.6, 12.7], [22.7, -167.7, 11.1], [19.2, -165.6, 9.6], [16.2, -165.7, 8], [14.5, -166, 6.4],
     // south, under the hill's rock
     [8, -166, 6.2], [-8, -166, 6.2], [-23, -166, 6.4],
     // the south-west corner, west, the north-west corner
@@ -32,8 +32,11 @@ export const BANDIT_MOAT_STRIPS: { readonly ring: readonly MoatPoint[]; readonly
   ],
 };
 
-/** The river's points at the southern mouth, [x, z, the height each comes up to]. The next one, about (29.6, -169.4), keeps its 3.35. */
-export const RIVER_AT_MOUTH: readonly (readonly [x: number, z: number, y: number])[] = [[20, -158, 3.4], [22.6, -160.3, 3.4], [26.4, -163.7, 3.4], [29, -166, 3.38]];
+/** The river's points at the southern mouth, [x, z, the height each comes up to, the width it widens to]: it slows and spreads before the bay, level with
+ *  the moat, and draws together again below it (5 m wide before and after). Fitted with the ring's first points to the ground's 3.40 line. */
+export const RIVER_AT_MOUTH: readonly (readonly [x: number, z: number, y: number, width: number])[] = [
+  [20, -158, 3.4, 6.2], [22.6, -160.3, 3.4, 7.3], [26.4, -163.7, 3.4, 8.2], [29, -166, 3.4, 9], [29.6, -169.4, 3.395, 9.3], [30.9, -176.6, 3.385, 7.4], [31.5, -180, 3.33, 5],
+];
 /** How far (m) a point may lie from its place above: its neighbours are 3 m away and more. */
 const PLACE_TOLERANCE = 0.5;
 
@@ -74,7 +77,10 @@ function riverAtMouth(rivers: readonly River[]): { river: River; at: number[] } 
 export function applyBanditMoatWater(b: LevelBuilder): number {
   if (!BANDIT_MOAT_ON.on || !BANDIT_MOAT_WATER_STEP.on || BANDIT_MOAT_LAST.cells === 0) return 0;
   const { river, at } = riverAtMouth(b.rivers);
-  at.forEach((i, k) => (river.surfaceY[i] = Math.max(river.surfaceY[i], RIVER_AT_MOUTH[k][2])));
+  at.forEach((i, k) => {
+    river.surfaceY[i] = Math.max(river.surfaceY[i], RIVER_AT_MOUTH[k][2]);
+    river.widths[i] = Math.max(river.widths[i], RIVER_AT_MOUTH[k][3]);
+  });
   const waters = [still(BANDIT_MOAT_STRIPS.ring), still(BANDIT_MOAT_STRIPS.east)];
   for (const w of waters) b.river(w);
   return waters.length;

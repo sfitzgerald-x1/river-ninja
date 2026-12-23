@@ -4,7 +4,7 @@ import { withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
-import { confluence, mouthWash } from './confluence';
+import { confluence, fanWash, mouthWash } from './confluence';
 import type { Heightfield } from '../../core/terrain';
 
 export const stillWater=(r:River)=>r.flow===0 && r.points.some(p=>p.x!==r.points[0].x || p.y!==r.points[0].y) && r.surfaceY.every(y=>y===r.surfaceY[0]);
@@ -53,7 +53,7 @@ export class Pond {
         uniform bool inkPass;
         uniform float time;
         ${crestWash}
-        ${mouthWash}
+        ${this.mouth?.fan ? fanWash : mouthWash}
         varying vec4 clip;
         varying vec3 p;
         void main(){
