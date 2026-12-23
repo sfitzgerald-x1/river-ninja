@@ -70,14 +70,19 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
   for (const b of all) if (b.ground && !won?.has(b.groupId) && !asleep?.has(b.groupId) && onGround(b.ground, x, z) !== (b.groupId === g)) return true;
   return false;
 }
-/** Does such an edge lie between this enemy and the player, or does its battle sleep? The one question for SEEING, HEARING and springing on him. */
+/** Does such an edge lie between this enemy and the player, or does its battle sleep? The one question for SEEING, HEARING, springing on him AND for the
+ *  player's hits, so that they cannot drift apart. SLEEP holds for every member of the sleeping battle, with a ground or without, whatever his class. The
+ *  EDGE is there only for an enemy who keeps to it himself: any other is an ordinary enemy to the player in both directions, wherever the two stand (the
+ *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
-  return !!ctx.level.battles && !!him && him.id === ctx.player?.id && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z));
+  return !!ctx.level.battles && !!him && him.id === ctx.player?.id
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z) && keepsToEdge(ctx.physics, enemy as Actor)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();
 /** Does this enemy himself keep to the edges? A member of a battle does (one it raises itself, a wisp, carries its group and is one), and an outsider
- *  whose class has its part (BATTLE_READY). Of one with no spawn in the level nobody knows it: he does not, the doubt is the player's. */
+ *  whose class has its part (BATTLE_READY). Of one with no spawn in the level nobody knows it: he does not, the doubt is the player's. So a class that
+ *  joins the list has to ask the sight rule with its own actor: a bare place and yaw (king.ts) is nobody here, and he would see where a hit on him is turned. */
 export function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
   if (battleOf(world.level, groupOf(enemy))?.ground) return true;
   let keeps = KEEPS.get(enemy); // (asked at every hit: his spawn is looked up once)
@@ -92,7 +97,7 @@ export function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
  *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
 export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
   !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy'
-  && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player) && keepsToEdge(ctx.physics, target);
+  && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player);
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));
@@ -111,7 +116,7 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
 /** THE ONE PLACE THAT SAYS WHO HAS HIS PART: the classes that obey a battle in full, the edge and the turn. A class joins the list with its own part,
  *  not before, and only when its SEEING, its HEARING and its BEGINNING OF AN ATTACK all ask edgeBetween, its STEPS ask closedGround, and the same
  *  closedGround goes as `shut` into every offTrunkTop it calls (else one of them stays on a wall's top at the edge, and the battle hangs on him). The level check
- *  lets only these be members, and only these are spared the player's hits across an edge (keepsToEdge). */
+ *  lets only these be members, and only for these is there an edge at all, for their senses and for the player's hits (edgeBetween, keepsToEdge). */
 const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer', 'sorcerer']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */

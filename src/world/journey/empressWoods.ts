@@ -7,7 +7,10 @@
 // Planting only, as behind the bandit camp (campWoods.ts): no enemy, no ground change, nothing already there moved or cleared. A tree's
 // trunk is a round solid nobody can stand on or climb. Applied late, after the gates' and the camp's woods: no id on the legs moves.
 // Every plant draws from numbers of its own, so one more or fewer (a ground edit under it) never shifts the others.
+import type { Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
+import { EMPRESS_DEN_LAST } from '../empressDen';
 import { trunkBaseRadius } from '../trunks';
 import { denseCover } from './denseCover';
 import { Parts } from './kit';
@@ -59,7 +62,8 @@ export const EMPRESS_WOODS = {
   growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 2 },
 } as const;
 
-const along = (line: readonly P2[], x: number, z: number): number => {
+/** m from a point to a line */
+export const along = (line: readonly P2[], x: number, z: number): number => {
   let d = Infinity;
   for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1], line[i]];
@@ -98,13 +102,26 @@ export function inCrownLane(h: (x: number, z: number) => number, x: number, y: n
 /** m from a point to the nearest of these boxes (0: inside one) */
 const boxOff = (boxes: readonly Rect[], x: number, z: number) => Math.min(...boxes.map((c) => Math.hypot(Math.max(c.x0 - x, 0, x - c.x1), Math.max(c.z0 - z, 0, z - c.z1))));
 
-/** `late`: what other late pieces plant near here (the gates' wood), which `ctx.ground` does not hold yet */
-export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] = []): LegStructures {
+const lerp = ([a, b]: readonly [number, number], t: number) => mm(a + (b - a) * t);
+const seedOf = (t: number) => 1 + Math.floor(t * ((1 << 30) - 1));
+
+/** a summer tree's size, look and turn from its own numbers (0 … 1) */
+export const summerLook = (u: readonly number[]) => ({ scale: lerp(EMPRESS_WOODS.tree.scale, u[0]), seed: seedOf(u[1]), yaw: u[2] * Math.PI * 2 });
+/** one summer tree with its trunk: a round solid nobody can stand on or climb */
+export function summerTree(P: Parts, x: number, z: number, look: ReturnType<typeof summerLook>): void {
+  const y = P.hf.height(x, z), r = trunkBaseRadius('maple', look.scale, look.seed) as number;
+  P.decor('maple', x, z, { y, ...look, tag: EMPRESS_WOODS_TAG });
+  Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
+}
+
+/** THE WOOD's OWN TEST FOR A PLACE (den.ts plants by it too). `late`: what other late pieces plant near here (the gates' wood), which
+ *  `ctx.ground` does not hold yet. `treeAt`: may a trunk stand here; `treeFits`: may a tree of this look. The spacing between the new
+ *  trees themselves (`tree.space`) is the caller's to keep */
+export function empressGround(ctx: JourneyCtx, late: readonly SolidSpec[] = []) {
   const W = EMPRESS_WOODS;
-  const P = new Parts(ctx.terrain, 2, 0);
-  const h = (x: number, z: number) => P.hf.height(x, z);
+  const hf = new Heightfield(ctx.terrain);
+  const h = (x: number, z: number) => hf.height(x, z);
   const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
-  const rng = new Rng(ctx.seed * 7727 + 41);
   const whole = { x0: Math.min(...W.areas.map((a) => a.x0)), z0: Math.min(...W.areas.map((a) => a.z0)), x1: Math.max(...W.areas.map((a) => a.x1)), z1: Math.max(...W.areas.map((a) => a.z1)) };
   const near = (b: { min: { x: number; z: number }; max: { x: number; z: number } }, m: number) => b.max.x > whole.x0 - m && b.min.x < whole.x1 + m && b.max.z > whole.z0 - m && b.min.z < whole.z1 + m;
   const solids = [...ctx.ground.solids, ...late].filter((s) => near(s.box, 6));
@@ -130,6 +147,31 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     return Math.min(containD[r * g.cols + c], containD[r * g.cols + c + 1], containD[(r + 1) * g.cols + c], containD[(r + 1) * g.cols + c + 1]);
   };
   const inside = (x: number, z: number, m = 0) => W.areas.some((a) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1) && !empressOpen(x, z, m) && settled(x, z) && h(x, z) < W.top && slope(x, z) < W.slope && toWater(x, z) > W.water;
+  const edgeOfSight = [...W.sight, W.sight[0]];
+  const treeAt = (x: number, z: number) => inside(x, z, 0.9) && !(toEdge(x, z) < W.contain + 0.6) && clearOf(x, z, W.tree.clear) && !(along(edgeOfSight, x, z) < W.crown);
+  // (beside the gates' wood by ITS test's measure, along the axes: on a diagonal shorter than the round distance)
+  const offLate = (x: number, z: number) => Math.min(Infinity, ...late.map(({ box: q }) => Math.max(q.min.x - x, x - q.max.x, q.min.z - z, z - q.max.z)));
+  // (first of all: a body passes beside every trunk, however thick)
+  const treeFits = (x: number, z: number, { scale, seed }: { scale: number; seed: number }) => clearOf(x, z, (trunkBaseRadius('maple', scale, seed) as number) + W.tree.gap) && offLate(x, z) >= (trunkBaseRadius('maple', scale, seed) as number) + W.tree.gap && !inCrownLane(h, x, h(x, z), z, scale) && !(toCastle(x, z) < W.castle.far && h(x, z) + 1.8 > W.castle.top - W.castle.under);
+  return { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits };
+}
+
+/** `late`: as in `empressGround` */
+export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] = []): LegStructures {
+  const W = EMPRESS_WOODS;
+  const P = new Parts(ctx.terrain, 2, 0);
+  // Where the den's clearing (../empressDen.ts) has moved the ground, everything is DECIDED by the place as it was, its ground and the trunks and rocks
+  // the clearing took away (or a tree goes into their gap), and only stands on the new ground: a tree
+  // more or fewer would move the ids of all that is built later, up to the palace, and the thickets are laid one by one, each by those before it
+  // (empressDen.test.ts, lateEdits.test.ts). Without the clearing `moved` is empty, and this is the ground itself
+  const T = ctx.terrain;
+  const moved = EMPRESS_DEN_LAST.moved.every((m) => Math.abs(T.heights[m.i] - m.now) < 0.002) ? EMPRESS_DEN_LAST.moved : [];
+  const heights = moved.length ? Array.from(T.heights) : T.heights;
+  for (const m of moved) heights[m.i] = mm(m.was);
+  // (only their boxes are asked: no piece of the level, so no id of it)
+  const gone = EMPRESS_DEN_LAST.gone.map(({ box }): Solid => ({ id: -1, box, material: 'wood', tag: 'trunk' }));
+  const { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits } = empressGround(moved.length ? { ...ctx, terrain: { ...T, heights }, ground: { ...ctx.ground, solids: [...ctx.ground.solids, ...gone] } } : ctx, late);
+  const rng = new Rng(ctx.seed * 7727 + 41);
   // (each with its own four numbers, 0 … 1)
   const points = (step: number): [number, number, number[]][] => {
     const out: [number, number, number, number[]][] = [];
@@ -143,24 +185,15 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     return false;
   };
 
-  const lerp = ([a, b]: readonly [number, number], t: number) => mm(a + (b - a) * t);
-  const seedOf = (t: number) => 1 + Math.floor(t * ((1 << 30) - 1));
-  const edgeOfSight = [...W.sight, W.sight[0]];
-
   // the summer trees
   for (const [px, pz, u] of points(1.3)) {
     const [x, z] = [mm(px), mm(pz)];
-    if (!inside(x, z, 0.9) || tooNear(x, z, W.tree.space) || toEdge(x, z) < W.contain + 0.6 || !clearOf(x, z, W.tree.clear) || along(edgeOfSight, x, z) < W.crown) continue;
-    const scale = lerp(W.tree.scale, u[0]), seed = seedOf(u[1]), y = h(x, z);
-    if (inCrownLane(h, x, y, z, scale) || (toCastle(x, z) < W.castle.far && y + 1.8 > W.castle.top - W.castle.under)) continue;
-    const r = trunkBaseRadius('maple', scale, seed) as number;
-    if (!clearOf(x, z, r + W.tree.gap)) continue; // (a body passes beside every trunk, however thick)
-    // (beside the gates' wood by ITS test's measure, along the axes: on a diagonal shorter than the round distance above)
-    if (late.some(({ box: b }) => Math.max(b.min.x - x, x - b.max.x, b.min.z - z, z - b.max.z) < r + W.tree.gap)) continue;
+    if (tooNear(x, z, W.tree.space) || !treeAt(x, z)) continue;
+    const look = summerLook(u);
+    if (!treeFits(x, z, look)) continue;
     const k = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
     cell.set(k, [...(cell.get(k) ?? []), [x, z]]);
-    P.decor('maple', x, z, { y, scale, seed, yaw: u[2] * Math.PI * 2, tag: EMPRESS_WOODS_TAG });
-    Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
+    summerTree(P, x, z, look);
   }
   // the undergrowth
   for (const [x, z, u] of points(W.under.step)) {
@@ -169,6 +202,7 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     P.decor('grass', x, z, { scale: lerp(empressOpen(x, z, W.under.near) ? (shrub ? [1.1, 1.6] : [0.8, 1.2]) : shrub ? [2, 3.2] : [1.2, 1.9], u[0]), seed: seedOf(u[1]), yaw: u[2] * Math.PI * 2, tag: shrub ? 'shrub' : 'fern' });
   }
   // the dense growth (denseCover.ts), piece by piece
+  const spots = moved.map((m) => ({ x: T.originX + (m.i % T.cols) * T.cellSize, z: T.originZ + Math.floor(m.i / T.cols) * T.cellSize, y: m.now }));
   for (const a of W.areas) {
     const cover = denseCover({
       ...a,
@@ -176,7 +210,11 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
       height: (x, z) => (slope(x, z) < W.slope && h(x, z) < W.top ? h(x, z) : Infinity),
       above: W.growth.above, rise: W.growth.rise, max: W.growth.max, floorMax: W.growth.floorMax,
     });
-    for (const b of cover.boxes) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1), tag: 'empress woods' });
+    for (const b of cover.boxes) {
+      // (a box over moved ground reaches down to it)
+      const y0 = Math.min(b.y0, ...spots.filter((q) => q.x >= b.x0 && q.x <= b.x1 && q.z >= b.z0 && q.z <= b.z1).map((q) => mm(q.y) - 1));
+      P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, y0, b.z0, b.x1, b.y1, b.z1), tag: 'empress woods' });
+    }
   }
   return P.out;
 }

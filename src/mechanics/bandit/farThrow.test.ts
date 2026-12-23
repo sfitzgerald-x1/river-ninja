@@ -1,6 +1,6 @@
 // UNSEEN THROW: a bandit hit by a player he does not see learns where the throw came from; thrown from farther off than he can see
 // even when alerted (24 m), such hits cost him at most 24 until he has seen the player.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type EnemySpawn, type InputState } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { dist3, distXZ, forwardFromYaw, norm3, sub3, yawOf, type Vec3 } from '../../core/math';
@@ -8,6 +8,7 @@ import { createShuriken } from '../combat';
 import { squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
+import { STAR_RULE_OFF } from '../shared/starGuard';
 import { chestOf } from '../shared/targeting';
 import { BANDIT, COMBAT } from '../shared/tuning';
 import { BANDIT_AI, type BanditActor } from './bandit';
@@ -16,6 +17,11 @@ import { at, setup, setupReal, spawn as plainSpawn, type World } from './testkit
 
 /** Everybody here has a border, one that is never passed: only then are these rules for him (bandit.ts `bordered`). */
 const spawn: typeof plainSpawn = (id, pos, yaw, extra, kind) => plainSpawn(id, pos, yaw, { letGo: { post: 1000, gap: 1000 }, ...extra }, kind);
+
+// (these rows count what throws from beyond his sight may take, star upon star: measured without the star rule, which has him evade all but the
+// first. The two together: the bandit lieutenant against one who throws and backs away, printed by the bench of the paces)
+beforeAll(() => void STAR_RULE_OFF.add('bandit').add('lieutenant'));
+afterAll(() => STAR_RULE_OFF.clear());
 
 const CAP = 24;
 const THROW = COMBAT.shurikenDamage;
