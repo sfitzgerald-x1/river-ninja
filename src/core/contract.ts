@@ -1889,8 +1889,8 @@ export interface GameEvents {
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
     kind?: HitKind;
-    /** Set when the target takes no more shurikens until the player's SWORD has cut it (the bandit lieutenant's limit), not on an ordinary
-     *  guard's spark: the HUD's one-time hint. */
+    /** Tell the player to use his SWORD (the HUD's one-time hint). Either the target takes no more shurikens until his sword has cut it (the bandit
+     *  lieutenant's limit), or this was the sixth in a row that did nothing to it, whichever rule turned them; never on a single ordinary guard's spark. */
     swordOnly?: true;
     /** How a thrown weapon was turned away at the moment of contact: by his own move ('roll', 'step', 'duck', 'vanish', 'drift', 'parry') or by his guard.
      *  Absent = armour or an edge. The renderer picks the spark by this, never by his pose at the end of the frame. */

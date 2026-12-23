@@ -190,6 +190,44 @@ describe('stars from afar', () => {
     for (const g of gaps) expect(g).toBeLessThanOrEqual(10);
   });
 
+  it('six stars in a row that do nothing to him, though his limit is not reached: the sixth says so, none before it; a cut of the sword and a star that lands start the count again', () => {
+    // (a player who always keeps 8 m ahead and throws every 2.5 s: the first lands, his guard of 3 s never comes down again)
+    const run = (cutAfter: number, pauseAfter = -1) => {
+      const s = stage(at(0, 0, 8), 1), told: number[] = [], landed: number[] = [];
+      let n = 0, next = 60;
+      for (let i = 0; i < 60 * 60; i++) {
+        const a = Math.atan2(s.he.pos.x, s.he.pos.z + 25) + 0.3, x = 25 * Math.sin(a) - s.he.pos.x, z = 25 * Math.cos(a) - 25 - s.he.pos.z, l = Math.hypot(x, z) || 1;
+        if (i === next) {
+          next += 150;
+          const had = s.w.events('deflect', (e) => e.targetId === s.he.id && e.swordOnly === true).length, r = s.star();
+          n = r.applied ? 0 : n + 1;
+          if (r.applied) landed.push(i);
+          // (he waits until the guard of 3 s has come down: the next one lands)
+          if (n === pauseAfter) {
+            next += 60;
+            pauseAfter = -1;
+          }
+          if (s.w.events('deflect', (e) => e.targetId === s.he.id && e.swordOnly === true).length > had) told.push(n);
+          if (n === cutAfter && !told.length) {
+            Object.assign(s.p.pos, s.he.pos);
+            s.p.pos.z -= 1.4;
+            if (deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'heavy', damage: 1, knockback: 0 }), heavy: true } as never).applied) n = 0;
+            cutAfter = -1;
+          }
+        }
+        s.step(at(s.he.pos.x + (x / l) * 8, 0, s.he.pos.z + (z / l) * 8));
+      }
+      return { told, landed: landed.length, taken: LIEUTENANT.hp - s.he.hp() };
+    };
+    const plain = run(-1), cut = run(4), pause = run(-1, 4);
+    console.log(`[useless] told at useless star ${plain.told[0]} (${plain.told.length} times in 60 s, ${plain.taken} health lost by stars); with a cut after the fourth, at ${cut.told[0]} counted from it; with one that lands after the fourth, at ${pause.told[0]} (${pause.landed} landed)`);
+    expect(plain.told[0]).toBe(6);
+    expect(plain.taken).toBeLessThan(LIEUTENANT.stars.most);
+    expect(cut.told[0]).toBe(6);
+    expect(pause.landed, 'the one after his pause landed').toBe(plain.landed + 1);
+    expect(pause.told[0]).toBe(6);
+  });
+
   it('only a hit of the player\'s sword that hurts him frees the next 32: not one without damage, not fire, not a thrown one', () => {
     for (const [name, extra, frees] of [['a swipe of 6', { kind: 'swipe', damage: 6 }, true], ['a swipe of 0', { kind: 'swipe', damage: 0 }, false], ['fire', { kind: 'fire', damage: 6 }, false], ['a thrown swipe', { kind: 'swipe', damage: 6, thrown: true }, false]] as const) {
       const s = stage(at(0, 0, 14), 0);

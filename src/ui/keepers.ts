@@ -30,7 +30,7 @@ export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>,
 }
 /** The bandit lieutenant takes no more shurikens until the sword has cut him (`deflect.swordOnly`): the spark is any guard's, so the line says it, for so
  *  long (s), in the place of the gate's if that is there. Read once it has stood for `HINT_READ`: whoever falls before that is told again. */
-export const SWORD_HINT = ["Shurikens won't get through his guard.", 'Use your sword.'];
+export const SWORD_HINT = ['His guard turns your shurikens.', 'Use your sword.'];
 export const HINT_TIME = 5, HINT_READ = 2;
 const NO_GATE: Keepers = { gateId: -1, total: 0, fallen: 0, living: [], open: false };
 /** A kind without its text does not pass the type check; should one come all the same, nothing is said rather than something wrong. */

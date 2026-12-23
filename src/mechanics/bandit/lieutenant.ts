@@ -78,6 +78,7 @@ export const LIEUTENANT = {
   stars: {
     walkIn: 4, // m/s behind it on land (in water: his full wading speed)
     most: 32, // health the player's stars may take from him: then they glance off his guard until the player's sword has cut him
+    useless: 6, // stars in a row that did nothing to him, whatever turned them: the last of them says that only the sword helps, as the limit does (the captain: a pouch and one)
     walkBack: 5.5, // …after a thrower who backs away (at 4 one who walked backwards killed him, a star every 3.2 s)
   },
   /** s after his attack before he attacks again: his men's turn while one lives, else a breath. */
@@ -410,7 +411,18 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** (his guard against the sword, already up, answers a star itself, as ever) */
   override starBusy(ctx: SimContext): boolean | 'star' | 'rise' {
     // (his limit is reached: receiveHit answers, not the guard of 3 s, or one who throws all the time would never be told that only the sword helps now)
-    return this.starsSpent() || super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
+    // (and so with the star that makes LIEUTENANT.stars.useless in a row)
+    return this.starsSpent() || this.lastUseless(ctx) || this.ownBusy(ctx);
+  }
+  /** Without this rule and the limit: in his own blow, or his guard against the sword up. */
+  private ownBusy(ctx: SimContext): boolean | 'star' | 'rise' {
+    return super.starBusy(ctx) || (this.guardLevel() === 'deflect' && !this.starWalk);
+  }
+  /** Stars in a row that did nothing to him. */
+  private useless = 0;
+  /** The next star he evades is one too many: it would do nothing anyway (one that would land does). */
+  private lastUseless(ctx: SimContext): boolean {
+    return this.useless >= LIEUTENANT.stars.useless - 1 && onStarGuard(this.starGuard!, ctx.time) && !this.ownBusy(ctx);
   }
   private starsSpent(): boolean {
     return this.starsTaken >= LIEUTENANT.stars.most - 1e-9 && this.health.hp < this.health.max;
@@ -419,6 +431,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     super.evadeStar(ctx, star); // (it tells him where the thrower is, and keeps him after one who throws at him)
     this.starFrom = { ...star.from };
     this.starFar = !star.near;
+    if (!star.landed) this.useless++;
     return star.landed ? null : { kind: 'guard', time: STAR.evade };
   }
   /** NOBODY IS KILLED BY SHURIKENS ALONE (the user; the Mechanics Lead's limit, in the captain's strict form): one who backs away and throws just as his
@@ -428,14 +441,17 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (!p || hit.attackerId !== p.id || !underStarRule(this)) return this.takeHit(hit, ctx);
     if (hit.kind !== 'shuriken') {
       const r = this.takeHit(hit, ctx);
-      if (r.applied && r.damage > 0 && SWORD.has(hit.kind) && !isThrownHit(hit)) this.starsTaken = 0;
+      if (r.applied && r.damage > 0 && SWORD.has(hit.kind) && !isThrownHit(hit)) this.starsTaken = this.useless = 0;
       return r;
     }
     if (this.health.hp >= this.health.max) this.starsTaken = 0; // (whole again: a new fight)
     const left = LIEUTENANT.stars.most - this.starsTaken;
-    if (left <= 1e-9 && this.alive()) return this.turnsStar(hit, ctx, p);
+    if ((left <= 1e-9 || this.lastUseless(ctx)) && this.alive()) return this.turnsStar(hit, ctx, p);
     const r = this.takeHit(hit.damage > left ? { ...hit, damage: left } : hit, ctx);
-    if (r.applied) this.starsTaken += r.damage;
+    if (r.applied) {
+      this.starsTaken += r.damage;
+      this.useless = 0;
+    } else if (r.deflected && ++this.useless >= LIEUTENANT.stars.useless) return { ...r, swordOnly: true }; // (off his guard against the sword)
     return r;
   }
   /** A star over his limit: it glances off his guard, which is up toward the thrower from now on as after any other. */
@@ -508,6 +524,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.aware === 'unaware') {
       // (the fight is over, by the player's death too: nothing of it is remembered)
       this.stepSpot = this.thrownFromUp = null;
+      this.useless = 0;
       this.leftBelow();
     }
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);

@@ -107,7 +107,8 @@ export interface HitResultEx extends HitResult {
    * combo advance) and a thrown weapon to ricochet.
    */
   deflected?: true;
-  /** With `deflected`: the target takes no more shurikens until the player's sword has cut it (the bandit lieutenant's limit). Copied into the `deflect` event. */
+  /** With `deflected`: tell the player to use his sword. Either the target takes no more shurikens until his sword has cut it (the bandit lieutenant's
+   *  limit), or this was the sixth shuriken in a row that did nothing to it, whichever rule turned them. Copied into the `deflect` event. */
   swordOnly?: true;
   /**
    * The hit landed through armour at a reduced multiplier: 'heavy' (× 0.25: his wind-up and active swing from the
