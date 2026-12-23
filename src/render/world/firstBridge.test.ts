@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
 import { firstBridge } from './firstBridge';
+import { buildJourney } from '../../world';
 
 // Same serialized pieces as the crossing. No dependency on which Journey
 // layout the current build enables, or on temporary builder records.
@@ -25,6 +26,39 @@ it('replaces only the complete new crossing, not old saves, river piers or adjac
   const bridge=firstBridge([...saved,{...parts[0],group:1321},{...parts[0],tag:'pillar'}])!;
   expect(bridge.parts).toEqual(new Set(saved));
 });
+
+it('keeps both handrails within 15 cm of the Journey solids, including both lips of the south joint',()=>{
+  const bridge=firstBridge(buildJourney(1).solids)!;
+  const pos=bridge.meshes[0].geometry.attributes.position;
+  const boards=[...bridge.parts].filter(s=>s.tag==='beam');
+  expect(boards).toHaveLength(2);
+  for(const board of boards) {
+    const {min,max}=board.box, x=(min.x+max.x)/2;
+    const solids=[...bridge.parts].filter(s=>s.tag==='first-bridge-rail' && s.box.min.x<x && x<s.box.max.x);
+    let span=0, peak=-Infinity, error=0;
+    // The .135 m wide upper faces exclude post caps, lashings and the stringer.
+    // A straight segment against a constant top has its worst error at an end.
+    for(let i=0;i<pos.count;i+=4) {
+      if(Math.abs(pos.getX(i)-x+.0675)>.0001 || Math.abs(pos.getX(i+3)-x-.0675)>.0001) continue;
+      const z=pos.getZ(i), end=pos.getZ(i+1), y=pos.getY(i), top=pos.getY(i+1);
+      if(end<=z || pos.getY(i+3)!==y) continue;
+      const lo=Math.max(z,min.z), hi=Math.min(end,max.z);
+      if(hi<=lo) continue;
+      span+=hi-lo;
+      peak=Math.max(peak,y,top);
+      const cuts=[lo,...solids.flatMap(s=>[s.box.min.z,s.box.max.z]).filter(v=>lo<v && v<hi),hi].sort((a,b)=>a-b);
+      for(let k=1;k<cuts.length;k++) {
+        const a=cuts[k-1], b=cuts[k], mid=(a+b)/2;
+        if(b-a<.0001) continue; // float32 rounding at a solid edge
+        const floor=solids.find(s=>s.box.min.z<=mid && mid<s.box.max.z)?.box.max.y??max.y;
+        for(const p of [a,b]) error=Math.max(error,Math.abs(y+(top-y)*(p-z)/(end-z)-floor));
+      }
+    }
+    expect(span).toBeCloseTo(max.z-min.z,4);
+    expect(peak).toBeCloseTo(Math.max(...solids.map(s=>s.box.max.y)),5);
+    expect(error).toBeLessThanOrEqual(.15);
+  }
+},30000);
 
 it('seats every plank on its collision surface, keeps both rails continuous and lights all four corners',()=>{
   const {meshes:[wood,lamps,glow]}=firstBridge(parts)!;

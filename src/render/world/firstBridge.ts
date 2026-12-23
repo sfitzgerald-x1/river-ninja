@@ -116,12 +116,32 @@ export function firstBridge(solids:readonly Solid[]) {
     const ends=posts.filter(sameSide), line=rails.filter(sameSide);
     if(ends.length!==2 || !line.length) return;
     const start=midZ(ends[0]), end=midZ(ends[1]);
-    // Continue across the bare end boards. Match the middle and end heights
-    // of the stepped collision with a smooth, shallow arch between the posts.
+    // Keep the original arch for the posts, ropes and lower stringer.
     const low=board.box.max.y, rise=Math.max(...line.map(s=>s.box.max.y))-low;
     const rail=(t:number)=>low+rise*Math.sin(Math.PI*t);
     const zAt=(t:number)=>start+t*(end-start);
     const bays=line.length+2;
+    // Ease up from each bare board, then flatten towards the old crown.
+    // The south step is higher than 30 cm: bury the last few cm of the
+    // join inside the existing upright rather than lifting the bare rail.
+    const crown=zAt(.5);
+    for(const side of [-1,1]) {
+      const outer=side<0?start:end, piece=side<0?line[0]:line[line.length-1];
+      const edge=side<0?piece.box.min.z:piece.box.max.z;
+      const step=piece.box.max.y-low, shoulder=Math.min(.145,step/2);
+      for(const [from,to,y0,y1] of [[outer,edge,low,low+shoulder],
+        [edge,crown,low+step-shoulder,low+rise]]) {
+        const count=Math.ceil(Math.abs(to-from)*6*bays/(end-start));
+        let z=from, y=y0;
+        for(let j=1;j<=count;j++) {
+          const t=j/count, next=from+(to-from)*t;
+          const top=y0+(y1-y0)*(from===outer?t*t:t*(2-t));
+          if(side<0) timber.rail(x,z,next,y,top,.135,.123,'#995631');
+          else timber.rail(x,next,z,top,y,.135,.123,'#995631');
+          z=next; y=top;
+        }
+      }
+    }
     for(const z of [start,end]) timber.quad([x-.18,low-.82,z],[x+.18,low-.82,z],
       [x+.18,low-1.14,z],[x-.18,low-1.14,z],ink);
     for(let i=0;i<=bays;i++) {
@@ -149,7 +169,6 @@ export function firstBridge(solids:readonly Solid[]) {
         const u=(i+j/6)/bays, v=(i+(j+1)/6)/bays;
         // A continuous edge stringer seats the uprights outside the deck.
         timber.rail(x,zAt(u),zAt(v),rail(u)-.82,rail(v)-.82,.36,.32,cedar);
-        timber.rail(x,zAt(u),zAt(v),rail(u),rail(v),.135,.123,'#995631');
         const rope=(p:number)=>rail((i+p)/bays)-.485-.37*p*(1-p);
         timber.rail(x,zAt(u),zAt(v),rope(j/6),rope((j+1)/6),.061,.064,hemp);
       }
