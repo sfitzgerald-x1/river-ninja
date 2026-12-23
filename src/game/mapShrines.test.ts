@@ -29,6 +29,10 @@ describe('the journey’s resume points across its updates', () => {
     expect(bossExitProblems(l)).toEqual([]);
   }, 120_000);
 
+  it('every mini-boss’s exit is sound on the other two seeds as well', () => {
+    for (const seed of [2, 3]) expect(bossExitProblems(buildJourney(seed)), `seed ${seed}`).toEqual([]);
+  }, 300_000);
+
   it('finds a missing entry, one across an arena or a gate, one that leads ahead or to the start; allows an earlier one where none is left', () => {
     const p = (id: number, z: number): Checkpoint => ({ id, pos: { x: 0, y: 0, z }, shrine: true });
     const was: FormerPoint[] = [{ id: 9, pos: { x: 0, y: 0, z: 60 } }];

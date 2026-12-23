@@ -253,6 +253,10 @@
       "a run of edition 1 continues in the palace > last shrine 21: he stands at it, no gate is open, the garrison lives",
       "a run of edition 2, some of the palace behind it, continues with the autumn woods > a dead palace guard stays dead, an open gate stays open; every ninja of the autumn woods stands"
     ],
+    "src/game/mapShrines.test.ts": [
+      "the journey’s resume points across its updates > each one it ever had is still there, or has an entry that keeps him in his compartment; every exit is sound",
+      "the journey’s resume points across its updates > finds a missing entry, one across an arena or a gate, one that leads ahead or to the start; allows an earlier one where none is left"
+    ],
     "src/game/resume.test.ts": [
       "resume pose > a plain spot on flat ground validates; a spot in / beside a hazard, inside a solid or off the level does not",
       "resume pose > a stored pose that fails falls back to the shrine position; a bad shrine is searched around; else as authored",
@@ -376,6 +380,11 @@
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Empress: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Shogun: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]"
+    ],
+    "src/mechanics/player/vineMap.test.ts": [
+      "every vine takes hold of a runner > seed 1",
+      "every vine takes hold of a runner > seed 2",
+      "every vine takes hold of a runner > seed 3"
     ],
     "src/mechanics/sorcerer/schedule.test.ts": [
       "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
@@ -587,6 +596,7 @@
       "what his highest jump opens in the palace > with each gate opened in turn he reaches what the design lets him, and no further"
     ],
     "src/world/journey/palace/twoGates.test.ts": [
+      "two gates of one court (palace, seed 1) > which gates share a court",
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 1",
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 11",
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 12",
@@ -596,6 +606,7 @@
       "two gates of one court (palace, seed 1) > court of gates 4+14, its last member behind gate 14",
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 6",
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 15",
+      "a red of the garden who has lost his way (the lead’s bench: 19 of 60 runs) > alive at the west end of the Arrow Walk, behind the garden’s wall, with the way back open: he holds the gate until he is dead, and is marked, also once the player has left the garden",
       "the ways on foot between the palace’s courts, searched once at the load > with every bar down no court is open to another; with all lifted each is joined to the next; and how long the search takes"
     ],
     "src/poc/vfx/courts.test.ts": [
