@@ -1,5 +1,15 @@
 {
   "required": {
+    "src/mechanics/sorcerer/cage.test.ts": [
+      "1. both runners, answering nothing, are hit in 15 of 20 fights of 30 s; before, and now",
+      "2. who rolls back 0.3 s after the circle has stopped is outside as it rises, 9 of 10; who runs on is inside, 10 of 10",
+      "3a. from 8 places of 10 inside there is a roll that dodges the fan and does not end in the fire",
+      "3b. who answers both fans is not hit, 9 of 10; who stands is; who only runs round inside is, in half",
+      "4a. a roll from 0.5 to 2 m before the fire passes, 9 of 10, inwards and outwards; Phase always",
+      "5. not one step of harm before it rises; none inside, 20 places; none outside; in its fire always",
+      "6b. a runner toward an edge: the circle never goes over it",
+      "8b. set back, broken, killed, retired, called off, the player fallen, put back by a hazard: every tell is settled once, and nothing of his is left"
+    ],
     "src/world/journey/palace/fullWalk.test.ts": [
       "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
       "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 48 enemies, and every gate is still shut 2 s after the start",
