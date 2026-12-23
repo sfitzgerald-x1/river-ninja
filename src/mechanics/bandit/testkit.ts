@@ -16,7 +16,7 @@ import type { PlayerActor } from '../shared/player';
 import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
 import { isBandit, type BanditActor } from './bandit';
 import { hazardFor } from './common';
-import { createBandit } from './index';
+import { createBandit, createLieutenant } from './index';
 import { GateController } from '../../core/gates';
 
 export interface Logged {
@@ -69,7 +69,7 @@ function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player
   const enemies: Actor[] = [];
   const gates = new GateController(sim);
   // archers too (the real fort's post archers: fight(..., { camp: 'fort' }))
-  spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit, archer: createArcher }), ...(opts.shogun ? { shogun: opts.shogun } : {}) }, { shuriken }, (a) => {
+  spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit, archer: createArcher, lieutenant: createLieutenant }), ...(opts.shogun ? { shogun: opts.shogun } : {}) }, { shuriken }, (a) => {
     enemies.push(a);
     sim.add(a);
   });

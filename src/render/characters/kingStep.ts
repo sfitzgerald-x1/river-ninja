@@ -71,7 +71,7 @@ export class KingStep {
     );
   }
 
-  update(v: CharacterView, r: Rig, contacts: Contacts, dt: number) {
+  update(v: CharacterView, r: Rig, contacts: Contacts, dt: number, tall = 0) {
     const { anim: a, animProgress: p, pos } = v;
     this.clock += dt;
     const charge = a === 'rush' ? 1 : v.telegraph === 'rush' ? smoothstep(0, 0.86, p) : 0;
@@ -153,7 +153,7 @@ export class KingStep {
       const bounce =
         this.drive * (0.087 * Math.sin(wave - 0.63) ** 2 - 0.025) +
         (1 - this.weight) * 0.014 * Math.sin(this.clock * 2.73);
-      r.scene.position.y += (this.light ? 0.845 : 0.839) + bounce - 0.072 * charge - 0.078 * load - 0.048 * Math.abs(hack) - hips[13];
+      r.scene.position.y += (this.light ? 0.845 + 0.09 * tall : 0.839) + bounce - 0.072 * charge - 0.078 * load - 0.048 * Math.abs(hack) - hips[13];
     } else r.scene.position.y += 0.873 - hips[13];
     r.scene.updateMatrixWorld(true);
     if (!v.grounded) {
@@ -181,9 +181,9 @@ export class KingStep {
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         s = i ? -1 : 1;
-      const width = this.light ? 0.391 - 0.161 * charge : 0.68 - 0.373 * charge - 0.17 * Math.abs(this.pivot);
+      const width = this.light ? 0.391 - 0.161 * charge - 0.18 * tall : 0.68 - 0.373 * charge - 0.17 * Math.abs(this.pivot);
       b.goal
-        .set(s * width, 0, 0.125 - (this.light ? 0.226 : 0.078) * s + 0.35 * charge * (i ? -1 : 1))
+        .set(s * width, 0, 0.125 - (this.light ? 0.226 - 0.11 * tall : 0.078) * s + 0.35 * charge * (i ? -1 : 1))
         .applyAxisAngle(up, yaw)
         .add(pos);
       if (reset) {
@@ -223,7 +223,7 @@ export class KingStep {
       if (stride) {
         const phase = (this.beat + i) % 2;
         const span = stepLength * stance;
-        const width = (this.light ? 0.232 : 0.34) - 0.075 * run - 0.095 * cross;
+        const width = (this.light ? 0.232 - 0.036 * tall : 0.34) - 0.075 * run - 0.095 * cross;
         if (phase < stance) {
           if (reset || (!starting && b.swinging)) {
             // Land at the same world point even when contact was between frames.
