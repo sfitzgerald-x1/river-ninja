@@ -36,6 +36,8 @@ export const stands = (p: Player): boolean => p.motor.grounded && !swims(p) && !
 export function put(sim: Sim, p: Player, hf: Heightfield, x: number, z: number, yaw = 0): boolean {
   const w = sim.physics.waterAt(x, z), t = hf.height(x, z), deck = sim.physics.groundHeight(x, z, t + 6), on = !!deck.solid && deck.y > t + 0.6 && sim.physics.isFree({ min: { x: x - 0.4, y: deck.y + 0.05, z: z - 0.4 }, max: { x: x + 0.4, y: deck.y + 1.75, z: z + 0.4 } }); // (a bridge's deck, when there is one over him)
   const g = on ? deck.y : sim.physics.groundHeight(x, z, t + 0.6).y, y = on ? deck.y : w && w.depth > 0.8 ? Math.max(g, w.surfaceY - 0.6) : g;
+  // no room for his body there: the cell may stand for a wall's top, and the earth under it lies inside that wall
+  if (!sim.physics.isFree({ min: { x: x - 0.3, y: y + 0.6, z: z - 0.3 }, max: { x: x + 0.3, y: y + 1.6, z: z + 0.3 } })) return false;
   p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT)); (p.body as unknown as { yaw: number }).yaw = yaw; const i = inp({ yaw });
   if (Math.abs(i.cameraYaw - yaw) > 1e-9) throw new Error('the camera does not head where asked');
   for (let k = 0; k < 4; k++) sim.step(i, FIXED_DT);
