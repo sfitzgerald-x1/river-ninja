@@ -73,7 +73,7 @@ export const POST_M = 5;
 const HOVER_M = 1;
 export const STRANDED_S = 90;
 /** A lost keeper is put back on his post this often running; still lost within SETTLED_S of coming back, or no room there,
- *  is a failed try. */
+ *  is a failed try. One without room has moved nobody, so it counts until he is home, or can walk there. */
 export const PUT_BACK_TRIES = 2;
 export const SETTLED_S = 10;
 /** Default `BarredGate.liftTime`. */
@@ -138,11 +138,13 @@ interface Gate {
   posts: Map<number, Vec3>;
   still: Map<number, { at: Vec3; fought: number; since: number; lost: boolean }>;
   /** How often running he was put back, and when last; the keepers let go after that. */
-  back: Map<number, { tries: number; at: number }>;
+  back: Map<number, { tries: number; at: number; ok: boolean }>;
   released: Set<number>;
+  /** Whom it waited for at the last `step`: nobody else holds it. Null before the first. */
+  holders: readonly Actor[] | null;
 }
-/** What the game's HUD side reads of a keepers' gate. `ids`: all its keepers, those who fell before a reload included. */
-export type KeepersGate = Readonly<Pick<Gate, 'def' | 'ids' | 'open'>> & { readonly released: ReadonlySet<number> };
+/** What the game's HUD side reads of a gate. `ids`: all its members, those who fell before a reload included. */
+export type GateFacts = Readonly<Pick<Gate, 'def' | 'ids' | 'open' | 'holders'>> & { readonly released: ReadonlySet<number> };
 
 /** The authored spawns a gate waits for: its `groups`, minus every boss, boss group and escort. */
 export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups'>): Set<number> {
@@ -185,6 +187,12 @@ export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barr
 
 /** Inside the closed box. False for a NaN position, so a broken body never holds a gate. */
 const inBox = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z;
+
+/** Is he within POST_M of his post (or has he none)? */
+function atPost(g: Pick<Gate, 'posts'>, a: Actor): boolean {
+  const post = g.posts.get(a.id);
+  return !post || (Math.hypot(a.pos.x - post.x, a.pos.z - post.z) <= POST_M && Math.abs(a.pos.y - post.y) <= POST_M);
+}
 
 function unionCentre(boxes: readonly Box3[]): Vec3 {
   const mid = (k: 'x' | 'y' | 'z') => (Math.min(...boxes.map((b) => b.min[k])) + Math.max(...boxes.map((b) => b.max[k]))) / 2;
@@ -368,6 +376,7 @@ export class BarredGates {
       still: new Map(),
       back: new Map(),
       released: new Set(),
+      holders: null,
     }));
     // until composeWith(): the bars are the whole dynamic list (a resume pose is validated against them at boot)
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
@@ -409,9 +418,9 @@ export class BarredGates {
     return this.gates.some((g) => g.def.id === gateId && g.open);
   }
 
-  /** The gates with keepers, open or shut. */
-  keeperGates(): readonly KeepersGate[] {
-    return this.gates.filter((g) => g.def.keepers);
+  /** Every gate, open or shut. */
+  facts(): readonly GateFacts[] {
+    return this.gates;
   }
 
   /** Lifted gate ids, ascending (RunSave.opened). */
@@ -439,6 +448,7 @@ export class BarredGates {
     for (const g of this.gates) {
       if (g.open) continue;
       const holders = g.def.keepers ? this.keepers(g) : this.counted(g);
+      g.holders = holders;
       const stalled = !g.def.keepers && this.stalled(g, dt, holders); // (also while nobody counts: a member hopping over the edge can't slow it)
       if (!holders.length) {
         g.clearSince ??= now;
@@ -518,16 +528,18 @@ export class BarredGates {
     const held = this.sim.actors.filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id));
     return held.filter((a) => {
       const why = this.keeperLost(g, a);
-      const b = g.back.get(a.id) ?? { tries: 0, at: -Infinity };
+      const b = g.back.get(a.id) ?? { tries: 0, at: -Infinity, ok: true };
       if (!why) {
-        if (b.tries && now - b.at >= SETTLED_S && !g.lost.has(a.id)) g.back.delete(a.id);
+        // (a try that found no room has moved nobody: it counts until he is home, or `stranded` has found him a way there)
+        if (b.tries && (b.ok ? now - b.at >= SETTLED_S && !g.lost.has(a.id) : atPost(g, a))) g.back.delete(a.id);
         return true;
       }
       if (b.tries < PUT_BACK_TRIES) {
         g.lost.delete(a.id);
         g.still.delete(a.id);
-        g.back.set(a.id, { tries: b.tries + 1, at: now });
-        const ok = this.putBack(a.id, this.struck.has(a.id) || this.attacked.has(a.id) || a.awareness() !== 'unaware');
+        const tried = { tries: b.tries + 1, at: now, ok: true };
+        g.back.set(a.id, tried);
+        const ok = (tried.ok = this.putBack(a.id, this.struck.has(a.id) || this.attacked.has(a.id) || a.awareness() !== 'unaware'));
         this.warn(`[barred gate ${g.def.id}] its keeper is lost (${why}): ${describe(a)}; ${ok ? 'put back on his post' : 'no room at his post'}`);
         if (ok || b.tries + 1 < PUT_BACK_TRIES) return true;
       }
@@ -553,14 +565,16 @@ export class BarredGates {
     const now = this.sim.time;
     const post = g.posts.get(a.id);
     const o = g.still.get(a.id);
-    const atPost = !post || (Math.hypot(a.pos.x - post.x, a.pos.z - post.z) <= POST_M && Math.abs(a.pos.y - post.y) <= POST_M);
-    if (!o || atPost || this.hovers(a) || o.fought !== fought || Math.hypot(a.pos.x - o.at.x, a.pos.y - o.at.y, a.pos.z - o.at.z) > STUCK_MOVE) {
+    if (!o || !post || atPost(g, a) || this.hovers(a) || o.fought !== fought || Math.hypot(a.pos.x - o.at.x, a.pos.y - o.at.y, a.pos.z - o.at.z) > STUCK_MOVE) {
       g.still.set(a.id, { at: { ...a.pos }, fought, since: now, lost: false });
       return false;
     }
     if (o.lost || now - o.since < STRANDED_S - EPS) return o.lost;
     o.lost = !canWalkToPost(this.sim.physics, a.pos, post);
-    if (!o.lost) o.since = now; // (he can walk home: asked again only after another STRANDED_S)
+    if (!o.lost) {
+      o.since = now; // (he can walk home: asked again only after another STRANDED_S)
+      g.back.delete(a.id);
+    }
     return o.lost;
   }
 
@@ -635,6 +649,7 @@ export class BarredGates {
 
   private lift(g: Gate): void {
     g.open = true;
+    g.holders = [];
     this.rebuild(); // the collision goes first, then the event
     this.emit(g, false);
   }

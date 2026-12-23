@@ -1,10 +1,12 @@
-// The gatekeepers of a barred gate (contract: BarredGate.keepers, HudView.keepers). Owned by the captain.
+// What opens the shut gate before him (contract: HudView.keepers). Owned by the captain.
 // The user: "There needs to be some sort of target on the keeper once you reach the gate, and some sort of indication to the
-// player on the screen that the keeper must fall." This decides WHEN the line and the marks show and whom they mark; the HUD
-// and touch only draw it. It never decides when a gate lifts (src/core/barredGates.ts does). Stepped once per fixed step,
+// player on the screen that the keeper must fall"; "when you come to a gate that is locked from an enemy, the game should either
+// tell you that there are gatekeepers (and add targets to them) or that you must clear all enemies to open the gates". Three
+// kinds: a gate with keepers, a court to clear, a mini-boss's seal. This decides WHEN the line and the marks show and whom they
+// mark; the HUD and touch only draw it. It never decides when a gate lifts (src/core/barredGates.ts does). Stepped once per fixed step,
 // after the gates.
-import type { KeepersGate } from '../core/barredGates';
-import type { Actor, CharacterView, HudView } from '../core/contract';
+import type { GateFacts } from '../core/barredGates';
+import { BOSS_NAMES, type Actor, type CharacterView, type HudView, type Level } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 
 /** m from the shut bar, with a clear line to it: he has reached the gate. Within TOUCH_M he has in any case. */
@@ -12,6 +14,10 @@ export const REACH_M = 20;
 export const TOUCH_M = 0.6;
 /** m from the bar within which he is in the gate's area, beside its court. */
 export const AREA_M = 30;
+/** m: he stands at a boss's seal (with a clear line to it, or touching it). */
+export const SEAL_M = 8;
+/** s for which a court's last one, still in hiding, is left alone before he is marked. */
+export const HIDDEN_S = 10;
 /** s for which the line says that the gate is open. */
 export const OPEN_S = 3;
 /** m over the feet: the player's eyes. */
@@ -27,7 +33,7 @@ interface Fact {
 
 const near = (p: Vec3, b: Box3): Vec3 => ({ x: Math.min(Math.max(p.x, b.min.x), b.max.x), y: Math.min(Math.max(p.y, b.min.y), b.max.y), z: Math.min(Math.max(p.z, b.min.z), b.max.z) });
 const dist = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-const toBar = (p: Vec3, g: KeepersGate): number => Math.min(...g.def.bar.map((b) => dist(p, near(p, b))));
+const toBar = (p: Vec3, bar: readonly Box3[]): number => Math.min(...bar.map((b) => dist(p, near(p, b))));
 
 /** Does he see any of the bar: a free line from his eyes to just before its nearest point, its middle, or near either end? */
 function sees(sight: Sight, pos: Vec3, bar: readonly Box3[]): boolean {
@@ -49,24 +55,48 @@ function sees(sight: Sight, pos: Vec3, bar: readonly Box3[]): boolean {
   });
 }
 
+/** A mini-boss's way onward, shut until he falls (Fort.seal). */
+export interface Seal {
+  fortId: number;
+  boxes: readonly Box3[];
+  /** As it reads after "Defeat". */
+  name: string;
+}
+/** The seals of the level's bosses who can be beaten (a closed arena's placeholder has none). */
+export const sealsOf = (level: Pick<Level, 'forts' | 'spawns'>): Seal[] =>
+  level.forts.flatMap((f) => {
+    const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+    return boss && f.seal?.length ? [{ fortId: f.id, boxes: f.seal, name: BOSS_NAMES[boss.boss ?? 'shogun'].replace(/^The /, 'the ') }] : [];
+  });
+
+/** Has he a body to mark? (A white assassin between two places has none.) */
+const bodily = (a: Actor): boolean => a.alive() && !(a as Actor & { withdrawn?(): boolean }).withdrawn?.() && (a.view().presence ?? 1) > 0;
+/** Lying in wait: a mark would give him away. */
+const hiding = (a: Actor): boolean => !!(a as Actor & { inAmbush?(): boolean }).inAmbush?.();
+
 export class GateKeepers {
   private readonly reached: Set<number>;
-  private shown: KeepersGate | null = null;
-  private opened: { gate: KeepersGate; left: number } | null = null;
+  private shown: GateFacts | Seal | null = null;
+  private opened: { gate: GateFacts; left: number } | null = null;
+  /** Per court (gate id): the only one it still waits for, and for how many seconds he has been that. */
+  private readonly alone = new Map<number, { id: number; for: number }>();
 
-  /** `reached`: the saved gate ids (RunSave.reached); ids this map has no gate for stay in the save. */
+  /** `reached`: the saved gate ids (RunSave.reached); ids this map has no gate for stay in the save. `seals`: with `shut`, whether
+   *  one still bars the way and no boss is in his fight. */
   constructor(
-    private readonly gates: readonly KeepersGate[],
+    private readonly gates: readonly GateFacts[],
     private readonly actors: () => readonly Actor[],
     private readonly sight: Sight,
     reached: readonly number[] = [],
+    private readonly seals: readonly Seal[] = [],
+    private readonly shut: (fortId: number) => boolean = () => true,
   ) {
     this.reached = new Set(reached);
   }
 
-  /** Has this level any gate with keepers? Without one nothing here need be asked. */
+  /** Has this level any gate that enemies keep shut? Without one nothing here need be asked. */
   get any(): boolean {
-    return this.gates.length > 0;
+    return this.gates.length > 0 || this.seals.length > 0;
   }
 
   /** Ids of the gates he has reached, ascending (RunSave.reached). */
@@ -74,14 +104,25 @@ export class GateKeepers {
     return [...this.reached].sort((a, b) => a - b);
   }
 
-  private living(g: KeepersGate): Actor[] {
-    return g.open ? [] : this.actors().filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id)).sort((a, b) => a.id - b.id);
+  /** The world went back to its last save point (`worldReset`): what the line knew of the enemies of before is gone, as after a
+   *  load. The gates he has reached stay reached. */
+  forget(): void {
+    this.alone.clear();
+    this.shown = null;
+    this.opened = null;
+  }
+
+  /** Whom the gate still waits for: every keeper with HP left; in a court exactly those the controller counted. */
+  private living(g: GateFacts): Actor[] {
+    if (g.open) return [];
+    const held = g.def.keepers ? this.actors().filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id)) : (g.holders ?? []).filter((a) => a.hp() > 0);
+    return [...held].sort((a, b) => a.id - b.id);
   }
 
   /** Every keeper who has fallen, however he died; at an open gate all of them. They are saved as dead (RunSave.killed), so a
-   *  load finds the gate as he left it. */
+   *  load finds the gate as he left it. (Keepers only: a court's dead are saved as any other's.) */
   fallenIds(): number[] {
-    return this.gates.flatMap((g) => {
+    return this.gates.filter((g) => g.def.keepers).flatMap((g) => {
       const alive = new Set(this.living(g).map((a) => a.id));
       return [...g.ids].filter((id) => !alive.has(id));
     });
@@ -91,22 +132,36 @@ export class GateKeepers {
   step(p: Fact, dt: number): boolean {
     let news = false;
     if (this.opened && (this.opened.left -= dt) <= 0) this.opened = null;
-    if (this.shown?.open && p.alive) this.opened = { gate: this.shown, left: OPEN_S };
+    if (this.shown && 'def' in this.shown && this.shown.open && p.alive) this.opened = { gate: this.shown, left: OPEN_S };
     this.shown = null;
+    for (const g of this.gates) {
+      const last = !g.def.keepers && !g.open && g.holders?.length === 1 ? g.holders[0].id : null;
+      const was = this.alone.get(g.def.id);
+      if (last === null) this.alone.delete(g.def.id);
+      else this.alone.set(g.def.id, { id: last, for: was?.id === last ? was.for + dt : 0 });
+    }
     let best = Infinity;
     for (const g of p.alive ? this.gates : []) {
       if (g.open) continue;
-      const d = toBar(p.pos, g);
+      const d = toBar(p.pos, g.def.bar);
       if (!this.reached.has(g.def.id) && (d <= TOUCH_M || (d <= REACH_M && sees(this.sight, p.pos, g.def.bar)))) {
         this.reached.add(g.def.id);
         news = true;
       }
       const c = g.def.court;
       const over = p.pos.x >= c.min.x && p.pos.x <= c.max.x && p.pos.z >= c.min.z && p.pos.z <= c.max.z;
-      if (this.reached.has(g.def.id) && (over || d <= AREA_M) && d < best) {
+      // (outside a court without keepers he must see its bar, or touch it, at this moment: not through the wall beside it)
+      const here = over || d <= TOUCH_M || (d <= AREA_M && (!!g.def.keepers || sees(this.sight, p.pos, g.def.bar)));
+      if (this.reached.has(g.def.id) && d < best && (g.def.keepers || g.holders) && here) {
         best = d;
         this.shown = g;
       }
+    }
+    for (const s of p.alive ? this.seals : []) {
+      const d = toBar(p.pos, s.boxes);
+      if (d > SEAL_M || d >= best || !this.shut(s.fortId) || !(d <= TOUCH_M || sees(this.sight, p.pos, s.boxes))) continue;
+      best = d;
+      this.shown = s;
     }
     if (!p.alive) this.opened = null;
     return news;
@@ -116,11 +171,18 @@ export class GateKeepers {
   view(views: readonly CharacterView[]): NonNullable<HudView['keepers']> | null {
     const g = this.shown ?? this.opened?.gate;
     if (!g) return null;
-    const living = this.living(g).map((a) => {
+    if (!('def' in g)) return { gateId: -g.fortId, says: { kind: 'boss', name: g.name }, total: 1, fallen: 0, living: [], open: false };
+    const held = this.living(g);
+    if (!g.def.keepers && !g.open && !held.length) return null; // (the moment before it lifts, or before it has counted)
+    // THE NUMBER IS THE GATE'S OWN, those still in hiding included ("2 left" with one in sight): the user wants to be told that all of
+    // them must fall, and it says that somebody is left, not where. Only the mark gives a place away, so only the mark waits.
+    const patient = (this.alone.get(g.def.id)?.for ?? 0) >= HIDDEN_S - 1e-6;
+    const marked = g.def.keepers ? held : held.length === 1 ? held.filter((a) => bodily(a) && (patient || !hiding(a))) : [];
+    const living = marked.map((a) => {
       const v = views.find((q) => q.id === a.id);
       const at = v?.pos ?? a.pos;
       return { id: a.id, pos: { x: at.x, y: at.y + (v?.height ?? a.bounds().max.y - a.bounds().min.y), z: at.z } };
     });
-    return { gateId: g.def.id, total: g.ids.size, fallen: g.ids.size - living.length, living, open: g.open };
+    return { gateId: g.def.id, ...(g.def.keepers ? {} : { says: { kind: 'all' as const, left: held.length } }), total: g.ids.size, fallen: g.ids.size - held.length, living, open: g.open };
   }
 }
