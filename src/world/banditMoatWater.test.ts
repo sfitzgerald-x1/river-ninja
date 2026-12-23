@@ -15,15 +15,18 @@ import { validateWater } from './water';
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const TIMEOUT = 600_000;
 const W = BANDIT_MOAT.water;
-/** the river's four points at the southern mouth, written down here and not read from the build: [x, z, height without the moat, height with it] */
-const RIVER_THERE: readonly (readonly [number, number, number, number])[] = [[20, -158, 3.39, 3.4], [22.6, -160.3, 3.39, 3.4], [26.4, -163.7, 3.35, 3.4], [29, -166, 3.35, 3.38]];
+/** the river's seven points at the southern mouth, written down here and not read from the build: [x, z, height without the moat, height with it, width
+ *  with it]; every one is 5 m wide without it */
+const RIVER_THERE: readonly (readonly [number, number, number, number, number])[] = [
+  [20, -158, 3.39, 3.4, 6.2], [22.6, -160.3, 3.39, 3.4, 7.3], [26.4, -163.7, 3.35, 3.4, 8.2], [29, -166, 3.35, 3.4, 9], [29.6, -169.4, 3.35, 3.395, 9.3], [30.9, -176.6, 3.3, 3.385, 7.4],
+  [31.5, -180, 3.3, 3.33, 5],
+];
 /** the pool under the river's small fall: 1 m deep and more before the moat, accepted */
 const POOL = { x0: 9, x1: 20, z0: -112, z1: -104 };
 /** and the slope from the moat's last dug points (x 16, bed 2.7) down into the river's own bed (x 18), as deep as the river is there */
 const INTO_RIVER = { x0: 16, x1: 20, z0: -116, z1: -112 };
-/** BESIDE THE MOVING RIVER (within `reach` of its water) our edge meets the river's own, and right after the southern mouth that one hangs over its bed
- *  as it is: its water is narrower than the bed, before the moat and after it. There, and only there, the ground may lie as low as `low` */
-const CORNER = { reach: 0.5, low: 3.25 };
+/** BESIDE THE MOVING RIVER (within `reach` of its water) our edge meets the river's own: there the ground may lie as low as `low` */
+const CORNER = { reach: 0.5, low: 3.42 };
 /** the fort's inside: no moat */
 const FORT = { x0: -24, x1: 17.5, z0: -162, z1: -118 };
 type Rect = { x0: number; x1: number; z0: number; z1: number };
@@ -120,12 +123,14 @@ for (const seed of SEEDS)
       expect(oursOf(off.level)).toEqual([]);
     });
 
-    rule('2. on: two waters more, four river heights, nothing else', ({ off, dry, on, dug }) => {
+    rule('2. on: two waters more, the river level and wider at the southern mouth, nothing else', ({ off, dry, on, dug }) => {
       const ours = oursOf(on.level), others = on.level.rivers.filter((r) => !ours.includes(r));
-      // (what the river must look like: the level's own with the switch off, its four points raised)
+      // (what the river must look like: the level's own with the switch off, its points at the mouth raised and widened)
+      const there = (r: River, i: number) => (r.flow > 0 ? RIVER_THERE.find(([x, z]) => Math.hypot(r.points[i].x - x, r.points[i].y - z) <= 0.5) : undefined);
       const want = off.level.rivers.map((r) => ({
         ...r,
-        surfaceY: r.surfaceY.map((y, i) => (r.flow > 0 ? (RIVER_THERE.find(([x, z]) => Math.hypot(r.points[i].x - x, r.points[i].y - z) <= 0.5)?.[3] ?? y) : y)),
+        surfaceY: r.surfaceY.map((y, i) => there(r, i)?.[3] ?? y),
+        widths: r.widths.map((w, i) => there(r, i)?.[4] ?? w),
       }));
       // SOLIDS, ZONES AND FALLS against DRY, the same build with only the water step skipped (`BANDIT_MOAT_WATER_STEP`), record by record: solids
       // and zones by id, falls by their place in the list. A rock listed here as gone stood within 1 m of the new water: the assembly takes
@@ -146,8 +151,8 @@ for (const seed of SEEDS)
     rule('3. no dry bed', ({ off, on }) => {
       const bad: string[] = [];
       let lowest = { y: Infinity, where: 'nowhere' };
-      for (let x = -36; x <= 26; x += 0.25)
-        for (let z = -170; z <= -104; z += 0.25) {
+      for (let x = -36; x <= 28; x += 0.25)
+        for (let z = -177; z <= -104; z += 0.25) {
           if (inside(FORT, x, z)) continue;
           const y = on.hf.height(x, z);
           if (y >= 3.38 || on.phys.waterAt(x, z)) continue;
@@ -189,8 +194,8 @@ for (const seed of SEEDS)
       const bad: string[] = [];
       let deepest = { d: 0, where: 'nowhere' };
       let pool = { d: 0, where: 'nowhere' };
-      for (let x = -36; x <= 26; x += 0.25)
-        for (let z = -170; z <= -104; z += 0.25) {
+      for (let x = -36; x <= 28; x += 0.25)
+        for (let z = -177; z <= -104; z += 0.25) {
           const w = on.phys.waterAt(x, z);
           if (!w) continue;
           if (inside(POOL, x, z) || inside(INTO_RIVER, x, z)) {

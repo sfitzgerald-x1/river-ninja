@@ -244,6 +244,8 @@ const PLACES = [
   { name: 'south rest', dry: true, at: [-10, -171.5], from: 'west', king: [...TO_WEST, ...TO_SOUTH, [-12, -166], [-10, -168]], bandit: [...TO_SOUTH, [-12, -166], [-10, -168]], outs: [['west end', [[-10, -168], [-14, -166], [-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]]]] },
   // the dry, sloping strip about 1.1 m wide west of it, rock behind: is the player safe there? (World Terrain) Enough if WHO reaches him from the water
   { name: 'south strip', dry: true, at: [-20, -169.7], from: 'west', king: [...TO_WEST, ...TO_SOUTH, [-20, -166.5]], bandit: [...TO_SOUTH, [-20, -166.5]], outs: [['west end', [[-20, -166.5], [-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]]]] },
+  // the mouth in the south-east, over the shallow gravel (World Terrain, b159ae48): in the water, the bank swings back in a curve behind it
+  { name: 'mouth gravel', at: [20, -167], from: 'west', king: [...TO_WEST, ...TO_SOUTH, [0, -165], [10, -166]], bandit: [...TO_SOUTH, [0, -165], [10, -166]], outs: [['east end', 'east']] },
 ];
 const WEST_END = [[-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]];
 /** the way out of the south trench by an end */
