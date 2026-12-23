@@ -136,15 +136,22 @@ for (const seed of SEEDS)
         widths: r.widths.map((w, i) => there(r, i)?.[4] ?? w),
       }));
       // SOLIDS, ZONES AND FALLS against DRY, the same build with only the water step skipped (`BANDIT_MOAT_WATER_STEP`), record by record: solids
-      // and zones by id, falls by their place in the list. A rock listed here as gone stood within 1 m of the new water: the assembly takes
-      // loose rocks out of every water (`dropWetRocks`, ascent/build.ts), and it runs after the late jobs
+      // and zones by id, falls by their place in the list. ONE THING MAY GO: a loose rock on ground we dug, in our water or within 1 m of it. The
+      // assembly takes loose rocks out of every water (`dropWetRocks`, ascent/build.ts), and it runs after the late jobs (seed 9: two at (12, -116))
+      const still = new Set(on.level.solids.map((so) => so.id));
+      const swept = new Set(dry.level.solids.filter((so) => {
+        if (so.material !== 'rock' || still.has(so.id)) return false;
+        const x = (so.box.min.x + so.box.max.x) / 2, z = (so.box.min.z + so.box.max.z) / 2, reach = 1 + (so.box.max.x - so.box.min.x) / 2;
+        if (off.hf.height(x, z) - on.hf.height(x, z) < 0.5) return false;
+        return ours.some((r) => { const q = riverSample(r, x, z); return !!q && q.dist - q.halfWidth <= reach; });
+      }));
       const bad = [
         ...differences('river', want, others, (_, i) => `${i}`),
-        ...differences('solid', dry.level.solids, on.level.solids, (s) => `${s.id}`),
+        ...differences('solid', dry.level.solids.filter((so) => !swept.has(so)), on.level.solids, (s) => `${s.id}`),
         ...differences('zone', dry.level.zones, on.level.zones, (z) => `${z.id}`),
         ...differences('fall', dry.level.falls ?? [], on.level.falls ?? [], (_, i) => `${i}`),
       ];
-      note(2, `${on.level.rivers.length - off.level.rivers.length} waters more, ${bad.length} other differences, ${dug} vertices dug`);
+      note(2, `${on.level.rivers.length - off.level.rivers.length} waters more, ${bad.length} other differences, ${swept.size} loose rocks taken out of the water, ${dug} vertices dug`);
       expect(dug, 'the ground step dug nothing').toBeGreaterThan(0);
       expect(few(bad)).toEqual([]);
       expect(ours.length).toBe(2);
