@@ -36,7 +36,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH } from '../shared/tuning';
-import { APPEAR, nearShrine, arrivalRank, arrivalStays, groundTier, NOTICED_WITHIN, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bestFirst, nearShrine, arrivalRank, arrivalStays, groundTier, NOTICED_WITHIN, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 import { HUNT, HUNT_AIM, huntOfSpawn, isHuntMember } from './hunt';
@@ -2758,16 +2758,10 @@ export class PhantomActor implements EnemyActor, Hunter {
 
   private pickTakeoff(ctx: SimContext, target: Vec3): Vec3 | null {
     const base = Math.atan2(this.pos.x - target.x, this.pos.z - target.z);
-    let best: Vec3 | null = null;
-    let bestD = Infinity;
+    const spots: Vec3[] = [];
     const consider = (x: number, z: number) => {
       const g = groundAtLanding(ctx, x, z, target.y + 1.5);
-      if (!g || !this.takeoffOk(ctx, g, target)) return;
-      const d = distXZ(this.pos, g);
-      if (d < bestD) {
-        bestD = d;
-        best = g;
-      }
+      if (g) spots.push(g);
     };
     for (const r of [PHANTOM_AI.groundLeapMin + 0.2, PHANTOM_AI.groundLeapMin + 0.8, PHANTOM_AI.groundLeapMin + 1.5]) {
       // 16 bearings around its own, plus the four fixed world diagonals (the corners of a small room)
@@ -2783,7 +2777,9 @@ export class PhantomActor implements EnemyActor, Hunter {
       ])
         consider(target.x + (sx * r) / Math.SQRT2, target.z + (sz * r) / Math.SQRT2);
     }
-    return best;
+    // (the dear part is takeoffOk: so the nearest is asked first, and the first good one is it. Of two equally near the earlier)
+    for (const i of bestFirst(spots.map((g) => distXZ(this.pos, g)))) if (this.takeoffOk(ctx, spots[i], target)) return spots[i];
+    return null;
   }
 
   /** The squad's phantom lock is free for this phantom (nobody else is sequencing). */
@@ -3632,6 +3628,12 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  hazards, landing standable / safe / in bounds); else shortened along the line, sampling the ground under each
    *  shortened point; else where it stands. */
   private finalLanding(ctx: SimContext, from: Vec3, target: Vec3, exclude: readonly Actor[], filterFrom: Vec3 = from): Vec3 {
+    const filter = this.appearFilter(filterFrom);
+    for (const to of this.landings(ctx, from, target)) if (leapClear(ctx, from, to, exclude) && filter(to)) return to;
+    return { ...from };
+  }
+  /** The landings it tries, in their order: the leap's own, then up to ten, each a fifth shorter. */
+  private *landings(ctx: SimContext, from: Vec3, target: Vec3): Generator<Vec3, void> {
     let to = landingFor(ctx, from, target);
     const max = PHANTOM.leapSpeedMax * PHANTOM.leapTime;
     const d = dist3(from, to);
@@ -3639,21 +3641,25 @@ export class PhantomActor implements EnemyActor, Hunter {
       const g = groundAtLanding(ctx, from.x + ((to.x - from.x) * max) / d, from.z + ((to.z - from.z) * max) / d, Math.max(from.y, to.y) + 0.5);
       to = g ?? { ...from };
     }
-    const filter = this.appearFilter(filterFrom);
-    let ok = leapClear(ctx, from, to, exclude) && filter(to);
-    for (let k = 0; k < 10 && !ok; k++) {
+    yield to;
+    for (let k = 0; k < 10; k++) {
       const g = groundAtLanding(ctx, from.x + (to.x - from.x) * 0.8, from.z + (to.z - from.z) * 0.8, Math.max(from.y, to.y) + 0.5);
-      if (!g) break;
-      to = g;
-      ok = leapClear(ctx, from, to, exclude) && filter(to);
+      if (!g) return;
+      yield (to = g);
     }
-    return ok ? to : { ...from };
   }
   /** Would a ground leap from `from` at `target` land a cut that LANDS — judged at the leap's own final landing? */
   private leapLands(ctx: SimContext, from: Vec3, target: Vec3, filterFrom: Vec3 = from): boolean {
     const p = ctx.player;
-    const to = this.finalLanding(ctx, from, target, p ? [this, p] : [this], filterFrom);
-    return strikeReaches(ctx, to, target, from);
+    const exclude = p ? [this, p] : [this], tries = [...this.landings(ctx, from, target)];
+    // (the answer is strikeReaches at finalLanding, the first try whose way is free, else where it stands. The way is the dear part, and
+    //  from most of them no cut reaches him: those tries are only asked about while a later answer could still be yes)
+    const reaches = tries.map((to) => strikeReaches(ctx, to, target, from)), stays = strikeReaches(ctx, { ...from }, target, from);
+    const last = stays ? tries.length - 1 : reaches.lastIndexOf(true);
+    if (last < 0) return stays;
+    const filter = this.appearFilter(filterFrom);
+    for (let i = 0; i <= last; i++) if (leapClear(ctx, from, tries[i], exclude) && filter(tries[i])) return reaches[i];
+    return stays;
   }
   /** THE TELL GATE (the Mechanics Lead's rule): from the leap's own final landing at `target`, the strike's LINE and
    *  HEIGHT exist (strikeLineAndHeight) — its reach is not asked: range lost by his own movement is a dodge (main's
