@@ -42,9 +42,9 @@ describe('no power before a gate that was only measured without it', () => {
   it('no find along the way gives a power', () => {
     // (what a find is known to be. A new kind is red until somebody has said here that it lengthens no flight; the only call in the game that grants a power is
     //  `BossPowers`)
-    const HARMLESS = ['shuriken'], kinds = [...new Set((l.finds ?? []).map((f) => f.kind as string))];
-    expect(kinds.length).toBeGreaterThan(0);
-    expect(kinds.filter((k) => !HARMLESS.includes(k)), 'a find of a new kind: does it give a power?').toEqual([]);
+    const HARMLESS = ['shuriken'], strange = (finds: readonly { kind: string }[]) => [...new Set(finds.map((f) => f.kind))].filter((k) => !HARMLESS.includes(k));
+    expect(strange(l.finds ?? []), 'a find of a new kind: does it give a power?').toEqual([]); // (2026-12-23: the level hides none yet)
+    expect(strange([{ kind: 'shuriken' }, { kind: 'scroll' }])).toEqual(['scroll']);
   });
   it('THE CONTROL: Phase before a seal is named with every seal that has to be flown again', () => {
     const now = bosses(l, BOSS_ABILITY);
