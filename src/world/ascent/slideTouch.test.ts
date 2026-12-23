@@ -1,12 +1,13 @@
 // A TOP THAT SHEDS HIM IS TOUCHED, NOT STOOD ON (`CLOSURE_OPTS.slideTops` 'touch' in closure.ts): from the ground he takes off from to the next ground he has
 // ONE flight, in length and in height, however many caps he touches on the way. Pads 3 × 3 m over a pit nobody lives in, at one height where a row
 // says nothing else. No distance is written down here: `F` is the widest gap in whole metres the search itself crosses in one flight, and the gaps
-// are parts of it, or come from the exported tables. (A gap of g m counts g + 0.5 m: he takes off from a place up to 1 m inside the edge, less half a cell.)
+// are parts of it, or come from the exported tables; only the small ones beside a wall are chosen, and each row checks that they fit. (A gap of g m counts g + 0.5 m: he takes off from a place up to 1 m inside the edge, less half a cell.)
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
+import { WALL_RUN_MEASURED as WR } from '../wallReach';
 import { airAcross, CLOSURE_OPTS, REACH, reachClosure, type Closure } from './closure';
 
 type Mode = typeof CLOSURE_OPTS.slideTops;
@@ -25,7 +26,7 @@ const search = (pads: Pad[], slideTops: Mode, from = pads[0].tag): Closure => {
     ...makeTestLevel(), terrain: terrainFromFn(-80, -80, 4, 61, 121, () => -40), rivers: [], zones: [{ id: 1, kind: 'killVolume', box: box3(-80, -60, -80, 160, -30, 400) }], checkpoints: [], forts: [], decor: [],
     solids: pads.map((p, i) => ({ id: i + 1, box: box3(p.x, 10 + Math.min(0, p.up ?? 0), p.z, p.x + (p.wide ?? W), 20 + (p.up ?? 0), p.z + (p.deep ?? W)), material: 'stone' as const, tag: p.tag, ...(p.cap ? { slideTop: true } : {}) })),
   };
-  const dom = { x0: -4, z0: -4, x1: Math.ceil(Math.max(...pads.map((p) => p.x + (p.wide ?? W))) + 2), z1: Math.ceil(Math.max(...pads.map((p) => p.z)) + W + 2) };
+  const dom = { x0: -4, z0: -4, x1: Math.ceil(Math.max(...pads.map((p) => p.x + (p.wide ?? W))) + 2), z1: Math.ceil(Math.max(...pads.map((p) => p.z + Math.max(W, p.deep ?? W))) + 2) };
   const s = pads.find((p) => p.tag === from)!;
   const was = CLOSURE_OPTS.slideTops;
   CLOSURE_OPTS.slideTops = slideTops;
@@ -208,5 +209,104 @@ describe('a slide-off top in the reach search', () => {
       expect(Array.from(touch.reached)).toEqual(Array.from(stand.reached));
       expect(touch.touched.some((q) => q === 1)).toBe(false);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- a wall run brings him to the cap
+// The wall stands beside the take-off and ends `RUN` m past it, so that every run along it ends at its end (`END`), over the pit. From there his flight counts, with his feet
+// as high as the label keeps them (`FEET`: half a metre's steps, rounded up). `rest` is what the hop from the cap's last place to `far` counts.
+const FEET = Math.ceil((20 + WR.run.jump.endFeet) * 2) / 2, DOWN = FEET - 20;
+const { jumpOff: { full: JO }, kickAway: { full: KA } } = WR;
+/** the longest flight to a pad off the run's end, and by a kick (both tables' stretch from level to 2 m down) */
+const OFF_END = (JO.same.max + ((JO.down2.max - JO.same.max) / 2) * DOWN) * REACH.slack;
+const KICK = (KA.same.max + ((KA.down2.max - KA.same.max) / 2) * DOWN) * REACH.slack;
+/** one flight from pad to pad with a run-up and from standing, and the same from as high as the wall leaves him */
+const LEVEL = airAcross(REACH.runMin, 0, 'solid'), STANDING = airAcross(0, 0, 'solid');
+const LEVEL_HIGH = airAcross(REACH.runMin, -DOWN, 'solid'), STANDING_HIGH = airAcross(0, -DOWN, 'solid');
+const RUN = Math.floor(WR.run.sprint.length.max) - W, END = W - 0.5 + RUN;
+const PAD: Pad = { tag: 'near', x: -1.5, z: -0.5, cap: false };
+/** … and a post too narrow for a run-up: by air he comes only as far from it as from standing */
+const POST: Pad = { tag: 'near', x: 0.2, z: 0.2, cap: false, wide: 0.6, deep: 0.6 };
+/** (1 m thick: its end is too narrow to run along; its top is far over every flight) */
+const WALL: Pad = { tag: 'wall', x: 1.5, z: -0.5, cap: false, wide: 1, deep: W + RUN, up: 70 };
+/** the gap from the wall's end to the cap (over 2 m from the end no run starts from the cap itself) */
+const TO_CAP = 3;
+const offEnd = (near: Pad, rest: number): Pad[] => [near, WALL, { tag: 'c1', x: -1.5, z: END + TO_CAP, cap: true }, { tag: 'far', x: -1.5, z: END + TO_CAP + W - 1 + 0.5 + rest, cap: false }];
+/** the same with a cap too narrow for a run-up of its own, its one place just over 2 m from the wall's end; `flown`: what the label keeps of the way to it */
+const NEXT = 1.8;
+const NARROW_CAP: Pad = { tag: 'c1', x: 0.2, z: END + NEXT, cap: true, wide: 0.6, deep: 0.6 };
+const flown = Math.floor(NEXT * 2) / 2;
+/** all he flies from the wall's end to `far`: more than from standing on ground as high, less than off the wall */
+const TOGETHER = (OFF_END + STANDING_HIGH) / 2;
+const narrowEnd: Pad[] = [POST, WALL, NARROW_CAP, { tag: 'far', x: -1.5, z: NARROW_CAP.z + 0.3 + 0.5 + TOGETHER - flown, cap: false }];
+/** a kick: the wall on the other side, the cap `OUT` m out from the middle of its face, `far` straight on behind it. From either end of the run the cap is
+ *  `ASIDE` m along the wall, so that the jump off an end spends more on the way to it */
+const OUT = 3, ASIDE = RUN / 2;
+const viaKick = (rest: number): Pad[] => [{ ...POST, x: -0.8 }, { ...WALL, x: -2.5 }, { tag: 'c1', x: -1.5 + OUT, z: -0.5 + ASIDE, cap: true }, { tag: 'far', x: -1.5 + OUT + W - 1 + 0.5 + rest, z: -0.5 + ASIDE, cap: false }];
+const fromEnd = Math.floor(Math.hypot(OUT - 0.5, ASIDE) * 2) / 2;
+const standing = (pads: Pad[]): Pad[] => pads.map((p) => ({ ...p, cap: false }));
+const less = (pads: Pad[], tag: string): Pad[] => pads.filter((p) => p.tag !== tag);
+
+describe('a wall run that ends on a slide-off top', () => {
+  // (RED with `offRun` in closure.ts put back as it was: `d: 0, y0: halfUp(nodes[vi].y)`)
+  it('off the wall’s end: no new flight from the cap', () => {
+    const rest = LEVEL - 0.5;
+    const pads = offEnd(PAD, rest);
+    expect(TO_CAP + rest, 'more than one flight from the wall, by either table').toBeGreaterThan(Math.max(LEVEL_HIGH, OFF_END));
+    const cl = search(pads, 'touch');
+    expect(touches(cl, 'c1')).toBe(true);
+    expect(stands(cl, 'far')).toBe(false);
+    expect(stands(search(standing(pads), 'touch'), 'far'), 'where he can stand on it').toBe(true);
+  });
+
+  // (RED without `|| byWallRun(L, v, d)` in `fitsOne`: from standing the ground's limit is the shorter one. The last pair is RED with `offRun` as it was)
+  it('off the wall’s end: wall to cap to landing within one flight off the wall is flown', () => {
+    expect(TOGETHER).toBeGreaterThan(STANDING_HIGH);
+    expect(TOGETHER).toBeLessThan(OFF_END);
+    expect(TOGETHER + W - 0.5, 'straight from the wall it is too far, by the cap’s own width').toBeGreaterThan(OFF_END);
+    const pads = offEnd(POST, TOGETHER - TO_CAP);
+    const cl = search(pads, 'touch');
+    expect(stands(cl, 'far')).toBe(true);
+    for (const i of at(cl, 'far')) if (cl.reached[i]) expect(cl.route(i).map((n) => n.solid?.tag)).toContain('c1');
+    expect(stands(search(less(pads, 'c1'), 'touch'), 'far'), 'without the cap').toBe(false);
+    expect(stands(search(less(pads, 'wall'), 'touch'), 'far'), 'without the wall').toBe(false);
+    // (a metre more is too far, though the hop from the cap is still one from standing)
+    const more = offEnd(POST, TOGETHER + 1 - TO_CAP);
+    expect(TOGETHER + 1).toBeGreaterThan(OFF_END);
+    expect(TOGETHER + 1 - TO_CAP).toBeLessThan(STANDING);
+    expect(stands(search(more, 'touch'), 'far')).toBe(false);
+    expect(stands(search(standing(more), 'touch'), 'far')).toBe(true);
+  });
+
+  // (RED without `byWallRun` in `airHop`)
+  it('over a cap too narrow for a run-up the hop from it has the wall’s reach too', () => {
+    expect(TOGETHER - flown, 'too far from standing').toBeGreaterThan(STANDING);
+    expect(NEXT + 0.6 + 0.2 + TOGETHER - flown, 'straight from the wall').toBeGreaterThan(OFF_END);
+    expect(stands(search(narrowEnd, 'touch'), 'far')).toBe(true);
+    expect(stands(search(less(narrowEnd, 'c1'), 'touch'), 'far'), 'without the cap').toBe(false);
+  });
+
+  // (RED with `offRun` as it was)
+  it('by a kick: no new flight from the cap', () => {
+    const rest = STANDING - 0.1;
+    const pads = viaKick(rest);
+    expect(OUT + rest).toBeGreaterThan(Math.max(STANDING_HIGH, OFF_END, KICK));
+    const cl = search(pads, 'touch');
+    expect(touches(cl, 'c1')).toBe(true);
+    expect(stands(cl, 'far')).toBe(false);
+    expect(stands(search(standing(pads), 'touch'), 'far'), 'where he can stand on it').toBe(true);
+  });
+
+  // (RED where `scanRun` goes on to the next place once the jump off the end has reached a cap, `if (!cap[vi]) continue` without its condition: the jump’s label
+  //  alone has too little left)
+  it('by a kick: wall to cap to landing within one flight of a kick is flown', () => {
+    const rest = KICK - OUT - 0.1;
+    const pads = viaKick(rest);
+    expect(Math.hypot(OUT - 0.5, ASIDE), 'the jump off an end comes to the cap as well').toBeLessThan(OFF_END);
+    expect(fromEnd + rest, '… and has too little left').toBeGreaterThan(Math.max(STANDING_HIGH, OFF_END));
+    expect(OUT + W + rest - 0.5, 'straight from the wall').toBeGreaterThan(KICK);
+    expect(stands(search(pads, 'touch'), 'far')).toBe(true);
+    expect(stands(search(less(pads, 'c1'), 'touch'), 'far'), 'without the cap').toBe(false);
+    expect(stands(search(less(pads, 'wall'), 'touch'), 'far'), 'without the wall').toBe(false);
   });
 });

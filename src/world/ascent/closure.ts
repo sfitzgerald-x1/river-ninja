@@ -222,7 +222,8 @@ const inFlight = (s: Solid, x: number, z: number): boolean => { const { min, max
  *  0.1 m generous: it never under-reaches). Off: the parent's heights everywhere (the first three stretches' pin). */
 /** `slideTops`: WHAT A TOP THAT SHEDS HIM (`Solid.slideTop`) IS TO THE SEARCH. 'touch', the search's own answer: he never stands on it and it gives
  *  no air move back, but he may touch it in flight and go on with what he has not spent: all he flies from the ground he took off from to the next
- *  ground, over however many such tops, must fit into ONE flight the search allows from that take-off, in distance and in height. 'stand', the upper
+ *  ground, over however many such tops, must fit into ONE flight the search allows from that take-off, in distance and in height (after a wall run: from
+ *  where he left the wall). 'stand', the upper
  *  bound: a standing place like any other (the game does not allow it; but on a top too narrow for a run-up he would stop there and go on from
  *  standing, where 'touch' lets him keep the run-up he came with). 'none', the lower: no place at all (too strict: it leaves out the
  *  touch-and-go flights). */
@@ -334,8 +335,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   const reached = new Uint8Array(nodes.length);
   /** WHAT A CAP REMEMBERS OF A FLIGHT THAT TOUCHED IT: the length flown since the take-off (edge to edge), and the take-off's height, run-up (0 or
    *  `REACH.runMin`: the limits ask no more), Phase and near enemy. `flown`: he has been flown on from it already, in straight lines; `bent`: round
-   *  walls too. */
-  interface Label { d: number; y0: number; run: number; ph: boolean; foe: number; flown: boolean; bent: boolean }
+   *  walls too. After a wall run the flight counts from where he left the wall, `y0` is his feet's height there, and `offWall` says how he left it:
+   *  1 off the run's end, 2 by a kick, 3 either (labels merged), 0 a flight from the ground. */
+  interface Label { d: number; y0: number; run: number; ph: boolean; foe: number; offWall: number; flown: boolean; bent: boolean }
   /** for each cap its labels, none as good as another in every field (undefined: never touched) */
   const spent: (Label[] | undefined)[] = new Array(nodes.length);
   const anyCap = cap.includes(1);
@@ -905,6 +907,13 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         : solid || drop >= -1
           ? KA.same.max
           : 0) * REACH.slack;
+  /** THE LONGEST FLIGHT OFF A WALL onto v, left as `how` says (`Label.offWall`), his feet at y0 then: `scanRun`'s own limits. No higher than `REACH.up` over the
+   *  ground the run was started from, which lies at least `endFeet` under y0. */
+  const offWallReach = (how: number, y0: number, v: CNode): number => {
+    const drop = y0 - v.y;
+    if (-drop > REACH.up - WR.run.jump.endFeet + 1e-9) return 0;
+    return Math.max(how & 1 ? jumpOffReach(drop, !!v.solid) : 0, how & 2 ? kickReach(drop, !!v.solid) : 0);
+  };
   const WRAD = 30; // the scan radius past a run (the reach at a ≈ 9 m drop)
   interface Run { L: RunLine; u: CNode; seg: [number, number]; start: number; feet: number; at: (a: number, off: number) => { x: number; z: number } }
   /** the run node `ui` starts along line `li`, or null */
@@ -945,25 +954,30 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   /** did a wall refuse any place the last `scanRun` looked at in straight lines? */
   let runBarred = false;
   /** every place a jump off this run lands on, but those `skip` leaves out; `take` returns true to stop. `round`: only by a way round a wall's end. The
-   *  length of such a way counts from the run's end, or from the kick's point (the half metre from the face to it is not counted: the generous side). */
-  const scanRun = ({ L, u, seg, start, feet, at }: Run, skip: (vi: number) => boolean, take: (vi: number) => boolean, round = false): boolean => {
+   *  length of such a way counts from the run's end, or from the kick's point (the half metre from the face to it is not counted: the generous side).
+   *  `take` is told how far he flew from the wall and how he left it (1 off the end, 2 a kick: `Label.offWall`). A CAP is tried both ways, and `skip` is asked
+   *  about it once more for each, with the length: what it leaves out at one length it must leave out at every longer one. */
+  const scanRun = ({ L, u, seg, start, feet, at }: Run, skip: (vi: number, len?: number, how?: number) => boolean, take: (vi: number, len: number, how: number) => boolean, round = false): boolean => {
     runBarred = false;
     /** (the run's points by their place along the face: many landings are kicked to from one point) */
     const looks = new Map<number, Look>();
-    /** from the run's point at `a` to vi within `most` metres, the straight line having passed its own test of length */
-    const gets = (a: number, vi: number, most: number): boolean => {
+    /** from the run's point at `a` to vi within `most` metres, the straight line (`len`) having passed its own test of length: how far he flies, −1: he
+     *  does not get there */
+    const gets = (a: number, vi: number, most: number, len: number, how: number): number => {
       const had = looks.get(a), P: CNode = had?.u ?? { ...at(a, 0.5), y: feet, solid: null };
       if (round) {
         const look = had ?? lookFrom(P);
         if (!had) looks.set(a, look);
-        return wayRound(look, vi, (len) => len <= most) >= 0;
+        return wayRound(look, vi, (q) => q <= most && !(cap[vi] && skip(vi, q, how)));
       }
-      if (clear(P, nodes[vi], Math.max(3.5, nodes[vi].y - feet) + 1)) return true;
+      // (half a metre less: a way round a wall from a kick's point may count that much less than the straight kick)
+      if (cap[vi] && skip(vi, Math.max(0, len - 0.5), how)) return -1;
+      if (clear(P, nodes[vi], Math.max(3.5, nodes[vi].y - feet) + 1)) return len;
       if (byWall) {
         barredTo[vi] = 1;
         runBarred = true;
       }
-      return false;
+      return -1;
     };
     // (the arc from the run is tested against EVERY solid, the face's own included: a jump off a door's end must not pass
     // through the door)
@@ -1000,28 +1014,28 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
             if (v.y - u.y > REACH.up) continue;
             if (!v.solid && v.y > feet + 1) continue;
             const drop = feet - v.y;
-            let ok = false;
             // (1) jump off the run's end (+ double jump + dash), edge to edge from the run's end
             const dj = gapEdge(P1, v) + 0.5; // (from the run's end itself, not a cell edge)
             const far1 = jumpOffReach(drop, !!v.solid);
-            if (dj <= far1 && gets(end, vi, far1)) ok = true;
-            // (2) kick straight out from a point of the run (+ double jump + dash)
-            if (!ok) {
-              const va = L.axis === 'x' ? v.x : v.z;
-              const vb = v.solid ? (L.axis === 'x' ? [v.solid.box.min.x, v.solid.box.max.x] : [v.solid.box.min.z, v.solid.box.max.z]) : [va - 0.5, va + 0.5];
-              if (vb[1] >= lo - 0.5 && vb[0] <= hi + 0.5) {
-                const nb = v.solid ? (L.axis === 'x' ? [v.solid.box.min.z, v.solid.box.max.z] : [v.solid.box.min.x, v.solid.box.max.x]) : [(L.axis === 'x' ? v.z : v.x) - 0.5, (L.axis === 'x' ? v.z : v.x) + 0.5];
-                const near = L.n > 0 ? nb[0] : nb[1];
-                const out = (near - L.p) * L.n;
-                const far = (L.n > 0 ? nb[1] : nb[0]) - L.p;
-                const most = kickReach(drop, !!v.solid);
-                if (far * L.n > 0 && Math.max(0, out) <= most) {
-                  const ka = Math.max(lo, Math.min(hi, va));
-                  if (gets(ka, vi, most)) ok = true;
-                }
+            if (dj <= far1) {
+              const len = gets(end, vi, far1, lastPart(P1, v), 1); // (`dj`, but not held at half a metre where the landing is nearer still)
+              if (len >= 0) {
+                if (take(vi, len, 1)) return true;
+                if (!cap[vi]) continue; // (he stands there: how he came does not matter. On a cap the kick may leave him more)
               }
             }
-            if (ok && take(vi)) return true;
+            // (2) kick straight out from a point of the run (+ double jump + dash)
+            const va = L.axis === 'x' ? v.x : v.z;
+            const vb = v.solid ? (L.axis === 'x' ? [v.solid.box.min.x, v.solid.box.max.x] : [v.solid.box.min.z, v.solid.box.max.z]) : [va - 0.5, va + 0.5];
+            if (vb[1] < lo - 0.5 || vb[0] > hi + 0.5) continue;
+            const nb = v.solid ? (L.axis === 'x' ? [v.solid.box.min.z, v.solid.box.max.z] : [v.solid.box.min.x, v.solid.box.max.x]) : [(L.axis === 'x' ? v.z : v.x) - 0.5, (L.axis === 'x' ? v.z : v.x) + 0.5];
+            const near = L.n > 0 ? nb[0] : nb[1];
+            const out = Math.max(0, (near - L.p) * L.n);
+            const far = (L.n > 0 ? nb[1] : nb[0]) - L.p;
+            const most = kickReach(drop, !!v.solid);
+            if (far * L.n <= 0 || out > most) continue;
+            const len = gets(Math.max(lo, Math.min(hi, va)), vi, most, out, 2);
+            if (len >= 0 && take(vi, len, 2)) return true;
           }
     }
     return false;
@@ -1032,7 +1046,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   const halfDown = (q: number): number => Math.floor(q * 2) / 2;
   const halfUp = (q: number): number => Math.ceil(q * 2) / 2;
   /** is label a at least as good for him as b in every field? */
-  const covers = (a: Label, b: Label): boolean => a.d <= b.d && a.y0 >= b.y0 && a.run >= b.run && (a.ph || !b.ph) && a.foe >= b.foe;
+  const covers = (a: Label, b: Label): boolean => a.d <= b.d && a.y0 >= b.y0 && a.run >= b.run && (a.ph || !b.ph) && a.foe >= b.foe && (a.offWall & b.offWall) === b.offWall;
   /** is this label any news at cap vi? */
   const news = (vi: number, L: Label): boolean => !spent[vi]?.some((q) => covers(q, L));
   /** cap vi keeps this label, and drops those it covers; one too many is merged with the one nearest to it, into the better value of each field */
@@ -1040,9 +1054,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     let best = L;
     let left = (spent[vi] ?? []).filter((q) => !covers(L, q));
     if (left.length >= MAX_LABELS) {
-      const off = (q: Label) => Math.abs(q.d - L.d) + Math.abs(q.y0 - L.y0) + (q.run === L.run ? 0 : 20) + (q.ph === L.ph ? 0 : 20) + 20 * Math.abs(q.foe - L.foe);
+      const off = (q: Label) => Math.abs(q.d - L.d) + Math.abs(q.y0 - L.y0) + (q.run === L.run ? 0 : 20) + (q.ph === L.ph ? 0 : 20) + 20 * Math.abs(q.foe - L.foe) + (q.offWall === L.offWall ? 0 : 20);
       const q = left.reduce((a, b) => (off(b) < off(a) ? b : a));
-      best = { d: Math.min(q.d, L.d), y0: Math.max(q.y0, L.y0), run: Math.max(q.run, L.run), ph: q.ph || L.ph, foe: Math.max(q.foe, L.foe), flown: false, bent: false };
+      best = { d: Math.min(q.d, L.d), y0: Math.max(q.y0, L.y0), run: Math.max(q.run, L.run), ph: q.ph || L.ph, foe: Math.max(q.foe, L.foe), offWall: q.offWall | L.offWall, flown: false, bent: false };
       left = left.filter((p) => !covers(best, p));
     }
     spent[vi] = [...left, best];
@@ -1073,16 +1087,24 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const key = runKey(li, q, !!mode.exact) + (anyCap && mode.exact ? `|${runOf(ui)}|${nodes[ui].z > pz}|${nearEnemy[ui]}` : '');
     if (wallSeen.has(key)) return;
     wallSeen.add(key);
-    // WALL RUNS STAY ON THE GENEROUS SIDE: off a cap he runs as off the ground, whatever he has spent; and a cap a run brings him to starts afresh, with
-    // nothing flown and its own height for the take-off's, the run-up and near enemy of the place the run started from, and Phase if either place has it.
-    const afresh = (vi: number): Label => ({ d: 0, y0: halfUp(nodes[vi].y), run: runOf(ui), ph: nodes[ui].z > pz || nodes[vi].z > pz, foe: nearEnemy[ui], flown: false, bent: false });
-    const known = (vi: number): boolean => (cap[vi] ? !news(vi, afresh(vi)) : !!reached[vi]);
-    const take = (vi: number): boolean => {
-      arrive(ui, vi, li + 1, cap[vi] ? afresh(vi) : undefined);
+    // A CAP A WALL RUN BRINGS HIM TO GIVES NO NEW FLIGHT: its label carries on the one that began when he left the wall. `y0` is his feet's height at the run,
+    // `d` what he flew from the run's end or the kick's point to the cap (`scanRun`'s own measure; round a wall the whole way), `offWall` how he left the
+    // wall; the run-up and near enemy are those of the place the run started from, and Phase counts if either place has it. `fitsOne` decides what is left.
+    // Where a flight off the wall is longer than one from the ground (`offWallReach`: from standing, or onto what is too high or too thin to grab), the
+    // longer limit holds, so that nothing he can really fly is lost.
+    // STILL GENEROUS: a run that STARTS from a cap. There he runs as off the ground, whatever he has spent, and has a new flight when he leaves the wall. That
+    // finds too much, never too little; to count it, a run would have to be scanned for each label of the cap, and nobody has measured what is left
+    // of a flight after a wall run in the middle of it. So it is not touched here.
+    const offRun = (vi: number, len: number, how: number): Label => ({ d: halfDown(len), y0: halfUp(q.feet), run: runOf(ui), ph: nodes[ui].z > pz || nodes[vi].z > pz, foe: nearEnemy[ui], offWall: how, flown: false, bent: false });
+    // (asked without a length: would the best label there could be, nothing flown and either way off the wall, be no news?)
+    const known = (vi: number, len = 0, how = 3): boolean => (cap[vi] ? !news(vi, offRun(vi, len, how)) : !!reached[vi]);
+    const take = (vi: number, len: number, how: number): boolean => {
+      if (!cap[vi]) arrive(ui, vi, li + 1);
+      else if (!known(vi, len, how)) arrive(ui, vi, li + 1, offRun(vi, len, how));
       return false;
     };
     scanRun(q, known, take);
-    if (runBarred) barredRuns.push(() => void scanRun(q, (vi) => !barredTo[vi] || known(vi), take, true));
+    if (runBarred) barredRuns.push(() => void scanRun(q, (vi, len, how) => !barredTo[vi] || known(vi, len, how), take, true));
   };
   /** the ground runs from u to the face under v: nowhere between them does it fall away (more than a step under u) */
   const footed = (u: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }): boolean => {
@@ -1115,10 +1137,13 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   const byFace = (u: CNode, v: CNode, dy: number, he: number): boolean =>
     dy > REACH.airRise && (v.solid ? !thin(v.solid) && he <= REACH.wallAcross : dy <= realEarthRise() && he <= EARTH_FOOT && footed(u, v));
   /** WHAT HE BRINGS TO A CAP AND KEEPS: he is not stopped there, so the hop from it has the run-up, Phase and near enemy of the flight's take-off where they
-   *  are better than the cap's own (a narrow cap has no run-up of its own). The best of all these labels, field by field. Off the ground: nothing. */
-  type Gear = Pick<Label, 'run' | 'ph' | 'foe'>;
-  const NO_GEAR: Gear = { run: 0, ph: false, foe: 0 };
-  const gear = (ui: number, from: readonly Label[]): Gear => (cap[ui] ? from.reduce((g, L) => ({ run: Math.max(g.run, L.run), ph: g.ph || L.ph, foe: Math.max(g.foe, L.foe) }), NO_GEAR) : NO_GEAR);
+   *  are better than the cap's own (a narrow cap has no run-up of its own), and the reach of a flight off a wall (`offWall`, with the height `y0` of such
+   *  flights alone). The best of all these labels, field by field. Off the ground: nothing. */
+  type Gear = Pick<Label, 'run' | 'ph' | 'foe' | 'offWall' | 'y0'>;
+  const NO_GEAR: Gear = { run: 0, ph: false, foe: 0, offWall: 0, y0: -Infinity };
+  const gear = (ui: number, from: readonly Label[]): Gear => (cap[ui] ? from.reduce((g, L) => ({ run: Math.max(g.run, L.run), ph: g.ph || L.ph, foe: Math.max(g.foe, L.foe), offWall: g.offWall | L.offWall, y0: L.offWall ? Math.max(g.y0, L.y0) : g.y0 }), NO_GEAR) : NO_GEAR);
+  /** is `he` within a flight off the wall this one began at? */
+  const byWallRun = (g: Pick<Label, 'offWall' | 'y0'>, v: CNode, he: number): boolean => g.offWall > 0 && he <= offWallReach(g.offWall, g.y0, v);
   /** a hop by air (a jump, a drop, a step, a ledge grab, a climb) from u to v, legal on its own: it depends on the two places and, off a cap, on what he brings */
   const airHop = (ui: number, vi: number, g: Gear = NO_GEAR): boolean => {
     byWall = false;
@@ -1131,8 +1156,10 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     if (Math.hypot(v.x - u.x, v.z - u.z) > (ph ? SEARCH_PHASE : SEARCH)) return false;
     const dy = lifted(real, Math.max(nearEnemy[ui], g.foe));
     const he = gapEdge(u, v); // (edge to edge: S2)
-    if (dy <= REACH.airRise && he > airAcross(14, dy, v.solid ? 'solid' : 'terrain', ph)) return false; // (the best case first: cheap)
-    if (he > reachFor(Math.max(anyRun(ui), g.run), dy, v, ph) && !byFace(u, v, dy, he)) return false;
+    if (!byWallRun(g, v, he)) {
+      if (dy <= REACH.airRise && he > airAcross(14, dy, v.solid ? 'solid' : 'terrain', ph)) return false; // (the best case first: cheap)
+      if (he > reachFor(Math.max(anyRun(ui), g.run), dy, v, ph) && !byFace(u, v, dy, he)) return false;
+    }
     return clear(u, v, Math.max(3.5, real) + 1);
   };
   /** … and the same hop round the end of a wall that stands in its straight line: the length of the shortest such way, measured as `gapEdge` does, under the
@@ -1147,14 +1174,14 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     if (Math.hypot(v.x - u.x, v.z - u.z) > (ph ? SEARCH_PHASE : SEARCH)) return -1;
     const dy = lifted(real, Math.max(nearEnemy[ui], g.foe));
     const most = reachFor(Math.max(anyRun(ui), g.run), dy, v, ph);
-    const legal = (he: number): boolean => (he <= most || byFace(u, v, dy, he)) && fits(he);
+    const legal = (he: number): boolean => (he <= most || byFace(u, v, dy, he) || byWallRun(g, v, he)) && fits(he);
     if (!legal(gapEdge(u, v))) return -1; // (no way round is shorter than the straight line)
     const edge = (len: number): number => Math.max(0, len - 0.5); // (from the launch cell's far edge)
     const len = wayRound(look, vi, (q) => legal(edge(q)));
     return len < 0 ? -1 : edge(len);
   };
   /** the label of a flight that starts at ground i */
-  const takeOff = (i: number): Label => ({ d: 0, y0: nodes[i].y, run: runOf(i), ph: nodes[i].z > pz, foe: nearEnemy[i], flown: false, bent: false });
+  const takeOff = (i: number): Label => ({ d: 0, y0: nodes[i].y, run: runOf(i), ph: nodes[i].z > pz, foe: nearEnemy[i], offWall: 0, flown: false, bent: false });
   /** along the solid he is touching he slides: that costs nothing */
   const slides = (ui: number, vi: number): boolean => !!cap[ui] && nodes[ui].solid === nodes[vi].solid;
   /** the label he brings to cap v from u, where he had L (`he`: how far he flew, more than the straight line where he went round a wall).
@@ -1164,7 +1191,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const v = nodes[vi];
     if (slides(ui, vi)) return { ...L, flown: false, bent: false };
     const climb = climbs(u, v);
-    return { d: halfDown(L.d + (climb ? 0 : he)), y0: halfUp(climb ? Math.max(L.y0, v.y) : L.y0), run: L.run, ph: L.ph || u.z > pz, foe: Math.max(L.foe, nearEnemy[ui]), flown: false, bent: false };
+    return { d: halfDown(L.d + (climb ? 0 : he)), y0: halfUp(climb ? Math.max(L.y0, v.y) : L.y0), run: L.run, ph: L.ph || u.z > pz, foe: Math.max(L.foe, nearEnemy[ui]), offWall: L.offWall, flown: false, bent: false };
   };
   /** does the WHOLE flight, from L's take-off over u to v, fit into one the search allows from there? Its length against the limit for its height (shares of
    *  different limits are never added up: a short hop up and a long drop can be one legal flight). */
@@ -1177,7 +1204,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     if (real > (ph ? REACH.upPhase : REACH.up)) return false;
     const d = L.d + he - 1e-9;
     const dy = lifted(real, Math.max(L.foe, nearEnemy[ui]));
-    if (d <= reachFor(L.run, dy, v, ph)) return true;
+    if (d <= reachFor(L.run, dy, v, ph) || byWallRun(L, v, d)) return true; // (off a wall: the longer of the two limits)
     // (a whole no longer than a kick ladder is wide is one from the take-off as well)
     if (v.solid && !thin(v.solid) && d <= REACH.wallAcross) return true;
     // from the cap up a face: by a kick ladder as far as the grab limit at its longest, on bare earth from its foot whatever he has flown
