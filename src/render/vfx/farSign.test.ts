@@ -66,4 +66,10 @@ describe('the glint on a drawn bow', () => {
     expect(physics.lineOfSight({ x: 0, y: 2, z: 6 }, { x: 1, y: 1.02, z: -34 }), 'the camera sees her').toBe(false); expect(physics.lineOfSight({ x: 0, y: 1.19, z: 0 }, { x: 1, y: 1.02, z: -34 }), 'he sees her').toBe(true);
     const a = rig(); a.world(physics); expect(a.see(her34).share).toBeGreaterThan(0.9 * OPEN); const b = rig(); b.world(at(beam, wall)); expect(b.see(her34).share).toBe(0);
   });
+  it('over a low wall the camera sees her bow alone, he sees nothing of her: the sign is there (Sol on fabfa675); a hand higher, and neither view is left', () => {
+    const behind = (height: number) => new PhysicsWorld({ name: 'a low wall', bounds: box3(-60, -10, -60, 60, 40, 60), terrain: terrainFromFn(-60, -60, 2, 61, 61, () => 0), solids: [{ id: 1, box: box3(-6, 0, -12.2, 8, height, -11.8), material: 'stone' }], zones: [], rivers: [], decor: [], spawns: { player: v3(), playerYaw: 0, enemies: [] }, forts: [], checkpoints: [] } as unknown as Level);
+    const v = her(-34, { animProgress: 0.5 }), bow = bowOf(v, new T.Vector3()), chest = { x: 1, y: 1.02, z: -34 }, he = { x: 0, y: 1.19, z: 0 }, camera = { x: 0, y: 2, z: 6 }, low = behind(1.65);
+    expect([low.lineOfSight(he, bow), low.lineOfSight(he, chest), low.lineOfSight(camera, chest), low.lineOfSight(camera, bow)], 'he: bow, chest; the camera: chest, bow').toEqual([false, false, false, true]);
+    const a = rig(); a.world(low); expect(a.see(v).share).toBeGreaterThan(0.9 * OPEN); const b = rig(); b.world(behind(1.8)); expect(b.see(v).share).toBe(0);
+  });
 });

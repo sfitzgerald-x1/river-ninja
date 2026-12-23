@@ -1594,7 +1594,8 @@ export class InkVfx implements VfxSystem {
     const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
     const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
     to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
-    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; return physics.lineOfSight(from, to);
+    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = at.x; to.y = at.y; to.z = at.z; return physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
   }
   /** A drawn bow at a distance (see farSign.ts). */
   private bowSigns(views: readonly CharacterView[], time: number) {
