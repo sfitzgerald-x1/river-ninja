@@ -147,7 +147,7 @@ export function placeGates(level: Level): void {
     const court = found && g.spaces.find((s) => s.id === found.opensWith);
     const groups = court && COURT_GROUPS[court.id];
     const bar = link && fitBar(level, ph, link.at, spec);
-    if (!court || !groups || !bar || gateStands(level, spec.gate, spec.id, groups)) continue;
+    if (!court || !groups || !bar || gateStands(level, spec.gate, spec.id, groups, bar)) continue;
     // THE COURT RUNS EXACTLY TO ITS MAIN GATE's BAR: no further (the hall's band ran 3 m on, up S3's flight behind the barricade) and
     // no less (the garden's stopped at the moat's bank, 6 m short of the drawbridge: whoever stood at the shut leaf was outside it)
     const box = courtBox(level, court.box);

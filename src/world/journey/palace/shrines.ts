@@ -64,10 +64,11 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-/** Place the palace's four shrines (nothing where the palace is not built, or where they already stand). */
+/** Place the palace's four shrines (nothing where the palace is not built, or where all four already stand: number, name and place). */
 export function placeShrines(level: Level): void {
   if (!fortGraph(level).spaces.length) return;
-  if (level.checkpoints.some((c) => c.shrine && c.name === PALACE_SHRINES[0].name)) return;
+  const stands = (s: PalaceShrine) => level.checkpoints.some((c) => c.shrine && c.id === s.id && c.name === s.name && Math.hypot(c.pos.x - s.x, c.pos.z - s.z) < 0.01);
+  if (PALACE_SHRINES.every(stands)) return;
   const b = new PalaceBuilder(level);
   const ground = (x: number, z: number, floor: number) => r3(b.ph.groundHeight(x, z, floor + 1.5).y);
   const floorOf: Record<PalaceShrine['key'], number> = { SANMON: fl, 'GARDEN GATE': fl, TERRACE: terrace, FORECOURT: FORECOURT.floor };
