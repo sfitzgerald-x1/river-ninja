@@ -29,7 +29,7 @@ export function cemeteryPiece(p:Brush,{box,tag}:Solid,graveIndex:number) {
   }
 }
 
-export function cemetery(pieces:Set<Solid>,field:Heightfield,tomb?:Set<Solid>) {
+export function cemetery(pieces:Set<Solid>,field:Heightfield) {
   const stone=new Brush(field),detail=new Brush(field),lights:number[]=[];
   let graveIndex=0;
   for(const s of pieces) {
@@ -45,37 +45,30 @@ export function cemetery(pieces:Set<Solid>,field:Heightfield,tomb?:Set<Solid>) {
     if(s.tag!=='cemetery-wall') verge(detail,x,z,s.tag==='trunk'?max.x-min.x:s.tag==='haka'?.79:.57);
   }
   paving(detail);
-  const fixed=lights.length;
-  if(tomb) for(const {box:{min,max},tag} of tomb) if(tag==='mausoleum-lantern')
-    lights.push((min.x+max.x)/2,max.y-.525,(min.z+max.z)/2);
-  return {markers:stone.finish(),floor:detail.finish(),lamps:halos(lights,fixed)};
+  return {markers:stone.finish(),floor:detail.finish(),lamps:halos(lights)};
 }
 
 // All lamps share one depth-tested, single-pass halo. An additive wash
 // over the glowing paper, never a point light, shadow or airborne actor.
-function halos(lights:number[],fixed:number) {
+function halos(lights:number[]) {
   const g=new T.BufferGeometry(),xyz:number[]=[],uv:number[]=[],index:number[]=[];
   for(let i=0;i<lights.length;i+=3) {
     const j=xyz.length/3;
     for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,1]]) {
-      xyz.push(lights[i],lights[i+1],lights[i+2]);uv.push(u,v,i<fixed?0:1);
+      xyz.push(lights[i],lights[i+1],lights[i+2]);uv.push(u,v);
     }
     index.push(j,j+1,j+2,j,j+2,j+3);
   }
   g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
-  g.setAttribute('corner',new T.Float32BufferAttribute(uv,3));
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   g.setIndex(index);
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,blending:T.AdditiveBlending,
-    vertexShader:`attribute vec3 corner; varying vec2 xy; varying float fade;
+    vertexShader:`varying vec2 xy; varying float fade;
       void main(){
         vec4 eye=modelViewMatrix*vec4(position,1.);
-        float d=length(eye.xyz);
-        xy=corner.xy; fade=1.-smoothstep(36.,55.,d);
-        // The camera passes through the cove lanterns. Lose their wash
-        // before entering chase range rather than leaving a floating glow.
-        if(corner.z>.5) fade*=smoothstep(8.,11.,d);
-        eye.xy+=xy*(1.09+.34*corner.z); eye.z+=.32+.12*corner.z;
+        xy=uv; fade=1.-smoothstep(36.,55.,length(eye.xyz));
+        eye.xy+=uv*1.09; eye.z+=.32;
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader:`varying vec2 xy; varying float fade;
