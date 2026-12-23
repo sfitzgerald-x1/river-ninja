@@ -170,6 +170,24 @@ const TELLING = new Set(['drawTell', 'cutTell', 'throwTell']);
 const STOPPED = new Set(['stagger', 'down', 'hurt']);
 /** the player's pose in a heavy stroke, its start-up and recovery included */
 const STROKE_ANIMS = new Set(['heavyAttack', 'launcher']);
+/** … and struck */
+const FLINCH = new Set(['hurt', 'stagger', 'knockdown', 'getUp']);
+/** THE MISSING ROLLS (the Mechanics Lead, 2026-12-23 03:22): what he was in as the roll should have begun, and what the enemy did before. */
+interface Missing {
+  seed: number;
+  kind: string;
+  at: number;
+  outcome: Outcome | null;
+  /** 'stroke', 'flinch', 'roll wait' (the time after his last roll), joined; or his pose, if none of them */
+  held: string;
+  /** s from his last roll's start to the moment this one should have begun, and the kind of the warning that one was for */
+  sinceRoll: number | null;
+  rollFor: string;
+  /** the enemy's attack before this one: its kind, its outcome, and s from the end of its blow to this warning */
+  before: string;
+  beforeOutcome: Outcome | null;
+  gap: number | null;
+}
 interface Run {
   warnings: Warning[];
   stray: number;
@@ -181,6 +199,8 @@ interface Run {
   launchers: number;
   /** hits by ground that a fan's bolts lit (no warning's hit) */
   burned: number;
+  /** version 2: every answer he pressed for and no roll began before the blow */
+  missing: Missing[];
 }
 
 function attempt(cls: Cls, who: WhoV2, seed: number): Run {
@@ -257,6 +277,8 @@ function attempt(cls: Cls, who: WhoV2, seed: number): Run {
     return true;
   };
 
+  /** version 2: the player as each step left him */
+  const poses: { t: number; anim: string; stroke: boolean }[] = [];
   const read = (t: number) => {
     if (strokeFrom !== null && t > strokeFrom + 3 * FIXED_DT && !STROKE_ANIMS.has(player.view().anim)) strokeFrom = null;
     // (before the events: he can hit on the very step on which he sets off)
@@ -351,9 +373,20 @@ function attempt(cls: Cls, who: WhoV2, seed: number): Run {
     const t = sim.time;
     step(queue.length > lag ? queue.shift()! : null);
     read(t);
+    if (v2) poses.push({ t, anim: player.view().anim, stroke: strokeFrom !== null && t - strokeFrom >= STROKES.heavy.dodgeCancelUntil - EPS });
   }
   for (const w of warnings) w.answer = v2 ? answerV2(v2.warnings, w, cls, who) : cls === 'heavy' ? answerOfHeavy(v1!.heavy[w.nth], w) : answerOf(v1!.strikes, w);
-  return { warnings, stray, farthest: eye.farthest, log: v2 ? v2.warnings.filter((k) => k.shownAt < SECONDS) : [], strokes, launchers, burned };
+  const missing: Missing[] = [];
+  const endOf = (w: Warning) => (w.liveAt ?? w.at + w.rule.live) + (w.rule.travel ? 0 : w.rule.active);
+  for (const [n, w] of v2 && who !== 'never' ? warnings.entries() : []) {
+    const k = logOf(v2!.warnings, w, cls);
+    if (!k || k.askedAt === null || w.rolledAt !== null || w.outcome === 'broken' || k.way === 'out' || k.way === 'face') continue;
+    const due = k.askedAt + lag * FIXED_DT, pose = poses.find((q) => q.t >= due - EPS), lastRoll = rolls.filter((t) => t < due - EPS).pop() ?? null, harm = harms.filter((t) => t <= due + EPS).pop() ?? null;
+    const held = [pose?.stroke && 'stroke', ((harm !== null && due - harm < PLAYER.hitstunHeavy) || FLINCH.has(pose?.anim ?? '')) && 'flinch', lastRoll !== null && due - lastRoll < MOVE.dodgeCooldown - EPS && 'roll wait'].filter(Boolean).join(' + ');
+    const was = lastRoll === null ? undefined : [...warnings].reverse().find((q) => q.at <= lastRoll + EPS), before = n > 0 ? warnings[n - 1] : null;
+    missing.push({ seed, kind: w.kind, at: w.at, outcome: w.outcome, held: held || `pose '${pose?.anim ?? '?'}'`, sinceRoll: lastRoll === null ? null : due - lastRoll, rollFor: was?.kind ?? '-', before: before?.kind ?? '-', beforeOutcome: before?.outcome ?? null, gap: before ? w.at - endOf(before) : null });
+  }
+  return { missing, warnings, stray, farthest: eye.farthest, log: v2 ? v2.warnings.filter((k) => k.shownAt < SECONDS) : [], strokes, launchers, burned };
 }
 /** What his own log says of a warning. (`missed` is on every entry of fighter.ts's log, `Open`; its published `why` says
  *  'missed (by the dice)' only of a strike that hit.) */
@@ -368,9 +401,11 @@ function answerOfHeavy(k: HeavyStrike | undefined, w: Warning): Warning['answer'
   return k.miss ? 'dice' : 'meant';
 }
 
+/** version 2's own entry for this warning */
+const logOf = (log: WarningLog[], w: Warning, cls: Cls) => log.find((q) => Math.abs(q.shownAt - (cls === 'phantom' ? WHITE_SIGN : 0) - w.at) < SLACK);
 /** Version 2 logs every warning he noticed. ('too short': it left him no time, whatever he did) */
 function answerV2(log: WarningLog[], w: Warning, cls: Cls, who: WhoV2): Warning['answer'] {
-  const k = log.find((q) => Math.abs(q.shownAt - (cls === 'phantom' ? WHITE_SIGN : 0) - w.at) < SLACK);
+  const k = logOf(log, w, cls);
   if (!k) return 'never noticed';
   return who === 'never' || k.fate === 'missed by the dice' ? 'dice' : k.fate === 'too short' ? 'too short' : 'meant';
 }
@@ -388,6 +423,12 @@ const say = (m: string) => console.log(`[dodge] ${m}`);
 const CLASS = env.DODGE as Cls | undefined;
 if (CLASS && !CLASSES[CLASS]) throw new Error(`no class '${CLASS}'`);
 if (OUTSIDE && !V2) throw new Error(`the ${OUTSIDE.cls} needs DODGE_V=2: version 1 of the players does not know this class`);
+/** Every answer whose roll never began, one line each, and what they have in common. */
+function sayMissing(cls: Cls, name: WhoV2, all: Missing[]): void {
+  const count = (f: (q: Missing) => string) => { const n: Record<string, number> = {}; for (const q of all) n[f(q)] = (n[f(q)] ?? 0) + 1; return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'; };
+  say(`${cls} | ${name} | MISSING ROLLS ${all.length} (pressed for, never begun before the blow), hit ${all.filter((q) => q.outcome === 'hit').length} | he was in: ${count((q) => q.held)} | the enemy's attack before: ${count((q) => `${q.before}${q.beforeOutcome ? ` (${q.beforeOutcome})` : ''}`)}`);
+  for (const q of all) say(`missing | ${cls} | ${name} | seed ${q.seed} | ${q.kind} at ${q.at.toFixed(2)} s, ${q.outcome} | in: ${q.held} | ${q.sinceRoll === null ? 'no roll before' : `${q.sinceRoll.toFixed(2)} s after his last roll, at a ${q.rollFor}`} | before it: ${q.before}${q.beforeOutcome ? `, ${q.beforeOutcome}` : ''}${q.gap === null ? '' : `, its blow over ${q.gap.toFixed(2)} s before this warning`}`);
+}
 /** What only the classes from outside print, for one player. */
 function sayOutside(cls: Cls, name: WhoV2, runs: Run[]): void {
   const log = runs.flatMap((q) => q.log), ws = runs.flatMap((q) => q.warnings), sum = (f: (q: Run) => number) => runs.reduce((a, q) => a + f(q), 0);
@@ -414,6 +455,7 @@ describe('how many warnings each standard player dodges, measured', () => {
       all[name] = r.flatMap((q) => q.warnings);
       say(`${cls}, ${name}: ${runs} runs of ${SECONDS} s, seeds 1 to ${runs} | warnings ${all[name].length}, judged ${all[name].filter(isJudged).length} | hits outside every warning's time ${r.reduce((a, q) => a + q.stray, 0)} (should be 0) | camera farthest ${Math.max(...r.map((q) => q.farthest)).toFixed(1)} m`);
       if (OUTSIDE) sayOutside(cls, name, r);
+      if (V2 && name !== 'never') sayMissing(cls, name, r.flatMap((q) => q.missing));
     }
     const kinds = [...new Set(Object.values(all).flatMap((q) => q.map((w) => w.kind)))].sort();
     if (V2) say(`${cls} | warnings not in version 2's table: ${[...unknown].join(', ') || 'none'}`);
