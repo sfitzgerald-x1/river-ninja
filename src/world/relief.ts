@@ -11059,7 +11059,7 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
  */
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
-  map: { decor: 22000, canes: 6000, solids: 3500, zones: 500 },
+  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
 } as const;
 
 /** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */

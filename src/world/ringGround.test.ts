@@ -16,6 +16,7 @@ import { createPlayer } from '../mechanics/player';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { SUMMER_TOWN_ON, townRuns } from './journey/summerTown';
+import { RONIN_LEDGE } from './roninLedge';
 import { summerSwitches } from './journey/summerWood';
 import { RING_GROUND, RING_GROUND_LAST, RING_GROUND_ON, isBlade } from './ringGround';
 
@@ -150,8 +151,15 @@ describe("the ground round the summer village's ring", () => {
       for (let z = 60; z <= 144; z += 12) rows.push(`z ${z}: ${width(was, z)} → ${width(hf, z)}`);
       // (no solid renumbered: clearing the highest-numbered rock or tree would shift every id the journey's own pieces take after it)
       const now = new Map(bare.solids.map((q) => [q.id, q.tag ?? q.material]));
-      const natural = (q: Level['solids'][number]) => q.tag === 'trunk' || (q.material === 'rock' && (q.tag === undefined || q.tag === 'rock'));
+      // (the stones on the ridge outside the Hollow Ronin's fort, `roninLedge.ts`, take unused ids, and which are free depends on the ground: they
+      // are compared by their boxes instead, below; World Terrain)
+      const natural = (q: Level['solids'][number]) => q.tag === RONIN_LEDGE.stone.tag || q.tag === 'trunk' || (q.material === 'rock' && (q.tag === undefined || q.tag === 'rock'));
       for (const q of off.solids) if (!natural(q) && now.get(q.id) !== (q.tag ?? q.material)) note(`#${q.id} ${q.tag ?? q.material} is ${now.get(q.id) ?? 'gone'} with the ground on`);
+      const caps = (l: Level) => l.solids.filter((q) => q.tag === RONIN_LEDGE.stone.tag).map(({ box: { min: a, max: b } }) => [a.x, a.y, a.z, b.x, b.y, b.z].map((v) => v.toFixed(3)).join(' ')).sort();
+      const [capsOff, capsOn] = [caps(off), caps(bare)];
+      console.log(`RING CAPS seed ${seed}: ${capsOff.length} stones on the Ronin's ridge without the ground, ${capsOn.length} with it`);
+      expect(capsOff.length, 'stones on the Ronin\u2019s ridge').toBeGreaterThan(0);
+      expect(capsOn, 'the same stones, to the millimetre').toEqual(capsOff);
       // (4) nothing else, and the village none of it
       expect(on.terrain.heights.every((h, i) => h === bare.terrain.heights[i]), 'the village changes no height').toBe(true);
       const t = on.terrain;

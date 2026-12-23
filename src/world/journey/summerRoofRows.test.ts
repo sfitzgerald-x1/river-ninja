@@ -32,6 +32,11 @@ describe('the roofs by the second gate, rows for main', () => {
     const courses = l.solids.filter((s) => s.group === HOUSE_GROUPS[k] && s.tag === 'village-roof').map((s) => s.box);
     const eave = Math.min(...courses.map((c) => c.min.y));
     const walls = l.solids.filter((s) => ['town-wall', 'town-gate-head', 'town-gate-bar', 'town-tower'].includes(s.tag ?? '') && s.box.max.y > 28);
+    // (the bar of the exit is no wall's top: the gate's head sits right on it; proven here, not assumed)
+    const under = (b: (typeof walls)[number]) => walls.some((h) => h !== b && Math.abs(h.box.min.y - b.box.max.y) < 0.02 && h.box.min.x <= b.box.min.x && h.box.max.x >= b.box.max.x && h.box.min.z <= b.box.min.z + 0.01 && h.box.max.z >= b.box.max.z - 0.01);
+    const bars = walls.filter((s) => s.tag === 'town-gate-bar');
+    expect(bars.length).toBeGreaterThan(0);
+    expect(bars.filter((s) => !under(s)).map((s) => s.id), 'bars with nothing on them').toEqual([]);
     const bare = walls.filter((s) => s.slideTop !== true).map((s) => `${s.tag} ${s.id}`);
     const out: Record<string, { tries: number; touched: number; far: number; high: number; margin: number; over: number; hangs: number; at: string }> = {};
     const one = (kind: Kind, c: (typeof courses)[number], x: number, z: number, yaw: number, wait: number, v: number) => {
@@ -61,11 +66,12 @@ describe('the roofs by the second gate, rows for main', () => {
         if (q.y > eave - 0.4) o.far = Math.max(o.far, Math.hypot(q.x - tx, q.z - tz));
         if ((p.body.mode as string) === 'ledgeHang' && q.y > 27) { o.hangs++; o.at ||= `hangs at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`; }
         for (const w of walls) {
+          if (w.tag === 'town-gate-bar') continue;
           const d = Math.hypot(Math.max(w.box.min.x - q.x, q.x - w.box.max.x, 0), Math.max(w.box.min.z - q.z, q.z - w.box.max.z, 0));
           if (d > 1) continue;
           const m = w.box.max.y - q.y;
           if (m < o.margin) { o.margin = m; if (m < 1) o.at = `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}) by ${w.tag} ${w.id}, from (${x.toFixed(2)}, ${z.toFixed(2)})`; }
-          if (m < 0 && w.tag !== 'town-gate-bar') o.over++;
+          if (m < 0) o.over++;
         }
         if (q.y < eave - 3) break;
       }
