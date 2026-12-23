@@ -39,6 +39,7 @@ import { firstBridge } from './firstBridge';
 import { winterBridges } from './winterBridges';
 import { Pond, stillWater } from './pond';
 import { pondBridge, pondStone } from './pondBridge';
+import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
@@ -354,6 +355,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const arches=cobbleBridges(walls,level.rivers);
+    for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
     const pondPart=pondBridge(level);
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
@@ -361,6 +364,7 @@ export class InkWorldRenderer implements WorldRenderer {
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top') continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
+      if(arches.parts.has(s)) continue;
       if(pondPart?.(s)) {
         batch(s.box.min,f=>f.litter(pondStone(s)));
         continue;

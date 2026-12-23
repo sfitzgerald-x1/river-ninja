@@ -132,7 +132,7 @@ describe('whoever goes in the middle of his warning gives the shared turn back i
     level.spawns.enemies = spawns;
     const w = arena(spawns, he, { level, player: 'real' }), e = w.enemies[0], s: Stage = { w, player: w.player as Player, out: e, member: e }, turn = squadFor(w.sim.physics, G).turn!;
     w.alertAll();
-    expect(held(s, he, null, 25, () => turn.current() === IN && !!e.view().telegraph), 'he warns, and the turn is his').toBe(true);
+    expect(held(s, he, null, 25, () => turn.current() === IN && !!e.view().telegraph && (how !== 'killed by the player' || e.alive())), 'he warns, and the turn is his').toBe(true);
     const t = w.sim.time;
     if (how === 'killed by the player') {
       for (const kind of ['swipe', 'shuriken', 'fire', 'spin'] as const) if (e.hp() > 0) hit(s, e, kind, 999, he);
