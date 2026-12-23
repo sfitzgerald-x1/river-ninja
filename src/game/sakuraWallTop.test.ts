@@ -1,6 +1,8 @@
 // THE KING'S WALL AT THE MEADOW (runs `meadow` and `meadow-step`, beside the high shelf that leads past the Bandit King, its lowest edge at y 21): the real player does not get to that top at all, from
 // any place on the maze's side; and let go on it, he does not get onto the shelf. (Here the top sheds him before he can jump. How high he comes from a touch in flight, with every move left, is
-// World Terrain's row, and it sets the height: 3.8 m under the edge at a top of 17.5.) Each with a control that shows a way. SEEDS=1,2,… for more grounds.
+// World Terrain's row, and it sets the height, on fdc13f63: from a touch of any top beside the shelf with every move left, 0 of 6,000 onto it, 2.99 m under its
+// edge at best (`cliff`, 16.25); in play 0 of 10,000 touch `cliff` at all, 3.2 m under its top; along its edge 0 of 3,000. From the fort's tower, on the King's side, he does reach the top of `meadow`, or
+// comes within 12 cm of it: from there 0 of 6,000 get onto the shelf.) Each with a control that shows a way. SEEDS=1,2,… for more grounds.
 import { describe, expect, it } from 'vitest';
 import type { Action, Actor, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';

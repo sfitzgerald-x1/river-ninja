@@ -160,7 +160,7 @@ export const KING_WALL = {
     { key: 'gate-north', run: [32, -140.5, 32, -136], top: 15.2 },
     { key: 'gully', run: [32, -136, 32, -120], top: 16.2 },
     { key: 'pond', run: [32, -120, 32, -104], top: 18 },
-    { key: 'pond-step', run: [28, -104, 32, -104], top: 18 },
+    { key: 'pond-step', run: [28, -104, 32, -104], top: 17.5 },
     // (beside the high shelf, whose edge is at y 21, no higher than this: from a touch of the top, with every move left, his feet stay 3.8 m under the edge, World Terrain's real player; the
     // Mechanics Lead asks for 3, 9f8cb650. For the same reason no tower stands on their corner)
     { key: 'meadow', run: [28, -104, 28, -84], top: 17.5 },
