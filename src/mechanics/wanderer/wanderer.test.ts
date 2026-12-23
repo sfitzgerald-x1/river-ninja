@@ -2628,7 +2628,7 @@ describe('the basics', () => {
     const ENDERS: Record<string, string> = {
       lockLane: 'feet, seen', step: 'runs', react: 'heavy', becomeSearching: 'lost', becomeUnaware: 'calm', playerDown: 'down',
       watchFury: 'berserk', watchRespect: 'berserk (with his word on the shared list)', receiveHit: 'dropped (struck out of hiding)', furyHit: 'dropped (a heavy blow while he is berserk)', takeBack: 'all who call it',
-      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired', callOff: 'off',
+      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired', callOff: 'off', enter: 'entrance (enter calls off any open warning)',
     };
     it('each method that can end a tell has its way below', () => {
       const found = new Set<string>();

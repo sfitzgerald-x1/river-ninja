@@ -1021,13 +1021,15 @@ export class WandererActor implements EnemyActor {
     const half = ENTRANCE_CLEAR ** 2 - (x * x + z * z - along * along);
     return along <= 0 || half <= 0 ? Infinity : Math.max(0, along - Math.sqrt(half));
   }
-  /** Set on the ground at `at` (from above it, down onto it). */
+  /** Set on the ground at `at` (from above it, down onto it); refuses a spot inside a solid, and never grounds on a slide-off cap. */
   private setDown(ctx: SimContext, at: Vec3): void {
+    const y = Math.min(at.y, ctx.physics.groundHeight(at.x, at.z, at.y + 1.5).y);
+    if (!ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: y + 0.05, z: at.z }, radius: R, height: H - 0.1 }))) return;
     this.pos.x = at.x;
     this.pos.z = at.z;
-    this.pos.y = Math.min(at.y, ctx.physics.groundHeight(at.x, at.z, at.y + 1.5).y);
+    this.pos.y = y;
     placeOnGround(ctx.physics, this.pos, R);
-    this.grounded = true;
+    this.grounded = !arriveOnCap(ctx.physics, this.pos.x, this.pos.y, this.pos.z, R, H);
   }
   // ---- the shared turn (shared/turn.ts); each returns at its first line without one
   /** One warning at a time: may his begin now? The last check before one. */
