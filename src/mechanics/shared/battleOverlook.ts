@@ -3,20 +3,20 @@
 // (battleProblems, battleWarnings), never while playing: it looks along every line, which no step could pay for.
 // A PASS IS NO PROOF: it tries places 2 to 3 m apart, so a line through a gap narrower than that can be missed. What proves a battle is its own row in its well's tests: 20 fights on
 // its real ground with every outsider alive, in which nothing outside begins an attack on a player who stands on it.
-import { BODY_SIZE, type EnemySpawn, type Level } from '../../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, type EnemySpawn, type Level } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { NINJA } from './tuning';
+import { HEAVY, NINJA } from './tuning';
 
 /** The classes that may have no part yet. `reach`: m, the farther of what he sees once alert (the first throw makes him so) and his farthest attack. `leash`: m
- *  over the ground from his post that he goes by himself; absent: nothing holds him. `up`: m his feet hang over the ground there. No class is imported in this
+ *  over the ground from his post that he goes by himself; absent: nothing holds him. `up`: m his feet hang over the ground there. `eye`: m from his feet to his eyes; absent: a red's. No class is imported in this
  *  folder: battleOverlook.test.ts holds these numbers against the classes' own. (An archer of a fort with `shortBows` sees less, 34 m: the safe side.) */
-export const OUTSIDERS: Readonly<Record<string, { readonly reach: number; readonly leash?: number; readonly up?: number }>> = {
-  heavy: { reach: 22, leash: 14 },
+export const OUTSIDERS: Readonly<Record<string, { readonly reach: number; readonly leash?: number; readonly up?: number; readonly eye?: number }>> = {
+  heavy: { reach: 22, leash: 14, eye: HEAVY.height - 0.15 },
   phantom: { reach: 24, leash: 30 },
   sorcerer: { reach: 24, leash: 22, up: 3 },
   archer: { reach: 44 },
-  berserker: { reach: 26 },
+  berserker: { reach: 26, eye: 1.7 },
   bandit: { reach: 24 },
   lieutenant: { reach: 24 },
 };
@@ -30,6 +30,8 @@ const SHIFTS = 5;
 export const QUIET_PLACES = { read: false };
 /** m between the places tried: where he may stand, where on the ground the player may stand, along a route. */
 const STEP = { his: 3, player: 2, route: 2 } as const;
+/** m added to his reach: the nearest pair of places may lie between two tries, at most this much nearer than those tried. So it errs toward refusing. */
+const BETWEEN = 0.25;
 
 /** `sees`: from `from` he sees a player standing at (x, z) on the ground, `far` m off. `free`: nothing holds him, and he is posted `far` m from it. `boss`: one
  *  whose post has such a line within ordinary sight; his fight would put the battle to sleep. */
@@ -40,6 +42,10 @@ function* along(a: number, b: number, step: number): Generator<number> {
   for (let v = a; v < b - 1e-6; v += step) yield v;
   yield b;
 }
+/** The same with the middle: a box's corners, its edges at the step, and its middle, however narrow it is. */
+const across = (a: number, b: number, step: number): number[] => [...new Set([...along(a, b, step), (a + b) / 2])];
+interface Flat { x: number; z: number }
+const corners = (b: Box3): Flat[] => [{ x: b.min.x, z: b.min.z }, { x: b.max.x, z: b.min.z }, { x: b.max.x, z: b.max.z }, { x: b.min.x, z: b.max.z }];
 const toBox = (b: Box3, p: Vec3): number => Math.hypot(Math.max(b.min.x - p.x, 0, p.x - b.max.x), Math.max(b.min.z - p.z, 0, p.z - b.max.z));
 
 /** Where he may stand (feet), his post first, and whether anything holds him to it. */
@@ -58,7 +64,7 @@ function stands(phys: PhysicsWorld, e: EnemySpawn, cls: string): { at: Vec3[]; h
   if (p.length > 1) p.forEach((q, i) => route(q, p[(i + 1) % p.length]));
   const own = e.guardBox ? [e.guardBox] : (e.ground ?? (e.ambush?.leash && [e.ambush.leash]));
   if (own?.length) {
-    for (const b of own) for (const x of along(b.min.x, b.max.x, STEP.his)) for (const z of along(b.min.z, b.max.z, STEP.his)) add(x, z, e.pos.y);
+    for (const b of own) for (const x of across(b.min.x, b.max.x, STEP.his)) for (const z of across(b.min.z, b.max.z, STEP.his)) add(x, z, e.pos.y);
     return { at, held: true };
   }
   if (cls === 'archer' && e.watch?.length) {
@@ -73,18 +79,28 @@ function stands(phys: PhysicsWorld, e: EnemySpawn, cls: string): { at: Vec3[]; h
   if (e.fightAt) route(e.pos, mid, kind.up);
   for (const x of along(mid.x - r, mid.x + r, STEP.his)) for (const z of along(mid.z - r, mid.z + r, STEP.his)) if (Math.hypot(x - mid.x, z - mid.z) <= r) add(x, z, mid.y, kind.up);
   // (and its rim: the place nearest to the battle lies between those)
-  for (let k = 0; k < 32; k++) add(mid.x + r * Math.sin((k * Math.PI) / 16), mid.z + r * Math.cos((k * Math.PI) / 16), mid.y, kind.up);
+  const n = Math.ceil((2 * Math.PI * r) / STEP.his);
+  for (let k = 0; k < n; k++) add(mid.x + r * Math.sin((2 * k * Math.PI) / n), mid.z + r * Math.cos((2 * k * Math.PI) / n), mid.y, kind.up);
   return { at, held: true };
 }
 
 /** The player as canSee looks at him (perception.ts sightPoints): head, middle, shins, m over the floor. */
 const HIM = [BODY_SIZE.player.height - 0.15, BODY_SIZE.player.height / 2, 0.35] as const;
 /** Everywhere he may stand on this ground (feet). Its boxes say nothing about height, so the floors are those its members stand on: probed from every post's height, not from the
- *  terrain, which lies under a court, a deck or a bridge. */
+ *  terrain, which lies under a court, a deck or a bridge. Where one lies over another within 2 m of a post's height, a deck and the floor beneath it, both are his if his SMALLEST body has room there, crouched or rolling. */
 function floors(phys: PhysicsWorld, ground: readonly Box3[], members: readonly EnemySpawn[]): Vec3[] {
   const out: Vec3[] = [], from = [...new Set(members.map((e) => Math.round(e.pos.y * 2) / 2))];
-  for (const b of ground) for (const x of along(b.min.x, b.max.x, STEP.player)) for (const z of along(b.min.z, b.max.z, STEP.player)) {
-    const ys = new Set((from.length ? from : [phys.terrainHeight(x, z)]).map((y) => Math.round(phys.groundHeight(x, z, y + 2).y * 100) / 100));
+  for (const b of ground) for (const x of across(b.min.x, b.max.x, STEP.player)) for (const z of across(b.min.z, b.max.z, STEP.player)) {
+    const earth = phys.terrainHeight(x, z), ys = new Set<number>();
+    for (const post of from.length ? from : [earth]) {
+      let y = phys.groundHeight(x, z, post + 2).y;
+      ys.add(Math.round(y * 100) / 100);
+      while (y > earth + 0.05) {
+        y = phys.groundHeight(x, z, y - 0.05).y;
+        if (y < post - 2) break;
+        if (phys.isFree(box3(x - 0.3, y + 0.05, z - 0.3, x + 0.3, y + CROUCH_HEIGHT, z + 0.3))) ys.add(Math.round(y * 100) / 100);
+      }
+    }
     for (const y of ys) out.push({ x, y, z });
   }
   return out;
@@ -96,17 +112,19 @@ export function overlooking(level: Level, groupId: number, ground: readonly Box3
   const others = level.spawns.enemies.filter((e) => e.groupId !== groupId && (isBoss(e) || (!keeps(classOf(e)) && e.ambush?.hunt === undefined))); // (hunters: huntsOver)
   const reachOf = (e: EnemySpawn) => (isBoss(e) ? NINJA.visionRangeAlert : (OUTSIDERS[classOf(e)]?.reach ?? NINJA.visionRangeAlert));
   const named = (e: EnemySpawn) => Math.max(FOLLOWS, reachOf(e) + SHIFTS);
-  const spread = (e: EnemySpawn) => Math.max(0, ...[...(e.patrol ?? []), ...(e.fightAt ? [e.fightAt] : []), ...[...(e.ground ?? []), ...(e.guardBox ? [e.guardBox] : []), ...(e.ambush?.leash ? [e.ambush.leash] : [])].flatMap((b) => [b.min, b.max])].map((q) => Math.hypot(q.x - e.pos.x, q.z - e.pos.z)));
+  /** m from his post to the farthest place his patrol, his boxes or his fight's middle take him to: ALL FOUR corners (Sol on a971bea5: two opposite ones left one out) */
+  const spread = (e: EnemySpawn) => Math.max(0, ...[...(e.patrol ?? []), ...(e.fightAt ? [e.fightAt] : []), ...[...(e.ground ?? []), ...(e.guardBox ? [e.guardBox] : []), ...(e.ambush?.leash ? [e.ambush.leash] : [])].flatMap(corners)]
+    .map((q) => Math.hypot(q.x - e.pos.x, q.z - e.pos.z))) + (e.watch?.length ? WATCH_POST : 0);
   const near = others.filter((e) => ground.some((b) => toBox(b, e.pos) <= Math.max(named(e), reachOf(e) + (OUTSIDERS[classOf(e)]?.leash ?? 0) + spread(e))));
   if (!near.length) return [];
   const phys = new PhysicsWorld(level), spots = floors(phys, ground, level.spawns.enemies.filter((e) => e.groupId === groupId)), out: Overlook[] = [];
   for (const e of near) {
     const boss = isBoss(e), reach = reachOf(e), { at, held } = boss ? { at: [{ ...e.pos }], held: true } : stands(phys, e, classOf(e));
-    const eyeUp = boss ? BODY_SIZE[e.kind].height - 0.3 : NINJA.eyeHeight;
+    const eyeUp = boss ? BODY_SIZE[e.kind].height - 0.3 : (OUTSIDERS[classOf(e)]?.eye ?? NINJA.eyeHeight);
     let seen: Overlook | null = null;
     for (const from of at) {
       const eye = { x: from.x, y: from.y + eyeUp, z: from.z };
-      const c = spots.find((q) => Math.hypot(q.x - eye.x, q.y + HIM[1] - eye.y, q.z - eye.z) <= reach && HIM.some((up) => phys.lineOfSight(eye, { x: q.x, y: q.y + up, z: q.z })));
+      const c = spots.find((q) => Math.hypot(q.x - eye.x, q.y + HIM[1] - eye.y, q.z - eye.z) <= reach + BETWEEN && HIM.some((up) => phys.lineOfSight(eye, { x: q.x, y: q.y + up, z: q.z })));
       if (c && (seen = { how: boss ? 'boss' : 'sees', spawn: e, from, x: c.x, z: c.z, far: Math.hypot(c.x - from.x, c.z - from.z) })) break;
     }
     const off = Math.min(...ground.map((b) => toBox(b, e.pos)));
@@ -116,6 +134,44 @@ export function overlooking(level: Level, groupId: number, ground: readonly Box3
   return out;
 }
 
+/** A spot of this box inside the polygon and in none of the disks, or null. EXACT but for 1 cm, no grid a narrow strip could slip through: whatever is left uncovered has a corner, and that
+ *  is a corner of the box or the polygon, or a place where two of their sides or the disks' rims cross. So round each of those it is looked whether anything is left. */
+function bareSpot(poly: readonly Flat[], box: Box3, disks: readonly { pos: Vec3; radius: number }[]): Flat | null {
+  const inside = (x: number, z: number): boolean => {
+    let yes = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) yes = !yes;
+    }
+    return yes;
+  };
+  const sides = (q: readonly Flat[]) => q.map((a, i) => [a, q[(i + 1) % q.length]] as const);
+  const his = sides(poly), its = sides(corners(box)), at: Flat[] = [...poly, ...corners(box)];
+  for (const [a, b] of his) for (const [c, d] of its) {
+    const ux = b.x - a.x, uz = b.z - a.z, vx = d.x - c.x, vz = d.z - c.z, n = ux * vz - uz * vx;
+    if (Math.abs(n) < 1e-12) continue;
+    const t = ((c.x - a.x) * vz - (c.z - a.z) * vx) / n, r = ((c.x - a.x) * uz - (c.z - a.z) * ux) / n;
+    if (t >= -1e-9 && t <= 1 + 1e-9 && r >= -1e-9 && r <= 1 + 1e-9) at.push({ x: a.x + ux * t, z: a.z + uz * t });
+  }
+  disks.forEach((q, i) => {
+    for (const [a, b] of [...his, ...its]) {
+      const ux = b.x - a.x, uz = b.z - a.z, wx = a.x - q.pos.x, wz = a.z - q.pos.z, A = ux * ux + uz * uz, B = wx * ux + wz * uz, D = B * B - A * (wx * wx + wz * wz - q.radius * q.radius);
+      if (A > 0 && D >= 0) for (const t of [(-B - Math.sqrt(D)) / A, (-B + Math.sqrt(D)) / A]) if (t >= 0 && t <= 1) at.push({ x: a.x + ux * t, z: a.z + uz * t });
+    }
+    for (const o of disks.slice(i + 1)) {
+      const dx = o.pos.x - q.pos.x, dz = o.pos.z - q.pos.z, d = Math.hypot(dx, dz);
+      if (d < 1e-9 || d > q.radius + o.radius || d < Math.abs(q.radius - o.radius)) continue;
+      const m = (d * d + q.radius * q.radius - o.radius * o.radius) / (2 * d), h = Math.sqrt(Math.max(0, q.radius * q.radius - m * m));
+      for (const k of [-1, 1]) at.push({ x: q.pos.x + (dx * m - k * dz * h) / d, z: q.pos.z + (dz * m + k * dx * h) / d });
+    }
+  });
+  for (const p of at) for (let k = 0; k < 32; k++) {
+    const x = p.x + 0.01 * Math.sin(((k + 0.5) * Math.PI) / 16), z = p.z + 0.01 * Math.cos(((k + 0.5) * Math.PI) / 16);
+    if (x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z && inside(x, z) && !disks.some((q) => Math.hypot(x - q.pos.x, z - q.pos.z) <= q.radius)) return { x, z };
+  }
+  return null;
+}
+
 /** A HUNTER roams his hunt's ground, so his post says nothing; what keeps him out of a battle is a quiet place (`Hunt.quiet`: no member stands in one, no strike of theirs begins at
  *  a player inside). A spot of this ground that lies on a hunt and in none of its quiet places, one for each hunt; not where all its hunters keep to the edge themselves. */
 export function huntsOver(level: Level, ground: readonly Box3[], classOf: (e: EnemySpawn) => string, keeps: (cls: string) => boolean): { hunt: number; x: number; z: number }[] {
@@ -123,18 +179,12 @@ export function huntsOver(level: Level, ground: readonly Box3[], classOf: (e: En
   for (const h of level.hunts ?? []) {
     const hunters = level.spawns.enemies.filter((e) => e.ambush?.hunt === h.id);
     if (hunters.length && hunters.every((e) => keeps(classOf(e)))) continue; // (one without hunters yet counts: they may come after the battle is placed, as at the first well)
-    const on = (x: number, z: number): boolean => {
-      let inside = false;
-      for (let i = 0, j = h.bounds.length - 1; i < h.bounds.length; j = i++) {
-        const a = h.bounds[i], b = h.bounds[j];
-        if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside;
-      }
-      return inside;
-    };
-    const quiet = (x: number, z: number): boolean => QUIET_PLACES.read && (h.quiet ?? []).some((q) => Math.hypot(x - q.pos.x, z - q.pos.z) <= q.radius);
-    let bare: { hunt: number; x: number; z: number } | null = null;
-    for (const b of ground) for (const x of along(b.min.x, b.max.x, 1)) for (const z of along(b.min.z, b.max.z, 1)) if (!bare && on(x, z) && !quiet(x, z)) bare = { hunt: h.id, x, z };
-    if (bare) out.push(bare);
+    for (const b of ground) {
+      const bare = bareSpot(h.bounds, b, QUIET_PLACES.read ? (h.quiet ?? []) : []);
+      if (!bare) continue;
+      out.push({ hunt: h.id, ...bare });
+      break;
+    }
   }
   return out;
 }

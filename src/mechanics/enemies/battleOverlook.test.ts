@@ -24,14 +24,15 @@ const WALL = [solid(box3(-60, 0, -3, 60, 8, -2))];
 const refused = (l: Level) => battleProblems(l).filter((p) => p.includes('7901'));
 
 it('the numbers are the classes\' own', () => {
-  expect(OUTSIDERS.heavy).toEqual({ reach: HEAVY.visionRangeAlert, leash: HEAVY.guardLeash });
+  expect(OUTSIDERS.heavy).toEqual({ reach: HEAVY.visionRangeAlert, leash: HEAVY.guardLeash, eye: HEAVY.height - 0.15 });
   expect(OUTSIDERS.phantom).toEqual({ reach: NINJA.visionRangeAlert, leash: PHANTOM_AI.leash });
   // (the sorcerer's 60 m draft: then it is SORCERER.reach; his coder, c01ba53a)
   expect(OUTSIDERS.sorcerer).toEqual({ reach: Math.max(NINJA.visionRangeAlert, SORCERER.castRange), leash: SORCERER.leash, up: SORCERER.height });
   expect(OUTSIDERS.archer).toEqual({ reach: ARCHER.visionRangeAlert });
   expect(WATCH_POST).toBe(ARCHER_AI.postRadius);
-  expect(OUTSIDERS.berserker).toEqual({ reach: BERSERKER_AI.visionRangeAlert });
+  expect(OUTSIDERS.berserker).toEqual({ reach: BERSERKER_AI.visionRangeAlert, eye: BERSERKER_AI.eyeHeight });
   for (const cls of ['bandit', 'lieutenant']) expect(OUTSIDERS[cls]).toEqual({ reach: BANDIT_AI.visionRangeAlert });
+  expect(BANDIT_AI.eyeHeight, 'no `eye` in the table: a red\'s').toBe(NINJA.eyeHeight);
 });
 
 describe('refused: he sees a player on the ground', () => {
@@ -39,6 +40,8 @@ describe('refused: he sees a player on the ground', () => {
     const watch = { watch: [at(0, 0, 0)] };
     expect(refused(level('archer', at(0, 0, -40), watch))).toHaveLength(1);
     expect(refused(level('archer', at(0, 0, -50), watch))).toEqual([]);
+    // (GUARDS BETWEEN: 44.1 m off with 44 m of sight, it errs toward refusing)
+    expect(refused(level('archer', at(0, 0, -44.1 - WATCH_POST), watch))).toHaveLength(1);
     expect(refused(level('archer', at(0, 0, -20), watch, WALL))).toEqual([]);
     expect(refused(level('bandit', at(0, 0, -20)))).toHaveLength(1);
     expect(refused(level('blade', at(0, 0, -5)))).toEqual([]);
@@ -57,6 +60,39 @@ describe('refused: he sees a player on the ground', () => {
     expect(refused(level('heavy', at(0, 0, -60), { ground: [box3(-3, 0, -62, 3, 4, -15)] }))).toHaveLength(1);
     expect(refused(level('phantom', at(0, 0, -60), { ambush: { at: at(0, 0, -60), radius: 4, leash: box3(-3, 0, -62, 3, 4, -15) } }))).toHaveLength(1);
     expect(refused(level('sorcerer', at(0, 0, -90), { fightAt: at(0, 0, -30) }))).toHaveLength(1);
+  });
+});
+
+describe('nothing is missed by the spacing (Sol on a971bea5; the Lead ad9d617f)', () => {
+  it('a guard box: the one corner beside the battle, farthest from his post', () => {
+    // GUARDS spread(): all four corners of a box, not two opposite ones
+    expect(refused(level('bandit', at(70, 0, -60), { guardBox: box3(10.5, 0, -60, 70, 4, -0.5) }))).toHaveLength(1);
+  });
+  it('a guard box narrower than the step: its middle, in front of a passage', () => {
+    // GUARDS across(): from its corners he only sees the passage's walls (0.76 m wide, 13.5 m long)
+    const walls = [solid(box3(-60, 0, -16.5, -0.38, 8, -3)), solid(box3(0.38, 0, -16.5, 60, 8, -3))];
+    expect(refused(level('bandit', at(1, 0, -17), { guardBox: box3(-1, 0, -17, 1, 4, -16.9) }, walls))).toHaveLength(1);
+  });
+  it('an archer who watches from a far anchor, 2.5 m nearer than it', () => {
+    // GUARDS spread(): WATCH_POST
+    expect(refused(level('archer', at(0, 0, -75), { watch: [at(0, 0, 0)], patrol: [at(0, 0, -45.5)] }))).toHaveLength(1);
+  });
+  it('a low deck over the ground: he is seen under it, though not on it', () => {
+    // GUARDS floors(): both standing surfaces. The curtain over the deck's edge hides who stands on top
+    const roof = [solid(box3(-13, 1.8, -1, 13, 1.9, 21)), solid(box3(-60, 1.8, -3, 60, 12, -2))];
+    expect(refused(level('bandit', at(0, 0, -15), {}, roof))).toHaveLength(1);
+  });
+  it('a deck so low that he can only crouch under it: seen there all the same; one with no room at all is no floor', () => {
+    // GUARDS floors(): CROUCH_HEIGHT, not his standing height
+    const roof = (y: number) => [solid(box3(-13, y, -1, 13, y + 0.1, 21)), solid(box3(-60, y, -3, 60, 12, -2))];
+    expect(refused(level('bandit', at(0, 0, -15), {}, roof(1.2)))).toHaveLength(1);
+    expect(refused(level('bandit', at(0, 0, -15), {}, roof(0.9)))).toEqual([]);
+  });
+  it('a berserker looks over a wall a bandit does not', () => {
+    // GUARDS OUTSIDERS.eye
+    const wall = [solid(box3(-60, 0, -3, 60, 1.59, -2))];
+    expect(refused(level('berserker', at(0, 0, -15), {}, wall))).toHaveLength(1);
+    expect(refused(level('bandit', at(0, 0, -15), {}, wall))).toEqual([]);
   });
 });
 
@@ -114,6 +150,20 @@ describe('a battle on a hunt\'s ground', () => {
     // GUARDS QUIET_PLACES.read. The change that teaches the hunters to keep out of them turns it on and this row round, with a row that one really does
     expect(QUIET_PLACES.read).toBe(false);
     expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([expect.stringMatching(/no hunter reads quiet places yet/)]);
+  });
+  it.each([['along it', [{ x: -30, z: 5.4 }, { x: 30, z: 5.4 }, { x: 30, z: 5.7 }, { x: -30, z: 5.7 }]], ['across it', [{ x: 3.4, z: -30 }, { x: 3.7, z: -30 }, { x: 3.7, z: 30 }, { x: 3.4, z: 30 }]], ['a corner of it', [{ x: 9.8, z: 19.8 }, { x: 30, z: 19.8 }, { x: 30, z: 40 }, { x: 9.8, z: 40 }]]] as const)('a strip of a hunt 0.3 m wide, %s, is found', (_n, bounds) => {
+    // GUARDS bareSpot(): the shapes themselves, no grid
+    expect(hunter('phantom', { hunts: [{ id: 5, bounds: [...bounds], trails: [] }] } as Partial<Level>)).toHaveLength(1);
+  });
+  it('a hunt that only touches the ground along its edge does not count', () => {
+    expect(hunter('phantom', { hunts: [{ id: 5, bounds: [{ x: -30, z: -30 }, { x: 30, z: -30 }, { x: 30, z: 0 }, { x: -30, z: 0 }], trails: [] }] } as Partial<Level>)).toEqual([]);
+  });
+  it('once they read them: a gap of 0.3 m between two quiet places is found', () => {
+    QUIET_PLACES.read = true;
+    onTestFinished(() => void (QUIET_PLACES.read = false));
+    const R = 1000, two = (gap: number) => hunt([{ pos: at(0, 0, 9 - R), radius: R }, { pos: at(0, 0, 9 + gap + R), radius: R }]);
+    expect(hunter('phantom', two(0.3))).toHaveLength(1);
+    expect(hunter('phantom', two(-0.3)), 'they overlap').toEqual([]);
   });
   it('once they do: refused unless its quiet places together cover the ground; the message names a spot outside', () => {
     QUIET_PLACES.read = true;
