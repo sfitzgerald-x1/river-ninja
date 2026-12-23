@@ -38,7 +38,8 @@ function build(seed: number): Level {
 
 /** how many of THE FOUR are awake at once (as `up` below: anything but unaware), who, and how many of them were `alert`; who was awake
  *  as he set foot on the stones; and how many of them are ENGAGED at once (the Mechanics Lead's ruling, 2026-12-23: the limit of two counts these):
- *  who is COMING FOR HIM, alert and nearer to him than a second before, or ATTACKING HIM, from the first sign of a blow, a leap, a throw or a
+ *  who is COMING FOR HIM, alert and by his OWN steps a metre or more nearer to him than a second before (the archer on her stand comes for nobody when
+ *  he rolls toward her, nor does a sentry who stands at the edge of his box), or ATTACKING HIM, from the first sign of a blow, a leap, a throw or a
  *  shot until the time its warning gives (a throw out of a sentry's box is one like any other) */
 class Together {
   most = 0;
@@ -46,10 +47,13 @@ class Together {
   alert = 0;
   engaged = 0;
   engagedWho = '';
+  /** the count before the correction of 2026-12-23: nearer to him than a second before, by whosever steps */
+  engagedOld = 0;
   atStones: number[] | null = null;
   private readonly four: Actor[];
-  /** how far each was from him, step by step; and his last attack: its kind, and until when it counts */
-  private readonly off = new Map<number, number[]>();
+  /** where each stood, step by step; and his last attack: its kind, and until when it counts */
+  private readonly off = new Map<number, Vec3[]>();
+  private readonly gap = new Map<number, number[]>();
   private readonly strike = new Map<number, { kind: string; until: number }>();
   constructor(private readonly sim: Sim, foes: readonly Actor[]) {
     this.four = foes.filter((a) => (FOUR as readonly number[]).includes(a.id));
@@ -63,16 +67,27 @@ class Together {
     return this.four.flatMap((a) => {
       const ds = this.off.get(a.id) ?? [];
       this.off.set(a.id, ds);
-      ds.push(Math.hypot(a.pos.x - him.x, a.pos.y - him.y, a.pos.z - him.z));
+      ds.push({ ...a.pos });
       if (a.hp() <= 0) return [];
       const s = this.strike.get(a.id);
       if (s && this.sim.time <= s.until) return [`${a.id} attacking (${s.kind})`];
       const before = ds[ds.length - 1 - SECOND];
-      return a.awareness() === 'alert' && before !== undefined && ds[ds.length - 1] < before ? [`${a.id} coming`] : [];
+      // (both measured to where he is NOW: what his own running does to the distance is not theirs)
+      const to = (q: Vec3) => Math.hypot(q.x - him.x, q.z - him.z);
+      return a.awareness() === 'alert' && before !== undefined && to(before) - to(a.pos) >= 1 ? [`${a.id} coming`] : [];
     });
   }
   see(him: Vec3): void {
     const at = this.engagement(him);
+    const old = this.four.filter((a) => {
+      const ds = this.gap.get(a.id) ?? [];
+      this.gap.set(a.id, ds);
+      ds.push(Math.hypot(a.pos.x - him.x, a.pos.y - him.y, a.pos.z - him.z));
+      const k = this.strike.get(a.id);
+      const b = ds[ds.length - 1 - Math.round(1 / FIXED_DT)];
+      return a.hp() > 0 && ((k && this.sim.time <= k.until) || (a.awareness() === 'alert' && b !== undefined && ds[ds.length - 1] < b));
+    }).length;
+    this.engagedOld = Math.max(this.engagedOld, old);
     if (at.length > this.engaged) [this.engaged, this.engagedWho] = [at.length, `${at.join(' + ')}, he at (${him.x.toFixed(0)}, ${him.z.toFixed(0)})`];
     const up = this.four.filter((a) => a.hp() > 0 && a.awareness() !== 'unaware');
     if (up.length > this.most) [this.most, this.who] = [up.length, up.map((a) => `${a.id} ${a.awareness()}`).join(' + ')];
@@ -80,7 +95,7 @@ class Together {
     if (!this.atStones && onStones(him)) this.atStones = up.map((a) => a.id);
   }
   /** the numbers alone: the passes are kept, their worlds are not */
-  done() { return { most: this.most, who: this.who, alert: this.alert, engaged: this.engaged, engagedWho: this.engagedWho, atStones: this.atStones }; }
+  done() { return { most: this.most, who: this.who, alert: this.alert, engaged: this.engaged, engagedOld: this.engagedOld, engagedWho: this.engagedWho, atStones: this.atStones }; }
 }
 
 /** the real player holds forward along `pts` with everyone in; who notices him, who strikes, and where he is then */
@@ -172,19 +187,40 @@ function inPicture(v: EyeView, p: Vec3): boolean {
  *  warning from outside the picture). The warning lives as long as her view shows the draw: the arrow's flight is in `secs` alone. Two of her
  *  arrows are never in the air at once (ARCHER.arrowLife is shorter than her cooldown), so a hit is the last one's */
 function arrowsOf(s: ReturnType<typeof stage>) {
+  /** THE SPLIT (the Mechanics Lead, 2026-12-23): of each arrow, when it was nearest to him and whether it struck; and his rolls: when each began, and its
+   *  angle to the way he was running the moment before */
   const her = s.foes.find((a) => a.id === Q.archer.id);
+  const split = { arrows: [] as { from: number; shot: number; near: number; at: number; hit: boolean }[], rolls: [] as { t: number; deg: number; line: number }[] };
+  let run = { x: 0, z: 1 };
+  s.sim.events.on('dodge', (e) => {
+    if (e.id !== s.player.id) return;
+    const d = Math.hypot(e.dir.x, e.dir.z) || 1;
+    // (and to the line from her to him: 90 is square across it)
+    const l = her ? { x: s.player.pos.x - her.pos.x, z: s.player.pos.z - her.pos.z } : { x: 0, z: 1 };
+    const line = (Math.acos(Math.min(1, Math.abs(e.dir.x * l.x + e.dir.z * l.z) / d / (Math.hypot(l.x, l.z) || 1))) * 180) / Math.PI;
+    split.rolls.push({ line, t: s.sim.time, deg: (Math.acos(Math.max(-1, Math.min(1, (e.dir.x * run.x + e.dir.z * run.z) / d))) * 180) / Math.PI });
+  });
   const out = { shot: 0, hits: [] as { secs: number; seen: number; clear: number; edge: number; at: string }[] };
   type Tell = { from: number; seen: number; clear: number; edge: number };
   const now: { tell: Tell | null; last: Tell | null } = { tell: null, last: null };
   s.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === Q.archer.id) now.tell = e.kind === 'shoot' && e.duration > 0 ? { from: s.sim.time, seen: 0, clear: 0, edge: 0 } : null; });
-  s.sim.events.on('throw', (e) => { if (e.ownerId === Q.archer.id) { out.shot++; now.last = now.tell; } });
+  s.sim.events.on('throw', (e) => { if (e.ownerId === Q.archer.id) { out.shot++; now.last = now.tell; split.arrows.push({ from: now.tell?.from ?? s.sim.time, shot: s.sim.time, near: Infinity, at: s.sim.time, hit: false }); } });
   s.sim.events.on('hit', (e) => {
     if (e.attackerId !== Q.archer.id || e.targetId !== s.player.id || e.kind !== 'enemyArrow' || e.damage <= 0) return;
+    const mine = split.arrows[split.arrows.length - 1];
+    if (mine) [mine.hit, mine.at] = [true, s.sim.time];
     const t = now.last ?? { from: s.sim.time, seen: 0, clear: 0, edge: 0 };
     out.hits.push({ secs: s.sim.time - t.from, seen: t.seen, clear: t.clear, edge: t.edge, at: `(${s.player.pos.x.toFixed(0)}, ${s.player.pos.z.toFixed(0)})` });
   });
   /** after every step */
   const look = () => {
+    const v = s.player.vel, speed = Math.hypot(v.x, v.z);
+    if (speed > 3 && !/dodge|roll/i.test(s.player.view().anim)) run = { x: v.x / speed, z: v.z / speed };
+    const fly = split.arrows[split.arrows.length - 1];
+    if (fly && !fly.hit) for (const q of s.sim.projectiles.map((p) => p.view())) if (q.kind === 'arrow' && !q.stuck) {
+      const d = Math.hypot(q.pos.x - s.player.pos.x, q.pos.y - s.player.pos.y - 1, q.pos.z - s.player.pos.z);
+      if (d < fly.near) [fly.near, fly.at] = [d, s.sim.time];
+    }
     const t = now.tell;
     if (!t || !her || her.hp() <= 0 || her.view().telegraph !== 'shoot') return;
     const [eye, p] = [s.eye.view(), { x: her.pos.x, y: her.pos.y + 1.2, z: her.pos.z }];
@@ -192,7 +228,13 @@ function arrowsOf(s: ReturnType<typeof stage>) {
     t.seen += FIXED_DT;
     if (s.sim.physics.lineOfSight(eye.pos, p)) t.clear += FIXED_DT;
   };
-  return { out, look };
+  /** each arrow in a word: struck or missed, and his roll between her warning and its arrival */
+  const words = () => split.arrows.map((a) => {
+    const r = split.rolls.filter((q) => q.t >= a.from && q.t <= a.at + 0.02).pop();
+    const way = !r ? '' : r.deg < 45 ? 'along his run' : r.deg > 135 ? 'against it' : 'across it';
+    return `${a.hit ? 'HIT' : 'miss'}, ${r ? `a roll ${way}, ${r.line > 45 ? 'across' : 'along'} her line, ${(a.at - r.t).toFixed(2)} s before it, ${(r.t - a.from).toFixed(2)} s after her warning` : 'no roll'}`;
+  });
+  return { out, look, words };
 }
 /** a roll in the direction (x, z) of the world, put on his running: the stick alone turns, the camera stays on his way */
 function rolling(go: InputState, x: number, z: number): InputState {
@@ -225,7 +267,7 @@ function dodger(L0: Level, pts: Pts, who: Who, pace: 'run' | 'sprint', delay: nu
     s.four.see(s.player.pos);
     arrows.look();
   }
-  return { there: i >= pts.length, secs: n * FIXED_DT, lost: s.hurt.lost, struck: s.struck, four: s.four.done(), arrows: arrows.out, answered: him.warnings.filter((w) => w.askedAt !== null).length, strikes: him.warnings.length };
+  return { there: i >= pts.length, secs: n * FIXED_DT, lost: s.hurt.lost, struck: s.struck, four: s.four.done(), arrows: arrows.out, split: arrows.words(), answered: him.warnings.filter((w) => w.askedAt !== null).length, strikes: him.warnings.length };
 }
 const dodgers = (l: Level, seed: number, side: 'left' | 'right', pace: 'run' | 'sprint', who: Who) => once(`dodger ${who} ${side} ${pace} ${seed}`, () => Array.from({ length: 20 }, (_, k) => dodger(l, side === 'left' ? LEFT_PATH : rightOf(), who, pace, k * 23, seed * 1000 + k)));
 
@@ -616,6 +658,10 @@ for (const seed of [1, 8])
           const hits = xs.flatMap((x, k) => x.arrows.hits.map((h) => ({ ...h, pass: k + 1 })));
           const says = hits.map((h) => `#${h.pass} at ${h.at}: ${h.secs.toFixed(2)} s from her warning to the hit, in his picture ${h.seen.toFixed(2)} (clear to see ${h.clear.toFixed(2)}), outside it with the edge mark ${h.edge.toFixed(2)}`);
           console.log(`QUIET seed ${seed}, her arrows on the left at a ${pace}, the ${who} player: ${xs.reduce((t, x) => t + x.arrows.shot, 0)} shot, ${hits.length} hit him${says.length ? `: ${says.join('; ')}` : ''}`);
+          // (the split: how often each kind, its seconds rounded to a tenth)
+          const kinds = new Map<string, number>();
+          for (const w of xs.flatMap((x) => x.split)) { const k = w.replace(/(\d+\.\d)\d/g, '$1'); kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+          console.log(`QUIET seed ${seed}, THE SPLIT of her arrows at a ${pace}, the ${who} player: ${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} x ${k}`).join(' | ') || 'none shot'}`);
           hits.forEach((h, k) => { if (Math.max(h.seen, h.edge) < 0.5 - 1e-6) bad.push(`left, ${pace}, ${who}: an arrow with too little warning, ${says[k]}`); });
         }
       const rolls = Array.from({ length: 20 }, (_, k) => arrowRoller(l, LEFT_PATH, k * 23));
@@ -631,7 +677,7 @@ for (const seed of [1, 8])
         for (const [n, xs] of [[`at a ${pace}`, leftRuns(l, seed, pace)], [`at a ${pace}, the decent player`, dodgers(l, seed, 'left', pace, 'decent')], [`at a ${pace}, the ordinary player`, dodgers(l, seed, 'left', pace, 'ordinary')]] as [string, Runner[]][]) {
           const awake = xs.reduce((a, b) => (b.four.most > a.four.most ? b : a)).four;
           const worst = xs.reduce((a, b) => (b.four.engaged > a.four.engaged ? b : a)).four;
-          console.log(`QUIET seed ${seed}, at once on the left ${n}: awake per pass ${xs.map((x) => x.four.most).join(' ')}, the most: ${awake.who || 'nobody'} (alert at once, at most ${Math.max(...xs.map((x) => x.four.alert))}); ENGAGED per pass ${xs.map((x) => x.four.engaged).join(' ')}, the most: ${worst.engagedWho || 'nobody'}`);
+          console.log(`QUIET seed ${seed}, at once on the left ${n}: awake per pass ${xs.map((x) => x.four.most).join(' ')}, the most: ${awake.who || 'nobody'} (alert at once, at most ${Math.max(...xs.map((x) => x.four.alert))}); ENGAGED per pass ${xs.map((x) => x.four.engaged).join(' ')} (counted the old way ${xs.map((x) => x.four.engagedOld).join(' ')}), the most: ${worst.engagedWho || 'nobody'}`);
           if (worst.engaged > 2) bad.push(`${n}: ${worst.engagedWho}`);
         }
       for (const pace of ['sprint', 'run'] as const) console.log(`QUIET seed ${seed}, awake at once on the RIGHT at a ${pace}: per pass ${rightRuns(l, seed, pace).map((x) => x.most).join(' ')}`);
