@@ -1169,3 +1169,6 @@ export const LAUNCH = {
   juggleMax: 3, // air hits that still lift; later hits only damage
   landGetUp: 0.4, // s of 'getUp' on landing (then KNOCKDOWN.immunity runs)
 } as const;
+
+/** (from ce47fc76: the cap of throws from beyond sight) */
+export const UNSEEN_THROW = { cap: 24 } as const;
