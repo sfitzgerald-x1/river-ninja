@@ -72,6 +72,8 @@ src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TA
 
 **Which commit CI tests.** At the start of a PR run, CI fetches `main` and pins it with the event's PR head. Every build and test job verifies the same local merge commit, with `main` as its first parent for proof selection. None uses GitHub's cached PR merge tree. The closing check publishes `PR_CI_INPUTS head=<sha> main=<sha>` in its log and summary. For merge readiness, read only the closing job and require a successful check whose reported head matches the live PR head and whose pinned `main` is at least as recent as the last merge in the same rule area. Main pushes and manual workflows keep their normal checkout.
 
+**Repeated seeds.** `nightlySeedRepeats` in `scripts/proof-cases.json` lists exact seed-1 cases and the alternate seeds that only repeat them. PRs run seed 1 and every unlisted case; the same Nightly shards require the entire listed inventory, including repeats from otherwise fast files. Full manual runs are unchanged. Don't list seed-specific controls or save, boss-gate, stuck/recovery, or hit-warning checks.
+
 **Which slow tests a PR runs.** A PR that changes a slow test or one of its watched paths makes that test a *candidate*,
 whatever its tier. The planner targets **9 minutes** per regular shard (1,458 s of roster weights at observed parallel
 throughput); a file above that is planned alone if selected. The regular slow test step and job both allow **30 minutes**;

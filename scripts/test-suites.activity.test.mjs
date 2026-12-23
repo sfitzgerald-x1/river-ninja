@@ -21,7 +21,7 @@ const decidingName = `${rewindSuite} > ${decidingCase}`;
 const newGate = "a keeper's new gate case";
 const newGateName = `${rewindSuite} > ${newGate}`;
 
-function fixture(t, { rewind, extraGate, optional = {}, slowFast } = {}) {
+function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -30,9 +30,9 @@ function fixture(t, { rewind, extraGate, optional = {}, slowFast } = {}) {
     writeFileSync(file, contents, options);
   };
   const row = (path, tier) => `${path}\t1\t${path}\t${tier}\tfixture\n`;
-  const roster = rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
+  const roster = repeat ? row(partial, 'pr') : rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
     + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly');
-  const changed = rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
+  const changed = repeat ? [partial] : rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
   put('scripts/slow-tests.tsv', roster);
   // Inject a measured duration via Vitest's reporter hook; exercise the real runner without spending a minute.
   put('vite.config.mjs', `export default { test: { include: ["src/**/*.test.ts"]${slowFast ? `,
@@ -48,6 +48,18 @@ function fixture(t, { rewind, extraGate, optional = {}, slowFast } = {}) {
   put(runSave, 'import { it } from "vitest"; it.skip("saves", () => {});');
   put(fastSibling, `import { it } from "vitest"; it("checks gameplay", () => { ${slowFast === 'fail' ? 'throw Error("gameplay failed");' : ''} });`);
   if (slowFast) put('src/0.test.ts', 'import { it } from "vitest"; it("runs in the other shard", () => {});');
+  if (repeat) {
+    const repeated = `import { describe, it } from 'vitest';
+      describe('inventories (trim only named cases)', () => {
+        it${repeat === 'skip-primary' ? '.skip' : ''}('seed 1: geometry', () => {});
+        ${repeat === 'missing-repeat' ? '' : `it('seed 2: geometry', () => { throw Error('Nightly sees the bad second seed'); });`}
+        it('seed 2: a different geometry check', () => console.log('kept unique alternate seed'));
+        it${repeat === 'skip-new' ? '.skip' : ''}('new safety case', () => {});
+      });`;
+    put(partial, repeated);
+    put(runSave, 'import { it } from "vitest"; it("saves", () => {});');
+    put('src/b-repeat.test.ts', repeated);
+  }
   if (rewind) put(worldReset, `import { describe, it } from 'vitest';
     describe(${JSON.stringify(rewindSuite)}, () => {
       it('ordinary respawn', () => {});
@@ -69,7 +81,10 @@ else process.exit(2);
   const sentinel = 'src/short-proof.test.ts';
   put(sentinel, 'import { describe, it } from "vitest"; describe("fort", () => { it("holds", () => {}); it("unselected", () => { throw Error("this must not run"); }); });');
   put('scripts/proof-cases.json', JSON.stringify({ longSearch: {}, nightlyDiagnostics: [],
-    required: rewind ? { [worldReset]: [`${rewindSuite} > ordinary respawn`, decidingName] } : {}, optional, sentinels: {
+    required: rewind ? { [worldReset]: [`${rewindSuite} > ordinary respawn`, decidingName] } : {}, optional,
+    nightlySeedRepeats: repeat ? Object.fromEntries([partial, 'src/b-repeat.test.ts'].map((file) => [file, {
+      'inventories (trim only named cases) > seed 1: geometry': [2],
+    }])) : {}, sentinels: {
     movement: { [sentinel]: { required: ['fort > holds'] } },
     'world-geometry': { [sentinel]: { required: ['fort > wrong gate'] } },
   } }));
@@ -77,13 +92,13 @@ else process.exit(2);
   const viaAlias = join(root, 'script-alias');
   symlinkSync(join(root, 'scripts'), viaAlias, 'dir');
   const summaryPath = join(root, 'summary.md');
-  const run = (args, measure = '') => {
+  const run = (args, measure = '', env = {}) => {
     rmSync(summaryPath, { force: true });
     const { status, stdout, stderr, error } = spawnSync(process.execPath,
       [join(viaAlias, 'test-suites.mjs'), ...args, '--maxWorkers=1'], {
         cwd: root, encoding: 'utf8', timeout: 30_000,
         env: { ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`, MEASURE: measure,
-          ...(slowFast && { GITHUB_EVENT_NAME: 'pull_request' }), GITHUB_STEP_SUMMARY: summaryPath, FORCE_COLOR: '0' },
+          ...(slowFast && { GITHUB_EVENT_NAME: 'pull_request' }), GITHUB_STEP_SUMMARY: summaryPath, FORCE_COLOR: '0', ...env },
       });
     assert.ifError(error);
     return { status, log: stdout + stderr, summary: existsSync(summaryPath) ? readFileSync(summaryPath, 'utf8') : '' };
@@ -163,6 +178,35 @@ test('a new passing gate case is named in the summary and its command pins it', 
   const pinned = run(['pr']);
   assert.equal(pinned.status, 0, pinned.log);
   assert.ok(!pinned.summary.includes('not on the list yet'), pinned.summary);
+});
+
+test('PRs defer only named seed repeats; Nightly runs them even for normally fast files', (t) => {
+  const run = fixture(t, { repeat: 'active' });
+  for (const [args, env] of [
+    [['pr'], {}],
+    [['fast', '--shard=2/2', fastSibling, 'src/b-repeat.test.ts'], { GITHUB_EVENT_NAME: 'pull_request' }],
+  ]) {
+    const pr = run(args, '', env);
+    assert.equal(pr.status, 0, pr.log);
+    assert.match(pr.log, /kept unique alternate seed/);
+    assert.match(pr.summary, /Repeated seed cases deferred to Nightly/);
+  }
+  for (const path of [partial, 'src/b-repeat.test.ts']) {
+    const night = run(['slow', path], '', { RN_NIGHTLY_SEED_REPEATS: '1' });
+    assert.equal(night.status, 1, night.log);
+    assert.match(night.log, /Nightly sees the bad second seed/);
+  }
+  const manual = fixture(t, { repeat: 'missing-repeat' })(['slow', partial], '', { RN_NIGHTLY_SEED_REPEATS: '0' });
+  assert.equal(manual.status, 0, manual.log);
+  for (const [repeat, problem] of [
+    ['skip-primary', 'required case skipped: inventories'],
+    ['missing-repeat', 'optional case missing: inventories'],
+    ['skip-new', 'unexpected case skipped: inventories'],
+  ]) {
+    const result = fixture(t, { repeat })(['pr']);
+    assert.equal(result.status, 1, result.log);
+    assert.ok(result.log.includes(problem), result.log);
+  }
 });
 
 test('sentinel executes only the exact named case and fails for a different gate case', (t) => {
