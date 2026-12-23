@@ -211,8 +211,8 @@ describe('the mausoleum wraith guard (wraith.ts)', () => {
     expect(WRAITH.riseTime[1]).toBeGreaterThan(WRAITH.riseTime[2]);
   });
 
-  it('height gain (Lead 624fd9c7): cannot be launched or stood on; air-swipe hit triggers pogoVy (reported to Forest owner for Movement Audit)', () => {
-    // GUARDS no launchable() and no solid standing contact; documents COMBAT.airSwipe.pogoVy bounce on air-swipe hit
+  it('height gain (Lead a98908fa): 20 air swipes, jumps and heavies onto the wraith leave player feet no higher than without it (no pogo off wisps)', () => {
+    // GUARDS playerCombat.ts strike(): `t.view().ninjaClass !== 'wisp'` (no pogo off ghosts), no launchable(), no solid contact
     const measureMaxY = (withWraith: boolean, mode: 'jump' | 'heavy' | 'airSwipe', tryIdx: number) => {
       const level = makeLevel();
       const w = setupReal([], at(0, 0, 12.2), level, 0);
@@ -235,11 +235,31 @@ describe('the mausoleum wraith guard (wraith.ts)', () => {
       return maxY;
     };
     for (let k = 0; k < 20; k++) {
-      const mode = k % 2 === 0 ? 'jump' : 'heavy';
-      expect(measureMaxY(true, mode, k), `try ${k} (${mode}): no height gain without air-swipe pogo`).toBeLessThanOrEqual(measureMaxY(false, mode, k) + 0.02);
+      expect(measureMaxY(true, 'airSwipe', k), `airSwipe try ${k}: no pogo height gain off wraith`).toBeLessThanOrEqual(measureMaxY(false, 'airSwipe', k) + 0.02);
     }
-    // Air-swipe hit DOES trigger COMBAT.airSwipe.pogoVy (forest owner informed for Movement Audit)
-    expect(measureMaxY(true, 'airSwipe', 99)).toBeGreaterThan(measureMaxY(false, 'airSwipe', 99) + 0.1);
+    for (let k = 0; k < 10; k++) {
+      const mode = k % 2 === 0 ? 'jump' : 'heavy';
+      expect(measureMaxY(true, mode, 50 + k), `try ${k} (${mode}): no height gain`).toBeLessThanOrEqual(measureMaxY(false, mode, 50 + k) + 0.02);
+    }
+    // Ronin's own wisps keep their pogo (Lead 7b55e1ee): an actor without noPogo still triggers COMBAT.airSwipe.pogoVy
+    const roninWispMaxY = () => {
+      const level = makeLevel();
+      const w = setupReal([], at(0, 0, 12.2), level, 0);
+      const dummy = {
+        id: 4999, kind: 'ninja' as const, faction: 'enemy' as const, pos: at(0, 0, 13.4), vel: at(0, 0, 0), yaw: Math.PI,
+        alive: () => true, hp: () => 1, maxHp: () => 1, awareness: () => 'alert' as const, bounds: () => box3(-0.35, 0, 13.05, 0.35, 1.7, 13.75), update: () => {},
+        receiveHit: () => ({ applied: true, damage: 1, killed: false }),
+        view: () => ({ id: 4999, kind: 'ninja' as const, ninjaClass: 'wisp' as const, pos: at(0, 0, 13.4), vel: at(0, 0, 0), yaw: Math.PI, anim: 'idle' as const, animTime: 0, animProgress: 0, comboIndex: 0, charge: 0, grounded: true, wallNormal: null, climbDir: null, height: 1.7, hp: 1, maxHp: 1, invulnerable: false, hitFlash: 0, awareness: 'alert' as const, hidden: false, aim: null, targetId: null }),
+      };
+      w.sim.add(dummy);
+      let maxY = 0;
+      for (let i = 0; i < 90; i++) {
+        w.step(scriptedInput((i < 40 ? ['forward'] : []) as never, (i === 5 ? ['jump'] : i === 20 ? ['attack'] : []) as never, [], 0));
+        if (w.player.pos.y > maxY) maxY = w.player.pos.y;
+      }
+      return maxY;
+    };
+    expect(roninWispMaxY(), 'Ronin wisp (without noPogo) keeps its pogo').toBeGreaterThan(measureMaxY(false, 'airSwipe', 99) + 0.1);
   });
 
   it('20-fight ordinary-player bench: wins >= 18/20, median hearts lost <= 1, 0 hits without warning', () => {

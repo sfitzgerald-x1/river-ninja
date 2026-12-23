@@ -56,6 +56,8 @@ export class WraithActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
+  /** Dissolving tomb wraith gives no air-swipe pogo (Lead 7b55e1ee); Ronin's summoned WispActor does not set this. */
+  readonly noPogo = true;
   readonly groupId: number;
   readonly pos: Vec3;
   readonly vel: Vec3 = { x: 0, y: 0, z: 0 };
