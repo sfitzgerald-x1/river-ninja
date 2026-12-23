@@ -6,7 +6,7 @@
 //  d. nobody is held in the corners, at the edges or on the tops;
 //  e. no new way on to the fort's wall.
 // The switch is on only while a level is built. THE WATER is a step of its own: where the level has none yet, the test lays still water in its copy.
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, type River, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, type Box3, type Vec3 } from '../../core/math';
@@ -24,7 +24,9 @@ import { SAKURA_GROUND_ON } from '../sakuraGround';
 
 // (THE SAKURA MAZE OFF here, with its ground: the moat is proven on the level without it. The two together are NOT proven: with the maze on, rows of the moat's ground and player tests are red
 // (23 December). Before the moat is switched on it is built and tried with the maze, and this goes)
+const mazeWas = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
 SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = false;
+afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = mazeWas; });
 
 const SEEDS = [1, 2, 3];
 const T = 1_800_000;

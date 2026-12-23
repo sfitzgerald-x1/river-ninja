@@ -4,7 +4,7 @@
 // item, solid and zone that does not stand on a cell an edit changed (a cell any of whose four vertices moved) is identical
 // by count and position (decor: kind, tag, position, scale, yaw, leg; solids: id, material, tag, box; zones: all of it).
 // Default: seed 1; the long form (`JOURNEY_LONG=1`): seeds 1–3.
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { buildJourney, JOURNEY_PARTS } from './ascent/journey';
@@ -27,7 +27,9 @@ import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 JOURNEY_STRETCH.on = false;
 // (the sakura maze off, and its ground, a late edit with a switch of its own, judged without it: the maze is planted on that ground, so without the
 // edits it is another wood altogether)
+const mazeWas = SAKURA_MAZE_ON.on;
 SAKURA_MAZE_ON.on = false;
+afterAll(() => { SAKURA_MAZE_ON.on = mazeWas; });
 
 // (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
 // `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)
