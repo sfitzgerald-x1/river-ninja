@@ -16,8 +16,27 @@ import { LEG4_LOOP_SHELF, LEG4_ROAD } from '../relief.draft';
 import { FOREST_LOOP_ON } from '../relief';
 import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
 import { longForm } from './mode';
+import { FOREST_HUNT_ON } from './forestHunt';
+import { FOREST_BROOK_OF } from '../forestBrook';
+import { FOREST_GROUND_ON } from '../forestGround';
+import { STRETCH_OF } from '../stretch';
+import { YARD_GROVE_BY } from './yardGrove';
+// (the old forest loop's own checks: run with the hunters' forest OFF — the loop as built, before the forest replaces it —
+// and with the terrain coder's forest ground OFF too: that ground is the forest's, never the loop's (its west foot rises over
+// the loop's shelf groves; with the forest on, the forest retires them))
+FOREST_HUNT_ON.on = false;
+FOREST_GROUND_ON.on = false;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
+/** the level as the player gets it, the hunters' forest and its ground on (this file's other checks have them off) */
+function finishedLevel(seed: number): Level {
+  FOREST_HUNT_ON.on = FOREST_GROUND_ON.on = true;
+  try {
+    return buildJourney(seed);
+  } finally {
+    FOREST_HUNT_ON.on = FOREST_GROUND_ON.on = false;
+  }
+}
 /** THE NO-DROP RULE's NAMED EXCEPTIONS, by group. Each pins its ONE approved trigger (position, radius, and per seed its worst
  *  drop within 10 m and within 5 m) and each approved hide BY SPAWN ID (its position and per-seed drops) — Sol's round 2 on
  *  #416: a waiver keyed by group with limits by array position let a new spawn or a second trigger slip through. A waived
@@ -37,6 +56,8 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
  *    lost (worst 2), cleared in 5 s. */
 type Pins = Record<number, [number, number]>;
 const EXEMPT: Record<number, { key: string; trigger: { at: [number, number]; y: number; radius: number; pins: Pins }; hides: Record<number, { pos: [number, number]; ys: Record<number, number>; pins: Pins }> }> = {
+  // (F1 and F2 are not in the finished game, the hunters' forest took their place: only the tests of borrowed waivers below, on the
+  // old level, use these two)
   260: { key: 'F1', trigger: { at: [-10.917, 573.042], y: 67.742, radius: 4, pins: { 1: [3.13, 2.64], 2: [3.42, 2.71], 3: [3.81, 2.68] } }, hides: {
     2200: { pos: [-5.879, 582.332], ys: { 1: 67.074, 2: 66.401, 3: 66.203 }, pins: { 1: [0.26, 0.26], 2: [0.29, 0.29], 3: [0.41, 0.41] } },
     2201: { pos: [-18.413, 565.472], ys: { 1: 65.962, 2: 65.96, 3: 66.073 }, pins: { 1: [1.48, 0.87], 2: [1.61, 0.91], 3: [2.11, 1.05] } },
@@ -70,7 +91,7 @@ const COURT: readonly number[] = [502, 507, 514, 517, 521, 522]; // (521, 522: t
  *  independent sweep (its own 0.1 m grid half a cell off dropWithin's, the heightfield's slopeDeg vs the walk limit). A waived
  *  group (EXEMPT): every member an approved spawn id, on its approved spot (≤ 0.05 m), carrying the ONE approved trigger
  *  (≤ 0.05 m, same radius), each within its own pinned drops. */
-function noDropProblems(L: Level, seed: number): { problems: string[]; lines: string[] } {
+function noDropProblems(L: Level, seed: number): { problems: string[]; lines: string[]; checked: number[] } {
   const hf = new Heightfield(L.terrain);
   const h = (x: number, z: number) => hf.height(x, z);
   const { depth, reach } = FOREST_LOOP.drop;
@@ -141,7 +162,7 @@ function noDropProblems(L: Level, seed: number): { problems: string[]; lines: st
     for (const x of hs) if (x.d > depth || x.i > depth) problems.push(`group ${g}: hide ${x.m.id} drops ${x.d.toFixed(3)} m (independent ${x.i.toFixed(3)}) > ${depth}`);
     lines.push(`group ${g} [${members.map((m) => m.id).join(', ')}]: trigger(s) ${tr.map((t) => `${t.d.toFixed(3)} (${t.i.toFixed(3)})`).join(', ')} m, hides ${hs.map((x) => `${x.d.toFixed(3)} (${x.i.toFixed(3)})`).join(' / ')} m`);
   }
-  return { problems, lines };
+  return { problems, lines, checked: [...groups.keys()] };
 }
 
 const KIT_LIP = 6.7; // Phase's lip reach (the lead's lip rule)
@@ -233,12 +254,14 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
       console.log(`FOREST LOOP seed ${seed}: pursuit line ${FOREST_PURSUIT_PATH.length} pieces, ${line.length} points (${line[0].x}, ${line[0].z}) → (${line[line.length - 1].x}, ${line[line.length - 1].z}); farthest trigger or hide ${far.toFixed(1)} m from it; groups ${[...new Set(forest.map((e) => e.groupId))].join(', ')}`);
     });
 
-    it(`seed ${seed}: THE NO-DROP RULE (the lead's) — no standable ground more than ${FOREST_LOOP.drop.depth} m lower within ${FOREST_LOOP.drop.reach} m of a road ambush's trigger disc or any of its hides: every ambush by its marker, present and future (F1, F2, groups 15, 300 and 232 exempt by name, pinned at their present drops); F4 / F5's hides ${FOREST_LOOP.hideBeyond} m or less beyond the trigger's edge; F4's hides on the bench's shelf, ${FOREST_LOOP.cutClear} m off its cut faces`, () => {
+    it(`seed ${seed}: THE NO-DROP RULE (the lead's) — no standable ground more than ${FOREST_LOOP.drop.depth} m lower within ${FOREST_LOOP.drop.reach} m of a road ambush's trigger disc or any of its hides: every ambush of the FINISHED level by its marker, present and future (groups 15, 300 and 232 exempt by name, pinned at their present drops); on the loop's own level F4 / F5's hides ${FOREST_LOOP.hideBeyond} m or less beyond the trigger's edge; F4's hides on the bench's shelf, ${FOREST_LOOP.cutClear} m off its cut faces`, () => {
       const { depth, reach } = FOREST_LOOP.drop;
       // EVERY road ambush on the finished level, by its marker — present and future; the named exceptions by spawn id
-      for (const g of [260, 261, 262, 301, 302]) expect(L.spawns.enemies.some((e) => e.ambush && e.groupId === g)).toBe(true); // (F1–F5 all among them)
-      const { problems, lines } = noDropProblems(L, seed);
+      const { problems, lines, checked } = noDropProblems(finishedLevel(seed), seed);
       expect(problems).toEqual([]);
+      // (it says what it looked at: the three waived road groups are among them, and none of the old forest's F1–F5, which nobody meets)
+      expect([15, 232, 300].filter((g) => !checked.includes(g))).toEqual([]);
+      expect([260, 261, 262, 301, 302].filter((g) => checked.includes(g))).toEqual([]);
       for (const sq of loop.squads) {
         const at = sq.members[0].ambush!.at;
         for (const m of sq.members) expect(Math.hypot(m.pos.x - at.x, m.pos.z - at.z) - FOREST_LOOP.radius).toBeLessThanOrEqual(FOREST_LOOP.hideBeyond + 1e-6);
@@ -391,20 +414,46 @@ describe('the no-drop rule\'s waivers cannot be borrowed (Sol\'s round 2 on #416
 
 describe('every forest-loop height is grounded on the FINAL terrain (Sol\'s round 2 on #424: the run gap\'s crease fix)', () => {
   // (the placement search reads the ground before the crease fix to CHOOSE its spots; every emitted Y — canes, posts, triggers —
-  // stands on the final ground, ±1 cm, on seeds 1–3)
+  // stands on the final ground, ±1 cm, on seeds 1–3. Measured on what STANDS on the level: later steps — the open brook — take canes
+  // away with the ground they move, and the loop's plan still lists them. Each one missing is on the stretch's list of what was removed.)
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: every loop decor item, post and trigger at the final ground's height (±1 cm)`, { timeout: 600000 }, () => {
       const L = buildJourney(seed);
       const { loop } = loopParts(L);
       const hf = new Heightfield(L.terrain);
       const off: string[] = [];
-      for (const d of loop.decor) if (Math.abs(d.pos.y - hf.height(d.pos.x, d.pos.z)) > 0.01) off.push(`${d.kind} (${d.pos.x}, ${d.pos.z}) at ${d.pos.y} — ground ${hf.height(d.pos.x, d.pos.z).toFixed(3)}`);
+      // (the ground before the brook: it leaves a cane standing where it moved the ground by 2 cm at most)
+      const heights = Array.from(L.terrain.heights);
+      for (const e of FOREST_BROOK_OF.get(L)?.edited ?? []) heights[e.i] = e.was;
+      const before = new Heightfield({ ...L.terrain, heights });
+      const byId = new Map(L.decor.map((d) => [d.id, d]));
+      const removed = new Map((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'decor' && q.removed).map((q) => [q.id, q.by]));
+      const taken: Record<string, number> = {};
+      loop.decor.forEach((d, i) => {
+        const id = loop.applied!.decor[0] + i;
+        const stands = byId.get(id);
+        const by = removed.get(id);
+        const name = `${d.kind} #${id} (${d.pos.x}, ${d.pos.z})`;
+        if (!stands) {
+          if (by) taken[by] = (taken[by] ?? 0) + 1;
+          else off.push(`${name} is not on the level, and no step says it removed it`);
+          return;
+        }
+        const { x, y, z } = stands.pos;
+        const ground = hf.height(x, z);
+        const was = before.height(x, z);
+        if (stands.kind !== d.kind || Math.hypot(x - d.pos.x, z - d.pos.z) > 1e-3) off.push(`${name}: #${id} is a ${stands.kind} at (${x}, ${z})`);
+        else if (Math.abs(y - ground) > 0.01 && !(Math.abs(y - was) <= 0.01 && Math.abs(ground - was) <= 0.02)) off.push(`${name} at ${y} — ground ${ground.toFixed(3)}`);
+      });
       for (const sq of loop.squads)
         for (const m of sq.members) {
           if (Math.abs(m.pos.y - hf.height(m.pos.x, m.pos.z)) > 0.01) off.push(`${sq.key} post (${m.pos.x.toFixed(2)}, ${m.pos.z.toFixed(2)}) at ${m.pos.y.toFixed(3)}`);
           if (m.ambush && Math.abs(m.ambush.at.y - hf.height(m.ambush.at.x, m.ambush.at.z)) > 0.01) off.push(`${sq.key} trigger at ${m.ambush.at.y.toFixed(3)}`);
         }
-      console.log(`FOREST LOOP seed ${seed}: ${loop.decor.length} decor, ${loop.squads.reduce((a, s) => a + s.members.length, 0)} posts on the final ground; off: ${off.length}`);
+      console.log(`FOREST LOOP seed ${seed}: ${loop.decor.length} decor, ${loop.squads.reduce((a, s) => a + s.members.length, 0)} posts on the final ground; taken off the level ${JSON.stringify(taken)}; off: ${off.length}`);
       expect(off).toEqual([]);
+      // (13 by the brook and 27 or 28 by the yard's grove, which stands where the old row was: anybody else, or many more, shows here)
+      const MAY_TAKE: Record<string, number> = { 'the open brook': 25, [YARD_GROVE_BY]: 35 };
+      expect(Object.entries(taken).filter(([by, n]) => n > (MAY_TAKE[by] ?? 0))).toEqual([]);
     });
 });

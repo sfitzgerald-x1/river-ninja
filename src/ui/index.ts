@@ -3,12 +3,14 @@ import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
+import { silentAt } from '../render/vfx/whiteAmbush';
 import { LockMark } from './lockMark';
 import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
 import { KeeperMarks } from './keepers';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
+import { PhaseHint } from './phaseHint';
 import { usesTouchControls } from './touch/hints';
 import { flashDenied } from './touch';
 import { Danger } from './danger';
@@ -302,6 +304,8 @@ export class InkHud implements Hud {
   private run = new RunInk();
   private rewards = new Rewards();
   /** Kill-earned heart pips: the new pip's bloom, its line, and the stroke toward the next. */
+  /** The reminder at the collapsed bridge that he can Phase as he runs. */
+  private phaseHint = new PhaseHint();
   readonly hearts = new Hearts();
   /** A barred gate lifted: "The way is open" (live lifts only). */
   readonly gateCue = new GateCue();
@@ -329,7 +333,7 @@ export class InkHud implements Hud {
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
-      ...this.card.attach(bus), bus.on('awareness', e => this.keepers.notice(e)),
+      ...this.card.attach(bus), ...this.phaseHint.attach(bus), bus.on('awareness', e => this.keepers.notice(e)),
       // (once in a save: the lieutenant takes no more shurikens until the sword has cut him)
       bus.on('deflect', e => { if (e.swordOnly && e.attackerId === this.view?.player?.id && !this.cues.told('swordOnly')) this.keepers.tellSword(); }),
       ...this.hearts.attach(bus),
@@ -416,7 +420,7 @@ export class InkHud implements Hud {
     this.focus = Math.max(0, this.focus - dt * 4);
     if (hud.lockOn) this.lockMark.update(dt, !!hud.lockOutOfReach); else this.lockMark.reset();
     if (!hud.paused) {
-      this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
+      this.phaseHint.update(dt); this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
     }
     // A two-stage boss's armour breaking: the bars crack and change over from that moment.
     const stage = hud.boss?.stage;
@@ -429,7 +433,7 @@ export class InkHud implements Hud {
     this.hearts.update(dt, hud.run?.uniqueKills);
     if (hud.keepers?.open) this.gateCue.clear(); // (a gate with keepers says so itself, in their own line)
     this.gateCue.update(dt);
-    this.cues.update(dt, hud);
+    this.cues.update(dt, hud, this.phaseHint.showing);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
     this.card.update(dt, hud, this.run.announcing);
   }
@@ -512,7 +516,8 @@ export class InkHud implements Hud {
       }
     }
     // Who a shuriken (E) or Fire (R) would hit right now. A lock-on target wins the throw and keeps its own reticle.
-    const aim = v.throwTarget;
+    // (Never on a white ninja with WHITE_AMBUSH on: the throw still finds him, unmarked.)
+    const aim = v.throwTarget && !silentAt(v.throwTarget) ? v.throwTarget : null;
     if (aim && !v.lockOn) {
       const moved = (aim.x - this.aimX) ** 2 + (aim.y - this.aimY) ** 2 + (aim.z - this.aimZ) ** 2;
       if (this.aimSince < 0 || moved > 1) this.aimSince = time;
@@ -522,7 +527,7 @@ export class InkHud implements Hud {
     } else this.aimSince = -1;
     // Fire's own pick, only when it differs from the throw's (a fat bolt can meet another body first) and a Fire
     // charge is ready now. Projected only when it will be drawn, and only inside the actual viewport.
-    const flame = v.fireTarget;
+    const flame = v.fireTarget && !silentAt(v.fireTarget) ? v.fireTarget : null;
     if (flame && !v.lockOn && fireReady(v) && !(aim && near(flame, aim))) {
       const moved = (flame.x - this.fireX) ** 2 + (flame.y - this.fireY) ** 2 + (flame.z - this.fireZ) ** 2;
       if (this.fireSince < 0 || moved > 1) this.fireSince = time;
@@ -538,7 +543,9 @@ export class InkHud implements Hud {
       : v.boss ?? (this.pendingEnd >= 0 && this.lastBossFor === this.pendingEnd ? this.lastBoss : null);
     if (boss) bossBar(c, width, height, boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
     // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
-    if (!this.run.touch) drawCues(c, width, height, this.cues, v);
+    // The bridge's reminder has the captions' place while it shows (no enemy is near him then).
+    if (!this.run.touch && !this.phaseHint.showing) drawCues(c, width, height, this.cues, v);
+    this.phaseHint.draw(c, width, height, this.run.touch);
     c.restore();
   }
 }

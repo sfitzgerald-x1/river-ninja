@@ -9,9 +9,10 @@ import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
 const MAIN = [1, 2, 3, 4, 5, 6, 8];
 const GATES = (BUILT.barredGates ?? []).filter((g) => MAIN.includes(g.id));
 const garrison = (L: Level) => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);

@@ -1,6 +1,6 @@
 // The Bandit King CAUGHT ON A DETOUR in his own camp: the route round a barricade leads through a gap where his body catches the corner by a few cm. The search says there is a
 // way, so nothing else took over, and he pressed against the corner for as long as the player stood still (86 s in one of his
-// recorded fights, decent seed 58, on a draft of his planner; from x -12.79 here it held him for all of the 30 s on main too).
+// fights while his planner was being changed; from x -12.79 here it held him for all of the 30 s).
 import { describe, expect, it } from 'vitest';
 import { scriptedInput } from '../../core/input';
 import { distXZ } from '../../core/math';

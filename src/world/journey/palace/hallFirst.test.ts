@@ -23,6 +23,7 @@ import { GARDEN, HALL_EDGE } from './garden';
 import { flightOf, HALL_FIRST as H, HALL_FIRST_ON, hallIsFirst } from './hallFirst';
 import { type HallPart, type HallPlan, onPlan } from './hallIsFirst';
 import { LADDER, PALACE_BY } from './kit';
+import { asBuilt } from './lift.testkit';
 import { HALL_WAY } from './palace';
 
 const T = 3_600_000;
@@ -30,7 +31,8 @@ const T = 3_600_000;
 const SHIPPED = HALL_FIRST_ON.on;
 function built(on: boolean, seed = 1): Level {
   HALL_FIRST_ON.on = on;
-  try { return buildJourney(seed); } finally { HALL_FIRST_ON.on = SHIPPED; }
+  // (at the palace's own heights, `HALL_FIRST`'s: that the valley raises it in one piece is `lift.test.ts`)
+  try { return asBuilt(() => buildJourney(seed)); } finally { HALL_FIRST_ON.on = SHIPPED; }
 }
 const near = (a: number, b: number) => Math.abs(a - b) <= H.near;
 const on = (L: Level, q: HallPlan) => L.solids.filter((s) => onPlan(s, q));
