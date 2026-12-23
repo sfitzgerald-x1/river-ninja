@@ -8,7 +8,7 @@ import type { PhysicsWorld } from '../../core/physics';
 import { engage, setup } from '../../mechanics/boss/master/testkit';
 import { court } from '../../mechanics/empress/testkit';
 import { fireField } from '../../mechanics/shared/fire';
-import { EMPRESS } from '../../mechanics/shared/tuning';
+import { EMPRESS, SHOGUN_MASTER } from '../../mechanics/shared/tuning';
 import { InkVfx } from '../../render/vfx/index';
 import { buildJourney } from '../../world/ascent/journey';
 
@@ -55,21 +55,27 @@ function tops(l: Level, fort: Fort, physics: PhysicsWorld, floor: number): Vec3[
   const all: Vec3[] = []; for (const { box: b } of l.solids) for (const [u, v] of [[0.5, 0.5], [0, 0], [0, 1], [1, 0], [1, 1]]) { const p = { x: b.min.x + 0.1 + (b.max.x - b.min.x - 0.2) * u, y: b.max.y, z: b.min.z + 0.1 + (b.max.z - b.min.z - 0.2) * v }; if (p.y > floor + 0.05 && inside(fort, p) && physics.isFree(body({ ...p, y: p.y + 0.02 }))) all.push(p); } return all;
 }
 /** Ground a boss has set alight (`patches`, his fire field's own views) with people all over it: on the floor, in a jump, on what stands there. By the
- *  field's own damage whoever is burnt has a flame within half a metre, on that step, for as long as it burns. */
+ *  field's own damage whoever is burnt has a flame within half a metre, on that step, until it goes out by itself; the last ones step in 0.45 s before that. */
 function burnOn(o: { sim: { physics: PhysicsWorld }; ctx: (actors: Actor[]) => SimContext; fx: ReturnType<typeof effects>; views: CharacterView[]; floor: number; heights: number[]; now: () => number; wait: (dt: number) => void; out: Tally; where: string }) {
-  const field = fireField(o.sim.physics), lit = field.views().filter(q => q.faction === 'enemy'), hit: Vec3[] = [], people: Actor[] = []; const out = () => { field.clear(o.ctx([])); for (let i = 0; i < 3; i++) { o.wait(0.2); o.fx.vfx.update(0.2, o.views, o.now(), [], []); } return lit.length; }; if (!lit.length) return out();
-  for (const q of lit) for (const [f, n] of [[0, 1], [0.45, 6], [0.8, 8], [0.995, 12]]) for (let k = 0; k < n; k++) { const a = (k + 0.37) * 2 * Math.PI / n, x = q.pos.x + f * q.radius * Math.cos(a), z = q.pos.z + f * q.radius * Math.sin(a), top = o.sim.physics.groundHeight(x, z, o.floor + 3).y; for (const y of new Set([o.floor, top])) for (const h of o.heights) { const p = { x, y: y + h, z }; if (o.sim.physics.isFree(body(p))) people.push({ id: 7000 + people.length, faction: 'player', pos: p, alive: () => true, bounds: () => box3(x - 0.3, p.y, z - 0.3, x + 0.3, p.y + 1.7, z + 0.3), receiveHit: () => { hit.push(p); return { applied: false, evaded: true, damage: 0, killed: false }; } } as unknown as Actor); } }
+  const field = fireField(o.sim.physics), lit = field.views().filter(q => q.faction === 'enemy'), hit: Vec3[] = [], people: Actor[] = [], last: Actor[] = []; const out = () => { field.clear(o.ctx([])); for (let i = 0; i < 3; i++) { o.wait(0.2); o.fx.vfx.update(0.2, o.views, o.now(), [], []); } return lit.length; }; if (!lit.length) return out();
+  for (const q of lit) for (const [f, n] of [[0, 1], [0.45, 6], [0.8, 8], [0.995, 12]]) for (let k = 0; k < n; k++) { const a = (k + 0.37) * 2 * Math.PI / n, x = q.pos.x + f * q.radius * Math.cos(a), z = q.pos.z + f * q.radius * Math.sin(a), top = o.sim.physics.groundHeight(x, z, o.floor + 3).y; for (const y of new Set([o.floor, top])) for (const h of o.heights) { const p = { x, y: y + h, z }; if (o.sim.physics.isFree(body(p))) for (const crowd of [people, last]) crowd.push({ id: someone++, faction: 'player', pos: p, alive: () => true, bounds: () => box3(x - 0.3, p.y, z - 0.3, x + 0.3, p.y + 1.7, z + 0.3), receiveHit: () => { hit.push(p); return { applied: false, evaded: true, damage: 0, killed: false }; } } as unknown as Actor); } }
   o.out.fires += lit.length; o.out.places += people.length;
-  // (his ticks 0.35 s after one steps in, hers as it lights after 0.5 s; then one a second, to its end after 4 s)
-  for (const dt of [FIXED_DT, 0.34, 0.02, 0.15, 0.02, 0.85, 0.15, 0.85, 0.15, 0.85, 0.15, 0.4]) {
-    o.wait(dt); hit.length = 0; field.update(o.ctx(people)); o.fx.vfx.update(dt, o.views, o.now(), [], field.views());
+  // (his ticks 0.35 s after one steps in, hers as it lights after 0.5 s; then one a second. His patches age by the step's own `dt`, hers by the
+  // clock: both move together)
+  const burns = lit[0].duration - lit[0].age, burning = () => field.views().filter(q => q.faction === 'enemy').length; let age = 0; expect(new Set(lit.map(q => q.duration - q.age)).size, 'all lit at once').toBe(1);
+  for (let i = 0; burning() > 0; i++) {
+    expect(age, 'it goes out by itself').toBeLessThan(burns + 0.1);
+    const early = [FIXED_DT, 0.34, 0.02, 0.15, 0.02], coming = burns - 0.45 - age, dt = i < early.length ? early[i] : coming > 1e-6 ? Math.min(i % 2 ? 0.85 : 0.15, coming) : FIXED_DT;
+    o.wait(dt); age += dt; hit.length = 0; field.update(Object.assign(o.ctx(age > burns - 0.46 ? [...people, ...last] : people), { dt })); o.fx.vfx.update(dt, o.views, o.now(), [], field.views()); if (age > burns - 0.2) o.out.late += hit.length;
     for (const p of hit) { const d = o.fx.nearest(p); o.out.hits++; if (p.y > o.floor + 0.01) o.out.raised++; o.out.worst = Math.max(o.out.worst, d); if (!(d <= 0.5)) o.out.bad.push(`${o.where}, he at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}, ${(p.y - o.floor).toFixed(1)} up: nearest ${d.toFixed(2)}`); }
   }
   return out();
 }
-interface Tally { fires: number; places: number; hits: number; worst: number; bad: string[]; raised: number }
-const tally = (): Tally => ({ fires: 0, places: 0, hits: 0, worst: 0, bad: [], raised: 0 });
-const say = (what: string, all: Solid[], t: Tally) => console.log(`${what}: ${all.length} pieces, ${t.fires} fires, ${t.places} places, ${t.hits} hit (${t.raised} off the floor), farthest flame ${t.worst.toFixed(2)} m, ${t.bad.length} without`);
+/** (each of them once: a tick's pause is his own) */
+let someone = 7000;
+interface Tally { /** hits in the last 0.2 s before a patch went out */ late: number; fires: number; places: number; hits: number; worst: number; bad: string[]; raised: number }
+const tally = (): Tally => ({ late: 0, fires: 0, places: 0, hits: 0, worst: 0, bad: [], raised: 0 });
+const say = (what: string, all: Solid[], t: Tally) => console.log(`${what}: ${all.length} pieces, ${t.fires} fires, ${t.places} places, ${t.hits} hit (${t.raised} off the floor), farthest flame ${t.worst.toFixed(2)} m, ${t.bad.length} without${t.late ? `; ${t.late} hit in its last 0.2 s` : ''}`);
 
 describe('her closing ring in her own court', () => {
   /** `gates`: open; shut while the ring warns; or shut before it. */
@@ -96,7 +102,7 @@ describe('her closing ring in her own court', () => {
       expect(t).toBeGreaterThan(lit + EMPRESS.ring.closeTime - 0.001); void tellId; burnOn({ sim, ctx: a => Object.assign(Object.create(base) as SimContext, { time: t, actors: a }), fx, views, floor, heights: [0, 0.59], now: () => t, wait: dt => { t += dt; }, out: ground, where: `where a ring closed, ${c.x.toFixed(1)}, ${c.z.toFixed(1)}` }); expect(fx.flames(), 'nothing left of it').toBe(0);
     }
     say(`her ring, gates ${gates}`, all, out); say('  the ground it leaves burning', all, ground); console.log(`  on ${high.length} places on tops she reached ${stood} times: ${onTop} hit`); expect(high.length).toBeGreaterThan(20); expect(stood).toBeGreaterThan(20); expect(onTop, 'her low fire hurts nobody up there').toBe(0);
-    expect(ground.hits).toBeGreaterThan(200); expect(ground.bad.slice(0, 8), `${ground.bad.length} of ${ground.hits}`).toEqual([]); expect(all.length).toBeGreaterThan(3); expect(out.hits).toBeGreaterThan(2000); expect(out.raised).toBeGreaterThan(1000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
+    expect(ground.hits).toBeGreaterThan(200); expect(ground.late).toBeGreaterThan(100); expect(ground.bad.slice(0, 8), `${ground.bad.length} of ${ground.hits}`).toEqual([]); expect(all.length).toBeGreaterThan(3); expect(out.hits).toBeGreaterThan(2000); expect(out.raised).toBeGreaterThan(1000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
   };
   for (const gates of ['open', 'shutting', 'shut'] as const) it(`every hit has a flame within half a metre: gates ${gates}`, () => run(gates), 300_000);
 });
@@ -117,7 +123,7 @@ describe('her line in her own court', () => {
         her.effects.length = 0; if (casts++ % (FINE ? 4 : 12) === 0) burnOn({ sim, ctx: q => Object.assign(Object.create(base) as SimContext, { time: t, actors: q, player: null }), fx, views, floor, heights: [0, 0.59], now: () => t, wait: dt => { t += dt; }, out: ground, where: `her line through ${P.x.toFixed(1)}, ${P.z.toFixed(1)} turn ${k}, gates ${state}` }); else { fireField(sim.physics).clear(ctx()); for (let i = 0; i < 3; i++) { t += 0.2; fx.vfx.update(0.2, views, t, [], []); } }
       }
     } }
-    say('her line', all, out); say('  the ground it leaves burning', all, ground); expect(ground.hits).toBeGreaterThan(200); expect(ground.bad.slice(0, 8), `${ground.bad.length} of ${ground.hits}`).toEqual([]); expect(out.hits).toBeGreaterThan(2000); expect(out.raised).toBeGreaterThan(1000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
+    say('her line', all, out); say('  the ground it leaves burning', all, ground); expect(ground.hits).toBeGreaterThan(200); expect(ground.late).toBeGreaterThan(100); expect(ground.bad.slice(0, 8), `${ground.bad.length} of ${ground.hits}`).toEqual([]); expect(out.hits).toBeGreaterThan(2000); expect(out.raised).toBeGreaterThan(1000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
   }, 400_000);
 });
 
@@ -142,7 +148,7 @@ describe('the Shogun\'s line in his own temple', () => {
         if (burns) burnOn({ sim, ctx: q => Object.assign(Object.create(base) as SimContext, { time: t, actors: q }), fx, views: [w.player.view(), w.master.view()] as CharacterView[], floor, heights: [0, 0.6, 1.2, 1.79], now: () => t, wait: dt => { t += dt; }, out: ground, where: `his line from ${c.x.toFixed(2)}, ${c.z.toFixed(2)} turn ${k}/${turns}` });
         else for (let i = 0; i < 3; i++) { t += 0.2; draw(0.2); }
       } } }
-    say(`his line, door ${door}`, all, out); say('  the ground it leaves burning', all, ground); expect(ground.hits).toBeGreaterThan(200); expect(ground.bad.slice(0, 8), `${ground.bad.length} of ${ground.hits}`).toEqual([]); console.log(`  of them on a top: ${onTop}; low pieces: ${low.length}`); expect(low.length).toBeGreaterThan(0); expect(onTop).toBeGreaterThan(50); expect(out.hits).toBeGreaterThan(2000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
+    say(`his line, door ${door}`, all, out); say('  the ground it leaves burning', all, ground); expect(ground.hits).toBeGreaterThan(200); expect(ground.late).toBeGreaterThan(100); expect(ground.bad.slice(0, 8), `${ground.bad.length} of ${ground.hits}`).toEqual([]); console.log(`  of them on a top: ${onTop}; low pieces: ${low.length}`); expect(low.length).toBeGreaterThan(0); expect(onTop).toBeGreaterThan(50); expect(out.hits).toBeGreaterThan(2000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
   };
   for (const door of ['open', 'shutting', 'shut'] as const) it(`every hit has a flame within half a metre: behind and beside each pillar, wall and brazier, on top of it, and in a jump; door ${door}`, () => run(door), 400_000);
 });
@@ -152,12 +158,12 @@ describe('where their bolts come down', () => {
     const doors = shutBy('dragonEmpress'), { spawn, fort, level: l } = level('dragonEmpress'), w = court({ level: l, playerAt: { x: spawn.pos.x, y: spawn.pos.y, z: spawn.pos.z - 6 }, stub: true }), { sim } = w; w.step(); w.engage(); w.step(); let t = sim.time;
     const floor = sim.physics.terrainHeight(spawn.pos.x, spawn.pos.z), all = pieces(l, fort, floor - fort.courtyard.min.y + 1), fx = effects(sim, l, () => t, spawn.pos), out = tally(), views = [w.player.view(), w.empress.view()] as CharacterView[], base = w.ctx(), her = w.empress as unknown as { boltLanded(c: SimContext, at: Vec3): void }, ctx = (actors: Actor[]) => Object.assign(Object.create(base) as SimContext, { time: t, actors, player: null });
     for (const solid of [[], doors]) { sim.physics.setDynamicSolids(solid); for (const b of [...all.map(q => q.box), ...solid.map(q => q.box)]) for (const off of [0.15, 0.7, 1.4]) for (const p of round(b, off, FINE ? 1.2 : 3)) { if (!inside(fort, p)) continue; her.boltLanded(ctx([]), { x: p.x + 0.013, y: floor + 0.1, z: p.z + 0.007 }); burnOn({ sim, ctx, fx, views, floor, heights: [0, 0.3, 0.59], now: () => t, wait: dt => { t += dt; }, out, where: `her bolt at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}` }); } }
-    say('her bolts', all, out); expect(out.fires).toBeGreaterThan(50); expect(out.hits).toBeGreaterThan(1000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
+    say('her bolts', all, out); expect(out.fires).toBeGreaterThan(50); expect(out.hits).toBeGreaterThan(1000); expect(out.late).toBeGreaterThan(500); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
   }, 300_000);
-  it('his: the same, beside and on every pillar, wall and brazier, door open and shut', () => {
+  for (const [name, radius] of [['his three bolts', SHOGUN_MASTER.fire.patchRadius], ['his fan', EMPRESS.fan.patchRadius]] as const) it(`${name} (${radius} m): the same, beside and on every pillar, wall and brazier, door open and shut`, () => {
     const doors = shutBy('shogun'), { spawn, fort, level: l } = level('shogun'), w = setup({ x: spawn.pos.x, y: spawn.pos.y, z: spawn.pos.z - 6 }, spawn, l), { sim } = w; w.run(0.05); engage(w); w.step(); let t = sim.time, onTop = 0;
-    const floor = sim.physics.terrainHeight(spawn.pos.x, spawn.pos.z), all = pieces(l, fort, floor - fort.courtyard.min.y + 0.5), fx = effects(sim, l, () => t, spawn.pos), out = tally(), views = [w.player.view(), w.master.view()] as CharacterView[], base = w.ctx(), him = w.master as unknown as { ignite(c: SimContext, at: Vec3): void }, ctx = (actors: Actor[]) => Object.assign(Object.create(base) as SimContext, { time: t, actors });
-    for (const solid of [[], doors]) { sim.physics.setDynamicSolids(solid); for (const { box: b } of [...all, ...solid]) { const small = b.max.y < floor + 3; for (const off of small ? [-0.35, 0.15, 0.5, 0.9] : [0.15, 0.7, 1.4]) for (const p of round(b, off, small ? 0.7 : FINE ? 1.2 : 3)) { if (!inside(fort, p)) continue; const y = sim.physics.groundHeight(p.x, p.z, floor + 2).y; him.ignite(ctx([]), { x: p.x + 0.013, y: y + 0.1, z: p.z + 0.007 }); const n = burnOn({ sim, ctx, fx, views, floor, heights: [0, 0.6, 1.2, 1.79], now: () => t, wait: dt => { t += dt; }, out, where: `his bolt at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}, ${(y - floor).toFixed(1)} up` }); if (y > floor + 0.5) onTop += n; } } }
-    say('his bolts', all, out); console.log(`  of them on a brazier: ${onTop}`); expect(out.fires).toBeGreaterThan(50); expect(onTop).toBeGreaterThan(0); expect(out.hits).toBeGreaterThan(1000); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
+    const floor = sim.physics.terrainHeight(spawn.pos.x, spawn.pos.z), all = pieces(l, fort, floor - fort.courtyard.min.y + 0.5), fx = effects(sim, l, () => t, spawn.pos), out = tally(), views = [w.player.view(), w.master.view()] as CharacterView[], base = w.ctx(), him = w.master as unknown as { ignite(c: SimContext, at: Vec3, r: number): void }, ctx = (actors: Actor[]) => Object.assign(Object.create(base) as SimContext, { time: t, actors });
+    for (const solid of [[], doors]) { sim.physics.setDynamicSolids(solid); for (const { box: b } of [...all, ...solid]) { const small = b.max.y < floor + 3; for (const off of small ? [-0.35, 0.15, 0.5, 0.9] : [0.15, 0.7, 1.4]) for (const p of round(b, off, small ? 0.7 : FINE ? 1.2 : 3)) { if (!inside(fort, p)) continue; const y = sim.physics.groundHeight(p.x, p.z, floor + 2).y; him.ignite(ctx([]), { x: p.x + 0.013, y: y + 0.1, z: p.z + 0.007 }, radius); const n = burnOn({ sim, ctx, fx, views, floor, heights: [0, 0.6, 1.2, 1.79], now: () => t, wait: dt => { t += dt; }, out, where: `${name} at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}, ${(y - floor).toFixed(1)} up` }); if (y > floor + 0.5) onTop += n; } } }
+    say(name, all, out); console.log(`  of them on a brazier: ${onTop}`); expect(out.fires).toBeGreaterThan(50); expect(onTop).toBeGreaterThan(0); expect(out.hits).toBeGreaterThan(1000); expect(out.late).toBeGreaterThan(500); expect(out.bad.slice(0, 8), `${out.bad.length} of ${out.hits}`).toEqual([]);
   }, 300_000);
 });
