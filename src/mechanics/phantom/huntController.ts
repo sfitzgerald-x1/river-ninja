@@ -78,6 +78,8 @@ export interface Hunter extends Actor {
   huntQuietStrike(ctx: SimContext): void;
   /** (QUIET PLACES) it vanishes now, whatever it is doing, and is a shadow; `struck`: his hit from inside sends it away */
   huntLeave(ctx: SimContext, struck: boolean): void;
+  /** (QUIET PLACES) it is given back `hp`; a dead one is not */
+  huntMend(hp: number): void;
 }
 export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>).hunterOf === 'function';
 
@@ -170,7 +172,8 @@ export class HuntController {
   readonly quiet: NonNullable<Hunt['quiet']> | null;
   private quietIn = false;
   private quietUntil = -Infinity;
-  private readonly away = new Set<Hunter>();
+  /** … and the health such a hit took: it buys the hunter's flight, no more (mendAway) */
+  private readonly away = new Map<Hunter, number>();
   private readonly stoodIn = new Map<Hunter, number>();
   private readonly quietSources = new Map<number, number>();
   /** direct wakes received between steps (a non-assassination hit), judged at the next step */
@@ -271,8 +274,15 @@ export class HuntController {
   }
   /** (QUIET PLACES) `h` survived such a hit: from this moment nothing of his finds it; it vanishes on the controller's next step (a
    *  sleeper once that hit has woken it, on the same step). */
-  quietStruck(h: Hunter): void {
-    this.away.add(h);
+  quietStruck(h: Hunter, took: number): void {
+    this.away.set(h, took);
+  }
+  /** (the Mechanics Lead) They are his to hit again, and what that hit took is given back: else out for `back` s, in, one throw, out again
+   *  would wear a hunter down from where nothing can answer. A rule for hunters alone (one that goes home keeps the health it has), for the
+   *  reason a court's white has at its post: a hit at each return must not add up. What he did to it from outside stays. */
+  private mendAway(): void {
+    for (const [h, took] of this.away) h.huntMend(took);
+    this.away.clear();
   }
   quietAway(h: Hunter): boolean {
     return this.away.has(h);
@@ -296,10 +306,10 @@ export class HuntController {
         if (h.huntRole() === 'striker') h.huntFallBack(ctx, null); // (its arrival not yet open is called off)
         if (h.huntTelling()) h.huntQuietStrike(ctx); // (one already a shadow too: its warning may still be open)
       }
-    for (const h of this.away)
+    for (const h of this.away.keys())
       if (!h.huntLiving()) this.away.delete(h);
       else if (h.huntRole() !== 'asleep') h.huntLeave(ctx, true); // (asleep: the hunt ended as he left its bounds; it is home, and still away)
-    if (!this.quietHeld(ctx.time)) this.away.clear(); // (a shadow as any other from now on)
+    if (!this.quietHeld(ctx.time)) this.mendAway(); // (a shadow as any other from now on)
     for (const h of living) {
       const q = h.huntRole() === 'asleep' ? null : h.huntStandsAt();
       if (!q || !inQuiet(quiet, q.x, q.z)) {
@@ -609,7 +619,7 @@ export class HuntController {
         this.phase = 'wave';
         this.waveStarts = 0;
         this.queued.clear();
-        if (reason !== 'left') this.away.clear(); // (he may stand in a quiet place BEYOND the bounds: those his hits sent away stay out of his reach, at home too)
+        if (reason !== 'left') this.mendAway(); // (he may stand in a quiet place BEYOND the bounds: those his hits sent away stay out of his reach, at home too)
         this.stoodIn.clear();
         this.stats.ends++;
         ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'ended', reason, awake: 0 });

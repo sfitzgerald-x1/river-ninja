@@ -2,7 +2,8 @@
 // has one open door at x 0; the posts lie 25 m beyond it, far to one side, so the straight way home meets the wall beside the door.
 // GUARDS: each row names the code that makes it green.
 import { describe, expect, it } from 'vitest';
-import type { Solid } from '../../core/contract';
+import { FIXED_DT, type Solid } from '../../core/contract';
+import { emptyInput } from '../../core/input';
 import { box3, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import type { NinjaActor } from './index';
@@ -15,6 +16,7 @@ interface Inside {
   wayHome: WayHome | null;
   trail: Trail | null;
   returning: boolean;
+  rearm: boolean;
   rng: object;
   keepTrail(): void;
   grounded: boolean;
@@ -82,6 +84,114 @@ describe('a red who has lost the player gets home', () => {
     console.log(`WAY HOME: ${home} of 20 home, ${asked} of them had been stuck`);
     expect(failed).toEqual([]);
     expect(asked, 'the straight way does fail here: else this row guards nothing').toBeGreaterThan(9);
+  });
+
+  // GUARDS: getsNoNearer. Without it he asks only when travel()'s 6 s are over (the palace's first court: he stood at its wall for up to 5.4 s of them).
+  // (Held on the spot by the row: in this room he walks up and down along the wall and never stands.)
+  it('held on one spot of his straight way home he asks after 2 s; one going back to his hide does not', () => {
+    const asksAfter = (x: number, rearm: boolean): number => {
+      const w = setup([spawn(960, POST, 0)], FAR, flatLevel(room()));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      leaveAt(w, n, at(x, 0, -1));
+      expect(until(w, 10, () => of(n).returning && n.awareness() === 'unaware')).toBeLessThan(Infinity);
+      of(n).rearm = rearm;
+      const p = { ...n.pos };
+      return until(w, 4, () => {
+        n.pos.x = p.x;
+        n.pos.z = p.z;
+        return of(n).wayHome !== null;
+      });
+    };
+    for (const x of [3, 6, 9, 12]) {
+      const t = asksAfter(x, false);
+      expect(t, `x ${x}`).toBeGreaterThan(1.9);
+      expect(t, `x ${x}`).toBeLessThan(2.1);
+      expect(asksAfter(x, true), `x ${x}, going back to his hide`).toBe(Infinity);
+    }
+  });
+
+  // GUARDS: getsNoNearer, by the distance to his goal and not by one spot. At the palace's east wall he went up and down for 11 s before he asked (the palace bench 4ce1c343).
+  it('pacing up and down a wall at a full walk, 5 m each way, never nearer to his post: he asks after 2 s', () => {
+    const w = setup([spawn(966, POST, 0)], FAR, flatLevel(room()));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    leaveAt(w, n, at(9, 0, -1));
+    expect(until(w, 10, () => of(n).returning && n.awareness() === 'unaware')).toBeLessThan(Infinity);
+    const p = { ...n.pos }, t0 = w.sim.time;
+    const t = until(w, 12, () => {
+      const far = ((w.sim.time - t0) * 3) % 10;
+      n.pos.x = p.x - (far < 5 ? far : 10 - far);
+      n.pos.z = p.z;
+      return of(n).wayHome !== null;
+    });
+    expect(t).toBeGreaterThan(1.9);
+    expect(t).toBeLessThan(2.1);
+  });
+
+  // GUARDS: getsNoNearer, the pause measured from the end of the step before. From its beginning, against the present step's dt, the first short step looks like a pause.
+  it('a hit-stop while he stands held: he asks after 2 s all the same', () => {
+    const w = setup([spawn(963, POST, 0)], FAR, flatLevel(room()));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    leaveAt(w, n, at(6, 0, -1));
+    expect(until(w, 10, () => of(n).returning && n.awareness() === 'unaware')).toBeLessThan(Infinity);
+    const p = { ...n.pos }, t0 = w.sim.time;
+    for (let i = 0; i < 400 && !of(n).wayHome; i++) {
+      n.pos.x = p.x;
+      n.pos.z = p.z;
+      w.sim.step(emptyInput(), i >= 90 && i < 100 ? FIXED_DT * 0.05 : FIXED_DT);
+    }
+    expect(w.sim.time - t0).toBeGreaterThan(1.9);
+    expect(w.sim.time - t0).toBeLessThan(2.1);
+  });
+
+  // GUARDS: `yielded`. Making way for a mate who cannot be pushed is no wall: what he had stood before does not count on, nor does the waiting itself.
+  it('held up for 1.8 s, then a mate in a manoeuvre before him for 3 s: he waits, asks nothing, and goes home', () => {
+    const w = setup([spawn(964, at(0, 0, 0), 0), spawn(965, at(30, 0, 30), 0)], FAR, flatLevel([]));
+    const [n, mate] = w.ninjas;
+    n.wayPlanner = () => {
+      throw new Error('he asked, though he was only making way');
+    };
+    w.run(0.05);
+    leaveAt(w, n, at(0, 0, 18));
+    expect(until(w, 10, () => of(n).returning && n.pos.z < 14)).toBeLessThan(Infinity);
+    const p = { ...n.pos };
+    w.run(1.8, undefined, () => {
+      n.pos.x = p.x;
+      n.pos.z = p.z;
+    });
+    mate.inManoeuvre = () => true;
+    let waited = 0;
+    w.run(3, undefined, () => {
+      Object.assign(mate.pos, { x: p.x, y: n.pos.y, z: p.z - 0.9 });
+      if (Math.hypot(n.pos.x - p.x, n.pos.z - p.z) < 0.1) waited++;
+    });
+    expect(waited, 'he does make way: else this row guards nothing').toBeGreaterThan(150);
+    mate.inManoeuvre = () => false;
+    Object.assign(mate.pos, { x: 30, z: 30 });
+    expect(until(w, 20, () => isHome(n, at(0, 0, 0)))).toBeLessThan(Infinity);
+  });
+
+  // GUARDS: WAY.asksAfter and the clock's fresh start. Red with a shorter time, or if the standing were added up over two stops.
+  it('held up twice for 1.5 s on a clear way home: he asks nothing', () => {
+    const w = setup([spawn(961, at(0, 0, 0), 0)], FAR, flatLevel([]));
+    const n = w.ninjas[0];
+    n.wayPlanner = () => {
+      throw new Error('he asked, though he was only held up for a moment');
+    };
+    w.run(0.05);
+    leaveAt(w, n, at(0, 0, 18));
+    expect(until(w, 10, () => of(n).returning && n.pos.z < 16)).toBeLessThan(Infinity);
+    for (const next of [12, 8]) {
+      const p = { ...n.pos };
+      w.run(1.5, undefined, () => {
+        n.pos.x = p.x;
+        n.pos.z = p.z;
+      });
+      expect(until(w, 10, () => n.pos.z < next)).toBeLessThan(Infinity);
+    }
+    expect(until(w, 20, () => isHome(n, at(0, 0, 0)))).toBeLessThan(Infinity);
   });
 
   // (the palace's case played through; it names no single line of its own)

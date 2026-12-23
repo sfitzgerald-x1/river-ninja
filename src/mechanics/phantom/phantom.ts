@@ -1980,7 +1980,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       if (!silent && this.hRole === 'asleep') this.huntCtl(ctx)?.queueHit(this, !!ctx.player && hit.attackerId === ctx.player.id);
     } else if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id && !fromOutside) this.wakeByHit(ctx);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
-    if (fromQuiet && this.hunter && !r.killed) this.hc!.quietStruck(this);
+    if (fromQuiet && this.hunter && !r.killed) this.hc!.quietStruck(this, r.damage);
     if (fromOutside && !r.killed) {
       // (its LEAP is committed: a light hit lands and does not stop it, from out there as from in here)
       const swept = hit.kind === 'legSweep' && this.react === 'none' && ctx.time >= this.knockImmuneUntil;
@@ -5143,6 +5143,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     const p = ctx.player, target = this.lastKnown;
     const to = this.seq === 'leap' ? (this.leapStopped ? this.pos : this.leapTo) : target && !this.returnPlain ? this.finalLanding(ctx, this.pos, this.leapTargetFor(ctx, target), p ? [this, p] : [this], this.seqFrom ?? this.pos) : this.pos;
     if (to && this.huntQuietAt(to)) this.cancelSequence(ctx, 'blocked');
+  }
+  huntMend(hp: number): void {
+    this.health.heal(hp);
   }
   huntLeave(ctx: SimContext, struck: boolean): void {
     this.hRole = 'shadow';
