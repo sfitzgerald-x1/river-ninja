@@ -742,19 +742,42 @@ export class Rig {
       this.support(c.hand_r, axis),
     );
   }
-  // Fold the bandit under the throw without interrupting the run cycle.
-  // The chest leads, and the knees give way over the existing shoe plants.
-  private banditDuck(t: number) {
+  private slipStart?: T.Vector3;
+  private slipSign = 1;
+  private slipTime = 0;
+  // Duck on the running cadence. At close range, narrow the silhouette
+  // instead: lead with a shoulder even if neither side has room to step.
+  private banditEvade(v: CharacterView, slip: boolean) {
+    const { t, fromYaw } = v.starEvade!;
     const weight = smoothstep(0, 0.24, t) * (1 - smoothstep(0.66, 1, t));
-    if (!weight) return;
-    const drop = 0.31 * weight;
+    const travel = this.wallAxis;
+    if (slip) {
+      if (!this.slipStart || t < this.slipTime) {
+        (this.slipStart ??= new T.Vector3()).copy(v.pos);
+        this.slipSign = 1;
+      }
+      this.slipTime = t;
+      travel.subVectors(v.pos, this.slipStart).setY(0).applyAxisAngle(up, -this.yaw);
+      // A blocked side can reverse the preferred step. Read resolved
+      // motion across the throw, keeping the last shoulder if it stops.
+      const across = v.vel.x * Math.cos(fromYaw) - v.vel.z * Math.sin(fromYaw);
+      if (Math.abs(across) > 0.05) this.slipSign = Math.sign(across);
+    }
+    if (!weight && !slip) return;
+    const drop = (slip ? 0.13 : 0.31) * weight;
     // Bake the lean into the displayed matrices only. Motion owns the
     // local rotations and must undo its running offsets next frame.
     const { spine_01, Head } = this.nodes;
     this.rot.copy(spine_01.quaternion);
     this.rotation.copy(Head.quaternion);
-    spine_01.rotateX(0.86 * weight).rotateZ(0.27 * weight);
-    Head.rotateX(-0.54 * weight);
+    if (slip) {
+      const turn = this.slipSign * weight;
+      spine_01.rotateZ(-0.38 * turn).rotateY(1.04 * turn).rotateX(0.23 * weight);
+      Head.rotateY(-0.76 * turn);
+    } else {
+      spine_01.rotateX(0.86 * weight).rotateZ(0.27 * weight);
+      Head.rotateX(-0.54 * weight);
+    }
     this.scene.position.y -= drop;
     this.scene.updateMatrixWorld(true);
     spine_01.quaternion.copy(this.rot);
@@ -763,6 +786,12 @@ export class Rig {
       const ankle = (sign < 0 ? this.parts.footR : this.parts.footL).parent!;
       const target = this.point.setFromMatrixPosition(ankle.matrixWorld);
       target.y += drop;
+      if (slip && travel.lengthSq() > 1e-6) {
+        const swing = sign === this.slipSign ? smoothstep(0, 0.55, t) : smoothstep(0.45, 1, t);
+        const reach = Math.min(0.32, travel.length() / Math.max(0.06, t));
+        target.addScaledVector(travel, swing * reach / travel.length() - 1);
+        target.y += 0.09 * Math.sin(Math.PI * swing);
+      }
       this.contacts.bend(ankle, target, this.diff.set(sign * 0.36, 0, 1));
     }
   }
@@ -1227,7 +1256,9 @@ export class Rig {
     this.guard?.update(v, dt, this.scale, time);
     this.scene.scale.setScalar(this.scale);
     if (a !== 'dead') this.executed = a === 'finished';
-    this.animate(v, dt, right);
+    const slip = v.ninjaClass === 'bandit' && v.starEvade?.kind === 'step' && (a === 'idle' || a === 'walk' || a === 'run');
+    if (!slip) this.slipStart = undefined;
+    this.animate(slip ? { ...v, anim: 'idle', animTime: 0 } : v, dt, right);
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
     const technique = stroke(a);
     this.drawn =
@@ -1414,6 +1445,7 @@ export class Rig {
         v.grounded &&
           v.height >= 1.35 &&
           !this.motion?.rolling &&
+          !slip &&
           !this.wanderer?.planted(v) &&
           (a === 'run' ||
             a === 'sprint' ||
@@ -1424,8 +1456,8 @@ export class Rig {
         this.fade,
         dt,
       );
-    if (v.ninjaClass === 'bandit' && v.starEvade?.kind === 'duck' && (a === 'idle' || a === 'walk' || a === 'run'))
-      this.banditDuck(v.starEvade.t);
+    if (slip || (v.ninjaClass === 'bandit' && v.starEvade?.kind === 'duck' && (a === 'idle' || a === 'walk' || a === 'run')))
+      this.banditEvade(v, slip);
     if ((n && (climb || run)) || a === 'climb') this.fitWall(v, right);
     else if (a === 'vault' || (a === 'mantle' && !this.contacts.clip) || (a === 'slam' && !this.boss)) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());

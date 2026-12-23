@@ -6929,3 +6929,43 @@ describe('Bandit star evasion', () => {
     reference.dispose();
   });
 });
+
+describe('Bandit shoulder slip', () => {
+  it('reads a late first sample across the throw, independent of the star count', () => {
+    const shoulder = (speed: number, n: number) => {
+      const rig = new Rig(library, 'ninja', 'bandit');
+      const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'bandit', awareness: 'alert', yaw: Math.PI / 2 };
+      v.vel.z = speed;
+      v.starEvade = { kind: 'step', fromYaw: Math.PI / 2, t: 0.5, n };
+      rig.pose(v, FIXED_DT);
+      const z = rig.parts.upperL.matrixWorld.elements[14] - rig.parts.upperR.matrixWorld.elements[14];
+      rig.dispose();
+      return z;
+    };
+    expect(shoulder(1, 0)).toBeCloseTo(shoulder(1, 1));
+    expect(shoulder(-1, 1) * shoulder(1, 1)).toBeLessThan(0);
+  });
+
+  it.each([1, -1, 0])('turns the shoulder with the resolved step (%i), even if blocked', (side) => {
+    const rig = new Rig(library, 'ninja', 'bandit');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'bandit', awareness: 'alert' };
+    const line = () => new T.Vector3().setFromMatrixPosition(rig.parts.upperL.matrixWorld)
+      .sub(new T.Vector3().setFromMatrixPosition(rig.parts.upperR.matrixWorld)).normalize();
+    rig.pose(v, FIXED_DT);
+    const start = line();
+    v.vel.x = side;
+    v.anim = side ? 'walk' : 'idle';
+    const foot = side < 0 ? rig.parts.footL : rig.parts.footR;
+    const planted = foot.matrixWorld.elements[12];
+    for (let i = 0; i <= 18; i++) {
+      v.pos.x = side * i / 60;
+      v.animTime = i * FIXED_DT;
+      v.starEvade = { kind: 'step', fromYaw: 0, t: i / 18, n: 1 };
+      rig.pose(v, FIXED_DT);
+      if (i >= 5 && i <= 10) expect(Math.abs(line().z - start.z)).toBeGreaterThan(0.44);
+      if (i <= 7) expect(Math.abs(foot.matrixWorld.elements[12] + v.pos.x - planted)).toBeLessThan(0.03);
+    }
+    expect(line().angleTo(start)).toBeLessThan(0.12);
+    rig.dispose();
+  });
+});
