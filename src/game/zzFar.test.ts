@@ -23,7 +23,7 @@ import { components } from './registry';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 /** PROOF ONLY: which bandits this commit holds (GitHub sets no switches) */
-const OLD: boolean = true;
+const OLD: boolean = false;
 const RUNS = Number(env.RUNS ?? 20), DEAD = new Set(['dead', 'assassinated']), T = 600_000;
 const med = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? NaN;
 const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
