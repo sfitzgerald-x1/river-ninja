@@ -3,12 +3,14 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
 import { cemeterySolids } from '../render/world/cemetery';
+import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
-import type { Vec3 } from '../core/math';
+import type { Vec2, Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
+import { AttackSwing, swingTarget } from './attackSwing';
 import { Input, emptyInput } from '../core/input';
 import { BarredGates } from '../core/barredGates';
 import { GateController } from '../core/gates';
@@ -16,6 +18,7 @@ import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
+import { pauseLayout } from '../ui/controls';
 import { createTouchControls } from '../ui/touch';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
@@ -31,6 +34,8 @@ import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
+import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
+import { ascendingLine } from './ascendingLine';
 /** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
@@ -117,6 +122,8 @@ const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
 const route = routeFacts(level, sim.physics);
 const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, route);
+// The world already draws behind the boot veil, before playerSpawn restores the run clock.
+windStartsAt(saved?.time ?? 0);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
 const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
@@ -431,6 +438,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
+    ascending?.start(); // the live count joins once the game is running, never during the load
   }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
@@ -683,6 +691,27 @@ moreGamesLink.innerHTML = '<span class="rn-moregames-arrow" aria-hidden="true">�
 moreGamesLink.hidden = true;
 document.body.appendChild(moreGamesLink);
 
+// The live count (pause screen, top right): "12 ninjas ascending", the pages that have the game open and in view right
+// now, this one included (ascending.ts). Only a build told where a counter is (VITE_ASCENDING_URL, an address relative
+// to the page) asks for it; any other build opens no socket and shows no line. Plain ink text, not a pill: it is no button.
+const ascendingUrl = counterUrl(import.meta.env.VITE_ASCENDING_URL as string | undefined, location.href);
+const ascending = ascendingUrl && typeof WebSocket === 'function'
+  ? new AscendingCount(ascendingUrl, {
+      open: (url) => new WebSocket(url) as unknown as CounterSocket,
+      visible: () => document.visibilityState === 'visible',
+      now: () => performance.now(),
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (h) => window.clearTimeout(h as number),
+      random: () => Math.random(),
+    })
+  : null;
+const ascendingWords = ascendingLine(document);
+document.body.appendChild(ascendingWords.el);
+if (ascending) {
+  document.addEventListener('visibilitychange', () => ascending.visibilityChanged());
+  window.addEventListener('pagehide', () => ascending.stop());
+}
+
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 
@@ -734,9 +763,33 @@ if (!hud) pocOverlay('River Ninja — integrated build', [
 // Camera follow: over-the-shoulder chase that swings in behind the player while he runs forward-ish and the mouse
 // has been idle (always when the mouse is not captured), so you see where you are going without fighting the mouse.
 // It never chases sideways / backward runs (that would spiral camera-relative movement).
-function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
+// An attack on an enemy he is not looking at turns the camera toward him first (attackSwing.ts); `?swing=0` leaves it out.
+const swing = params.get('swing') === '0' ? null : new AttackSwing();
+/** His keys as read in the current step, before any steering, and the camera's yaw in it: what a swing that starts there keeps. */
+let keysNow: Vec2 = { x: 0, y: 0 };
+let yawNow = 0;
+sim.events.on('attackTurn', (e) => swing?.start(e.targetId, sim.time, keysNow, yawNow));
+sim.events.on('swipe', (e) => { if (e.ownerId === player.id) swing?.stroke(sim.time); });
+// a death or a return puts him elsewhere: nothing of a swing goes on there
+sim.events.on('playerDied', () => swing?.stop());
+sim.events.on('playerReturned', () => swing?.stop());
+sim.events.on('playerRespawn', () => swing?.stop());
+/** Where the swing's enemy stands, while he lives and can be seen: the camera never turns toward a wall. */
+const enemyAt = (id: number): Vec3 | null => swingTarget(sim.actors, sim.physics, player, id);
+/** Combat reads the stick to choose the stroke, so only his own running is steered. */
+const RUNNING = new Set<string>(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sneak']);
+const PARKOUR = new Set<string>(['wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim']);
+/** On his feet, or in the air no higher than a double jump over the ground below: the camera may turn for him. */
+const mayTurn = (pv: CharacterView): boolean => !PARKOUR.has(pv.anim) && sim.physics.groundHeight(pv.pos.x, pv.pos.z, pv.pos.y + 0.1).y > pv.pos.y - 4;
+function followYaw(pv: CharacterView, dt: number): { yaw: number; weight: number } | null {
   const p = sim.player;
-  if (!p || paused) return null;
+  if (!p || !p.alive() || paused) {
+    swing?.stop(); // (nothing goes on after a pause or a death)
+    return null;
+  }
+  const turned = swing?.frame(dt, cam.yaw, p.pos, enemyAt, input.lastLookAt, () => mayTurn(pv)) ?? null;
+  if (turned !== null) return { yaw: turned, weight: 1e9 };
+  if (swing?.active) return null;
   const speed = Math.hypot(p.vel.x, p.vel.z);
   if (speed < 2) return null;
   const heading = yawOf({ x: p.vel.x, y: 0, z: p.vel.z });
@@ -779,6 +832,13 @@ const loop = new Loop({
     // gameplay or scoring may advance before the player steps out of the ink swipe (playerSpawn('start') starts the
     // run clock). Without this an enemy could act — even kill — during a slow load.
     if (awaitingStart) return;
+    keysNow = i.move;
+    yawNow = i.cameraYaw;
+    if (swing?.holding) { // (the keys he holds through a swing keep his direction)
+      const k = i.pressed;
+      const use = k.dodge || k.ability1 || k.ability2 || k.ability3 || k.throw ? 'end' : k.attack || k.heavy || !RUNNING.has(player.view().anim) ? 'busy' : 'run';
+      i.move = swing.steer(i.move, i.cameraYaw, dt, use);
+    }
     let si = i;
     if (spawnT > 0 || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
@@ -831,7 +891,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), passes: lensPasses, headroom: lensHeadroom });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
@@ -856,17 +916,15 @@ const loop = new Loop({
     if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
     const showMoreGames = paused && !runEnded;
     if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
+    // the live count, beside it on the same screen: shown only while a count is known; its words are written, and set
+    // level with the touch layer's resume button, only when it appears or the number changes (ascendingLine.ts)
+    ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch.active);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (showNewRun) {
-      // Touch: keep the button on one line (left:50% would halve its shrink-to-fit width) and between the pause sheet's
-      // two lists on tall layouts (matching its stacked threshold), so it covers no instruction. Desktop unchanged.
-      if (touch.active && !newRunBtn.style.width) {
-        newRunBtn.style.width = 'max-content';
-        newRunBtn.style.maxWidth = '95vw';
-      }
-      const bottom = !touch.active ? '14%' : stage.width < 0.97 * stage.height ? 'calc(50% - 16px)' : '10%';
-      if (newRunBtn.style.bottom !== bottom) newRunBtn.style.bottom = bottom;
+      // Centred in the gap the pause sheet leaves for it. Whole px, so the strings compare equal: written only on change.
+      const top = `${Math.round(pauseLayout(stage.width, stage.height, touch.active, hv.secrets).newRunY)}px`;
+      if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
     }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;

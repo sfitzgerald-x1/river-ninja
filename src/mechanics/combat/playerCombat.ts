@@ -3207,9 +3207,10 @@ export class PlayerCombat implements PlayerCombatModule {
   /**
    * The world was taken back to the last save (a death or a reload; user rule): the enemies with these spawn ids live
    * again, so each one's next kill pays again — heal, ink spill, streak step, `playerKill`. Called by the game at the
-   * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: a hit on one of
-   * them still waiting to be counted (it could otherwise use up the new life's kill), whether it was aware when
-   * assassinated, the opening made on it, its knockdown's spent bonus and the `Finish` prompt on it.
+   * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: whether each was
+   * aware when assassinated, the opening made on it, its knockdown's spent bonus and the `Finish` prompt on it. And every
+   * hit still waiting to be counted, WHOEVER it was on: it would use up the new life's kill of one who came back, and
+   * start the new life with a streak of 1 for one who did not.
    * WHEN: after the old actors are retired and before any replacement can take a hit.
    * ONLY at a death or a reload. Never on a reinforcement spawn, and never on a battle reset (the player left its ground,
    * its fallen stand again): that is not a rewind, and its edge would be a heal farm. Within one life of the world each
@@ -3224,7 +3225,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.downedBonused.delete(id);
     }
     if (this.finishTarget && back.has(this.finishTarget.id)) this.finishTarget = null;
-    for (let i = this.hitQueue.length - 1; i >= 0; i--) if (back.has(this.hitQueue[i].targetId)) this.hitQueue.splice(i, 1);
+    this.hitQueue.length = 0; // (of everyone: also of one who stays dead or was a reinforcement; the new life starts as after a reload)
   }
 
   /** A10: may the current action's RECOVERY be cancelled into a finisher (a ground swipe-family move that hit an enemy,

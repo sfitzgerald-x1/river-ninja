@@ -3,7 +3,8 @@ import type { Decor, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { WalkingPaths } from './paths';
-import { bridgeWindGap, cherryDrifts, gateLeaves } from './gateLeaves';
+import { bridgeWindGap, campReach, cherryDrifts, gateLeaves, leafReach } from './gateLeaves';
+import { windBeforeLanding } from '../vfx/wind';
 import { sakuraCamp } from './campfire';
 import { snowAt } from '../../core/snow';
 
@@ -58,8 +59,7 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
       let x = pos.x + Math.sin(a) * radius + (air ? 2.6 : .76);
       let z = pos.z + Math.cos(a) * radius * (air || sakura ? .85 : .22) + (air ? 0 : drifts[j%2]);
       if(glade && air) {
-        // Aim some showers across the sightline to the hearth. The shader
-        // unrolls this displacement backwards to begin inside the crown.
+        // These are landing sites near the hearth, not wind velocities.
         x+=2.6; z-=3.4;
       } else if(glade && j%4!==0) {
         const u=r.range(-5.1,7.4), band=(j%5)-2;
@@ -99,9 +99,13 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   }
   blade.setAttribute('position', new T.Float32BufferAttribute(points,3));
   blade.setIndex(triangles);
+  // One shared table of travel to touchdown, indexed by seconds left.
+  // Include the slowest great-tree showers (.044 cycles/s, 22.73 s aloft).
+  const seconds = 23, before = new Float32Array(2 * (seconds + 1));
   const material = new T.ShaderMaterial({
-    side: T.DoubleSide, uniforms: { time: { value: 0 } },
+    side: T.DoubleSide, uniforms: { time: { value: 0 }, before: { value: before } },
     vertexShader: `uniform float time; varying vec3 hue;
+      uniform vec2 before[${seconds+1}];
       void main(){
         vec3 p=instanceMatrix[3].xyz;
         float seed=instanceMatrix[1].x, height=instanceMatrix[0].y;
@@ -115,11 +119,16 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
           if(kind>1.5) q.y=instanceMatrix[0].x*.27*edge.y*edge.y;
         }
         if(height>0.){
-          float t=fract(time*instanceMatrix[1].z+seed);
-          float wave=phase+time*2.56;
-          p.y+=height*(1.-t)+.23*sin(wave)*sin(t*3.142);
-          vec2 wind=mix(vec2(2.6,0.),vec2(5.2,-3.4),instanceMatrix[1].w);
-          p.xz+=(wind*(t-1.)+vec2(.57*sin(wave),.64*cos(wave*.74)))*(1.-smoothstep(.75,1.,t));
+          float rate=instanceMatrix[1].z, t=fract(time*rate+seed);
+          float wave=phase+time*(2.1+.92*seed);
+          p.y+=height*(1.-t);
+          // The centre rides the air. Only the blade rolls and turns.
+          float left=min((1.-t)/rate,${seconds}.);
+          int k=min(int(left),${seconds-1});
+          vec2 travel=mix(before[k],before[k+1],left-float(k));
+          travel*=.72+.28*seed;
+          float reach=mix(${leafReach},${campReach},instanceMatrix[1].w);
+          p.xz+=travel*reach*inversesqrt(reach*reach+dot(travel,travel));
           float dist=distance(cameraPosition,p);
           q*=smoothstep(0.,.05,t)*(1.-smoothstep(.92,1.,t))*smoothstep(1.,2.4,dist)*(1.-smoothstep(19.,25.,dist));
           float roll=wave*1.54;
@@ -153,7 +162,9 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   const eye = new T.Vector3(Infinity,0,0);
   return { mesh, update(camera: T.Vector3,time: number) {
     material.uniforms.time.value = time;
-    if (eye.distanceToSquared(camera)<1) return;
+    const moved=eye.distanceToSquared(camera)>=1;
+    if (mesh.count || moved) windBeforeLanding(time,before);
+    if (!moved) return;
     eye.copy(camera);
     let n=0;
     // Give nearby crowns priority when there are more leaves than slots.

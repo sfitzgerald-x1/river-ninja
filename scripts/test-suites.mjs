@@ -24,10 +24,10 @@ const MANIFEST = 'scripts/slow-tests.tsv';
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
 const BUDGET_MS = 45_000; // hard limit; slower GitHub hosts can push an otherwise acceptable file over the target
 const MAX_PR_JOBS = 3; // the slow machines of a pull request...
-const MAX_CRITICAL_JOBS = 6; // ...and as many as this when its "pr" and "pr-long" tests need them
-// What a regular PR shard is filled to, in the roster's seconds. A machine gets through about 2.7 of them per second, so this
-// is about 12 of the 15 minutes that ci.yml allows.
-const PR_SHARD_SECONDS = 1900;
+const MAX_CRITICAL_JOBS = 8; // ...and as many as this when its "pr" and "pr-long" tests need them
+// Nine minutes of estimated wall time per regular PR shard. Files run in parallel: observed throughput is about 2.7
+// roster seconds per wall-clock second. CI allows 30 minutes to accommodate slower runners and setup.
+const PR_SHARD_SECONDS = 9 * 60 * 2.7;
 const TIERS = ['pr', 'nightly', 'pr-long']; // all of them are slow, and run on a pull request that touches them
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // code units: the same order on every machine

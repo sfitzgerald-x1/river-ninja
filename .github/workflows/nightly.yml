@@ -13,7 +13,8 @@ jobs:
   journey-long:
     name: journey (JOURNEY_LONG=1) ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # These shards run the long form AND a share of the entire slow roster, not a PR-sized selection.
+    timeout-minutes: 270
     strategy:
       fail-fast: false
       matrix:
