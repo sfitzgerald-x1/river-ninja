@@ -1,3 +1,4 @@
+// @ts-nocheck
 // PROBE ONLY, not for merging: DOES A TOP THAT SHEDS HIM HOLD HIM WHERE IT TOUCHES SOMETHING HIGHER? For the temple's court (the Garrison's version 19):
 // a wide roof against one straight wall, the same 1 m away from it, a pagoda's eave all round its next storey, the corner of a railing; and an inner
 // corner of two walls, where I expect a hold. A floor of its own in the air, far from everything else. Helpers: `keeperScreen.test.ts`.
@@ -129,17 +130,18 @@ function holds(L: Level) {
     const what = `from ${show(start)} ${yaw === null ? 'no direction' : `${((yaw * 180) / Math.PI).toFixed(0)}° ${sprint ? 'sprinting' : 'on foot'}`}`;
     p.respawn(start, sim.context(emptyInput(), FIXED_DT));
     const w = watcher(), was = back;
-    let down = 0, gone = false;
+    let down = 0, gone = false, last = { ...start };
     for (let k = 0; k < 360 && !gone && back === was; k++) {
       const i = { ...emptyInput(), cameraYaw: yaw ?? 0 };
       if (yaw !== null) (i.move = { x: 0, y: 1 }), (i.down = { ...i.down, forward: true, sprint }), (i.held = { ...i.held, sprint: sprint ? 1 : 0 });
       sim.step(i, FIXED_DT);
       w.see(p.pos, isLoose(p));
+      if (back === was) last = { ...p.pos };
       // (off the stub and half a second on lower ground, or in the river: this try is over)
       down = p.body.grounded && p.pos.y < STUB.top - 0.5 ? down + 1 : 0;
       gone = down >= 30 || p.body.mode === 'swim';
     }
-    const at = { ...p.pos };
+    const at = back > was ? last : { ...p.pos };
     let free = true;
     if (!gone && back === was && isLoose(p)) {
       for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
@@ -164,11 +166,10 @@ const Y = 300, X = 0, Z = -300;
 type Piece = { b: [number, number, number, number, number, number]; sheds?: boolean };
 const cases: Record<string, { pieces: Piece[]; top: number; over: [number, number, number, number]; step: number }> = {
   // [x0, y0, z0, x1, y1, z1] over the floor
-  'A a wide roof against one straight wall (the barracks)': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [0, 0, 0, 9, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }, { b: [-1.5, 16.7, -10, 0, 17, 34], sheds: true }] },
-  'B the same, 1 m from the wall': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [0, 0, 0, 9, 5.5, 24], sheds: true }, { b: [-2.5, 0, -10, -1, 16.7, 34] }, { b: [-2.5, 16.7, -10, -1, 17, 34], sheds: true }] },
-  "C the pagoda's lowest eave round its second storey": { top: 4.765, over: [0, 0, 16.52, 13.6], step: 0.75, pieces: [{ b: [2.34, 0, 1.95, 14.18, 4.27, 11.65] }, { b: [0, 4.272, 0, 16.52, 4.765, 13.6], sheds: true }, { b: [3.08, 4.765, 2.56, 13.44, 9.39, 11.04] }, { b: [0.74, 9.39, 0.61, 15.78, 9.885, 12.99], sheds: true }] },
-  "D the corner of a railing on a deck": { top: 6.1, over: [-0.3, -0.3, 3, 3], step: 0.25, pieces: [{ b: [0, 0, 0, 12, 4.8, 12] }, { b: [0, 4.8, 0, 12, 6.1, 0.3], sheds: true }, { b: [0, 4.8, 0.3, 0.3, 6.1, 12], sheds: true }] },
-  'E a roof in the inner corner of two walls': { top: 5.5, over: [0, 0, 6, 6], step: 0.75, pieces: [{ b: [0, 0, 0, 9, 5.5, 9], sheds: true }, { b: [-1.5, 0, -1.5, 0, 17, 20] }, { b: [0, 0, -1.5, 20, 17, 0] }] },
+  'F a roof 9 m wide in six strips of 1.5 m, against a wall': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [0, 0, 0, 1.5, 5.5, 24], sheds: true }, { b: [1.5, 0, 0, 3, 5.5, 24], sheds: true }, { b: [3, 0, 0, 4.5, 5.5, 24], sheds: true }, { b: [4.5, 0, 0, 6, 5.5, 24], sheds: true }, { b: [6, 0, 0, 7.5, 5.5, 24], sheds: true }, { b: [7.5, 0, 0, 9, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
+  'G a roof 4 m wide, free on all sides': { top: 5.5, over: [0, 0, 4, 24], step: 0.75, pieces: [{ b: [0, 0, 0, 4, 5.5, 24], sheds: true }] },
+  'H a roof 2 m wide against a wall': { top: 5.5, over: [0, 0, 2, 24], step: 0.5, pieces: [{ b: [0, 0, 0, 2, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
+  "I the pagoda's lowest eave, 2.0 m of overhang": { top: 4.765, over: [0, 0, 16.52, 13.6], step: 0.75, pieces: [{ b: [2.34, 0, 1.95, 14.18, 4.27, 11.65] }, { b: [0, 4.272, 0, 16.52, 4.765, 13.6], sheds: true }, { b: [2, 4.765, 2, 14.52, 9.39, 11.6] }, { b: [0.74, 9.39, 0.61, 15.78, 9.885, 12.99], sheds: true }] },
 };
 describe('a shedding top beside something higher', () => {
   const base = buildJourney(1);
