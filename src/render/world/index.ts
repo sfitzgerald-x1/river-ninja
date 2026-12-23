@@ -141,6 +141,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
     if (level.paths?.some(p=>p.id==='sakura-maze')) {
       wash.defines.SAKURA_MAZE=1;
