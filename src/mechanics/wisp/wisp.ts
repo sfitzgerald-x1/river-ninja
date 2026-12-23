@@ -31,7 +31,7 @@ import { intervalAllows } from '../phantom';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
-import { stealthOf } from '../shared/perception';
+import { inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 
@@ -87,7 +87,7 @@ export const WISP = {
     leadAim: true,
     leadMax: 4,
   },
-  coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3 },
+  coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3, /** m from him at least, the first one of a battle with an `opening` */ firstAway: 8 },
 };
 
 /** What a wisp needs of its summoner (the Hollow Ronin). */
@@ -101,6 +101,8 @@ export interface WispHost {
   /** Inside his court and clear of his gate box (with its margin): where a wisp may be. */
   wispInCourt(p: Vec3): boolean;
   wispSquad(): Squad | null;
+  /** (a battle, not a master) its group: its wisps are its members, on its ground (shared/battle.ts) */
+  readonly battleGroup?: number;
 }
 
 type Seq = 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve' | 'gone';
@@ -337,6 +339,7 @@ export function wedgesProvablyApart(w1: Wedge, w2: Wedge, r: number, h: number, 
 export class WispActor implements Actor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
+  readonly groupId: number | undefined;
   readonly pos: Vec3;
   readonly vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -390,6 +393,7 @@ export class WispActor implements Actor {
     readonly fromPhantom: number | null,
     faceTo: Vec3,
   ) {
+    this.groupId = host.battleGroup;
     this.pos = { ...at };
     this.yaw = yawToward(at, faceTo);
     this.orbitDir = id % 2 ? 1 : -1;
@@ -642,6 +646,9 @@ export class WispActor implements Actor {
     const dangerStart = Math.max(this.coven.windup + dash + WISP.charge.plantTicks * TICK, WISP.charge.minWarning);
     const contact = ctx.time + dangerStart;
     if (!this.landingClear(contact)) return false;
+    const turn = this.host.wispSquad()?.turn;
+    if (turn && !turn.ask(this.id, ctx.time, false, dangerStart)) return false; // (one warning at a time, where the battle says so)
+    turn?.begin(this.id, ctx.time, contact + 0.2);
     // commit: the claim, the tell (both ends fixed now)
     this.coven.claimCharge(this);
     this.stats.charges++;
@@ -978,7 +985,17 @@ export class WispCoven {
   /** Bench counters for the fight. */
   readonly stats = { risen: 0, free: 0 };
 
-  constructor(private readonly host: WispHost) {}
+  /** `from` (a battle's wisps): one always rises as it begins, and each fallen member's rises there, not where he fell.
+   *  `shown` (Battle.opening): the first one rises at a distance, in the player's view, if there is such a place. */
+  constructor(private readonly host: WispHost, private readonly from: Vec3 | null = null, private readonly shown = false) {}
+  /** How many have risen in this fight (an attempt that starts over: from 0 again). */
+  risenNow(): number {
+    return this.risen.size + (this.freeUsed ? 1 : 0);
+  }
+  /** Wisps here, or still to rise for the fallen among `escorts`. */
+  pending(escorts: readonly Escort[]): boolean {
+    return this.wisps.some((w) => !w.gone()) || (this.on && this.armed() && ((this.freeDue && !this.freeUsed) || escorts.some((e) => e.isDead() && !this.risen.has(e.id))));
+  }
 
   /** The breath after his beat ended at `at`: rises may start. Once a fight. */
   arm(at: number): void {
@@ -994,7 +1011,9 @@ export class WispCoven {
     this.chargeOwner = w;
   }
   releaseCharge(w: WispActor): void {
-    if (this.chargeOwner === w) this.chargeOwner = null;
+    if (this.chargeOwner !== w) return;
+    this.chargeOwner = null;
+    this.host.wispSquad()?.turn?.end(w.id, this.now);
   }
   active(): WispActor[] {
     return this.wisps.filter((w) => w.active());
@@ -1015,10 +1034,10 @@ export class WispCoven {
     const dead = escorts.filter((e) => e.isDead() && !this.risen.has(e.id));
     if (!this.freeDecided) {
       this.freeDecided = true;
-      this.freeDue = !escorts.some((e) => e.isDead());
+      this.freeDue = this.from !== null || !escorts.some((e) => e.isDead());
     }
     if (this.freeDue && !this.freeUsed) {
-      const at = this.farthestSpot(ctx, p.pos);
+      const at = this.from ? ((this.shown ? this.shownSpot(ctx, this.from, p) : null) ?? this.spotNear(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
       if (at) {
         this.freeUsed = true;
         this.raise(ctx, at, null);
@@ -1031,7 +1050,7 @@ export class WispCoven {
       const died = this.deathAt.get(e.id)!;
       const due = died < this.riseFrom ? this.riseFrom : died + WISP.coven.laterDelay;
       if (ctx.time < due - 1e-9) continue;
-      const at = this.spotNear(ctx, e.pos, p.pos);
+      const at = this.spotNear(ctx, this.from ?? e.pos, p.pos);
       if (!at) continue;
       this.risen.add(e.id);
       this.raise(ctx, at, e.id);
@@ -1069,6 +1088,23 @@ export class WispCoven {
       }
     return this.farthestSpot(ctx, player);
   }
+  /** The valid point nearest the named one that is ≥ firstAway m from him and in his view: that point itself, else on a 1 m grid round
+   *  him, out to 20 m. Null: there is none. */
+  private shownSpot(ctx: SimContext, at: Vec3, p: Actor): Vec3 | null {
+    const good = (g: Vec3): boolean => distXZ(g, p.pos) >= WISP.coven.firstAway && this.riseOk(ctx, g, p.pos) && inPicture(ctx, { x: g.x, y: g.y + WISP.chest, z: g.z });
+    const g0 = this.ground(ctx, at.x, at.z, at.y);
+    if (g0 && good(g0)) return g0;
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (let dx = -20; dx <= 20; dx += 1)
+      for (let dz = -20; dz <= 20; dz += 1) {
+        const g = this.ground(ctx, p.pos.x + dx, p.pos.z + dz, at.y);
+        if (!g || distXZ(g, at) >= bestD || !good(g)) continue;
+        best = g;
+        bestD = distXZ(g, at);
+      }
+    return best;
+  }
   /** The valid court point farthest from the player within reach of his charge band (≤ hover.max + 2 m, a clear line
    *  to him) — a 1 m grid round his court's centre, out to 20 m. */
   private farthestSpot(ctx: SimContext, player: Vec3): Vec3 | null {
@@ -1101,15 +1137,22 @@ export class WispCoven {
   end(ctx: SimContext, reset: boolean): void {
     for (const w of this.wisps) w.dissolve(ctx);
     this.chargeOwner = null;
-    if (reset) {
-      this.risen.clear();
-      this.deathAt.clear();
-      this.freeDecided = false;
-      this.freeDue = false;
-      this.freeUsed = false;
-      this.riseFrom = Infinity;
-      this.lastRise = -Infinity;
-    }
+    if (reset) this.startOver();
+  }
+  private startOver(): void {
+    this.risen.clear();
+    this.deathAt.clear();
+    this.freeDecided = false;
+    this.freeDue = false;
+    this.freeUsed = false;
+    this.riseFrom = Infinity;
+    this.lastRise = -Infinity;
+  }
+  /** (a battle that starts over) As new, whoever takes its wisps out of the sim: it waits for none of them. */
+  forget(): void {
+    this.wisps.length = 0;
+    this.chargeOwner = null;
+    this.startOver();
   }
   /** Removed at once (his instance left the sim). */
   remove(ctx: SimContext): void {

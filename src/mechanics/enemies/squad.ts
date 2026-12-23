@@ -9,6 +9,8 @@ import { earsFor, FLIGHT_KEEP } from './ears';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
+import { SharedTurn } from '../shared/turn';
+import { battleOf } from '../shared/battle';
 import { memberAtRest } from '../shared/rest';
 import { COMBAT, NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
@@ -47,6 +49,9 @@ export class Squad {
   /** Where a member noticed or heard him in dense growth, when that is what sprang the ambush (else null): the group looks
    *  for an unseen player there instead of at its road point. */
   ambushSpot: Vec3 | null = null;
+  /** THE RESERVE (EnemySpawn.reserve): the last alarm's record — when the first of the group went alert, who holds back, whether
+   *  any other member has fought in it and one still is after him, whether they have joined, and the step it was last judged on (once per step for all). */
+  reserve: { since: number; held: Set<number>; fought: boolean; on: boolean; joined: boolean; at: number } | null = null;
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
   /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */
@@ -55,6 +60,28 @@ export class Squad {
   readonly ringers = new Set<number>();
   /** Last ring slot handed to each ringer (debug draw, tests). */
   readonly slots = new Map<number, Vec3>();
+
+  /** ONE WARNING AT A TIME (shared/turn.ts), for a group the level names in `battles`; null: the rules below, as ever. With a turn
+   *  the attack tokens and the landing spacing step aside: only its holder attacks at all. */
+  turn: SharedTurn | null = null;
+
+  /** Members held back unseen (Battle.up). */
+  private readonly heldBack = new Set<number>();
+  /** Battle.up: may this member, who waits unseen, come now? Asked every step while it waits. Whoever of the group lives and does not
+   *  wait is up (hp, not alive(): a white between two portals is). */
+  mayRise(ctx: SimContext, id: number): boolean {
+    const up = battleOf(ctx.level, this.groupId)?.up;
+    if (!up) return true;
+    this.heldBack.add(id);
+    let on = 0;
+    for (const a of ctx.actors) {
+      const m = a as Actor & { groupId?: number; hp?(): number };
+      if (m.groupId === this.groupId && !this.heldBack.has(m.id) && m.id !== ctx.player?.id && ctx.level.spawns.enemies.some((e) => e.id === m.id) && (m.hp ? m.hp() > 0 : m.alive())) on++;
+    }
+    if (on >= up.max) return false;
+    this.heldBack.delete(id);
+    return true;
+  }
 
   constructor(readonly groupId: number) {}
 
@@ -185,6 +212,7 @@ export class Squad {
   othersReads = 0;
   /** Every claim held under `id` (tokens, ring, slash and interval reservations, stirred, boss / other bookkeeping). */
   private dropClaims(id: number): void {
+    this.turn?.drop(id);
     this.release(id);
     this.cancelSlash(id);
     this.releaseIntervalsOf(id);
@@ -288,7 +316,7 @@ export class Squad {
   requestMelee(id: number): boolean {
     if (this.melee.has(id)) return true;
     this.prune(this.melee);
-    if (this.melee.size >= NINJA.meleeTokens) return false;
+    if (!this.turn && this.melee.size >= NINJA.meleeTokens) return false;
     this.throwers.delete(id);
     this.climbers.delete(id);
     this.melee.add(id);
@@ -301,7 +329,7 @@ export class Squad {
   requestThrow(id: number): boolean {
     if (this.throwers.has(id)) return true;
     this.prune(this.throwers);
-    if (this.throwers.size >= NINJA.throwTokens) return false;
+    if (!this.turn && this.throwers.size >= NINJA.throwTokens) return false;
     this.melee.delete(id);
     this.climbers.delete(id);
     this.throwers.add(id);
@@ -759,6 +787,7 @@ export class Squad {
    */
   canSlash(id: number, landAt: number, now?: number): boolean {
     this.pruneIntervals(now);
+    if (this.turn) return true;
     for (const [m, t] of this.slashAt) {
       // a reservation is authoritative until cancelled (cancelSlash: the owner was interrupted or died) or past —
       // whatever the owner's alive() reports meanwhile (a phantom is "absent" during its portal tell)
@@ -820,6 +849,8 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
   let s = groups.get(groupId);
   if (!s) {
     const sq = (s = new Squad(groupId));
+    const battle = battleOf(world.level, groupId);
+    if (battle) sq.turn = new SharedTurn(battle);
     const g = groups;
     groups.set(groupId, sq);
     sq.onEmpty = () => {
@@ -827,6 +858,11 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
     };
   }
   return s;
+}
+
+/** One group starts over (a battle's reset, enemies/battle.ts): its members have left the simulation and fresh ones follow. */
+export function forgetSquad(world: PhysicsWorld, groupId: number): void {
+  registry.get(world)?.delete(groupId);
 }
 
 /** Every squad of a simulation (debug draw, tests). */

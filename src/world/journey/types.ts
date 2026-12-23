@@ -151,7 +151,7 @@ export interface JourneyChecks {
     /** further trees in the open meadow (`room`: m to the nearest tree when it was planted) */
     more: { x: number; z: number; room: number }[];
   };
-  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
+  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; /** the island's flat square top and its footprint (sides included) */ islandTop?: Box3; islandFoot?: Box3; /** the crossings: the only corridors where a path may near or cross the ice, and the only `lake-bridge`s */ crossings?: { name: string; boxes: Box3[] }[]; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
   /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */
   species?: { kind: string; exceptions: string[] };
   spans?: { slab: Box3; pieces: Box3[]; abutment: Box3 }[];
