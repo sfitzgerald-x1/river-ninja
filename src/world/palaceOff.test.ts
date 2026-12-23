@@ -38,10 +38,14 @@ import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
+import { DEN_ON } from './journey/den';
+import { EMPRESS_DEN_ON } from './empressDen';
 import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
+import { COVE_RIM_ON } from './coveRim';
+import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
@@ -74,6 +78,10 @@ const LATER: Record<string, { on: boolean }> = {
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
   CAMPFIRES_OPEN,
+  DEN_ON,
+  EMPRESS_DEN_ON,
+  COVE_RIM_ON,
+  MAUSOLEUM_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,

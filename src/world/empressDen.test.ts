@@ -7,7 +7,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
 import { buildJourney } from './ascent/journey';
-import { EMPRESS_DEN as D, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST as LAST, EMPRESS_DEN_ON } from './empressDen';
+import { EMPRESS_DEN as D, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST as LAST, EMPRESS_DEN_ON, empressDenOn } from './empressDen';
 import { longForm } from './journey/mode';
 import { reliefFeatures, sheerFaces, terrainRibs } from './relief';
 
@@ -32,11 +32,25 @@ const stands = (hf: Heightfield, x: number, z: number) => {
 };
 
 describe("the den's clearing", () => {
-  it('is off by default', () => expect(EMPRESS_DEN_ON.on).toBe(false));
+  it('is on by default', () => expect(EMPRESS_DEN_ON.on).toBe(true));
   it.each(SEEDS)('seed %i', (seed) => {
     const [off, on] = [build(seed, false), build(seed, true)];
     const t = on.terrain;
     const [a, b] = [new Heightfield(off.terrain), new Heightfield(t)];
+    // ITS RECORD BELONGS TO THIS VERY GROUND (`empressDenOn`): whole for it, empty for any other, a copy included, and no ground it was made in may have moved since
+    // (stretchJourney replaces `on.terrain` with a stretched copy after applyEmpressDen runs, so check LAST.terrain directly)
+    const g0 = LAST.terrain!;
+    expect(g0, "the record's ground is set").not.toBeNull();
+    const mine = empressDenOn(g0), none = { moved: [], gone: [] };
+    expect(mine.moved.length, 'vertices on record').toBeGreaterThan(200);
+    expect(mine.moved === LAST.moved && mine.gone === LAST.gone, 'the whole record').toBe(true);
+    expect(mine.gone, 'every trunk and rock it took away').toHaveLength(LAST.cleared!.solids.length);
+    expect(empressDenOn(structuredClone(g0)), 'a copy of the ground').toEqual(none);
+    expect(empressDenOn(off.terrain), 'the ground of another level').toEqual(none);
+    const { i: vertex, now: left0 } = mine.moved[mine.moved.length >> 1], kept = g0.heights[vertex];
+    g0.heights[vertex] = left0 + 0.01;
+    try { expect(() => empressDenOn(g0), 'a height moved by 1 cm').toThrow(`vertex ${vertex} at (`); } finally { g0.heights[vertex] = kept; }
+    expect(empressDenOn(g0).moved, 'put back').toBe(mine.moved);
     const bad: string[] = [];
     let [cells, down, up] = [0, 0, 0];
     for (let i = 0; i < t.heights.length; i++) {
@@ -134,6 +148,8 @@ describe("the den's clearing", () => {
     // THE EMPRESS's WOODS lay their thickets one by one, each by those before it: with the clearing on, those that keep off it are the same; and with it
     // off again, all of them are as if it had never been built (its record belongs to the last level built)
     const again = build(seed, false);
+    expect(LAST.terrain, 'built without the clearing: no record').toBeNull();
+    expect([empressDenOn(t), empressDenOn(again.terrain)], 'nor for the ground it was once made in').toEqual([none, none]);
     const thickets = (l: Level) => l.zones.filter((q) => q.tag === 'empress woods').map((q) => q.box);
     const offIt = (l: Level) => thickets(l).filter(({ min: p, max: q }) => Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > 22);
     expect(offIt(off).length, 'thickets off the clearing').toBeGreaterThan(10);
