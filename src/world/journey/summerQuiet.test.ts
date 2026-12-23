@@ -571,6 +571,11 @@ for (const seed of [1, 8])
       expect(hold, 'she has her box').toBeDefined();
       expect(Math.min(archer.pos.x - hold.min.x, hold.max.x - archer.pos.x, archer.pos.z - hold.min.z, hold.max.z - archer.pos.z)).toBeGreaterThanOrEqual(4);
       expect(hold.max.y - archer.pos.y).toBeGreaterThan(2);
+      for (const w of archer.watch!) expect(Math.min(w.x - hold.min.x, hold.max.x - w.x, w.z - hold.min.z, hold.max.z - w.z), 'her watch points in it').toBeGreaterThan(1.5);
+      // (none of it is ground on which she may not draw at him: 13 m round another group's circle, ARCHER_AI.noDraw. No margin: accepted)
+      const lair = spawnOf(Q.white.id).ambush!;
+      const toLair = Math.hypot(Math.max(hold.min.x - lair.at.x, lair.at.x - hold.max.x, 0), Math.max(hold.min.z - lair.at.z, lair.at.z - hold.max.z, 0));
+      expect(toLair, "from the white one's circle").toBeGreaterThanOrEqual(lair.radius + 13 - 1e-6);
       for (const e of [first, second]) expect(Math.max(hold.min.z - e.guardBox!.max.z, e.guardBox!.min.z - hold.max.z), `clear of ${e.id}'s box`).toBeGreaterThanOrEqual(0.5);
       const bridge = SUMMER_TOWN.bridge;
       expect(Math.hypot(hold.min.x - bridge.x1, bridge.z - hold.max.z)).toBeGreaterThan(70);

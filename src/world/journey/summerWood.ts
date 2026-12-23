@@ -147,8 +147,9 @@ export const SUMMER_WOOD = {
      *  bare; each keeps 1.2 m off the path and out of both sentries' boxes, and ends at the foot of her stand: it hides no enemy */
     /** `box` (`guardBox`): off her stand she keeps to the ground round it. A player who never struck her drove her 100 m to the village's bridge, 3 of 10, and
      *  launched beside him there she would lift him to 3.15 m under the wall's top (the Movement Audit and the Mechanics Lead, 2026-12-23). It ends short of
-     *  both sentries' boxes */
-    archer: { id: 2051, box: [-1, 29.5, 16, 50], at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7, air: 2 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]],
+     *  both sentries' boxes, and where the ground round the white one's circle begins (its radius and 13 m): there she may not draw at the player, and driven
+     *  into it she stood cornered for up to 56 s without a shot (the Mechanics Lead: z 45, not 50) */
+    archer: { id: 2051, box: [-1, 29.5, 16, 45], at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7, air: 2 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]],
       strip: [[4.7, 27.5, 8, 29.6], [4.45, 27.9, 6, 29.6], [4.05, 28.6, 7.4, 33.4], [5, 32.6, 8.4, 36.4], [6.9, 34.9, 11.6, 38.7], [9.2, 36.6, 13.2, 39.5]] },
     /** on the path, stopping on the way north as the first does. He turns 5 m short of the white one's trigger: who takes him, or fights
      *  him there, does not wake the next. `box`: up to where the path turns to the river, far short of the stones */
