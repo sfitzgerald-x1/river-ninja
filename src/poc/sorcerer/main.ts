@@ -223,7 +223,7 @@ pocOverlay('The Sorcerer', [
   'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
   'Left click: sword, E: shuriken, Q: lock on. You start with four hearts, as in the game.',
   'He takes off when he sees you and keeps 8 to 12 m away, where an ordinary jump reaches him. Run at him: he backs off slower than you run, and only a few metres at a time.',
-  'After every spell he hangs still and charges his staff for the next: dodge it, run in, jump and strike. The fuller the light at its tip, the nearer the next spell.',
+  'WARP: hit him with a shuriken or sword outside his opening and he warps away in violet smoke at once (4 to 10 m, in view). In his 1.9 s opening after a spell or cage, TWO sword blows land before he warps.',
   'Shurikens reach him at any time. You start with three, as in the game to come, and one comes back every 2.5 seconds, even in a fight.',
   'A light blow or a shuriken sets his charge back a little; a drop attack or Ink Fire breaks it. Six shurikens fell him. A throw from hiding, while he stands calm at his post, counts double.',
   'Fan: three bolts from above, sidestep or roll. Ring, if you stand still: a marked circle where you stood closes in, so run or roll out of it.',
@@ -296,7 +296,7 @@ const loop = new Loop({
       .map((a) => {
         const v = a.view();
         const p = prev.get(v.id);
-        if (p && !frozen) v.pos = { x: lerp(p.x, v.pos.x, alpha), y: lerp(p.y, v.pos.y, alpha), z: lerp(p.z, v.pos.z, alpha) };
+        if (p && !frozen && Math.hypot(v.pos.x - p.x, v.pos.z - p.z) < 2) v.pos = { x: lerp(p.x, v.pos.x, alpha), y: lerp(p.y, v.pos.y, alpha), z: lerp(p.z, v.pos.z, alpha) };
         return v;
       });
     trauma = Math.max(0, trauma - frameDt * 1.6);

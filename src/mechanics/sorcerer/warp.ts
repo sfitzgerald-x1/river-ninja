@@ -46,6 +46,8 @@ export interface WarpSpotOpts {
   rng: Rng;
   /** True when warping to find a hiding player (centers search on player, 8–12 m) */
   hider?: boolean;
+  /** Minimum distance from the player on arrival (defaults to WARP.fromPlayer = 4; 9 m when away from Berserk). */
+  minFromPlayer?: number;
 }
 
 const R = BODY_SIZE.ninja.radius;
@@ -57,7 +59,8 @@ export function pickWarpSpot(ctx: SimContext, o: WarpSpotOpts): Vec3 | null {
   const hides = o.hider === true;
   const P = o.player;
   const about = hides ? P : o.pos;
-  const radii = hides ? [10, 9, 11, CLOSE.keepMin + 0.1, CLOSE.keepMax - 0.1, 7, 6, 5] : [WARP.far, WARP.far - 1, WARP.far + 1, WARP.far - 2, WARP.far + 2, WARP.near, WARP.most];
+  const minP = o.minFromPlayer ?? WARP.fromPlayer;
+  const radii = hides ? [10, 9, 11, CLOSE.keepMin + 0.1, CLOSE.keepMax - 0.1, 7, 6, 5] : minP > WARP.fromPlayer ? [WARP.most, WARP.most - 1, WARP.far + 1, WARP.far, WARP.far - 1, WARP.near] : [WARP.far, WARP.far - 1, WARP.far + 1, WARP.far - 2, WARP.far + 2, WARP.near, WARP.most];
   const rx = o.pos.x - P.x;
   const rz = o.pos.z - P.z;
   const rl = Math.hypot(rx, rz) || 1;
@@ -79,7 +82,7 @@ export function pickWarpSpot(ctx: SimContext, o: WarpSpotOpts): Vec3 | null {
       const whole = wholeOnScreen(ctx, to);
       if (!whole && !hides) continue;
       const d = distXZ(to, P);
-      if (d < WARP.fromPlayer) continue;
+      if (d < minP) continue;
       const radial = hides ? 0 : Math.abs(f.x * ux + f.z * uz) * 3;
       const c = (whole ? 0 : 100) + radial + (hides ? Math.abs(r - 10) : Math.abs(r - WARP.far)) + Math.max(0, CLOSE.keepMin - d, d - CLOSE.keepMax) * 2 + o.rng.next() * 0.5;
       if (c >= least) continue;

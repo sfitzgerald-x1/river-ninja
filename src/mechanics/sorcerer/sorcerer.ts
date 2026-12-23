@@ -63,6 +63,7 @@ import { bodyNearby } from '../shared/rest';
 import { chestOf, yawToward } from '../shared/targeting';
 import { DROP, KNOCKDOWN, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { Crossing, FLIGHT, Ground } from './flight';
+import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { beginWarp, cancelWarp, pickWarpSpot, stepWarp, WARP, warpPresence, type WarpState } from './warp';
 import { CAGE_HALF, CLOSE, Fire, inGlade, nearestOn, nearShrine, onSteps, PALM, SORCERER, terrainUnder, wholeOnScreen, type Cage, type Spell } from './spells';
 
@@ -183,6 +184,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private openBlows = 0;
   /** consecutive thrown hits without a sword blow (for optional thrownMost cap, off for sorcerer) */
   private thrownInRow = 0;
+  /** already warped once during the current charge (prevents infinite 0.3 s throw stunlock) */
+  private warpedInCharge = false;
+  /** Berserk respect (shared rule: wary -> hovers back, no new charge; away -> warps >= 9 m, no new charge until 0.5 s after) */
+  private readonly respect = new BerserkRespect(SORCERER.hp, 'sorcerer');
+  private berserkQuietUntil = -Infinity;
   /** the other sorcerers near enough to matter to where he goes in this step (`crowd` is asked for every bearing) */
   private others: SorcererActor[] = [];
   /** when the spell he charges is booked to land, with his mates */
@@ -761,7 +767,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.breakOff(ctx);
       if (SORCERER.close) this.fromNothing(ctx);
       else this.restLeft = Math.max(this.restLeft, SORCERER.shaken);
-    } else this.pushBack(ctx, hit.kind === 'shuriken' ? CLOSE.staff.shuriken : CLOSE.staff.light);
+    } else if (!(this.act === 'charge' && !this.warpedInCharge && SORCERER.warp.on && SORCERER.close && !this.keeps)) this.pushBack(ctx, hit.kind === 'shuriken' ? CLOSE.staff.shuriken : CLOSE.staff.light);
     if (this.aloft()) this.strike('reel', hit.heavy ? SORCERER.reelHard : SORCERER.reel, hit.heavy);
     else if (hit.kind === 'legSweep') this.strike('down', KNOCKDOWN.down + KNOCKDOWN.getUp, true);
     else if (hit.heavy) this.strike('stagger', NINJA.staggerTime, true);
@@ -781,12 +787,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     // weight does that)
     if (surprised && SORCERER.close) this.rest(Math.max(this.restLeft, SORCERER.shaken));
     if (his && r.damage > 0) {
+      this.respect.took(r.damage);
+      this.respect.step(inBerserk(ctx.player), this.aware === 'alert');
       if (thrown) this.thrownInRow++;
       else this.thrownInRow = 0;
       const inOpening = this.stillLeft > 0;
       if (inOpening) this.openBlows++;
-      const shouldWarp = !inOpening || this.openBlows >= SORCERER.warp.openingBlows;
-      if (shouldWarp && SORCERER.warp.on && SORCERER.close && !this.keeps && !this.onWay() && !this.hangs() && !this.astray) this.tryWarp(ctx);
+      const inCharge = this.act === 'charge';
+      const shouldWarp = (!inOpening || this.openBlows >= SORCERER.warp.openingBlows) && (!inCharge || !this.warpedInCharge);
+      if (shouldWarp && SORCERER.warp.on && SORCERER.close && !this.keeps && !this.onWay() && !this.hangs() && !this.astray) {
+        if (this.tryWarp(ctx) && inCharge) this.warpedInCharge = true;
+      }
     }
     return { applied: true, damage: r.damage, killed: false, ...(this.struck !== 'hurt' ? { staggered: true } : {}) };
   }
@@ -987,6 +998,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.updateAnim(dt);
       return;
     }
+    const prevRespect = this.respect.state();
+    const nowRespect = this.respect.step(inBerserk(ctx.player), this.aware === 'alert');
+    if (prevRespect !== 'none' && nowRespect === 'none') this.berserkQuietUntil = Math.max(this.berserkQuietUntil, ctx.time + 0.5);
     if (this.warp) {
       this.advanceWarp(ctx);
       this.updateAnim(dt);
@@ -1315,6 +1329,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.freeAt = null;
     this.castAt = { ...(pick.ground ?? P) };
     this.last = [...this.last, pick.spell].slice(-SORCERER.ringFor.running);
+    this.warpedInCharge = false;
     this.act = 'charge';
     this.actT = 0;
     // (at the latest: the warning, set back as far as blows can set it, and the longest flight. `settleTurn` ends it when it is really over)
@@ -1449,6 +1464,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       floor: (c, x, z) => this.floor(c, x, z),
       sees: (c, x, z, P) => this.sees(c, x, z, P),
       rng: this.rng,
+      ...(this.respect.state() === 'away' ? { minFromPlayer: BERSERK_RESPECT.keep } : {}),
     });
     if (!to) return false;
     this.openBlows = this.stillLeft = 0;
@@ -1497,7 +1513,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!P) return;
     this.wantYaw = yawToward(this.pos, P);
     if (this.keeps) return this.go(null, 0);
-    if (this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
+    if (this.respect.state() === 'none' && ctx.time >= this.berserkQuietUntil && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
     this.keepAway(ctx, P);
   }
   /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? */
