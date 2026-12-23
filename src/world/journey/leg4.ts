@@ -18,6 +18,7 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { DEN_ON, journeyDen } from './den';
 import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
+import { SNOW_POST_ON, snowPostAfterStretch } from './snowPost';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
@@ -678,6 +679,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);
+  // THE FIRST 60 m ARCHER POST (snowPost.ts: archer #2260 + outpost #2261–#2262, group 274), explicit ids on the final ground
+  if (SNOW_POST_ON.on) addPostStretch(P.out, snowPostAfterStretch);
   // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
   if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
   return P.out;
