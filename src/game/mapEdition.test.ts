@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Checkpoint, EnemySpawn, Level } from '../core/contract';
+import { BOSS_ORDER, type Checkpoint, type EnemySpawn, type Fort, type Level } from '../core/contract';
+import type { Vec3 } from '../core/math';
 import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
 import { MAP_EDITIONS, carryOver, currentEdition, editionToSave, editionsOf, unseenEditions, type MapEdition } from './mapEdition';
 import type { RouteFacts } from './resume';
@@ -45,7 +46,7 @@ describe('which runs are asked', () => {
     expect(unseenEditions(save({ edition: 3 }), EDITIONS)).toEqual([]);
     expect(unseenEditions(null, EDITIONS)).toEqual([]); // no run, a practice start, after a victory: the store loads none
     expect(unseenEditions(save(), MAP_EDITIONS.slice(0, 1))).toEqual([]); // (a map with one edition asks nobody)
-    expect(unseenEditions(save(), MAP_EDITIONS).map((e) => e.edition)).toEqual([2, 3]); // the palace, the autumn woods
+    expect(unseenEditions(save(), MAP_EDITIONS)).toEqual(MAP_EDITIONS.slice(1)); // (however many there are)
   });
   it('an older page that saves a newer run leaves its edition as it is, so nobody is asked twice', () => {
     const older = EDITIONS.slice(0, 2); // (a page from before edition 3, still open)
@@ -108,15 +109,57 @@ describe('Continue', () => {
   });
 });
 
+/**
+ * Is a place beyond a court on the road: does the way to it from the run's start lead through that court? Worked out from the main
+ * paths alone, never from which place lies farther north (that is `pastUnbeatenBoss`). Not by the length of the way either: the palace
+ * has two ways to the Shogun, and its last shrines lie farther along the long one than his court along the short one.
+ * The level lists its paths in no walking order and with gaps (an arena's floor, a jump), so they are joined into one tree from the
+ * start: along each path in steps of 2 m, and from path to path always where the gap to what is joined already is smallest.
+ */
+function roadOf(l: Level): (to: Vec3, court: Fort['courtyard']) => boolean {
+  const flat = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
+  const between = (a: Vec3, b: Vec3, t: number): Vec3 => ({ x: a.x + (b.x - a.x) * t, y: 0, z: a.z + (b.z - a.z) * t });
+  const steps = (a: Vec3, b: Vec3, m: number) => {
+    const n = Math.max(1, Math.ceil(flat(a, b) / m));
+    return Array.from({ length: n }, (_, k) => between(a, b, (k + 1) / n));
+  };
+  const road = (l.paths ?? []).filter((p) => p.main).flatMap((p, path) => p.points.flatMap((q, i) => steps(p.points[i - 1] ?? q, q, 2)).map((at) => ({ at, path })));
+  const nearest = (to: Vec3) => road.reduce((best, q, i) => (flat(q.at, to) < flat(road[best].at, to) ? i : best), 0);
+  const before = road.map(() => -1), gap = road.map(() => Infinity), left = new Set(road.keys());
+  gap[nearest(l.spawns.player)] = 0;
+  while (left.size) {
+    let i = -1;
+    for (const j of left) if (i < 0 || gap[j] < gap[i]) i = j;
+    left.delete(i);
+    for (const j of left) {
+      const d = Math.abs(i - j) === 1 && road[i].path === road[j].path ? 0 : flat(road[i].at, road[j].at);
+      if (d < gap[j]) [gap[j], before[j]] = [d, i];
+    }
+  }
+  return (to, court) => {
+    const inside = (q: Vec3) => q.x >= court.min.x && q.x <= court.max.x && q.z >= court.min.z && q.z <= court.max.z;
+    // (a shrine beside the road belongs to the road's nearest place)
+    for (let i = nearest(to); before[i] >= 0; i = before[i]) if (steps(road[i].at, road[before[i]].at, 0.5).some(inside)) return true;
+    return false;
+  };
+}
+
 describe('the real journey', () => {
   it('no shrine a player can have reached counts as past a boss he has not beaten, and every later one does', () => {
-    const PALACE = ['Sanmon shrine', 'Garden gate shrine', 'Terrace shrine', 'Forecourt shrine'];
     const l = buildJourney(1);
-    const past = (beaten: number) => shrinesOf(l).filter((c) => pastUnbeatenBoss(l, c.pos, l.forts.slice(0, beaten).map((f) => ({ fortId: f.id })))).map((c) => c.name);
-    expect(past(0)).toEqual(['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', ...PALACE, 'Temple walk shrine']); // the King
-    expect(past(1)).toEqual(['Waystation shrine', 'Gorge shrine', 'Village shrine', ...PALACE, 'Temple walk shrine']); // the Empress
-    expect(past(2)).toEqual(['Village shrine', ...PALACE, 'Temple walk shrine']); // the Ronin
-    expect([past(3), past(4)]).toEqual([[], []]); // (no shrine stands past the Shogun)
+    const beyond = roadOf(l);
+    const bossOf = (f: Fort) => l.spawns.enemies.filter((e) => e.id === f.bossSpawnId).map((e) => e.boss ?? 'shogun')[0];
+    const forts = BOSS_ORDER.flatMap((b) => l.forts.filter((f) => bossOf(f) === b));
+    expect(forts.map(bossOf)).toEqual(BOSS_ORDER);
+    const named = (c: Checkpoint) => `${c.id} ${c.name}`;
+    const past = (beaten: number) => shrinesOf(l).filter((c) => pastUnbeatenBoss(l, c.pos, forts.slice(0, beaten).map((f) => ({ fortId: f.id })))).map(named);
+    // with n beaten: those beyond the court of the next one
+    const later = forts.map((f) => shrinesOf(l).filter((c) => beyond(c.pos, f.courtyard)).map(named));
+    later.forEach((names, n) => expect(past(n), `${n} beaten`).toEqual(names));
+    expect(past(forts.length)).toEqual([]);
+    // (there are such shrines: one before the first boss, one after each of the first three)
+    expect(later[0].length).toBeLessThan(shrinesOf(l).length);
+    for (const names of later.slice(0, 3)) expect(names.length).toBeGreaterThan(0);
   }, 120_000);
 });
 
