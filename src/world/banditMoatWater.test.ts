@@ -25,6 +25,9 @@ const RIVER_THERE: readonly (readonly [number, number, number, number, number])[
 const POOL = { x0: 9, x1: 20, z0: -112, z1: -104 };
 /** and the slope from the moat's last dug points (x 16, bed 2.7) down into the river's own bed (x 18), as deep as the river is there */
 const INTO_RIVER = { x0: 16, x1: 20, z0: -116, z1: -112 };
+/** and the slope from the same dug row (z -114, bed 2.7) down into that pool (z -112, bed 2.2): it was under water before the moat, 1.08 m at most;
+ *  never deeper than the pool's own bed there */
+const INTO_POOL = { x0: 12.5, x1: 18, z0: -116.5, z1: -112, deepest: 1.2 };
 /** BESIDE THE MOVING RIVER (within `reach` of its water) our edge meets the river's own: there the ground may lie as low as `low` */
 const CORNER = { reach: 0.5, low: 3.42 };
 /** the fort's inside: no moat */
@@ -204,6 +207,10 @@ for (const seed of SEEDS)
           }
           const y = on.hf.height(x, z);
           if (off.hf.height(x, z) - y < 1e-6) continue; // (not dug)
+          if (inside(INTO_POOL, x, z)) {
+            if (w.depth > INTO_POOL.deepest + 1e-6) bad.push(`${w.depth.toFixed(3)} m of water at ${at(x, z)} on the slope into the pool: ${(w.depth - INTO_POOL.deepest).toFixed(3)} m too deep`);
+            continue;
+          }
           if (w.depth > deepest.d) deepest = { d: w.depth, where: at(x, z) };
           if (w.depth > 0.8 + 1e-6) bad.push(`${w.depth.toFixed(3)} m of water at ${at(x, z)} over the ground ${y.toFixed(3)}: ${(w.depth - 0.8).toFixed(3)} m too deep`);
         }

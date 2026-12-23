@@ -12,17 +12,18 @@ import { BANDIT_MOAT_STRIPS } from '../../world/banditMoatWater';
  *  river's blue has reached up the arm (0 … 1 over 12 m), G = the way the water goes there, from the arm's into the bend's (-180° … 0°). */
 const FAN={x0:2,x1:42,z0:-188,z1:-148};
 const FAN_STEPS=6;
-const opensLikeAFan=(pond:River)=>{
-  const ring=BANDIT_MOAT_STRIPS.ring;
-  return pond.points.length===ring.length && ring.every(([x,z],i)=>pond.points[i].x===x && pond.points[i].y===z);
-};
+export function moatStrip(pond:River, side:keyof typeof BANDIT_MOAT_STRIPS) {
+  const strip=BANDIT_MOAT_STRIPS[side];
+  return pond.points.length===strip.length && strip.every(([x,z],i)=>pond.points[i].x===x && pond.points[i].y===z);
+}
 function fanMap(river:River) {
   const n=160,data=new Uint8Array(n*n*4),way:number[][]=[];
   for(let k=1;k<river.points.length;k++) {
     const a=river.points[k-1],b=river.points[k],dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz),steps=Math.ceil(len);
     for(let i=0;i<steps;i++) {
-      const t=(i+.5)/steps;
-      way.push([a.x+t*dx,a.y+t*dz,dx/steps,dz/steps,.5*T.MathUtils.lerp(river.widths[k-1],river.widths[k],t)]);
+      const t=(i+.5)/steps,x=a.x+t*dx,z=a.y+t*dz;
+      if(x<FAN.x0-25 || x>FAN.x1+25 || z<FAN.z0-25 || z>FAN.z1+25) continue; // (its share there is under 2e-7)
+      way.push([x,z,dx/steps,dz/steps,.5*T.MathUtils.lerp(river.widths[k-1],river.widths[k],t)]);
     }
   }
   for(let j=0;j<n;j++) for(let i=0;i<n;i++) {
@@ -93,7 +94,7 @@ export function confluence(pond:River,rivers:readonly River[],terrain:Heightfiel
   const end=approach?.points.at(-1);
   const roll=spill && end ? new T.Vector2(Math.hypot(end.x-spill.lip.x,end.y-spill.lip.z)+.3,spill.halfWidth+.3) : new T.Vector2();
   const wetUV=new T.Vector4(bounds.min.x,bounds.min.y,1/(dx*n),1/(dz*n));
-  const fan=opensLikeAFan(pond);
+  const fan=moatStrip(pond,'ring');
   return {streams,y,spill,fan,uniforms:{outlet:{value:outlet},roll:{value:roll},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir},...(fan?fanMap(streams[0]):undefined)}};
 }
 
@@ -207,7 +208,10 @@ ${fan<0?'':`
       // Carry split blue bristles a few metres into the quiet reflection.
       float reach=still?wet.g:wet.r;
       float w=smoothstep(-5.8,-.22,reach+min(.0,reach+.22)*comb*1.15);${fan<0?'':`
-      if(fan && still) w=smoothstep(.03,.97,way.r+4.*way.r*(1.-way.r)*comb*.85);`}
+      // The baked reach is already smooth. A second smoothstep used to
+      // pinch the green/blue transition back into a short hard stripe.
+      if(fan) w=still ? way.r+way.r*(1.-way.r)*comb*1.3
+                      : smoothstep(-7.95,-.22,reach+min(.0,reach+.22)*comb*.68);`}
       vec3 blue=mix(vec3(.123,.255,.335),vec3(.6,.74,.785),smoothstep(-.29,.31,comb+.024));
       blue+=vec3(.48,.5,.46)*smoothstep(.53,.94,tip.b+.38*load.b);
       float calm=smoothstep(-.57,4.4,wet.r+.84*comb);

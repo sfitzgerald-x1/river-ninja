@@ -148,11 +148,13 @@ describe('THE PREDICATE (A): turns in use derived from the world — every shoot
 });
 
 describe('THE PREDICATE (B): the queue — eligibility timelines × a turn freeing before / after', () => {
-  type Timeline = 'never blocked' | 'blocked then clear' | 'queued then blocked' | 'blocked 0.3 s then clear';
+  // ('refused by a hunt': he stands inside a hunt's ground — a no-draw zone — from step 50 to 80: the archer is not
+  // eligible there, so it holds no place; it returns with a fresh age)
+  type Timeline = 'never blocked' | 'blocked then clear' | 'queued then blocked' | 'blocked 0.3 s then clear' | 'refused by a hunt 0.5 s then clear';
   /** Is archer W eligible on step `s` of its timeline (60 steps a second; the event at step 60)? */
   const eligibleOn = (tl: Timeline, s: number) =>
-    tl === 'never blocked' ? true : tl === 'blocked then clear' ? s >= 60 : tl === 'queued then blocked' ? s < 60 : !(s >= 60 && s < 78);
-  for (const tl of ['never blocked', 'blocked then clear', 'queued then blocked', 'blocked 0.3 s then clear'] as Timeline[])
+    tl === 'never blocked' ? true : tl === 'blocked then clear' ? s >= 60 : tl === 'queued then blocked' ? s < 60 : tl === 'refused by a hunt 0.5 s then clear' ? !(s >= 50 && s < 80) : !(s >= 60 && s < 78);
+  for (const tl of ['never blocked', 'blocked then clear', 'queued then blocked', 'blocked 0.3 s then clear', 'refused by a hunt 0.5 s then clear'] as Timeline[])
     for (const frees of ['before', 'after'] as const)
       it(`W ${tl}; a rival R eligible all along from step 30; the second turn frees ${frees} step 60: who takes it, on which step`, () => {
         const world = {} as PhysicsWorld;
