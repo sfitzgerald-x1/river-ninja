@@ -41,8 +41,27 @@ export const BANDIT_MOAT = {
   /** south: bed rows from the corner into the river; the bank's row; and the rock's row behind it, set back where the hill stands. 5.2 m of water (the user,
    *  2026-12-23: "can we widen the moat behind the fort a touch? Carve into the valleyside a bit"; it was 3.2), all of it from the hill's side.
    *  `rest`: in the middle of the long stretch without a way out the bank runs one row further back, on foot out of the water and a dead end: rock behind it
-   *  and on both sides, 9 m and more. `foot`: the bed's last row before it, so that the way up to `y` is 1 m in 2: the King and his men follow him there. `river`: from this x on it is the narrower arm it was, bank and all: there the water meets the river's */
-  south: { bed: [-168, -166, -164], x0: -30, x1: 24, river: { x: 18, bank: -168 }, bank: [-170, 4.35], rock: [-172, 13.4], rest: { x: [-12, -10, -8], z: -172, foot: 3, y: 4 } },
+   *  and on both sides, 9 m and more. `foot`: the bed's last row before it, so that the way up to `y` is 1 m in 2: the King and his men follow him there. From `mouth.x0` on the ground is `mouth`'s */
+  south: { bed: [-168, -166, -164], x0: -30, x1: 12, bank: [-170, 4.35], rock: [-172, 13.4], rest: { x: [-12, -10, -8], z: -172, foot: 3, y: 4 } },
+  /** THE MOUTH INTO THE RIVER (the user, 2026-12-23: "we need to make this junction more natural"; it was two straight rows and a point of land): every
+   *  vertex by itself, x from x0 in steps of 2, row by row. The south bank swings back in a curve and runs out into the river's own; before it, where the
+   *  current slows, a shallow tongue of gravel, 0.1 to 0.5 m under the water; the corner under the fort's wall is worn back. `null`: left as it is (under the wall a lower
+   *  point would make a slope at the walk limit). Only ever lower */
+  mouth: {
+    x0: 14,
+    rows: {
+      //     14    16    18    20    22    24    26
+      [-176]: [null, null, 4.60, 4.55, 4.35, 3.95, 3.60],
+      [-174]: [null, 4.60, 4.50, 4.20, 3.80, 3.50, 3.25],
+      [-172]: [4.6, 4.40, 4.10, 3.70, 3.34, 3.20, 3.05],
+      [-170]: [4.2, 3.90, 3.52, 3.26, 3.12, 3.00, 2.95],
+      [-168]: [2.9, 3.05, 3.15, 3.22, 3.05, 2.95, 2.90],
+      [-166]: [2.7, 2.78, 2.92, 2.98, 2.90, 2.80, 2.80],
+      [-164]: [2.7, 2.70, 2.72, 2.78, 2.76, 2.75, 2.75],
+      [-162]: [null, null, null, 3.25, 3.00, 2.80, 2.80],
+      [-160]: [null, null, null, 3.00, 2.90, 2.95, 3.05],
+    } as Readonly<Record<number, readonly (number | null)[]>>,
+  },
   /** the steep strips between the walls' foot and the water, [x0, z0, x1, z1]: World Art's rock and moss */
   steep: [[-26, -164, -24, -116], [-26, -118, -8, -116], [4, -118, 16, -116], [-26, -164, 18, -162]],
   /** the hill's rock behind the southern water, the same way: from the narrow bank (4.35) up over the cut into the hill as it was */
@@ -73,16 +92,12 @@ export function banditMoatTargets(): Map<string, { x: number; z: number; y: numb
       low(x, z, isOut ? M.out.y : up ? up[1] : M.bed);
     }
   for (let x = M.south.x0; x <= M.south.x1; x += 2) {
-    const mouth = x >= M.south.river.x;
     const rest = (M.south.rest.x as readonly number[]).includes(x);
-    for (const z of M.south.bed) if (!mouth || z > M.south.river.bank) low(x, z, rest && z === M.south.bed[0] ? M.south.rest.foot : M.bed);
-    if (mouth) {
-      low(x, M.south.river.bank, M.south.bank[1]);
-      continue;
-    }
+    for (const z of M.south.bed) low(x, z, rest && z === M.south.bed[0] ? M.south.rest.foot : M.bed);
     for (const [z, y] of [M.south.bank, M.south.rock]) low(x, z, y);
     if (rest) for (const z of [M.south.bank[0], M.south.rest.z]) low(x, z, M.south.rest.y);
   }
+  for (const [z, row] of Object.entries(M.mouth.rows)) row.forEach((y, n) => { if (y !== null) low(M.mouth.x0 + 2 * n, Number(z), y); });
   return out;
 }
 
