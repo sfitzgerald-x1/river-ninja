@@ -34,6 +34,7 @@ import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
+import { trialWell } from './trialWell'; // TRIAL
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
 import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
 import { ascendingLine } from './ascendingLine';
@@ -62,6 +63,7 @@ const stage = createStage();
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
 const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+trialWell(level); // TRIAL
 // the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
 // debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
 rememberAuthoredZones(level);
@@ -238,7 +240,7 @@ document.body.appendChild(againBtn);
 // two switches say; a saved run keeps what kills had given it. Kills are the run's unique ones (RunTracker's counted spawn ids: a respawned
 // enemy re-killed or a runtime actor never counts). The RunTracker's own `hit` listener runs first (it subscribed first), so `uniqueKills`
 // already includes this kill.
-const hearts = HeartTracker.of(PLAYER.hearts, saved, () => powers.count, { wells: () => battles.hearts });
+const hearts = HeartTracker.of(PLAYER.hearts, saved, () => powers.count, { wells: () => battles.hearts, killsGive: false }); // TRIAL: no hearts from kills, so the new one is the well's
 // ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned (none with KILLS_GIVE_HEARTS off), full
 const priorKills = debugStart ? Math.max(0, Math.floor(Number(params.get('kills'))) || 0) : 0;
 sim.events.on('hit', (e) => {
