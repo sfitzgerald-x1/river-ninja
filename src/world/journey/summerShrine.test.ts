@@ -16,6 +16,8 @@ import { summerSwitches } from './summerWood';
 const undo: (() => void)[] = [];
 afterEach(() => { while (undo.length) undo.pop()!(); });
 const GUARD = [2046, 2047, 2048];
+const CAMP2 = [2040, 2041, 2042];
+const NEAR = [...GUARD, ...CAMP2];
 const S = TOWN_FIGHTS.shrines.outside;
 const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -38,7 +40,20 @@ describe('the River shrine', () => {
     }
     console.log(`SHRINE seed ${seed}: ${off.toFixed(1)} m from the trail's middle; the guard ${guards.map((d) => d.toFixed(1)).join(', ')} m; ${far(c.pos, { x: SUMMER_TOWN.main.x, z: 137.5 }).toFixed(0)} m from the main gate; ${near} of 16 ways out blocked or wet`);
     expect(guards.length).toBe(3);
-    expect(Math.min(...guards)).toBeGreaterThan(20);
+    // (the level check's own rule: nobody posted has a line to it within 30 m; the bridge guard ahead, the second bandit camp behind)
+    const chest = { x: c.pos.x, y: c.pos.y + 1.2, z: c.pos.z };
+    const sees = l.spawns.enemies.filter((e) => far(e.pos, c.pos) < 30 && ph.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, chest)).map((e) => `${e.id} from ${far(e.pos, c.pos).toFixed(1)} m`);
+    expect(sees, 'a line to it within 30 m').toEqual([]);
+    const camp = l.spawns.enemies.filter((e) => CAMP2.includes(e.id)).map((e) => far(e.pos, c.pos));
+    expect(camp.length).toBe(3);
+    // (he cannot run past without seeing it: in sight from the trail over the last 12 m before it; and he wakes facing the way on)
+    const here = trail.reduce((b, p, i) => (far(p, c.pos) < far(trail[b], c.pos) ? i : b), 0);
+    const blind = trail.slice(here - 12, here).filter((p) => !ph.lineOfSight({ x: p.x, y: ph.terrainHeight(p.x, p.z) + 1.6, z: p.z }, chest));
+    expect(blind.map((p) => `(${p.x}, ${p.z})`), 'hidden from the trail before it').toEqual([]);
+    const on = trail[here + 8];
+    const turn = Math.abs(((c.yaw! - Math.atan2(on.x - c.pos.x, on.z - c.pos.z) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+    expect(turn, 'he wakes facing the way on').toBeLessThan(0.6);
+    console.log(`SHRINE seed ${seed}: the second bandit camp ${camp.map((d) => d.toFixed(1)).join(', ')} m; he wakes ${((turn * 180) / Math.PI).toFixed(0)} deg off the way on`);
     expect(off).toBeLessThan(2.5);
     expect(near).toBe(0);
 
@@ -47,8 +62,8 @@ describe('the River shrine', () => {
     l.spawns.playerYaw = c.yaw!;
     const sim = new Sim(l, { activation: true });
     const player = components.createPlayer(sim, l) as unknown as Actor;
-    components.spawnSome(sim, l, l.spawns.enemies.filter((e) => GUARD.includes(e.id)));
-    const foes = (sim.actors as Actor[]).filter((a) => GUARD.includes(a.id));
+    components.spawnSome(sim, l, l.spawns.enemies.filter((e) => NEAR.includes(e.id)));
+    const foes = (sim.actors as Actor[]).filter((a) => NEAR.includes(a.id));
     const awake = () => foes.filter((a) => a.awareness() !== 'unaware').map((a) => `${a.id} ${a.awareness()}`);
     const noticed: string[] = [];
     for (let k = 0; k < 30 / FIXED_DT && !noticed.length; k++) {

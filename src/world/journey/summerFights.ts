@@ -37,7 +37,7 @@ export const TOWN_FIGHTS = {
   floorTop: 24.45,
   /** the resume shrine, moved in place (its id and its place in the order stay): the Hamlet shrine to the trail before the bridge, beside its
    *  middle, more than 20 m from each of the bridge guard's three (the Mechanics Lead). None inside */
-  shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-61.3, 110.7], toward: [-61.6, 117.6] } },
+  shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-57.4, 99.3], toward: [-62.4, 107] } },
   /** the cliff road's plain checkpoint, for a fall at the leap, just past the second gate. No shrine (the captain, 2026-12-22) */
   leap: { was: 'cliff road', at: [-28.5, 153], toward: [-31, 159.5] },
 } as const;

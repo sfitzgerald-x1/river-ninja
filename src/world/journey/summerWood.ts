@@ -86,7 +86,7 @@ export const SUMMER_WOOD = {
   /** a lantern at the mouth of each path */
   lamps: [[-32.6, -5.6], [-25.2, -12]],
   /** clearings [x, z, radius]: the three camps, the River shrine, the way from the split to the footbridge, the path beside the archer's log pile, the find */
-  clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-61.3, 110.7, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
+  clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-57.4, 99.3, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [
@@ -409,11 +409,12 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
 
   // ---- the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');
-  // (3.5 m clear of the River shrine, as every shrine: what reaches past it from the river's side starts behind that)
+  // (3.5 m clear of the River shrine, as every shrine: a box that comes nearer ends there, on the side that leaves the most of it)
   const [sx, sz] = TOWN_FIGHTS.shrines.outside.at;
-  const slow = [...SUMMER_WOOD_DENSE, ...(M.on ? M.dense : []), ...beds].map((b): Rect => {
-    const [x0, z0, x1, z1] = b;
-    return z0 < sz + 3.5 && z1 > sz - 3.5 && x0 < sx + 3.5 && x1 > sx + 3.5 ? [sx + 3.5, z0, x1, z1] : [x0, z0, x1, z1];
+  const area = ([x0, z0, x1, z1]: Rect) => Math.max(0, x1 - x0) * Math.max(0, z1 - z0);
+  const slow = [...SUMMER_WOOD_DENSE, ...(M.on ? M.dense : []), ...beds].map(([x0, z0, x1, z1]): Rect => {
+    if (z0 >= sz + 3.5 || z1 <= sz - 3.5 || x0 >= sx + 3.5 || x1 <= sx - 3.5) return [x0, z0, x1, z1];
+    return ([[sx + 3.5, z0, x1, z1], [x0, z0, sx - 3.5, z1], [x0, sz + 3.5, x1, z1], [x0, z0, x1, sz - 3.5]] as Rect[]).reduce((a, b) => (area(b) > area(a) ? b : a));
   });
   for (const [x0, z0, x1, z1] of W.quiet.on ? slow.flatMap((b) => around(b, W.quiet.first.open)) : slow) {
     const g = P.range(x0, z0, x1, z1);
