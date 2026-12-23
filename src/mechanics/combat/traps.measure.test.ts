@@ -1,6 +1,11 @@
 // PLACES THAT HOLD THE PLAYER (the Mechanics Lead's ruling, a condition of the palace's merge): the real player is let fall from about
 // 1.2 m over every floor of the palace, on a grid; a place where he never comes to stand holds him. MEASURE=1; TR_SEED, TR_STEP (m),
 // TR_BOX=x0,x1,z0,z1 (only there), TR_ONLY=space ids, TR_FOOT=x,y,z;… (on foot into named places)
+// HELD WITH A DIRECTION HELD (TR_HELD=1; lines TRF): the Lead's word: with a direction held he stays within 0.75 m for 2 s AND was off his feet
+// on at least one of those steps. From every floor of the search that has something beside it (within 1.5 m), standing, jumping and falling
+// from 3.5 m, forward held for 5 s, with and without attacks; then every key let go for 3 s. Takes TR_SEED, TR_STEP, TR_BOX, TR_ONLY;
+// TR_ATTACKS=none,light,heavy,charge,drop (which presses; default all); TR_MINS (stop taking new points after so many minutes and print
+// what there is). Two controls run first: the known place on the slot gorge's run-rock, and a plain wall, which must give 0.
 import { expect, it } from 'vitest';
 import type { Actor, InputState, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -438,6 +443,8 @@ it.skipIf(!ENV.MEASURE)('places that hold the player', { timeout: 36_000_000 }, 
   let points = 0, noGround = 0, neither = 0, beside: Vec3 | null = null;
   const CELL = 4, grid = new Map<string, Solid[]>();
   for (const s of L.solids) if (s.box.max.x > -64 && s.box.min.x < 116 && s.box.max.z > 748 && s.box.min.z < 964) for (let i = Math.floor((s.box.min.x - 1) / CELL); i <= Math.floor((s.box.max.x + 1) / CELL); i++) for (let k = Math.floor((s.box.min.z - 1) / CELL); k <= Math.floor((s.box.max.z + 1) / CELL); k++) { const q = `${i},${k}`; (grid.get(q) ?? grid.set(q, []).get(q)!).push(s); }
+  // (TR_HELD takes only the floors from this loop: its cases run after it)
+  const floors: Vec3[] | null = ENV.TR_HELD ? [] : null;
   for (const a of areas) {
     const x0 = Math.floor((a.b.min.x - 1) / G) * G, z0 = Math.floor((a.b.min.z - 1) / G) * G, lo = a.b.min.y - 6, hi = a.b.max.y + 0.5;
     const n0 = points, h0 = hits.length;
@@ -458,6 +465,7 @@ it.skipIf(!ENV.MEASURE)('places that hold the player', { timeout: 36_000_000 }, 
           for (const u of [DROP, 0.8, 0.4]) if (F.ph.isFree({ min: { x: x - R, y: y + u, z: z - R }, max: { x: x + R, y: y + u + H, z: z + R } })) { up = u; break; }
           if (up < 0) continue;
           last = y;
+          if (floors) { floors.push({ x, y, z }); continue; }
           // he stands on ground beside it first: where he last came to stand, else a ring round it
           if (!beside || Math.hypot(beside.x - x, beside.z - z) > 3 || Math.abs(beside.y - y) > 3 || !F.stand(beside)) {
             beside = null;
@@ -480,7 +488,175 @@ it.skipIf(!ENV.MEASURE)('places that hold the player', { timeout: 36_000_000 }, 
       }
       if (Math.round((x - x0) / G) % 8 === 0) await breathe();
     }
-    console.log(`TR seed ${seed} ${a.id}: ${points - n0} falls, ${hits.length - h0} held; ${f((Date.now() - t0) / 1000, 0)} s`);
+    if (!floors) console.log(`TR seed ${seed} ${a.id}: ${points - n0} falls, ${hits.length - h0} held; ${f((Date.now() - t0) / 1000, 0)} s`);
+  }
+  // HELD WITH A DIRECTION HELD (TR_HELD=1; the Lead's word, see the header). `floors` is filled by the search's own enumeration above
+  if (floors) {
+    const WIN = 120, STOOD = 90, REACH = 1.5, UP = 3.5, STARTS = ['stand', 'jump', 'fall'] as const;
+    type Start = (typeof STARTS)[number];
+    /** a press of 4 steps at the beginning of its round; `c` = the step of the round, below 0: no press */
+    const tap = (i: InputState, b: 'attack' | 'heavy', c: number): void => { if (c >= 0 && c < 4) { i.down[b] = true; i.held[b] = (c + 1) * FIXED_DT; if (c === 0) i.pressed[b] = true; } else if (c === 4) i.released[b] = true; };
+    const PRESS: Record<string, (i: InputState, k: number, air: number) => void> = {
+      none: () => {},
+      light: (i, k) => tap(i, 'attack', k % 24),
+      heavy: (i, k) => tap(i, 'heavy', k % 48),
+      charge: (i, k) => { i.down.attack = true; i.held.attack = (k + 1) * FIXED_DT; if (k === 0) i.pressed.attack = true; },
+      drop: (i, _k, air) => tap(i, 'attack', air >= 6 ? (air - 6) % 40 : -1), // (as TR_ATTACK)
+    };
+    const presses = (ENV.TR_ATTACKS ?? 'none,light,heavy,charge,drop').split(',');
+    for (const p of presses) if (!PRESS[p]) throw new Error(`TR_ATTACKS: no variant "${p}"`);
+    // the last 121 positions (a ring): where, off his feet (1), hanging or climbing (2)
+    const X = new Float64Array(WIN + 1), Y = new Float64Array(WIN + 1), Z = new Float64Array(WIN + 1), S = new Uint8Array(WIN + 1);
+    /** the last `len` steps of `n` positions: 3 HELD, 2 the same on a ledge or climbing (half the window or more), 1 the same but he only
+     *  came down and has stood for the last 1.5 s (every jump at a plain wall ends so: counted, never a place), 0 none of them */
+    const look = (n: number, len: number): number => {
+      if (n <= len) return 0;
+      const a = (n - 1 - len) % (WIN + 1);
+      let off = 0, hang = 0, stood = 0;
+      for (let j = n - 1 - len; j < n; j++) {
+        const i = j % (WIN + 1);
+        if (Math.hypot(X[i] - X[a], Y[i] - Y[a], Z[i] - Z[a]) > 0.75) return 0;
+        if (S[i] & 1) { off++; stood = 0; } else stood++;
+        if (S[i] & 2) hang++;
+      }
+      return !off ? 0 : hang * 2 >= len ? 2 : stood >= STOOD ? 1 : 3;
+    };
+    const HOLD = 5 / FIXED_DT;
+    /** one case: 5 s of input, and after a HELD one 3 s without; null: no footing */
+    const play = (foot: Vec3, start: Start, yaw: number, press: string) => {
+      if (!F.stand(foot)) return null;
+      // (moved up from standing: the first step up there counts as the height he left from, so the drop attack is open to him)
+      if (start === 'fall') F.put({ x: foot.x, y: foot.y + UP, z: foot.z });
+      F.takeFreed();
+      const c = { kind: 0, secs: 0, at: { ...F.p.pos } as Vec3, mode: '', back: false, out: false, stays: false };
+      let n = 0, air = 0, was = 0, t = 0;
+      const mark = (): void => {
+        const q = F.p.pos, mode = String((F.p as B).body?.mode ?? ''), i = n % (WIN + 1);
+        if (mode === 'swim') { n = 0; was = 0; return; } // (swimming does not count: the window begins anew)
+        X[i] = q.x; Y[i] = q.y; Z[i] = q.z; S[i] = (F.grounded ? 0 : 1) | (/hang|climb/i.test(mode) ? 2 : 0);
+        n++;
+      };
+      const judge = (len: number, at: Vec3, mode: string): void => {
+        const r = look(n, len);
+        t = r && r === was ? t + 6 * FIXED_DT : len * FIXED_DT; was = r;
+        if (r > c.kind || (r && r === c.kind && t > c.secs)) { c.kind = r; c.secs = t; c.at = { ...at }; c.mode = mode; }
+      };
+      const now = (): string => `${String((F.p as B).body?.mode ?? '?')}/action ${(F.p as B).combat?.action?.kind ?? 'none'}`;
+      mark();
+      for (let k = 0; k < HOLD; k++) {
+        const i = scriptedInput(start === 'jump' && k < 36 ? ['forward', 'jump'] : ['forward'], start === 'jump' && (k === 0 || k === 18) ? ['jump'] : [], [], yaw);
+        PRESS[press](i, k, air);
+        const before = { ...F.p.pos }, mode = now();
+        F.step(i);
+        if (F.takeFreed()) {
+          // (the net returns him after 2.0 s in the air, a step or so before our window is full: the last look takes 0.1 s less)
+          c.back = true;
+          if (c.kind !== 3) judge(WIN - 6, before, mode);
+          break;
+        }
+        air = F.grounded ? 0 : air + 1;
+        mark();
+        if (n > WIN && (n - 1) % 6 === 0) judge(WIN, F.p.pos, now());
+      }
+      if (c.kind === 3 && !c.back) {
+        c.out = was !== 3; // (he came out of it with the keys still held)
+        const r = F.settle(3); // (no key but the one that lets go of a ledge)
+        c.stays = !r.stood && !/then stands/.test(r.held);
+        c.back = r.held.startsWith('freed');
+      }
+      return c;
+    };
+    /** the nearest thing beside him that rises over his feet: a solid, or ground steeper than 45°; null: nothing within 1.5 m */
+    const beside0 = (q: Vec3): { d: number; yaw: number } | null => {
+      let best: { d: number; yaw: number } | null = null;
+      const take = (dx: number, dz: number): void => { const d = Math.hypot(dx, dz); if (d > 0.01 && d <= REACH && (!best || d < best.d)) best = { d, yaw: Math.atan2(dx, dz) }; };
+      for (const s of F.ph.querySolids({ min: { x: q.x - REACH, y: q.y + 0.1, z: q.z - REACH }, max: { x: q.x + REACH, y: q.y + H, z: q.z + REACH } })) take(Math.max(s.box.min.x - q.x, 0) + Math.min(s.box.max.x - q.x, 0), Math.max(s.box.min.z - q.z, 0) + Math.min(s.box.max.z - q.z, 0));
+      for (const r of [0.75, REACH]) for (let k = 0; k < 8; k++) { const dx = r * Math.sin((k * Math.PI) / 4), dz = r * Math.cos((k * Math.PI) / 4); if (F.ph.terrain.height(q.x + dx, q.z + dz) > q.y + r) take(dx * 0.999, dz * 0.999); }
+      return best;
+    };
+    const deg = (yaw: number): string => `${f((yaw * 180) / Math.PI, 0)}°`, P3 = (q: Vec3): string => `(${f(q.x)}, ${f(q.y)}, ${f(q.z)})`;
+    // CONTROL 1: the known one, on the slot gorge's run-rock
+    { const w = { x: 57.9, y: 86.5, z: 915.3 };
+      let n = 0, cases = 0, down = 0, eg = '';
+      for (let dx = -1; dx <= 1; dx += 0.5) for (let dz = -1; dz <= 1; dz += 0.5) {
+        const q = { x: w.x + dx, y: F.ph.groundHeight(w.x + dx, w.z + dz, w.y + 1).y, z: w.z + dz };
+        if (Math.abs(q.y - w.y) > 1) continue;
+        for (const s of ['stand', 'jump'] as const) for (let h = 0; h < 16; h++) {
+          const c = play(q, s, (h * Math.PI) / 8, 'none');
+          if (!c) continue;
+          cases++;
+          if (c.kind === 1) down++;
+          if (c.kind === 3) { n++; eg ||= `; e.g. at ${P3(c.at)} for ${f(c.secs, 1)} s, he stood at ${P3(q)}, start ${s}, heading ${deg((h * Math.PI) / 8)}`; }
+        }
+      }
+      console.log(`TRF CONTROL run-rock: ${n} HELD of ${cases} cases (${down} more only came down and stood)${eg}${n ? '' : ' (NOT FOUND from these starts)'}`); }
+    // CONTROL 2: the drill yard's open floor and its east wall (x 61.5): walking straight at a plain wall is not HELD
+    { const q = { x: 58, y: F.ph.groundHeight(58, 798, 70).y, z: 798 }, c = play(q, 'stand', Math.PI / 2, 'none');
+      if (!c) throw new Error('control wall: no footing in the drill yard');
+      console.log(`TRF CONTROL wall: ${c.kind === 3 ? 1 : 0} HELD (from ${P3(q)} towards x 61.5; he ends at ${P3(F.p.pos)})`);
+      expect(c.kind).not.toBe(3); }
+    interface Spot { at: Vec3; n: number; most: number; starts: Set<string>; heads: Set<string>; presses: Set<string>; modes: Set<string>; stays: number; out: number; back: number; eg: string }
+    const held = new Map<string, Spot>(), ledges = new Map<string, Spot>();
+    // (in eight passes over the whole floor: a run that TR_MINS cuts short is a wider grid, not half a palace)
+    const near = floors.filter((q) => beside0(q)).map((q, i) => ({ q, i })).sort((a, b) => (a.i % 8) - (b.i % 8) || a.i - b.i).map((o) => o.q);
+    let stood = 0, tried = 0, cases = 0, nHeld = 0, nLedge = 0, nDown = 0, nBack = 0, noRoom = 0, backEg = '';
+    for (const p of near) {
+      if (ENV.TR_MINS && Date.now() - t0 > Number(ENV.TR_MINS) * 60_000) break;
+      tried++;
+      // (on a slope the search's floor is the highest corner under him: there he starts from the ground under his middle)
+      const foot = F.stand(p) ? { ...F.p.pos } : F.stand({ x: p.x, y: F.ph.groundHeight(p.x, p.z, p.y).y, z: p.z }) ? { ...F.p.pos } : null, by = foot && beside0(foot);
+      if (!foot) continue;
+      stood++;
+      const heads = Array.from({ length: 8 }, (_, k) => ({ yaw: (k * Math.PI) / 4, name: `${k * 45}°` }));
+      // (straight at a wall is mostly one of the eight already: the same case is not run twice)
+      if (by && !heads.some((h) => Math.cos(h.yaw - by.yaw) > 0.9999)) heads.push({ yaw: by.yaw, name: 'at the nearest solid' });
+      const room = F.ph.isFree({ min: { x: foot.x - R, y: foot.y + 0.4, z: foot.z - R }, max: { x: foot.x + R, y: foot.y + UP + H, z: foot.z + R } });
+      if (!room) noRoom++;
+      for (const s of STARTS) for (const h of heads) for (const press of presses) {
+        if (s === 'fall' && !room) continue;
+        const c = play(foot, s, h.yaw, press);
+        if (!c) continue;
+        cases++;
+        const eg = `he stood at ${P3(foot)}, start ${s}, heading ${h.name} (${deg(h.yaw)}), presses ${press}`;
+        if (c.back && c.kind !== 3) { nBack++; backEg ||= eg; }
+        if (c.kind === 1) nDown++;
+        if (c.kind < 2) continue;
+        if (c.kind === 3) nHeld++; else nLedge++;
+        // (first by 0.1 m: tens of thousands of cases are too many to compare each with each)
+        const m = c.kind === 3 ? held : ledges, key = `${f(c.at.x, 1)},${f(c.at.y, 1)},${f(c.at.z, 1)}`;
+        const o = m.get(key) ?? { at: c.at, n: 0, most: 0, starts: new Set<string>(), heads: new Set<string>(), presses: new Set<string>(), modes: new Set<string>(), stays: 0, out: 0, back: 0, eg };
+        o.n++; o.starts.add(s); o.heads.add(h.name); o.presses.add(press); o.modes.add(c.mode);
+        if (c.secs > o.most) { o.most = c.secs; o.eg = eg; o.at = c.at; }
+        if (c.stays) o.stays++;
+        if (c.out) o.out++;
+        if (c.back) o.back++;
+        m.set(key, o);
+      }
+      await breathe();
+    }
+    /** spots side by side are one place (as the falls' hits below); most cases first */
+    const merge = (spots: Spot[]): Spot[][] => {
+      const left = new Set(spots), out: Spot[][] = [];
+      for (const h of spots) {
+        if (!left.has(h)) continue;
+        const m = [h]; left.delete(h);
+        for (let i = 0; i < m.length; i++) for (const q of [...left]) if (Math.hypot(q.at.x - m[i].at.x, q.at.y - m[i].at.y, q.at.z - m[i].at.z) < 0.8) { m.push(q); left.delete(q); }
+        out.push(m);
+      }
+      return out.sort((p, q) => sum(q, 'n') - sum(p, 'n'));
+    };
+    const sum = (m: Spot[], k: 'n' | 'stays' | 'out' | 'back'): number => m.reduce((v, o) => v + o[k], 0), all = (m: Spot[], k: 'starts' | 'heads' | 'presses' | 'modes'): string => [...new Set(m.flatMap((o) => [...o[k]]))].join(', ');
+    const places = merge([...held.values()]), onLedge = merge([...ledges.values()]);
+    console.log(`TRF seed ${seed}, step ${G} m: ${stood} starting points (${floors.length} floors, ${near.length} with something beside them, ${tried} of those tried${tried < near.length ? ', CUT SHORT by TR_MINS' : ''}; ${noRoom} without room for the fall), ${cases} cases, ${nHeld} HELD, at ${places.length} places, ${places.filter((m) => sum(m, 'stays') > 0).length} of them not freed by letting go`);
+    console.log(`TRF not counted as HELD: ${nDown} cases in which he came down and then only stood there, ${nLedge} on a ledge or climbing (${onLedge.length} places), ${nBack} returned by the game without a HELD window${backEg ? ` (e.g. ${backEg})` : ''}; ${f((Date.now() - t0) / 60_000, 0)} min`);
+    const line = (name: string, m: Spot[], letGo: boolean): void => {
+      const c = m.reduce((a, b) => (b.most > a.most ? b : a)), n = sum(m, 'n'), stays = sum(m, 'stays'), back = sum(m, 'back');
+      console.log(`TRF ${name} [${where(c.at)}] ${P3(c.at)}: ${n} cases, up to ${f(c.most, 1)} s; starts ${all(m, 'starts')}; headings ${all(m, 'heads')}; presses ${all(m, 'presses')}; ${all(m, 'modes')}${letGo ? `; let go: ${stays ? `NOT FREED in ${stays}` : 'never left held'}, out with the keys still held in ${sum(m, 'out')}` : ''}; returned by the game in ${back}; e.g. ${c.eg} | ${between(F.ph, L, c.at)}`);
+    };
+    for (const [i, m] of places.slice(0, 80).entries()) line(`place ${i + 1}`, m, true);
+    for (const [i, m] of onLedge.slice(0, 20).entries()) line(`LEDGE ${i + 1}`, m, false);
+    expect(cases).toBeGreaterThan(0);
+    return;
   }
   // hits side by side are one place
   const left = new Set(hits), places: Hit[][] = [];
