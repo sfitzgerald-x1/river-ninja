@@ -23,6 +23,11 @@ it('the gates over the ground before them', { timeout: 1_200_000 }, () => {
         }
         return `within ${far} m: ground ${g.y.toFixed(2)} at (${g.x?.toFixed(1)}, ${g.z?.toFixed(1)}), the edge ${(top - g.y).toFixed(2)} over it${t.y > -Infinity ? `; a top ${t.y.toFixed(2)} (${t.tag}) at (${t.x.toFixed(1)}, ${t.z.toFixed(1)}), ${(top - t.y).toFixed(2)} under the edge` : ''}`;
       });
+      // every solid with a face he could run on (upright, 1.5 m or more, nothing that sheds him) within 14 m of the gate on the arena's side, the gate's own parts left out
+      const near = L.solids.filter((s) => s.shape !== 'cylinder' && !s.slideTop && !['trunk', 'vine', 'ward'].includes(s.tag) && !own.includes(s) && s.box.max.y - s.box.min.y >= 1.5)
+        .map((s) => { const b = s.box, off = Math.hypot(Math.max(b.min.x - x1, 0, x0 - b.max.x), Math.max(b.min.z - S.max.z, 0, S.min.z - b.max.z)); return { s, b, off, out: b.max.y - ph.terrainHeight((b.min.x + b.max.x) / 2, up > 0 ? b.min.z - 0.4 : b.max.z + 0.4) }; })
+        .filter((q) => q.off <= 14 && q.out >= 1.5 && (up > 0 ? q.b.min.z < S.max.z : q.b.max.z > S.min.z)).sort((a, b) => a.off - b.off);
+      if (seed === 1) console.log(`GATE seed ${seed}, fort ${f.id}: ${near.length} plain solids within 14 m: ${near.slice(0, 30).map(({ s, b, off, out }) => `${s.tag ?? s.material} ${s.id} x ${b.min.x.toFixed(1)}…${b.max.x.toFixed(1)} z ${b.min.z.toFixed(1)}…${b.max.z.toFixed(1)} top ${b.max.y.toFixed(1)}, ${out.toFixed(1)} m out of the ground, ${off.toFixed(1)} m off`).join('; ')}`);
       n++;
       console.log(`GATE seed ${seed}, fort ${f.id}: x ${x0.toFixed(1)}…${x1.toFixed(1)}, z ${S.min.z.toFixed(1)}…${S.max.z.toFixed(1)}, leaves to ${S.max.y.toFixed(1)}, edge at ${top.toFixed(1)}; ${own.map((s) => `${s.tag} ${s.box.max.y.toFixed(1)}`).join(', ')}; ${row.join(' | ')}`);
     }
