@@ -13,8 +13,6 @@
 //
 // STILL MISSING before it can be switched on:
 //  - the sorcerer's and the berserker's own part in battles (`BATTLE_READY` in mechanics/shared/battle.ts); the ronin has his;
-//  - the game running the battles at all (`Battles` in mechanics/enemies/battle.ts: nothing in src/game makes one yet), and with it the
-//    waiting ronin, the start over after 10 s outside, the victory, the well and its place in the save;
 //  - outside this file: `battles` in `LEVEL_FIELDS` (../stretch.test.ts names every field of a level).
 // OWED ROWS, about the fighting, which can't be written before that: the ronin draws when one of the others falls, and at once at any blow
 // that reaches him; the player who drops in from the cliff under the thousand gates; the wait outside, and the battle as it was after it.
