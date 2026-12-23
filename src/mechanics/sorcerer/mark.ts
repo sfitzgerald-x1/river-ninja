@@ -10,8 +10,6 @@ import { waterAtNear, type RiverSegments } from '../shared/water';
 export const MARK = {
   /** m over a floor: a bolt that flies no higher touches who stands there (his height and its own radius) */
   reach: BODY_SIZE.player.height + 0.25,
-  /** m of unevenness of the ground under its way */
-  slack: 0.1,
   /** m a ledge may lie over its way and still be touched */
   ledge: 0.5,
   /** m between two places */
@@ -35,21 +33,42 @@ export interface Mark {
   b?: Vec3;
   halfWidth?: number;
   since: number;
+  /** its real way from over `b` on to where it ends, step by step (absent: straight from a body's height over `b` to `a`) */
+  flown?: readonly Vec3[];
   /** x, y, z one after the other. While it flies they may become fewer (`fewer`), never more */
   places: number[];
 }
 
-/** The point of its way nearest to x / z, at the height at which it flies there. */
-function way(m: Mark, x: number, z: number): Vec3 {
+/** The point of its way nearest to x / z, or `ahead` m farther on, at the height at which it flies there. */
+function way(m: Mark, x: number, z: number, ahead = 0): Vec3 {
   if (!m.b) return m.a;
   const [dx, dz] = [m.a.x - m.b.x, m.a.z - m.b.z];
-  const k = Math.min(1, Math.max(0, ((x - m.b.x) * dx + (z - m.b.z) * dz) / (dx * dx + dz * dz || 1)));
-  return { x: m.b.x + dx * k, y: m.a.y + (1 - k) * (m.b.y + MARK.reach - m.a.y), z: m.b.z + dz * k };
+  const l = Math.hypot(dx, dz) || 1;
+  const on = Math.min(l, Math.max(0, ((x - m.b.x) * dx + (z - m.b.z) * dz) / l + ahead));
+  return { x: m.b.x + (dx / l) * on, y: heightAt(m, on, l), z: m.b.z + (dz / l) * on };
+}
+/** How high it flies `on` m after the streak's beginning. (Its real way, not a line from the floor under `b`: on a stair that floor may be a step lower than
+ *  the one it is first low enough over, and places a hand under it promised a hit that never came.) */
+function heightAt(m: Mark, on: number, l: number): number {
+  const q = m.flown;
+  if (!q || q.length < 2) return m.a.y + (1 - on / l) * (m.b!.y + MARK.reach - m.a.y);
+  for (let i = 1; i < q.length; i++) {
+    const [s, t] = [distXZ(q[0], q[i - 1]), distXZ(q[0], q[i])];
+    if (t >= on) return q[i - 1].y + (q[i].y - q[i - 1].y) * (t > s ? (on - s) / (t - s) : 1);
+  }
+  return q[q.length - 1].y;
 }
 /** What one stands on at x / z, the highest at or under `from`: ground, a floor, or water's surface. `near`: the river segments that can reach there. */
 const floorAt = (world: PhysicsWorld, x: number, z: number, from: number, near?: RiverSegments): number => Math.max(world.groundHeight(x, z, from).y, waterAtNear(world, x, z, near)?.surfaceY ?? -Infinity);
 /** One buffer a world for those segments. */
 const RIVERS = new WeakMap<PhysicsWorld, RiverSegments>();
+/** The river segments that can reach the box between `a` and `b`, `by` m wider on every side; undefined = ask them all. The next call takes the buffer
+ *  over: only for a pass that ends before it. (perf: `waterAt` asks every segment of the level, 456 on the map, on every step of every bolt's way) */
+export function riversNear(world: PhysicsWorld, a: Vec3, b: Vec3, by: number): RiverSegments | undefined {
+  let buffer = RIVERS.get(world);
+  if (!buffer) RIVERS.set(world, (buffer = riverSegmentsBuffer(world)));
+  return riverSegmentsNear(world, Math.min(a.x, b.x) - by, Math.min(a.z, b.z) - by, Math.max(a.x, b.x) + by, Math.max(a.z, b.z) + by, buffer) || undefined;
+}
 /** Does anything solid stand by the mark? If not, nobody on it needs a line of sight: that is most marks, and nearly all the time this takes. */
 function walled(world: PhysicsWorld, m: Mark): boolean {
   const b = m.b ?? m.a;
@@ -69,13 +88,23 @@ export function placesOf(world: PhysicsWorld, m: Mark, all = false): number[] {
   const out: number[] = [];
   const walls = walled(world, m);
   const b = m.b ?? m.a;
-  let buffer = RIVERS.get(world);
-  if (!buffer) RIVERS.set(world, (buffer = riverSegmentsBuffer(world)));
-  const near = (!all && riverSegmentsNear(world, Math.min(m.a.x, b.x) - 1.1, Math.min(m.a.z, b.z) - 1.1, Math.max(m.a.x, b.x) + 1.1, Math.max(m.a.z, b.z) + 1.1, buffer)) || undefined;
+  const near = all ? undefined : riversNear(world, m.a, b, 1.1);
   const add = (x: number, z: number) => {
     const w = way(m, x, z);
     const y = floorAt(world, x, z, w.y + MARK.ledge, near);
-    if (w.y - y > MARK.reach + MARK.slack || y > w.y + MARK.ledge || (walls && !clear(world, w, x, z, y, near))) return;
+    // (it touches him while it is low enough over his floor at the latest half a body past his middle)
+    const over = way(m, x, z, BODY_SIZE.player.radius).y - y;
+    if (over > MARK.reach + 0.01 || y > w.y + MARK.ledge || (walls && !clear(world, w, x, z, y, near))) return;
+    // (nobody stands nearer than half a body to the next step up: it holds him back, and where he then is the bolt must be low enough as it comes to that
+    // step. Asked only where it is near its limit)
+    if (walls && m.b && over > MARK.reach - 0.4) {
+      const l = distXZ(m.a, m.b) || 1;
+      for (let d = 0.05; d <= BODY_SIZE.player.radius + 1e-6; d += 0.1) {
+        if (floorAt(world, x + ((m.a.x - m.b.x) / l) * d, z + ((m.a.z - m.b.z) / l) * d, y + MARK.ledge, near) < y + 0.05) continue;
+        if (way(m, x, z, d - 0.05).y - y > MARK.reach) return;
+        break;
+      }
+    }
     out.push(x, y, z);
   };
   add(m.a.x, m.a.z);

@@ -493,7 +493,7 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 
 /** 'archer': bow from range, keeps its distance, weak up close. Exists to punish running straight in. */
 export const ARCHER = {
-  hp: 20, // two swipes (10 + 10), or three shurikens: reach it and it is yours
+  hp: 28, // one star and two cuts (8 + 10 + 10), or the three-cut combo (34); three stars (24) do not kill it (was 20; docs/mechanics/star-guard.md)
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
   visionRangeAlert: 44, // once ALERT (was 34 for a bow of 30): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
   visionDownDeg: 70, // perches look down
