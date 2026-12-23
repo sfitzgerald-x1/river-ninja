@@ -684,6 +684,8 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   let hitT = -9, hitY = 0;
   const say = (m: string) => { if (trace) console.log(`PCT ${sim.time.toFixed(2)} ${m}`); };
   const killedByHim = new Set<number>();
+  /** where he stood at the start of each of her draws, and at each arrow that hit him */
+  const herDraws: string[] = [], herHits: string[] = [];
   const warned: { t: number; to: number; hers: boolean; hit: boolean }[] = [];
   for (let n = 0; n < Math.round(240 / FIXED_DT); n++) {
     const events = log.slice(seen);
@@ -711,7 +713,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
         lastBlow = b ? `${name.get(b.attackerId) ?? `#${b.attackerId}`} ${b.kind}` : 'the level (no blow)';
         o.lost += q.amount;
         if (o.roseAt < 0) o.lostBeforeRise += q.amount;
-        if (b?.kind === 'enemyArrow') { o.arrows++; if (haltT >= 0) o.haltHits[halt]++; }
+        if (b?.kind === 'enemyArrow') { herHits.push(`${(e.time as number).toFixed(1)}@${player.pos.x.toFixed(1)},${player.pos.y.toFixed(1)},${player.pos.z.toFixed(1)}`); o.arrows++; if (haltT >= 0) o.haltHits[halt]++; }
         o.by[lastBlow] = (o.by[lastBlow] ?? 0) + q.amount;
         hitT = sim.time;
         hitY = player.pos.y;
@@ -733,6 +735,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
       if (e.type === 'enemyTelegraph') {
         const hers = over.some((a) => a.id === q.enemyId), w = { t: e.time as number, to: (e.time as number) + (q.duration as number), hers, hit: false };
         for (const k of warned) if (k.hers !== hers && k.to > w.t) { const d = hers ? w : k; if (!d.hit) { d.hit = true; o.overlaps++; } }
+        if (hers) herDraws.push(`${w.t.toFixed(1)}@${player.pos.x.toFixed(1)},${player.pos.y.toFixed(1)},${player.pos.z.toFixed(1)}`);
         if (hers || court.includes(spawns.find((k) => k.id === q.enemyId)?.groupId ?? -1)) warned.push(w);
       }
       if (e.type === 'enemyTelegraph') { if (over.some((a) => a.id === q.enemyId)) o.draws++; if (!warming && / heavy$/.test(name.get(q.enemyId) ?? '') && court.includes(spawns.find((e) => e.id === q.enemyId)!.groupId)) o.heavyStarts++; if (rest.some((a) => a.id === q.enemyId) && !o.joined.includes(q.enemyId)) o.joined.push(q.enemyId); say(`${name.get(q.enemyId)} telegraphs ${q.kind}`); }
@@ -927,6 +930,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
     console.log(`PCR ${court0.name} | ${hp} | ${seed} | auto ${AUTO!.on ? 'on' : 'off'} | swings ${g.length} | at the heavy ${g.filter(his).length} | of these by the auto-turn ${g.filter(byAuto).length} | turned by his guard ${g.filter((q) => q.turned).length} | of these by the auto-turn ${g.filter((q) => q.turned && byAuto(q)).length} | recoils ${guard.recoils.length} | hits within 1 s of a recoil ${guard.hits} | hearts by them ${guard.hearts} | lost ${o.lost} | ${o.end} | ${o.secs.toFixed(1)} s`);
   }
   if (zoneWho.on && zoneWho.told.length) console.log(`PCL ${court0.name} | ${hp} | ${seed} | ${zoneWho.told.join(' ')}`);
+  if (herDraws.length) console.log(`PCU ${court0.name} | ${hp} | ${seed} | alert ${o.alertAt.toFixed(1)}, whites ${o.roseAt.toFixed(1)}, clear ${clearAt.toFixed(1)}, end ${o.endAt.toFixed(1)} ${o.end} | draws ${herDraws.join(' ')} | hits ${herHits.join(' ')}`);
   // (one short line a fight, for a log that can't carry them all: the hash of every step's hash)
   if (behind.on) console.log(`PCB ${court0.name} | seed ${seed} | accepted: flank ${behind.asked.flank}, slot ${behind.asked.slot} | behind something: ${behind.hits.length} | ${behind.hits.join(' ; ')}`);
   if (digest.length) { let k = 2166136261; for (const q of digest.join(' ')) k = Math.imul(k ^ q.charCodeAt(0), 16777619); console.log(`PCH ${court0.name} | ${hp} | ${seed} | ${digest.length} steps | ${(k >>> 0).toString(36)}`); }
