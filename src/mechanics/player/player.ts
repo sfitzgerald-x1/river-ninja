@@ -76,7 +76,7 @@ const UNSTUCK_TRAIL_STEP = 0.75, UNSTUCK_TRAIL_N = 12, UNSTUCK_RETURN_MIN = 1.0;
 /** The net's FOURTH test, HELD IN THE AIR: every position of the newest HELD_S (s) within HELD_R (m, 3D) of where he is now,
  *  on the ground in at most HELD_TOUCH of those steps (a tenth of them: a body jittering in a crack touches ground for a tick
  *  now and then) — and if he touched it at all, only where no heading is open to him (see `heldInAir`). */
-const HELD_S = 2.0, HELD_R = 0.5, HELD_TOUCH = 12;
+const HELD_S = 2.0, HELD_R = 0.75, HELD_TOUCH = 12;
 
 /** A refused hit: `EVADED` (no deflect spark) with its reason (shared HitResultEx.evadedBy). */
 const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by });
@@ -1219,7 +1219,11 @@ export class Player implements PlayerActor {
       const pose = m.placedSafe({ x: b0.x, y: ph.groundHeight(b0.x, b0.z, b0.y + 1.5).y, z: b0.z }, ph);
       if (ok(pose)) return pose; // (Sol, #408 round 2: the seal AND closed-barrier rules hold — never through a shut gate or ward)
     }
-    return null; // nothing at least UNSTUCK_RETURN_MIN away validates: do not fire (tried again after another window)
+    // (5) WHERE HE LAST STOOD (the Lead, 2026-12-23: the net is never without an answer), however near: his own ground, on his own
+    // side. Only a body in the way now, a seal or a gate that has shut since rules it out
+    const st = this.stood;
+    if (st && st.y > floor && inBox(st) && !this.barrierBetween(ctx, at, st) && ph.isFree(m.bounds(BODY_SIZE.player.height, st))) return { ...st };
+    return null; // nothing validates: do not fire (tried again after another window)
   }
 
   /** Line-of-sight end points `h` m above a pose (two reused scratch vectors: the return search runs only when firing). */
@@ -1266,6 +1270,9 @@ export class Player implements PlayerActor {
     return out;
   }
 
+  /** The last place he stood on his feet with his whole body free (null: none since he was placed). */
+  private stood: Vec3 | null = null;
+
   /**
    * The net's TRAIL (the Lead, 8789395e): while grounded on safe ground (the motor's `lastSafe` this step), a pose is added
    * each UNSTUCK_TRAIL_STEP of plan travel from the newest; the last UNSTUCK_TRAIL_N are kept. Cleared on a spawn, a
@@ -1274,7 +1281,7 @@ export class Player implements PlayerActor {
    */
   private updateTrail(ctx: SimContext): void {
     const m = this.body, T = this.trail, p = m.pos, q = this.trailPrev;
-    if (this.trailPrevSet && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > 3) { T.length = 0; this.ring.clear(); this.heldRing.clear(); }
+    if (this.trailPrevSet && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > 3) { T.length = 0; this.stood = null; this.ring.clear(); this.heldRing.clear(); }
     q.x = p.x; q.y = p.y; q.z = p.z; this.trailPrevSet = true;
     if (T.length) {
       // kept consistent with the seals and the barriers, in place (nothing allocated): sealed in a box, only poses inside
@@ -1289,6 +1296,9 @@ export class Player implements PlayerActor {
       T.length = w;
     }
     if (!this.alive() || !m.grounded) return;
+    // (where he LAST STOOD, whatever the search thinks of the place: on his feet, his whole body free, out of every hazard)
+    const st = this.stood;
+    if ((!st || Math.hypot(st.x - p.x, st.y - p.y, st.z - p.z) > 0.1) && ctx.physics.isFree(m.bounds()) && !ctx.physics.inZone(m.bounds(), 'deepWater') && !ctx.physics.inZone(m.bounds(), 'killVolume')) this.stood = { x: p.x, y: p.y, z: p.z };
     const ls = m.lastSafe;
     if (Math.hypot(ls.x - p.x, ls.z - p.z) > 0.05 || Math.abs(ls.y - p.y) > 0.05) return; // (not safe ground this step)
     const last = T[T.length - 1];
