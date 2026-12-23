@@ -681,7 +681,8 @@ for (const seed of SEEDS)
           const say2 = (s: string) => faults.push(`from the rim at ${show(from)}: ${s}`);
           if (what) { say2(what); continue; }
           if (p.hp() < hp) say2(`hurt, ${hp} → ${p.hp()}`);
-          if (!p.body.grounded || Math.abs(q.y - floor) > 0.7 || !within(q, BAY)) { say2(`he ends at ${show(q)}, ${p.body.grounded ? 'on his feet' : p.body.mode}`); continue; }
+          // (the wall's foot slopes up from the floor: up to 1.5 m over it he is in the bay, and the walk out below is the proof)
+          if (!p.body.grounded || Math.abs(q.y - floor) > 1.5 || !within(q, BAY)) { say2(`he ends at ${show(q)}, ${p.body.grounded ? 'on his feet' : p.body.mode}`); continue; }
           const out = walkAll(sim, p, [[-58, 648], [-53, 648], ...WAY]);
           if (out) say2(out);
         }
