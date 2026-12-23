@@ -22,6 +22,7 @@ export class Stem {
   forked=false;
   profile=0; // 0: original sleeve; 1: upright, 2: S-curve, 3: old
   soil=0;    // height of the ground in normalized instance space
+  sightline=false; // taller contact band on the 2.2 m cherry columns
   seed=0;
   readonly climbable:boolean;
   readonly detailDistanceSq: number;
@@ -37,14 +38,17 @@ export class Stem {
   grow(seed:number, ground:number, yaw:number, scale:number) {
     const {min,max}=this.box;
     this.seed=seed;
-    // On legacy maps keep the contact sleeve on climbables and tall solids.
-    if(this.climbable || (this.collidable && max.y-ground>TRUNK_COLUMN_HEIGHT+.002)) return;
+    // Sightline cherries have a 2.2 m column. Their fork starts no lower
+    // than 2.49 m; keep the sleeve on climbables and other tall solids.
+    const limit=this.forked && this.bark===2 ? 2.2 : TRUNK_COLUMN_HEIGHT;
+    if(this.climbable || (this.collidable && max.y-ground>limit+.002)) return;
     this.profile=1+trunkVariantIndex(seed);
     if(!this.forked) this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
     const m=this.transform.elements;
     // Cover the thin cut on the pine kit until it widens at 3.4×. Sugi
     // starts at 2.9×. Broadleaf grafts use our top, not a model socket.
-    const rise=this.forked ? Math.max(2.49,2.61*scale)+(this.profile===3 ? 0 : .16) :
+    this.sightline=this.collidable && max.y-ground>TRUNK_COLUMN_HEIGHT+.002;
+    const rise=this.forked ? Math.max(this.sightline ? 2.55 : 2.49,2.61*scale)+(this.profile===3 ? 0 : .16) :
       this.bark===2 ? 3.5 : Math.max(2.21,(this.bark===3 ? 3.16 : 3.48)*scale);
     m[5]=ground-min.y+rise;
     this.soil=(ground-min.y)/m[5];
@@ -315,7 +319,8 @@ export class StemBatches {
         const target = this.bark[slot * 2 + (stem.detailed ? 0 : 1)];
         // Positive green is reserved for Sight. Keep trunk profiles negative
         // so the shared wash always keeps this batch in its opaque pass.
-        target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.soil);
+        // A negative blue encodes a taller shoulder in the same hardwood draw.
+        target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.sightline ? -1-stem.soil : stem.soil);
         target.setMatrixAt(target.count++,stem.transform);
       }
       // Do not use the view frustum for shadows; light can enter from behind.
