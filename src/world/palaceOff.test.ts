@@ -35,11 +35,13 @@ const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
 //  3.05, so that nobody gets in under them from the stream bed (ascent/build.ts). A switch would have been the rule above; the captain wanted the new values. With
 //  those two boxes as they were the old nine come out: proof run c11429f1)
+// (and once more the same day, first halves again: the Bandit King's gate, `seal-post` twice, `seal-lintel` and the `seal` of fort 1, stands 0.5 m higher and sheds the player
+//  (SEAL_RULE.king in ascent/build.ts; the captain wanted new values, no switch). With the old gate the nine before these come out: proof run a987dc96)
 const MAIN = {
-  ascent: ['79c62f9be9a10394 ecee2ab21b36cd6e', 'ba50e7b9f6e9001d 053f6c01813a5a95', 'fe1173faed9772c7 16a81a29f5285cfb'],
-  journey: ['4ff8cd1f6b100d49 3dcb3b3f11f71bd1', '3833aa122b0a771c 5444fc088d215171', 'e40cc44860341653 4f2cbefad4348b68'],
+  ascent: ['1cfdff8fb2b53d35 ecee2ab21b36cd6e', 'ad5e308e747616ce 053f6c01813a5a95', 'd439ce126925d06e 16a81a29f5285cfb'],
+  journey: ['d031e3e68cac3c61 3dcb3b3f11f71bd1', 'd1e2e8258ded4b07 5444fc088d215171', '011d6d2b2c5d1caa 4f2cbefad4348b68'],
 };
-const STRETCHED = ['2dc965e1b63ede09 cfcc189c05e891c7', '8cab2669291b844e 7b1f90afa30e337f', 'eb91d290728ae962 69096c6ea5f48a7b'];
+const STRETCHED = ['62444a7b7266d3a0 cfcc189c05e891c7', 'f6e9ef317098427d 7b1f90afa30e337f', 'bf5c61a4621520a3 69096c6ea5f48a7b'];
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
