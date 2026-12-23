@@ -116,7 +116,7 @@ export class Encounters {
     this.right.copy(x).applyQuaternion(this.camera.quaternion);
     this.up.copy(y).applyQuaternion(this.camera.quaternion);
   }
-  clear() { for (const zone of this.zones) zone.remaining = zone.cool = 0; for (const d of this.discs) d.remaining = d.cool = 0; this.pressed.count = 0; }
+  clear() { this.wiped.clear(); for (const zone of this.zones) { if (zone.remaining > 0) this.wiped.add(zone.id); zone.remaining = zone.cool = 0; } for (const d of this.discs) d.remaining = d.cool = 0; this.pressed.count = 0; }
   extinguish(id: number) {
     for (const zone of this.zones) if (zone.id === id && zone.remaining > 0) this.burnOut(zone);
   }
@@ -146,8 +146,10 @@ export class Encounters {
   static readonly FLAT = 24;
   readonly pressed: { count: number; list: { a: T.Vector3; b: T.Vector3; radius: number; strength: number }[] } = { count: 0, list: [] };
   private readonly flat: (typeof this.zones)[number][] = [];
+  /** The patches that were there when all was wiped: handed in once more (a frozen last frame), they must not press the plants down again (Sol). */
+  private readonly wiped = new Set<number>();
   press(near?: Vec3) {
-    const flat = this.flat, out = this.pressed; flat.length = 0; for (const z of this.zones) if (z.remaining > 0 && !z.friendly) flat.push(z); for (const d of this.discs) if (d.remaining > 0) flat.push(d);
+    const flat = this.flat, out = this.pressed; flat.length = 0; for (const z of this.zones) if (z.remaining > 0 && !z.friendly && !this.wiped.has(z.id)) flat.push(z); for (const d of this.discs) if (d.remaining > 0) flat.push(d);
     if (flat.length > Encounters.FLAT && near) flat.sort((p, q) => (p.pos.x - near.x) ** 2 + (p.pos.z - near.z) ** 2 - (q.pos.x - near.x) ** 2 - (q.pos.z - near.z) ** 2);
     out.count = Math.min(Encounters.FLAT, flat.length);
     for (let i = 0; i < out.count; i++) { const z = flat[i], o = out.list[i] ??= { a: new T.Vector3(), b: new T.Vector3(), radius: 0, strength: 0 }; o.a.copy(z.pos); o.b.copy(z.side > 0 ? z.from : z.pos); o.radius = Math.max(z.radius, z.side); o.strength = 1; }
@@ -200,6 +202,7 @@ export class Encounters {
         }
       }
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
+      for (const id of this.wiped) if (!snapshots.some(q => q.id === id)) this.wiped.delete(id);
     }
     const now = this.solids?.() ?? 0; for (const z of this.zones) if (z.remaining > 0 && z.laid !== now) this.lay(z, sample); for (const d of this.discs) if (d.remaining > 0 && d.laid !== now) this.lay(d, sample);
     // Only what warns with small flames takes room among the strokes: ground that burns already is drawn elsewhere (lowFire.ts). Each spot has the

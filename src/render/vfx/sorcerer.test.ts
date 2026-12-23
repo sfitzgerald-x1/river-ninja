@@ -265,6 +265,12 @@ describe('where the plants must lie flat for his flames to be seen (`scene.userD
     bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(2, 0, -5), radius: 0.75, duration: 1, dangerStart: 1, tellId: 3, litEvent: true } as GameEvents['groundTell']); bus.emit('fireZone', { id: 70, ownerId: 5, faction: 'enemy', pos: v3(-2, 0, -5), radius: 0.75, duration: 3 } as GameEvents['fireZone']);
     frame([him()]); expect(flat().count).toBe(2); bus.emit(what, { pos: v3(), at: 0, result: {}, rank: null } as never); expect(flat().count).toBe(0); for (let i = 0; i < 5; i++) { frame([him()]); expect(flat().count).toBe(0); }
   });
+  it.each(['playerRespawn', 'runEnd', 'runStart'] as const)('%s: a patch from before it, still in the game\'s list on the frames after, presses nothing', what => {
+    const { bus, vfx, scene, frame } = rig(), flat = () => scene.userData.pressed as Flat, old = { id: 70, ownerId: 5, faction: 'enemy', pos: v3(-2, 0, -5), radius: 0.75, duration: 9, age: 1 } as unknown as FireZoneView; vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) })); frame([him()], [], [old]); expect(flat().count).toBe(1);
+    bus.emit(what, { pos: v3(), at: 0, result: {}, rank: null } as never); expect(flat().count).toBe(0); for (let i = 0; i < 5; i++) { frame([him()], [], [old]); expect(flat().count, `frame ${i + 1}`).toBe(0); }
+    // (gone from the list once, its number may be another patch's: that one presses them again; under the results nothing does)
+    frame([him()], [], []); frame([him()], [], [{ ...old, age: 0 }]); expect(flat().count).toBe(what === 'runEnd' ? 0 : 1);
+  });
   it('the 24 nearest to him and no more, in the same records from frame to frame', () => {
     const { bus, vfx, scene, frame } = rig(), flat = () => scene.userData.pressed as Flat; vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) })); frame([him()]);
     for (let i = 0; i < 40; i++) bus.emit('groundTell', { ownerId: 5, kind: 'fireDisc', a: v3(0, 0, -50 + i), radius: 0.75, duration: 2, dangerStart: 2, tellId: i, litEvent: true } as GameEvents['groundTell']); frame([him()]); const list = flat().list, first = list[0]; expect(flat().count).toBe(24); expect(Math.min(...list.slice(0, 24).map(p => p.a.z))).toBe(-34); frame([him()]); expect(flat().list[0]).toBe(first); expect(list).toHaveLength(24);
