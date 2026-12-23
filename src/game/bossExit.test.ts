@@ -305,9 +305,9 @@ describe('the level check for exits', () => {
     expect(bossExitProblems(lv).join()).toContain('in the swing');
     const seen = level();
     const foe = (id: number, z: number, extra: object = {}) => ({ id, kind: 'ninja' as const, pos: { x: 0, y: 0, z }, yaw: 0, groupId: 7, ...extra });
-    seen.spawns.enemies.push(foe(100, 48), foe(101, 50), foe(102, 60, { class: 'bandit' }), foe(103, 62, { class: 'bandit' }), foe(104, 30, { groupId: 90 }), foe(105, 70, { ambush: { at: { x: 0, y: 0, z: 30 }, radius: 2 } }));
-    // 23 m; 25 m; a bandit sees 18 m: 35 m; 37 m; the boss's own man; an ambush
-    expect(bossExitProblems(seen).map((p) => p.match(/(enemy|ambusher) \d+/)?.[0])).toEqual(['enemy 100', 'enemy 102', 'ambusher 105']);
+    seen.spawns.enemies.push(foe(100, 48), foe(101, 50), foe(102, 60, { class: 'bandit' }), foe(103, 62, { class: 'bandit' }), foe(107, 68, { class: 'archer' }), foe(108, 70, { class: 'archer' }), foe(104, 30, { groupId: 90 }), foe(105, 70, { ambush: { at: { x: 0, y: 0, z: 30 }, radius: 2 } }));
+    // 23 m; 25 m; a bandit sees 18 m: 35 m; 37 m; an archer: 43 m; 45 m; the boss's own man; an ambush
+    expect(bossExitProblems(seen).map((p) => p.match(/(enemy|ambusher) \d+/)?.[0])).toEqual(['enemy 100', 'enemy 102', 'enemy 107', 'ambusher 105']);
     const shogun = level();
     shogun.spawns.enemies[0].boss = undefined;
     expect(bossExitProblems(shogun).join()).toContain('no mini-boss');

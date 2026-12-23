@@ -124,6 +124,13 @@ export const LOCAL = {
   waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach): down up to this at each join, up out of this ONE budget per run
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
+  /** VINES TAKE HOLD FROM THE GROUND (user, 2026-12-23: "climbing vines should auto activate upon running up to them"): the wish within this
+   *  angle of the vine's normal, forward held. Vines only; every other climbable face still wants a jump. */
+  vineGrabDeg: 40,
+  /** ... a vine whose top is less than this (m) above the feet is a step to vault or mantle, not a climb (as the climb cue has it). */
+  vineGrabMinTop: 1.5,
+  /** ... and not again for this long (s, counted on the ground) after he let go of one or climbed down to its foot, unless he turns away. */
+  vineGrabPause: 0.5,
   /** The uphill sample of the lip exception must be within this of the footprint support (m). */
   steepLipTol: 0.1,
   /** Normal-y hysteresis for a body that is already grounded (≈ 0.75° of slope): no flicker on a wobbling ≈ 50° bank. */
@@ -284,6 +291,7 @@ const STEEP_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** The slide attack's anim (shared seam canSlideAttack). */
 const isSlideAttack = (d: MotorDirective): boolean => d.anim?.anim === 'slideAttack';
 const HEAD_ON_COS = Math.cos(LOCAL.climbHeadOnDeg * (Math.PI / 180)) - 1e-9;
+const VINE_COS = Math.cos(LOCAL.vineGrabDeg * (Math.PI / 180)) - 1e-9;
 
 type JumpKind = GameEvents['jump']['kind'];
 
@@ -461,6 +469,10 @@ export class Motor implements MotorView {
   private climbLeapCd = 0;
   /** Re-attach cooldown after letting go / dropping (no ledge, climb, wall run or wall slide meanwhile). */
   attachCd = 0;
+  /** > 0: no vine takes hold of him from the ground (vineGrabPause). */
+  private vineCd = 0;
+  /** ... and the normal of the vine he left (turning away from it ends the pause). */
+  private vineN: Vec3 = { x: 0, y: 0, z: 0 };
   /** (b′) the ledge he just let go of from a BLOCKED-mantle hang: not grabbed again until he has moved 1.0 m (plan) away
    *  from where he let go, or 3 s have passed (landed or not). */
   noRegrab: { solid: Solid; x: number; z: number; t: number } | null = null;
@@ -783,6 +795,7 @@ export class Motor implements MotorView {
     this.leapT = 0;
     this.climbLeapCd = 0;
     this.attachCd = 0;
+    this.vineCd = 0;
     this.nudgeNoAttach = false;
     this.ledge = null;
     this.vaulting = false;
@@ -1295,7 +1308,9 @@ export class Motor implements MotorView {
       this.startSlide();
       return this.slideStep(k);
     }
-    // (no climb from the ground — climb zones and climbable faces attach only from the air, after a jump or a fall)
+    // (no climb from the ground — climb zones and climbable faces attach only from the air, after a jump or a fall; VINES alone take hold of a
+    // body that walks or runs up to them: vineFromGround)
+    if (this.vineCd > 0) this.vineCd = k.wishMag > 0.1 && dotXZ(k.wish, this.vineN) > 0 ? 0 : Math.max(0, this.vineCd - this.ctx.dt);
     if (input.down.sneak && !this.sprintHeld) this.crouch(); // a held sprint key beats a toggled sneak
     else if (this.crouched) this.tryStand();
     this.groundRun(k);
@@ -1306,6 +1321,7 @@ export class Motor implements MotorView {
       if (d.allowParkour) this.airParkour(k);
       return;
     }
+    if (d.allowParkour && this.vineFromGround(k)) return;
     if (d.allowParkour && !this.crouched && this.groundParkour(k)) return;
     if (this.groundWater()) return;
     this.groundTick(c);
@@ -1823,6 +1839,7 @@ export class Motor implements MotorView {
     if (n.y >= lim) return false;
     const h = Math.hypot(n.x, n.z);
     if (h < 1e-9) return true;
+    if (this.behindEdge(x, z, n, lim)) return false;
     const t = this.ctx.physics.terrain;
     const ux = x - (n.x / h) * BODY_R;
     const uz = z - (n.z / h) * BODY_R;
@@ -1830,6 +1847,31 @@ export class Motor implements MotorView {
     // the lip exception needs the walkable uphill sample to BE the support (S1b): within steepLipTol of the five-point
     // footprint support there — an unrelated shelf nearby does not count
     return Math.abs(t.height(ux, uz) - this.footprintTerrain(x, z)) > LOCAL.steepLipTol;
+  }
+
+  /**
+   * BEHIND A CLIFF'S TOP EDGE: the terrain normal is taken over half a grid cell to each side (1 m on the journey), so there it averages
+   * the drop into the gentle ground his feet are on, and calls that too steep. Where that ground rises toward the edge he hung there: too
+   * steep to stand, and "downhill" by the average was uphill under his feet. So the ground under his feet decides, but only
+   *  - where the average looks further than his own footprint does (on a finer grid it is no average over an edge);
+   *  - where that ground does not climb the way the average calls uphill, and as far as the average looks that way nothing stands higher than
+   *    a step over it: the steepness is the drop's. At the FOOT of a bank it is the bank's, and nothing changes there;
+   *  - and only when the ground under his feet is within the walk limit in ITS steepest direction: the five points core stands him on (the
+   *    centre, the four corners) make four triangles, and each of them is. (Each pair of points within the limit is not enough: a slope of 52°
+   *    across them passed, and he had a fresh jump off it.) A ledge narrower than his feet never is.
+   */
+  private behindEdge(x: number, z: number, n: Vec3, lim: number): boolean {
+    const t = this.ctx.physics.terrain, r = BODY_R * 0.9;
+    const reach = t.data.cellSize * 0.5, h = Math.hypot(n.x, n.z);
+    if (reach <= r) return false;
+    const c = t.height(x, z);
+    for (let d = 0.25; d <= 1; d += 0.25) if (t.height(x - (n.x / h) * reach * d, z - (n.z / h) * reach * d) > c + MOVE.stepHeight) return false;
+    const nw = t.height(x - r, z - r), ne = t.height(x + r, z - r), sw = t.height(x - r, z + r), se = t.height(x + r, z + r);
+    if ((ne + se - nw - sw) * -n.x + (sw + se - nw - ne) * -n.z > 1e-6) return false;
+    // a triangle of the centre and two neighbouring corners `a`, `b`: its rise outward, (a + b) / 2 − c over r, and along the side, b − a over 2 r
+    const most = (2 * r * Math.sqrt(1 - lim * lim)) / lim;
+    const gentle = (a: number, b: number) => Math.hypot(a + b - 2 * c, b - a) <= most;
+    return gentle(nw, ne) && gentle(ne, se) && gentle(se, sw) && gentle(sw, nw);
   }
 
   /**
@@ -2427,7 +2469,11 @@ export class Motor implements MotorView {
       n.x = this.attachN.x;
       n.z = this.attachN.z;
     }
-    if (this.grounded && up < 0) {
+    // (at a VINE's foot a step aside, forward let go, takes him off it too: it took hold of him by itself, so it lets him go as easily)
+    const aside = !leaping && this.attachSolid?.material === 'vine' && st.y <= 0 && Math.abs(st.x) > 0.5;
+    if (this.grounded && (up < 0 || aside)) {
+      this.vineN = { ...n };
+      this.vineCd = LOCAL.vineGrabPause;
       this.setMode('ground');
       return;
     }
@@ -2936,6 +2982,29 @@ export class Motor implements MotorView {
 
   private touching(n: Vec3): boolean {
     return this.walls.some((w) => w.solid !== null && !isWard(w.solid) && !isSlideTop(w.solid) && w.normal.x * n.x + w.normal.z * n.z > 0.9);
+  }
+
+  /**
+   * A VINE TAKES HOLD OF HIM FROM THE GROUND: he walks, runs or sneaks straight at it (vineGrabDeg) with forward held, and climbs on as long as
+   * he holds it. Not while combat has the body (a blow, a charge, a throw, locked on), and not along or past it. Dodge, slide and hurt never
+   * come here (their own modes). A strand is taken wherever the body overlaps it, a wide vine where the body's middle is on it.
+   */
+  private vineFromGround(k: Ctl): boolean {
+    const { d } = k;
+    if (this.vineCd > 0 || this.attachCd > 0 || k.wishMag <= 0.1 || k.stick.y <= 0.5) return false;
+    // (locked on: `targetId`. `faceYaw` alone is sent only round an attack)
+    if (d.anim || d.moveScale < 1 || d.maxSpeed !== undefined || d.faceYaw !== undefined || (d.targetId ?? null) !== null) return false;
+    for (const w of this.solidWalls()) {
+      const n = w.normal;
+      if (-dotXZ(k.wish, n) / k.wishMag < VINE_COS) continue;
+      const b = this.bounds(), ahead = this.ctx.physics.querySolids(this.aheadBox(n, 0.08, b.min.y + 0.2, b.max.y - 0.1, false));
+      const mid = (s: Solid): boolean => { const f = faceOf(s, n), c = Math.abs(n.z) > Math.abs(n.x) ? this.pos.x : this.pos.z; return c >= f.lo && c <= f.hi; };
+      const vine = ahead.find((s) => s.material === 'vine' && s.climbable && !noParkour(s) && s.box.max.y - this.pos.y >= LOCAL.vineGrabMinTop && (this.isStrand(s, n) || mid(s)));
+      if (!vine) continue;
+      this.enterClimb(n, vine);
+      if ((this.mode as MotorMode) === 'climb') return true;
+    }
+    return false;
   }
 
   /**
@@ -4910,6 +4979,8 @@ export class Motor implements MotorView {
   private letGo(n: Vec3, k: Ctl): void {
     const zone = this.climbZone;
     this.leaveWall(n);
+    this.vineN = { ...n };
+    this.vineCd = LOCAL.vineGrabPause;
     this.wallCoyoteT = Infinity;
     this.attachCd = MOVE.ledgeRegrabDelay;
     this.ledge = null;
@@ -5553,7 +5624,8 @@ export class Motor implements MotorView {
         max: { x: Math.max(this.pos.x, this.pos.x + fwd.x * reach) + 0.2, y: this.pos.y + 1.5, z: Math.max(this.pos.z, this.pos.z + fwd.z * reach) + 0.2 },
       };
       const moving = air ? sp > 0.5 : true;
-      const face = ph.querySolids(ahead).some((o) => o.climbable && !noParkour(o) && o.box.max.y - this.pos.y >= 1.5);
+      // (on the ground a vine needs no jump: no cue that asks for one)
+      const face = ph.querySolids(ahead).some((o) => o.climbable && !noParkour(o) && o.box.max.y - this.pos.y >= 1.5 && (air || o.material !== 'vine'));
       if (face && moving) out.push('climb');
     }
     // wallRun: at speed (sprinting on the ground, or airborne) alongside a runnable plain wall within ≈ 1 m

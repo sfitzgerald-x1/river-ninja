@@ -24,6 +24,7 @@ function built(seed: number, on: boolean): Level {
   PALACE_STAGES.outerWall = false; // (and the outer wall's: `fortressCap.test.ts`)
   PALACE_STAGES.gate1Tops = false; // (and gate 1's top five pieces: `gate1Top.test.ts`)
   PALACE_STAGES.lowWall = false; // (and the low yard wall's: `lowWall.test.ts`)
+  PALACE_STAGES.barbicanWall = false; // (and the barbican wall's: `barbicanWall.test.ts`)
   try {
     return buildJourney(seed);
   } finally {
@@ -31,6 +32,7 @@ function built(seed: number, on: boolean): Level {
     PALACE_STAGES.hallRoof = true;
     PALACE_STAGES.gate1Tops = true;
     PALACE_STAGES.lowWall = true;
+    PALACE_STAGES.barbicanWall = true;
     PALACE_STAGES.gorgeFill = true;
     PALACE_STAGES.outerWall = true;
   }
@@ -221,7 +223,7 @@ for (const seed of SEEDS)
   });
 
 describe('the thick gatehouse tops', () => {
-  it('five of them stand over the walls beside them (81 and 86.8); of the other high barriers only the sanmon’s lintel is as wide, and that ends in a slide-off piece (gate1Top.test.ts)', () => {
+  it('five of them stand over the walls beside them (84 and 86.8); of the other high barriers only the sanmon’s lintel is as wide, and that ends in a slide-off piece (gate1Top.test.ts)', () => {
     // (#2313 on seed 1, 2.8 m deep, stays at 80: 8.5 m over the highest top he can stand on within 40 m, yard wall #2167 at 71.5; the palace
     //  owner, by the lead's 8.2 m)
     const sanmon = (s: Solid) => s.tag === 'lintel' && s.box.min.x <= 24.98 && s.box.max.x >= 31.02 && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.max.y === 79.7; // (24.98 … 31.02, or on over the round posts beside it to the yard wall's ends)
@@ -230,6 +232,13 @@ describe('the thick gatehouse tops', () => {
     expect(L.solids.filter(sanmon).length).toBe(1);
     console.log(`COPINGS thick: ${thick.map((s) => `#${s.id} ${s.tag} x ${s.box.min.x}…${s.box.max.x} z ${s.box.min.z}…${s.box.max.z} top ${s.box.max.y}`).join(' | ')}`);
     expect(thick.filter((s) => s.box.max.y !== LADDER.thickGd && s.box.max.y !== LADDER.thickG3).map((s) => `#${s.id} ${s.tag} top ${s.box.max.y}`)).toEqual([]);
-    expect(thick.map((s) => s.box.max.y).sort()).toEqual([81, 81, 86.8, 86.8, 86.8]);
+    expect(thick.map((s) => s.box.max.y).sort()).toEqual([84, 84, 86.8, 86.8, 86.8]);
+    // (over the walls that touch them, their copings counted in; every one of the five has such a wall, or it has none to stand over)
+    const touches = (a: Solid['box'], b: Solid['box']) => a.min.x <= b.max.x + 0.05 && b.min.x <= a.max.x + 0.05 && a.min.z <= b.max.z + 0.05 && b.min.z <= a.max.z + 0.05;
+    const walls = L.solids.filter((s) => ['court-wall', 'yard-wall', COPING.tag].includes(s.tag ?? '') && s.box.max.y > 79.5 && !thick.includes(s));
+    const over = thick.map((s) => { const w = walls.filter((q) => touches(q.box, s.box)).map((q) => q.box.max.y); return { id: s.id, over: s.box.max.y - Math.max(...w), walls: w.length }; });
+    console.log(`COPINGS thick, over the walls beside them: ${over.map((o) => `#${o.id} ${o.over.toFixed(2)} m over ${o.walls}`).join(' | ')}`);
+    expect(over.filter((o) => o.walls > 0).length, 'gatehouses with a wall beside them').toBeGreaterThan(2);
+    expect(over.filter((o) => o.walls > 0 && o.over < 0.5).map((o) => `#${o.id}: ${o.over.toFixed(2)} m`)).toEqual([]);
   }, T);
 });

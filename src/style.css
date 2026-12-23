@@ -368,6 +368,9 @@ canvas#overlay {
 .rn-update .rn-update-continue:hover { background: rgba(21, 18, 15, 0.08); }
 .rn-update button:focus { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-update button:disabled { opacity: 0.6; cursor: default; }
+/* the one he pressed, while the card waits for his answer to be saved: it stays marked, the other one is pale */
+.rn-update button.rn-update-taken:disabled { opacity: 1; outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-update .rn-update-continue.rn-update-taken { background: rgba(21, 18, 15, 0.16); }
 @media (max-height: 380px) { .rn-update-sheet { padding: 0.9em 1.4em; font-size: 14px; } .rn-update-row { margin-top: 0.8em; } }
 /* The question New run asks (newRunCard.ts): the same card over the pause sheet, above its pills. The two buttons stand
    further apart, and on a narrow phone one over the other, so a finger meant for one does not find the other. */

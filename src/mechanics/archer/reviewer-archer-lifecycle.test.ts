@@ -60,8 +60,10 @@ it('production live same-id duplicate is inert without overwriting membership',(
 });
 it('fresh same-id archer after proper retire matches level-load for 600 ticks and its first arrow hits',()=>{
  const w=setup();const old=w.archers[0];shot(w,'arrow');old.retire(w.ctx());remove(w,old);w.step();
- a(w.player).respawn(NEAR,w.ctx());a(w.player).restore(w.ctx());
- const v=arena([],NEAR);v.step();a(v.player).respawn(NEAR,v.ctx());a(v.player).restore(v.ctx());v.sim.time=w.sim.time;a(v.sim).idSeq=a(w.sim).idSeq;
+ // (in both worlds he comes back 4 m off and is then at NEAR: under way, since nobody draws at a man who stands where he has just come back)
+ const back=(q:Arena)=>{a(q.player).respawn(at(0,0,24),q.ctx());a(q.player).restore(q.ctx());Object.assign(q.player.pos,NEAR);};
+ back(w);
+ const v=arena([],NEAR);v.step();back(v);v.sim.time=w.sim.time;a(v.sim).idSeq=a(w.sim).idSeq;
  const e=fresh(w),b=fresh(v);const snap=(e:ArcherActor)=>JSON.parse(JSON.stringify({view:e.view(),debug:e.debug(),hp:e.hp()}));let first=-1;
  const n=w.log.length;for(let i=0;i<600;i++){if(i===60){e.notice(w.ctx(),w.player.pos,'group');b.notice(v.ctx(),v.player.pos,'group');}w.step();v.step();expect(snap(e),`tick ${i}`).toEqual(snap(b));if(first<0&&w.log.slice(n).some(x=>x.type==='hit'&&x.p.kind==='enemyArrow'))first=i;a(w.player).health.heal(5);a(v.player).health.heal(5);}
  console.log('FRESH PARITY',JSON.stringify({comparisons:600,firstArrowHitTick:first}));expect(first).toBeGreaterThanOrEqual(0);
