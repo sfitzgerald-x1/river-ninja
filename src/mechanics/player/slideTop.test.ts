@@ -473,6 +473,111 @@ describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets 
     expect(n).toBeGreaterThan(200);
     expect(far).toBeLessThan(12);
   }, 300_000);
+  /** At a sprint along +x (12.5 m/s) from `x0`, `edge` m of his body on the cap's edge at z `side`, forward and sprint held, `turn` degrees off
+   *  (+: inward). Per unbroken stretch held up: s, m along; and the slowest he goes along +x while he is held or just off (3 steps). */
+  const rush = (solids: Solid[], x0: number, y: number, z0: number, turn = 0, ground?: (z: number) => number) => {
+    const r = rig({ x: x0, y: y + 0.4, z: z0 }, { yaw: Math.PI / 2, settle: 0, level: (l) => { flatLevel(solids)(l); if (ground) l.terrain = terrainFromFn(-60, -60, 0.25, 481, 481, (_x, z) => ground(z)); } });
+    Object.assign(r.p.body.vel, { x: 12.5, y: -1, z: 0 });
+    const c = watch(r);
+    let touch = -1, run = 0, from = 0, held = 0, along = 0, slow = Infinity, off = 0;
+    for (let k = 0; k < 420; k++) {
+      r.step({ yaw: Math.PI / 2 + (turn * Math.PI) / 180, down: ['forward', 'sprint'] });
+      const q = r.p.pos, up = c.n > 0;
+      c.n = 0;
+      if (r.p.unstuckReturns) return { touch, held, along, slow, back: true };
+      if (up && run === 0) from = q.x;
+      run = up ? run + 1 : 0;
+      off = up ? 0 : off + 1;
+      if (up && touch < 0) touch = k;
+      if (touch >= 0 && off <= 3) slow = Math.min(slow, r.p.body.vel.x);
+      if (up) { held = Math.max(held, run * FIXED_DT); along = Math.max(along, Math.abs(q.x - from)); }
+      if (r.p.body.grounded || q.x > 60) break;
+    }
+    return { touch, held, along, slow, back: false };
+  };
+  const strip = (x0: number, x1: number, h: number, z0: number, z1: number, id = 7210, more: Partial<Solid> = {}): Solid => ({ id, box: box3(x0, 0, z0, x1, h, z1), material: 'stone', slideTop: true, ...more }) as Solid;
+
+  it('anywhere along a long top, before its middle and past it, straight or steering a little: 2.5 m at most (the readers: 14 to 20 m past the middle)', () => {
+    let n = 0, far = 0, held = 0;
+    const bad: string[] = [];
+    for (const w of [0.3, 0.8, 1.5, 3]) for (const x0 of [-20, -8, 2, 10, 16, 22, 26]) for (const edge of [0.005, 0.01, 0.02, 0.035, 0.05, 0.08]) for (const turn of [0, 0.1, 0.3, 1, 3, 8, -0.3, -1]) {
+      const g = rush([strip(-30, 30, 8, -w / 2, w / 2)], x0, 8, -w / 2 - 0.35 + edge, -turn);
+      if (g.touch < 0) continue;
+      n++;
+      far = Math.max(far, g.along);
+      held = Math.max(held, g.held);
+      if (g.along > 2.5) bad.push(`${w} m wide, from x ${x0}, ${edge * 100} cm on the edge, ${turn} degrees inward: ${g.along.toFixed(1)} m`);
+    }
+    console.log(`GLIDE past the middle: ${n} tries, at most ${far.toFixed(2)} m and ${held.toFixed(2)} s`);
+    expect(n).toBeGreaterThan(500);
+    expect(bad).toEqual([]);
+  }, 300_000);
+
+  // (from 3 cm on he is off within the first metre: main's own way off, before the middle of a long top backwards at 3 m/s, and only printed)
+  it('by one or two centimetres on the edge at a sprint: off it sideways, still going forward, never thrown back', () => {
+    const back: string[] = [];
+    for (const w of [0.3, 1.5]) for (const x0 of [-20, 0, 16]) for (const edge of [0.01, 0.02, 0.03, 0.035, 0.05]) {
+      const g = rush([strip(-30, 30, 8, -w / 2, w / 2)], x0, 8, -w / 2 - 0.35 + edge);
+      if (edge > 0.025) { back.push(`${w} m wide from x ${x0}, ${(edge * 100).toFixed(1)} cm: ${g.slow.toFixed(1)}`); continue; }
+      expect(g.touch).toBeGreaterThanOrEqual(0);
+      expect(g.slow, `${w} m wide from x ${x0}, ${edge * 100} cm on it: slowest along his way`).toBeGreaterThan(6);
+    }
+    console.log(`GLIDE first metre, slowest along his way (m/s): ${back.join('; ')}`);
+  });
+
+  it('a gap beside it too narrow for him, a wall 0.68 m off or a second top 0.66 m off: not carried on, his safe return takes him', () => {
+    for (const [name, other] of [['wall', { id: 7211, box: box3(-30, 0, 1.43, 30, 14, 3), material: 'stone' } as Solid], ['second top', strip(-30, 30, 8, 1.41, 2.91, 7212)]] as [string, Solid][])
+      for (const x0 of [-20, 5]) {
+        const g = rush([strip(-30, 30, 8, -0.75, 0.75), other], x0, 8, 0.75 + (name === 'wall' ? 0.328 : 0.33));
+        expect(g.touch, name).toBeGreaterThanOrEqual(0);
+        expect(g.along, `${name} from x ${x0}`).toBeLessThanOrEqual(2.6);
+        expect(g.held, `${name} from x ${x0}`).toBeLessThanOrEqual(0.6);
+      }
+  });
+
+  it("a boss ward's top at a sprint, alone and with a wall 0.75 m beside it: 2.5 m at most", () => {
+    for (const wall of [false, true]) for (const x0 of [-20, 2, 16]) for (const on of [0.01, 0.02, 0.2]) {
+      const g = rush([strip(-30, 30, 8, -0.2, 0.2, 7213, { slideTop: undefined, tag: 'ward' }), ...(wall ? [{ id: 7214, box: box3(-30, 0, 0.95, 30, 14, 2), material: 'stone' } as Solid] : [])], x0, 8, 0.2 + 0.35 - on);
+      expect(g.touch).toBeGreaterThanOrEqual(0);
+      expect(g.along, `${wall ? 'wall beside, ' : ''}from x ${x0}, ${on * 100} cm on it`).toBeLessThanOrEqual(2.5);
+      expect(g.held).toBeLessThanOrEqual(0.6);
+    }
+  });
+
+  it('an L of two tops, and a low top along a slope too steep to stand on: 2.6 m along at most', () => {
+    const L = [strip(-30, 10, 8, -0.4, 0.4), strip(9.2, 10, 8, 0.4, 30, 7215)];
+    for (const x0 of [-20, 0, 6]) for (const z0 of [-0.74, 0.74, 0]) {
+      const g = rush(L, x0, 8, z0);
+      if (g.touch >= 0) expect(g.along, `L from x ${x0}, z ${z0}`).toBeLessThanOrEqual(2.6);
+    }
+    // (the ground falls away beside the top at 60 degrees, from 0.3 m under its edge: he slides on it with a foot over the top)
+    for (const x0 of [-20, 5]) for (const on of [0.01, 0.1]) {
+      const g = rush([strip(-30, 30, 8, -0.4, 0.4)], x0, 8, 0.75 - on, 0, (z) => 7.7 - 1.73 * Math.max(0, z - 0.4));
+      expect(g.touch, 'over the slope').toBeGreaterThanOrEqual(0);
+      expect(g.along, `over a slope from x ${x0}, ${on * 100} cm on it`).toBeLessThanOrEqual(2.6);
+    }
+  });
+
+  it('a roof 9 m deep of strips stepping down 0.35 m each toward its eave, a wall at its back: off from every spot, strip by strip, never sent back', () => {
+    const roof = [0, 1, 2, 3, 4, 5].map((k) => ({ id: 7220 + k, box: box3(-12, 0, k * 1.5, 12, 8 - 0.35 * k, (k + 1) * 1.5), material: 'stone', slideTop: true }) as Solid);
+    const back = { id: 7230, box: box3(-12, 0, -1, 12, 14, 0), material: 'stone' } as Solid, bad: string[] = [];
+    let slowest = 0;
+    for (let z0 = 0.4; z0 < 9; z0 += 0.29) for (const vx of [0, 9]) {
+      const r = rig({ x: -4, y: 8.5 - 0.35 * Math.floor(z0 / 1.5), z: z0 }, { yaw: Math.PI / 2, settle: 0, level: flatLevel([...roof, back]) });
+      Object.assign(r.p.body.vel, { x: vx, y: 0, z: 0 });
+      let k = 0, jump = 0, was = { ...r.p.pos };
+      for (; k < 420 && !r.p.body.grounded; k++) {
+        r.step({});
+        jump = Math.max(jump, Math.hypot(r.p.pos.x - was.x, r.p.pos.z - was.z));
+        was = { ...r.p.pos };
+      }
+      slowest = Math.max(slowest, k);
+      if (r.p.unstuckReturns || jump > 1 || k >= 420 || r.p.pos.y > 0.2) bad.push(`from z ${z0.toFixed(2)}, ${vx} m/s along it: ${r.p.unstuckReturns} returns, after ${k} steps at y ${r.p.pos.y.toFixed(2)}`);
+    }
+    console.log(`GLIDE stepped roof: off after ${(slowest * FIXED_DT).toFixed(2)} s at most`);
+    expect(bad).toEqual([]);
+  }, 60_000);
+
   it('nor with a wall 0.75 m beside the top: he drops into the gap', () => {
     const wall = { id: 7202, box: box3(-30, 0, 0.75 + 0.75, 30, 12, 2.5), material: 'stone' } as Solid;
     for (const act of ['jump', 'dodge', 'run'] as const) for (const z0 of [0.75, 1.05, 1.08]) for (const dir of [1, -1]) {
