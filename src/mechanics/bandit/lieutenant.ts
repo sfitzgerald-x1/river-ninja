@@ -22,10 +22,10 @@
 //   - no wall within a step of where his men line up, 1.5 m behind him, seen from any height a player can stand on: in 20
 //     one-minute stands a man lost up to 32 health there, elsewhere at most 24;
 //   - 1.90 m of headroom wherever he is to walk.
-import type { Actor, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Actor, type CharacterView, type EnemySpawn, type HitInfo, type Level, type SimContext } from '../../core/contract';
 import { angleDiff, clamp, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
-import { JUMP_CLEARANCE } from '../enemies/steer';
+import { groundTopY, JUMP_CLEARANCE } from '../enemies/steer';
 
 import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyDeps } from '../shared/enemy';
@@ -83,8 +83,6 @@ export const LIEUTENANT = {
     stepWait: 1.5, // …this long in vain: out of reach, though less than BANDIT_AI.overhead up
     stepKeep: 3, // m round that place in which it stays so: up there again, the guard is up at once…
     stepLose: 3.5, // …and, once it is up, stays up this far from it
-    stepAgain: 1, // m the player has moved up there…
-    stepTurn: 35, // …or degrees his direction has turned: another approach than the one that was in vain
     stepDrop: 0.8, // m: a player no higher than this, once he walks on, is within his swing again (it goes up at BANDIT_AI.swingDy)
     hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
   },
@@ -97,8 +95,10 @@ export const LIEUTENANT = {
   drawnAny: false, // two bounces draw whichever attack is next, not always the ordinary swing
 } as const;
 
-/** How he goes for a player: where that one stands, and in which direction from him. */
-type Approach = { at: Vec3; yaw: number };
+/** The motor's own rule for steep ground (core/physics.ts, stepAxis): no step up terrain steeper than this, its gradient taken over
+ *  this half-length at the body's leading edge. */
+const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+const GRADE_BASE = 0.35;
 
 /** What breaks a raised guard: what breaks the Ronin's PLAIN guard (wanderer.ts breaks()), so that the one teaches the other.
  *  Any `heavy` blow: the heavy stroke, the launcher, a counter after a perfect dodge (light or heavy) — and, not to be told
@@ -129,12 +129,14 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private siegeSeen = -Infinity;
   private siegeAsk = -Infinity;
   private upT = 0;
-  /** s he has stood close below a player too high for his swing. */
+  /** s he has stood close below a player too high for his swing, all told, near one place (`belowAt`): the player's pacing up there
+   *  and hopping off and on do not start it over. */
   private belowT = 0;
+  private belowAt: Vec3 | null = null;
   private belowY = 0;
-  /** The player's place where he stood below him in vain (`vain`: how he had come at him) or was hit from up there. His legs' word counts there, not the grid's
+  /** The player's place where he stood below him in vain or was hit from up there. His legs' word counts there, not the grid's
    *  (its cells are 1.5 m: a steep bank of 1.2 m looks like two easy steps to it). */
-  private stepSpot: { at: Vec3; vain: Approach[] } | null = null;
+  private stepSpot: { at: Vec3 } | null = null;
   private wayUp: GroundPlanner | null = null;
   /** Seconds left in which he answers his broken guard. They run from the end of his stagger (or fall), whatever the player does. */
   private answer = 0;
@@ -189,12 +191,19 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const l = distXZ(this.pos, at);
     const far = Math.max(0, l - BANDIT_AI.engageDistance);
     const n = Math.ceil(far / 0.25);
+    const ux = (at.x - this.pos.x) / Math.max(l, 1e-6);
+    const uz = (at.z - this.pos.z) / Math.max(l, 1e-6);
     let y = this.pos.y;
     for (let i = 1; i <= n; i++) {
+      // (every 6 cm, a stride of his legs in one step: on a short bank the whole grade is there for no more than two of them)
+      for (let q = 1; q <= 4; q++) {
+        const lead = ((i - 1 + q / 4) * far) / n + R;
+        if (this.tooSteep(ctx, this.pos.x + ux * lead, this.pos.z + uz * lead, y, ux, uz)) return false;
+      }
       const k = (far * i) / n / l;
       const x = this.pos.x + (at.x - this.pos.x) * k;
       const z = this.pos.z + (at.z - this.pos.z) * k;
-      let g = ctx.physics.groundHeight(x, z, y + MOVE.stepHeight + 0.05).y;
+      let g = groundTopY(ctx.physics, x, z, y + MOVE.stepHeight + 0.05); // (his feet rest on the highest ground under his whole body)
       if (g - y > MOVE.stepHeight) return false; // (ground steeper than his legs go, over a quarter of a metre)
       if (!this.fits(ctx, x, g, z)) {
         // (his body is at it before his middle is: what he would jump onto lies half his width ahead)
@@ -207,17 +216,14 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
     return at.y - y <= reach;
   }
-  /** Would he go for `at` much as he did then: the player at that place, and in that direction from him? */
-  private sameApproach(a: Approach, at: Readonly<Vec3>): boolean {
-    return distXZ(a.at, at) <= LIEUTENANT.perch.stepAgain && Math.abs(angleDiff(a.yaw, yawToward(this.pos, at))) <= LIEUTENANT.perch.stepTurn * (Math.PI / 180);
+  /** Would his legs refuse the ground at (x, z), his leading edge, going (ux, uz) with his feet at `y`? */
+  private tooSteep(ctx: SimContext, x: number, z: number, y: number, ux: number, uz: number): boolean {
+    const t = ctx.physics.terrain;
+    if (t.height(x, z) <= y + 0.01) return false;
+    const gx = (t.height(x + GRADE_BASE, z) - t.height(x - GRADE_BASE, z)) / (2 * GRADE_BASE);
+    const gz = (t.height(x, z + GRADE_BASE) - t.height(x, z - GRADE_BASE)) / (2 * GRADE_BASE);
+    return gx * ux + gz * uz > 0 && gx * gx + gz * gz > WALK_GRADE * WALK_GRADE;
   }
-  /** Remember the place of a player out of reach; `vain`: the approach that has just failed there. */
-  private markStep(at: Readonly<Vec3>, vain: Approach | null): void {
-    const old = this.stepSpot && distXZ(this.stepSpot.at, at) <= LIEUTENANT.perch.stepKeep ? this.stepSpot.vain : [];
-    this.stepSpot = { at: { ...at }, vain: vain ? [...old.filter((v) => v.at !== vain.at), vain].slice(-8) : old };
-  }
-  /** The approach he is on now, since `t`. */
-  private trying: (Approach & { t: number }) | null = null;
   /** (from step height up: the slope before his feet, and a step, are no wall) */
   private fits(ctx: SimContext, x: number, y: number, z: number): boolean {
     const low = MOVE.stepHeight + 0.05;
@@ -234,29 +240,24 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const dy = t.at.y - this.pos.y;
     // A STEP UP, too high for his swing and not yet a perch: the same, once he has stood below him in vain for a moment (a block
     // of that height he jumps onto; a steep bank he does not)
-    if (this.grounded) {
-      // (behind his raised guard he does not try: no such time counts)
-      const below = !this.siege && dy > BANDIT_AI.swingDy && distXZ(this.pos, t.at) <= LIEUTENANT.perch.stepNear;
+    if (this.grounded && dy > BANDIT_AI.swingDy && distXZ(this.pos, t.at) <= LIEUTENANT.perch.stepNear) {
       // (one who gains height is on his way up: the wait starts over)
-      if (!below || this.belowT === 0 || this.pos.y - this.belowY > 0.3) {
-        this.belowT = 0;
+      if (!this.belowAt || distXZ(this.belowAt, t.at) > LIEUTENANT.perch.stepLose || this.pos.y - this.belowY > 0.3) {
+        this.belowAt = { ...t.at };
         this.belowY = this.pos.y;
+        this.belowT = 0;
       }
-      if (below) {
-        this.belowT += ctx.dt;
-        if (!this.trying || !this.sameApproach(this.trying, t.at)) this.trying = { at: { ...t.at }, yaw: yawToward(this.pos, t.at), t: ctx.time };
-      } else this.trying = null;
-      if (this.belowT >= LIEUTENANT.perch.stepWait) this.markStep(t.at, this.trying && ctx.time - this.trying.t >= LIEUTENANT.perch.stepWait - 0.05 ? this.trying : null);
+      this.belowT += ctx.dt;
+      if (this.belowT >= LIEUTENANT.perch.stepWait) this.stepSpot = { at: { ...t.at } };
     }
     // The remembered place, judged from where he stands NOW: the guard goes up at a player above his swing whom he does not get at
-    // by going on (an approach that was in vain he does not believe a second time; another one he does), and comes down only once he would have him
-    // well within it: two bars, or it would flicker with every small step. Fallen back onto higher ground he keeps it up, if going
-    // on leads him down to the foot of the bank again.
+    // by going on, and comes down only once he would have him well within it: two bars, or it would flicker with every small step.
+    // Fallen back onto higher ground he keeps it up, if going on leads him down to the foot of the bank again.
     const S = this.stepSpot;
     let stepUp = false;
     if (S && distXZ(S.at, t.at) <= (this.siege ? LIEUTENANT.perch.stepLose : LIEUTENANT.perch.stepKeep)) {
       const bar = this.siege ? LIEUTENANT.perch.stepDrop : BANDIT_AI.swingDy;
-      stepUp = (dy > bar && S.vain.some((v) => this.sameApproach(v, t.at))) || ((this.siege !== null || dy > bar) && !this.walksInto(ctx, t.at, bar));
+      stepUp = (this.siege !== null || dy > bar) && !this.walksInto(ctx, t.at, bar);
     }
     const up = dy > BANDIT_AI.overhead || stepUp;
     this.upT = up ? this.upT + ctx.dt : 0;
@@ -314,7 +315,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const his = !!p && hit.attackerId === p.id;
     // (he stands below a player his swing cannot reach, and is hit from up there: no more waiting whether he can climb it. Told by
     // the hit itself: a player who hops up, throws and drops is gone by the next step, and is met by the guard the next time)
-    if (his && this.grounded && p.view().grounded && p.pos.y - this.pos.y > BANDIT_AI.swingDy && distXZ(this.pos, p.pos) <= LIEUTENANT.perch.stepNear && !this.walksInto(ctx, p.pos, BANDIT_AI.swingDy)) this.markStep(p.pos, null);
+    if (his && this.grounded && p.view().grounded && p.pos.y - this.pos.y > BANDIT_AI.swingDy && distXZ(this.pos, p.pos) <= LIEUTENANT.perch.stepNear && !this.walksInto(ctx, p.pos, BANDIT_AI.swingDy)) this.stepSpot = { at: { ...p.pos } };
     if (his && this.guardLevel() === 'deflect' && this.inFront(p.pos) && hit.kind !== 'assassination' && (hit.kind !== 'fire' || breaksGuard(hit))) {
       if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
         this.squad?.wake();
@@ -366,8 +367,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.aware === 'unaware') {
       // (the fight is over, by the player's death too: nothing of it is remembered)
       this.stepSpot = null;
-      this.trying = null;
-      this.belowT = 0;
+      this.belowAt = null;
     }
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);
     if (this.action !== 'stagger') this.broken = false;

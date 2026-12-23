@@ -6,6 +6,7 @@ import { GameEye, senseFor } from '../combat/fighter';
 import { COMBAT } from '../shared/tuning';
 import { isBandit } from './bandit';
 import { breaksGuard, isLieutenant, LIEUTENANT, type LieutenantActor } from './lieutenant';
+import { terrainFromFn } from '../../core/terrain';
 import { at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
 
 type W = ReturnType<typeof setup>;
@@ -471,6 +472,58 @@ describe('a player on a perch out of their reach', () => {
     changes = 0;
     for (let i = 0; i < 6 * 60; i++) hold(x0 + (Math.floor(i / 30) % 2 === 1 ? 3.2 : 2.8));
     expect(changes, 'the guard went up or down').toBe(0);
+  });
+  // (0.25 m cells: a bank of 53 degrees is one here, on the 1 m cells of flatLevel its foot would be a ramp)
+  const fine = (h: (x: number, z: number) => number) => ({ ...flatLevel(), terrain: terrainFromFn(-30, -30, 0.25, 241, 241, h) });
+  it('what he believes he can walk up is what his legs do: banks of 30 to 70 degrees, straight on and slantwise', () => {
+    const wrong: string[] = [];
+    const said = { yes: 0, no: 0 };
+    for (let deg = 30; deg <= 70; deg += 5)
+      for (const top of [1.2, 1.5])
+        for (const [x, deep] of [[0, 1], [1.5, 1], [3, 1], [0, 0], [1.5, 0], [0, -0.6]]) { // (`deep`: the edge is at z = 1.4)
+          if (deg === 50) continue; // (the limit itself: either answer)
+          const grade = Math.tan((deg * Math.PI) / 180);
+          const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(x, top, deep), fine((_x, z) => Math.max(0, Math.min(top, top - grade * (z - 1.4)))), 0, { check: false, autoRespawn: false });
+          w.step();
+          const goal = { ...w.player.pos };
+          const says = (L(w) as unknown as { walksInto(c: unknown, a: Vec3, reach: number): boolean }).walksInto(w.ctx(), goal, 1);
+          const body = { pos: { ...L(w).pos }, vel: at(0, 0, 0), radius: 0.35, height: 1.9 };
+          let grounded = true;
+          for (let i = 0; i < 4 * 60 && distXZ(body.pos, goal) > 1.5; i++) {
+            const d = distXZ(body.pos, goal);
+            body.vel = { x: ((goal.x - body.pos.x) / d) * 4, y: grounded ? -1 : body.vel.y - 0.4, z: ((goal.z - body.pos.z) / d) * 4 };
+            grounded = w.sim.physics.moveAndCollide(body, 1 / 60, { wasGrounded: grounded, stepHeight: 0.35, snapDown: 0.3 }).grounded;
+          }
+          const does = distXZ(body.pos, goal) <= 1.55 && goal.y - body.pos.y <= 1;
+          said[says ? 'yes' : 'no']++;
+          // (within a hand of the height that decides, either answer)
+          if (says !== does && Math.abs(goal.y - body.pos.y - 1) > 0.1) wrong.push(`${deg} deg, ${top} m, from ${x} m aside, ${(1.4 - deep).toFixed(1)} m behind the edge: he believes ${says}, his legs ${does} (${distXZ(body.pos, goal).toFixed(2)} m off, ${(goal.y - body.pos.y).toFixed(2)} m below)`);
+        }
+    expect(wrong).toEqual([]);
+    expect(Math.min(said.yes, said.no), 'both answers occur').toBeGreaterThan(16);
+  });
+  it.each([1.2, 0.3])('a bank of 53 degrees, the player pacing %f m to and fro 1.2 m behind its edge: the guard is up within 2 s of his standing below, and stays up', (step) => {
+    const grade = Math.tan((53 * Math.PI) / 180);
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 1.3, 0.2), fine((_x, z) => Math.max(0, Math.min(1.3, 1.3 - grade * (z - 1.4)))), 0, { check: false, autoRespawn: false });
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let bare = 0;
+    let up = false;
+    let drops = 0;
+    for (let i = 0; i < 20 * 60; i++) {
+      // (1 m from the middle of his walk: across what used to be the edge of one approach)
+      Object.assign(w.player.pos, at((step < 1 ? 0.85 : 0) + (Math.floor(i / 30) % 2 ? step : 0), 1.3, 0.2));
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+      const guards = L(w).besieged() !== null && L(w).view().guard === 'deflect';
+      if (!up && !guards && distXZ(L(w).pos, w.player.pos) < 3.5) bare++;
+      if (up && !guards) drops++;
+      up ||= guards;
+    }
+    expect(up).toBe(true);
+    expect(bare / 60, 's below him without it').toBeLessThanOrEqual(2);
+    expect(drops, 'steps on which it was down again').toBe(0);
   });
   it('the remembered place is forgotten with the fight', () => {
     const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
