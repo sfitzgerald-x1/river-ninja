@@ -166,6 +166,8 @@ export class Encounters {
     let d = this.discs.find(q => q.remaining <= 0 && q.cool <= 0); if (!d) this.discs.push(d = Encounters.zone());
     d.id = tellId; d.owner = owner; d.pos.copy(pos); d.normal.copy(sample?.(pos.x, pos.z, pos.y)?.normal ?? y); d.radius = radius; d.catching = left; d.remaining = left + LOST; d.cool = 0; d.friendly = false; d.tint = tint; d.bare = !burns; d.bolt = true; d.places = places; d.struck = false; d.side = from && side > 0 ? side : 0; if (from) d.from.copy(from); this.lay(d, sample);
   }
+  /** Its thrower's rule has fewer places for it now (a gate has shut): the flames go from all the others at once. */
+  narrow(owner: number, tellId: number, places: readonly number[], sample?: GroundSampler) { for (const d of this.discs) if (d.remaining > 0 && d.owner === owner && d.id === tellId) { d.places = places; this.lay(d, sample); } }
   /** It has landed (its patch goes on from here), or it will not burn (`off`: its flames go out). */
   settle(owner: number, tellId: number, off = false) { for (const d of this.discs) if (d.remaining > 0 && d.owner === owner && d.id === tellId) { d.remaining = 0; if (off) d.cool = PUT_OUT; else if (d.bare) { d.struck = true; d.cool = FLARE; } } }
   private landings(dt: number) {

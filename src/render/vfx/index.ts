@@ -1340,6 +1340,7 @@ export class InkVfx implements VfxSystem {
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
+      bus.on('groundTellPlaces', e => this.encounters?.narrow(e.ownerId, e.tellId, e.places, this.sample)),
       bus.on('groundTellCancel', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         // Authoritative whenever it arrives (#409): never inferred from the tell's age.

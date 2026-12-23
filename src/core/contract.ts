@@ -2049,6 +2049,9 @@ export interface GameEvents {
    *  matching tell as a harmless warning with no further lit or flash rendering of it, even if a clock-driven renderer
    *  had already started lighting it. `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
+  /** The places of an announced 'fireDisc' (`groundTell.places`) have become fewer while it stands: a gate has shut. The whole list as it is now, never
+   *  with a place that was not in the first one; empty = none is left. The renderer's small flames go from every other place at once. */
+  groundTellPlaces: { ownerId: number; tellId: number; places: readonly number[] };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
