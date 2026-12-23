@@ -87,7 +87,7 @@ describe('the walled village', () => {
     expect(lateBlockProblems(b, mine)).toEqual([]);
     const [xa, xb] = [a.solids.filter((s) => pa.has(s.id)), b.solids.filter((s) => pb.has(s.id))];
     expect(xb.length, "the palace's own solids").toBe(xa.length);
-    for (const [k, s] of xb.entries()) expect(same({ ...s, id: 0 }, { ...xa[k], id: 0 }) && s.id === xa[k].id + mine.length, `the palace's solid ${xa[k].id}, moved on by our ${mine.length}`).toBe(true);
+    for (const [k, s] of xb.entries()) expect(same({ ...s, id: 0 }, { ...xa[k], id: 0 }) && s.id === xa[k].id + (xa[k].id < 0 ? 0 : mine.length), `the palace's solid ${xa[k].id}, moved on by our ${mine.length}`).toBe(true); // (below zero: a number of its own, the pond's bridge; it never moves)
     const was = new Map(sa.map((s) => [s.id, s]));
     for (const s of sb) if (was.has(s.id)) expect(same(s, was.get(s.id)), `solid ${s.id}`).toBe(true);
     const gone = sa.filter((s) => !sb.some((q) => q.id === s.id));
