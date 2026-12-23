@@ -306,12 +306,14 @@ describe("the hillside outside the palace's west walls", () => {
         for (let x = min.x; x <= Math.min(max.x, -38) + 1e-6; x += 0.5) for (let z = min.z; z <= max.z + 1e-6; z += 0.5) least = Math.min(least, hf.height(x, z) - min.y);
       }
       if (least < 0.2) note(`a wall's foundation shows: the ground ${least.toFixed(2)} m over it`);
-      // (4) THE REAL PLAYER
-      const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } });
+      // (4) THE REAL PLAYER, without the return zones: with them in the level each fall is given back in the air, and since #487 not one had come down (his feet's
+      // highest was -Infinity): this row, too, was green for nothing
+      const sim = new Sim({ ...withoutReturn(on), spawns: { ...on.spawns, enemies: [] } });
       const { p } = realPlayer(sim);
       let falls = 0;
       let moved = 0;
       let highest = -Infinity;
+      let landed = 0;
       for (let z = S.z0 - 4; z <= S.z1 + 6; z += seed === 1 ? 1 : 2)
         for (let x = -84; x <= -42.5; x += seed === 1 ? 1 : 2) {
           if (!outside(x, z)) continue;
@@ -325,9 +327,11 @@ describe("the hillside outside the palace's west walls", () => {
             continue;
           }
           falls++;
+          let down = false;
           for (let k = 0; k < 420; k++) {
             sim.step(emptyInput(), FIXED_DT);
             if (p.body.grounded && outside(p.pos.x, p.pos.z)) {
+              if (!down) (down = true), landed++;
               const L = slopeLimit(p.pos.x, p.pos.z);
               highest = Math.max(highest, p.pos.y);
               // (1 – 2 ticks on the way down the face are a touch; he may not be able to jump from there all the same)
@@ -339,7 +343,8 @@ describe("the hillside outside the palace's west walls", () => {
             }
           }
         }
-      console.log(`SLOPE seed ${seed}: ${cells} vertices, down by ${(-deepest).toFixed(1)} m at most; too high before ${before} (every 0.5 m), after ${after} (every 12 cm); floor back to x ${Math.min(...rec.floor.map((q) => q[1]))} … ${Math.max(...rec.floor.map((q) => q[1]))}; ${rec.seated} plants set down, ${rec.removed.decor} gone, rocks and trees gone ${rec.removed.solids.length}; walls ${least.toFixed(2)} m in the ground at least; ${falls} falls (${moved} moved by the game, not counted), highest on his feet ${highest.toFixed(1)}`);
+      console.log(`SLOPE seed ${seed}: ${cells} vertices, down by ${(-deepest).toFixed(1)} m at most; too high before ${before} (every 0.5 m), after ${after} (every 12 cm); floor back to x ${Math.min(...rec.floor.map((q) => q[1]))} … ${Math.max(...rec.floor.map((q) => q[1]))}; ${rec.seated} plants set down, ${rec.removed.decor} gone, rocks and trees gone ${rec.removed.solids.length}; walls ${least.toFixed(2)} m in the ground at least; ${falls} falls (${moved} moved by the game, not counted), ${landed} came down on the hillside, highest on his feet ${highest.toFixed(1)}`);
+      if (landed < falls / 2) note(`only ${landed} of ${falls} falls came down on the hillside: the row has tested nothing`);
       console.log(`SLOPE WALLS seed ${seed}: ${grown.join('; ') || 'none changed'}`);
       expect(bad).toEqual([]);
     }, 1_200_000);
