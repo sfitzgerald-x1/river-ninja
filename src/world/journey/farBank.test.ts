@@ -16,6 +16,7 @@ import { GATE_TOPS_ON } from './gateTops';
 import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
+import { WAYSTATION_VILLAGE_ON } from './waystationVillageOn';
 
 type XZ = readonly [number, number];
 const T = 1_800_000;
@@ -73,15 +74,16 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
 
 const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefined, 'far-bank');
 /** the journey without the far bank, and with it; both without the fork that is built on it (gatesFork.ts: it opens paths through this
- *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts) */
+ *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts),
+ *  and without the waystation village, which clears what the far bank planted on its ground (waystationVillage.test.ts) */
 function both(seed: number): [Level, Level] {
-  AUTUMN_PATH_MAPLES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
+  WAYSTATION_VILLAGE_ON.on = AUTUMN_PATH_MAPLES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
   try {
     const off = buildJourney(seed);
     FAR_BANK_ON.on = true;
     return [off, buildJourney(seed)];
   } finally {
-    AUTUMN_PATH_MAPLES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
+    WAYSTATION_VILLAGE_ON.on = AUTUMN_PATH_MAPLES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
   }
 }
 
@@ -220,10 +222,12 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const at = (b: Level['solids'][number]['box']) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
       const here = (b: Level['solids'][number]['box']) => at(b).x > 25 && at(b).x < 66 && at(b).z > 340 && at(b).z < 400;
       const houses = on.solids.filter((s) => /^(teahouse|storehouse|farm-thatch|farm-tile)$/.test(s.tag ?? '') && here(s.box));
-      expect(houses.length).toBe(4);
+      expect(houses.length).toBe(7);
       const bad: string[] = [];
       for (const h of houses) {
         const c = at(h.box);
+        // (but the village's west shed, at (28, 384.5): it stands in the growth behind the houses, whose boxes are as they were)
+        if (Math.hypot(c.x - 28, c.z - 384.5) < 0.1) continue;
         // (the door's side: the porch's, or the way the front marker of a house without one looks)
         const porch = on.solids.find((s) => s.tag === 'porch' && s.group === h.group);
         const front = on.decor.find((d) => d.tag === 'village-front' && Math.hypot(d.pos.x - c.x, d.pos.z - c.z) < 1);
