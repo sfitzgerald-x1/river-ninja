@@ -1,8 +1,9 @@
-// THE TEMPLE's COURT, second build: SOLIDS AND RETURN ZONES ONLY, behind `TEMPLE_COURT_ON` (off). Stretched coordinates, seed 1. It takes the garden
+// THE TEMPLE's COURT, third build: SOLIDS AND RETURN ZONES ONLY, behind `TEMPLE_COURT_ON` (off). Stretched coordinates, seed 1. It takes the garden
 // of still water out (its island, bridges and flights, the moat's steps, the slot gorge south of z 912) and puts a closed court in its place: from
-// gate 3 up a covered way to a platform (73), down the entrance stair into the court (68), out by the gatehouse and up the great stair to the
-// forecourt (78). The pagoda keeps its shape: its two lowest storeys become rooms with a stair, and its first roof, the ring, runs on level into an
-// open terrace in the east, where the fight is. THE GROUND IS WORLD TERRAIN's (`TEMPLE_COURT_GROUND_ON`, palaceGround.ts): both switches belong together.
+// gate 3 up a covered way to a platform (73) on the court's axis, down the entrance stair into the court (68), out by the gatehouse and up the great
+// stair to the forecourt (78). The pagoda is main's, closed and solid, moved whole to its own ground in the north-east, all its roofs shedding; the
+// archers' stand is a building of its own in the south-west. THE GROUND IS WORLD TERRAIN's (`TEMPLE_COURT_GROUND_ON`, palaceGround.ts): both switches
+// belong together.
 //
 // The last call of the palace's build, so no built id moves. The posts, the gate and the shrine at the end are lists only: nothing reads them yet.
 //
@@ -11,11 +12,13 @@
 //    85, from z 876 a wall of its own. The drawbridge's doorway in it (z 854 … 858) is walled up, or the court would have a hole;
 //  - the west wall ends at z 903, against the last stairwell's south wall: z 903.6 … 906 is that stairwell's inside;
 //  - the east wall begins at z 833, the south wall's face;
-//  - the ring's top is 72.765 (72.77 rounded): the terrace takes it from the ring itself, so that the two are level.
-import type { BarredGate, Level, Solid } from '../../../core/contract';
-import { box3, yawOf, type Box3 } from '../../../core/math';
+//  - World Terrain's ground takes out every drawn record on the cells it changes, the snow cherry (with its trunk) among them and perhaps the pagoda's
+//    and its lantern's: what is still there is moved, its id kept; what is gone is set up again as main has it (`MAINS`).
+import type { BarredGate, Decor, Level, Solid } from '../../../core/contract';
+import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { pagodaRoofs, SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { STRETCH_OF } from '../../stretch';
+import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../../trunks';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import type { GarrisonPost } from './garrison';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
@@ -45,11 +48,11 @@ export const COURT = {
   forecourt: { x0: -10, z0: 900, x1: 10, z1: 916 },
 
   // the way in
-  way: { x0: 16.5, z0: 836.5, x1: 36, z1: 841, wall: 0.25, stair: [20, 28] as Span, ceiling: 77, top: 77.3 },
-  platform: { x0: 7.5, z0: 833, x1: 16.5, z1: 841, top: 73, /** north of it it stands on the ground, south of it on the wall walk's deck */ deckTo: 836.5 },
-  entrance: { x0: 8, z0: 841, x1: 16, z1: 849 },
-  stepDown: { x0: 5, z0: 833, x1: 7.5, z1: 836.5, steps: 9 },
-  endWall: { x0: 16.5, z0: 833, x1: 17, z1: 836.5, top: 77.3 },
+  way: { x0: 4.5, z0: 836.5, x1: 36, z1: 841, wall: 0.25, stair: [20, 28] as Span, ceiling: 77, top: 77.3 },
+  platform: { x0: -4.5, z0: 833, x1: 4.5, z1: 841, top: 73, /** north of it it stands on the ground, south of it on the wall walk's deck */ deckTo: 836.5 },
+  entrance: { x0: -4, z0: 841, x1: 4, z1: 849 },
+  stepDown: { x0: -7, z0: 833, x1: -4.5, z1: 836.5, steps: 9 },
+  endWall: { x0: 4.5, z0: 833, x1: 5, z1: 836.5, top: 77.3 },
 
   // the way out
   gatehouse: { x0: -9, z0: 895, x1: 9, z1: 900, top: 79, open: [-5, 5] as Span, head: 76.5 },
@@ -64,26 +67,27 @@ export const COURT = {
   east: { x0: 42, z0: 833, x1: 43.5, z1: 873, top: 84 },
 
   // the closed blocks
-  barracks: { x0: 27, z0: 856, x1: 42, z1: 880, top: 73.5, door: { z0: 866, z1: 870, head: 71, deep: 0.3 } },
-  storehouse: { x0: 27, z0: 882, x1: 32, z1: 893, top: 73.5 },
-  /** `inset`: its body stands this far inside its eave, but for the east side, flush against the rock's foot (x 42) */
-  drum: { x0: 34, z0: 882, x1: 42, z1: 890, top: 76, inset: 1 },
-  stable: { x0: -27, z0: 868, x1: -22, z1: 892, top: 73.5 },
+  /** its door in the east face, toward the court; exactly 1 m clear of the west wall */
+  barracks: { x0: -27, z0: 862, x1: -19, z1: 886, top: 73.5, door: { z0: 872, z1: 876, head: 71, deep: 0.3 } },
+  storehouse: { x0: 37, z0: 856, x1: 42, z1: 868, top: 73.5 },
+  /** `inset`: its body stands this far inside its eave, but for the east side, flush against the east wall (x 42) */
+  drum: { x0: 34, z0: 845, x1: 42, z1: 853, top: 76, inset: 1 },
 
-  // the pagoda and its terrace (their heights and outlines are read from the pagoda)
-  pagoda: {
-    wall: 0.3,
-    /** the ground storey's walls are stone up to here */
-    stone: 68.9,
-    /** in the north wall */
-    door: { x0: -18, x1: -15.4, head: 71 },
-    stair: { x0: -19.4, z0: 844.6, x1: -13, z1: 847.1, steps: 17 },
-    opening: { x0: -19.4, z0: 844.6, x1: -13.4, z1: 847.1 },
-    /** in the second storey's east wall, onto the terrace */
-    upperDoor: { z0: 848.2, z1: 851, head: 75.8 },
-    rail: 1.1,
+  /** the pagoda's middle (its size and heights are main's own) */
+  pagoda: { x: 31.4, z: 885 },
+  /** the snow cherry's trunk */
+  cherry: { x: 32.5, z: 872.5 },
+
+  /** THE ARCHERS' STAND: a deck solid to the ground; `leap`: the opening in its south railing; `door`: the one in the east, at the stair's head */
+  stand: {
+    x0: -25.5, z0: 842, x1: -9, z1: 855, top: 72.8,
+    rail: 1.3,
+    leap: [-17, -15] as Span,
+    door: [846.4, 848.6] as Span,
+    /** outside, along the east side: up from z1 south to z0, then the landing before the door */
+    stair: { x0: -9, z0: 848.6, x1: -6.5, z1: 855, steps: 17 },
+    cover: { side: 1, high: 2.6, at: [[-21, 847], [-16.8, 850], [-14.4, 845.6]] as [number, number][] },
   },
-  terrace: { x0: -8.74, z0: 842, x1: 3.3, z1: 855, rail: 1.3, gap: [-4, -2] as Span },
   railThick: 0.2,
 
   /** closed ground that gives him back to the court. All end below every floor beside them (78), and half a metre or more, through the wall, from
@@ -95,8 +99,8 @@ export const COURT = {
     // east of it; and on north of that, the low ground between the forecourt's annex (x 30) and the rock, before the upper ward's edge
     box3(10, 55, 898, 44, 77, 906),
     box3(30, 55, 906, 44, 77, 916),
-    // the wall walk's shut stretch behind the covered way
-    box3(17.2, 69.9, 833, 28, 76, 836.2),
+    // the wall walk's shut stretch behind the covered way, from the end wall to gate 3's gatehouse
+    box3(5.2, 69.9, 833, 28, 76, 836.2),
   ],
 };
 
@@ -113,6 +117,14 @@ export interface TempleCourtBuilt {
   partOf: Map<number, string>;
 }
 export const TEMPLE_COURT_OF = new WeakMap<Level, TempleCourtBuilt>();
+
+/** THE DRAWN RECORDS THAT MOVE, as main has them (`LEG4.lake.sakura`, `LEG4.pagoda` and the garden's lanterns in leg4.ts, which cannot be imported here:
+ *  it imports the palace), where they stand on main. Of the garden's six lanterns this one is the pagoda's: 1.7 m off its eaves. */
+export const MAINS: Record<'cherry' | 'pagoda' | 'lantern', Omit<Decor, 'id' | 'leg'>> = {
+  cherry: { kind: 'blossom', pos: { x: -7, y: 69, z: 877.3 }, yaw: 0.6, scale: 1.35, seed: 11, tag: 'snow-sakura' },
+  pagoda: { kind: 'pagoda', pos: { x: -17, y: 68, z: 848.5 }, yaw: 0, scale: 1.6, seed: 55034, tag: 'landmark' },
+  lantern: { kind: 'stoneLantern', pos: { x: -7, y: 68, z: 850 }, yaw: 0, scale: 1, seed: 91317, tag: 'garden' },
+};
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const mid = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
@@ -143,6 +155,15 @@ function removeSolids(S: Site, pred: (s: Solid) => boolean): void {
   }
 }
 
+/** one of main's drawn records to its new place, its id kept; set up again where World Terrain's ground took it out */
+function moveDecor(S: Site, which: keyof typeof MAINS, to: Vec3): void {
+  const M = MAINS[which], d = S.level.decor.find((q) => q.kind === M.kind && q.tag === M.tag && Math.hypot(q.pos.x - M.pos.x, q.pos.z - M.pos.z) < 0.05);
+  if (!d) { S.b.addDecor({ ...M, leg: 4, pos: to }); return; }
+  d.pos = to;
+  const rec = STRETCH_OF.get(S.level);
+  if (rec) (rec.replaced ??= []).push({ kind: 'decor', id: d.id, by: PALACE_BY });
+}
+
 // ---------------------------------------------------------------------------------------------- the pieces
 /** a closing wall: its body plain (he runs along it, kicks off it), its last 0.3 m a slide-off coping (no hold, no footing) */
 function wall(S: Site, r: Rect, top: number, from?: number): void {
@@ -169,12 +190,12 @@ function strips(S: Site, r: Rect, y0: number, top: number, along: 'x' | 'z', mat
 }
 const roof = (S: Site, r: Rect & { top: number }, along: 'x' | 'z') => strips(S, r, r3(r.top - COURT.eave), r.top, along, 'roof', 'court-roof');
 
-/** a flight of exactly `n` even steps along x, one solid mass from `y0` (the kit's own chooses its number itself) */
-function flight(S: Site, r: Rect, rises: '+x' | '-x', n: number, foot: number, top: number, y0: number, material: Solid['material']): Solid[] {
-  const run = (r.x1 - r.x0) / n;
+/** a flight of exactly `n` even steps, one solid mass from `y0` (the kit's own chooses its number itself) */
+function flight(S: Site, r: Rect, rises: '+x' | '-z', n: number, foot: number, top: number, y0: number, material: Solid['material']): Solid[] {
+  const run = (rises === '+x' ? r.x1 - r.x0 : r.z1 - r.z0) / n;
   return Array.from({ length: n }, (_, k) => {
     const y = k === n - 1 ? top : r3(foot + ((top - foot) * (k + 1)) / n);
-    return S.b.solid(rises === '+x' ? box3(r3(r.x0 + run * k), y0, r.z0, r.x1, y, r.z1) : box3(r.x0, y0, r.z0, r3(r.x1 - run * k), y, r.z1), material, 'court-stair');
+    return S.b.solid(rises === '+x' ? box3(r3(r.x0 + run * k), y0, r.z0, r.x1, y, r.z1) : box3(r.x0, y0, r.z0, r.x1, y, r3(r.z1 - run * k)), material, 'court-stair');
   });
 }
 
@@ -187,14 +208,8 @@ const GORGE_TAGS = new Set(['temple-step', 'run-rock', GORGE_FILL.tag, 'bridge-s
 /** By tag and place, never by id. */
 function clearSite(S: Site): void {
   const { level, b } = S, C = COURT, G = C.gorge, F = C.forecourt;
-  // THE GARDEN: its bridges, flights and rocks, the snow cherry with its trunk. (The island is ground.)
-  const cherry = level.decor.find((d) => d.tag === 'snow-sakura');
-  removeSolids(S, (s) => {
-    if (!within(s.box, C.cleared)) return false;
-    if (s.tag === 'trunk') { const c = mid(s.box); return !!cherry && Math.hypot(c.x - cherry.pos.x, c.z - cherry.pos.z) < 0.05; }
-    return GARDEN_TAGS.has(s.tag ?? '') && !(s.tag === 'walk-stair' && within(s.box, C.keptFlight));
-  });
-  b.removeDecor((d) => d === cherry);
+  // THE GARDEN: its bridges, flights and rocks. (The island is ground; the snow cherry moves: `snowCherry`.)
+  removeSolids(S, (s) => within(s.box, C.cleared) && GARDEN_TAGS.has(s.tag ?? '') && !(s.tag === 'walk-stair' && within(s.box, C.keptFlight)));
   // THE WALL WALK's PARAPET: the merlons under the platform, the steps down from it and the end wall
   removeSolids(S, (s) => s.tag === 'merlon' && s.box.max.z > C.stepDown.z0 && s.box.min.z < C.stepDown.z1 && s.box.max.x > C.stepDown.x0 && s.box.min.x < C.endWall.x1);
   // THE SLOT GORGE south of z 912: its stair, its run-walls and their fill, the entry deck's planks; what runs on north of it is cut there
@@ -217,7 +232,7 @@ function clearSite(S: Site): void {
     if (s.tag === 'forecourt-screen' && s.box.min.x < F.x0 && s.box.max.x > F.x0 && s.box.max.z <= F.z1)
       reshape(S, s, box3(s.box.min.x, s.box.min.y, s.box.min.z, F.x0, s.box.max.y, s.box.max.z));
   // (nothing natural against the new buildings; the closing walls clear their own ground, as every palace wall does)
-  for (const r of [C.way, C.platform, C.entrance, C.terrace, C.gatehouse, C.barracks, C.drum, C.storehouse, C.stable]) b.clearAround(r.x0, r.z0, r.x1, r.z1, 1, 1.5);
+  for (const r of [C.way, C.platform, C.entrance, C.stand, C.stand.stair, C.gatehouse, C.barracks, C.drum, C.storehouse]) b.clearAround(r.x0, r.z0, r.x1, r.z1, 1, 1.5);
 }
 
 // ---------------------------------------------------------------------------------------------- the way in
@@ -304,14 +319,14 @@ function westWall(S: Site): void {
 
 // ---------------------------------------------------------------------------------------------- the closed blocks
 function barracks(S: Site): void {
-  const { b } = S, B = COURT.barracks, d = B.door, cut = r3(B.top - COURT.eave), x = B.x0 + d.deep, m = (d.z0 + d.z1) / 2, tag = 'court-barracks';
-  b.block(x, B.z0, B.x1, B.z1, cut, 'plaster', tag);
-  b.block(B.x0, B.z0, x, d.z0, cut, 'plaster', tag);
-  b.block(B.x0, d.z1, x, B.z1, cut, 'plaster', tag);
-  b.slab(B.x0, d.head, d.z0, x, cut, d.z1, 'plaster', tag);
+  const { b } = S, B = COURT.barracks, d = B.door, cut = r3(B.top - COURT.eave), x = r3(B.x1 - d.deep), m = (d.z0 + d.z1) / 2, tag = 'court-barracks';
+  b.block(B.x0, B.z0, x, B.z1, cut, 'plaster', tag);
+  b.block(x, B.z0, B.x1, d.z0, cut, 'plaster', tag);
+  b.block(x, d.z1, B.x1, B.z1, cut, 'plaster', tag);
+  b.slab(x, d.head, d.z0, B.x1, cut, d.z1, 'plaster', tag);
   // (the double door's two shut leaves, flush with the face: no ledge)
-  b.block(B.x0, d.z0, x, m, d.head, 'wood', 'court-door');
-  b.block(B.x0, m, x, d.z1, d.head, 'wood', 'court-door');
+  b.block(x, d.z0, B.x1, m, d.head, 'wood', 'court-door');
+  b.block(x, m, B.x1, d.z1, d.head, 'wood', 'court-door');
   roof(S, B, 'z');
 }
 function drumTower(S: Site): void {
@@ -319,78 +334,75 @@ function drumTower(S: Site): void {
   S.b.block(D.x0 + i, D.z0 + i, D.x1, D.z1 - i, r3(D.top - COURT.eave), 'wood', 'court-drum-tower');
   roof(S, D, 'x');
 }
-function closedBlock(S: Site, r: Rect & { top: number }, tag: string): void {
-  S.b.block(r.x0, r.z0, r.x1, r.z1, r3(r.top - COURT.eave), 'plaster', tag);
+function storehouse(S: Site): void {
+  const r = COURT.storehouse;
+  S.b.block(r.x0, r.z0, r.x1, r.z1, r3(r.top - COURT.eave), 'plaster', 'court-storehouse');
   roof(S, r, 'z');
 }
-const storehouse = (S: Site) => closedBlock(S, COURT.storehouse, 'court-storehouse');
-const stable = (S: Site) => closedBlock(S, COURT.stable, 'court-stable');
 
-// ---------------------------------------------------------------------------------------------- the pagoda and its terrace
-/** THE PAGODA: its two lowest storeys, solid blocks, become closed rooms in the same outline; its first roof, the ring, stays, open over the stair.
- *  Everything above is untouched. Tag `pagoda` stays with the five roofs, the finial and the untouched storeys (the renderer draws every such solid
- *  as a storey or a roof of its own size). `pagodaRoofs` must go on counting six: so of the ring's four pieces one, the largest, keeps id and tag. */
+// ---------------------------------------------------------------------------------------------- the pagoda, the cherry, the archers' stand
+/** THE PAGODA, main's, MOVED WHOLE: its five storeys, five roofs and the finial by one offset, reshaped in place (ids, tags and heights kept), and with
+ *  it its drawn record, its lantern and the archer who stands on its first roof. That roof sheds as the others do since `flagPagoda`. */
 function pagoda(S: Site): void {
-  const { level, b } = S, P = COURT.pagoda, t = P.wall, tag = 'court-room';
-  const roofs = pagodaRoofs(level), storeys = level.solids.filter((s) => s.tag === 'pagoda' && s.material === 'wood').sort((p, q) => p.box.min.y - q.box.min.y);
-  if (roofs.length !== 6 || storeys.length !== 5) throw new Error(`the temple's court: the pagoda has ${storeys.length} storeys and ${roofs.length} roofs, not 5 and 6`);
-  const ring = roofs[0], R = ring.box, top = R.max.y, under = R.min.y;
-  const [low, up] = [storeys[0].box, storeys[1].box];
-  removeSolids(S, (s) => s === storeys[0] || s === storeys[1]);
+  const { level, b } = S, pieces = level.solids.filter((s) => s.tag === 'pagoda'), roofs = pagodaRoofs(level);
+  if (roofs.length !== 6 || pieces.length !== 11) throw new Error(`the temple's court: the pagoda has ${pieces.length} pieces, ${roofs.length} of them roofs, not 11 and 6`);
+  const R = roofs[0].box, at = mid(R), dx = r3(COURT.pagoda.x - at.x), dz = r3(COURT.pagoda.z - at.z);
+  const to = (p: Vec3): Vec3 => ({ x: r3(p.x + dx), y: p.y, z: r3(p.z + dz) });
 
-  // THE GROUND STOREY: stone up to 68.9, wood above it in the same faces; the door in the north
-  {
-    const a = low.min, c = low.max, x0 = r3(a.x + t), x1 = r3(c.x - t), z0 = r3(a.z + t), z1 = r3(c.z - t), d = P.door;
-    const w = (wx0: number, wz0: number, wx1: number, wz1: number) => {
-      b.solid(box3(wx0, a.y, wz0, wx1, P.stone, wz1), 'stone', tag);
-      b.solid(box3(wx0, P.stone, wz0, wx1, c.y, wz1), 'wood', tag);
-    };
-    w(a.x, a.z, x0, c.z);
-    w(x1, a.z, c.x, c.z);
-    w(x0, a.z, x1, z0);
-    w(x0, z1, d.x0, c.z);
-    w(d.x1, z1, x1, c.z);
-    b.solid(box3(d.x0, d.head, z1, d.x1, c.y, c.z), 'wood', tag);
-    // the stair up into the second storey, and the solid strip between it and the south wall
-    const T = P.stair;
-    b.solid(box3(T.x0, a.y, z0, T.x1, under, T.z0), 'wood', tag);
-    S.stairs.push({ name: 'pagoda stair', foot: COURT.floor, top, steps: flight(S, T, '-x', T.steps, COURT.floor, top, a.y, 'wood') });
+  // (its archer: whoever is posted on the first roof, by place)
+  const rec = STRETCH_OF.get(level);
+  for (const e of level.spawns.enemies) {
+    if (e.pos.x < R.min.x || e.pos.x > R.max.x || e.pos.z < R.min.z || e.pos.z > R.max.z || Math.abs(e.pos.y - R.max.y) > 0.1) continue;
+    e.pos = to(e.pos);
+    if (e.patrol) e.patrol = e.patrol.map(to);
+    if (rec) (rec.replaced ??= []).push({ kind: 'enemy', id: e.id, by: PALACE_BY });
   }
-  // THE RING, open over the stair
-  {
-    const O = P.opening, r = { x0: R.min.x, z0: R.min.z, x1: R.max.x, z1: R.max.z };
-    const piece = (x0: number, z0: number, x1: number, z1: number) => b.solid(box3(x0, under, z0, x1, top, z1), 'roof', 'court-ring');
-    reshape(S, ring, box3(r.x0, under, O.z1, r.x1, top, r.z1));
-    piece(r.x0, r.z0, r.x1, O.z0);
-    piece(r.x0, O.z0, O.x0, O.z1);
-    piece(O.x1, O.z0, r.x1, O.z1);
-  }
-  // THE SECOND STOREY: a closed room, its door in the east onto the terrace; a railing round the stair's opening, open where he arrives (west)
-  {
-    const a = up.min, c = up.max, x0 = r3(a.x + t), x1 = r3(c.x - t), z0 = r3(a.z + t), z1 = r3(c.z - t), d = P.upperDoor, O = P.opening, q = COURT.railThick;
-    const w = (wx0: number, y0: number, wz0: number, wx1: number, wz1: number) => b.solid(box3(wx0, y0, wz0, wx1, c.y, wz1), 'wood', tag);
-    w(a.x, top, a.z, x0, c.z);
-    w(x0, top, a.z, x1, z0);
-    w(x0, top, z1, x1, c.z);
-    w(x1, top, a.z, c.x, d.z0);
-    w(x1, top, d.z1, c.x, c.z);
-    w(x1, d.head, d.z0, c.x, d.z1);
-    rail(S, O.x0, O.z1, O.x1, r3(O.z1 + q), top, P.rail);
-    rail(S, O.x1, z0, r3(O.x1 + q), r3(O.z1 + q), top, P.rail);
-  }
+
+  b.clearAround(r3(R.min.x + dx), r3(R.min.z + dz), r3(R.max.x + dx), r3(R.max.z + dz), 1.5, 1.5);
+  removeSolids(S, (s) => s.tag === 'pagoda-foot');
+  for (const s of pieces) reshape(S, s, { min: to(s.box.min), max: to(s.box.max) });
+  b.flag(roofs[0]);
+
+  // (its foot stands 0.6 m under the level court; were the ground lower anywhere, stone closes it, flush under the walls)
+  const F = pieces.reduce((p, q) => (q.box.min.y < p.box.min.y ? q : p)).box, low = b.low(F.min.x, F.min.z, F.max.x, F.max.z);
+  if (low < F.min.y) b.solid(box3(F.min.x, r3(low - 0.6), F.min.z, F.max.x, F.min.y, F.max.z), 'stone', 'pagoda-foot');
+
+  moveDecor(S, 'pagoda', to(MAINS.pagoda.pos));
+  const l = to(MAINS.lantern.pos);
+  moveDecor(S, 'lantern', { ...l, y: r3(b.ph.terrainHeight(l.x, l.z)) });
 }
 
-/** THE TERRACE, level with the ring and against it, solid to the ground; so is the hollow under the ring's east side. No railing toward the ring. */
-function terrace(S: Site): void {
-  const { level, b } = S, T = COURT.terrace, q = COURT.railThick, [g0, g1] = T.gap;
-  const R = pagodaRoofs(level)[0].box, top = R.max.y, x0 = R.max.x, wallX = level.solids.filter((s) => s.tag === 'court-room' && s.box.max.y <= R.min.y + 1e-6).reduce((m, s) => Math.max(m, s.box.max.x), -Infinity);
-  const foot = Math.min(COURT.foot, b.low(wallX, T.z0, T.x1, T.z1) - 0.6);
-  b.solid(box3(x0, foot, T.z0, T.x1, top, T.z1), 'wood', 'court-terrace');
-  b.solid(box3(wallX, foot, T.z0, x0, R.min.y, T.z1), 'wood', 'court-terrace');
-  rail(S, x0, r3(T.z1 - q), T.x1, T.z1, top, T.rail);
-  rail(S, r3(T.x1 - q), r3(T.z0 + q), T.x1, r3(T.z1 - q), top, T.rail);
-  rail(S, x0, T.z0, g0, r3(T.z0 + q), top, T.rail);
-  rail(S, g1, T.z0, T.x1, r3(T.z0 + q), top, T.rail);
+/** THE SNOW CHERRY: main's tree and its trunk column (leg4.ts), at a new place. */
+function snowCherry(S: Site): void {
+  const { level, b } = S, { x, z } = COURT.cherry, M = MAINS.cherry, r = trunkBaseRadius(M.kind, M.scale, M.seed)!, y = r3(b.ph.terrainHeight(x, z));
+  const old = level.solids.find((s) => s.tag === 'trunk' && Math.hypot(mid(s.box).x - M.pos.x, mid(s.box).z - M.pos.z) < 0.05);
+  const box = box3(r3(x - r), r3(y - 0.6), r3(z - r), r3(x + r), r3(y + TRUNK_COLUMN_HEIGHT), r3(z + r));
+  b.clearAround(box.min.x, box.min.z, box.max.x, box.max.z, 1.5, 1.5);
+  if (old) reshape(S, old, box);
+  else b.solid(box, 'wood', 'trunk', { shape: 'cylinder', leg: 4 });
+  moveDecor(S, 'cherry', { x, y, z });
+}
+
+/** THE ARCHERS' STAND: it touches nothing. Its railing stands inside its edges, on all four sides, open at the leap and at the stair's head. */
+function archersStand(S: Site): void {
+  const { b } = S, D = COURT.stand, T = D.stair, q = COURT.railThick, top = D.top, [l0, l1] = D.leap, [d0, d1] = D.door;
+  const foot = Math.min(COURT.foot, r3(b.low(D.x0, D.z0, T.x1, D.z1) - 0.6));
+  b.solid(box3(D.x0, foot, D.z0, D.x1, top, D.z1), 'wood', 'court-stand');
+  const r = (x0: number, z0: number, x1: number, z1: number) => rail(S, x0, z0, x1, z1, top, D.rail);
+  r(D.x0, D.z0, l0, r3(D.z0 + q)); // south, either side of the leap
+  r(l1, D.z0, D.x1, r3(D.z0 + q));
+  r(D.x0, r3(D.z1 - q), D.x1, D.z1); // north
+  r(D.x0, r3(D.z0 + q), r3(D.x0 + q), r3(D.z1 - q)); // west
+  r(r3(D.x1 - q), r3(D.z0 + q), D.x1, d0); // east, either side of the door
+  r(r3(D.x1 - q), d1, D.x1, r3(D.z1 - q));
+  // the stair, and the landing with its railing on the south and the east
+  S.stairs.push({ name: 'stand stair', foot: COURT.floor, top, steps: flight(S, T, '-z', T.steps, COURT.floor, top, foot, 'wood') });
+  b.solid(box3(T.x0, foot, d0, T.x1, top, T.z0), 'wood', 'court-stand');
+  r(T.x0, d0, T.x1, r3(d0 + q));
+  r(r3(T.x1 - q), r3(d0 + q), T.x1, T.z0);
+  // the three pieces of cover
+  const C = D.cover, h = C.side / 2;
+  for (const [x, z] of C.at) b.solid(box3(r3(x - h), top, r3(z - h), r3(x + h), r3(top + C.high), r3(z + h)), 'wood', 'court-cover', { slideTop: true });
 }
 
 // ---------------------------------------------------------------------------------------------- the build
@@ -422,9 +434,9 @@ const PARTS: [string, (S: Site) => void][] = [
   ['barracks', barracks],
   ['drum tower', drumTower],
   ['storehouse', storehouse],
-  ['stable', stable],
   ['pagoda', pagoda],
-  ['terrace', terrace],
+  ['snow cherry', snowCherry],
+  ["archers' stand", archersStand],
 ];
 
 export function buildTempleCourt(level: Level): TempleCourtBuilt {
@@ -440,8 +452,9 @@ export function buildTempleCourt(level: Level): TempleCourtBuilt {
   for (const f of S.stairs) for (const s of f.steps) partOf.set(s.id, f.name);
   for (const id of S.coped) if (!partOf.has(id)) partOf.set(id, 'west wall'); // (the hall's own pieces, raised)
 
-  // (what was drawn on the ground where a new piece stands now, two of the garden's lanterns among it; the pagoda is drawn from its own middle)
-  b.removeDecor((d) => d.kind !== 'pagoda' && b.added.some((s) => d.pos.x > s.box.min.x && d.pos.x < s.box.max.x && d.pos.z > s.box.min.z && d.pos.z < s.box.max.z && d.pos.y > s.box.min.y - 0.01 && d.pos.y < s.box.max.y - 0.05));
+  // (what was drawn on the ground where a new piece or the pagoda stands now; not the pagoda's own record, drawn from its middle, nor the cherry in its trunk)
+  const stands = [...b.added, ...S.changed.filter((s) => s.tag === 'pagoda')];
+  b.removeDecor((d) => d.kind !== 'pagoda' && d.tag !== MAINS.cherry.tag && stands.some((s) => d.pos.x > s.box.min.x && d.pos.x < s.box.max.x && d.pos.z > s.box.min.z && d.pos.z < s.box.max.z && d.pos.y > s.box.min.y - 0.01 && d.pos.y < s.box.max.y - 0.05));
 
   // THE COPINGS of the walls over 79.5, by the palace's own function: the last solids of all (it counts its ids by itself, so `b` adds nothing after it)
   const before = new Set(level.solids);
@@ -460,7 +473,7 @@ export function buildTempleCourt(level: Level): TempleCourtBuilt {
 /** Is the court built in this level? By the gatehouse's own tag. */
 export const courtStands = (level: Level): boolean => level.solids.some((s) => s.tag === 'temple-gatehouse');
 
-/** The court's space: up to 77.3, so that whoever stands on the terrace (72.77) is inside it. */
+/** The court's space: up to 77.3, so that whoever stands on the archers' stand (72.8) is inside it. */
 export const COURT_SPACE = { x0: -28, z0: 842, x1: 42, z1: 895, y0: 67.2, y1: 77.3 };
 
 /** THE COURT's GATE, for `placeGates` later. Number 4 is still the drawbridge's (`PALACE_GATES`, G5): that record goes when this one comes, or
@@ -481,18 +494,18 @@ const post = (id: number, group: number, cls: GarrisonPost['class'], x: number, 
 /** THE COURT's EIGHT (ids 3080 … 3087 and groups 530 … 532 are used nowhere else in `src`). */
 export const COURT_POSTS: readonly GarrisonPost[] = [
   // 530 — the ronin, on the pond
-  post(3080, 530, 'wanderer', -5.5, 67.7, 883),
+  post(3080, 530, 'wanderer', 12, 67.7, 867),
   // 531 — the berserker before the barracks' door, a red either side
-  post(3081, 531, 'berserker', 24.4, 68, 868),
-  post(3082, 531, 'blade', 22, 68, 862.6),
-  post(3083, 531, 'blade', 22, 68, 873.4),
-  // 532 — the terrace: the BLUE KNIGHT's STAND-IN (his class is not on main yet: a heavy holds his place) and three archers
-  post(3084, 532, 'heavy', 0, 72.77, 848.5, true),
-  post(3085, 532, 'archer', -6.4, 72.77, 853.3, true),
-  post(3086, 532, 'archer', -1, 72.77, 853.4, true),
-  post(3087, 532, 'archer', 2.2, 72.77, 852.5, true),
+  post(3081, 531, 'berserker', -13, 68, 872),
+  post(3082, 531, 'blade', -9, 68, 866),
+  post(3083, 531, 'blade', -10, 68, 878),
+  // 532 — the stand: the SORCERESS's STAND-IN (her class is not on main yet: an archer holds her place) and three archers
+  post(3084, 532, 'archer', -12.5, 72.8, 848.6, true),
+  post(3085, 532, 'archer', -10.8, 72.8, 852.7, true),
+  post(3086, 532, 'archer', -14.4, 72.8, 853.4, true),
+  post(3087, 532, 'archer', -19, 72.8, 853.4, true),
 ];
 
-/** The resume point at the head of the covered way's stair, facing the platform (west). Its number is the GARDEN GATE shrine's (`shrines.ts`): it takes
+/** The resume point in the covered way, past the head of its stair, facing west along it to the platform. Its number is the GARDEN GATE shrine's (`shrines.ts`): it takes
  *  that one's place. */
-export const ENTRANCE_SHRINE = { id: 23, x: 19, y: 73, z: 838.8, yaw: r3(yawOf({ x: -1, y: 0, z: 0 })) };
+export const ENTRANCE_SHRINE = { id: 23, x: 14, y: 73, z: 838.8, yaw: r3(yawOf({ x: -1, y: 0, z: 0 })) };
