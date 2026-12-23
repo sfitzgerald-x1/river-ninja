@@ -546,6 +546,96 @@ describe('on her platform', () => {
 });
 
 describe('her other rules', () => {
+  describe("the King's fort, whose archers keep the 30 m bow: no star from beyond it hurts them (the lead)", () => {
+    const L = buildJourney(1);
+    /** (the same level without the field: what the row is for) */
+    const LONG_BOWS: Level = { ...L, forts: L.forts.map((f) => ({ ...f, shortBows: undefined })) };
+    const shrine = L.checkpoints.find((c) => c.name === 'Fort shrine')!.pos;
+    const post = (level: Level, id: number) => {
+      const w = arena([structuredClone(L.spawns.enemies.find((e) => e.id === id)!)], { ...shrine }, { level, player: 'real' });
+      w.run(0.1);
+      return { w, a: w.archers[0] };
+    };
+    /** A place `d` m from her bow, on the bearing `yaw`, at the height of the fort's court. */
+    const from = (a: ArcherActor, d: number, yaw: number): Vec3 => {
+      const bow = { x: a.pos.x + Math.sin(yaw) * ARCHER_AI.bowForward, y: a.pos.y + ARCHER_AI.bowHeight, z: a.pos.z + Math.cos(yaw) * ARCHER_AI.bowForward };
+      const y = 7;
+      const flat = Math.sqrt(d * d - (bow.y - y) ** 2);
+      return { x: bow.x + Math.sin(yaw) * flat, y, z: bow.z + Math.cos(yaw) * flat };
+    };
+
+    const RING = (k: number) => 31 + (9 * k) / 19;
+    /** A minute of stars at her from `at(a)`: one every 3.2 s, or a hand of seven as fast as he throws and then as it fills. */
+    const minute = (level: Level, id: number, k: number, o: { seen: boolean; fast?: boolean; where: 'shrine' | 'ring'; every?: number }) => {
+      const { w, a } = post(level, id);
+      w.run(0.05 * k);
+      if (o.seen) a.notice(w.ctx(), { ...w.player.pos }, 'group');
+      const max = a.maxHp();
+      let stars = 0;
+      let landed = 0;
+      for (let s = 0; s < 3600 && a.alive(); s++) {
+        const due = o.fast ? (s < 7 * 18 ? s % 18 === 0 : s % 156 === 0) : s % Math.round((o.every ?? 3.2) * 60) === 0;
+        if (due) {
+          stars++;
+          // (he keeps his distance: she steps about on her post, and from within 30 m a star lands as at any other archer)
+          const place = o.where === 'shrine' ? w.player.motor.center() : from(a, RING(k), k * 0.7);
+          // (from hiding the shuriken itself doubles: shuriken.ts, shurikenSneakMul)
+          const mul = a.awareness() === 'unaware' ? COMBAT.shurikenSneakMul : 1;
+          const r = deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'shuriken', damage: ONE * mul, knockback: 2.5, lift: 0.2, poiseDamage: COMBAT.shurikenPoise, from: place }), thrownFrom: { ...place } });
+          if (r.applied) landed++;
+        }
+        step(w);
+      }
+      return { lives: a.alive(), lost: max - Math.max(0, a.hp()), stars, landed };
+    };
+
+    it('seen, from the Fort shrine and from 31 to 40 m round each of the three: a star every 3.2 s for a minute, and a hand of seven thrown fast: no health lost', T, () => {
+      for (const id of [113, 114, 115])
+        for (const where of ['ring', 'shrine'] as const) {
+          if (where === 'shrine' && id === 115) continue; // (20 m from the shrine: within her bow, she answers)
+          for (const fast of [false, true]) {
+            const r = Array.from({ length: 20 }, (_, k) => minute(L, id, k, { seen: true, fast, where }));
+            say(`short bows, ${id}, seen, from ${where === 'ring' ? '31 to 40 m' : 'the Fort shrine'}, ${fast ? 'seven fast and on as they fill' : 'one every 3.2 s'}: lives ${r.filter((q) => q.lives).length} of 20, health lost at most ${Math.max(...r.map((q) => q.lost))}, stars ${r[0].stars} a run`);
+            for (const q of r) expect(q).toMatchObject({ lives: true, lost: 0 });
+          }
+        }
+    });
+
+    it('from hiding the first star still lands with its double, 16, and she lives through the rest of the minute, 20 of 20; without the field she dies (the control)', T, () => {
+      for (const id of [113, 114, 115]) {
+        const r = Array.from({ length: 20 }, (_, k) => minute(L, id, k, { seen: false, where: 'ring' }));
+        const c = Array.from({ length: 5 }, (_, k) => minute(LONG_BOWS, id, k, { seen: false, where: 'ring' }));
+        // (how long until she no longer knows of him, if he throws once and is gone: the price of a second opening)
+        const loses = Array.from({ length: 5 }, (_, k) => {
+          const { w, a } = post(L, id);
+          star(w, a, from(a, RING(4 * k), k * 1.3));
+          let s = 0;
+          for (; s < 60 * 180 && a.awareness() !== 'unaware'; s++) step(w);
+          return a.awareness() === 'unaware' ? s / 60 : Infinity;
+        });
+        say(`short bows, ${id}, from hiding, 31 to 40 m, one every 3.2 s: lives ${r.filter((q) => q.lives).length} of 20, lost ${[...new Set(r.map((q) => q.lost))].join(' / ')}; without the field dies in ${c.filter((q) => !q.lives).length} of 5, by star ${c.map((q) => q.stars).join(' ')}; struck once and he gone, she is unaware again after ${loses.map((t) => t.toFixed(1)).join(' ')} s`);
+        // (printed, for the lead: he waits until she has forgotten him, and opens again)
+        const patient = Array.from({ length: 20 }, (_, k) => minute(L, id, k, { seen: false, where: id === 115 ? 'ring' : 'shrine', every: 9 }));
+        say(`short bows, ${id}, a star every 9 s from hiding, from ${id === 115 ? '31 to 40 m' : 'the Fort shrine'}: she dies in ${patient.filter((q) => !q.lives).length} of 20, by star ${[...new Set(patient.filter((q) => !q.lives).map((q) => q.stars))].join(' / ') || '-'}`);
+        for (const q of r) expect(q).toMatchObject({ lives: true, lost: 2 * ONE, landed: 1 });
+        expect(c.every((q) => !q.lives)).toBe(true);
+      }
+    });
+
+    it('from 29 m all is as at any other archer: seen, the first lands and the next is evaded', T, () => {
+      for (const id of [113, 114, 115])
+        for (let k = 0; k < 20; k++) {
+          const { w, a } = post(L, id);
+          a.notice(w.ctx(), { ...w.player.pos }, 'group');
+          inner(a).cooldown = 9;
+          expect(star(w, a, from(a, 29, k * 0.7)).applied, `${id}, first`).toBe(true);
+          pass(w, 0.7);
+          const next = star(w, a, from(a, 29, k * 0.7));
+          expect({ applied: next.applied, deflected: next.deflected }, `${id}, next`).toEqual({ applied: false, deflected: true });
+        }
+    });
+  });
+
   it('two quick stars from inside a shrine: the first lands, the second is evaded, exactly one draw answers', () => {
     const L: Level = flatLevel();
     L.checkpoints = [{ id: 1, pos: at(0, 0, 40), shrine: true, name: 'test shrine' }];

@@ -1311,6 +1311,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (this.shot !== 'none' || (this.react !== 'none' && this.react !== 'hurt')) return true;
     return !this.grounded && Math.abs(this.pos.y - this.supportY) > MOVE.stepHeight; // (nor the few steps off the ground as she steps down on uneven ground)
   }
+  /** AT A FORT WITH `shortBows` a star thrown from beyond her bow only sparks on her (the lead): his flies 40 m, hers 30, and what she cannot answer he
+   *  may not kill her with, one patient star after another, from a shrine too. The opening from hiding still lands, with its double. It goes when the
+   *  fort gets its long bows. */
+  turnsStar(ctx: SimContext, star: StarThrow): boolean {
+    if (this.aware === 'unaware' || !this.shortBow(ctx) || dist3(this.bowAt(this.pos, yawToward(this.pos, star.from)), star.from) <= ARCHER_AI.fortFight.maxRange) return false;
+    this.learnFromHit(ctx, star.hit);
+    return true;
+  }
   evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
     if (star.landed) {
       this.starMove = { from: star.from, fromYaw: star.fromYaw, near: star.near, by: ctx.time + STAR.react };

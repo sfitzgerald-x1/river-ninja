@@ -31,6 +31,9 @@ export interface EnemyActor extends Actor {
   starBusy?(ctx: SimContext): boolean | 'star' | 'rise';
   /** …and a star has struck him (`star.landed`: he moves within STAR.react s, the answer is null) or is evaded now (his way of it, begun). */
   evadeStar?(ctx: SimContext, star: StarThrow): StarEvasion | null;
+  /** …and, for a class that needs it: does he turn this star, whatever he is doing, because it comes from where he has no answer to it? It only
+   *  sparks ('guard'); he has noticed the thrower as by a hit. (The archers of a fort with `shortBows`, from beyond their bow. Absent: never.) */
+  turnsStar?(ctx: SimContext, star: StarThrow): boolean;
 }
 
 export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';
