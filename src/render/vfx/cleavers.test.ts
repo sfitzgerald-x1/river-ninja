@@ -19,7 +19,7 @@ function rig(king = false) {
   const frame = (o: Partial<CharacterView>, dt = 1 / 60) => { t += dt; vfx.update(dt, [{ ...him, ...o } as CharacterView], t); };
   const wind = (p: number, dt?: number) => frame({ anim: 'windup', animProgress: p, telegraph: 'rush' } as Partial<CharacterView>, dt), run = () => frame({ anim: 'rush', animProgress: 0 } as Partial<CharacterView>);
   const dirt = () => (vfx as unknown as { flecks: Fleck[] }).flecks.filter(f => !f.glow && f.life > f.age), snow = () => { (vfx as unknown as { level: unknown }).level = { backdrop: { snow: { line: -10, full: -5 } } }; };
-  return { dirt, snow, scene, left, right, tips, sparks, flash, frame, wind, run };
+  return { vfx, dirt, snow, scene, left, right, tips, sparks, flash, frame, wind, run };
 }
 /** One wind-up of 0.65 s at `fps`; how many sparks it threw in all, by the largest slot count seen per frame. */
 const thrown = (r: ReturnType<typeof rig>, fps: number, from = 0, to = 1) => { let n = 0; const seen = new Set<Fleck>(), n0 = Math.round(0.65 * fps); for (let i = 0; i <= n0; i++) { const p = i / n0; if (p < from || p > to) continue; r.wind(p, 1 / fps); for (const f of r.sparks()) if (f.age <= 1 / fps + 1e-6 && !seen.has(f)) n++; } return n; };
@@ -28,6 +28,18 @@ describe('a charger’s steel says that he comes, nothing on the ground does', (
   it('the berserker’s tips spark from the moment they touch the ground, however early in his wind-up, and not before', () => {
     const r = rig(); r.left.y = r.right.y = 0.6; for (let i = 0; i < 4; i++) r.wind(i * 0.025); expect(r.sparks()).toHaveLength(0); expect(r.dirt()).toHaveLength(0);
     r.left.y = r.right.y = 0.03; for (let i = 0; i < 3; i++) r.wind(0.1 + i * 0.025); expect(r.sparks().length).toBeGreaterThan(0); // (0.1 s in, within three frames)
+  });
+  it('uses the surface under each blade across a bare threshold above the snow line', () => {
+    const r = rig(); r.snow();
+    const snowy = vi.fn((x: number, _y: number, _z: number) => x > 2);
+    r.vfx.setWeatherCover([], snowy);
+    r.wind(0.5, 0.05);
+    expect(snowy).toHaveBeenCalledWith(r.left.x, 0, r.left.z);
+    expect(snowy).toHaveBeenCalledWith(r.right.x, 0, r.right.z);
+    const dirt = r.dirt();
+    expect(dirt.some(f => f.pos.x < 2)).toBe(true);
+    expect(dirt.some(f => f.pos.x > 2)).toBe(true);
+    for (const f of dirt) expect(f.color.getHexString() === '6d5133').toBe(f.pos.x < 2);
   });
   it('they spark until three quarters of it, thrown behind him', () => {
     const r = rig(); for (let i = 0; i < 12; i++) r.wind(0.3 + i * 0.03);

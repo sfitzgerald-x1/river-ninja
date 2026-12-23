@@ -526,10 +526,6 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stables);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
     }
-    if (b.snow) {
-      this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined);
-      this.root.add(this.tracks.mesh);
-    }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     if (gates.village) {
@@ -633,6 +629,12 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
+    // Forms, including the last instanced roofs, have now recorded their eaves.
+    if (b.snow) {
+      this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined,
+        this.cover, audience?.bare);
+      this.root.add(this.tracks.mesh);
+    }
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
       s===gorge?.west || s===gorge?.east);
@@ -683,6 +685,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   weatherCover(): readonly Box3[] { return this.cover; }
+  snowOnSurface(x:number,y:number,z:number) { return this.tracks?.snowOnSurface(x,y,z) ?? false; }
 
   /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
