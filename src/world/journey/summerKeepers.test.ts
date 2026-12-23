@@ -273,7 +273,8 @@ for (const seed of SEEDS)
         return Math.hypot(q.x - ax - (bx - ax) * u, q.z - az - (bz - az) * u);
       }));
       const find = xz(K.find[K.find.length - 1]);
-      expect(trunks.filter((t) => off(t) < 1.5 + t.r).map(say), 'trunks on the trail').toEqual([]);
+      // (the wood's own rule for every tree, 1.8 m from the trail's middle to a trunk's; a rounded box may shift that by a hair)
+      expect(trunks.filter((t) => off(t) < 1.75).map(say), 'trunks on the trail').toEqual([]);
       expect(trunks.filter((t) => far(t, find) < 3 + t.r).map(say), 'trunks at the find').toEqual([]);
       // the horseshoe: seen from the find, the trail is the only opening
       const [px, pz] = K.find[K.find.length - 2];
@@ -286,10 +287,12 @@ for (const seed of SEEDS)
       expect(wide, 'a second opening').toBeLessThanOrEqual(45);
       // none helps him up: away from the village's wall, and all of them shed him
       const [bx0, bz0, bx1, bz1] = K.deadEnd.box;
-      const mine = l.solids.filter((s) => s.tag === 'trunk' && inOval(middle(s).x, middle(s).z, -1) && middle(s).x > bx0 && middle(s).x < bx1 && middle(s).z > bz0 && middle(s).z < bz1);
+      // (the old clearing kept every trunk's middle 0.5 m outside its rings, so whatever stands within that is one of these)
+      const mine = l.solids.filter((s) => s.tag === 'trunk' && inOval(middle(s).x, middle(s).z, -0.45) && middle(s).x > bx0 && middle(s).x < bx1 && middle(s).z > bz0 && middle(s).z < bz1);
       const walls = l.solids.filter((s) => s.tag === 'town-wall');
       const gap = (a: Solid, b: Solid) => Math.hypot(Math.max(b.box.min.x - a.box.max.x, a.box.min.x - b.box.max.x, 0), Math.max(b.box.min.z - a.box.max.z, a.box.min.z - b.box.max.z, 0));
       expect(walls.length).toBeGreaterThan(0);
+      expect(mine.length).toBeGreaterThanOrEqual(8);
       expect(mine.filter((s) => walls.some((w) => gap(s, w) < 5)).map((s) => say(middle(s))), 'trunks at the wall').toEqual([]);
       expect(mine.filter((s) => s.climbable !== false || !s.slideTop).map((s) => say(middle(s))), 'trunks that hold him').toEqual([]);
       expect(trunks.filter((t) => far(t, xz(K.knight.at)) < K.knight.clear + t.r).map(say), 'trunks round the knight').toEqual([]);
