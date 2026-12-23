@@ -269,6 +269,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
     const paved=(p:Vec3)=>court && p.x>court.min.x && p.x<court.max.x && p.z>court.min.z && p.z<court.min.z+30;
     for (const d of level.decor) {
+      if(d.kind==='pagoda' && d.tag==='garden-pagoda') continue; // carved in FindStones
       if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
       if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {

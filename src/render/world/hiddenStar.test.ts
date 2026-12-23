@@ -66,6 +66,32 @@ describe('hidden blades',()=>{
     expect(p.array.every(Number.isFinite)).toBe(true);
   });
 
+  it('keeps the winter knot on a grey shelf that widens into the cliff at the foot',()=>{
+    const shelf=solids[2], {g}=build([],[shelf],[]), {position:p}=g.attributes;
+    const {x,y,z}=finds[3].pos;
+    const top=new T.Box3(), foot=new T.Box3();
+    for(let i=24;i<p.count;i++) {
+      const v=new T.Vector3().fromBufferAttribute(p,i);
+      if(v.y===y) top.expandByPoint(v);
+      if(v.y<y-.4) foot.expandByPoint(v);
+    }
+    expect(top.containsPoint(new T.Vector3(x,y,z))).toBe(true);
+    expect(foot.min.x).toBeLessThan(x-.6);
+    expect(foot.max.x).toBeGreaterThan(top.max.x+.08);
+    expect(foot.max.x).toBeLessThan(shelf.box.max.x+.1);
+    expect(foot.max.z-foot.min.z).toBeGreaterThan(.6);
+  });
+
+  it('draws only tagged garden pagodas as unlit stone even with no finds left',()=>{
+    const marker:Decor={...beam,kind:'pagoda',tag:'garden-pagoda',scale:.085,pos:v3(39.8,23,70.5)};
+    const {g,root}=build([],[],[marker]);
+    g.computeBoundingBox();
+    expect(g.boundingBox!.max.y-marker.pos.y).toBeCloseTo(1.67,2);
+    expect(root.children).toHaveLength(0);
+    expect(g.attributes.color.array.every((c,i)=>i%4!==3||c===0)).toBe(true);
+    expect(build([],[],[{...marker,tag:'landmark'}]).index.length).toBe(36);
+  });
+
   it('uses only the permanent beam marker, never a torii group, and does not grow a stone there',()=>{
     const torii:Solid={...solids[0],tag:'torii-top',group:4};
     expect(build([],[torii],[]).index.length).toBe(36);

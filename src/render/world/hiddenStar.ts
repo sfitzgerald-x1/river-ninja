@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Find, GameEvents, Level, Solid } from '../../core/contract';
+import type { Decor, Find, GameEvents, Level, Solid } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import { Forms } from './forms';
@@ -54,6 +54,57 @@ function support(s:Solid) {
   return {pos,yaw};
 }
 
+// Five flaking beds, tapering back into the hillside. Only the small patch
+// beneath the knot stays flat; the east face splays out near the snow.
+function winterShelf(s:Solid) {
+  const {min:a,max:b}=s.box, {pos}=support(s);
+  const g=new T.CylinderGeometry(1,1,1,13,5), p=g.attributes.position;
+  const c=new T.Color(), colors=new T.BufferAttribute(new Float32Array(p.count*3),3);
+  const stone=['#a4a39f','#797b80','#636772','#484c55','#767981','#54555e'];
+  for(let i=0;i<p.count;i++) {
+    const j=Math.round((.5-p.getY(i))*5), u=p.getX(i), v=p.getZ(i);
+    const chip=Math.sin(7*u+4*v+j)*Math.cos(3*v-2*j);
+    const r=[.188,.246,.268,.248,.332,.347][j]+.022*chip;
+    const x=pos.x+u*(u<0?pos.x-a.x:r)+.017*v;
+    const z=pos.z+v*(r-.026*u)+.018*u*Math.sin(j*3);
+    const drop=[0,.056,.155,.264,.425,b.y-a.y][j];
+    const y=b.y-drop+(j===0||j===5?0:.031*chip+.021*v);
+    p.setXYZ(i,x,y,z);
+    c.set(stone[j]).multiplyScalar(.94+.23*chip);
+    colors.setXYZ(i,c.r,c.g,c.b);
+  }
+  g.setAttribute('patina',colors);
+  return g;
+}
+
+// One uninterrupted profile: a lotus finial, five weathered eaves with
+// chipped mossy lips and deep undercuts, then a plinth sunk into the path.
+function gardenPagoda(d:Decor) {
+  const profile:[height:number,radius:number,colour:string][]=[
+    [1.67,.012,'#9e9b86'],[1.57,.058,'#706d60'],[1.54,.035,'#504f4c'],
+    [1.49,.095,'#98937f'],[1.44,.055,'#686654'],
+  ];
+  for(let i=0;i<5;i++) {
+    const y=1.425-.233*i, r=.22+.041*i;
+    profile.push([y,r*.41,'#777565'],[y-.08,r*.8,'#818069'],[y-.089,r,'#727545'],
+      [y-.129,r*.97,'#616254'],[y-.145,r*.45,'#343738'],[y-.23,r*.48,'#77766d']);
+  }
+  profile.push([.245,.265,'#999585'],[.19,.281,'#696957'],[.15,.229,'#474a43'],[.09,.306,'#7f805c'],[-.08,.334,'#585951']);
+  const last=profile.length-1, g=new T.CylinderGeometry(1,1,1,8,last,false,Math.PI/8);
+  const p=g.attributes.position,c=new T.Color(),colors=new T.BufferAttribute(new Float32Array(p.count*3),3);
+  for(let i=0;i<p.count;i++) {
+    const j=Math.round((.5-p.getY(i))*last), [y,r,colour]=profile[j];
+    const x=p.getX(i),z=p.getZ(i), wear=Math.sin(4*x-2*z+j*1.4);
+    const scale=r*(1+.027*wear);
+    p.setXYZ(i,x*scale,y+.017*wear*r,z*scale);
+    c.set(colour).multiplyScalar(1+.2*wear);
+    colors.setXYZ(i,c.r,c.g,c.b);
+  }
+  g.setAttribute('patina',colors);
+  const k=d.scale/.085;
+  return g.scale(k,k,k).rotateY(d.yaw).translate(d.pos.x,d.pos.y,d.pos.z);
+}
+
 function stone({box:{min:a,max:b}}:Solid) {
   const g=new T.CylinderGeometry(1,1,1,8,3), p=g.attributes.position;
   const c=new T.Color(), colors=new T.BufferAttribute(new Float32Array(p.count*3),3);
@@ -90,6 +141,7 @@ type Batch=(p:Vec3, draw:(f:Forms)=>void)=>void;
 export class FindStones {
   private readonly rests:Placement[]=[];
   private readonly stones:Solid[]=[];
+  private readonly pagodas:Decor[]=[];
   private readonly live=new Map<number,Blade>();
   private readonly pending:Blade[]=[];
   private readonly off?:()=>void;
@@ -99,7 +151,10 @@ export class FindStones {
       if(s.tag==='find-stone') this.stones.push(s);
       if(s.tag==='find-stone'||s.tag==='cave-stone') this.rests.push(support(s));
     }
-    for(const d of level.decor) if(d.kind==='routeMarker'&&d.tag==='find-beam') this.rests.push(d);
+    for(const d of level.decor) {
+      if(d.kind==='routeMarker'&&d.tag==='find-beam') this.rests.push(d);
+      if(d.kind==='pagoda'&&d.tag==='garden-pagoda') this.pagodas.push(d);
+    }
     if(!level.finds?.length) return;
     const flash=flashShape(), white=new T.MeshBasicMaterial({color:0xe5f7ff,depthWrite:false});
     for(const find of level.finds) {
@@ -123,7 +178,8 @@ export class FindStones {
 
   /** Queue last, so only the metal occupies the tail of each wall cell. */
   queue(batch:Batch,root:T.Group) {
-    for(const s of this.stones) batch(s.box.min,f=>f.litter(stone(s)));
+    for(const s of this.stones) batch(s.box.min,f=>f.litter(s.leg===4?winterShelf(s):stone(s)));
+    for(const d of this.pagodas) batch(d.pos,f=>f.litter(gardenPagoda(d)));
     for(const {pos,yaw} of this.rests) batch(pos,f=>{
       f.litter(new FindForms().cloth().rotateY(yaw).translate(pos.x,pos.y,pos.z),true);
     });
