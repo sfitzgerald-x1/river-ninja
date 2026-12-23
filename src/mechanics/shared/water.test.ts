@@ -103,9 +103,14 @@ describe('what the search may not do', () => {
     expect(nearestDry(river((_x, z) => Math.max(-1.2, shelf(z))), at(0, -1.2, 0), BODY)).not.toBeNull();
   });
   it('never over an edge he may not cross, not even to a place beyond that he may', () => {
-    const ring = (_x: number, z: number) => Math.abs(z) < 5 || z < -8;
+    // (he may be up to 4 m from the middle, where it is 1.02 m deep, and again beyond the bank, 8 m from it: the dry ground between is barred)
+    const ring = (_x: number, z: number) => Math.abs(z) < 4 || Math.abs(z) > 8;
+    expect(tooDeep(plain, 0, 0, 3.9)).toBe(true);
+    expect(tooDeep(plain, 0, 0.05, 8.5)).toBe(false);
     expect(nearestDry(plain, FROM, BODY, WADES, ring)).toBeNull();
     expect(nearestDry(plain, FROM, BODY, WADES, () => true)).not.toBeNull();
+    // (a ring that takes in the shallows: there he stops, inside it)
+    expect(Math.abs(nearestDry(plain, FROM, BODY, WADES, (_x, z) => Math.abs(z) < 5)!.z)).toBeLessThan(5);
   });
   it('no more work than it says, also when there is none', () => {
     const phys = river(() => -1.8);

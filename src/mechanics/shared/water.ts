@@ -85,8 +85,9 @@ export function tooDeep(phys: PhysicsWorld, x: number, y: number, z: number, wad
 /** nearestDry: how far it looks (m), in how many directions, the stride it walks each of them in, how far on it must still be dry, and how much deeper
  *  than where he stands the water may get on the way (an uneven bed is no deeper water). */
 const LOOK = { reach: 40, rays: 16, stride: 0.25, beyond: 1.5, uneven: 0.1 } as const;
-/** THE MOST ONE CALL DOES: this many strides (16 x 160), each with one look at the floor and one for room, and up to three at the water. It ends at the first
- *  dry place, so a bank 5 m off costs an eighth of it; only a `null` costs it all. */
+/** THE MOST ONE CALL DOES: this many strides (16 x 160). Each looks once at the floor and once for room; every second one also asks the depth there and
+ *  LOOK.beyond farther on, up to four more looks at the floor: three a stride at most, taken together. A bed deep all round, with no way out: 3225
+ *  looks (water.test.ts). It ends at the first dry place, so a bank 5 m off costs about an eighth. */
 export const NEAREST_DRY_MOST = LOOK.rays * Math.round(LOOK.reach / LOOK.stride);
 const STRIDE_RISE = LOOK.stride * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
