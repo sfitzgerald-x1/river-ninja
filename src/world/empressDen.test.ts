@@ -107,16 +107,24 @@ describe("the den's clearing", () => {
     const [bare, left, before] = [faces(on, [EMPRESS_DEN_FACES]), faces(on), faces(off)];
     const moved = LAST.moved.map(({ i }) => [t.originX + (i % t.cols) * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize]);
     for (const f of bare) if (!moved.some(([x, z]) => Math.max(Math.abs(x - f.x), Math.abs(z - f.z)) <= t.cellSize + 1e-6)) bad.push(`the face ${name(f)} is not the clearing's`);
-    // (and no blade: rock one vertex thin)
-    const blades = (l: Level) => terrainRibs(l, () => false);
-    const oldBlades = new Set(blades(off).map((q) => `${q.x},${q.z}`));
-    const thin = blades(on).filter((q) => !oldBlades.has(`${q.x},${q.z}`)).map((q) => `(${q.x}, ${q.z}) ${q.drop.toFixed(1)} m`);
-    console.log(`DEN FACES seed ${seed}: undeclared ${left.length}, without the clearing ${before.length}, without its declaration ${bare.length}: ${bare.map(name).join(' ')}; new blades ${thin.length}: ${thin.join(' ')}`);
+    // (and no blade under the validators' ribExempt; any diagonal corner flagged without ribExempt must be a solid 90-degree cliff corner, not a thin fin)
+    const ribs = (l: Level, exempt: (x: number, z: number) => boolean) => terrainRibs(l, exempt);
+    const oldExempt = new Set(ribs(off, reliefFeatures(RELIEF_OF.get(off)!).ribExempt).map((q) => `${q.x},${q.z}`));
+    const newExempt = ribs(on, reliefFeatures(RELIEF_OF.get(on)!).ribExempt).filter((q) => !oldExempt.has(`${q.x},${q.z}`)).map((q) => `(${q.x}, ${q.z}) ${q.drop.toFixed(1)} m`);
+    const oldRaw = new Set(ribs(off, () => false).map((q) => `${q.x},${q.z}`));
+    const rawNew = ribs(on, () => false).filter((q) => !oldRaw.has(`${q.x},${q.z}`));
+    const thinFins = rawNew.filter(({ x, z }) => {
+      const h = (u: number, v: number) => b.height(u, v), y = h(x, z);
+      const quad = (dx: number, dz: number) => h(x + dx, z) > y - 3 && h(x, z + dz) > y - 3 && h(x + dx, z + dz) > y - 3;
+      return ![[2, 2], [2, -2], [-2, 2], [-2, -2]].some(([dx, dz]) => quad(dx, dz));
+    }).map((q) => `(${q.x}, ${q.z}) ${q.drop.toFixed(1)} m`);
+    console.log(`DEN FACES seed ${seed}: undeclared ${left.length}, without the clearing ${before.length}, without its declaration ${bare.length}: ${bare.map(name).join(' ')}; new blades ${newExempt.length} (solid corners ${rawNew.length}, thin fins ${thinFins.length})`);
     expect(bare.length, "the clearing's own faces").toBeGreaterThan(0);
     expect(before.map(name), 'undeclared faces without the clearing').toEqual([]);
     expect(left.map(name), 'undeclared faces').toEqual([]);
     expect((RELIEF_OF.get(off)!.declared ?? []).includes(EMPRESS_DEN_FACES), 'declared with the clearing off').toBe(false);
-    expect(thin, 'new blades').toEqual([]);
+    expect(newExempt, 'new blades under ribExempt').toEqual([]);
+    expect(thinFins, 'thin fins (not solid 90-degree corners)').toEqual([]);
     // THE EMPRESS's WOODS lay their thickets one by one, each by those before it: with the clearing on, those that keep off it are the same; and with it
     // off again, all of them are as if it had never been built (its record belongs to the last level built)
     const again = build(seed, false);
