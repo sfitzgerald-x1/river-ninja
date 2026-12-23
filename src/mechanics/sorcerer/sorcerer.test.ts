@@ -228,7 +228,8 @@ describe('flight', () => {
     expect(over).toBe(0);
   });
 
-  it('two of him keep apart, in the way he moves now and in the way he moved before; one alone flies exactly as he would without that rule', () => {
+  // (60 fights of 30 s: 11 to 61 s, by how busy the machine is)
+  it('two of him keep apart, in the way he moves now and in the way he moved before; one alone flies exactly as he would without that rule', { timeout: 300_000 }, () => {
     const S = SORCERER as { apart: number; close: boolean };
     const was = S.apart;
     const fly = (apart: number, many: number, from: number) => {
