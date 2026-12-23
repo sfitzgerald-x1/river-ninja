@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
+import { windAt } from './wind';
 
 /** Most flakes ever drawn; `intensity` scales the instance count, not the alpha. */
 export const SNOW_CAP = 2000;
@@ -14,7 +15,7 @@ const vertex = /* glsl */ `
   attribute vec4 seed;
   uniform float time, fog;
   uniform vec3 eye, box;
-  uniform vec2 wind;
+  uniform vec2 drift; // the way the air has come (m): see wind.ts
 #ifdef ROOFED
   // The roof mask: per 0.5 m column round the camera, the highest underside of anything overhead (see RoofMask).
   uniform sampler2D roof;
@@ -36,23 +37,22 @@ const vertex = /* glsl */ `
   void main() {
     float s = seed.w;
   #ifdef POLLEN
-    // Hovering motes: a slow meander and bob, barely rising or sinking, with a few seed fluffs.
+    // Hovering motes, barely rising or sinking, with a few seed fluffs. The wind takes each by its own share, the light ones further.
     float fall = -0.04 + 0.12 * fract(s * 7.13);
-    vec3 p = seed.xyz * box + vec3(wind.x, -fall, wind.y) * time;
-    p.x += 0.6 * sin(time * (0.21 + 0.17 * s) + s * 40.0) + 0.15 * sin(time * 1.3 + s * 9.0);
-    p.y += 0.35 * sin(time * (0.33 + 0.2 * s) + s * 17.0);
-    p.z += 0.5 * cos(time * (0.19 + 0.15 * s) + s * 23.0);
+    vec3 p = seed.xyz * box + vec3(0.0, -fall * time, 0.0);
+    p.xz += drift * (0.22 + 0.3 * fract(s * 17.7));
+    p.y += 0.1 * sin(time * (0.33 + 0.2 * s) + s * 17.0);
     vKind = step(0.86, fract(s * 11.3));
     float size = mix(0.07 + 0.06 * fract(s * 3.7), 0.15 + 0.06 * fract(s * 5.3), vKind);
     // Pollen turns in the light: a slow, out-of-step glint.
     vTwinkle = 0.5 + 0.5 * sin(time * (1.1 + 1.4 * fract(s * 2.9)) + s * 50.0);
     float near = 0.6, far = 7.5;
   #else
-    // Snow: falling 0.55–1.15 m/s with a sway.
+    // Snow: falling 0.55–1.15 m/s, a little unevenly, carried by the wind (each flake by its own share). It never swings sideways.
     float fall = 0.55 + 0.6 * fract(s * 7.13);
-    vec3 p = seed.xyz * box + vec3(wind.x, -fall, wind.y) * time;
-    p.x += 0.34 * sin(time * (0.7 + 0.5 * s) + s * 40.0);
-    p.z += 0.26 * cos(time * (0.6 + 0.4 * s) + s * 23.0);
+    vec3 p = seed.xyz * box + vec3(0.0, -fall * time, 0.0);
+    p.xz += drift * (0.75 + 0.5 * fract(s * 17.7));
+    p.y += 0.1 * sin(time * (0.7 + 0.5 * s) + s * 40.0);
     vKind = 0.0; vTwinkle = 1.0;
     float size = 0.09 + 0.15 * fract(s * 3.7);
     float near = 0.7, far = 9.0;
@@ -109,6 +109,7 @@ const fragment = /* glsl */ `
     gl_FragColor = vec4(color, alpha);
   }`;
 
+const wind = windAt(0);
 interface Look { name: string; cap: number; box: T.Vector3; pollen: boolean; core: string; rim: string; roofed?: boolean }
 
 /** Whatever the roof mask reads: the solids overlapping a box (the VFX's live physics world, or one built from the level). */
@@ -198,7 +199,7 @@ export class RoofMask {
 class Field {
   readonly mesh: T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
   protected uniforms = {
-    time: { value: 0 }, eye: { value: new T.Vector3() }, box: { value: new T.Vector3() }, wind: { value: new T.Vector2() },
+    time: { value: 0 }, eye: { value: new T.Vector3() }, box: { value: new T.Vector3() }, drift: { value: new T.Vector2() },
     fog: { value: 0 }, core: { value: new T.Color() }, rim: { value: new T.Color() },
     hub: { value: new T.Color('#fbf8ef') }, hair: { value: new T.Color('#9c968b') },
   };
@@ -243,9 +244,7 @@ class Field {
     u.time.value = time; u.eye.value.setFromMatrixPosition(camera.matrixWorld);
     const e = u.eye.value;
     this.roof?.update(world, e.x, e.y, e.z, time);
-    // A slow sway with gusts, mostly across the valley; pollen barely feels it.
-    const gust = (0.55 + 0.35 * Math.sin(time * 0.23) + 0.15 * Math.sin(time * 0.71 + 1.3)) * (this.look.pollen ? 0.25 : 1);
-    u.wind.value.set(0.62 * gust, 0.21 * gust);
+    windAt(time, wind); u.drift.value.set(wind.driftX, wind.driftZ);
     // Fade with the scene's own mist (FogExp2 density), a little stronger: motes are small.
     u.fog.value = fog && 'density' in fog ? fog.density * 9 : 0.05;
   }
