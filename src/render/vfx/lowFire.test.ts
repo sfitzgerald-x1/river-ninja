@@ -10,11 +10,10 @@ it('draws the flames it was given this frame, the farthest first, and none of th
   expect(feet(fire)).toEqual([-9, -5, -3, -1]); expect(fire.mesh.visible).toBe(true); fire.add(0, 0, -2, 1, 0.4, 0.5); fire.flush(camera, 1.1); expect(feet(fire)).toEqual([-2]);
   fire.flush(camera, 1.2); expect(feet(fire)).toEqual([]); expect(fire.mesh.visible).toBe(false);
 });
-it('a flame with no height is none; too many at once: those of burning ground give way, thinned evenly, never the others', () => {
+it('a flame with no height is none; however many burn at once, every one is drawn, where it was put (no flame has to mean no harm)', () => {
   const fire = new LowFire(new T.Scene(), 3); fire.add(0, 0, -1, 1, 0.4, 0); fire.add(0, 0, -1, 1, 0.4, NaN); expect(fire.count).toBe(0);
-  for (let i = 1; i <= 5; i++) fire.add(0, 0, -i, i, 0.4, 0.5); fire.flush(camera, 0); expect(feet(fire)).toEqual([-5, -4, -3, -2, -1]); // (five that strike, room or not)
-  const big = new LowFire(new T.Scene(), 300); for (let i = 0; i < 400; i++) big.add(0, 0, -1000 - i, i, 0.4, 0.5, 0, 99, 99, true); for (let i = 0; i < 120; i++) big.add(0, 0, -i, i, 0.4, 0.5); big.flush(camera, 0);
-  const at = feet(big); expect(at).toHaveLength(300); expect(at.filter(z => z > -1000)).toHaveLength(120); const kept = at.filter(z => z <= -1000).map(z => -1000 - z).sort((a, b) => a - b); expect(kept).toHaveLength(180); for (let i = 1; i < kept.length; i++) expect(kept[i] - kept[i - 1]).toBeLessThanOrEqual(3);
+  for (let i = 1; i <= 5; i++) fire.add(0, 0, -i, i, 0.4, 0.5); fire.flush(camera, 0); expect(feet(fire)).toEqual([-5, -4, -3, -2, -1]);
+  const big = new LowFire(new T.Scene()); for (const n of [100, 7000, 100]) { for (let i = 1; i <= n; i++) big.add(0, 0, -i, i, 0.4, 0.5); big.flush(camera, 0); expect(feet(big)).toEqual(Array.from({ length: n }, (_, i) => i - n)); }
 });
 it('the shader is told each flame\'s room, and draws nothing past it', () => {
   const fire = new LowFire(new T.Scene()); fire.add(0, 0, -1, 1, 0.4, 0.5, 0.2, 0.1, 0.3); fire.add(0, 0, -2, 1, 0.4, 0.5); fire.flush(camera, 0); const r = fire.mesh.geometry.getAttribute('aRoom'); expect([r.getX(0), r.getY(0)]).toEqual([99, 99]); expect(r.getX(1)).toBeCloseTo(0.1); expect(r.getY(1)).toBeCloseTo(0.3);

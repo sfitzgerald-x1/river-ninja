@@ -3026,9 +3026,13 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.lookBase = this.cameFrom;
     this.cutAt = this.atPost(ctx) ? null : { ...this.pos };
   }
+  /** Something beyond a fresh hit keeps him after the player (the lieutenant: one who throws at him from a perch). */
+  protected heldHere(_ctx: SimContext): boolean {
+    return false;
+  }
   /** Nothing keeps him: no swing or fall to finish first, no fresh hit. */
   private freeToGo(ctx: SimContext): boolean {
-    return this.action === 'none' && ctx.time >= this.letGoKept - 1e-9;
+    return this.action === 'none' && ctx.time >= this.letGoKept - 1e-9 && !this.heldHere(ctx);
   }
   /** A hit from the player: he stays after him for a while, however far he is. */
   protected keepAfter(ctx: SimContext): void {

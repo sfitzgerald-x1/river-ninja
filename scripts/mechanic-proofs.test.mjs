@@ -151,6 +151,27 @@ test('the short sets retain the four boss proofs and the palace gates', () => {
   assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
 });
 
+test('the three fast timing outliers run on roster migration and when their mechanic changes', () => {
+  const additions = {
+    'src/game/mapShrines.test.ts': ['map-shrine-retirement', 2, 'src/game/mapRosters/shrines.json', 'src/game/resume.ts'],
+    'src/mechanics/player/vineMap.test.ts': ['vine-climb-map', 3, 'src/mechanics/player/motor.ts', 'src/world/structures.ts'],
+    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 12, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
+  };
+  const files = Object.keys(additions);
+  const previous = roster.filter(({ test }) => !files.includes(test));
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.deepEqual(tests(migration).toSorted(), files.toSorted());
+  assert.deepEqual(migration.shards.flatMap(({ tests }) => tests).toSorted(), files.toSorted());
+  const policies = fileCasePolicies(JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8')));
+  for (const [file, [mechanic, count, ...sources]] of Object.entries(additions)) {
+    const row = roster.find(({ test }) => test === file);
+    assert.deepEqual([row.tier, row.mechanic], ['pr', mechanic]);
+    assert.equal(policies[file].required.length, count, file);
+    for (const source of sources) assert.ok(tests(makePrPlan(roster, [source])).includes(file), `${source}: ${file}`);
+    assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  }
+});
+
 test('new and promoted required rows run on the roster-only PR that makes them required', () => {
   const file = 'src/poc/vfx/fireWall.test.ts';
   const walls = roster.find(({ test }) => test === file);
@@ -195,13 +216,29 @@ test('the real closing shell names optional omissions but never accepts a cancel
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const proof = 'src/world/journey/farBank.test.ts';
   const summary = join(dir, 'summary.md');
+  const head = '1'.repeat(40);
+  const main = '2'.repeat(40);
+  const merge = '3'.repeat(40);
+  const inputs = `PR_CI_INPUTS head=${head} main=${main}`;
   const run = (extra) => spawnSync('bash', ['-e', '-c', check], { encoding: 'utf8', env: {
     ...process.env, GITHUB_STEP_SUMMARY: summary, EVENT: 'pull_request', BUILD: 'success', FAST: 'success',
-    SLOW: 'skipped', SENTINEL: 'skipped', PLAN: '[]', SENTINELS: '[]', APPROVED: 'false', OPTIONAL: JSON.stringify([proof]), ...extra,
+    SLOW: 'skipped', SENTINEL: 'skipped', PLAN: '[]', SENTINELS: '[]', APPROVED: 'false', OPTIONAL: JSON.stringify([proof]),
+    PIN: 'success', PR_HEAD: head, PR_MAIN: main, PR_MERGE: merge, ...extra,
   } });
   const empty = run({});
   assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout.split('\n').filter((line) => line === inputs).length, 1);
+  assert.equal(readFileSync(summary, 'utf8').split('\n').filter((line) => line === inputs).length, 1);
   assert.match(readFileSync(summary, 'utf8'), /farBank\.test\.ts/);
+  const badPin = run({ PIN: 'failure', PR_MERGE: '' });
+  assert.equal(badPin.status, 1);
+  assert.ok(badPin.stdout.split('\n').includes(inputs));
+  assert.match(badPin.stdout, /PR merge preparation did not pass/);
+  const unknown = run({ PIN: 'failure', PR_MAIN: '', PR_MERGE: '' });
+  assert.equal(unknown.status, 1);
+  assert.doesNotMatch(unknown.stdout, /PR_CI_INPUTS/);
+  assert.match(unknown.stdout, /ended before both the PR head and main commits were known/);
+  assert.equal(run({ EVENT: 'push', PIN: 'skipped', PR_HEAD: '', PR_MAIN: '', PR_MERGE: '' }).status, 0);
   const required = run({ SENTINELS: '["world-geometry"]', SENTINEL: 'cancelled' });
   assert.equal(required.status, 1);
   assert.match(required.stdout, /expected success, got cancelled/);

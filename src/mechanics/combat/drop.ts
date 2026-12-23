@@ -3,6 +3,7 @@
 import type { Actor, AnimState, HitKind, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { clamp, lerp } from '../../core/math';
+import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { DROP, PHANTOM } from '../shared/tuning';
 
 /**
@@ -65,7 +66,7 @@ export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3
     return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= cone.half + 1e-9;
   };
   const ok = (a: Actor) => {
-    if (a === self || !a.alive() || a.faction === self.faction || bodyless(a)) return false;
+    if (a === self || !a.alive() || a.faction === self.faction || bodyless(a) || hitCrossesEdge(ctx, a, self.id)) return false;
     const dx = a.pos.x - below.x;
     const dz = a.pos.z - below.z;
     const h = Math.hypot(dx, dz);
@@ -81,14 +82,24 @@ export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3
   let target: Actor | null = lock && ok(lock) ? lock : null;
   if (!target) {
     let best = Infinity;
+    let waiter: Actor | null = null;
+    let waiterBest = Infinity;
     for (const a of ctx.actors) {
       if (!ok(a) || !inCone(a)) continue;
+      const waits = standsBy(ctx.physics, a);
+      if (waits && target) continue; // active enemies outrank waiters (as in autoTarget / riposte)
       const d = Math.hypot(a.pos.x - below.x, a.pos.z - below.z);
-      if (d < best) {
+      if (waits) {
+        if (d < waiterBest) {
+          waiterBest = d;
+          waiter = a;
+        }
+      } else if (d < best) {
         best = d;
         target = a;
       }
     }
+    target ??= waiter;
   }
   return target ? { to: { x: target.pos.x, y: target.pos.y, z: target.pos.z }, target, surfaceY: target.pos.y } : { to: { ...below }, target: null, surfaceY: below.y };
 }
