@@ -85,6 +85,9 @@ describe('her view says when her fire is held back (CharacterView.fireHeldFor)',
     }
     console.log(`[raisedFire] ${openings} openings, ${held.size} held steps, ${hits.length} fire hits on him outside them`);
     expect(openings).toBeGreaterThan(2);
+    // (or the rule below would hold because her fire never hurts him at all)
+    const outside = hits.filter((t) => ![...held].some((h) => Math.abs(h - t) < 1e-6));
+    expect(outside.length, 'her fire does hit him outside her openings').toBeGreaterThan(0);
     for (const t of hits) expect([...held].some((h) => Math.abs(h - t) < 1e-6), `a fire hit at ${t.toFixed(3)} inside an opening`).toBe(false);
   });
 });

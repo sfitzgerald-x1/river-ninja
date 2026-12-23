@@ -2,12 +2,14 @@
 // player in her real court on the journey. One printed `[her-dragon]` line per test. It is OFF in the game: every test that
 // switches it on puts it back.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { InputState, Level, SimContext } from '../../core/contract';
+import type { Actor, InputState, Level, SimContext, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { angleDiff, distXZ, Rng, type Vec3 } from '../../core/math';
+import { angleDiff, box3, distXZ, Rng, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
+import { contactAllowed } from '../bandit/common';
+import type { Squad } from '../enemies/squad';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { clearRuns, HUNT_DRAGON, twoWaysOut } from '../shared/huntDragon';
@@ -15,7 +17,7 @@ import { yawToward } from '../shared/targeting';
 import { longForm } from '../../world/journey/mode';
 import { EMPRESS, MOVE } from '../shared/tuning';
 import { DragonRun, fight, huntDragonOf } from './bots';
-import { DRAGON, TUNE, type Pattern } from './empress';
+import { DRAGON, EMPRESS_AI, TUNE, type Pattern } from './empress';
 import { court, type Court } from './testkit';
 
 const DT = FIXED_DT;
@@ -45,11 +47,18 @@ type Her = {
   dashCd: number;
   campT: number;
   prevPlayerPos: unknown;
+  windowFrom: number;
   windowUntil: number;
+  windowOpen: boolean;
+  resolve: { at: number; fan: boolean } | null;
   burningTop: unknown;
+  grounded: boolean;
+  onPillar: boolean;
+  dragon: { spec: { mayHurt(ctx: SimContext, victim: Actor): boolean } } | null;
   openingActive(t: number): boolean;
+  admitBurn(ctx: SimContext, victim: Actor): boolean;
   resetFight(ctx: SimContext): void;
-  squad: { melee: Set<number> };
+  squad: Squad;
 };
 const her = (w: Court) => w.empress as unknown as Her;
 const act = (w: Court): string => w.empress.debug().act;
@@ -58,10 +67,16 @@ const half = (w: Court) => void (her(w).health.hp = her(w).health.max / 2);
 const run = (yaw: number): InputState => scriptedInput(['forward'], [], [], yaw);
 const idle = (): InputState => scriptedInput([], [], [], 0);
 
-/** In her second phase, engaged, her cast ready (a fan), him standing at `at`. Every fire hit of hers on him is noted. */
-function rig(at: { x: number; z: number } = SPOT, guards = true) {
+/** In her second phase, engaged, her cast ready (a fan), him standing at `at`. Every fire hit of hers on him is noted.
+ *  `build`: solids added to her court (given her spawn), and how far she is raised to stand on them. */
+function rig(at: { x: number; z: number } = SPOT, guards = true, build?: { solids: (her: Vec3) => Solid[]; up?: number }) {
   const L = level(guards);
-  const y = L.spawns.enemies.find((s) => s.kind === 'shogun')!.pos.y;
+  const spawn = L.spawns.enemies.find((s) => s.kind === 'shogun')!.pos;
+  const y = spawn.y;
+  if (build) {
+    L.solids = [...L.solids, ...build.solids({ ...spawn })];
+    spawn.y += build.up ?? 0;
+  }
   const w = court({ level: L, gates: 'swing', playerAt: { x: at.x, y, z: at.z }, playerYaw: 0 });
   const hits: { t: number; kind: string }[] = [];
   w.sim.events.on('hit', (e) => {
@@ -95,6 +110,12 @@ const seconds = (w: Court, s: number, each?: () => void) => {
     each?.();
   }
 };
+/** Step until she has decided for or against one. */
+function decide(w: Court): { dragons: number; refused: Record<string, number> } {
+  const s = w.empress.stats;
+  for (let i = 0; i < 120 && !s.dragons && !Object.keys(s.dragonRefused).length; i++) w.step(idle());
+  return { dragons: s.dragons, refused: { ...s.dragonRefused } };
+}
 /** No longer than this from its cast to its end. */
 const LIFE = Math.round((HUNT_DRAGON.coil + HUNT_DRAGON.hunt) / DT) + 5;
 
@@ -174,6 +195,56 @@ describe('the hunting dragon, her cast', () => {
     }
   });
 
+  // Each row differs from a dragon she does cast in the one thing its rule forbids.
+  type Rig = ReturnType<typeof rig>;
+  type Build = NonNullable<Parameters<typeof rig>[2]>;
+  interface Row { rule: string; name: string; allows?: (r: Rig) => void; breaks?: (r: Rig) => void; built?: { allows: Build; breaks: Build } }
+  const stone = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Solid[] => [{ id: 990_001, box: box3(x0, y0, z0, x1, y1, z1), material: 'stone' }];
+  /** A knee-high block (she sees him over it) 1 m in front of her, where it is born, or `aside` m beside that. */
+  const block = (aside: number): Build => ({ solids: (p) => stone(p.x + aside - 0.2, p.y - 0.05, p.z - 1.2, p.x + aside + 0.2, p.y + 0.6, p.z - 0.8) });
+  /** She stands on a 0.7 m slab (too low to be a pillar) that ends `front` m before her. */
+  const slab = (front: number): Build => ({ up: 0.7, solids: (p) => stone(p.x - 2, p.y - 0.05, p.z - front, p.x + 2, p.y + 0.7, p.z + 2) });
+  /** She stands `d` m from him, on the same bearing: his ways out stay as they are. */
+  const stands = (d: number) => ({ w }: Rig) => void (w.empress.pos.z = w.player.pos.z + d);
+  /** One patch of her fire in mid-court, clear of his two ways along the south wall (z 220). */
+  const burning = (radius: number) => ({ w }: Rig) => {
+    const id = fireField(w.sim.physics).ignite(w.ctx(), { ownerId: w.empress.id, faction: 'enemy', pos: { x: SPOT.x, y: w.player.pos.y, z: SPOT.z + 11 }, radius, duration: 10, hitKind: 'enemyFire', grace: EMPRESS_AI.patchGrace, hurtHeight: EMPRESS_AI.hurtHeight });
+    expect(id, 'lit').not.toBeNull();
+  };
+  /** She has cast three lines in this fight, and now picks `next`. */
+  const picks = (next: Pattern) => ({ w, E }: Rig) => {
+    w.empress.stats.casts.line += 3;
+    E.force = next;
+  };
+  /** Another blow of her squad is booked `off` s after the dragon would reach him. */
+  const booked = (off: number) => ({ w, E }: Rig) => {
+    const other = { id: 990_002, pos: { ...w.empress.pos }, alive: () => true };
+    E.squad.join(other); // (the book counts members only)
+    E.squad.reserveSlash(other.id, w.sim.time + HUNT_DRAGON.coil + (distXZ(w.empress.pos, w.player.pos) - 1) / HUNT_DRAGON.speed + off);
+  };
+  const ROWS: Row[] = [
+    { rule: 'pattern', name: 'not the pattern she has cast most', allows: picks('line'), breaks: picks('fan') },
+    // (the flag itself: on a real plinth her place, and so other rules, would differ too)
+    { rule: 'pillar', name: 'she is on a pillar', breaks: ({ E }) => void (E.onPillar = true) },
+    { rule: 'near', name: 'she is 10.5 m from him, its birth point 9.5 m', allows: stands(HUNT_DRAGON.minBirth + 1.2), breaks: stands(HUNT_DRAGON.minBirth + 0.5) },
+    { rule: 'birth', name: 'a block where it is born', built: { allows: block(3), breaks: block(0) } },
+    { rule: 'birth', name: 'a ledge before where it is born', built: { allows: slab(3), breaks: slab(0.5) } },
+    { rule: 'burnt', name: 'over a third of the floor round him burns', allows: burning(6), breaks: burning(9) },
+    { rule: 'book', name: "another blow lands as it reaches him", allows: booked(1), breaks: booked(0) },
+  ];
+  for (const row of ROWS)
+    it(`2b: with only the rule '${row.rule}' broken she refuses it, by that name: ${row.name}`, { timeout: 300_000 }, () => {
+      DRAGON.on = true;
+      const [allowed, broken] = (['allows', 'breaks'] as const).map((which) => {
+        const r = rig(SPOT, false, row.built?.[which]);
+        row[which]?.(r);
+        return decide(r.w);
+      });
+      console.log(`[her-dragon] 2b ${row.rule} (${row.name}): kept ${JSON.stringify(allowed)}, broken ${JSON.stringify(broken)}`);
+      expect(allowed, 'the rule kept').toEqual({ dragons: 1, refused: {} });
+      expect(broken, 'only this rule broken').toEqual({ dragons: 0, refused: { [row.rule]: 1 } });
+    });
+
   // what tempts her: he runs from it; stands; is beside her, her cut ready and no dash; camps on a plinth, the meteor due
   for (const what of ['he runs', 'he stands', 'he is beside her', 'he is on a plinth'] as const)
     it(`3: while one lives she does nothing else and holds the turn; no hit before its warning is over: ${what}`, { timeout: 300_000 }, () => {
@@ -216,11 +287,24 @@ describe('the hunting dragon, her cast', () => {
       if (first !== null) expect(first).toBeGreaterThanOrEqual(HUNT_DRAGON.coil - 1e-6);
     });
 
-  type Way = { name: string; phases: ('coil' | 'hunt')[]; end: (w: Court) => void; /** s watched after it (she may start afresh later) */ watch: number; /** of her two tokens, the fewest she then holds: 1 where she fights on or engages him afresh at once */ keeps: 0 | 1; staggered?: boolean };
+  type Way = { name: string; phases: ('coil' | 'hunt')[]; end: (w: Court) => void; /** s watched after it (she may start afresh later) */ watch: number; /** of her two tokens, the fewest she then holds: 1 where she fights on or engages him afresh at once */ keeps: 0 | 1; /** her act on that step, when her poise broke */ staggered?: 'stagger' | 'drop' };
   const strike = (w: Court, damage: number, poiseDamage: number) => void deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: 'swipe', damage, knockback: 0, heavy: true, poiseDamage }));
   const WAYS: Way[] = [
     { name: 'her death', phases: ['coil', 'hunt'], end: (w) => strike(w, 9999, 0), watch: 5, keeps: 0 },
-    { name: 'a stagger', phases: ['coil'], end: (w) => strike(w, 1, 999), watch: EMPRESS.fireTail + 0.2, keeps: 1, staggered: true },
+    { name: 'a stagger', phases: ['coil'], end: (w) => strike(w, 1, 999), watch: EMPRESS.fireTail + 0.2, keeps: 1, staggered: 'stagger' },
+    // (set directly: a hit pushes her along the floor only, and her flat court has no low ledge to be pushed off)
+    {
+      name: 'a stagger off the floor',
+      phases: ['coil'],
+      end: (w) => {
+        w.empress.pos.y += 0.2;
+        her(w).grounded = false;
+        strike(w, 1, 999);
+      },
+      watch: EMPRESS.fireTail + 0.2,
+      keeps: 1,
+      staggered: 'drop',
+    },
     { name: 'resetFight', phases: ['coil', 'hunt'], end: (w) => her(w).resetFight(w.ctx()), watch: 1, keeps: 0 },
     { name: 'his death', phases: ['coil', 'hunt'], end: (w) => void deliverHit(w.ctx(), w.player, makeHit({ id: -5, pos: { ...w.empress.pos } }, w.player, { kind: 'enemySlash', damage: 99, knockback: 0 })), watch: 1, keeps: 0 },
     { name: 'his respawn', phases: ['coil', 'hunt'], end: (w) => w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } }), watch: 1, keeps: 1 },
@@ -237,7 +321,7 @@ describe('the hunting dragon, her cast', () => {
         const n0 = hits.length;
         way.end(w);
         expect('huntDragon' in w.empress.view(), 'gone on that step').toBe(false);
-        if (way.staggered) expect(act(w)).toBe('stagger');
+        if (way.staggered) expect(act(w)).toBe(way.staggered);
         const mine = [w.empress.id, 3_000_000 + w.empress.id];
         const held = () => mine.filter((id) => E.squad.melee.has(id)).length;
         const atOnce = held();
@@ -286,6 +370,86 @@ describe('the hunting dragon, her cast', () => {
       if (what === 'it hits him') expect(w.empress.stats.dragonEnds).toEqual({ hit: 1 });
       expect(w.events('huntDragonEnd').map((e) => e.p.by), 'told once').toEqual(Object.keys(w.empress.stats.dragonEnds));
     });
+
+  it('5c: it ends while she is in the middle of a dash: she stands from that very step', { timeout: 300_000 }, () => {
+    DRAGON.on = true;
+    const { w, E } = rig(SPOT, false);
+    castOne(w);
+    // in her band, so she stands while it flies out at him
+    place(w, { x: w.empress.pos.x, y: w.player.pos.y, z: w.empress.pos.z - 12 });
+    seconds(w, HUNT_DRAGON.coil + 0.4);
+    expect(huntDragonOf(w.empress)?.phase).toBe('hunt');
+    // beside her, on the side away from it: she dashes
+    E.dashCd = 0;
+    place(w, { x: w.empress.pos.x, y: w.player.pos.y, z: w.empress.pos.z + 1.5 });
+    w.step(idle());
+    expect(act(w), 'she dashes from him').toBe('dash');
+    let p = { ...w.empress.pos };
+    seconds(w, 4 * DT);
+    expect(act(w), 'still in her dash').toBe('dash');
+    expect(distXZ(p, w.empress.pos), 'and moving').toBeGreaterThan(1);
+    // on its head: it hits him on the next step, about a third into her 0.3 s
+    place(w, { ...huntDragonOf(w.empress)!.line[0] });
+    const t = w.sim.time;
+    let first = 0;
+    let moved = 0;
+    do {
+      p = { ...w.empress.pos };
+      w.step(idle());
+      heal(w);
+      if (w.sim.time < t + 1.5 * DT) {
+        first = distXZ(p, w.empress.pos);
+        expect(w.empress.stats.dragonEnds, 'it ended on this step').toEqual({ hit: 1 });
+        expect(E.openingActive(t), 'her opening is open').toBe(true);
+      }
+      moved += distXZ(p, w.empress.pos);
+    } while (w.sim.time < E.windowUntil - 1e-9);
+    console.log(`[her-dragon] 5c in a dash: she moved ${first.toFixed(3)} m on the step it ended, ${moved.toFixed(3)} m in her whole opening`);
+    expect(first).toBeLessThan(0.01);
+    expect(moved).toBeLessThan(0.05);
+  });
+
+  it('5d: burning ground of hers under him burns him without her opening, and not in it', { timeout: 300_000 }, () => {
+    DRAGON.on = true;
+    const out: string[] = [];
+    for (const opening of [false, true]) {
+      const { w, E, hits } = rig(SPOT, false);
+      const feet = { ...w.player.pos };
+      castOne(w);
+      let t = 0;
+      for (let i = 0; i < LIFE && huntDragonOf(w.empress); i++) {
+        t = w.sim.time;
+        w.step(idle());
+      }
+      expect(w.empress.stats.dragonEnds).toEqual({ hit: 1 });
+      expect(E.openingActive(t)).toBe(true);
+      const until = E.windowUntil;
+      if (!opening) {
+        E.windowUntil = -Infinity;
+        E.windowOpen = false;
+      }
+      (w.player as unknown as { health: { invuln: number } }).health.invuln = 0; // (his mercy after its hit would hide the question)
+      place(w, feet);
+      const n0 = hits.length;
+      const lit = w.sim.time;
+      // as her own ignite() lights one, her admission gate included
+      const id = fireField(w.sim.physics).ignite(w.ctx(), { ownerId: w.empress.id, faction: 'enemy', pos: feet, radius: TUNE.fanPatch, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: E.admitBurn, grace: EMPRESS_AI.patchGrace, hurtHeight: EMPRESS_AI.hurtHeight });
+      expect(id, 'lit').not.toBeNull();
+      while (w.sim.time < until + 0.3) {
+        place(w, feet);
+        w.step(idle());
+        heal(w);
+      }
+      const burns = hits.slice(n0);
+      expect(burns.length, 'it burns him').toBeGreaterThan(0);
+      expect(burns[0].kind).toBe('enemyFire');
+      out.push(`${opening ? 'with' : 'without'} it first burnt ${(burns[0].t - lit).toFixed(2)} s after it was lit (opening ends at ${(until - lit).toFixed(2)} s)`);
+      const due = opening ? until : lit + EMPRESS_AI.patchGrace; // (held in her opening, it burns as that ends)
+      expect(burns[0].t, opening ? 'not in her opening' : 'its own warning first').toBeGreaterThanOrEqual(due - 1e-6);
+      expect(burns[0].t).toBeLessThan(due + 0.1);
+    }
+    console.log(`[her-dragon] 5d her opening: ${out.join('; ')}`);
+  });
 
   it('6: BAR 4: from 30 seeded places on her floor, a run from the first step of its warning is never hit', { timeout: 1_200_000 }, () => {
     DRAGON.on = true;
@@ -415,6 +579,53 @@ describe('the hunting dragon, her cast', () => {
     expect(hits.length).toBe(1);
     expect(after!).toBeGreaterThan(MOVE.dodgeIFrameEnd - 0.02);
     expect(after!).toBeLessThan(MOVE.dodgeIFrameEnd + 0.1);
+  });
+
+  it('12: `mayHurt` is a pure question: asked 200 times on the step before its hit, nothing changes and it hits on the same step', { timeout: 300_000 }, () => {
+    DRAGON.on = true;
+    let asked = 0;
+    const question = (w: Court, E: Her): void => {
+      const ctx = w.ctx();
+      const guard = w.heavies[0].id;
+      const ask = E.dragon!.spec.mayHurt;
+      // all that a later answer (hers, the dragon's or a guard's) is read from
+      const state = () => ({
+        window: [E.windowFrom, E.windowUntil, E.windowOpen],
+        resolve: E.resolve && { ...E.resolve },
+        opening: E.openingActive(ctx.time),
+        guardMayStrike: contactAllowed(E.squad, guard, ctx.time, ctx),
+        guardMayLand: E.squad.canSlash(guard, ctx.time),
+        deliveries: w.empress.deliveries.length,
+        stats: JSON.stringify(w.empress.stats),
+      });
+      const before = state();
+      expect(before.opening).toBe(false);
+      expect(before.guardMayStrike, 'no contact stamped yet').toBe(true);
+      for (let i = 0; i < 200; i++) if (ask(ctx, w.player)) asked++;
+      expect(state(), 'nothing changed').toEqual(before);
+      // an attack of hers due to resolve now: a question that did her window's step would open it
+      E.resolve = { at: ctx.time, fan: false };
+      const waiting = state();
+      ask(ctx, w.player);
+      expect(state(), 'nor with an opening due').toEqual(waiting);
+      E.resolve = null;
+    };
+    const play = (askAt: number) => {
+      const { w, E, hits } = rig();
+      castOne(w);
+      let steps = 0;
+      for (; huntDragonOf(w.empress) && steps < LIFE; steps++) {
+        if (steps === askAt) question(w, E);
+        w.step(idle());
+      }
+      return { steps, hits: hits.length, ends: { ...w.empress.stats.dragonEnds } };
+    };
+    const plain = play(-1);
+    const questioned = play(plain.steps - 1);
+    console.log(`[her-dragon] 12 mayHurt: ${asked} of 200 answers yes, it hit on step ${questioned.steps}, unasked on step ${plain.steps}`);
+    expect(plain.ends).toEqual({ hit: 1 });
+    expect(asked, 'every answer was yes').toBe(200);
+    expect(questioned).toEqual(plain);
   });
 });
 

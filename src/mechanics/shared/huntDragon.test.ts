@@ -6,11 +6,11 @@ import { BODY_SIZE, FIXED_DT, type Action, type InputState, type Level } from '.
 import { emptyInput } from '../../core/input';
 import { angleDiff, box3, clamp, distXZ, forwardFromYaw, Rng, yawOf, type Vec3 } from '../../core/math';
 import { arena, at, flatLevel, solid, type Arena } from '../archer/testkit';
-import type { MechanicsHitInfo } from './damage';
+import type { HitResultEx, MechanicsHitInfo } from './damage';
 import { fireField } from './fire';
 import { clearRuns, HUNT_DRAGON, HuntDragon, twoWaysOut, type HuntDragonEnd, type HuntDragonNumbers, type HuntDragonSpec, type HuntDragonView } from './huntDragon';
 import type { StubPlayer } from './testing/stubs';
-import { FIRE, MOVE } from './tuning';
+import { ABILITY, FIRE, MOVE } from './tuning';
 
 const ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const T = { timeout: 120_000 };
@@ -470,6 +470,43 @@ describe('rules', () => {
     for (let k = 0; k < 300 && d.alive(); k++) tick(w, d, emptyInput(), at(6, 0, 10));
     console.log(`[dragon] blink: not lost, then ended by ${d.endedBy()}`);
     expect(d.endedBy()).toBe('hit');
+  });
+
+  it("a Phase step's protection ends: held in its shape after one step, he is hit as soon as the step's 0.2 s are over", T, () => {
+    const w = arena([], at(0, 0, 10), { player: 'real', level: FLAT });
+    w.player.grantAbility?.('phase');
+    w.run(0.5);
+    const p = w.player;
+    const answers: string[] = [];
+    const receive = p.receiveHit.bind(p);
+    p.receiveHit = (hit, ctx) => {
+      const r = receive(hit, ctx) as HitResultEx;
+      answers.push(r.applied ? 'applied' : r.withheld ? 'withheld' : r.evadedBy ?? 'refused');
+      return r;
+    };
+    const d = make(at(0, 0, 0), 0);
+    let pressed = -1, hitAt = -1, guarded = 0;
+    for (let k = 0; k < 300 && d.alive(); k++) {
+      const press = pressed < 0 && distXZ(d.head(), p.pos) < HUNT_DRAGON.halfWidth + 0.4; // (about to touch him)
+      if (press) pressed = k;
+      w.step(press ? w.input(['forward'], ['ability3']) : emptyInput());
+      if (pressed >= 0) {
+        Object.assign(p.pos, d.head()); // (the step carried him 6 m off: back on its head, on every step)
+        if ((p as unknown as { directive: { invulnerable?: boolean } }).directive.invulnerable) guarded++;
+      }
+      d.update(w.ctx());
+      if (d.alive()) expect(seen(d).lost, 'a blink does not lose him').toBe(false);
+      if (hitAt < 0 && fireHits(w) > 0) hitAt = k;
+    }
+    const after = hitAt - pressed; // (steps; the press is step 0 and protected)
+    console.log(`[dragon] Phase step: protected ${guarded} steps, hit on step ${after} after the press, ended by ${d.endedBy()}; answers ${answers.join(' ')}`);
+    expect(w.events('abilityUsed', (e) => e.id === 'phase').length, 'one Phase step').toBe(1);
+    expect(guarded).toBe(stepsOf(ABILITY.phase.iframes));
+    expect(answers, 'it was refused by the step first').toContain('phase');
+    expect(d.endedBy()).toBe('hit');
+    expect(after).toBeGreaterThanOrEqual(guarded);
+    expect(after).toBeLessThan(guarded + 3);
+    expect(fireHits(w)).toBe(1);
   });
 
   it('still Phase in the coil does not lose him if he is back when it flies; no living player does, at once', T, () => {
