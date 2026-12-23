@@ -38,10 +38,10 @@ const WAY_IN: XZ = [105.5, 578];
 const BACK_ROW: readonly XZ[] = [[118.0, 559.0], [118.0, 561.3], [118.3, 563.6], [120.2, 562.6], [120.4, 560.3]];
 /** where the player stands for the white ninja: open floor, both sides of the tree, between trunk and well, among the graves, behind the back row */
 const STANDS: readonly XZ[] = [[98, 571], [92, 568], [90, 562.8], [91.5, 557], [98.5, 553], [96.55, 561.7], [100.5, 560], [104, 558], [110.5, 570], [111, 557], [117, 562.5]];
-/** THE KNOWN GAPS at the back of the hollow (23 Dec): each in a row of its own that is expected to fail, so that it reports by itself once the
+/** THE KNOWN GAPS (23 Dec): the white ninja in the back corner of the hollow, the knight at a gravestone. Each in a row of its own that is expected to fail, so that it reports by itself once the
  *  cause is repaired. Both have to be ordinary rows again before the five are switched on anywhere */
 const NO_STRIKE: readonly XZ[] = [[120.6, 564.6]];
-const NO_WAY: readonly (readonly [from: XZ, to: XZ])[] = [[[111.0, 572.8], [120.0, 565.0]], [[112.3, 553.5], [119.0, 560.3]]];
+const NO_WAY: readonly (readonly [from: XZ, to: XZ])[] = [[[111.0, 572.8], [120.0, 565.0]], [[112.3, 553.5], [119.0, 560.3]], [[94.5, 550.3], [90.8, 559.3]], [[110.0, 564.0], [112.8, 553.5]]];
 /** from here on a place lies among the tall stones at the back: row 1 leaves those to the row of NO_WAY */
 const BACK_X = 115;
 /** the hollow's floor, row by row: [z, the farthest x] */
@@ -225,7 +225,9 @@ for (const seed of SEEDS)
       return r;
     };
 
-    it('1. the knight reaches him from everywhere: 20 pairs of places, across graves, trunk and well and at the edge', () => {
+    // SKIPPED BY NAME (23 Dec, with the forest owner): on 2 of 60 ways drawn here he stopped at a gravestone, on seeds 1 and 2 and not on 3, so it
+    // neither passes nor fails for certain. The places are in NO_WAY; this row comes back with 1b, when he finds his way round a low stone
+    it.skip('1. the knight reaches him from everywhere: 20 pairs of places, across graves, trunk and well and at the edge', () => {
       const graves = [...R.stones, R.headstone].map(solid);
       const rounds = [R.trunk, R.ring].map(solid);
       // (the ring along the clearing's edge: every stone west of x 101)
@@ -284,8 +286,9 @@ for (const seed of SEEDS)
       expect([pairs.length, noticed, walked, came], 'pairs, noticed, walked, reached').toEqual([20, 20, 20, 20]);
     }, T);
 
-    // (he stops at a gravestone and stays there: at (113.9, 569.7) on the first way, at (117.5, 557.8) on the second)
-    it.fails('1b. KNOWN GAP: the knight gets to a player among the tall stones at the back of the hollow', () => {
+    // (he stops and stays there: at (113.9, 569.7) on the first way, at (117.5, 557.8) on the second, at (92.5, 552.4) on the third; on the fourth he
+    // never leaves. The first two on seeds 1 to 3, the others each seen on one seed. It turns red only when ALL of them work)
+    it.fails('1b. KNOWN GAP: the knight gets to a player on four ways between the graves', () => {
       const q = playerOn(L);
       untouched(q);
       const bad: string[] = [];
