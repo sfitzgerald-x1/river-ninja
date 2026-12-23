@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Level, CharacterView, Solid, Decor } from '../../../core/contract';
+import type { BattleView, Level, CharacterView, Solid, Decor } from '../../../core/contract';
 import type { Heightfield } from '../../../core/terrain';
 import { DECOR_SIZE } from '../../../world/metrics';
 import { Brush } from './brush';
@@ -121,6 +121,9 @@ export function mourners(level:Level,ground:Heightfield,field:T.Texture){
   if(!tree)return;
   const mark=level.decor.find(d=>d.tag==='heart-well' && Math.hypot(d.pos.x-tree.pos.x,d.pos.z-tree.pos.z)<6);
   if(!mark)return;
+  // Identify the same battle as the shared well, even in a saved level with
+  // reordered markers. This renderer only owns the six wisp offerings.
+  const group=level.battles?.find(b=>b.well && Math.hypot(b.well.x-mark.pos.x,b.well.z-mark.pos.z)<.5)?.groupId;
   const body=level.solids.find(s=>s.cameraTag==='duel-tree' &&
     Math.hypot((s.box.min.x+s.box.max.x)/2-tree.pos.x,(s.box.min.z+s.box.max.z)/2-tree.pos.z)<.01)?.box;
   const elder=winterTree(tree.pos,field,DECOR_SIZE.blossom.h*tree.scale,body && (body.max.x-body.min.x)*.5);
@@ -254,7 +257,17 @@ export function mourners(level:Level,ground:Heightfield,field:T.Texture){
   };
   const objects=new T.Mesh(g,wash);objects.name='Hollow and memorials';objects.receiveShadow=true;
   root.add(objects,pools,lights);
-  return {root,tree,body,update(time:number,actors:readonly CharacterView[]){
+  return {root,tree,body,setBattles(list:readonly BattleView[]) {
+    if(group===undefined)return;
+    let risen=0;
+    for(const b of list) if(b.groupId===group) {
+      if(b.state==='won')risen=offerings.length;
+      else if(b.state==='fighting')risen=T.MathUtils.clamp(b.wisps?.risen??0,0,offerings.length);
+      break;
+    }
+    pools.count=lights.count=lit.value=candles.length-risen;
+    pools.visible=lights.visible=lights.count>0;
+  },update(time:number,actors:readonly CharacterView[]){
     elder.update(actors);lights.material.uniforms.time.value=time;
   }};
 }
