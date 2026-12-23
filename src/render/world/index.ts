@@ -19,6 +19,7 @@ import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { moatCulvert } from './moatCulvert';
 import { escarpments } from './escarpment';
 import { moatBanks } from './moatBanks';
+import { moatShingle } from './moatShingle';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
@@ -212,6 +213,11 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
+    if(moat && this.ponds.some(p=>p.mouth?.fan)) batch({x:20,y:0,z:-165},f=>{
+      const {stones,blades}=moatShingle(terrain,paths);
+      f.litter(stones,true);
+      f.litter(blades,true);
+    },true);
     const culvert=moatCulvert(level);
     if(culvert) batch(new T.Box3().setFromObject(culvert).min,f=>f.litter(culvert.geometry,true));
     if(crossing) batch(crossing.deck.points[0], f=>f.streamBridge(crossing.deck,crossing.slice,terrain,crossing.sill));

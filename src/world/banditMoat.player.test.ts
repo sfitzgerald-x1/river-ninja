@@ -212,6 +212,8 @@ function waysOut(q: XZ): Way[] {
     { name: 'beside the west block', foot: { x: FRONT_W - beside, z: bedN }, top: { x: FRONT_W - beside, z: -110 } },
     { name: 'beside the east block', foot: { x: FRONT_E + beside, z: bedN }, top: { x: FRONT_E + beside, z: -110 } },
     { name: 'the south bank', foot: { x: southX, z: bedS }, top: { x: southX, z: M.south.bank[0] - 4 } },
+    // (the shore at the mouth runs back to z -176: the land behind it lies at 4.5)
+    { name: "the mouth's bank", foot: { x: 19.5, z: -169 }, top: { x: 18.5, z: -175.5 } },
   ];
 }
 /** the ways out, the nearest first */
@@ -864,6 +866,45 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         say('P7', seed, `${water}; ${places.length} take-offs, the ${starts.length} best taken (${room.length} with 9 m of free way for Phase), first ${starts.slice(0, 5).map((s) => show(s.at)).join(', ')}; ${lines.join('; ')}; control, 8 m higher: ${up[0] ?? 'nobody gets up'} (${control.f.placed} tries)`);
         expect(thin).toEqual([]);
         expect(up.length).toBeGreaterThan(0);
+        expect(note.bad).toEqual([]);
+      }, T);
+
+      it('P10 at the mouth into the river: in and out on foot, held nowhere', () => {
+        const { on, water } = made(seed);
+        const w = walker(on);
+        const note = faults(), did = tally(), hows = tally();
+        // let fall everywhere there, the gravel, the bay and the river's near half
+        for (const x of metres(14.5, 27.5)) for (const z of metres(-176.5, -160.5)) {
+          if (!w.drop({ x, z })) { did.add('no room to fall'); continue; }
+          did.add('falls');
+          if (w.rest()) did.add(w.wet() ? 'at rest in the water' : 'at rest on dry ground');
+          const { how, fault } = getOut(w, () => (w.drop({ x, z }) && w.rest() ? '' : restless(w)));
+          if (fault) note.add(`seed ${seed}, let fall at (${x}, ${z}): ${fault}`);
+          else hows.add(how);
+        }
+        // off the bank into the moat's own water and back up the same way, walking, sneaking and sprinting, all along the shore
+        for (const [name, keys] of [['walking', ['forward']], ['sneaking', ['forward', 'sneak']], ['sprinting', ['forward', 'sprint']]] as const)
+          for (const x of metres(18, 26)) {
+            const bank = { x, z: -177.5 }, wet = { x: Math.min(x, 20), z: -165.5 };
+            if (!w.stand(bank)) { did.add(`${name}: no stand`); continue; }
+            did.add(`${name}: stood`);
+            const track: Track = [];
+            const go = (to: XZ, done: () => boolean, ticks: number) => {
+              for (let k = 0; k < ticks && !done() && !w.ev.back; k++) { w.step({ yaw: toward(w.p.pos, to), down: [...keys] }); mark(w, track); }
+              return done() && !w.ev.back;
+            };
+            const near = (to: XZ) => Math.hypot(w.p.pos.x - to.x, w.p.pos.z - to.z) < 0.8;
+            if (!go(wet, () => near(wet) && w.wet(), 900)) { note.add(`seed ${seed}, ${name} from (${x}, ${bank.z}): not into the water, he is at ${show(w.p.pos)}${w.ev.back ? `, ${w.ev.back}` : ''}`); continue; }
+            did.add(`${name}: into the water`);
+            if (!go({ x: 18.5, z: -175.5 }, w.out, 900)) note.add(`seed ${seed}, ${name} from (${x}, ${bank.z}): not out again, he is at ${show(w.p.pos)}${w.ev.back ? `, ${w.ev.back}` : ''}`);
+            else did.add(`${name}: out again`);
+            const held = hold(track);
+            if (held) note.add(`seed ${seed}, ${name} from (${x}, ${bank.z}): held, ${held}`);
+          }
+        say('P10', seed, `${water}; ${did.text()}; out: ${hows.text()}; ${note.n} faults`);
+        expect(did.of('falls')).toBeGreaterThan(150);
+        expect(did.of('at rest in the water')).toBeGreaterThan(60);
+        for (const name of ['walking', 'sneaking', 'sprinting']) expect(did.of(`${name}: into the water`), `${name}: into the water`).toBeGreaterThanOrEqual(5);
         expect(note.bad).toEqual([]);
       }, T);
 
