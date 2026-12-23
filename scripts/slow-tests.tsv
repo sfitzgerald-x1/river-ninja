@@ -77,6 +77,7 @@ src/mechanics/player/v53.test.ts	21	src/mechanics/player/ src/mechanics/player/m
 src/mechanics/player/v9.test.ts	32	src/mechanics/player/ src/mechanics/player/fixtures/valleyBankEast.ts src/mechanics/player/fixtures/valleyBankFar.ts src/mechanics/player/fixtures/valleyBankNorth.ts src/mechanics/player/fixtures/valleyCliffBand.ts src/mechanics/player/fixtures/valleyKeepRear.ts src/mechanics/player/slidekit.ts src/mechanics/shared/damage.ts src/mechanics/shared/testing/frozenLevel.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/ronin/deckstall.test.ts	75	src/core/gates.ts src/mechanics/ronin/ src/mechanics/ronin/ronin.ts	nightly
 src/mechanics/ronin/leash.test.ts	39	src/core/gates.ts src/mechanics/ronin/ronin.ts src/world/ascent/arena3.ts	pr	ronin-leash
+src/mechanics/sorcerer/disc.test.ts	61	src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-marks
 src/mechanics/sorcerer/fan.test.ts	265	src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-fan
 src/mechanics/sorcerer/reach.test.ts	94	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/sorcerer/schedule.test.ts	61	src/mechanics/bandit/bandit.ts src/mechanics/enemies/squad.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer
