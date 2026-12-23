@@ -233,6 +233,7 @@ src/world/journey/denFight.test.ts	112	src/mechanics/shared/battle.ts src/world/
 src/world/journey/heartWell.test.ts	58	src/world/journey/den.ts src/world/journey/heartWell.ts src/world/slideTop.ts	nightly
 src/world/journey/pondCrossing.test.ts	87	src/world/ascent/build.ts src/world/ascent/validate.ts src/world/journey/pondCrossing.ts src/world/realTries.testkit.ts	nightly
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
+src/world/kingRock.test.ts	180	src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/kingRock.ts src/world/relief.ts	pr	king-north-rock
 src/world/landforms.test.ts	25	src/world/bench.ts src/world/landforms.ts src/world/riverValley.ts src/world/route.ts src/world/validate.ts	nightly
 src/world/lateEdits.test.ts	188	src/world/ascent/roninRoof.ts src/world/empressDen.ts src/world/relief.ts src/world/roninLedge.ts src/world/stretch.ts	nightly
 src/world/lineReport.test.ts	47	src/world/relief.draft.ts src/world/relief.ts	nightly
