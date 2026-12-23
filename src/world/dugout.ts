@@ -1,9 +1,11 @@
-// WHAT STANDS IN AND BEFORE THE HIDDEN DUGOUT beside the bamboo maze's dead end D5 (-37, 650): three boulders in a loose heap at the spur's southern end, before
+// WHAT STANDS IN AND BEFORE THE HIDDEN DUGOUT beside the bamboo maze's dead end D5 (-37, 650): two boulders side by side at the spur's southern end, before
 // the gap, the blue knight in the bay, and behind him the find on its stone between two candles. The ground is World Terrain's
 // (`valleyDugout.ts`), which has also cleared what stood there: this step takes nothing away.
 //
 // (There were three more at its northern end. The two heaps flanked the way in like gateposts, and with the bamboo over the spur the northern one was what still
-// showed: World Art 2's pictures and the water coder's measurement. Without it the way round the spur is wider too.)
+// showed: World Art 2's pictures and the water coder's measurement. Without it the way round the spur is wider too.
+// Of the southern three the smallest is gone as well, and the front one is the highest now: with all three he ran on the spot between their tops, `dugout.test.ts`
+// 2c (i). Seven arrangements tried on seed 1: 142 of 7,776 tries as they stood, 2 of 5,040 like this, by the strictest count.)
 // THE BOULDERS are hunters' ground: every one is a slide-off top, so nobody rests where no white assassin reaches him. Tag 'outcrop', drawn exactly
 // like 'rock': the hunters' forest is built after this step and takes every loose solid tagged 'rock' off its ground (`huntRock`).
 // None is higher than `cap`: the north cliff's edge must stay 8.5 m over every top. One that would be is LOWER there, never moved.
@@ -26,9 +28,8 @@ export const DUGOUT_PIECES = {
     tag: 'outcrop',
     /** x, z, radius, height over the ground under its middle */
     at: [
-      [-40.4, 646.0, 0.75, 0.6],
+      [-40.4, 646.0, 0.75, 1.8],
       [-41.3, 645.2, 0.6, 1.15],
-      [-40.8, 647.0, 0.45, 0.35],
     ] as readonly (readonly [x: number, z: number, r: number, h: number])[],
     /** m under the LOWEST ground it stands on: on the spur's slope it would hang free on the lower side otherwise */
     sunk: 0.7,
@@ -39,7 +40,9 @@ export const DUGOUT_PIECES = {
     /** the tops of two that touch lie at least so far apart (m): no flat place across both */
     apart: 0.15,
   },
-  knight: { x: -61.5, z: 648, yaw: Math.PI / 2, ids: 9700, ambush: { x: -62.25, z: 648, radius: 8.25 } },
+  /** his own number, and his group's: fixed, because a saved run knows him by it, and outside every other range (the trails coder's list; the game's test links
+   *  put their fighters into groups 9700 and 9800) */
+  knight: { x: -61.5, z: 648, yaw: Math.PI / 2, id: 7801, group: 7801, ambush: { x: -62.25, z: 648, radius: 8.25 } },
   /** half of it is let into the bay's back wall; `under`, `over`: the floor */
   stone: { tag: 'find-stone', x0: -71, x1: -69.4, z0: 647.7, z1: 648.3, under: 0.2, over: 0.5 },
   find: { id: 704, x: -69.7, z: 648 },
@@ -144,10 +147,9 @@ export function addDugout(level: Level, stretch?: StretchRecord): void {
   // 2. THE KNIGHT, alone in his group: in plain sight and deaf until somebody is in his bay (contract: a heavy's `ambush`)
   const K = D.knight;
   const feet = (x: number, z: number): Vec3 => ({ x, y: hf.height(x, z), z });
-  const knight = {
-    id: free('enemy', level.spawns.enemies.map((e) => e.id), K.ids)(),
-    group: free('enemy', level.spawns.enemies.map((e) => e.groupId), K.ids)(),
-  };
+  const knight = { id: K.id, group: K.group };
+  const taken = level.spawns.enemies.find((e) => e.id === knight.id || e.groupId === knight.group);
+  if (taken) throw new Error(`the dugout's knight: number ${knight.id}, group ${knight.group}, is taken by enemy ${taken.id} of group ${taken.groupId}`);
   const spawn: EnemySpawn = { leg: 4, id: knight.id, kind: 'ninja', class: 'heavy', pos: feet(K.x, K.z), yaw: K.yaw, groupId: knight.group, ambush: { at: feet(K.ambush.x, K.ambush.z), radius: K.ambush.radius } };
   level.spawns.enemies.push(spawn);
   replaced.push({ kind: 'enemy', id: knight.id, by: D.by, added: true });

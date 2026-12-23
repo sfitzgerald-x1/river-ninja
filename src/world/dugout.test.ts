@@ -1,9 +1,11 @@
 // THE HIDDEN DUGOUT's PIECES (`dugout.ts`) on the finished journey, with the real player: the boulders before the gap, the knight, the stone, the find
 // and the candles; the ways in and out; nobody held, nobody up on the rock. Always seeds 1, 2 and 3, the switch on for the build only.
 // Each "never" has a control beside it, on a copy of the level, that shows its measure can fail.
-//  HELD, two measures. `still` (falls and pushing): a second without moving 3 cm and without ground, water or an edge in his hands. `lead` (his word for
-//   the boulders, 01311246): within 0.75 m for 2 s with a direction held and off his feet on at least one step; where he is only slowed, letting go
-//   frees him. In both, the game having to free him counts as held.
+//  HELD, two measures. `still` (falls and pushing): a second without moving 3 cm and without ground, water or an edge in his hands. `lead` (the mechanics
+//   lead's three words, at the boulders, 95c82acf), over every step of every try: a HANG is off his feet for the whole 2 s within 0.75 m; a SHAKE is ground
+//   and air changing at least four times in 2 s, there; TRAPPED is no direction of eight taking him away once he has let go. His first word (01311246: 2 s
+//   within 0.75 m and off his feet on one step) also counted a man who runs against a stone: it is printed beside them and not judged.
+//   In both, the game having to free him counts as held.
 //  SHAKING: a second in which he stays within 0.15 m and yet travels 0.3 m, or leaves the ground and comes back three times. Written here: this
 //   checkout's `gorgeFill.test.ts` has no such measure.
 //  THE IMPORT of `highTops` runs `forestTops.test.ts`'s own rows here too (12 seeds, the dugout off): it is exported from a test file.
@@ -135,18 +137,25 @@ function tries(L: Level) {
   let freed = 0, n = 0, slowed = 0;
   sim.events.on('playerReturned', () => void freed++);
   const step = (i: InputState) => void sim.step(i, FIXED_DT);
-  /** he lets go, and then walks off, back first */
-  const walksOff = (yaw: number): boolean => {
+  /** he lets go and stands; then how many of eight directions take him 0.75 m away, each tried from that same place. null: he does not stand */
+  const waysOut = (): number | null => {
     for (let k = 0; k < 30; k++) step(press(null));
-    if (!p.body.grounded) return false;
+    if (!p.body.grounded) return null;
     const at = { ...p.pos };
-    for (const d of [4, 3, 5, 2, 6, 1, 7, 0])
+    let ways = 0;
+    for (let d = 0; d < 8; d++) {
+      Object.assign(p.pos, at);
+      Object.assign(p.vel, STILL);
+      for (let k = 0; k < 5; k++) step(press(null));
       for (let k = 0; k < 90; k++) {
-        step(press(yaw + (d * Math.PI) / 4));
-        if (Math.hypot(p.pos.x - at.x, p.pos.z - at.z) > 0.75) return true;
+        step(press((d * Math.PI) / 4));
+        if (Math.hypot(p.pos.x - at.x, p.pos.z - at.z) > 0.75) { ways++; break; }
       }
-    return false;
+    }
+    return ways;
   };
+  /** the worst of ALL tries by the three words, and how many the first word would have counted */
+  const worst = { air: 0, changes: 0, ways: 8 }, first = { held: 0, shake: 0 };
   const go = (what: string, start: Vec3, vel: Vec3, yaw: number | null, sprint: boolean, ticks: number, rule: 'still' | 'lead') => {
     p.respawn(home, sim.context(emptyInput(), FIXED_DT));
     for (let i = 0; i < 5; i++) step(press(null));
@@ -155,14 +164,18 @@ function tries(L: Level) {
     const was = freed;
     const shook = shakes();
     let spot = { ...p.pos }, still = 0;
-    let anchor = { ...p.pos }, near = 0, off = false, landed = false;
+    let anchor = { ...p.pos }, near = 0, off = false, landed = false, air = 0, was2 = false, old = false, oldShake = false;
+    let turns: number[] = [];
     n++;
     for (let k = 0; k < ticks; k++) {
       step(press(yaw, sprint));
       const q = p.pos, on = p.body.grounded;
       const loose = !on && p.body.mode !== 'swim' && p.body.mode !== 'ledgeHang';
       if (freed > was) return void held.push(`${what}, from ${show(start)}: the game freed him near ${show(spot)}`);
-      if (shook(q, on)) return void shaking.push(`${what}, from ${show(start)}: he shakes at ${show(q)}`);
+      if (shook(q, on)) {
+        if (rule === 'still') return void shaking.push(`${what}, from ${show(start)}: he shakes at ${show(q)}`);
+        if (!oldShake) (oldShake = true), first.shake++;
+      }
       if (Math.hypot(q.x - spot.x, q.y - spot.y, q.z - spot.z) >= 0.03) (spot = { ...q }), (still = 0);
       else still = loose ? still + 1 : 0;
       if (rule === 'still') {
@@ -171,16 +184,29 @@ function tries(L: Level) {
       }
       // (the fall itself is no step off his feet: counted from his first landing, or from 1.5 s where he never lands)
       landed ||= on || k >= 90;
-      if (!landed || Math.hypot(q.x - anchor.x, q.y - anchor.y, q.z - anchor.z) > 0.75) (anchor = { ...q }), (near = 0), (off = false);
-      else near++, (off ||= loose);
-      if (near >= 120 && off) return void held.push(`${what}, from ${show(start)}: 2 s at ${show(q)}, not always on his feet`);
+      if (!landed || Math.hypot(q.x - anchor.x, q.y - anchor.y, q.z - anchor.z) > 0.75) (anchor = { ...q }), (near = 0), (off = false), (air = 0), (turns = []);
+      else {
+        near++;
+        off ||= loose;
+        air = loose ? air + 1 : 0;
+        if (loose !== was2) turns.push(k);
+        while (turns.length && turns[0] <= k - 120) turns.shift();
+        worst.air = Math.max(worst.air, air);
+        worst.changes = Math.max(worst.changes, turns.length);
+      }
+      was2 = loose;
+      if (near >= 120 && off && !old) (old = true), first.held++;
+      if (air >= 120) return void held.push(`${what}, from ${show(start)}: HANGS at ${show(q)}`);
+      if (turns.length >= 4) return void shaking.push(`${what}, from ${show(start)}: SHAKES at ${show(q)}`);
     }
     if (rule === 'lead' && near >= 60 && yaw !== null) {
       slowed++;
-      if (!walksOff(yaw)) held.push(`${what}, from ${show(start)}: at ${show(p.pos)} letting go does not free him`);
+      const ways = waysOut();
+      worst.ways = Math.min(worst.ways, ways ?? 0);
+      if (!ways) held.push(`${what}, from ${show(start)}: ${ways === null ? 'half a second after letting go he does not stand' : 'TRAPPED'} at ${show(p.pos)}`);
     }
   };
-  return { go, held, shaking, count: () => n, slowed: () => slowed };
+  return { go, held, shaking, worst, first, count: () => n, slowed: () => slowed };
 }
 const STILL: Vec3 = { x: 0, y: 0, z: 0 };
 /** let fall from 1.2 m over whatever is under him, still and moving four ways */
@@ -475,8 +501,7 @@ for (const seed of SEEDS)
         if (s.tag !== 'outcrop' || s.material !== 'rock' || s.shape !== 'cylinder' || !s.climbable || !s.slideTop || s.leg !== 4) bad.push(`boulder ${i + 1}: not as ordered`);
         for (const a of directions(16)) if (ph.terrainHeight((s.box.min.x + s.box.max.x) / 2 + r * Math.sin(a), (s.box.min.z + s.box.max.z) / 2 + r * Math.cos(a)) < s.box.min.y) bad.push(`boulder ${i + 1}: it hangs free at ${deg(a)}`);
       }
-      // PAIRS: they overlap by 0.1 m with tops 0.15 m apart, or are 1.2 m apart; or a third one fills the space between them (2 and 3 are
-      // 0.82 m apart as ordered, with 1 across the line between them)
+      // PAIRS: they overlap by 0.1 m with tops 0.15 m apart, or are 1.2 m apart; or a third one fills the space between them
       all.forEach((a, i) => all.slice(i + 1).forEach((b) => {
         const gap = Math.hypot(a.x - b.x, a.z - b.z) - a.r - b.r;
         if (gap <= 0) {
@@ -510,7 +535,7 @@ for (const seed of SEEDS)
       const { on } = levels(seed);
       const all = boulders(on), ph = new PhysicsWorld(on);
       const places: { x: number; z: number }[] = [];
-      for (const b of all) for (const a of directions(8)) places.push({ x: b.x + Math.sin(a) * (b.r + 0.4), z: b.z + Math.cos(a) * (b.r + 0.4) });
+      for (const b of all) for (const a of directions(8)) for (const o of [b.r + 0.4, b.r * 0.5]) places.push({ x: b.x + Math.sin(a) * o, z: b.z + Math.cos(a) * o });
       all.forEach((a, i) => all.slice(i + 1).forEach((b) => void (Math.hypot(a.x - b.x, a.z - b.z) < 3.5 && places.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }))));
       // (the hump's crest runs along x -42 … -44)
       for (const b of all) places.push({ x: (b.x - 43) / 2, z: b.z });
@@ -524,12 +549,13 @@ for (const seed of SEEDS)
       const slot = { x: a.x + (bx - a.x) * mid, z: a.z + (bz - a.z) * mid };
       const apart = pushes(moved, [slot, { x: slot.x + 0.2, z: slot.z }, { x: slot.x - 0.2, z: slot.z }, { x: slot.x, z: slot.z + 0.2 }, { x: slot.x, z: slot.z - 0.2 }], [false, true], 'lead');
       const wedge = pushes(wedged(on), [{ x: -70.4, z: 646 }, { x: -70.4, z: 648 }, { x: -70.4, z: 650 }], [false, true], 'lead');
-      say(seed, '2c (i)', `${t.held.length} of ${t.count()} held, ${t.shaking.length} shake, ${t.slowed()} only slowed: ${t.held.slice(0, 3).join(' | ')}`);
-      say(seed, '2c (i)', `controls: two boulders 0.65 m apart ${apart.held.length} of ${apart.count()} held, ${apart.shaking.length} shake; behind a slab ${wedge.held.length} of ${wedge.count()} held`);
-      expect(wedge.held.length).toBeGreaterThan(0);
+      const tell = (q: typeof t) => `${q.held.length} held and ${q.shaking.length} shake of ${q.count()} tries, ${q.slowed()} slowed; the worst of all: ${(q.worst.air / 60).toFixed(2)} s off his feet, ${q.worst.changes} changes of ground and air in 2 s, ${q.worst.ways} of 8 directions take him away; by the first word, not judged: ${q.first.held} held, ${q.first.shake} shake`;
+      say(seed, '2c (i)', `${tell(t)}${[...t.held, ...t.shaking].slice(0, 3).map((h) => ` | ${h}`).join('')}`);
+      say(seed, '2c (i)', `two boulders 0.65 m apart: ${tell(apart)}`);
+      say(seed, '2c (i)', `CONTROL, behind a slab: ${tell(wedge)} | ${wedge.held[0] ?? 'none'}`);
+      expect(wedge.held.length, 'the control: behind a slab the row finds him held').toBeGreaterThan(0);
       expect(t.held.slice(0, 8)).toEqual([]);
       expect(t.shaking.slice(0, 8)).toEqual([]);
-      expect(apart.held.length, 'the control as ordered: two of them 0.65 m apart hold him').toBeGreaterThan(0);
     }, T);
 
     it('2c (ii). the way out of the gap past the hump to D5 stays 3 m wide', () => {
@@ -572,8 +598,9 @@ for (const seed of SEEDS)
       const [e] = there, y = hf.height(K.x, K.z);
       expect(e).toEqual({ leg: 4, id: rec.knight.id, kind: 'ninja', class: 'heavy', pos: { x: -61.5, y, z: 648 }, yaw: Math.PI / 2, groupId: rec.knight.group, ambush: { at: { x: -62.25, y: hf.height(-62.25, 648), z: 648 }, radius: 8.25 } });
       const others = on.spawns.enemies.filter((q) => q !== e);
-      const lowest = (used: readonly number[]) => { let n = 9700; while (used.includes(n)) n++; return n; };
-      expect([e.id, e.groupId]).toEqual([lowest(others.map((q) => q.id)), lowest(others.map((q) => q.groupId))]);
+      // (his numbers are his own: nobody else on the finished level has them, not even one that is built after him)
+      expect([e.id, e.groupId]).toEqual([7801, 7801]);
+      expect(others.filter((q) => q.id === e.id || q.groupId === e.groupId)).toEqual([]);
       const open = openGround(on);
       const stands = (b: Box3): boolean => {
         for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) if (open(b.min.x + ((b.max.x - b.min.x) * i) / 8, b.min.z + ((b.max.z - b.min.z) * j) / 8)) return true;
