@@ -8,7 +8,6 @@
 //   In both, the game having to free him counts as held.
 //  SHAKING: a second in which he stays within 0.15 m and yet travels 0.3 m, or leaves the ground and comes back three times. Written here: this
 //   checkout's `gorgeFill.test.ts` has no such measure.
-//  THE IMPORT of `highTops` runs `forestTops.test.ts`'s own rows here too (12 seeds, the dugout off): it is exported from a test file.
 import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG, type InputState, type Level, type Solid } from '../core/contract';
 import { emptyInput } from '../core/input';
@@ -22,7 +21,7 @@ import { buildJourney } from './ascent/journey';
 import { DUGOUT_OF, DUGOUT_PIECES } from './dugout';
 import { DUGOUT } from './dugoutOn';
 import { realStandable } from './forestGround';
-import { highTops } from './journey/forestTops.test';
+import { highTops } from './journey/forestTops.testkit';
 import { capDrops, chainStep, CHAINS, type RealPlayer, realPlayer } from './realTries.testkit';
 import { capExitProblems, slideTopProblems } from './slideTop';
 

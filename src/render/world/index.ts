@@ -2,7 +2,7 @@ import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
-import { reedBeds } from './confluence';
+import { reedBeds, riverMouths } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { drinkingWells } from './drinkingWell';
@@ -29,7 +29,10 @@ import { forestReeds } from './forestReeds';
 import { driftFoot, dugoutLights, dugoutStone } from './dugout';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
+import { moatCulvert } from './moatCulvert';
 import { escarpments } from './escarpment';
+import { moatBanks } from './moatBanks';
+import { moatShingle } from './moatShingle';
 import { scarpShade } from './scarpShade';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
@@ -146,7 +149,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.animated.push(this.clouds.material);
     }
     const plots=paddies(level);
-    this.ponds=level.rivers.filter(r=>stillWater(r)&&!plots.has(r)).map(r=>new Pond(r,field,level.rivers,terrain,level.falls));
+    this.ponds=Pond.planes(level.rivers.filter(r=>stillWater(r)&&!plots.has(r)),field,level.rivers,terrain,level.falls);
+    const surfaces=this.ponds.flatMap(p=>p.strips);
     if(plots.size) {
       const surface=terraceWash(plots,field,b);
       if(surface) {
@@ -154,9 +158,9 @@ export class InkWorldRenderer implements WorldRenderer {
         this.root.add(surface);this.animated.push(surface.material);
       }
     }
-    for(const pond of this.ponds) this.root.add(pond.mesh);
+    for(const pond of surfaces) this.root.add(pond.mesh);
     const camp = sakuraCamp(level.decor);
-    const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
+    const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
@@ -228,8 +232,10 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
     }
     const scarps = escarpments(level, paths);
+    const moat=moatBanks(level.terrain,scarps.mask);
+    if(moat) wash.defines.MOAT_BANKS=1;
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, moat??scarps.mask,
       mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
@@ -260,9 +266,16 @@ export class InkWorldRenderer implements WorldRenderer {
       const gate=level.forts.find(f=>f.id===1)?.gate;
       if(gate) batch(toll.bridge.box.min,f=>f.tollJambs(gate));
     }
-    for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
+    for(const pond of surfaces) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
+    if(moat && surfaces.some(p=>p.mouth?.fan)) batch({x:20,y:0,z:-165},f=>{
+      const {stones,blades}=moatShingle(terrain,paths);
+      f.litter(stones,true);
+      f.litter(blades,true);
+    },true);
+    const culvert=moatCulvert(level);
+    if(culvert) batch(new T.Box3().setFromObject(culvert).min,f=>f.litter(culvert.geometry,true));
     // Keep the straight deck in the terrain contact pass above. Only its
     // timber model and rail proxies give way to the lacquered crossing.
     const fork=gateBridge({paths:level.paths,solids},'fork-footbridge');
@@ -593,7 +606,7 @@ export class InkWorldRenderer implements WorldRenderer {
       s===gorge?.west || s===gorge?.east);
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
-      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));
+      riverMouths(r,surfaces), joins.get(r)));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
