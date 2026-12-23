@@ -267,10 +267,10 @@ export const COMBAT = {
   chargeFull: 1.0, // s held for charge = 1
   chargeMoveSpeed: 1.0, // m/s (was 1.4: "a bit too fast … cartoonish"): the slow, deliberate step while holding the charge pose — from the first charge frame until release, at any charge level (≈ 30 % of walkSpeed: a weighty, deliberate step); stick-driven only, any direction, facing the camera / lock target
   chargeStepAccel: 30, // m/s²: reach / leave that step speed crisply (a step, not a drift); entering a charge at speed brakes at combat's chargeBrake
-  spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
-  // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
+  spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 20, damageMax: 30 /* two light swings, three at full charge (user: "make it the damage of 2 attacks, and can charge to 3x"; was 22 … 40): its stagger is its worth */, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
+  // --- soft targeting (no lock needed): swipes turn toward and step up to the CLOSEST enemy in reach, all round him (combat/autoTarget.ts); the two numbers below are the assist ahead of the look ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
-  softHalfAngle: 45 * D, // around the attack bearing = the CAMERA's look direction at the press (user: "You should attack in the direction you are looking/clicking"); was 60° around the move input. A live lock still wins.
+  softHalfAngle: 45 * D, // around the CAMERA's look at the press: the assist when nobody is in reach (user, later: "make your attacks auto lock on the closest enemy"; before: "attack in the direction you are looking/clicking"). A live lock still wins.
   /**
    * FOOTWORK (user: "the extra steps during combat are also a bit too much … crabwalking"): one decisive
    * displacement per attack, and none when it is not needed.
@@ -424,7 +424,7 @@ export const STEALTH = {
 } as const;
 
 export const NINJA = {
-  hp: 40, // a 3-hit combo (34) leaves a sliver and the finisher knocks the ninja away; a full-charge spin (40) kills outright; five shurikens; assassinations always kill
+  hp: 40, // a 3-hit combo (34) leaves a sliver and the finisher knocks the ninja away; a full-charge spin (30) leaves one light swing (10); five shurikens; assassinations always kill
   patrolSpeed: 2.2,
   investigateSpeed: 3.5,
   chaseSpeed: 7.5, // slower than the player's run (8.5): you can always disengage
@@ -592,9 +592,9 @@ export const HEAVY = {
   radius: 0.5, // body (BODY_SIZE has no entry for it: the heavy's bounds() uses these)
   height: 2.05,
   hp: 180,
-  damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 24
+  damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 18
   shurikenTaken: 0.3, // shurikens are chip damage only
-  staggeredTaken: 1.5, // while poise-broken: × 1.5 on top of the armour (a combo deals 30.6, a full spin 36)
+  staggeredTaken: 1.5, // while poise-broken: × 1.5 on top of the armour (a combo deals 30.6, a full spin 27)
   poise: 60, // swipes 8 / 8 / 16, a full spin 55 (a spin after one combo breaks it), assassination 55
   poiseRegen: 10, // per s after poiseRegenDelay
   poiseRegenDelay: 2.5,

@@ -11,6 +11,7 @@ import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
 import { AttackSwing, swingTarget } from './attackSwing';
 import { Input, emptyInput } from '../core/input';
+import { BarredGates } from '../core/barredGates';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
@@ -18,12 +19,13 @@ import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav, squadsOf } from '../mechanics/enemies';
+import { isEnemyActor } from '../mechanics/shared/enemy';
 import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
-import { HeartTracker } from './hearts';
+import { HeartTracker, enterWithHearts } from './hearts';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -34,9 +36,11 @@ declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
+import { ThresholdHeal } from './threshold';
+import { GateKeepers, sealsOf } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, removeBeatenGroups, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -102,27 +106,27 @@ if (params.has('newrun')) {
 }
 const loaded: RunSave | null = NEW_RUN ? null : store.load();
 const savedRun = loaded && provenWins(loaded, level);
+// barred gates (Level.barredGates): bars solid from here, so neither the shrine of a run carried onto today's map nor a resume
+// pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken) }) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
 const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
-const saved: RunSave | null =
-  savedRun &&
-  carryOver(savedRun, unseen, level, {
-    standable: (id) => searchReturnPose(sim.physics, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos) !== null,
-    pastBoss: (id, b) => pastUnbeatenBoss(level, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos, b),
-  });
+const route = routeFacts(level, sim.physics);
+const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, route);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
 const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
-const shrineTracker = new ShrineTracker(shrinesOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
+const shrineTracker = new ShrineTracker(resumePointsOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
+let resumedAt: number | null = null; // the resume point `resumePose` belongs to
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
 if (saved) {
@@ -131,13 +135,14 @@ if (saved) {
     beaten.push(b);
     fights.defeat(b.fortId);
   }
-  for (const id of saved.killed) killedIds.add(id);
+  for (const id of persistableKilled(saved.killed, groups, fights.beaten)) killedIds.add(id); // (as applySaveToLevel reads it)
   for (const id of saved.spent) spentIds.add(id);
-  shrineTracker.restore(saved.shrine, saved.shrines);
+  shrineTracker.restore(resumeAt(level, saved, route), reachedToday(level, saved.shrines), saved.beaten); // (the same choice with and without a card)
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
-  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
+  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null && shrineTracker.last === saved.shrine ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
+  resumedAt = shrineTracker.last;
   level.spawns.player = pose.pos;
   level.spawns.playerYaw = spawnYaw = pt.yaw;
 }
@@ -146,12 +151,14 @@ if (saved) {
 const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
 const gates = new GateController(sim, {
   swing: true,
+  ...(barred ? { extraSolids: () => barred.solids() } : {}),
   camera: () => {
     camSeg.from = cam.target;
     cam.idealEye(camSeg.to);
     return camSeg;
   },
 });
+barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid list
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -161,9 +168,13 @@ const pickups = Pickups.of(level);
 const powers = new BossPowers(sim.events, () => sim.actors);
 if (debugStart) powers.skip(level, debugStart.fortsBefore, player);
 if (saved) powers.resume(saved, player);
+// the full heal at the Shogun's doors (BarredGate.heal): it hears every lift, so it is built before barred.restore()
+const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
+// what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
+const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), (fortId) => gates.isSealed(fortId) && !fights.engaged.size);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
@@ -202,9 +213,11 @@ document.body.appendChild(againBtn);
 // (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
 // `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
 const hearts = new HeartTracker(PLAYER.hearts);
+// ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned, all of them full
+const priorKills = debugStart ? Math.max(0, Math.floor(Number(params.get('kills'))) || 0) : 0;
 sim.events.on('hit', (e) => {
   if (!e.killed || e.attackerId !== player.id) return;
-  const up = hearts.onKills(run.uniqueKills);
+  const up = hearts.onKills(run.uniqueKills + priorKills);
   if (up) sim.events.emit('maxHealthUp', up);
 });
 const shareLink = document.createElement('a');
@@ -404,6 +417,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       const pt = resumePoint(level, shrineTracker.last, runSpawn);
       if (pt.name) toast(pt.name);
     }
+    if (saved) barred?.restore(); // behind the boot veil: gates opened at this load are drawn already open
     runLive = true;
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
@@ -412,9 +426,9 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
-  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
-  // came back with run.restore above)
-  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
+  // the hearts he has earned (a restored run's counted kills came back with run.restore above; a practice start brings its own count,
+  // `?kills=`): full at a page's start
+  enterWithHearts(hearts, run.uniqueKills + priorKills, reason, player, sim.events);
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -427,12 +441,15 @@ sim.events.on('bossDefeated', (e) => {
   if (fights.beaten.has(e.fortId)) return;
   fights.defeat(e.fortId);
   beaten.push(e.boss ? { fortId: e.fortId, boss: e.boss } : { fortId: e.fortId });
+  // his arena's exit is the resume point from this step on, whether or not the player outlives him (Checkpoint.bossExit)
+  if (shrineTracker.fell(e.fortId)) savedNoteT = SAVED_NOTE_S;
   saveDue = true;
 });
 sim.events.on('hit', (e) => {
   if (e.killed && e.targetId !== player.id && e.targetId < 10_000) killedIds.add(e.targetId);
 });
 sim.events.on('pickup', (e) => spentIds.add(e.id));
+sim.events.on('barredGate', () => (saveDue = true)); // a lifted gate stays open after a death or a reload
 sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker counted it (it subscribed first)
 
 function buildSave(): RunSave {
@@ -452,9 +469,11 @@ function buildSave(): RunSave {
     beaten: [...beaten],
     rung: [],
     abilities: powers.abilities(),
-    killed: persistableKilled(killedIds, groups, fights.beaten),
+    killed: persistableKilled(new Set([...killedIds, ...keepers.fallenIds()]), groups, fights.beaten), // (a keeper however he died)
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
+    ...(barred ? { opened: barred.openedIds() } : {}),
+    ...(keepers.reachedIds().length ? { reached: keepers.reachedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
     edition: currentEdition(editions),
@@ -489,17 +508,35 @@ store.onConflict = () => {
 };
 store.acquire().catch(() => undefined); // (never rejects: every lock failure turns read-only with the notice)
 
+/** A resume point was reached: its validated pose goes into the save. */
+function resumeFrom(id: number): void {
+  resumedAt = id;
+  const pt = resumePoint(level, id, runSpawn);
+  const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
+  resumePose = { ...pose.pos, yaw: pt.yaw };
+}
+/** s after a mini-boss's fall: the message of his power has gone by then. */
+const SAVED_NOTE_S = 4;
+let savedNoteT = 0;
+/** "Run saved", once the power's message is gone; not where nothing is saved (a practice start, another tab's run) or while he
+ *  is down (the resume says where he is). */
+function stepSavedNote(dt: number): void {
+  if (savedNoteT <= 0 || (savedNoteT -= dt) > 0) return;
+  if (store.role === 'writer' && player.alive()) toast('Run saved');
+}
+const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
+const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
+
 /** Reach check, once per step: a living, grounded player outside any boss fight, with a shrine in reach (`shrineInReach`:
  *  within 4 m, about level with it, no barrier between them) or inside one of its zones. */
 function stepShrines(): void {
   const v = player.view();
-  const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
-  const inFight = fights.inFight(player.pos, level.forts, hasBoss);
+  const inFight = inBossFight();
+  const before = resumedAt;
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
+  // the step's one choice: a shrine reached and any boss's exit alike, the last of them on the route
+  if (shrineTracker.last !== null && shrineTracker.last !== before) resumeFrom(shrineTracker.last);
   if (!cp) return;
-  const pt = resumePoint(level, cp.id, runSpawn);
-  const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
-  resumePose = { ...pose.pos, yaw: pt.yaw };
   const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
   toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
   saveDue = true;
@@ -536,6 +573,30 @@ function respawnUnbeatenGroups(si: SimContext['input']): void {
   });
 }
 
+/** A gate's keeper who is lost (fallen through the world, stuck, or cut off from his post) comes back to it, fresh, by the
+ *  respawn a resume uses. Alert if he had been woken, or with the player within 20 m of the post; else asleep. */
+function putKeeperBack(id: number, woken: boolean): boolean {
+  const s = loadSpawns.find((e) => e.id === id);
+  const pos = s && searchReturnPose(sim.physics, s.pos);
+  if (!s || !pos) return false;
+  const ctx = sim.context(emptyInput(), FIXED_DT);
+  const squads = squadsOf(sim.physics);
+  replaceGroups<SimContext, Actor>(sim, new Set([id]), new Set(), [], ctx, {
+    release: (one) => {
+      for (const sq of squads) {
+        sq.release(one);
+        sq.members.delete(one);
+      }
+    },
+    emitDisengage: () => undefined,
+    spawnFresh: () => components.spawnSome(sim, level, [{ ...s, pos: { ...pos } }]),
+  });
+  prevPos.delete(id); // (drawn at his post at once, not sliding there)
+  const back = sim.actors.find((a) => a.id === id);
+  if (back && isEnemyActor(back) && (woken || Math.hypot(player.pos.x - pos.x, player.pos.z - pos.z) <= 20)) back.notice(ctx, { ...player.pos }, 'group');
+  return !!back;
+}
+
 /** After the death beat: back at the last shrine reached (or the run's spawn), abilities kept, fully restored. */
 function resumeAfterDeath(si: SimContext['input']): void {
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
@@ -543,6 +604,14 @@ function resumeAfterDeath(si: SimContext['input']): void {
   const pose = resolveResumePose(sim.physics, pt, stored, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   if (shrineTracker.last !== null) resumePose = { ...pose.pos, yaw: pt.yaw };
   respawnUnbeatenGroups(si);
+  const squads = squadsOf(sim.physics);
+  removeBeatenGroups<SimContext, Actor>(sim, groups, fights.beaten, sim.context(si, FIXED_DT), (id) => {
+    for (const sq of squads) {
+      sq.release(id);
+      sq.members.delete(id);
+    }
+  });
+  keepers.forget(); // (a court's last one, hidden again, has his ten seconds again, as after a load)
   dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
   spawnYaw = pt.yaw;
   const ctx = sim.context(si, FIXED_DT);
@@ -750,9 +819,14 @@ const loop = new Loop({
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
+    stepSavedNote(FIXED_DT);
     if (run.takeResume()) resumeAfterDeath(si);
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
+    barred?.step(); // after the resume, so it judges the roster as it now stands
+    if (keepers.any && keepers.step({ pos: player.pos, alive: player.alive() }, stepDt)) saveDue = true; // (after the gates)
+    // after the gates' lifts (`barredGate` is emitted before `gateHeal`); never in a spawn-in or the death beat
+    if (barred) thresholdHeal.step(player, { grounded: player.view().grounded, spawning: spawnT > 0 || run.falling, inFight: inBossFight(), beaten: fights.beaten });
     if (saveDue) {
       saveDue = false;
       writeSave();
@@ -788,6 +862,7 @@ const loop = new Loop({
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
+    if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
@@ -878,9 +953,9 @@ function withCappedCompile<R>(fn: () => R): R {
 }
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
-bootStage('waking the ninja…', BOOT.models);
+bootStage('grinding the ink…', BOOT.models);
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
-  .then(() => bootStage('grinding ink…', BOOT.warm))
+  .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found

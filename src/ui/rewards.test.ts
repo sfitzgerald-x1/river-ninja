@@ -81,6 +81,21 @@ describe('heal, ink spill and Fire charge', () => {
       expect(frame(view({ hp: 4, maxHp: 5 }), 0.7).rects.some(glow)).toBe(false);
     }
   });
+  it('a full heal at the Shogun\'s doors refills his hearts one by one, gold as each comes in, and never shows more than he has', () => {
+    const { bus, frame } = setup();
+    // (vitality's own red pips; from two hearts: at one the danger wash wants a real page)
+    const hearts = (rects: { fill: string; alpha: number }[]) => rects.filter(x => x.fill === P.scarfRed && x.alpha === 1).length;
+    const row = (hp: number, dt: number) => { const r = frame(view({ hp, maxHp: 6 }), dt); return { red: hearts(r.rects), gold: r.rects.some(x => x.fill === P.gold && x.alpha > 0) }; };
+    row(2, 0.01);
+    const full = (() => { const s = setup(); return hearts(s.frame(view({ hp: 6, maxHp: 6 })).rects); })();
+    const two = (() => { const s = setup(); return hearts(s.frame(view({ hp: 2, maxHp: 6 })).rects); })();
+    expect(full - two).toBe(4);
+    bus.emit('gateHeal', { gateId: 8, pos: { x: 0, y: 0, z: 0 }, amount: 4 });
+    const early = row(6, 0.05), mid = row(6, 0.25);
+    expect(early.red).toBeLessThan(mid.red); expect(mid.red).toBeLessThan(full); expect(mid.gold).toBe(true);
+    expect(row(2, 0.05).red).toBe(two); // (hit in the middle of it: his real health caps the row)
+    const done = row(6, 1.5); expect(done.red).toBe(full); expect(done.gold).toBe(false);
+  });
   it('ticks each ability the ink spill recharged, with the seconds it gained, and only those', () => {
     const { bus, frame } = setup();
     const abilities = [

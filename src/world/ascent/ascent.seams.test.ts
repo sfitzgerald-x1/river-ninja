@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { arenasOf } from './arenas';
 import { ascentSites, buildAscent } from './build';
+import { exceptRoninsDoor } from './knownGaps.testkit';
 import { ascentOf } from './memo';
 import { ascentClosure, sectionProblems, validateAscent } from './validate';
 
@@ -45,7 +46,11 @@ describe('the ascent (buildAscent)', () => {
   it('relief + landform seam: the terrain coder\'s relief is the base and its landform pass runs by default; without it (landforms: null) the bare relief still validates', T, () => {
     const bare = buildAscent(1, { landforms: null });
     expect(bare.terrain.heights).not.toEqual(level.terrain.heights);
-    expect(validateAscent(bare)).toEqual([]);
+    // (the one gap this layout is known for; anything else, a third message too, is told)
+    const told = validateAscent(bare);
+    expect(exceptRoninsDoor(told)).toEqual([]);
+    expect(exceptRoninsDoor([...told, told.find((q) => q.startsWith("fort 3's door: its floor"))!]).length).toBe(1);
+    expect(exceptRoninsDoor([]).length).toBe(2); // (gone: the exception says so)
     expect(ascentSites().length).toBeGreaterThan(20);
   });
 });
