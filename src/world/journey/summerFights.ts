@@ -36,6 +36,12 @@ export const SUMMER_KEEPERS = {
    *  round a bend, and from the knight's ground no line runs along the trail to the sorcerer's post */
   find: [[5, 59], [16, 63], [25, 68], [31, 74.5], [38, 76], [46, 74]],
   oval: [[46, 73.5, 6.5], [40, 72.5, 5.5]],
+  /** THE TRAIL ENDS IN THE WOOD (the user, 2026-12-23: "just add some trees around the shuriken location so it feels like a forrest path deadend"): maples in a
+   *  horseshoe behind and beside the stone and the old pagoda, bushes and ferns under them, the trail its only opening; and the wood closes in along the last
+   *  stretch. The oval above stays what is free of SLOW growth. `box` [x0, z0, x1, z1]: where they may stand. In m: `ring` from the find to a trunk, `trail` from
+   *  the trail's middle to its bark, `sight` from every line on which the blade is seen from the trail, `wall` from the town's wall, `space` trunk to trunk */
+  deadEnd: { box: [32, 63, 62, 80], ring: 3.1, trail: 1.6, sight: 0.55, pagoda: 1.5, wall: 5.5, space: 2.1, scale: [1.05, 1.35], slope: 45,
+    under: { cell: 0.85, trail: 1.3, low: 1.9, find: 1.7, pagoda: 1, sight: 0.9, bush: [0.85, 1.3], fern: [0.8, 1.15] } },
   /** THE MAIN GATE, barred until both have fallen (`SUMMER_TOWN.gates.main`). `bar`: half its thickness; `court` [x0, z0, x1, z1]: both posts and
    *  the ways between them, at any height */
   gate: { bar: 0.25, court: [-70, -14, 56, 100] },

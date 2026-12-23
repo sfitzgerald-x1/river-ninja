@@ -625,6 +625,53 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     P.clear(rx - a, rz - b, rx + a, rz + b, { trees: true, undergrowth: true, zones: false, rocks: true });
   }
 
+  // ---- the dead end round the find (`deadEnd`): from the find outward, each tree where every rule lets it stand; a seed of its own, so no other tree moves
+  if (keepers) {
+    const D = K.deadEnd;
+    const [x0, z0, x1, z1] = D.box;
+    // (the lines on which the blade is seen: from every half metre of the trail's second half)
+    const eyes: XZ[] = [];
+    for (let k = 1; k < FIND.length; k++) {
+      const [[ax, az], [ex, ez]] = [FIND[k - 1], FIND[k]];
+      const n = Math.ceil(Math.hypot(ex - ax, ez - az) / 0.5);
+      for (let i = 0; i < n; i++) if (ax + ((ex - ax) * i) / n > 19) eyes.push([ax + ((ex - ax) * i) / n, az + ((ez - az) * i) / n]);
+    }
+    const blade: XZ = [fx, fz];
+    const inTheWay = (x: number, z: number, m: number) => eyes.some((e) => segD(x, z, [e, blade]) < m);
+    const beside = (x: number, z: number, m: number, all: readonly { box: { min: { x: number; z: number }; max: { x: number; z: number } } }[]) => all.some(({ box: b }) => Math.hypot(Math.max(b.min.x - x, x - b.max.x, 0), Math.max(b.min.z - z, z - b.max.z, 0)) < m);
+    const walls = solids.filter((s) => /^town-/.test(s.tag ?? ''));
+    const rng = new Rng((Math.imul(ctx.seed, 73856093) ^ 0x3b9d5) >>> 0 || 1);
+    const tries: { x: number; z: number; k: number; seed: number; d: number }[] = [];
+    for (let z = z0; z < z1; z += 0.6) for (let x = x0; x < x1; x += 0.6) {
+      const t = { x: r3(x + rng.range(0, 0.6)), z: r3(z + rng.range(0, 0.6)), k: rng.next(), seed: rng.int(1, 1 << 30), d: 0 };
+      tries.push({ ...t, d: Math.hypot(t.x - fx, t.z - fz) });
+    }
+    for (const { x, z, k, seed: first, d } of tries.sort((a, b) => a.d - b.d)) {
+      let seed = first;
+      while (((Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0) >>> 7) % 6 >= 2) seed++;
+      const scale = r3(D.scale[0] + (D.scale[1] - D.scale[0]) * k);
+      const r = trunkBaseRadius('maple', scale, seed) as number;
+      if (d < D.ring + r || segD(x, z, FIND) < D.trail + r || inTheWay(x, z, D.sight + r) || Math.hypot(x - mx, z - mz) < D.pagoda + r) continue;
+      if (slope(x, z) > D.slope || wet(x, z, W.tree.water) || beside(x, z, D.wall + r, walls) || beside(x, z, W.tree.gap + r, solids)) continue;
+      if (P.out.solids.some(({ box: b, tag }) => (tag === 'trunk'
+        ? Math.hypot((b.min.x + b.max.x) / 2 - x, (b.min.z + b.max.z) / 2 - z) < Math.max(D.space, (b.max.x - b.min.x) / 2 + r + W.tree.gap + 0.05)
+        : beside(x, z, W.tree.gap + r, [{ box: b }])))) continue;
+      maple(x, z, r, scale, seed, r3(k * Math.PI * 2));
+    }
+    const U = D.under;
+    const stand = P.out.solids.filter((s) => s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1);
+    for (let z = z0; z < z1; z += U.cell) for (let x = x0; x < x1; x += U.cell) {
+      const [px, pz, k, turn, size] = [r3(x + rng.range(0, U.cell)), r3(z + rng.range(0, U.cell)), rng.next(), rng.next(), rng.next()];
+      // (where the clearing was, and behind the find on to the foot of the rock, where bare ground showed between the last trees; elsewhere the wood has its own)
+      if (px < fx + 3 && !K.oval.some(([a, b, c]) => Math.hypot(px - a, pz - b) < c + 0.6)) continue;
+      const t = segD(px, pz, FIND);
+      if (t < U.trail || Math.hypot(px - fx, pz - fz) < U.find || Math.hypot(px - mx, pz - mz) < U.pagoda || inTheWay(px, pz, U.sight) || slope(px, pz) > 50 || beside(px, pz, 0.35, stand)) continue;
+      const bush = t > U.low && k < 0.65;
+      const [lo, hi] = bush ? U.bush : U.fern;
+      P.decor('grass', px, pz, { yaw: r3(turn * Math.PI * 2), scale: r3(lo + (hi - lo) * size), tag: bush ? 'bush' : 'fern' });
+    }
+  }
+
   // ---- the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');
   // (3.5 m clear of the River shrine, as every shrine, while it stands there: a box that comes nearer ends there, on the side that leaves the most of it)

@@ -261,12 +261,37 @@ for (const seed of SEEDS)
       expect(fresh).toEqual([]);
     }, T);
 
-    it('the clearing: 14.5 m from the knight; no trunk and no growth in it or round him; the growth stands unbroken behind it', () => {
+    it('the clearing, a dead end in the wood (the user): 14.5 m from the knight; trees all round the find but for its trail; no slow growth in it or round him, unbroken behind it', () => {
       const l = level(seed);
       const ph = new PhysicsWorld(l);
       const edge = Math.min(...K.oval.map(([x, z, r]) => far(xz(K.knight.at), { x, z }) - r));
       const trunks = l.solids.filter((s) => s.tag === 'trunk').map((s) => ({ ...middle(s), r: (s.box.max.x - s.box.min.x) / 2 }));
-      expect(trunks.filter((t) => inOval(t.x, t.z, -t.r)).map(say), 'trunks in the oval').toEqual([]);
+      // the trail and the find itself are clear of every trunk's bark
+      const off = (q: { x: number; z: number }) => Math.min(...K.find.slice(1).map(([bx, bz], k) => {
+        const [ax, az] = K.find[k];
+        const u = Math.max(0, Math.min(1, ((q.x - ax) * (bx - ax) + (q.z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+        return Math.hypot(q.x - ax - (bx - ax) * u, q.z - az - (bz - az) * u);
+      }));
+      const find = xz(K.find[K.find.length - 1]);
+      expect(trunks.filter((t) => off(t) < 1.5 + t.r).map(say), 'trunks on the trail').toEqual([]);
+      expect(trunks.filter((t) => far(t, find) < 3 + t.r).map(say), 'trunks at the find').toEqual([]);
+      // the horseshoe: seen from the find, the trail is the only opening
+      const [px, pz] = K.find[K.find.length - 2];
+      const turn = (x: number, z: number) => ((((Math.atan2(z - find.z, x - find.x) - Math.atan2(pz - find.z, px - find.x)) * 180) / Math.PI) + 360) % 360;
+      const near = trunks.filter((t) => far(t, find) < 10).map((t) => turn(t.x, t.z)).sort((a, b) => a - b);
+      const wide = Math.max(...near.slice(1).map((a, k) => a - near[k]));
+      const mouth = near[0] + 360 - near[near.length - 1];
+      console.log(`${name}, the dead end: ${near.length} trunks within 10 m of the find; the widest gap beside the trail's ${wide.toFixed(0)} deg, the trail's own ${mouth.toFixed(0)} deg`);
+      expect(near.length).toBeGreaterThanOrEqual(8);
+      expect(wide, 'a second opening').toBeLessThanOrEqual(45);
+      // none helps him up: away from the village's wall, and all of them shed him
+      const [bx0, bz0, bx1, bz1] = K.deadEnd.box;
+      const mine = l.solids.filter((s) => s.tag === 'trunk' && inOval(middle(s).x, middle(s).z, -1) && middle(s).x > bx0 && middle(s).x < bx1 && middle(s).z > bz0 && middle(s).z < bz1);
+      const walls = l.solids.filter((s) => s.tag === 'town-wall');
+      const gap = (a: Solid, b: Solid) => Math.hypot(Math.max(b.box.min.x - a.box.max.x, a.box.min.x - b.box.max.x, 0), Math.max(b.box.min.z - a.box.max.z, a.box.min.z - b.box.max.z, 0));
+      expect(walls.length).toBeGreaterThan(0);
+      expect(mine.filter((s) => walls.some((w) => gap(s, w) < 5)).map((s) => say(middle(s))), 'trunks at the wall').toEqual([]);
+      expect(mine.filter((s) => s.climbable !== false || !s.slideTop).map((s) => say(middle(s))), 'trunks that hold him').toEqual([]);
       expect(trunks.filter((t) => far(t, xz(K.knight.at)) < K.knight.clear + t.r).map(say), 'trunks round the knight').toEqual([]);
       const deep = (x: number, z: number) => denseDepth({ level: l, physics: ph }, ground(ph, x, z)) > 0;
       const slow = [...around(K.knight.at, K.knight.clear - 0.05, 0.5), ...around([43, 73], 11, 0.5).filter(([x, z]) => inOval(x, z) && z < 79.4)].filter(([x, z]) => deep(x, z));
