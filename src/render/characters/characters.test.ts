@@ -6901,3 +6901,31 @@ describe('3D character renderer', () => {
     expect(scene.children.length).toBe(0);
   });
 });
+
+describe('Bandit star evasion', () => {
+  it('ducks into the run, keeping the ordinary runner’s foot plants', () => {
+    const rig = new Rig(library, 'ninja', 'bandit');
+    const reference = new Rig(library, 'ninja', 'bandit');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'bandit', anim: 'run', awareness: 'alert' };
+    v.vel.z = 7;
+    for (let i = -22; i <= 21; i++) {
+      v.pos.z += 7 * FIXED_DT;
+      v.animTime += FIXED_DT;
+      v.starEvade = undefined;
+      reference.pose(v, FIXED_DT);
+      if (i >= 0) v.starEvade = { n: 1, t: i / 21, kind: 'duck', fromYaw: 0 };
+      rig.pose(v, FIXED_DT);
+      if (i < 0) continue;
+      const drop = reference.parts.hood.matrixWorld.elements[13] - rig.parts.hood.matrixWorld.elements[13];
+      if (i >= 6 && i <= 14) expect(drop).toBeGreaterThan(0.38);
+      if (i === 21) expect(Math.abs(drop)).toBeLessThan(0.02);
+      for (const key of ['footL', 'footR'] as const) {
+        const shoe = new T.Vector3().setFromMatrixPosition(reference.parts[key].matrixWorld);
+        if (shoe.y < 0.07)
+          expect(shoe.distanceTo(new T.Vector3().setFromMatrixPosition(rig.parts[key].matrixWorld))).toBeLessThan(0.018);
+      }
+    }
+    rig.dispose();
+    reference.dispose();
+  });
+});

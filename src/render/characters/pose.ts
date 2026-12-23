@@ -742,6 +742,30 @@ export class Rig {
       this.support(c.hand_r, axis),
     );
   }
+  // Fold the bandit under the throw without interrupting the run cycle.
+  // The chest leads, and the knees give way over the existing shoe plants.
+  private banditDuck(t: number) {
+    const weight = smoothstep(0, 0.24, t) * (1 - smoothstep(0.66, 1, t));
+    if (!weight) return;
+    const drop = 0.31 * weight;
+    // Bake the lean into the displayed matrices only. Motion owns the
+    // local rotations and must undo its running offsets next frame.
+    const { spine_01, Head } = this.nodes;
+    this.rot.copy(spine_01.quaternion);
+    this.rotation.copy(Head.quaternion);
+    spine_01.rotateX(0.86 * weight).rotateZ(0.27 * weight);
+    Head.rotateX(-0.54 * weight);
+    this.scene.position.y -= drop;
+    this.scene.updateMatrixWorld(true);
+    spine_01.quaternion.copy(this.rot);
+    Head.quaternion.copy(this.rotation);
+    for (let sign = -1; sign <= 1; sign += 2) {
+      const ankle = (sign < 0 ? this.parts.footR : this.parts.footL).parent!;
+      const target = this.point.setFromMatrixPosition(ankle.matrixWorld);
+      target.y += drop;
+      this.contacts.bend(ankle, target, this.diff.set(sign * 0.36, 0, 1));
+    }
+  }
   private moveBone(bone: T.Object3D, axis: T.Vector3, dist: number) {
     const saved = this.restore.get(bone) ?? new T.Vector3();
     this.restore.set(bone, saved.copy(bone.position));
@@ -1400,6 +1424,8 @@ export class Rig {
         this.fade,
         dt,
       );
+    if (v.ninjaClass === 'bandit' && v.starEvade?.kind === 'duck' && (a === 'idle' || a === 'walk' || a === 'run'))
+      this.banditDuck(v.starEvade.t);
     if ((n && (climb || run)) || a === 'climb') this.fitWall(v, right);
     else if (a === 'vault' || (a === 'mantle' && !this.contacts.clip) || (a === 'slam' && !this.boss)) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
