@@ -135,7 +135,9 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(up).toBe(true);
   }, 120_000);
 
-  it('three shurikens from the open ground of the clearing kill her, from most places on it; where they do not, he sees why', () => {
+  it('a shuriken from the open ground of the clearing reaches her, from most places on it; where one does not, he sees why', () => {
+    // (it was "three kill her" until main's rule that an archer struck by a shuriken moves and evades the next ones, #654: so one
+    // of his three has to get there. Every one that misses is judged.)
     // (thrown through his own input with the game's kit, along the camera's line as the combat tests aim. Not from right under the stair, whose edge
     // is then in the way; and here and there one of the tower's posts is)
     // THE LEAD: where it does not work, the player must be able to see why. A FAULT is a place where the game's camera, the crosshair on her chest,
@@ -198,7 +200,7 @@ describe('the watchtower camp in the sakura maze', () => {
       if (d <= PLAIN && (!seen || seen.solid === bar.s)) return { fault: false, text: `in plain view: ${nameOf(bar.s)}` };
       return { fault: true, text: `${nameOf(bar.s)} (${bar.s ? `${bar.s.tag} ${bar.s.id}` : 'terrain'}), least clearance ${bar.d.toFixed(2)} m of ${HALF}, ${d.toFixed(2)} m from the camera's line${seen && seen.solid !== bar.s ? `, hidden by ${nameOf(seen.solid)}` : ''}, camera ${at3(eye)}` };
     };
-    let n = 0;
+    let [n, killed] = [0, 0];
     for (let x = cx - r; x <= cx + r; x += 1.5) for (let z = cz - r; z <= K.stair.z0 - 1.5; z += 1.5) {
       if (Math.hypot(x - cx, z - cz) > r - 0.6 || !physics.isFree({ min: { x: x - 0.4, y: h(x, z) + 0.4, z: z - 0.4 }, max: { x: x + 0.4, y: h(x, z) + 1.8, z: z + 0.4 } })) continue;
       const at = ground(x, z), sim = new Sim(level);
@@ -231,15 +233,15 @@ describe('the watchtower camp in the sakura maze', () => {
         for (const q of sim.projectiles) { const f = flown.get(q.id); if (f && f.ate === undefined) f.last = { ...q.view().pos }; }
       }
       n++;
-      if (!she.alive()) continue;
+      if (!she.alive()) killed++;
       const missed = [...flown.values()].filter((f) => !f.reached), said = missed.map((f) => ({ ...judge(at, f.from, f.chest), end: `${f.ate === undefined ? 'in the air' : nameOf(f.ate)} ${at3(f.last)}` }));
-      fail.push(`(${x.toFixed(1)}, ${z.toFixed(1)}) ${hits} hits, the others ended at ${[...new Set(said.map((q) => q.end))].join(' and ') || 'nothing: none missed'}`);
+      if (!hits) fail.push(`(${x.toFixed(1)}, ${z.toFixed(1)}) ${hits} hits, the others ended at ${[...new Set(said.map((q) => q.end))].join(' and ') || 'nothing: none missed'}`);
       const bad = said.filter((q) => q.fault);
       if (bad.length) faults.push(`${at3(at)}: ${[...new Set(bad.map((q) => q.text))].join('; ')}`);
       // (a place counts once under each reason)
       else for (const t of new Set(said.length ? said.map((q) => q.text) : [`${flown.size} thrown, all reached her`])) why.set(t, (why.get(t) ?? 0) + 1);
     }
-    console.log(`WATCH shurikens: three bring her down from ${n - fail.length} of ${n} places; not from ${fail.join(', ') || 'none'} | he sees why: ${[...why].map(([t, c]) => `${t} ${c}`).join(', ') || 'none'} | FAULTS, he sees her and not what is in the way: ${faults.length}${faults.length ? `: ${faults.join(' | ')}` : ''}`);
+    console.log(`WATCH shurikens: one of three reaches her from ${n - fail.length} of ${n} places (three bring her down from ${killed}); not from ${fail.join(', ') || 'none'} | he sees why: ${[...why].map(([t, c]) => `${t} ${c}`).join(', ') || 'none'} | FAULTS, he sees her and not what is in the way: ${faults.length}${faults.length ? `: ${faults.join(' | ')}` : ''}`);
     expect(n).toBeGreaterThan(12);
     // (soft: neither of the two hides the other)
     expect.soft(faults, 'he sees her chest, and not what eats the throw').toEqual([]);

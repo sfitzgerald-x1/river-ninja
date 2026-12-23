@@ -30,13 +30,17 @@ describe('the sakura maze', () => {
   it('takes no id from anything already built, moves nothing, and removes only what it says', () => {
     // (it does not only add: old trees and loose rocks give way, so what is left must be the build without it, less those)
     const back = (q: { id: number }) => (q.id >= own.solids[1] ? q.id - (own.solids[1] - own.solids[0]) : q.id);
-    const now = new Map(on.solids.filter((s) => !within(s, own.solids)).map((s) => [back(s), s]));
-    expect(now.size, 'an id used twice').toBe(on.solids.length - (own.solids[1] - own.solids[0]));
-    const gone = off.solids.filter((s) => !now.has(s.id)), had = new Set(off.solids.map((s) => s.id));
+    // (the gorge's rib, `valleyGorge.ts`: its front stone takes an unused id, and the maze frees some; so these stones are known by their place)
+    const rib = (s: { tag?: string }) => s.tag === 'gorge-rib', ribs = (q: typeof on) => q.solids.filter(rib).map(({ id: _, ...s }) => s);
+    expect(ribs(off).length).toBeGreaterThan(0);
+    expect(ribs(on), 'the rib in the gorge').toEqual(ribs(off));
+    expect(new Set(on.solids.map((s) => s.id)).size, 'an id used twice').toBe(on.solids.length);
+    const now = new Map(on.solids.filter((s) => !within(s, own.solids) && !rib(s)).map((s) => [back(s), s]));
+    const old = off.solids.filter((s) => !rib(s)), gone = old.filter((s) => !now.has(s.id)), had = new Set(old.map((s) => s.id));
     console.log(`SAKURA MAZE seed 1 removes: ${JSON.stringify(gone.reduce((m: Record<string, number>, s) => ({ ...m, [s.tag ?? s.material]: (m[s.tag ?? s.material] ?? 0) + 1 }), {}))}`);
     expect(gone.filter((s) => s.tag !== 'trunk' && s.tag !== 'rock' && s.tag !== 'outcrop')).toEqual([]); // (loose boulders on the trail or beside the wall go too)
     expect([...now.keys()].filter((id) => !had.has(id)), 'a piece nobody planted').toEqual([]);
-    for (const s of off.solids) if (now.has(s.id)) expect(now.get(s.id)!.box).toEqual(s.box);
+    for (const s of old) if (now.has(s.id)) expect(now.get(s.id)!.box).toEqual(s.box);
     const foes = new Map(on.spawns.enemies.map((e) => [e.id, e]));
     for (const e of off.spawns.enemies) expect(foes.get(e.id)).toEqual(e);
   });
