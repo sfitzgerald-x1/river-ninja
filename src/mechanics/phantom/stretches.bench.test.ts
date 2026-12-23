@@ -143,6 +143,26 @@ function journey(): { L: Level; ch: ChainPt[]; gap: B } {
   }
   return base;
 }
+/** OFF THE ROAD (repair of 2026-12-23): where he comes back to it: the place nearest to him with its HEIGHT counted double (a road that winds up a
+ *  slope runs above itself), only between the jumps behind and before him; of places as near, the one nearest to where he was. `off`: how far he is
+ *  from the road at `at`, aside and in height. */
+function rejoin(ch: ChainPt[], p: { x: number; y: number; z: number }, at: number, lo: number, hi: number): { s: number; off: { d: number; y: number } } {
+  const spots: { s: number; cost: number }[] = [];
+  let off = { d: 0, y: 0 };
+  for (let i = 0; i + 1 < ch.length; i++) {
+    const a = ch[i], b = ch[i + 1], l = b.s - a.s || 1e-9;
+    if (at >= a.s && at <= b.s) {
+      const t = (at - a.s) / l;
+      off = { d: Math.hypot(p.x - a.x - (b.x - a.x) * t, p.z - a.z - (b.z - a.z) * t), y: Math.abs(p.y - a.y - (b.y - a.y) * t) };
+    }
+    if (b.s < lo || a.s > hi) continue;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / (l * l)));
+    spots.push({ s: a.s + l * t, cost: Math.hypot(p.x - a.x - (b.x - a.x) * t, p.z - a.z - (b.z - a.z) * t, 2 * (p.y - a.y - (b.y - a.y) * t)) });
+  }
+  const least = Math.min(...spots.map((q) => q.cost));
+  const best = spots.filter((q) => q.cost < least + 1).reduce<{ s: number } | null>((m, q) => (!m || Math.abs(q.s - at) < Math.abs(m.s - at) ? q : m), null);
+  return { s: best?.s ?? at, off };
+}
 /** metres along the main line of the place on it nearest to p, looking only from `lo` to `hi` */
 function along(ch: ChainPt[], p: { x: number; z: number }, lo = -Infinity, hi = Infinity): number {
   let best = Infinity, at = Math.max(0, lo);
@@ -229,6 +249,9 @@ interface Try {
   healed: number;
   healedBy: Record<string, number>;
   falls: number;
+  /** s he was held up on the road, the longest time without a break, and how often he had to find the road again */
+  held: number;
+  rejoined: number;
   powers: number;
   throws: number;
   finishers: number;
@@ -295,7 +318,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   // (a tracker gives each shrine once: with fights to win the end has one of its own, asked only when they are won)
   const lastShrine = new ShrineTracker(shrinesOf(L).filter((c) => c.id === st.to));
   const mineKilled = new Set<number>();
-  const o: Try = { end: 'timeout', secs: 0, left: 0, max: 0, fights: {}, killer: null, gaveUp: [], by: {}, other: 0, killed: [], spent: [], midAt: null, midHealed: 0, healed: 0, healedBy: {}, falls: 0, powers: 0, throws: 0, finishers: 0, s: s0, where: '', farthest: 0 };
+  const o: Try = { end: 'timeout', secs: 0, left: 0, max: 0, fights: {}, killer: null, gaveUp: [], by: {}, other: 0, killed: [], spent: [], midAt: null, midHealed: 0, healed: 0, healedBy: {}, falls: 0, held: 0, rejoined: 0, powers: 0, throws: 0, finishers: 0, s: s0, where: '', farthest: 0 };
   let events: BenchEvent[] = [];
   let lastBy: string | null = null, hitNow = false;
   const nameOf = (id: number) => (groupOf.has(id) ? String(groupOf.get(id)) : '?');
@@ -395,7 +418,8 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
 
   const sawAt = new Map<number, number>(), leaveUntil = new Map<number, number>();
   let still = { x: player.pos.x, z: player.pos.z, t: 0 }, bestS = s0, bestAt = 0, throwAt = -9;
-  const chases = new Map<number, { d: number; hp: number; t: number; mine: number }>(), left = new Map<number, number>();
+  const chases = new Map<number, { d: number; hp: number; t: number; mine: number }>(), left = new Map<number, number>(), leftAt = new Map<number, number>();
+  let offSince: number | null = null, crawl = { s: s0, t: 0 };
   let lastFoe = -1;
 
   // THE FIGHTS HE MUST WIN (a stretch without any never comes in here). `fight`: the one he is at; `hopeAt`: when he last reached or threw at one
@@ -482,6 +506,8 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
     const near = foes.reduce<Actor | null>((b, a) => (!b || dist(a.pos) < dist(b.pos) ? a : b), null);
     const s = senseFor(sim, player, foes, events);
     let input = bot.decide(s);
+    // (repair: a roll he has decided on is his, also when nobody is left whom he fights: an archer he has given up on still shoots)
+    const rolls = !!input?.pressed.dodge;
     if (near) {
       if (near.id !== lastFoe) { lastFoe = near.id; say(`fights ${near.id} of ${nameOf(near.id)} at ${dist(near.pos).toFixed(0)} m`); }
     }
@@ -499,6 +525,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
         if (blocked > 10) {
           const again = (left.get(near.id) ?? 0) + 1;
           left.set(near.id, again);
+          leftAt.set(near.id, o.s);
           leaveUntil.set(near.id, again > 1 ? Infinity : sim.time + 15);
           o.gaveUp.push({ id: near.id, group: String(nameOf(near.id)), secs: +blocked.toFixed(1), lost: chases.get(near.id)!.mine - player.hp() });
           chases.delete(near.id);
@@ -507,6 +534,17 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
       }
     }
     o.s = along(ch, player.pos, o.s - 30, o.s + 30);
+    if (!foes.length && fight === null && player.view().grounded) {
+      const lo = Math.max(s0, ...mineJumps.filter((q) => q.done).map((q) => q.s)), hi = Math.min(plan.s1, ...mineJumps.filter((q) => !q.done).map((q) => q.s));
+      const back = rejoin(ch, player.pos, o.s, lo, hi);
+      if (back.off.d <= 4 && back.off.y <= 1.5) offSince = null;
+      else if (sim.time - (offSince ??= sim.time) > 0.5 && Math.abs(back.s - o.s) > 3 && o.rejoined < 8) {
+        say(`off the road by ${back.off.d.toFixed(1)} m, ${back.off.y.toFixed(1)} m in height: comes back to it at ${(back.s - plan.s0).toFixed(0)} m`);
+        (o.s = bestS = back.s), (bestAt = sim.time), o.rejoined++, (offSince = null);
+      }
+    } else offSince = null;
+    // (repair: he does not turn back for one he gave up on and has walked past)
+    for (const [id, at] of leftAt) if (o.s > at + 10 && leaveUntil.get(id) !== Infinity) leaveUntil.set(id, Infinity), say(`is past ${id}: does not turn back`);
     const j = mineJumps.find((q) => !q.done && o.s > q.s - 14);
     if (must.size) {
       if (fight !== null && !living(fight).length) {
@@ -541,7 +579,10 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
         }
       }
     }
-    if (!foes.length) {
+    // (held up: nobody to fight and not 5 m farther along the road, however much he hops about; a run takes 0.6 s for them)
+    if (foes.length || fight !== null || Math.abs(o.s - crawl.s) > 5) crawl = { s: o.s, t: sim.time };
+    o.held = Math.max(o.held, +(sim.time - crawl.t).toFixed(1));
+    if (!foes.length && !rolls) {
       // where he has to go other than on: to who is left of a fight he must win; and, those won, to an end he has already come to
       const goal = fight !== null ? lookFor(living(fight)) : must.size && !living().length && o.s > plan.s1 - 3 ? endAt : null;
       if (goal && !mineJumps.some((q) => !q.done && q.s < along(ch, goal))) input = toward(goal);
@@ -568,7 +609,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
     }
     // held up by something low: he hops, then tries to one side and the other
     if (Math.hypot(player.pos.x - still.x, player.pos.z - still.z) > 0.8 || foes.length) still = { x: player.pos.x, z: player.pos.z, t: sim.time };
-    else if (sim.time - still.t > 1 && input && input.move.y > 0) {
+    else if (sim.time - still.t > 1 && input && !rolls && input.move.y > 0) {
       const k = Math.floor((sim.time - still.t) / 0.25), side = Math.floor(k / 12) % 3;
       input = { ...input, down: { ...input.down, jump: true }, pressed: { ...input.pressed, ...(k % 3 === 0 ? { jump: true } : {}) }, move: { x: side === 1 ? 0.7 : side === 2 ? -0.7 : 0, y: 1 } } as InputState;
       if (k === 4) say('held up');
@@ -621,7 +662,7 @@ describe('stretches between shrines, measured', () => {
     for (let seed = from; seed < from + n; seed++) {
       const r = attempt(st, plan, seed);
       first.push(r);
-      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, gaveUp: r.gaveUp, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
+      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, gaveUp: r.gaveUp, held: r.held, rejoined: r.rejoined, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
       if (env.ST_LOG) fs.appendFileSync(env.ST_LOG, JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, ...r }) + '\n');
     }
     const won = first.filter((r) => r.end === 'arrived'), times = won.map((r) => r.secs).sort((a, b) => a - b);
@@ -652,6 +693,7 @@ describe('stretches between shrines, measured', () => {
       console.log(`[stretch]   fight ${g}${st.must?.includes(g) ? ' (must be won)' : st.passable?.includes(g) ? ' (may be passed)' : ''}: noticed him in ${f.length} of ${n}; hearts as it began median ${med(f.map((q) => q.hearts))} (least ${f.length ? Math.min(...f.map((q) => q.hearts)) : '-'}); it took ${med(f.map((q) => q.lost))} (most ${f.length ? Math.max(...f.map((q) => q.lost)) : '-'}); walked past (never noticed him) ${first.filter((r) => r.end === 'arrived' && !r.fights[g]).length}, left alive ${first.filter((r) => r.end === 'arrived' && r.fights[g] && !r.fights[g].cleared).length}; deaths here ${first.filter((r) => r.killer === String(g)).length}; from the first notice to its last one's death ${med(lasted).toFixed(0)} s at the median (${lasted.length} fought to the end)`);
     }
     const others = first.flatMap((r) => Object.keys(r.fights).filter((g) => !st.groups.includes(+g)));
+    console.log(`[stretch]   HELD UP on the road for more than 5 s: in ${first.filter((r) => r.held > 5).length} of ${first.length} attempts (longest ${Math.max(0, ...first.map((r) => r.held))} s; seeds ${first.flatMap((r, i) => (r.held > 5 ? [from + i] : [])).join(' ') || 'none'}) | found the road again: ${first.reduce((a, r) => a + r.rejoined, 0)} times | bench repaired 2026-12-23`);
     console.log(`[stretch]   others woken: ${others.length ? [...new Set(others)].map((g) => `${g} (${others.filter((q) => q === g).length})`).join(', ') : 'nobody'}; hearts lost to no blow ${first.reduce((a, r) => a + r.other, 0)}, deaths to it ${first.filter((r) => r.killer === 'the ground').length}; healed on the way ${first.reduce((a, r) => a + r.healed, 0)} (${['finisher', 'assassination', 'ink cache'].map((k) => `${k} ${first.reduce((a, r) => a + (r.healedBy[k] ?? 0), 0)}`).join(', ')}), at the shrine ${first.reduce((a, r) => a + r.midHealed, 0)}; falls ${first.reduce((a, r) => a + r.falls, 0)}`);
     for (const [k, r] of first.entries()) if (r.end === 'stuck' || r.end === 'timeout') console.log(`[stretch]   #${from + k} ${r.end.toUpperCase()} after ${r.secs} s, ${r.s} m on, at ${r.where}`);
     for (const [k, r] of first.entries()) if (r.end === 'unreachable') console.log(`[stretch]   #${from + k} UNREACHABLE after ${r.secs} s, ${r.s} m on: ${r.lost}, he at ${r.where}`);
