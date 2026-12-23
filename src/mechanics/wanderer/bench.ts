@@ -4,10 +4,11 @@ import type { AbilityId, CharacterView, EnemySpawn, InputState, Level } from '..
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { arena, flatLevel, solid } from '../archer/testkit';
-import { box3, type Vec3 } from '../../core/math';
+import { box3, type Box3, type Vec3 } from '../../core/math';
 import { decentBot, hintFor, spamBot, type BotMaker } from '../combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf, type Notice } from '../combat/fighter';
-import { findAssassinationTarget, stealthOf } from '../shared/perception';
+import { BERSERK_RESPECT } from '../shared/berserkRespect';
+import { findAssassinationTarget, inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { WANDERER, WANDERER_ROW, WandererActor } from './index';
 
@@ -18,6 +19,15 @@ export function clearing(): Level {
   for (let z = -8; z <= 8; z += 2.5) out.push(trunk(-6.4, z), trunk(6.4, z + 1));
   for (let x = -5; x <= 5; x += 2.5) out.push(trunk(x, -8.6), trunk(x + 1, 8.6));
   return flatLevel(out);
+}
+
+/** Is his word on the list of shared/berserkRespect.ts, as the game has it? */
+export const WORD = BERSERK_RESPECT.classes.has('wanderer');
+/** Puts it on or takes it off, for every ronin made from now on. A test puts WORD back after itself. */
+export function setWord(on: boolean): void {
+  const list = BERSERK_RESPECT.classes as Set<string>;
+  if (on) list.add('wanderer');
+  else list.delete('wanderer');
 }
 
 /** The heavy button into a raised guard (what the key hint teaches); everything else is `inner`'s. */
@@ -72,12 +82,30 @@ export interface FightOptions {
   /** who 'phase': the stroke that ends each Phase, from where, and Fire thrown right after it */
   phase?: { verb: 'heavy' | 'attack' | 'ability2'; from: 'front' | 'behind'; thenFire?: boolean };
   who: Fighter;
+  /** his word on the Berserk list for this fight (default: as the game has it) */
+  word?: boolean;
+  /** his own ground (EnemySpawn.ground; default: none, 30 m round his post) */
+  ground?: Box3[];
   hp: number;
   slash: number;
   way?: Parameters<typeof beforeBlow>[1];
   seconds?: number;
 }
+/** One Berserk of the player's, from its first step to its last (or his death). */
+export interface RageRow {
+  /** he was at full health as it began */
+  full: boolean;
+  killed: boolean;
+  /** what it cost him, as a share of his FULL health */
+  cost: number;
+}
 export interface FightRow {
+  rages: RageRow[];
+  /** While Berserk ran: s he was out of the player's picture in one go, at most (his chest, the game's 60 degrees at 16:9) */
+  unseen: number;
+  /** Steps of the fight off his ground; attacks he began while Berserk ran or less than 0.5 s after it */
+  offGround: number;
+  early: number;
   won: boolean;
   died: boolean;
   time: number;
@@ -113,11 +141,20 @@ export interface FightRow {
 }
 
 export function fight(o: FightOptions): FightRow {
+  const was = BERSERK_RESPECT.classes.has('wanderer');
+  setWord(o.word ?? was);
+  try {
+    return duel(o);
+  } finally {
+    setWord(was);
+  }
+}
+function duel(o: FightOptions): FightRow {
   Object.assign(WANDERER_ROW, { hp: o.hp, drawDamage: o.slash });
   const turn = o.seed * 2.399963;
   const jitter = { x: Math.sin(turn) * 1.5, z: Math.cos(turn) };
   const start: Vec3 = { x: jitter.x, y: 0.01, z: -5.5 };
-  const S = (id: number, cls: 'wanderer' | 'blade', x: number, z: number): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: { x, y: 0, z }, yaw: Math.PI, groupId: 9 });
+  const S = (id: number, cls: 'wanderer' | 'blade', x: number, z: number): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: { x, y: 0, z }, yaw: Math.PI, groupId: 9, ...(cls === 'wanderer' && o.ground ? { ground: o.ground } : {}) });
   // (an enemy's id decides his random choices: a fresh one every fight, or a whole row opens the same way)
   const id = 100 + o.seed * 7;
   const w = arena(o.scene === 'reds only' ? [S(id, 'wanderer', 0, 70), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)] : o.scene === 'alone' ? [S(id, 'wanderer', 0, 5 + jitter.z)] : [S(id, 'wanderer', 0, 6), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)], start, { level: o.who === 'runner' || o.who === 'sprinter' || o.who === 'turner' ? flatLevel() : clearing() });
@@ -144,7 +181,7 @@ export function fight(o: FightOptions): FightRow {
     windupWithin: (v) => (v.ninjaClass === 'wanderer' && v.telegraph === 'rush' ? 12 : 3.2),
     blowAt: (k) => (k.view.telegraph === 'rush' ? k.shownAt + k.duration + (k.distance - 1) / 26 : k.shownAt + k.duration),
   });
-  const row: FightRow = { won: false, died: false, time: 0, lost: 0, left: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0, fires: 0, fireHurt: 0 };
+  const row: FightRow = { rages: [], unseen: 0, offGround: 0, early: 0, won: false, died: false, time: 0, lost: 0, left: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0, fires: 0, fireHurt: 0 };
   // the Phase routes: at once, then as soon as it is ready again (10 s after it ends)
   let phaseAt = 0;
   let wasPhased = false;
@@ -192,6 +229,11 @@ export function fight(o: FightOptions): FightRow {
   let turnedAt = -Infinity;
   let offAt = 0;
   let punishedThen = 0;
+  let rage: { hp: number; full: boolean } | null = null;
+  let rageEnd = -Infinity;
+  let hid = 0;
+  const begun = () => r.stats.draws + r.stats.cuts + r.stats.throws;
+  const his = r as unknown as { offGround(c: unknown, q: Vec3): boolean };
   const away = Math.atan2(start.x, start.z - 5); // a runner's heading: from where they all stood, kept
   while (w.sim.time - t0 < (o.seconds ?? 90)) {
     const events = w.log.slice(seen);
@@ -278,7 +320,22 @@ export function fight(o: FightOptions): FightRow {
       }
     }
     const input = eye.see(act);
+    const hpWas = r.hp();
+    const attacks = begun();
     w.sim.step(input, FIXED_DT);
+    // what one Berserk does to him
+    const on = w.player.view().berserk === true;
+    if (on && !rage && r.alive()) rage = { hp: hpWas, full: hpWas >= r.maxHp() };
+    if (rage && (!on || !r.alive())) {
+      row.rages.push({ full: rage.full, killed: !r.alive(), cost: (rage.hp - Math.max(0, r.hp())) / r.maxHp() });
+      rage = null;
+      rageEnd = w.sim.time;
+    }
+    if (begun() > attacks && (on || w.sim.time - rageEnd < 0.5 - 1e-6)) row.early++;
+    const c = w.sim.context({ ...input, fovY: Math.PI / 3, aspect: 16 / 9 }, FIXED_DT);
+    hid = on && r.alive() && !inPicture(c, { x: r.pos.x, y: r.pos.y + 1.2, z: r.pos.z }) ? hid + FIXED_DT : 0;
+    row.unseen = Math.max(row.unseen, hid);
+    if (r.alive() && his.offGround(c, r.pos)) row.offGround++;
   }
   row.time = w.sim.time - t0;
   row.lost = begin - Math.max(0, w.player.hp());
