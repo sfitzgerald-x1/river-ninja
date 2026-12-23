@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, BarredGate, EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
-import { AWAY_MAX_S, AWAY_S, BarredGates, EDGE_M, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, courtFloorOf, holdsCourt, memberIds } from '../../../core/barredGates';
+import { AWAY_MAX_S, AWAY_S, BarredGates, EDGE_M, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, canWalkToPost, courtFloor, courtFloorOf, holdsCourt, memberIds } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
 import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
@@ -110,6 +110,8 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
       const afar = () => walksBack(r.gates, id, a);
       if (!open && !back) r.run(3, undefined, afar);
       const way = !open && !back && afar();
+      // (the rule's own map says so: a separate search, to his post, has to agree)
+      if (way) expect(canWalkToPost(r.sim.physics, a.pos, garrison(r.L).find((e) => e.id === m)!.pos), `gate ${id}: ${m} at ${show(a.pos)}: the rule joins it to the court, the separate search does not`).toBe(true);
       if (open) expect(t, `gate ${id}: open too soon with ${m} alive outside`).toBeGreaterThan(AWAY_S), expect(t).toBeLessThan(AWAY_MAX_S + LIFT_CLEAR_S + 1);
       out.push(`${m}: ${open ? `open after ${t.toFixed(1)} s` : back ? `back where he can walk to it, at ${show(a.pos)}` : way ? `holds it from outside, with a way back in, at ${show(a.pos)}` : `SHUT, at ${show(a.pos)}`}`);
       expect(open || back || way, out[out.length - 1]).toBe(true);
