@@ -36,7 +36,7 @@ import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
-import { POND_CROSSING_ON } from './journey/pondCrossing';
+import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
 import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
@@ -73,6 +73,7 @@ const LATER: Record<string, { on: boolean }> = {
   KNIGHT_POSTS_ON,
   LESSON_GONE,
   POND_CROSSING_ON,
+  POND_SOUTH_ON,
   RING_GROUND_ON,
   WAYSTATION_SHRINE_GONE,
 };
@@ -119,7 +120,8 @@ function set(stretch: boolean, palace: boolean, later = true): void {
   for (const { q, played } of LATER_PLAYED) q.on = later && played;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
-  POND_CROSSING_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
+  POND_CROSSING_ON.on = palace;
+  POND_SOUTH_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
   for (const k of Object.keys(stages)) stages[k] = palace;
 }
 
