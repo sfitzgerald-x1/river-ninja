@@ -44,6 +44,8 @@ export const AUTUMN_PATCHES = {
   battle: { x: 49, z: 268, trunk: 1 },
   /** nor round the waterfall's lip, which is seen from (46, 229) */
   lip: { at: [52, 274] as XZ, r: 7 },
+  /** view of the Empress's castle from (34, 284) over the gates: leave out the 2–3 trees right in front of that spot (the captain, 2026-12-23) */
+  castle: { line: [[34, 284], [20, 270]] as XZ[], off: 2 },
   /** the undergrowth: a piece per cell this wide, at most so many; off a path's edge, a shrine, the water, a solid (m); the steepest ground (°);
    *  within `low` m of a path's edge, on the sentry's ground and in his sight only ferns */
   under: { cell: 2.6, most: 500, path: 0.6, shrine: 2, water: 0.5, solid: 0.4, slope: 45, low: 3 },
@@ -166,7 +168,7 @@ export function journeyAutumnPatches(ctx: JourneyCtx, others: readonly LegStruct
     if (shut(x, z, A.battle.trunk) || onGround(x, z, A.sentry.trunk) || slope(x, z) > C.slope || contain(x, z) < C.rim + r) continue;
     if (toPath(x, z) < C.path + r || built.some((q) => toBox(q, x, z) < C.solid + r)) continue;
     if (enemies.some((q) => apart(q, x, z) < C.enemy + r) || shrines.some((q) => apart(q, x, z) < C.shrine + r)) continue;
-    if (wet(x, z, C.water + r) || inSight(x, z, A.sentry.off + r)) continue;
+    if (wet(x, z, C.water + r) || inSight(x, z, A.sentry.off + r) || along(A.castle.line, x, z) < A.castle.off + r) continue;
     const y = th(x, z);
     // (the lane to the den's great crown: no maple may stand up into it, den.test.ts)
     if (inCrownLane(th, x, y, z, scale)) continue;
