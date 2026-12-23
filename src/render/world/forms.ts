@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
+import { LooseSpans, looseProp } from './looseCover';
 import type { Decor, Fall, Level, LevelPath, Solid, Zone } from '../../core/contract';
 import { WalkingPaths } from './paths';
 import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/math';
@@ -558,6 +559,8 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  private readonly loose=new LooseSpans();
+
   private hunterStand(span: number, h: number, r: Rng) {
     const edge = span / 2, post = edge - .151; // include the tilt of the lashings
     const oak = [timber, wood, '#685047', '#765a47', '#594039', '#69584e'];
@@ -602,6 +605,12 @@ export class Forms extends TollKit {
   }
 
   solid(s: Solid, ground?:Heightfield) {
+    const start=this.points.length/3;
+    this.drawSolid(s,ground);
+    if(looseProp(s.tag)) this.loose.add(start,this.points.length/3);
+  }
+
+  private drawSolid(s: Solid, ground?:Heightfield) {
     const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
     // Older levels embed an entire pier flush in the last bay. Give its
@@ -1777,6 +1786,7 @@ export class Forms extends TollKit {
     g.setAttribute('position', new T.Float32BufferAttribute(this.points, 3));
     g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 4, true));
     g.setIndex(this.indices);
+    this.loose.write(g);
     this.points = []; this.colors = []; this.indices = [];
     return g;
   }

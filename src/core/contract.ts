@@ -1145,7 +1145,7 @@ export interface Battle {
   pressing?: { max: number; within: number };
   /** ONE FIGHT ON ONE GROUND: inside any of these boxes seen from above (height ignored), edges inside.
    *  Until it is won, members and red ninjas neither see, hear, follow nor attack him across its edge, and he cannot hit them across it
-   *  (what was in the air or already warned of still lands). Other classes only do not see him across it: they can hit him, and he them.
+   *  (what was in the air or already warned of still lands). For any other class there is no edge: they see, hear, follow and hit him across it, and he them.
    *  Won, it is ordinary ground. Every member's post lies on it. 10 s outside, added up over one attempt, and the battle is
    *  as it was: every member whole, back and at its post. A member killed in a battle not yet won is never saved as dead.
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
@@ -1424,6 +1424,7 @@ export interface CharacterView {
   strikeAim?: { pos: Vec3; yaw: number };
   /** A shuriken he has just evaded (docs/mechanics/star-guard.md). Set anew by each evaded star: the drawing restarts its reaction whenever `n`
    *  changes. `kind`: his class's way; `fromYaw`: the direction the star came from (world yaw); `t`: 0..1 through the reaction (0.5 s at most).
+   *  Also set, with `n` unchanged, for the move he makes after the star that struck him.
    *  Absent = no reaction is running. It says nothing about the 3 s of guard, which are the rule's alone. */
   starEvade?: { n: number; kind: 'roll' | 'step' | 'duck' | 'parry' | 'guard' | 'vanish' | 'drift'; fromYaw: number; t: number };
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
@@ -1898,6 +1899,9 @@ export interface GameEvents {
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
     kind?: HitKind;
+    /** Set when the target takes no more shurikens until the player's SWORD has cut it (the bandit lieutenant's limit), not on an ordinary
+     *  guard's spark: the HUD's one-time hint. */
+    swordOnly?: true;
     /** How a thrown weapon was turned away at the moment of contact: by his own move ('roll', 'step', 'duck', 'vanish', 'drift', 'parry') or by his guard.
      *  Absent = armour or an edge. The renderer picks the spark by this, never by his pose at the end of the frame. */
     by?: 'roll' | 'step' | 'duck' | 'vanish' | 'drift' | 'parry' | 'guard' };

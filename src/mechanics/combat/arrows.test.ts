@@ -376,11 +376,11 @@ describe('player shurikens against the new classes', () => {
     }
   };
 
-  it(`an archer-hp target (${ARCHER.hp}) dies to three shurikens (${COMBAT.shurikenDamage} each), not two`, () => {
+  it(`an archer-hp target (${ARCHER.hp}) dies to four shurikens (${COMBAT.shurikenDamage} each), not three`, () => {
     const w = thrower({ hp: ARCHER.hp });
-    volley(w, 2);
+    volley(w, 3);
     expect(w.ds[0].alive()).toBe(true);
-    expect(w.ds[0].hp()).toBe(ARCHER.hp - 2 * COMBAT.shurikenDamage);
+    expect(w.ds[0].hp()).toBe(ARCHER.hp - 3 * COMBAT.shurikenDamage);
     volley(w, 1);
     expect(w.ds[0].alive()).toBe(false);
   });

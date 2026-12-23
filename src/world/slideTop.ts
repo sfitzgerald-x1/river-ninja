@@ -8,12 +8,14 @@
 //  (2) THE FENCE: a flagged cap's shorter plan dimension (a box's shorter full X/Z extent; a cylinder's diameter) is at most
 //      1.5 m — a pier, a thin wall's or screen's top, a post, an eave strip. A wider flagged cap is allowed only by an explicit
 //      entry in SLIDE_TOP_ALLOWLIST, keyed by AUTHORED PIECE IDENTITY (a non-flat roof or dome detail: the pagoda's roofs above its
-//      ring and its finial; the bell's dome) — never by tag or material, and never a flat deck, walk or perch.
+//      ring and its finial; the bell's dome) — never by tag or material, and never a flat deck, walk or perch. The hearts'
+//      wells alone go by tag and exact size: `journey/heartWell.test.ts` holds each to its clearing.
 import type { Level, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { box3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { isGateCap, isStripBehindTower, isTowerCap } from './fortressCap';
+import { HEART_WELL } from './journey/heartWell';
 import { BODY } from './metrics';
 
 /** The fence's widest flagged cap (shorter plan dimension, m). */
@@ -34,6 +36,10 @@ const pagodaRoof = (k: number, name: string) => ({
   why: "a pagoda's pitched roof above its archer's ring: drawn as a sloping eave, never flat footing (the user kept main's pagoda; the lead's ruling)",
   is: (s: Solid, level: Level) => pagodaRoofs(level).length === 6 && pagodaRoofs(level)[k] === s,
 });
+
+/** one of a heart's well's two pieces: its tag, round, and exactly its radius and height (within 2 mm) */
+const wellPiece = (tag: string, r: number, h: number) => ({ tag: t, shape, box: { min: a, max: b } }: Solid): boolean =>
+  t === tag && shape === 'cylinder' && [b.x - a.x - 2 * r, b.z - a.z - 2 * r, b.y - a.y - h].every((d) => Math.abs(d) <= 0.002);
 
 /** `returns`: a top so wide, or with only a return zone beside it, that the game itself takes him off part of it: put back unhurt on his last
  *  safe ground (the lead, a08bcac0). It needs no clear way off from every point (`capExitProblems`). */
@@ -89,6 +95,8 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     why: 'a sloping roof in five steps: from any place he can come down on a course it is at most 0.83 m to its own edge (summerHouses.test.ts)',
     is: (s) => s.tag === 'village-roof' && s.leg === 2 && s.group !== undefined && s.group >= 592 && s.group <= 594,
   },
+  { name: "a heart's well: its body", why: 'closed from the ground to its roof: there is no floor in it or on it', is: wellPiece(HEART_WELL.tag, HEART_WELL.body.r, HEART_WELL.body.top + HEART_WELL.body.under) },
+  { name: "a heart's well: its roof", why: 'a pitched roof, drawn inside a round solid', is: wellPiece(HEART_WELL.roofTag, HEART_WELL.roof.r, HEART_WELL.roof.y1 - HEART_WELL.roof.y0) },
 ];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
