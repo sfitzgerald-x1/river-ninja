@@ -1,8 +1,9 @@
 // The hidden shurikens (Level.finds). Owned by the captain.
-// Rule (contract, Find / GameEvents.findTaken): a living player takes a find by touching it, whatever his HP. From then on he
-// carries one more shuriken for the rest of the run. It is his at once: saved in the same step, and no part of the world a death
-// takes back (worldReset.ts), so nothing here ever puts one back.
+// Rule (contract, Find / GameEvents.findTaken): a living player takes a find by touching it, whatever his HP, but never through a
+// wall or a floor. From then on he carries one more shuriken for the rest of the run. It is his at once: saved in the same step,
+// and no part of the world a death takes back (worldReset.ts), so nothing here ever puts one back.
 import type { Actor, Find, GameEvents, Level } from '../core/contract';
+import type { Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { COMBAT } from '../mechanics/shared/tuning';
 import { PICKUP_HEIGHT, PICKUP_RADIUS } from './pickups';
@@ -13,6 +14,10 @@ import type { RunSave } from './runSave';
 export const OLD_RUN_SHURIKENS = 5;
 /** A find lies on a surface at most this far (m) above or below its `pos.y`. */
 const SURFACE_BAND = 0.3;
+/** m over its place: the point of a find that must be in the clear, so that the surface it lies on does not hide it. */
+const FIND_LIFT = 0.25;
+/** m under the top of his head: the higher of the two points he reaches from. */
+const HEAD_DROP = 0.1;
 
 /** What the finished journey hides (the captain's numbers), for the pause menu's "x of y". Fixed here: counted in the level, a build that
  *  does not hold them all yet would promise too few. A test keeps the journey from ever holding more. */
@@ -27,24 +32,42 @@ export interface SecretCount {
 interface Emitter {
   emit<K extends keyof GameEvents>(type: K, payload: GameEvents[K]): void;
 }
+interface Sight {
+  lineOfSight(a: Vec3, b: Vec3): boolean;
+}
+type Taker = Pick<Actor, 'pos' | 'alive' | 'bounds'>;
+
+/** Is nothing solid between him and the find: a free line from the middle of his body, or from just under the top of his head?
+ *  (By his body as it is now: crouched under a low deck, his head is under it too.) */
+function reaches(sight: Sight, player: Taker, find: Find): boolean {
+  const { min, max } = player.bounds();
+  const to = { x: find.pos.x, y: find.pos.y + FIND_LIFT, z: find.pos.z };
+  const from = (y: number): Vec3 => ({ x: player.pos.x, y, z: player.pos.z });
+  return sight.lineOfSight(from((min.y + max.y) / 2), to) || sight.lineOfSight(from(max.y - HEAD_DROP), to);
+}
 
 export class Finds {
   /** Also ids this map does not have (a save from another edition): they count, and stay in the save. */
   private readonly taken: Set<number>;
   private counted: readonly SecretCount[] | null = null;
 
-  /** `start`: the shurikens this run began with. */
+  /** `list`: the finds still to be had. `start`: the shurikens this run began with. `hidden`: how many finds the level hides as
+   *  built, those he has included (a loaded level no longer holds them, so `list` cannot tell). */
   constructor(
     private readonly list: readonly Find[],
     readonly start: number,
+    private readonly hidden: number,
     taken: Iterable<number> = [],
   ) {
     this.taken = new Set(taken);
   }
 
-  /** `save`: the run that goes on; null = a new run or a practice start. */
-  static of(level: Pick<Level, 'finds'>, save: Pick<RunSave, 'finds' | 'startShurikens'> | null): Finds {
-    return new Finds(level.finds ?? [], save ? (save.startShurikens ?? OLD_RUN_SHURIKENS) : COMBAT.shurikenMax, save?.finds);
+  /** `save`: the run that goes on; null = a new run or a practice start. `hidden`: the level's finds, counted BEFORE
+   *  `applySaveToLevel` takes out those he has. */
+  static of(level: Pick<Level, 'finds'>, save: Pick<RunSave, 'finds' | 'startShurikens'> | null, hidden: number): Finds {
+    // (a save that does not say: from before the finds, or from a level that hides none, where every run begins with today's number)
+    const start = save?.startShurikens ?? (save && hidden > 0 ? OLD_RUN_SHURIKENS : COMBAT.shurikenMax);
+    return new Finds(level.finds ?? [], start, hidden, save?.finds);
   }
 
   /** How many shurikens he can carry now. */
@@ -52,11 +75,11 @@ export class Finds {
     return Math.min(COMBAT.shurikenCeiling, this.start + this.taken.size);
   }
 
-  /** How many he has found in this run, and of how many. Empty where the level hides none: nobody should look for what is not
-   *  there yet. The same array until he finds another. */
+  /** How many he has found in this run, and of how many. Empty where the level as built hides none: nobody should look for what
+   *  is not there yet. Still there once he has them all. The same array until he finds another. */
   secrets(): readonly SecretCount[] {
     const total = JOURNEY_SECRETS.shuriken;
-    return (this.counted ??= this.list.length ? [{ kind: 'shuriken', found: Math.min(total, this.taken.size), total }] : []);
+    return (this.counted ??= this.hidden > 0 ? [{ kind: 'shuriken', found: Math.min(total, this.taken.size), total }] : []);
   }
 
   /** Ascending, for the save. */
@@ -64,8 +87,19 @@ export class Finds {
     return [...this.taken].sort((a, b) => a - b);
   }
 
-  /** Call once per fixed step, after the sim step. Returns whether anything was taken: the save is due in this very step. */
-  step(player: Pick<Actor, 'pos' | 'alive'>, events: Emitter): boolean {
+  /** The save's two fields, as they are now. What he began with is written only where it means something: the level hides finds,
+   *  or he has some already (from another map). */
+  saved(): Pick<RunSave, 'finds' | 'startShurikens'> {
+    const finds = this.takenIds();
+    return {
+      ...(finds.length ? { finds } : {}),
+      ...(this.hidden > 0 || finds.length ? { startShurikens: this.start } : {}),
+    };
+  }
+
+  /** Call once per fixed step, after the sim step. `sight`: the live collision (shut gates too), asked only about a find within
+   *  his reach. Returns whether anything was taken: the save is due in this very step. */
+  step(player: Taker, sight: Sight, events: Emitter): boolean {
     if (!this.list.length || !player.alive()) return false;
     let any = false;
     const p = player.pos;
@@ -75,6 +109,7 @@ export class Finds {
       const dz = f.pos.z - p.z;
       const dy = f.pos.y - p.y;
       if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS || dy < -PICKUP_HEIGHT || dy > PICKUP_HEIGHT) continue;
+      if (!reaches(sight, player, f)) continue;
       const was = this.max;
       this.taken.add(f.id);
       this.counted = null;
