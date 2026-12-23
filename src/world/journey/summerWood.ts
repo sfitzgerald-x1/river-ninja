@@ -348,6 +348,10 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const { at: [cx, cz], clear: c } = K.cacheAt;
     bare.push({ box: [cx - c, cz - c, cx + c, cz + c], gap: 0 });
     P.clear(cx - c, cz - c, cx + c, cz + c, { trees: true, undergrowth: true, zones: false, rocks: true });
+    // (and none in the timber stacks on the three reds' bank)
+    const st = K.reds.stacks;
+    bare.push({ box: [st.x[0], st.z[0], st.x[1], st.z[st.z.length - 1]], gap: W.tree.gap });
+    P.clear(st.x[0] - 0.6, st.z[0] - 0.6, st.x[1] + 0.6, st.z[st.z.length - 1] + 0.6, { trees: true, undergrowth: true, zones: false, rocks: true });
     // (and no tree against the sorcerer's log pile)
     const [px0, pz0, px1, pz1] = K.pile;
     bare.push({ box: [px0, pz0, px1, pz1], gap: W.tree.gap });
@@ -576,6 +580,15 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(g.min - 1), z0, x1, r3(top), z1), tag: 'summer-wood', dense: true });
   }
 
+  // ---- the timber stacks on the bank of the three reds before the gate: he slides off their tops
+  if (keepers) {
+    const { x: [x0, x1], z, h } = K.reds.stacks;
+    for (let k = 1; k < z.length; k++) {
+      const g = P.range(x0, z[k - 1], x1, z[k]);
+      P.solid(box3(x0, g.min - 0.4, z[k - 1], x1, g.max + h, z[k]), 'wood', { tag: 'log-pile', key: `bank-log-pile-${k}` }).slideTop = true;
+    }
+  }
+
   // ---- the camps: a fire, and everyone facing it but the last, who watches the road he comes by
   // (with the keepers on the LIEUTENANT stands in 2041's place, under his own number: 2041 is RETIRED for good, no other enemy ever gets it)
   for (const c of W.camps) {
@@ -588,7 +601,8 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
       key: c.key,
       members: c.who.map((man, k) => {
         const he = keepers && man[0] === K.lieutenant.takesThePlaceOf ? K.lieutenant : null;
-        const [id, x, z] = he ? ([he.id, he.at[0], he.at[1]] as const) : man;
+        const moved = keepers ? K.reds.posts[man[0]] : undefined;
+        const [id, x, z] = he ? ([he.id, he.at[0], he.at[1]] as const) : moved ? ([man[0], ...moved] as const) : man;
         return { id, kind: 'ninja' as const, class: he ? ('lieutenant' as const) : c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI, ...structuredClone(boxed) };
       }),
     });

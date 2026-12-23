@@ -159,7 +159,11 @@ for (const seed of SEEDS)
       expect(REDS.length).toBe(3);
       for (const id of REDS) {
         const { guardBox: b, ...man } = him(l, id);
-        expect(man).toEqual(him(was, id));
+        const then = him(was, id);
+        const to = K.reds.posts[id];
+        expect([man.id, man.class, man.groupId, man.kind]).toEqual([then.id, then.class, then.groupId, then.kind]);
+        expect([man.pos.x, man.pos.z]).toEqual(to ? [...to] : [then.pos.x, then.pos.z]);
+        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 2.5 m at most`).toBeLessThan(2.5);
         expect([b!.min.x, b!.min.z, b!.max.x, b!.max.z]).toEqual([...K.reds.box]);
         expect(man.pos.x > b!.min.x + 0.5 && man.pos.x < b!.max.x - 0.5 && man.pos.z > b!.min.z + 0.5 && man.pos.z < b!.max.z - 0.5, `${id} inside his ground`).toBe(true);
         const [sx, sz] = K.shrine.at;
@@ -171,6 +175,34 @@ for (const seed of SEEDS)
       const fire = TOWN_FIGHTS.camp.fire;
       const ph = new PhysicsWorld(l);
       expect(ph.lineOfSight({ ...now.pos, y: now.pos.y + NINJA.eyeHeight }, { ...ground(ph, fire[0], fire[1]), y: ph.terrainHeight(fire[0], fire[1]) + 1.2 }), 'her camp in sight').toBe(true);
+    }, T);
+
+    it("from inside the gate nobody sees any of the three reds' ground, on the built level", () => {
+      const l = structuredClone(level(seed));
+      const M = SUMMER_TOWN.main;
+      const bar = l.barredGates!.find((g) => g.id === SUMMER_TOWN.gates.main)!.bar;
+      const mid = (a: number, b: number) => (a + b) / 2;
+      l.solids = l.solids.filter(({ box: b }) => !bar.some((q) => mid(b.min.x, b.max.x) > q.min.x && mid(b.min.x, b.max.x) < q.max.x && mid(b.min.y, b.max.y) > q.min.y && mid(b.min.y, b.max.y) < q.max.y && mid(b.min.z, b.max.z) > q.min.z && mid(b.min.z, b.max.z) < q.max.z));
+      const ph = new PhysicsWorld(l); // (the gate stands open)
+      const [x0, z0, x1, z1] = K.reds.box;
+      const own: { x: number; y: number; z: number }[] = REDS.map((id) => ({ ...him(l, id).pos }));
+      for (let x = x0 + 0.5; x < K.reds.stacks.x[0] - 0.3; x += 1.5) for (let z = z0 + 0.5; z < z1; z += 1.5) own.push(ground(ph, x, z));
+      for (let z = z0 + 0.3; z < z1; z += 0.75) own.push(ground(ph, Math.min(x1, K.reds.stacks.x[0]) - 0.35, z));
+      const sees: string[] = [];
+      let places = 0;
+      for (let x = M.x + 1; x <= -10; x += 0.5) for (let z = 127; z <= 156; z += 0.5) {
+        // (every floor he can stand on there, the houses' and the bridge's too)
+        for (const top of new Set([24, 30, 40].map((from) => ph.groundHeight(x, z, from).y))) {
+          if (!ph.isFree(box3(x - 0.35, top + 0.1, z - 0.35, x + 0.35, top + 1.7, z + 0.35))) continue;
+          places++;
+          const hand = { x, y: top + 1.1, z };
+          const what = own.find((q) => ph.lineOfSight(hand, { ...q, y: q.y + 1 }));
+          if (what) sees.push(`(${x}, ${z}) at ${top.toFixed(1)}: (${what.x.toFixed(1)}, ${what.z.toFixed(1)})`);
+        }
+      }
+      console.log(`KEEPERS seed ${seed}, the three reds' ground, ${own.length} spots of it: seen from ${sees.length} of ${places} places inside the gate${sees.length ? `: ${sees.slice(0, 12).join('; ')}` : ''}`);
+      expect(places).toBeGreaterThan(1000);
+      expect(sees).toEqual([]);
     }, T);
 
     it('the gate: one bar that closes the gateway, held by exactly these two', () => {

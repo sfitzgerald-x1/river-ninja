@@ -619,9 +619,9 @@ describe('the three reds before the open gate, all three alive', () => {
     if (LONG) expect([struck, inside]).toEqual([0, 0]);
   }, T);
 
-  // THIS ROW RESTS ON THE ARCH OF THE GATE's BRIDGE: it stands between them and hides them from nearly every place inside. Whoever lowers the bridge or
-  // moves the men runs it again
-  it('from inside the gate he throws at them for a minute: none dies without having thrown back (the arch of the bridge hides them)', async () => {
+  // INSIDE THE GATE: the timber stacks on their bank hide them (`K.reds.stacks`), and the arch of the gate's bridge helps. Whoever moves the men, the
+  // stacks or the bridge runs it again. ON TOP OF THE BRIDGE he looks over the stacks, and stands within the 18 m they throw
+  for (const inside of [true, false]) it(inside ? 'from inside the gate he throws at them for a minute: none dies without having thrown back' : 'from the top of the bridge he throws at them for a minute: they answer, none dies without having thrown', async () => {
     const ph = new PhysicsWorld(PLAIN);
     const M = SUMMER_TOWN.main;
     const men = REDS.map((id) => PLAIN.spawns.enemies.find((e) => e.id === id)!.pos);
@@ -640,8 +640,10 @@ describe('the three reds before the open gate, all three alive', () => {
       return !bars.some((q) => x > q.min.x && x < q.max.x && y > q.min.y && y < q.max.y && z > q.min.z && z < q.max.z);
     });
     const sight = new PhysicsWorld(open1);
-    for (let x = M.x + 1; x <= M.x + 9; x += 0.5) for (let z = M.z0 - 4; z <= M.z1 + 4; z += 0.5) {
-      const p = { x, y: ph.terrainHeight(x, z), z };
+    const B = SUMMER_TOWN.bridge;
+    const [X0, X1, Z0, Z1] = inside ? [M.x + 1, -12, M.z0 - 4, M.z1 + 4] : [-50, -43, M.z0 + 0.8, M.z1 - 0.8];
+    for (let x = X0; x <= X1; x += 0.5) for (let z = Z0; z <= Z1; z += 0.5) {
+      const p = { x, y: ph.groundHeight(x, z, B.top + 1).y, z };
       if (standable(ph, p)) all.push({ at: p, sees: marks.some((q) => sight.lineOfSight({ ...p, y: p.y + 1.1 }, q) && sights(sight, p, q)) });
     }
     const clear = all.filter((p) => p.sees);
@@ -680,8 +682,96 @@ describe('the three reds before the open gate, all three alive', () => {
       if (silent) mute++;
       await breathe();
     }
-    console.log(`KEPT throwing at the three from inside the gate for a minute: ${clear.length} of ${all.length} places there see one at his post or at the edge of their ground, all three alert as it begins; ${thrown} thrown, his crosshair on the chest of the nearest he sees, the nearest star ${closest.toFixed(1)} m from one; he throws from ${off.length ? `${Math.min(...off).toFixed(1)} to ${Math.max(...off).toFixed(1)}` : 'no'} m, median ${med(off).toFixed(1)} (a red throws up to ${NINJA.throwRangeMax} m); ${hits} hit, ${dead} dead in ${N} runs, they threw back ${back}; ONE DEAD WITHOUT HAVING THROWN in ${mute} (asked: at most 2 of 20)${thrown ? '' : '; HE NEVER HAD A LINE'}`);
+    console.log(`KEPT throwing at the three from ${inside ? 'inside the gate' : 'the top of the bridge'} for a minute: ${clear.length} of ${all.length} places there see one at his post or at the edge of their ground, all three alert as it begins; ${thrown} thrown, his crosshair on the chest of the nearest he sees, the nearest star ${closest.toFixed(1)} m from one; he throws from ${off.length ? `${Math.min(...off).toFixed(1)} to ${Math.max(...off).toFixed(1)}` : 'no'} m, median ${med(off).toFixed(1)} (a red throws up to ${NINJA.throwRangeMax} m); ${hits} hit, ${dead} dead in ${N} runs, they threw back ${back}; ONE DEAD WITHOUT HAVING THROWN in ${mute} (asked: ${inside ? 'at most 2 of 20' : 'none'})${thrown ? '' : '; HE NEVER HAD A LINE'}`);
     if (thrown) expect(closest, 'stars that never came near a man prove nothing').toBeLessThanOrEqual(NEAR);
-    if (LONG) expect(mute).toBeLessThanOrEqual(2);
+    if (inside) expect(clear.map((q) => say(q.at)), 'places inside from which he can aim at one').toEqual([]);
+    if (LONG) expect(mute).toBeLessThanOrEqual(inside ? 2 : 0);
+  }, T);
+
+  it('the timber stacks: he slides off their tops everywhere, is not held between them and the river, and the road to the bridge is as wide as before', async () => {
+    const { x: [x0, x1], z, h } = K.reds.stacks;
+    const [za, zb] = [z[0], z[z.length - 1]];
+    const held: string[] = [];
+    let [drops, longest] = [0, 0];
+    for (let q = za + 0.2; q < zb; q += LONG ? 0.25 : 1) for (const x of [x0 + 0.1, (x0 + x1) / 2, x1 - 0.1]) for (const keys of ['none', 'along', 'back along'] as const) {
+      const under = new PhysicsWorld(PLAIN).terrainHeight(x, q);
+      const w = world(PLAIN, () => false, { x, y: under + h + 1.2, z: q }, 0, 99);
+      drops++;
+      let up = 0;
+      for (let k = 0; k < 4 / FIXED_DT; k++) {
+        const i = emptyInput();
+        if (keys !== 'none') { i.cameraYaw = keys === 'along' ? 0 : Math.PI; i.move = { x: 0, y: 1 }; i.down.forward = i.down.sprint = true; i.held.sprint = k * FIXED_DT; }
+        w.step(i);
+        // (up there: his feet nearer to the top than to the ground, and over the stacks or against them)
+        const p = w.player.pos;
+        if (p.y - w.sim.physics.terrainHeight(p.x, p.z) > h - 0.8 && p.x > x0 - 0.6 && p.x < x1 + 0.6 && p.z > za - 0.6 && p.z < zb + 0.6) up += FIXED_DT;
+      }
+      longest = Math.max(longest, up);
+      if (up > 1.5) held.push(`${say({ x, z: q })} ${keys}: ${up.toFixed(1)} s`);
+      if (drops % 40 === 0) await breathe();
+    }
+    // between the stacks and the river: he walks out to the bridge's foot
+    const out: string[] = [];
+    let walks = 0;
+    const ph = new PhysicsWorld(PLAIN);
+    for (let q = za + 0.5; q < zb; q += 1.5) {
+      const at = { x: x1 + 0.6, y: ph.terrainHeight(x1 + 0.6, q), z: q };
+      if (!standable(ph, at)) continue;
+      walks++;
+      const w = world(PLAIN, () => false, at, 0, 99);
+      if (!run(w, [[x1 + 0.6, zb + 0.6], [x1 - 0.2, zb + 2]], false, 15).there) out.push(`${say(at)}, he got to ${say(w.player.pos)}`);
+    }
+    // the road's four metres before the bridge: free, as wide as the bridge
+    const M = SUMMER_TOWN.main;
+    const narrow = PLAIN.solids.filter((q) => q.tag === 'log-pile' && q.box.max.x > -60 && q.box.min.x < -53 && q.box.max.z > M.z0 - 0.5 && q.box.min.z < M.z1 + 0.5);
+    console.log(`KEPT the timber stacks: ${drops} drops on their tops, up there ${longest.toFixed(1)} s at the longest (asked: 1.5); held in ${held.length}${held.length ? `: ${held.slice(0, 6).join('; ')}` : ''}; between them and the river ${walks} starts, not out in ${out.length}${out.length ? `: ${out.slice(0, 4).join('; ')}` : ''}`);
+    expect(narrow.map((q) => q.box)).toEqual([]);
+    expect(walks).toBeGreaterThan(3);
+    expect(held).toEqual([]);
+    expect(out).toEqual([]);
+  }, T);
+
+  it('printed only: the fight with the three, before the stacks and with them, 4 hearts and 3 shurikens', async () => {
+    // before: the same built level without the stacks, their ground and their posts as they were
+    const BEFORE = structuredClone(PLAIN);
+    const st = K.reds.stacks;
+    BEFORE.solids = BEFORE.solids.filter((q) => !(q.tag === 'log-pile' && q.box.min.x > st.x[0] - 0.1 && q.box.max.x < st.x[1] + 0.1 && q.box.min.z > st.z[0] - 0.1));
+    expect(PLAIN.solids.length - BEFORE.solids.length).toBe(st.z.length - 1);
+    for (const e of BEFORE.spawns.enemies) if (REDS.includes(e.id)) {
+      e.guardBox!.max.z = 142;
+      e.pos = { ...OLD.spawns.enemies.find((q) => q.id === e.id)!.pos };
+    }
+    for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE the stacks', BEFORE], ['WITH them', PLAIN]] as const) {
+      const rs: Fight[] = [];
+      for (let seed = 1; seed <= N; seed++) {
+        const rng = new Rng(0x3d17 + seed * 131);
+        const at = onGround(l, -59.4 + rng.range(-0.8, 0.8), 119.5 + rng.range(-0.8, 0.8));
+        const w = world(l, (e) => REDS.includes(e.id), at, 0);
+        const foes = REDS.map((id) => w.by(id));
+        const eye = new GameEye(w.sim.physics, w.player, 0);
+        const him = stretchPlayerV2(who, { eye, seed, physics: w.sim.physics, view: viewOf(foes) });
+        const lag = lagFrames(seed);
+        const queue: (InputState | null)[] = [];
+        w.step(eye.see(null));
+        w.wake(REDS[0]);
+        let [seen, moved, end] = [0, w.sim.time, null as Fight['end'] | null];
+        while (!end) {
+          const events = w.log.slice(seen);
+          seen = w.log.length;
+          if (events.some((e) => e.type === 'hit' && (e.p.damage as number) > 0)) moved = w.sim.time;
+          if (!w.player.alive()) end = 'died';
+          else if (foes.every((f) => f.hp() <= 0)) end = 'won';
+          else if (w.sim.time - moved > 60 || w.sim.time > 300) end = 'stuck';
+          else {
+            queue.push(him.decide(senseFor(w.sim, w.player, foes, events)));
+            w.step(eye.see(queue.length > lag ? queue.shift()! : null));
+          }
+        }
+        rs.push({ end, secs: w.sim.time, joined: '', lost: w.log.filter((e) => e.type === 'playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0) });
+        await breathe();
+      }
+      console.log(`KEPT the fight with the three reds, ${who}, ${what}, printed only: ${row(rs).text}`);
+      expect(rs.length).toBe(N);
+    }
   }, T);
 });
