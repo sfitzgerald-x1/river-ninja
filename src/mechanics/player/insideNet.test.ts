@@ -430,7 +430,7 @@ describe("STAGED: an ordinary wedge on the edge of a sealed boss's court", () =>
   // (`door`: Sol, on 2d1a5a4e: a ward overlaps him as well, standing ACROSS the edge, of this fort or of another: it does not guard that edge)
   for (const door of ['none', 'of this fort', 'of another fort'] as const) it(`a door in it: ${door}: the net never moves him into the court nor out of it`, T, () => {
     const bad: string[] = [];
-    let cases = 0, fetched = 0, free = 0, still = 0;
+    let cases = 0, fetched = 0, free = 0, still = 0, beside = 0;
     for (const h of heapsThatHold().held.slice(0, door === 'none' ? 60 : 30))
       for (const [ax, sg] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as [Ax, number][])
         for (const inCourt of [true, false]) {
@@ -446,7 +446,8 @@ describe("STAGED: an ordinary wedge on the edge of a sealed boss's court", () =>
           w.min[l] = p.pos[l] + 0.05; w.max[l] = p.pos[l] + 0.45; w.min[ax] = p.pos[ax] - 3; w.max[ax] = p.pos[ax] + 3;
           const on = door === 'none' ? [] : [S(9101, box3(w.min.x, 0, w.min.z, w.max.x, 4, w.max.z), { tag: 'ward', group: door === 'of this fort' ? 1 : 2 })];
           r.sim.physics.setDynamicSolids([S(9100, box3(far.x - 1, 0, far.z - 1, far.x + 1, 4, far.z + 1), { tag: 'ward', group: 1 }), ...on]);
-          const wide = p.pos[l];
+          const wide = p.pos[l], own = p as unknown as { stepOut(...a: unknown[]): Vec3 | null }, step = own.stepOut.bind(p);
+          own.stepOut = (...a) => { const v = step(...a); if (v) beside++; return v; };
           hid(p).trail.length = 0;
           const ph = r.sim.physics as unknown as { insert(o: Solid): void };
           for (const o of h.boxes) ph.insert(o);
@@ -464,9 +465,82 @@ describe("STAGED: an ordinary wedge on the edge of a sealed boss's court", () =>
           if ((p.pos[ax] - edge) * sg > 0 !== inCourt) bad.push(`${inCourt ? 'out of' : 'into'} the court: ${h.x.toFixed(2)}, ${h.z.toFixed(2)}, its edge at ${ax} ${edge.toFixed(2)}: put to ${at(p.pos)}`);
           if (door !== 'none' && p.pos[l] > w.min[l] + 0.2) bad.push(`past the ward's middle: ${wide.toFixed(2)} -> ${p.pos[l].toFixed(2)}`);
         }
-    console.log(`INSIDE court's edge, a door in it: ${door}: ${cases} wedges, ${fetched} fetched, ${free} let out by physics, ${still} still in; ${bad.length} across the edge`);
+    console.log(`INSIDE court's edge, a door in it: ${door}: ${cases} wedges, ${fetched} fetched (${beside} right beside a door, the others to the shore, his shrine or the start, as on main), ${free} let out by physics, ${still} still in; ${bad.length} across the edge`);
     expect(bad).toEqual([]);
-    expect(fetched).toBeGreaterThan(0);
+    // (out of ordinary stone never right beside it: he goes where main puts him, or stays for the last resort)
+    if (door === 'none') expect(beside).toBe(0);
+    expect(still).toBeGreaterThan(0);
+  });
+});
+
+describe('never a key: out of ordinary stone he comes back to ground he walked, or where main puts him', () => {
+  it("a coping's corner before the drill yard's wall (the Lead): not onto the wall walk behind it, past the shut gate 1", T, () => {
+    // (staged: nobody gets to this corner in play. The yard's south wall ends at z 788.6, the walk behind it lies at 70.5)
+    const sim = new Sim(journey), p = enter(sim, { ...journey.spawns.player });
+    Object.assign(p.pos, { x: 61.5, y: 71.8, z: 788.6 });
+    hid(p).trail.length = 0;
+    expect(sim.physics.querySolids(inner(p)).length, 'in the walls').toBeGreaterThan(1);
+    let k = 0;
+    for (; k < 300 && !p.unstuckReturns; k++) {
+      sim.step(inp({}), FIXED_DT);
+      hid(p).trail.length = p.unstuckReturns ? hid(p).trail.length : 0;
+    }
+    console.log(`INSIDE the coping before gate 1: ${p.unstuckReturns ? `put back after ${(k * FIXED_DT).toFixed(2)} s to ${at(p.pos)}` : `still at ${at(p.pos)}`}`);
+    expect(p.pos.z > 787.8 && p.pos.z < 830 && p.pos.x < 62.5 && p.pos.y > 60, 'in the yard').toBe(false);
+  });
+  it("in a pavilion's stone and a ward of the Empress's shut court at once (Sol): not from outside into the court", T, () => {
+    // (staged on the real level: nobody is known to get there in play. On 57d47e41 he came from (-37.10, 39.46, 246.83) to (-36.15, 30.00, 245.63))
+    const f = journey.forts.find((q) => { const c = q.sealInside ?? q.courtyard; return -36.15 > c.min.x && -36.15 < c.max.x && 245.63 > c.min.z && 245.63 < c.max.z; });
+    if (!f) throw new Error('no court there');
+    const c = f.sealInside ?? f.courtyard, inCourt = (v: Vec3): boolean => v.x > c.min.x && v.x < c.max.x && v.z > c.min.z && v.z < c.max.z;
+    const sim = new Sim(journey), p = enter(sim, { ...journey.spawns.player });
+    sim.physics.setDynamicSolids(barriers(f));
+    Object.assign(p.pos, { x: -37.1, y: 43.15, z: 246.832142857 });
+    hid(p).trail.length = 0;
+    expect(inCourt(p.pos), 'begins outside').toBe(false);
+    let k = 0, held = 0, from = '';
+    for (; k < 300 && !p.unstuckReturns; k++) {
+      from = at(p.pos);
+      if (sim.physics.querySolids(inner(p)).length) held++;
+      sim.step(inp({}), FIXED_DT);
+      if (!p.unstuckReturns) hid(p).trail.length = 0;
+    }
+    console.log(`INSIDE a pavilion and a ward of the Empress's court: held ${held} steps, ${p.unstuckReturns ? `put back at step ${k} from ${from} to ${at(p.pos)}` : `still at ${at(p.pos)}`}`);
+    expect(held, 'in something').toBeGreaterThan(20);
+    expect(inCourt(p.pos), 'in the court').toBe(false);
+  });
+  it('in his own ward and in ordinary stone at once, right before the edge of the court (Sol): never through the stone into it', T, () => {
+    // (staged; the first is Sol's, the others stand round it. The ward ends 1 cm short of the edge it guards)
+    const bad: string[] = [];
+    let cases = 0, deep = 0, fetched = 0, physics = 0, still = 0;
+    const court = box3(-8, -5, 0.2, 8, 30, 15), from = [[-0.3, -0.212]];
+    for (let x = -0.5; x <= 0.51; x += 0.1) for (let z = -0.6; z <= 0.11; z += 0.1) from.push([x, z]);
+    for (const [x, z] of from) {
+      const r = rig({ x, y: 0, z }, { level: flat([]) }), { p } = r;
+      (r.sim.level as { forts: unknown[] }).forts = [{ id: 1, name: 'a court', bounds: court, courtyard: court, wards: [], seal: [] }];
+      Object.assign(p.pos, { x, y: 0.001, z });
+      hid(p).trail.length = 0;
+      const ph = r.sim.physics as unknown as { insert(o: Solid): void };
+      for (const o of [S(1, box3(-0.54, 0, -0.63, 0.54, 4, 0.62)), S(2, box3(-8, 0, 0.2, -0.54, 4, 0.62)), S(3, box3(0.54, 0, 0.2, 8, 4, 0.62)), S(4, box3(-0.98, 0, -0.272, -0.56, 4, -0.202))]) ph.insert(o);
+      r.sim.physics.setDynamicSolids([S(9101, box3(-0.55, 0, -0.64, 0.55, 4, 0.19), { tag: 'ward', group: 1 })]);
+      cases++;
+      if (r.sim.physics.querySolids(inner(p)).length > 1) deep++;
+      for (let k = 0; k < 40 && !p.unstuckReturns; k++) {
+        r.step({});
+        hid(p).trail.length = 0;
+      }
+      if (!p.unstuckReturns) {
+        // (begun past the stone's middle, physics pushes him out on that side in the first steps, as ever: not the net's doing)
+        if (r.sim.physics.querySolids(inner(p)).length) still++; else physics++;
+        continue;
+      }
+      fetched++;
+      if (p.pos.z > 0.2) bad.push(`from ${x.toFixed(2)}, ${z.toFixed(3)} to ${at(p.pos)}`);
+    }
+    console.log(`INSIDE his ward and stone at once: ${cases} starts, ${deep} in both, ${physics} let out by physics, ${still} still in, ${fetched} fetched, ${bad.length} of them into the court${bad.length ? `: ${bad.slice(0, 5).join(' | ')}` : ''}`);
+    expect(deep).toBeGreaterThan(cases / 2);
+    expect(still + fetched, 'left to the net').toBeGreaterThan(10);
+    expect(bad).toEqual([]);
   });
 });
 
