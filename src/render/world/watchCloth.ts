@@ -1,5 +1,7 @@
 import * as T from 'three';
 
+export const watchHem = { front: 2.55, back: 1.18 };
+
 /** One open-fronted field awning. X runs between the cedar poles; the
  * canvas falls away from the high front hem towards two short back poles.
  * Duplicate the winding for the lining, visible from below the fly. */
@@ -14,7 +16,7 @@ export function watchCloth() {
       const u = i/segments, x = (u-.5)*3.8;
       const sag = Math.max(0, 1 - (x/1.78)**2);
       const ripple = Math.sin(26*u + depth*2) + .54*Math.sin(57*u);
-      const y = 2.32 - 1.54*depth - .19*sag - .27*Math.sin(depth*Math.PI)
+      const y = T.MathUtils.lerp(watchHem.front, watchHem.back, depth) - .19*sag - .22*Math.sin(depth*Math.PI)
         + .042*ripple - drop*(1 + .11*Math.sin(u*19));
       xyz.push(x, y, 1.12 - 2.24*depth + drop*(.15 + .09*ripple));
       tint.set(colour).multiplyScalar(.94 + .14*ripple - .27*depth);

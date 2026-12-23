@@ -8,7 +8,7 @@ import { markRim } from './architecture';
 import { crestRock } from './crestRock';
 import { shrineStage, stele } from './sunken';
 import { logPile } from './logPile';
-import { watchCloth } from './watchCloth';
+import { watchCloth, watchHem } from './watchCloth';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
 import { portalPosts } from './portal';
@@ -1410,8 +1410,33 @@ export class Forms extends TollKit {
     this.roots(d.pos.x,d.pos.z,radius,d.seed,ground,glade ? 2.5 : 1.35);
   }
 
+  // Three red-bound spears and a sheathed sword on an open cedar trestle.
+  private watchRack() {
+    for (const x of [-.64, .64]) {
+      this.box(timber,x,.07,0,.17,.16,.62);
+      this.box(wood,x,.57,0,.10,1.1,.12);
+      this.box(ink,x,1.1,0,.117,.10,.14);
+    }
+    for (const y of [.19,.91]) this.box(timber,0,y,0,1.51,.104,.106);
+    const tip = new T.OctahedronGeometry(1);
+    for (const i of [-1,0,1]) {
+      const x = .38*i, h = i ? 1.43 : 1.61;
+      this.add(log,'#98603a',x,h/2,0,.034,h,.034);
+      this.add(tip,'#c8d4de',x,h+.124,0,.09,.22,.036);
+      this.add(log,ink,x,h-.07,0,.055,.16,.055);
+      this.add(log,'#c42e1c',x,h-.15,0,.06,.11,.06);
+      this.box('#af2819',x+.061,h-.29,0,.076,.30,.04,.40);
+      this.add(log,'#ddaf63',x,h-.08,0,.058,.036,.058);
+    }
+    tip.dispose();
+    for (const x of [-.64,.64]) this.box(wood,x,.49,.11,.065,.06,.24);
+    this.box(ink,-.15,.57,.135,1.14,.088,.068);
+    this.box('#bf8e44',.42,.57,.135,.042,.215,.18);
+    this.box('#a62720',.59,.57,.135,.32,.076,.066);
+    for (const x of [.47,.56,.65,.74]) this.box(ink,x,.57,.135,.029,.085,.073,.27);
+  }
+
   // The watch is on the far side of the fire, away from the east road.
-  // Only the poles touch the slope; keep the table and crockery level.
   private gateCamp(d: Decor, ground?: Heightfield) {
     this.scale = 1;
     const place = (side: number, forward: number) => {
@@ -1427,18 +1452,33 @@ export class Forms extends TollKit {
     for (const side of [-1,1]) {
       const x = side*1.78;
       for (const end of [-1,1]) {
-        const h = end > 0 ? 2.32 : .78, z = end*1.12;
+        const h = end > 0 ? watchHem.front : watchHem.back, z = end*1.12;
         this.add(log, timber, x, h/2, z, .07, h+.35, .07);
         for (const offset of [.04,.09]) this.add(log, '#d0a268', x, h+offset, z, .091, .045, .091);
       }
       // Tied red pennants fall outside the opening, not across the guards.
-      this.box('#962c1d', x, 1.65, 1.28, .32, 1.13, .032);
-      for (const y of [1.16,1.23]) this.box('#efc983', x, y, 1.28, .324, .032, .043);
-      for (const i of [-1,0,1]) this.box(ivory, x+i*.069, 1.62+i*.04, 1.30, .042, .22, .014, -.35);
+      this.box('#962c1d', x, 1.88, 1.28, .32, 1.13, .032);
+      for (const y of [1.39,1.46]) this.box('#efc983', x, y, 1.28, .324, .032, .043);
+      for (const i of [-1,0,1]) this.box(ivory, x+i*.069, 1.85+i*.04, 1.30, .042, .22, .014, -.35);
     }
+    // Each sleeping mat runs out from the cliff, with a quilt rolled at the foot.
+    const roll = new T.CylinderGeometry(.5,.5,1,14).rotateZ(Math.PI/2);
+    for (const side of [-1,1]) {
+      place(2.78+side*.64, -3.62);
+      this.box('#b58e57',0,.026,0,1.05,.086,2.08);
+      this.box(side > 0 ? '#5e7686' : '#935244',0,.096,.08,.97,.083,1.52);
+      this.add(roll,'#dec48e',0,.17,-.819,.81,.22,.32);
+      this.add(roll,'#365470',0,.263,.79,1.03,.39,.45);
+      for (const edge of [-1,1]) {
+        this.box('#672f25',edge*.5,.074,0,.058,.045,2.08);
+        this.add(roll,'#d8ae6a',edge*.29,.263,.79,.058,.40,.46);
+        this.add(roll,'#223141',edge*.517,.263,.79,.013,.29,.35);
+      }
+    }
+    roll.dispose();
     // A short cedar writing table: three boards, folded map, rolled ends,
     // an ink well and two small lacquer cups.
-    place(1.91, -1.87);
+    place(2.05, -1.87);
     this.yaw = d.yaw - .28;
     for (const x of [-.59,.59]) for (const z of [-.25,.25]) this.box(timber,x,.13,z,.105,.53,.105);
     for (const i of [-1,0,1]) this.box(i ? '#935333' : '#ae6a40',0,.42,i*.262,1.52,.095,.255);
@@ -1449,6 +1489,18 @@ export class Forms extends TollKit {
       this.add(log,ink,x,.625,.1,.071,.009,.071);
     }
     this.add(stone,ink,.44,.498,-.19,.19,.094,.135);
+
+    place(4.75, -.95);
+    this.yaw = d.yaw - .72;
+    this.watchRack();
+    const rng = new Rng(d.seed);
+    for (const [side,forward] of [[.6,-1.74],[1.80,-.36]]) {
+      place(side,forward);
+      this.yaw = d.yaw - Math.atan2(side,-forward);
+      const seat = logPile(1.01,.45,.55,rng,1);
+      this.add(seat, ink, 0, -.063, 0, 1, 1, 1);
+      seat.dispose();
+    }
     this.origin.copy(d.pos);
     this.scale = d.scale;
     this.yaw = d.yaw;
