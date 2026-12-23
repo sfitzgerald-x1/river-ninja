@@ -43,7 +43,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { Finds } from './finds';
 import { ThresholdHeal } from './threshold';
-import { GateKeepers, sealsOf } from './gateKeepers';
+import { GateKeepers, sealsOf, sealSpeaks } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { DoorScreens } from './doorScreens';
 import { CrossingHints, footing, pursued } from './crossingHints';
@@ -178,6 +178,7 @@ const doorScreens = new DoorScreens(sim.events, level.forts);
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
+player.deathPoint = () => resumePose ?? runSpawn.pos; // (the net asks where a death would put him; it keeps no copy)
 const pickups = Pickups.of(level);
 // the hidden shurikens: his at once and for the whole run, whatever a death takes back. Combat hears every maximum from here
 const finds = Finds.of(level, saved, hiddenFinds);
@@ -194,7 +195,7 @@ const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.cr
 components.spawnEnemies(sim, level);
 const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } })); // everyone this page started with
 // what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
-const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), (fortId) => gates.isSealed(fortId) && !fights.engaged.size);
+const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
