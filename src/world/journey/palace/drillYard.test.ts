@@ -59,6 +59,7 @@ describe('the drill yard (I-1 (i))', () => {
         for (const g of mates) groups.splice(groups.indexOf(g), 1);
         groups.push([...mates.flat(), d]);
       }
+      expect(groups.filter((g) => g.length > 1).map((g) => g.length), 'W1’s west run is the only deck in pieces').toEqual([3]);
       for (const g of groups) {
         const name = `deck ${g.map((d) => `#${d.id}`).join(' + ')}`;
         const meet = flights.filter((f) => g.some((d) => Math.abs(f.box.max.y - d.box.max.y) < 0.01 && Math.min(f.box.max.x, d.box.max.x) - Math.max(f.box.min.x, d.box.min.x) >= 2.5 - E && (Math.abs(f.box.min.z - d.box.max.z) < 0.01 || Math.abs(f.box.max.z - d.box.min.z) < 0.01)));
@@ -126,7 +127,8 @@ describe('the drill yard (I-1 (i))', () => {
           for (const [o, gp, alongX] of [[ox, gz, true], [oz, gx, false]] as [number, number, boolean][]) {
             if (o <= 0.3 || gp <= 0 || filled(a, b, alongX)) continue;
             if (gp > 1.4 && capped(a, b, alongX)) continue;
-            if (gp >= 0.5 && gp <= 3.5 && shallow(a, b, alongX, o)) continue;
+            // (only between the two deck faces of that well: nothing else is let off)
+            if (a.tag === 'walk-deck' && b.tag === 'walk-deck' && gp >= 0.5 && gp <= 3.5 && shallow(a, b, alongX, o)) continue;
             if (gp >= 0.5 && gp <= 1.4) slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m slot over ${o.toFixed(2)} m`);
             // (a chimney: two faces 1.4–3.5 m apart, each over 3 m above what it stands on)
             else if (gp > 1.4 && gp <= 3.5 && a.box.max.y - support(a) > 3 && b.box.max.y - support(b) > 3) slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m chimney over ${o.toFixed(2)} m`);
