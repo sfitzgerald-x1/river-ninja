@@ -718,7 +718,8 @@ for (const seed of SEEDS)
       const says = battleProblems(G).filter((t) => t.startsWith('Battle 7701'));
       const lacks = says.flatMap((t) => /: \d+ \((\w+)\) is of a class that has no part/.exec(t)?.[1] ?? []);
       console.log(`MOURNERS seed ${seed} the battle: ${ground!.length} boxes, at most ${past.toFixed(2)} m past the drawn ground; still without a part: ${[...new Set(lacks)].join(', ') || 'nobody'}`);
-      expect(says.filter((t) => !/is of a class that has no part/.test(t))).toEqual([]);
+      // (while QUIET_PLACES.read is still false on main, battleProblems warns that hunters do not read quiet places yet; once hunters read them, any overlap fails here)
+      expect(says.filter((t) => !/is of a class that has no part|no hunter reads quiet places yet/.test(t))).toEqual([]);
       expect(past).toBeLessThanOrEqual(2.6);
       expect([...new Set(lacks)].sort()).toEqual([...MOURNERS.waiting].sort());
       if (seed !== 1) return;

@@ -159,6 +159,26 @@ class Striker {
   since(): number {
     return this.w.sim.time - this.left;
   }
+  /** Shut in by a cage of fire he stays where he is and steps out of the bolts' way; as it falls he runs in */
+  private threw = -Infinity;
+  private fell = -Infinity;
+  private caged(): InputState | null {
+    const w = this.w;
+    const c = (w.sorcerers[0] as unknown as { fire: { cage: { centre: Vec3; litAt: number | null } | null } }).fire.cage;
+    if (!c || c.litAt === null) return null;
+    this.fell = c.litAt + SORCERER.cage.stands;
+    const last = w.events('throw', (e) => e.ownerId === w.sorcerers[0].id).at(-1);
+    if (last) this.threw = last.time;
+    const p = w.player.pos;
+    const s = w.sorcerers[0].pos;
+    const l = Math.hypot(s.x - p.x, s.z - p.z) || 1;
+    const right = { x: -(s.z - p.z) / l, z: (s.x - p.x) / l };
+    const side: Action = right.x * (c.centre.x - p.x) + right.z * (c.centre.z - p.z) > 0 ? 'right' : 'left';
+    const t = w.sim.time - this.threw;
+    if (t >= ANSWER && t < ANSWER + 0.3) return facing(w, [this.side]);
+    this.side = side;
+    return facing(w);
+  }
   input(): InputState {
     const w = this.w;
     if (casts(w) > this.known) {
@@ -169,7 +189,11 @@ class Striker {
       this.side = this.rng.chance(0.5) ? 'left' : 'right';
       this.rolls = this.rng.chance(0.5);
     }
+    const shut = this.caged();
+    if (shut) return shut;
+    if (this.left < this.fell) this.left = this.fell;
     const t = this.since();
+    if (this.left === this.fell && !this.struck && t < GIVES_UP) return this.strike();
     if (t < ANSWER) return facing(w);
     if (this.struck || t >= GIVES_UP) return this.wait();
     if (t < ANSWER + (this.rolls ? 0.45 : 0.3)) return this.dodge();

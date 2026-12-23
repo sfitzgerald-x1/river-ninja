@@ -41,7 +41,7 @@ export const MOURNERS = {
   guards: false,
   /** the classes whose own part in a battle is still missing (`BATTLE_READY`, mechanics/shared/battle.ts): with `guards` on, the five without these
    *  stand here. A coder is done: his class goes from this list, nothing else changes. All five must be in before the fight counts for the user */
-  waiting: ['heavy', 'phantom'] as string[],
+  waiting: ['heavy'] as string[],
   /** the fight's rules (the lead's): the knight strikes first, nothing of theirs for 1.5 s, only one within 6 m of him for the first 5 s. `strip`: m, how
    *  deep each box of its ground is (`mournersGround`) */
   battle: { gap: 0.4, pressing: { max: 2, within: 6 }, quiet: 1.5, first: 7712, alone: 5, strip: 1.7 },

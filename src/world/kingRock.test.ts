@@ -14,6 +14,7 @@ import { buildAscent } from './ascent/build';
 import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
+import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { KING_ROCK, KING_ROCK_LAST, KING_ROCK_ON } from './kingRock';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
 import { terrainRibs } from './relief';
@@ -56,8 +57,15 @@ function starts(level: Level): At[] {
   const ground = [[-7.9, -164.5], ...cutStarts(hf)].map(([x, z]) => ({ x, y: hf.height(x, z), z }));
   return [...level.checkpoints.filter((c) => c.bossExit === undefined).map((c) => c.pos).filter((q) => q.x > 24 && q.x < 60 && q.z > -200 && q.z < -110).map((q) => ({ x: q.x, y: q.y, z: q.z })), ...ground];
 }
+// (WITH THE SAKURA MAZE judged without the tops that shed him: by default the search stands on them, and on seeds 1 and 2 every way it finds to the rock and past the seal goes over
+//  the King's wall or the water gate's, where nobody can stand (first step (32.5, 15.2, -136.5), seed 2 (32.5, 8.3, -170.5)). Without the maze it stays the stricter default. That he
+//  gets nowhere from the wall's top either: game/sakuraWallTop.test.ts. World Construction's search with touches counted, on 525160c8 with these starts: nothing on seeds 1 and 3;
+//  on seed 2 one way, (5.5, 9.6, -62.5) -> the King's wall (23.5, 16.3, -68.5) -> (23.5, 21.0, -65.5), only beside a launched enemy, and nothing without one. None spawns near that
+//  take-off (the nearest 34.7 m off, the guard of the hidden shuriken). Accepted by the Mechanics Lead; whether an enemy can be drawn there has not been tried)
 function search(level: Level) {
+  const tops = CLOSURE_OPTS.slideTops;
   CLOSURE_OPTS.phase = 'never';
+  if (SAKURA_MAZE_ON.on) CLOSURE_OPTS.slideTops = 'none';
   try {
     const c = reachClosure(level, DOM, starts(level), [...(king(level).seal ?? [])]);
     const reached = c.nodes.filter((_, i) => c.reached[i]);
@@ -66,6 +74,7 @@ function search(level: Level) {
     return { reached, rock };
   } finally {
     CLOSURE_OPTS.phase = 'auto';
+    CLOSURE_OPTS.slideTops = tops;
   }
 }
 /** the same level with what is left of the rock `drop` m lower */

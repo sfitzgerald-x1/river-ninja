@@ -4,12 +4,15 @@ import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world/ascent/journey';
 import { POND_CROSSING_OF, pondStones } from '../../world/journey/pondCrossing';
 import { pondBridge, pondStone } from './pondBridge';
+import { cobbleBridges } from './cobbleBridge';
 
 const level=buildJourney(1);
 const {stones,landing}=pondStones(level);
 const ids=POND_CROSSING_OF.get(level)!.ids;
-const slabs=level.solids.filter(s=>ids.includes(s.id));
-const parts=[...stones,...slabs,landing];
+const pieces=level.solids.filter(s=>ids.includes(s.id));
+const slabs=pieces.filter(s=>s.tag==='pond-slab');
+const vaulted=pieces.some(s=>s.tag==='pond-parapet');
+const parts=[...stones,...pieces,landing];
 
 it('picks just the laid bridge, in the built level and in the public page\'s, read from its file',()=>{
   // (the page's own way: written to the file and read back, so without any record of the build)
@@ -18,12 +21,35 @@ it('picks just the laid bridge, in the built level and in the public page\'s, re
   expect(saved.solids.filter(s=>parts.some(p=>p.id===s.id))).toEqual(level.solids.filter(s=>parts.includes(s)));
   expect(POND_CROSSING_OF.has(saved)).toBe(false);
   for(const map of [level,saved]) {
-    expect(new Set(map.solids.filter(pondBridge(map)!).map(s=>s.id))).toEqual(new Set(parts.map(s=>s.id)));
+    const arches=cobbleBridges(map.solids,map.rivers);
+    expect(arches.spans).toHaveLength(vaulted?1:0);
+    const drawn=vaulted?[...arches.parts]:map.solids.filter(pondBridge(map)!);
+    expect(new Set(drawn.map(s=>s.id))).toEqual(new Set(parts.map(s=>s.id)));
   }
   expect(pondBridge({...saved,solids:saved.solids.filter(s=>!ids.includes(s.id))})).toBeUndefined();
 });
 
-it('keeps a continuous running surface, low edging and four stone bearings',()=>{
+it('keeps the running surface continuous and matches the bridge supports',()=>{
+  if(vaulted) {
+    const g=cobbleBridges(level.solids,level.rivers).spans[0].draw();
+    expect(g.index!.count/3).toBeLessThan(18000);
+    const mesh=new T.Mesh(g,new T.MeshBasicMaterial());
+    const ray=new T.Raycaster();
+    let error=0;
+    for(const {box:{min:a,max:b}} of [...pieces,landing]) {
+      for(const t of [.001,.5,.999]) for(const dir of [-1,1]) {
+        const y=dir<0?b.y:a.y;
+        ray.ray.origin.set((a.x+b.x)/2,y-dir*.18,a.z+(b.z-a.z)*t);
+        ray.ray.direction.set(0,dir,0);
+        const hit=ray.intersectObject(mesh)[0];
+        expect(hit).toBeDefined();
+        error=Math.max(error,Math.abs(hit.point.y-y));
+      }
+    }
+    expect(error).toBeLessThan(.15);
+    g.dispose(); mesh.material.dispose();
+    return;
+  }
   const material=new T.MeshBasicMaterial();
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,.3);
   let triangles=0;
