@@ -145,8 +145,8 @@ for (const seed of SEEDS)
       expect([N.guardBox, N.ambush]).toEqual([undefined, undefined]);
       expect(N.yaw).toBeCloseTo(Math.atan2(K.knight.faces[0] - N.pos.x, K.knight.faces[1] - N.pos.z), 6);
       const was = level(seed, { on: false });
-      // (his men are the men they were, and go home with him: his border is theirs)
-      for (const id of [2040, 2042]) expect(him(l, id)).toEqual({ ...him(was, id), letGo: { ...K.lieutenant.letGo } });
+      // (his men are the men they were, and go home with him: his border is theirs; and the first camp's three have the same)
+      for (const id of [2040, 2042, 2043, 2044, 2045]) expect(him(l, id)).toEqual({ ...him(was, id), letGo: { ...K.lieutenant.letGo } });
       expect(L.letGo).toEqual({ ...K.lieutenant.letGo });
       expect(l.spawns.enemies.some((e) => e.id === K.lieutenant.takesThePlaceOf)).toBe(false);
       expect(l.spawns.enemies.some((e) => e.id === K.sorcerer.id || e.groupId === K.sorcerer.group), 'the sorcerer is not built yet').toBe(false);

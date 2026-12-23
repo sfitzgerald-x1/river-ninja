@@ -23,6 +23,8 @@ export const SUMMER_KEEPERS = {
   lieutenant: { id: 2054, camp: 'wood camp 2', takesThePlaceOf: 2041, at: [-41.6, 50.4],
     /** HIS BORDER (`EnemySpawn.letGo`, his men the same): farther than `post` from his post and the player more than `gap` from him, and all three go
      *  home: the user wants the two keepers as two fights, and he came along to within 3 m of the knight (the Mechanics Lead, 2026-12-23) */
+    // (the first camp's three have the same, the Mechanics Lead 2026-12-23: a player who kept them close brought them 130 m to the village's gate. Each of them
+    // goes by his own distance, one by one)
     letGo: { post: 20, gap: 8 } },
   /** THE BLUE KNIGHT across the find's trail, facing the fork, alone (group 217). `clear`: m round him with no trunk and no slow growth */
   knight: { id: 2055, at: [20, 64], faces: [5, 59], clear: 4 },

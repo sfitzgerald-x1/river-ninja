@@ -244,10 +244,50 @@ describe('wood camp 1, its men by their fire', () => {
     return l;
   };
   const from = TOWN_ROAD.findIndex(([, z]) => z > -4);
+  /** the same without their border (`letGo`) */
+  const free = (): Level => {
+    const l = structuredClone(PLAIN);
+    for (const e of l.spawns.enemies) if (MEN1.includes(e.id)) delete e.letGo;
+    return l;
+  };
 
-  it('the fight, before and after, 4 hearts and 3 shurikens', async () => {
+  // HE RUNS PAST THEM (the Mechanics Lead, 2026-12-23): at the lieutenant's camp none of the three is with him, and they are home and whole again
+  it('a player who runs or sprints through comes to the second camp without them, 20 of 20; they go home', async () => {
+    const start = TOWN_ROAD.findIndex(([, z]) => z > -16);
+    const end = TOWN_ROAD.findIndex(([, z]) => z > 46);
+    const bad: string[] = [];
+    for (const [what, l] of [['without the border', free()], ['NOW', PLAIN]] as const) for (const sprint of [false, true]) {
+      const [near, most, home]: number[][] = [[], [], []];
+      let [there, woke] = [0, 0];
+      const stray: string[] = [];
+      for (let seed = 1; seed <= 20; seed++) {
+        const rng = new Rng(0x2e07 + seed * 131);
+        const aside = rng.range(-1, 1);
+        const w = world(l, (e) => MEN1.includes(e.id), onGround(l, TOWN_ROAD[start][0] + aside, TOWN_ROAD[start][1]), 0, 99);
+        const post = (id: number) => w.spawns.find((e) => e.id === id)!.pos;
+        let [awake, away] = [false, 0];
+        const look = () => { for (const id of MEN1) { awake ||= w.by(id).awareness() === 'alert'; away = Math.max(away, far(w.by(id).pos, post(id))); } };
+        if (run(w, TOWN_ROAD.slice(start + 1, end + 1).map(([x, z]): XZ => [x + aside * 0.6, z]), sprint, 90, look).there) there++;
+        // (he stands at the second camp for ten seconds: does one of them come?)
+        let best = Infinity;
+        wait(w, 10, () => { look(); best = Math.min(best, ...MEN1.map((id) => far(w.by(id).pos, w.player.pos))); });
+        near.push(best); most.push(away); if (awake) woke++;
+        const t0 = w.sim.time;
+        const calm = (id: number) => far(w.by(id).pos, post(id)) < 2 && w.by(id).awareness() === 'unaware' && w.by(id).hp() >= w.by(id).health.max;
+        wait(w, 90, () => MEN1.every(calm));
+        if (MEN1.every(calm)) home.push(w.sim.time - t0); else stray.push(`#${seed} ${MEN1.filter((id) => !calm(id)).map((id) => `${id} at ${say(w.by(id).pos)}, ${w.by(id).awareness()}, ${w.by(id).hp()} health`).join(', ')}`);
+        await breathe();
+      }
+      const close = near.filter((q) => q <= 20).length;
+      console.log(`KEPT past camp 1 at a ${sprint ? 'sprint' : 'run'}, ${what}: there in ${there} of 20, they woke in ${woke}; the nearest of the three at the second camp ${med(near).toFixed(0)} m off at the median, ${Math.min(...near).toFixed(0)} at the least, within 20 m in ${close}; at most ${Math.max(...most).toFixed(0)} m from their posts; home, calm and whole in ${home.length}, after ${med(home).toFixed(0)} s at the median; not: ${stray.slice(0, 3).join('; ') || 'none'}`);
+      if (what === 'NOW' && (there < 20 || woke < 20 || close || home.length < 20)) bad.push(`${sprint ? 'sprint' : 'run'}: there ${there}, woke ${woke}, within 20 m ${close}, home ${home.length}`);
+    }
+    expect(bad).toEqual([]);
+  }, T);
+
+  it('the fight, before and after, with their border and without, 4 hearts and 3 shurikens', async () => {
     const got: Record<string, ReturnType<typeof row>> = {};
-    for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE', before()], ['NOW', PLAIN]] as const) {
+    for (const who of ['decent', 'ordinary'] as const) for (const [what, l] of [['BEFORE', before()], ['WITHOUT', free()], ['NOW', PLAIN]] as const) {
       const rs: Fight[] = [];
       for (let seed = 1; seed <= 20; seed++) {
         const rng = new Rng(0x1c41 + seed * 131);
@@ -279,9 +319,9 @@ describe('wood camp 1, its men by their fire', () => {
       got[`${who} ${what}`] = row(rs);
       console.log(`KEPT camp 1, ${who}, ${what}: ${row(rs).text}`);
     }
-    for (const who of ['decent', 'ordinary']) {
-      expect(Math.abs(got[`${who} NOW`].won - got[`${who} BEFORE`].won), `${who}: fights won, before and now`).toBeLessThanOrEqual(3);
-      expect(Math.abs(got[`${who} NOW`].lost - got[`${who} BEFORE`].lost), `${who}: hearts lost at the median`).toBeLessThanOrEqual(1);
+    for (const who of ['decent', 'ordinary']) for (const then of ['BEFORE', 'WITHOUT']) {
+      expect(Math.abs(got[`${who} NOW`].won - got[`${who} ${then}`].won), `${who}: fights won, ${then} and now`).toBeLessThanOrEqual(3);
+      expect(Math.abs(got[`${who} NOW`].lost - got[`${who} ${then}`].lost), `${who}: hearts lost at the median, ${then} and now`).toBeLessThanOrEqual(1);
     }
   }, T);
 

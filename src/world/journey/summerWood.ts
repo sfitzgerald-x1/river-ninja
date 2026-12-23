@@ -714,7 +714,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
         const he = keepers && man[0] === K.lieutenant.takesThePlaceOf ? K.lieutenant : null;
         const moved = keepers ? K.reds.posts[man[0]] : undefined;
         const [id, x, z] = he ? ([he.id, he.at[0], he.at[1]] as const) : moved ? ([man[0], ...moved] as const) : man;
-        return { id, kind: 'ninja' as const, class: he ? ('lieutenant' as const) : c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI, ...structuredClone(boxed), ...(keepers && c.key === K.lieutenant.camp ? { letGo: { ...K.lieutenant.letGo } } : {}) };
+        return { id, kind: 'ninja' as const, class: he ? ('lieutenant' as const) : c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI, ...structuredClone(boxed), ...(keepers && c.of === 'bandit' ? { letGo: { ...K.lieutenant.letGo } } : {}) };
       }),
     });
   }
