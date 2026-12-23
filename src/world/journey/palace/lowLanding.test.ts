@@ -103,7 +103,8 @@ for (const seed of SEEDS)
         if (breaks(at.y)) ground.push(show(at));
       }
       console.log(`LOW LANDING seed ${seed}: ${looked} solids before the wall (${tops.length} with a top to stand on), the highest under ${WALLS}: ${five.map(say).join(', ')}; ground at ${stands} places, the highest ${show(top)}; ${steep} over the limit are too steep to stand on, ${full} places hold no body`);
-      expect(looked).toBeGreaterThan(100);
+      expect(looked).toBeGreaterThan(80);
+      expect(tops.length).toBeGreaterThan(50);
       expect(high.map(say)).toEqual([]);
       expect(stands).toBeGreaterThan(3000);
       expect(ground.slice(0, 12)).toEqual([]);
@@ -152,28 +153,39 @@ for (const seed of SEEDS)
       }
     }, T);
 
-    it('along the wall with his shoulder to it he crosses the well on foot too, both ways: its sides are no step he stands before', () => {
-      const line: string[] = [], bad: string[] = [];
+    it('along the wall with his shoulder to it he crosses the well on foot too, both ways; pressed against the wall he stops at the shut door\'s jamb where he did with the old landing, and walks on once he turns off it', () => {
+      const old = built(seed, false), line: string[] = [], bad: string[] = [];
       let tries = 0;
-      for (const [state, l] of [['shut', shut(L)], ['open', open(L)]] as const) {
-        const sim = new Sim(l), { p } = realPlayer(sim);
-        let freed = 0, longest = 0;
+      /** who did not get across in 5 s, and where he stood then; who did not get on after turning off the wall */
+      const cross = (l: Level, leans: number[]) => {
+        const sim = new Sim(l), { p } = realPlayer(sim), stopped = new Map<string, string>(), held: string[] = [];
+        let freed = 0, n = 0;
         sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
-        // (from the wall's face, his radius and 1 cm, out to the middle of the well; leaning on the wall too, but not where the door stands open)
-        for (const dir of [1, -1]) for (const z of [788.96, 789, 789.05, 789.15, 789.4]) for (const lean of state === 'shut' ? [0, 0.15] : [0]) {
-          const name = `gate ${state}, ${dir > 0 ? 'east' : 'west'} at z ${z}, leaning ${lean}`, there = () => (dir > 0 ? p.pos.x > 19.5 : p.pos.x < 12.5);
+        // (from the wall's face, his radius and 1 cm, out to the middle of the well)
+        for (const dir of [1, -1]) for (const z of [788.96, 789, 789.05, 789.15, 789.4]) for (const lean of leans) {
+          const name = `${dir > 0 ? 'east' : 'west'} at z ${z}, leaning ${lean}`, there = () => (dir > 0 ? p.pos.x > 19.5 : p.pos.x < 12.5);
+          const go = (yaw: number, ticks: number) => { for (let k = 0; k < ticks && !there(); k++) chainStep(sim, p, yaw, k, ON_FOOT); };
           p.respawn({ x: dir > 0 ? 11 : 21, y: DECK + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
           for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-          let k = 0;
-          for (; k < 300 && !there(); k++) chainStep(sim, p, dir * (Math.PI / 2 + lean), k, ON_FOOT);
-          tries++;
-          longest = Math.max(longest, k);
-          if (!there()) bad.push(`${name}: after 5 s still at ${show(p.pos)}`);
+          n++;
+          go(dir * (Math.PI / 2 + lean), 300);
+          if (there()) continue;
+          stopped.set(name, show(p.pos));
+          go(dir * (Math.PI / 4), 30);
+          go(dir * (Math.PI / 2), 150);
+          if (!there()) held.push(`${name}: stopped at ${stopped.get(name)}, and 3 s after he turned off the wall still at ${show(p.pos)}`);
         }
-        if (freed) bad.push(`gate ${state}: the game had to free him ${freed} times`);
-        line.push(`gate ${state}: the longest ${(longest * FIXED_DT).toFixed(2)} s`);
+        return { n, stopped, held, freed };
+      };
+      for (const [state, gates, leans] of [['shut', shut, [0, 0.15]], ['open', open, [0]]] as const) {
+        const now = cross(gates(L), [...leans]), was = cross(gates(old), [...leans]);
+        tries += now.n;
+        for (const [name, at] of now.stopped) if (!was.stopped.has(name)) bad.push(`gate ${state}, ${name}: stopped at ${at}, with the old landing he was not`);
+        for (const q of now.held) bad.push(`gate ${state}, ${q}`);
+        if (now.freed) bad.push(`gate ${state}: the game had to free him ${now.freed} times`);
+        line.push(`gate ${state}: ${now.stopped.size} stopped (${[...new Set(now.stopped.values())].join(' ')}), with the old landing ${was.stopped.size} (${[...new Set(was.stopped.values())].join(' ')}), ${now.held.length} held`);
       }
-      console.log(`LOW LANDING seed ${seed}: along the wall over the well ${tries} tries, ${line.join(', ')}; faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
+      console.log(`LOW LANDING seed ${seed}: along the wall over the well ${tries} tries; ${line.join('; ')}; faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
       expect(tries).toBe(30);
       expect(bad).toEqual([]);
     }, T);

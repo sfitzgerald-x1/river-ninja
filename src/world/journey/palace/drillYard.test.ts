@@ -88,11 +88,11 @@ describe('the drill yard (I-1 (i))', () => {
       const tall = (s: Solid) => s.box.max.y - support(s) > 1.2 + E;
       const inside = (x: number, y: number, z: number, not: Solid[]) => L.solids.some((c) => !not.includes(c) && x >= c.box.min.x - E && x <= c.box.max.x + E && z >= c.box.min.z - E && z <= c.box.max.z + E && y >= c.box.min.y - E && y <= c.box.max.y + E);
       /** the gap between a and b's facing faces, sampled across its middle, along the faces' overlap and up their common height */
-      const gapPoints = (a: Solid, b: Solid, alongX: boolean, ys: number[], ts: number[] = [0.15, 0.5, 0.85]) => {
+      const gapPoints = (a: Solid, b: Solid, alongX: boolean, ys: number[], ts: number[] = [0.15, 0.5, 0.85], us: number[] = [0.5]) => {
         const [g0, g1] = alongX ? [Math.min(a.box.max.z, b.box.max.z), Math.max(a.box.min.z, b.box.min.z)] : [Math.min(a.box.max.x, b.box.max.x), Math.max(a.box.min.x, b.box.min.x)];
         const [o0, o1] = alongX ? [Math.max(a.box.min.x, b.box.min.x), Math.min(a.box.max.x, b.box.max.x)] : [Math.max(a.box.min.z, b.box.min.z), Math.min(a.box.max.z, b.box.max.z)];
         const pts: [number, number, number][] = [];
-        for (const t of ts) for (const y of ys) { const m = (g0 + g1) / 2, o = o0 + (o1 - o0) * t; pts.push(alongX ? [o, y, m] : [m, y, o]); }
+        for (const u of us) for (const t of ts) for (const y of ys) { const m = g0 + (g1 - g0) * u, o = o0 + (o1 - o0) * t; pts.push(alongX ? [o, y, m] : [m, y, o]); }
         return pts;
       };
       /** filled: another solid stands in the whole gap (a pier, a post, a run between two pieces) */
@@ -107,14 +107,15 @@ describe('the drill yard (I-1 (i))', () => {
         const top = Math.min(a.box.max.y, b.box.max.y);
         return gapPoints(a, b, alongX, [top - 0.05]).every(([x, , z]) => L.solids.some((c) => c !== a && c !== b && c.box.min.y <= top && x >= c.box.min.x - E && x <= c.box.max.x + E && z >= c.box.min.z - E && z <= c.box.max.z + E && c.box.max.y >= top - 0.1));
       };
-      /** shallow: other solids fill the gap to within 1.2 m of the lower top all along it, every 0.2 m (the well behind gate 11: 2 m wide, at most 1 m deep) */
-      const shallow = (a: Solid, b: Solid, alongX: boolean, along: number) => {
+      /** shallow: other solids fill the whole gap, near either face too, to within 1.2 m of the lower top all along it, every 0.2 m: no way up between them */
+      const shallow = (a: Solid, b: Solid, alongX: boolean, along: number, without: Solid[] = []) => {
         const lo = Math.max(support(a), support(b)) + 0.1, hi = Math.min(a.box.max.y, b.box.max.y) - 1.2, n = Math.ceil(along / 0.2);
         const ys = [hi];
         for (let y = lo; y < hi; y += 0.5) ys.push(y);
-        return gapPoints(a, b, alongX, ys, Array.from({ length: n }, (_, i) => (i + 0.5) / n)).every(([x, y, z]) => inside(x, y, z, [a, b]));
+        return gapPoints(a, b, alongX, ys, Array.from({ length: n }, (_, i) => (i + 0.5) / n), [0.1, 0.5, 0.9]).every(([x, y, z]) => inside(x, y, z, [a, b, ...without]));
       };
-      const slots: string[] = [];
+      const slots: string[] = [], letOff = new Set<string>(), open = new Set<string>();
+      const fill = L.solids.filter((s) => (s.tag === 'walk-deck' && s.box.max.y === DRILL_YARD.w1Door.landing) || (s.tag === 'walk-stair' && s.box.min.x === DRILL_YARD.w1Door.x0 && s.box.max.x === DRILL_YARD.w1Door.x1));
       const near = L.solids.filter((s) => s.box.max.x > yard.x0 - 25 && s.box.min.x < yard.x1 + 5 && s.box.max.z > yard.z0 - 10 && s.box.min.z < yard.z1 + 8);
       for (const a of mine) {
         if (!tall(a)) continue;
@@ -127,14 +128,24 @@ describe('the drill yard (I-1 (i))', () => {
           for (const [o, gp, alongX] of [[ox, gz, true], [oz, gx, false]] as [number, number, boolean][]) {
             if (o <= 0.3 || gp <= 0 || filled(a, b, alongX)) continue;
             if (gp > 1.4 && capped(a, b, alongX)) continue;
-            // (only between the two deck faces of that well: nothing else is let off)
-            if (a.tag === 'walk-deck' && b.tag === 'walk-deck' && gp >= 0.5 && gp <= 3.5 && shallow(a, b, alongX, o)) continue;
-            if (gp >= 0.5 && gp <= 1.4) slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m slot over ${o.toFixed(2)} m`);
             // (a chimney: two faces 1.4–3.5 m apart, each over 3 m above what it stands on)
-            else if (gp > 1.4 && gp <= 3.5 && a.box.max.y - support(a) > 3 && b.box.max.y - support(b) > 3) slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m chimney over ${o.toFixed(2)} m`);
+            const chimney = gp > 1.4 && gp <= 3.5 && a.box.max.y - support(a) > 3 && b.box.max.y - support(b) > 3;
+            if (!chimney && !(gp >= 0.5 && gp <= 1.4)) continue;
+            if (shallow(a, b, alongX, o)) {
+              const pair = [a.tag, b.tag].sort().join(' — ');
+              letOff.add(pair);
+              // THE CONTROL: without the landing and the treads that fill it, the same gap is a way up again and would be listed
+              if (!shallow(a, b, alongX, o, fill)) open.add(pair);
+            }
+            else if (!chimney) slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m slot over ${o.toFixed(2)} m`);
+            else slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m chimney over ${o.toFixed(2)} m`);
           }
         }
       }
+      // (let off as shallow, exactly these: the well behind gate 11, and its doorway, whose floor lies 0.2 m under the barbican wall's stone beside it)
+      console.log(`DRILL YARD seed ${seed}: shallow, no way up: ${[...letOff].join(', ')}`);
+      expect([...letOff].sort()).toEqual(['barbican-wall — yard-wall', 'walk-deck — walk-deck']);
+      expect([fill.length, [...open].sort()], 'the control: the landing and three treads taken out').toEqual([4, [...letOff].sort()]);
       // BY NAME, EXACTLY THESE (the Mechanics Lead, 2026-12-22): between the front and the rear post on each side of the first gate, 0.55 m at the
       // narrowest, behind its bar, both sides of it beyond gate 1; the user's approved gate with its four free round posts. (Until then the posts'
       // boxes were written 1.4 m deep and hid it.) Each pair is listed twice, from either post

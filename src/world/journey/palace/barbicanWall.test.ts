@@ -37,6 +37,9 @@ function shut(L: Level): Level {
 }
 /** the drill yard's south wall begins here: north of it he is past gate 1 */
 const NORTH = 787.8;
+/** the yard wall's inner face: beyond it the wall walk */
+const INNER = 788.6;
+const at3 = (q: { x: number; y: number; z: number }) => `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
 /** the four walls' top, and that of the landing before gate 11's door (`walk-deck`, x 14.5 to 17, z 785.8 to 788.6) */
 const TOP = BARBICAN_WALLS.top, DECK = DRILL_YARD.w1Door.landing;
 const R = 0.35, WEST = -Math.PI / 2, EAST = Math.PI / 2;
@@ -91,12 +94,33 @@ for (const seed of SEEDS)
     }, T);
 
     it('let go on them anywhere, still and moving, with every air move he has: no foothold, no rest, unhurt (`capDrops`); without the copings he stands there', () => {
-      const run = (l: Level) => {
-        const sim = new Sim(shut(l)), from = { x: 20, y: 0, z: 775 };
+      /** `inner`: the starts beyond the yard's wall, over its wall walk, where nobody is while the gates are shut; `rests`: those of them that ended standing there */
+      const run = (l: Level, tops: ReturnType<typeof box3>[]) => {
+        const sim = new Sim(shut(l)), p = realPlayer(sim).p, from = { x: 20, y: 0, z: 775 }, inner = new Set<string>(), rests = new Map<string, string>();
         from.y = sim.physics.groundHeight(from.x, from.z, TOP).y;
-        return capDrops(sim, realPlayer(sim).p, walls.map((w) => w.cap.box), 17, (q) => q.y > TOP - 0.4, { grid: 1, back: { from, ok: (q) => q.z < NORTH } });
+        const at = (q: { x: number; y: number; z: number }) => `(${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`, step = sim.step.bind(sim);
+        let start = '', was = { ...p.pos };
+        sim.step = (input, dt) => {
+          // (set down since the last step: a new start. Those 12 m up are `capDrops`' own way of taking his jump off the ground from him)
+          if (Math.hypot(p.pos.x - was.x, p.pos.y - was.y, p.pos.z - was.z) > 0.05) {
+            start = p.pos.z > INNER && p.pos.y < TOP + 8 ? at(p.pos) : '';
+            if (start) inner.add(start);
+          }
+          const c = step(input, dt);
+          was = { ...p.pos };
+          if (start && p.body.grounded && p.pos.z > INNER) rests.set(start, at(p.pos));
+          return c;
+        };
+        return { ...capDrops(sim, p, tops, 17, (q) => q.y > TOP - 0.4, { grid: 1, back: { from, ok: (q) => q.z < NORTH } }), inner, rests };
       };
-      const r = run(L), c = run(bare);
+      // (the northern two run on under the yard's wall, 80 high: only what lies before it can be dropped on)
+      const caps = walls.map((w) => w.cap.box), before = caps.map((b) => box3(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, Math.min(b.max.z, NORTH)));
+      // WHY: dropped on over their whole length he also starts over the wall walk, on the inner side, and comes to stand on it: no start a player has
+      const whole = run(L, caps.filter((b) => b.max.z > NORTH).map((b) => box3(b.min.x, b.min.y, NORTH, b.max.x, b.max.y, b.max.z)));
+      console.log(`BARBICAN WALL seed ${seed}: over the 0.8 m under the yard's wall ${whole.drops} drops, ${whole.inner.size} starts on the inner side, ${whole.rests.size} of them end standing: ${[...whole.rests].map(([a, b]) => `${a} -> ${b}`).join(' | ')}; footholds ${whole.footholds.map((f) => at3(f.at)).join(' ')}`);
+      expect(whole.footholds.filter((f) => f.at.z < INNER).map((f) => at3(f.at)), 'before the yard\'s wall').toEqual([]);
+      const r = run(L, before), c = run(bare, before);
+      expect([...r.inner], 'no start on the inner side').toEqual([]);
       console.log(`BARBICAN WALL seed ${seed}: ${r.drops} drops, ${r.touched} touch it, ${r.unplaced} without a clear start, ${r.footholds.length} footholds, ${r.rescued} put back; faults ${r.faults.length}: ${r.faults.slice(0, 3).join(' | ')}; without the copings ${c.footholds.length} footholds in ${c.drops}`);
       for (const q of r.pieces) expect(q.drops, `x ${q.box.min.x}, z ${q.box.min.z}`).toBeGreaterThan(100);
       // (some arrivals over an end meet the higher wall there first)
