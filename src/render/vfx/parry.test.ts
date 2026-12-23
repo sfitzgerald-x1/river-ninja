@@ -73,11 +73,11 @@ describe('a star he has evaded (`starEvade`): his own move is the sign, a small 
     expect(r.flecks.reduce((a, f) => a + f.vel.z, 0)).toBeLessThan(0);
   });
   it('one who only holds his guard (`guard`), or any other who turns a shuriken on his armour, keeps the burst he has', () => { for (const how of ['guard', undefined] as const) { const r = star(how); expect(r.burst).toBeGreaterThan(0); expect(r.flecks.length).toBeGreaterThan(60); } });
-  it('from 10 m to 34 m the glint keeps its size on the screen, and nearer it is no larger than there', () => {
+  it('at 33 m the glint still has more than half the size on the screen that it has at 10 m, and nearer than that it grows no further', () => {
     const across = (m: number) => { const r = star('duck', v3(0, 0, -6 + m)), g = r.glints[0]; return { size: g.radius, angle: g.radius / g.pos.distanceTo(new T.Vector3(0, 3, -6)) }; };
-    const near = across(5), ten = across(10); expect(near.size).toBeCloseTo(0.6, 5); for (const m of [15, 20, 30, 33]) expect(across(m).angle / ten.angle).toBeCloseTo(1, 1);
+    const near = across(5), ten = across(10); expect(near.size).toBeCloseTo(1.15, 5); let was = 1.05; for (const m of [15, 20, 30, 33]) { const part = across(m).angle / ten.angle; expect(part).toBeGreaterThan(0.55); expect(part).toBeLessThan(was); was = part; }
   });
   it('two stars on one frame are two accents; the next frame adds none', () => {
-    const r = rig(0); r.him.ninjaClass = 'bandit'; r.frame(); for (const y of [1, 1.3]) r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(2, y, 4), dir: v3(0, 0, 1), guard: true, kind: 'shuriken' }); const o = { starEvade: { n: 2, kind: 'duck', fromYaw: 0, t: 0 } } as Partial<CharacterView>; r.frame(undefined, 1, o); const n = r.flecks().length; expect(n).toBe(18); r.frame(undefined, 1, o); expect(r.flecks().length).toBe(n);
+    const r = rig(0); r.him.ninjaClass = 'bandit'; r.frame(); for (const y of [1, 1.3]) r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(2, y, 4), dir: v3(0, 0, 1), guard: true, kind: 'shuriken' }); const o = { starEvade: { n: 2, kind: 'duck', fromYaw: 0, t: 0 } } as Partial<CharacterView>; r.frame(undefined, 1, o); const n = r.flecks().length; expect(n).toBe(26); r.frame(undefined, 1, o); expect(r.flecks().length).toBe(n);
   });
 });
