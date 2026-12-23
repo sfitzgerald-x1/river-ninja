@@ -54,8 +54,8 @@ describe('beside the well of a battle for a heart', () => {
     for (const [says, words] of WELL) { expect(gateLine(well(says)).join(' ')).toBe(words); const { show } = rig(), r = show(well(says)); expect(r.rows.map(q => q.t).join(' ')).toBe(words); expect(r.marks).toHaveLength(0); expect(r.words.join(' ')).not.toContain('gatekeeper'); }
   });
   it('there is no V on a phone', () => {
-    expect(gateLine(well({ kind: 'wellOpen', drinking: 0 }), true).join(' ')).toBe('Hold the button to drink'); vi.stubGlobal('document', { querySelectorAll: () => [], createElement: () => ({ getContext: () => null }) });
-    try { const { show } = rig(), words = show(well({ kind: 'wellOpen', drinking: 0 }), view(), 0.3, { touchControls: true } as Partial<HudView>, 390, 844).words.join(' '); expect(words).toContain('Hold the button to drink'); expect(words).not.toContain('Hold V'); } finally { vi.unstubAllGlobals(); }
+    expect(gateLine(well({ kind: 'wellOpen', drinking: 0 }), true).join(' ')).toBe('Tap the button to drink'); vi.stubGlobal('document', { querySelectorAll: () => [], createElement: () => ({ getContext: () => null }) });
+    try { const { show } = rig(), words = show(well({ kind: 'wellOpen', drinking: 0 }), view(), 0.3, { touchControls: true } as Partial<HudView>, 390, 844).words.join(' '); expect(words).toContain('Tap the button to drink'); expect(words).not.toContain('Hold V'); } finally { vi.unstubAllGlobals(); }
   });
   it('from one to the next: hunted, then open again, then gone', () => {
     const { show } = rig(); expect(show(well({ kind: 'wellOpen', drinking: 0.6 })).rows.map(q => q.t)).toEqual(['Hold V to drink']); expect(show(well({ kind: 'wellHunted' }), view(), 1 / 60).rows.map(q => q.t).join(' ')).toBe('You cannot drink while an enemy hunts you'); expect(show(well({ kind: 'wellOpen', drinking: 0 }), view(), 1 / 60).rows.map(q => q.t)).toEqual(['Hold V to drink']); expect(show(null).rows).toHaveLength(0);
