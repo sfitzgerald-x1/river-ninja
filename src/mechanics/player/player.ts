@@ -56,6 +56,9 @@ const UNSTUCK_TRY_S = 3.0, UNSTUCK_TRY_PRESSES = 2;
 /** SLIDE-TOP (contract #470): on a flagged cap with EVERY exit blocked for this long (s), the validated safe return — an
  *  unstuck return (no damage, no hurt; it does not touch any enemy or hunt state). */
 const SLIDE_TOP_BLOCK_S = 0.25;
+/** The net's INSIDE test (the captain, 2026-12-23): his body has been over UNSTUCK_IN_D (m) deep in a solid for UNSTUCK_IN_S (s): a gate or
+ *  a ward shut on him with every way out blocked. */
+const UNSTUCK_IN_S = 0.5, UNSTUCK_IN_D = 0.02;
 /** The net's THIRD test, CONFINED (the Lead, d98b8f4a): over UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
  *  (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go ≥ UNSTUCK_CONF_PRESSES times, and his PLAN position
  *  never left a disc of radius UNSTUCK_CONF_R (height ignored: a wall run up and a slide back down stay in it). */
@@ -936,6 +939,7 @@ export class Player implements PlayerActor {
     // (review #408, finding 3) the step the gate carries him — the first one included — runs no test and restarts every
     // window: a nudge is the gate moving him, never a wedge
     if (this.nudgedNow) { this.ring.clear(); W.on = false; return false; }
+    if (this.insideSolid(ctx, mode)) return this.unstuckReturn(ctx, 'inside a solid', UNSTUCK_IN_S);
     if (m.slideTopBlocked >= SLIDE_TOP_BLOCK_S - 1e-9 && this.alive() && this.unstuckReturn(ctx, 'on a slide-off top, every exit blocked', m.slideTopBlocked)) return true;
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
     if (this.confined(ctx)) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground, enclosed)', UNSTUCK_CONF_S);
@@ -967,6 +971,28 @@ export class Player implements PlayerActor {
     if (!W.air && this.openHeadings(ctx, this.startAt(m.pos.x, m.pos.y, m.pos.z)) >= UNSTUCK_OPEN_MAX) { this.restartStuckWin(); return false; }
     if (!this.unstuckReturn(ctx, W.air ? 'airborne' : 'boxed in', W.t)) { this.restartStuckWin(); return false; } // nowhere valid: he stays (searched again after another window)
     return true;
+  }
+
+  private insideT = 0;
+  private readonly insideBox: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+
+  /** THE NET's INSIDE TEST: has he been in a solid for UNSTUCK_IN_S, whatever he pressed? Not while something carries him on purpose
+   *  (Phase, a mantle, a hang, a climb, a wall run, a snap): those may pass through one. */
+  private insideSolid(ctx: SimContext, mode: string): boolean {
+    const exempt = !this.alive() || this.spawning || this.phased || this.vanish || mode === 'mantle' || mode === 'ledgeHang' ||
+      mode === 'climb' || mode === 'wallRun' || mode === 'dead' || !!this.directive.snapTo;
+    if (exempt || ctx.physics.isFree(this.innerBox())) { this.insideT = 0; return false; }
+    this.insideT += ctx.dt;
+    if (this.insideT < UNSTUCK_IN_S - 1e-9) return false;
+    this.insideT = 0; // (no valid pose: searched again after another window)
+    return true;
+  }
+
+  /** His body UNSTUCK_IN_D smaller on every side (a reused box): touching a wall is not being in it. */
+  private innerBox(): Box3 {
+    const b = this.body.bounds(), o = this.insideBox;
+    for (const k of ['x', 'y', 'z'] as const) { o.min[k] = b.min[k] + UNSTUCK_IN_D; o.max[k] = b.max[k] - UNSTUCK_IN_D; }
+    return o;
   }
 
   private restartStuckWin(): void {
@@ -1121,7 +1147,7 @@ export class Player implements PlayerActor {
     const floor = ctx.level.bounds.min.y + 2;
     // ... and never through a closed barrier — a gate or ward, static or made solid by the gate controller — between where
     // he is stuck and the pose (review #408, finding 2)
-    const ok = (v: Vec3 | null, maxY = Infinity): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v) && !this.barrierBetween(ctx, at, v);
+    const ok = (v: Vec3 | null, maxY = Infinity, walked = false): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v) && !this.barrierBetween(ctx, at, v, walked);
     // a FALLBACK (shore, anchors' rings) is ground he may never have stood on: it must also be in plain sight of where he
     // is stuck — no wall or terrain between them at knee and chest height (the captain, 016d446a: a ring point behind the
     // pocket's 14 m back wall is a new route) — the trail is ground he walked, checked for closed barriers only
@@ -1129,9 +1155,9 @@ export class Player implements PlayerActor {
     // (1) the trail, newest first: ground he stood on (rule (e): it may be higher than the wedge), validated as it stands now
     for (let i = this.trail.length - 1; i >= 0; i--) {
       const t = this.trail[i];
-      if (!far(t) || !inBox(t) || this.barrierBetween(ctx, at, t)) continue;
+      if (!far(t) || !inBox(t) || this.barrierBetween(ctx, at, t, true)) continue;
       const pose = m.placedSafe({ ...t }, ph);
-      if (ok(pose, t.y + 0.6)) return pose;
+      if (ok(pose, t.y + 0.6, true)) return pose;
     }
     // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
     // (from here on THE LIMIT: no anchor farther from where he is stuck than the point a death would put him at. The net never costs more than
@@ -1203,9 +1229,12 @@ export class Player implements PlayerActor {
    *  crosses a closed gate or ward (the gate controller's dynamic solids, or a static solid so tagged) or a wall that gate
    *  or ward closes against (any static solid touching it) — so a pose round the gate through the wall beside it is
    *  refused too. */
-  private barrierBetween(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+  private barrierBetween(ctx: SimContext, a: Vec3, b: Vec3, walked = false): boolean {
     const B = this.barrierBoxes(ctx);
-    for (let i = 0; i < B.length; i++) if (segCrossesBox(a, b, B[i])) return true;
+    // (`walked`: b is ground he walked. A barrier that shut ON him then does not count, he is on neither side of it; for any other place it does)
+    const o = this.innerBox();
+    const inIt = (c: Box3): boolean => o.min.x < c.max.x && o.max.x > c.min.x && o.min.y < c.max.y && o.max.y > c.min.y && o.min.z < c.max.z && o.max.z > c.min.z;
+    for (let i = 0; i < B.length; i++) if (segCrossesBox(a, b, B[i]) && !(walked && inIt(B[i]))) return true;
     return false;
   }
 
@@ -1242,7 +1271,7 @@ export class Player implements PlayerActor {
       for (let i = 0; i < T.length; i++) {
         const v = T[i];
         const inside = box ? v.x >= box.min.x && v.x <= box.max.x && v.z >= box.min.z && v.z <= box.max.z : !this.sealedBoxAt(ctx, v);
-        if (inside && !this.barrierBetween(ctx, p, v)) T[w++] = v;
+        if (inside && !this.barrierBetween(ctx, p, v, true)) T[w++] = v;
       }
       T.length = w;
     }
