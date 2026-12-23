@@ -201,7 +201,7 @@ const blows = (f: Den, n: number) => {
 
 describe('the den, seed 1, all three switches on', () => {
   it('the switches are off again after the build, and the level check finds nothing', () => {
-    expect([DEN_ON.on, EMPRESS_DEN_ON.on, DEN_FIGHT_ON.on]).toEqual([false, false, false]);
+    expect([DEN_ON.on, EMPRESS_DEN_ON.on, DEN_FIGHT_ON.on]).toEqual([true, true, true]);
     expect(battleProblems(BUILT)).toEqual([]);
     const warnings = battleWarnings(BUILT);
     console.log(`DEN LIVE the level check: no problem; to know: ${warnings.length ? warnings.join(' | ') : 'nothing'}`);

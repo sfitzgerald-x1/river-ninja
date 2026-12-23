@@ -8,7 +8,7 @@ import type { TerrainData } from '../core/contract';
 import type { Box3 } from '../core/math';
 import type { LevelBuilder } from './builder';
 
-export const EMPRESS_DEN_ON = { on: false };
+export const EMPRESS_DEN_ON = { on: true };
 export const EMPRESS_DEN = { x: 62, z: 248, y: 29.9, r: 15, flat: 18, out: 21.5, low: 5, bank: 48, north: 262, foot: 256 } as const;
 /** Its rock, declared to the ground's validators (`ReliefInfo.declared`), a cell round every vertex it may move: the cliff beside the floor is steeper than
  *  70 degrees on purpose. */

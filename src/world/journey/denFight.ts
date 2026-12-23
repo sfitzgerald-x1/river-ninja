@@ -34,7 +34,7 @@ type P2 = readonly [number, number];
 /** `faces`: the point he looks at from his post */
 interface Post { id: number; class: NinjaClass; at: P2; faces: P2 }
 
-export const DEN_FIGHT_ON = { on: false };
+export const DEN_FIGHT_ON = { on: true };
 
 /** where the trail comes into the clearing: its last point (`EMPRESS_WOODS.trail.line`) */
 const ENTRY: P2 = [52, 237];
