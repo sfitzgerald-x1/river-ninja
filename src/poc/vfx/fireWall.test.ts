@@ -48,7 +48,7 @@ describe('her line and a wall that shuts while it warns', () => {
 });
 
 // His line and low cover: his damage looks past it 0.5 m over the floor (`lightLine` in master.ts), and so must the drawing (LOW_COVER in
-// fireTell.ts). One wall just over that height, one just under it: if either side ever changes its height alone, one of these two fails.
+// fireTell.ts). One wall just over that height, one just under it, one to the ceiling.
 describe('the Shogun\'s real line past low cover, the player right behind it', () => {
   const past = (height: number) => {
     const ctx2d = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) });
@@ -63,7 +63,9 @@ describe('the Shogun\'s real line past low cover, the player right behind it', (
     const { mesh } = (vfx as unknown as { lowFire: { mesh: T.Mesh<T.InstancedBufferGeometry> } }).lowFire, foot = mesh.geometry.getAttribute('aFoot'), all = Array.from({ length: mesh.visible ? mesh.geometry.instanceCount : 0 }, (_, i) => ({ x: foot.getX(i), z: foot.getZ(i) }));
     return { all: all.length, behind: all.filter(f => f.x > 0.95 && f.z > -0.6 && f.z < 2.6).length, hits: w.events('hit', q => q.targetId === w.player.id && q.kind === 'enemyFire').length };
   };
-  it('0.55 m high it shelters: no hit, and no flame behind it', () => { const v = past(0.55); expect(v.all).toBeGreaterThan(60); expect(v.hits).toBe(0); expect(v.behind).toBe(0); });
+  it('0.55 m high it spares him while he stands, but not in a jump (courts.test.ts): so it burns behind it; to the ceiling it shelters, and nothing burns there', () => {
+    const low = past(0.55); expect(low.hits).toBe(0); expect(low.behind).toBeGreaterThan(3); const high = past(8); expect(high.all).toBeGreaterThan(60); expect(high.hits).toBe(0); expect(high.behind).toBe(0);
+  });
   it('0.45 m high it does not: he is hit, and it burns where he stands', () => { const v = past(0.45); expect(v.hits).toBe(1); expect(v.behind).toBeGreaterThan(3); });
 });
 
