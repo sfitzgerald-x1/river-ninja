@@ -47,7 +47,7 @@ jobs:
           fi
           # This job just fetched this ref; do not use the base SHA from the event.
           main=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
-          printf 'PR_CI_INPUTS head=%s main=%s\n' "$PR_HEAD" "$main"
+          printf 'Pinned PR head %s against main %s.\n' "$PR_HEAD" "$main"
           printf 'head=%s\nmain=%s\n' "$PR_HEAD" "$main" >> "$GITHUB_OUTPUT"
       - name: Check the pinned merge
         id: merge
@@ -291,10 +291,13 @@ jobs:
           PR_MERGE: ${{ needs.pr-inputs.outputs.merge }}
         run: |
           if [[ "$EVENT" == pull_request ]]; then
-            if [[ "$PR_HEAD" =~ ^[a-f0-9]{40}$ && "$PR_MAIN" =~ ^[a-f0-9]{40}$ ]]; then
-              printf 'PR_CI_INPUTS head=%s main=%s\n' "$PR_HEAD" "$PR_MAIN" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [[ ! "$PR_HEAD" =~ ^[a-f0-9]{40}$ || ! "$PR_MAIN" =~ ^[a-f0-9]{40}$ ]]; then
+              echo 'PR merge preparation ended before both the PR head and main commits were known.'
+              exit 1
             fi
-            if [[ "$PIN" != success || ! "$PR_HEAD" =~ ^[a-f0-9]{40}$ || ! "$PR_MAIN" =~ ^[a-f0-9]{40}$ || ! "$PR_MERGE" =~ ^[a-f0-9]{40}$ ]]; then
+            # Only this closing job emits the provenance marker; never read it from a test job.
+            printf 'PR_CI_INPUTS head=%s main=%s\n' "$PR_HEAD" "$PR_MAIN" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [[ "$PIN" != success || ! "$PR_MERGE" =~ ^[a-f0-9]{40}$ ]]; then
               echo 'PR merge preparation did not pass; see the pin current main and check PR merge job.'
               exit 1
             fi

@@ -59,7 +59,8 @@ test('a stale event ref cannot affect the pinned merge, workers agree after main
   const pinned = step(pin, { PR_HEAD: head, GITHUB_SHA: original });
   green(pinned);
   assert.deepEqual(pinned.values, { head, main: base });
-  assert.equal(pinned.stdout.trim(), `PR_CI_INPUTS head=${head} main=${base}`);
+  assert.equal(pinned.stdout.trim(), `Pinned PR head ${head} against main ${base}.`);
+  assert.doesNotMatch(pinned.stdout, /PR_CI_INPUTS/);
 
   const inputs = { PR_HEAD: head, PR_MAIN: pinned.values.main };
   const prepared = step(merge, { ...inputs, MODE: 'prepare' });
