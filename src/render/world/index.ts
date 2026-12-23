@@ -201,7 +201,6 @@ export class InkWorldRenderer implements WorldRenderer {
           const lips=new T.Mesh(this.snowBanks.geometry,snowLip(field,b));
           lips.name='Snow furrows';
           lips.receiveShadow=true;
-          lips.frustumCulled=false; // the index list already follows the camera
           this.root.add(lips);
         }
       }
@@ -644,7 +643,6 @@ export class InkWorldRenderer implements WorldRenderer {
     this.village?.update(camera,time);
     for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
     const simDt=this.rustle?.update(time);
-    this.snowBanks?.select(camera.position.x,camera.position.z);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // prevents oscillating foliage when standing on the transition radius.
