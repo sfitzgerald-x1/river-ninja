@@ -542,7 +542,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.bars?.update(time);
-    this.finds?.update(camera,time);
+    if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
     this.mistBed?.update(camera.position,time,actors);

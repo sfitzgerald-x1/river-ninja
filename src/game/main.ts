@@ -140,6 +140,7 @@ let point = pointOf(saved); // the world at the last save point: what the save s
 let pointDue = false; // a save point was reached in this step: the world as the step leaves it
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
+const hiddenFinds = level.finds?.length ?? 0; // as built: the save takes out those he has
 if (saved) {
   applySaveToLevel(level, saved);
   for (const b of saved.beaten) {
@@ -175,7 +176,7 @@ barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid li
 const player = components.createPlayer(sim, level);
 const pickups = Pickups.of(level);
 // the hidden shurikens: his at once and for the whole run, whatever a death takes back. Combat hears every maximum from here
-const finds = Finds.of(level, saved);
+const finds = Finds.of(level, saved, hiddenFinds);
 sim.events.on('maxShurikenUp', (e) => components.setShurikenMax(e.shurikenMax, e.gained));
 // each mini-boss's ability is the player's the moment the boss falls, with full hearts. A practice start has those of the
 // bosses it skipped, a saved run those of every boss it has beaten; they stay granted across deaths and reloads.
@@ -505,8 +506,7 @@ function buildSave(): RunSave {
     shape: levelShape(level),
     edition: currentEdition(editions),
     ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
-    ...(finds.takenIds().length ? { finds: finds.takenIds() } : {}), // (as they are now, not as at the save point)
-    startShurikens: finds.start,
+    ...finds.saved(), // (as they are now, not as at the save point)
   };
 }
 function writeSave(): void {
@@ -849,7 +849,7 @@ const loop = new Loop({
     sim.step(si, stepDt);
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     const couldCarry = finds.max;
-    if (finds.step(player, sim.events)) {
+    if (finds.step(player, sim.physics, sim.events)) {
       saveDue = true; // hidden shurikens: saved in this very step
       if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
     }

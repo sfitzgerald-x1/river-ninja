@@ -13,6 +13,7 @@ import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { capDrops, realPlayer } from '../world/realTries.testkit';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
+import { Finds } from './finds';
 import { PICKUP_HEIGHT, PICKUP_RADIUS } from './pickups';
 
 describe('the cave behind the watchtower', () => {
@@ -129,18 +130,23 @@ describe('the cave behind the watchtower', () => {
     expect(least, worst).toBeGreaterThanOrEqual(1);
   }, 900_000);
 
-  it('the find lies on its stone, and he can stand where he reaches it', () => {
-    // (`src/game/finds.ts` is not in this tree, so nothing here TAKES the find yet. Once it is: walk him to it and let `Finds` take it. Until
-    // then its place is checked, with the ink caches' own touch)
+  it('the find lies on its stone, and he takes it from every place he can stand within reach of it, crouched or not (`Finds`: nothing solid between them)', () => {
     expect(find.kind).toBe('shuriken');
     expect(find.pos.y).toBeCloseTo(stone.max.y, 6);
     expect(find.pos.x > stone.min.x && find.pos.x < stone.max.x && find.pos.z > stone.min.z && find.pos.z < stone.max.z).toBe(true);
-    const places: string[] = [];
+    const places: string[] = [], hidden: string[] = [];
+    /** a fresh run, and he stands there */
+    const takes = (q: Vec3, tall: number) => new Finds(level.finds!, 3, level.finds!.length).step(
+      { pos: q, alive: () => true, bounds: () => ({ min: { x: q.x - 0.35, y: q.y, z: q.z - 0.35 }, max: { x: q.x + 0.35, y: q.y + tall, z: q.z + 0.35 } }) }, physics, { emit: () => undefined });
     for (let x = find.pos.x - 1; x <= find.pos.x + 1; x += 0.1) for (let z = find.pos.z - 1; z <= find.pos.z + 1; z += 0.1) {
       const y = Math.max(h(x, z), ...[-0.315, 0.315].flatMap((a) => [-0.315, 0.315].map((b) => h(x + a, z + b)))) + 0.02;
-      if (physics.terrain.slopeDeg(x, z) < 45 && reaches({ x, y, z }) && physics.isFree({ min: { x: x - 0.35, y, z: z - 0.35 }, max: { x: x + 0.35, y: y + 1.7, z: z + 0.35 } })) places.push(text({ x, y, z }));
+      if (physics.terrain.slopeDeg(x, z) < 45 && reaches({ x, y, z }) && physics.isFree({ min: { x: x - 0.35, y, z: z - 0.35 }, max: { x: x + 0.35, y: y + 1.7, z: z + 0.35 } })) {
+        places.push(text({ x, y, z }));
+        for (const tall of [1.7, 1.1]) if (!takes({ x, y, z }, tall)) hidden.push(`${text({ x, y, z })}, ${tall} m tall`);
+      }
     }
     console.log(`CAVE the find at ${text(find.pos)}: ${places.length} places to stand within reach${places.length ? `, the first ${places[0]}` : ''}; the ground there ${h(find.pos.x, find.pos.z).toFixed(2)}, ${physics.terrain.slopeDeg(find.pos.x, find.pos.z).toFixed(0)} degrees`);
     expect(places.length).toBeGreaterThan(0);
+    expect(hidden).toEqual([]);
   });
 });

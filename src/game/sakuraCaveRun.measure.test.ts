@@ -97,7 +97,7 @@ describe.runIf(env.MEASURE === '1')('the hidden shuriken behind the living watch
     const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: { x, y: ph.groundHeight(x, z).y, z }, playerYaw: Math.atan2(lineIn[1][0] - x, lineIn[1][1] - z) } });
     components.spawnSome(sim, level, level.spawns.enemies.filter((e) => e.id === ARCHER || BANDITS.includes(e.id)));
     const men = BANDITS.map((id) => sim.actors.find((a) => a.id === id) as EnemyActor), she = sim.actors.find((a) => a.id === ARCHER)!, hp0 = p.hp(), ammo0 = p.hud().shuriken;
-    const finds = Finds.of(level, null), reaction = () => ROW.react + rng.range(-ROW.jitter, ROW.jitter);
+    const finds = Finds.of(level, null, level.finds?.length ?? 0), reaction = () => ROW.react + rng.range(-ROW.jitter, ROW.jitter);
 
     // ---- what is counted
     const arrows: Record<Place, number> = { path: 0, camp: 0, trail: 0, mouth: 0, inside: 0 };
@@ -224,7 +224,7 @@ describe.runIf(env.MEASURE === '1')('the hidden shuriken behind the living watch
         input = blow ? scriptedInput(['forward'], ['dodge'], [], Math.atan2(find.x - p.pos.x, find.z - p.pos.z)) : emptyInput();
       } else input = run(blow);
       sim.step(input, FIXED_DT);
-      if (finds.step(p, sim.events)) took = sim.time;
+      if (finds.step(p, sim.physics, sim.events)) took = sim.time;
 
       for (const f of foes) {
         const { m } = f, a = m.awareness();
