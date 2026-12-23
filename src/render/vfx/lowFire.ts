@@ -38,7 +38,7 @@ const fragmentShader = /* glsl */ `
     col = mix(col, ember, smoothstep(.4, .68, fire) * (1. - smoothstep(.3, .75, hgt)));
     if (vHis > .5) {
       col = mix(uEdge * (1.15 - .5 * smoothstep(0., .1, fire)), uBody, smoothstep(.13, .3, fire));
-      col = mix(col, uHeart, smoothstep(.5, .72, fire) * (1. - smoothstep(.2, .5, hgt)));
+      col = mix(col, uHeart, .75 * smoothstep(.56, .8, fire) * smoothstep(.1, .24, y) * (1. - smoothstep(.3, .55, hgt))); // (in its core, never along its foot)
     }
     // Dry bristles along the lick; ink where the brush lifts, never at the foot.
     col *= .84 + .2 * n2(vec2((m + .1 * warp) * 46. + vSeed, up * 5. - t * 1.6));

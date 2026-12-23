@@ -380,14 +380,14 @@ export class Encounters {
     for (let i = 0; i < 5 && zone.count; i++) {
       const o = 4 * Math.floor(zone.count * fixed(seed + i)), w = r * (0.8 + 0.35 * fixed(seed + i + 3)), live = 0.72 + 0.28 * Math.sin(t * (7 + 4 * fixed(i + seed)) + i * 2), pull = Math.max(0, 1 - 0.45 * w / r);
       this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.05, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
-      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 ? zone.tint?.spark ?? orange : zone.tint?.edge ?? vermilion, (0.5 + 0.35 * near) * live * fade, Stamp.Mist);
+      this.m.makeBasis(a, b, n).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.decals.add(this.m, i % 2 && !zone.tint ? orange : zone.tint?.edge ?? vermilion, (0.5 + 0.35 * near) * live * fade * (zone.tint ? 0.45 : 1), Stamp.Mist);
     }
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, edge = zone.spots[o + 3] >= 0; if (edge && k % 2) continue;
-      const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
+      const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (zone.tint ? 1.35 : 1) * (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
       const p = this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.06 + 0.3 * u ** 1.5, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
       if (edge && this.within(p.x, p.z, zone.pos)) continue; // (only along the rim of them all)
-      this.brush(p, Stamp.Bead, size * 1.5, size * (1.7 + 2 * u), 0, u < 0.45 ? zone.tint?.spark ?? ember : zone.tint?.edge ?? orange, Math.min(1, u * 14) * (1 - u) ** 0.8 * fade);
+      this.brush(p, Stamp.Bead, size * 1.5, size * (1.7 + 2 * u), 0, u < 0.45 ? zone.tint?.small ?? ember : zone.tint?.spark ?? orange, Math.min(1, u * 14) * (1 - u) ** 0.8 * fade);
     }
   }
   /** It has burnt and will again, but nothing here hurts for now (its owner's opening): embers winking in the soot, and smoke. No flame. */

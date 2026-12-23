@@ -8,10 +8,11 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
-/** `spark`: its loose flecks, a colour that shows on dark ground (black ones would not). */
-export interface Flame { edge: T.Color; body: T.Color; heart: T.Color; spark: T.Color }
+/** `spark`: its loose flecks, a colour that shows on dark ground (black ones would not). `small`: the small flames that say where it will
+ *  burn: paler still, so that they stand out against their own light on the ground. */
+export interface Flame { edge: T.Color; body: T.Color; heart: T.Color; spark: T.Color; small: T.Color }
 export type SorcererPalette = 'plum' | 'teal' | 'mulberry' | 'ochre';
-const flame = (edge: string, body: string, heart: string, spark = body): Flame => ({ edge: new T.Color(edge), body: new T.Color(body), heart: new T.Color(heart), spark: new T.Color(spark) });
+const flame = (edge: string, body: string, heart: string, spark = body): Flame => ({ edge: new T.Color(edge), body: new T.Color(body), heart: new T.Color(heart), spark: new T.Color(spark), small: new T.Color(spark).lerp(new T.Color(heart), 0.45) });
 /** By robe: azure (as the user drew it), violet, jade, and black ink with a violet rim. */
 export const FLAMES: Record<SorcererPalette, Flame> = {
   plum: flame('#1b4fc4', '#3b93ff', '#fff9e3'), teal: flame('#4b178c', '#a94bff', '#fff0ff'),

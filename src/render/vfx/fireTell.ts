@@ -24,9 +24,9 @@ export const LIT_FLARE = 0.2;
 export const FIRE_GRACE = 0;
 /** Embers per metre (at the start of the warning, and at its end), and how high they rise (m). */
 const EMBERS: [number, number] = [9, 11], EMBER_RISE = 0.9;
-const WARM = { spark: new T.Color('#ffb340'), glow: new T.Color('#ff7a2a'), haze: new T.Color('#e08a4a'), light: new T.Color('#ff8a1c'), lightDeep: new T.Color('#e8480a') };
+const WARM = { spark: new T.Color('#ffb340'), glow: new T.Color('#ff7a2a'), haze: new T.Color('#e08a4a'), light: new T.Color('#ff8a1c'), lightDeep: new T.Color('#e8480a'), /** how strong its light on the ground is, and how large its small flames are */ lit: 1, large: 1 };
 /** The same, of a sorcerer's fire: its small flames and its light on the ground are his colours too. */
-const huesOf = (f: Flame): typeof WARM => ({ spark: f.spark, glow: f.edge, haze: f.edge, light: f.spark, lightDeep: f.edge });
+const huesOf = (f: Flame): typeof WARM => ({ spark: f.small, glow: f.spark, haze: f.edge, light: f.edge, lightDeep: f.edge, lit: 0.42, large: 1.35 });
 /** A fixed hash in [0, 1) (no allocation, no Rng). */
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
@@ -442,7 +442,7 @@ export class FireTell {
   }
   /** One small flame at `p`: it stands where it will burn, flares and dies down again, never the same twice. */
   private small(stamps: Batch, camera: T.PerspectiveCamera, time: number, s: number, k: number) {
-    const life = time * (0.9 + 0.7 * hash(s + 2)) + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), size = (0.1 + 0.07 * hash(q + 9)) * (1 - 0.5 * a) * (0.85 + 0.35 * k);
+    const life = time * (0.9 + 0.7 * hash(s + 2)) + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), size = this.hue.large * (0.1 + 0.07 * hash(q + 9)) * (1 - 0.5 * a) * (0.85 + 0.35 * k);
     this.p.y += 0.06 + 0.3 * a ** 1.5; this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
     this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, Stamp.Bead, size);
   }
@@ -479,7 +479,7 @@ export class FireTell {
     const live = 0.7 + 0.3 * Math.sin(time * (6 + 5 * hash(s + 40)) + s * 1.9) * Math.sin(time * 2.7 + s * 0.7), turn = 6.2832 * hash(s + 41);
     this.across.set(Math.cos(turn), 0, Math.sin(turn)).projectOnPlane(this.normal).normalize(); this.along.crossVectors(this.normal, this.across);
     this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(w, w * (0.65 + 0.3 * hash(s + 42)), 1)).setPosition(this.p);
-    this.add(stamps, hash(s + 43) < 0.55 ? this.hue.light : this.hue.lightDeep, alpha * live * this.fade, Stamp.Mist, w * 0.35);
+    this.add(stamps, hash(s + 43) < 0.55 ? this.hue.light : this.hue.lightDeep, alpha * live * this.fade * this.hue.lit, Stamp.Mist, w * 0.35);
   }
   /** The light the embers throw on the stone: patches of every size, laid unevenly along the edges of the danger and thinning out inward. No
    *  outline and no fill; it gathers as the fire comes nearer. */
@@ -602,7 +602,7 @@ export class FireTell {
       const s = i * 61 + k * 13; if (hash(s + 1) > some) continue;
       const rate = 0.9 + 0.7 * hash(s + 2), life = time * rate + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), u = (hash(q + 4) - 0.5) * len, side = hash(q + 6), near = 0.16 * hash(q + 7);
       let d = side < 0.34 ? outer - near : ring && side < 0.5 ? inner + near : inner + (outer - inner) * hash(q + 5); if (ring) d -= 0.4 * a * a; // (the way it will close)
-      const high = a ** 1.5 * EMBER_RISE * (0.6 + 0.4 * warnK) * (0.55 + 0.45 * hash(q + 8)), sway = 0.06 * Math.sin(time * 6 + s) * a, alpha = Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, size = (0.1 + 0.07 * hash(q + 9)) * (1 - 0.6 * a) * (0.8 + 0.35 * warnK) * (side < 0.34 ? 1.25 : 0.95);
+      const high = a ** 1.5 * EMBER_RISE * (0.6 + 0.4 * warnK) * (0.55 + 0.45 * hash(q + 8)), sway = 0.06 * Math.sin(time * 6 + s) * a, alpha = Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, size = this.hue.large * (0.1 + 0.07 * hash(q + 9)) * (1 - 0.6 * a) * (0.8 + 0.35 * warnK) * (side < 0.34 ? 1.25 : 0.95);
       this.p.set(this.base.x + ax * (u + sway) + ox * d, this.base.y + 0.07 + high, this.base.z + az * (u + sway) + oz * d); this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
       this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, alpha, Stamp.Bead, size);
     }

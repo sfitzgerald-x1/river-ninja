@@ -77,7 +77,7 @@ describe('the sorcerer\'s fire', () => {
     for (const palette of ['mulberry', 'ochre'] as const) {
       const { bus, count, frame, low, small } = rig(palette), f = FLAMES[palette], v = him({ castPhase: 'release', castT: 1, castPattern: 'ring' }), none = () => { for (const c of [...WARM, SCARLET, CRIMSON, LINE_RED, HER_GOLD]) expect(count(c), c.getHexString()).toBe(0); };
       frame([v]); bus.emit('groundTell', { ...ring(5, 3), radius: 2, reach: Array.from({ length: 96 }, () => 2) } as GameEvents['groundTell']);
-      for (let i = 0; i < 60; i++) { frame([v]); const at = [...small(f.spark, 3, -6, 6), ...small(f.edge, 3, -6, 6)]; expect(at.length, `frame ${i}`).toBeGreaterThan(20); for (const q of at) expect(Math.hypot(q.x - 3, q.z + 6)).toBeLessThan(2.05); expect(low().n).toBe(0); none();
+      for (let i = 0; i < 60; i++) { frame([v]); const at = [...small(f.small, 3, -6, 6), ...small(f.spark, 3, -6, 6)]; expect(at.length, `frame ${i}`).toBeGreaterThan(20); for (const q of at) expect(Math.hypot(q.x - 3, q.z + 6)).toBeLessThan(2.05); expect(low().n).toBe(0); none();
         if (i % 20 === 0) for (let r = 0; r <= 1.9; r += 0.3) for (let k = 0; k < 16; k++) { const x = 3 + r * Math.cos(k * Math.PI / 8), z = -6 + r * Math.sin(k * Math.PI / 8); expect(Math.min(...at.map(q => Math.hypot(q.x - x, q.z - z))), `frame ${i}, ${r.toFixed(1)} m`).toBeLessThan(1.1); } }
       bus.emit('groundTellLit', { ownerId: 5, tellId: 1 }); frame([v]); frame([v]); const l = low(); expect(l.n).toBeGreaterThan(40); expect(l.his).toBe(l.n); for (const q of l.at) expect(Math.hypot(q.x - 3, q.z + 6)).toBeLessThan(2); none();
     }
@@ -85,7 +85,7 @@ describe('the sorcerer\'s fire', () => {
   it('a bolt of his that will leave a fire: small flames where it will land from the moment it is thrown, then his patch in the same places; cut, they go out', () => {
     const f = FLAMES.ochre, disc = { ownerId: 5, kind: 'fireDisc', tellId: 8, litEvent: true, a: v3(2, 0, -5), radius: 0.75, dangerStart: 0.5, duration: 0.5, hurtHeight: 0.6 } as GameEvents['groundTell'], v = him({ hp: 3 });
     for (const cut of [false, true]) {
-      const { bus, frame, low, small } = rig(), there = () => [...small(f.spark, 2, -5, 3), ...small(f.edge, 2, -5, 3)]; frame([v]); expect(there()).toHaveLength(0);
+      const { bus, frame, low, small } = rig(), there = () => [...small(f.small, 2, -5, 3), ...small(f.spark, 2, -5, 3)]; frame([v]); expect(there()).toHaveLength(0);
       bus.emit('groundTell', disc); frame([v]); expect(there().length).toBeGreaterThan(4); for (let i = 0; i < 20; i++) { frame([v]); for (const q of there()) expect(Math.hypot(q.x - 2, q.z + 5)).toBeLessThan(0.76); expect(low().n).toBe(0); }
       if (cut) { bus.emit('groundTellCancel', { ownerId: 5, tellId: 8 }); for (let i = 0; i < 14; i++) frame([v]); expect(there()).toHaveLength(0); expect(low().n).toBe(0); continue; }
       bus.emit('groundTellLit', { ownerId: 5, tellId: 8 }); bus.emit('fireZone', { id: 80, ownerId: 5, faction: 'enemy', pos: v3(2, 0, -5), radius: 0.75, duration: 2.5, dangerStart: 0.5, hurtHeight: 0.6 } as GameEvents['fireZone']); bus.emit('groundTellEnd', { ownerId: 5, tellId: 8 });
@@ -94,7 +94,7 @@ describe('the sorcerer\'s fire', () => {
   });
   it('the same for anyone else\'s thrown fire, in the fire\'s own colours; it goes out by itself if nothing is ever heard of it', () => {
     const { bus, frame, small, low } = rig(), boss = { ...him({ id: 3 }), kind: 'shogun', ninjaClass: undefined, boss: 'shogun' } as unknown as CharacterView, spark = new T.Color('#ffce59'), there = () => small(spark, 2, -5, 3).length; frame([boss]);
-    bus.emit('groundTell', { ownerId: 3, kind: 'fireDisc', tellId: 1, litEvent: true, a: v3(2, 0, -5), radius: 2.2, dangerStart: 0.3, duration: 0.3 } as GameEvents['groundTell']); frame([boss]); expect(there()).toBeGreaterThan(12); expect(small(FLAMES.ochre.spark, 2, -5, 3)).toHaveLength(0);
+    bus.emit('groundTell', { ownerId: 3, kind: 'fireDisc', tellId: 1, litEvent: true, a: v3(2, 0, -5), radius: 2.2, dangerStart: 0.3, duration: 0.3 } as GameEvents['groundTell']); frame([boss]); expect(there()).toBeGreaterThan(12); expect(small(FLAMES.ochre.small, 2, -5, 3)).toHaveLength(0);
     for (let i = 0; i < 48; i++) frame([boss]); expect(there()).toBe(0); expect(low().n).toBe(0);
   });
   it('his wind-up glints in his violet, never in the fire orange', () => {
