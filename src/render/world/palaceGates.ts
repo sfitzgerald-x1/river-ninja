@@ -186,36 +186,60 @@ export class CourtBars {
   readonly mesh;
   private readonly unbind?:()=>void;
   constructor(gates:readonly BarredGate[],field:T.Texture,events?:EventBus<GameEvents>,eventTime?:()=>number) {
-    const kit=new Bars(), spans=new Map<number,{start:number; end:number}>();
+    const kit=new Bars(), spans=new Map<number,{start:number; end:number; gate:BarredGate}>();
     for(const gate of gates) {
       const start=kit.count;
       kit.add(gate);
-      if(kit.count>start) spans.set(gate.id,{start,end:kit.count});
+      if(kit.count>start) spans.set(gate.id,{start,end:kit.count,gate});
     }
-    // (0,0) locked; (start,duration) lifting; (0,-1) restored.
-    const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
+    // XY: (0,0) locked; (start,duration) lifting; (0,-1) restored.
+    // Only levels with entrances need ZW: temporary direction (-1 closing,
+    // +1 reopening) and openness at the turn. A vec2 supplies Z=0 in GLSL.
+    const width=gates.some(g=>g.shutsBehind)?4:2;
+    const clock=new T.InstancedBufferAttribute(new Float32Array(width*kit.count),width).setUsage(T.DynamicDrawUsage);
     this.mesh=kit.mesh(clock,field);
-    if(!events) return;
-    // Every instance of a gate (including both seals) shares the same clock.
-    // A reset writes the initial state, not a reverse animation. A restored
-    // lift later in the same step can then settle an already-cleared court.
-    const setClock=(id:number,duration:number)=>{
+    const now=():number=>eventTime?.()??this.mesh.material.uniforms.now.value;
+    const setClock=(id:number,start:number,duration:number,direction=0,from=0)=>{
       const span=spans.get(id);
       if(!span) return;
-      const previous=clock.getY(span.start);
-      if(duration>0 ? previous!==0 : previous===duration) return;
-      const start=duration>0?(eventTime?.()??this.mesh.material.uniforms.now.value):0;
-      for(let i=span.start;i<span.end;i++) clock.setXY(i,start,duration);
-      clock.addUpdateRange(span.start*2,2*(span.end-span.start));
+      for(let i=span.start;i<span.end;i++) {
+        if(width===4) clock.setXYZW(i,start,duration,direction,from);
+        else clock.setXY(i,start,duration);
+      }
+      clock.addUpdateRange(span.start*width,width*(span.end-span.start));
       clock.needsUpdate=true;
     };
+    // No load event for an uncleared entrance, even in static previews.
+    for(const gate of gates) if(gate.shutsBehind) setClock(gate.id,0,0,1,1);
+    if(!events) return;
+    const offShut=events.on('barredGateShut',({gateId,state,shutIn,restored})=>{
+      const span=spans.get(gateId);
+      if(!span?.gate.shutsBehind) return;
+      // A death can undo even a permanent lift. The collision event always
+      // wins over interpolation, including before the next render frame.
+      if(state==='open'&&restored) return setClock(gateId,0,0,1,1);
+      if(state==='shut') return setClock(gateId,0,0);
+      const i=span.start, time=now(), dir=clock.getZ(i), duration=clock.getY(i);
+      // Mirror the shader's smoothstep once at a reversal, not per frame.
+      let from=0;
+      if(dir!==0) {
+        const p=duration>0?T.MathUtils.smoothstep(time-clock.getX(i),0,duration):1;
+        from=T.MathUtils.lerp(clock.getW(i),dir>0?1:0,p);
+      }
+      const seconds=shutIn??span.gate.shutTime??.9;
+      if(state==='shutting') setClock(gateId,time,seconds,-1,from);
+      else setClock(gateId,time,seconds*(1-from),1,from);
+    });
     const offLift=events.on('barredGate',({gateId,liftIn,restored})=>{
-      setClock(gateId,!restored&&liftIn>0?liftIn:-1);
+      const span=spans.get(gateId);
+      if(!span) return;
+      if(restored||liftIn<=0) setClock(gateId,0,-1);
+      else if(clock.getY(span.start)===0) setClock(gateId,now(),liftIn);
     });
     const offReset=events.on('worldReset',({shut})=>{
-      for(const id of shut) setClock(id,0);
+      for(const id of shut) setClock(id,0,0);
     });
-    this.unbind=()=>{ offLift(); offReset(); };
+    this.unbind=()=>{ offLift(); offShut(); offReset(); };
   }
   update(time:number) { this.mesh.material.uniforms.now.value=time; }
   // InkWorldRenderer releases the shared batch along with the other opaque meshes.
@@ -233,13 +257,14 @@ function barMaterial(field:T.Texture) {
       uniform float now;
       attribute vec4 part, frame, anchor, fit;
       attribute vec3 wash;
-      attribute vec2 clock;
+      attribute vec4 clock;
       varying vec3 dye;
       varying vec4 mark;
       varying float margin;
       varying vec2 grain;
       void main() {
-        float t=clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
+        float phase=clock.y>0.?smoothstep(0.,clock.y,now-clock.x):1.;
+        float t=clock.z==0.?(clock.y==0.?0.:phase):mix(clock.w,step(0.,clock.z),phase);
         float w=frame.x,h=frame.y,d=frame.z;
         vec2 axis=abs(frame.w)>1.5?vec2(0.,sign(frame.w)):vec2(sign(frame.w),0.);
         vec3 p=position*fit.xyz;
@@ -289,7 +314,8 @@ function barMaterial(field:T.Texture) {
           // Leave the cleared seal by the header, not on the moving leaf.
           mark=vec4(p.x,p.y-.46*h,sign(p.z),fit.x);
           mark.xy*=2./mark.w;
-          if(clock.y!=0.) mark.w=-mark.w;
+          bool cleared=clock.z==0. && clock.y!=0.;
+          if(cleared) mark.w=-mark.w;
           float rise=min(1.,t*1.7);
           p.x*=1.-.32*rise;
           p.y=mix(p.y,h-.44+(mark.y-1.)*abs(mark.w)*.34,rise);
@@ -297,8 +323,8 @@ function barMaterial(field:T.Texture) {
           // clears its leading edge, then drift back to the header.
           if(fit.z==2. && p.z>0.) p.z+=h*.74*sin(t*3.14159265);
           // Opaque ink dissolves into the paper over half a second.
-          if(clock.y<0.) margin=0.;
-          else if(clock.y>0.) margin=1.-smoothstep(0.,.5,now-clock.x-clock.y);
+          if(clock.z>0. || clock.y<0.) margin=0.;
+          else if(cleared) margin=1.-smoothstep(0.,.5,now-clock.x-clock.y);
         }
         vec3 world=anchor.xyz+vec3(dot(p.xz,axis.yx),p.y,dot(p.xz,axis*vec2(-1.,1.)));
         vec4 mvPosition=modelViewMatrix*vec4(world,1.);

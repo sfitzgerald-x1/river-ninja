@@ -11,6 +11,67 @@ const door:BarredGate={...grille,id:19,look:'doors',bar:[box3(-35,73.5,822,-33,7
 const bridge:BarredGate={...grille,id:24,look:'drawbridge',court:box3(-28,67.5,837,20,71,860),bar:[box3(-28.4,68,849,-28,73,853)]};
 const fire:BarredGate={...grille,id:30,look:'barricade',bar:[box3(-40,68,869,-35,73,869.5)]};
 const pos={x:-34,y:70.5,z:822.2};
+const entry:BarredGate={...door,shutsBehind:court,shutTime:2};
+
+it('loads entrances open without a lift, including previews, and closes every piece on contact',()=>{
+  const bus=new EventBus<GameEvents>(), gates=[entry,grille];
+  const bars=new CourtBars(gates,new Texture(),bus), preview=new CourtBars(gates,new Texture());
+  const {clock}=bars.mesh.geometry.attributes;
+  expect(clock.array).toEqual(preview.mesh.geometry.attributes.clock.array);
+  const n=new CourtBars([entry],new Texture()).mesh.geometry.instanceCount;
+  const check=(state:number[])=>{
+    for(let i=0;i<clock.count;i++) expect([clock.getX(i),clock.getY(i),clock.getZ(i),clock.getW(i)])
+      .toEqual(i<n?state:[0,0,0,0]);
+  };
+  check([0,0,1,1]);
+  bars.update(5);
+  bus.emit('barredGateShut',{pos,gateId:grille.id,state:'shutting'});
+  bus.emit('barredGateShut',{pos,gateId:entry.id,state:'shutting',shutIn:1.5});
+  check([5,1.5,-1,1]);
+  bus.emit('barredGateShut',{pos,gateId:entry.id,state:'shut'});
+  check([0,0,0,0]);
+  bus.emit('barredGateShut',{pos,gateId:entry.id,state:'open'});
+  check([5,2,1,0]);
+  bars.dispose(); preview.dispose();
+});
+
+it('reverses at the eased position in both directions using event time, not the previous frame',()=>{
+  const bus=new EventBus<GameEvents>(); let time=10;
+  const bars=new CourtBars([entry],new Texture(),bus,()=>time);
+  const {clock}=bars.mesh.geometry.attributes;
+  const send=(state:'shutting'|'open')=>bus.emit('barredGateShut',{pos,gateId:entry.id,state});
+  send('shutting');
+  time+=.5; send('open');
+  // One quarter through a smoothstep: 5/32 of the journey to reverse.
+  expect(clock.getW(0)).toBeCloseTo(27/32);
+  expect(clock.getY(0)).toBeCloseTo(10/32);
+  time+=5/32; send('shutting');
+  expect(clock.getW(0)).toBeCloseTo(59/64);
+  expect(clock.getY(0)).toBe(2);
+  expect(clock.getZ(0)).toBe(-1);
+  bars.dispose();
+});
+
+it('distinguishes a permanent lift from an aborted close and forgets both on a death',()=>{
+  const bus=new EventBus<GameEvents>(), bars=new CourtBars([entry,grille],new Texture(),bus);
+  const {clock}=bars.mesh.geometry.attributes, initial=clock.array.slice();
+  const reset=()=>{
+    bus.emit('worldReset',{shut:[grille.id],refilled:[]});
+    bus.emit('barredGateShut',{pos,gateId:entry.id,state:'open',restored:true});
+    expect(clock.array).toEqual(initial);
+  };
+  bus.emit('barredGateShut',{pos,gateId:entry.id,state:'shutting'});
+  bus.emit('barredGate',{pos,gateId:entry.id,liftIn:1,restored:true});
+  expect([clock.getY(0),clock.getZ(0)]).toEqual([-1,0]);
+  reset();
+  bus.emit('barredGateShut',{pos,gateId:entry.id,state:'shut'});
+  for(const g of [entry,grille]) bus.emit('barredGate',{pos,gateId:g.id,liftIn:1});
+  expect([clock.getY(0),clock.getZ(0)]).toEqual([1,0]);
+  bars.update(3); reset();
+  bars.dispose();
+  bus.emit('barredGateShut',{pos,gateId:entry.id,state:'shut'});
+  expect(clock.array).toEqual(initial);
+});
 
 it('fits the sill of G5 on the moat side, not inside the hall',()=>{
   const f=barFrame(bridge.bar[0],bridge.court);
