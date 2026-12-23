@@ -149,4 +149,34 @@ describe('Loop: a frame that throws', () => {
     expect(renders).toBeGreaterThanOrEqual(9);
     expect(frames).toHaveLength(0);
   });
+
+  it('paused: a drawing that fails now and then never adds up, one that fails for good stops the loop after ten', () => {
+    let renders = 0;
+    let lasting = false;
+    const loop = new Loop({
+      step: () => {},
+      render: () => {
+        renders++;
+        if (lasting || renders % 20 === 0) throw new Error('drawing');
+      },
+    });
+    loop.start();
+    loop.paused = true;
+    const run = (count: number) => {
+      let errors = 0;
+      for (let i = 0; i < count && frames.length; i++) {
+        try {
+          frame(1);
+        } catch {
+          errors++;
+        }
+      }
+      return errors;
+    };
+    expect(run(399)).toBe(19);
+    expect(frames).toHaveLength(1);
+    lasting = true;
+    expect(run(50)).toBe(10);
+    expect(frames).toHaveLength(0);
+  });
 });

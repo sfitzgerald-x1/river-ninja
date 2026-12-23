@@ -14,7 +14,9 @@ const MAX_FAILED = 10;
 export class Loop {
   /** Counts every start and stop: a frame that belongs to an earlier start neither runs nor asks for another. */
   private turn = 0;
-  private failed = 0;
+  /** Failures in a row, each kind for itself: a good drawing says nothing about the steps, nor the other way round. */
+  private failedSteps = 0;
+  private failedDraws = 0;
   private acc = 0;
   private last = 0;
   private raf = 0;
@@ -30,7 +32,7 @@ export class Loop {
     if (this.running) return;
     this.running = true;
     this.last = performance.now();
-    this.failed = 0;
+    this.failedSteps = this.failedDraws = 0;
     const turn = ++this.turn;
     const tick = (now: number) => {
       if (this.turn !== turn) return;
@@ -38,8 +40,9 @@ export class Loop {
       // start() read. A negative step would drain `acc`, freezing the sim until it caught up, and run every fade backwards)
       const frameDt = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
       this.last = now;
-      let ok = false;
       let n = 0;
+      let stepped = false;
+      let drawn = false;
       try {
         if (!this.paused) {
           this.acc += frameDt;
@@ -50,15 +53,18 @@ export class Loop {
           }
           if (n === 8) this.acc = 0;
         }
+        stepped = true;
         this.hooks.render(this.paused ? 1 : this.acc / FIXED_DT, frameDt);
-        ok = true;
+        drawn = true;
       } finally {
         // an error is reported, but it costs this frame only, not the game
         if (this.turn === turn) {
-          // (a frame that only draws, as every other one at 120 Hz, says nothing about the steps: it does not clear the count)
-          if (!ok) this.failed++;
-          else if (n > 0) this.failed = 0;
-          if (this.failed < MAX_FAILED) this.raf = requestAnimationFrame(tick);
+          if (!stepped) this.failedSteps++;
+          else {
+            if (n > 0) this.failedSteps = 0; // (a frame without a step, as every other one at 120 Hz, clears nothing)
+            this.failedDraws = drawn ? 0 : this.failedDraws + 1;
+          }
+          if (this.failedSteps < MAX_FAILED && this.failedDraws < MAX_FAILED) this.raf = requestAnimationFrame(tick);
           else this.stop();
         }
       }
