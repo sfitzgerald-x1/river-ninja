@@ -53,6 +53,32 @@ export function sakuraWatch(s: Solid) {
       }
       break;
     }
+    case 'camp-watch-steps': {
+      // The return climbs beside the archer, not through the shooting bay.
+      // Run boards from the common east edge so the two solids at the
+      // turn share grain and seams as a single L-shaped deck.
+      const tread=w<.6, n=tread?1:Math.round(w/.28), pitch=tread?w:.28;
+      const top=b.y-.052, mid=y-.052, depth=h-.104;
+      board(tar,x,mid,z,w-.056,depth,d-.056);
+      for(let i=0;i<n;i++) {
+        const right=b.x-i*pitch, left=i===n-1?a.x:right-pitch;
+        const gap=i===n-1?0:.014, span=right-left, u=right-span/2;
+        const tone=tread?wood():timber[(Math.round(right*100)+i)%timber.length];
+        board(tone,u+gap/2,top,z,span-gap,.104,d);
+        if(gap) board(tar,left+gap/2,top,z,gap,.104,d);
+        for(const sign of [-1,1]) {
+          board(wood(),u,mid,z+sign*(d/2-.018),span-.012,depth,.032);
+          board(iron,u,top,z+sign*(d/2-.006),.064,.041,.012);
+        }
+      }
+      // Close the ends with upright boards and a pair of recessed straps.
+      const count=Math.round(d/.26);
+      for(const side of [-1,1]) {
+        for(let j=0;j<count;j++) board(wood(),x+side*(w/2-.023),mid,a.z+(j+.5)*d/count,.026,depth,d/count-.012);
+        for(const drop of [.22,.9]) if(drop+.04<h) board(iron,x+side*(w/2-.007),b.y-drop,z,.014,.08,d-.04);
+      }
+      break;
+    }
     case 'camp-watch-stair':
       board(tar,x,y-.052,z,w,h-.104,d-.038);
       board(wood(),x,b.y-.052,z,w,.104,d);

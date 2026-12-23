@@ -21,8 +21,10 @@ const deck=camp.find(s=>s.tag==='camp-watch-floor')!.box;
 const archer=new T.Vector3((deck.min.x+deck.max.x)/2,deck.max.y+1.24,(deck.min.z+deck.max.z)/2);
 
 describe('the bandits’ wooden lookout',()=>{
-  it('draws all seven kinds as finite batched timber with no extra material groups',()=>{
-    expect(new Set(camp.map(s=>s.tag)).size).toBe(7);
+  it('draws each kind as finite batched timber with no extra material groups',()=>{
+    const steps=camp.filter(s=>s.tag==='camp-watch-steps');
+    expect([0,9]).toContain(steps.length);
+    expect(new Set(camp.map(s=>s.tag)).size).toBe(steps.length?8:7);
     let triangles=0;
     for(const {s,m} of pieces) {
       expect(s.group).toBe(901);
@@ -43,7 +45,7 @@ describe('the bandits’ wooden lookout',()=>{
         m.geometry.computeBoundingBox();
         expect(m.geometry.boundingBox!.max.y).toBeCloseTo(b.y,4);
       }
-      if(s.tag!=='camp-watch-floor' && s.tag!=='camp-watch-stair') continue;
+      if(s.tag!=='camp-watch-floor' && s.tag!=='camp-watch-stair' && s.tag!=='camp-watch-steps') continue;
       for(const t of [.19,.46,.77]) {
         const origin=new T.Vector3(a.x+(b.x-a.x)*.41,b.y+.2,a.z+(b.z-a.z)*t);
         const hits=new T.Raycaster(origin,new T.Vector3(0,-1,0),0,.24).intersectObject(m);
@@ -76,12 +78,39 @@ describe('the bandits’ wooden lookout',()=>{
     }
   });
 
-  it('leaves all four sides clear for the archer, stair approach and view east',()=>{
+  it('fills both halves of the turn to the seam without a lip or a rail',()=>{
+    const solids=camp.filter(s=>s.tag==='camp-watch-steps');
+    // Exercise the return even on the original, single-flight level.
+    const turn=solids.length?solids.slice(-2):[ [62.26,-66.5,-65.2],[62.5,-68.5,-66.5] ].map(([x,z,end],i)=>({
+      ...camp[0],tag:'camp-watch-steps',id:100+i,box:{min:{x,y:6,z},max:{x:63.9,y:12.035,z:end}},
+    }));
+    const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,.23);
+    for(const s of solids.length?solids:turn) {
+      const {min:a,max:b}=s.box, m=new T.Mesh(sakuraWatch(s),material);
+      const bounds=new T.Box3().setFromObject(m);
+      for(const axis of ['x','y','z'] as const) {
+        expect(bounds.min[axis]).toBeGreaterThanOrEqual(a[axis]-.00001);
+        expect(bounds.max[axis]).toBeLessThanOrEqual(b[axis]+.00001);
+      }
+      for(const z of [a.z+.001,b.z-.001]) for(let i=0;i<=50;i++) {
+        ray.ray.origin.set(a.x+.001+(b.x-a.x-.002)*i/50,b.y+.2,z);
+        expect(ray.intersectObject(m)[0]?.distance).toBeCloseTo(.2,4);
+      }
+      m.geometry.dispose();
+    }
+  });
+
+  it('leaves the shooting bay open up to the new stair and the approach unobstructed',()=>{
     const meshes=pieces.map(p=>p.m);
     for(const [x,z] of [[-1,0],[1,0],[0,1],[0,-1],[-.45,-1]]) {
       const dir=new T.Vector3(x,0,z).normalize();
       const ray=new T.Raycaster(archer.clone().addScaledVector(dir,2.5),dir.negate(),0,2.5);
-      expect(ray.intersectObjects(meshes)).toHaveLength(0);
+      // Only the solid return on the east face closes the old sight line.
+      const hits=ray.intersectObjects(meshes);
+      if(x===1 && camp.some(s=>s.tag==='camp-watch-steps')) {
+        expect(hits.length).toBeGreaterThan(0);
+        for(const hit of hits) expect(hit.point.x).toBeGreaterThanOrEqual(deck.max.x);
+      } else expect(hits).toHaveLength(0);
     }
   });
 });

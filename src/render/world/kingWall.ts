@@ -78,6 +78,13 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
       (a.x===lintel.max.x || b.x===lintel.min.x);
     const step=bank ? courseHeight(lintel.min.y,lintel.max.y) : (crest-a.y)/Math.max(1,Math.round((crest-a.y)/.8));
     const layers=Math.max(1,Math.round((crest-a.y)/step));
+    // At a bare elbow the transverse run owns the corner, including its
+    // projecting cap. Don't stack two coplanar courses where a tower was.
+    const bareEnd=d>w && !towers.some(t=>t[0].min.z<b.z && t[0].max.z>b.z &&
+      t[0].min.x<=a.x && t[t.length-1].max.x>=b.x);
+    const cross=bareEnd && runs.find(r=>r.max.y===b.y && r.min.x<=a.x && r.max.x>=b.x &&
+      r.min.z>a.z && r.min.z<b.z && r.max.z>b.z && r.max.x-r.min.x>r.max.z-r.min.z);
+    if(cross) b={...b,z:cross.min.z};
     for(const axis of ['x','z'] as const) for(const sign of [-1,1]) {
       const across=axis==='x', edge=across?'z':'x';
       const face=sign>0?b[edge]:a[edge];
@@ -106,12 +113,13 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
         }
       }
     }
-    const x=(a.x+b.x)/2,z=(a.z+b.z)/2;
-    // Stop the projecting coping just short of the next run. Two straight
-    // runs at equal height mustn't draw overlapping faces at a joint.
-    const lip=(depth:number)=>[w+(w>d?-.006:depth),d+(d>w?-.006:depth)] as const;
-    block(x,z,crest-.106,crest+.034,...lip(.064),'#544f46');
-    block(x,z,crest+.034,crest+.23,...lip(.115),'#b0a694');
+    // Stop the projecting coping just short of the next run.
+    function coping(depth:number,lo:number,hi:number,color:string) {
+      const end=cross?b.z-depth/2:b.z;
+      block((a.x+b.x)/2,(a.z+end)/2,lo,hi,w+(w>d?-.006:depth),end-a.z+(d>w?-.006:depth),color);
+    }
+    coping(.064,crest-.106,crest+.034,'#544f46');
+    coping(.115,crest+.034,crest+.23,'#b0a694');
     // Close the underside where a header sits on thicker gate masonry.
     quad([a.x,a.y,a.z],[b.x,a.y,a.z],[b.x,a.y,b.z],[a.x,a.y,b.z],'#49433d',.55);
   }

@@ -26,6 +26,20 @@ it('keeps both apertures clear right up to their respective headers',()=>{
   mesh.geometry.dispose(); mesh.material.dispose();
 });
 
+it('closes the untowered meadow elbow with a single coping surface',()=>{
+  const walls=[part(box3(27.25,3,-104,28.75,17.5,-84)),part(box3(23.25,2,-84.75,28.75,17.5,-83.25))];
+  const before=structuredClone(walls);
+  const {mesh}=kingWall(walls,terrain)!;
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const z of [-85.08,-84.82,-84.79,-84.58,-84.32,-84.07,-83.63]) {
+    ray.ray.origin.set(28.13,19,z);
+    const caps=ray.intersectObject(mesh).filter(h=>Math.abs(h.point.y-17.08)<.0001);
+    expect(caps).toHaveLength(1);
+  }
+  expect(walls).toEqual(before);
+  mesh.geometry.dispose(); mesh.material.dispose();
+});
+
 it('bonds each three-piece tower without flattening its stepped top or changing the boxes',()=>{
   const slabs=[0,.45,.2].map((rise,i)=>part(box3(9+1.2*i,2,3,9+1.2*(i+1),17+rise,6.6))).reverse();
   const before=structuredClone(slabs);
