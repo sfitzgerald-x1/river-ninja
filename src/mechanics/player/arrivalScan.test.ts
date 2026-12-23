@@ -80,6 +80,7 @@ const TABLE: Record<string, Row> = {
   'phantom/appear.ts::leapSweep': { n: 1, cats: ["not-a-body"], why: "a probe pose inside the sweep" },
   'phantom/phantom.ts::cancelSequence': { n: 1, cats: ["clears-grounded"] },
   'phantom/phantom.ts::constructor': { n: 1, cats: ["constructor"] },
+  'phantom/phantom.ts::huntArrivalExists': { n: 1, cats: ["not-a-body"], why: "a stand-in player in a probe's own simulation; nobody in play is moved" },
   'phantom/phantom.ts::huntDraw': { n: 2, cats: ["not-a-body"], why: "a drawing only, while phased; it turns solid through materialize (huntcap.test.ts › a drawn shadow that answers turns solid where a body fits)" },
   'phantom/phantom.ts::integrate': { n: 15, cats: ["physics-copy", "restore", "clears-grounded"] },
   'phantom/phantom.ts::leapStep': { n: 2, cats: ["gate-B", "arc-step"], why: "capArrive.test.ts › the phantom's leap (landingPoseFree at the landing)" },
