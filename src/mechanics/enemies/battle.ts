@@ -53,6 +53,9 @@ export class Battles {
   private now = 0;
   private physics: PhysicsWorld | null = null;
   private bossUntil = -Infinity;
+  /** BUILT FROM THE LEVEL AS LOADED, BEFORE A SAVE IS APPLIED TO IT (game/runSave.ts applySaveToLevel takes the dead out): the members are counted
+   *  here, once. After it, a battle that is won would be missing from the list, its well with it, and one that is not would be won by its
+   *  survivors alone. */
   constructor(level: Level) {
     const groups = [...new Set(level.spawns.enemies.map((e) => e.groupId))];
     this.runs = groups.flatMap((groupId) => {
@@ -92,8 +95,10 @@ export class Battles {
     // asleep, so no half-fought battle waits behind the boss.
     if (ctx.actors.some((a) => isBossActor(a) && (a as Member).hp!() > 0 && a.bossInfo().engaged)) this.bossUntil = ctx.time + BATTLE.wakeAfter;
     const asleep = ctx.time < this.bossUntil - 1e-9;
-    for (const { spec, report, coven } of this.runs) {
+    for (const run of this.runs) {
+      const { spec, report, coven } = run;
       if (!spec.ground || report.state === 'won' || asleep === (report.state === 'asleep')) continue;
+      if (this.over(ctx, run)) continue; // (the last one fell in this very step: it is won below, not put to sleep)
       if (report.state === 'fighting') {
         coven?.end(ctx, true);
         out.reset.push(spec.groupId);
@@ -117,11 +122,13 @@ export class Battles {
         run.fallen.delete(a.id); // (brought back: one who lives has not fallen, whatever else lies there under his id)
         run.away.delete(a.id);
       }
+      // (WITHOUT A GROUND it is only a turn they share: nobody is ever brought back for it, and whoever is not there, dead in the save or gone, has fallen)
+      if (!spec.ground) for (const id of ids) if (!left.some((a) => a.id === id)) run.fallen.add(id);
       // ONE IS GONE WITHOUT HAVING FALLEN (or not in the sim yet): the battle neither begins nor is won for it; it starts over after a while, and
       // the game brings him back with the others. So the well neither opens for nothing nor stays shut for good.
       if ([...ids].every((id) => run.fallen.has(id) || left.some((a) => a.id === id))) run.gone = 0;
       else {
-        const he = ctx.player, near = !!he?.alive() && (!spec.ground || onGround(spec.ground, he.pos.x, he.pos.z));
+        const he = ctx.player, near = !!he?.alive() && !!spec.ground && onGround(spec.ground, he.pos.x, he.pos.z);
         if ((near || report.state === 'fighting') && !run.lost) run.gone += ctx.dt;
         if (run.gone >= BATTLE.missing - 1e-9) {
           for (const id of ids) if (!run.fallen.has(id) && !run.away.has(id) && !left.some((a) => a.id === id)) {
@@ -136,7 +143,8 @@ export class Battles {
         if (report.state === 'waiting') continue;
       }
       if (report.state === 'waiting') {
-        if (left.length === ids.size && !left.some((a) => a.awareness?.() === 'alert' || (a.hp && a.maxHp && a.hp() < a.maxHp()))) continue;
+        const fell = spec.ground ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
+        if (!fell && !left.some((a) => a.awareness?.() === 'alert' || (a.hp && a.maxHp && a.hp() < a.maxHp()))) continue;
         report.state = 'fighting';
         coven?.arm(ctx.time);
         this.begin(ctx, run, left);
@@ -170,6 +178,16 @@ export class Battles {
     }
     return out;
   }
+  /** Is it won with this step: he lives, all of them have fallen in this attempt, and no wisp is here or still to rise for one of them? */
+  private over(ctx: SimContext, run: Run): boolean {
+    if (run.report.state !== 'fighting' || run.lost || !ctx.player?.alive()) return false;
+    for (const id of run.ids) {
+      const his = ctx.actors.filter((a): a is Member => a.id === id);
+      if (his.some((a) => (a.hp ? a.hp() > 0 : a.alive())) || !(run.fallen.has(id) || his.some((a) => run.stood.has(a)))) return false;
+    }
+    for (const e of run.escorts) e.dead = true;
+    return !run.coven?.pending(run.escorts);
+  }
   /** An attempt begins: who stands by, and how it opens. One of them already hurt has been attacked: he stands by no more, nor is he first. */
   private begin(ctx: SimContext, run: Run, left: readonly Member[]): void {
     const { standBy, opening } = run.spec;
@@ -192,7 +210,8 @@ export class Battles {
     const { standBy, opening } = run.spec, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
     for (const { id, fallen } of standBy ?? []) {
       if (!run.standing.has(id)) continue;
-      const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id).length >= fallen;
+      const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id).length >= fallen
+        || left.every((a) => run.standing.has(a.id)); // (everyone left stands by: one of them joins, or nobody would fight)
       if (struck === null && !enough) continue;
       run.standing.delete(id);
       if (struck === null) setStandsBy(ctx.physics, id, false); // (struck: the mark stays, it turns the rest of that step)
@@ -223,9 +242,10 @@ export class Battles {
     const quiet = r.spec.opening!.quiet;
     return r.report.state === 'won' || quiet <= 0 ? 0 : Math.max(0, 1 - (this.now - r.began) / quiet);
   }
-  /** As before the first attempt (its reset; the game's own after a death). One that is won stays won: this does nothing to it. */
+  /** As before the first attempt (its reset; the game's own after a death). One with a ground that is won stays won: this does nothing to it.
+   *  One without a ground begins anew also then: nothing of it is saved, and its members may stand again after a death. */
   restart(groupId: number): void {
-    for (const r of this.runs) if (r.spec.groupId === groupId && r.report.state !== 'won') {
+    for (const r of this.runs) if (r.spec.groupId === groupId && (r.report.state !== 'won' || !r.spec.ground)) {
       if (this.physics) setBattleAsleep(this.physics, groupId, false); // (a boss still in his fight puts it to sleep again on the next step)
       r.lost = false;
       r.fallen.clear();
