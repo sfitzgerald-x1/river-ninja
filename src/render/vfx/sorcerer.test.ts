@@ -4,7 +4,7 @@ import type { CharacterView, FireZoneView, GameEvents, ProjectileView } from '..
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
 import { InkVfx } from './index';
-import { Stamp } from './ink';
+import { ROUND, Stamp } from './ink';
 import { FLAMES, flameOf, handFlame, isTumbling, palmOf } from './sorcerer';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -332,6 +332,19 @@ describe('his small flames far from the camera (the Lead: the outer streaks must
     const near = mark(6), eight = mark(8), far = mark(18); expect(near.flat().length).toBeGreaterThan(200); expect(far.flat().length / near.flat().length).toBeGreaterThan(0.85);
     const size = (f: Flame3[][]) => [mean(f, q => q.wide), mean(f, q => q.tall)]; const [w, t] = size(near), [w8, t8] = size(eight), [W, H] = size(far); expect(Math.abs(t8 / w8 - t / w)).toBeLessThan(0.15); expect(H / W).toBeGreaterThan(2 * t / w); expect(H / W).toBeLessThan(2.6 * t / w); expect(W).toBeLessThan(1.1 * w);
     for (const q of far.flat()) expect(Math.hypot(q.x - 2, q.z + 16)).toBeLessThan(0.61); expect(Math.abs(mean(far, q => q.foot) - mean(near, q => q.foot))).toBeLessThan(0.08);
+  });
+});
+
+describe('the feet of his small flames, seen from near (the captain, on a phone)', () => {
+  const fires: [string, GameEvents['groundTell']][] = [
+    ['a mark', { ownerId: 5, kind: 'fireDisc', a: v3(2, 0, -4), radius: 0.6, burns: false, duration: 1, dangerStart: 1, tellId: 3, litEvent: true } as GameEvents['groundTell']],
+    ['his ring', { ownerId: 5, kind: 'fireRing', a: v3(2, 0, -4), radius: 2, halfWidth: 0.7, duration: 1.7, dangerStart: 1.2, tellId: 4, litEvent: true } as GameEvents['groundTell']]];
+  it.each(fires)('%s: none is cut off by the ground, all of them end in a round heel', (_name, e) => {
+    const { bus, vfx, scene, frame } = rig(), q = new T.Matrix4(), body = f0.spark.clone().lerp(f0.edge, 0.85); let seen = 0, low = 9, blunt = 0; vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) })); frame([him()]); bus.emit('groundTell', e);
+    for (let i = 0; i < 50; i++) { frame([him()]); const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, par = m.geometry.getAttribute('params'); for (let k = 0; k < m.count; k++) {
+      if (par.getY(k) !== Stamp.Bead || Math.abs(m.instanceColor!.getX(k) - body.r) + Math.abs(m.instanceColor!.getY(k) - body.g) + Math.abs(m.instanceColor!.getZ(k) - body.b) > 1e-4) continue;
+      m.getMatrixAt(k, q); const o = q.elements; if (Math.hypot(o[12] - 2, o[14] + 4) > 3) continue; seen++; low = Math.min(low, o[13] - Math.abs(o[5]) / 2); if (par.getZ(k) !== ROUND) blunt++; } }
+    expect(seen).toBeGreaterThan(200); expect(low).toBeGreaterThan(-0.005); expect(blunt).toBe(0);
   });
 });
 

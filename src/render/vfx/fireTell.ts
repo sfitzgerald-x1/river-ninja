@@ -3,7 +3,7 @@ import type { LowFire } from './lowFire';
 import type { Flame } from './sorcerer';
 import type { GameEvents, GroundSampler } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { Batch, Stamp } from './ink';
+import { Batch, ROUND, Stamp } from './ink';
 
 // An enemy's fire on the ground: her ring, her line, the Shogun's. The user: "remove this from all enemies, I dont like it aesthetically"
 // (painted ground), then of this: "Feels right, do the others like this", "yes this looks great", with one wish: "if the whole area is going
@@ -769,6 +769,7 @@ export class FireTell {
   /** One small flame of a sorcerer's at `p`, three strokes like his bolt's marks (encounters.ts, `tongues`): painted with all the others by `tongues`. */
   private tongue(w: number, h: number, alpha: number, reach: number) {
     if (!this.floor(this.p.x, this.p.z)) return;
+    const tip = this.p.y + h / 2; if (tip - h < this.fy) { h = Math.max(0.02, tip - this.fy); this.p.y = tip - h / 2; } // (whole and round on the floor, not cut off by it: encounters.ts, `tongue`)
     const k = this.licks++; this.asked += 3; if (this.share < 1 && Math.floor((k + 1) * this.share) === Math.floor(k * this.share)) return;
     this.lick.push(this.p.x, this.p.y, this.p.z, w, h, alpha, reach, this.clipStart, this.clipSpan);
   }
@@ -778,7 +779,7 @@ export class FireTell {
     const q = this.lick, f = this.flameTint; if (f) { this.body.copy(f.spark).lerp(f.edge, 0.85); const start = this.clipStart, span = this.clipSpan;
       for (let layer = 0; layer < 3; layer++) for (let o = 0; o < q.length; o += 9) {
         const w = q[o + 3], h = q[o + 4], c = layer === 0 ? 1.06 : layer === 1 ? 0.82 : 0.34, d = layer === 0 ? 1.08 : layer === 1 ? 0.86 : 0.36; this.p.set(q[o], q[o + 1] - (layer === 2 ? 0.17 * h : 0), q[o + 2]); this.clipStart = q[o + 7]; this.clipSpan = q[o + 8];
-        this.m.compose(this.p, camera.quaternion, this.scale.set(w * c + (layer ? 0 : 0.012), h * d + (layer ? 0 : 0.02), 1)); this.put(stamps, layer === 0 ? fireInk : layer === 1 ? this.body : f.heart, q[o + 5], Stamp.Bead, q[o + 6]);
+        this.m.compose(this.p, camera.quaternion, this.scale.set(w * c + (layer ? 0 : 0.012), h * d + (layer ? 0 : 0.02), 1)); this.put(stamps, layer === 0 ? fireInk : layer === 1 ? this.body : f.heart, q[o + 5], Stamp.Bead, q[o + 6], ROUND);
       }
       this.clipStart = start; this.clipSpan = span; }
     q.length = 0; this.licks = 0;
@@ -788,7 +789,7 @@ export class FireTell {
     const k = this.asked++; if (this.share < 1 && Math.floor((k + 1) * this.share) === Math.floor(k * this.share)) return;
     this.put(stamps, color, alpha, tile, reach);
   }
-  private put(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number) {
+  private put(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number, heel = 0) {
     let x = this.centre.x, z = this.centre.z, start = this.clipStart, span = this.clipSpan;
     if (this.flatEnds) {
       const u = (this.p.x - this.endA.x) * this.lineDir.x + (this.p.z - this.endA.z) * this.lineDir.z;
@@ -801,6 +802,6 @@ export class FireTell {
         start = Math.atan2(s * this.lineDir.z, s * this.lineDir.x) - Math.PI / 2; span = Math.PI;
       } else span = 0;
     }
-    stamps.addClipped(this.m, color, alpha, tile, x, z, start, span);
+    stamps.addClipped(this.m, color, alpha, tile, x, z, start, span, false, heel);
   }
 }

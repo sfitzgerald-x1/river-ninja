@@ -6,7 +6,7 @@ import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
-import { Batch, Stamp } from './ink';
+import { Batch, ROUND, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm, SMALL_FLAMES } from './encounters';
 import { PortalWarnings } from './portals';
@@ -1697,10 +1697,10 @@ export class InkVfx implements VfxSystem {
     ];
   }
 
-  private billboard(p: T.Vector3, tile: Stamp, w: number, h: number, angle: number, color: T.Color, alpha: number) {
+  private billboard(p: T.Vector3, tile: Stamp, w: number, h: number, angle: number, color: T.Color, alpha: number, heel = 0) {
     this.q.copy(this.camera!.quaternion).multiply(this.roll.setFromAxisAngle(front, angle));
     this.m.compose(p, this.q, this.scale.set(w, h, 1));
-    this.stamps!.add(this.m, color, alpha, tile);
+    this.stamps!.add(this.m, color, alpha, tile, heel);
   }
   private glint(p: T.Vector3, size: number, color: T.Color) {
     this.billboard(p, Stamp.Star, size, size, 0, color, 1);
@@ -2369,7 +2369,7 @@ export class InkVfx implements VfxSystem {
             const sway = Math.sin(7 * t + 1.4 * i + side) * 0.05 * (i + 1), w = (0.3 - 0.035 * i) * (0.7 + 0.6 * r), a = gone * (1 - 0.12 * i); this.p.copy(at).addScaledVector(s.dir, sway); this.p.y += 0.06 + (0.12 + 0.75 * r) * (0.35 + 0.42 * i);
             this.billboard(this.p, Stamp.Rise, w * 1.3, w * 2.2, -3 * sway, ink, 0.85 * a); this.billboard(this.p, Stamp.Rise, w * 0.96, w * 1.75, -3 * sway, wisp, a);
           }
-          if (k > 0.05) { const w = 0.34 * (0.35 + 0.65 * k), h = 0.7 * k; this.p.copy(at); this.billboard(this.p, Stamp.Bead, w * 1.16, h * 1.12, 0, ink, 1); this.billboard(this.p, Stamp.Bead, w * 0.92, h * 0.92, 0, f.edge, 1); this.p.y -= 0.14 * h; this.billboard(this.p, Stamp.Bead, w * 0.45, h * 0.45, 0, f.heart, 1); }
+          if (k > 0.05) { const w = 0.34 * (0.35 + 0.65 * k), h = 0.7 * k; this.p.copy(at); this.billboard(this.p, Stamp.Bead, w * 1.16, h * 1.12, 0, ink, 1, ROUND); this.billboard(this.p, Stamp.Bead, w * 0.92, h * 0.92, 0, f.edge, 1, ROUND); this.p.y -= 0.14 * h; this.billboard(this.p, Stamp.Bead, w * 0.45, h * 0.45, 0, f.heart, 1, ROUND); }
         }
         break;
       }
