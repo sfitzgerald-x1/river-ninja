@@ -32,7 +32,8 @@ export function pagodaRoofs(level: Level): Solid[] {
 const pagodaRoof = (k: number, name: string) => ({
   name,
   why: "a pagoda's pitched roof above its archer's ring: drawn as a sloping eave, never flat footing (the user kept main's pagoda; the lead's ruling)",
-  is: (s: Solid, level: Level) => pagodaRoofs(level).length === 6 && pagodaRoofs(level)[k] === s,
+  // (six, or five with the temple's court built: there the lowest is a balcony's floor. Counted from the top, so each entry stays the same roof)
+  is: (s: Solid, level: Level) => { const R = pagodaRoofs(level); return (R.length === 6 || R.length === 5) && R[R.length - 6 + k] === s; },
 });
 
 /** `returns`: a top so wide, or with only a return zone beside it, that the game itself takes him off part of it: put back unhurt on his last

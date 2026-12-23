@@ -1,5 +1,6 @@
 // THE ENTRANCE SHRINE (23) BEHIND THE LANE's CLOSED WALL. It stands 10.1 m from archer 3013 and 13.6 m from red 3011, whom the lead lets off his 16 m by number:
-// through a closed wall the line and the way decide. So: no line, nobody notices, no way round, and nobody arms it from their side. Seed 1, both switches on.
+// through a closed wall the line and the way decide. So: no line, nobody notices, no way round, and nobody arms it from their side.
+// The court's own eight, on his side of the wall, do not notice him there either. Seed 1, both switches on.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -16,10 +17,10 @@ import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { fortGraph } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { COURT_WAY } from './palace';
-import { ENTRANCE_SHRINE, TEMPLE_COURT_ON } from './templeCourt';
+import { COURT_POSTS, ENTRANCE_SHRINE, TEMPLE_COURT_ON } from './templeCourt';
 
 const T = 3_600_000, RUNS = 20, STAND = 10;
-const LANE = [503, 504], BEHIND = [3011, 3012, 3013];
+const LANE = [503, 504], COURTS = [...new Set(COURT_POSTS.map((p) => p.group))], BEHIND = [3011, 3012, 3013];
 type Foe = Actor & { groupId?: number };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
@@ -89,13 +90,14 @@ for (const hall of [false, true]) describe(`shrine 23 in the covered way, the la
     expect(bad.slice(0, 5)).toEqual([]);
   }, T);
 
-  /** the lane's people at their rounds; put back at `at` (else where the game puts him), `STAND` s standing, then along `way`: whatever anyone did about it */
-  const run = (n: number, way: readonly { x: number; z: number }[], sprint: boolean, at?: Vec3): string => {
+  /** `groups` (the lane's people, unless told otherwise) at their rounds; put back at `at` (else where the game puts him), `STAND` s standing, then along `way`: whatever anyone did about it */
+  const run = (n: number, way: readonly { x: number; z: number }[], sprint: boolean, at?: Vec3, groups: readonly number[] = LANE): string => {
     const M = structuredClone(L);
     const sim = new Sim(M, { activation: true }), player = components.createPlayer(sim, M) as unknown as Player, log: string[] = [];
-    components.spawnSome(sim, M, M.spawns.enemies.filter((e: EnemySpawn) => LANE.includes(e.groupId)));
-    const foes = () => (sim.actors as Foe[]).filter((a) => a.groupId !== undefined && LANE.includes(a.groupId));
-    expect(BEHIND.every((id) => foes().some((a) => a.id === id && a.hp() > 0)), 'all three alive').toBe(true);
+    components.spawnSome(sim, M, M.spawns.enemies.filter((e: EnemySpawn) => groups.includes(e.groupId)));
+    const foes = () => (sim.actors as Foe[]).filter((a) => a.groupId !== undefined && groups.includes(a.groupId));
+    const there = groups === LANE ? BEHIND : COURT_POSTS.map((p) => p.id);
+    expect(there.every((id) => foes().some((a) => a.id === id && a.hp() > 0)), 'all of them alive').toBe(true);
     const c = M.checkpoints.find((q) => q.id === S.id)!, pt = resumePoint(M, c.id, { pos: c.pos, yaw: 0 });
     const still = () => { const i = emptyInput(); i.cameraYaw = player.view().yaw; return i; };
     for (let k = Math.round((0.5 + n * 0.45) / FIXED_DT); k > 0; k--) sim.step(still(), FIXED_DT);
@@ -119,6 +121,14 @@ for (const hall of [false, true]) describe(`shrine 23 in the covered way, the la
     for (let n = 0; n < RUNS; n++) { const what = run(n, way, sprint); if (what) bad.push(`run ${n}: ${what}`); }
     console.log(`SHRINE 23 ${sprint ? 'sprint' : 'run'}: ${RUNS - bad.length} of ${RUNS} quiet${bad.length ? ` | ${bad.slice(0, 3).join(' | ')}` : ''}`);
     expect(bad).toEqual([]);
+  }, T);
+  // (standing only: once he walks on into the court they are meant to see him)
+  it(`put back there ${RUNS} times, ${STAND} s standing: none of the court's own eight notices`, () => {
+    const bad: string[] = [];
+    for (let n = 0; n < RUNS; n++) { const what = run(n, [], false, undefined, COURTS); if (what) bad.push(`run ${n}: ${what}`); }
+    expect(bad).toEqual([]);
+    // THE CONTROL: put down on the ice, 6.7 m before the ronin's face, he is noticed
+    expect(run(3, [], false, { x: -8.3, y: 67.75, z: 867.9 }, COURTS)).not.toBe('');
   }, T);
   it('THE CONTROL: put down in the lane in front of the red, he is noticed', () => {
     expect(run(3, [], false, { x: 16, y: 68.05, z: 826 })).not.toBe('');

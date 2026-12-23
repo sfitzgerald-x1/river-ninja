@@ -34,8 +34,9 @@ for (const hall of [false, true]) describe(`what is placed in the temple's court
     expect([{ ...B, max: { ...B.max, x: B.max.x - 0.5 } }, { ...B, min: { ...B.min, x: B.min.x + 0.5 } }, { ...B, max: { ...B.max, y: B.max.y - 0.5 } }].map(fills)).toEqual([false, false, false]);
     // (its court runs exactly to the bar: whoever stands at the shut grille is in it, whoever is behind is not)
     expect(q.court.max.z).toBeCloseTo(B.min.z, 6);
-    // (its court covers every keeper where he stands, the stand's floor too)
+    // (its court covers every keeper at his post, the pagoda's balcony too, and the sorceress a metre over it)
     for (const id of q.only!) { const e = L.spawns.enemies.find((s) => s.id === id)!, C = q.court; expect([e.pos.x > C.min.x, e.pos.x < C.max.x, e.pos.y > C.min.y, e.pos.y < C.max.y, e.pos.z > C.min.z, e.pos.z < C.max.z], `${id}`).toEqual([true, true, true, true, true, true]); }
+    expect(L.spawns.enemies.find((s) => s.id === 3084)!.pos.y + 1).toBeLessThan(q.court.max.y);
   });
   it('the gates on his way are the sanmon, G-D, gate 3, the grille and his doors; those of what the court shuts off are gone', () => {
     const ids = (L.barredGates ?? []).filter((b) => inPalace(b.bar[0].min.z)).map((b) => b.id).sort((a, b) => a - b);

@@ -1,0 +1,432 @@
+// THE PAGODA OF THE TEMPLE's COURT (`courtPagoda.ts`), seed 1, court and ground switched on for this file's one build only. Main's shape with a way up inside:
+// eight pieces are main's as they were; door, stair, stairwell and balcony are open enough for him, his camera and whoever follows him; the railing has one
+// opening; nothing up there holds him; the archers see the way to the gate. Written for the JOINED court: where the old stand and barracks still stand in its
+// place, most of this is red.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { FIXED_DT, type Actor, type InputState, type Level, type Solid } from '../../../core/contract';
+import { emptyInput } from '../../../core/input';
+import { box3, yawOf, type Vec3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { Sim } from '../../../core/sim';
+import { components } from '../../../game/registry';
+import { enclosed } from '../../../mechanics/player/enclosure';
+import { buildJourney } from '../../ascent/journey';
+import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
+import { pagodaRoofs } from '../../slideTop';
+import { SORCERESS_CALLED } from './courtKeepers';
+import { PAGODA } from './courtPagoda';
+import { TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
+
+const T = 3_600_000, EPS = 1e-6;
+/** the court's floor, the underside of the balcony's floor, and its top */
+const LOW = 68, UNDER = 72.272, TOP = 72.765;
+/** outer faces of the two rooms (main's storeys, moved), and the stair's north side: the upper room's north wall */
+const G = { x0: -22.42, x1: -10.58, z0: 845.146, z1: 854.854 }, U = { x0: -21.676, x1: -11.324, z0: 845.756, z1: 854.244 }, NORTH = 853.944;
+const B = PAGODA.balcony, S = PAGODA.stair, Q = PAGODA.rail;
+/** the four on the balcony: the brief's places */
+const PLACES: Record<number, [number, number]> = { 3084: [-7.8, 857], 3085: [-7.8, 852.3], 3086: [-12.5, 857.3], 3087: [-16, 857.3] };
+type P2 = [number, number];
+type P3 = [number, number, number];
+type Pace = 'sneak' | 'run' | 'sprint';
+type Foe = Actor & { groupId: number; notice(ctx: unknown, at: Vec3, reason: string): void };
+
+const f2 = (v: number) => v.toFixed(2), at3 = (p: Vec3) => `(${f2(p.x)}, ${f2(p.y)}, ${f2(p.z)})`;
+const show = (s: Solid) => `#${s.id} ${s.tag} (${f2(s.box.min.x)}, ${f2(s.box.min.y)}, ${f2(s.box.min.z)}) … (${f2(s.box.max.x)}, ${f2(s.box.max.y)}, ${f2(s.box.max.z)})`;
+const holds = (s: Solid, x: number, y: number, z: number) => x >= s.box.min.x - EPS && x <= s.box.max.x + EPS && y >= s.box.min.y - EPS && y <= s.box.max.y + EPS && z >= s.box.min.z - EPS && z <= s.box.max.z + EPS;
+const onBalcony = (p: Vec3) => p.y > TOP - 0.1 && p.x > B.x0 && p.x < B.x1 && p.z > B.z0 && p.z < B.z1 && !(p.x > U.x0 && p.x < U.x1 && p.z > U.z0 && p.z < U.z1);
+
+describe("the pagoda of the temple's court (seed 1)", () => {
+  let L: Level, off: Level, C: TempleCourtBuilt, ph: PhysicsWorld, near: Solid[], mine: Solid[];
+  beforeAll(() => {
+    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on];
+    try {
+      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
+      L = buildJourney(1);
+      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = false;
+      off = buildJourney(1);
+    } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = shipped; }
+    C = TEMPLE_COURT_OF.get(L)!;
+    ph = new PhysicsWorld(L);
+    near = L.solids.filter((s) => s.box.max.x > -34 && s.box.min.x < 4 && s.box.max.z > 832 && s.box.min.z < 870);
+    mine = L.solids.filter((s) => s.tag === 'pagoda' || s.tag?.startsWith('pagoda-'));
+  }, T);
+  const tagged = (tag: string) => mine.filter((s) => s.tag === tag);
+  /** the lowest underside over a place, from just over `y` */
+  const ceiling = (x: number, y: number, z: number) => Math.min(Infinity, ...near.filter((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.max.y > y + 0.01).map((s) => s.box.min.y));
+
+  // ------------------------------------------------------------------------------------------------ the building
+  it("eight pieces are main's, moved, and only the storey on the second roof has a collar; the outer faces of both rooms are main's too", () => {
+    const was = off.solids.filter((s) => s.tag === 'pagoda').sort((p, q) => p.box.min.y - q.box.min.y), now = tagged('pagoda').sort((p, q) => p.box.min.y - q.box.min.y), O = pagodaRoofs(off)[0].box;
+    expect([was.length, now.length]).toEqual([11, 8]);
+    expect(now.map((s) => [s.id, s.material])).toEqual(was.slice(3).map((s) => [s.id, s.material]));
+    const d = { x: PAGODA.x - (O.min.x + O.max.x) / 2, y: 0, z: PAGODA.z - (O.min.z + O.max.z) / 2 }, bad: string[] = [];
+    const same = (what: string, a: Solid['box'], m: Solid['box'], collar: number) => {
+      for (const e of ['min', 'max'] as const) for (const k of ['x', 'y', 'z'] as const) if (Math.abs(a[e][k] - m[e][k] - d[k] - (k === 'y' ? 0 : e === 'min' ? -collar : collar)) > 0.002) bad.push(`${what}: its ${e}.${k}`);
+    };
+    // (was: storey, roof, storey, second roof, the storey that stands on it)
+    now.forEach((s, i) => same(show(s), s.box, was[i + 3].box, i === 1 ? PAGODA.collar : 0));
+    const round = (from: number, to: number) => {
+      const w = tagged('pagoda-wall').filter((s) => s.box.max.y > from + 0.1 && s.box.min.y < to - 0.1), of = (k: 'x' | 'y' | 'z', e: 'min' | 'max') => Math[e](...w.map((s) => s.box[e][k]));
+      // (two walls run through both rooms or through the floor: each room up to its own ceiling, or from its own floor)
+      return box3(of('x', 'min'), from === TOP ? Math.max(TOP, of('y', 'min')) : of('y', 'min'), of('z', 'min'), of('x', 'max'), from === LOW ? Math.min(UNDER, of('y', 'max')) : of('y', 'max'), of('z', 'max'));
+    };
+    same('the lower room', round(LOW, UNDER), was[0].box, 0);
+    same('the upper room', round(TOP, 77.3), was[2].box, 0);
+    // (the biggest piece of each of the three keeps its id)
+    for (const [i, tag] of [[0, 'pagoda-wall'], [1, 'pagoda-floor'], [2, 'pagoda-wall']] as const) expect(L.solids.find((s) => s.id === was[i].id)?.tag, `main's piece ${i}`).toBe(tag);
+    expect(bad).toEqual([]);
+  });
+
+  it('the balcony and both floors shed nobody and are level; every roof above and every rail sheds', () => {
+    expect(tagged('pagoda-floor').filter((s) => s.slideTop || Math.abs(s.box.max.y - TOP) > 0.002).map(show)).toEqual([]);
+    expect(tagged('pagoda').filter((s) => s.material === 'roof').map((s) => s.slideTop)).toEqual([true, true, true, true, true]);
+    expect(tagged('pagoda-rail').filter((s) => !s.slideTop).map(show)).toEqual([]);
+    const bad: string[] = [];
+    for (let x = G.x0 + 0.35; x < S.x0; x += 0.25) for (let z = G.z0 + 0.35; z < S.z0; z += 0.25) { const g = ph.groundHeight(x, z, LOW + 1); if (Math.abs(g.y - LOW) > 0.02 || g.solid?.slideTop) bad.push(`the lower room's floor at (${f2(x)}, ${f2(z)}): ${f2(g.y)}`); }
+    for (let x = B.x0 + 0.25; x < B.x1 - 0.2; x += 0.25) for (let z = B.z0 + 0.25; z < B.z1 - 0.2; z += 0.25) {
+      if (x > S.x0 - 0.01 && x < U.x1 && z > S.z0 - 0.2 && z < U.z1) continue; // (the stairwell and its rail)
+      if (x > U.x0 && x < U.x1 && z > NORTH && z < U.z1) continue; // (the wall north of it runs through both storeys: no floor under it)
+      const g = ph.groundHeight(x, z, TOP + 0.05);
+      if (Math.abs(g.y - TOP) > 0.002 || g.solid?.slideTop) bad.push(`the upper floor at (${f2(x)}, ${f2(z)}): ${f2(g.y)}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('room for the camera: 3.5 m between the upper room and the railing on every side, 4.5 m of height over the balcony', () => {
+    const clear = { west: U.x0 - (B.x0 + Q.thick), east: B.x1 - Q.thick - U.x1, south: U.z0 - (B.z0 + Q.thick), north: B.z1 - Q.thick - U.z1 }, bad: string[] = [];
+    for (const [side, m] of Object.entries(clear)) if (m < 3.5) bad.push(`${side}: ${f2(m)} m`);
+    for (let x = B.x0 + Q.thick + 0.1; x < B.x1 - Q.thick; x += 0.25) for (let z = B.z0 + Q.thick + 0.1; z < B.z1 - Q.thick; z += 0.25) {
+      if (x > U.x0 && x < U.x1 && z > U.z0 && z < U.z1) continue;
+      const y = ceiling(x, TOP, z);
+      if (y < TOP + 4.5) bad.push(`(${f2(x)}, ${f2(z)}): ${f2(y - TOP)} m high`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('the stair: 17 risers of at most 0.3 m, 3.4 m clear over every tread; both doors 2.5 m wide and 3 m high', () => {
+    const f = C.stairs.find((q) => q.name === 'pagoda stair')!, bad: string[] = [];
+    expect([f.steps.length, f.steps.every((s) => s.tag === 'pagoda-stair' && !s.slideTop)]).toEqual([17, true]);
+    const tops = f.steps.map((s) => s.box.max.y).sort((p, q) => p - q);
+    [LOW, ...tops].forEach((y, i, all) => { if (i && y - all[i - 1] > 0.3 + EPS) bad.push(`a riser of ${(y - all[i - 1]).toFixed(3)} m to ${f2(y)}`); });
+    expect(tops[tops.length - 1]).toBeCloseTo(TOP, 3);
+    for (let x = S.x0 + 0.05; x < S.x1; x += 0.1) for (let z = S.z0 + 0.05; z < NORTH; z += 0.2) {
+      const tread = ph.groundHeight(x, z, TOP + 0.05).y, y = ceiling(x, tread, z);
+      if (y < tread + 3.4) bad.push(`over the tread at (${f2(x)}, ${f2(tread)}, ${f2(z)}): ${f2(y - tread)} m`);
+    }
+    for (const [what, x0, x1, y, z0, z1] of [['lower door', G.x1 - PAGODA.wall, G.x1, LOW, S.z0, NORTH], ['upper door', U.x1 - PAGODA.wall, U.x1, TOP, PAGODA.upperDoor.z0, PAGODA.upperDoor.z1]] as const) {
+      if (z1 - z0 < 2.5) bad.push(`the ${what} is ${f2(z1 - z0)} m wide`);
+      if (!ph.isFree(box3(x0, y + 0.01, z0 + 0.01, x1, y + 2.99, z1 - 0.01))) bad.push(`the ${what} is not free`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('no gap of 0.5 to 1 m anywhere, and no two pieces overlap but the steps of the stair', () => {
+    const bad: string[] = [], steps = new Set(tagged('pagoda-stair'));
+    // (a gap counts where its middle is open and both sides stand more than a step over the floor there, as in `templeCourt.test.ts`)
+    for (const a of mine) for (const b of near) {
+      if (a === b) continue;
+      const over = (k: 'x' | 'y' | 'z') => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]);
+      if (!(steps.has(a) && steps.has(b)) && over('x') > 0.002 && over('y') > 0.002 && over('z') > 0.002) bad.push(`overlap: ${show(a)} — ${show(b)}`);
+      for (const [n, w] of [['x', 'z'], ['z', 'x']] as const) {
+        const gap = -over(n);
+        if (gap < 0.5 - EPS || gap >= 1 - EPS || over(w) <= 0.02 || over('y') <= 0.02) continue;
+        const m = (Math.min(a.box.max[n], b.box.max[n]) + Math.max(a.box.min[n], b.box.min[n])) / 2, y0 = Math.max(a.box.min.y, b.box.min.y), y1 = Math.min(a.box.max.y, b.box.max.y);
+        let open = false;
+        for (let o = Math.max(a.box.min[w], b.box.min[w]) + 0.01; o < Math.min(a.box.max[w], b.box.max[w]) && !open; o += 0.25) for (let y = y0 + 0.01; y < y1 && !open; y += 0.25) {
+          const x = n === 'x' ? m : o, z = n === 'x' ? o : m;
+          open = ph.terrainHeight(x, z) < y && !near.some((s) => holds(s, x, y, z)) && y1 - ph.groundHeight(x, z, y).y > 0.3 + EPS;
+        }
+        if (open) bad.push(`${f2(gap)} m along ${n}: ${show(a)} — ${show(b)}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('the railing is closed all round but for its one opening, and between sill and handrail nothing is solid but the posts', () => {
+    const q = Q.thick / 2, bad: string[] = [], solid = (x: number, h: number, z: number) => near.some((s) => holds(s, x, TOP + h, z));
+    const posts = [...[B.x0, B.x1 - Q.thick].flatMap((x) => [B.z0, B.z1 - Q.thick].map((z) => [x, z])), [Q.gap[0] - Q.thick, B.z0], [Q.gap[1], B.z0]];
+    const edge = (x: number, z: number, opening: boolean) => {
+      const post = posts.some(([a, c]) => x >= a && x <= a + Q.thick && z >= c && z <= c + Q.thick), want = opening ? [false, false, false] : [true, post, true];
+      [Q.sill / 2, (Q.sill + Q.hand[0]) / 2, (Q.hand[0] + Q.hand[1]) / 2].forEach((h, i) => { if (solid(x, h, z) !== want[i]) bad.push(`(${f2(x)}, ${f2(z)}), ${f2(h)} m up: ${want[i] ? 'open' : 'closed'}`); });
+      // (to the sky: nothing over the opening, nor over the railing)
+      if (ceiling(x, TOP + 1.7, z) < Infinity) bad.push(`(${f2(x)}, ${f2(z)}): roofed over`);
+    };
+    for (let x = B.x0 + 0.05; x < B.x1; x += 0.1) { edge(x, B.z0 + q, x > Q.gap[0] && x < Q.gap[1]); edge(x, B.z1 - q, false); }
+    for (let z = B.z0 + 0.05; z < B.z1; z += 0.1) { edge(B.x0 + q, z, false); edge(B.x1 - q, z, false); }
+    expect(bad).toEqual([]);
+  });
+
+  it('every place on the balcony is at least 38.9 m from the inner wall', () => expect(897 - Math.max(...tagged('pagoda-floor').map((s) => s.box.max.z))).toBeGreaterThanOrEqual(38.9));
+
+  // ------------------------------------------------------------------------------------------------ what is seen
+  it('what the four on the balcony see of the way to the gate, at most 40 m off', () => {
+    const ways = Array.from({ length: 45 }, (_, i) => 849 + i), sees: Record<string, boolean[]> = {}, blind: string[] = [];
+    // (the sorceress floats a metre over the balcony: she looks over the corner post, which stands 1.65 m high)
+    for (const [id, [x, z]] of Object.entries(PLACES)) sees[id] = ways.map((to) => {
+      const l = Math.hypot(x, to - z), bow = { x: x - (x / l) * 0.6, y: TOP + 1.35 + (id === '3084' ? 1 : 0), z: z + ((to - z) / l) * 0.6 }, chest = { x: 0, y: ph.groundHeight(0, to, LOW + 1).y + 1.02, z: to };
+      const far = Math.hypot(chest.x - bow.x, chest.y - bow.y, chest.z - bow.z) > 40, hit = far ? null : ph.raycast(bow, chest);
+      if (far || hit) blind.push(`${id} to z ${to}: ${far ? 'too far' : hit!.solid ? show(hit!.solid) : 'the ground'}`);
+      return !far && !hit;
+    });
+    const share = (v: boolean[]) => (100 * v.filter(Boolean).length) / v.length, all = ways.map((_, i) => ['3085', '3086', '3087'].every((id) => sees[id][i]));
+    console.log(`SEEN archers ${['3085', '3086', '3087'].map((id) => f2(share(sees[id]))).join(', ')} %, all three ${f2(share(all))} %, the sorceress ${f2(share(sees['3084']))} %\n  not: ${blind.join('\n  ')}`);
+    expect.soft(share(sees['3085']), '3085').toBeGreaterThanOrEqual(94);
+    expect.soft(share(sees['3086']), '3086').toBeGreaterThanOrEqual(70);
+    expect.soft(share(sees['3087']), '3087').toBeGreaterThanOrEqual(70);
+    expect.soft(share(all), 'all three').toBeGreaterThanOrEqual(66);
+    expect.soft(share(sees['3084']), 'the sorceress').toBeGreaterThanOrEqual(97);
+  });
+
+  it('from every metre of the way he sees at least 90 % of the lower door’s opening', () => {
+    const bad: string[] = [];
+    for (let z = 852; z <= 885; z++) {
+      const eye = { x: 0, y: ph.groundHeight(0, z, LOW + 1).y + 1.55, z };
+      let free = 0, n = 0;
+      for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) { n++; if (!ph.raycast(eye, { x: G.x1 + 0.01, y: LOW + 0.05 + ((PAGODA.door.head - LOW - 0.1) * (i + 0.5)) / 12, z: S.z0 + ((NORTH - S.z0) * (j + 0.5)) / 12 })) free++; }
+      if (free / n < 0.9) bad.push(`from z ${z}: ${f2((100 * free) / n)} %`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  // ------------------------------------------------------------------------------------------------ the real player
+  const world = (from: P3, yaw: number, foes: number[] = []) => {
+    const M: Level = { ...L, spawns: { ...L.spawns, player: { x: from[0], y: ph.groundHeight(from[0], from[2], from[1] + 0.3).y, z: from[2] }, playerYaw: yaw, enemies: [] } };
+    const sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M);
+    components.spawnSome(sim, M, structuredClone(L.spawns.enemies.filter((e) => foes.includes(e.id))));
+    return { sim, p, foes: sim.actors.filter((a) => foes.includes(a.id)) as Foe[] };
+  };
+  type World = ReturnType<typeof world>;
+  const toward = (p: Vec3, x: number, z: number, pace: Pace): InputState => {
+    const i = emptyInput(), y = yawOf({ x: x - p.x, y: 0, z: z - p.z });
+    i.move = { x: 0, y: 1 };
+    i.down.forward = true;
+    if (pace !== 'run') i.down[pace] = true;
+    i.cameraYaw = y;
+    i.cameraPos = { x: p.x - 4 * Math.sin(y), y: p.y + 2.4, z: p.z - 4 * Math.cos(y) };
+    i.aimDir = { x: Math.sin(y), y: 0, z: Math.cos(y) };
+    return i;
+  };
+  /** the stick toward one point after the other, never a jump; what held him, or '' */
+  const walks = (w: World, pts: readonly P2[], pace: Pace, each?: () => void): string => {
+    for (const [x, z] of pts) {
+      let n = 0;
+      for (; n < 1200 && Math.hypot(w.p.pos.x - x, w.p.pos.z - z) > 0.4; n++) { w.sim.step(toward(w.p.pos, x, z, pace), FIXED_DT); each?.(); }
+      if (n >= 1200) return `held at ${at3(w.p.pos)} before (${x}, ${z})`;
+    }
+    return '';
+  };
+  const goes = (from: P3, pts: readonly P2[], pace: Pace, each?: (w: World) => void) => {
+    const w = world(from, yawOf({ x: pts[0][0] - from[0], y: 0, z: pts[0][1] - from[2] }));
+    let returned = 0;
+    w.sim.events.on('playerReturned', () => void returned++);
+    const held = walks(w, pts, pace, () => each?.(w));
+    return { w, why: held || (returned ? `put back ${returned} times` : '') };
+  };
+  /** through the door, up, round the stairwell's rail and out by the upper door; `o`: to one side of the stair */
+  const UP = (o: number): P2[] => [[-9.4, 852.67 + o], [-20.5, 852.67 + o * 0.5], [-20.5, 850], [-12.6, 847.7], [-9.2, 847.7]];
+  const DOWN = (o: number): P2[] => [[-12.6, 847.7], [-20.5, 850], [-20.5, 852.67 + o * 0.5], [-9.4, 852.67 + o], [0, 853]];
+
+  describe('on his own feet', () => {
+    for (const pace of ['sneak', 'run', 'sprint'] as Pace[]) it(`20 of 20 up from the way onto the balcony, and 20 of 20 back, at a ${pace}`, () => {
+      const bad: string[] = [];
+      for (let n = 0; n < 20; n++) {
+        const o = ((n % 5) - 2) * 0.3, up = goes([(n % 4) * 0.5, LOW, 850 + n * 0.4], UP(o), pace), down = goes([-9.2, TOP, 846 + (n % 7) * 0.5], DOWN(o), pace);
+        if (up.why || !onBalcony(up.w.p.pos)) bad.push(`up ${n}: ${up.why || `ends at ${at3(up.w.p.pos)}`}`);
+        if (down.why || down.w.p.pos.y > LOW + 0.3) bad.push(`down ${n}: ${down.why || `ends at ${at3(down.w.p.pos)}`}`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
+    it('once round the balcony, either way, at a run and at a sprint', () => {
+      const ring: P2[] = [[-9.2, 856], [-23.8, 856], [-23.8, 843.9], [-9.2, 843.9], [-9.2, 847.7]], bad: string[] = [];
+      for (const pace of ['run', 'sprint'] as Pace[]) for (const pts of [ring, [...ring.slice(0, 4).reverse(), ring[4]]]) {
+        const g = goes([-9.2, TOP, 847.7], pts, pace);
+        if (g.why || !onBalcony(g.w.p.pos)) bad.push(`${pace}: ${g.why || `ends at ${at3(g.w.p.pos)}`}`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
+    it('from the wall walk (70.5) through the south opening: at least 18 of 20', () => {
+      const bad: string[] = [];
+      for (let n = 0; n < 20; n++) {
+        const x = -17 + (n % 5) * 0.25, lip = 835.7 + (n % 4) * 0.15, second = 16 + (n % 3) * 3, w = world([x, 70.5, 833.8], 0);
+        let first = -1, there = false;
+        for (let k = 0; k < 240 && !there; k++) {
+          const i = toward(w.p.pos, x, 846, n < 10 ? 'run' : 'sprint'), jump = (first < 0 && w.p.pos.z >= lip) || (first >= 0 && k === first + second);
+          if (jump && first < 0) first = k;
+          i.pressed.jump = jump;
+          i.down.jump = first >= 0 && k !== first + second - 1; // (let go for one step, or the second press is none)
+          w.sim.step(i, FIXED_DT);
+          there = w.p.view().grounded && onBalcony(w.p.pos);
+        }
+        if (!there) bad.push(`${n}, x ${x}, off at ${f2(lip)}: at ${at3(w.p.pos)}`);
+      }
+      console.log(`LEAP from the wall walk: ${20 - bad.length} of 20${bad.length ? ` | ${bad.join(' | ')}` : ''}`);
+      expect(bad.length, bad.join('; ')).toBeLessThanOrEqual(2);
+    }, T);
+    it('how long he takes from the doorstep to the balcony (it decides when the sorceress has to come down)', () => {
+      const best: Record<string, { s: number; how: string }> = { stair: { s: Infinity, how: '' }, jump: { s: Infinity, how: '' } };
+      /** seconds from the doorstep until he is out of the upper door, on his feet or in the air */
+      const time = (o: number, steer: (w: World, k: number) => InputState | null): number => {
+        const w = world([0, LOW, 852.67 + o], -Math.PI / 2);
+        let t0 = -1;
+        for (let k = 0; k < 600; k++) {
+          const i = steer(w, k);
+          if (!i) return Infinity;
+          w.sim.step(i, FIXED_DT);
+          if (t0 < 0 && w.p.pos.x <= SORCERESS_CALLED.max.x) t0 = w.sim.time;
+          if (t0 >= 0 && w.p.pos.x > U.x1 && onBalcony(w.p.pos)) return w.sim.time - t0;
+        }
+        return Infinity;
+      };
+      const note = (kind: string, s: number, how: string) => { if (s < best[kind].s) best[kind] = { s, how }; };
+      for (const o of [-0.8, -0.5, 0, 0.5]) for (const turn of [-19.6, -19.9, -20.3]) for (const cut of [850.4, 850.8]) {
+        const pts: P2[] = [[turn, 852.67 + o], [turn, cut], [-12.2, 848.4], [-9, 847.7]];
+        let i = 0;
+        note('stair', time(o, (w) => { while (i < pts.length - 1 && Math.hypot(w.p.pos.x - pts[i][0], w.p.pos.z - pts[i][1]) < 0.6) i++; return toward(w.p.pos, pts[i][0], pts[i][1], 'sprint'); }), `turns at x ${turn}, line ${o}`);
+      }
+      // THE JUMP: off the floor or a tread at x `from`, a second one `gap` steps later, over the stairwell's south edge and out by the door
+      for (const o of [-0.8, 0]) for (let from = -11.2; from >= -18; from -= 0.4) for (const gap of [10, 14, 18, 22]) for (const lift of [0, 0.5]) {
+        let first = -1, left = false;
+        note('jump', time(o, (w, k) => {
+          const p = w.p.pos, high = p.y > TOP + lift;
+          left ||= high && p.z < S.z0 - 0.4;
+          const i = left ? toward(p, -9.5, 847.9, 'sprint') : high ? toward(p, Math.max(p.x, -12.6), S.z0 - 1.2, 'sprint') : toward(p, Math.min(p.x, from) - 0.5, 852.67 + o, 'sprint');
+          const press = (first < 0 && p.x <= from) || (first >= 0 && k === first + gap);
+          if (press && first < 0) first = k;
+          i.pressed.jump = press;
+          i.down.jump = first >= 0 && k !== first + gap - 1;
+          return i;
+        }), `off at x ${f2(from)}, again after ${gap} steps`);
+      }
+      console.log(`DOORSTEP TO BALCONY: by the stair ${f2(best.stair.s)} s (${best.stair.how}), with a jump ${f2(best.jump.s)} s (${best.jump.how})`);
+      expect(best.stair.s).toBeLessThan(10);
+      // (her two seconds: she is off the balcony and on her ground before he steps out up there. Sooner than that = a deeper doorstep, not a faster fall: the lead)
+      expect(Math.min(best.stair.s, best.jump.s)).toBeGreaterThanOrEqual(2);
+    }, T);
+  });
+
+  // ------------------------------------------------------------------------------------------------ dropped
+  type Drop = Vec3;
+  /** THE REAL PLAYER LET GO at each place in nine directions, held for 6 s (as `drops` in `templeCourt.test.ts`). Put back by the game? Held: after that time 2 s without
+   *  a floor under him, or, where he last had one, shut in by the game's own measure (`enclosed`) AND unable to get 2 m away in any of eight directions. (That
+   *  measure alone calls a heading shut that drops him over 2 m: beside a stairwell, or at the balcony's edge, he only has to let himself fall) */
+  const drops = (l: Level, starts: readonly Drop[]) => {
+    const M: Level = { ...l, spawns: { ...l.spawns, enemies: [] } }, sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M), out = { tries: 0, back: 0, held: 0, moved: 0, touched: 0, first: '' };
+    let back = 0;
+    sim.events.on('playerReturned', () => void back++);
+    for (const q of starts) for (let d = 0; d <= 8; d++) {
+      const yaw = (d * Math.PI) / 4, was = back;
+      p.respawn(q, sim.context(emptyInput(), FIXED_DT));
+      if (Math.hypot(p.pos.x - q.x, p.pos.y - q.y, p.pos.z - q.z) > 0.05) out.moved++;
+      let on = false, last = { ...q }, rest: Vec3 | null = null, since = 0;
+      // (once he is well away from the place there is nothing left to see)
+      for (let k = 0; k < 360 && back === was && Math.hypot(p.pos.x - q.x, p.pos.z - q.z) < 10; k++) {
+        const i = emptyInput();
+        if (d < 8) { i.cameraYaw = yaw; i.move = { x: 0, y: 1 }; i.down.forward = i.down.sprint = true; }
+        sim.step(i, FIXED_DT);
+        if (back === was) last = { ...p.pos };
+        // (sprinting at a wall he runs up it and drops again: what counts is where he last had a floor, and how long ago)
+        if (p.view().grounded) (rest = { ...p.pos }), (since = 0); else since++;
+        on ||= l.solids.some((s) => s.slideTop && Math.abs(p.pos.y - s.box.max.y) < 0.06 && p.pos.x > s.box.min.x - 0.35 && p.pos.x < s.box.max.x + 0.35 && p.pos.z > s.box.min.z - 0.35 && p.pos.z < s.box.max.z + 0.35);
+      }
+      out.tries++;
+      if (on) out.touched++;
+      const away = Math.hypot(p.pos.x - q.x, p.pos.z - q.z) >= 10;
+      const leaves = (from: Vec3) => Array.from({ length: 8 }, (_, h) => (h * Math.PI) / 4).some((to) => {
+        p.respawn(from, sim.context(emptyInput(), FIXED_DT));
+        const before = back;
+        for (let k = 0; k < 90; k++) { const i = emptyInput(); i.cameraYaw = to; i.move = { x: 0, y: 1 }; i.down.forward = true; sim.step(i, FIXED_DT); }
+        return back === before && Math.hypot(p.pos.x - from.x, p.pos.y - from.y, p.pos.z - from.z) >= 2;
+      });
+      const at = { ...p.pos }, held = back === was && !away && (!rest || since > 120 || (enclosed(sim.physics, rest) && !leaves(rest)));
+      if (back > was) out.back++; else if (held) out.held++;
+      if ((back > was || held) && !out.first) out.first = `from ${at3(q)} toward ${d < 8 ? d * 45 : 'nothing'}: ${held ? `held at ${at3(at)}` : `put back from ${at3(last)}`}`;
+    }
+    return out;
+  };
+  const line = (a: P3, b: P3, n: number): Drop[] => Array.from({ length: n }, (_, i) => { const t = n === 1 ? 0.5 : i / (n - 1); return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, z: a[2] + (b[2] - a[2]) * t }; });
+  describe('dropped, never put back by the game, never held', () => {
+    const r = Q.thick / 2, over = TOP + Q.hand[1] + 2, in0 = 0.45;
+    const corners = (x0: number, z0: number, x1: number, z1: number, y: number): Drop[] => [x0 + in0, x1 - in0].flatMap((x) => [z0 + in0, z1 - in0].map((z) => ({ x, y, z })));
+    const t = PAGODA.wall;
+    // [the places, the least share of tries in which he must have touched something that sheds]
+    const WHERE: Record<string, [() => Drop[], number]> = {
+      'the second roof': [() => {
+        const R = pagodaRoofs(L).find((s) => s.box.max.y > TOP + 2)!.box, y = R.max.y + 2, out: Drop[] = [];
+        for (let x = R.min.x + 0.4; x < R.max.x; x += 1.2) for (let z = R.min.z + 0.4; z < R.max.z; z += 1.2) if (ph.isFree(box3(x - 0.45, y, z - 0.45, x + 0.45, y + 1.9, z + 0.45))) out.push({ x, y, z });
+        return out;
+      }, 0.9],
+      'the railing in the south': [() => [...line([B.x0 + r, over, B.z0 + r], [Q.gap[0] - r, over, B.z0 + r], 10), ...line([Q.gap[1] + r, over, B.z0 + r], [B.x1 - r, over, B.z0 + r], 10)], 0.1],
+      'the railing in the north': [() => line([B.x0 + r, over, B.z1 - r], [B.x1 - r, over, B.z1 - r], 19), 0.1],
+      'the railing in the west': [() => line([B.x0 + r, over, B.z0 + 1], [B.x0 + r, over, B.z1 - 1], 15), 0.1],
+      'the railing in the east': [() => line([B.x1 - r, over, B.z0 + 1], [B.x1 - r, over, B.z1 - 1], 15), 0.1],
+      "the stairwell's rail": [() => line([S.x0, TOP + PAGODA.wellRail.high + 1.5, S.z0 - 0.075], [S.x1, TOP + PAGODA.wellRail.high + 1.5, S.z0 - 0.075], 12), 0.1],
+      'both doorways': [() => [...line([G.x1 - 0.15, PAGODA.door.head - 1.8, S.z0 + in0], [G.x1 - 0.15, PAGODA.door.head - 1.8, NORTH - in0], 5), ...line([U.x1 - 0.15, PAGODA.upperDoor.head - 1.8, PAGODA.upperDoor.z0 + in0], [U.x1 - 0.15, PAGODA.upperDoor.head - 1.8, PAGODA.upperDoor.z1 - in0], 5)], 0],
+      'the stair': [() => [S.z0 + in0, (S.z0 + NORTH) / 2, NORTH - in0].flatMap((z) => line([S.x1 + 0.6, LOW + 2, z], [S.x0 - 0.3, TOP + 2, z], 10)), 0],
+      'every corner of the lower room': [() => [...corners(G.x0 + t, G.z0 + t, G.x1 - t, S.z0, LOW + 2), { x: S.x1 + in0, y: LOW + 2, z: NORTH - in0 }, { x: G.x1 - t - in0, y: LOW + 2, z: NORTH - in0 }, { x: S.x1 + in0, y: LOW + 2, z: S.z0 - in0 }], 0],
+      'every corner of the upper room': [() => [...corners(U.x0 + t, U.z0 + t, U.x1 - t, U.z1 - t, TOP + 2).filter((q) => q.x < S.x0 || q.z < S.z0), { x: S.x0 + in0, y: TOP + 2, z: S.z0 - 0.15 - in0 }, { x: U.x1 - t - in0, y: TOP + 2, z: NORTH - in0 }], 0],
+      'under the balcony': [() => [...corners(B.x0, B.z0, B.x1, B.z1, LOW + 2), ...line([-24.2, LOW + 2, 843.6], [-24.2, LOW + 2, 856.4], 6), ...line([-8.8, LOW + 2, 843.6], [-8.8, LOW + 2, 856.4], 6), ...line([-21, LOW + 2, 843.6], [-11, LOW + 2, 843.6], 5), ...line([-21, LOW + 2, 856.4], [-11, LOW + 2, 856.4], 5)], 0],
+    };
+    for (const [name, [places, least]] of Object.entries(WHERE)) it(`on ${name}`, () => {
+      const got = drops(L, places());
+      console.log(`DROPS ${name}: ${JSON.stringify(got)}`);
+      expect(got.tries).toBeGreaterThan(40);
+      expect(got).toMatchObject({ back: 0, held: 0, moved: 0, first: '' });
+      expect(got.touched / got.tries, 'he was on what sheds').toBeGreaterThanOrEqual(least);
+    }, T);
+    it('THE CONTROL: a level roof as wide as the old barracks puts him back', () => {
+      // (8 m wide, six strips of one height, 2 m north of the balcony, over the open court)
+      let x = -27;
+      const strips = [1.5, 1.5, 1, 1, 1.5, 1.5].map((w, i): Solid => { const s: Solid = { id: 990_001 + i, box: box3(x, 73.2, 860, x + w, 73.5, 882), material: 'roof', tag: 'control', slideTop: true }; x += w; return s; });
+      const level: Level = { ...L, solids: [...L.solids.filter((s) => !(s.box.min.x < -18.5 && s.box.max.x > -27.5 && s.box.min.z < 882 && s.box.max.z > 860 && s.box.max.y > 68.1)), { id: 990_000, box: box3(-27, 67, 860, -19, 73.2, 882), material: 'plaster', tag: 'control' }, ...strips] };
+      const got = drops(level, [-25, -23, -21].flatMap((px) => [864, 867.5, 871, 874.5, 878].map((z) => ({ x: px, y: 75.5, z }))));
+      expect(got.moved).toBe(0);
+      expect(got.back).toBeGreaterThan(20);
+    }, T);
+  });
+
+  // ------------------------------------------------------------------------------------------------ whoever follows him in
+  describe('an enemy who has followed him finds his way out within 20 s of his leaving', () => {
+    // [where the player stands, where the enemy is put if he does not come by himself, the player's way out to the entrance stair]
+    const FROM_ROOM: P2[] = [[-12, 850.2], [-12.1, 852.6], [-9.4, 852.6], [0, 853]], AWAY: P2[] = [[0, 850], [0, 840.5]], ON: P2[] = [[0, 850], [0, 872]];
+    const DOWNSTAIRS: P2[] = [[-12.6, 847.7], [-20.5, 850], [-20.5, 852.67], [-9.4, 852.67], [0, 853]];
+    const TRIES: Record<string, [P2, P2, P2[]][]> = {
+      'the lower room': [[[-12, 847], [-14, 847.5], FROM_ROOM], [[-17, 848.5], [-19, 847.5], FROM_ROOM], [[-21.5, 850.8], [-20, 849], FROM_ROOM]],
+      'the balcony': [[[-24.6, 850], [-23.6, 852], [[-23.8, 843.9], [-9.2, 843.9], [-9.2, 847.7], ...DOWNSTAIRS]], [[-16.5, 856.8], [-18.5, 856.2], [[-9.2, 856], [-9.2, 847.7], ...DOWNSTAIRS]], [[-8.2, 844], [-10.5, 843.5], [[-9.2, 847.7], ...DOWNSTAIRS]]],
+    };
+    for (const [who, id] of [['the red', 3082], ['the archer', 3085]] as const) for (const [place, tries] of Object.entries(TRIES)) it(`${who}, out of ${place}`, () => {
+      const bad: string[] = [], up = place === 'the balcony', y = up ? TOP : LOW;
+      tries.forEach(([stand, by, way], n) => {
+        const w = world([stand[0], y, stand[1]], 0, [id]), foe = w.foes[0], post = L.spawns.enemies.find((e) => e.id === id)?.pos;
+        expect(foe && post, `${id} is posted in this court`).toBeTruthy();
+        // (he must live to leave, whatever they do to him)
+        Object.assign((w.p as unknown as { health: { hp: number; max: number } }).health, { hp: 99_999, max: 99_999 });
+        const stir = () => foe.notice(w.sim.context(emptyInput(), FIXED_DT), { ...w.p.pos }, 'group');
+        const here = () => Math.hypot(foe.pos.x - w.p.pos.x, foe.pos.z - w.p.pos.z) < 3 && Math.abs(foe.pos.y - y) < 0.5;
+        let came = false;
+        for (let k = 0; k < 20 * 60 && !came; k++) { if (k % 60 === 0) stir(); w.sim.step(emptyInput(), FIXED_DT); came = here(); }
+        // (an archer does not run after him: she is put where she would have to find her way out from)
+        if (!came) { Object.assign(foe.pos, { x: by[0], y: y + 0.01, z: by[1] }); Object.assign(foe.vel, { x: 0, y: 0, z: 0 }); stir(); for (let k = 0; k < 30; k++) w.sim.step(emptyInput(), FIXED_DT); }
+        const held = walks(w, way, 'sprint');
+        if (held) { bad.push(`try ${n}: the player himself, ${held}`); return; }
+        // (out: off the balcony or down from it; from the lower room: through its door)
+        const inside = () => (up ? foe.pos.y > TOP - 0.5 && foe.pos.x > B.x0 && foe.pos.x < B.x1 && foe.pos.z > B.z0 && foe.pos.z < B.z1 : foe.pos.x > G.x0 && foe.pos.x < G.x1 && foe.pos.z > G.z0 && foe.pos.z < G.z1), home = () => id === 3085 && Math.hypot(foe.pos.x - post!.x, foe.pos.y - post!.y, foe.pos.z - post!.z) < 1;
+        const t0 = w.sim.time, track: string[] = [];
+        let out = !inside() || home(), leg = 0, moved = false;
+        // (on the platform he stands 3 m from the balcony and level with it: a red up there may walk straight at him and stand at the railing. Not shut in, but he
+        // stays while the player does. So if he is still up there after 20 s, the player goes on into the court, and then he has to come down within 20 s)
+        for (let k = 0; k < 40 * 60 && !out; k++) {
+          if (k === 20 * 60) { if (id !== 3082 || !up) break; moved = true; leg = 0; }
+          if (k % 120 === 0) track.push(at3(foe.pos));
+          const p = w.p.pos;
+          const to = moved ? ON : AWAY;
+          if (leg < to.length && Math.hypot(p.x - to[leg][0], p.z - to[leg][1]) < 0.4) leg++;
+          w.sim.step(leg < to.length ? toward(p, to[leg][0], to[leg][1], 'sprint') : emptyInput(), FIXED_DT);
+          out = !inside() || home();
+        }
+        console.log(`FOLLOWED ${who}, ${place}, try ${n}: ${came ? 'came by himself' : `put at (${by.join(', ')})`}, ${out ? `out after ${f2(w.sim.time - t0)} s at ${at3(foe.pos)}${moved ? ', once the player had left the platform opposite' : ''}` : `STILL IN at ${at3(foe.pos)}, ${foe.awareness()}`}${track.length ? `; every 2 s: ${track.join(' ')}` : ''}`);
+        if (!out) bad.push(`try ${n}: still at ${at3(foe.pos)}`);
+      });
+      expect(bad).toEqual([]);
+    }, T);
+  });
+});
