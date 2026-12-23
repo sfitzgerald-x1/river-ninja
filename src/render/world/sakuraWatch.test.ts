@@ -53,6 +53,29 @@ describe('the bandits’ wooden lookout',()=>{
     }
   });
 
+  it('keeps the lookout flat to the corners, with the beams above the archer',()=>{
+    const roofs=pieces.filter(({s})=>s.tag==='camp-watch-roof');
+    expect(roofs.length).toBeGreaterThan(0);
+    for(const {s,m} of roofs) {
+      const {min:a,max:b}=s.box;
+      const bounds=new T.Box3().setFromObject(m);
+      for(const axis of ['x','y','z'] as const) {
+        expect(bounds.min[axis]).toBeCloseTo(a[axis],4);
+        expect(bounds.max[axis]).toBeCloseTo(b[axis],4);
+      }
+      expect(bounds.min.y-deck.max.y).toBeCloseTo(2,4);
+      // Sweep across the planks at both ends and through the butt joints.
+      const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,.23);
+      for(const z of [a.z+.002,(a.z+b.z)/2+.003,b.z-.002]) {
+        for(let i=0;i<=100;i++) {
+          ray.ray.origin.set(a.x+.002+(b.x-a.x-.004)*i/100,b.y+.2,z);
+          const hits=ray.intersectObject(m);
+          expect(hits[0]?.distance).toBeCloseTo(.2,4);
+        }
+      }
+    }
+  });
+
   it('leaves all four sides clear for the archer, stair approach and view east',()=>{
     const meshes=pieces.map(p=>p.m);
     for(const [x,z] of [[-1,0],[1,0],[0,1],[0,-1],[-.45,-1]]) {

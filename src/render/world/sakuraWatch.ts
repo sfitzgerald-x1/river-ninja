@@ -17,19 +17,19 @@ export function sakuraWatch(s: Solid) {
   const x=(a.x+b.x)/2,y=(a.y+b.y)/2,z=(a.z+b.z)/2;
   const rng=new Rng(s.id+5737), xyz:number[]=[], rgb:number[]=[], indices:number[]=[];
   const p=new T.Vector3(), tint=new T.Color();
-  function stamp(g:T.BufferGeometry,c:string,X:number,Y:number,Z:number,W:number,H:number,D:number,tilt=0,slope=0) {
+  function stamp(g:T.BufferGeometry,c:string,X:number,Y:number,Z:number,W:number,H:number,D:number,tilt=0) {
     const start=xyz.length/3, cos=Math.cos(tilt),sin=Math.sin(tilt);
     tint.set(c);
     for(let i=0;i<g.attributes.position.count;i++) {
       p.fromBufferAttribute(g.attributes.position,i);
       const u=p.x*W, v=p.y*H;
-      xyz.push(X+cos*u-sin*v,Y+sin*u+cos*v+slope*u,Z+p.z*D);
+      xyz.push(X+cos*u-sin*v,Y+sin*u+cos*v,Z+p.z*D);
       rgb.push(tint.r,tint.g,tint.b);
     }
     for(const i of g.index!.array) indices.push(start+i);
   }
-  const board=(c:string,X:number,Y:number,Z:number,W:number,H:number,D:number,tilt=0,slope=0)=>
-    stamp(cube,c,X,Y,Z,W,H,D,tilt,slope);
+  const board=(c:string,X:number,Y:number,Z:number,W:number,H:number,D:number,tilt=0)=>
+    stamp(cube,c,X,Y,Z,W,H,D,tilt);
   const wood=()=>rng.pick(timber);
 
   switch(s.tag) {
@@ -93,16 +93,34 @@ export function sakuraWatch(s: Solid) {
       break;
     }
     case 'camp-watch-roof': {
-      // Both shallow slabs rise east, one board's thickness per half.
-      // Cut the upper skin on the bias, keeping the soffit at the solid.
-      const rise=.15, slope=rise/w, lip=h<.22?-.085:.085;
-      board(tar,x,y,z,w,h,d);
-      for(let i=0;i<9;i++) {
-        const run=d/9, edge=rng.range(.19,.31);
-        board(wood(),x+lip,b.y+rise/2+.028+slope*lip,a.z+(i+.5)*run,w+.17,.105,run-.01,0,slope);
-        if(i===0 || i===8) board(iron,x+lip,b.y+rise/2-.039+slope*lip,i===0?a.z-edge/2:b.z+edge/2,w+.17,.154,edge,0,slope);
+      // Crossbeams sit directly on the posts. Even the bindings stay
+      // inside the slab, clear of the archer's two metres of headroom.
+      const skin=.075, beam=h-skin, cy=a.y+beam/2;
+      for(const at of [a.z+.15,z,b.z-.15]) {
+        board(tar,x,cy,at,w,beam,.23);
+        for(const side of [-1,1]) {
+          const end=x+side*(w/2-.17);
+          board(iron,end,cy,at,.14,beam-.004,.242);
+          for(const off of [-.032,.032]) board(straw,end+off,cy,at,.026,beam-.01,.255);
+        }
       }
-      if(lip>0) board(tar,b.x+.092,b.y+rise+.066,z,.132,.153,d+.54);
+      // Weathered boards run across the beams. Inlay the shadow of each
+      // split flush with the top: no holes underfoot or raised edge trim.
+      const count=Math.round(w/.27), top=b.y-skin/2;
+      let left=a.x;
+      for(let i=1;i<=count;i++) {
+        const gap=i===count?0:rng.range(.011,.019);
+        const right=i===count?b.x:a.x+w*i/count+rng.range(-.035,.035);
+        const width=right-left-gap, tone=rng.pick(split);
+        const length=i%4===2?d/2-.009:d;
+        board(tone,left+width/2,top,a.z+length/2,width,skin,length);
+        if(length<d) {
+          board(iron,left+width/2,top,z,width,skin,.018);
+          board(rng.pick(split),left+width/2,top,b.z-length/2,width,skin,length);
+        }
+        if(gap) board(iron,right-gap/2,top,z,gap,skin,d);
+        left=right;
+      }
       break;
     }
     case 'camp-watch-cart': {
