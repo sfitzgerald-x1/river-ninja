@@ -21,8 +21,8 @@ export const SORCERER = {
   hp: 44, // the user, the player now starting with three shurikens: "Actually make it 6, two full sets of 3" (8 each: five leave him 4, the sixth kills; it was five of five, 36). One thrown from hiding counts double: then four more. Three fire bolts (18); five air swipes (10). More than a red ninja's 40, by his word
   // --- in the air for the whole fight ---
   calmAloft: false as boolean, // THE FLAG: false = calm, he stands at his post and can be assassinated there; true = he hovers there too (then only a throw from hiding, at double damage, rewards stealth)
-  height: 4.7, // m from the ground under him to his feet. The user, having fought him at 6.6: "keep him at about 2/3rds the height". Not 4.4: an ordinary jump with a swipe at its top reaches 4.55, and only a skilled one is to reach him (a double jump, a wall jump, a bounce: reach.test)
-  near: { within: 8 as number, over: 5.0 as number, clear: 3.0 }, // while the player is nearer than `within` (m, over the ground) his feet are at most `over` m above where the player last stood, however high the ground under him, but never less than `clear` m above that ground. (Over ground 1.7 m higher he hung 6.4 m above the player, and from about 5 m away no throw reached him)
+  height: 3.0, // m from the ground under him to his feet, the whole fight long. The user: "He shouldnt sink down, he should charge his staff"; so he hangs where an ordinary jump reaches him (with the key held: 53 of 60 strokes pressed at any moment meet him up to 3.3 m, 40 of 60 at 4.0)
+  near: { within: 8 as number, over: 3.3 as number, clear: 1.0 }, // while the player is nearer than `within` (m, over the ground) his feet are at most `over` m above where the player last stood, however high the ground under him is, but never less than `clear` m over that ground: there too an ordinary jump is to bring the sword to him. On level ground it changes nothing
   takeOff: 7, // m/s up: about 1 s to his height
   close: true as boolean, // THE FLAG (the user: "sorcerors now stay at too far of a distance to attack, that needs to change"): true = he keeps the distance, gives the ground and has the opening of CLOSE, below; false = he keeps keepMin to keepMax, backs off at `fly` and darts away (`dart`), as before
   keepMin: 15, // m (over the ground) he keeps from the player: from here the game's camera, as it stands, holds him whole in the frame at his height …
@@ -41,7 +41,7 @@ export const SORCERER = {
   release: 0.35, // the casting pose
   rest: 3.0, // s at least from a cast to the next charge: the player's time to throw with no spell coming
   early: false as boolean, // OFF, kept for his next version (the Captain): his first charge begins while he is still rising, as soon as he has seen somebody
-  ready: 1.0, // s from noticing the player to his first charge at the soonest
+  ready: 0.3, // s from noticing the player to his first charge at the soonest (1.0: alone, a player with nothing but his sword felled him before a spell in 30 of 40 fights)
   // --- struck ---
   reel: 0.55, // s thrown about in the air by any hit (it breaks a charge) …
   reelHard: 0.9, // … by a heavy one
@@ -71,16 +71,16 @@ export const CLOSE = {
   keepMin: 8, // m (over the ground) he likes to keep from the player: nearer, he gives ground …
   keepMax: 12, // … farther, he comes closer
   give: { speed: 5.1, far: 4, hold: 1.0, charging: 8.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is. While he charges: m/s, still slower than a runner, and without a stop, or a player who only runs would never see a spell
-  open: { from: 0.15, low: 2.8, still: 1.9, under: 1.2 }, // THE OPENING after every spell. s after it leaves him he begins to sink; m, his feet over the ground, where an ordinary jump brings the sword to him; s he hangs there (1.4: a player from 12 m struck him in 27 of 61; 1.7: in 38 of 80)
-  // (under: s he hangs there when he has sunk to a player who stays under him, without a spell before it)
-  strokes: 0 as number, // so many sword blows in one opening and he rises at once; 0: he stays low to its end. THE USER CHOOSES: 0 (version A: two openings are enough to fell him) or 2 (version B: it takes three)
+  // THE STAFF. The user: "He shouldnt sink down, he should charge his staff". From one spell to the next he charges it, SORCERER.rest and
+  // then SORCERER.charge (the warning) long, at one height. still: s after a spell that he hangs still, whatever comes: the player's opening.
+  // Then he may move, and what the staff holds stays. A light blow or a shuriken sets the charge back (s), together never more than `most`
+  // in one charge, so that a spell always comes; a heavy stroke or Ink Fire breaks it, and he begins from nothing
+  staff: { still: 1.9, light: 0.6, shuriken: 0.3, most: 1.2 },
   // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), free after each opening and else once in `every` s; when it is not free he sinks to him, as after a spell, instead of hanging over his head out of reach
-  leave: { within: 4, after: 0.5, reach: 9, speed: 18, every: 5 },
+  leave: { within: 4, after: 0.15, late: 0.5, reach: 9, speed: 18, every: 5 },
   flight: 0.9, // s his bolts take at least to a player: from near by they fly slower, or who sees them leave him (0.33 to 0.4 s) could not get out of their way (at 14 m/s from 4 to 5 m: 37 hits of 39 fans, dodged at 0.33 s)
   clean: 3, // m round the place he hangs over in which his fire leaves no burning ground: who runs in to strike him in his opening is not to stand in fire
   afterDash: 0.3, // s from the end of his dash to his next charge at the soonest: its warning is seen whole from where he stops
-  castFrom: 5, // m: he begins no charge at a player nearer than this
-  breakAt: 4, // m: a player who comes nearer than this while he charges makes him break it off
 } as const;
 
 export type Spell = 'fan' | 'ring';
@@ -223,8 +223,12 @@ function floorAt(ctx: SimContext, at: Vec3): Vec3 | null {
   return Math.abs(at.y - y) <= 1 ? { x: at.x, y, z: at.z } : null;
 }
 const RING_RAYS = 48;
+/** s: no middle bolt is longer on its way. */
+const LONGEST = 1.9;
 /** rad: a course within this of the way to him is one that leads to him. */
 const HEADS = 0.5;
+/** m from under him: a player this near who is on the move is taken for one who follows him. */
+const UNDER = 1.5;
 /** rad: the most the outer bolts of a fan go round from the middle one (from 5 m a run of a second takes the player 1.7 round him). */
 const SIDEWAYS = 2.0;
 /** m from him, over the ground: nearer than this no outer bolt comes down. */
@@ -275,20 +279,29 @@ export class Fire {
     const F = SORCERER.fan;
     const aim = { x: chest.x, y: chest.y - F.low, z: chest.z };
     let shot = solveShot(from, aim, BOLT);
-    // (a place farther off takes longer to reach: asked again with the longer flight)
-    for (let i = 0; i < 3; i++) shot = solveShot(from, this.ahead(aim, going, turn, shot.flight), BOLT);
+    // (a place farther off takes longer to reach: asked again with the longer flight, until it no longer changes. Three times was too few for
+    // who runs straight away: from 8 to 10 m the bolt came down behind him, 0 of 18)
+    for (let i = 0, was = -1; i < 40 && shot.reachable && shot.flight <= LONGEST && Math.abs(shot.flight - was) > 0.005; i++) {
+      was = shot.flight;
+      shot = solveShot(from, this.ahead(aim, going, turn, was), BOLT);
+    }
     this.flight = shot.flight;
     let flat = Math.hypot(shot.dir.x, shot.dir.z);
     let [speed, up, to] = [F.speed as number, shot.dir.y, { x: shot.dir.x, y: 0, z: shot.dir.z }];
-    if (SORCERER.close && shot.flight < CLOSE.flight) {
+    // (who runs straight away from him was led farther and farther, past what a bolt reaches: none came down, and the outer two went up
+    // into the sky. A throw that would take longer than LONGEST is thrown harder, so that it takes just that)
+    const long = shot.flight > LONGEST || !shot.reachable;
+    if (SORCERER.close && (long || shot.flight < CLOSE.flight)) {
       // (too near: thrown so that it takes CLOSE.flight to where the player will then be)
-      const t = CLOSE.flight;
+      const t = long ? LONGEST : CLOSE.flight;
       // (who runs at him, `heads`, follows him round and is under the place where he comes to hang: the small turns that costs him are no
       // course of his. Reckoned as one, they sent the middle bolt 1.0 to 1.6 m past his side, and 38 of 53 fans missed)
       const gone = Math.hypot(going.x, going.z);
       const still = { x: hangs.x - aim.x, z: hangs.z - aim.z };
       const l0 = Math.hypot(still.x, still.z) || 1;
-      const heads = gone > 2 && going.x * (from.x - aim.x) + going.z * (from.z - aim.z) > Math.cos(HEADS) * gone * Math.hypot(from.x - aim.x, from.z - aim.z);
+      // (judged by the way to where he comes to rest: with the player under him, or right behind him as he backs off, the way to where he is
+      // now points anywhere)
+      const heads = gone > 2 && (Math.hypot(from.x - aim.x, from.z - aim.z) < UNDER || going.x * still.x + going.z * still.z > Math.cos(HEADS) * gone * l0);
       const way = Math.min(gone * t, l0);
       const at = heads ? { x: aim.x + (still.x / l0) * way, y: aim.y, z: aim.z + (still.z / l0) * way } : this.ahead(aim, going, turn, t);
       this.flight = t;
@@ -301,18 +314,23 @@ export class Fire {
       [flat, speed, up] = [Math.hypot(to.x, to.z) / t, 1, (at.y - from.y) / t + (F.gravity * t) / 2];
     }
     // the other two, one to each side: as far round him as a run takes the player from where he can first change his course
-    const late = Math.max(F.late, this.flight + F.after);
+    const late = Math.min(Math.max(F.late, this.flight + F.after), F.life - 0.1);
     const turns = this.ahead(aim, going, turn, F.react);
     const [ox, oz] = [turns.x - from.x, turns.z - from.z];
     const arc = MOVE.runSpeed * (late - F.react) - 0.35; // (0.35 m: he does not start at full speed)
     // (from near by never farther round than SIDEWAYS, and never nearer to him than NEAR: a roll takes a player who had run in to 4 or 5 m
     // beside him, and there they came down: 9 of 40 who had dodged 0.4 s after the throw were met by one)
-    const wide = Math.min(arc / (Math.hypot(ox, oz) || 1), SIDEWAYS);
+    const far = Math.hypot(ox, oz) || 1;
+    const wide = Math.min(arc / far, SIDEWAYS);
+    // (who is already SPRINTING round him as they leave is met by the middle one if he goes on. On the side he goes to, the outer one is put as
+    // far as his own pace takes him, not a runner's: there a late roll on the way he was going ended, 15 of 120)
+    const pace = (going.x * oz - going.z * ox) / far; // (m/s round him; > 0 is the side of the last bolt)
+    const swift = Math.abs(pace) > MOVE.runSpeed + 1 ? Math.min((Math.abs(pace) * (late - F.react) - 0.35) / far, Math.max(SIDEWAYS, wide)) : wide;
     const out0 = Math.max(Math.hypot(ox, oz), NEAR);
     this.lateFlight = late;
     const out: Bolt[] = [];
     for (let i = 0; i < F.bolts; i++) {
-      const f = forwardFromYaw(i === 1 ? yawOf(to) : Math.atan2(ox, oz) + (i - 1) * wide);
+      const f = forwardFromYaw(i === 1 ? yawOf(to) : Math.atan2(ox, oz) + (i - 1) * ((i - 1) * pace > 0 ? swift : wide));
       const vel = i === 1
         ? { x: f.x * flat * speed, y: up * speed, z: f.z * flat * speed }
         : { x: (f.x * out0) / late, y: (aim.y - from.y) / late + (F.gravity * late) / 2, z: (f.z * out0) / late };

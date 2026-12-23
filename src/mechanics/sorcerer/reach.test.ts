@@ -141,7 +141,7 @@ it.runIf(env.SEARCH === '1')('the highest he can hang and still be met by a swor
   }
 });
 
-it(`an ordinary jump does not bring a sword to him at ${SORCERER.height} m, from the ground or from a rock; what does`, () => {
+it(`an ordinary jump brings a sword to him at ${SORCERER.height} m`, () => {
   const N = env.MEASURE === '1' ? 4000 : 600;
   const met = (way: Way) => {
     const r = new Rng(99);
@@ -151,10 +151,10 @@ it(`an ordinary jump does not bring a sword to him at ${SORCERER.height} m, from
   };
   const all = WAYS.map((w) => [w, met(w)] as const);
   console.log(`[sorcerer] at ${SORCERER.height} m, held still, ${N} random tries each, a sword met him: ${all.map(([w, c]) => `${w} ${c}`).join(', ')}`);
-  expect(all[0][1]).toBe(0);
+  expect(all[0][1]).toBeGreaterThan(0);
 });
 
-it('an ordinary jump does not bring a sword to him over ground 1.7 m higher either, where he hangs lower over it; what does', () => {
+it('an ordinary jump brings a sword to him over ground 1.7 m higher too, where he hangs lower over it', () => {
   const N = env.MEASURE === '1' ? 4000 : 600;
   const met = (way: Way) => {
     const r = new Rng(99);
@@ -164,5 +164,5 @@ it('an ordinary jump does not bring a sword to him over ground 1.7 m higher eith
   };
   const all = WAYS.map((w) => [w, met(w)] as const);
   console.log(`[sorcerer] over ground 1.7 m higher: held still, ${N} random tries each, a sword met him: ${all.map(([w, c]) => `${w} ${c}`).join(', ')}`);
-  expect(all[0][1]).toBe(0);
+  expect(all[0][1]).toBeGreaterThan(0);
 });

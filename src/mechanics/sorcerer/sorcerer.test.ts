@@ -26,7 +26,7 @@ afterEach(() => {
 const LAP = 14; // s: long enough for a whole cycle
 const until = (w: Arena, f: () => boolean, max = LAP) => expect(w.run(max, undefined, f)).toBe(true);
 const act = (w: Arena, i = 0) => w.sorcerers[i].debug().act;
-const hitBy = (w: Arena, kind: 'shuriken' | 'heavy', damage: number, heavy = false) =>
+const hitBy = (w: Arena, kind: 'shuriken' | 'heavy' | 'fire', damage: number, heavy = false) =>
   w.sorcerers[0].receiveHit(makeHit(w.player, w.sorcerers[0], { kind, damage, knockback: 2.5, heavy }), w.ctx());
 /** One alerted sorcerer 11 m in front of a player who looks at him. */
 const duel = (o: Parameters<typeof arena>[2] = {}, d = 11) => {
@@ -537,7 +537,7 @@ describe('struck', () => {
     w.run(1.5, () => facing(w));
     expect(w.events('hit', (p) => p.targetId === 301 && p.kind === 'fire').length).toBeGreaterThan(0);
   });
-  it('a hit breaks his charge, takes the ring back, throws him about, and he waits at least 2.0 s', () => {
+  it('Ink Fire breaks his charge, takes the ring back, throws him about, and he begins from nothing', () => {
     const w = watcher();
     const s = w.sorcerers[0];
     w.look(Math.PI);
@@ -545,7 +545,7 @@ describe('struck', () => {
     w.run(0.4);
     const tell = w.events('groundTell').at(-1)!.p.tellId;
     const was = { ...s.pos };
-    hitBy(w, 'shuriken', 8);
+    hitBy(w, 'fire', 8);
     expect(w.events('groundTellCancel').at(-1)!.p.tellId).toBe(tell);
     expect(w.events('enemyTelegraph').at(-1)!.p.duration).toBe(0);
     const t = w.sim.time;
@@ -555,7 +555,7 @@ describe('struck', () => {
     expect(distXZ(was, s.pos)).toBeGreaterThan(1);
     expect(s.pos.y).toBeGreaterThan(SORCERER.height - 0.2);
     until(w, () => act(w) === 'charge');
-    expect(w.sim.time - t).toBeGreaterThanOrEqual(SORCERER.shaken - 0.02);
+    expect(w.sim.time - t).toBeGreaterThanOrEqual(SORCERER.rest - 0.02);
     expect(w.events('groundTellLit', (p) => p.tellId === tell)).toHaveLength(0);
   });
   it('aloft he is neither assassinated nor executed; calm at his post he is assassinated like any light enemy', () => {

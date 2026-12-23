@@ -107,6 +107,49 @@ describe('a bank the player cannot climb', () => {
     }
   });
 
+  it('with his post on it, or beside a drop, he lands there again when he has lost the player, and rests', () => {
+    const POSTS: [string, (x: number, z: number) => number, { x: number; z: number }][] = [
+      ['on a bank of 55 degrees', bank(55), { x: 14, z: 0 }],
+      ['1 m from a drop of 5 m', (x) => (x > 5 ? -5 : 0), { x: 4, z: 0 }],
+    ];
+    for (const [name, h, p] of POSTS) {
+      const w = arena([spawn(301, at(p.x, h(p.x, p.z), p.z))], at(-4, h(-4, 0), 0), { level: flat({ height: h }), maxHp: 5000 });
+      const s = w.sorcerers[0];
+      w.step();
+      w.alertAll();
+      w.run(12, () => facing(w));
+      const away = Math.hypot(s.pos.x - p.x, s.pos.z - p.z);
+      w.player.respawn(at(-70, 0, 0), w.ctx());
+      const t = w.sim.time;
+      const home = w.run(60, undefined, () => s.awareness() === 'unaware' && s.atRest());
+      console.log(`[review] his post ${name}: ${away.toFixed(1)} m from it in the fight; ${home ? `at rest ${(w.sim.time - t).toFixed(1)} s after the player is gone` : 'NEVER at rest again'}, ${Math.hypot(s.pos.x - p.x, s.pos.z - p.z).toFixed(1)} m from it, ${(s.pos.y - w.sim.physics.terrainHeight(s.pos.x, s.pos.z)).toFixed(2)} m over the ground`);
+      expect(away).toBeGreaterThan(2);
+      expect(home).toBe(true);
+      expect(Math.hypot(s.pos.x - p.x, s.pos.z - p.z)).toBeLessThan(0.5);
+    }
+  });
+
+  it('called 15 m away from such a post and let go again he is home in 20 of 20', () => {
+    let home = 0;
+    const took: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const steep = i % 2 === 0;
+      const h = steep ? bank(52 + (i % 5) * 2) : (x: number) => (x > 5 ? -5 : 0);
+      const p = steep ? { x: 12 + (i % 3) * 2, z: 0 } : { x: 3.6 + (i % 4) * 0.35, z: 0 };
+      const w = arena([spawn(301 + i, at(p.x, h(p.x), p.z))], at(-6, 0, (i - 10) * 0.6), { level: flat({ height: h }), maxHp: 5000 });
+      const s = w.sorcerers[0];
+      w.step();
+      w.alertAll();
+      // (he follows a player who backs off along the flat ground, until he is 15 m from his post)
+      w.run(30, () => facing(w, ['back']), () => Math.hypot(s.pos.x - p.x, s.pos.z - p.z) >= 15);
+      w.player.respawn(at(-70, 0, -40), w.ctx());
+      const t = w.sim.time;
+      if (w.run(90, undefined, () => s.awareness() === 'unaware' && s.atRest()) && Math.hypot(s.pos.x - p.x, s.pos.z - p.z) < 0.5) home++, took.push(w.sim.time - t);
+    }
+    console.log(`[review] called 15 m away from a post on a bank or beside a drop and let go: home in ${home} of 20, after ${Math.min(...took).toFixed(1)}-${Math.max(...took).toFixed(1)} s`);
+    expect(home).toBe(20);
+  });
+
   it('(as before) single terrace steps stay open to him', () => {
     for (const step of [0.8, 1.7]) {
       const w = arena([spawn(301, at(0, 0, 0))], at(-10, 0, 0), { level: flat({ height: (x) => (x > 6 ? step : 0) }) });

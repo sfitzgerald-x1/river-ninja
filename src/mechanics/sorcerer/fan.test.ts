@@ -13,7 +13,7 @@ import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 1_200_000 });
 type Dir = 'side' | 'other' | 'back' | 'in' | null;
-interface Way { name: string; before: Dir; does: Dir; from: number; hold: number; roll?: boolean; after?: Dir; sprint?: boolean }
+interface Way { name: string; before: Dir; does: Dir; from: number; hold: number; roll?: boolean; after?: Dir; sprint?: boolean; /** answers so many seconds before the middle bolt is due, instead of at `from` */ early?: number }
 const way = (name: string, hold: number, o: Partial<Way> = {}): Way => ({ name, before: null, does: 'side', from: 0.33, hold, ...o });
 /** Every clear dodge: a step of 0.2 s or more to one side, or a roll, 0.33 to 0.4 s after the bolts have left. */
 const DODGES: Way[] = [
@@ -26,9 +26,10 @@ const DODGES: Way[] = [
 const PAYS: Way[] = [
   way('stands still', 0), way('dodges too late, at 0.8 s', 0.33, { from: 0.8 }), way('circles and goes on', 9, { before: 'side' }),
   way('runs at him', 9, { before: 'in', does: 'in' }), way('runs on the same way 1 s', 1), way('runs on the same way for good', 9),
+  way('runs straight away since before the throw', 9, { before: 'back', does: 'back' }), way('sprints straight away since before the throw', 9, { before: 'back', does: 'back', sprint: true }),
 ];
 const SPRINTS: Way[] = [
-  ...[0.2, 0.33, 0.45, 0.6].map((h) => way(`sprints aside ${h} s`, h, { sprint: true })), way('sprints round him, stops', 0, { before: 'side', sprint: true }),
+  ...[0.2, 0.33, 0.45, 0.6, 0.8, 0.9, 1.2, 9].map((h) => way(h < 9 ? `sprints aside ${h} s` : 'sprints aside and on for good', h, { sprint: true })), way('sprints round him, stops', 0, { before: 'side', sprint: true }),
   way('sprints round him, turns 0.33 s', 0.33, { before: 'side', does: 'other', sprint: true }),
 ];
 type Look = 'at him' | 'where he runs';
@@ -99,10 +100,11 @@ function shoot(k: Way, d: number, i: number, o: { level?: Level; look?: Look; be
   });
   if (!s.stats.casts.fan) return null;
   const left = w.sim.time;
+  const from = k.early === undefined ? k.from : (s as unknown as { fire: { flight: number } }).fire.flight - k.early;
   w.run(2.3 + Math.max(0, d - 12) / 14, (t) => {
     const q = t - left;
-    const i2 = q < k.from ? face(k.before) : q < k.from + k.hold ? face(k.does, k.roll && q < k.from + 0.02 ? ['dodge'] : []) : face(k.after ?? null);
-    if (o.look !== 'where he runs' || q < k.from) return i2;
+    const i2 = q < from ? face(k.before) : q < from + k.hold ? face(k.does, k.roll && q < from + 0.02 ? ['dodge'] : []) : face(k.after ?? null);
+    if (o.look !== 'where he runs' || q < from) return i2;
     // (he turns the camera the way he runs, and runs there)
     const v = w.player.vel;
     return Math.hypot(v.x, v.z) > 1 ? scriptedInput(['forward'], [], [], Math.atan2(v.x, v.z)) : i2;
@@ -154,6 +156,68 @@ it('who stands, dodges too late, keeps his course or runs on for a second is hit
     expect(hit / n).toBeGreaterThanOrEqual(0.9);
   }
   expect(twice).toBe(0);
+});
+
+it('who runs or sprints away from him and then dodges as the bolts have left is not hit: the harder throw can be dodged as well', () => {
+  let [n, hit] = [0, 0];
+  for (const sprint of [false, true]) for (const after of [null, 'back'] as Dir[]) for (const [name, hold, roll] of [['steps aside 0.33 s', 0.33, false], ['steps aside 0.6 s', 0.6, false], ['rolls aside', 0.33, true]] as const) {
+    const k = way(`${sprint ? 'sprints' : 'runs'} away, ${name}, ${after ? 'runs on' : 'stops'}`, hold, { before: 'back', roll, sprint, after });
+    const cells = [8, 10, 12, 14, 17, 20, 24].map((d) => ({ d, s: sum(tries.map((i) => shoot(k, d, i))) }));
+    console.log(`[fan] ${k.name}: ${cells.map(({ d, s }) => `${d} m ${s.hit}/${s.n}${s.outer ? ` (${s.outer} outer)` : ''}`).join(', ')}`);
+    n += cells.reduce((x, c) => x + c.s.n, 0);
+    hit += cells.reduce((x, c) => x + c.s.hit, 0);
+  }
+  console.log(`[fan] running away and dodging then: ${hit} hits in ${n}`);
+  expect(n).toBeGreaterThan(150);
+  expect(hit).toBe(0);
+});
+
+// (a sprint aside of about 0.7 s ends where a run of a second does, and there the outer bolts come down. The lead leaves it so: the place is
+// marked from the throw on, and only who comes to rest on it is hit. The lengths that end there may span 0.15 s at most)
+it('the sprints that end where an outer bolt comes down span no more than 0.15 s', () => {
+  for (const before of [null, 'side'] as Dir[]) {
+    const hits: number[] = [];
+    const row: string[] = [];
+    const outer: number[] = [];
+    const lengths = before ? [...Array.from({ length: 24 }, (_, n) => 0.31 + n * 0.04), 9] : Array.from({ length: 11 }, (_, n) => 0.6 + n * 0.02);
+    for (const h of lengths) {
+      const k = way('', h, { sprint: true, before });
+      const c = sum([8, 10, 12].flatMap((d) => tries.map((i) => shoot(k, d, i))));
+      if (c.hit) hits.push(h);
+      if (c.outer) outer.push(h);
+      row.push(`${h < 9 ? `${h.toFixed(2)} s` : 'for good'} ${c.hit}/${c.n}${c.outer ? ` (${c.outer} outer)` : ''}`);
+    }
+    const span = Math.max(...hits) - Math.min(...hits);
+    console.log(`[fan] sprints aside, ${before ? 'under way before the throw, and so much longer after 0.33 s' : 'begun 0.33 s after the throw'}, then stops: ${row.join(', ')}; span ${span.toFixed(2)} s; of the outer bolts alone ${outer.length ? (Math.max(...outer) - Math.min(...outer)).toFixed(2) : 'none'} s`);
+    if (!before) expect(span).toBeLessThanOrEqual(0.15 + 1e-9);
+  }
+});
+
+// (already sprinting round him as the bolts leave he is led, like a runner. The lead: what he is owed is a fair chance to answer in time)
+it('who is already sprinting round him: a stop or a turn in time, or a roll at any moment up to 0.2 s before the bolt, saves him; going on does not', () => {
+  const table = (k: Way) => {
+    const cells = [8, 9, 10, 11, 12].map((d) => ({ d, s: sum(tries.map((i) => shoot(k, d, i))) }));
+    console.log(`[fan] already sprinting round him, ${k.name}: ${cells.map(({ d, s }) => `${d} m ${s.hit}/${s.n}${s.outer ? ` (${s.outer} outer)` : ''}`).join(', ')}`);
+    expect(cells.reduce((x, c) => x + c.s.twice, 0)).toBe(0);
+    return { n: cells.reduce((x, c) => x + c.s.n, 0), hit: cells.reduce((x, c) => x + c.s.hit, 0) };
+  };
+  const add = (rows: { n: number; hit: number }[]) => rows.reduce((x, r) => ({ n: x.n + r.n, hit: x.hit + r.hit }), { n: 0, hit: 0 });
+  const o = { before: 'side' as Dir, sprint: true };
+  const stops = add([0.1, 0.2, 0.3].flatMap((h) => [table(way(`stops ${h} s after his reaction`, h, o)), table(way(`turns ${h} s after his reaction`, 0.5, { ...o, from: 0.33 + h, does: 'other' }))]));
+  const rolls: Record<string, { n: number; hit: number }> = {};
+  for (const [name, does] of [['back the way he came', 'other'], ['on the way he goes', 'side'], ['toward him', 'in'], ['away from him', 'back']] as [string, Dir][])
+    rolls[name] = add([
+      ...[0.33, 0.4, 0.5].map((from) => table(way(`rolls ${name} ${from} s after the throw`, 0.33, { ...o, does, roll: true, from }))),
+      ...[0.4, 0.3, 0.2].map((early) => table(way(`rolls ${name} ${early} s before the middle bolt`, 0.33, { ...o, does, roll: true, early }))),
+    ]);
+  const on = [1.2, 9].map((h) => table(way(h < 9 ? `goes on ${h} s` : 'goes on for good', h, o)));
+  console.log(`[fan] already sprinting round him: stops or turns in time ${stops.hit}/${stops.n}; rolls ${Object.entries(rolls).map(([k, v]) => `${k} ${v.hit}/${v.n}`).join(', ')}; goes on 1.2 s ${on[0].hit}/${on[0].n}, for good ${on[1].hit}/${on[1].n}`);
+  // (at 8 m by itself, with more tries: an even and an odd try go round him opposite ways)
+  const near8 = [0, 1].map((side) => sum(Array.from({ length: 6 }, (_, i) => shoot(way('', 9, o), 8, 2 * i + side))));
+  console.log(`[fan] already sprinting round him and going on for good, 8 m: ${near8[0].hit + near8[1].hit}/${near8[0].n + near8[1].n}; one way round ${near8[0].hit}/${near8[0].n}, the other ${near8[1].hit}/${near8[1].n}`);
+  expect(stops.hit).toBe(0);
+  expect(add(Object.values(rolls)).hit).toBe(0);
+  for (const r of on) expect(r.hit / r.n).toBeGreaterThanOrEqual(0.9);
 });
 
 it('who sprints aside is not hit either', () => {
@@ -253,4 +317,36 @@ it('two of him, one fan after the other: who dodges the second is not hit by wha
   expect(fans).toBeGreaterThan(20);
   expect(bolts).toBe(0);
   expect(unseen).toBe(0);
+});
+
+it('whoever runs straight away as the charge begins, the bolts come down; none goes up into the sky', () => {
+  for (const down of [['back'], ['back', 'sprint']] as Action[][]) {
+    let [thrown, met, landed, up] = [0, 0, 0, 0];
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.7;
+      const w = arena([spawn(301 + i, at(0, 0, 0), a)], at(Math.sin(a) * 10, 0, Math.cos(a) * 10), { yaw: a + Math.PI, maxHp: 500 });
+      const s = w.sorcerers[0];
+      const mine = new Set<number>();
+      w.sim.events.on('throw', (e) => {
+        if (e.kind !== 'fireBolt') return;
+        mine.add(e.projectileId);
+        thrown++;
+        up = Math.max(up, e.vel.y);
+      });
+      w.sim.events.on('projectileImpact', (e) => {
+        if (!mine.has(e.projectileId)) return;
+        if (e.onEntity) met++;
+        else landed++;
+      });
+      w.step();
+      w.alertAll();
+      const input = (keys: Action[]) => scriptedInput(keys, [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z));
+      w.run(16, () => input([]), () => s.debug().act === 'charge' && s.debug().spell === 'fan');
+      w.run(4.5, () => input(down));
+    }
+    console.log(`[fan] ${down.length > 1 ? 'sprints' : 'runs'} straight away as the charge begins, 8 fans from 10 m: ${thrown} bolts, ${met} met him, ${landed} came down, the fastest upward ${up.toFixed(1)} m/s`);
+    expect(thrown).toBeGreaterThan(15);
+    expect(met + landed).toBe(thrown);
+    expect(up).toBeLessThan(14);
+  }
 });

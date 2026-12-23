@@ -24,7 +24,7 @@ import { buildHudView, byClass, spawnEnemies, type EnemyActor } from '../../mech
 import { makeHit } from '../../mechanics/shared/damage';
 import { fireField } from '../../mechanics/shared/fire';
 import { COMBAT, PLAYER } from '../../mechanics/shared/tuning';
-import { CLOSE, createSorcerer, Ground, isSorcerer, SORCERER } from '../../mechanics/sorcerer';
+import { createSorcerer, Ground, isSorcerer, SORCERER } from '../../mechanics/sorcerer';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkVfx } from '../../render/vfx';
@@ -34,8 +34,6 @@ import { buildJourney } from '../../world';
 
 const params = new URLSearchParams(location.search);
 if (params.get('far') === '1') (SORCERER as { close: boolean }).close = false; // (before anything is spawned)
-// ?opening=2: he rises at the second sword blow of an opening. ?opening=0: he stays low to its end, however often he is struck. Without it: as CLOSE.strokes says
-if (params.has('opening')) (CLOSE as { strokes: number }).strokes = Number(params.get('opening')) || 0;
 const stage = createStage();
 // ?ground=journey: the REAL ground of the journey, drawn as in the game, with his spawns alone on it (this page only: he is
 // placed in no level). SPOT: open road after the first boss with room for his flight (`Ground`).
@@ -224,13 +222,12 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
 pocOverlay('The Sorcerer', [
   'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
   'Left click: sword, E: shuriken, Q: lock on. You start with four hearts, as in the game.',
-  'He takes off when he sees you and keeps 8 to 12 m away, above an ordinary jump. Run at him: he backs off slower than you run, and only a few metres at a time.',
-  'After every spell he sinks and hangs still for about a second and a half: dodge it, run in, jump and strike. If you stay under him he dashes away, once in a while.',
+  'He takes off when he sees you and keeps 8 to 12 m away, where an ordinary jump reaches him. Run at him: he backs off slower than you run, and only a few metres at a time.',
+  'After every spell he hangs still and charges his staff for the next: dodge it, run in, jump and strike. The fuller the light at its tip, the nearer the next spell.',
   'Shurikens reach him at any time. You start with three, as in the game to come, and one comes back every 2.5 seconds, even in a fight.',
-  'A shuriken breaks the spell he is charging and throws him about. It takes six, two full hands of three. A throw from hiding, while he stands calm at his post, counts double.',
+  'A light blow or a shuriken sets his charge back a little; a drop attack or Ink Fire breaks it. Six shurikens fell him. A throw from hiding, while he stands calm at his post, counts double.',
   'Fan: three bolts from above, sidestep or roll. Ring: a marked circle where you stood closes in, so run or roll out of it.',
   'He never throws a fan from outside your view; from there he only uses the ring, which is marked at your feet.',
-  CLOSE.strokes ? `Version B: he leaves each opening after ${CLOSE.strokes} sword blows. ?opening=0 in the address: version A, he stays low for the whole opening.` : 'Version A: he stays low for the whole opening. ?opening=2 in the address: version B, he leaves it after your second blow.',
   '?far=1 in the address: the way he moved before (15 to 18 m away, always out of reach).',
   'T: other scene, N: start again, V: alert them, F1: what he is thinking, Z: freeze, B: simple figure.',
 ]);

@@ -38,6 +38,9 @@ export class Ground {
   private readonly shut: Box3[] = [];
   /** He walks (calm, on his feet) and does not hang: then a top nobody can stand on is closed to him, however low it is. (set by its owner) */
   afoot = false;
+  /** He flies home, calm: the way he came is open to him over a bank too, or a post on one, or near a brink, would be closed to him for good
+   *  and he would hang beside it. (set by its owner) */
+  homeward = false;
   /** Under a roof: m from the ground to just over his head as he hangs now. What lies higher than that is then no wall to him, so that he
    *  finds the way out from under it; in the open (null) every roof is one, and he never flies in under it. (set by its owner) */
   head: number | null = null;
@@ -122,7 +125,7 @@ export class Ground {
     const ph = ctx.physics;
     const s = FLIGHT.side;
     const t = this.top(ctx, x, z);
-    if (this.sheer(ctx, x, z) || (!leaving && this.bank(ctx, x, z))) return null;
+    if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
     if (SORCERER.overWater) {
       if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
     } else {
@@ -160,7 +163,7 @@ export class Ground {
     let y = this.top(ctx, from.x, from.z);
     let ok = 0;
     // (on a bank already, as with a post there: any way that does not climb is open, until he is off it)
-    let leaving = this.bank(ctx, from.x, from.z);
+    let leaving = !this.homeward && this.bank(ctx, from.x, from.z);
     for (let d = Math.min(FLIGHT.probe, want); ; d = Math.min(d + FLIGHT.probe, want)) {
       const [x, z] = [from.x + dir.x * d, from.z + dir.z * d];
       const g = this.at(ctx, x, z, leaving);
