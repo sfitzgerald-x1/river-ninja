@@ -1,7 +1,7 @@
 // Third-person orbit camera (pure math — no three.js). Owned by the captain.
 // The game copies `position` / `target` / `fov` into a THREE.PerspectiveCamera each frame (core/three.ts `applyCamera`).
 import type { Decor, Solid } from './contract';
-import { clamp, damp, dampAngle, dirFromYawPitch, smoothstep, type Vec3 } from './math';
+import { clamp, damp, dampAngle, dirFromYawPitch, segmentBox, smoothstep, type Box3, type Vec3 } from './math';
 import type { PhysicsWorld } from './physics';
 
 export interface CameraRig {
@@ -33,6 +33,9 @@ export interface FollowOptions {
   /** Beams the lens slips under while the player is under them (it moves straight down and keeps looking at the target), and
    *  that are a floor for it while he is on top of them (it only comes nearer). See `tunnelHeadroom`. */
   headroom?: Headroom;
+  /** Boxes only the lens may not pass, solid or not: e.g. the leaves of a door in motion (game/doorScreens.ts). It stops as
+   *  far short of them as of a solid, and glides there instead of jumping. One that his shoulder is inside of does not count. */
+  screens?: readonly Box3[];
 }
 
 /** Drawn beams with no solid behind them. */
@@ -57,16 +60,18 @@ export interface Headroom {
   covers(s: Solid): boolean;
 }
 
-/** Widest tree trunk (m, across) the camera looks past. */
+/** Widest tree trunk (m, across) the camera looks past; a duel's tree (`Solid.cameraTag`) at any width. */
 export const SLIM_TRUNK_M = 2;
 
 /**
  * May the camera pass this solid where the renderer melts trees (`FollowOptions.passes`)? Slim tree trunks only: in a
  * dense wood one always stands between the lens and the player, and stopping at it jams the lens at his back. The renderer melts the trunks in that line
- * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera.
+ * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera,
+ * except the one great tree men fight around (`cameraTag: 'duel-tree'`): the renderer melts that one too.
  */
 export function cameraPasses(s: Solid): boolean {
   if (s.tag !== 'trunk' || s.material !== 'wood') return false;
+  if (s.cameraTag === 'duel-tree') return true;
   const { min, max } = s.box;
   return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
 }
@@ -266,8 +271,23 @@ export class ThirdPersonCamera implements CameraRig {
       const hit = physics.raycast(target, ideal, passes);
       if (hit) dist = Math.max(this.minDistance * 0.5, hit.t * dist - 0.3);
     }
+    let screen = Infinity;
+    if (opts.screens?.length) {
+      const way = { x: ideal.x - target.x, y: ideal.y - target.y, z: ideal.z - target.z };
+      for (const box of opts.screens) {
+        const cut = segmentBox(target, way, box);
+        // (t is 0 only when the target itself is inside the box)
+        if (cut && cut.t > 0) screen = Math.min(screen, Math.max(this.minDistance * 0.5, cut.t * this.distance - 0.3));
+      }
+    }
+    if (screen < dist) {
+      // a screen is nearest: glide in, 95 % of the way in 0.35 s, but never faster than 33 m/s (0.55 m in a frame at 60 Hz), for
+      // from far out the first frames of that alone would be jumps. A solid behind the screen still holds the lens at once.
+      const from = Math.min(this.currentDist, dist);
+      this.currentDist = screen < from ? Math.max(damp(from, screen, Math.log(20) / 0.35, dt), from - 33 * dt) : damp(from, screen, 4, dt);
+    }
     // pull in fast, ease out slow
-    this.currentDist = dist < this.currentDist ? dist : damp(this.currentDist, dist, 4, dt);
+    else this.currentDist = dist < this.currentDist ? dist : damp(this.currentDist, dist, 4, dt);
     this.target = { x: target.x, y: target.y, z: target.z };
     // always on the line looked along above, so whatever pulls it in never tilts the view
     const eye = (d: number): Vec3 => ({ x: target.x - fwd.x * d, y: target.y - fwd.y * d - (drop !== 0 ? (drop * d) / this.distance : 0), z: target.z - fwd.z * d });

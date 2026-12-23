@@ -4,7 +4,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
 import { inSun, SHADOW_LAYER, type Stem } from './stems';
-import type { Backdrop } from '../../core/contract';
+import type { Backdrop, Solid } from '../../core/contract';
+import { fitTree, hardwood } from './treeFit';
 import { frost } from './snow';
 import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
@@ -281,58 +282,18 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   } };
 }
 
-// Bound the underside of each cultivar once, not millions of transformed
-// vertices per level. Assign whole triangles to their lowest 5% height band.
-function canopyProfile(parts:Part[]) {
-  const bands=new Map<number,{floor:number;radius:number;lever:number}>();
-  for(const {geometry} of parts) {
-    const {position:p,crownTarget:far}=geometry.attributes, index=geometry.index;
-    // Include the expanded outer cards. The linear morph stays inside
-    // the same bounds at every distance between the two poses.
-    const poses=far ? [p,far] : [p];
-    for(let i=0;i<(index?.count??p.count);i+=3) {
-      let floor=Infinity, radius2=0, lever=0;
-      for(const pose of poses) for(let j=i;j<i+3;j++) {
-        const k=index?.getX(j)??j, y=pose.getY(k);
-        floor=Math.min(floor,y);
-        radius2=Math.max(radius2,pose.getX(k)**2+pose.getZ(k)**2);
-        lever=Math.max(lever,Math.abs(y-.405));
-      }
-      const id=Math.floor(floor*20);
-      const band=bands.get(id)??{floor,radius:0,lever:0};
-      band.floor=Math.min(floor,band.floor);
-      band.radius=Math.max(band.radius,Math.sqrt(radius2));
-      band.lever=Math.max(band.lever,lever);
-      bands.set(id,band);
-    }
-  }
-  return [...bands.values()];
-}
-
-// Bilinear terrain reaches its maximum at a corner of a clipped grid cell.
-function uphill(field:Heightfield,x:number,z:number,r:number) {
-  const {originX,originZ,cellSize}=field.data;
-  let high=-Infinity;
-  for(let i=Math.floor((x-r-originX)/cellSize);i<=Math.ceil((x+r-originX)/cellSize);i++) {
-    const u=T.MathUtils.clamp(originX+i*cellSize,x-r,x+r);
-    for(let j=Math.floor((z-r-originZ)/cellSize);j<=Math.ceil((z+r-originZ)/cellSize);j++) {
-      const v=T.MathUtils.clamp(originZ+j*cellSize,z-r,z+r);
-      high=Math.max(high,field.height(u,v));
-    }
-  }
-  return high;
-}
-
 export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
   private tiers:Tier[]=[];
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
-  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3) {
+  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[]) {
     const groups = new Map<string, Row[]>();
-    const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
+    const profiles=new Map<string,ReturnType<typeof hardwood>>();
     const leaders:Row[]=[];
-    for (const { kind, matrix, seed, stem, glade, tag } of trees) {
+    for (const tree of trees) {
+      const { kind, matrix, seed, stem, glade, tag }=tree;
+      stem.active=true;
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height, tag);
       if (!groups.has(key)) {
@@ -350,44 +311,40 @@ export class Forest {
         continue;
       }
       if(stem.forked) {
-        // Pivot at the graft ring, preserving the anchor for culling and
-        // reflections. Two unequal low grafts share the leader's draws.
-        const cherry=kind==='blossom', scale=matrix.elements[5];
-        const x=matrix.elements[12]+stem.elbow.x,root=matrix.elements[13],z=matrix.elements[14]+stem.elbow.z;
-        const profile=profiles.get(key)??canopyProfile(kit.variants.get(key)!);
+        let profile=profiles.get(key)??hardwood(kit.variants.get(key)!,kind==='blossom');
         profiles.set(key,profile);
-        const top=stem.top;
-        let join=top;
-        for(const side of [0,-1,1]) {
-          const rise=side ? (cherry?4.9:5.3)+.47*side : cherry?8:9.1;
-          const spread=(cherry?10.7:11.8)*(side ? .68 : 1);
-          const lift=(stem.profile===3 ? 2.15 : 2.34)+.16*Math.sin(seed*2.41)+side*.19;
-          const lean=side*(cherry?3.95:3.37);
-          // Keep 2.24 m of clearance. Once the spread is nearly halved,
-          // allow a longer leader rather than squeezing the cutouts into
-          // vertical streaks. Sheer cliffs can still force a smaller tree.
-          const collar=stem.profile ? Math.max(top-root-.10,lift*scale) : lift*scale;
-          let width=1, pivot=collar;
-          if(terrain) for(;;width*=.75) {
-            pivot=collar;
-            for(const band of profile) {
-              const r=width*scale*(spread*band.radius+Math.abs(lean)*band.lever);
-              const high=Math.max(0,uphill(terrain,x,z,r)-root);
-              pivot=Math.max(pivot,high+2.24+(.405-band.floor)*rise*scale);
-            }
-            if(root+pivot<=top+.54 || width<.1 || (width<=.57 && root+pivot<=top+1.65)) break;
-          }
-          const graft=new T.Matrix4().makeRotationY(side*2.17).scale(new T.Vector3(spread*width,rise,spread*width));
-          graft.elements[4]+=lean*width;
-          graft.setPosition(-.405*lean*width,pivot/scale-.405*rise,0);
-          const world=matrix.clone().multiply(graft);
-          world.elements[12]+=stem.elbow.x;world.elements[14]+=stem.elbow.z;
-          if(root+pivot>top) join=Math.max(join,root+pivot+.13);
-          groups.get(key)!.push({matrix:world,anchor:matrix,stem,kind});
+        let pose=fitTree(tree,profile,terrain,walls);
+        if(!pose && !tree.scenery) {
+          profile=profiles.get(key+'-low')??hardwood(kit.variants.get(key)!,kind==='blossom',true);
+          profiles.set(key+'-low',profile);
+          pose=fitTree(tree,profile,terrain,walls);
         }
-        if(join>top && kit.variants.has('Leader')) {
+        if(!pose) { stem.active=false; continue; }
+        for(const limb of profile.limbs) {
+          groups.get(key)!.push({matrix:pose.clone().multiply(limb),anchor:matrix,stem,kind});
+        }
+        const top=stem.top, [x,pivot,z]=pose.elements.slice(12,15);
+        if(tree.scenery) {
+          // Only decorative stems may lean from the soil. The detailed
+          // bole includes the elbow; the straight shadow proxy does not.
+          const dx=x-matrix.elements[12],dz=z-matrix.elements[14];
+          for(const model of [stem.transform,stem.silhouette]) {
+            const m=model.elements, detailed=model===stem.transform;
+            m[4]=(dx-(detailed?stem.elbow.x:0))/(1-stem.soil);
+            m[6]=(dz-(detailed?stem.elbow.z:0))/(1-stem.soil);
+            m[12]=matrix.elements[12]-stem.soil*m[4];
+            m[14]=matrix.elements[14]-stem.soil*m[6];
+          }
+          stem.bounds.expandByPoint(new T.Vector3(x,top,z));
+        }
+        if(pivot>top && kit.variants.has('Leader')) {
           const diameter=Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z);
-          const leader=new T.Matrix4().makeScale(diameter,join-top+.08,diameter).setPosition(x,top-.08,z);
+          const leader=new T.Matrix4().makeScale(diameter,pivot-top+.09,diameter).setPosition(x,top-.05,z);
+          if(!tree.scenery) {
+            const px=matrix.elements[12]+stem.elbow.x,pz=matrix.elements[14]+stem.elbow.z;
+            leader.elements[4]=x-px; leader.elements[6]=z-pz;
+            leader.setPosition(px,top-.05,pz);
+          }
           leaders.push({matrix:leader,anchor:matrix,stem,kind});
         }
         continue;
@@ -437,6 +394,7 @@ export class Forest {
     // opaque depth material so warm-up can't inherit an untextured caster's program.
     const barkDepth = new Map<T.Material, T.MeshDepthMaterial>();
     for (const [key, rows] of groups) {
+      if (!rows.length) continue;
       const parts = kit.variants.get(key)!;
       // Grafts use two visible tiers plus a light-only batch instead of
       // sending the whole 63 m caster disc through both full-detail passes.
