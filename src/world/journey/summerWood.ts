@@ -133,7 +133,7 @@ export const SUMMER_WOOD = {
      *  `screen`: a second pile, between her and the first sentry's ground. It stands by HIS ground: her eyes are 3.55 m up, over a 2.6 m
      *  pile near her she would see all of it. 2.6 m at least, higher where the ground makes her look over it. `lean`: how far from the
      *  middle of her stand she may be for that */
-    archer: { id: 2051, at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]] },
+    archer: { id: 2051, at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7, air: 2 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]] },
     /** on the path, stopping on the way north as the first does. He turns 5 m short of the white one's trigger: who takes him, or fights
      *  him there, does not wake the next. `box`: up to where the path turns to the river, far short of the stones */
     second: { id: 2052, round: [[8.6, 54], [7.57, 55.5], [6.53, 57], [5.5, 58.5]], box: [2.5, 50.5, 11.5, 60] },
@@ -338,6 +338,10 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const [x0, z0, x1, z1] = W.quiet.archer.screen;
     bare.push({ box: W.quiet.first.open, gap: 0 }, { box: [x0, z0, x1, z1], gap: W.tree.gap });
     for (const { box: [a, b, c, d] } of bare) P.clear(a, b, c, d, { trees: true, undergrowth: true, zones: false, rocks: true });
+    // (no trunk through the archer's stand and no bough across it: `air` metres of open ground round it, so that he sees her up there)
+    const { at: [ax, az], stand: { half, air } } = W.quiet.archer;
+    bare.push({ box: [ax - half, az - half, ax + half, az + half], gap: air });
+    P.clear(ax - half - 0.5, az - half - 0.5, ax + half + 0.5, az + half + 0.5, { trees: true, undergrowth: true, zones: false, rocks: true });
   }
   // (the ink cache where the two paths meet lies in the open, and so does its place when it is switched off: the cache alone comes and goes)
   if (keepers) {
