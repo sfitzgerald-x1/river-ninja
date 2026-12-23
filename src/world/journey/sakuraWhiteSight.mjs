@@ -39,14 +39,16 @@ function hook(src, id) {
     src = src.replace(anchor, () => value);
     patched.add(file.slice(file.lastIndexOf('/src/')));
   };
+  // (on, whether the maze ships so or not)
+  const on = (name) => { if (src.includes(`export const ${name} = { on: true };`)) patched.add(file.slice(file.lastIndexOf('/src/'))); else replace(`export const ${name} = { on: false };`, `export const ${name} = { on: true };`); };
   try {
     if (file.endsWith('/src/world/journey/sakuraMaze.ts')) {
-      replace('export const SAKURA_MAZE_ON = { on: false };', 'export const SAKURA_MAZE_ON = { on: true };');
+      on('SAKURA_MAZE_ON');
       // (the steps to the tower's roof too: the maze ships with them, and his second strike often falls beside them)
-      replace('export const SAKURA_STEPS_ON = { on: false };', 'export const SAKURA_STEPS_ON = { on: true };');
+      on('SAKURA_STEPS_ON');
     }
-    else if (file.endsWith('/src/world/sakuraGround.ts')) replace('export const SAKURA_GROUND_ON = { on: false };', 'export const SAKURA_GROUND_ON = { on: true };');
-    else if (file.endsWith('/src/world/journey/sakuraHidden.ts')) replace('export const SAKURA_HIDDEN_ON = { on: false };', 'export const SAKURA_HIDDEN_ON = { on: true };');
+    else if (file.endsWith('/src/world/sakuraGround.ts')) on('SAKURA_GROUND_ON');
+    else if (file.endsWith('/src/world/journey/sakuraHidden.ts')) on('SAKURA_HIDDEN_ON');
     else if (file.endsWith('/src/game/main.ts')) {
       // The loop stops in the same breath in which the run starts: until then no step reaches the sim, so every run begins at sim time 0 however long the page took to load.
       replace(".then(() => playerSpawn('start'));", `.then(() => {

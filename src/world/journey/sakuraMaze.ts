@@ -96,7 +96,8 @@ export const SAKURA_MAZE = {
   },
   /** THE GATE'S THREE KEEPERS (the user: "the 3 required fights are the blue knight, the bandit lieutenant, and the berserker"): the first of each
    *  camp marked `keeper`, and the toll-road's heavy, who has stood in his yard since before the maze (layout.ts) */
-  heavy: { group: 18, id: 112 },
+  /** `at`: where he stands; `seen`: the place 20 m before him on the way, from which the first heavy must be in plain view (`teachingHeavyProblems`) */
+  heavy: { group: 18, id: 112, at: [45.1, -173.7] as P2, seen: [58.5, -189.3] as P2 },
   // (nobody here has ground of his own, `EnemySpawn.guardBox`: a melee enemy who may not cross a line is beaten by whoever dances on it, the bandits 20 times
   // of 20, the berserker up to 5 of 20 where he else never loses. The Mechanics Lead, 2026-12-23. Fights are kept apart by where they stand)
   /** the trunks that bait the berserker's rush (with his coder: the rush ends where the growth begins, so the one at (49, -152) has a small clearing
@@ -577,6 +578,13 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     const bare = [...gone].filter((d) => tree(d.tag));
     P.out.decor = P.out.decor.filter((d) => !gone.has(d));
     P.out.solids = P.out.solids.filter((s) => s.tag !== 'trunk' || !bare.some((d) => Math.hypot((s.box.min.x + s.box.max.x) / 2 - d.pos.x, (s.box.min.z + s.box.max.z) / 2 - d.pos.z) < 0.02));
+  }
+  // (a cherry in the line from the way to the first heavy goes, afterwards too, for the same dice: on grounds 2, 4 and 11 of the first twelve one stands there)
+  const hides = P.out.solids.filter((s) => s.tag === 'trunk' && segD((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2, S.heavy.seen, S.heavy.at) < (s.box.max.x - s.box.min.x) / 2 + 0.1);
+  if (hides.length) {
+    const at = (x: number, z: number) => hides.some(({ box: b }) => Math.hypot((b.min.x + b.max.x) / 2 - x, (b.min.z + b.max.z) / 2 - z) < 0.02);
+    P.out.solids = P.out.solids.filter((s) => !hides.includes(s));
+    P.out.decor = P.out.decor.filter((d) => !((d.tag === 'sakura-trail' || d.tag === 'sakura-wall') && at(d.pos.x, d.pos.z)));
   }
   // --- the edge stones and the lanterns that lead round the bends
   for (let i = 2; i < trail.length - 2; i += 2)
