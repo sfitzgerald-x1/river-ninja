@@ -44,7 +44,11 @@ export const VALLEY_SHELF = {
   shelves: SHELVES,
   /** the slabs: the three steps of one (m up), the roughness on them (half of it up, half down), and the least and the most in all */
   slabs: { up: [1, 3.6, 5.6], rough: 0.8, least: 1, most: 6 },
-  /** THE RIB north of the second shelf (`NORTH_LIFT.westEnd.rib`: over the shelf and into the upper valley there is no way) was set 11 m over the shelf's flat
+  /** THE SHELF IS CLOSED FROM BELOW, NOT BY THE RIB: nobody gets onto it (valleyShelf.test, row e), and whoever stands there has come down from the upper
+   *  valley. The rib closes only the way over the top. Round its east end, x -50, the real player set down on the shelf gets into the upper valley 4, 11 and 4
+   *  times in 3,000 on seeds 1, 2 and 3, with two Phase steps; the lead accepts that. ANYTHING NEW within reach of the shelf from below (a post, a boulder, a
+   *  trunk) means running row (e) again, and if his feet come within 3 m of the shelf there, the east end has to be closed.
+   *  THE RIB north of the second shelf (`NORTH_LIFT.westEnd.rib`) was set 11 m over the shelf's flat
    *  top, and the slabs took up to 6 m of that. So it is set again, over the slabs: its crest `over` m above the highest one within `near` m along it, from its
    *  first row to the last before the line; `rough` on top. (Behind it the lifted rock stands at 94.8: it shows a metre or two over that) */
   rib: { on: true, shelf: 1, x0: -66, x1: -52, z0: 638, over: 8.6, near: 4, rough: 0.8 },
