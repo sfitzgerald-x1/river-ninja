@@ -14,10 +14,13 @@ import { createPlayer } from '../../mechanics/player';
 import { longJump } from '../../mechanics/player/jumpkit';
 import { roninPostProblems } from '../../mechanics/wanderer/placement';
 import { driveRoute } from '../../poc/world/routeDriver';
+import { SAKURA_MAZE } from '../journey/sakuraMaze';
 import { journeyProblems } from '../journey/validate';
 import { duplicateIds } from '../validate';
+import { CLOSURE_OPTS } from './closure';
 import { buildJourney, JOURNEY_CUT, JOURNEY_NAME, JOURNEY_PARTS } from './journey';
 import { ASCENT_ROUTE } from './route';
+import { throughSakura } from '../journey/sakuraRoute.testkit';
 import { ascentOrder, fortProblems, teachingHeavyProblems } from './validate';
 
 const T = { timeout: 1_200_000 };
@@ -52,7 +55,13 @@ describe('the thin journey (preview)', () => {
       expect(roninPostProblems(l, phys)).toEqual([]);
       expect(duplicateIds(l)).toEqual([]); // (the barred gates' numbers too: a saved run knows its open gates by them)
       // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's exit): nothing past one without passing it
-      const o = ascentOrder(l);
+      // (judged without the tops that shed him, with the sakura maze: by default this search stands on them and hops past the King's shut seal, where nobody can stand.
+      //  The full proof is arenaRecords.test.ts', on the same seeds: seals 2 and 3 by the stricter default, seal 1 with touches counted. `[]`: past the cache, so this
+      //  milder answer never stands in for a strict one. It comes out with `slideTops`, when the newer search is on main: World Construction, df484038)
+      const was = CLOSURE_OPTS.slideTops;
+      let o: ReturnType<typeof ascentOrder>;
+      CLOSURE_OPTS.slideTops = 'none';
+      try { o = ascentOrder(l, []); } finally { CLOSURE_OPTS.slideTops = was; }
       expect(o.problems).toEqual([]);
       expect(o.stages.every((q) => q.reached === null)).toBe(true);
       const P = JOURNEY_PARTS.get(l)!;
@@ -71,8 +80,10 @@ describe('the thin journey (preview)', () => {
       const fresh = new Set(PALACE_SHRINES.map((s) => s.name));
       const walked = l.checkpoints.filter((c) => c.bossExit === undefined);
       const old = walked.filter((c) => !fresh.has(c.name ?? ''));
-      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 < 13 ? i + 1 : i + 2)));
-      expect(l.retiredShrines).toEqual([{ id: 13, to: 92 }]);
+      // (the Fort shrine behind the sakura maze's gate has a number of its own; its old one leads back before the maze)
+      const { was: gone, fort, to: back } = SAKURA_MAZE.shrineIds;
+      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 === gone ? fort : i + 1 < 13 ? i + 1 : i + 2)));
+      expect([...(l.retiredShrines ?? [])].sort((a, b) => a.id - b.id)).toEqual([{ id: gone, to: back }, { id: 13, to: 92 }]);
       expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 2 + i));
       expect(l.checkpoints.filter((c) => c.bossExit !== undefined).map((c) => [c.id, c.bossExit])).toEqual([[91, 1], [92, 2], [93, 3]]);
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
@@ -90,7 +101,7 @@ describe('the thin journey (preview)', () => {
     sim.add(player);
     // my route to the pond crossing's end (the ascent's, which the journey keeps exactly there)
     const end = ASCENT_ROUTE.findIndex((q) => q.z >= JOURNEY_CUT - 0.6);
-    const mine = ASCENT_ROUTE.slice(0, end < 0 ? ASCENT_ROUTE.length : end);
+    const mine = throughSakura(ASCENT_ROUTE.slice(0, end < 0 ? ASCENT_ROUTE.length : end)); // (with the sakura maze on: along its trail)
     const r0 = driveRoute(sim, player, mine, { legTimeout: 30 });
     console.log(`journey drive, mine: ${r0.legs}/${mine.length - 1} legs, ${(r0.steps * FIXED_DT).toFixed(0)} s, failure ${r0.failure}`);
     expect(r0.failure).toBeNull();
