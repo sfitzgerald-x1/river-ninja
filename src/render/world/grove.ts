@@ -423,7 +423,7 @@ export class Grove {
         } });
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
-        stem.grow(seed,p.y,yaw,scale);
+        stem.grow(seed,p.y,yaw,scale,tag);
         if (!rigid) {
           stem.active = false; this.stems.push(stem);
           // The streamed pine kit needs horizon cards even without colliders.

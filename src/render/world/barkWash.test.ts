@@ -33,7 +33,8 @@ it('grows the 2.2 m sightline cherries to the fork and keeps their broad contact
   };
   for(const seed of [292875056,971920878,148183706,33464471,464450448]) {
     const stem=make(2.2);
-    stem.grow(seed,0,.58,1.1);
+    stem.grow(seed,0,.58,1.1,seed%2 ? 'sakura-trail' : 'sakura-wall');
+    expect(stem.sightline).toBe(true);
     expect(stem.profile).toBeGreaterThan(0);
     expect(stem.top).toBeGreaterThan(2.5);
     const mesh=new T.Mesh(stemSurface(template,stem),material);
@@ -48,7 +49,13 @@ it('grows the 2.2 m sightline cherries to the fork and keeps their broad contact
   }
   template.dispose(); material.dispose();
   for(const stem of [make(2.2,true),make(2.2,false,1),make(2.3)]) {
+    stem.grow(1,0,.58,1.1,'sakura-wall');
+    expect(stem.profile).toBe(0);
+  }
+  for(const height of [2,2.2]) {
+    const stem=make(height);
     stem.grow(1,0,.58,1.1);
     expect(stem.profile).toBe(0);
+    expect(stem.top).toBeCloseTo(height,4);
   }
 });

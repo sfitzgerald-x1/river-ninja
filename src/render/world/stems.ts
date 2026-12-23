@@ -35,19 +35,22 @@ export class Stem {
 
   // One deterministic profile per planted tree. Paint and shadow compaction
   // may change its instance index every frame, never its posture.
-  grow(seed:number, ground:number, yaw:number, scale:number) {
+  grow(seed:number, ground:number, yaw:number, scale:number, tag?:string) {
     const {min,max}=this.box;
     this.seed=seed;
-    // Sightline cherries have a 2.2 m column. Their fork starts no lower
-    // than 2.49 m; keep the sleeve on climbables and other tall solids.
-    const limit=this.forked && this.bark===2 ? 2.2 : TRUNK_COLUMN_HEIGHT;
-    if(this.climbable || (this.collidable && max.y-ground>limit+.002)) return;
+    // Only the maze raises a short post to 2.2 m to screen a sightline.
+    // Legacy valley cherries can have the same height at the crown base.
+    if(this.climbable) return;
+    if(this.collidable && max.y-ground>TRUNK_COLUMN_HEIGHT+.002) {
+      if(!this.forked || this.bark!==2 || (tag!=='sakura-trail' && tag!=='sakura-wall') ||
+        Math.abs(max.y-ground-2.2)>.002) return;
+      this.sightline=true;
+    }
     this.profile=1+trunkVariantIndex(seed);
     if(!this.forked) this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
     const m=this.transform.elements;
     // Cover the thin cut on the pine kit until it widens at 3.4×. Sugi
     // starts at 2.9×. Broadleaf grafts use our top, not a model socket.
-    this.sightline=this.collidable && max.y-ground>TRUNK_COLUMN_HEIGHT+.002;
     const rise=this.forked ? Math.max(this.sightline ? 2.55 : 2.49,2.61*scale)+(this.profile===3 ? 0 : .16) :
       this.bark===2 ? 3.5 : Math.max(2.21,(this.bark===3 ? 3.16 : 3.48)*scale);
     m[5]=ground-min.y+rise;
