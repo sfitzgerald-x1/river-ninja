@@ -1,6 +1,6 @@
 // Headless pixel regression: node src/render/world/caneSight.mjs from the repo root.
 // Hold the camera, depth, rig and bent cane fixed. Compare the visible ink of
-// a dormant white against main's opaque solid stems, not a white background.
+// waiting red and white ninjas against opaque solid stems, not a white background.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
@@ -63,8 +63,11 @@ async function probe() {
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
   const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
   const { buildJourney }=await import('/src/world/index.ts');
-  const spawn=buildJourney(1).spawns.enemies.find(e=>e.class==='phantom' && e.ambush);
-  if (!spawn) throw Error('Missing Journey ambusher');
+  const { NinjaActor }=await import('/src/mechanics/enemies/ninja.ts');
+  const level=buildJourney(1), enemies=level.spawns.enemies;
+  const white=enemies.find(e=>e.class==='phantom' && e.ambush);
+  const red=enemies.find(e=>e.class==='blade' && e.ambush && e.leg===3);
+  if (!white || !red) throw Error('Missing Journey ambusher');
   const chars=new InkCharacterRenderer();
   chars.init(scene); await chars.ready;
   renderer.setClearColor(0x905783);
@@ -73,10 +76,14 @@ async function probe() {
   target.setSize(320,320);
   renderer.setRenderTarget(target);
   const hunters=[];
-  for (const x of [0,.47]) {
-    // Same leg-four ambusher, translated onto and just off the sightline.
-    const hunter=new PhantomActor({...spawn,pos:{x,y:0,z:2}},{}).view();
-    if(!hunter.snowAssassin || hunter.awareness!=='unaware' || hunter.presence===0) throw Error('Not a waiting white');
+  for (const spawn of [white,red]) for (const x of [0,.47]) {
+    // Translate each Journey ambusher onto and just off the sightline.
+    const post={...spawn,pos:{x,y:0,z:2}};
+    const actorAtPost=spawn===white ? new PhantomActor(post,{}) : new NinjaActor(post,{},level);
+    if(spawn===red) actorAtPost.updateAnim(1/60);
+    const hunter=actorAtPost.view();
+    if(hunter.awareness!=='unaware' || hunter.presence===0 ||
+      (spawn===white ? !hunter.snowAssassin : hunter.snowAssassin || hunter.anim!=='crouch')) throw Error('Not a waiting ambusher');
     chars.sync([hunter],1/60,1);
     const stalk=x*.65,z=3.4;
     const stem=new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',
@@ -107,7 +114,7 @@ async function probe() {
     // never ghosted. Also a conservative bound for decorative stalks.
     const main=mask(0,hunter), waiting=mask(1,hunter), sprung=mask(1,{...hunter,awareness:'alert'});
     const extra=m=>m.reduce((n,p,i)=>n+Number(p && !main[i]),0);
-    hunters.push({x,main:main.reduce((a,b)=>a+b,0),extra:extra(waiting),sprung:extra(sprung)});
+    hunters.push({kind:spawn.class,x,main:main.reduce((a,b)=>a+b,0),extra:extra(waiting),sprung:extra(sprung)});
     scene.remove(mesh);
   }
   chars.dispose();

@@ -96,7 +96,7 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   await world.ready;
   const camera=new T.PerspectiveCamera(60,1.6,.1,500);
   camera.position.set(0,2,-5); camera.lookAt(0,1,1);
-  const player={id:1,kind:'player',height:1.8,hp:1,pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:6}} as CharacterView;
+  const player={id:1,kind:'player',height:1.8,hp:1,awareness:'unaware',pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:0}} as CharacterView;
   world.update(camera,1,1/60,[player]);
   const screenCounts:T.IUniform<number>[]=[];
   scene.traverse(mesh=>{
@@ -132,13 +132,18 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   expect(screenCounts).toHaveLength(4);
   // A change in awareness must reach *both* cane programs without waiting
   // for a camera translation, even when the visibility list is reused.
-  const white={...player,id:2,kind:'ninja',snowAssassin:true,awareness:'unaware',
-    pos:{x:.1,y:0,z:-1},vel:{x:0,y:0,z:0}} as CharacterView;
-  const states: [Partial<CharacterView>,number][]=[
-    [{},1], [{awareness:'alert'},0], [{presence:0},0], [{hp:0},0], [{vel:{x:1,y:0,z:0}},0],
+  const red:CharacterView={...player,id:2,kind:'ninja',anim:'crouch',pos:{x:.1,y:0,z:-1}};
+  const white:CharacterView={...red,id:3,ninjaClass:'phantom',snowAssassin:true,anim:'idle'};
+  const distant={...red,pos:{x:0,y:0,z:350}};
+  const states: [CharacterView[],number][]=[
+    [[red],1], [[white],1], [[red,white],2], [[{...red,anim:'idle'}],1],
+    [[{...red,awareness:'suspicious'},{...white,awareness:'alert'}],0],
+    [[{...white,presence:0},{...red,hp:0}],0], [[{...white,vel:{x:1,y:0,z:0}}],0],
+    [[distant,{...distant,id:4,targetId:1}],1],
+    [Array.from({length:27},(_,i)=>({...red,id:i+2,pos:{x:0,y:0,z:10+i}})),27],
   ];
-  for(const [state,count] of states) {
-    world.update(camera,1,1/60,[player,{...white,...state}]);
+  for(const [enemies,count] of states) {
+    world.update(camera,1,1/60,[player,...enemies]);
     for(const uniform of screenCounts) expect(uniform.value).toBe(count);
   }
 });

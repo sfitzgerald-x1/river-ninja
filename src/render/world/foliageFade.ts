@@ -1,5 +1,6 @@
 import { MeshDepthMaterial, Quaternion, Vector3, Vector4, type Material, type Object3D, type PerspectiveCamera } from 'three';
 import type { CharacterView } from '../../core/contract';
+import { CHARACTER_DRAW_DISTANCE } from '../characters';
 import { forestReach } from './range';
 
 // Metres from the camera, not from the player or the centre of a tile.
@@ -42,27 +43,33 @@ export const treeSight = screenDoor + `
     return 1.-max(lens,cut)*smoothstep(0.,min(.32,.38*sqrt(reach2)),left);
   }`;
 
-// Unlike a tree, a cane can be the only thing concealing a waiting white.
+// A cane can be the only thing concealing a waiting enemy of any class.
 // Protect the entire angular silhouette, not just canes near his feet: a
 // stalk right at the lens can cover a distant post too. No per-cane work.
-const screens = 16;
+const screens = 64;
 export class CaneScreens {
   readonly count = { value: 0 };
   readonly cones = { value: Array.from({length:screens},()=>new Vector4()) };
   private readonly local=new Vector3();
   private readonly inverse=new Quaternion();
   update(camera:PerspectiveCamera, actors:readonly CharacterView[]) {
-    const eye=camera.position;
-    // Camera may have turned before the grove rebuilds its frustum.
+    const eye=camera.position, player=actors.find(a=>a.kind==='player');
+    // The game has one unparented chase camera; it may turn before the frustum rebuilds.
     const sx=camera.projectionMatrix.elements[0], sy=camera.projectionMatrix.elements[5];
     this.inverse.copy(camera.quaternion).invert();
     let n=0;
     for(let i=0;i<actors.length;i++) {
       const a=actors[i];
-      // A FOUND ambusher is still unaware. A sprung one can become unaware
-      // on its walk home, but no longer stands still at its post.
-      if(!a.snowAssassin || a.awareness!=='unaware' || a.hp<=0 || a.presence===0 ||
-        a.vel.x*a.vel.x+a.vel.z*a.vel.z>.01) continue;
+      // A waiting blade can still be idle before its first crouch frame.
+      // FOUND ambushers also remain unaware. The player is always unaware.
+      if(a.kind==='player' || a.awareness!=='unaware' || a.hp<=0 || a.presence===0 ||
+        (a.anim!=='crouch' && a.vel.x*a.vel.x+a.vel.z*a.vel.z>.01)) continue;
+      // The sim includes the entire map. Don't spend cones on quiet rigs that
+      // ActorInk.cadence has faded out. Keep both sides of a lock and all tells.
+      if(player && (a.anim==='idle' || a.anim==='crouch' || a.anim==='sit') &&
+        a.targetId==null && player.targetId!==a.id && !a.aim && !a.telegraph && !a.telegraphCommitted &&
+        !a.attackPhase && !a.feint && !a.charge &&
+        (a.pos.x-player.pos.x)**2+(a.pos.z-player.pos.z)**2>=CHARACTER_DRAW_DISTANCE**2) continue;
       const x=a.pos.x-eye.x, y=a.pos.y+a.height*.5-eye.y, z=a.pos.z-eye.z;
       // Enclose the idle rig, including both blades, scarf and ink outline.
       const d2=x*x+y*y+z*z, r=a.height;
