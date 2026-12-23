@@ -185,6 +185,7 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
       tops.push(new T.Vector4(x+1.185*Math.sin(well.yaw),y+1.1,z+1.185*Math.cos(well.yaw),.59));
       tops.push(new T.Vector4(x,y+.48,z,1.34));
     }
+    // Last window doubles as the centre of the trunk for contact fading.
     tops.push(new T.Vector4(tree.x,tree.y+.16,tree.z,2.18));
   }
   const material=new T.ShaderMaterial({
@@ -245,6 +246,12 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
           clear=min(clear,max(front,smoothstep(margin,margin+(snowBank>0.?.66:1.2),miss)));
         }
         #if TOPS > 0
+          if(snowBank>0.) {
+            // Feather a bank before the bark depth-clips it. Keep the
+            // foreground wisps across the roots and the original crest.
+            vec2 root=cameraPosition.xz+ray.xz-tops[TOPS-1].xz;
+            density*=smoothstep(1.5,2.85,length(root));
+          }
           if(snowBank>0.) for(int i=0;i<TOPS;i++) {
             vec4 top=tops[i]; vec3 rel=top.xyz-cameraPosition;
             float along=dot(rel,dir);
@@ -256,7 +263,7 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
             // row at a distance would erase the drift between the stones.
             float spread=top.w>1.?.84:.23;
             float cut=smoothstep(top.w+.38*grid,top.w+grid+spread,dist);
-            float veil=top.w>1.?.48:top.w<.3?mix(.055,.79,smoothstep(7.,17.,along)):.018;
+            float veil=i==TOPS-1?.25:top.w>1.?.48:top.w<.3?mix(.055,.79,smoothstep(7.,17.,along)):.018;
             clear=min(clear,mix(veil,1.,cut));
           }
         #endif
