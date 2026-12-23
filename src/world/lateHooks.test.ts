@@ -1,0 +1,73 @@
+// EVERY GROUND EDIT WITH A SWITCH REALLY RUNS. The edits hang on one line each in the assembly (`relief.ts`). A merge that takes one side's file whole
+// drops such a line without a word: the switch stays on, the build goes through, and the ground is the uncut one. A merge once
+// lost two of them that way: two hours of builds with a wall he could leap from the hillside.
+//
+// So each switch is turned off by itself, on seed 1, and the heights that change are counted: how many points, and the largest change. BOTH have a least of
+// their own, so that half an edit is a fault as well (the Mechanics Lead). A NEW EDIT GETS ITS LINE HERE, with the numbers this test prints:
+// the first row holds that every switch in `LATE_EDITS` has one.
+import { afterAll, describe, expect, it } from 'vitest';
+import type { TerrainData } from '../core/contract';
+import { buildJourney } from './ascent/journey';
+import { EMPRESS_DEN_ON } from './empressDen';
+import { FALLS_HILL_ON } from './fallsHill';
+import { KING_ROCK_ON } from './kingRock';
+import { PALACE_CREASE_ON } from './palaceGround';
+import { PALACE_RIM_ON } from './palaceRim';
+import { PALACE_SLOPE_ON } from './palaceSlope';
+import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALACE_GROUND_ON, SPAWN_VALLEY_ON, TEMPLE_SUMMIT_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON } from './relief';
+import { RING_GROUND_ON } from './ringGround';
+
+/** `points`: the least that must change; `by`: the least of the largest change, m */
+// (`points` and `by`: about three quarters of what each moves on seed 1, measured 2026-12-23, so that half an edit is red as well; the palace's crease is
+// two points and 35 cm in all. The King's rock and the den's clearing have the least that follows from their own files instead: 10 and 200 points are what
+// kingRock.test and empressDen.test ask; what is dug of the rock stood over 12 m and comes under 7.8; the clearing was more than 1 m off its level)
+const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[] = [
+  { name: 'the Dragon Empress’s ground', on: EMPRESS_GROUND_ON, points: 150, by: 10 },
+  { name: 'the hill by the falls camp', on: FALLS_HILL_ON, points: 1200, by: 28 },
+  { name: 'the ground round the summer ring, with the camp', on: RING_GROUND_ON, points: 620, by: 12 },
+  { name: 'the valley’s edges', on: VALLEY_EDGES_ON, points: 5200, by: 11 },
+  { name: 'the valley’s head', on: VALLEY_HEAD_ON, points: 4500, by: 50 },
+  { name: 'the forest loop', on: FOREST_LOOP_ON, points: 500, by: 9 },
+  { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 340, by: 23 },
+  { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 10, by: 4.2 },
+  { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 200, by: 0.8 },
+  { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
+  { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },
+  { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 1060, by: 23 },
+  { name: 'the palace’s crease', on: PALACE_CREASE_ON, points: 2, by: 0.3 },
+  { name: 'the palace’s gorge rim', on: PALACE_RIM_ON, points: 165, by: 23 },
+  { name: 'the palace’s west hillside', on: PALACE_SLOPE_ON, points: 350, by: 14 },
+];
+
+const were = EDITS.map((e) => e.on.on);
+afterAll(() => EDITS.forEach((e, i) => (e.on.on = were[i])));
+/** the level's ground with every edit on but `off` */
+function ground(off?: { on: boolean }): TerrainData {
+  for (const e of EDITS) e.on.on = e.on !== off;
+  return buildJourney(1).terrain;
+}
+let whole: TerrainData | null = null;
+
+describe('every ground edit with a switch really runs', () => {
+  it('every switch in LATE_EDITS has its row', () => {
+    expect(LATE_EDITS.flatMap((q, i) => (EDITS.some((e) => e.on === q) ? [] : [`LATE_EDITS[${i}] has no row`]))).toEqual([]);
+  });
+
+  for (const { name, on, points, by } of EDITS)
+    it(name, () => {
+      whole ??= ground();
+      const without = ground(on);
+      expect(without.heights.length, 'the same grid').toBe(whole.heights.length);
+      let [n, most, at] = [0, 0, 0];
+      whole.heights.forEach((h, i) => {
+        const d = Math.abs(h - without.heights[i]);
+        if (d <= 0.005) return;
+        n++;
+        if (d > most) [most, at] = [d, i];
+      });
+      const { originX, originZ, cellSize, cols } = whole;
+      console.log(`LATE HOOK ${name}: ${n} points, by up to ${most.toFixed(2)} m, at (${originX + (at % cols) * cellSize}, ${originZ + Math.floor(at / cols) * cellSize})`);
+      expect(n, `${name}: points it moves`).toBeGreaterThanOrEqual(points);
+      expect(most, `${name}: its largest change, m`).toBeGreaterThanOrEqual(by);
+    }, 240_000);
+});

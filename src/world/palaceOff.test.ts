@@ -34,8 +34,10 @@ import { PALACE_STAGES } from './journey/palace/palace';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
+import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
+import { RING_GROUND_ON } from './ringGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
 const T = { timeout: 3_600_000 };
@@ -52,7 +54,9 @@ const STRETCHED = ['dfdf5e4fb70324f2 24185c1c4149c8cd', 'c3022090a4b51767 5fc2ce
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, KING_ROCK_ON, LESSON_GONE, POND_CROSSING_ON };
+const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FALLS_HILL_ON, FAR_BANK_ON, KING_ROCK_ON, LESSON_GONE, POND_CROSSING_ON, RING_GROUND_ON };
+/** each with what it is as played: one that is off by default stays off in the played level */
+const LATER_PLAYED = Object.values(LATER).map((q) => ({ q, played: q.on }));
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
@@ -91,9 +95,10 @@ const stages = PALACE_STAGES as Record<string, boolean>;
 const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD].map((q: { on: boolean }) => ({ q, played: q.on }));
 function set(stretch: boolean, palace: boolean, later = true): void {
   for (const { q, played } of VALLEY) q.on = later && played;
-  for (const s of Object.values(LATER)) s.on = later;
+  for (const { q, played } of LATER_PLAYED) q.on = later && played;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
+  POND_CROSSING_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
   for (const k of Object.keys(stages)) stages[k] = palace;
 }
 
