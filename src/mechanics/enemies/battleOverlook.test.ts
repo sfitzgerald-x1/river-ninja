@@ -1,6 +1,6 @@
 // WHO COULD ATTACK INTO A BATTLE FROM OUTSIDE (shared/battleOverlook.ts, the Mechanics Lead 859f8e5e, 727ea890, 875948b6): the level check refuses a battle onto whose
 // ground an enemy without a battle part can see from wherever he may stand, and names those whom nothing holds.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import type { EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { ARCHER_AI } from '../archer/archer';
@@ -9,7 +9,7 @@ import { BANDIT_AI } from '../bandit/bandit';
 import { BERSERKER_AI } from '../berserker/tuning';
 import { PHANTOM_AI } from '../phantom/phantom';
 import { battleProblems, battleWarnings } from '../shared/battle';
-import { FOLLOWS, OUTSIDERS, WATCH_POST } from '../shared/battleOverlook';
+import { FOLLOWS, OUTSIDERS, QUIET_PLACES, WATCH_POST } from '../shared/battleOverlook';
 import { ARCHER, HEAVY, NINJA } from '../shared/tuning';
 import { SORCERER } from '../sorcerer/spells';
 
@@ -60,6 +60,27 @@ describe('refused: he sees a player on the ground', () => {
   });
 });
 
+describe('where the player stands, and how much of him shows', () => {
+  const watch = { watch: [at(0, 0, 0)] };
+  /** The same battle 5 m over the earth, its member up there: on a court, stone down to the earth (as at the palace); or, with `rail`, on an open deck with a parapet along its south edge. */
+  const deck = (archer: Vec3, rail: boolean) => {
+    const l = level('archer', archer, watch, [solid(box3(-13, rail ? 4 : 0, -3, 13, 5, 23)), ...(rail ? [solid(box3(-13, 5, -3.5, 13, 8, -3))] : []), solid(box3(-2, 0, -22, 2, archer.y, -18))].filter((q) => q.box.max.y > q.box.min.y));
+    l.spawns.enemies[0].pos = at(0, 5, 10);
+    return l;
+  };
+  // GUARDS floors(): probed from the members' posts (the Lead ac91bbc8). From the terrain he would stand inside the stone, and nobody would see him
+  it('on the floor its members stand on: a court an archer looks onto is refused', () => {
+    expect(refused(deck(at(0, 7, -20), false)), 'a clear line to the court').toHaveLength(1);
+  });
+  it('not on the earth beneath it: a deck she only sees under is not', () => {
+    expect(refused(deck(at(0, 0, -20), true)), 'only the earth under the deck in view').toEqual([]);
+  });
+  it('his head over a low wall is enough', () => {
+    // GUARDS HIM: canSee's three points, not his middle alone
+    expect(refused(level('archer', at(0, 0, -20), watch, [solid(box3(-60, 0, -3, 60, 1.3, -2))]))).toHaveLength(1);
+  });
+});
+
 describe('named, not refused: nothing holds him', () => {
   it('posted within 40 m, though he sees nothing of it from there; farther off, or held, he is not named', () => {
     const far = level('bandit', at(0, 0, -35));
@@ -69,14 +90,35 @@ describe('named, not refused: nothing holds him', () => {
     expect(battleWarnings(level('bandit', at(0, 0, -35), { guardBox: box3(-2, 0, -37, 2, 4, -33) }))).toEqual([]);
     expect(battleWarnings(level('archer', at(0, 0, -20), {}, WALL))).toHaveLength(1);
     expect(battleWarnings(level('archer', at(0, 0, -20), { watch: [at(0, 0, 0)] }, WALL))).toEqual([]);
+    // (she sees 44 m, and moves a little when alarmed: named to 5 m beyond her reach)
+    expect(battleWarnings(level('archer', at(0, 0, -47), {}, WALL))).toHaveLength(1);
+    expect(battleWarnings(level('bandit', at(0, 0, -47), {}, WALL))).toEqual([]);
+  });
+  it('a boss whose post has a clear line to the ground: his fight would put the battle to sleep; never refused', () => {
+    const boss = (z: number, solids: Solid[] = []) => {
+      const l = level('blade', at(0, 0, -70), {}, solids);
+      l.spawns.enemies.push({ id: 7950, kind: 'shogun', boss: 'shogun', pos: at(0, 0, z), yaw: 0, groupId: 90 });
+      return l;
+    };
+    expect(battleWarnings(boss(-20))).toEqual([expect.stringMatching(/7950 \(shogun\).*put this battle to sleep/)]);
+    expect(battleWarnings(boss(-20, WALL))).toEqual([]);
+    expect(battleWarnings(boss(-30))).toEqual([]);
+    expect(battleProblems(boss(-20)).filter((q) => q.includes('7950'))).toEqual([]);
   });
 });
 
 describe('a battle on a hunt\'s ground', () => {
   const hunt = (quiet?: { pos: Vec3; radius: number }[]) => ({ hunts: [{ id: 5, bounds: [{ x: -40, z: -40 }, { x: 40, z: -40 }, { x: 40, z: 40 }, { x: -40, z: 40 }], trails: [], ...(quiet ? { quiet } : {}) }] }) as Partial<Level>;
   const hunter = (cls: NinjaClass, more: Partial<Level>) => battleProblems(level(cls, at(0, 0, -38), { ambush: { at: at(0, 0, -38), radius: 3, hunt: 5 } }, [], more)).filter((p) => p.includes('hunt 5'));
-  it('refused unless its quiet places together cover the ground; the message names a spot outside', () => {
-    expect(hunter('phantom', hunt())).toEqual([expect.stringMatching(/no hunt of this level has a quiet place yet/)]);
+  it('refused, whatever quiet places the level declares, as long as no hunter reads them', () => {
+    // GUARDS QUIET_PLACES.read. The change that teaches the hunters to keep out of them turns it on and this row round, with a row that one really does
+    expect(QUIET_PLACES.read).toBe(false);
+    expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([expect.stringMatching(/no hunter reads quiet places yet/)]);
+  });
+  it('once they do: refused unless its quiet places together cover the ground; the message names a spot outside', () => {
+    QUIET_PLACES.read = true;
+    onTestFinished(() => void (QUIET_PLACES.read = false));
+    expect(hunter('phantom', hunt())).toHaveLength(1);
     expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([]);
     const halves = [{ pos: at(0, 0, 4), radius: 12 }, { pos: at(0, 0, 16), radius: 12 }];
     expect(hunter('phantom', hunt(halves))).toEqual([]);

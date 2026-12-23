@@ -8,7 +8,7 @@ import type { Actor, Battle, EnemySpawn, Level, SimContext } from '../../core/co
 import type { Box3, Vec3 } from '../../core/math';
 import { riverSample, type PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
-import { huntsOver, overlooking } from './battleOverlook';
+import { huntsOver, overlooking, QUIET_PLACES } from './battleOverlook';
 
 /** The battle of this group, if the level has one. */
 export function battleOf(level: Level, groupId: number | undefined): Battle | undefined {
@@ -156,9 +156,9 @@ function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: numbe
 
 const p1 = (p: { x: number; z: number }): string => `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`;
 const outsiders = (level: Level, b: Battle) => (b.ground ? overlooking(level, b.groupId, b.ground, classOf, (cls) => BATTLE_READY.has(cls)) : []);
-/** What whoever places a battle should know and decide himself, a plain sentence each: enemies near it whom nothing holds to their posts. No refusal. */
+/** What whoever places a battle should know and decide himself, a plain sentence each: enemies near it whom nothing holds to their posts, and bosses who see its ground. No refusal. */
 export const battleWarnings = (level: Level): string[] =>
-  (level.battles ?? []).flatMap((b) => outsiders(level, b).filter((o) => !o.from).map((o) => `Battle ${b.groupId}: ${o.spawn.id} (${classOf(o.spawn)}), posted ${o.far.toFixed(0)} m off at ${p1(o)}, has no leash: can follow him onto this ground.`));
+  (level.battles ?? []).flatMap((b) => outsiders(level, b).filter((o) => o.how !== 'sees').map((o) => `Battle ${b.groupId}: ${o.spawn.id} (${classOf(o.spawn)}), posted at ${p1(o.from)}, ${o.how === 'free' ? `${o.far.toFixed(0)} m off, has no leash: can follow him onto this ground.` : `sees its ground at ${p1(o)}, ${o.far.toFixed(0)} m off: his fight would put this battle to sleep.`}`));
 
 /** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
 export function battleProblems(level: Level): string[] {
@@ -188,10 +188,10 @@ export function battleProblems(level: Level): string[] {
     // than he wades goes to the nearest dry place first. Then this does not go: it becomes "every member's class uses that rule", the Lead 97f15e8d)
     const wet = b.ground && deepWater(level, b.ground);
     if (wet) out.push(`${name}: water deeper than ${DEEP} m lies on its ground or within ${BESIDE} m of it, at (${wet.x.toFixed(1)}, ${wet.z.toFixed(1)}); no battle may stand there until the shared water rule is in.`);
-    for (const { spawn: e, from, x, z, far } of outsiders(level, b)) if (from)
+    for (const { spawn: e, from, x, z, far } of outsiders(level, b).filter((o) => o.how === 'sees'))
       out.push(`${name}: ${e.id} (${classOf(e)}) keeps to no edge and sees its ground at ${p1({ x, z })} from ${p1(from)}, ${far.toFixed(0)} m off; he would attack into it outside its turn.`);
     for (const { hunt, x, z } of b.ground ? huntsOver(level, b.ground, classOf, (cls) => BATTLE_READY.has(cls)) : [])
-      out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${level.hunts!.some((h) => h.quiet?.length) ? `at ${p1({ x, z })} in none of that hunt's quiet places` : 'no hunt of this level has a quiet place yet: such a battle waits for them'}; its hunters would strike into it outside its turn.`);
+      out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${!QUIET_PLACES.read ? 'no hunter reads quiet places yet: such a battle waits until one does' : `at ${p1({ x, z })} in none of that hunt's quiet places`}; its hunters would strike into it outside its turn.`);
     if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
     if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
   }
