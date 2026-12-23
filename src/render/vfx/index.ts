@@ -29,12 +29,10 @@ import { snowAt } from '../../core/snow';
 import { PhysicsWorld } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
 import { EnemySwipes, enemyCutLife } from './enemySwipes';
+import { forestWeight } from '../ink/forest';
 
 /** World Art's forest snow weight (src/render/ink/forest.ts `forestWeight`): 0..1, 1 where its own snow fully replaces the stock flakes. */
 export type ForestWeight = (scene: T.Scene | undefined, player: Vec3 | undefined, camera: T.Camera) => number;
-/** World Art's sampler, when its forest module is in the build (it lands with the bamboo forest; until then the stock snow
- *  is simply unchanged). Picked up optionally, so this file builds and behaves either way, whichever lands first. */
-const inkForestWeight = (Object.values(import.meta.glob('../ink/forest.ts', { eager: true }))[0] as { forestWeight?: ForestWeight } | undefined)?.forestWeight;
 
 const scuffStride = 1.1;
 
@@ -413,8 +411,8 @@ export class InkVfx implements VfxSystem {
   /** World Art's forest (its own one-pass snow inside the bamboo forest): 0..1 where that snow takes over, read every
    *  frame. The stock flakes fade by (1 − weight) so nothing falls twice; outside the forest (0, or no hook) they are
    *  unchanged, as are the snow line, the roof exclusion and the pollen (which follows the altitude snow, not this). */
-  setForestWeight(weight: ForestWeight | undefined = inkForestWeight) { this.forestWeight = weight; }
-  private forestWeight?: ForestWeight = inkForestWeight; // (0 wherever World Art registers no forest weather)
+  setForestWeight(weight: ForestWeight | undefined = forestWeight) { this.forestWeight = weight; }
+  private forestWeight?: ForestWeight = forestWeight; // (0 wherever World Art registers no forest weather)
   /** This frame's STOCK falling snow, 0..1: the altitude snow less what the forest's own snow takes over. */
   get stockSnowIntensity() {
     const snow = this.snowIntensity;
