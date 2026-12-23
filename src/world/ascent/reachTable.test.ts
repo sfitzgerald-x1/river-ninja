@@ -159,7 +159,9 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
  *  set): its trunks stand on 43 / 45 / 47 of the parent's 1 m surfaces on seeds 1 / 2 / 3. Nothing new is reached, and no surface
  *  is cut off: every lost one is a cell whose footing a trunk blocks, with at least 4 of its 8 neighbours still reached. (By exact
  *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
-const WOOD_PINS: Record<number, string> = { 1: '04d9444e9d2c1fc4:15108', 2: '6bbed35e06002c4c:15157', 3: 'a94a7b9fdd41b815:15155' };
+/** (since the woods round the Empress's castle: their trunks stand on some of these places; `journey/empressWoods.reach.test.ts` proves it
+ *  cell by cell, nothing new is reached and nothing is cut off) */
+const WOOD_PINS: Record<number, string> = { 1: '1ee7952fce820645:14940', 2: 'e30574ae2a720b00:14995', 3: '7d6aaf4cedf83d8a:15001' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.) */

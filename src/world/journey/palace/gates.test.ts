@@ -19,12 +19,12 @@ import { memberIds } from '../../../core/barredGates';
 import { slotChain } from '../../../mechanics/player/jumpkit';
 import { LEG4_JOURNEY } from '../../relief';
 import { ozDeep } from '../stretch.testkit';
-import { FORECOURT } from './forecourt';
+import { buildForecourt, FORECOURT } from './forecourt';
 import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
 import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
 import { fortGraph } from './graph';
-import { MAIN_WAY, WEST_WAY } from './palace';
+import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
 
 const T = { timeout: 1_800_000 };
 const MAIN = PALACE_GATES.filter((g) => g.id < 10);
@@ -372,6 +372,35 @@ describe('the barred gates (I-2)', () => {
       expect(boss?.kind).toBe('shogun');
       expect(['shogun', undefined]).toContain(boss?.boss);
     }
+  });
+
+  it("(6) another gate under a palace gate's number is an error that names both, never a gate left out; called twice, nothing more is placed", T, () => {
+    const without = (stage: 'gates' | 'forecourt'): Level => {
+      const was = PALACE_STAGES[stage];
+      PALACE_STAGES[stage] = false;
+      try { return buildJourney(1); } finally { PALACE_STAGES[stage] = was; }
+    };
+    const foreign = (id: number): BarredGate => ({ id, bar: [box3(10, 0, 20, 14, 4, 20.5)], court: box3(0, 0, 0, 30, 3, 20), groups: [77], look: 'doors' });
+    const idsOf = (q: Level) => (q.barredGates ?? []).map((g) => g.id).sort((a, b) => a - b);
+    const A = without('gates'), own = [...(A.barredGates ?? [])];
+    expect(own.map((g) => g.id), 'only the forecourt\'s gate without the stage').toEqual([8]);
+    A.barredGates = [...own, foreign(1)];
+    expect(() => placeGates(A)).toThrow(/gate 1: the palace's G-SANMON .* doors gate of groups 77 at \(10\.0, 0\.0, 20\.0\)/);
+    // (the palace's own number AND groups, at another opening: still not its gate)
+    const roster = (id: number) => [...L.barredGates!.find((g) => g.id === id)!.groups];
+    A.barredGates = [...own, { ...foreign(1), groups: roster(1) }];
+    expect(() => placeGates(A)).toThrow(/gate 1: the palace's G-SANMON .* at \(10\.0, 0\.0, 20\.0\)/);
+    A.barredGates = [...own];
+    placeGates(A);
+    expect(idsOf(A)).toEqual(idsOf(L));
+    placeGates(A);
+    expect(idsOf(A)).toEqual(idsOf(L));
+    const B = without('forecourt');
+    B.barredGates = [...(B.barredGates ?? []), foreign(8)];
+    expect(() => buildForecourt(B)).toThrow(/gate 8: the palace's G8, .* doors gate of groups 77/);
+    const C = without('forecourt');
+    C.barredGates = [...(C.barredGates ?? []), { ...foreign(8), groups: roster(8) }];
+    expect(() => buildForecourt(C)).toThrow(/gate 8: the palace's G8, .* at \(10\.0, 0\.0, 20\.0\)/);
   });
 
   it('(5) opened one at a time, the main way walks to each next gate', T, () => {

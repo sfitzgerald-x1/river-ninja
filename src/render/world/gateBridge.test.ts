@@ -122,15 +122,19 @@ it('keeps even wind from nearby crowns off the boards throughout its fall', () =
   update(new T.Vector3(33, 43, 340), 0);
   expect(mesh.count).toBeGreaterThan(0);
   const m = new T.Matrix4();
+  let flying=0;
   for (let i = 0; i < mesh.count; i++) {
     mesh.getMatrixAt(i, m);
     const [r, air] = m.elements;
-    for (const drift of air ? [-3.17, -2, -1, 0, .57] : [0]) for (const wave of air ? [-.64, 0, .64] : [0]) {
-      const x = m.elements[12] - 33 + drift, z = m.elements[14] - 340 + wave;
+    if (air) flying++;
+    for (let j=0; j<(air ? 32 : 1); j++) {
+      const a=j*Math.PI/16, reach=air ? 3.25 : 0;
+      const x = m.elements[12] - 33 + reach*Math.cos(a), z = m.elements[14] - 340 + reach*Math.sin(a);
       expect(Math.abs(x + 2 * z) / Math.sqrt(5) > half + r ||
         Math.abs(2 * x - z) / Math.sqrt(5) > path.width / 2 + r).toBe(true);
     }
   }
+  expect(flying).toBeGreaterThan(0);
   mesh.dispose(); mesh.geometry.dispose(); mesh.material.dispose();
 });
 

@@ -144,6 +144,8 @@ export class FindStones {
   private readonly stones:Solid[]=[];
   private readonly pagodas:Decor[]=[];
   private readonly live=new Map<number,Blade>();
+  /** The same, for the look at every frame. */
+  private readonly glints:Blade[]=[];
   private readonly pending:Blade[]=[];
   private readonly off?:()=>void;
 
@@ -161,7 +163,9 @@ export class FindStones {
     for(const find of level.finds) {
       const glint=new T.Mesh(flash,white);
       glint.visible=false; glint.renderOrder=1;
-      this.live.set(find.id,{find,glint,start:0,count:0});
+      const item:Blade={find,glint,start:0,count:0};
+      this.live.set(find.id,item);
+      this.glints.push(item);
     }
     this.off=events?.on('findTaken',({id})=>{
       const item=this.live.get(id);
@@ -174,6 +178,7 @@ export class FindStones {
       }
       item.glint.visible=false;
       this.live.delete(id);
+      this.glints.splice(this.glints.indexOf(item),1);
     });
   }
 
@@ -208,8 +213,12 @@ export class FindStones {
     }
   }
 
+  /** Is a find left? If not, `update` need not be called. */
+  get any() { return this.glints.length>0; }
+
   update(camera:T.Camera,time:number) {
-    for(const [id,{glint}] of this.live) {
+    for(let i=0;i<this.glints.length;i++) {
+      const {find:{id},glint}=this.glints[i];
       const phase=(time+id*.37)%5.7, d2=camera.position.distanceToSquared(glint.position);
       // The summer fork is 35 m from the blade, but the chase camera can
       // sit another 12 m behind the player. Other finds stay close-range.
@@ -224,5 +233,5 @@ export class FindStones {
   }
 
   // The renderer disposes the glints with the rest of its root meshes.
-  dispose() { this.off?.(); this.live.clear(); }
+  dispose() { this.off?.(); this.live.clear(); this.glints.length=0; }
 }
