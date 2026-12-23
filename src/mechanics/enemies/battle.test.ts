@@ -12,7 +12,7 @@ import { aimedAt } from '../ronin/bots';
 import { isWisp, WispCoven } from '../wisp';
 import { Battles, BATTLE } from './battle';
 import { forgetSquad, squadFor } from './squad';
-import { at, flatLevel, setupReal, spawn, type World } from './testkit';
+import { at, flatLevel, setupReal, solid, spawn, type World } from './testkit';
 
 const PI = Math.PI;
 const level = (ground = true): Level => ({ ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ...(ground ? { ground: [box3(-10, 0, 0, 10, 0, 12), box3(-4, 0, 12, 4, 0, 20)] } : {}) }] });
@@ -338,7 +338,7 @@ describe('one fight on one ground', () => {
       const l = level();
       l.spawns = { ...l.spawns, enemies: [spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(3, 0, 8), PI, { groupId: 78 }), spawn(7803, at(-3, 0, 8), PI, { groupId: 78 })] };
       const b = new Battles(l);
-      expect(applySaveToLevel(l, { beaten: [], killed, spent: [] } as never)).toEqual(killed);
+      l.spawns.enemies = l.spawns.enemies.filter((e) => !killed.includes(e.id)); // (as a loader that knew no battles would: the game's own keeps an unwon one whole)
       return { b, w: world(l.spawns.enemies, at(0, 0, 5), l) };
     };
     const won = loaded([7801, 7802, 7803]);
@@ -447,6 +447,36 @@ describe('one fight on one ground', () => {
       expect([won, resets], name).toEqual(name === 'all down' ? [[78], []] : [[], [78]]);
       expect(b.reports()[0].state, name).toBe(name === 'all down' ? 'won' : 'asleep');
     }
+  });
+  it('on a top nobody may stand on, right at the edge of the ground: he is shed from it all the same, onto his own side', () => {
+    // GUARDS ninja.ts keepOnSide() against the shove off such a top (Movement, 96f4d105: isFree knows nothing of them)
+    for (const [z0, z1] of [[-0.3, 0.5], [-0.1, 0.7], [0, 0.6], [-1, 0.2]]) for (const x of [0, 1.4]) {
+      const l = level();
+      l.solids = [{ ...solid(box3(-1.5, 0, z0, 1.5, 1.5, z1)), slideTop: true }];
+      const w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0];
+      w.run(0.1);
+      Object.assign(n.pos, at(x, 1.51, Math.max(0.05, (z0 + z1) / 2)));
+      let up = 0;
+      for (let i = 0; i < 3 * 60; i++) {
+        w.step(emptyInput());
+        if (n.pos.y > 1.4) up++;
+      }
+      const why = `a wall z ${z0} to ${z1}, x ${x}`;
+      expect(n.pos.y, `${why}: down from it`).toBeLessThan(0.1);
+      expect(n.pos.z, `${why}: on his ground`).toBeGreaterThanOrEqual(-1e-6);
+      expect(up / 60, `${why}: s up there`).toBeLessThan(1.5);
+    }
+  });
+  it('on a tree trunk at the edge with walls on the three other sides: no way off at all, and he is at his post within 3 s', () => {
+    // GUARDS shared/kinematics.ts offTrunkTop(): `|| opts?.shut` (a trunk is no flagged top; the Lead, d6f6f086)
+    const l = level(), wall = (b: ReturnType<typeof box3>) => solid(b);
+    l.solids = [{ ...solid(box3(-0.3, 0, 0, 0.3, 2, 0.6), 'wood'), tag: 'trunk' }, wall(box3(-1, 0, -0.5, -0.4, 4, 1.6)), wall(box3(0.4, 0, -0.5, 1, 4, 1.6)), wall(box3(-1, 0, 1, 1, 4, 1.6))];
+    const post = at(0, 0, 6), w = world([spawn(7801, post, PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0];
+    w.run(0.1);
+    Object.assign(n.pos, at(0, 2.01, 0.5));
+    w.run(3);
+    expect(n.pos.y).toBeLessThan(0.1);
+    expect(Math.hypot(n.pos.x - post.x, n.pos.z - post.z), 'm from his post').toBeLessThan(1);
   });
   it('he dies with only wisps left, or together with the last member: not won', () => {
     for (const wisps of [true, false]) {

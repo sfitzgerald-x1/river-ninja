@@ -269,6 +269,10 @@ export interface TopExitOptions {
    *  The helper reads and writes it; it needs the context's `time`. Absent (or no `time`): exactly as before. Start it as
    *  `{ yaw: 0, until: -Infinity }`, one per body. */
   memo?: TopExitMemo;
+  /** Ground it may not step onto from where it is (Steering.closed: the edge of a heart battle's ground): a way off across it counts as walled.
+   *  Else such a body was shoved over the edge and put back by it on every step, and stayed up there. With it, `home` holds on EVERY top nobody may
+   *  stand on, not only on a flagged one: walls on the other sides must not keep him up there either. Absent: exactly as before. */
+  shut?: (from: Vec3, x: number, z: number) => boolean;
   /** HOME (#470: "if every exit is blocked, use the actor's validated safe-return pose"): the class's validated standing
    *  place (its spawn / post). When no exit off the top has been collision-free and hazard-free for UNSTANDABLE_HOME_AFTER s
    *  the body is put there ONCE (through placeOnGround: never on a cap, never inside a solid; rings round it when it does
@@ -329,7 +333,7 @@ function exitHazardIn(phys: PhysicsWorld, cx: number, cz: number, yMin: number, 
   return EXIT_SAFE;
 }
 
-function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, extra = 0): number {
+function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, shut: TopExitOptions['shut'], extra = 0): number {
   // where the body stands once off the top: from where it is, along (dx, dz), past the solid's whole footprint by its
   // own radius (it is somewhere on the top, so this always clears it); + `extra` (a committed exit's margin)
   const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1 + extra;
@@ -356,7 +360,7 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
     const z = body.pos.z + (ez - body.pos.z) * t;
     const gy = phys.groundHeight(x, z, body.pos.y + MOVE.stepHeight, EXIT_GROUND).y;
     if (i > 0) {
-      if (gy > body.pos.y + MOVE.stepHeight + t * reach) return EXIT_WALLED;
+      if (gy > body.pos.y + MOVE.stepHeight + t * reach || shut?.(body.pos, x, z)) return EXIT_WALLED;
       const y0 = Math.max(body.pos.y, gy) + MOVE.stepHeight; // (it steps up whatever is lower than that)
       EXIT_BOX.min.x = x - r;
       EXIT_BOX.min.y = y0;
@@ -442,14 +446,14 @@ export function offTrunkTop(
   const now = ctx.time;
   let commit = false;
   if (memo && now !== undefined) {
-    if (now < memo.until && exitBadness(phys, b, body, Math.sin(memo.yaw), Math.cos(memo.yaw), maxDrop, avoidWater) === EXIT_SAFE) {
+    if (now < memo.until && exitBadness(phys, b, body, Math.sin(memo.yaw), Math.cos(memo.yaw), maxDrop, avoidWater, opts?.shut) === EXIT_SAFE) {
       bestYaw = memo.yaw;
       best = EXIT_SAFE;
     } else {
       const n = moving && off > 1e-3 ? 9 : 8;
       for (let i = 0; i < n + 4 && best > EXIT_SAFE; i++) {
         const yaw = i < n ? exitCandidate(i, n, base, ox, oz) : ((i - n) * Math.PI) / 2;
-        if (exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, UNSTANDABLE_EXIT_MARGIN) === EXIT_SAFE) {
+        if (exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, opts?.shut, UNSTANDABLE_EXIT_MARGIN) === EXIT_SAFE) {
           bestYaw = yaw;
           best = EXIT_SAFE;
           commit = true;
@@ -468,7 +472,7 @@ export function offTrunkTop(
       const step = Math.ceil(k / 2) * (Math.PI / 4);
       yaw = base + (k % 2 === 1 ? step : -step);
     }
-    const bad = exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater);
+    const bad = exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, opts?.shut);
     if (bad < best) {
       best = bad;
       bestYaw = yaw;
@@ -480,8 +484,8 @@ export function offTrunkTop(
   }
   // EVERY EXIT BLOCKED (#470): no candidate both collision-free and hazard-free; after UNSTANDABLE_HOME_AFTER s of it, the
   // class's home, once per episode (an episode ends when the body has been off every top for a step). ONLY on a FLAGGED
-  // cap (`slideTop`): on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
-  const home = (s as { slideTop?: boolean }).slideTop === true ? opts?.home : undefined;
+  // cap (`slideTop`), or with `shut`: else on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
+  const home = (s as { slideTop?: boolean }).slideTop === true || opts?.shut ? opts?.home : undefined;
   if (home) {
     let st = HOME_STATE.get(home);
     const t = now ?? 0;
