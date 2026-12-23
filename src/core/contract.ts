@@ -435,7 +435,8 @@ export interface EnemySpawn {
   reserve?: { hold: number; joinAfter: number };
   /** CALLED BY A GATE ('blade' only; other classes ignore it). The first step on which the player's feet are inside one of `gates` while he is
    *  neither sneaking nor in Phase calls every living member of the group to that spot, as a mate's shout does, with the usual sign on them.
-   *  They run there before they begin to search. Once; armed again after a death. Until then they are ordinary, visible guards. Every spawn
+   *  They run there before they begin to search. Each can be called again once he is back at
+   *  his post and calm, and after a death; not while one of them has the player in sight. Until then they are ordinary, visible guards. Every spawn
    *  of the group carries the same field. A Phase step across a gate is going through it, in the state in which he began it
    *  (sneaking: unnoticed; upright: not). Ignored on a spawn with `ambush`,
    *  `guardBox` or `reserve`: those say where he stays. Absent = today's rules exactly. */
@@ -1730,7 +1731,8 @@ export interface GameEvents {
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
   /** A gate has called its guards (EnemySpawn.alarm): once per alarm, on the step they are called. `gate`: the middle of the box he crossed;
-   *  `from`: the middle of the group that is called, where it was. Never when he goes through in stealth, nor when all are after him already. */
+   *  `from`: the middle of the group that is called, where it was. Never when he goes through in stealth, nor while one of
+   *  them is after him with him in sight. */
   gateAlarm: { groupId: number; gate: Vec3; from: Vec3 };
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
