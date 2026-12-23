@@ -305,6 +305,12 @@ export class Rig {
   yaw = 0;
   drawn = false;
   starCatch?: number;
+  private chasing = false;
+  private braceFoot?: T.Object3D;
+  private brakeProgress = 0;
+  private lastProgress = 0;
+  private readonly bracePoint = new T.Vector3();
+  private braceFloor = 0;
   private rollHeading?: number;
   private rollProgress = 0;
   private rollEnd?: T.Vector3;
@@ -1061,6 +1067,95 @@ export class Rig {
     this.gripBlade(this.wallAxis.set(-0.43 - 0.29 * kick, 0.28 + 0.63 * kick, 0.87 - 1.33 * kick).normalize());
   }
 
+  // A chase can end on either shoe. Remember the last drawn contact before
+  // undoing its IK; don't use the parry velocity (already zero) or star count.
+  private catchStride(v: CharacterView) {
+    const cue = v.anim === 'recoil' && v.starEvade?.kind === 'parry' ? v.starEvade : undefined;
+    // The blade answers every new cue. The legs only follow forward
+    // progress, even if another throw resets both clocks mid-step.
+    const progress = Math.max(v.animProgress, cue?.t ?? 0);
+    const p = this.bracePoint;
+    if (!cue || !v.grounded) this.braceFoot = undefined;
+    else if (this.braceFoot) {
+      this.brakeProgress += Math.max(0, progress - this.lastProgress);
+      if (this.brakeProgress >= 0.83) this.braceFoot = undefined;
+    } else if (this.chasing && progress < 0.2 && p.distanceToSquared(v.pos) < 0.36) {
+      const { footL, footR } = this.parts;
+      const l = this.point.setFromMatrixPosition(footL.matrixWorld);
+      const r = this.diff.setFromMatrixPosition(footR.matrixWorld);
+      const left = Math.min(l.y, r.y) < 0.06 ? l.y < r.y : l.z > r.z;
+      this.braceFoot = left ? footL : footR;
+      this.brakeProgress = progress;
+      // Turn the stored run origin into a world-space shoe offset. Only
+      // shorten the reach in flight; never pull a plant back into stance.
+      p.sub(v.pos).add((left ? l : r).applyAxisAngle(up, this.yaw));
+      // The body can already be on the lower tread while the trailing
+      // shoe is still planted above it. Measure flight at the shoe.
+      const floor = () => {
+        const { x, y, z } = v.pos;
+        const h = this.groundSampler?.(x + p.x, z + p.z, y)?.y ?? y;
+        return clamp(h - y, 0, 0.4);
+      };
+      this.braceFloor = floor();
+      const height = p.y;
+      if (height - this.braceFloor > 0.06 && p.x * p.x + p.z * p.z > 0.33 ** 2) {
+        p.setY(0).setLength(0.33);
+        this.braceFloor = floor();
+      }
+      p.y = this.braceFloor + clamp(height - this.braceFloor, 0.015, 0.28);
+    }
+    this.lastProgress = progress;
+    this.chasing = v.anim === 'run' && v.grounded && v.vel.x ** 2 + v.vel.z ** 2 > 9;
+    if (this.chasing) p.copy(v.pos);
+  }
+
+  // Bring the free foot down first. Only then can the support step out
+  // into the ordinary guard. Both corrections are gone before the cut.
+  private brakeFeet(t: number) {
+    const toe = this.braceFoot!, ankle = toe.parent!, shin = ankle.parent!;
+    const foot = this.diff.setFromMatrixPosition(toe.matrixWorld);
+    const goal = this.point.setFromMatrixPosition(ankle.matrixWorld).sub(foot);
+    const target = this.wallAxis.copy(this.bracePoint).applyAxisAngle(up, -this.yaw);
+    target.y += (this.braceFloor + 0.015 - target.y) * smoothstep(0, 0.19, t);
+    target.lerp(foot, smoothstep(0.41, 0.79, t));
+    // Lift before moving back, set down only after all travel ends.
+    target.y += 0.09 * Math.sin(Math.PI * clamp((t - 0.36) / 0.47, 0, 1));
+
+    // A sharp turn can swing the heel beyond knee reach. Pivot the heel
+    // about the planted ball just enough to bring the ankle within reach.
+    const shoe = goal.length(), scale = shoe / toe.position.length();
+    const reach = (shin.position.length() + ankle.position.length()) * scale - 0.001;
+    const hip = foot.setFromMatrixPosition(shin.parent!.matrixWorld).sub(target);
+    let orientation: T.Quaternion | undefined;
+    let shift: T.Vector3 | undefined;
+    if (goal.distanceToSquared(hip) > reach * reach) {
+      const span = hip.length();
+      const limit = clamp((span * span + shoe * shoe - reach * reach) / (2 * span * shoe), -1, 1);
+      const turn = this.rot.setFromUnitVectors(goal.normalize(), hip.normalize());
+      const angle = turn.angleTo(this.rotation.identity());
+      turn.rotateTowards(this.rotation, Math.max(Math.acos(limit), angle - 0.9));
+      goal.applyQuaternion(turn).multiplyScalar(shoe);
+      orientation = ankle.getWorldQuaternion(this.rotation).premultiply(turn);
+      // At 30 Hz the last quarter metre of travel can outrun even the
+      // extended boot. Let the hips absorb only the remaining distance.
+      const length = hip.multiplyScalar(span).sub(goal).length();
+      if (length > reach + 0.0001) {
+        shift = hip.setLength(-Math.min(0.1, length - reach));
+        this.scene.position.add(shift);
+        this.scene.updateMatrixWorld(true);
+      }
+    }
+    this.contacts.solve(ankle, goal.add(target), true, undefined, orientation);
+
+    if (t >= 0.36 && !shift) return;
+    const free = toe === this.parts.footL ? this.parts.footR : this.parts.footL;
+    goal.setFromMatrixPosition(free.parent!.matrixWorld);
+    if (shift) goal.sub(shift);
+    const height = free.matrixWorld.elements[13] - (shift?.y ?? 0);
+    if (t < 0.36) goal.y += Math.max(0, 0.014 + 0.105 * Math.sin(Math.PI * t / 0.36) - height);
+    this.contacts.solve(free.parent!, goal, true);
+  }
+
   // The star is already here on the first sample. Catch it across the
   // centreline, sweep it out level (never an overhead tell), then settle.
   private catchStar(t: number) {
@@ -1174,6 +1269,8 @@ export class Rig {
     return held;
   }
   releaseFootLocks() {
+    this.chasing = false;
+    this.braceFoot = undefined;
     this.contacts.releaseFootLocks();
     this.archerStep?.reset();
     this.wanderer?.steps.reset();
@@ -1202,6 +1299,7 @@ export class Rig {
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
+    if (v.kind === 'ninja' && (!v.ninjaClass || v.ninjaClass === 'blade')) this.catchStride(v);
     this.templeCuts?.catchTransfer(v, this, this.nodes.spine_01, this.nodes.Head);
     const opening = v.anim === 'finished' && !this.executed;
     if (opening) {
@@ -1318,7 +1416,10 @@ export class Rig {
     const kick = a === 'recoil' && this.starCatch === undefined ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
     if (this.starCatch !== undefined) {
       const brace = 1 - smoothstep(0.35, 1, this.starCatch);
-      this.tilt(0.25 * brace, -0.22 * brace);
+      // Let the shoulders follow the run while the legs take his weight.
+      const t = this.brakeProgress;
+      const lean = this.braceFoot ? 0.32 * Math.min(1, t / 0.29) * (1 - smoothstep(0.29, 0.83, t)) : 0;
+      this.tilt(0.25 * brace + lean, -0.22 * brace - lean * 0.36);
     }
     if (kick && !this.wanderer) this.tilt(-0.34 * kick, 0.15 * kick);
     if (dive) {
@@ -1510,6 +1611,7 @@ export class Rig {
     if (a === 'throw' && v.aim) this.groundedAim(v);
     const starRoll = a === 'dodge' && evade?.kind === 'roll';
     if (starRoll) this.rollFeet(v, evade.t);
+    if (this.braceFoot && this.starCatch !== undefined) this.brakeFeet(this.brakeProgress);
     if (v.height < 1.35 || swept || a === 'slideAttack' || starRoll) this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);

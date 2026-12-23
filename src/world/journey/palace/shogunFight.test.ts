@@ -17,6 +17,7 @@ import { BossFights } from '../../../game/resume';
 import { ThresholdHeal } from '../../../game/threshold';
 import { makeHit } from '../../../mechanics/shared/damage';
 import { buildJourney } from '../../ascent/journey';
+import { palaceLift } from './graph';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -26,11 +27,14 @@ vi.mock('../../../mechanics/boss/master/testkit', async (orig) => {
   return { ...real, setupReal: (...a: B[]) => (hook.world as B) ?? real.setupReal(...a), engage: (w: B) => (w.prepared ? undefined : real.engage(w)) };
 });
 import { masterFight } from '../../../mechanics/boss/master/bots';
+import { ownGates } from './flood.testkit';
 
 const ENV = ((globalThis as B).process?.env ?? {}) as Record<string, string | undefined>;
 const ROWS = ENV.SHOGUN_ROWS === '1';
 const ALL = { berserk: true, fire: true, phase: true }, NONE = { berserk: false, fire: false, phase: false };
-const BUILT = buildJourney(1);
+const BUILT = ownGates(buildJourney(1));
+/** the valley's lift: the heights below are the ones the palace is built at */
+const UP = palaceLift(BUILT);
 const GUARDS_SRC = Object.values(import.meta.glob(['../../../mechanics/enemies/*.ts', '../../../mechanics/heavy/*.ts', '../../../mechanics/shared/*.ts', '!../../../**/*.test.ts'], { query: '?raw', import: 'default', eager: true })).map(String);
 /** the squads he had to beat to stand at the doors; everyone else on the palace's ground is alive */
 const BEATEN = new Set([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 513, 514, 521]);
@@ -76,7 +80,7 @@ function wired(from: (ph: PhysicsWorld) => { x: number; y: number; z: number }, 
 
 function walkIn(seed: number, hearts: number) {
   const rng = new Rng(0x7e11 + seed * 6113), x0 = rng.range(-9, 9), z0 = rng.range(929.4, 932.6), pause = rng.range(0, 1.2);
-  const { L, fort, spawn, sim, player, master, others, joined, fights, notes, log, step } = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 79).y, z: z0 }), hearts, 1);
+  const { L, fort, spawn, sim, player, master, others, joined, fights, notes, log, step } = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 79 + UP).y, z: z0 }), hearts, 1);
   const go = (tx: number, tz: number, s: number, until: () => boolean) => {
     for (let n = 0; n < s / FIXED_DT && !until(); n++) {
       const p = player.pos, i = emptyInput(), yaw = yawOf({ x: tx - p.x, y: 0, z: tz - p.z });
@@ -210,7 +214,7 @@ describe('the Shogun on the palace level', () => {
     const reach: { x: number; y: number; z: number }[] = [], bad: string[] = [], said: string[] = [], N = Number(ENV.CHASES ?? 20);
     for (let seed = 1; seed <= N; seed++) {
       const rng = new Rng(0x51a1 + seed * 7717), x0 = rng.range(-26.8, -25.2), z0 = rng.range(926.4, 927.8), sprint = seed % 2 === 0;
-      const r = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 78).y, z: z0 }), 7, 7, (L) => { if (FREE) for (const e of stair(L)) delete e.guardBox; });
+      const r = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 78 + UP).y, z: z0 }), 7, 7, (L) => { if (FREE) for (const e of stair(L)) delete e.guardBox; });
       const squad = r.others.filter((a) => a.groupId === 512 || a.groupId === 522), box = new Map<number, B>(stair(BUILT).map((e: B) => [e.id, e.guardBox])), g = r.fort.gate, leaf = Math.max(g.max.x - g.min.x, g.max.z - g.min.z) / 2, hall = r.fort.courtyard;
       expect(squad.length, 'the stair’s squad').toBe(3);
       let n = 0, shut = -1, awake = 0, heavyUp = 0, nearest = Infinity, led = -Infinity, deep = { x: -Infinity, y: 0, z: 0 };
@@ -274,10 +278,10 @@ describe('the Shogun on the palace level', () => {
   else it(JOINS, { timeout: 900_000 }, () => {
     const post = BUILT.spawns.enemies.find((e: B) => e.id === HEAVY)!.pos, bad: string[] = [], said: string[] = [];
     for (const [where, fx, fz] of FIGHTS) for (const seed of [1, 2]) {
-      const r = wired((ph) => ({ x: -26 + seed * 0.3, y: ph.groundHeight(-26, 927, 76).y, z: 927 }), 7, 7, undefined, [513, 514]);
+      const r = wired((ph) => ({ x: -26 + seed * 0.3, y: ph.groundHeight(-26, 927, 76 + UP).y, z: 927 }), 7, 7, undefined, [513, 514]);
       const squad = r.others.filter((a) => a.groupId === 512 || a.groupId === 522), five = r.others.filter((a) => a.groupId === 513 || a.groupId === 514), heavy = squad.find((a) => a.id === HEAVY) as B;
       expect([squad.length, five.length]).toEqual([3, 5]);
-      const near = Math.hypot(fx - post.x, fz - post.z) <= 14, onFloor = (a: B) => a.pos.x > -21.4 && a.pos.x < 22 && a.pos.z > 905 && a.pos.z < 935 && a.pos.y > 77;
+      const near = Math.hypot(fx - post.x, fz - post.z) <= 14, onFloor = (a: B) => a.pos.x > -21.4 && a.pos.x < 22 && a.pos.z > 905 && a.pos.z < 935 && a.pos.y > 77 + UP;
       let up = 0, most = 0, who = '', closest = Infinity, struck = 0, n = 0;
       r.sim.events.on('hit', (e: B) => { if (e.targetId === r.player.id && e.attackerId === HEAVY && e.damage > 0 && onFloor(r.player)) struck++; });
       const tick = (i: InputState) => {

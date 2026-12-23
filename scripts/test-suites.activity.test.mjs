@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { roninFirst, roninProof, roninRest } from './ronin-pr-parts.mjs';
 
 const runtimeSkip = 'src/runtime-skip.test.ts';
 const declaredSkip = 'src/declared-skip.test.ts';
@@ -21,7 +22,7 @@ const decidingName = `${rewindSuite} > ${decidingCase}`;
 const newGate = "a keeper's new gate case";
 const newGateName = `${rewindSuite} > ${newGate}`;
 
-function fixture(t, { rewind, extraGate, optional = {} } = {}) {
+function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -30,18 +31,51 @@ function fixture(t, { rewind, extraGate, optional = {} } = {}) {
     writeFileSync(file, contents, options);
   };
   const row = (path, tier) => `${path}\t1\t${path}\t${tier}\tfixture\n`;
-  const roster = rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
+  const roster = ronin ? row(roninProof, 'pr-long') : repeat ? row(partial, 'pr') : rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
     + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly');
-  const changed = rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
+  const changed = ronin ? [roninProof] : repeat ? [partial] : rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
+  if (ronin) {
+    const namedCase = (name, marker, fail = false) => {
+      const [suite, title] = name.split(' > ');
+      return `describe(${JSON.stringify(suite)}, () => it(${JSON.stringify(title)}, () => {
+        console.log(${JSON.stringify(marker)});
+        ${fail ? 'throw Error("Nightly repeat remains red");' : ''}
+      }));`;
+    };
+    const fight = roninFirst.at(-1);
+    put(roninProof, `import { describe, it } from 'vitest';
+      ${roninFirst.filter((_, i) => ronin !== 'missing-first' || i !== 0).map((name) => namedCase(name, 'FIRST CASE')).join('\n')}
+      ${roninRest.map((name) => namedCase(name, 'REST CASE')).join('\n')}
+      ${namedCase(fight.replace(/1$/, '2'), 'NIGHT CASE', true)}
+      it${ronin === 'skipped-new' ? '.skip' : ''}('new gate control', () => console.log('NEW CASE'));`);
+  }
   put('scripts/slow-tests.tsv', roster);
-  put('vite.config.mjs', 'export default { test: { include: ["src/**/*.test.ts"] } };\n');
+  // Inject a measured duration via Vitest's reporter hook; exercise the real runner without spending a minute.
+  put('vite.config.mjs', `export default { test: { include: ["src/**/*.test.ts"]${slowFast ? `,
+    reporters: [{ onTestModuleEnd(module) {
+      const original = module.diagnostic.bind(module);
+      module.diagnostic = () => ({ ...original(), collectDuration: 65_000 });
+    } }]` : ''} } };\n`);
   put(runtimeSkip, 'import { it } from "vitest"; it("skips during execution", (ctx) => ctx.skip());\n');
   put(declaredSkip, 'import { it } from "vitest"; it.skip("skipped at declaration", () => {});\n');
   put(partial, 'import { it, expect } from "vitest"; it.skip("optional", () => {}); it("passes", () => expect(true).toBe(true));\n');
   put(measurement, 'import { it } from "vitest"; it.runIf(process.env.MEASURE === "1")("rows", () => { throw Error("measurement failed"); });\n');
   put(gatePress, 'import { it } from "vitest"; it("has 12 gates", () => {}); for (let i = 0; i < 13; i++) it.skip(`gate ${i}`, () => {});');
   put(runSave, 'import { it } from "vitest"; it.skip("saves", () => {});');
-  put(fastSibling, 'import { it } from "vitest"; it("passes", () => {});');
+  put(fastSibling, `import { it } from "vitest"; it("checks gameplay", () => { ${slowFast === 'fail' ? 'throw Error("gameplay failed");' : ''} });`);
+  if (slowFast) put('src/0.test.ts', 'import { it } from "vitest"; it("runs in the other shard", () => {});');
+  if (repeat) {
+    const repeated = `import { describe, it } from 'vitest';
+      describe('inventories (trim only named cases)', () => {
+        it${repeat === 'skip-primary' ? '.skip' : ''}('seed 1: geometry', () => {});
+        ${repeat === 'missing-repeat' ? '' : `it('seed 2: geometry', () => { throw Error('Nightly sees the bad second seed'); });`}
+        it('seed 2: a different geometry check', () => console.log('kept unique alternate seed'));
+        it${repeat === 'skip-new' ? '.skip' : ''}('new safety case', () => {});
+      });`;
+    put(partial, repeated);
+    put(runSave, 'import { it } from "vitest"; it("saves", () => {});');
+    put('src/b-repeat.test.ts', repeated);
+  }
   if (rewind) put(worldReset, `import { describe, it } from 'vitest';
     describe(${JSON.stringify(rewindSuite)}, () => {
       it('ordinary respawn', () => {});
@@ -57,13 +91,16 @@ else if (args === 'show HEAD^1:scripts/slow-tests.tsv') process.stdout.write(${J
 else process.exit(2);
 `, { mode: 0o755 });
   symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
-  for (const file of ['test-suites.mjs', 'mechanic-proofs.mjs', 'slow-report.mjs']) {
+  for (const file of ['test-suites.mjs', 'mechanic-proofs.mjs', 'slow-report.mjs', 'ronin-pr-parts.mjs']) {
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, 'scripts', file));
   }
   const sentinel = 'src/short-proof.test.ts';
   put(sentinel, 'import { describe, it } from "vitest"; describe("fort", () => { it("holds", () => {}); it("unselected", () => { throw Error("this must not run"); }); });');
   put('scripts/proof-cases.json', JSON.stringify({ longSearch: {}, nightlyDiagnostics: [],
-    required: rewind ? { [worldReset]: [`${rewindSuite} > ordinary respawn`, decidingName] } : {}, optional, sentinels: {
+    required: rewind ? { [worldReset]: [`${rewindSuite} > ordinary respawn`, decidingName] } : {}, optional,
+    nightlySeedRepeats: repeat ? Object.fromEntries([partial, 'src/b-repeat.test.ts'].map((file) => [file, {
+      'inventories (trim only named cases) > seed 1: geometry': [2],
+    }])) : ronin ? { [roninProof]: { [roninFirst.at(-1)]: [2] } } : {}, sentinels: {
     movement: { [sentinel]: { required: ['fort > holds'] } },
     'world-geometry': { [sentinel]: { required: ['fort > wrong gate'] } },
   } }));
@@ -71,13 +108,13 @@ else process.exit(2);
   const viaAlias = join(root, 'script-alias');
   symlinkSync(join(root, 'scripts'), viaAlias, 'dir');
   const summaryPath = join(root, 'summary.md');
-  const run = (args, measure = '') => {
+  const run = (args, measure = '', env = {}) => {
     rmSync(summaryPath, { force: true });
     const { status, stdout, stderr, error } = spawnSync(process.execPath,
       [join(viaAlias, 'test-suites.mjs'), ...args, '--maxWorkers=1'], {
         cwd: root, encoding: 'utf8', timeout: 30_000,
         env: { ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`, MEASURE: measure,
-          GITHUB_STEP_SUMMARY: summaryPath, FORCE_COLOR: '0' },
+          ...(slowFast && { GITHUB_EVENT_NAME: 'pull_request' }), GITHUB_STEP_SUMMARY: summaryPath, FORCE_COLOR: '0', ...env },
       });
     assert.ifError(error);
     return { status, log: stdout + stderr, summary: existsSync(summaryPath) ? readFileSync(summaryPath, 'utf8') : '' };
@@ -85,6 +122,30 @@ else process.exit(2);
   run.pin = (command) => spawnSync('bash', ['-c', command], { cwd: root, encoding: 'utf8' });
   return run;
 }
+
+test('both Ronin parts run disjoint safety cases; only Nightly runs the named repeat', (t) => {
+  const run = fixture(t, { ronin: true });
+  const first = run(['pr-long', '--long-part=1']);
+  const second = run(['pr-long', '--long-part=2']);
+  for (const result of [first, second]) assert.equal(result.status, 0, result.log);
+  assert.match(first.log, /FIRST CASE/);
+  assert.doesNotMatch(first.log, /REST CASE|NEW CASE|NIGHT CASE/);
+  assert.match(second.log, /REST CASE/);
+  assert.match(second.log, /NEW CASE/);
+  assert.doesNotMatch(second.log, /FIRST CASE|NIGHT CASE/);
+  assert.match(second.summary, /not on the list yet/);
+  const pin = second.summary.split('\n').find((line) => line.includes('list-case') && line.includes('new gate control'));
+  assert.equal(run.pin(pin.trim()).status, 0);
+  const night = run(['slow'], '', { RN_NIGHTLY_SEED_REPEATS: '1' });
+  assert.equal(night.status, 1, night.log);
+  assert.match(night.log, /Nightly repeat remains red/);
+  const missing = fixture(t, { ronin: 'missing-first' })(['pr-long', '--long-part=1']);
+  assert.equal(missing.status, 1, missing.log);
+  assert.match(missing.log, /required case missing.*seed 1/);
+  const skipped = fixture(t, { ronin: 'skipped-new' })(['pr-long', '--long-part=2']);
+  assert.equal(skipped.status, 1, skipped.log);
+  assert.match(skipped.log, /unexpected case skipped: new gate control/);
+});
 
 test('every selected slow file must run a test, not just every shard', (t) => {
   const run = fixture(t);
@@ -112,6 +173,16 @@ test('every selected slow file must run a test, not just every shard', (t) => {
   const save = run(['fast', '--shard=2/2', fastSibling, runSave]);
   assert.equal(save.status, 1, save.log);
   assert.match(save.log, /no test ran in a required save proof/);
+});
+
+test('a fast file over 60 seconds warns without passing a real test failure', (t) => {
+  for (const slowFast of ['pass', 'fail']) {
+    const result = fixture(t, { slowFast })(['fast', '--shard=2/2', '--budget', 'src/0.test.ts', fastSibling]);
+    assert.match(result.log, /WARNING: FAST BUDGET src\/a\.test\.ts: took \d+ ms, exceeded the 60000 ms/);
+    assert.match(result.summary, /src\/a\.test\.ts: took \d+ ms/);
+    assert.equal(result.status, slowFast === 'pass' ? 0 : 1, result.log);
+    if (slowFast === 'fail') assert.match(result.log, /FAILED src\/a\.test\.ts: failed/);
+  }
 });
 
 test('a passing respawn cannot hide a missing or skipped same-tick save and gate-lift case', (t) => {
@@ -147,6 +218,35 @@ test('a new passing gate case is named in the summary and its command pins it', 
   const pinned = run(['pr']);
   assert.equal(pinned.status, 0, pinned.log);
   assert.ok(!pinned.summary.includes('not on the list yet'), pinned.summary);
+});
+
+test('PRs defer only named seed repeats; Nightly runs them even for normally fast files', (t) => {
+  const run = fixture(t, { repeat: 'active' });
+  for (const [args, env] of [
+    [['pr'], {}],
+    [['fast', '--shard=2/2', fastSibling, 'src/b-repeat.test.ts'], { GITHUB_EVENT_NAME: 'pull_request' }],
+  ]) {
+    const pr = run(args, '', env);
+    assert.equal(pr.status, 0, pr.log);
+    assert.match(pr.log, /kept unique alternate seed/);
+    assert.match(pr.summary, /Repeated seed cases deferred to Nightly/);
+  }
+  for (const path of [partial, 'src/b-repeat.test.ts']) {
+    const night = run(['slow', path], '', { RN_NIGHTLY_SEED_REPEATS: '1' });
+    assert.equal(night.status, 1, night.log);
+    assert.match(night.log, /Nightly sees the bad second seed/);
+  }
+  const manual = fixture(t, { repeat: 'missing-repeat' })(['slow', partial], '', { RN_NIGHTLY_SEED_REPEATS: '0' });
+  assert.equal(manual.status, 0, manual.log);
+  for (const [repeat, problem] of [
+    ['skip-primary', 'required case skipped: inventories'],
+    ['missing-repeat', 'optional case missing: inventories'],
+    ['skip-new', 'unexpected case skipped: inventories'],
+  ]) {
+    const result = fixture(t, { repeat })(['pr']);
+    assert.equal(result.status, 1, result.log);
+    assert.ok(result.log.includes(problem), result.log);
+  }
 });
 
 test('sentinel executes only the exact named case and fails for a different gate case', (t) => {

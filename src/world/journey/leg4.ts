@@ -19,6 +19,8 @@ import { CEMETERY, journeyCemetery } from './cemetery';
 import { DEN_ON, journeyDen } from './den';
 import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
+import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
+import { GATE_TOPS_ON, gateTopsFindAfterStretch, journeyGateTops } from './gateTops';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
@@ -29,9 +31,14 @@ import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { bossExitsAfterStretch } from './bossExits';
+import { forestHuntAfterStretch } from './forestHunt';
+import { mournersAfterStretch } from './mourners';
 import { addPostStretch } from './postStretch';
+import { newValleyAfterStretch } from '../newValley';
+import { yardGroveAfterStretch } from './yardGrove';
 import { palaceAfterStretch } from './palace/palace';
 import { pondCrossingAfterStretch } from './pondCrossing';
+import { bridgePostsAfterStretch } from './bridgePosts';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -648,16 +655,34 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), LAST of all: no id moves (farBank.ts)
   // (its trees keep off the wood's whether the wood is switched on or not: neither planting depends on the other's switch)
   if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), gatesWood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
+  // THE FORK IN THE THOUSAND GATES (leg 3's; gatesFork.ts): it leads into the far bank's trail, so it follows it
+  if (GATES_FORK_ON.on && FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesFork(ctx), ninja: 0, group: 0 }];
+  // THE RUN ON THE GATE TOPS between the red bridge and the waystation (gateTops.ts)
+  if (GATE_TOPS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTops(ctx), ninja: 0, group: 0 }];
   // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
-  // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered after the leg's other post-stretch jobs
+  // THE PALACE FORTRESS (the world coder's; palace/palace.ts): first of the valley's: built at the old heights, it rises with THE LIFT in `newValley.ts`
   addPostStretch(P.out, palaceAfterStretch);
-  // THE POND'S STONE BRIDGE (pondCrossing.ts), after the palace; its pieces bring ids of their own, so no other id moves
+  // (the hidden shuriken on the last of the gate tops)
+  if (GATE_TOPS_ON.on) addPostStretch(P.out, gateTopsFindAfterStretch);
+  // THE HUNTERS' FOREST (the user's "build it as drawn"; the lead's fd85add8): replaces the old loop on the forest's floor, after
+  // the stretch, in new coordinates — after leg 4's earlier post-stretch jobs (F5's and the brook's run first)
+  // (THE NEW VALLEY first — bridges, the higher ground, the climb: its order is `newValley.ts`, the terrain coder's)
+  addPostStretch(P.out, newValleyAfterStretch);
+  addPostStretch(P.out, forestHuntAfterStretch);
+  addPostStretch(P.out, mournersAfterStretch);
+  // THE GROVE west of the stables' yard, only drawn (yardGrove.ts): after the hunt, which clears bamboo, and after every job that numbers
+  // decor: no id of theirs moves
+  addPostStretch(P.out, yardGroveAfterStretch);
+  // THE POND'S STONE BRIDGE (pondCrossing.ts), after the palace and the valley; its pieces bring ids of their own, so no other id moves
   addPostStretch(P.out, pondCrossingAfterStretch);
+  // THE LANTERN POSTS of the valley's two plank bridges (bridgePosts.ts), after the valley that builds the decks: solids only, beside their deck
+  // in the list and with ids of their own, so no other id moves
+  addPostStretch(P.out, bridgePostsAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);

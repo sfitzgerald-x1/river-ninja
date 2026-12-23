@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { longForm } from '../journey/mode';
+import { NORTH_LIFT } from '../northLift';
 import { dzOf, JOURNEY_STRETCH, STRETCH_OF } from '../stretch';
 import { type ArenaInfo, arenasOf, keepArenas } from './arenaKit';
 import { beyondSeal, chainOfLevel, keepChain, probesAtSeal } from './closure';
@@ -59,8 +60,11 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       B.forEach((q, i) => {
         const p = A[i], d = dzOf(cuts, p.entry[1]);
         const r = <R extends { z0: number; z1: number }>(x: R) => ({ ...x, z0: x.z0 + d, z1: x.z1 + d });
+        // (the new valley's lift: his floor goes up with the ground north of its line)
+        const up = NORTH_LIFT.on && q.entry[1] >= NORTH_LIFT.z ? NORTH_LIFT.dy : 0;
         expect(q).toEqual({
           ...p,
+          floorY: p.floorY + up,
           entry: [p.entry[0], p.entry[1] + d],
           exit: p.exit ? [p.exit[0], p.exit[1] + d] : null,
           kickPairs: p.kickPairs.map((k) => ({ ...k, lane: r(k.lane) })),
@@ -74,6 +78,12 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
         if (q.seal) expect(f.seal).toContain(q.seal);
       });
       expect(dzOf(cuts, A[3].entry[1])).toBe(100);
+      expect(B[3].floorY - A[3].floorY).toBe(NORTH_LIFT.on ? NORTH_LIFT.dy : 0);
+      // (the boxes the Shogun's fight reads went up with the ground too: his spawn stands on the record's floor, inside his court)
+      const hall = b.forts.find((g) => g.id === B[3].fortId)!, boss = b.spawns.enemies.find((e) => e.id === hall.bossSpawnId)!;
+      expect(Math.abs(boss.pos.y - B[3].floorY)).toBeLessThan(0.1);
+      expect(new PhysicsWorld(b).groundHeight(boss.pos.x, boss.pos.z, boss.pos.y + 0.5).y).toBeCloseTo(boss.pos.y, 1);
+      for (const c of [hall.courtyard, hall.bounds]) expect(boss.pos.y + 0.5 > c.min.y && boss.pos.y + 0.5 < c.max.y).toBe(true);
       // THE ARENA RULES ON THE JOURNEY, stretched and not: the known A3 rows and no other
       for (const [name, l] of [['stretched', b], ['unstretched', a]] as const) {
         keepArenas(l, arenasOf(l));
@@ -124,25 +134,46 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // `hops`: EVERY place on the near side, reached without leaving it, with a legal hop over the seal's line — not only the first
   // found (Sol on #481: a second way to the same landing hid behind the first). All of them, exactly: how many, a fingerprint of the
   // whole list, and its patches for the reader.
-  const KNOWN_WAY: Record<number, { past: number; route: [number, number, number, string | null][]; hops: { n: number; print: string; patches: { n: number; x: [number, number]; z: [number, number]; y: [number, number] }[] } }> = {
+  // (Recorded again on 2026-12-23. #503 closed the ledge outside his fort after the record was last set: its stones shed the player, but this search still stands on them, so the
+  //  way goes over them now, and the hops from the ledge and from the low ground north of his court are gone. Main e3fa52fe had the 1396; with the bamboo valley, #520, the bank
+  //  east of the river is out of the list too. The valley comes with the stretch: `stretchOff` is without either.)
+  type Hops = { n: number; print: string; patches: { n: number; x: [number, number]; z: [number, number]; y: [number, number] }[] };
+  const KNOWN_WAY: Record<number, { past: number; route: [number, number, number, string | null][]; hops: Hops; stretchOff: Hops }> = {
     100: {
       past: 3,
       route: [
         [5.5, 35.2, 274.5, null], [13.5, 39.2, 288.5, null], [7.5, 42.6, 311.5, 'rock 1461'], [11.5, 42.5, 337.5, null], [13.5, 43.2, 362.5, null], [15.5, 44.0, 387.5, null],
         [9.5, 46.9, 408.5, null], [0.5, 48.5, 420.5, null], [-2.5, 75.5, 420.5, 'rock 1478'], [17.5, 63.0, 450.5, 'run-rock 1780'], [8.5, 64.5, 472.5, null], [32.5, 65.1, 469.5, null],
-        [44.5, 64.6, 489.5, 'gatehouse-coping 16'], [66.5, 65.5, 501.5, null], [68.5, 65.8, 526.5, null], [72.5, 62.7, 555.5, null],
+        [44.5, 64.6, 489.5, 'gatehouse-coping 16'], [62.5, 63.0, 469.5, null], [65.5, 65.3, 469.5, null], [66.5, 67.1, 454.5, null], [62.5, 68.2, 450.5, null],
+        [70.5, 74.0, 471.5, 'ledge-cap 25'], [70.0, 73.8, 499.0, 'ledge-cap 56'], [70.0, 74.9, 525.0, 'ledge-cap 848'], [80.5, 61.5, 559.5, null],
       ],
       hops: {
-        n: 1912,
-        print: 'e1d1fcaefb38a068',
+        n: 892,
+        print: '04da14573d8349d9',
         patches: [
-          { n: 261, x: [66.5, 75.5], z: [508.5, 538.5], y: [65.2, 66.2] }, // the ledge outside his fort
-          { n: 342, x: [44.5, 69.5], z: [520.5, 543.5], y: [51.9, 54.5] }, // the low ground north of his court
+          { n: 52, x: [67.5, 70.5], z: [509, 535.5], y: [73.3, 77.9] }, // the stones that close the ledge outside his fort, and the hill over them
           { n: 609, x: [-20.5, 33.5], z: [524.5, 543.5], y: [62.1, 67] }, // the bank west of the seal
-          { n: 533, x: [87.5, 127.5], z: [526.5, 543.5], y: [63, 72.9] }, // the bank east of the river
+          { n: 4, x: [69.5, 70.5], z: [536.5, 537.5], y: [77.9, 77.9] },
           { n: 48, x: [34.5, 41.5], z: [538.5, 543.5], y: [64, 64] }, // the seal's own lintel
           { n: 2, x: [47.5, 47.5], z: [538.5, 539.5], y: [64, 64.1] },
-          { n: 87, x: [72.5, 86.5], z: [538.5, 543.5], y: [61.2, 63.2] }, // the river above the fall
+          { n: 42, x: [53.5, 72.5], z: [538.5, 540.5], y: [81.2, 83] },
+          { n: 105, x: [74.5, 111.5], z: [538.5, 543.5], y: [61.2, 64.5] }, // the river above the fall
+          { n: 12, x: [-25.1, -21.5], z: [541.5, 543.9], y: [68.8, 70.1] },
+          { n: 18, x: [43.5, 51.5], z: [541.5, 543.5], y: [67.1, 68.1] },
+        ],
+      },
+      stretchOff: {
+        n: 1396,
+        print: '674ac8d4789fa1ea',
+        patches: [
+          { n: 52, x: [67.5, 70.5], z: [509, 535.5], y: [73.3, 77.9] }, // the stones that close the ledge outside his fort, and the hill over them
+          { n: 609, x: [-20.5, 33.5], z: [524.5, 543.5], y: [62.1, 67] }, // the bank west of the seal
+          { n: 533, x: [87.5, 127.5], z: [526.5, 543.5], y: [63, 72.9] }, // the bank east of the river
+          { n: 4, x: [69.5, 70.5], z: [536.5, 537.5], y: [77.9, 77.9] },
+          { n: 48, x: [34.5, 41.5], z: [538.5, 543.5], y: [64, 64] }, // the seal's own lintel
+          { n: 2, x: [47.5, 47.5], z: [538.5, 539.5], y: [64, 64.1] },
+          { n: 42, x: [53.5, 72.5], z: [538.5, 540.5], y: [81.2, 83] },
+          { n: 76, x: [74.5, 86.5], z: [538.5, 543.5], y: [61.2, 62.8] }, // the river above the fall
           { n: 12, x: [-25.1, -21.5], z: [541.5, 543.9], y: [68.8, 70.1] },
           { n: 18, x: [43.5, 51.5], z: [541.5, 543.5], y: [67.1, 68.1] },
         ],
@@ -158,16 +189,16 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   const r1 = (v: number) => Math.round(v * 10) / 10;
   const wayOver = (s: OrderStage) => s.route.slice(0, s.crosses + 1).map((q) => [r1(q.x), r1(q.y), r1(q.z), q.on]);
   /** the known way, exactly: its seal, its route to the crossing, every hop over the line, and no other failure */
-  const isKnown = (seed: number, o: ReturnType<typeof ascentOrder>) => {
-    const K = KNOWN_WAY[seed];
+  const isKnown = (seed: number, o: ReturnType<typeof ascentOrder>, stretch = true) => {
+    const K = KNOWN_WAY[seed], H = stretch ? K?.hops : K?.stretchOff;
     expect(o.stages.filter((s) => s.reached).map((s) => s.past), `seed ${seed}: the seals got past`).toEqual(K ? [K.past] : []);
     expect(o.problems.length, o.problems.join('\n')).toBe(K ? 1 : 0);
-    if (!K) return;
+    if (!K || !H) return;
     const st = o.stages.find((s) => s.past === K.past)!;
     console.log(`HOPS seed ${seed}: ${st.ways.length}, print ${print(st.ways)}; ${JSON.stringify(st.patches)}`);
     expect(wayOver(st)).toEqual(K.route);
-    expect(st.patches).toEqual(K.hops.patches);
-    expect({ n: st.ways.length, print: print(st.ways) }).toEqual({ n: K.hops.n, print: K.hops.print });
+    expect(st.patches).toEqual(H.patches);
+    expect({ n: st.ways.length, print: print(st.ways) }).toEqual({ n: H.n, print: H.print });
   };
 
   for (const seed of SEEDS)
@@ -194,7 +225,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
 
   if (SEEDS.some((q) => KNOWN_WAY[q]))
     it('the known way past a seal is main’s: the same with the stretch off (seed 100)', T, () => {
-      isKnown(100, ascentOrder(unstretched(100)));
+      isKnown(100, ascentOrder(unstretched(100)), false);
     });
 
   it('a power counts only where he can have it: Phase takes him past the Ronin’s seal, and no stage before it grants Phase (seed 3)', T, () => {

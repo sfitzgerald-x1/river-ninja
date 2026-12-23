@@ -1,6 +1,6 @@
 // THE JOURNEY, LEG 3 — the Ronin's country (the lead's approved plan PLAN-leg3.md + rulings, 2026-12-19): the thousand
 // gates (a torii tunnel), the gate clearing (the first phantom), the side stream's plank bridge and stones, the waystation
-// (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; the village shrine before the torii),
+// (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; its shrine is gone: `WAYSTATION_SHRINE_GONE`),
 // the switchbacks (cues on the two runnable slabs, the landing's ambush, a rail on its downhill edge) and
 // THE SLOT GORGE (the first required wall run: two faces 3.2 m apart over a 36 m dry pit), the resume shrine at the
 // gorge's far deck, the shrine stairs down to A3's gate. Frame: +Y up, −X is EAST.
@@ -35,9 +35,17 @@ export const LEG3_GORGE = {
   cues: [{ face: 'east', z: 433 }, { face: 'east', z: 444 }, { face: 'west', z: 456 }, { face: 'east', z: 467 }] as { face: 'east' | 'west'; z: number }[],
 } as const;
 
+/** THE POSTS NEAR THE KNIGHT shed him (`LEG3.knight`). Off: every post as it was */
+export const KNIGHT_POSTS_ON = { on: true };
+/** THE WAYSTATION's SHRINE, TAKEN OUT (the captain and the lead, 2026-12-23): its checkpoint and its marker lantern only; the square stays as
+ *  open as it was. Its number, 13, stays unused, and a run saved there comes back at the Empress's exit (ascent/journey.ts). Off: it stands */
+export const WAYSTATION_SHRINE_GONE = { on: true };
 export const LEG3 = {
   groupBase: 230,
   clearing: { x0: 20, z0: 304, x1: 34, z1: 318 },
+  /** THE KNIGHT's ground (a heavy samurai guards the road here) and how far round it (m) the gates' posts shed whoever lands on them:
+   *  from their tops a player could throw at him from a place he cannot walk to */
+  knight: { x0: 20, z0: 304, x1: 34, z1: 318, sheds: 26 },
   /** gates every 1.6 m along the path, World Art's torii at scale 1 (posts ±2.09, Ø 0.46, 4.76 m) */
   gate: { every: 1.6, scale: 1, lanternEvery: 8 },
   /** THE GATES' WOOD (the user, via the captain, 2026-12-21: "for the thousand gates, I want more trees and foliage surrounding
@@ -72,6 +80,7 @@ export const LEG3 = {
     k1: 12,
   },
   shrines: {
+    /** (where it stood: built only with `WAYSTATION_SHRINE_GONE` off) */
     village: { name: 'Waystation shrine', x: 43.5, z: 361, toward: [46, 364] as XZ },
     /** the leg's resume shrine at the gorge's far deck, beside it off the landing line (the lead's ruling) */
     gorge: { name: 'Gorge shrine', x: 15, z: 478, toward: [30, 477] as XZ },
@@ -149,7 +158,10 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
           const pz = z + cz * side * TORII.postX * sc;
           const r = (TORII.postD * sc) / 2;
           const g = P.range(px - r, pz - r, px + r, pz + r);
-          P.solid(box3(px - r, g.min - 0.6, pz - r, px + r, g.max + TORII.postH * sc, pz + r), 'wood', { tag: 'torii-post', shape: 'cylinder' });
+          const post = P.solid(box3(px - r, g.min - 0.6, pz - r, px + r, g.max + TORII.postH * sc, pz + r), 'wood', { tag: 'torii-post', shape: 'cylinder' });
+          // (nobody rests on a post within a throw of the knight's ground)
+          const K = LEG3.knight;
+          if (KNIGHT_POSTS_ON.on && Math.hypot(Math.max(K.x0 - px, 0, px - K.x1), Math.max(K.z0 - pz, 0, pz - K.z1)) <= K.sheds) Object.assign(post, { climbable: false, slideTop: true });
         }
         gates++;
         const here = k * 1000 + s;
@@ -246,9 +258,14 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   }
   P.decor('stoneLantern', 51.4, 367.2, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
-  shrine(P, th, LEG3.shrines.village);
+  {
+    const S = LEG3.shrines.village;
+    // (gone, its place is still cleared as `shrine` clears it: no tree, brush or thicket comes up in the square)
+    if (WAYSTATION_SHRINE_GONE.on) P.clear(S.x - 4, S.z - 4, S.x + 4, S.z + 4, { trees: true, undergrowth: true, zones: true });
+    else shrine(P, th, S);
+  }
   // K2: the archer on the storehouse ridge (the roof line's payoff), a patrol at the shelf's north end, one resting by a
-  // fire — all ≥ 30 m from the Waystation shrine
+  // fire — all ≥ 30 m from where the Waystation shrine stood
   {
     const ridge = P.ridge(P.out.checks.buildings.find((b) => b.name === 'storehouse')!);
     fightGround(P, 'K2', LEG3.K2);
@@ -436,12 +453,13 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // no tree against anything we built
   // (the gates' wood's trunk columns are trees themselves, kept ≥ LEG3.wood.gap from every solid: they clear nothing round them)
   for (const q of P.out.solids) if (q.tag !== 'torii-post' && q.tag !== 'trunk') P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
-  for (const [x, z, name] of [[27, 300, 'the gates'], [40, 352, 'the crossing'], [18, 428, 'the gorge deck']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
+  // (the gorge deck's: on the road, 3 m short of the run-rock that stands at (18, 428) on every seed; checkpointRoom.test)
+  for (const [x, z, name] of [[27, 300, 'the gates'], [40, 352, 'the crossing'], [21, 427.2, 'the gorge deck']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
   for (const [id, name, x, z, yaw] of [
     ['leg3-gates', 'Leg 3: the thousand gates', -8, 256, 0.3],
     ['leg3-waystation', 'Leg 3: the waystation', 43.5, 359, 0.36],
     ['leg3-switchbacks', 'Leg 3: the switchbacks', 58, 395, -1.5],
-    ['leg3-gorge', 'Leg 3: the gorge deck', 16, 430, 0],
+    ['leg3-gorge', 'Leg 3: the gorge deck', 21, 427.2, 0],
   ] as [string, string, number, number, number][])
     P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 2 });
   // (its enemy posts, for the gates' wood's sight rule: the late structure keeps every sight line over the road as it was)

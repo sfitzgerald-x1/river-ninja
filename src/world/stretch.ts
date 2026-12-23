@@ -20,6 +20,8 @@ import type { Level, TerrainData } from '../core/contract';
 import { smoothstep } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
+import { applyForestGround } from './forestGround';
+import { runGapLast } from './forestRunGap';
 import { applyPalaceGround } from './palaceGround';
 import { farSideRow, VALLEY_EDGES, VALLEY_EDGES_ON, VALLEY_HEAD_EDITED, valleyEdgeFraction } from './relief';
 
@@ -51,6 +53,9 @@ export type StretchRecord = {
   /** records a POST-STRETCH job re-placed, removed (`removed`) or added (`added`: a fresh id past the last of its kind) on
    *  purpose (the journey coder's F5 and its hunters' forest; the forest's ground clearing its cells): `stretch.test.ts`
    *  compares every other record with the unstretched build moved by its cut, and counts these by their job (`by`) */
+  /** THE HIGHER GROUND (`northLift.ts`): everything north of `z` (stretched) stands `dy` m higher. Set only when that step ran;
+   *  the journey's validator and tests read heights kept in the plan's own numbers through it */
+  lift?: { z: number; dy: number };
   replaced?: { kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint' | 'path'; id: number | string; by: string; removed?: boolean; added?: boolean }[];
 };
 export const STRETCH_OF = new WeakMap<Level, StretchRecord>();
@@ -415,6 +420,10 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
   if (rInfo) rInfo.zOld = (z) => unjz(z, cuts);
   const record: StretchRecord = { cuts, total, split, natural: naturals };
   STRETCH_OF.set(level, record);
+  // THE FOREST's GROUND (the user's "build it as drawn"): the post-stretch terrain edit, before the legs' post-stretch jobs
+  applyForestGround(level, record);
+  // THE FOREST's RUN GAP taken out (the user's own play): registered here, run after every other post-stretch job
+  runGapLast(level, parts?.legs, record);
   // THE PALACE FORTRESS's GROUND (the user's "as drawn"): the post-stretch terrain edit, before the legs' post-stretch jobs
   applyPalaceGround(level, record);
   return level;

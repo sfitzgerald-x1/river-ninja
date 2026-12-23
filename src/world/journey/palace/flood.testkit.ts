@@ -12,6 +12,9 @@ export const E = 1e-6;
 export const crosses = (a: Box3, b: Box3) => a.min.x < b.max.x - E && b.min.x < a.max.x - E && a.min.y < b.max.y - E && b.min.y < a.max.y - E && a.min.z < b.max.z - E && b.min.z < a.max.z - E;
 export const holds = (b: Box3, p: Vec3) => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z;
 export const bodyAt = (p: Vec3, r = R, h = H): Box3 => box3(p.x - r, p.y, p.z - r, p.x + r, p.y + h, p.z + r);
+/** The level with the palace's own gates alone: a gate outside it (the four gatekeepers' at the stables, z 750, number 20) is none of its twelve. The palace's first
+ *  bar is gate 1's door in the south, z 785.8. That all twelve are there, by number, is `gates.test.ts`: none of them can slip through here unseen. */
+export const ownGates = (l: Level): Level => { l.barredGates = l.barredGates?.filter((g) => g.bar[0].min.z > 760); return l; };
 export const show = (p: Vec3) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 
 /** THE FLOOD: directed moves between standing places, found with no bar in the world; a set of shut bars then removes every move

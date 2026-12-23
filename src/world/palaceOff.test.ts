@@ -17,15 +17,25 @@
 // pins that stood here before.)
 // (And on main 55da4db8, 2026-12-22: the ledge outside the Hollow Ronin's fort is closed, #503; the ascent is unchanged. The same build of b7a0fd4a
 // gave the pins that stood here before.)
+// THE NEW VALLEY (the forest's ground, the lift, the hunters, the graveyard, the stables' grove) is off with the palace, so the pins stay those of main without
+// either: they hold only if the valley's own switches take all of it with them too.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
+import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
+import { FOREST_HUNT_ON } from './journey/forestHunt';
+import { GRAVEYARD } from './journey/mournersOn';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
+import { GATE_TOPS_ON } from './journey/gateTops';
+import { GATES_FORK_ON } from './journey/gatesFork';
+import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { YARD_GROVE_ON } from './journey/yardGrove';
+import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
@@ -35,15 +45,22 @@ const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
 //  3.05, so that nobody gets in under them from the stream bed (ascent/build.ts). A switch would have been the rule above; the captain wanted the new values. With
 //  those two boxes as they were the old nine come out: proof run c11429f1)
+// (journey and stretched recorded again, 2026-12-23, both halves: checkpoint 'the gorge deck' (18, 428) and debug start 'leg3-gorge' (16, 430)
+//  moved onto switchback-3 at (21, 427.2), clear of the run-rock (src/world/journey/leg3.ts). Ascent is unchanged.)
+// (and once more the same day, first halves again: the Bandit King's gate, `seal-post` twice, `seal-lintel` and the `seal` of fort 1, stands 0.5 m higher and sheds the player
+//  (SEAL_RULE.king in ascent/build.ts; the captain wanted new values, no switch). With the old gate the nine before these come out: proof run a987dc96)
 const MAIN = {
-  ascent: ['79c62f9be9a10394 ecee2ab21b36cd6e', 'ba50e7b9f6e9001d 053f6c01813a5a95', 'fe1173faed9772c7 16a81a29f5285cfb'],
-  journey: ['4ff8cd1f6b100d49 3dcb3b3f11f71bd1', '3833aa122b0a771c 5444fc088d215171', 'e40cc44860341653 4f2cbefad4348b68'],
+  ascent: ['1cfdff8fb2b53d35 ecee2ab21b36cd6e', 'ad5e308e747616ce 053f6c01813a5a95', 'd439ce126925d06e 16a81a29f5285cfb'],
+  journey: ['10c9a693a774bf82 82402380843d60bf', '21dcc63b932b4139 b607e4c0cae6dd7c', 'b92fac41e0ad5016 6174c6cfa2d3050a'],
 };
-const STRETCHED = ['2dc965e1b63ede09 cfcc189c05e891c7', '8cab2669291b844e 7b1f90afa30e337f', 'eb91d290728ae962 69096c6ea5f48a7b'];
+/** main's own level with the far bank and without anything later, on b4ff5d12 + #675 (7367d37e, moved gorge-deck checkpoint) + #668 (Bandit King's gate): what `GATES_FORK_ON` off gives back */
+const BANK = ['97b8564d24401f5a a7af406566200fa5', '8c425828b9ab2214 a89df3a749ac88c8', '51aa686176afdb12 fb3c0ee2890f1ff2'];
+const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce7686b2ee41', 'f74f177f3bb0aefe 773067a9344ee7b5'];
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, KING_ROCK_ON, LESSON_GONE, POND_CROSSING_ON };
+// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it; its own row is below)
+const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, GATE_TOPS_ON, KING_ROCK_ON, KNIGHT_POSTS_ON, LESSON_GONE, POND_CROSSING_ON, WAYSTATION_SHRINE_GONE };
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
@@ -78,7 +95,10 @@ function rest(l: Level): Promise<string> {
 const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
+/** the valley's switches, each with what it is as played: off with what came later */
+const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD].map((q: { on: boolean }) => ({ q, played: q.on }));
 function set(stretch: boolean, palace: boolean, later = true): void {
+  for (const { q, played } of VALLEY) q.on = later && played;
   for (const s of Object.values(LATER)) s.on = later;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
@@ -100,10 +120,21 @@ describe('with every palace switch off, nothing of the palace is left', () => {
       expect(await both(l)).toBe(STRETCHED[seed - 1]);
     });
   }
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: the far bank on, the fork in the thousand gates off — the journey is main's from before the fork, every field`, T, async () => {
+      set(true, false, false);
+      GATES_FORK_ON.on = false;
+      FAR_BANK_ON.on = true;
+      try {
+        expect(await both(buildJourney(seed))).toBe(BANK[seed - 1]);
+      } finally {
+        GATES_FORK_ON.on = true;
+      }
+    });
   it('seed 1: the switches are read at build time — off and on again in one process gives the palace back unchanged', T, async () => {
     set(true, true);
     const first = await both(buildJourney(1));
-    set(true, false);
+    set(true, false, true); // (the palace alone: the valley stays)
     expect(await both(buildJourney(1))).not.toBe(first);
     set(true, true);
     expect(await both(buildJourney(1))).toBe(first);
