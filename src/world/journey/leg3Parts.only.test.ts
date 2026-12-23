@@ -17,6 +17,7 @@ import { GATE_TOPS, GATE_TOPS_ON } from './gateTops';
 import { GATES_FORK, GATES_FORK_ON } from './gatesFork';
 import { lateFaults, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { KNIGHT_POSTS_ON, LEG3 } from './leg3';
+import { PRE_RONIN_CAMP_ON } from './preRoninCamp';
 import type { LegStructures } from './types';
 
 const T = { timeout: 1_800_000 };
@@ -26,10 +27,10 @@ type Clear = LegStructures['clear'][number];
 type Lists = { solids: readonly Solid[]; decor: readonly Decor[] };
 
 // ------------------------------------------------------------------------------------------------ the builds
-const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON };
+const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON, camp: PRE_RONIN_CAMP_ON };
 type Name = keyof typeof SWITCHES;
 const NAMES = Object.keys(SWITCHES) as Name[];
-/** what is ON in each build; every switch not named is off. (The posts are on, as shipped, wherever they are not the question) */
+/** what is ON in each build; every switch not named is off. (The camp before the ronin is built after them all: off in every one.) (The posts are on, as shipped, wherever they are not the question) */
 const STATES = {
   bank: ['bank', 'posts'],
   fork: ['bank', 'fork', 'posts'],

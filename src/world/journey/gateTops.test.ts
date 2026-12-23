@@ -7,9 +7,11 @@ import { createPlayer } from '../../mechanics/player';
 import { inp } from '../../mechanics/player/testkit';
 import { buildJourney } from '../ascent/journey';
 import { GATE_TOPS, GATE_TOPS_ON, gateTopsRow } from './gateTops';
+import { PRE_RONIN_CAMP_ON } from './preRoninCamp';
 
 describe('the run on the gate tops', () => {
-  const build = (on: boolean) => { GATE_TOPS_ON.on = on; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = true; } };
+  // (without the camp before the ronin, which is built after it: preRoninCamp.test.ts)
+  const build = (on: boolean) => { GATE_TOPS_ON.on = on; PRE_RONIN_CAMP_ON.on = false; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = PRE_RONIN_CAMP_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const row = gateTopsRow();
   const mid = (q: Level['solids'][number]) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];

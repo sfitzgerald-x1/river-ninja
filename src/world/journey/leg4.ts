@@ -21,6 +21,7 @@ import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { GATE_TOPS_ON, gateTopsFindAfterStretch, journeyGateTops } from './gateTops';
+import { journeyPreRoninCamp, PRE_RONIN_CAMP_ON, preRoninCampAfterStretch } from './preRoninCamp';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
@@ -671,6 +672,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     // THE VILLAGE's SIDE WOOD (summerSide.ts): planting only, always last here, clear of everything built from the village on (it has no squad: its group number is never used)
     if (SUMMER_SIDE_ON.on) P.out.late.push({ structures: journeySummerSide(ctx, P.out.late.slice(P.out.late.findIndex((a) => a.structures === town)).map((a) => a.structures)), ninja: 0, group: 219 });
   }
+  // THE CAMP BEFORE THE RONIN on the far bank (preRoninCamp.ts): its clearing, fire and tents, after every wood it is cleared from
+  if (PRE_RONIN_CAMP_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyPreRoninCamp(ctx), ninja: 0, group: 0 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
@@ -692,6 +695,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE LANTERN POSTS of the valley's two plank bridges (bridgePosts.ts), after the valley that builds the decks: solids only, beside their deck
   // in the list and with ids of their own, so no other id moves
   addPostStretch(P.out, bridgePostsAfterStretch);
+  // (that camp's four reds, its cover and its opening in the slow growth: ids of their own, so no other id moves)
+  if (PRE_RONIN_CAMP_ON.on) addPostStretch(P.out, preRoninCampAfterStretch);
   // THE MINI-BOSSES' EXITS (bossExits.ts), LAST OF ALL JOBS: their checkpoints' ids are fixed (91 … 93), and the palace's shrines take the
   // next free ones (saves name them): any job that does so must run before this one
   addPostStretch(P.out, bossExitsAfterStretch);

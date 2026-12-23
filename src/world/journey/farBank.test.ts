@@ -14,6 +14,7 @@ import { GATES_FORK_ON } from './gatesFork';
 import { GATE_TOPS_ON } from './gateTops';
 import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
 import { longForm } from './mode';
+import { PRE_RONIN_CAMP_ON } from './preRoninCamp';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 
 type XZ = readonly [number, number];
@@ -72,15 +73,16 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
 
 const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefined, 'far-bank');
 /** the journey without the far bank, and with it; both without the fork that is built on it (gatesFork.ts: it opens paths through this
- *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts) */
+ *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) the run on the gate tops (gateTops.test.ts)
+ *  and the camp before the ronin (preRoninCamp.test.ts) */
 function both(seed: number): [Level, Level] {
-  GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
+  PRE_RONIN_CAMP_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
   try {
     const off = buildJourney(seed);
     FAR_BANK_ON.on = true;
     return [off, buildJourney(seed)];
   } finally {
-    GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
+    PRE_RONIN_CAMP_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
   }
 }
 

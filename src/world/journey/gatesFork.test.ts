@@ -12,6 +12,7 @@ import { reachFrom } from '../ascent/reachPins.testkit';
 import { farBankTrail } from './farBank';
 import { GATES_FORK, GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { GATE_TOPS_ON } from './gateTops';
+import { PRE_RONIN_CAMP_ON } from './preRoninCamp';
 
 type XZ = readonly [number, number];
 /** the real player holds forward (and sprint, unless `gait` is 'run') along `pts`, no enemies, from `off` m beside the first point: why he
@@ -55,8 +56,8 @@ function follow(L: Level, pts: readonly XZ[], gait: 'run' | 'sprint' = 'sprint',
 const long = (p: readonly XZ[]) => p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
 
 describe('the fork in the thousand gates', () => {
-  // (without the run on the gate tops, which is built after it: gateTops.test.ts)
-  const build = (on: boolean, seed = 1) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = false; try { return buildJourney(seed); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = true; } };
+  // (without what is built after it: the run on the gate tops, gateTops.test.ts, and the camp before the ronin, preRoninCamp.test.ts)
+  const build = (on: boolean, seed = 1) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = PRE_RONIN_CAMP_ON.on = false; try { return buildJourney(seed); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = PRE_RONIN_CAMP_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const SEEDS = [1, 2, 3];
   /** each level is built once, when a row first asks for it: `forked` as `on`; `shipped` with every switch on */

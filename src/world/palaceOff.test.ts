@@ -34,6 +34,7 @@ import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { PRE_RONIN_CAMP_ON } from './journey/preRoninCamp';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
@@ -73,6 +74,7 @@ const LATER: Record<string, { on: boolean }> = {
   KNIGHT_POSTS_ON,
   LESSON_GONE,
   POND_CROSSING_ON,
+  PRE_RONIN_CAMP_ON,
   RING_GROUND_ON,
   WAYSTATION_SHRINE_GONE,
 };
