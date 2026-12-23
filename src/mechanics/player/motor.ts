@@ -111,6 +111,8 @@ export const LOCAL = {
   snapMaxDist: 4.5,
   /** m: a hazard return settles no higher than this above the shore / last safe ground it searches around (M-RETURN). */
   returnMaxRise: 1.0,
+  /** the widest ring (m) searched round a return's base, on its own side of every wall and gate (MOVE.safeReturnRadius is the usual one) */
+  returnWiden: 6,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
   /**
@@ -725,9 +727,10 @@ export class Motor implements MotorView {
     this.placements++;
     this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
     // (#470 gate B: a reset / return / respawn pose on a slideTop cap is RELOCATED to the nearest pose off it — he is never
-    //  left at such a pose; none within 3 m: put there ungrounded, and the shed takes him on the first step)
+    //  left at such a pose; none within 3 m where he fits, on his own side: put there ungrounded, and the shed takes him on
+    //  the first step)
     if (physics && arriveOnCap(physics, pos.x, pos.y, pos.z, BODY_R, STAND_HEIGHT)) {
-      const q = nearestOffCap(physics, pos, BODY_R, STAND_HEIGHT);
+      const q = nearestOffCap(physics, pos, BODY_R, STAND_HEIGHT, 1.5, (c) => this.offEdge(physics, pos, c));
       if (q) pos = { x: q.x, y: q.y + LOCAL.restEps, z: q.z };
     }
     this.pos.x = pos.x;
@@ -4193,10 +4196,10 @@ export class Motor implements MotorView {
   // ------------------------------------------------------------------ safe ground (hazard return)
   /**
    * The validated return search (hazards, blocked mantles): the shoreline and rings around it (0.5 m steps out to
-   * MOVE.safeReturnRadius), then the last safe ground and its rings, then the checkpoint, then the level spawn — each
-   * accepted only at its settled, validated pose. Null when nothing anywhere validates.
+   * MOVE.safeReturnRadius, each spot on the base's own side: sameSide), then the last safe ground and its rings, then wider rings
+   * (LOCAL.returnWiden) round both, then the checkpoint, then the level spawn — each accepted only at its settled, validated pose. Null when nothing anywhere validates.
    */
-  safeReturn(ph: SimContext['physics'], capY = Infinity, anchorsIgnoreBodies = false): Vec3 | null {
+  safeReturn(ph: SimContext['physics'], capY = Infinity, anchorsIgnoreBodies = false, anchorsOnly = false): Vec3 | null {
     // M-RETURN: a return goes to the bank the player came from, never UP — every candidate around the shore / the last
     // safe ground settles no more than LOCAL.returnMaxRise above that base (and placedSafe refuses any candidate the
     // footprint placement would lift more than a step: a footprint straddling a wall is rejected, not raised)
@@ -4209,7 +4212,7 @@ export class Motor implements MotorView {
     if (this.checkpoint) anchors.push({ ...this.checkpoint, y: this.centreGround(this.checkpoint, ph) });
     const sp = ph.level.spawns.player;
     anchors.push({ ...sp, y: this.centreGround(sp, ph) });
-    const bases: Vec3[] = [{ ...this.shore }, { ...this.lastSafe }, ...anchors];
+    const own: Vec3[] = anchorsOnly ? [] : [{ ...this.shore }, { ...this.lastSafe }];
     // (M-RETURN 5: never a pose at or under the level's kill cutoff — the same `bounds.min.y + 2` the Player kills at)
     const floor = ph.level.bounds.min.y + 2;
     let bodies = true;
@@ -4218,32 +4221,118 @@ export class Motor implements MotorView {
       // (R8: never onto a living body; a caller's height cap — a mantle rollback never ends above the move's start)
       return placed && placed.y > floor && placed.y <= Math.min(maxY, capY) + 1e-9 && !(bodies && this.occupied(placed, STAND_HEIGHT)) ? placed : null;
     };
-    const search = (list: Vec3[]): Vec3 | null => {
-      for (const base of list) {
-        const maxY = base.y + LOCAL.returnMaxRise;
-        const hit = tryAt({ ...base }, maxY);
+    const near = MOVE.safeReturnRadius, wide = LOCAL.returnWiden;
+    const search = (list: Vec3[], from: number, to: number): Vec3 | null => {
+      for (const spot of list) {
+        const maxY = spot.y + LOCAL.returnMaxRise;
+        // (a door or a seal has shut over it, or right beside it, since he stood there: from just beside it, on the side HE is on now)
+        const base = this.besideShut(ph, spot);
+        const hit = from === 0 ? tryAt({ ...base }, maxY) : null;
         if (hit) return hit;
-        for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
+        // (THE SAME SIDE: a spot round the base only where he could have walked to it from there)
+        for (let r = from + 0.5; r <= to + 1e-9; r += 0.5) {
           const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
           for (let i = 0; i < n; i++) {
             const a = (i / n) * Math.PI * 2;
             const x = base.x + Math.cos(a) * r;
             const z = base.z + Math.sin(a) * r;
             const h = tryAt({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY);
-            if (h) return h;
+            if (h && this.sameSide(ph, base, h)) return h;
           }
         }
       }
       return null;
     };
-    const free = search(bases);
+    // (his own ground first, near the shore and near the last safe ground, as ever; only when neither will do a wider ring round both,
+    //  before he is sent back to a shrine or to the start)
+    const free = search(own, 0, near) ?? search(own, near, wide) ?? search(anchors, 0, wide);
     if (free || !anchorsIgnoreBodies) return free;
     // M-RETURN 6: occupancy by a living body never invalidates an AUTHORED anchor (checkpoint, spawn) — with no free pose
     // anywhere, the anchors (and their rings) are taken ignoring bodies; ordinary separation parts them (the player is in
     // his hurt-invulnerability window). Lethal only when no pose is valid ignoring bodies.
     bodies = false;
-    return search(anchors);
+    return search(anchors, 0, wide);
   }
+
+  /**
+   * A return's base a solid has shut on (a fort's door, a seal, a barred gate: his body no longer fits there): moved out of
+   * it across its THIN side, to the side his body is on now, so the search round it never begins on the other side. A door or a
+   * seal counts within 0.1 m of his body too: he ran through, it shut behind him, and the last spot he stood on just fits on
+   * its far side. The same object when nothing stands in it, or it cannot be freed.
+   */
+  private besideShut(ph: SimContext['physics'], base: Vec3): Vec3 {
+    let q = base;
+    for (let i = 0; i < 3; i++) {
+      const body = this.bounds(STAND_HEIGHT, { x: q.x, y: q.y + 0.05, z: q.z });
+      const near = { min: { x: body.min.x - 0.1, y: body.min.y, z: body.min.z - 0.1 }, max: { x: body.max.x + 0.1, y: body.max.y, z: body.max.z + 0.1 } };
+      const shut = ph.querySolids(near).find((o) => {
+        const w = o.tag === 'gate' || o.tag === 'ward' ? near : body;
+        return o.shape !== 'cylinder' && o.box.max.y > q.y + MOVE.stepHeight && o.box.min.y < w.max.y && o.box.min.x < w.max.x && o.box.max.x > w.min.x && o.box.min.z < w.max.z && o.box.max.z > w.min.z;
+      });
+      if (!shut) return q;
+      const b = shut.box, k = b.max.x - b.min.x <= b.max.z - b.min.z ? 'x' : 'z';
+      const his = this.pos[k] >= (b.min[k] + b.max[k]) / 2;
+      q = { ...q, [k]: his ? b.max[k] + BODY_R + 0.12 : b.min[k] - BODY_R - 0.12 };
+    }
+    return base;
+  }
+
+  /**
+   * THE SAME SIDE (the Lead: a return puts him only where he could have WALKED to from the spot it was looking for, never the
+   * far side of anything). Straight from `a` to `b`: ground to walk on all the way (no rise over a step, no drop deeper than
+   * a return may rise, no boundary water, no kill volume), and his whole body swept between them meets no solid (a shut gate
+   * and a boss seal are solids) and no terrain — at the higher of the two heights, or lifted by a step, or by as much as a
+   * return may rise (a kerb; a bank's edge under the base). The base itself may be a spot his body no longer fits (half in a
+   * wall): the sweep may begin up to 1 m along, where three lines of sight from the base's centre are clear to there.
+   */
+  private sameSide(ph: SimContext['physics'], a: Vec3, b: Vec3): boolean {
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
+    let y = a.y;
+    let wet = ph.inZone(this.bounds(STAND_HEIGHT, { x: a.x, y: a.y + LOCAL.restEps, z: a.z }), 'deepWater'); // (an authored spot at the water's edge)
+    for (let i = 1; i <= n; i++) {
+      const x = a.x + ((b.x - a.x) * i) / n;
+      const z = a.z + ((b.z - a.z) * i) / n;
+      const g = ph.groundHeight(x, z, y + MOVE.stepHeight + 0.01).y;
+      if (!Number.isFinite(g) || g < y - LOCAL.returnMaxRise) {
+        // (he stood at an EDGE, his middle past it and only the rim of his footprint on the ground: as far as that reaches, no
+        //  ground under the line is no gap. The sweep below still meets every wall on it)
+        if (Math.hypot(x - a.x, z - a.z) <= BODY_R + 0.05) continue;
+        return false;
+      }
+      if (g > y + MOVE.stepHeight + 0.01) return false;
+      y = g;
+      const body = this.bounds(STAND_HEIGHT, { x, y: y + LOCAL.restEps, z });
+      if (i < n && ph.inZone(body, 'killVolume')) return false;
+      if (i < n && ph.inZone(body, 'deepWater')) { if (!wet) return false; } else wet = false; // (out of the water at once, never into it)
+      // (nor through a river he would have to swim: from a rock in it the way does not lead to a bank. On a bridge over one he is dry)
+      const w = ph.waterAt(x, z);
+      if (w && w.surfaceY - y >= MOVE.shallowDepth) return false;
+    }
+    if (Math.abs(b.y - y) > MOVE.stepHeight + 0.01) return false;
+    const top = Math.max(a.y, b.y) + 0.01;
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    for (const s of [0, 0.25, 0.5, 0.75, 1]) {
+      const f = len > 0 ? Math.min(1, s / len) : 1;
+      const from = { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f };
+      for (const up of [0, MOVE.stepHeight, LOCAL.returnMaxRise]) {
+        const y0 = top + up;
+        const seen = s === 0 || [0.3, 0.9, 1.5].every((h) => ph.lineOfSight({ x: a.x, y: y0 + h, z: a.z }, { x: from.x, y: y0 + h, z: from.z }));
+        if (seen && this.sweepClear(from.x, from.z, b.x, b.z, y0, STAND_HEIGHT, ph)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Could he go straight over the edge of the top at `a` and come down at `b`? His whole body swept level between them, over
+   *  the higher of the two, meets no solid (a wall, a shut gate, a boss seal) and no terrain. (The way down at `b` is
+   *  nearestOffCap's own test.) */
+  private offEdge(ph: SimContext['physics'], a: Vec3, b: Vec3): boolean {
+    const top = ph.groundHeight(a.x, a.z, a.y + MOVE.stepHeight).y;
+    return this.sweepClear(a.x, a.z, b.x, b.z, Math.max(a.y, b.y, Number.isFinite(top) ? top : a.y) + 0.01, STAND_HEIGHT, ph);
+  }
+
+  /** His shore and last safe ground are a placement no valid pose was found near, and he has stood nowhere safe since. */
+  anchorsUnproven = false;
 
   /** How many safe-return searches this motor has run (tests: a failed return searches once, never every tick). */
   returnSearches = 0;
@@ -4272,7 +4361,7 @@ export class Motor implements MotorView {
    * `shore` and `lastSafe` (the Player sets its checkpoint anchor from the result). Null — and nothing changes — when
    * nothing near validates (the previous anchors stay, so the next hazard is never made lethal by this call).
    */
-  resetReturnAnchors(ph: SimContext['physics']): Vec3 | null {
+  resetReturnAnchors(ph: SimContext['physics'], checkpoint?: Vec3): Vec3 {
     const floor = ph.level.bounds.min.y + 2;
     const maxY = this.pos.y + LOCAL.returnMaxRise;
     const ok = (c: Vec3) => {
@@ -4280,6 +4369,8 @@ export class Motor implements MotorView {
       return p && p.y > floor && p.y <= maxY + 1e-9 ? p : null;
     };
     let pose = ok({ ...this.pos });
+    const under = ph.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight).y;
+    const below = { x: this.pos.x, y: Number.isFinite(under) ? Math.min(this.pos.y, under) : this.pos.y, z: this.pos.z };
     for (let r = 0.5; !pose && r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
       const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
       for (let i = 0; i < n && !pose; i++) {
@@ -4287,13 +4378,19 @@ export class Motor implements MotorView {
         const x = this.pos.x + Math.cos(a) * r;
         const z = this.pos.z + Math.sin(a) * r;
         pose = ok({ x, y: ph.groundHeight(x, z, this.pos.y + 1.5).y, z });
+        // (put in mid-air: the ground he will come down on counts as his spot too)
+        if (pose && !this.sameSide(ph, this.pos, pose) && !this.sameSide(ph, below, pose)) pose = null;
       }
     }
-    if (!pose) return null;
-    this.shore = { ...pose };
-    this.lastSafe = { ...pose };
-    this.checkpoint = { ...pose };
-    return pose;
+    // (NOWHERE VALID round the placement: the anchors still leave wherever he was before it. The shore and the last safe
+    //  ground are the placement itself, searched round again when a return needs them; the checkpoint is the caller's (the
+    //  game's last shrine), and only without one the level's spawn)
+    const near = pose ?? { x: this.pos.x, y: Math.max(this.centreGround(this.pos, ph), ph.level.bounds.min.y), z: this.pos.z };
+    this.shore = { ...near };
+    this.lastSafe = { ...near };
+    this.checkpoint = { ...(pose ?? checkpoint ?? ph.level.spawns.player) };
+    this.anchorsUnproven = !pose;
+    return this.checkpoint;
   }
 
   /** Where a reset at `c` would place the feet (placeOnGround), if that placed pose is a safe spot; else null. */
@@ -4478,8 +4575,7 @@ export class Motor implements MotorView {
    * radius); TERRAIN by traversing the heightfield cells each of the five footprint paths crosses and taking the exact
    * maximum of the bilinear surface along each piece — nothing narrower than a sample can be skipped.
    */
-  sweepClear(ax: number, az: number, bx: number, bz: number, y: number, h: number): boolean {
-    const ph = this.ctx.physics;
+  sweepClear(ax: number, az: number, bx: number, bz: number, y: number, h: number, ph: SimContext['physics'] = this.ctx.physics): boolean {
     const R = BODY_R;
     const dx = bx - ax;
     const dz = bz - az;
@@ -5467,7 +5563,10 @@ export class Motor implements MotorView {
     }
     if (this.mode === 'ground') {
       const safe = this.safePose(ph, this.pos);
-      if (safe) this.lastSafe = safe;
+      if (safe) {
+        this.lastSafe = safe;
+        this.anchorsUnproven = false;
+      }
     }
   }
 
