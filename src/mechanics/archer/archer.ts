@@ -1467,7 +1467,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (this.starFooting(ctx.physics, e, this.pos.x + e.dir.x * d, this.pos.z + e.dir.z * d)) this.wish = { x: (e.dir.x * d) / ctx.dt, z: (e.dir.z * d) / ctx.dt };
       else e.len = 0; // (the end of her room: she stands the rest of it)
     }
-    this.wantYaw = yawToward(this.pos, this.lastKnown ?? e.from);
+    // (she faces where the star came from: at a fort with `shortBows` the last she knows is the place where it struck her, and from a step aside of it
+    // she looked back at that, past him)
+    this.wantYaw = yawToward(this.pos, this.seen && this.lastKnown ? this.lastKnown : e.from);
     return true;
   }
   /** FORT VOLLEY (settleVolley): evading a star, she does not bid and yet keeps her place in the fort's queue. */
