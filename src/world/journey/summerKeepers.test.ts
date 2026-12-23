@@ -111,8 +111,8 @@ describe('the switch', () => {
     expect(him(l, K.lieutenant.takesThePlaceOf).class).toBe('bandit');
     expect((l.barredGates ?? []).some((g) => g.id === SUMMER_TOWN.gates.main)).toBe(false);
     expect((l.pickups ?? []).some((p) => p.id === K.cacheAt.id)).toBe(false);
-    expect((l.retiredShrines ?? []).length).toBe(0);
     const s = l.checkpoints.find((c) => c.name === TOWN_FIGHTS.shrines.outside.name)!;
+    expect((l.retiredShrines ?? []).some((r) => r.id === s.id), 'the shrine outside is retired').toBe(false); // (another leg may have retired one of its own)
     expect([s.pos.x, s.pos.z]).toEqual([...TOWN_FIGHTS.shrines.outside.at]);
   }, T);
 
