@@ -145,6 +145,7 @@ src/render/world/bamboo.test.ts	32	src/core/testLevel.ts src/render/ink/sight.ts
 src/render/world/caneFoot.test.ts	72	src/render/world/forestCanes.ts src/render/world/forestFloor.ts src/render/world/grove.ts src/world/journey/forestHunt.design.ts	nightly
 src/render/world/cemetery.test.ts	52	src/core/events.ts src/render/vfx/ink.ts src/render/vfx/wispTells.ts src/render/world/cemetery/brush.ts src/render/world/cemetery/fog.ts	nightly
 src/render/world/courtCoping.test.ts	25	src/render/world/courtCoping.ts src/render/world/forms.ts src/world/fortressCap.ts src/world/journey/palace/palace.ts	nightly
+src/render/world/dugoutView.test.ts	50	src/render/world/forestFloor.ts src/render/world/paths.ts src/world/dugout.ts src/world/dugoutCurtain.ts src/world/dugoutOn.ts src/world/journey/forestHunt.design.ts src/world/valleyDugout.ts	pr	dugout-curtain
 src/render/world/farGround.test.ts	32	src/render/world/ground.ts	nightly
 src/render/world/firstBridge.test.ts	60	src/game/prebuiltLevel.ts src/render/world/firstBridge.ts src/world/ascent/build.ts	pr	first-bridge-drawing
 src/render/world/forestLoop.test.ts	30	src/core/terrain.ts src/render/world/ src/world/ascent/build.ts src/world/ascent/journey.ts src/world/index.ts src/world/journey/forestLoop.ts src/world/journey/leg4.body.ts src/world/journey/leg4.ts src/world/landforms.ts src/world/relief.ts	nightly
@@ -338,6 +339,7 @@ src/world/stretch.test.ts	355	src/game/prebuiltLevel.ts src/render/world/crest.t
 src/world/stretch.triggers.test.ts	47	src/world/journey/forestLoop.ts src/world/stretch.ts	nightly
 src/world/today.unchanged.test.ts	26	src/world/ascent/journey.ts src/world/validate.ts	nightly
 src/world/valleyCaps.test.ts	169	src/world/slideTop.ts	nightly
+src/world/valleyDugout.test.ts	1072	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/dugout.ts src/world/dugoutOn.ts src/world/forestGround.ts src/world/journey/forestHunt.ts src/world/stretch.ts src/world/valleyDugout.ts	pr	valley-dugout-safety
 src/world/valleyEdges.test.ts	38	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/landforms.ts src/world/relief.ts src/world/stretch.ts src/world/terrain.ts	pr	valley-edges
 src/world/valleyGorge.test.ts	64	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/stretch.ts src/world/valleyDrops.ts src/world/valleyGorge.ts src/world/valleyHillside.ts src/world/valleyRiver.ts src/world/valleyRock.ts src/world/water.ts	nightly
 src/world/valleyHead.test.ts	31	src/world/relief.ts src/world/stretch.ts	nightly

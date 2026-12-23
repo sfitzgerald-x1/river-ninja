@@ -57,8 +57,10 @@ const W = { x0: -76, x1: -46, z0: 640, z1: 656 };
 const EDGE = { x0: -47, x1: -36, z0: 656, z1: 664, y: 70, over: 8.8 };
 /** degrees more than the real player stands on (c) */
 const SPARE = 3;
-/** (e) a flat ledge in the mountain SOUTH of the bay, there without the dugout too (y 80.7): whoever falls off the slope over it may land on it */
-const LEDGE = { x0: -67, x1: -50, z0: 624, z1: 637, y0: 80, y1: 83 };
+/** (e) a ledge in the mountain SOUTH of the bay, there without the dugout too: whoever falls off the slope over it may land on it. Its flat lay at y 80.7; the
+ *  slabs of `valleyShelf.ts` stand up to 6 m over that, and since #700 (46fe4b823) filled the trough at the cliff's foot (z 636) he comes to rest up on them too,
+ *  at (-64.55, 84.53, 634.23) say. `onLedge` asks besides that the ground is the one without the dugout */
+const LEDGE = { x0: -67, x1: -50, z0: 624, z1: 637, y0: 80, y1: 87 };
 /** D5, the clearing before the spur: where he stands before every drop */
 const HOME = { x: -37, z: 650 };
 /** half his width */
