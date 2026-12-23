@@ -15,6 +15,7 @@ import { reliefFeatures, sheerFaces, terrainRibs } from './relief';
 import { scanRock, standsAt, wedged } from './rockWedge.testkit';
 import { FALLS_HILL, fallsHillFoot, fallsHillRock, FALLS_HILL_LAST, FALLS_HILL_ON } from './fallsHill';
 import { longForm } from './journey/mode';
+import { RONIN_LEDGE } from './roninLedge';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = env.HILL_SEEDS ? env.HILL_SEEDS.split(',').map(Number) : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100] : [1, 8];
@@ -143,11 +144,18 @@ describe('the hillside by the falls camp', () => {
       // the water, the falls, everyone who lives there, the trails, the shrines: as they were
       for (const k of ['rivers', 'falls', 'spawns', 'paths', 'checkpoints', 'forts', 'sections', 'pickups'] as const) expect(JSON.stringify(on[k]), k).toBe(JSON.stringify(off[k]));
       // no id moves: every solid is the one it was; only trees and rocks standing on the edited cells are gone
-      const was = new Map(off.solids.map((s) => [s.id, s]));
-      const now = new Set(on.solids.map((s) => s.id));
-      for (const s of on.solids) expect({ id: s.id, tag: s.tag }).toEqual({ id: was.get(s.id)?.id, tag: was.get(s.id)?.tag });
+      // (but for the stones on the Hollow Ronin's ridge, #503: they come later and take the ids of felled trees by design, so they are read by their
+      // places: the same stones in both levels, to the millimetre)
+      const isCap = (s: Level['solids'][number]) => s.tag === RONIN_LEDGE.stone.tag;
+      const caps = (l: Level) => l.solids.filter(isCap).map(({ box: { min: a, max: b } }) => [a.x, a.y, a.z, b.x, b.y, b.z].map((v) => v.toFixed(3)).join(' ')).sort();
+      expect(caps(off).length, "stones on the Ronin's ridge").toBeGreaterThan(0);
+      expect(caps(on), 'the same stones').toEqual(caps(off));
+      const [had, has] = [off.solids.filter((s) => !isCap(s)), on.solids.filter((s) => !isCap(s))];
+      const was = new Map(had.map((s) => [s.id, s]));
+      const now = new Set(has.map((s) => s.id));
+      for (const s of has) expect({ id: s.id, tag: s.tag }).toEqual({ id: was.get(s.id)?.id, tag: was.get(s.id)?.tag });
       // (this edit runs before the valley's edges: a tree both would take is on its list, and gone from the other level too)
-      expect(off.solids.filter((s) => !now.has(s.id)).map((s) => s.id).sort()).toEqual(cleared.solids.map((s) => s.id).filter((id) => was.has(id)).sort());
+      expect(had.filter((s) => !now.has(s.id)).map((s) => s.id).sort()).toEqual(cleared.solids.map((s) => s.id).filter((id) => was.has(id)).sort());
       expect(cleared.structures).toEqual([]);
 
       // NOWHERE TO STAND ON THE CLIFF's FACE, between the camp's floor and the rim: every 6 cm
