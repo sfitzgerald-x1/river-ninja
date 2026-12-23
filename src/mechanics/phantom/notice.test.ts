@@ -1192,4 +1192,26 @@ describe('a white ninja who lies in wait looks and listens', () => {
     console.log(`[notice] j. ${got.join(' ')}`);
     expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4, 4, 0.5, 15, 25, 1.5, 8, 12]);
   });
+
+  // (the sakura maze's hidden shuriken: the user knows and likes him as he was before #644, and the captain gave him the switch)
+  it('hh. one who only guards (`guardOnly`): no runner or sprinter past him wakes him, on 20 lines all round; his circle does, and a hit', () => {
+    const woken = (gait: Gait, amb: Partial<Amb>) => SEEDS.filter((i) => {
+      const l = seeded(i), w = rig([white(101, 0, 0, amb)]);
+      put(w, l.x, l.z);
+      go(w, gait, l.yaw, 4, () => void heal(w));
+      return cues(w) > 0;
+    }).length;
+    const run = woken('run', { guardOnly: true }), sprint = woken('sprint', { guardOnly: true }), other = woken('run', {});
+    const c = rig([white(101, 0, 0, { guardOnly: true, at: at(0, 0, 12) })]);
+    put(c, 0, 20);
+    go(c, 'run', Math.PI, 1.5);
+    const h = rig([white(101, 0, 0, { guardOnly: true })]);
+    put(h, 0, -8);
+    deliverHit(h.ctx(), h.phantoms[0], makeHit(h.player, h.phantoms[0], { kind: 'shuriken', damage: 6, poiseDamage: 4, heavy: false, knockback: 0 }));
+    h.run(0.5);
+    console.log(`[notice] hh: the guard is woken by ${run} of 20 runners and ${sprint} of 20 sprinters; one without the switch by ${other} of 20 runners; his circle ${cues(c)} cue, a hit: ${h.phantoms[0].aware}`);
+    expect([run, sprint, other]).toEqual([0, 0, 20]);
+    expect(cues(c)).toBe(1);
+    expect(h.phantoms[0].aware).not.toBe('unaware');
+  }, T);
 });
