@@ -233,7 +233,7 @@ function inFight(id: number) {
     lifted: barred?.openedIds() ?? [],
     place: at(player.pos),
   });
-  return { r, fort, boss, him, log, tells, seen, world, woken };
+  return { r, fort, boss, him, strike, log, tells, seen, world, woken };
 }
 type Fight = ReturnType<typeof inFight>;
 
@@ -296,6 +296,42 @@ describe('stuck in stone in a boss fight: the fight ends as by a death', () => {
       const w = after as unknown as ReturnType<Fight['world']>;
       expect(w.enemies.length).toBeGreaterThan(0);
       console.log(`LAST ${name}: woken ${f.woken}, hurt to ${oldHp}, way back after ${(steps * FIXED_DT).toFixed(2)} s, ${openTells} announced marks open and ${shots} projectiles in the air then (${f.seen.tells} marks in the fight), ${w.enemies.length} enemies at their posts, he at ${w.place}, as after a death`);
+    });
+});
+
+describe('a warning on the ground in the very step he is brought back', () => {
+  for (const { id, name } of FORTS)
+    it(`${name}: it is settled there and then, and never lights`, T, () => {
+      // Breaks if: the way back leaves a boss's open mark to a boss who is gone (some of them clear theirs on `playerDied` alone, and nobody dies here).
+      const f = inFight(id), { r, him, strike, tells } = f, { player, sim } = r;
+      let back = false, was: string[] = [], late = 0, k = 0;
+      const settled = new Set<string>(), key = (e: { ownerId: number; tellId: number }): string => `${e.ownerId}:${e.tellId}`;
+      sim.events.on('groundTellCancel', (e) => void (back && settled.add(key(e))));
+      sim.events.on('groundTellEnd', (e) => void (back && settled.add(key(e))));
+      sim.events.on('groundTellLit', (e) => { if (back && was.includes(key(e))) late++; });
+      // the fight goes on, he stands there with full hearts, until the boss opens one; every 10 s the boss is hurt some more (some open none before)
+      for (; k < 180 / FIXED_DT && !tells.size; k++) {
+        if (k % 600 === 599 && him().hp() > 0.4 * him().maxHp()) strike(0.2 * him().maxHp());
+        step(r, { whole: true });
+      }
+      const old = him(), hp = `${old.hp().toFixed(0)}/${old.maxHp()}`;
+      expect(tells.size, `${name}: a mark opens within 180 s (he has ${hp})`).toBeGreaterThan(0);
+      // STAGED: the count is set three steps before its end, so that it ends while the warning still runs (none lasts 5 s)
+      r.stones = stonesOn(player.pos);
+      hid(player).stoneT = 5 - 3 * FIXED_DT;
+      for (let n = 0; n < 10 && !back; n++) stepHeld(r, { whole: true, between: () => {
+        if (!player.stuckInStone) return;
+        was = [...tells];
+        back = true;
+        wayBack(r, false);
+        freshWorld(f, old);
+      } });
+      expect(back, 'called for').toBe(true);
+      expect(was.length, 'marks open in that step').toBeGreaterThan(0);
+      expect(was.filter((q) => !settled.has(q)), 'marks left open').toEqual([]);
+      for (let n = 0; n < FIVE_S; n++) step(r);
+      expect(late, 'marks that lit after he was gone').toBe(0);
+      console.log(`LAST mark, ${name}: opened after ${(k * FIXED_DT).toFixed(1)} s of fight, he at ${hp}; ${was.length} open in the step of the way back, all settled in it, none lit in the 5 s after`);
     });
 });
 
@@ -594,11 +630,12 @@ function heapsThatHold(want: number): { boxes: Solid[]; x: number; z: number }[]
 }
 
 describe('the wedges the net leaves in the stone', () => {
-  it("60 heaps on the edge of a sealed court, no door, no walked ground: each ends after 5 s, where a death would put him", T, () => {
+  // (`door`, as in the net's own rows: a ward overlaps him as well, standing across the court's edge, of this fort or of another)
+  for (const door of ['none', 'of this fort', 'of another fort'] as const) it(`heaps on the edge of a sealed court, no walked ground, a door in it: ${door}: each ends after 5 s, where a death would put him`, T, () => {
     // Breaks if: anything but freedom zeroes the count (a failed search of the net, say), or the way back puts him anywhere else.
     const bad: string[] = [], SPAWN: Vec3 = { x: 9, y: 0, z: 0 };
     let cases = 0, fetched = 0, free = 0, wedged = 0, latest = 0, first = Infinity;
-    for (const h of heapsThatHold(60))
+    for (const h of heapsThatHold(door === 'none' ? 60 : 30))
       for (const [ax, sg] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as ['x' | 'z', number][])
         for (const inside of [true, false]) {
           const g = rig(SPAWN, { level: flat([]) }), p = g.p, what = `${h.x.toFixed(2)}, ${h.z.toFixed(2)}, the court ${sg > 0 ? '+' : '-'}${ax}, he ${inside ? 'in' : 'out of'} it`;
@@ -613,7 +650,10 @@ describe('the wedges the net leaves in the stone', () => {
             { id: 1, name: 'a court', bounds: court, courtyard: court, entrances: [], bossSpawnId: -1, wards: [], seal: [] },
             { id: 2, name: 'another', bounds: other, courtyard: other, entrances: [], bossSpawnId: -1, wards: [], seal: [] },
           ];
-          g.sim.physics.setDynamicSolids([S(9100, box3(far.x - 1, 0, far.z - 1, far.x + 1, 4, far.z + 1), { tag: 'ward', group: 1 })]);
+          const l = ax === 'x' ? 'z' : 'x', wl = { x: 0, y: 0, z: 0 }, wh = { x: 0, y: 4, z: 0 };
+          wl[l] = p.pos[l] + 0.05; wh[l] = p.pos[l] + 0.45; wl[ax] = p.pos[ax] - 3; wh[ax] = p.pos[ax] + 3;
+          const on = door === 'none' ? [] : [S(9101, box3(wl.x, 0, wl.z, wh.x, 4, wh.z), { tag: 'ward', group: door === 'of this fort' ? 1 : 2 })];
+          g.sim.physics.setDynamicSolids([S(9100, box3(far.x - 1, 0, far.z - 1, far.x + 1, 4, far.z + 1), { tag: 'ward', group: 1 }), ...on]);
           hid(p).trail.length = 0;
           const ph = g.sim.physics as unknown as { insert(q: Solid): void };
           for (const q of h.boxes) ph.insert(q);
@@ -639,7 +679,7 @@ describe('the wedges the net leaves in the stone', () => {
           if (Math.hypot(place.x - p.pos.x, place.y - p.pos.y, place.z - p.pos.z) > 1e-6) bad.push(`${what}: at ${at(place)}, after a death at ${at(p.pos)}`);
         }
     // (212 of 480 when this was written; the number is the net's, and it may get better)
-    console.log(`LAST wedges: ${wedged} of ${cases} left in the stone (${fetched} fetched, ${free} let out by physics); called for after ${(first * FIXED_DT).toFixed(2)} to ${(latest * FIXED_DT).toFixed(2)} s; ${bad.length} bad`);
+    console.log(`LAST wedges, a door in it: ${door}: ${wedged} of ${cases} left in the stone (${fetched} fetched, ${free} let out by physics); called for after ${(first * FIXED_DT).toFixed(2)} to ${(latest * FIXED_DT).toFixed(2)} s; ${bad.length} bad`);
     expect(bad).toEqual([]);
     expect(wedged, 'wedges to end').toBeGreaterThan(0);
     expect(first, 'steps, the earliest').toBeGreaterThanOrEqual(FIVE_S - 1);
