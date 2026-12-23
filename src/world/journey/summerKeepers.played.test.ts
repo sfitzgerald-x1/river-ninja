@@ -1076,6 +1076,9 @@ describe("from the village's three high roofs", () => {
           const h = struck.get(f.id);
           if (!h && w.log.slice(seen).some((e) => e.type === 'hit' && e.p.targetId === f.id && (e.p.damage as number) > 0)) struck.set(f.id, { t: w.sim.time, d: far(f.pos, w.player.pos), unaware: asleep.has(f.id) });
           if (h && far(f.pos, w.player.pos) < h.d - 3) came.add(f.id);
+          // (or he had come before the first star: he stands 3 m nearer than his post does. The squad's man climbs up to him)
+          const post = folk.find((e) => e.id === f.id)!.pos;
+          if (far(f.pos, w.player.pos) < far(post, w.player.pos) - 3) came.add(f.id);
           if (f.hp() <= 0 && !gone.has(f.id)) {
             gone.add(f.id);
             const began = came.has(f.id) || w.log.some((e) => (e.type === 'throw' && e.p.ownerId === f.id) || (e.type === 'enemyTelegraph' && e.p.enemyId === f.id) || (e.type === 'deflect' && e.p.targetId === f.id));
