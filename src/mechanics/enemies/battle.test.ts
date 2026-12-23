@@ -306,7 +306,30 @@ describe('one fight on one ground', () => {
     stand(w, 5, 6, () => { near = Math.min(near, ...out.map((n) => Math.abs(n.pos.z - 5) + Math.abs(n.pos.x))); });
     expect(near).toBeLessThan(3);
   });
+  it('it does not wake under one from outside who fights on its ground: he sees, strikes and is hit there; when he is down or gone, it wakes', () => {
+    // GUARDS battle.ts step(): `this.visited(...)` (the ronin coder, f7e88f27)
+    for (const end of ['down', 'gone home'] as const) {
+      const { w, out } = outsiders(-5), b = new Battles(w.sim.level), boss = { on: true }, king = kingOf(w, boss);
+      const run = (z: number, s: number) => stand(w, z, s, () => void b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never));
+      const here = () => out.filter((n) => n.alive() && n.awareness() === 'alert' && n.pos.z >= 0 && Math.abs(n.pos.x) <= 10);
+      run(-5, 1);
+      run(5, 5);
+      expect(here().length, `${end}: they came after him`).toBeGreaterThan(0);
+      boss.on = false;
+      const tells = w.events('enemyTelegraph', (e) => Number(e.enemyId) > 7900).length;
+      run(5, BATTLE.wakeAfter + 4);
+      expect(here().length, end).toBeGreaterThan(0);
+      expect(b.reports()[0].state, `${end}: under them it sleeps on`).toBe('asleep');
+      expect(w.events('enemyTelegraph', (e) => Number(e.enemyId) > 7900).length, `${end}: they strike at him`).toBeGreaterThan(tells);
+      expect(deliverHit(w.ctx(), here()[0], makeHit(w.player, here()[0], { kind: 'swipe', damage: 1, knockback: 0 })).applied, `${end}: and he hits them`).toBe(true);
+      if (end === 'down') for (const n of out) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      else for (const n of out) Object.assign(n.pos, at(n.id === 7901 ? -3 : 3, 0, -9));
+      run(5, 1 / 60);
+      expect(b.reports()[0].state, `${end}: awake`).not.toBe('asleep');
+    }
+  });
   it('a boss engaged and the player on the ground: the boss strikes him and his men see him, 20 of 20; his fight over, nothing of the battle acts for 3 s', () => {
+    let under = 0;
     for (let k = 0; k < 20; k++) {
       const { w, out } = outsiders(-5), b = new Battles(w.sim.level), boss = { on: true }, king = kingOf(w, boss), z = 1 + (k % 8);
       const turn = () => { b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never); };
@@ -320,9 +343,16 @@ describe('one fight on one ground', () => {
       const n = w.ninjas.find((q) => q.id === 7801)!, before = w.events('enemyTelegraph', (e) => e.enemyId === 7801).length;
       stand(w, z, 2.9, () => { turn(); expect(n.awareness()).toBe('unaware'); });
       expect(w.events('enemyTelegraph', (e) => e.enemyId === 7801).length).toBe(before);
+      // (1 m inside the edge they may all be a step outside for a moment: then it may wake)
+      let always = true;
+      stand(w, z, 4, () => { turn(); if (!out.some((m) => m.pos.z >= 0 && Math.abs(m.pos.x) <= 10)) always = false; });
+      if (always) under++;
+      if (always) expect(b.reports()[0].state, `run ${k}: under the boss's men, who fight on there, it sleeps on`).toBe('asleep');
+      for (const m of out) deliverHit(w.ctx(), m, makeHit(w.player, m, { kind: 'swipe', damage: 999, knockback: 0 }));
       stand(w, z, 4, turn);
       expect(n.awareness(), `run ${k}: then it wakes by its ordinary rules`).toBe('alert');
     }
+    expect(under, 'runs with one of them on it all the time').toBeGreaterThanOrEqual(12);
   });
   it('a loaded run: the list is right before the first step', () => {
     const l = level();
@@ -425,6 +455,33 @@ describe('one fight on one ground', () => {
       boss.on = true;
       const r = step();
       expect([r.won, r.reset, b.reports()[0].state], wisps ? 'a wisp to come' : 'nobody left').toEqual(wisps ? [[], [78], 'asleep'] : [[78], [], 'won']);
+    }
+  });
+  it('his first blow begins it for all: three who look away from one another, one assassinated: the others are awake in that step, and he takes no second, 20 of 20', () => {
+    // GUARDS battle.ts step(): `if (struck && spec.ground ...)` (the Lead, ccbc86c6)
+    for (let k = 0; k < 20; k++) {
+      const a = (k / 20) * 2 * PI, spots = [0, 1, 2].map((i) => ({ x: Math.sin(a + (i * 2 * PI) / 3) * 5, z: 6 + Math.cos(a + (i * 2 * PI) / 3) * 5, yaw: a + (i * 2 * PI) / 3 }));
+      const w = world(spots.map((q, i) => spawn(7801 + i, at(q.x, 0, q.z), q.yaw, { groupId: 78 })), at(0, 0, 6), level()), b = new Battles(w.sim.level), victim = w.ninjas[k % 3], others = w.ninjas.filter((n) => n !== victim);
+      const step = () => { w.player.health.hp = w.player.health.max; Object.assign(w.player.pos, at(0, 0, 6)); w.step(emptyInput()); b.step(w.ctx()); };
+      step();
+      expect(others.every((n) => n.awareness() !== 'alert'), `run ${k}: not yet`).toBe(true);
+      expect(deliverHit(w.ctx(), victim, makeHit(w.player, victim, { kind: 'assassination', damage: 999, knockback: 0 })).killed).toBe(true);
+      const t0 = w.sim.time;
+      b.step(w.ctx());
+      expect(b.reports()[0].state).toBe('fighting');
+      expect(others.map((n) => n.awareness()), `run ${k}: awake at once`).toEqual(['alert', 'alert']);
+      expect(others.some((n) => n.canBeAssassinatedBy(w.player)), `run ${k}`).toBe(false);
+      // (he turns at his ordinary speed, and then may walk off to one side of him)
+      const off = (n: (typeof others)[number]) => { const d = n.yaw - Math.atan2(-n.pos.x, 6 - n.pos.z); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); }, least = others.map(() => Infinity);
+      for (let i = 0; i < 0.5 * 60 - 1; i++) {
+        step();
+        others.forEach((n, m) => { least[m] = Math.min(least[m], off(n)); });
+      }
+      expect(w.events('enemyTelegraph').length, `run ${k}: nobody warns for 0.5 s`).toBe(0);
+      expect(Math.max(...least), `run ${k}: turned to him within that time`).toBeLessThan(0.2);
+      for (let i = 0; i < 6 * 60 && !w.events('enemyTelegraph').length; i++) step();
+      expect(w.events('enemyTelegraph').length, `run ${k}: then they fight`).toBeGreaterThan(0);
+      expect(w.sim.time - t0).toBeGreaterThanOrEqual(0.5 - 1e-6);
     }
   });
   it('somebody falls or is hurt in the very step a boss begins: it starts over once, and nobody is missed; while it sleeps nobody can be hurt', () => {
