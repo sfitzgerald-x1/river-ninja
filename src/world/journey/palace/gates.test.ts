@@ -25,7 +25,6 @@ import { GARDEN } from './garden';
 import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
 import { fortGraph } from './graph';
 import { DRILL_YARD } from './drillYard';
-import { LADDER } from './kit';
 import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
 
 const T = { timeout: 1_800_000 };
