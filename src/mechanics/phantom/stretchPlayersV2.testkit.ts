@@ -14,7 +14,11 @@ import { withAbilities, type BotSense } from '../combat/bench';
 import { fighterBot } from '../combat/fighter';
 import { lagFrames, type StandardOptions } from './standardPlayers.copy.testkit';
 
-export const VERSION = 'stretch players v2, 2026-12-22';
+// TWO REPAIRS (the Mechanics Lead, 2026-12-23 02:54, for every class; his numbers untouched), after the first dodge rates had shown the heavy
+// samurai outside (54 % / 43 %: the roll was pressed inside the player's own heavy stroke, which it cannot cancel):
+//   1. one stroke per lesson: after a heavy stroke the guard must turn 1 / 2 of his light swings again before the next one;
+//   2. a roll that did not begin is pressed again on every step until it begins or the blow has landed.
+export const VERSION = 'stretch players v2, 2026-12-22, repaired 2026-12-23';
 
 export type WhoV2 = 'decent' | 'ordinary' | 'never';
 export interface PlayerV2 {
@@ -198,6 +202,10 @@ export function stretchPlayerV2(who: WhoV2, o: StandardOptions): { decide(s: Bot
   const warnings: WarningLog[] = [];
   let live: Live[] = [];
   const marks = new Map<number, Mark>(), fanAt = new Map<number, number>(), turned = new Map<number, number>();
+  /** a roll he has pressed that has not begun: he presses on until it does, or the blow has landed */
+  let pressing: { k: Live; since: number } | null = null;
+  /** the enemy his last heavy stroke was meant for */
+  let strokeAt = -1;
   let fleeing: { id: number; mark: Mark } | null = null, facing: { id: number; until: number } | null = null;
   let heavyAt = -Infinity, throwAt = -Infinity, jumpAt = -Infinity, airSwingAt = -Infinity;
   // his sword: decentBot's light swings; no strike is answered in there
@@ -216,7 +224,10 @@ export function stretchPlayerV2(who: WhoV2, o: StandardOptions): { decide(s: Bot
 
   function hear(s: BotSense): void {
     for (const e of s.events) {
-      const p = e.p as { enemyId?: number; ownerId?: number; actorId?: number; attackerId?: number; targetId?: number; kind?: string; duration?: number; dangerStart?: number; startTime?: number; radius?: number; a?: Vec3; tellId?: number; guard?: boolean; reason?: string };
+      const p = e.p as { enemyId?: number; ownerId?: number; actorId?: number; attackerId?: number; targetId?: number; kind?: string; duration?: number; dangerStart?: number; startTime?: number; radius?: number; a?: Vec3; tellId?: number; guard?: boolean; reason?: string; id?: number; style?: string; damage?: number };
+      if (e.type === 'dodge' && p.id === s.me.id) pressing = null;
+      else if (e.type === 'hit' && p.targetId === s.me.id && p.attackerId === pressing?.k.log.id && (p.damage ?? 0) > 0) pressing = null;
+      else if (e.type === 'swipe' && p.ownerId === s.me.id && (p.style === 'heavy' || p.style === 'launcher')) turned.delete(strokeAt); // (repair 1)
       if (e.type === 'enemyTelegraph') {
         const id = p.enemyId!, kind = p.kind!, duration = p.duration ?? 0;
         if (duration <= 0) { callOff(id); continue; }
@@ -357,9 +368,18 @@ export function stretchPlayerV2(who: WhoV2, o: StandardOptions): { decide(s: Bot
         other.log.askedAt = s.t;
         close(other, 'asked');
       }
+      pressing = { k, since: s.t };
       return rollFor(k, s);
     }
     return null;
+  }
+  /** REPAIR 2: the roll he pressed has not begun (he was in the middle of a stroke of his own): again, until the blow has landed. */
+  function pressOn(s: BotSense): InputState | null {
+    if (!pressing) return null;
+    const { k } = pressing, v = o.view(k.log.id);
+    if (s.t > k.log.landsAt + EPS || !v || (k.releasedAt === null && DOWNED.has(loose(v).anim))) return (pressing = null);
+    k.pos = { ...v.pos };
+    return s.t > pressing.since + EPS ? rollFor(k, s) : null;
   }
 
   /** The answers that are no roll: out of a ring's mark, and a turn to a ronin who throws. */
@@ -411,6 +431,7 @@ export function stretchPlayerV2(who: WhoV2, o: StandardOptions): { decide(s: Bot
     const e = nearest(s, (q) => s.dist(q) < SWORD_REACH && guarded(q) && !planted(q) && !warned(q.id));
     if (!e) return null;
     heavyAt = s.t;
+    strokeAt = e.id;
     return s.aim(s.chest(e), [], ['heavy']);
   }
   /** A sorcerer: a shuriken while he charges, a jump and a swing while he is open. */
@@ -443,7 +464,7 @@ export function stretchPlayerV2(who: WhoV2, o: StandardOptions): { decide(s: Bot
       // (his sword is asked on every step, so that it keeps count; to it a raised guard he knows and a braced ronin are no target)
       now = sword.decide({ ...s, enemies: s.enemies.map((e) => (guarded(e) || planted(e) ? { ...e, anim: 'attack' as const } : e)) });
       if (set.answers) {
-        const answer = roll(s) ?? step(s);
+        const answer = roll(s) ?? pressOn(s) ?? step(s);
         if (answer) return answer;
       }
       const near = nearest(s, () => true);

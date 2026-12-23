@@ -19,7 +19,7 @@ import { flatArena, type BenchEvent } from '../combat/bench';
 import { GameEye, senseFor, viewOf, type StrikeLog } from '../combat/fighter';
 import { HEAVY_ATTACKS } from '../heavy';
 import { HEAVY_V2 } from '../heavy/heavy';
-import { ARCHER, BANDIT, COMBAT, MOVE, NINJA, PHANTOM, PLAYER } from '../shared/tuning';
+import { ARCHER, BANDIT, COMBAT, MOVE, NINJA, PHANTOM, PLAYER, STROKES } from '../shared/tuning';
 import { PLAYERS_V2, stretchPlayerV2, unknown, VERSION, WHITE_SIGN, type WarningLog, type WhoV2 } from './stretchPlayersV2.testkit';
 import { DECENT, lagFrames, ORDINARY, standardPlayer, type HeavyStrike, type PlayerSettings } from './standardPlayers.copy.testkit';
 
@@ -156,6 +156,8 @@ interface Warning {
   liveAt: number | null;
   rolledAt: number | null;
   answer: 'meant' | 'dice' | 'never noticed' | 'too short';
+  /** it began while the player was inside a heavy stroke of his own that a roll could no longer cancel */
+  inStroke: boolean;
   // --- only for classes from outside: `rule.shots`; `rule.burns`, when the flame went out and the ground it lit; and what the ronin did
   // on the first step on which he was no longer winding this attack up, if he had not made it
   bolts: Bolt[];
@@ -166,6 +168,8 @@ interface Warning {
 /** The ronin's `debug().action`: in an attack's warning, and stopped by the player's blow. */
 const TELLING = new Set(['drawTell', 'cutTell', 'throwTell']);
 const STOPPED = new Set(['stagger', 'down', 'hurt']);
+/** the player's pose in a heavy stroke, its start-up and recovery included */
+const STROKE_ANIMS = new Set(['heavyAttack', 'launcher']);
 interface Run {
   warnings: Warning[];
   stray: number;
@@ -206,6 +210,8 @@ function attempt(cls: Cls, who: WhoV2, seed: number): Run {
   const warnings: Warning[] = [], rolls: number[] = [], harms: number[] = [];
   let open: Warning[] = [], told = 0, stray = 0, strokes = 0, launchers = 0, burned = 0;
   const zones = new Map<number, Zone>();
+  /** when his heavy stroke (or launcher) began; null: he is in none */
+  let strokeFrom: number | null = null;
   const distance = () => Math.hypot(foe.pos.x - player.pos.x, foe.pos.z - player.pos.z);
 
   const settle = (w: Warning) => {
@@ -252,6 +258,7 @@ function attempt(cls: Cls, who: WhoV2, seed: number): Run {
   };
 
   const read = (t: number) => {
+    if (strokeFrom !== null && t > strokeFrom + 3 * FIXED_DT && !STROKE_ANIMS.has(player.view().anim)) strokeFrom = null;
     // (before the events: he can hit on the very step on which he sets off)
     const doing: string | null = OUTSIDE ? foe.debug().action : null;
     if (doing !== null)
@@ -269,13 +276,14 @@ function attempt(cls: Cls, who: WhoV2, seed: number): Run {
         const rule = ruleFor(p.duration!, { distance: distance(), events });
         // (one roll must clear both swings of the berserker's combo: the second's telegraph is no warning of its own, says his coder)
         const kind = cls === 'berserker' && p.kind === 'slash' && p.duration! < swing.telegraph - SLACK ? 'slash, 2nd swing (NOT a warning of its own)' : (rule.name ?? p.kind!);
-        const w: Warning = { nth, at: e.time, kind, duration: p.duration!, distance: distance(), rule, lungeAt: null, madeAt: null, madeFrom: 0, shot: null, cutDown: false, touchAt: null, near: null, hitAt: null, coverAt: null, outcome: null, liveAt: null, rolledAt: null, answer: 'never noticed', bolts: [], flameOutAt: null, zone: null, leftFor: null };
+        const w: Warning = { nth, at: e.time, kind, duration: p.duration!, distance: distance(), rule, lungeAt: null, madeAt: null, madeFrom: 0, shot: null, cutDown: false, touchAt: null, near: null, hitAt: null, coverAt: null, outcome: null, liveAt: null, rolledAt: null, answer: 'never noticed', inStroke: strokeFrom !== null && e.time - strokeFrom >= STROKES.heavy.dodgeCancelUntil - EPS, bolts: [], flameOutAt: null, zone: null, leftFor: null };
         warnings.push(w);
         open.push(w);
       } else if (e.type === 'dodge' && p.id === player.id) rolls.push(e.time);
       else if (e.type === 'swipe' && p.ownerId === FOE) made('swipe', e.time);
       else if (e.type === 'groundTellLit' && p.ownerId === FOE) made('groundTellLit', e.time);
       else if (e.type === 'swipe' && p.ownerId === player.id) {
+        if (p.style === 'heavy' || p.style === 'launcher') strokeFrom = e.time;
         if (e.time < SECONDS && p.style === 'heavy') strokes++;
         if (e.time < SECONDS && p.style === 'launcher') launchers++;
       } else if (e.type === 'throw' && p.ownerId === FOE) {
@@ -419,6 +427,8 @@ describe('how many warnings each standard player dodges, measured', () => {
       say(`${cls} | ${name} | ${kind} | ${runs} runs, seeds 1 to ${runs} | warnings ${ws.length}: ${OUTCOMES.map((o) => `${o} ${count(o)}`).join(', ')} | as it opens, median: ${med(ws.map((w) => w.distance)).toFixed(1)} m away, ${med(ws.map((w) => w.duration)).toFixed(2)} s long`);
       say(`    judged ${judged.length} | dodged share ${share(count('covered') + count('missed him'), judged.length)} | hit share ${share(count('hit'), judged.length)}, the control's ${share(control.filter((w) => w.outcome === 'hit').length, control.length)}`);
       say(`    of the ${meant.length} judged he MEANT to answer, still hit ${struck.length}: rolled too early ${because('too early')}, too late or not in time ${because('too late') + because('no roll')} (no roll at all ${because('no roll')})`);
+      const free = judged.filter((w) => !w.inStroke), caught = judged.filter((w) => w.inStroke), dodgedOf = (q: Warning[]) => q.filter((w) => w.outcome !== 'hit').length;
+      say(`    began while he was inside a heavy stroke past its first ${STROKES.heavy.dodgeCancelUntil} s: ${share(caught.length, judged.length)}, dodged ${share(dodgedOf(caught), caught.length)} | THE REST: dodged ${share(dodgedOf(free), free.length)}`);
       say(`    of all ${ws.length}: never noticed ${ws.filter((w) => w.answer === 'never noticed').length}, the dice took ${ws.filter((w) => w.answer === 'dice').length}, too short for him ${ws.filter((w) => w.answer === 'too short').length} (of those judged, hit ${judged.filter((w) => w.answer === 'too short' && w.outcome === 'hit').length})${ws.some((w) => w.shot !== null) ? ` | shots his sword cut down (in 'missed him' if judged) ${ws.filter((w) => w.cutDown).length}` : ''}`);
       say(`    his roll's start before the blow's first live moment, s (judged, ${leads.length} rolls; minus = after it): ${leads.length ? `median ${med(leads).toFixed(2)}, earliest ${Math.max(...leads).toFixed(2)}, latest ${Math.min(...leads).toFixed(2)}` : 'none'}`);
     }
