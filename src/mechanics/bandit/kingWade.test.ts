@@ -1,0 +1,53 @@
+// The Bandit King at the limit of the water he wades: a step was refused whenever it ended in water over the limit, also one that led OUT of it; from standing his first step is
+// less than a centimetre, so he stood there for as long as the player stayed where he was, though his planner knew the way (the stream north-east of his fort; the old deep pool).
+import { describe, expect, it } from 'vitest';
+import { scriptedInput } from '../../core/input';
+import { distXZ, type Vec3 } from '../../core/math';
+import { buildJourney } from '../../world/ascent/journey';
+import type { SimContext } from '../../core/contract';
+import { BANDIT_KING } from '../shared/tuning';
+import { KING_AI } from './king';
+import { setupReal } from './kingkit';
+
+describe('the Bandit King at the limit of the water he wades', () => {
+  it('he comes out of it and gets to a player his planner knows a way to, and goes no deeper on the way', () => {
+    const lv = buildJourney(1);
+    const spawn = lv.spawns.enemies.find((e) => e.boss === 'banditKing')!;
+    const wrong: string[] = [];
+    for (const [name, from, to] of [
+      ['the stream, a player by the causeway', [18, -116.3], [-10, -115.7]],
+      ['the stream, a player in the west', [18.6, -116.9], [-28, -140]],
+      ['the old pool, a player in the west', [14, -110], [-28, -140]],
+    ] as [string, [number, number], [number, number]][]) {
+      const w = setupReal([{ ...spawn }], { ...spawn.pos, x: spawn.pos.x + 3 }, lv, 0, { henchmen: false, check: false });
+      const p = w.player, king = w.king()!, ph = w.sim.physics;
+      const ground = ([x, z]: [number, number]): Vec3 => ({ x, y: ph.groundHeight(x, z, 40).y + 0.01, z });
+      const wet = () => (king as unknown as { waterDepth(c: SimContext, x: number, z: number, y: number): number }).waterDepth({ physics: ph } as unknown as SimContext, king.pos.x, king.pos.z, king.pos.y);
+      const hold = (at: Vec3, s: number, each?: (t: number) => void) => {
+        for (let i = 1; i <= s * 60; i++) {
+          Object.assign(p.pos, at);
+          Object.assign(p.vel, { x: 0, y: 0, z: 0 });
+          p.health.hp = p.health.max;
+          w.step(scriptedInput([], [], [], 0));
+          each?.(i / 60);
+        }
+      };
+      hold({ x: spawn.pos.x + 3, y: spawn.pos.y, z: spawn.pos.z }, 4);
+      expect(king.bossInfo().engaged).toBe(true);
+      Object.assign(king.pos, ground(from));
+      Object.assign(king.vel, { x: 0, y: 0, z: 0 });
+      const at = ground(to), start = wet();
+      let stood = { ...king.pos }, since = 0, longest = 0, there = Infinity, deepest = 0;
+      hold(at, 30, (t) => {
+        if (there < Infinity) return;
+        if (distXZ(king.pos, at) < 3.5) there = t;
+        if (distXZ(king.pos, stood) >= 0.5 || !['approach', 'hold'].includes(king.currentState())) [stood, since] = [{ ...king.pos }, t];
+        longest = Math.max(longest, t - since);
+        deepest = Math.max(deepest, wet());
+      });
+      const most = Math.max(start, BANDIT_KING.pursuit.wadeDepth + KING_AI.wadeSlack) + 0.02;
+      if (longest > 4 || there > 30 || deepest > most) wrong.push(`${name}: stood ${longest.toFixed(1)} s, there after ${there.toFixed(1)} s, ${deepest.toFixed(2)} m deep (at most ${most.toFixed(2)}, from ${start.toFixed(2)})`);
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+});
