@@ -3,11 +3,12 @@
 // walk away in any direction; ordinary play never triggers it.
 import { describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
-import { box3, type Vec3 } from '../../core/math';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
+import { box3, clamp, dist3, Rng, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../combat';
 import { FREE, type MotorDirective, type PlayerCombatModule } from '../shared/player';
+import { DROP } from '../shared/tuning';
 import { UNSTUCK_OPEN_MAX } from './enclosure';
 import { inp, rig, type InputSpec, type Rig } from './testkit';
 
@@ -71,6 +72,152 @@ function expectFreed(q: ReturnType<typeof pinned>, by: number, touches = 0): voi
   expect(q.back, 'in time').toBeLessThanOrEqual(by + 1e-6);
   expect(q.r.p.unstuckReturns, 'once').toBe(1);
   expect(q.r.p.health.hp, 'no damage').toBe(q.hp0);
+}
+
+/** The old dive's own numbers, written out (its speed is DROP.diveSpeed): the shortest time to impact it reckons with, its time limit (s), how far sideways it aims (m). */
+const MIN_IMPACT_TIME = 1 / 60, DIVE_MAX_TIME = 3, AIM_RADIUS = 4;
+/**
+ * THE OLD DROP ATTACK's dive, frozen: once started, 26 m/s down with no gravity and no steering, and sideways whatever brings him
+ * over `goal` by the time he is down at its height. It ends when he is grounded, when he is interrupted, or after 3 s. As in the
+ * old one the motor view it reads each step is the state at the END of the step before: that is where the feet are, and why a
+ * touch of ground ends it one step later. Left out are its other ends, which need the rest of the kit: a body or water under him,
+ * and its ray 1.5 m down from his centre once the fall is stopped (on the faces below that one reaches the ground only at 77°).
+ * `goal` is read live: the caller may still move it before the start.
+ */
+function oldDive(goal: Vec3): PlayerCombatModule & { start(): void; diving(): boolean } {
+  let t: number | null = null; // (s of dive; null: not diving)
+  return {
+    start: () => { t = -FIXED_DT; }, // (so that its first step is at 0)
+    diving: () => t !== null,
+    update: (_ctx, _self, motor) => {
+      if (t === null) return FREE;
+      t += FIXED_DT;
+      if ((motor.grounded && t > 0) || t > DIVE_MAX_TIME) { t = null; return FREE; }
+      const remain = Math.max(MIN_IMPACT_TIME, (motor.pos.y - goal.y) / DROP.diveSpeed);
+      const vx = (goal.x - motor.pos.x) / remain, vz = (goal.z - motor.pos.z) / remain, cap = Math.min(1, DROP.diveSpeed / Math.max(1e-9, Math.hypot(vx, vz)));
+      return { ...FREE, moveScale: 0, gravityScale: 0, allowJump: false, allowDodge: false, allowTurn: false, allowParkour: false, setVelXZ: { x: vx * cap, z: vz * cap }, setVelY: -DROP.diveSpeed };
+    },
+    interrupt: () => { t = null; },
+    hud: () => ({ shuriken: 0, shurikenMax: 0, charge: 0, prompt: null, lockOn: null }),
+  };
+}
+
+/** One dive: the level, where he runs his trail (toward +z), where he is let go and how fast along z, the steps he falls before he dives, his keys, the dive's goal. */
+interface Dive { level: (l: Level) => void; trail: Vec3; from: Vec3; vz: number; fall: number; keys: InputSpec; goal: Vec3 }
+/** Held this long (s) off the ground within 0.5 m of one place, he did hang. */
+const HUNG_S = 1.5;
+/** He runs his trail, is carried to the release point, falls, dives. `net` false: the net switched off, as in unstuck.test.ts. */
+function dropped(f: Dive, net = true) {
+  const goal = { ...f.goal }, dive = oldDive(goal), r = rig(f.trail, { level: lv([], f.level), combat: dive }), p = r.p;
+  if (!net) (p as unknown as { unstuck: () => boolean }).unstuck = () => false;
+  const trail: Vec3[] = [];
+  for (let k = 0; k < 80; k++) { r.step(k < 60 ? { down: ['forward'] } : {}); if (p.body.grounded) trail.push({ ...p.pos }); }
+  expect(p.body.grounded, 'he stands at the end of his trail').toBe(true);
+  const stand = { ...p.pos }, hp0 = p.health.hp;
+  expect(Math.hypot(stand.x - f.trail.x, stand.z - f.trail.z), 'he ran a few metres').toBeGreaterThan(3);
+  // straight up, then across, in hops of at most 2 m (one step of over 3 m is a teleport to the net and clears his trail)
+  for (const to of [{ x: stand.x, y: f.from.y, z: stand.z }, f.from]) {
+    const a = { ...p.pos }, n = Math.ceil(dist3(a, to) / 2);
+    for (let i = 1; i <= n; i++) {
+      hold(r, { x: a.x + ((to.x - a.x) * i) / n, y: a.y + ((to.y - a.y) * i) / n, z: a.z + ((to.z - a.z) * i) / n });
+      if (i < n) r.step();
+    }
+  }
+  p.body.vel.z = f.vz;
+  r.run(f.fall, f.keys);
+  // the old aim took an enemy no farther sideways than 4 m or than the drop to his head, else the ground straight below him
+  // (its line of sight and its cone round the camera are met in every scene here)
+  if (Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z) > Math.min(AIM_RADIUS, p.pos.y - goal.y)) Object.assign(goal, { x: p.pos.x, y: r.sim.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y).y, z: p.pos.z });
+  expect(p.unstuckReturns, 'not returned before he dives').toBe(0);
+  r.log.length = 0;
+  dive.start();
+  const seen: (Vec3 & { g: boolean })[] = [];
+  let back = -1;
+  for (let k = 0; k < 240 && back < 0; k++) {
+    r.step(f.keys);
+    if (p.unstuckReturns > 0) back = k;
+    else if (!dive.diving()) break;
+    else seen.push({ ...p.pos, g: p.body.grounded });
+  }
+  r.run(180);
+  /** The first of the steps up to `e` from which on he was off the ground and within 0.5 m of where he was at `e`. */
+  const since = (e: number): number => {
+    let k = e;
+    while (k >= 0 && !seen[k].g && dist3(seen[k], seen[e]) <= 0.5) k--;
+    return k + 1;
+  };
+  const last = seen.length - 1, first = since(last);
+  return {
+    r, hp0, trail: [...trail, stand],
+    /** How long (s) he had hung where he was at the end of it; the longest he hung anywhere; and from his coming there to his return (−1: none). */
+    held: (last - first + 1) * FIXED_DT,
+    longest: Math.max(0, ...seen.map((_, e) => e - since(e) + 1)) * FIXED_DT,
+    after: back < 0 ? -1 : (back - first) * FIXED_DT,
+  };
+}
+/** He did hang; he was returned once, in time and unhurt; and he stands where he last stood, or on his way there. */
+function expectGivenBack(q: ReturnType<typeof dropped>, what: string): void {
+  const p = q.r.p;
+  expect(q.held, `${what}: he never hung there (s), so the row proves nothing about the clock and needs another scene, not another number`).toBeGreaterThanOrEqual(HUNG_S);
+  expect(q.after, `${what}: returned`).toBeGreaterThan(0);
+  expect(q.after, `${what}: in time`).toBeLessThanOrEqual(2.1 + 1e-6);
+  expect(q.r.events('playerReturned').map((e) => e.reason), `${what}: once, by the net`).toEqual(['unstuck']);
+  expect(p.health.hp, `${what}: no damage`).toBe(q.hp0);
+  expect(p.body.grounded, `${what}: on the ground`).toBe(true);
+  expect(Math.min(...q.trail.map((t) => (Math.abs(t.y - p.pos.y) < 0.1 ? Math.hypot(t.x - p.pos.x, t.z - p.pos.z) : Infinity))), `${what}: from his trail (m)`).toBeLessThanOrEqual(1.5);
+}
+
+const SLOPES = [77, 80, 83, 86, 88];
+/**
+ * A plateau (x < 0) and its face, falling at `deg` to the floor at x = w. Why he stalls: his footprint's rim (0.9 of his half
+ * width: where the physics feels for terrain) rests on the face 9 m up; the dive's own drive, straight down, replaces the steep
+ * slide's way out; and the ground under his centre is 1.4 m (77°) to 9 m (88°) below his feet. That height matters: lower down,
+ * his centre would be past the foot of the steepest face, over flat floor, and the physics would call him grounded.
+ */
+function slope(deg: number): Dive {
+  const G = Math.tan((deg * Math.PI) / 180), w = Math.ceil(14 / G / 0.25) * 0.25; // (w on the 0.25 m grid: so the face is straight; at least 14 m high)
+  const height = (x: number) => (x <= 0 ? G * w : x >= w ? 0 : G * (w - x)), x = w - 9 / G + BODY_SIZE.player.radius * 0.9;
+  return {
+    level: (l) => { l.terrain = terrainFromFn(-10, -10, 0.25, 121, 121, height); },
+    trail: { x: w + 3, y: 0, z: -5 }, from: { x, y: 12, z: 0 }, vz: 0, fall: 0, keys: {}, goal: { x, y: height(x), z: 0 },
+  };
+}
+/** An eave over the head of a red ninja who stands just inside its front edge. */
+const EAVE: Dive = {
+  level: (l) => { l.solids = [{ ...S(1, -24, 4, 1.55, -16, 4.3, 9.55), slideTop: true }]; },
+  trail: { x: -10, y: 0, z: -5 }, from: { x: -20, y: 9, z: 0 }, vz: 0, fall: 1, keys: {}, goal: { x: -20, y: BODY_SIZE.ninja.height, z: 2.19 },
+};
+/**
+ * Scene E of the measuring test that found these: steps rising toward +x, their outer corners on one line, ending at z = 0. Every
+ * draw is made in that test's order, the unused ones too, or the numbers after it would be others.
+ */
+function stair(n: number): Dive {
+  const r = new Rng(5 * 1_000_003 + n);
+  const h = r.range(3, 14), heavy = r.chance(0.5), er = heavy ? 0.5 : 0.35, head = heavy ? 2.05 : 1.7;
+  const far = r.chance(0.5);
+  r.next(); // (a distance and a bearing that the stair does not use)
+  r.next();
+  const depth = r.range(0.1, 0.3), tan = r.range(1.5, 5), rise = depth * tan, slideTop = r.chance(0.5), solids: Solid[] = [];
+  for (let i = 0; i * rise < 16; i++) solids.push({ ...S(200 + i, (i + 1) * depth, i * rise, -10, 12, (i + 1) * rise, 0), slideTop });
+  const air = r.range(2.9, clamp(h, 2.9, 6)); // (under his feet, down to the steps)
+  let x = (h - air) / tan, z: number, tx: number, tz: number;
+  if (far) { // the enemy stands round the stair's end: the line to him passes it by less than half his width
+    const f = clamp((air / (h - head)) * r.range(0.7, 1.2), 0.2, 0.8), xc = (h - f * (h - head)) / tan - r.range(0.02, 0.3);
+    tx = x + (xc - x) / f;
+    tz = er + 0.3 + r.range(0, 0.5);
+    z = (-tz * f) / (1 - f);
+  } else {
+    x = Math.min(x, 2.5);
+    z = -r.range(1.5, 3);
+    tx = -er - 0.05 - r.range(0, 0.8);
+    tz = z + r.range(-1, 1);
+  }
+  const speed = r.range(0, 9), vz = r.chance(0.5) ? -speed : speed, fall = r.int(1, 5), forward = r.chance(0.5);
+  const yaw = Math.atan2(tx - x, tz - z) + r.range(-0.2, 0.2);
+  return {
+    level: (l) => { l.solids = solids; l.bounds = box3(-16, -30, -16, 16, 60, 16); },
+    trail: { x: -10, y: 0, z: -12 }, from: { x, y: h, z: z - vz * fall * FIXED_DT }, vz, fall, keys: { yaw, down: forward ? ['forward'] : [] }, goal: { x: tx, y: head, z: tz },
+  };
 }
 
 describe('held in the air: returned within 2.0 s of first being held', () => {
@@ -150,38 +297,26 @@ describe('held in the air: returned within 2.0 s of first being held', () => {
     expectFreed(q, 2.1);
   });
 
-  it('6. the real drop attack beside an 83° terrain face: from the moment he stops he moves again or is returned within 2.1 s', () => {
-    // A plateau 32.56 m up (x < 0), its face falling 8.14 m per metre to the floor at x = 4. Why he stalls: his footprint's rim
-    // rests on the face; the dive's own drive (straight down) replaces the steep slide's way out, and the ground under his
-    // centre is some 2.6 m below his feet, out of reach of the 1.5 m ray that ends a stalled dive.
-    const G = 8.14, TOP = 4 * G;
-    const cliff = (l: Level) => { l.terrain = terrainFromFn(-10, -10, 0.25, 121, 121, (x) => (x <= 0 ? TOP : x >= 4 ? 0 : TOP - G * x)); };
-    const r = rig({ x: -2, y: TOP, z: -5 }, { level: lv([], cliff), combat: createCombatKit().combat });
-    expect(r.sim.physics.terrain.slopeDeg(0.9, 0), 'the face').toBeGreaterThan(82);
-    r.run(60, { down: ['forward'] }); // (along the plateau: his trail)
-    r.run(20);
-    const z = r.p.pos.z, hp0 = r.p.health.hp;
-    // out past the edge in two hops of under 3 m (a longer one is a teleport to the net and clears his trail)
-    hold(r, { x: -0.5, y: TOP + 0.9, z });
-    r.step();
-    hold(r, { x: 0.9, y: 31, z });
-    r.log.length = 0;
-    r.step(tap('attack', 0, 1));
-    expect(r.log.some((e) => (e[0] as string) === 'dropStart'), 'he dives').toBe(true);
-    let still = 0, longest = 0;
-    const last = { ...r.p.pos };
-    for (let k = 0; k < 300 && r.p.unstuckReturns === 0; k++) {
-      r.step();
-      still = !r.p.body.grounded && Math.hypot(r.p.pos.x - last.x, r.p.pos.y - last.y, r.p.pos.z - last.z) < 0.01 ? still + 1 : 0;
-      longest = Math.max(longest, still);
-      Object.assign(last, r.p.pos);
-    }
-    // (if this one fails he never stalled: the row then proves nothing about the clock and needs another face, not another number)
-    expect(longest * FIXED_DT, 'the dive did stall on the face').toBeGreaterThan(1.0);
-    expect(longest * FIXED_DT, 'and did not hang there').toBeLessThanOrEqual(2.1 + 1e-6);
-    r.run(180);
-    expect(r.p.unstuckReturns, 'returned at most once').toBeLessThanOrEqual(1);
-    expect(r.p.health.hp, 'no damage').toBe(hp0);
+  // ROWS 6a … 6d: THE OLD DROP ATTACK STALLING, with the real physics and no pin. The dive is frozen here (`oldDive`), not taken
+  // from the live kit: that attack is being mended, and these rows must go on proving the clock when it no longer stalls.
+  it('6a. the old dive on terrain faces of 77 … 88°: at least three of the five hold him, and each that does gives him back by 2.1 s', () => {
+    const all = SLOPES.map((deg) => ({ deg, q: dropped(slope(deg)) })), hung = all.filter(({ q }) => q.held >= HUNG_S);
+    expect(hung.length, `faces that held him ${HUNG_S} s (${all.map(({ deg, q }) => `${deg}°: ${q.held.toFixed(2)} s`).join(', ')}); under three the row proves nothing: it needs other faces, not another number`).toBeGreaterThanOrEqual(3);
+    for (const { deg, q } of hung) expectGivenBack(q, `${deg}°`);
+  });
+
+  it('6b. the old dive at the front edge of an eave (its top pushes him off, the dive pulls him back): by 2.1 s', () => {
+    expectGivenBack(dropped(EAVE), 'the eave');
+  });
+
+  for (const n of [0, 11, 21, 35, 45, 56]) it(`6c. the old dive down a stair of narrow ledges (try ${n}): by 2.1 s`, () => {
+    expectGivenBack(dropped(stair(n)), `try ${n}`);
+  });
+
+  it('6d. CONTROL, the net off: the same faces (at least three) and the same eave hold him for more than 2.3 s, so nothing but the net ends the old dive in time', () => {
+    const faces = SLOPES.map((deg) => dropped(slope(deg), false).longest);
+    expect(faces.filter((s) => s > 2.3).length, `faces that held him over 2.3 s (${faces.map((s, i) => `${SLOPES[i]}°: ${s.toFixed(2)} s`).join(', ')})`).toBeGreaterThanOrEqual(3);
+    expect(dropped(EAVE, false).longest, 'the eave held him (s)').toBeGreaterThan(2.3);
   });
 
   it('7. touches in the OPEN for 1.5 s, then wedged at the same spot: by 2.1 s after the last touch, not 2 s after the probe let him be', () => {
@@ -267,6 +402,19 @@ describe('the rescue clock never fires in ordinary play', () => {
       modes(r, 720, (k) => tap('jump', k, every, len));
       expect(r.events('jump').length, 'he hopped').toBeGreaterThan(10);
       if (r.p.unstuckReturns > 0) returned.push(`a ${len}-step tap every ${every} steps: ${r.p.unstuckReturns}`);
+    }
+    expect(returned).toEqual([]);
+  });
+  for (const post of [false, true]) it(`hopping on the spot for 30 s ${post ? 'on top of a post 0.8 m wide and 6 m high' : 'on open ground'}: 20 of 20 rhythms never sent back`, { timeout: 120_000 }, () => {
+    const top = post ? 6 : 0;
+    const returned: string[] = [];
+    for (let n = 0; n < 20; n++) {
+      // (single taps from 0.2 s to 0.52 s apart, every other one held for 3 steps: the hops that look most like a jitter)
+      const every = 12 + n, len = n % 2 ? 3 : 1;
+      const r = rig({ x: 0, y: top, z: 0 }, { level: lv(post ? [S(1, -0.4, 0, -0.4, 0.4, top, 0.4)] : []) });
+      for (let k = 0; k < 1800; k++) r.step(tap('jump', k, every, len));
+      expect(r.events('jump').length, `every ${every} steps: he hopped`).toBeGreaterThan(25);
+      if (r.p.unstuckReturns > 0) returned.push(`every ${every} steps: ${r.p.unstuckReturns}`);
     }
     expect(returned).toEqual([]);
   });
