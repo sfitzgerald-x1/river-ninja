@@ -1,6 +1,6 @@
 // THE ROLL AT THE BANDIT KING'S FORT, before and after (the captain, 041e1e44; the lead, 49e17606): the fort's fights of reach40.kit, each played twice on
 // this code, with her rule about his roll (archer.ts watchRoll) and without it. No row may cost him more deaths or hearts, and a fight in which he
-// never rolls on a draw is the same step for step. Long form (JOURNEY_LONG=1); FORT_ROLL_RUNS plays fewer.
+// never rolls on a draw is the same step for step. On map seed 1 (the user's rule); every run has its own dice. Long form (JOURNEY_LONG=1); FORT_ROLL_RUNS plays fewer.
 import { afterEach, describe, expect, it } from 'vitest';
 import { longForm } from '../../world/journey/mode';
 import { ArcherActor } from './archer';
@@ -40,7 +40,7 @@ describe.runIf(longForm())("the roll at the King's fort, before and after", () =
     it(`${WHO}, ${row}`, { timeout: 7_200_000 }, () => {
       const all: { now: Run; before: Run; taken: number; first: number }[] = [];
       for (let k = 1; k <= RUNS; k++) {
-        const fight = () => encounter(((k - 1) % 3) + 1, 2, k, far, WHO, alarmed);
+        const fight = () => encounter(1, 2, k, far, WHO, alarmed);
         const b = play(false, fight).run, n = play(true, fight), now = n.run;
         let first = -1;
         for (let i = 0; i < Math.max(b.steps.length, now.steps.length) && first < 0; i++) if (b.steps[i] !== now.steps[i]) first = i;
