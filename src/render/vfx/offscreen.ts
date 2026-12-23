@@ -42,7 +42,7 @@ const AIR_SPARE = 0.5;
 const CHEST = 1.2;
 const RECTS = 24;
 
-interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; angle: number; alpha: number }
+interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -78,6 +78,10 @@ const ellipse = { w: NaN, h: NaN, cx: 0, cy: 0, rx: 0, ry: 0 };
 
 /** Thrown or shot at him: it flies on alone, so at the same moment its warning comes before a blade's. */
 const flies = (k: Kind) => k === 'throw' || k === 'shoot' || k === 'fire';
+/** What a strike announced on the ground alone is marked as. */
+const STRIKES: Partial<Record<GameEvents['groundTell']['kind'], Kind>> = { cutWedge: 'slash', chain: 'slash', wispStrike: 'rush', rushLane: 'rush' };
+/** The fastest a mark travels along the edge (rad/s): half way round in 0.15 s. Some direction always flips (straight overhead); it slides. */
+const SLIDE = Math.PI / 0.15;
 /** How long until it strikes (s): the rest of the wind-up, or of the leap. */
 const left = (t: Tell) => Math.max(0, t.air > 0 ? t.air - AIR_SPARE : t.duration - t.age);
 /** Whether `a` matters more than `b`: a warning still live before one that fades, then the one that strikes sooner (they all run
@@ -87,7 +91,7 @@ const before = (a: Tell, b: Tell) => {
   const d = left(a) - left(b); if (Math.abs(d) > 1e-6) return d < 0;
   return flies(a.kind) !== flies(b.kind) ? flies(a.kind) : a.age > b.age;
 };
-const newTell = (): Tell => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, angle: 0, alpha: 0 });
+const newTell = (): Tell => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, angle: 0, alpha: 0, at: NaN });
 const newMark = () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0 });
 /** How far past the ellipse a mark at `a` goes: in the lower half out towards the screen's corners, where the eye looks for it; above, the
  *  corners are the HUD's (his health, the dials, the clock). */
@@ -115,11 +119,12 @@ export class OffscreenTells {
   attach(bus: EventBus<GameEvents>) {
     const drop = (id: number) => { for (const t of this.tells) if (t.live && t.id === id) t.live = false; };
     const open = (id: number, kind: Kind, pos: { x: number; y: number; z: number }, duration: number) => {
-      let slot = this.tells.find(t => t.live && t.id === id);
+      let slot = this.tells.find(t => t.live && t.id === id); const fresh = !slot;
       if (!slot) slot = this.tells.find(t => !t.live);
       if (!slot) this.tells.push(slot = newTell()); // (one per attacker at most: never pushes a live warning out)
       slot.live = true; slot.id = id; slot.kind = kind; slot.age = 0; slot.duration = Math.max(0.05, duration);
       slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false;
+      if (fresh) slot.at = NaN;
       slot.x = pos.x; slot.y = pos.y; slot.z = pos.z;
       return slot;
     };
@@ -131,9 +136,12 @@ export class OffscreenTells {
       // He has leapt (his `telegraph` clears as he takes off): the mark holds from his announced landing until that settles.
       bus.on('groundTell', e => {
         if (e.kind !== 'landing') {
-          if (e.kind === 'wispRise' || e.tellId === undefined) return; // (no strike; or nothing would ever say that it is over)
+          if (e.kind === 'wispRise') return; // (where a wisp will rise: no strike)
           let g = this.strikes.find(q => q.left <= 0); if (!g) this.strikes.push(g = { owner: 0, id: 0, left: 0 });
-          g.owner = e.ownerId; g.id = e.tellId; g.left = e.duration + AIR_SPARE; return;
+          g.owner = e.ownerId; g.id = e.tellId ?? -1; g.left = e.duration + (e.tellId === undefined ? 0 : AIR_SPARE);
+          // Announced on the ground alone (her falling dragon): a mark of its own.
+          if (!this.tells.some(t => t.live && t.id === e.ownerId && t.ended < 0)) open(e.ownerId, STRIKES[e.kind] ?? 'fire', e.a, e.dangerStart ?? e.duration);
+          return;
         }
         const t = this.tells.find(q => q.live && q.id === e.ownerId) ?? open(e.ownerId, 'slam', e.a, e.dangerStart ?? e.duration);
         t.air = (e.dangerStart ?? e.duration) + AIR_SPARE; t.landing = e.tellId ?? -1; t.seen = true; t.ended = -1;
@@ -156,6 +164,7 @@ export class OffscreenTells {
 
   /** Advance on sim time with this frame's views (the attacker's live tell state and position). */
   update(simDt: number, views: readonly CharacterView[]) {
+    this.lapse += simDt;
     for (const g of this.strikes) if (g.left > 0) g.left -= simDt;
     for (const t of this.tells) {
       if (!t.live) continue;
@@ -174,7 +183,7 @@ export class OffscreenTells {
       if (a && publishes(a)) {
         if (a.telegraph) t.seen = true;
         // His pose no longer shows it, but the strike he announced on the ground is still coming.
-        else if (this.striking(t.id)) { t.checked = true; continue; }
+        else if (this.striking(t.id)) { t.seen = t.checked = true; continue; }
         // Cancelled before any frame showed it (a hit between updates): it never gets a mark.
         else if (!t.seen) { t.live = false; continue; }
         // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`. A charge is not over
@@ -188,9 +197,10 @@ export class OffscreenTells {
     }
   }
 
-  /** Decide this frame's marks (no drawing). */
-  layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined) {
-    this.shown = 0;
+  private lapse = 0;
+  /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
+  layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {
+    this.shown = 0; this.lapse = 0;
     if (!player || player.hp <= 0) return;
     const v = this.v;
     // Camera heading on the ground (pitch-free): forward, and its right.
@@ -201,9 +211,9 @@ export class OffscreenTells {
     const { cx, cy, rx: ex, ry: ey } = markEllipse(w, h);
     const order = this.order; order.length = 0;
     for (const t of this.tells) {
-      if (!t.live || !t.checked || this.hidden(t.id)) continue;
+      if (!t.live || !t.checked || this.hidden(t.id)) { t.at = NaN; continue; }
       v.set(t.x, t.y + CHEST, t.z).project(camera);
-      if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) continue; // on screen: its own tell shows it
+      if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) { t.at = NaN; continue; } // on screen: its own tell shows it
       const dx = t.x - player.pos.x, dz = t.z - player.pos.z;
       const side = dx * rx + dz * rz, ahead = dx * fx + dz * fz;
       // One steeply above him is up, one steeply below down: from 45° on his bearing gives way to that, so that overhead, where a step to
@@ -212,7 +222,9 @@ export class OffscreenTells {
       const ax = flat > 1e-6 ? (1 - up) * side / flat : 0, ay = (flat > 1e-6 ? (1 - up) * -ahead / flat : 1 - up) - up * Math.sign(rise), angle = Math.atan2(ay, ax);
       const fadeIn = clamp(t.age / FADE_IN, 0, 1);
       const fadeOut = t.ended < 0 ? 1 : 1 - clamp(t.ended / (t.seen ? END_FADE : EXPIRE_FADE), 0, 1);
-      t.alpha = fadeIn * fadeOut; t.angle = angle;
+      t.alpha = fadeIn * fadeOut;
+      // A new mark is at once where it belongs; one already there slides.
+      const turn = Math.atan2(Math.sin(angle - t.at), Math.cos(angle - t.at)), most = SLIDE * dt; t.angle = t.at = t.at === t.at ? t.at + clamp(turn, -most, most) : angle;
       if (t.alpha <= 0) continue;
       let i = order.length; order.push(t);
       for (; i > 0 && before(t, order[i - 1]); i--) order[i] = order[i - 1];
@@ -263,7 +275,7 @@ export class OffscreenTells {
 
   draw(c: Ctx, w: number, h: number, time: number, camera: T.Camera, player: CharacterView | undefined, dt: number) {
     if ((this.domAge += dt) >= 0.5) { this.domAge = 0; this.domRects = this.readButtons(this.rects, RECTS - 1); }
-    this.layout(w, h, camera, player);
+    this.layout(w, h, camera, player, dt);
     if (!this.shown) return;
     const full = markSize(w, h);
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
