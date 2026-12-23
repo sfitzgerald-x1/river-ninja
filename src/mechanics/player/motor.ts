@@ -2467,7 +2467,9 @@ export class Motor implements MotorView {
       n.x = this.attachN.x;
       n.z = this.attachN.z;
     }
-    if (this.grounded && up < 0) {
+    // (at a VINE's foot a step aside, forward let go, takes him off it too: it took hold of him by itself, so it lets him go as easily)
+    const aside = !leaping && this.attachSolid?.material === 'vine' && st.y <= 0 && Math.abs(st.x) > 0.5;
+    if (this.grounded && (up < 0 || aside)) {
       this.vineN = { ...n };
       this.vineCd = LOCAL.vineGrabPause;
       this.setMode('ground');
@@ -2988,7 +2990,8 @@ export class Motor implements MotorView {
   private vineFromGround(k: Ctl): boolean {
     const { d } = k;
     if (this.vineCd > 0 || this.attachCd > 0 || k.wishMag <= 0.1 || k.stick.y <= 0.5) return false;
-    if (d.anim || d.moveScale < 1 || d.maxSpeed !== undefined || d.faceYaw !== undefined) return false;
+    // (locked on: `targetId`. `faceYaw` alone is sent only round an attack)
+    if (d.anim || d.moveScale < 1 || d.maxSpeed !== undefined || d.faceYaw !== undefined || (d.targetId ?? null) !== null) return false;
     for (const w of this.solidWalls()) {
       const n = w.normal;
       if (-dotXZ(k.wish, n) / k.wishMag < VINE_COS) continue;
