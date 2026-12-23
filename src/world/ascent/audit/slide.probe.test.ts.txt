@@ -1,0 +1,368 @@
+// PROBE (arena audit; skipped unless HOLE=<order|hard|table>): THE SIZE OF THE HOLE. The reach model as it is (REAL_HOPS_OFF) against the
+// model corrected by the hops on file (src/world/realHops.ts), on the whole-map order check (`ascentOrder`'s own stages, starts, kits,
+// bounds and hit rule), the arenas' hard lines (`ascentClosure`) and the forts' reached counts (`reachedPins`). No pin is touched.
+// HOLE=order SEED=1 STRETCH=1 OUT=<dir>
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../../../core/contract';
+import { flatHops, realReach } from '../../realHops';
+import { JOURNEY_STRETCH } from '../../stretch';
+import { buildAscent } from '../build';
+import type { CNode } from '../closure';
+import { airAcross, beyondSeal, chainArc, chainOfLevel, CLOSURE_OPTS, edgeSlack, gapEdge, probesAtSeal, reachClosure, REACH, type Closure } from '../closure';
+import { buildJourney } from '../journey';
+import { reachedPins } from '../reachPins.testkit';
+import { ascentClosure, ascentOrder, POWER_OF_FORT, wayPatches } from '../validate';
+import { box3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { env, files } from './node';
+
+const G = globalThis as { REAL_HOPS_OFF?: boolean; RAISED_OFF?: boolean };
+/** the limits by the new spin's hops alone (the raised landings made with the old lift left out) */
+const N = globalThis as { NOFILL?: boolean };
+const newSpin = <T,>(f: () => T, fill = false): T => { G.RAISED_OFF = true; N.NOFILL = !fill; try { return f(); } finally { G.RAISED_OFF = false; N.NOFILL = false; } };
+const as = <T,>(old: boolean, f: () => T): T => { const was = G.REAL_HOPS_OFF; G.REAL_HOPS_OFF = old; try { return f(); } finally { G.REAL_HOPS_OFF = was; } };
+/** THE UPPER BOUND: the new spin's rows alone, every height between two of them at the lower landing's distance */
+const upper = <T,>(f: () => T): T => newSpin(f, true);
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const seed = Number(env.SEED ?? 1), stretch = env.STRETCH !== '0';
+const put = (name: string, v: unknown) => files.writeFileSync(`${env.OUT}/${name}-s${seed}-${stretch ? 'on' : 'off'}.json`, JSON.stringify(v));
+
+/** the row this flight's limit comes from: the one whose distance (as read, with the margin for one search) `realReach` gives here */
+function restsOn(rise: number, onto: 'solid' | 'terrain', phase: boolean) {
+  const r = onto === 'solid' ? Math.min(rise, REACH.airRise) : rise, d = realReach(r, onto, phase);
+  const h = flatHops().filter((q) => (onto === 'solid' || q.onto === 'terrain' || r < 0) && (phase || !q.phase) && (Math.abs(q.gap - d) < 0.01 || (G.RAISED_OFF && q.rise > 0 && !q.phase && Math.abs(q.gap + 2 - d) < 0.01))).sort((a, b) => Math.abs(a.rise - r) - Math.abs(b.rise - r))[0];
+  return { reads: d, what: h ? `${h.what}${h.spin === 'today' ? ' (OLD SPIN)' : ''}` : 'the old tables', gap: h?.gap, rise: h?.rise, onto: h?.onto, spin: h?.spin, log: h?.log };
+}
+/** the found way, shortened to the fewest hops the old model refuses, then the fewest hops, among its own places */
+/** (`known`: the places today's model reaches from the same start: the way begins at the last of them, for all before it is no news) */
+function shorten(cl: Closure, end: number, phase: boolean, known?: Uint8Array) {
+  let way: number[] = [];
+  for (let k = end; k >= 0; k = cl.parent[k]) way.unshift(k);
+  if (known) way = way.slice(Math.max(0, way.map((k) => known[k]).lastIndexOf(1)));
+  const n = way.length, cost = new Array<number>(n).fill(Infinity), from = new Array<number>(n).fill(-1), kind = new Array<string>(n).fill('');
+  cost[0] = 0;
+  const legal = (a: number, b: number) => { const e = edgeSlack(cl, a, b); return e.h <= 0 && e.rise <= 0 && cl.arcClear(a, b); };
+  const oldLegal = (a: number, b: number) => as(true, () => { const e = edgeSlack(cl, a, b); return e.h <= 0 && e.rise <= 0; });
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const a = way[i], b = way[j], step = j === i + 1, wall = step && cl.wall[b] > 0;
+    const ok = !wall && legal(a, b);
+    if (!ok && !step) continue;
+    const k = wall ? 'wall run' : !ok ? 'climb or ledge' : oldLegal(a, b) ? 'known' : 'NEW';
+    const c = cost[i] + (k === 'NEW' ? 1000 : 1);
+    if (c < cost[j]) { cost[j] = c; from[j] = i; kind[j] = k; }
+  }
+  const out: { kind: string; from: unknown; to: unknown; across: number; rise: number; oldLimit?: number; newLimit?: number; rests?: unknown }[] = [];
+  const at = (i: number) => { const q = cl.nodes[i]; return [r2(q.x), r2(q.y), r2(q.z), q.solid ? `${q.solid.tag ?? 'solid'} ${q.solid.id}` : 'ground']; };
+  for (let j = n - 1; j > 0; j = from[j]) {
+    const a = way[from[j]], b = way[j], A = cl.nodes[a], B = cl.nodes[b], rise = B.y - A.y, onto = B.solid ? 'solid' : 'terrain';
+    const row: (typeof out)[number] = { kind: kind[j], from: at(a), to: at(b), across: r2(gapEdge(A, B)), rise: r2(rise) };
+    if (kind[j] === 'NEW') { row.oldLimit = r2(as(true, () => airAcross(14, rise, onto, phase))); row.newLimit = r2(airAcross(14, rise, onto, phase)); row.rests = restsOn(rise, onto, phase); }
+    out.unshift(row);
+  }
+  return { found: n - 1, hops: out };
+}
+
+/** the stage up to seal `k`: its search and its answer (as in `stages`), for the cut */
+function stageOf(L: Level, k: number) {
+  const sealed = L.forts.filter((f) => f.seal?.length), seals = sealed.flatMap((f) => f.seal!), B = L.bounds, dom = { x0: B.min.x, z0: B.min.z, x1: B.max.x, z1: B.max.z };
+  const kit = sealed.slice(0, k).map((g) => POWER_OF_FORT[g.id]).filter(Boolean), phase = kit.includes('phase');
+  const starts = k === 0 ? [L.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1], L).slice(2, 12), S = sealed[k].seal![sealed[k].seal!.length - 1];
+  const chain = chainOfLevel(L), arc = (b: typeof S) => chainArc(chain, (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2).s, nxt = sealed[k + 1]?.seal;
+  const s0 = arc(S), s1 = nxt ? arc(nxt[nxt.length - 1]) - 4 : chain[chain.length - 1].s, road = [...beyondSeal(S, L)];
+  for (let q = s0 + 2; q <= s1; q += 2) for (let i = 1; i < chain.length; i++) if (chain[i].s >= q) { const a = chain[i - 1], b = chain[i], t = (q - a.s) / Math.max(1e-6, b.s - a.s); road.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }); break; }
+  const look = (old: boolean, blocked?: (n: CNode) => boolean) => as(old, () => {
+    const was = CLOSURE_OPTS.phase, B2 = globalThis as { BLOCKED?: (n: CNode) => boolean }; CLOSURE_OPTS.phase = phase ? 'always' : 'never'; B2.BLOCKED = blocked;
+    try { return reachClosure(L, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), env.FALLEN_SHUT ? seals : sealed.slice(k).flatMap((g) => g.seal!), { exact: true }); } finally { CLOSURE_OPTS.phase = was; B2.BLOCKED = undefined; }
+  });
+  const hit = (cl: Closure): number => { for (const p of road) { const i = cl.near(p.x, p.z, 2.2).find((j) => { const n = cl.nodes[j]; return cl.reached[j] && Math.abs(n.x - p.x) <= 1.5 && Math.abs(n.z - p.z) <= 1.5 && n.y >= p.y - 2; }); if (i !== undefined) return i; } return -1; };
+  return { S, look, hit, phase };
+}
+const keyOf = (n: { x: number; y: number; z: number }) => `${r2(n.x)},${r2(n.z)},${r2(n.y)}`;
+
+/** THE MINIMAL CUT of the way past seal `k`: places made unstandable, one at a time, then the fewest together. */
+function cut(L: Level, k: number) {
+  const { look, hit, phase } = stageOf(L, k), o = look(true), n = look(false), i0 = hit(n);
+  if (hit(o) >= 0) return { note: 'today\'s model gets past already' };
+  if (i0 < 0) return { note: 'the corrected model does not get past' };
+  const known = new Set<string>(); o.nodes.forEach((q, i) => { if (o.reached[i]) known.add(keyOf(q)); });
+  // the ground the corrected model adds, in connected patches (neighbouring cells, ≤ 1.5 m apart in height)
+  const cells = new Map<string, number[]>(), patch = new Int32Array(n.nodes.length).fill(-1), patches: number[][] = [], ck = (x: number, z: number) => `${Math.floor(x)},${Math.floor(z)}`;
+  n.nodes.forEach((q, i) => { if (n.reached[i] && !known.has(keyOf(q))) { const c = ck(q.x, q.z); const a = cells.get(c); if (a) a.push(i); else cells.set(c, [i]); } });
+  for (const ids of cells.values()) for (const i of ids) {
+    if (patch[i] >= 0) continue;
+    const p = [i]; patch[i] = patches.length;
+    for (let a = 0; a < p.length; a++) { const q = n.nodes[p[a]]; for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of cells.get(ck(q.x + dx, q.z + dz)) ?? []) if (patch[j] < 0 && Math.abs(n.nodes[j].y - q.y) <= 1.5) { patch[j] = patches.length; p.push(j); } }
+    patches.push(p);
+  }
+  const say = (ids: number[]) => { const q = ids.map((j) => n.nodes[j]), r = (f: (v: CNode) => number) => [r2(Math.min(...q.map(f))), r2(Math.max(...q.map(f)))]; return { n: ids.length, x: r((v) => v.x), y: r((v) => v.y), z: r((v) => v.z), on: [...new Set(q.map((v) => (v.solid ? `${v.solid.tag} ${v.solid.id}` : 'ground')))].slice(0, 6) }; };
+  const wayOf = (cl: Closure, i: number) => as(false, () => shorten(cl, i, phase, Uint8Array.from(cl.nodes, (q) => (known.has(keyOf(q)) ? 1 : 0))));
+  type Block = { name: string; what: unknown; keys?: Set<string>; test?: (q: CNode) => boolean };
+  const tried: { block: string; what: unknown; past: boolean; surfaces: number; way?: unknown }[] = [];
+  const run = (blocks: Block[]) => {
+    const cl = look(false, (q) => blocks.some((b) => (b.keys ? b.keys.has(keyOf(q)) : b.test!(q)))), i = hit(cl), row = { block: blocks.map((b) => b.name).join(' + '), what: blocks.map((b) => b.what), past: i >= 0, surfaces: cl.reached.reduce((a, v) => a + v, 0), ...(i >= 0 ? { way: wayOf(cl, i) } : {}) };
+    tried.push(row);
+    return { ...row, cl, i };
+  };
+  const patchesOn = (cl: Closure, end: number): Block[] => {
+    const seen = new Set<number>(), out: Block[] = [], at = new Map(n.nodes.map((q, i) => [keyOf(q), i] as const));
+    for (let j = end; j >= 0; j = cl.parent[j]) { const i = at.get(keyOf(cl.nodes[j])); if (i === undefined || patch[i] < 0 || seen.has(patch[i])) continue; seen.add(patch[i]); const p = patches[patch[i]]; if (p.length <= 3000) out.push({ name: `the whole patch round (${r2(n.nodes[i].x)}, ${r2(n.nodes[i].y)}, ${r2(n.nodes[i].z)})`, what: say(p), keys: new Set(p.map((q) => keyOf(n.nodes[q]))) }); }
+    return out;
+  };
+  const named: Block[] = [];
+  const wall = L.solids.find((q) => q.tag === 'shrine-wall' && -35.5 >= q.box.min.x && -35.5 <= q.box.max.x && -79.5 >= q.box.min.z && -79.5 <= q.box.max.z);
+  if (k === 0 && wall) named.push({ name: `the top of ${wall.tag} ${wall.id}`, what: wall.box, test: (q) => q.solid?.id === wall.id });
+  if (k === 0) named.push({ name: 'the tops of every shrine-wall and wall-post', what: 'tags', test: (q) => q.solid?.tag === 'shrine-wall' || q.solid?.tag === 'wall-post' });
+  if (k === 0) for (const [nm, x, y, z] of [['beyond the line', -62.5, 14.3, -92.5], ['earth 1', -90.5, 9.3, -122.5], ['earth 2', -76.5, 11.9, -142.5], ['earth 3', -73.5, 16.9, -119.5]] as const)
+    for (const r of [2, 5, 10]) named.push({ name: `${nm} (${x}, ${y}, ${z}), ${r} m round it`, what: r, test: (q) => !q.solid && Math.hypot(q.x - x, q.z - z) <= r && Math.abs(q.y - y) <= r + 2 });
+  const first = { way: wayOf(n, i0), patches: patches.map((p) => p.length).sort((a, b) => b - a).slice(0, 20) };
+  const singles = [...named, ...patchesOn(n, i0)].map((b) => ({ b, r: run([b]) }));
+  const alone = singles.filter((q) => !q.r.past).map((q) => q.b.name);
+  // none alone: add the block that leaves the fewest places, again and again
+  const greedy: string[] = [];
+  if (!alone.length) {
+    let best = singles.reduce((a, b) => (b.r.surfaces < a.r.surfaces ? b : a)), set = [best.b], cur = best.r;
+    greedy.push(best.b.name);
+    for (let t = 0; t < 5 && cur.past; t++) {
+      const next = patchesOn(cur.cl, cur.i).filter((b) => !set.some((q) => q.name === b.name)).map((b) => ({ b, r: run([...set, b]) }));
+      if (!next.length) break;
+      best = next.reduce((a, b) => (!b.r.past && a.r.past ? b : b.r.past === a.r.past && b.r.surfaces < a.r.surfaces ? b : a)); set = [...set, best.b]; cur = best.r; greedy.push(best.b.name);
+    }
+    greedy.push(cur.past ? 'STILL PAST' : 'closed');
+  }
+  const bound = singles.filter((q) => alone.includes(q.b.name)).map((q) => upper(() => { const r = run([q.b]); return { block: q.b.name, past: r.past, way: r.way }; }));
+  return { first, alone, underTheUpperBound: bound, greedy, tried };
+}
+
+function stages(L: Level) {
+  const sealed = L.forts.filter((f) => f.seal?.length), seals = sealed.flatMap((f) => f.seal!), B = L.bounds, dom = { x0: B.min.x, z0: B.min.z, x1: B.max.x, z1: B.max.z };
+  return sealed.map((f, k) => {
+    const t0 = performance.now(), kit = sealed.slice(0, k).map((g) => POWER_OF_FORT[g.id]).filter(Boolean), phase = kit.includes('phase');
+    const starts = k === 0 ? [L.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1], L).slice(2, 12);
+    const S = f.seal![f.seal!.length - 1], past = beyondSeal(S, L), c = { x: (S.min.x + S.max.x) / 2, z: (S.min.z + S.max.z) / 2 };
+    const q = past[Math.min(3, past.length - 1)], d = past.length ? { x: q.x - c.x, z: q.z - c.z } : { x: 0, z: 1 };
+    const short = (n: { x: number; z: number }) => (Math.abs(d.x) > Math.abs(d.z) ? (d.x > 0 ? n.x <= S.max.x : n.x >= S.min.x) : d.z > 0 ? n.z <= S.max.z : n.z >= S.min.z);
+    const look = (old: boolean) => as(old, () => {
+      const was = CLOSURE_OPTS.phase; CLOSURE_OPTS.phase = phase ? 'always' : 'never';
+      try { return reachClosure(L, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), env.FALLEN_SHUT ? seals : sealed.slice(k).flatMap((g) => g.seal!), { exact: true }); } finally { CLOSURE_OPTS.phase = was; }
+    });
+    // (the check looks 2 … 40 m past the seal; a way that rejoins the road farther on is one too: every 2 m to the next seal)
+    const chain = chainOfLevel(L), sealArc = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => chainArc(chain, (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2).s;
+    const s0 = sealArc(S), nxt = sealed[k + 1]?.seal, s1 = nxt ? sealArc(nxt[nxt.length - 1]) - 4 : chain[chain.length - 1].s, road: { x: number; y: number; z: number }[] = [];
+    for (let q = s0 + 2; q <= s1; q += 2) for (let i = 1; i < chain.length; i++) if (chain[i].s >= q) { const a = chain[i - 1], b = chain[i], t = (q - a.s) / Math.max(1e-6, b.s - a.s); road.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }); break; }
+    const beyond = (cl: Closure) => { const w = cl.nodes.filter((n, i) => cl.reached[i] && !short(n)); return { places: w.length, patches: wayPatches(w.map((n) => ({ x: n.x, y: n.y, z: n.z, on: null })) as never).sort((a, b) => b.n - a.n).slice(0, 8) }; };
+    // THE LEAD's TWO CANDIDATES (seed 1): the north wall over the river's top end; the high ground by the far bank's outer rim
+    const named = (cl: Closure, base: Uint8Array) => {
+      const say = (ids: number[]) => { const got = ids.filter((i) => cl.reached[i]); return { places: ids.length, reached: got.length, way: got.length ? as(false, () => shorten(cl, got[0], phase, base)) : null }; };
+      const ids = cl.nodes.map((_, i) => i);
+      return { northWall: say(cl.near(111, 532, 6).filter((i) => cl.nodes[i].y > 60 && cl.nodes[i].y < 68)), highGround: say(ids.filter((i) => { const n = cl.nodes[i]; return n.x > 85 && n.y >= 65 && n.y <= 88 && n.z > 150 && n.z < 480; })) };
+    };
+    const hit = (cl: Closure): number => { for (const p of [...past, ...road]) { const i = cl.near(p.x, p.z, 2.2).find((j) => { const n = cl.nodes[j]; return cl.reached[j] && Math.abs(n.x - p.x) <= 1.5 && Math.abs(n.z - p.z) <= 1.5 && n.y >= p.y - 2; }); if (i !== undefined) return i; } return -1; };
+    const toSeal = (cl: Closure) => cl.nodes.some((n, i) => cl.reached[i] && Math.hypot(Math.max(S.min.x - n.x, 0, n.x - S.max.x), Math.max(S.min.z - n.z, 0, n.z - S.max.z)) <= 8);
+    const row: Record<string, unknown> = { seal: k + 1, fort: f.name, kit, probes: past.length, atSeal: probesAtSeal(S, past), box: [r2(S.min.x), r2(S.min.y), r2(S.min.z), r2(S.max.x), r2(S.max.y), r2(S.max.z)] };
+    const o = look(true), io = hit(o);
+    row.old = { surfaces: o.reached.reduce((a, v) => a + v, 0), comesToSeal: toSeal(o), past: io >= 0 };
+    const n = look(false), i = hit(n);
+    row.roadLooked = road.length;
+    row.corrected = { surfaces: n.reached.reduce((a, v) => a + v, 0), comesToSeal: toSeal(n), past: i >= 0, beyondTheLine: beyond(n) };
+    (row.old as Record<string, unknown>).beyondTheLine = beyond(o);
+    row.named = named(n, o.reached);
+    if (i >= 0) {
+      row.way = as(false, () => shorten(n, i, phase, o.reached));
+      const over = as(false, () => n.hopsOver(short));
+      row.crossingPlaces = over.length;
+      row.patches = wayPatches(over.map((j) => { const w = n.nodes[j]; return { x: w.x, y: w.y, z: w.z, on: null }; }) as never);
+      if (io >= 0) row.oldWay = as(true, () => shorten(o, io, phase));
+      newSpin(() => { const m = look(false), j = hit(m); row.newSpinOnly = { surfaces: m.reached.reduce((a, v) => a + v, 0), past: j >= 0, ...(j >= 0 ? { way: as(false, () => shorten(m, j, phase, o.reached)) } : {}) }; });
+    }
+    upper(() => { const m = look(false), j = hit(m); row.upperBound = { surfaces: m.reached.reduce((a, v) => a + v, 0), past: j >= 0, named: named(m, o.reached), ...(j >= 0 ? { way: as(false, () => shorten(m, j, phase, o.reached)) } : {}) }; });
+    const E = globalThis as { PLUS?: number; ENEMY_LIFT?: number };
+    const more = (plus: number, up: number) => upper(() => { E.PLUS = plus; E.ENEMY_LIFT = up; try { const m = look(false), j = hit(m); return { surfaces: m.reached.reduce((a, v) => a + v, 0), past: j >= 0, comesToSeal: toSeal(m), nearEnemy: m.nearEnemy?.reduce((a, v) => a + (v ? 1 : 0), 0), ...(j >= 0 ? { way: as(false, () => shorten(m, j, phase, o.reached)) } : {}) }; } finally { E.PLUS = 0; E.ENEMY_LIFT = 0; } });
+    row.withEnemies = more(0, 0.5); // THE VERDICT (the lead): the new rows, + 0.5 m of rise within 3 m of an enemy's post or patrol
+    // where the verdict is open: the same with a bank of bare earth climbed only as high as measured (movement 7d81a266: 5.05 m yes, 5.1 m never in 10,000 a kit)
+    if ((row.withEnemies as { past?: boolean }).past) { const C2 = globalThis as { EARTH_CAP?: number }; C2.EARTH_CAP = 5.1; try { row.bankAsMeasured = more(0, 0.5); } finally { C2.EARTH_CAP = undefined; } }
+    row.plus2 = more(2, 1.4); // the stress column: + 2 m on every hop, + 1.4 m of rise there
+    row.seconds = Math.round((performance.now() - t0) / 1000);
+    return row;
+  });
+}
+
+describe.skipIf(!env.HOLE)('PROBE: the size of the hole', () => {
+  it(`${env.HOLE} seed ${seed} stretch ${stretch}`, { timeout: 7_200_000 }, () => {
+    JOURNEY_STRETCH.on = stretch;
+    if (env.HOLE === 'order') {
+      const L = buildJourney(seed), rows = stages(L);
+      // (the copy of the check is the check: main's own, on the old limits, says the same per seal)
+      const main = env.VERIFY === '1' ? as(true, () => ascentOrder(L).stages.map((s) => ({ past: s.past, reached: !!s.reached, surfaces: s.surfaces }))) : null;
+      put('order', { seed, stretch, rows, main });
+      // the same places on another seed (env ALSO): is each landing of a way past reached there?
+      if (env.ALSO) try {
+        const L1 = buildJourney(Number(env.ALSO));
+        for (const row of rows) for (const m of ['way', 'upperBound'] as const) {
+          const w = m === 'way' ? (row.way as { hops: { to: [number, number, number, string] }[] } | undefined) : (row.upperBound as { way?: { hops: { to: [number, number, number, string] }[] } } | undefined)?.way;
+          if (!w) continue;
+          const st = stageOf(L1, (row.seal as number) - 1), at = (): unknown => { const cl = st.look(false); return { past: st.hit(cl) >= 0, landings: w.hops.map((h) => { const near = cl.near(h.to[0], h.to[2], 2).filter((j) => Math.abs(cl.nodes[j].y - h.to[1]) <= 1.5); return { to: h.to, places: near.length, reached: near.filter((j) => cl.reached[j]).length, ground: near.length ? r2(cl.nodes[near[0]].y) : null }; }) }; };
+          row[`seed${env.ALSO}_${m}`] = m === 'way' ? at() : upper(at);
+        }
+        put('order', { seed, stretch, rows, main });
+      } catch (e) { console.log('ALSO failed', String(e)); }
+      expect(rows.length).toBe(3);
+    } else if (env.HOLE === 'walk') {
+      // ON FOOT ONLY from the landing of hop 1: 0.5 m steps, a slope he can stand on (49°), a 0.45 m step up, a drop of at most 1.2 m, a body 0.6 m wide, the seals shut
+      const L = buildJourney(seed), shut = L.forts.flatMap((f) => f.seal ?? []), W = new PhysicsWorld({ ...L, solids: [...L.solids, ...shut.map((b, j) => ({ id: 97000 + j, box: b, material: 'stone' as const, tag: 'seal' }))] } as Level);
+      const from = seed === 4 ? [-71.5, -121.5] : seed === 11 ? [-75.5, -125.5] : [-71.5, -125.5], G = 0.5, key = (i: number, k: number) => `${i},${k}`, X = (i: number) => from[0] + i * G, Z = (k: number) => from[1] + k * G;
+      const h = (x: number, z: number) => W.terrainHeight(x, z), stands = (x: number, z: number) => { const e = 0.25; return Math.hypot(h(x + e, z) - h(x - e, z), h(x, z + e) - h(x, z - e)) / (2 * e) <= 1.15; };
+      const free = (x: number, y: number, z: number) => W.querySolids(box3(x - 0.3, y + 0.5, z - 0.3, x + 0.3, y + 1.7, z + 0.3)).length === 0;
+      const seen = new Map<string, number>([[key(0, 0), 0]]), q: [number, number][] = [[0, 0]], goals = { 'the seal’s far side': [-39.15, -100.15], 'at the walls': [-41.5, seed === 4 ? -81.5 : -79.5], 'hop 2 lands': [-70.5, seed === 4 ? -88.5 : -92.5] } as Record<string, number[]>;
+      const best: Record<string, unknown> = {};
+      for (let at = 0; at < q.length && q.length < 200000; at++) {
+        const [i, k] = q[at], x = X(i), z = Z(k), y = h(x, z), d = seen.get(key(i, k))!;
+        for (const [n, g] of Object.entries(goals)) { const r = Math.hypot(g[0] - x, g[1] - z), b = best[n] as { off: number } | undefined; if (!b || r < b.off - 0.01) best[n] = { off: r2(r), at: [r2(x), r2(y), r2(z)], walked: r2(d) }; }
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const c = key(i + a, k + b), nx = X(i + a), nz = Z(k + b), ny = h(nx, nz), run = Math.hypot(a, b) * G;
+          if (seen.has(c) || nx < -110 || nx > -20 || nz < -160 || nz > -50) continue;
+          if (ny - y > Math.max(0.45, run * 1.15) || ny - y < -1.2 || !stands(nx, nz) || !free(nx, ny, nz)) continue;
+          seen.set(c, d + run); q.push([i + a, k + b]);
+        }
+      }
+      put('walk', { seed, startStands: stands(from[0], from[1]), startHeight: r2(h(from[0], from[1])), cells: seen.size, best });
+    } else if (env.HOLE === 'rock') {
+      // seed 100: the way by the climbable rock at (-2.5, 420.5): is there room to climb it, and is there a way without it (slide-off tops never stood on)?
+      const L = buildJourney(seed), k = Number(env.K) - 1, st = stageOf(L, k), sealed = L.forts.filter((f) => f.seal?.length), E = globalThis as { ENEMY_LIFT?: number; BUILT25?: boolean }, out: unknown[] = [];
+      const air = new PhysicsWorld({ ...L, solids: [...L.solids, ...sealed.slice(k).flatMap((f) => f.seal!).map((b, j) => ({ id: 97000 + j, box: b, material: 'stone' as const, tag: 'seal' }))] } as Level);
+            const rays = (A: readonly unknown[], T: readonly unknown[]): boolean => {
+              const [ax, ay, az, tx, ty, tz] = [A[0], A[1], A[2], T[0], T[1], T[2]] as number[], own = new Set([A[3], T[3]].map((q) => Number(String(q).split(' ').pop())));
+              const fits = (x: number, y: number, z: number) => air.terrainHeight(x, z) < y + 0.3 && air.querySolids(box3(x - 0.3, y + 0.15, z - 0.3, x + 0.3, y + 1.5, z + 0.3)).every((w) => own.has(w.id) && w.box.max.y <= y + 0.5);
+              const leg = (p: number[], q: number[]) => { const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) / 0.2)); for (let k = 0; k <= n; k++) if (!fits(p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n, p[2] + ((q[2] - p[2]) * k) / n)) return false; return true; };
+              for (const [ox, oz] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) for (const up of [0.1, 1, 2, 3, 4, 5, 6, 6.5]) {
+                const y1 = ay + up, X = ax + ox, Z = az + oz;
+                if (!leg([X, ay + 0.05, Z], [X, y1, Z])) continue;
+                for (const [qx, qz] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) for (let t = 1; t >= 0; t -= 0.1) {
+                  const EX = tx + qx, EZ = tz + qz, mx = X + (EX - X) * t, mz = Z + (EZ - Z) * t;
+                  for (const y2 of [y1, ty + 0.05, ty + 1, ty + 2.5]) {
+                    if (y2 > y1 + 1e-6 || y2 < ty) continue;
+                    if (leg([X, y1, Z], [mx, y1, mz]) && leg([mx, y1, mz], [mx, y2, mz]) && leg([mx, y2, mz], [EX, y2, EZ]) && leg([EX, y2, EZ], [EX, ty + 0.05, EZ])) return true;
+                  }
+                }
+              }
+              return false;
+            };
+      const slides = new Set(L.solids.filter((q) => (q as { slideTop?: boolean }).slideTop).map((q) => q.id));
+      const by = L.solids.filter((q) => q.climbable && q.box.min.x < 12 && q.box.max.x > -20 && q.box.min.z < 450 && q.box.max.z > 395);
+      const facts = by.map((q) => { const b = q.box, room: unknown[] = [];
+        // up each face, his body 0.36 m off it, every metre along it: from the ground to the top, how high is he free?
+        for (const [ax, n] of [['x', -1], ['x', 1], ['z', -1], ['z', 1]] as const) { let best = { up: -1, x: 0, z: 0, foot: 0 }; const lo = ax === 'x' ? b.min.z : b.min.x, hi = ax === 'x' ? b.max.z : b.max.x;
+          for (let t = lo + 0.2; t < hi; t += 0.5) { const o = 0.36, x = ax === 'x' ? (n < 0 ? b.min.x - o : b.max.x + o) : t, z = ax === 'x' ? t : n < 0 ? b.min.z - o : b.max.z + o, foot = air.terrainHeight(x, z); let y = foot + 0.05;
+            while (y < b.max.y && air.isFree(box3(x - 0.34, y + 0.3, z - 0.34, x + 0.34, y + 1.7, z + 0.34))) y += 0.25;
+            if (y - foot > best.up) best = { up: y - foot, x, z, foot }; }
+          room.push([ax + (n < 0 ? '-' : '+'), r2(best.up), r2(best.x), r2(best.z), r2(best.foot)]); }
+        return { id: q.id, tag: q.tag, shape: q.shape, min: [b.min.x, b.min.y, b.min.z].map(r2), max: [b.max.x, b.max.y, b.max.z].map(r2), room }; });
+      const seal = sealed[k].seal!.map((b) => [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(r2));
+      const cuts: [string, (q: CNode) => boolean][] = seed === 100 ? [['without the climbable rocks there', (q) => !!q.solid && by.some((w) => w.id === q.solid!.id)], ['without the high ground west of his fort (over 80 m, z 430 to 540)', (q) => q.y > 80 && q.z > 430 && q.z < 540 && q.x < 0]] : [['as it is', () => false]];
+      for (const [name, cut] of cuts) upper(() => { E.ENEMY_LIFT = 0.5; E.BUILT25 = true; try {
+        const cl = st.look(false, (q: CNode) => (!!q.solid && slides.has(q.solid.id)) || cut(q)), i = st.hit(cl), high = cl.nodes.filter((q, j) => cl.reached[j] && q.y > 80 && q.z > 430 && q.z < 540 && q.x < 0).length;
+        const hops = i >= 0 ? (shorten(cl, i, st.phase).hops as unknown as { kind: string; from: unknown[]; to: unknown[]; across: number; rise: number }[]).map((h) => [h.kind, h.from, h.to, h.across, h.rise, rays(h.from, h.to) ? 'CHECKED' : 'NOT CONFIRMED']) : null;
+        out.push({ name, past: i >= 0, high, hops });
+      } finally { E.ENEMY_LIFT = 0; E.BUILT25 = false; } });
+      put('rock', { seed, seal, facts, out });
+    } else if (env.HOLE === 'slide') {
+      // seal K with SLIDE-OFF TOPS (Solid.slideTop) as in the game, not stood on; and stood on, the bound from above for a touch and a slide
+      const L = buildJourney(seed), k = Number(env.K) - 1, st = stageOf(L, k), sealed = L.forts.filter((f) => f.seal?.length), E = globalThis as { ENEMY_LIFT?: number; BUILT25?: boolean }, out: unknown[] = [];
+      const air = new PhysicsWorld({ ...L, solids: [...L.solids, ...sealed.slice(k).flatMap((f) => f.seal!).map((b, j) => ({ id: 97000 + j, box: b, material: 'stone' as const, tag: 'seal' }))] } as Level);
+            const rays = (A: readonly unknown[], T: readonly unknown[]): boolean => {
+              const [ax, ay, az, tx, ty, tz] = [A[0], A[1], A[2], T[0], T[1], T[2]] as number[], own = new Set([A[3], T[3]].map((q) => Number(String(q).split(' ').pop())));
+              const fits = (x: number, y: number, z: number) => air.terrainHeight(x, z) < y + 0.3 && air.querySolids(box3(x - 0.3, y + 0.15, z - 0.3, x + 0.3, y + 1.5, z + 0.3)).every((w) => own.has(w.id) && w.box.max.y <= y + 0.5);
+              const leg = (p: number[], q: number[]) => { const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) / 0.2)); for (let k = 0; k <= n; k++) if (!fits(p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n, p[2] + ((q[2] - p[2]) * k) / n)) return false; return true; };
+              for (const [ox, oz] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) for (const up of [0.1, 1, 2, 3, 4, 5, 6, 6.5]) {
+                const y1 = ay + up, X = ax + ox, Z = az + oz;
+                if (!leg([X, ay + 0.05, Z], [X, y1, Z])) continue;
+                for (const [qx, qz] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) for (let t = 1; t >= 0; t -= 0.1) {
+                  const EX = tx + qx, EZ = tz + qz, mx = X + (EX - X) * t, mz = Z + (EZ - Z) * t;
+                  for (const y2 of [y1, ty + 0.05, ty + 1, ty + 2.5]) {
+                    if (y2 > y1 + 1e-6 || y2 < ty) continue;
+                    if (leg([X, y1, Z], [mx, y1, mz]) && leg([mx, y1, mz], [mx, y2, mz]) && leg([mx, y2, mz], [EX, y2, EZ]) && leg([EX, y2, EZ], [EX, ty + 0.05, EZ])) return true;
+                  }
+                }
+              }
+              return false;
+            };
+      const slides = new Set(L.solids.filter((q) => (q as { slideTop?: boolean }).slideTop).map((q) => q.id));
+      for (const stand of [false, true]) upper(() => { E.ENEMY_LIFT = 0.5; E.BUILT25 = true; try {
+        const cl = st.look(false, stand ? undefined : (q: CNode) => !!q.solid && slides.has(q.solid.id)), i = st.hit(cl);
+        const hops = i >= 0 ? (shorten(cl, i, st.phase).hops as unknown as { kind: string; from: unknown[]; to: unknown[]; across: number; rise: number }[]).map((h) => [h.kind, h.from, h.to, h.across, h.rise, rays(h.from, h.to) ? 'CHECKED' : 'NOT CONFIRMED']) : null;
+        out.push({ slideTopsStoodOn: stand, slideTops: slides.size, past: i >= 0, places: cl.reached.reduce((x, v) => x + v, 0), hops });
+      } finally { E.ENEMY_LIFT = 0; E.BUILT25 = false; } });
+      put('slide', { seed, seal: k + 1, out });
+    } else if (env.HOLE === 'hops') {
+      // the hops of a way the verdict found, through the real walls (every seal that stands at that moment included), with a body
+      const d = JSON.parse(files.readFileSync(`${env.OUT}/order-s${seed}-on.json`, 'utf8')) as Record<string, unknown>, L = buildJourney(seed), sealed = L.forts.filter((f) => f.seal?.length), out: unknown[] = [];
+      for (const rows of Object.values(d)) if (Array.isArray(rows)) for (const row of rows as Record<string, unknown>[]) for (const m of ['upperBound', 'withEnemies']) {
+        const w = row?.[m] as { past?: boolean; way?: { hops?: { kind: string; from: unknown[]; to: unknown[]; across: number; rise: number }[] } } | undefined;
+        if (!w?.past || !w.way?.hops) continue;
+        const shut = sealed.slice((row.seal as number) - 1).flatMap((f) => f.seal!), air = new PhysicsWorld({ ...L, solids: [...L.solids, ...shut.map((b, j) => ({ id: 97000 + j, box: b, material: 'stone' as const, tag: 'seal' }))] } as Level);
+            const rays = (A: readonly unknown[], T: readonly unknown[]): boolean => {
+              const [ax, ay, az, tx, ty, tz] = [A[0], A[1], A[2], T[0], T[1], T[2]] as number[], own = new Set([A[3], T[3]].map((q) => Number(String(q).split(' ').pop())));
+              const fits = (x: number, y: number, z: number) => air.terrainHeight(x, z) < y + 0.3 && air.querySolids(box3(x - 0.3, y + 0.15, z - 0.3, x + 0.3, y + 1.5, z + 0.3)).every((w) => own.has(w.id) && w.box.max.y <= y + 0.5);
+              const leg = (p: number[], q: number[]) => { const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) / 0.2)); for (let k = 0; k <= n; k++) if (!fits(p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n, p[2] + ((q[2] - p[2]) * k) / n)) return false; return true; };
+              for (const [ox, oz] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) for (const up of [0.1, 1, 2, 3, 4, 5, 6, 6.5]) {
+                const y1 = ay + up, X = ax + ox, Z = az + oz;
+                if (!leg([X, ay + 0.05, Z], [X, y1, Z])) continue;
+                for (const [qx, qz] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) for (let t = 1; t >= 0; t -= 0.1) {
+                  const EX = tx + qx, EZ = tz + qz, mx = X + (EX - X) * t, mz = Z + (EZ - Z) * t;
+                  for (const y2 of [y1, ty + 0.05, ty + 1, ty + 2.5]) {
+                    if (y2 > y1 + 1e-6 || y2 < ty) continue;
+                    if (leg([X, y1, Z], [mx, y1, mz]) && leg([mx, y1, mz], [mx, y2, mz]) && leg([mx, y2, mz], [EX, y2, EZ]) && leg([EX, y2, EZ], [EX, ty + 0.05, EZ])) return true;
+                  }
+                }
+              }
+              return false;
+            };
+        out.push({ seal: row.seal, rows: m, hops: w.way.hops.map((h) => [h.kind, h.from, h.to, h.across, h.rise, rays(h.from, h.to) ? 'CHECKED' : 'NOT CONFIRMED']) });
+      }
+      put('hops', { seed, out });
+    } else if (env.HOLE === 'opened') {
+      // WHAT THE OPENED SEALS ADD (the lead): the verdict and the stress search at the 2nd and 3rd seal, the fallen bosses' seals shut (as tested before)
+      // and open (as in the game); of the places gained, those he did not already have before that boss fell
+      const L = buildJourney(seed), E = globalThis as { PLUS?: number; ENEMY_LIFT?: number }, out: unknown[] = [];
+      const tier = <T,>(plus: number, up: number, f: () => T): T => upper(() => { E.PLUS = plus; E.ENEMY_LIFT = up; try { return f(); } finally { E.PLUS = 0; E.ENEMY_LIFT = 0; } });
+      const keys = (cl: Closure) => new Set(cl.nodes.filter((_, j) => cl.reached[j]).map(keyOf));
+      for (const [name, plus, up] of [['verdict', 0, 0.5], ['stress', 2, 1.4]] as const) {
+        let before = tier(plus, up, () => keys(stageOf(L, 0).look(false)));
+        for (const k of [1, 2]) {
+          const st = stageOf(L, k);
+          env.FALLEN_SHUT = '1';
+          const shut = tier(plus, up, () => { const cl = st.look(false); return { past: st.hit(cl) >= 0, keys: keys(cl) }; });
+          delete env.FALLEN_SHUT;
+          const cl = tier(plus, up, () => st.look(false)), j = st.hit(cl), gained = cl.nodes.map((_, q) => q).filter((q) => cl.reached[q] && !shut.keys.has(keyOf(cl.nodes[q])));
+          const fresh = gained.filter((q) => !before.has(keyOf(cl.nodes[q]))), by = new Map<string, number[]>();
+          for (const q of fresh) { const c = `${Math.floor(cl.nodes[q].x / 24)},${Math.floor(cl.nodes[q].z / 24)}`; by.set(c, [...(by.get(c) ?? []), q]); }
+          const groups = [...by.values()].sort((a, b) => b.length - a.length).slice(0, 14).map((g) => { const P = g.map((q) => cl.nodes[q]), n = P[0]; return { places: g.length, x: [r2(Math.min(...P.map((p) => p.x))), r2(Math.max(...P.map((p) => p.x)))], z: [r2(Math.min(...P.map((p) => p.z))), r2(Math.max(...P.map((p) => p.z)))], y: [r2(Math.min(...P.map((p) => p.y))), r2(Math.max(...P.map((p) => p.y)))], first: [r2(n.x), r2(n.y), r2(n.z), n.solid ? `${n.solid.tag} ${n.solid.id}` : 'ground'] }; });
+          const way = (q: number) => tier(plus, up, () => shorten(cl, q, st.phase).hops);
+          out.push({ tier: name, seal: k + 1, pastShut: shut.past, pastOpen: j >= 0, placesShut: shut.keys.size, placesOpen: keys(cl).size, gained: gained.length, notHadBefore: fresh.length, groups, ...(j >= 0 ? { way: way(j) } : {}), ...(fresh.length ? { wayToTheLargest: way([...by.values()].sort((a, b) => b.length - a.length)[0][0]) } : {}) });
+          put('opened', { seed, state: 'fallen bosses’ seals open, the next ones shut, fort doors open', out });
+          before = keys(cl);
+        }
+      }
+    } else if (env.HOLE === 'cut') {
+      const L = buildJourney(seed);
+      put('cut', { seed, stretch, seals: (env.SEALS ?? '1').split(',').map((q) => ({ seal: Number(q), ...cut(L, Number(q) - 1) })) });
+    } else if (env.HOLE === 'roof') {
+      const L = buildJourney(seed), cl = reachClosure(L, { x0: 25, z0: 470, x1: 90, z1: 520 }, []);
+      const S = cl.near(44, 489.1, 2.5).filter((i) => Math.abs(cl.nodes[i].y - 64) < 0.3), T = cl.near(68.7, 495.8, 1.5).filter((i) => Math.abs(cl.nodes[i].y - 65.8) <= 1);
+      const ask = () => { let best = Infinity, ok = 0; for (const a of S) for (const b of T) { const e = edgeSlack(cl, a, b); best = Math.min(best, Math.max(e.h, e.rise)); if (e.h <= 0 && e.rise <= 0 && cl.arcClear(a, b)) ok++; } return { places: [S.length, T.length], accepted: ok, slack: r2(best) }; };
+      const was = CLOSURE_OPTS.phase; CLOSURE_OPTS.phase = 'never';
+      put('roof', { old: as(true, ask), corrected: as(false, ask), newSpinOnly: newSpin(() => as(false, ask)) });
+      CLOSURE_OPTS.phase = was;
+    } else if (env.HOLE === 'hard') {
+      const L = buildJourney(seed), of = (old: boolean) => as(old, () => { const c = ascentClosure(L); return { problems: c.problems, table: c.table.map((t) => [t.arena, t.reached, r2(t.hardMargin)]) }; });
+      put('hard', { seed, stretch, old: of(true), corrected: of(false) });
+    } else if (env.HOLE === 'table') {
+      const was = { ...CLOSURE_OPTS }, out: Record<string, unknown> = {};
+      for (const crouch of [false, true]) for (const [name, L] of [['today', buildAscent(seed)], ['journey', buildJourney(seed)]] as const) {
+        CLOSURE_OPTS.phase = 'never'; CLOSURE_OPTS.crouch = crouch;
+        out[`${name}, crouch ${crouch ? 'on' : 'off'}`] = { old: as(true, () => reachedPins(L)), corrected: as(false, () => reachedPins(L)), newRows: upper(() => as(false, () => reachedPins(L))) };
+      }
+      Object.assign(CLOSURE_OPTS, was);
+      put('table', out);
+    }
+  });
+});

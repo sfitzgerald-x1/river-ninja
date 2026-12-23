@@ -1,0 +1,124 @@
+// AS TESTED on main f6dff2e6 (2026-12-22 15:55 UTC: 26 of 26, with corner, crossings and real hops). Needs `box3` from core/math.
+// 1. in reachClosure, right before `const clear = ...`
+  /** A ROUND PIECE IN A FLIGHT's WAY (the lead, 2026-12-22: the palace's gate posts are circles in the physics, as wide as their box's SHORT side, and were
+   *  stated as long boxes, which hid the openings beside them): the square that fits inside the real circle, so a flight never sees less opening than there is. */
+  const flightBoxes = new WeakMap<Solid, Box3>();
+  const fb = (s: Solid): Box3 => {
+    if (s.shape !== 'cylinder') return s.box;
+    let b = flightBoxes.get(s);
+    if (!b) {
+      const r = (Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2) * Math.SQRT1_2, x = (s.box.min.x + s.box.max.x) / 2, z = (s.box.min.z + s.box.max.z) / 2;
+      flightBoxes.set(s, (b = box3(x - r, s.box.min.y, z - r, x + r, s.box.max.y, z + r)));
+    }
+    return b;
+  };
+  /** A WALL AS HIGH AS THE JUMP, tested EXACTLY along the hop's line (the palace owner, 2026-12-22: the samples below stand 0.25 m apart, and a line clipping
+   *  the corner where two walls meet passed between two of them: 0.04 to 0.16 m inside). From under both ends' feet to over his highest: every
+   *  cell the line touches, those it only clips at a corner too. HIS WIDTH: two such walls less than 0.66 m apart (he is 0.7 wide) are one wall, the
+   *  gap between them filled, however he steers; a gap he fits through stays open, wherever in it the line runs. */
+  const NARROW = 0.66;
+  const gapsOf: (Box3[] | undefined)[] = new Array(nx * nz);
+  const tooNarrow = (c: number, r: number): Box3[] => {
+    const k = r * nx + c, had = gapsOf[k];
+    if (had) return had;
+    const near = new Set<Solid>(), out: Box3[] = [], x0 = dom.x0 + c * C, z0 = dom.z0 + r * C;
+    for (let rr = Math.max(0, r - 1); rr <= Math.min(nz - 1, r + 1); rr++) for (let cc = Math.max(0, c - 1); cc <= Math.min(nx - 1, c + 1); cc++) for (const s of cellSolids[rr * nx + cc]) if (fb(s).max.y - fb(s).min.y > 1.5) near.add(s);
+    const all = [...near];
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = fb(all[i]), b = fb(all[j]);
+      const gx = Math.max(a.min.x, b.min.x) - Math.min(a.max.x, b.max.x), gz = Math.max(a.min.z, b.min.z) - Math.min(a.max.z, b.max.z);
+      if (Math.hypot(Math.max(0, gx), Math.max(0, gz)) >= NARROW) continue;
+      const y0 = Math.max(a.min.y, b.min.y), y1 = Math.min(a.max.y, b.max.y);
+      if (y1 - y0 < 1.5) continue;
+      // (between them: the gap on an axis they stand apart on, the stretch they share on the other)
+      const X = [Math.min(Math.max(a.min.x, b.min.x), Math.min(a.max.x, b.max.x)), Math.max(Math.max(a.min.x, b.min.x), Math.min(a.max.x, b.max.x))];
+      const Z = [Math.min(Math.max(a.min.z, b.min.z), Math.min(a.max.z, b.max.z)), Math.max(Math.max(a.min.z, b.min.z), Math.min(a.max.z, b.max.z))];
+      if (X[1] < x0 - 0.05 || X[0] > x0 + C + 0.05 || Z[1] < z0 - 0.05 || Z[0] > z0 + C + 0.05) continue;
+      out.push(box3(X[0], y0, Z[0], X[1], y1, Z[1]));
+    }
+    return (gapsOf[k] = out);
+  };
+  /** (a cell outside the searched domain: a wall run may end there, and its walls stand all the same) */
+  const outside: Map<string, Solid[]> = new Map();
+  const solidsAt = (c: number, r: number): Solid[] => {
+    if (c >= 0 && r >= 0 && c < nx && r < nz) return cellSolids[r * nx + c];
+    const key = `${c},${r}`, had = outside.get(key), x = dom.x0 + (c + 0.5) * C, z = dom.z0 + (r + 0.5) * C;
+    if (had) return had;
+    const q = phys.querySolids(box3(x - C / 2, -1e4, z - C / 2, x + C / 2, 1e4, z + C / 2));
+    outside.set(key, q);
+    return q;
+  };
+  const wallBetween = (u: CNode, v: CNode, top: number): boolean => {
+    const low = Math.min(u.y, v.y) + 0.5, dx = v.x - u.x, dz = v.z - u.z, n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.25));
+    let pc = NaN, pr = NaN;
+    // (a wall whose foot is HIGHER than the take-off, on ground that rises to it: it is closed below as well when less than a crouched body's height
+    //  is left between its foot and the ground there, or what stands on that ground)
+    const standsOn = (foot: number, k: Solid[], t0: number, t1: number): boolean => {
+      let least = Infinity;
+      for (const t of [t0, (t0 + t1) / 2, t1]) {
+        const x = u.x + dx * t, z = u.z + dz * t;
+        let g = phys.terrain.height(x, z);
+        const here = k.filter((w) => x >= fb(w).min.x - 0.02 && x <= fb(w).max.x + 0.02 && z >= fb(w).min.z - 0.02 && z <= fb(w).max.z + 0.02).sort((a, b) => a.box.min.y - b.box.min.y);
+        for (const w of here) if (fb(w).min.y < g + 1 && fb(w).max.y > g) g = fb(w).max.y;
+        least = Math.min(least, g);
+      }
+      return foot < least + 1;
+    };
+    const hits = (c: number, r: number): boolean => {
+      const inside = c >= 0 && r >= 0 && c < nx && r < nz, k0 = solidsAt(c, r);
+      for (const q of [...k0.filter((w) => w !== u.solid && w !== v.solid).map((w) => fb(w)), ...(inside ? tooNarrow(c, r) : [])]) {
+        if (q.max.y <= top) continue;
+        const b = q, E = 0.02;
+        let t0 = 0, t1 = 1;
+        for (const [p, d, lo, hi] of [[u.x, dx, b.min.x - E, b.max.x + E], [u.z, dz, b.min.z - E, b.max.z + E]] as const) {
+          if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) t1 = -1; continue; }
+          const a = (lo - p) / d, e = (hi - p) / d;
+          t0 = Math.max(t0, Math.min(a, e));
+          t1 = Math.min(t1, Math.max(a, e));
+        }
+        // (an end that itself stands within the skin of a wall is at its face, not in it)
+        if (t0 <= t1 && t1 > 1e-3 && t0 < 1 - 1e-3 && (q.min.y < low || standsOn(q.min.y, k0, t0, t1))) return true;
+      }
+      return false;
+    };
+    for (let i = 0; i <= n; i++) {
+      const c = Math.floor((u.x + (dx * i) / n - dom.x0) / C), r = Math.floor((u.z + (dz * i) / n - dom.z0) / C);
+      if (c === pc && r === pr) continue;
+      if (hits(c, r) || (c !== pc && r !== pr && pc === pc && (hits(pc, r) || hits(c, pr)))) return true;
+      pc = c;
+      pr = r;
+    }
+    return false;
+  };
+  /** COMING IN UNDER A ROOF over the landing: at the roof's edge his feet have ONE height, and the body must be free at it just outside and just inside.
+   *  (The samples below are judged each for itself: over a bar's top outside, under the lintel 0.25 m on.) WITH HIS WIDTH (0.6 of his 0.7 m): a line
+   *  through the one point where a bar's end meets the doorway's wall is no way in. He may steer up to 0.7 m along the edge, so a way he has stays. */
+  const underTheEdge = (u: CNode, v: CNode, roof: Solid, top: number): boolean => {
+    const b = fb(roof), dx = v.x - u.x, dz = v.z - u.z, d = Math.hypot(dx, dz), H = 0.3;
+    let t0 = 0, alongX = true;
+    for (const [p, q, lo, hi, isX] of [[u.x, dx, b.min.x, b.max.x, true], [u.z, dz, b.min.z, b.max.z, false]] as const) if (Math.abs(q) > 1e-9) {
+      const t = Math.min((lo - p) / q, (hi - p) / q);
+      if (t > t0) { t0 = t; alongX = !isX; } // (he crosses the edge that lies across this axis)
+    }
+    if (t0 <= 0 || d < 0.2) return true; // (he starts under it)
+    for (const off of [0, 0.35, -0.35, 0.7, -0.7]) {
+      let floor = -Infinity;
+      const bans: [number, number, number][] = [[b.min.y - 1.7, Infinity, b.min.y - CROUCH_HEIGHT]];
+      for (const t of [t0 - 0.05 / d, t0 + 0.05 / d]) {
+        const x = u.x + dx * t + (alongX ? off : 0), z = u.z + dz * t + (alongX ? 0 : off);
+        floor = Math.max(floor, phys.terrain.height(x, z));
+        const near = new Set<Solid>();
+        for (const cx of [x - H, x + H]) for (const cz of [z - H, z + H]) for (const s of solidsAt(Math.floor((cx - dom.x0) / C), Math.floor((cz - dom.z0) / C))) near.add(s);
+        for (const s of near) if (s !== roof && x + H > fb(s).min.x && x - H < fb(s).max.x && z + H > fb(s).min.z && z - H < fb(s).max.z) bans.push([fb(s).min.y - 1.7, fb(s).max.y, fb(s).min.y - CROUCH_HEIGHT]);
+      }
+      const free = (f: number, crouched: boolean) => f >= floor - 1e-6 && f <= top + 1e-6 && bans.every(([lo, hi, low]) => f <= (crouched ? low : lo) + 1e-3 || f >= hi - 1e-3);
+      if ([floor, ...bans.flatMap(([lo, hi]) => [lo, hi])].some((f) => Number.isFinite(f) && free(f, false)) || free(floor, true) || bans.some(([, hi]) => Number.isFinite(hi) && free(hi, true))) return true;
+    }
+    return false;
+  };
+
+// 2. inside `clear`, once `ceil` is known, before the samples:
+    if (wallBetween(u, v, ceil)) return false;
+// 3. inside `clear`, right after `const roofsV = ...`:
+    for (const r of roofsV) if (!underTheEdge(u, v, r, ceil)) return false;
+// 4. everywhere else in `clear`: `fb(s)` in place of `s.box`

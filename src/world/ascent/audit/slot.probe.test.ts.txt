@@ -1,0 +1,69 @@
+// A SHUT GATE's OPENINGS, without any jump: can a body of the player's size pass from one side of a gate's bars to the other, against the physics' own shapes
+// (round posts round), with his feet no higher than he can get them (7.2 m over the ground before the gate: movement's highest, launched red beside a wall)?
+import { it } from 'vitest';
+import { box3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import type { Level, Solid } from '../../../core/contract';
+import { buildJourney } from '../journey';
+import { env, files } from './node';
+
+it('slots', () => {
+  const seed = Number(env.SEED), L = buildJourney(seed), gates = L.barredGates ?? [], r2 = (v: number) => Math.round(v * 100) / 100;
+  const bars = gates.flatMap((g) => g.bar.map((b, j) => ({ id: 96000 + g.id * 20 + j, box: b, material: 'wood' as const, tag: 'bar', slideTop: true }))) as unknown as Solid[];
+  const W = new PhysicsWorld({ ...L, solids: [...L.solids, ...bars] } as Level), out: unknown[] = [];
+  for (const lifted of [true, false]) for (const g of gates) g.bar.forEach((b, j) => {
+    const w0 = lifted ? new PhysicsWorld({ ...L, solids: [...L.solids, ...bars.filter((q) => Math.floor((q.id - 96000) / 20) !== g.id)] } as Level) : W;
+    const wx = b.max.x - b.min.x, wz = b.max.z - b.min.z, thinZ = wz <= wx; // he passes along the bar's thin side
+    const across = thinZ ? 'z' : 'x', S = 0.05, U = 0.1, out3 = 3, side = 1.6;
+    const lo = { x: b.min.x - (thinZ ? side : out3), z: b.min.z - (thinZ ? out3 : side) }, hi = { x: b.max.x + (thinZ ? side : out3), z: b.max.z + (thinZ ? out3 : side) };
+    const nx = Math.round((hi.x - lo.x) / S) + 1, nz = Math.round((hi.z - lo.z) / S) + 1, X = (i: number) => lo.x + i * S, Z = (k: number) => lo.z + k * S;
+    const mx = (b.min.x + b.max.x) / 2, mz = (b.min.z + b.max.z) / 2;
+    for (const from of [-1, 1]) {
+      const fx = thinZ ? mx : from < 0 ? lo.x + 0.4 : hi.x - 0.4, fz = thinZ ? (from < 0 ? lo.z + 0.4 : hi.z - 0.4) : mz, g0 = w0.groundHeight(fx, fz, b.min.y + 1.5).y;
+      const base = Math.min(g0, b.min.y) - 0.5, cap = g.id === 1 ? 79.5 : g0 + 7.2, ny = Math.round((cap - base) / U) + 1, Y = (m: number) => base + m * U, res: Record<string, unknown> = {};
+      for (const [name, h, half] of lifted ? [['upright 0.7 x 1.7', 1.7, 0.35]] as [string, number, number][] : [['upright 0.7 x 1.7', 1.7, 0.35], ['crouched 0.7 x 1.05', 1.05, 0.35], ...[0.65, 0.6, 0.55, 0.5, 0.45, 0.4, 0.3].map((w) => [`${w} wide`, 1.05, w / 2] as const)] as const) {
+        if (Object.values(res).some((v) => (v as { through: boolean }).through)) break; // (the widest body that passes says it)
+        const seen = new Int32Array(nx * ny * nz).fill(-2), q = new Int32Array(nx * ny * nz); let head = 0, tail = 0, hit = -1;
+        const id = (i: number, m: number, k: number) => (m * nz + k) * nx + i, free = (i: number, m: number, k: number) => { const x = X(i), y = Y(m), z = Z(k); return y >= w0.terrainHeight(x, z) - 0.05 && w0.isFree(box3(x - half, y + 0.02, z - half, x + half, y + h, z + half)); };
+        // from the whole face before the gate, 0.4 m in, at every height he can have there
+        const face = thinZ ? (from < 0 ? 8 : nz - 9) : from < 0 ? 8 : nx - 9, goal = thinZ ? nz - 1 - face : nx - 1 - face;
+        for (let m = 0; m < ny; m++) for (let w = 0; w < (thinZ ? nx : nz); w += 2) { const i = thinZ ? w : face, k = thinZ ? face : w; if (free(i, m, k)) { seen[id(i, m, k)] = -1; q[tail++] = id(i, m, k); } }
+        const starts = tail;
+        while (head < tail && hit < 0) {
+          const c = q[head++], i = c % nx, rest = (c - i) / nx, k = rest % nz, m = (rest - k) / nz;
+          if ((thinZ ? k : i) === goal) { hit = c; break; }
+          for (const [a, d, e] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+            const i2 = i + a, m2 = m + d, k2 = k + e; if (i2 < 0 || k2 < 0 || m2 < 0 || i2 >= nx || k2 >= nz || m2 >= ny) continue;
+            const c2 = id(i2, m2, k2); if (seen[c2] !== -2) continue; if (!free(i2, m2, k2)) { seen[c2] = -3; continue; } seen[c2] = c; q[tail++] = c2;
+          }
+        }
+        let way: number[][] | null = null;
+        if (hit >= 0) { way = []; for (let c = hit; c >= 0; c = seen[c]) { const i = c % nx, rest = (c - i) / nx, k = rest % nz, m = (rest - k) / nz; way.unshift([r2(X(i)), r2(Y(m)), r2(Z(k))]); } }
+        const inBar = way?.filter((p) => (thinZ ? p[2] > b.min.z - 0.4 && p[2] < b.max.z + 0.4 : p[0] > b.min.x - 0.4 && p[0] < b.max.x + 0.4));
+        res[name] = { through: hit >= 0, starts, visited: tail, highestOverTheGround: way ? r2(Math.max(...way.map((p) => p[1])) - g0) : null, atTheBar: inBar?.length ? [inBar[0], inBar[inBar.length >> 1], inBar[inBar.length - 1]] : null };
+      }
+      out.push({ lifted, cap: r2(cap - g0), gate: g.id, bar: j, box: [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(r2), across, from: from < 0 ? 'the low side' : 'the high side', groundBefore: r2(g0), res });
+      files.writeFileSync(`${env.OUT}/slots-s${seed}.json`, JSON.stringify({ seed, commit: env.COMMIT, out }));
+    }
+  });
+  // GATES 2 AND 13 TOGETHER (seed-independent coordinates): from the drill yard (z < 816.5) to the ground behind both (x -35.6 to -32.4, z > 821.2)
+  {
+    const S = 0.05, U = 0.1, lo = { x: -38, z: 815.5 }, hi = { x: -28, z: 822.5 }, nx = Math.round((hi.x - lo.x) / S) + 1, nz = Math.round((hi.z - lo.z) / S) + 1, g0 = W.groundHeight(-34, 816, 70).y, base = g0 - 0.5, ny = Math.round(7.7 / U) + 1;
+    const X = (i: number) => lo.x + i * S, Z = (k: number) => lo.z + k * S, Y = (m: number) => base + m * U, id = (i: number, m: number, k: number) => (m * nz + k) * nx + i, res: Record<string, unknown> = {};
+    for (const w of [0.7, 0.65, 0.6, 0.55, 0.5, 0.45, 0.4, 0.3]) {
+      const half = w / 2, seen = new Int32Array(nx * ny * nz).fill(-2), q = new Int32Array(nx * ny * nz); let head = 0, tail = 0, hit = -1, onDeck = 0;
+      const free = (i: number, m: number, k: number) => { const x = X(i), y = Y(m), z = Z(k); return y >= W.terrainHeight(x, z) - 0.05 && W.isFree(box3(x - half, y + 0.02, z - half, x + half, y + 1.05, z + half)); };
+      for (let m = 0; m < ny; m++) for (let i = 0; i < nx; i += 2) if (free(i, m, 10)) { seen[id(i, m, 10)] = -1; q[tail++] = id(i, m, 10); }
+      while (head < tail) {
+        const c = q[head++], i = c % nx, rest = (c - i) / nx, k = rest % nz, m = (rest - k) / nz;
+        if (X(i) > -31 && Z(k) > 819.5) onDeck++;
+        if (X(i) > -35.6 && X(i) < -32.4 && Z(k) > 821.2) { hit = c; break; }
+        for (const [a, d, e] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) { const i2 = i + a, m2 = m + d, k2 = k + e; if (i2 < 0 || k2 < 0 || m2 < 0 || i2 >= nx || k2 >= nz || m2 >= ny) continue; const c2 = id(i2, m2, k2); if (seen[c2] !== -2) continue; if (!free(i2, m2, k2)) { seen[c2] = -3; continue; } seen[c2] = c; q[tail++] = c2; }
+      }
+      const way: number[][] = []; for (let c = hit; c >= 0; c = seen[c]) { const i = c % nx, rest = (c - i) / nx, k = rest % nz, m = (rest - k) / nz; way.unshift([r2(X(i)), r2(Y(m)), r2(Z(k))]); }
+      res[`${w} wide`] = { through: hit >= 0, visited: tail, reachesTheGallery: onDeck > 0, way: way.filter((_, n) => n % 12 === 0).slice(-14) };
+      if (hit >= 0) break;
+    }
+    files.writeFileSync(`${env.OUT}/slots-joint-s${seed}.json`, JSON.stringify({ seed, commit: env.COMMIT, ground: r2(g0), res }));
+  }
+}, 3600000);

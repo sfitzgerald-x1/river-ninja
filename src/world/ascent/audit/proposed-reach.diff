@@ -1,9 +1,70 @@
-FOR THE WORLD CODER (arena audit), v5: the hops the real player has made, and the test that the reach model accepts every one.
-Two new files; closure.ts is his (rn/world-order-check-2). Run against it: tsc clean, 5 of 5, crossings.test.ts 6 of 6.
-
-diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.ts
---- a/src/world/ascent/realHops.test.ts	1969-12-31 18:00:00
-+++ b/src/world/ascent/realHops.test.ts	2026-12-22 06:58:16
+diff --git a/src/world/ascent/corner.test.ts b/src/world/ascent/corner.test.ts
+new file mode 100644
+index 0000000..3f17423
+--- /dev/null
++++ b/src/world/ascent/corner.test.ts
+@@ -0,0 +1,56 @@
++import { expect, it } from 'vitest';
++import type { Level, Solid } from '../../core/contract';
++import { box3 } from '../../core/math';
++import { terrainFromFn } from '../../core/terrain';
++import { CLOSURE_OPTS, reachClosure } from './closure';
++// THE CALIBRATION (the lead, the captain): two 30 m walls that meet corner to corner (the palace, 65a3d877, at (61.5, 788.6)). 6 cm of overlap, a bare
++// touch and a 0.5 m gap hold; a real 1.0 m gap lets him through. On flat ground, and with the walls' feet HIGHER than the take-off, on a rise of 2.5 m
++// (the way the first fix still let through); and walls that hang 2.5 m over flat ground are passed under.
++const level = (gap: number, foot: number, rise: number): Level => {
++  const s = (id: number, b: Solid['box']): Solid => ({ id, box: b, material: 'stone', tag: 'wall' }) as Solid;
++  return { terrain: terrainFromFn(-40, -40, 1, 81, 81, (x) => (x < 4 ? rise : 0)), zones: [], rivers: [], decor: [], forts: [], checkpoints: [], spawns: { player: { x: 8.5, y: 0, z: -4.5 }, playerYaw: 0, enemies: [] },
++    solids: [s(1, box3(-40, foot, -0.8, -gap, 30, 0)), s(2, box3(0, foot, 0, 1, 30, 40))] } as unknown as Level;
++};
++const CASES: [string, number, number, number, boolean][] = [];
++for (const [where, foot, rise] of [['flat', -1, 0], ['feet above the take-off', 2, 2.5]] as const) for (const [gap, through] of [[-0.06, false], [0, false], [0.5, false], [1, true]] as const) CASES.push([where, gap, foot, rise, through]);
++CASES.push(['hanging 2.5 m over the ground', 0, 2.5, 0, true]);
++for (const [where, gap, foot, rise, through] of CASES) it(`${where}, ${gap} m between them: ${through ? 'through' : 'closed'}`, () => {
++  CLOSURE_OPTS.phase = 'never';
++  const cl = reachClosure(level(gap, foot, rise), { x0: -20, z0: -20, x1: 20, z1: 20 }, [{ x: 8.5, y: 0, z: -4.5 }], [], { exact: true });
++  CLOSURE_OPTS.phase = 'auto';
++  expect(cl.nodes.some((n, i) => cl.reached[i] && n.x > 2 && n.z > 1), 'he moves at all').toBe(true);
++  const got = cl.nodes.findIndex((n, i) => cl.reached[i] && n.x < -1 && n.z > 1);
++  if (got >= 0 && !through) { const w: string[] = []; for (let k = got; k >= 0; k = cl.parent[k]) { const n = cl.nodes[k]; w.unshift(`(${n.x.toFixed(2)}, ${n.y.toFixed(2)}, ${n.z.toFixed(2)})${n.solid ? ` on ${n.solid.id}` : ''}`); } console.log(`CORNER ${where} ${gap}: ${w.slice(-6).join(' -> ')} || ${cl.chain(got).slice(-4).join(' -> ')}`); }
++  expect(got >= 0).toBe(through);
++});
++
++// THE BARRED HALL (the Shogun's, 65a3d877): an 8.6 m hall with a slab over it, a doorway 10 m wide under a lintel, its bar 1 m before it, as high as the lintel's
++// underside. Open he walks in and flies in; barred nobody comes in, not off the bar's top, not from a rock higher than the roof
++const hall = (rock: boolean): Level => {
++  let id = 1;
++  const s = (tag: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Solid => ({ id: id++, box: box3(x0, y0, z0, x1, y1, z1), material: 'stone', tag }) as Solid;
++  return { terrain: terrainFromFn(-60, -60, 1, 121, 121, () => 0), zones: [], rivers: [], decor: [], forts: [], checkpoints: [], spawns: { player: { x: 0, y: 0, z: -15 }, playerYaw: 0, enemies: [] },
++    solids: [s('wall', -19, -1, 0, -5, 8.6, 1), s('wall', 5, -1, 0, 19, 8.6, 1), s('beam', -5, 6, 0, 5, 8.6, 1), s('wall', -19, -1, 25, 19, 8.6, 26), s('wall', -19, -1, 1, -18, 8.6, 25), s('wall', 18, -1, 1, 19, 8.6, 25), s('roof', -19, 8.6, 0, 19, 9.2, 26), ...(rock ? [s('rock', 6, -1, -26, 12, 9.5, -20)] : [])] } as unknown as Level;
++};
++for (const rock of [false, true]) for (const barred of [false, true]) it(`a hall from ${rock ? 'a rock over its roof' : 'the ground'}, ${barred ? 'barred: closed' : 'open: in'}`, () => {
++  CLOSURE_OPTS.phase = 'always';
++  (globalThis as { BARS_SLIDE?: boolean }).BARS_SLIDE = true;
++  const cl = reachClosure(hall(rock), { x0: -40, z0: -40, x1: 40, z1: 40 }, [rock ? { x: 9.5, y: 9.5, z: -22.5 } : { x: 0.5, y: 0, z: -15.5 }], barred ? [box3(-5, 0, -1, 5, 6, 0)] : [], { exact: true });
++  CLOSURE_OPTS.phase = 'auto';
++  const got = cl.nodes.findIndex((n, i) => cl.reached[i] && n.y < 5 && Math.abs(n.x) < 17 && n.z > 1.5 && n.z < 24.5);
++  if (got >= 0 && barred) console.log(`CORNER hall ${rock}: ${cl.chain(got).slice(-4).join(' -> ')}`);
++  expect(got >= 0).toBe(!barred);
++});
++
++// A ROUND POST STATED AS A LONG BOX (gate 1 of the palace, 65a3d877): an opening 2.4 m wide between two high walls, a post in it stated 2.4 x 0.6 m. Round it is
++// 0.6 m thick and leaves 0.9 m on either side: he gets through. As a real box it fills the opening
++for (const round of [true, false]) it(`a post stated 2.4 m wide in a 2.4 m opening, ${round ? 'round: through' : 'square: closed'}`, () => {
++  let id = 1;
++  const s = (x0: number, z0: number, x1: number, z1: number, o: object = {}): Solid => ({ id: id++, box: box3(x0, -1, z0, x1, 20, z1), material: 'stone', tag: 'wall', ...o }) as Solid;
++  const L = { terrain: terrainFromFn(-60, -60, 1, 121, 121, () => 0), zones: [], rivers: [], decor: [], forts: [], checkpoints: [], spawns: { player: { x: 0, y: 0, z: -8 }, playerYaw: 0, enemies: [] },
++    solids: [s(-60, 0, -1.2, 0.6), s(1.2, 0, 60, 0.6), s(-1.2, 0, 1.2, 0.6, round ? { shape: 'cylinder' } : {})] } as unknown as Level;
++  CLOSURE_OPTS.phase = 'never';
++  const cl = reachClosure(L, { x0: -30, z0: -30, x1: 30, z1: 30 }, [{ x: 0.5, y: 0, z: -8.5 }], [], { exact: true });
++  CLOSURE_OPTS.phase = 'auto';
++  expect(cl.nodes.some((n, i) => cl.reached[i] && n.z > 2)).toBe(round);
++});
+diff --git a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.ts
+new file mode 100644
+index 0000000..02384ff
+--- /dev/null
++++ b/src/world/ascent/realHops.test.ts
 @@ -0,0 +1,88 @@
 +// THE MODEL ACCEPTS EVERY HOP THE REAL PLAYER HAS MADE (src/world/realHops.ts): were it shorter than him, a level he can break out
 +// of would pass. Each hop is asked as ONE jump (the closure's own edge test), never through a relay.
@@ -93,10 +154,12 @@ diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.t
 +    expect(refused).toEqual([]);
 +  });
 +});
-diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
---- a/src/world/realHops.ts	1969-12-31 18:00:00
-+++ b/src/world/realHops.ts	2026-12-22 06:58:16
-@@ -0,0 +1,170 @@
+diff --git a/src/world/realHops.ts b/src/world/realHops.ts
+new file mode 100644
+index 0000000..1d23de1
+--- /dev/null
++++ b/src/world/realHops.ts
+@@ -0,0 +1,189 @@
 +// HOPS THE REAL PLAYER HAS MADE. The reach model (ascent/closure.ts) must accept every one of them: a model shorter than the
 +// player passes a level he can break out of. `airAcross` takes its limits from here where the measured tables fall short, and
 +// ascent/realHops.test.ts asks the model each hop. A NEW HOP IS A NEW ROW; a row leaves only when the player can no longer make it.
@@ -111,15 +174,16 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 + *  they set no limit any more; the rows stay as a record of the old spin. */
 +export const RAISED_REMEASURED: boolean = true;
 +
-+/** BARE EARTH: the one height he is known never to have topped (a 5.5 m bank of 85° earth: 0 of 9,000; one of 5 m he climbs, 230 to 280 times in
-+ *  6,000). Under it he may climb a face from its own foot (closure.ts). */
-+export const EARTH_NEVER = 5.5;
++/** BARE EARTH CLIMBED FROM ITS OWN FOOT: the highest bank he has topped (85°, flat foot, 0.5 m grid: 5.05 m, 336 of 10,000 with no ability; from 5.1 m up
++ *  never, 10,000 to 20,000 tries a kit; abilities do not help; his feet reach 5.14 m: movement 7d81a266), and the model's limit, + 5 % as every
++ *  long-searched row (the lead, 2026-12-22). A bump at the foot counts as height; the 2 m grid run is still owed. BUILD against 5.5 m, not this. */
++export const EARTH_TOPPED = 5.05, EARTH_CLIMB = 5.3;
 +/** ... and across a gap: no landing on bare earth 4 m up or higher, with Phase or without (movement, 4,600 tries a row). It holds once the rows
 + *  made with the old spin go: he did land higher with that. */
 +export const EARTH_FLIGHT_NEVER = 4;
 +
 +export interface FlatHop { gap: number; rise: number; onto: 'solid' | 'terrain'; phase: boolean; spin: 'today' | 'any'; what: string; log: string; /** the best of a long search (36,000 tries or more) */ long?: boolean }
-+export interface LevelHop { seed: number; from: readonly number[]; to: readonly number[]; within: number; phase: boolean; spin: 'today' | 'any'; what: string; log: string }
++export interface LevelHop { seed: number; from: readonly number[]; to: readonly number[]; within: number; phase: boolean; spin: 'today' | 'any'; what: string; log: string; /** what closed it: he can no longer make it there, kept as a record, not asked */ gone?: string }
 +
 +export const FLAT_HOPS: readonly FlatHop[] = [
 +  { gap: 26, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'L4 3 x 3 m pier from rest', log: 'gorge-level-and-lower.txt:13' },
@@ -207,6 +271,22 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +  { gap: 28, rise: 5.5, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint onto a built edge 5.5 m up', log: 'raised-landings-2-main-e47c7953.txt' },
 +  { gap: 25.5, rise: 1, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 1 m up (36,700 tries, one landing)', log: 'raised-landings-long-main-e47c7953.txt', long: true },
 +  { gap: 21.5, rise: 2.25, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 2.25 m up (18,200 tries)', log: 'raised-landings-long-main-e47c7953.txt' },
++  { gap: 23, rise: 1.5, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 1.5 m up (two searches, 40,400 tries)', log: 'movement 26b134f5, main e47c7953', long: true },
++  { gap: 22.5, rise: 1.75, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 1.75 m up (two searches, 40,400 tries)', log: 'movement 26b134f5, main e47c7953', long: true },
++  { gap: 38, rise: -2, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 2 m lower', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 36.5, rise: -1, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 1 m lower', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 34.5, rise: -0.5, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 0.5 m lower', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 32, rise: 1.5, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 1.5 m up', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 32, rise: 1.75, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 1.75 m up', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 31.5, rise: 2, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 2 m up (second search)', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 40.5, rise: -2, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint onto a built edge 2 m lower', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 39, rise: -1, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint onto a built edge 1 m lower', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 39, rise: -0.5, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint onto a built edge 0.5 m lower', log: 'roof-and-low-earth-main-e47c7953.txt' },
++  { gap: 20, rise: 3, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 3 m up (two long searches)', log: 'no-ability-2m-banks-long-main-e47c7953.txt', long: true },
++  { gap: 21.5, rise: 2.5, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 2.5 m up (two long searches)', log: 'no-ability-2m-banks-long-main-e47c7953.txt', long: true },
++  { gap: 21.5, rise: 4.5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 4.5 m up (two long searches)', log: 'no-ability-2m-banks-long-main-e47c7953.txt', long: true },
++  { gap: 20.5, rise: 5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 5 m up (two long searches)', log: 'no-ability-2m-banks-long-main-e47c7953.txt', long: true },
++  { gap: 18.5, rise: 5.5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 5.5 m up (two long searches)', log: 'no-ability-2m-banks-long-main-e47c7953.txt', long: true },
 +  { gap: 25.5, rise: 0, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth at level (two searches, 38,000 tries)', log: 'earth-at-level-main-e47c7953.txt', long: true },
 +  { gap: 34.5, rise: 0, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth at level', log: 'earth-at-level-main-e47c7953.txt' },
 +  { gap: 26.5, rise: 2.5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 2.5 m up', log: 'earth-at-level-main-e47c7953.txt' },
@@ -220,7 +300,7 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +  { seed: 1, from: [69.0, 65.8, 527.0], to: [74, 61.5, 549], within: 3.5, phase: false, spin: 'today', what: 'ledge → past his seal (search B)', log: 'k_gate_seed1.txt hop 3' },
 +  { seed: 100, from: [44.5, 64.0, 489.1], to: [67.3, 65.6, 495.3], within: 1.5, phase: false, spin: 'today', what: 'gatehouse roof → ledge', log: 'k_gate_main.txt leg 1' },
 +  { seed: 100, from: [70.0, 65.9, 530.5], to: [70.5, 62.7, 552.5], within: 3.5, phase: false, spin: 'today', what: 'ledge → past his seal', log: 'k_gate_main.txt hop 3' },
-+  { seed: 100, from: [66.5, 65.5, 531.5], to: [70.5, 62.7, 552.5], within: 3.5, phase: false, spin: 'any', what: 'ledge → past his seal', log: 'k_gate_new.txt hop 3' },
++  { seed: 100, from: [66.5, 65.5, 531.5], to: [70.5, 62.7, 552.5], within: 3.5, phase: false, spin: 'any', what: 'ledge → past his seal', log: 'k_gate_new.txt hop 3', gone: '#503: no place to stand is left on that ledge' },
 +  { seed: 100, from: [-3.3, 75.5, 421.0], to: [16.1, 63.0, 451.9], within: 1.5, phase: false, spin: 'any', what: 'rock 1478 → run-rock 1780', log: 'k_round100.txt leg 3' },
 +  { seed: 100, from: [16.1, 63.0, 451.9], to: [10.4, 63.0, 470.1], within: 1.5, phase: false, spin: 'any', what: 'run-rock 1780 → the bank', log: 'k_round100.txt leg 4' },
 +  { seed: 100, from: [10.4, 63.0, 470.1], to: [30.8, 65.2, 469.1], within: 1.5, phase: false, spin: 'any', what: 'the bank → the east bank', log: 'k_round100.txt leg 5' },
@@ -232,7 +312,7 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +
 +const binds = (h: FlatHop): boolean => h.spin === 'any' || !RAISED_REMEASURED;
 +export const flatHops = (): FlatHop[] => FLAT_HOPS.filter(binds);
-+export const levelHops = (): LevelHop[] => LEVEL_HOPS.filter((h) => SPIN_LIFTS || h.spin === 'any');
++export const levelHops = (): LevelHop[] => LEVEL_HOPS.filter((h) => !h.gone && (SPIN_LIFTS || h.spin === 'any'));
 +
 +/** A row searched only ONCE may be this much too short (movement: + 1 m of earth grew by 2 m in its long search). */
 +export const ONCE_MARGIN = 2;
@@ -255,15 +335,17 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +
 +/** The longest gap (m, edge to edge) the model lets him cross onto a landing `rise` m up, before the margin; 0 if none. AN UPPER BOUND (the lead):
 + *  where his kind of flight is not measured, the nearest LOWER landing's distance holds (he may fall short of it, never pass it), and a row
-+ *  of ANOTHER kind never shortens it. Bare earth under its first row: the built edge's; at EARTH_NEVER and over: none. What he lands on
++ *  of ANOTHER kind never shortens it. Bare earth under its first row: the built edge's; at EARTH_FLIGHT_NEVER and over: none. What he lands on
 + *  without a hold (bare earth) he lands on with one, and what he does without Phase he does with it. */
 +export function realReach(rise: number, onto: 'solid' | 'terrain', phase: boolean): number {
-+  if (onto === 'terrain' && rise >= (RAISED_REMEASURED ? EARTH_FLIGHT_NEVER : EARTH_NEVER)) return 0;
++  if (onto === 'terrain' && rise >= EARTH_FLIGHT_NEVER) return 0;
 +  const of = (o: 'solid' | 'terrain', p: boolean): number => ownReach(rise, o, p) ?? ownReach(rise, 'solid', p) ?? 0;
 +  let best = of(onto, phase);
-+  if (onto === 'solid') best = Math.max(best, of('terrain', phase));
-+  if (phase) best = Math.max(best, of(onto, false), onto === 'solid' ? of('terrain', false) : 0);
++  // (what he lands on without a hold he lands on with one: only as high as he does land on bare earth, not its last row carried on upwards)
++  const earth = onto === 'solid' && rise < EARTH_FLIGHT_NEVER;
++  if (earth) best = Math.max(best, of('terrain', phase));
++  if (phase) best = Math.max(best, of(onto, false), earth ? of('terrain', false) : 0);
 +  return best;
 +}
-+/** The highest bare earth (m over the take-off) the model lets him get onto at all: anything under EARTH_NEVER. */
-+export const realEarthRise = (): number => EARTH_NEVER - 1e-3;
++/** The highest bare earth (m over the take-off) the model lets him get onto at all: from its own foot, up to EARTH_CLIMB. */
++export const realEarthRise = (): number => EARTH_CLIMB;
