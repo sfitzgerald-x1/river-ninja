@@ -253,7 +253,7 @@ src/world/journey/forestFork.test.ts	40	src/mechanics/player/index.ts src/poc/wo
 src/world/journey/forestSides.test.ts	40	src/mechanics/player/index.ts src/poc/world/routeDriver.ts src/world/journey/forestHunt.design.ts src/world/journey/smoothWay.ts	nightly
 src/world/journey/forestWay.test.ts	42	src/mechanics/player/index.ts src/poc/world/routeDriver.ts src/world/journey/forestHunt.design.ts src/world/journey/smoothWay.ts	nightly
 src/world/journey/mourners.fight.test.ts	61	src/mechanics/combat/index.ts src/mechanics/heavy/heavy.ts src/mechanics/heavy/index.ts src/mechanics/phantom/index.ts src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/tuning.ts src/mechanics/wisp/index.ts src/world/journey/mourners.ts src/world/stretch.ts	nightly
-src/world/journey/mourners.test.ts	217	src/mechanics/player/testkit.ts src/mechanics/shared/growth.ts src/world/journey/forestHunt.ts src/world/journey/mourners.ts src/world/metrics.ts src/world/stretch.ts src/world/trunks.ts src/world/valleyRecess.ts	nightly
+src/world/journey/mourners.test.ts	251	src/mechanics/player/testkit.ts src/mechanics/shared/growth.ts src/world/journey/forestHunt.ts src/world/journey/heartWell.ts src/world/journey/mourners.ts src/world/journey/mournersOn.ts src/world/metrics.ts src/world/stretch.ts src/world/trunks.ts src/world/valleyRecess.ts	nightly
 src/world/northLift.reach.test.ts	106	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyGorge.ts	nightly
 src/world/stoneBridge.test.ts	125	src/game/crossingHints.ts src/mechanics/player/index.ts src/mechanics/player/jumpkit.ts src/mechanics/player/testkit.ts src/world/stoneBridge.ts src/world/stretch.ts src/world/valleyGorge.ts	nightly
 src/world/valleyCaps.test.ts	169	src/world/slideTop.ts	nightly
@@ -263,3 +263,4 @@ src/world/valleyRecess.test.ts	522	src/world/forestGround.ts src/world/journey/m
 src/world/valleyRiver.test.ts	81	src/world/valleyRiver.ts	nightly
 src/world/valleyRock.test.ts	140	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyDrops.ts src/world/valleyGorge.ts src/world/valleyRock.ts	nightly
 src/world/valleyRockTop.test.ts	387	src/world/forestGround.ts src/world/valleyGorge.ts src/world/valleyRock.ts	nightly
+src/world/journey/heartWell.test.ts	41	src/world/journey/heartWell.ts src/world/journey/mourners.ts src/world/slideTop.ts	nightly
