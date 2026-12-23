@@ -177,9 +177,9 @@ function posted(posts: ReturnType<typeof post>[], at0: Vec3, engaged: boolean) {
 const relTimes = (w: ReturnType<typeof posted>['w'], from = 0) => w.releases().filter((e) => e.time >= from).map((e) => ({ t: e.time, by: e.p.ownerId as number }));
 
 describe('THE VOLLEY — the turn goes only to a post that can start a draw now (review)', () => {
-  // two posts 14–16 m from the player, a third 33.1 m off: it SEES him (alert sight 34 m) but cannot shoot (maxRange 30)
+  // two posts 14–16 m from the player, a third 43.3 m off: it SEES him (alert sight 44 m) but cannot shoot (maxRange 40)
   const NEAR = [post(box3(12, 0, -1.5, 15, 6, 1.5)), post(box3(-15, 0, -1.5, -12, 6, 1.5))];
-  const FAR = post(box3(-1.5, 0, 31.6, 1.5, 6, 34.6));
+  const FAR = post(box3(-1.5, 0, 41.8, 1.5, 6, 44.8));
   it('a post that sees him but is out of range never holds the turn: the two in range alternate every gap (± one draw)', () => {
     const { w } = posted([...NEAR, FAR], at(0, 0, 0), true);
     w.run(60);

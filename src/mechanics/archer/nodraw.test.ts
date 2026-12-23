@@ -26,7 +26,7 @@ function zoned(): Level {
   L.spawns.enemies = [ambusher];
   return L;
 }
-const IN_SHRINE = at(4, 0, 30); // 10.8 m from the shrine, 30.3 m … (in its disc; 30 m from the archer: in range)
+const IN_SHRINE = at(4, 0, 30); // 10.8 m from the shrine, 30.3 m from the archer (in its disc, in range)
 const OUT_SHRINE = at(0, 0, 22); // 18 m from the shrine: outside its disc; 22 m from the archer
 type A = { shot: string; inNoDrawZone(c: unknown, p: { x: number; y: number; z: number }): boolean; zoneStats: { refused: number; answers: number }; aborts: Record<string, number>; view(): unknown };
 function setup(playerAt: { x: number; y: number; z: number }, extra: Parameters<typeof archerSpawn>[3] = {}) {
@@ -266,12 +266,14 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
   const table = (name: string, L: Level) => {
     const rows: string[] = [];
     const changed: number[] = [];
+    const near: number[] = [];
     for (const sp of L.spawns.enemies.filter((e) => e.class === 'archer')) {
       const w = arena([sp], at(sp.pos.x, sp.pos.y, sp.pos.z + 40), { level: L, player: 'stub' });
       const a = w.archers[0] as unknown as A;
       const c = w.ctx();
-      // every point within its range (30 m) on a 2 m grid, at the ground: any inside a zone?
+      // every point within its range (40 m) on a 2 m grid, at the ground: any inside a zone?
       let inZone = 0;
+      let inNear = 0; // (of them, within the 30 m of the old bow)
       let total = 0;
       let mismatch = 0;
       for (let dx = -ARCHER.maxRange; dx <= ARCHER.maxRange; dx += 2)
@@ -284,13 +286,16 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
           const mine = a.inNoDrawZone(c, { x, y, z });
           if (mine !== oracle(L, sp.groupId, sp.fortId !== undefined, { x, y, z }, sp.pos)) mismatch++;
           if (mine) inZone++;
+          if (mine && dx * dx + dz * dz <= 30 * 30) inNear++;
         }
       rows.push(`${sp.id} g${sp.groupId}${sp.fortId !== undefined ? ' fort' : ''}: ${inZone} of ${total} ground points within its range are in a zone`);
       if (inZone) changed.push(sp.id);
+      if (inNear) near.push(sp.id);
       expect(mismatch, `${sp.id}: points where the production test and the hand-written oracle disagree`).toBe(0);
     }
     console.log(`[nodraw] ${name}: ${rows.join(' · ')}`);
-    return changed.sort((p, q) => p - q);
+    const byId = (p: number, q: number) => p - q;
+    return { changed: changed.sort(byId), near: near.sort(byId) };
   };
   it('the journey (seed 1): only 113, 115, 2008, 2101 and the palace\'s 3012, 3013 and 3014 have a zone within their range (+ 2209 once he stands by the forest hunt)', () => {
     // (3012 and 3013, over the Arrow Walk: the GARDEN GATE shrine's rest circle at the edge of their range; 3014, on the pagoda: the
@@ -298,9 +303,14 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     const L = buildJourney(1);
     // the hunters' forest: its hunt bounds come within the village archer 2209's range
     const village = L.hunts?.length && L.spawns.enemies.some((e) => e.id === 2209) ? [2209] : [];
-    expect(table('journey', L)).toEqual([113, 115, 2008, 2101, ...village, 3012, 3013, 3014]);
+    // (the 40 m bow adds none: the nearest other, 114, has the Fort shrine's disc 43 m off)
+    expect(table('journey', L).changed).toEqual([113, 115, 2008, 2101, ...village, 3012, 3013, 3014]);
   }, 300_000);
-  it("today's layout (seed 1): only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside their range)", () => {
-    expect(table('today', buildAscent(1))).toEqual([113, 115, 125, 143]);
+  it("today's layout (seed 1): within 30 m only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside it); the 40 m bow adds at most 124 and 131", () => {
+    const { changed, near } = table('today', buildAscent(1));
+    expect(near).toEqual([113, 115, 125, 143]);
+    for (const id of near) expect(changed).toContain(id);
+    // 124 stands 12 m behind 125, and 131 looks over the avenue: a shrine's disc may begin between 30 and 40 m from them
+    expect(changed.filter((id) => !near.includes(id) && ![124, 131].includes(id))).toEqual([]);
   }, 300_000);
 });

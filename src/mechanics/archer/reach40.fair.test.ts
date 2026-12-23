@@ -1,0 +1,175 @@
+// THE 40 m BOW: IS IT FAIR? The real player on flat ground against one posted lookout at 15, 25, 30, 35 and 40 m, 40 arrows a
+// cell. (a) The share of arrows that hit a player who stands, walks, runs or sprints across her line, measured as feel.test.ts
+// measures the figures quoted at ARCHER.leadSpeedCap (a fresh arena per shot, the first arrow, the same offsets and seeds), so
+// that the numbers compare. (b) The share dodged by a DECENT and an ORDINARY player, who walk and answer her warning with a
+// sideways roll. (c) The arrow's flight time and the height of its arc.
+//
+// She is HELD on her spot: a lookout may shuffle 2.5 m on her post toward her band, and the cell's distance would not be the
+// distance. (Her bow is 0.45 m in front of her: at 40 m she shoots from 39.55 m.)
+import { describe, expect, it } from 'vitest';
+import { BODY_SIZE, type Action, type InputState } from '../../core/contract';
+import { Rng } from '../../core/math';
+import { ARCHER } from '../shared/tuning';
+import { ARCHER_AI } from './archer';
+import { flightPath, solveShot } from './ballistics';
+import { arena, archerSpawn, at, type Arena } from './testkit';
+
+const PI = Math.PI;
+const T = { timeout: 900_000 };
+const DISTANCES = [15, 25, 30, 35, 40];
+const SHOTS = 40;
+const pct = (h: number, n: number) => `${h}/${n} (${Math.round((100 * h) / Math.max(1, n))} %)`;
+
+function posted(id: number, d: number, x0: number): Arena {
+  return arena([archerSpawn(id, at(0, 0, d), PI, { watch: [at(0, 1.2, 0)] })], at(x0, 0, 0));
+}
+function hold(w: Arena, d: number): void {
+  const a = w.archers[0];
+  a.pos.x = 0;
+  a.pos.z = d;
+  a.vel.x = 0;
+  a.vel.z = 0;
+}
+const struck = (w: Arena, projectileId: unknown) => w.events('projectileImpact', (p) => p.projectileId === projectileId && p.onEntity === true).length > 0;
+
+type Mode = 'stand' | 'walk' | 'run' | 'sprint';
+const SPEED: Record<Mode, number> = { stand: 0, walk: 3.5, run: 8.5, sprint: 12.5 };
+
+/** One shot at a player crossing her line (feel.test.ts `crossing`, with a posted lookout held at `d`): did the first arrow hit? */
+function crossing(d: number, mode: Mode, seed: number): boolean | null {
+  const rng = new Rng(seed * 7919 + 13);
+  const dir = rng.chance(0.5) ? 1 : -1;
+  const w = posted(500 + seed, d, -dir * SPEED[mode] * rng.range(0.9, 1.5));
+  w.run(0.1);
+  w.alertAll();
+  const delay = rng.range(0, 0.4);
+  const key: Action = dir > 0 ? 'left' : 'right'; // camera yaw 0: right = −x
+  // (6 s, not feel's 3: at 40 m he starts out of her range and she draws only as he comes into it)
+  w.run(
+    6,
+    (t) => {
+      hold(w, d);
+      if (mode === 'stand' || t < 0.1 + delay) return w.input();
+      const i = w.input(mode === 'sprint' ? [key, 'sprint'] : [key]);
+      if (mode === 'walk') i.move = { x: dir > 0 ? -0.45 : 0.45, y: 0 };
+      return i;
+    },
+    () => w.releases().length > 0 && w.sim.time > w.releases()[0].time + ARCHER.arrowLife,
+  );
+  return w.releases().length ? struck(w, w.releases()[0].p.projectileId) : null;
+}
+
+interface Bot {
+  name: string;
+  /** He answers `answers` of every `of` warnings (which ones: seeded)… */
+  answers: number;
+  of: number;
+  /** …with a roll pressed this long (s) before the release. */
+  lead: readonly [number, number];
+}
+const DECENT: Bot = { name: 'decent', answers: 4, of: 5, lead: [0.1, 0.25] };
+const ORDINARY: Bot = { name: 'ordinary', answers: 1, of: 2, lead: [0, 0.4] };
+
+/**
+ * SHOTS arrows at one player who walks to and fro across her line and rolls sideways on her warning. He turns round only while
+ * nothing is drawn or in the air, so that the roll is all he dodges with. Healed every step: every arrow counts the same.
+ */
+function dodging(d: number, bot: Bot, seed: number) {
+  const rng = new Rng(seed * 6151 + d * 31 + bot.of);
+  const w = posted(700 + seed, d, 0);
+  w.run(0.1);
+  w.alertAll();
+  let dir = rng.chance(0.5) ? 1 : -1; // +1: toward +x ('left' at camera yaw 0)
+  let block: boolean[] = [];
+  let warned = 0;
+  let pressAt = Infinity;
+  let rollDir = 1;
+  let letGo = false;
+  let answeredNow = false;
+  const answered: boolean[] = []; // per arrow loosed
+  const warnings = () => w.events('enemyTelegraph', (p) => p.kind === 'shoot');
+  const input = (t: number): InputState => {
+    hold(w, d);
+    if (t >= pressAt - 1e-9) {
+      pressAt = Infinity;
+      dir = rollDir; // (he walks on the way he rolled)
+      letGo = true;
+      return w.input([dir > 0 ? 'left' : 'right'], ['dodge']);
+    }
+    const last = w.releases().at(-1);
+    const quiet = w.archers[0].debug().shot !== 'draw' && (!last || t > last.time + ARCHER.arrowLife);
+    if (quiet && w.player.pos.x * dir > 3) dir = -dir;
+    const i = w.input([dir > 0 ? 'left' : 'right'], [], letGo ? ['dodge'] : []);
+    letGo = false;
+    i.move = { x: dir > 0 ? -0.45 : 0.45, y: 0 };
+    return i;
+  };
+  w.run(SHOTS * 12, input, () => {
+    (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5);
+    const all = warnings();
+    if (all.length > warned) {
+      warned = all.length;
+      if (!block.length) {
+        // the next `of` warnings: `answers` of them answered, in a seeded order
+        const plan = Array.from({ length: bot.of }, (_, k) => k < bot.answers);
+        while (plan.length) block.push(plan.splice(rng.int(0, plan.length - 1), 1)[0]);
+      }
+      answeredNow = block.shift()!;
+      rollDir = rng.chance(0.5) ? 1 : -1;
+      pressAt = answeredNow ? all[all.length - 1].time + ARCHER.drawTelegraph - rng.range(bot.lead[0], bot.lead[1]) : Infinity;
+    }
+    if (w.releases().length > answered.length) answered.push(answeredNow);
+    return w.releases().length >= SHOTS && w.sim.time > w.releases()[SHOTS - 1].time + ARCHER.arrowLife;
+  });
+  const hit = w.releases().slice(0, SHOTS).map((e) => struck(w, e.p.projectileId));
+  const of = (rolled: boolean) => hit.filter((_, k) => answered[k] === rolled);
+  const missed = (h: boolean[]) => h.filter((x) => !x).length;
+  return { shots: hit.length, warned, dodged: missed(hit), rolled: { n: of(true).length, dodged: missed(of(true)) }, walked: { n: of(false).length, dodged: missed(of(false)) } };
+}
+
+describe('the 40 m bow: fair at that range', () => {
+  it('the share of arrows that hit a player crossing her line: stands, walks, runs, sprints (printed)', T, () => {
+    for (const mode of ['stand', 'walk', 'run', 'sprint'] as Mode[]) {
+      const cells: string[] = [];
+      for (const d of DISTANCES) {
+        const shots = Array.from({ length: SHOTS }, (_, s) => crossing(d, mode, s));
+        const hits = shots.filter((s) => s === true).length;
+        cells.push(`${d} m ${pct(hits, SHOTS)}`);
+        expect(shots.filter((s) => s === null), `${mode} at ${d} m: every run gave an arrow`).toHaveLength(0);
+      }
+      console.log(`[reach40-fair] hit, ${mode.padEnd(6)} (${SPEED[mode]} m/s): ${cells.join(' · ')}`);
+    }
+  });
+
+  it('the decent player dodges at least 80 %, the ordinary one at least 60 %, at 30 and at 40 m', T, () => {
+    const share = new Map<string, number>();
+    for (const bot of [DECENT, ORDINARY])
+      for (const d of DISTANCES) {
+        const r = dodging(d, bot, 1);
+        share.set(`${bot.name} ${d}`, r.dodged / r.shots);
+        console.log(`[reach40-fair] ${bot.name.padEnd(8)} at ${d} m: dodged ${pct(r.dodged, r.shots)} · rolled ${pct(r.rolled.dodged, r.rolled.n)} · only walked ${pct(r.walked.dodged, r.walked.n)} · ${r.warned} warnings`);
+        expect(r.shots, `${bot.name} at ${d} m: the cell is full`).toBe(SHOTS);
+      }
+    // (after the whole table is printed)
+    for (const d of [30, 40]) {
+      expect(share.get(`decent ${d}`), `decent at ${d} m`).toBeGreaterThanOrEqual(0.8);
+      expect(share.get(`ordinary ${d}`), `ordinary at ${d} m`).toBeGreaterThanOrEqual(0.6);
+    }
+  });
+
+  it("the arrow's flight time and arc, and a 3 m ceiling 5 m in front of her (printed)", T, () => {
+    for (const d of DISTANCES) {
+      // level ground, a player who stands: from the bow to his chest
+      const bow = at(0, ARCHER_AI.bowHeight, 0);
+      const shot = solveShot(bow, at(0, BODY_SIZE.player.height * 0.6, d - ARCHER_AI.bowForward));
+      const path = flightPath(bow, shot.vel, shot.flight);
+      const peak = path.reduce((m, p) => (p.y > m.y ? p : m));
+      const k = path.findIndex((p) => p.z >= 5);
+      const s = (5 - path[k - 1].z) / (path[k].z - path[k - 1].z);
+      const at5 = path[k - 1].y + (path[k].y - path[k - 1].y) * s;
+      const under = (y: number) => (y + ARCHER.arrowRadius < 3 ? 'clears it' : 'STRIKES it');
+      console.log(`[reach40-fair] arc at ${d} m: flight ${shot.flight.toFixed(2)} s, launched ${((shot.pitch * 180) / PI).toFixed(1)}° up, highest ${peak.y.toFixed(2)} m over the ground (${(peak.y - bow.y).toFixed(2)} m over the bow, ${peak.z.toFixed(1)} m out) · 3 m ceiling 5 m in front of her: ${at5.toFixed(2)} m there, ${under(at5)}; one that runs on over the whole flight: ${under(peak.y)}`);
+      expect(shot.reachable, `${d} m is within the arrow's life`).toBe(true);
+    }
+  });
+});
