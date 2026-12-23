@@ -775,7 +775,7 @@ describe('classes, thickets, arrows (plan §4 Classes)', () => {
       expect(a.recover).toBeGreaterThanOrEqual(swipes[0].startup + swipes[0].active + swipes[1].startup + swipes[1].active); // a whiff is punishable by two swipes
     }
     expect(HEAVY.damage).toBe(2);
-    expect(HEAVY.shove.damage).toBe(0);
+    expect(HEAVY.shove.damage).toBe(1); // (light, but an attack: it needs a warning he can answer)
     expect(HEAVY.walkSpeed).toBeLessThan(MOVE.walkSpeed + 0.01);
     expect(HEAVY.turnRate).toBeLessThan(NINJA.turnRate / 2);
   });
