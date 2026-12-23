@@ -155,7 +155,7 @@ for (const seed of SEEDS)
         decor: l.decor.map((d) => d.id), pickups: l.pickups!.map((p) => p.id), finds: l.finds!.map((f) => f.id), gates: l.barredGates!.map((g) => g.id),
       })) expect(new Set(ids).size, what).toBe(ids.length);
       // (whoever was there before and is no part of this stands where he stood)
-      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2040, 2041, 2042, 2054, 2055, K.archer.id, ...REDS].includes(e.id));
+      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2040, 2041, 2042, 2043, 2044, 2045, 2054, 2055, K.archer.id, ...REDS].includes(e.id)); // (the camps' men: compared above)
       expect(rest(l)).toEqual(rest(was));
       // (the three reds before the gate: the same men at the same posts, each now with the ground he keeps to; its edge and a blade's reach stay out of the shrine's 15 m)
       expect(REDS.length).toBe(3);
