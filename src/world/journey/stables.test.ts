@@ -10,11 +10,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
-import type { Box3 } from '../../core/math';
+import { yawOf, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
+import { ShrineTracker, shrinesOf } from '../../game/resume';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { createPlayer } from '../../mechanics/player';
+import { inp } from '../../mechanics/player/testkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { KIT_PHASE } from '../relief';
@@ -240,6 +242,32 @@ for (const seed of SEEDS)
       expect(now.checkpoints.some((c) => c.name === 'Stables shrine')).toBe(true);
       expect(now.sections?.find((q) => q.id === 'leg4-village')?.name).toBe('Leg 4: the stables');
     });
+
+    // (the shrine stands off the road, and an activate zone over the road arms it. The game's own tracker, on the level's own road)
+    it('whoever runs or sprints up the road past the Stables shrine arms it, without a step aside', () => {
+      const cp = now.checkpoints.find((c) => c.name === 'Stables shrine')!;
+      const road = now.paths!.find((p) => p.id === 'village-road' && p.leg === 4)!.points.filter((p) => p.z >= 676 && p.z <= 704);
+      expect(road.length).toBeGreaterThan(3);
+      // (his nearest point to it on that road is too far off to arm it by itself: it is the zone that counts)
+      expect(Math.min(...road.map((q) => Math.hypot(q.x - cp.pos.x, q.z - cp.pos.z)))).toBeGreaterThan(4);
+      for (const sprint of [false, true]) {
+        const sim = new Sim({ ...now, spawns: { ...now.spawns, enemies: [] } });
+        const from = { x: 0, z: 676.5 };
+        const p = createPlayer({ spawn: { ...from, y: sim.physics.groundHeight(from.x, from.z).y }, yaw: 0 });
+        sim.add(p);
+        const tracker = new ShrineTracker(shrinesOf(now), sim.physics);
+        let armed: string | null = null, at = '';
+        for (const to of [{ x: 0, z: 679 }, ...road.filter((q) => q.z > 680)])
+          for (let k = 0; k < 600 && Math.hypot(to.x - p.pos.x, to.z - p.pos.z) > 0.8; k++) {
+            sim.step(inp({ yaw: yawOf({ x: to.x - p.pos.x, y: 0, z: to.z - p.pos.z }), down: ['forward', ...(sprint ? ['sprint' as const] : [])] }), FIXED_DT);
+            const c = tracker.step({ pos: p.pos, alive: p.alive(), grounded: p.view().grounded }, false);
+            if (c && armed === null) (armed = c.name ?? ''), (at = `(${p.pos.x.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+          }
+        console.log(`STABLES seed ${seed}: ${sprint ? 'sprinting' : 'running'} up the road he arms ${armed ?? 'nothing'} at ${at}; he ends at (${p.pos.x.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+        expect(armed, sprint ? 'sprinting' : 'running').toBe('Stables shrine');
+        expect(p.pos.z, 'he gets past it').toBeGreaterThan(700);
+      }
+    }, T);
 
     it('the real player walks from the torii to the gate, round the yard, and into the paddock and out', () => {
       const walk = (route: { x: number; z: number }[]) => {
