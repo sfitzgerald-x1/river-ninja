@@ -250,6 +250,11 @@ export interface Solid {
    *  finials), keyed by authored piece identity. A generic tag or material does not qualify;
    *  never allowlist a flat deck, walk, or perch. */
   slideTop?: boolean;
+  /** Optional, SOLID-ONLY. Authored true on a roof or deck whose rim does not hold an enemy against the player's heavy
+   *  blow or rush: either may carry him over it, however deep the drop. His own steps never lead over it, hazards stay
+   *  refused, and the fall costs no health. The level sees to it that every place he can land leads back up on foot.
+   *  Read by the camp bandits only. */
+  throwOff?: boolean;
 }
 
 /** Non-solid volumes that change movement, stealth or rendering. */
