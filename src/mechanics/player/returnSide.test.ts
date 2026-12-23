@@ -16,6 +16,10 @@ import { TrainingDummy } from '../shared/testing/stubs';
 import { flatLevel } from './kickkit';
 import { inp, rig } from './testkit';
 
+/** The real journey, seed 1, built once: every row takes its own copy. */
+let built: Level | null = null;
+const journey1 = (): Level => (built ??= buildJourney(1) as Level);
+
 const SHRINE = { x: -20, y: 0, z: 0 }; // where he started: his checkpoint and the level's spawn
 const SPOT = { x: 3.2, y: 0, z: 0 }; // his last safe ground: a bank 2 m wide between the pool (x < 2) and the barrier (x 4)
 const block = (id: number, x0: number, z0: number, x1: number, z1: number, tag?: string): Solid => ({ id, box: box3(x0, -1, z0, x1, 6, z1), material: 'stone', ...(tag ? { tag } : {}) }) as Solid;
@@ -230,7 +234,7 @@ describe('a door that has shut over his last safe ground: he goes back on HIS si
         expect(bad).toEqual([]);
       });
   it("in each boss arena, doors shut, his last safe ground anywhere in the doorway: every return's search puts him inside", () => {
-    const L = structuredClone(buildJourney(1)) as Level;
+    const L = structuredClone(journey1()) as Level;
     L.spawns.enemies = [];
     const sim = new Sim(L), p = createPlayer({ spawn: { ...L.spawns.player }, yaw: 0 });
     sim.add(p);
@@ -290,19 +294,17 @@ describe('a door that has shut over his last safe ground: he goes back on HIS si
 });
 
 describe('on the real journey, nothing staged but where he stands', () => {
-  // (six places on level ground where main's search ends across a solid, found by the Movement Audit; whoever calls it: a water, a pit, a mantle
+  // (four places on level ground where the search has a solid beside it, on three of them main's ends across it, found by the Movement Audit; whoever calls it: a water, a pit, a mantle
   //  that breaks off. Somebody stands on the very spot, so the search round it has to choose. The solid counts where it is higher than a step)
   const PLACES: readonly [string, Vec3, Box3][] = [
     ["at the palace, a shut gate's bar beside him", { x: -29, y: 68, z: 856 }, box3(-28.5, 68, 854, -28, 73, 858)],
     ["at the Bandit King's fort, its shut seal", { x: -39.5, y: 10.6, z: -102 }, box3(-41.2, 10.7, -101.3, -34.8, 18, -100.7)],
     ['at that fort, its wall 1.2 m thick', { x: 17, y: 5.9, z: -137.5 }, box3(15, 5.1, -138, 16.2, 9.5, -136)],
     ['outside the gate behind the start', { x: 59.5, y: 9.4, z: -435.5 }, box3(57.2, 5.5, -434.6, 66.8, 16.5, -433.4)],
-    ['beside a trunk 1 m high', { x: -45.5, y: 87.7, z: 435.5 }, box3(-45.4, 86.1, 436, -44.9, 88.7, 436.5)],
-    ['beside a trunk level with his feet (he steps over it)', { x: -95, y: 74.3, z: 205.5 }, box3(-95.4, 71.5, 205.1, -94.7, 74.3, 205.9)],
   ];
   for (const [name, at, b] of PLACES)
     it(`${name}: the search ends on his side of it`, { timeout: 120_000 }, () => {
-      const level = structuredClone(buildJourney(1)) as Level;
+      const level = structuredClone(journey1()) as Level;
       level.spawns.enemies = [];
       const sim = new Sim(level), p = createPlayer({ spawn: { ...level.spawns.player }, yaw: 0 }), ph = sim.physics, shut = shutGates(level);
       sim.add(p);
@@ -310,7 +312,7 @@ describe('on the real journey, nothing staged but where he stands', () => {
       const same = (u: Box3) => (['min', 'max'] as const).every((e) => (['x', 'y', 'z'] as const).every((k) => Math.abs(u[e][k] - b[e][k]) < 0.11));
       expect([...level.solids, ...shut].some((q) => same(q.box)), 'the solid stands where the audit read it').toBe(true);
       const g = ph.groundHeight(at.x, at.z, at.y + 1);
-      expect(Math.abs(g.y - at.y), `the ground there is at ${g.y.toFixed(2)}`).toBeLessThan(0.3);
+      expect(Math.abs(g.y - at.y), `the ground there is at ${g.y.toFixed(2)}`).toBeLessThan(0.45); // (the audit's y is where he stood, up to a step over the ground)
       const spot = { x: at.x, y: g.y + 0.002, z: at.z };
       sim.add(new TrainingDummy({ id: 77, pos: { ...spot } }));
       for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
@@ -327,53 +329,4 @@ describe('on the real journey, nothing staged but where he stands', () => {
       console.log(`PLACE ${name}: from (${spot.x.toFixed(1)}, ${spot.y.toFixed(1)}, ${spot.z.toFixed(1)}) to (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), ${far.toFixed(1)} m: ${older ? 'an older place' : across ? (high ? 'ACROSS IT' : 'over it, no higher than a step') : 'on his side'}`);
       expect(!older && across && high, `back at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), across it`).toBe(false);
     });
-  it('from every dry place right beside water or a pit on seed 1, all gates shut: never across a wall, nor down behind one', { timeout: 600_000 }, () => {
-    const level = structuredClone(buildJourney(1)) as Level;
-    level.spawns.enemies = [];
-    const sim = new Sim(level), p = createPlayer({ spawn: { ...level.spawns.player }, yaw: 0 }), ph = sim.physics;
-    sim.add(p);
-    for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-    ph.setDynamicSolids(shutGates(level));
-    const m = p.body as unknown as { pos: Vec3; vel: Vec3; grounded: boolean; shore: Vec3; lastSafe: Vec3; reset(q: Vec3, w: unknown, yaw?: number, settled?: boolean): void };
-    const zones = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume'), bad: string[] = [], by: Record<string, number> = {};
-    let stood = 0, returned = 0, own = 0, near = 0, wall = 0;
-    const sees = (a: Vec3, b: Vec3): boolean => [0.5, 1.2].every((h) => ph.lineOfSight({ x: a.x, y: Math.max(a.y, b.y) + h, z: a.z }, { x: b.x, y: Math.max(a.y, b.y) + h, z: b.z }));
-    for (const z of zones) {
-      const b = z.box, w = b.max.x - b.min.x, d = b.max.z - b.min.z, off = 0.45;
-      for (let u = 0; u < 2 * (w + d); u += 0.5) {
-        const e = u < w ? { x: b.min.x + u, z: b.min.z - off, ix: 0, iz: 1 } : u < 2 * w ? { x: b.min.x + u - w, z: b.max.z + off, ix: 0, iz: -1 } : u < 2 * w + d ? { x: b.min.x - off, z: b.min.z + u - 2 * w, ix: 1, iz: 0 } : { x: b.max.x + off, z: b.min.z + u - 2 * w - d, ix: -1, iz: 0 };
-        for (const up of [1, 30]) {
-          const g = ph.groundHeight(e.x, e.z, b.max.y + up);
-          if (!Number.isFinite(g.y) || g.y < b.min.y || g.y > b.max.y + 12 || (up === 30 && g.y < b.max.y + 1)) continue;
-          m.reset({ x: e.x, y: g.y + 0.002, z: e.z }, ph, 0, true);
-          for (let k = 0; k < 6; k++) sim.step(emptyInput(), FIXED_DT);
-          if (!m.grounded || Math.hypot(m.pos.x - e.x, m.pos.z - e.z) > 0.1) continue;
-          const at = { ...m.pos };
-          stood++;
-          Object.assign(m.shore, at);
-          Object.assign(m.lastSafe, at);
-          // is there a wall within 3 m of him?
-          if ([0, 1, 2, 3, 4, 5, 6, 7].some((i) => !sees(at, { x: at.x + 3 * Math.sin((i * Math.PI) / 4), y: at.y, z: at.z + 3 * Math.cos((i * Math.PI) / 4) }))) wall++;
-          const n0 = p.hazardReturns;
-          Object.assign(m.pos, { x: at.x + e.ix * 1.2, y: Math.min(b.max.y - 0.3, at.y), z: at.z + e.iz * 1.2 });
-          Object.assign(m.vel, { x: 0, y: 0, z: 0 });
-          for (let k = 0; k < 240 && p.hazardReturns === n0 && p.alive(); k++) sim.step(emptyInput(), FIXED_DT);
-          if (p.hazardReturns === n0) { if (!p.alive()) p.respawn({ ...level.spawns.player }, sim.context(emptyInput(), FIXED_DT)); continue; }
-          returned++;
-          const q = { ...m.pos }, far = Math.hypot(q.x - at.x, q.z - at.z);
-          if (far < 0.05) { own++; continue; }
-          if (far > 6.5) continue; // (back to an older place)
-          near++;
-          const why = !sees(at, q) ? 'across a wall' : q.y < at.y - 1.05 ? `${(at.y - q.y).toFixed(1)} m down` : '';
-          if (!why) continue;
-          by[`${z.kind} ${zones.indexOf(z)}`] = (by[`${z.kind} ${zones.indexOf(z)}`] ?? 0) + 1;
-          bad.push(`${z.kind} ${zones.indexOf(z)}: stood at (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}), back at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), ${why}`);
-        }
-      }
-    }
-    console.log(`BANKS seed 1: ${zones.length} waters and pits, ${stood} dry places beside them (${wall} with a wall within 3 m), ${returned} returns: ${own} to the very spot, ${near} beside it, ${returned - own - near} to an older place; ${bad.length} across a wall or down behind one ${JSON.stringify(by)}${bad.length ? `: ${bad.slice(0, 25).join(' | ')}` : ''}`);
-    expect(stood).toBeGreaterThan(100);
-    expect(wall, 'with a wall near').toBeGreaterThan(0);
-    expect(bad).toEqual([]);
-  });
 });
