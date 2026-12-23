@@ -25,6 +25,14 @@ export class Pickups {
     return this.spent.has(id);
   }
 
+  /** The world goes back to the last save point (worldReset.ts): of the pickups spent since, each is back. Returns their ids. */
+  reset(spent: Iterable<number>): number[] {
+    const keep = new Set(spent);
+    const back = [...this.spent].filter((id) => !keep.has(id)).sort((a, b) => a - b);
+    for (const id of back) this.spent.delete(id);
+    return back;
+  }
+
   /** Call once per fixed step, after the sim step. Returns the number of pickups spent this step. */
   step(player: Healable, events: Emitter): number {
     if (!this.list.length || !player.alive() || !player.heal) return 0;

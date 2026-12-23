@@ -649,8 +649,6 @@ export function finishSakuraMaze(level: Level): void {
     growth.clearings!.push({ pos: at([(x0 + x1) / 2, (z0 + z1) / 2]), radius: Math.hypot(x1 - x0, z1 - z0) / 2 + K.free }, ...candleLine().map((q) => ({ pos: at(q), radius: Math.hypot(K.view, 1) })));
     const stone = level.solids.find((q) => q.tag === 'cave-stone');
     if (!stone) throw new Error('the cave behind the watchtower: the stone its find lies on is not there');
-    // (`Find` and `Level.finds` are core's, from the finds' change on: this tree's contract has neither, so the shape is spelled out here)
-    const holds = level as Level & { finds?: { id: number; leg: 1; kind: 'shuriken'; pos: Vec3 }[] };
-    holds.finds = [...(holds.finds ?? []), { id: K.find.id, leg: 1, kind: 'shuriken', pos: { x: K.find.at[0], y: stone.box.max.y, z: K.find.at[1] } }];
+    level.finds = [...(level.finds ?? []), { id: K.find.id, kind: 'shuriken', pos: { x: K.find.at[0], y: stone.box.max.y, z: K.find.at[1] } }];
   }
 }
