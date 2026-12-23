@@ -2,7 +2,7 @@
 // else, and the bolt harms nobody who is not beside one of them: what is drawn and what harms is one list ("no flame means it is safe", both ways round).
 import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { distXZ } from '../../core/math';
+import { closestPointOnBox, distXZ, inflateBox, segmentBox } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { riverSegmentsBuffer, riverSegmentsNear } from '../bandit/common';
 import { waterAtNear, type RiverSegments } from '../shared/water';
@@ -10,6 +10,8 @@ import { waterAtNear, type RiverSegments } from '../shared/water';
 export const MARK = {
   /** m over a floor: a bolt that flies no higher touches who stands there (his height and its own radius) */
   reach: BODY_SIZE.player.height + 0.25,
+  /** m: the bolt's own radius (SORCERER.bolt) */
+  bolt: 0.25,
   /** m a ledge may lie over its way and still be touched */
   ledge: 0.5,
   /** m between two places */
@@ -35,8 +37,10 @@ export interface Mark {
   since: number;
   /** the ground takes fire there: who stands on its disc burns, whether the bolt itself touches him or not */
   burns?: boolean;
-  /** its real way from over `b` on (without a streak: its last metres) to where it ends, step by step (absent: straight from a body's height over `b` to `a`) */
+  /** its real way from over `b` on to where it ends, step by step (absent: straight from a body's height over `b` to `a`) */
   flown?: readonly Vec3[];
+  /** its whole way, from his palm to where it ends (absent: nobody asks whether it strikes) */
+  path?: readonly Vec3[];
   /** x, y, z one after the other. While it flies they may become fewer (`fewer`), never more */
   places: number[];
 }
@@ -63,33 +67,32 @@ function heightOn(q: readonly Vec3[], on: number): number {
   const [s, t] = [distXZ(q[0], q[i - 1]), distXZ(q[0], q[i])];
   return on >= t ? q[i].y : q[i - 1].y + (q[i].y - q[i - 1].y) * (t > s ? Math.max(0, on - s) / (t - s) : 1);
 }
-/** THE PROJECTILE'S OWN QUESTION (combat/shuriken.ts `earliestBody`): does it, on its real way to where it ends, meet the body of one who stands at x / z
- *  on `y`, his box made wider by its radius on every side? A hand less, so that who stands there a little beside is touched too. Where it ends on the edge
- *  of a step the far half of its landing place lies on the step above, and nothing of it comes there. */
-function meets(world: PhysicsWorld, m: Mark, x: number, y: number, z: number): boolean {
-  const q = m.flown;
+/** THE PROJECTILE'S OWN QUESTION (combat/shuriken.ts `earliestBody`), step by step over its whole way: does it strike one who stands at x / z on `y`? The
+ *  same box, wider by its radius, and the same free line from where it enters. The whole way and not only its low end: who stands on the lip of a step or
+ *  a deck juts out over it, and is struck before the bolt is down at the floor below. Where it ends on the edge of a step the far half of its landing
+ *  place lies on the tread behind, and nothing of it comes there. */
+function meets(world: PhysicsWorld, m: Mark, x: number, y: number, z: number, walls: boolean): boolean {
+  const q = m.path;
   if (!q || q.length < 2) return true;
+  const { radius, height } = BODY_SIZE.player;
+  const body = { min: { x: x - radius, y, z: z - radius }, max: { x: x + radius, y: y + height, z: z + radius } };
+  const { min, max } = inflateBox(body, MARK.bolt);
+  // (seen from above it is a straight line of equal steps: only those that can come near him are asked)
   const e = q[q.length - 1];
-  const l = distXZ(q[0], e);
-  const by = BODY_SIZE.player.radius + 0.25 - MARK.inside + 1e-6;
-  let [from, to] = [0, l];
-  for (const [p, d, at] of [[q[0].x, e.x - q[0].x, x], [q[0].z, e.z - q[0].z, z]]) {
-    if (Math.abs(d) < 1e-6) {
-      if (Math.abs(p - at) > by) return false;
-      continue;
-    }
-    const [s, t] = [((at - by - p) / d) * l, ((at + by - p) / d) * l];
-    [from, to] = [Math.max(from, Math.min(s, t)), Math.min(to, Math.max(s, t))];
+  const [l, step] = [distXZ(q[0], e), distXZ(q[0], q[1])];
+  const on = l > 1e-6 ? ((x - q[0].x) * (e.x - q[0].x) + (z - q[0].z) * (e.z - q[0].z)) / l : 0;
+  const near = Math.SQRT2 * (radius + MARK.bolt);
+  const [first, last] = l > 1e-6 && step > 1e-6 ? [Math.max(1, Math.floor((on - near) / step)), Math.min(q.length - 1, Math.ceil((on + near) / step) + 1)] : [1, q.length - 1];
+  for (let i = last; i >= first; i--) {
+    const [a, b] = [q[i - 1], q[i]];
+    if ((a.x < min.x && b.x < min.x) || (a.x > max.x && b.x > max.x) || (a.z < min.z && b.z < min.z) || (a.z > max.z && b.z > max.z) || (a.y < min.y && b.y < min.y) || (a.y > max.y && b.y > max.y)) continue;
+    const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+    const h = segmentBox(a, d, { min, max });
+    if (!h) continue;
+    const entry = { x: a.x + d.x * h.t, y: a.y + d.y * h.t, z: a.z + d.z * h.t };
+    if ((!walls && entry.y >= y + 0.02) || world.lineOfSight(entry, closestPointOnBox(body, entry)) || segmentBox(a, d, body)) return true;
   }
-  // (one that falls straight down covers no ground: there its beginning and its end are at the same place, and it goes through every height between)
-  if (from > to || (to >= l - 1e-6 ? e.y : heightOn(q, to)) > y + MARK.reach) return false;
-  const h = from <= 1e-6 ? q[0].y : heightOn(q, from);
-  if (h >= y + 0.02) return true;
-  if (h < y - 0.25) return false;
-  // (it comes to him lower than his feet, up a slope or against the edge of the step he stands on: as the projectile does, only with a free line to him)
-  const r = BODY_SIZE.player.radius;
-  const [px, pz] = [q[0].x + ((e.x - q[0].x) * from) / (l || 1), q[0].z + ((e.z - q[0].z) * from) / (l || 1)];
-  return world.lineOfSight({ x: px, y: h, z: pz }, { x: Math.min(x + r, Math.max(x - r, px)), y: y, z: Math.min(z + r, Math.max(z - r, pz)) });
+  return false;
 }
 /** What one stands on at x / z, the highest at or under `from`: ground, a floor, or water's surface. `near`: the river segments that can reach there. */
 const floorAt = (world: PhysicsWorld, x: number, z: number, from: number, near?: RiverSegments): number => Math.max(world.groundHeight(x, z, from).y, waterAtNear(world, x, z, near)?.surfaceY ?? -Infinity);
@@ -122,23 +125,30 @@ export function placesOf(world: PhysicsWorld, m: Mark, all = false): number[] {
   const walls = walled(world, m);
   const b = m.b ?? m.a;
   const near = all ? undefined : riversNear(world, m.a, b, 1.1);
-  const add = (x: number, z: number) => {
+  const lost: number[] = [];
+  /** the floor at x / z, if the bolt flies low enough over it there and nothing solid stands between: null, no place of the mark */
+  const floor = (x: number, z: number): number | null => {
     const w = way(m, x, z);
     const y = floorAt(world, x, z, w.y + MARK.ledge, near);
     // (it touches him while it is low enough over his floor at the latest half a body past his middle)
     const over = way(m, x, z, BODY_SIZE.player.radius).y - y;
-    if (over > MARK.reach + 0.01 || y > w.y + MARK.ledge || (walls && !clear(world, w, x, z, y, near))) return;
+    if (over > MARK.reach + 0.01 || y > w.y + MARK.ledge || (walls && !clear(world, w, x, z, y, near))) return null;
     // (nobody stands nearer than half a body to the next step up: it holds him back, and where he then is the bolt must be low enough as it comes to that
     // step. Asked only where it is near its limit)
     if (walls && m.b && over > MARK.reach - 0.4) {
       const l = distXZ(m.a, m.b) || 1;
       for (let d = 0.05; d <= BODY_SIZE.player.radius + 1e-6; d += 0.1) {
         if (floorAt(world, x + ((m.a.x - m.b.x) / l) * d, z + ((m.a.z - m.b.z) / l) * d, y + MARK.ledge, near) < y + 0.05) continue;
-        if (way(m, x, z, d - 0.05).y - y > MARK.reach) return;
+        if (way(m, x, z, d - 0.05).y - y > MARK.reach) return null;
         break;
       }
     }
-    if (!(m.burns && Math.hypot(x - m.a.x, z - m.a.z) <= m.radius) && !meets(world, m, x, y, z)) return;
+    return y;
+  };
+  const add = (x: number, z: number) => {
+    const y = floor(x, z);
+    if (y === null) return;
+    if (!(m.burns && Math.hypot(x - m.a.x, z - m.a.z) <= m.radius) && !meets(world, m, x, y, z, walls)) return void lost.push(x, y, z);
     out.push(x, y, z);
   };
   add(m.a.x, m.a.z);
@@ -146,7 +156,7 @@ export function placesOf(world: PhysicsWorld, m: Mark, all = false): number[] {
     const n = Math.ceil((2 * Math.PI * r) / MARK.grid);
     for (let i = 0; i < n; i++) add(m.a.x + r * Math.cos((2 * Math.PI * i) / n), m.a.z + r * Math.sin((2 * Math.PI * i) / n));
   }
-  if (!m.b) return out;
+  if (!m.b) return covered(world, m, out, lost, walls, near, floor);
   const l = distXZ(m.a, m.b);
   const [ux, uz] = [(m.a.x - m.b.x) / l, (m.a.z - m.b.z) / l];
   const wide = m.halfWidth! - MARK.inside;
@@ -158,6 +168,36 @@ export function placesOf(world: PhysicsWorld, m: Mark, all = false): number[] {
       const [x, z] = [m.b.x + ux * on - uz * off, m.b.z + uz * on + ux * off];
       if (Math.hypot(x - m.a.x, z - m.a.z) > m.radius - MARK.inside) add(x, z); // (the disc has its own)
     }
+  return covered(world, m, out, lost, walls, near, floor);
+}
+/** The bolt strikes nobody on the places in `lost`, but it may strike who stands a hand beside one, on the lip of a step: no hit goes without its flame.
+ *  Where nothing else marks him the flame moves to where he is struck; if that is no place of the mark (outside its outline, or the bolt flies too high
+ *  there), the lost place stays. Behind a wall nobody is harmed, and nothing is marked for him. */
+function covered(world: PhysicsWorld, m: Mark, out: number[], lost: readonly number[], walls: boolean, near: ReturnType<typeof riversNear> | undefined, floor: (x: number, z: number) => number | null): number[] {
+  const marked = (x: number, y: number, z: number): boolean => {
+    for (let i = 0; i < out.length; i += 3) if (Math.abs(out[i + 1] - y) < MARK.storey && Math.hypot(out[i] - x, out[i + 2] - z) <= MARK.beside - 0.05) return true;
+    return false;
+  };
+  const b = m.b ?? m.a;
+  const l = distXZ(b, m.a) || 1;
+  const within = (x: number, z: number): boolean => {
+    if (Math.hypot(x - m.a.x, z - m.a.z) <= m.radius - MARK.inside) return true;
+    const [on, off] = [((x - b.x) * (m.a.x - b.x) + (z - b.z) * (m.a.z - b.z)) / l, ((z - b.z) * (m.a.x - b.x) - (x - b.x) * (m.a.z - b.z)) / l];
+    return m.b !== undefined && on >= 0 && on <= l && Math.abs(off) <= m.halfWidth! - MARK.inside;
+  };
+  for (let i = 0; i < lost.length; i += 3) {
+    const [x, y, z] = [lost[i], lost[i + 1], lost[i + 2]];
+    let stays = false;
+    for (let k = 1; k <= 5; k++) for (let a = 0; a < 12; a++) {
+      const [u, v] = [x + 0.05 * k * Math.sin((a * Math.PI) / 6), z + 0.05 * k * Math.cos((a * Math.PI) / 6)];
+      const f = floorAt(world, u, v, y + MARK.storey, near);
+      if (Math.abs(f - y) >= MARK.storey || marked(u, f, v) || !meets(world, m, u, f, v, walls)) continue;
+      const own = floor(u, v);
+      if (own !== null && Math.abs(own - f) < 1e-6 && within(u, v)) out.push(u, f, v);
+      else if (!walls || clear(world, way(m, u, v), u, v, f, near)) stays = true;
+    }
+    if (stays && !marked(x, y, z)) out.push(x, y, z);
+  }
   return out;
 }
 

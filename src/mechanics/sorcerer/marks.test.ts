@@ -7,7 +7,7 @@ import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, distXZ, Rng } from '../../core/math';
 import { MARK, placesOf, type Mark } from './mark';
-import { SORCERER } from './spells';
+import { Fire, SORCERER } from './spells';
 import { arena, at, flat, solid, spawn, type Arena, type Logged } from './testkit';
 
 const HIM = 301;
@@ -362,6 +362,33 @@ it('where a bolt ends on the edge of a step, who stands on any place of its land
   }
 });
 
+// (The review's two throws, exactly: his body juts out over the lip he stands on, and the bolt strikes him on its way down to the floor below. A mark that
+// asked only about the bolt's low end had no place under him, and it went out on him without harm)
+it('who stands on the lip of a step or a deck and is struck on the way down is harmed: a flame stood at his feet', () => {
+  const step = [solid(box3(-2, -1, -8, 8, 1.5, 9)), solid(box3(8, -1, -8, 14, 2, 9))];
+  const deck = [solid(box3(-8, -1, -8, -2, 4, 3)), solid(box3(-2, -1, -8, 8, 1.5, 9))];
+  for (const [name, solids, p, palm, chest, n] of [
+    ['a step of 0.5 m', step, at(8.060702950411837, 2, 4.55277114617105), at(0, 4.27767975628376, 0), at(5.847873616181763, 4.067764225974679, -4.346989217603153), 0],
+    ['a deck 2.5 m up', deck, at(-2.021691834232877, 4, -2.7174930569497877), at(0, 4.095876578241587, 0), at(4.1829113850824795, -0.7846956480294465, -0.5450708446938413), 2],
+  ] as const) {
+    const w = arena([], p, { level: flat({ height: () => -1, solids: [...solids] }) });
+    for (let i = 0; i < 3; i++) w.step();
+    const fire = new Fire(301);
+    const bolt = fire.castFan(w.ctx(), palm, chest, at(0, 0, 0), 0, { shuriken: w.kit.shuriken }, 0, palm)[n];
+    const q = w.events('groundTell')[n].p.places as number[];
+    let near = Infinity;
+    for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i + 1] - p.y) < MARK.storey) near = Math.min(near, Math.hypot(q[i] - p.x, q[i + 2] - p.z));
+    for (let i = 0; bolt.alive() && i < 130; i++) {
+      fire.update(w.ctx());
+      w.step();
+    }
+    const hits = w.events('hit', (e) => e.targetId === w.player.id && e.attackerId === 301).length;
+    console.log(`[lip] ${name}: struck by bolt ${n + 1}, harmed ${hits} times; the nearest place on his floor ${near.toFixed(2)} m from his feet`);
+    expect.soft(hits).toBe(1);
+    expect.soft(near).toBeLessThanOrEqual(MARK.beside);
+  }
+});
+
 // (He hangs right over the player's head and throws straight down: the bolt covers no ground at all, and its mark was lost for that)
 it('a bolt that falls straight down, or nearly so, marks every place of its landing', () => {
   const world = arena([spawn(HIM, at(0, 0, 40), Math.PI)], at(0, 0, 50), { level: flat(), yaw: 0 }).sim.physics;
@@ -370,8 +397,8 @@ it('a bolt that falls straight down, or nearly so, marks every place of its land
   const all = placesOf(world, m);
   expect(all.length / 3).toBeGreaterThan(30);
   for (const lean of [0, 1e-9, 1e-7, 1e-5, 0.001, 0.05, 0.2, 0.5]) for (const turn of [0, 0.7, 2, 4]) {
-    const flown = Array.from({ length: 12 }, (_, i) => ({ x: a.x + Math.cos(turn) * lean * (1 - i / 11), y: 2.8 * (1 - i / 11), z: a.z + Math.sin(turn) * lean * (1 - i / 11) }));
-    expect(placesOf(world, { ...m, flown }), `lean ${lean}, turn ${turn}`).toEqual(all);
+    const path = Array.from({ length: 12 }, (_, i) => ({ x: a.x + Math.cos(turn) * lean * (1 - i / 11), y: 2.8 * (1 - i / 11), z: a.z + Math.sin(turn) * lean * (1 - i / 11) }));
+    expect(placesOf(world, { ...m, path }), `lean ${lean}, turn ${turn}`).toEqual(all);
   }
 });
 

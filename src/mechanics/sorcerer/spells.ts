@@ -467,7 +467,7 @@ export class Fire {
     const centre = fire ?? floor ?? (l.surface !== null ? l.at : past ? l.low!.to : { ...l.at, y: ctx.physics.groundHeight(l.at.x, l.at.z, l.at.y).y });
     const after = past ? l.low!.after : l.after;
     const streak = l.low !== null && distXZ(l.low.from, centre) > P.touch / 2;
-    const mark: Mark = { a: centre, radius: fire ? P.radius : P.wide, ...(streak ? { b: l.low!.from, halfWidth: P.wide } : {}), burns: fire !== null, flown: l.low?.flown.length ? l.low.flown : l.path.slice(-12), since: ctx.time, places: [] };
+    const mark: Mark = { a: centre, radius: fire ? P.radius : P.wide, ...(streak ? { b: l.low!.from, halfWidth: P.wide, flown: l.low!.flown } : {}), burns: fire !== null, path: l.path, since: ctx.time, places: [] };
     mark.places = placesOf(ctx.physics, mark);
     if (!mark.places.length) return;
     const tellId = nextTellId(ctx, this.ownerId);
