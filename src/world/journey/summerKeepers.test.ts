@@ -190,20 +190,21 @@ for (const seed of SEEDS)
       const own: { x: number; y: number; z: number }[] = REDS.map((id) => ({ ...him(l, id).pos }));
       for (let x = x0 + 0.5; x < K.reds.stacks.x[0] - 0.3; x += 1.5) for (let z = z0 + 0.5; z < z1; z += 1.5) own.push(ground(ph, x, z));
       for (let z = z0 + 0.3; z < z1; z += 0.75) own.push(ground(ph, Math.min(x1, K.reds.stacks.x[0]) - 0.35, z));
-      const sees: string[] = [];
+      const [sees, shed]: string[][] = [[], []];
       let places = 0;
       for (let x = M.x + 1; x <= -10; x += 0.5) for (let z = 127; z <= 156; z += 0.5) {
         // (every floor he can stand on there, the houses' and the bridge's too)
-        for (const top of new Set([24, 30, 40].map((from) => ph.groundHeight(x, z, from).y))) {
+        for (const [top, sheds] of new Map([24, 30, 40].map((from) => { const g = ph.groundHeight(x, z, from); return [g.y, g.solid?.slideTop === true] as const; }))) {
           if (top > M.head) continue; // (the tops of the town wall and its towers: nobody gets up there, Movement Audit 2026-12-22)
           if (!ph.isFree(box3(x - 0.35, top + 0.1, z - 0.35, x + 0.35, top + 1.7, z + 0.35))) continue;
           places++;
           const hand = { x, y: top + 1.1, z };
           const what = own.find((q) => ph.lineOfSight(hand, { ...q, y: q.y + 1 }));
-          if (what) sees.push(`(${x}, ${z}) at ${top.toFixed(1)}: (${what.x.toFixed(1)}, ${what.z.toFixed(1)})`);
+          // (a top that sheds him is no place to stand; what he can do while he slides or hops on it is played: summerKeepers.played, THE ROOFS. The Mechanics Lead, 2026-12-23)
+          if (what) (sheds ? shed : sees).push(`(${x}, ${z}) at ${top.toFixed(1)}: (${what.x.toFixed(1)}, ${what.z.toFixed(1)})`);
         }
       }
-      console.log(`KEEPERS seed ${seed}, the three reds' ground, ${own.length} spots of it: seen from ${sees.length} of ${places} places inside the gate${sees.length ? `: ${sees.slice(0, 12).join('; ')}` : ''}`);
+      console.log(`KEEPERS seed ${seed}, the three reds' ground, ${own.length} spots of it: seen from ${sees.length} of ${places} places inside the gate${sees.length ? `: ${sees.slice(0, 12).join('; ')}` : ''}; and from ${shed.length} on tops that shed him${shed.length ? `: ${shed.slice(0, 6).join('; ')}` : ''}`);
       expect(places).toBeGreaterThan(1000);
       expect(sees).toEqual([]);
     }, T);

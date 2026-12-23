@@ -300,7 +300,7 @@ describe('the lieutenant over the river (printed only)', () => {
           if (first >= 0) {
             const v = one as unknown as { goingHome: boolean; letGoT: number; letGoKept: number; besieged(): Vec3 | null; siege: Vec3 | null; vain: boolean; guardUp: boolean; belowAt: Vec3 | null; action: string; seen: boolean; lastKnown: Vec3 | null };
             const at2 = (q: Vec3 | null) => (q ? say(q) : '-');
-            const state = [one.awareness(), v.action, v.seen ? 'sees him' : 'sees him not', v.goingHome ? 'GOING HOME' : '', v.letGoT > 0 ? 'letting go' : '', v.letGoKept > w.sim.time - 4 ? 'kept by a hit' : '', v.besieged() ? 'BESIEGED' : '', v.siege ? 'siege' : '', v.vain ? 'in vain' : '', v.belowAt ? 'below' : '', v.guardUp ? 'guard up' : ''].filter(Boolean).join(', ');
+            const state = [one.awareness(), v.action, v.seen ? 'sees him' : 'sees him not', v.goingHome ? 'GOING HOME' : '', v.letGoT > 0 ? 'letting go' : '', v.letGoKept > w.sim.time ? 'kept by a hit' : '', v.besieged() ? 'BESIEGED' : '', v.siege ? 'siege' : '', v.vain ? 'in vain' : '', v.belowAt ? 'below' : '', v.guardUp ? 'guard up' : ''].filter(Boolean).join(', ');
             if (state !== was || w.sim.time >= tick) {
               was = state;
               tick = w.sim.time + 1;
@@ -786,7 +786,7 @@ describe('the three reds before the open gate, all three alive', () => {
       if (own.some((q) => ph.lineOfSight({ x, y: y + 1.1, z }, q))) seen.push({ x, y, z });
     }
     let [runs, thrown, hits, dead, mute, back, closest] = [0, 0, 0, 0, 0, 0, Infinity];
-    const [up, off]: number[][] = [[], []];
+    const [up, off, each]: number[][] = [[], [], []];
     for (let k = 0; k < seen.length; k += LONG ? 1 : 3) {
       const p = seen[k];
       const w = open(at0, k + 1);
@@ -796,6 +796,7 @@ describe('the three reds before the open gate, all three alive', () => {
       const rest = eye.cam.pitch;
       const t = w.sim.time;
       let [next, from, above, n, silent] = [t, w.log.length, 0, 0, false];
+      let stars = 0; // (that left his hand up there)
       const gone = new Set<number>();
       // (till he is down among the houses, 12 s at most)
       for (; w.sim.time - t < 12 && w.player.pos.y > low - 1 && gone.size < REDS.length; n++) {
@@ -815,6 +816,7 @@ describe('the three reds before the open gate, all three alive', () => {
         }
         w.step(eye.see(i));
         if (w.player.pos.y > low) above += FIXED_DT;
+        stars = w.log.filter((e) => e.time >= t && e.type === 'throw' && e.p.ownerId === w.player.id).length;
         for (const id of REDS) if (!gone.has(id)) {
           closest = Math.min(closest, starTo(w, w.by(id).pos));
           if (w.by(id).hp() > 0) continue;
@@ -830,10 +832,10 @@ describe('the three reds before the open gate, all three alive', () => {
       hits += mine.filter((e) => e.type === 'hit' && e.p.attackerId === w.player.id && e.p.kind === 'shuriken' && REDS.includes(e.p.targetId as number)).length;
       back += mine.filter((e) => e.type === 'throw' && REDS.includes(e.p.ownerId as number)).length;
       dead += gone.size; if (silent) mute++;
-      runs++; up.push(above);
+      runs++; up.push(above); each.push(stars);
       await breathe();
     }
-    console.log(`KEPT on the roofs inside the gate, ${hops ? 'hopping' : 'sliding'}: ${seen.length} of ${all} spots up there see some of the three reds' ground; ${runs} runs from them: up there ${up.length ? `${med(up).toFixed(1)} s at the median, ${Math.max(...up).toFixed(1)} at the longest` : 'never'}; ${thrown} thrown, his crosshair on the chest of a red he has a line to${off.length ? `, from ${Math.min(...off).toFixed(0)} to ${Math.max(...off).toFixed(0)} m` : ''}, the nearest star ${closest.toFixed(1)} m from one; ${hits} hit, ${dead} dead, they threw back ${back}; one dead without having thrown in ${mute}`);
+    console.log(`KEPT on the roofs inside the gate, ${hops ? 'hopping' : 'sliding'}: ${seen.length} of ${all} spots up there see some of the three reds' ground; ${runs} runs from them: up there ${up.length ? `${med(up).toFixed(1)} s at the median, ${Math.max(...up).toFixed(1)} at the longest; ${med(each)} stars in that time at the median, ${Math.max(...each)} at the most` : 'never'}; ${thrown} thrown in all, his crosshair on the chest of a red he has a line to${off.length ? `, from ${Math.min(...off).toFixed(0)} to ${Math.max(...off).toFixed(0)} m` : ''}, the nearest star ${closest.toFixed(1)} m from one; ${hits} hit, ${dead} dead, they threw back ${back}; one dead without having thrown in ${mute}`);
     expect(all, 'no roof was found').toBeGreaterThan(0);
     if (thrown) expect(closest, 'stars that never came near a man prove nothing').toBeLessThanOrEqual(NEAR);
     expect(mute * 10, 'dead without having thrown: at most 2 of 20').toBeLessThanOrEqual(runs);
