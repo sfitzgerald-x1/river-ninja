@@ -6,10 +6,12 @@ import { Finds, findProblems } from '../../game/finds';
 import { createPlayer } from '../../mechanics/player';
 import { inp } from '../../mechanics/player/testkit';
 import { buildJourney } from '../ascent/journey';
+import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { GATE_TOPS, GATE_TOPS_ON, gateTopsRow } from './gateTops';
 
 describe('the run on the gate tops', () => {
-  const build = (on: boolean) => { GATE_TOPS_ON.on = on; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = true; } };
+  // (to compare the two: without the two patches of wood, which are built after it and keep clear of it, autumnPatches.test.ts)
+  const build = (on: boolean) => { GATE_TOPS_ON.on = on; AUTUMN_PATCHES_ON.on = false; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const row = gateTopsRow();
   const mid = (q: Level['solids'][number]) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
@@ -40,7 +42,8 @@ describe('the run on the gate tops', () => {
     expect(on.zones).toEqual(off.zones);
   });
 
-  const L = on;
+  // (he plays the level as it ships)
+  const L = buildJourney(1);
   const beams = row.map((g) => ({ ...g, y: L.decor.find((d) => d.kind === 'torii' && Math.hypot(d.pos.x - g.x, d.pos.z - g.z) < 0.005)!.pos.y + GATE_TOPS.beam.top }));
   const start = (x: number, y: number, z: number, yaw: number) => { const sim = new Sim(L); const p = createPlayer({ spawn: { x, y, z }, yaw, autoRespawn: false }); sim.add(p); return { sim, p }; };
   const onTop = (p: { pos: { y: number; z: number } }) => { const g = beams.reduce((b, q) => (Math.abs(q.z - p.pos.z) < Math.abs(b.z - p.pos.z) ? q : b)); return p.pos.y > g.y - 0.6; };
@@ -88,18 +91,18 @@ describe('the run on the gate tops', () => {
   });
 
   it('THE HIDDEN SHURIKEN lies on the last beam: he takes it up there, and never out of the air from the road under it', () => {
-    const marks = on.decor.filter((d) => d.kind === 'routeMarker' && d.tag === GATE_TOPS.find.marker);
+    const marks = L.decor.filter((d) => d.kind === 'routeMarker' && d.tag === GATE_TOPS.find.marker);
     expect(marks.length).toBe(1);
-    expect(on.finds).toEqual([{ id: 703, kind: 'shuriken', pos: marks[0].pos }]);
+    expect(L.finds).toEqual([{ id: 703, kind: 'shuriken', pos: marks[0].pos }]);
     expect(off.finds).toBeUndefined();
-    expect(findProblems(on)).toEqual([]);
+    expect(findProblems(L)).toEqual([]);
     const [last, before] = [beams.at(-1)!, beams.at(-2)!];
     /** he runs from (x, z) at height `y` along `yaw` for 1.5 s: does he take it, and had he got up onto a beam or a post by then (`up`: then he has
      *  earned it, the captain), or was it in passing, his feet `below` m under it? */
     const takes = (x: number, y: number, z: number, yaw: number, press: () => boolean): { up: boolean; below: number } | null => {
       let up = false;
       const { sim, p } = start(x, y, z, yaw);
-      const finds = new Finds(on.finds!, 3, 1);
+      const finds = new Finds(L.finds!, 3, 1);
       for (let t = 0; t < 90; t++) {
         sim.step(inp({ yaw, down: ['forward', 'jump'], pressed: press() ? ['jump'] : [] }), FIXED_DT);
         up ||= (p.motor.grounded || p.body.mode === 'ledgeHang' || p.body.mode === 'mantle') && p.pos.y > last.y - 2.5;
@@ -145,7 +148,7 @@ describe('the run on the gate tops', () => {
 
   it('nobody stands within 16 m of the find\'s beam; the knight\'s clearing is 26 m and more from every beam', () => {
     const find = beams.at(-1)!;
-    expect(Math.min(...on.spawns.enemies.map((e) => Math.hypot(e.pos.x - find.x, e.pos.z - find.z)))).toBeGreaterThan(16);
+    expect(Math.min(...L.spawns.enemies.map((e) => Math.hypot(e.pos.x - find.x, e.pos.z - find.z)))).toBeGreaterThan(16);
     for (const b of beams) expect(Math.hypot(Math.max(20 - b.x, 0, b.x - 34), Math.max(304 - b.z, 0, b.z - 318))).toBeGreaterThan(26);
   });
 }, 600_000);

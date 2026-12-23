@@ -26,6 +26,7 @@ import { buildJourney } from './ascent/journey';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
+import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -64,6 +65,7 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
 // (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it; its own row is below)
 // (one switch to a line, in alphabetical order, so that two level changes do not meet here)
 const LATER: Record<string, { on: boolean }> = {
+  AUTUMN_PATCHES_ON,
   BOSS_EXITS_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
