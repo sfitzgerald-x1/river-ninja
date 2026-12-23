@@ -1,0 +1,60 @@
+// HE DOES NOT HOLD HIS MATES BACK. His fire takes a place in the squad's schedule, where no mate may land a blow within 0.25 s of
+// it. Booked from the soonest to the latest a bolt could meet anybody, it kept two bandits from a quarter of their blows (51 wound
+// up a minute, 71 with him silent) and made their camp EASIER with him than without. Only the real arrival is booked now.
+import { expect, it, vi } from 'vitest';
+import { FIXED_DT } from '../../core/contract';
+import { createBandit } from '../bandit';
+import { fight, type BotMaker } from '../combat/bench';
+import { createPlayer } from '../player';
+import { sorcererBot } from './bots';
+import { createSorcerer } from './index';
+
+vi.setConfig({ testTimeout: 300_000 });
+const HIM = 960; // (the bench's first id)
+
+const FIGHTS = 300; // (a set of 60 strays by 1 blow a minute, this one by 0.4)
+const SHARE = 0.75; // THE LEAD: he must not be a switch that silences the men beside him
+
+/** `FIGHTS` fights of a decent player against two bandits and him, as he is or without a spell. */
+function beside(silent: boolean) {
+  const r = { tells: 0, time: 0, closest: Infinity, bolts: 0, rings: 0 };
+  const play = sorcererBot('decent', { first: 'reds' });
+  for (let k = 0; k < FIGHTS; k++) {
+    let last: { t: number; his: boolean } | null = null;
+    const bot: BotMaker = (rng) => {
+      const b = play(rng);
+      return (s) => {
+        if (s.enemies.some((v) => v.id !== HIM)) r.time += FIXED_DT;
+        for (const e of s.events) {
+          const p = e.p as { attackerId?: number; targetId?: number; enemyId?: number; ownerId?: number; kind?: string };
+          if (e.type === 'enemyTelegraph' && p.enemyId !== HIM) r.tells++;
+          if (e.type === 'throw' && p.ownerId === HIM) r.bolts++;
+          if (e.type === 'groundTellLit' && p.ownerId === HIM) r.rings++;
+          if (e.type !== 'hit' || p.targetId !== s.me.id) continue;
+          const his = p.attackerId === HIM;
+          if (last && last.his !== his) r.closest = Math.min(r.closest, e.time - last.t);
+          last = { t: e.time, his };
+        }
+        return b(s);
+      };
+    };
+    const him: typeof createSorcerer = (s, l, d) => {
+      const a = createSorcerer(s, l, d);
+      if (silent) (a as unknown as { tryCast(): boolean }).tryCast = () => false;
+      return a;
+    };
+    fight({ player: createPlayer, enemy: createBandit, enemyAt: (i) => (i ? createBandit : him), bot, size: 3, ground: 'flat', approach: 12, radius: 3, vary: true, seed: 1001 + k, maxTime: 60 });
+  }
+  return { ...r, rate: (60 * r.tells) / r.time };
+}
+
+// (Until he charged his staff this read "at least 55 a minute", and it was 61. He casts far more often now and they wind up 54.9; the user,
+// who has played that, said "Feels right". So the bar is a share of what the same two do beside him when he is silent, in the same run.)
+it('two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together', () => {
+  const [is, silent] = [beside(false), beside(true)];
+  console.log(`[sorcerer] two bandits beside him: ${is.rate.toFixed(1)} blows wound up a minute, silent ${silent.rate.toFixed(1)}: ${((100 * is.rate) / silent.rate).toFixed(1)} %; ${is.bolts / 3} fans and ${is.rings} rings in ${FIGHTS} fights, a blow and a bolt never closer than ${is.closest.toFixed(2)} s`);
+  expect(is.bolts / 3 + is.rings).toBeGreaterThan(FIGHTS / 3);
+  expect(silent.bolts + silent.rings).toBe(0);
+  expect(is.rate).toBeGreaterThanOrEqual(SHARE * silent.rate);
+  expect(is.closest).toBeGreaterThanOrEqual(0.25 - 1e-6);
+});

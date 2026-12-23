@@ -1,6 +1,83 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import type { Heightfield } from '../../core/terrain';
+import type { Vec3 } from '../../core/math';
+
+/** Borrowed for this frame only; VFX reuses the records beyond count. */
+export interface Pressed {
+  count:number;
+  list:readonly {a:Vec3;b:Vec3;radius:number;strength:number}[];
+}
+
+// Bolts reach 30 m plus an 8 m streak. Use a separate, lazily allocated
+// field, not the actors' 32 m repeat. A sample is (load, load * floor Y).
+const width=192, reach=width/2-2;
+class FirePressure {
+  readonly map=new T.DataTexture(new Uint16Array(width*width*2),width,width,T.RGFormat,T.HalfFloatType);
+  readonly active=new Uint16Array(width*width);
+  // Grid X, Z, floor, current load and target load. Only live cells tick.
+  private readonly cells=new Float32Array(width*width*5);
+  count=0;
+  constructor() {
+    this.map.magFilter=this.map.minFilter=T.LinearFilter;
+    this.map.wrapS=this.map.wrapT=T.RepeatWrapping;
+  }
+
+  update(cx:number,cz:number,dt:number,ground:Pick<Heightfield,'height'>,bounds:T.Vector4,pressed?:Pressed) {
+    const v=this.cells, ix=Math.round(cx/spacing), iz=Math.round(cz/spacing);
+    if(pressed) for(let i=0;i<pressed.count;i++) {
+      const {a,b,radius:r,strength}=pressed.list[i];
+      if(strength<=0) continue;
+      const dx=b.x-a.x, dz=b.z-a.z, inv=1/Math.max(1e-6,dx*dx+dz*dz);
+      // Keep the rim down through a bilinear footprint; feather beyond it.
+      const edge=r+1.05;
+      const x0=Math.max(ix-reach,Math.ceil((Math.min(a.x,b.x)-edge)/spacing));
+      const x1=Math.min(ix+reach,Math.floor((Math.max(a.x,b.x)+edge)/spacing));
+      const z0=Math.max(iz-reach,Math.ceil((Math.min(a.z,b.z)-edge)/spacing));
+      const z1=Math.min(iz+reach,Math.floor((Math.max(a.z,b.z)+edge)/spacing));
+      for(let z=z0;z<=z1;z++) for(let x=x0;x<=x1;x++) {
+        const u=x*spacing-a.x, w=z*spacing-a.z;
+        const t=T.MathUtils.clamp((u*dx+w*dz)*inv,0,1);
+        const d2=(u-t*dx)**2+(w-t*dz)**2;
+        if(d2>=edge*edge) continue;
+        const floor=ground.height(x*spacing,z*spacing);
+        const load=strength*(1-T.MathUtils.smoothstep(Math.sqrt(d2),r+.4,edge))
+          *(1-T.MathUtils.smoothstep(Math.abs(a.y+t*(b.y-a.y)-floor),.35,1.2));
+        if(load<=0) continue;
+        const id=(x%width+width)%width+width*((z%width+width)%width), k=id*5;
+        if(v[k+4]>=load) continue;
+        if(!v[k+3]&&!v[k+4]) this.active[this.count++]=id;
+        if(v[k]!==x||v[k+1]!==z) v[k+3]=0;
+        v[k]=x;v[k+1]=z;v[k+2]=floor;v[k+4]=load;
+      }
+    }
+    if(!this.count) return;
+    const data=this.map.image.data as Uint16Array, half=T.DataUtils.toHalfFloat;
+    const down=1-Math.exp(-dt*25), up=1-Math.exp(-dt*5.4);
+    let dirty=false;
+    bounds.set(Infinity,Infinity,-Infinity,-Infinity);
+    for(let i=this.count-1;i>=0;i--) {
+      const id=this.active[i], k=id*5, x=v[k], z=v[k+1];
+      v[k+3]+=(v[k+4]-v[k+3])*(v[k+4]>v[k+3]?down:up);
+      v[k+4]=0;
+      if(v[k+3]<.005||Math.abs(x-ix)>reach||Math.abs(z-iz)>reach) {
+        v[k+3]=0;
+        this.active[i]=this.active[--this.count];
+      } else {
+        // Restrict the shader to the live rectangle, including the filter rim.
+        bounds.x=Math.min(bounds.x,(x-1)*spacing);bounds.y=Math.min(bounds.y,(z-1)*spacing);
+        bounds.z=Math.max(bounds.z,(x+1)*spacing);bounds.w=Math.max(bounds.w,(z+1)*spacing);
+      }
+      const force=half(v[k+3]), floor=half(v[k+3]*v[k+2]);
+      if(data[2*id]!==force||data[2*id+1]!==floor) {
+        data[2*id]=force;data[2*id+1]=floor;dirty=true;
+      }
+    }
+    if(!this.count) bounds.set(1,1,0,0);
+    else if(dirty) this.map.needsUpdate=true;
+  }
+}
 
 // A world-locked pressure field. Only touched cells tick, even in a very dense
 // patch. RG = horizontal lean, B = pressure, A = pressure-weighted floor Y so
@@ -9,19 +86,41 @@ const size=64, mask=size-1, spacing=.5, radius=15;
 export class GroundCover {
   readonly pressure=new T.DataTexture(new Uint16Array(size*size*4),size,size,T.RGBAFormat,T.HalfFloatType);
   readonly chest=new T.Vector4();
+  readonly fireBounds=new T.Vector4(1,1,0,0);
+  readonly fireMap={value:null as T.DataTexture|null};
+  private fire?:FirePressure;
   private readonly active=new Uint16Array(size*size);
   private count=0;
   // Per active cell: current lean X/Z + pressure, floor Y, target lean X/Z
   // + pressure, and unwrapped grid X/Z for rejecting stale toroidal cells.
   private readonly cells=new Float32Array(size*size*9);
-  constructor(private readonly ground:Pick<Heightfield,'height'>) {
+  private readonly offRespawn?:()=>void;
+  private readonly offEnd?:()=>void;
+  constructor(private readonly ground:Pick<Heightfield,'height'>, events?:EventBus<GameEvents>) {
+    // A paused frame holds the marks. A finished run also has dt=0, but
+    // must release them before the very first frozen picture.
+    const clear=()=>this.clearFire();
+    this.offRespawn=events?.on('playerRespawn',clear);
+    this.offEnd=events?.on('runEnd',clear);
     const map=this.pressure;
     map.magFilter=map.minFilter=T.LinearFilter;
     map.wrapS=map.wrapT=T.RepeatWrapping;
     map.needsUpdate=true;
   }
 
-  update(eye:T.Vector3,dt:number,actors:readonly CharacterView[]) {
+  private clearFire() {
+    this.fireMap.value=null;
+    this.fireBounds.set(1,1,0,0);
+    this.fire?.map.dispose();
+    this.fire=undefined;
+  }
+
+  dispose() {
+    this.offRespawn?.();this.offEnd?.();
+    this.pressure.dispose();this.clearFire();
+  }
+
+  update(eye:T.Vector3,dt:number,actors:readonly CharacterView[],pressed?:Pressed) {
     this.chest.w=0;
     for(let i=0;i<actors.length;i++) if(actors[i].kind==='player') {
       const {pos,height}=actors[i];
@@ -29,6 +128,12 @@ export class GroundCover {
       break;
     }
     if(dt<=0) return;
+    if(pressed?.count||this.fire?.count) {
+      const centre=this.chest.w?this.chest:eye;
+      const fire=this.fire??=new FirePressure();
+      fire.update(centre.x,centre.z,dt,this.ground,this.fireBounds,pressed);
+      this.fireMap.value=fire.count?fire.map:null;
+    }
     const a=this.cells;
     for(let i=0;i<actors.length;i++) {
       const {hp,pos,vel}=actors[i];
@@ -77,7 +182,8 @@ export class GroundCover {
     material.onBeforeCompile=(shader,renderer)=>{
       compile.call(material,shader,renderer);
       shader.uniforms.coverPressure={value:this.pressure};shader.uniforms.coverChest={value:this.chest};
-      shader.vertexShader=`uniform sampler2D coverPressure; uniform vec4 coverChest;
+      shader.uniforms.fireMap=this.fireMap;shader.uniforms.fireBounds={value:this.fireBounds};
+      shader.vertexShader=`uniform sampler2D coverPressure, fireMap; uniform vec4 coverChest, fireBounds;
         attribute float bladeHeight;\n`+shader.vertexShader.replace('#include <project_vertex>',`
         vec3 rest=(instanceMatrix*vec4(transformed,1.)).xyz;
         vec2 offset=abs(cameraPosition.xz-rest.xz);
@@ -108,6 +214,14 @@ export class GroundCover {
           shift.y-=lane*min(max(gap.y+.31,0.),.94*max(0.,height))*smoothstep(0.,.16,height);
           shift*=1.-smoothstep(13.,15.,max(offset.x,offset.y));
           transformed+=shift*mat3(instanceMatrix)/max(.001,instanceMatrix[1].y*instanceMatrix[1].y);
+        }
+        // Fire wins over a foot or chest bend. Keep the roots anchored,
+        // including on draped slopes and for the broad-leaf base pass.
+        if(all(greaterThanEqual(rest.xz,fireBounds.xy)) && all(lessThanEqual(rest.xz,fireBounds.zw))) {
+          vec2 fire=texture2D(fireMap,(rest.xz/${spacing}+.5)/${width}.).rg;
+          float root=rest.y-bladeHeight*instanceMatrix[1].y;
+          float flatten=fire.x*(1.-smoothstep(.35,1.2,abs(root-fire.y/max(.001,fire.x))));
+          transformed.y=mix(transformed.y,position.y-.97*max(bladeHeight,0.),flatten);
         }
         #include <project_vertex>`);
     };

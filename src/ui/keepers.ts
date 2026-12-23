@@ -12,12 +12,26 @@ type Ctx = CanvasRenderingContext2D;
 type Keepers = NonNullable<HudView['keepers']>;
 export const OPEN_LINE = 'The gate is open';
 /** The line, in the one or two parts it may be broken into on a narrow screen. Every gate that enemies keep shut says what opens it (the user). */
-export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>): string[] {
+export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>, touch = false): string[] {
   if (k.open) return [OPEN_LINE];
-  if (k.says?.kind === 'all') return k.says.court ? ['Defeat all enemies', 'to open the gate:', `${k.says.left} left in ${k.says.court}`] : ['Defeat all enemies', `to open the gate: ${k.says.left} left`];
-  if (k.says?.kind === 'boss') return [`Defeat ${k.says.name}`, 'to open the gate'];
-  return [k.total === 1 ? 'Defeat the gatekeeper' : `Defeat the gatekeepers: ${k.fallen} of ${k.total}`];
+  const s = k.says;
+  if (!s) return [k.total === 1 ? 'Defeat the gatekeeper' : `Defeat the gatekeepers: ${k.fallen} of ${k.total}`];
+  switch (s.kind) {
+    case 'all': return s.court ? ['Defeat all enemies', 'to open the gate:', `${s.left} left in ${s.court}`] : ['Defeat all enemies', `to open the gate: ${s.left} left`];
+    case 'boss': return [`Defeat ${s.name}`, 'to open the gate'];
+    // (a well of a battle for a heart, while he stands beside it)
+    case 'well': return ['Defeat its guardians', `to open the well: ${s.left} left`];
+    case 'wellShut': return ['The well is shut', `while ${s.name} hunts you`];
+    case 'wellWaits': return ['The well stays shut', 'until its last guard returns'];
+    case 'wellOpen': return [touch ? 'Tap the button to drink' : 'Hold V to drink'];
+    case 'wellHunted': return ['You cannot drink', 'while an enemy hunts you'];
+    default: return unsaid(s);
+  }
 }
+/** A kind without its text does not pass the type check; should one come all the same, nothing is said rather than something wrong. */
+const unsaid = (_: never): string[] => [];
+/** Beside a well, not at a gate. */
+const atWell = (k: Keepers) => !!k.says && k.says.kind !== 'all' && k.says.kind !== 'boss';
 /** The longer lines may shrink to this much of their size to keep to one row; with a court's name, the longest of them, to this much. */
 const LEAST = 0.72, LEAST_NAMED = 0.84;
 const FADE = 0.2, COUNT = 0.55;
@@ -29,7 +43,7 @@ const SEAL = 36, EDGE = 28;
 /** One seal: `at` = its x (over a head) or its place round the edge; `hx`, `hy` = where its keeper is (his head; or his bearing). */
 interface Seal { at: number; y: number; hx: number; hy: number }
 /** One more has fallen since `was`. */
-const fewer = (k: Keepers, was: Keepers) => (k.says?.kind === 'all' && was.says?.kind === 'all' ? k.says.left < was.says.left : k.fallen > was.fallen);
+const fewer = (k: Keepers, was: Keepers) => (k.says?.kind === 'all' && was.says?.kind === 'all' || k.says?.kind === 'well' && was.says?.kind === 'well' ? k.says.left < was.says.left : k.fallen > was.fallen);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Moves seals that would overlap just far enough apart, both by the same amount. `short`: how much further apart two must be. */
 function apart(seals: Seal[], short: (a: Seal, b: Seal) => number, diff: (d: number) => number, keep: (at: number) => number) {
@@ -91,13 +105,14 @@ export class KeeperMarks {
   /** The last ones seen: they fade out, they do not blink off. */
   private last?: Keepers; private alpha = 0; private count = Infinity;
   /** 1 while the power card is drawn (the line stands under it), then back up to its own place in RISE s. */
-  private low = 0;
+  private low = 0; private touch = false;
   /** Measured once: each text's width, and the layouts, until the line, the screen, the scale or the buttons change. */
   private widths = new Map<string, number>(); private blocks = new Map<string, Block | null>(); private laid = '';
   /** Where the line goes, whole: all of its rows on the screen, clear of the buttons (and under `foot`, the power card's, while that is there). If it
    *  does not fit in letters as large as it has without the court's name, that name goes first; only then do the letters get smaller. */
   private lay(c: Ctx, k: Keepers, w: number, h: number, top: number, foot?: number): Block | null {
-    const parts = gateLine(k), screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
+    const parts = gateLine(k, this.touch); if (!parts.length) return null;
+    const screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
     if (screen !== this.laid || this.blocks.size > 12) { this.laid = screen; this.blocks.clear(); this.widths.clear(); }
     const kept = this.blocks.get(id); if (kept !== undefined) return kept;
     const measure = (t: string) => { let n = this.widths.get(t); if (n === undefined) this.widths.set(t, n = c.measureText(t)?.width ?? 11 * t.length); return n; };
@@ -145,7 +160,7 @@ export class KeeperMarks {
   /** `now`: this frame's field; the marks stand on it alone (never on one that has gone). `top`: the HUD's own scale. `card`: the new
    *  power's card, how far it is there and where its foot is: the line's lower row would lie on it, so it stands under it meanwhile. */
   draw(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, now: Keepers | null | undefined, player: Vec3 | undefined, top: number, touch = false, card?: { there: number; foot: number }) {
-    if (!touch) this.room = FREE; else if ((now || this.last) && (this.size !== `${w}x${h}` || Math.abs(time - this.measured) > 1)) { this.room = taken(); this.measured = time; this.size = `${w}x${h}`; }
+    this.touch = touch; if (!touch) this.room = FREE; else if ((now || this.last) && (this.size !== `${w}x${h}` || Math.abs(time - this.measured) > 1)) { this.room = taken(); this.measured = time; this.size = `${w}x${h}`; }
     const room = this.room;
     const s = clamp(h / 720, 0.8, 1.35);
     if (now && !now.open) {
@@ -182,17 +197,22 @@ export class KeeperMarks {
     const { rows, wide, all } = b, fit = to(b.fit, under?.fit), more = rows.length - 1;
     c.translate(to(b.x, under?.x), to(b.y, under?.y) - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
     c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
-    c.save(); c.translate(12, 13 * more); seal(c, 12, k.open); c.restore();
+    c.save(); c.translate(12, 13 * more); seal(c, 12, k.open || k.says?.kind === 'wellOpen', atWell(k)); c.restore();
     c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
     // One more has fallen: a red stroke is pulled under the line, then stays thin.
-    const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, 21 + 27 * more); streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
+    const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, 21 + 27 * more);
+    if (k.says?.kind === 'wellOpen') { // The stroke is his drinking: it fills while he drinks, and is empty as soon as that is broken off.
+      c.save(); c.globalAlpha = 0.35 * this.alpha; streak(c, wide + 8, 3.4, P.ink, 213); c.restore(); const full = clamp(k.says.drinking, 0, 1); if (full > 0) streak(c, (wide + 8) * full, 7.5, P.scarfRed, 213); c.restore(); return;
+    }
+    streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
   }
 }
-/** A red seal in ink on a pale ring (so it stands on blossom, leaves, snow and dark stone alike), with a torii; `open`: only its outline is left. */
-function seal(c: Ctx, r: number, open = false) {
+/** A red seal in ink on a pale ring (so it stands on blossom, leaves, snow and dark stone alike), with a torii, or a drop of water for a well; `open`: only its outline is left. */
+function seal(c: Ctx, r: number, open = false, well = false) {
   const disc = (q: number, color: string) => { c.fillStyle = color; c.beginPath(); c.arc(0, 0, q, 0, Math.PI * 2); c.fill(); };
   disc(r + 4, P.eyeWhite); disc(r + 2.2, P.ink); disc(r, open ? P.eyeWhite : P.scarfRed);
   c.strokeStyle = open ? P.ink : P.eyeWhite; c.lineCap = 'round'; c.lineWidth = Math.max(1.5, r * 0.17); const u = r / 13; c.beginPath();
+  if (well) { c.moveTo(0, -8.6 * u); c.bezierCurveTo(1.6 * u, -4.4 * u, 5.6 * u, -1.2 * u, 5.6 * u, 2.4 * u); c.bezierCurveTo(5.6 * u, 9.4 * u, -5.6 * u, 9.4 * u, -5.6 * u, 2.4 * u); c.bezierCurveTo(-5.6 * u, -1.2 * u, -1.6 * u, -4.4 * u, 0, -8.6 * u); c.closePath(); c.fillStyle = open ? P.ink : P.eyeWhite; c.fill(); return; }
   c.moveTo(-7.6 * u, -5.4 * u); c.quadraticCurveTo(0, -3.9 * u, 7.6 * u, -5.4 * u); c.moveTo(-5.6 * u, -1.2 * u); c.lineTo(5.6 * u, -1.2 * u); // its two beams and two posts
   c.moveTo(-3.9 * u, -4.4 * u); c.lineTo(-4.6 * u, 7 * u); c.moveTo(3.9 * u, -4.4 * u); c.lineTo(4.6 * u, 7 * u); c.stroke();
 }

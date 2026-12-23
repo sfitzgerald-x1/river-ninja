@@ -263,6 +263,32 @@ describe('open to a star', () => {
     for (const r of rows) expect(r).toMatchObject({ was: 'draw', applied: true, damage: ONE, broken: 1, after: 'none', arrows: 0 });
   });
 
+  it('a heavy star, out of Phase, sends her reeling: the three thrown right after it only spark; the next cut lands, and the star after the cut too', T, () => {
+    const rows = Array.from({ length: 20 }, (_, k) => {
+      const { w, a } = alerted(5380 + k, 20);
+      inner(a).cooldown = 9; // (no draw: what is asked is the stagger alone)
+      pass(w, 0.6);
+      const from = w.player.motor.center();
+      const heavy = deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'shuriken', damage: ONE, knockback: 2.5, lift: 0.2, poiseDamage: COMBAT.shurikenPoise, from, heavy: true }), thrownFrom: { ...from } });
+      step(w);
+      const reels = a.view().anim;
+      const n = a.starGuard.n;
+      const three = [0, 1, 2].map(() => {
+        const r = star(w, a);
+        step(w);
+        return r;
+      });
+      const evasions = a.starGuard.n - n;
+      const c = cut(w, a, 1);
+      step(w);
+      const after = star(w, a);
+      count(w);
+      return { heavy: heavy.applied, reels, sparked: three.filter((r) => r.deflected && !r.applied).length, evasions, cut: c.applied, after: after.applied };
+    });
+    say(`reeling from a heavy star: ${rows.reduce((s, r) => s + r.sparked, 0)} of 60 stars only spark; the cut lands ${rows.filter((r) => r.cut).length} of 20, the star after it ${rows.filter((r) => r.after).length} of 20 (her pose: ${rows[0].reels})`);
+    for (const r of rows) expect(r).toMatchObject({ heavy: true, sparked: 3, evasions: 0, cut: true, after: true });
+  });
+
   it('0.1 to 0.5 s after a cut it lands, 20 of 20; 0.7 s after it is evaded', T, () => {
     const after = (steps: number, id: number): HitResultEx => {
       const { w, a } = alerted(id, 20);
