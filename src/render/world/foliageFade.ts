@@ -43,6 +43,19 @@ export const treeSight = screenDoor + `
     return 1.-max(lens,cut)*smoothstep(0.,min(.32,.38*sqrt(reach2)),left);
   }`;
 
+// Blades and heavies publish a tell then the swing pose, but no attackPhase.
+// A lock alone (or a feint) is not a warning. In battles the target can be another enemy.
+function striking(a:CharacterView, player:CharacterView) {
+  if(a.kind==='player' || a.targetId!==player.id || a.awareness!=='alert' ||
+    a.hp<=0 || a.presence===0 || a.shadow || a.feint) return false;
+  if(a.attackPhase) return a.attackPhase!=='recovery';
+  switch(a.anim) {
+    case 'attack': case 'shove': case 'sweep': case 'slam': case 'thrust':
+    case 'rush': case 'leapStrike': case 'throw': case 'bowRelease': case 'cast': return true;
+    default: return !!a.telegraph;
+  }
+}
+
 // A cane can be the only thing concealing a waiting enemy of any class.
 // Protect the entire angular silhouette, not just canes near his feet: a
 // stalk right at the lens can cover a distant post too. No per-cane work.
@@ -52,14 +65,28 @@ export class CaneScreens {
   readonly cones = { value: Array.from({length:screens},()=>new Vector4()) };
   private readonly local=new Vector3();
   private readonly inverse=new Quaternion();
-  update(camera:PerspectiveCamera, actors:readonly CharacterView[]) {
+  readonly strikes={value:[new Vector4(0,0,0,0),new Vector4(0,0,0,0)]};
+  private readonly owners:(number|undefined)[]=[undefined,undefined];
+  resetStrikes() {
+    for(let i=0;i<2;i++) {
+      this.owners[i]=undefined;
+      this.strikes.value[i].w=0;
+    }
+  }
+  update(camera:PerspectiveCamera, actors:readonly CharacterView[], dt=0) {
     const eye=camera.position, player=actors.find(a=>a.kind==='player');
     // The game has one unparented chase camera; it may turn before the frustum rebuilds.
     const sx=camera.projectionMatrix.elements[0], sy=camera.projectionMatrix.elements[5];
     this.inverse.copy(camera.quaternion).invert();
-    let n=0;
+    let n=0, near:CharacterView|undefined, next:CharacterView|undefined, dNear=Infinity, dNext=Infinity;
     for(let i=0;i<actors.length;i++) {
       const a=actors[i];
+      if(player && striking(a,player)) {
+        const d=(a.pos.x-player.pos.x)**2+(a.pos.y-player.pos.y)**2+(a.pos.z-player.pos.z)**2;
+        if(d<dNear) { next=near; dNext=dNear; near=a; dNear=d; }
+        else if(d<dNext) { next=a; dNext=d; }
+        continue;
+      }
       // A waiting blade can still be idle before its first crouch frame.
       // FOUND ambushers also remain unaware. The player is always unaware.
       if(a.kind==='player' || a.awareness!=='unaware' || a.hp<=0 || a.presence===0 ||
@@ -80,35 +107,68 @@ export class CaneScreens {
       this.cones.value[n++].set(x*k,y*k,z*k,Math.sqrt(1-r*r/d2));
     }
     this.count.value=n;
+    // Keep each opening attached to its own striker when distances swap.
+    // Close a displaced slot in place before reusing it; never sweep across a third rig.
+    for(let i=0;i<2;i++) {
+      const slot=this.strikes.value[i], id=this.owners[i];
+      let a:CharacterView|undefined;
+      if(slot.w>0) {
+        if(near?.id===id) a=near;
+        else if(next?.id===id) a=next;
+      } else if(near && this.owners[1-i]!==near.id) a=near;
+      else if(next && this.owners[1-i]!==next.id) a=next;
+      if(a) {
+        this.owners[i]=a.id;
+        slot.set(a.pos.x,a.pos.y+a.height*.52,a.pos.z,Math.min(1,slot.w+dt/.1));
+      } else {
+        slot.w=Math.max(0,slot.w-dt/.14);
+        if(!slot.w) this.owners[i]=undefined;
+      }
+    }
   }
 }
 
 export const caneSight = `
   uniform int screenCount;
   uniform vec4 screenCone[${screens}];
-  float caneCoverage(vec3 ray) {
-    vec3 chest=groveChest.xyz-cameraPosition;
+  uniform vec4 strikeChest[2];
+  float caneCut(vec3 ray, vec3 chest, float width) {
     float d2=dot(chest,chest), along=dot(ray,chest);
-    if(d2<.01 || along>=d2 || screenCount<0) return 1.;
+    if(d2<.01 || along>=d2) return 0.;
     float t=clamp(along/d2,0.,1.);
     vec3 gap=ray-t*chest;
     // The old Sight box entered at .36 m padding; never use its wider
     // release band. Only the actual fragment on the bent cane can open.
     float edge=max(length(gap.xz),abs(gap.y)/3.);
-    if(edge>=.36) return 1.;
+    if(edge>=width) return 0.;
     float left=(d2-along)*inversesqrt(d2);
     float side=length(chest.xz);
     if(side>.1) left=min(left,side-dot(ray.xz,chest.xz)/side);
-    if(left<=0.) return 1.;
-    float cut=(1.-smoothstep(.22,.36,edge))*smoothstep(0.,.27,left);
+    return (1.-smoothstep(width-.14,width,edge))*smoothstep(0.,.27,left);
+  }
+  float caneCoverage(vec3 ray) {
+    if(screenCount<0) return 1.;
+    float cut=caneCut(ray,groveChest.xyz-cameraPosition,.36), blow=0.;
+    for(int i=0;i<2;i++) {
+      vec4 strike=strikeChest[i];
+      if(strike.w>0.) {
+        vec3 chest=strike.xyz-cameraPosition;
+        if(dot(ray,chest)>0.) blow=max(blow,smoothstep(0.,1.,strike.w)*caneCut(ray,chest,.31));
+      }
+    }
+    if(max(cut,blow)<=0.) return 1.;
+    // An ambusher's silhouette takes precedence even over an overlapping strike.
     if(screenCount>0) {
       vec3 dir=normalize(ray);
       for(int i=0; i<screenCount; i++) {
         vec4 cone=screenCone[i];
-        cut*=smoothstep(0.,.002,cone.w-dot(cone.xyz,dir));
+        float margin=cone.w-dot(cone.xyz,dir);
+        cut*=smoothstep(0.,.002,margin);
+        // Feather a strike outside the protected cone, not a hard notch below the ambusher.
+        blow*=smoothstep(0.,.045,margin);
       }
     }
-    return 1.-cut;
+    return 1.-max(cut,blow);
   }`;
 
 /** Attach once at build time. No instance uploads for the fade.
@@ -181,6 +241,7 @@ export class FoliageFade {
       if(tree) shader.uniforms.groveChest=this.chest;
       const cane=tree && (material.defines?.WELDED || material.defines?.INK_CANE_TIPS);
       if(cane) {
+        shader.uniforms.strikeChest=this.screens.strikes;
         shader.uniforms.screenCount=this.screens.count;
         shader.uniforms.screenCone=this.screens.cones;
       }
