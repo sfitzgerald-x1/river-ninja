@@ -160,7 +160,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   // the slot gorge's rim RAISED (the palace, `palaceRim.ts`: 88–90 m before, 7 m and more higher now): the hillside rows' starts are out of
   // reach there. The rows of the old rim run where it stands as it did; where it is raised, their own rows say what holds instead
   const RIM_STARTS: [number, number][] = [[45.3, -64], [47.6, -49], [43, -69], [46, -63], [47.6, -45], [48, -27], [62, -46]];
-  const RIM_RAISED = ((L: Level) => new Heightfield(L.terrain).height(46, F(L) - 63) > 94)(shut(3));
+  const RIM_RAISED = ((L: Level) => new Heightfield(L.terrain).height(46, F(L) - 63) > 94 + U)(shut(3));
   it('(A) his hall with the door shut: nothing gets onto the roof or out, with or without Phase', () => {
     for (const full of [false, true]) {
       const L = shut(1); const f = F(L); const { sim, p } = rig(L, full);
@@ -273,23 +273,23 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   it.runIf(RIM_RAISED)('(E3) seed 3, WHERE THE GORGE’s RIM IS RAISED (the palace): nobody gets to the hillside rows’ starts any more — from the run-rock tops, with Phase, no foothold on the rim, the knife ridge’s crest, the shell or the bounds; the east ward is shut to a walker', () => {
     const L = shut(3), f = F(L), hf = new Heightfield(L.terrain), { sim, p } = rig(L, true);
     // the old starts: the ground there is over anything he reaches from the rocks (his feet at most 90.3 m in 60,000 tries, `palaceRim.test.ts`), or too steep
-    for (const [x, dz] of RIM_STARTS) expect(hf.height(x, f + dz) > 91.5 || hf.normal(x, f + dz).y < Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180), `(${x}, ${f + dz}): ${hf.height(x, f + dz).toFixed(1)} m`).toBe(true);
+    for (const [x, dz] of RIM_STARTS) expect(hf.height(x, f + dz) > 91.5 + U || hf.normal(x, f + dz).y < Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180), `(${x}, ${f + dz}): ${hf.height(x, f + dz).toFixed(1)} m`).toBe(true);
     const shell = L.solids.filter((s) => /^(curtain|curtain-tower|g0-gatehouse|g0-gatehouse-lintel|water-gate)$/.test(s.tag ?? '')), b = L.bounds;
     expect(shell.length).toBeGreaterThan(0);
-    const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 87.5 || (y > 84 && x > 64) || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
+    const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 87.5 + U || (y > 84 + U && x > 64) || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
     let n = 0;
     // (from each run-rock itself, near both its ends and in its middle; it is 1.2 m wide: a long run-up along it, a short one across)
     const rocks = L.solids.filter((q) => q.tag === 'run-rock' && q.box.min.x > 45 && q.box.max.x < 65 && q.box.max.z > f - 80);
     expect(rocks.length).toBe(2);
-    for (const { box: q } of rocks) for (const z of [q.min.z + 2, (q.min.z + q.max.z) / 2, q.max.z - 2]) for (let h = 0; h < 8; h++) n += NEG(4, sim, p, (q.min.x + q.max.x) / 2, z, 88, (h * Math.PI) / 4, true, 20, bad, [0, h % 4 ? 0.4 : 0.05], h % 4 ? [0.45, 0.3, 0.4] : [4, 1.5, 1], 86.2);
+    for (const { box: q } of rocks) for (const z of [q.min.z + 2, (q.min.z + q.max.z) / 2, q.max.z - 2]) for (let h = 0; h < 8; h++) n += NEG(4, sim, p, (q.min.x + q.max.x) / 2, z, 88 + U, (h * Math.PI) / 4, true, 20, bad, [0, h % 4 ? 0.4 : 0.05], h % 4 ? [0.45, 0.3, 0.4] : [4, 1.5, 1], 86.2 + U);
     expect(n).toBe(0);
-    const w = rig(shut(3), false); place(w.sim, w.p, 50, f - 95, 70);
+    const w = rig(shut(3), false); place(w.sim, w.p, 50, f - 95, 70 + U);
     expect(walk(w.sim, w.p, [{ x: 60, z: f - 97 }, { x: 70, z: f - 98 }, { x: 80, z: f - 98 }, { x: 80, z: f - 70 }])).toBe(!INTERIOR);
   }, 600_000);
   it.runIf(RIM_RAISED)('(E3) seed 3, WHERE THE CRACKS BESIDE THE RUN-ROCKS ARE FILLED (the palace): a body put into the two old V creases is on its feet within 10 s, and stays free', () => {
     const f3 = F(shut(3)); for (const [x, y, z] of [[51.6, 76.3 + U, f3 - 51.9], [58.6, 79.0 + U, f3 - 27.4]] as [number, number, number][]) {
       const sim = new Sim(shut(3)), p = createPlayer({ spawn: { x, y, z }, yaw: 0, combat: phaseKit() }); sim.add(p);
-      expect(sim.physics.groundHeight(x, z, 88).y, `(${x}, ${z}) is filled to the rocks’ top`).toBeGreaterThan(86);
+      expect(sim.physics.groundHeight(x, z, 88 + U).y, `(${x}, ${z}) is filled to the rocks’ top`).toBeGreaterThan(86 + U);
       p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT)); let at = -1;
       for (let k = 0; k < 600 && at < 0; k++) { sim.step(inp({}), FIXED_DT); if (p.motor.grounded) at = k * FIXED_DT; }
       expect(at, `(${x}, ${z})`).toBeGreaterThanOrEqual(0);
