@@ -11,6 +11,7 @@ import { inShort, levelDiff } from '../featureOnly.testkit';
 import { CHAINS, chainStep, realPlayer } from '../realTries.testkit';
 import { legBudgetProblems } from '../relief';
 import { AUTUMN_PATCHES_ON, isAutumnPatches } from './autumnPatches';
+import { AUTUMN_PATH_MAPLES_ON } from './autumnPathMaples';
 import { DEN } from './den';
 import { inCrownLane } from './empressWoods';
 import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
@@ -24,10 +25,12 @@ type Patch = keyof typeof PATCHES;
 const NAMES: readonly Patch[] = ['slope', 'meadow'];
 const inPatch = (n: Patch, x: number, z: number) => { const [x0, z0, x1, z1] = PATCHES[n]; return x >= x0 && x <= x1 && z >= z0 && z <= z1; };
 
+// (without #734's autumnPathMaplesAfterStretch, which runs later and intentionally turns pines within 15 m of paths into maples in place)
 const build = (seed: number, on: boolean): Level => {
-  const was = AUTUMN_PATCHES_ON.on;
+  const [was, maples] = [AUTUMN_PATCHES_ON.on, AUTUMN_PATH_MAPLES_ON.on];
   AUTUMN_PATCHES_ON.on = on;
-  try { return buildJourney(seed); } finally { AUTUMN_PATCHES_ON.on = was; }
+  AUTUMN_PATH_MAPLES_ON.on = false;
+  try { return buildJourney(seed); } finally { AUTUMN_PATCHES_ON.on = was; AUTUMN_PATH_MAPLES_ON.on = maples; }
 };
 const mid = (s: Solid): XZ => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
 const rad = (s: Solid) => (s.box.max.x - s.box.min.x) / 2;
