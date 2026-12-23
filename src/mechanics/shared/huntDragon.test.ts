@@ -380,7 +380,7 @@ describe('rules', () => {
     expect(d.endedBy()).toBe('hit');
     expect(d.view()).toBeNull();
     expect(fireHits(w)).toBe(1);
-    expect(w.player.hp()).toBe(hp - HUNT_DRAGON.damage);
+    expect(w.player.hp()).toBe(hp - 1); // (one heart, whatever the table says)
   });
 
   it('one evaded pass sends ONE real hit, then only asks; it hits him as soon as he can be hurt', T, () => {

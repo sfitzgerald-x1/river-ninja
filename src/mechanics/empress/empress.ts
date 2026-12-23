@@ -1120,7 +1120,7 @@ export class EmpressActor implements BossActor {
   private silence(ctx: SimContext): void {
     if (this.dead) return;
     this.silenced = true;
-    this.endDragon(ctx);
+    if (!this.dragonStrikes) this.endDragon(ctx); // (its own hit killed him: it bursts on him, and dragonStep ends it on this step as 'hit')
     // EMPRESS-FAIR: his death — every warning of hers still live will not reach its danger
     for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
     this.meteor = null; // its mark was cancelled: the strike is called off (no impact, no second settlement)
@@ -3548,7 +3548,7 @@ export class EmpressActor implements BossActor {
     const quietAt = this.fireBusyUntil - EMPRESS_AI.fireTail + DRAGON.otherFire;
     if (this.fireActive() || this.resolve || this.meteor || this.burningTop || ctx.time < quietAt - 1e-9) return 'fire';
     // R2: never beside a guard's strike under way (its coil is fixed: it cannot wait for one, as her other casts do)
-    if (!this.holdsToken || this.guardStriking(ctx)) return 'guard';
+    if (!this.holdsToken || this.guardStriking(ctx) || this.guardBlow(ctx)) return 'guard';
     const c = this.courtRect;
     const r = DRAGON.burntR;
     const near = { x0: Math.max(c.x0, P.x - r), z0: Math.max(c.z0, P.z - r), x1: Math.min(c.x1, P.x + r), z1: Math.min(c.z1, P.z + r) };
@@ -3556,6 +3556,12 @@ export class EmpressActor implements BossActor {
     if (!twoWaysOut(ctx, P, this.pos, { need: DRAGON.ways, inside: this.dragonFloor(ctx) })) return 'ways';
     if (!this.mayLand('cast', landAt - 0.05, landAt + 0.05)) return 'book';
     return null;
+  }
+
+  /** A guard's blow is landing now: past its wind-up a heavy shows the blow itself and no telegraph, which guardStriking (her other casts, left as they
+   *  were fought) does not count. */
+  private guardBlow(ctx: SimContext): boolean {
+    return ctx.actors.some((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId && ['slam', 'sweep', 'thrust', 'shove'].includes(a.view().anim));
   }
 
   /** Cast it in place of the whole cast she has picked, if every rule allows it. */
@@ -3591,10 +3597,14 @@ export class EmpressActor implements BossActor {
   private dragonStep(ctx: SimContext): void {
     const d = this.dragon!;
     this.dragonStrikes = true;
-    d.update(ctx);
-    this.dragonStrikes = false;
-    if (this.dragon !== d || d.alive()) return; // (its hit killed him: silence() has taken it back)
+    try {
+      d.update(ctx);
+    } finally {
+      this.dragonStrikes = false;
+    }
+    if (this.dragon !== d || d.alive()) return; // (taken back while it struck: she was retired in the middle of it)
     this.endDragon(ctx);
+    if (this.silenced) return; // (it killed him: no opening follows)
     if (this.act === 'dash') {
       this.holdStill(); // (she stands in her opening from its first step)
       this.setAct('move');

@@ -327,6 +327,39 @@ describe('the hunting dragon, her cast', () => {
     expect(hit).toEqual([]);
   });
 
+  it('5b: its hit that kills him is told as a hit, once, and nothing of hers follows', { timeout: 300_000 }, () => {
+    DRAGON.on = true;
+    const { w, hits } = rig();
+    castOne(w);
+    (w.player as unknown as { health: { hp: number } }).health.hp = 1;
+    for (let i = 0; i < LIFE && huntDragonOf(w.empress); i++) w.step(idle());
+    const n0 = hits.length;
+    seconds(w, 1);
+    const ends = w.events('huntDragonEnd').map((e) => e.p.by);
+    console.log(`[her-dragon] 5b killed by it: he is ${w.player.alive() ? 'alive' : 'dead'}, told ${JSON.stringify(ends)}, ends ${JSON.stringify(w.empress.stats.dragonEnds)}, hits of hers in the second after ${hits.length - n0}`);
+    expect(w.events('playerDied').length).toBe(1);
+    expect(ends).toEqual(['hit']);
+    expect(w.empress.stats.dragonEnds).toEqual({ hit: 1 });
+    expect(hits.length).toBe(n0);
+  });
+
+  it("8b: never while a guard's blow is landing, though the blow shows no telegraph", { timeout: 300_000 }, () => {
+    DRAGON.on = true;
+    const out: string[] = [];
+    for (const anim of ['slam', 'sweep', 'thrust', 'shove'] as const) {
+      const { w } = rig();
+      const g = w.heavies[0];
+      const view = g.view.bind(g);
+      g.view = () => ({ ...view(), anim, telegraph: undefined });
+      const s = w.empress.stats;
+      for (let i = 0; i < 120 && !s.dragons && !Object.keys(s.dragonRefused).length; i++) w.step(idle());
+      out.push(`${anim} ${JSON.stringify(s.dragonRefused)}`);
+      expect(s.dragons, anim).toBe(0);
+      expect(Object.keys(s.dragonRefused), anim).toEqual(['guard']);
+    }
+    console.log(`[her-dragon] 8b a guard's blow under way: ${out.join(', ')}`);
+  });
+
   it('7: it lights no fire zone between its birth and its end', { timeout: 300_000 }, () => {
     DRAGON.on = true;
     const out: string[] = [];
@@ -370,8 +403,9 @@ describe('the hunting dragon, her cast', () => {
     for (let v = huntDragonOf(w.empress), i = 0; v && i < LIFE; v = huntDragonOf(w.empress), i++) {
       const head = v.line[0];
       const now = w.sim.time;
-      // far off until his roll protects him, then on its head on every step
-      if (v.phase === 'hunt' && pressed >= 0 && now - pressed > MOVE.dodgeIFrameStart + 0.03) place(w, { x: head.x, y: head.y, z: head.z });
+      // far off until late in his roll's protection, then on its head on every step: a gate that held it back for 0.25 s after
+      // the first touch would show here (0.45 s)
+      if (v.phase === 'hunt' && pressed >= 0 && now - pressed > 0.2) place(w, { x: head.x, y: head.y, z: head.z });
       const press = v.phase === 'hunt' && pressed < 0;
       if (press) pressed = now;
       w.step(press ? scriptedInput([], ['dodge'], [], 0) : idle());
