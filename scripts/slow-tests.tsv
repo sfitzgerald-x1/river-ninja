@@ -64,6 +64,7 @@ src/mechanics/heavy/slicecourt.test.ts	36	src/mechanics/heavy/ src/mechanics/hea
 src/mechanics/phantom/courtcorners.test.ts	113	src/core/barredGates.ts src/mechanics/phantom/appear.ts src/mechanics/phantom/phantom.ts src/world/ascent/journey.ts src/world/journey/palace/garrison.ts src/world/journey/palace/gates.ts	pr	palace-phantom-corners
 src/mechanics/phantom/courtrest.test.ts	86	src/core/barredGates.ts src/game/resume.ts src/mechanics/phantom/appear.ts src/mechanics/phantom/phantom.ts src/mechanics/shared/rest.ts src/world/ascent/journey.ts src/world/journey/palace/garrison.ts src/world/journey/palace/gates.ts	pr	palace-phantom-rest
 src/mechanics/phantom/doorline.test.ts	147	src/core/gates.ts src/mechanics/boss/master/master.ts src/mechanics/boss/shared/doorline.ts src/mechanics/empress/empress.ts src/mechanics/phantom/appear.ts src/mechanics/phantom/phantom.ts src/mechanics/ronin/ronin.ts src/world/ascent/journey.ts	pr	boss-escort-doorline
+src/mechanics/phantom/notice.test.ts	55	src/mechanics/phantom/phantom.ts src/mechanics/player/player.ts src/mechanics/shared/perception.ts src/world/ascent/journey.ts src/world/journey/bossExits.ts src/world/journey/forestLoop.ts src/world/journey/leg4.ts src/world/shrines.ts	pr	white-notice
 src/mechanics/phantom/postreturn.test.ts	113	src/mechanics/phantom/appear.ts src/mechanics/phantom/phantom.ts src/world/ascent/journey.ts src/world/journey/palace/garrison.ts	pr	palace-phantom-return
 src/mechanics/phantom/review429.test.ts	27	src/core/gates.ts src/mechanics/phantom/	nightly
 src/mechanics/phantom/sleep.test.ts	23	src/mechanics/phantom/ src/mechanics/shared/damage.ts	nightly
@@ -73,6 +74,7 @@ src/mechanics/player/crossing.test.ts	306	src/core/testLevel.ts src/mechanics/pl
 src/mechanics/player/denseGrowth.test.ts	77	src/core/testLevel.ts src/mechanics/player/ src/mechanics/player/jumpkit.ts src/mechanics/player/motor.ts src/mechanics/shared/growth.ts src/mechanics/shared/testing/stubs.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/player/doorline.battery.test.ts	43	src/core/gates.ts src/mechanics/boss/shared/doorline.ts src/world/ascent/arena1.ts src/world/ascent/arena2.ts src/world/ascent/arena3.ts src/world/ascent/arena4.ts src/world/ascent/arenaKit.ts src/world/ascent/journey.ts src/world/journey/palace/palace.ts	pr	boss-door-battery
 src/mechanics/player/doorline.test.ts	44	src/core/gates.ts src/mechanics/bandit/king.ts src/mechanics/boss/master/master.ts src/mechanics/boss/shared/doorline.ts src/mechanics/empress/empress.ts src/mechanics/ronin/ronin.ts src/world/ascent/arena1.ts src/world/ascent/arena2.ts src/world/ascent/arena3.ts src/world/ascent/arena4.ts src/world/ascent/arenaKit.ts src/world/ascent/journey.ts src/world/journey/palace/palace.ts	pr	boss-doorline
+src/mechanics/player/insideNet.test.ts	157	src/core/gates.ts src/core/physics.ts src/mechanics/player/enclosure.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/mechanics/shared/kinematics.ts src/mechanics/shared/player.ts src/mechanics/shared/tuning.ts	pr	movement-inside-net
 src/mechanics/player/longJumpAudit.test.ts	185	src/mechanics/player/jumpkit.ts src/world/ascent/arena3.ts src/world/ascent/arena4.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/ascent/roninRoof.ts src/world/journey/palace/gates.ts	pr	arena-jump-audit
 src/mechanics/player/slideTop.test.ts	30	src/mechanics/phantom/appear.ts src/mechanics/player/ src/mechanics/player/jumpkit.ts src/mechanics/player/kickkit.ts src/mechanics/shared/kinematics.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/player/slotLine.test.ts	45	src/mechanics/player/slotReach.ts src/world/ascent/journey.ts src/world/journey/leg3.body.ts src/world/journey/leg3.ts	pr	leg3-slot-line
@@ -83,7 +85,9 @@ src/mechanics/player/v9.test.ts	32	src/mechanics/player/ src/mechanics/player/fi
 src/mechanics/player/vineMap.test.ts	63	src/core/physics.ts src/mechanics/player/index.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/ascent/lines.ts src/world/stretch.ts src/world/structures.ts	pr	vine-climb-map
 src/mechanics/ronin/deckstall.test.ts	75	src/core/gates.ts src/mechanics/ronin/ src/mechanics/ronin/ronin.ts	nightly
 src/mechanics/ronin/leash.test.ts	39	src/core/gates.ts src/mechanics/ronin/ronin.ts src/world/ascent/arena3.ts	pr	ronin-leash
+src/mechanics/sorcerer/disc.test.ts	64	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-marks
 src/mechanics/sorcerer/fan.test.ts	265	src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-fan
+src/mechanics/sorcerer/marks.test.ts	32	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-marks
 src/mechanics/sorcerer/reach.test.ts	94	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/sorcerer/schedule.test.ts	61	src/mechanics/bandit/bandit.ts src/mechanics/enemies/squad.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer
 src/mechanics/sorcerer/sorcerer.test.ts	80	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
@@ -97,6 +101,7 @@ src/perf/riverEquivalence.test.ts	53	src/core/testLevel.ts src/perf/	nightly
 src/perf/shimmerScene.test.ts	34	src/render/world/ src/world/ src/perf/shimmerScene.ts src/perf/shimmerKnown.ts src/perf/coplanar.ts src/perf/shimmer.known.json src/perf/headless.ts	nightly
 src/perf/standStart.test.ts	23	src/perf/route.ts src/perf/standStart.ts	nightly
 src/poc/characters/abilities.test.ts	30	src/mechanics/combat/testing.ts src/poc/characters/ src/render/characters/paint.ts src/render/characters/pose.ts src/render/characters/scarf.ts	nightly
+src/poc/sorcerer/throw.test.ts	62	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts src/render/vfx/encounters.ts src/render/vfx/index.ts	pr	sorcerer-marks
 src/poc/terrain/camp.health.test.ts	45	src/poc/terrain/ src/poc/terrain/flowDriver.ts src/world/relief.draft.ts src/world/relief.ts	nightly
 src/poc/terrain/containment.search.test.ts	36	src/world/ascent/layout.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts	pr	terrain-containment
 src/poc/terrain/falls.test.ts	61	src/poc/terrain/ src/world/relief.draft.ts src/world/relief.ts	nightly
@@ -198,7 +203,7 @@ src/world/journey/journeyWalk.test.ts	40	src/game/debugStart.ts src/game/resume.
 src/world/journey/lesson.test.ts	47	src/world/ascent/journey.ts src/world/journey/apply.ts src/world/journey/leg3.ts src/world/journey/lesson.ts src/world/relief.ts	nightly
 src/world/journey/palace/barbicanWall.test.ts	177	src/render/world/courtCoping.ts src/world/journey/palace/copings.ts src/world/journey/palace/drillYard.ts src/world/journey/palace/kit.ts src/world/journey/palace/palace.ts src/world/realTries.testkit.ts src/world/slideTop.ts src/world/stretch.ts	nightly
 src/world/journey/palace/landingHop.test.ts	314	src/core/barredGates.ts src/core/walkAreas.ts src/mechanics/enemies/ninja.ts src/mechanics/phantom/appear.ts src/mechanics/phantom/phantom.ts src/world/journey/palace/drillYard.ts src/world/journey/palace/garrison.ts src/world/journey/palace/gates.ts src/world/journey/palace/palace.ts	nightly
-src/world/journey/palace/lowLanding.test.ts	44	src/world/journey/fortress.ts src/world/journey/palace/copings.ts src/world/journey/palace/drillYard.ts src/world/journey/palace/gates.ts src/world/palaceGround.ts	pr	palace-gate1
+src/world/journey/palace/lowLanding.test.ts	44	src/world/journey/fortress.ts src/world/journey/palace/copings.ts src/world/journey/palace/drillYard.ts src/world/journey/palace/gates.ts src/world/palaceBank.ts src/world/palaceGround.ts	pr	palace-gate1
 src/world/journey/palace/lowWall.test.ts	117	src/render/world/courtCoping.ts src/world/journey/palace/copings.ts src/world/journey/palace/kit.ts src/world/journey/palace/palace.ts src/world/realTries.testkit.ts src/world/slideTop.ts src/world/stretch.ts	nightly
 src/world/journey/validate.test.ts	36	src/world/journey/leg2.ts src/world/journey/validate.ts	pr	journey-validation
 src/world/journey/leg1Ambush.test.ts	46	src/world/journey/leg1Ambush.ts src/world/journey/validate.ts	nightly
@@ -242,6 +247,7 @@ src/world/lateEdits.test.ts	188	src/world/ascent/roninRoof.ts src/world/relief.t
 src/world/lineReport.test.ts	47	src/world/relief.draft.ts src/world/relief.ts	nightly
 src/world/nwYard.test.ts	191	src/core/physics.ts src/mechanics/player/ src/world/ascent/journey.ts src/world/palaceGround.ts src/world/validate.ts	nightly
 src/world/palaceCreases.test.ts	146	src/world/palaceGround.ts src/world/palaceRim.ts	nightly
+src/world/palaceBank.test.ts	180	src/world/journey/palace/drillYard.ts src/world/palaceBank.ts src/world/palaceGround.ts	pr	palace-east-bank
 src/world/palaceGround.test.ts	84	src/world/palaceGround.ts src/world/palaceSlope.ts src/world/relief.ts src/world/stretch.ts	nightly
 src/world/palaceOff.test.ts	165	src/world/journey/palace/ src/world/journey/palace/palace.ts src/world/palaceRim.ts src/world/palaceSlope.ts src/world/relief.ts src/world/stretch.ts	nightly
 src/world/palaceRim.test.ts	462	src/world/palaceRim.ts	nightly

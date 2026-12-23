@@ -97,6 +97,10 @@ export interface ShurikenSpec {
   gravity?: number;
   flatTime?: number;
   life?: number;
+  /** Asked as it meets a body it would hit: false = it ends on him without harm (`projectileImpact` with `harmless`, and no hit). Absent = it hits.
+   *  Only asked for a body it meets, before his dodge is: it never makes a hit of a miss. Nobody else sets it.
+   *  (The sorcerer's bolts: nobody is hurt outside the mark on the ground that told him.) */
+  harms?: (target: Actor) => boolean;
 }
 
 /** Creates (does not spawn) a shuriken projectile. Implemented by src/mechanics/combat (CombatKit.shuriken). */
