@@ -279,3 +279,4 @@ src/world/forestRunGap.test.ts	24	src/mechanics/player/index.ts src/world/forest
 src/world/journey/forestCut.test.ts	53	src/world/journey/forestHunt.design.ts src/world/journey/smoothWay.ts	nightly
 src/world/journey/forestRocks.test.ts	99	src/world/journey/forestHunt.ts src/world/stretch.ts	nightly
 src/world/journey/forestTops.test.ts	210	src/world/journey/forestHunt.ts	nightly
+src/world/valleyShelf.test.ts	525	src/world/forestGround.ts src/world/valleyShelf.ts	nightly

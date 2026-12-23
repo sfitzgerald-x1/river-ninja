@@ -1,7 +1,7 @@
 // THE NEW VALLEY's ORDER — the one place that says what runs when (the forest owner's rule), after the leg's other post-stretch
 // jobs and before the hunters' forest:
 //   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the hillside by the climb → the lower
-//   river's bed → THE HOLLOW behind the graves → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → THE GATEKEEPERS → the hunt.
+//   river's bed → THE HOLLOW behind the graves → THE BROKEN SHELVES → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → THE GATEKEEPERS → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
 import { liftArenas } from './ascent/arenaKit';
@@ -22,6 +22,7 @@ import { valleyHillside } from './valleyHillside';
 import { valleyRecess } from './valleyRecess';
 import { wadeRiver } from './valleyRiver';
 import { valleyRock } from './valleyRock';
+import { valleyShelf } from './valleyShelf';
 
 export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => {
   // (without the stretch there is no such valley: every step here is placed on the stretched ground — the one gate for them all)
@@ -37,12 +38,13 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (the bridges' record keeps its banks as plain numbers: the lifted one's go up with it)
   for (const b of FOREST_BRIDGES_OF.get(level) ?? []) if (b.box.min.z >= NORTH_LIFT.z) b.banks = [b.banks[0] + NORTH_LIFT.dy, b.banks[1] + NORTH_LIFT.dy];
   valleyGorge(level, stretch);
-  // (the hill's foot is cut for shrine 3's pad by then)
+  // (the hill's foot is cut for the near bank's level pad by then)
   valleyHillside(level, stretch);
   joinGorgeRiver(level);
   // (its bed, waded: no place in it that a hunter cannot reach)
   wadeRiver(level);
   valleyRecess(level, stretch); // (the hollow in the rock face behind the graves: on the lift's finished ground, before the hunters are laid)
+  valleyShelf(level, stretch); // (the four flat tops seen from the lookout, broken into slabs of rock: upwards only)
   // (the stone bridge, on the finished rims)
   if (VALLEY_GORGE.on) addStoneBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) }, STONE_BRIDGE, stretch);
   valleyRock(level, stretch);
