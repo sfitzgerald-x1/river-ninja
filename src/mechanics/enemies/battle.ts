@@ -17,6 +17,8 @@ export const BATTLE = {
   wakeAfter: 3,
   /** s from the blow, or the other's fall, that makes one who stands by join to the first thing he may begin. */
   joinAfter: 0.5,
+  /** s a member may be gone without having fallen before the attempt starts over (the game then brings all of them back). */
+  missing: 3,
 } as const;
 
 type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void };
@@ -32,8 +34,15 @@ interface Run {
   began: number;
   /** who still stands by in it (Battle.standBy) */
   standing: Set<number>;
-  /** who has been in the sim since the last restart: it does not begin before all have (else one still missing counts as fallen) */
-  seen: Set<number>;
+  /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
+   *  fall out of the world. All of them leave a body, and the sim keeps the dead. Never concluded from a member's not being there. */
+  fallen: Set<number>;
+  /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
+  gone: number;
+  /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
+   *  it is not 0: starting over is the net under it, not its cure. */
+  away: Set<number>;
+  everGone: number;
 }
 
 export class Battles {
@@ -61,7 +70,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), seen: new Set<number>() }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -96,15 +105,34 @@ export class Battles {
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
-      for (const a of here) run.seen.add(a.id);
-      if (run.seen.size < ids.size && report.state === 'waiting') continue; // (not all in the sim yet)
+      for (const a of here) if (!left.includes(a)) run.fallen.add(a.id);
+      for (const a of left) run.fallen.delete(a.id); // (brought back)
+      for (const a of here) run.away.delete(a.id); // (there again, alive or dead)
+      // ONE IS GONE WITHOUT HAVING FALLEN (or not in the sim yet): the battle neither begins nor is won for it; it starts over after a while, and
+      // the game brings him back with the others. So the well neither opens for nothing nor stays shut for good.
+      if ([...ids].every((id) => run.fallen.has(id) || left.some((a) => a.id === id))) run.gone = 0;
+      else {
+        const he = ctx.player, near = !!he?.alive() && (!spec.ground || onGround(spec.ground, he.pos.x, he.pos.z));
+        if ((near || report.state === 'fighting') && !run.lost) run.gone += ctx.dt;
+        if (run.gone >= BATTLE.missing - 1e-9) {
+          for (const id of ids) if (!run.fallen.has(id) && !run.away.has(id) && !left.some((a) => a.id === id)) {
+            run.away.add(id);
+            run.everGone++;
+          }
+          coven?.end(ctx, true);
+          this.restart(spec.groupId);
+          out.reset.push(spec.groupId);
+          continue;
+        }
+        if (report.state === 'waiting') continue;
+      }
       if (report.state === 'waiting') {
         if (left.length === ids.size && !left.some((a) => a.awareness?.() === 'alert' || (a.hp && a.maxHp && a.hp() < a.maxHp()))) continue;
         report.state = 'fighting';
         coven?.arm(ctx.time);
         this.begin(ctx, run, left);
       }
-      for (const e of escorts) e.dead = !left.some((a) => a.id === e.id);
+      for (const e of escorts) e.dead = run.fallen.has(e.id);
       // he has died: it is lost, also when the last one falls with him, until the game's rewind restarts it; its wisps go
       if (!ctx.player?.alive()) run.lost = true;
       if (run.lost) {
@@ -116,7 +144,7 @@ export class Battles {
         report.wisps!.risen = coven.risenNow();
       }
       if (spec.standBy || spec.opening) this.rules(ctx, run, left);
-      if (!left.length && !coven?.pending(escorts)) {
+      if (run.fallen.size === ids.size && !coven?.pending(escorts)) {
         report.state = 'won';
         setBattleWon(ctx.physics, spec.groupId, true);
         this.dismiss(ctx.physics, run);
@@ -155,7 +183,7 @@ export class Battles {
     const { standBy, opening } = run.spec, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
     for (const { id, fallen } of standBy ?? []) {
       if (!run.standing.has(id)) continue;
-      const struck = struckStandingBy(ctx.physics, id), enough = [...run.ids].filter((k) => k !== id && !lives(k)).length >= fallen;
+      const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id).length >= fallen;
       if (struck === null && !enough) continue;
       run.standing.delete(id);
       if (struck === null) setStandsBy(ctx.physics, id, false); // (struck: the mark stays, it turns the rest of that step)
@@ -191,7 +219,8 @@ export class Battles {
     for (const r of this.runs) if (r.spec.groupId === groupId && r.report.state !== 'won') {
       if (this.physics) setBattleAsleep(this.physics, groupId, false); // (a boss still in his fight puts it to sleep again on the next step)
       r.lost = false;
-      r.seen.clear();
+      r.fallen.clear();
+      r.gone = 0;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;
       r.coven?.forget();
@@ -205,6 +234,11 @@ export class Battles {
       Object.assign(r.report, { state: 'won', outside: 0 }, r.report.wisps && { wisps: { risen: r.report.wisps.of, of: r.report.wisps.of } });
       this.dismiss(world, r);
     }
+  }
+  /** Members gone alive (see Run.gone), per battle. `now` > 0: this battle cannot be fought at the moment. It holds nobody: he may walk off its
+   *  ground as ever, and it is asked for again only while he is on it. `ever` > 0: a fault to look into. */
+  missing(): { groupId: number; now: number; ever: number }[] {
+    return this.runs.map((r) => ({ groupId: r.spec.groupId, now: r.away.size, ever: r.everGone }));
   }
   reports(): readonly Readonly<BattleView>[] {
     return this.runs.map((r) => r.report);

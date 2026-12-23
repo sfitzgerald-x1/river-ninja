@@ -1,6 +1,6 @@
 // Rows for the findings of the second reading of the heart battles (REVIEW.md), and for the code its table found without a row. Real reds,
 // real wisps, the real player. Each row names the line it GUARDS: without that line it fails.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Action, type Battle, type EnemySpawn, type InputState, type Level, type SimContext, type Solid } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, box3, distXZ, Rng, yawOf, type Vec3 } from '../../core/math';
@@ -39,7 +39,9 @@ const going = (w: World, yaw: number, down: Action[] = [], pressed: Action[] = [
 const build = (enemies: EnemySpawn[], rules: Rules | null, he: Vec3, solids: Solid[] = [], opts: { autoRespawn?: boolean } = {}): Fight => {
   const l = levelOf(enemies, rules, solids), w = setupReal(enemies, he, l, 0, opts) as unknown as World;
   w.step(going(w, 0)); // (everybody is placed, and he has a camera)
-  return { w, b: new Battles(l) };
+  const b = new Battles(l);
+  begun.push(b);
+  return { w, b };
 };
 const wake = (f: Fight, at0: Vec3 = f.w.player.pos) => { for (const n of f.w.ninjas) n.notice(f.w.ctx(), { ...at0 }, 'group'); };
 const runner = (f: Fight): Said => f.b.step(f.w.ctx());
@@ -74,6 +76,12 @@ const join = (f: Fight, s: EnemySpawn): NinjaActor => {
   f.w.sim.add(n);
   return n;
 };
+
+/** NOBODY IS EVER GONE ALIVE in a fight here (Battles.missing): the day one is, it is a fault to look into, not a restart to live with. */
+const begun: Battles[] = [];
+afterEach(() => {
+  for (const b of begun.splice(0)) for (const m of b.missing()) expect(m, 'gone alive').toEqual({ groupId: m.groupId, now: 0, ever: 0 });
+});
 
 describe('1: one who stands by stays at his post', () => {
   const S = 7803, post = at(0, 0, 0);
@@ -175,13 +183,13 @@ describe('3: not all of them in the sim', () => {
     stand(f, here, 3, () => expect(standsBy(f.w.sim.physics, of(f, S)), 'he does not join').toBe(true));
     expect(tells(f, S)).toBe(before);
   };
-  // GUARDS battle.ts step(): `if (run.seen.size < ids.size && report.state === 'waiting') continue;`
+  // GUARDS battle.ts step(): `if (report.state === 'waiting') continue;`, for one who is gone without having fallen
   it('one missing for 2 s: it does not begin, he does not count as fallen, nobody joins for him; when he is there it begins', () => {
     const f = make(), b = of(f, B);
     f.w.sim.actors.splice(f.w.sim.actors.indexOf(b), 1);
     late(f, () => f.w.sim.add(b));
   });
-  // GUARDS battle.ts restart(): `r.seen.clear()` (else the old ones' having been there counts for the fresh)
+  // GUARDS battle.ts restart(): `r.fallen.clear()` (else the old ones' falls count for the fresh)
   it('the same after a reset, the members replaced by fresh ones of whom one comes late', () => {
     const f = make(), resets: number[] = [];
     wake(f);

@@ -1,6 +1,6 @@
 // The rules a battle may add: who stands by (Battle.standBy), how it opens (Battle.opening), the ground in place of a leash, and the
 // level check. Real reds and the real player; what they begin is read from the published telegraphs, where they stand from their positions.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Battle, type EnemySpawn, type HitKind, type InputState, type Level, type SimContext } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, boxCenter, distXZ, Rng, type Vec3 } from '../../core/math';
@@ -27,7 +27,9 @@ const build = (enemies: EnemySpawn[], rules: Rules | null = {}, he: Vec3 = at(0,
   const l = levelOf(enemies, rules);
   const w = setupReal(enemies, he, l, 0) as unknown as World;
   w.step(look(w)); // (everybody is placed, and he has a camera)
-  return { w, b: new Battles(l) };
+  const b = new Battles(l);
+  begun.push(b);
+  return { w, b };
 };
 /** He looks along +z, the camera behind and above him. */
 const look = (w: World): InputState => ({ ...emptyInput(), cameraPos: at(w.player.pos.x, w.player.pos.y + 2.2, w.player.pos.z - 4), cameraYaw: 0 });
@@ -45,6 +47,12 @@ const run = (f: Fight, secs: number, each: () => void = () => {}) => {
 const hit = (f: Fight, n: NinjaActor, kind: HitKind, extra: Partial<MechanicsHitInfo> = {}): HitResultEx =>
   deliverHit(f.w.ctx(), n, { ...makeHit(f.w.player, n, { kind, damage: 10, knockback: 0 }), ...extra });
 const tells = (f: Fight, id?: number) => f.w.log.filter((e) => e.type === 'enemyTelegraph' && (id === undefined || e.p.enemyId === id)).map((e) => e.time);
+
+/** NOBODY IS EVER GONE ALIVE in a fight here (Battles.missing): the day one is, it is a fault to look into, not a restart to live with. */
+const begun: Battles[] = [];
+afterEach(() => {
+  for (const b of begun.splice(0)) for (const m of b.missing()) expect(m, 'gone alive').toEqual({ groupId: m.groupId, now: 0, ever: 0 });
+});
 
 describe('one who stands by', () => {
   const A = 7801, S = 7803;

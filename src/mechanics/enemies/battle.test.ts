@@ -76,6 +76,31 @@ describe('one fight on one ground', () => {
       expect(deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'fire', damage: 1, knockback: 0 }), thrownFrom: at(0, 1, from) } as never).applied, 'the same for whatever else says where it was thrown from').toBe(counts);
     }
   });
+  it('a real cast of Ink Fire, and its burst, belong to the place he cast it from, in both directions', () => {
+    for (const [from, to, counts] of [[0.6, -1.5, true], [-1, 1.5, false]] as const) for (let k = 0; k < 3; k++) {
+      const w = build(from), [n, m] = w.ninjas, bolts = () => w.events('throw', (e) => e.ownerId === w.player.id && e.kind === 'fireBolt').length;
+      (w.player as unknown as { combat: { grantAbility(a: string): void } }).combat.grantAbility('fire');
+      const hold = (z: number) => {
+        Object.assign(n.pos, { x: k - 1, y: 0, z: 9 }); // (held in the line, the other beside him for the burst)
+        Object.assign(m.pos, { x: k + 0.2, y: 0, z: 9.3 });
+        Object.assign(w.player.pos, { x: 0, y: 0, z });
+      };
+      w.run(0.1);
+      let hp = [0, 0];
+      for (let i = 0; i < 180 && !bolts(); i++) {
+        hold(from);
+        hp = [n.hp(), m.hp()];
+        w.step(aimedAt(w.player, n, [], i === 5 ? ['ability2'] : []));
+      }
+      expect(bolts(), 'he cast').toBe(1);
+      expect([n.hp(), m.hp()], 'it is still in the air').toEqual(hp);
+      for (let i = 0; i < 90; i++) {
+        hold(to);
+        w.step(emptyInput());
+      }
+      expect([n.hp() < hp[0], m.hp() < hp[1]], `cast at ${from}, he at ${to} as it bursts: direct and splash`).toEqual([counts, counts]);
+    }
+  });
   it('ground he left burning under a member: from outside it neither hurts nor sparks; he steps in, it burns', () => {
     const w = build(-1), fire = fireField(w.sim.physics);
     w.run(0.1);
@@ -322,6 +347,83 @@ describe('one fight on one ground', () => {
       expect(won, wisps ? 'wisps left' : 'with the last member').toEqual([]);
       b.restart(78);
       expect(b.reports()[0].state, 'the rewind').toBe('waiting');
+    }
+  });
+  it('a member who disappears without having fallen: never won for it, the attempt starts over after 3 s, and with him back it can be won', () => {
+    for (const alone of [true, false]) {
+      const l = level(), all = alone ? [spawn(7801, at(0, 0, 6), PI, { groupId: 78 })] : [spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(3, 0, 8), PI, { groupId: 78 })];
+      const w = world(all, at(0, 0, 5), l), b = new Battles(l), won: number[] = [], reset: number[] = [];
+      let hidden: number | null = null;
+      const turn = () => {
+        const c = w.ctx(), r = b.step({ ...c, actors: c.actors.filter((a) => a.id !== hidden) } as never);
+        won.push(...r.won);
+        reset.push(...r.reset);
+      };
+      stand(w, 5, 1.5, turn);
+      expect(b.reports()[0].state).toBe('fighting');
+      if (!alone) {
+        deliverHit(w.ctx(), w.ninjas[1], makeHit(w.player, w.ninjas[1], { kind: 'swipe', damage: 999, knockback: 0 }));
+        stand(w, 5, 0.2, turn);
+      }
+      hidden = 7801; // (gone alive, as if somebody had taken him out)
+      stand(w, 5, 2.9, turn);
+      expect([won, reset], 'neither won nor over yet').toEqual([[], []]);
+      stand(w, 5, 0.2, turn);
+      expect([won, reset], 'it starts over').toEqual([[], [78]]);
+      expect(b.missing(), 'counted, and said').toEqual([{ groupId: 78, now: 1, ever: 1 }]);
+      stand(w, 5, 3.2, turn);
+      expect(won).toEqual([]);
+      expect(reset, 'still not back: the game is asked again').toEqual([78, 78]);
+      stand(w, -8, 6, turn);
+      expect(reset, 'he has walked off its ground: nothing holds him, nothing is asked').toEqual([78, 78]);
+      expect(b.missing(), 'the same one is counted once').toEqual([{ groupId: 78, now: 1, ever: 1 }]);
+      hidden = null;
+      for (const n of w.ninjas) if (n.hp() > 0) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      stand(w, 5, 0.2, turn);
+      expect(won, 'all have really fallen').toEqual([78]);
+      expect(reset.length).toBe(2);
+      expect(b.missing()).toEqual([{ groupId: 78, now: 0, ever: 1 }]);
+    }
+  });
+  it('every real death counts as a fall: his blade, his fire, an assassination, and falling out of the world', () => {
+    for (const how of ['swipe', 'fire', 'assassination', 'the world'] as const) {
+      const l = level(), w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 })], at(0, 0, 4), l), b = new Battles(l), won: number[] = [], n = w.ninjas[0];
+      const turn = () => void won.push(...b.step(w.ctx()).won);
+      stand(w, 4, 1, turn);
+      if (how === 'the world') n.pos.y = l.bounds.min.y;
+      else deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: how, damage: 999, knockback: 0 }));
+      stand(w, 4, 0.3, turn);
+      expect(n.hp(), how).toBe(0);
+      expect(won, how).toEqual([78]);
+      expect(b.missing()[0].ever, how).toBe(0);
+    }
+  });
+  it('a member knocked into deep water, on his ground or beside it, does not stay there: he is out again within 8 s and fights on', () => {
+    // (it does not kill him: he is neither fallen nor missing, so the well must not depend on somebody treading water)
+    const said: string[] = [];
+    for (const [where, pool, x, z] of [['on it', box3(4, -3, 5, 9, 3, 11), 6.5, 8], ['beside it', box3(10.5, -3, 4, 15.5, 3, 10), 13, 7]] as const) {
+      const l = level();
+      l.zones = [...l.zones, { kind: 'deepWater', box: pool } as Level['zones'][number]];
+      const w = build(5, l), b = new Battles(l), n = w.ninjas[0], turn = () => void b.step(w.ctx());
+      stand(w, 5, 1, turn);
+      Object.assign(n.pos, { x, y: 0, z });
+      const wet = () => n.pos.x > pool.min.x && n.pos.x < pool.max.x && n.pos.z > pool.min.z && n.pos.z < pool.max.z;
+      let out = Infinity, t = 0;
+      stand(w, 5, 8, () => {
+        turn();
+        t += 1 / 60;
+        if (out === Infinity && !wet()) out = t;
+      });
+      const told = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length;
+      stand(w, 5, 12, turn);
+      const more = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length - told;
+      said.push(`${where}: out after ${out.toFixed(1)} s, ${more} warnings in the next 12 s, at the end at (${n.pos.x.toFixed(1)}, ${n.pos.z.toFixed(1)})`);
+      expect(b.missing()[0].ever).toBe(0);
+    }
+    console.log(`WATER ${said.join('; ')}`);
+    for (const line of said) {
+      expect(line).not.toContain('Infinity');
+      expect(line).not.toContain(' 0 warnings');
     }
   });
   it('members who are not in the sim yet: neither begun nor won', () => {
