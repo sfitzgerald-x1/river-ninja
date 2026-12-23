@@ -1,6 +1,6 @@
 // PROOF ONLY, never to be merged. The Bandit King's fights three ways on ONE tree: as today (nobody prepares him), prepared before his first step, and a King who finds the map built by another
 import { expect, it } from 'vitest';
-import { buildJourney } from '../../world/journey';
+import { buildJourney } from '../../world/ascent';
 import { PhysicsWorld } from '../../core/physics';
 import { fight, type BotKind } from './bots';
 import { BanditKing, makeBanditKing } from './king';
@@ -32,7 +32,7 @@ const one = (kind: string, s: number, camp: 'fort' | undefined, way: typeof how)
   } });
   rows[way].set(`${camp ?? 'court'}/${kind}/${s}`, { hash: `${h.toString(16)}/${steps}`, how: r.won ? 'W' : r.died ? 'D' : 'T', hp, engaged, ms });
 };
-it('fights', () => {
+it.skip('fights (run 51202718418 on 517ab69c)', () => {
   for (const way of ['today', 'prepared'] as const) {
     for (let s = 1; s <= 120; s++) one('decent', s, 'fort', way);
     for (let s = 1; s <= 40; s++) one('skilled', s, 'fort', way);
