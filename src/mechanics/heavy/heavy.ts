@@ -13,6 +13,9 @@
 //   body, wall, unsupported drop, hazard or the leash; no velocity survives it.
 //   poise ≤ 0 → 'stagger' (open, damage × staggerDamageMul) → poise refilled.  Leash: never further than guardLeash
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
+//   IN A BATTLE (Level.battles names his group) he takes the shared turn (shared/turn.ts) and a place near the player, and the battle's
+//   ground takes the place of his leash; he sees, hears, steps and begins no attack across its edge. Beside another group's battle he is the
+//   ordinary enemy he always was, until his class has its part (`bound`): never one who is deaf over an edge the player's hits cross.
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
@@ -22,15 +25,18 @@ import { armourMul } from '../shared/damage';
 import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { keepOnSide } from '../enemies/edge';
+import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
+import { canHear, canSee, detectionRate, inPicture, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
+import { TURN } from '../shared/turn';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { isAmbushHit } from './ambush';
@@ -58,6 +64,7 @@ export const HEAVY_AI = {
   frontDeg: 35, // |bearing| ≤ this: "in front"
   flankDeg: 100, // ≤ this (beyond front): "flanking" → the sweep
   thrustConeDeg: 15, // ± deg: the thrust needs the player this close to its line
+  joinHold: 0.5, // s after he stood by in a battle (Battle.standBy) before his first warning
   leashHold: 4, // s holding the leash edge before walking back to re-guard
   overhead: 1.4, // m the player's feet above its own beyond which he is out of reach (a roof / ledge)
   armourBreakPoise: 25, // poise of a single hit from which hyper-armour no longer absorbs it (combo finisher 16 < 25 ≤ a drop's 30)
@@ -419,6 +426,17 @@ export class HeavyActor implements EnemyActor {
   private buckleImmuneUntil = -Infinity;
   private evadeRearmAt = -Infinity;
   private unlistenDrop: (() => void) | null = null;
+
+  // IN A BATTLE: read afresh at the start of each of his steps, so nothing of it is kept over a respawn. Without one they stay as here.
+  /** The battle's ground while it takes the place of his leash (heldGround). */
+  private held: readonly Box3[] | null = null;
+  /** He stands by (Battle.standBy): he keeps his post and begins nothing. */
+  private keeps = false;
+  /** He stood by and has begun nothing since; and the last step he stood by. (His first warning then: myTurn.) */
+  private fresh = false;
+  private keptAt = 0;
+  /** He may be near the player on foot (turn.mayPress). */
+  private mayClose = true;
 
   // death / anim
   private dead = false;
@@ -862,8 +880,12 @@ export class HeavyActor implements EnemyActor {
    * the player (holdMin … holdMax), or at least does not leave it further.
    */
   private boundOk(ctx: SimContext, from: Vec3, next: Vec3): boolean {
-    const dn = distXZ(next, this.post);
-    if (dn > HEAVY.guardLeash + 1e-9 && dn > distXZ(from, this.post) - 1e-9) return false;
+    if (this.held) {
+      if (!onGround(this.held, next.x, next.z) && onGround(this.held, from.x, from.z)) return false;
+    } else {
+      const dn = distXZ(next, this.post);
+      if (dn > HEAVY.guardLeash + 1e-9 && dn > distXZ(from, this.post) - 1e-9) return false;
+    }
     const p = ctx.player;
     if (this.escortBoss && p && p.alive() && !this.squad?.melee.has(this.id)) {
       const E = HEAVY.escort;
@@ -1080,7 +1102,6 @@ export class HeavyActor implements EnemyActor {
   }
 
   retire(ctx: SimContext): void {
-    void ctx;
     if (this.retired) return;
     this.retired = true;
     if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
@@ -1094,7 +1115,10 @@ export class HeavyActor implements EnemyActor {
         this.squad.releaseIntervalsOf(this.id);
       }
     }
-    if (this.squad && this.squad.members.get(this.id) === (this as unknown)) this.squad.members.delete(this.id);
+    if (this.squad && this.squad.members.get(this.id) === (this as unknown)) {
+      this.squad.turn?.drop(this.id, ctx.time);
+      this.squad.members.delete(this.id);
+    }
     this.unlisten?.();
     this.unlisten = null;
     this.unlistenDrop?.();
@@ -1106,6 +1130,116 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (!ctx.level.battles || this.retired || this.inert || !this.bound(ctx)) return this.step(ctx);
+    const from = { ...this.pos };
+    this.held = heldGround(ctx.physics, this);
+    this.keeps = !this.dead && standsBy(ctx.physics, this);
+    if (this.keeps) (this.fresh = true), (this.keptAt = ctx.time);
+    this.askPlace(ctx);
+    this.step(ctx);
+    // (the edge stops whatever moved him, as a wall does; a lunge it stops is over, and he plants for its cut)
+    if (keepOnSide(ctx, this.steer.closed, from, this, R, H) && this.action === 'active' && this.lungeTime > 0) this.lungeStopped = true;
+    this.settleTurn(ctx);
+  }
+
+  /** Do the battles' rules bind him? A MEMBER of any battle, also of one without a ground (it has the turn, standing by and its sleep), and one
+   *  whose class has its part. Anyone else is the ordinary enemy he always was, beside another group's edge too. */
+  private bound(ctx: SimContext): boolean {
+    return !!ctx.level.battles && (!!battleOf(ctx.level, this.groupId) || keepsToEdge(ctx.physics, this));
+  }
+  /** Does an edge that binds him lie between him and the player, or does his battle sleep? */
+  private edge(ctx: SimContext, him: Actor | null): boolean {
+    return this.bound(ctx) && edgeBetween(ctx, this, him);
+  }
+
+  // ---------------------------------------------------------------- in a battle: the shared turn (shared/turn.ts), its ground, standing by
+  /** One warning at a time: may his begin now? The last check before one. `owed`: it answers the player's blows. */
+  private myTurn(ctx: SimContext, warning: number, owed: boolean): boolean {
+    const t = this.squad?.turn;
+    if (!t) return true;
+    // (the Mechanics Lead: one who stood by begins nothing for half a second, and his first warning shows his whole figure)
+    if (this.fresh && (ctx.time - this.keptAt < HEAVY_AI.joinHold - 1e-9 || ![0.15, H - 0.1].every((y) => inPicture(ctx, { x: this.pos.x, y: this.pos.y + y, z: this.pos.z })))) return false;
+    return t.ask(this.id, ctx.time, owed, warning);
+  }
+  /** THE ONE PLACE WHERE HIS TURN ENDS, at the end of each of his steps, whatever ended the attack (its last active tick, a stagger, his
+   *  death, the player's): he no longer winds up or strikes. (Only `retire` has no such step: it drops the turn itself.) */
+  private settleTurn(ctx: SimContext): void {
+    const t = this.squad?.turn;
+    if (!t || t.current() !== this.id || (!this.dead && (this.action === 'windup' || this.action === 'active'))) return;
+    if (this.squad!.members.get(this.id) === (this as unknown)) t.end(this.id, ctx.time); // (a corpse never ends the turn of a fresh one)
+  }
+  /** At most so many press the player on foot: may he? Alert he always wants to, so he asks every step. */
+  private askPlace(ctx: SimContext): void {
+    const t = this.squad?.turn, p = ctx.player;
+    this.mayClose = true;
+    if (!t || this.dead || this.keeps || !p || !p.alive() || this.aware !== 'alert') return;
+    this.mayClose = t.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos));
+  }
+  /** m from the player outside which he holds off without a place; 0: he has one, or there is no such limit. */
+  private offAt(ctx: SimContext): number {
+    const near = this.mayClose ? undefined : this.squad?.turn?.limit(ctx.time)?.within;
+    return near === undefined ? 0 : near + TURN.clear;
+  }
+  /** No place near the player: he backs out of the limit, or waits outside it, guard up and his eyes on him. Has he no way back and the
+   *  player has come up to him, he answers with a close cut (it is owed). */
+  private holdOff(ctx: SimContext, p: Actor, dxz: number, off: number, want: number): void {
+    this.cancelFootwork(false);
+    this.releaseMelee();
+    const out = this.offAt(ctx);
+    let r: SteerResult = 'arrived';
+    if (dxz < out) {
+      const l = dxz || 1, far = out + 1.5;
+      r = this.moveTo(ctx, this.leashed({ x: p.pos.x + ((this.pos.x - p.pos.x) / l) * far, y: this.pos.y, z: p.pos.z + ((this.pos.z - p.pos.z) / l) * far }), 0.5);
+    } else if (out > 0 && dxz > out + 3) {
+      this.fightPace = true;
+      this.moveTo(ctx, this.leashed(p.pos), out + 1.5);
+    }
+    this.wantYaw = want;
+    if (r === 'moving' || dxz > HEAVY_AI.closeRange + 0.4 || this.cooldown > 0 || !this.grounded) return;
+    const pick = this.choose(ctx, p, dxz, off);
+    if (pick) this.startAttack(ctx, pick, p, true);
+  }
+  /** Is he on the wrong side of his own unwon battle's edge (set or pushed there)? Then its ground, else null. */
+  private strayed(ctx: SimContext): readonly Box3[] | null {
+    if (!wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) return null;
+    return battleOf(ctx.level, this.groupId)?.ground ?? null; // (none: he stands on another's)
+  }
+  /** Off his ground all the same: straight back in before anything else, and nothing begun on the way (startAttack refuses it). */
+  private comeIn(ctx: SimContext): boolean {
+    const ground = this.aware === 'unaware' ? null : this.strayed(ctx); // (unaware he walks to his post, which lies on it)
+    if (!ground) return false;
+    this.cancelFootwork(false);
+    this.releaseMelee();
+    this.fightPace = true;
+    this.moveTo(ctx, this.inside(ground, this.pos), 0.1);
+    return true;
+  }
+  /** The point of this ground nearest to `p`, a little inside its edge. */
+  private inside(ground: readonly Box3[], p: Vec3): Vec3 {
+    let best = p, d = Infinity;
+    for (const b of ground) {
+      const mx = Math.min(0.3, (b.max.x - b.min.x) / 2), mz = Math.min(0.3, (b.max.z - b.min.z) / 2);
+      const q = { x: clamp(p.x, b.min.x + mx, b.max.x - mx), y: p.y, z: clamp(p.z, b.min.z + mz, b.max.z - mz) };
+      if (distXZ(q, p) < d) [best, d] = [q, distXZ(q, p)];
+    }
+    return best;
+  }
+  /** While he stands by: at his post, facing the player, guard up (neutral: his front is closed); he starts and answers nothing. The blow
+   *  that wakes him is turned by the shared code (turnsStandingBy), so receiveHit never sees it. */
+  private keepPost(ctx: SimContext, p: Actor): void {
+    const known = !this.edge(ctx, p);
+    if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', known ? p.pos : null);
+    if (known) this.know(p.pos, ctx.time);
+    this.sinceSeen = this.flourish = this.leashOut = 0; // (he does not give him up by his own clock)
+    this.cancelFootwork(false);
+    this.clearRiposte();
+    this.evadeTo = null;
+    this.squad?.release(this.id);
+    if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
+    if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+  }
+
+  private step(ctx: SimContext): void {
     if (this.retired) return;
     if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
@@ -1140,6 +1274,7 @@ export class HeavyActor implements EnemyActor {
     this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
+      this.steer.closed = this.bound(ctx) ? closedGround(ctx.physics, this) : undefined;
       // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
       // inherits none of its tokens, slot, slash reservation or intervals
       const prev = this.squad.members.get(this.id);
@@ -1251,6 +1386,8 @@ export class HeavyActor implements EnemyActor {
       if (this.shoutIn <= 0) this.shout(ctx);
     }
     if (this.action !== 'none') this.runAction(ctx);
+    else if (this.keeps && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
+    else if (this.bound(ctx) && this.comeIn(ctx)) this.evadeTo = null;
     else if (this.evadeTo && ctx.time <= this.evadeUntil) {
       if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.endEvade(ctx);
     } else if (this.evadeTo) {
@@ -1314,7 +1451,7 @@ export class HeavyActor implements EnemyActor {
       downDeg: NINJA.visionDownDeg,
       eyeHeight: H - 0.15,
     });
-    this.heard = canHear(this.pos, p);
+    this.heard = canHear(this.pos, p) && !this.edge(ctx, p); // (canSee asks it itself)
     if (!s.seen && !this.heard) this.footworkPerception(); // (every tick: a footwork on a target he lost is cancelled)
     if (s.seen) {
       this.seen = true;
@@ -1351,6 +1488,7 @@ export class HeavyActor implements EnemyActor {
   /** Lying in wait: does the player raise him now? Within HEAVY_AI.waitFound of him; or inside his trigger with every member of the
    *  groups he waits for (`armAfter`) dead or gone from the level (judged afresh each step: nothing is kept over a resume). */
   private rises(ctx: SimContext, p: Actor): boolean {
+    if (this.edge(ctx, p)) return false;
     const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= HEAVY_AI.waitBand;
     if (near(this.pos, HEAVY_AI.waitFound)) return true;
     const w = this.wait!;
@@ -1372,17 +1510,20 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- on foot (guard / investigate / search / return)
   private moveTo(ctx: SimContext, goal: Vec3, arrive: number): SteerResult {
     this.moveGoal = { x: goal.x, z: goal.z, t: ctx.time };
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, walkerSpeed(ctx, this.pos, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed), arrive, ctx.dt);
+    // (on a battle's ground he looks no farther than his goal: one close to the edge is reached, the edge beyond it is no wall)
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, walkerSpeed(ctx, this.pos, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed), arrive, ctx.dt, this.held !== null);
     this.fightPace = false;
     this.wish = { ...this.steer.wish };
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
   }
   private outOfLeash(p: Vec3): boolean {
+    if (this.held) return !onGround(this.held, p.x, p.z);
     return distXZ(this.post, p) > HEAVY.guardLeash + HEAVY_AI.engageDistance;
   }
-  /** Goals are clamped inside its leash. */
+  /** Goals are clamped inside its leash (in a battle: onto its ground). */
   private leashed(p: Vec3): Vec3 {
+    if (this.held) return this.outOfLeash(p) ? this.inside(this.held, p) : p;
     const dx = p.x - this.post.x;
     const dz = p.z - this.post.z;
     const d = Math.hypot(dx, dz);
@@ -1453,7 +1594,7 @@ export class HeavyActor implements EnemyActor {
         // last seen beyond its leash: hold the edge, then walk back to its post (it does not chase out of sight)
         this.leashOut += ctx.dt;
         this.moveTo(ctx, this.leashOut >= HEAVY_AI.leashHold ? this.post : this.leashed(this.lastKnown), 0.4);
-      } else if (this.lastKnown) this.moveTo(ctx, this.leashed(this.lastKnown), 0.8);
+      } else if (this.lastKnown) this.moveTo(ctx, this.leashed(this.lastKnown), this.mayClose ? 0.8 : Math.max(0.8, this.offAt(ctx) + 1)); // (no place near him: he looks from outside)
       return;
     }
     const tp = p.pos;
@@ -1495,13 +1636,15 @@ export class HeavyActor implements EnemyActor {
     if (this.escortBoss && this.escort(ctx, p, this.escortBoss, want)) return;
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
     if (this.shoveUntil >= ctx.time && dxz <= RIPOSTE_START && this.startAttack(ctx, 'shove', p)) return;
+    if (!this.mayClose) return this.holdOff(ctx, p, dxz, off, want);
     const pick = this.cooldown <= 0 && this.grounded && !this.fw ? this.choose(ctx, p, dxz, off) : null;
     // HEAVY v2 footwork (neutral only): the pivot re-faces a flanker; the closing step takes him into range when
     // nothing fits (every cut after it plays its full tell)
     if (!this.escortBoss && this.grounded && this.footwork(ctx, p, dxz, off, pick)) return;
     if (pick && this.startAttack(ctx, pick, p)) return;
     // approach (walk) to engage distance; while the squad's melee slots are taken hold a little further out
-    const tokens = !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
+    // (with a shared turn the tokens step aside: his place near the player is the turn's, mayClose)
+    const tokens = !!this.squad?.turn || !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
     const stop = tokens ? HEAVY_AI.engageDistance : HEAVY_AI.holdDistance;
     if (dxz > stop + 0.2 && off < 60) {
       this.fightPace = true; // HEAVY v2: the engaged approach at the lighter pace
@@ -1795,6 +1938,7 @@ export class HeavyActor implements EnemyActor {
   private inCourt(ctx: SimContext, x: number, z: number): boolean {
     const c = this.courtRect(ctx);
     if (c) return x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1;
+    if (this.held) return onGround(this.held, x, z);
     return Math.hypot(x - this.post.x, z - this.post.z) <= HEAVY.guardLeash;
   }
   /** A leg of the route is open: every 0.2 m sample is in its court, supported, body-free and not burning. */
@@ -2028,7 +2172,8 @@ export class HeavyActor implements EnemyActor {
     if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > MOVE.stepHeight + 0.05) return false;
     const at = { x: q.x, y: g.y, z: q.z };
     if (hazardAt(ctx.physics, at) || this.burnsPlayerSide(ctx, at)) return false;
-    if (inLeash && distXZ(at, this.post) > HEAVY.guardLeash) return false;
+    if (this.steer.closed?.(this.pos, at.x, at.z)) return false;
+    if (inLeash && (this.held ? !onGround(this.held, at.x, at.z) : distXZ(at, this.post) > HEAVY.guardLeash)) return false;
     return ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.05, z: at.z }, radius: R, height: H - 0.1 }));
   }
   /**
@@ -2190,9 +2335,11 @@ export class HeavyActor implements EnemyActor {
   /**
    * Start `id` at `p` if the squad admits it — a slash slot clear of every squad-mate's landing, then a melee token —
    * for EVERY attack, the shove too. Only once admitted does it end what it was doing (a recovery) and consume a queued
-   * shove. Returns whether it started.
+   * shove. Returns whether it started. EVERY attack of his begins here: in a battle never across its edge nor from off his ground,
+   * and only in his turn (`owed`: an answer to the player's blows goes first; refused, he stays as he is, guard up, and asks again).
    */
-  private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor): boolean {
+  private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor, owed = id === 'shove'): boolean {
+    if (this.bound(ctx) && (this.keeps || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
     // NOTHING of his STARTS while he slides off a trunk / ward top (an attack or a queued riposte waits for real ground;
     // a riposte whose window has passed by then is simply dropped)
     if (this.topExit) return false;
@@ -2201,8 +2348,12 @@ export class HeavyActor implements EnemyActor {
     const sq = this.squad!;
     if (this.escortBoss && this.playerInFire(ctx, p)) return false; // an escort never STARTS a strike on a player in fire
     if (!sq.canSlash(this.id, landAt)) return false;
+    if (!this.myTurn(ctx, def.telegraph, owed)) return false; // (the last check: with a turn the token below is always given)
     if (!sq.requestMelee(this.id)) return false;
     sq.reserveSlash(this.id, landAt);
+    // (the thrust's cut comes after its lunge, inside the ticks he stands planted)
+    this.fresh = false;
+    sq.turn?.begin(this.id, ctx.time, landAt + def.active + (id === 'thrust' ? HEAVY_V2.thrust.cut.ticks * FIXED_DT : 0) + 0.1);
     this.admissionSince = -1;
     this.endAction();
     if (id === 'shove') {
@@ -2388,7 +2539,8 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- the thrust's lunge (B1 / B3 / S1 / S3)
   /** Can the lunge step from `from` to `next`? Leash, bodies (a dodging player passes), support under the CENTRE, hazards. */
   private lungeOk(ctx: SimContext, from: Vec3, next: Vec3, bodies = true, leashAllow: number = HEAVY.thrust.lunge): boolean {
-    if (distXZ(next, this.post) > HEAVY.guardLeash + leashAllow + 1e-6) return false; // (the thrust's leash allowance as before; footwork passes 0)
+    // (in a battle its ground is the bound, not the leash: `supported` below refuses the step over its edge)
+    if (!this.held && distXZ(next, this.post) > HEAVY.guardLeash + leashAllow + 1e-6) return false; // (the thrust's leash allowance as before; footwork passes 0)
     // an escort's thrust stops at the boss's fire (selection and every lunge substep; a committed tell may then whiff)
     // (also when it already stands in fire — a patch lit under an active lunge stops it at once)
     if (this.escortBoss && this.burnsPlayerSide(ctx, { x: next.x, y: from.y, z: next.z })) return false;
@@ -2408,6 +2560,7 @@ export class HeavyActor implements EnemyActor {
    * most a step below (a gap whose far edge a footprint corner would touch is a drop), and it is not a hazard.
    */
   private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
+    if (this.steer.closed?.(from, x, z)) return false; // (the edge of an unwon battle's ground: no step of his crosses it)
     const g = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
     if (!Number.isFinite(g.y)) return false;
     if (from.y - g.y > STEP_DOWN && !this.downSlope(ctx, from, x, z, g.y)) return false;
@@ -2663,13 +2816,13 @@ export class HeavyActor implements EnemyActor {
   }
 
   private onDropStart(ctx: SimContext, e: { ownerId: number; from: Vec3; to: Vec3; radius: number; duration: number }): void {
-    if (this.dead || this.action !== 'none' || this.aware !== 'alert') return;
+    if (this.dead || this.action !== 'none' || this.aware !== 'alert' || this.keeps) return;
     if (ctx.time < this.evadeRearmAt || this.evadeTo) return;
     const key = `${e.ownerId}:${e.from.x.toFixed(2)},${e.from.y.toFixed(2)},${e.from.z.toFixed(2)}`;
     if (key === this.lastDive) return; // one reaction per dive
     // only a living hostile it can perceive: the dive's origin in a clear line from its chest, or the player it sees
     const owner = ctx.actors.find((a) => a.id === e.ownerId);
-    if (!owner || !owner.alive() || owner.faction === this.faction) return;
+    if (!owner || !owner.alive() || owner.faction === this.faction || this.edge(ctx, owner)) return;
     const seesOwner = (owner === ctx.player && this.seen) || ctx.physics.lineOfSight(this.chest(), e.from);
     if (!seesOwner) return;
     if (distXZ(this.pos, e.to) >= e.radius + R) return; // a dive whose ring misses it is not this dive's reaction
@@ -2687,7 +2840,7 @@ export class HeavyActor implements EnemyActor {
     for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]) {
       const yaw = base + (k * Math.PI) / 6;
       const c = { x: e.to.x + Math.sin(yaw) * out, y: this.pos.y, z: e.to.z + Math.cos(yaw) * out };
-      if (distXZ(c, this.post) > HEAVY.guardLeash) continue;
+      if (this.held ? !onGround(this.held, c.x, c.z) : distXZ(c, this.post) > HEAVY.guardLeash) continue;
       if (!this.supported(ctx, this.pos, c.x, c.z)) continue;
       if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.6, z: this.pos.z }, { x: c.x, y: this.pos.y + 0.6, z: c.z })) continue;
       const d = distXZ(this.pos, c);
@@ -3096,7 +3249,7 @@ export class HeavyActor implements EnemyActor {
     // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule; the blade and the player
     // have it): a heavy that comes to rest on one — a knock, a launch, a fall — is not grounded there and slides off by a
     // clear exit with safe footing (no wall, hazard or deep drop). (Options built only on such a top.)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post, shut: this.steer.closed })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false; // (on real ground: its own guards apply again)

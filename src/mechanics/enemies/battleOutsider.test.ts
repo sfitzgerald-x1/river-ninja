@@ -3,14 +3,14 @@
 // could strike across the edge while the answer is turned: that such a battle cannot be placed is battleProblems' doing (BATTLE_READY), and these rows
 // rely on it. Nobody lifts the one without the other.
 import { describe, expect, it } from 'vitest';
-import type { Actor, HitKind, Level } from '../../core/contract';
+import { BOSS_ORDER, type Actor, type HitKind, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
 import { arena, at, bladeSpawn, flatLevel, ROSTER } from '../archer/testkit';
 import type { Player } from '../player';
-import { battleProblems, hitCrossesEdge, setBattleWon } from '../shared/battle';
+import { battleProblems, hitCrossesEdge, setBattleAsleep, setBattleWon } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
-import { findAssassinationTarget } from '../shared/perception';
+import { canSee, findAssassinationTarget } from '../shared/perception';
 import { isWisp } from '../wisp';
 import { Battles } from './battle';
 
@@ -70,6 +70,78 @@ describe.each(OTHERS)('an outsider of a class without its part: %s', (cls) => {
       return s.out.hp() <= 0;
     });
     expect(dead).toBe(true);
+  });
+});
+
+describe.each(OTHERS)('beside a battle he answers as anywhere: %s', (cls) => {
+  // GUARDS shared/battle.ts edgeBetween(): `keepsToEdge(...)`. Without it he does not see the player who stands just inside the edge and throws at him (the Lead 859f8e5e).
+  /** Posted 8 m outside, turned to him; the player just inside with a clear line, a star every 3 s for 20 s. Nobody else is there, so that only the edge can make a difference. */
+  const beside = (k: number, battle: boolean) => {
+    const x = k - 10, he = at(x, 0, 0.7), level: Level = { ...flatLevel(), ...(battle ? { battles: [{ groupId: G, gap: 0.4, ground: [box3(-12, 0, 0, 12, 0, 22)] }] } : {}) };
+    const spawns = [bladeSpawn(OUT + k, at(x + (k % 5) - 2, 0, -8), 0, { groupId: 79, class: cls })];
+    level.spawns.enemies = spawns;
+    const w = arena(spawns, he, { level, player: 'real' }), e = w.enemies[0], player = w.player as Player, trace: string[] = [];
+    let alert = Infinity, warned = Infinity, hits = 0;
+    for (let i = 0; i < 20 * 60; i++) {
+      player.health.hp = player.health.max;
+      Object.assign(player.pos, he);
+      if (i % 180 === 0 && deliverHit(w.ctx(), e, { ...makeHit(player, e, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: { ...he } }).applied) hits++;
+      w.step();
+      const v = e.view(), t = (i + 1) / 60;
+      if (e.awareness?.() === 'alert') alert = Math.min(alert, t);
+      if (v.telegraph) warned = Math.min(warned, t);
+      trace.push(JSON.stringify([e.pos, e.hp(), v.anim, e.awareness?.(), !!v.telegraph]));
+    }
+    return { alert, warned, hits, trace };
+  };
+  it('the player just inside the edge, a star every 3 s: he knows him and warns as soon as without a battle, step for step, 20 of 20', () => {
+    const rows = Array.from({ length: 20 }, (_, k) => ({ with: beside(k, true), without: beside(k, false) }));
+    const say = (f: (r: (typeof rows)[0]) => number) => { const v = rows.map(f).sort((a, b) => a - b); return `${v[10].toFixed(1)} / ${v[19].toFixed(1)} s`; };
+    const same = rows.filter((r) => r.with.trace.every((l, i) => l === r.without.trace[i])).length;
+    console.log(`EDGE beside, ${cls}: alert ${say((r) => r.with.alert)} (without a battle ${say((r) => r.without.alert)}), first warning ${say((r) => r.with.warned)} (${say((r) => r.without.warned)}), warned within 3 s in ${rows.filter((r) => r.with.warned <= 3).length} (${rows.filter((r) => r.without.warned <= 3).length}) of 20, stars that landed ${rows.reduce((n, r) => n + r.with.hits, 0)} (${rows.reduce((n, r) => n + r.without.hits, 0)}), the same step for step ${same} of 20`);
+    expect(rows.every((r) => r.with.hits > 0), 'the first star lands').toBe(true);
+    expect(same).toBe(20);
+  }, 120_000);
+});
+
+describe.each(CLASSES)('a member of a sleeping battle neither notices him nor is hit: %s', (cls) => {
+  it.each([['with a ground', true], ['without one', false]] as const)('%s', (_n, ground) => {
+    // GUARDS shared/battle.ts edgeBetween(): the sleep is asked apart from keepsToEdge (a battle without a ground can sleep too: the boss coder 9563a1ba)
+    const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ...(ground ? { ground: [box3(-12, 0, 0, 12, 0, 22)] } : {}) }] };
+    const spawns = [bladeSpawn(IN, at(0, 0, 12), PI, { groupId: G, class: cls })];
+    level.spawns.enemies = spawns;
+    const w = arena(spawns, at(0, 0, 4), { level, player: 'real' }), e = w.enemies[0], player = w.player as Player;
+    const eyes = { range: 20, halfAngleDeg: 180, upDeg: 80, downDeg: 80, eyeHeight: 1.6 };
+    const sees = () => canSee(w.ctx(), e as Actor & { yaw: number }, player, eyes).seen;
+    expect(sees(), 'awake he sees').toBe(true);
+    setBattleAsleep(w.sim.physics, G, true);
+    expect(sees(), 'asleep he does not').toBe(false);
+    for (const kind of ['swipe', 'shuriken'] as const) expect(hit({ w, player, out: e, member: e }, e, kind, 5, player.pos).applied, `asleep, ${kind}`).toBe(false);
+  });
+});
+
+describe('a class may have its part only if its own looks ask for it', () => {
+  // GUARDS BATTLE_READY against a class that hands canSee a bare place instead of its actor (as king.ts does): nobody knows it there, so it would see across every
+  // edge while a hit on it is turned (Perf cbb0f941, the Lead 8f3684f7). Played with its own AI, not asked of canSee.
+  it.each(READY)('%s, an outsider 8 m off with him in full view just inside: blind to him for 6 s AND untouchable; without the battle he is seen, and hit', (cls) => {
+    for (const battle of [true, false]) {
+      const he = at(0, 0, 0.7), post = at(0, 0, -8), level: Level = { ...flatLevel(), ...(battle ? { battles: [{ groupId: G, gap: 0.4, ground: [box3(-12, 0, 0, 12, 0, 22)] }] } : {}) };
+      const spawns = [bladeSpawn(OUT, post, 0, { groupId: 79, class: cls })];
+      level.spawns.enemies = spawns;
+      const w = arena(spawns, he, { level, player: 'real' }), s: Stage = { w, player: w.player as Player, out: w.enemies[0], member: w.enemies[0] };
+      const noticed = held(s, he, null, 6, () => w.enemies[0].awareness?.() === 'alert');
+      expect(noticed, battle ? 'beside the battle' : 'the control').toBe(!battle);
+      const r = hit(s, s.out, 'shuriken', 5, he);
+      expect(r.applied || r.deflected === true, battle ? 'beside the battle' : 'the control').toBe(!battle);
+    }
+  });
+  it('no boss has one yet', () => {
+    const ready = BOSS_ORDER.filter((boss) => {
+      const l: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4 }] };
+      l.spawns.enemies = [{ id: IN, kind: 'shogun', boss, pos: at(0, 0, 0), yaw: 0, groupId: G }];
+      return !battleProblems(l).some((p) => p.includes('no part of its own'));
+    });
+    expect(ready, 'a boss with a part: stage him in the row above first (the Bandit King hands canSee { pos, yaw }: he has to pass his actor)').toEqual([]);
   });
 });
 

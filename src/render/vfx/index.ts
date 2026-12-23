@@ -1,12 +1,12 @@
 import * as T from 'three';
-import { OffscreenTells } from './offscreen';
+import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
 import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
-import { Batch, Stamp } from './ink';
+import { Batch, ROUND, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm, SMALL_FLAMES } from './encounters';
 import { PortalWarnings } from './portals';
@@ -15,7 +15,7 @@ import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
-import { across, type FarSign, flashes, paintSign, signHeight, swell } from './farSign';
+import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -68,6 +68,8 @@ export const RETURN_SWIPE = 0.45;
 /** The owner a safety return's stroke and flecks carry (no actor id is negative), so a death can end exactly them. */
 const RETURN_OWNER = -7;
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
+/** The last smoke of a bolt that went out on him. */
+const wisp = new T.Color('#d9d0ec');
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
@@ -99,8 +101,8 @@ const rageEps = 1e-6;
 const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and what will hurt must be seen. The rings and lanes have
  *  `GREAT_FIRES` between them (two rings of 8 m whole; more are thinned evenly, each keeping its part), the places where fire lands their own. */
-const GREAT_FIRES = 3800, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
-type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+const GREAT_FIRES = 5200, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
+type Type = 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
@@ -419,7 +421,7 @@ export class InkVfx implements VfxSystem {
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
-    this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
+    scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
   dispose() {
@@ -435,7 +437,7 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id);
+    o.hidden = id => this.portals.multiple(id); o.unseen = id => this.noSign.has(id);
     return o;
   })();
   /** The lights of the battles' wells (wells.ts). */
@@ -721,7 +723,11 @@ export class InkVfx implements VfxSystem {
       }
       for (; was.n < 3 && time - was.at >= was.n * 0.04 - 1e-6; was.n++) this.parrySparks(v, was.n > 0);
     }
-    for (const h of this.held) this.guard(h.e, h.thrown);
+    for (const h of this.held) {
+      // (`by` says how a star was turned away, as the fight decided it on contact. The pose at the end of the frame does not: a second blow in the same
+      //  frame may have ended it (Sol). Without it, it met armour or a battle's edge: the burst, "hopeless")
+      if (h.thrown === 'shuriken' && h.e.by) this.starSpark(h.e, h.e.by === 'parry'); else this.guard(h.e, h.thrown);
+    }
     this.held.length = 0;
   }
   private parrySparks(v: CharacterView, more: boolean) {
@@ -730,6 +736,21 @@ export class InkVfx implements VfxSystem {
     const at = blade ? new T.Vector3().lerpVectors(blade.grip, blade.tip, 0.72) : new T.Vector3(v.pos.x + fx * 0.6, v.pos.y + v.height * 0.72, v.pos.z + fz * 0.6);
     const dir = new T.Vector3(out.x * k + fx * 0.45, side === 'high' ? 1.9 : 0.5, out.z * k + fz * 0.45);
     this.glowing(at, dir, more ? 9 : 26, 5.2, 0.075, jade, 2 / 3); // (finer than the cleavers')
+  }
+  /** A star he has evaded: his own move says so, this is its accent. A short glint and a few fine sparks along the star's way, and the star itself
+   *  tumbling on past him; no ring, no shards, no ink, so it is neither armour struck nor a hit. The red one's parry strikes it off his blade where
+   *  they meet (`weaponTips`' `contact`). From afar it is larger, so that it is still seen, yet never so large that it hides his move;
+   *  and there (from 12 m on, wholly from 22) it is no gold glint, which a camp fire beside him swallows, but a slanting white stroke edged in ink, that
+   *  stays twice as long: no fire of the level has that shape or colour (the Lead). */
+  private starSpark(e: GameEvents['deflect'], parry: boolean) {
+    const blade = parry ? (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3; contact?: T.Vector3 }> | undefined)?.get(e.targetId) : undefined;
+    const at = blade?.contact?.clone() ?? new T.Vector3(e.pos.x, e.pos.y, e.pos.z); // (his pose already over: where the star met him, not wherever his blade is by now)
+    const eye = this.camera?.position, m = eye ? at.distanceTo(eye) : 0, k = clamp(m / 10, 1, 3.4) ** 0.6, far = clamp((m - 12) / 10, 0, 1), light = far ? gold.clone().lerp(paper, far) : gold, d = e.dir, on = new T.Vector3(d?.x ?? 0, 0, d?.z ?? 0); if (on.lengthSq() > 1e-6) on.normalize();
+    // (off a blade it springs back and to the side, past one who gave way it flies on)
+    const side = this.rand.next() < 0.5 ? -1 : 1, way = parry ? new T.Vector3(-0.5 * on.x + side * on.z, 0.7, -0.5 * on.z - side * on.x) : new T.Vector3(on.x, 0.35, on.z);
+    const glint = this.stroke('flash', at, 0.22 + 0.22 * far); glint.color = light; glint.radius = (parry ? 1.3 : 1.15) * k; if (far) { glint.power = 2; glint.arc = far; }
+    this.glowing(at, way, parry ? 16 : 12, 4.6 * Math.sqrt(k), 0.09 * k, light, 0.8);
+    const star = this.particle(at, Stamp.Shard, ink, 0.13 * Math.sqrt(k), 0.5); star.vel.copy(way).multiplyScalar(parry ? 4 : 6.5); star.vel.y += 1.6; star.gravity = 13; star.stretch = 2.2;
   }
   /** Whoever winds up to charge with two cleavers (the berserker, the Bandit King), by actor: the last pose seen, and sparks owed. */
   private chargers = new Map<number, { anim: string; owed: number; dirt: number }>();
@@ -770,6 +791,23 @@ export class InkVfx implements VfxSystem {
   private glowing(at: Vec3, dir: Vec3, n: number, speed: number, size: number, edge: T.Color, scale = 1) {
     const from = this.head; this.scatter(at, dir, n, speed, size, edge, Stamp.Spark);
     for (let i = 0; i < n; i++) { const f = this.flecks[(from + i) % this.flecks.length]; f.glow = true; f.stretch = scale; }
+  }
+  /** A bolt that met him where no mark had told him of it: it does no harm, and goes out on him like a candle blown out. We see him from behind, and
+   *  what goes out before his chest is hidden by himself: so its flame parts round him. To his left and his right a small flame of it flickers, shrinks
+   *  and is a pale wisp of smoke, with a thin line of ink round it (else it is lost on snow), and a few sparks rise. Nothing is thrown off him, no splash, no red, no shake: it must not look like a
+   *  hit, nor like a bolt that goes through him (the captain). */
+  private readonly head3 = new T.Vector3();
+  private boltOut(pos: Vec3) {
+    const f = flameOf(this.scene), at = new T.Vector3(pos.x, pos.y, pos.z), out = new T.Vector3(1, 0, 0), he = this.player, eye = this.camera?.position;
+    if (he && eye && Math.hypot(pos.x - he.pos.x, pos.z - he.pos.z) < 1.5) {
+      const near = new T.Vector3(eye.x - he.pos.x, 0, eye.z - he.pos.z); if (near.lengthSq() > 1e-6) near.normalize(); out.set(near.z, 0, -near.x);
+      at.set(he.pos.x, clamp(pos.y, he.pos.y + 0.55 * he.height, he.pos.y + 0.9 * he.height), he.pos.z).addScaledVector(near, 0.5);
+    }
+    const s = this.stroke('gutter', at, 0.6, he?.id ?? -1); s.dir.copy(out);
+    for (const side of [-1, 1]) {
+      const p = at.clone().addScaledVector(out, 0.42 * side), from = this.head; this.glowing(p, up, 4, 0.7, 0.075, f.edge, 0.7);
+      for (let i = 0; i < 4; i++) { const q = this.flecks[(from + i) % this.flecks.length]; q.vel.y = Math.abs(q.vel.y) + 0.5; q.gravity = -0.8; } // (they drift up)
+    }
   }
   private sparks(pos: Vec3, dir: Vec3) {
     const s = this.stroke('flash', pos, 0.23); s.color = gold; s.radius = 1.4;
@@ -1170,15 +1208,6 @@ export class InkVfx implements VfxSystem {
   private charges: ChargeLight[] = [];
   /** (their records, used again from frame to frame) */
   private readonly chargePool: ChargeLight[] = []; private readonly glintPool: (FarSign & { gap?: number })[] = []; private glints = 0;
-  /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
-   *  no spell; and a staff that reaches into a wall beside him hides nothing.) */
-  private inSight(at: T.Vector3, v: CharacterView) {
-    const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
-    const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
-    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
-    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; if (physics.lineOfSight(from, to)) return true;
-    to.x = at.x; to.y = at.y; to.z = at.z; return physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
-  }
   /** The light in his staff's crook: a violet glow that fills as he charges; as the spell is about to come, a pale star flashes in it. Near by it
    *  stays small, for he casts at a player at his feet too, and neither may be hidden; at a distance the star keeps its size on the screen (up
    *  to 60 m), so that it warns where he himself is a few pixels tall. */
@@ -1310,7 +1339,7 @@ export class InkVfx implements VfxSystem {
           return;
         }
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
-        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined); return; }
+        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined, e.burns !== false, e.b, e.halfWidth, e.places); return; }
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
@@ -1324,6 +1353,7 @@ export class InkVfx implements VfxSystem {
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
+      bus.on('groundTellPlaces', e => this.encounters?.narrow(e.ownerId, e.tellId, e.places, this.sample)),
       bus.on('groundTellCancel', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         // Authoritative whenever it arrives (#409): never inferred from the tell's age.
@@ -1501,7 +1531,8 @@ export class InkVfx implements VfxSystem {
           const kind = (e as { kind?: HitKind }).kind;
           const thrown = kind === 'shuriken' || kind === 'fire' ? kind : undefined;
           // The straw-hat ronin turns blows aside with his blade: whether this was a parry stands in this frame's view (`parries`).
-          if (this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
+          // A star struck off a red one's blade (`by`, star-guard.md) sparks where this frame's blade is, so it waits for the frame as well.
+          if (kind === 'shuriken' || this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
           else this.guard(e, thrown);
           return;
         }
@@ -1579,6 +1610,7 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(e.vel); s.power = Number(arrow);
       }),
       bus.on('projectileImpact', e => {
+        if (e.harmless) { this.fireBolts.delete(e.projectileId); this.endTrail(e.projectileId); this.boltOut(e.pos); return; }
         const fire = this.fireBolts.get(e.projectileId);
         if (fire !== undefined) {
           this.fireBolts.delete(e.projectileId);
@@ -1665,14 +1697,49 @@ export class InkVfx implements VfxSystem {
     ];
   }
 
-  private billboard(p: T.Vector3, tile: Stamp, w: number, h: number, angle: number, color: T.Color, alpha: number) {
+  private billboard(p: T.Vector3, tile: Stamp, w: number, h: number, angle: number, color: T.Color, alpha: number, heel = 0) {
     this.q.copy(this.camera!.quaternion).multiply(this.roll.setFromAxisAngle(front, angle));
     this.m.compose(p, this.q, this.scale.set(w, h, 1));
-    this.stamps!.add(this.m, color, alpha, tile);
+    this.stamps!.add(this.m, color, alpha, tile, heel);
   }
   private glint(p: T.Vector3, size: number, color: T.Color) {
     this.billboard(p, Stamp.Star, size, size, 0, color, 1);
     this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
+  }
+  /** Archers who draw and show him nothing of it this frame: the mark of the picture's edge hangs at their place instead (offscreen.ts). */
+  private readonly noSign = new Set<number>();
+  /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
+   *  no spell; and a staff that reaches into a wall beside him hides nothing.)
+   *  EITHER of the two is enough, and that is meant (the captain, on Sol's note): where a beam or a corner stands before the camera alone, he himself is
+   *  still in her line, and whoever can be hit is warned. So the sign may lie over that beam. Only where both views are blocked is there none: then the mark stands in for it (`noSign`). */
+  private inSight(at: T.Vector3, v: CharacterView) {
+    const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
+    const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
+    return this.cameraSees(at, v);
+  }
+  /** Whether the camera sees a point past everything solid. No physics: always. */
+  private readonly cameraClear = (at: Vec3) => { const physics = this.physics ?? this.levelPhysics(), cam = this.camera; if (!physics || !cam) return true; const from = this.losFrom; from.x = cam.position.x; from.y = cam.position.y; from.z = cam.position.z; return physics.lineOfSight(from, at); };
+  /** Whether the camera sees the attacker or the weapon past everything solid; `framed`: and that part of him is in the picture. */
+  private cameraSees(at: T.Vector3, v: CharacterView, framed = false) {
+    const physics = this.physics ?? this.levelPhysics(); if (!physics) return true;
+    const from = this.losFrom, to = this.losTo, cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if ((!framed || this.framed(to)) && physics.lineOfSight(from, to)) return true;
+    to.x = at.x; to.y = at.y; to.z = at.z; return (!framed || this.framed(to)) && physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
+  }
+  private framed(p: Vec3) { const e = this.seen.set(p.x, p.y, p.z).project(this.camera!); return e.z < 1 && Math.abs(e.x) < 0.98 && Math.abs(e.y) < 0.98; }
+  private readonly seen = new T.Vector3();
+  /** A drawn bow at a distance (see farSign.ts). */
+  private bowSigns(views: readonly CharacterView[], time: number) {
+    for (const v of views) {
+      if (!drawsBow(v) || elsewhere(v, this.player?.id)) continue;
+      // For every shot drawn at him there is a warning he can see (the captain, on Sol's beam): out here the glint; near by, where that is not
+      // there yet, she herself, if the camera sees her; and where neither can be seen, the mark.
+      const at = bowOf(v, this.p), k = farness(this.depth(at)), glint = k > 0 && this.inSight(at, v);
+      if (!(k > 0.5 ? glint && this.framed(at) : this.cameraSees(at, v, true))) this.noSign.add(v.id);
+      if (!glint) continue;
+      this.farSigns.push({ x: at.x, y: at.y, z: at.z, share: k * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)), color: P.enemyRed, heart: P.eyeWhite, flash: k * flashes(v.animProgress) });
+    }
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
               lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir, wet = false) {
@@ -2261,8 +2328,9 @@ export class InkVfx implements VfxSystem {
         const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
         const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
-        this.glint(s.pos, Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
-        if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
+        const near = draw ? 1 - farness(this.depth(s.pos)) : 1; if (near <= 0) break; // (at a distance: `bowSigns`)
+        this.glint(s.pos, near * Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
+        if (draw) this.billboard(s.pos, Stamp.Brush, near * size * (0.5 + t), 0.054, -0.19, paper, 0.92);
         break;
       }
       case 'siphon': {
@@ -2295,8 +2363,24 @@ export class InkVfx implements VfxSystem {
         this.billboard(this.p, Stamp.Brush, 0.9 * (1 - 0.35 * t), 0.022 * fade, angle, paper, fade);
         break;
       }
+      case 'gutter': {
+        const f = flameOf(this.scene), k = Math.max(0, 1 - t / 0.5) ** 0.7 * (0.86 + 0.14 * Math.sin(41 * t)), r = clamp((t - 0.12) / 0.88, 0, 1), gone = Math.min(1, 2.2 * (1 - r));
+        for (const side of [-1, 1]) {
+          const at = this.head3.copy(s.pos).addScaledVector(s.dir, side * (0.5 + 0.1 * t));
+          for (let i = 0; i < 4 && r > 0; i++) {
+            const sway = Math.sin(7 * t + 1.4 * i + side) * 0.05 * (i + 1), w = (0.3 - 0.035 * i) * (0.7 + 0.6 * r), a = gone * (1 - 0.12 * i); this.p.copy(at).addScaledVector(s.dir, sway); this.p.y += 0.06 + (0.12 + 0.75 * r) * (0.35 + 0.42 * i);
+            this.billboard(this.p, Stamp.Rise, w * 1.3, w * 2.2, -3 * sway, ink, 0.85 * a); this.billboard(this.p, Stamp.Rise, w * 0.96, w * 1.75, -3 * sway, wisp, a);
+          }
+          if (k > 0.05) { const w = 0.34 * (0.35 + 0.65 * k), h = 0.7 * k; this.p.copy(at); this.billboard(this.p, Stamp.Bead, w * 1.16, h * 1.12, 0, ink, 1, ROUND); this.billboard(this.p, Stamp.Bead, w * 0.92, h * 0.92, 0, f.edge, 1, ROUND); this.p.y -= 0.14 * h; this.billboard(this.p, Stamp.Bead, w * 0.45, h * 0.45, 0, f.heart, 1, ROUND); }
+        }
+        break;
+      }
       case 'flash':
-        if (s.power) {
+        if (s.power === 2) { // (an evaded star, from afar)
+          const long = 1.12 * s.radius, wide = s.arc * Math.min(1, 1.6 * fade);
+          // (its ink is a full stroke of its own, along its lower side: on snow and before a pale sky that is what is seen, on dark ground the light)
+          const q = this.p.copy(s.pos); q.y -= 0.055 * long; this.billboard(q, Stamp.Brush, 1.12 * long, 0.16 * long * wide, 0.42, ink, wide); this.billboard(s.pos, Stamp.Brush, long, 0.095 * long * wide, 0.42, paper, wide);
+        } else if (s.power) {
           this.billboard(s.pos, Stamp.Brush, 1.84 - fade, 0.26 * fade, 0.91, ink, fade);
           this.billboard(s.pos, Stamp.Brush, 1.62 - fade, 0.08 * fade, 0.78, paper, fade);
         }
@@ -2751,8 +2835,8 @@ export class InkVfx implements VfxSystem {
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
     this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke); this.tellsAfter.run(dropStroke);
-    // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
-    if (this.ended) projectiles = undefined;
+    // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again, and no ground burns there again (Sol on 082f6d16).
+    if (this.ended) projectiles = fireZones = undefined;
     this.views = views; this.projectiles = projectiles;
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
@@ -2792,6 +2876,7 @@ export class InkVfx implements VfxSystem {
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time); this.farSigns.length = this.charges.length = this.glints = 0;
+    this.noSign.clear(); if (!this.ended) this.bowSigns(views, time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
@@ -2861,7 +2946,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf);
+    this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf); if (this.ended) this.encounters!.pressed.count = 0; else this.encounters!.press(this.player?.pos); this.encounters!.conceal(this.ended ? undefined : this.player?.pos, this.cameraClear);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
