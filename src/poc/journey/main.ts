@@ -24,6 +24,7 @@ import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
 import { composeLeg2, composeLeg3, composeLeg4 } from '../../world/journey';
+import { setFinishedMode } from '../../world/journey/mode';
 import { chainArc, chainAt, chainOf } from '../../world/shrines';
 
 const params = new URLSearchParams(location.search);
@@ -31,6 +32,8 @@ const seed = Number(params.get('seed') ?? 1) || 1;
 const stage = createStage();
 const t0 = performance.now();
 const leg = params.get('leg') === '4' ? 4 : params.get('leg') === '3' ? 3 : 2;
+// (?finished=1: the leg as it stands in the finished level, every assembly pass run: what the game shows)
+if (params.get('finished') === '1') setFinishedMode(true, seed);
 const C = leg === 4 ? composeLeg4(seed) : leg === 3 ? composeLeg3(seed) : composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
 const buildMs = performance.now() - t0;
 const level = C.level;
@@ -41,7 +44,7 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   'hamlet-above': { name: 'the hamlet from above (yard, paddies, mill brook)', from: [-14, 62, 62], at: [26, 23.5, 104] },
   ford: { name: 'the ford, its stepping stones and the ambush stretch', from: [-1, 31, 29], at: [-15, 20.5, 44] },
   'gap-flags': { name: "the washed-out bridge's flag line, post to post (from the south stub)", from: [-29, 26.6, 153.5], at: [-30, 25.4, 172] },
-  'lesson-flags': { name: "leg 3: the lesson slot's flag line, face to face", from: [33.5, 54.6, 433.3], at: [25, 53, 433.3] },
+  'switchback-bench': { name: "leg 3: the top switchback's bench before the slot gorge (the lesson's two rock faces stood here)", from: [34.5, 60.5, 426.5], at: [24.5, 52.2, 434.2] },
   cliff: { name: 'the washed-out cliff road (placeholder gap), the spur beyond', from: [-26.6, 26.3, 151.5], at: [-34.5, 24.0, 170] },
   pond: { name: 'the pond camp by the falls', from: [-50, 27, -64], at: [-80, 26, -40] },
   spur: { name: 'the spur stair, its shrine and the court bridge', from: [-40, 35, 170], at: [-24, 29.5, 196] },

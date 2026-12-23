@@ -93,6 +93,14 @@ function record(run: Run, actors: readonly Actor[], player: Actor): void {
       .join(', '),
   );
 }
+/** Her range to him as she takes it herself: from the BOW, which she holds out toward him, to his chest. (Measured from her body it is up to
+ *  `bowForward` more, and the old bow seemed to draw from beyond 30 m.) */
+function rangeOf(a: ArcherActor, c: { x: number; y: number; z: number }): number {
+  const l = Math.hypot(c.x - a.pos.x, c.z - a.pos.z) || 1, k = ARCHER_AI.bowForward / l;
+  return Math.hypot(a.pos.x + (c.x - a.pos.x) * k - c.x, a.pos.y + ARCHER_AI.bowHeight - c.y, a.pos.z + (c.z - a.pos.z) * k - c.z);
+}
+/** (a step of both between her decision and the event) */
+const FAR = 30.2;
 /** Count his hits and the archers' draws from the bus. */
 function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[] }, player: Actor): void {
   const time = () => run.steps.length * FIXED_DT;
@@ -104,7 +112,7 @@ function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[]
     const a = e.kind === 'arrow' ? sim.actors.find((q) => q.id === e.ownerId) : undefined;
     if (!(a instanceof ArcherActor)) return;
     const c = chestOf(player);
-    loosed.set(a.id, { d: Math.hypot(a.pos.x - c.x, a.pos.y + 1.35 - c.y, a.pos.z - c.z), warned: time() - (drawn.get(a.id) ?? time()) });
+    loosed.set(a.id, { d: rangeOf(a, c), warned: time() - (drawn.get(a.id) ?? time()) });
   });
   sim.events.on('hit', (e) => {
     if (e.targetId !== player.id || !(e.damage > 0)) return;
@@ -116,7 +124,7 @@ function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[]
     if (e.kind !== 'enemyArrow') return;
     run.arrowHits++;
     const l = loosed.get(e.attackerId);
-    if (!l || l.d <= 30) return;
+    if (!l || l.d <= FAR) return;
     const near = sim.actors
       .filter((q) => q !== player && q.alive() && !(q instanceof ArcherActor) && q.view().awareness === 'alert')
       .map((q) => ({ q, d: Math.hypot(q.pos.x - player.pos.x, q.pos.y - player.pos.y, q.pos.z - player.pos.z) }))
@@ -131,7 +139,7 @@ function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[]
     run.draws++;
     drawn.set(a.id, run.steps.length * FIXED_DT);
     const c = chestOf(player);
-    if (Math.hypot(a.pos.x - c.x, a.pos.y + 1.35 - c.y, a.pos.z - c.z) > 30) run.far++;
+    if (rangeOf(a, c) > FAR) run.far++;
   });
 }
 export const changed: string[] = [];
@@ -345,8 +353,15 @@ const median = (l: number[]) => {
 };
 const sum = (l: Run[], k: 'draws' | 'far' | 'arrowHits' | 'lost') => l.reduce((n, r) => n + r[k], 0);
 
-/** The same encounters with the old reach and with the new one (and its turn), printed run by run. THE LEAD's BAR (2d3edaaa, set before the first
- *  run) for the King's fort archers, group 2, 20 runs: at most 2 more deaths, at most half a heart more lost at the median. */
+/** The first step on which two runs differ (−1: none). */
+const parts = (a: Run, b: Run): number => {
+  for (let i = 0; i < Math.max(a.steps.length, b.steps.length); i++) if (a.steps[i] !== b.steps[i]) return i;
+  return -1;
+};
+const whole = (r: Run): string => (r.steps.reduce((h, s) => mix(h, s), 2166136261) >>> 0).toString(16);
+/** The same encounters with the old reach and with the new one (and its turn), printed run by run. THE KING's FORT (group 2) KEEPS ITS SHORT BOWS
+ *  (Fort.shortBows; the lead, f827d2bd): there every fight is the same, step for step. (Its first 20 with the 40 m bow missed his bar, at most 2
+ *  more deaths and half a heart at the median: 6 to 9, 10 to 17 and 2 to 4 of 20 died. The bar stays for the day the fort learns it.) */
 export function pair(g: number, runs: number, far: boolean, who: Player, alarmed = false): void {
   const n = Math.min(runs, LIMIT), old: Run[] = [], now: Run[] = [];
   for (let k = 1; k <= n; k++) {
@@ -365,13 +380,15 @@ export function pair(g: number, runs: number, far: boolean, who: Player, alarmed
   old.forEach((a, i) => {
     const b = now[i], one = (r: Run) => `${r.died ? `dies at ${(r.steps.length / 60).toFixed(0)} s` : 'lives'}, lost ${r.lost}, arrows ${r.arrowHits}, draws ${r.draws} (${r.far} far)`;
     console.log(`[seeds] ${name}, run ${i + 1}: old ${one(a)} | new ${one(b)}`);
+    if (g === 2) console.log(`[seeds] HASH ${name}, run ${i + 1}: old ${a.steps.length} steps ${whole(a)} | new ${b.steps.length} steps ${whole(b)} | first step that differs: ${parts(a, b)}`);
     for (const h of b.farHits) console.log(`[seeds] FAR HIT ${name}, run ${i + 1}: ${h}`);
   });
   console.log(`[seeds] SUM ${name}: old ${say(old)} | new ${say(now)}`);
-  expect(sum(old, 'far'), 'the old bow never shoots from beyond 30 m').toBe(0);
-  if (g === 2 && n === 20 && alarmed) expect(now.filter((r) => r.far > 0).length, 'an empty row is no pass').toBeGreaterThanOrEqual(10);
+  // (soft: one that fails does not keep the others from being judged)
+  expect.soft(sum(old, 'far'), 'the old bow never begins a draw from beyond 30 m').toBe(0);
+  if (g === 2) old.forEach((a, i) => expect.soft(parts(a, now[i]), `run ${i + 1}: the same fight, step for step`).toBe(-1));
   if (g === 2 && n === 20 && who !== 'replay') { // (who answers no archer is no measure of a warning)
-    expect(now.filter((r) => r.died).length - old.filter((r) => r.died).length, 'more deaths').toBeLessThanOrEqual(2);
-    expect(median(now.map((r) => r.lost)) - median(old.map((r) => r.lost)), 'more hearts at the median').toBeLessThanOrEqual(0.5);
+    expect.soft(now.filter((r) => r.died).length - old.filter((r) => r.died).length, 'more deaths').toBeLessThanOrEqual(2);
+    expect.soft(median(now.map((r) => r.lost)) - median(old.map((r) => r.lost)), 'more hearts at the median').toBeLessThanOrEqual(0.5);
   }
 }

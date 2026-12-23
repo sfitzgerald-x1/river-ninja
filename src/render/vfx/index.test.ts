@@ -424,6 +424,12 @@ describe('combat variety', () => {
     }
     expect(sample).toHaveBeenCalledTimes(calls); vfx.update(0.1, [], 1.62); expect(flamesOf(vfx)).toHaveLength(0); expect(stamps.count).toBe(0);
   });
+  it('a battle starts over: one swipe of ink over each post, none elsewhere, gone in 0.6 s, and nothing laid on the ground', () => {
+    const { vfx, bus, stamps, scene } = harness(), m = new T.Matrix4(), posts = [v3(-9, 0, -20), v3(0, 0, -20), v3(9, 0, -20)], near = () => { const n = [0, 0, 0, 0]; for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); const e = m.elements, off = posts.map(q => Math.hypot(e[12] - q.x, e[13] - q.y - 1, e[14] - q.z)), least = Math.min(...off); n[least < 4 ? off.indexOf(least) : 3]++; } return n; };
+    vfx.update(0, [], 1); expect(near()).toEqual([0, 0, 0, 0]); bus.emit('battleReset', { groupId: 7, posts } as GameEvents['battleReset']); let seen = 0;
+    for (let t = 1.02; t < 1.55; t += 0.05) { vfx.update(0.05, [], t); const n = near(); expect(n[3]).toBe(0); expect(n[0]).toBeGreaterThan(1); expect(n[1]).toBe(n[0]); expect(n[2]).toBe(n[0]); expect((scene.getObjectByName('Ink decals') as T.InstancedMesh).count).toBe(0); seen++; } expect(seen).toBeGreaterThan(9);
+    vfx.update(0.1, [], 1.75); vfx.update(0.1, [], 1.85); expect(near()).toEqual([0, 0, 0, 0]);
+  });
   it('a ring does not burn behind a wall until it has closed inside it, from the mechanics’ reach', () => {
     const { vfx, bus } = harness(), reach = Array.from({ length: 96 }, (_, i) => (i < 12 ? 3 : 8)); // (a wall 3 m out across its first eighth, 0°–45°, +X towards +Z)
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, dangerStart: 0, reach });
@@ -431,7 +437,7 @@ describe('combat variety', () => {
     vfx.update(0, [], 0); expect(within(2, 43)).toHaveLength(0); expect(within(50, 360).length).toBeGreaterThan(100);
     vfx.update(0.8, [], 0.8); expect(within(2, 43)).toHaveLength(0); vfx.update(0.4, [], 1.2); expect(within(2, 43).length).toBeGreaterThan(3); // (4 m: still behind it; 2 m: inside)
   });
-  it('her ring, her line and 24 patches at once: not one flame of the ring or the line is missing, nor one small flame of a warning; the patches give way', () => {
+  it('her ring, her line and 24 patches at once: not one flame is missing, of the ring, the line or any patch, nor one small flame of a warning', () => {
     const frame = (patches: number, warning: boolean) => {
       const { vfx, bus, stamps } = harness(), start = warning ? { dangerStart: 1, startTime: 0 } : { dangerStart: 0, startTime: 0 }, m = new T.Matrix4(), params = stamps.geometry.getAttribute('params'); vfx.update(0, [], 0);
       for (let i = 0; i < patches; i++) bus.emit('fireZone', { id: 50 + i, ownerId: 2, faction: 'enemy', pos: v3(-12 + 3.5 * (i % 8), 0, -30 + 3.5 * Math.floor(i / 8)), radius: 1.7, duration: 9, dangerStart: 0, hurtHeight: 0.6 });
@@ -439,7 +445,8 @@ describe('combat variety', () => {
       vfx.update(0.05, [], 0.05); const small: string[] = []; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Bead) { stamps.getMatrixAt(i, m); small.push([12, 13, 14].map(k => m.elements[k].toFixed(3)).join()); }
       return { flames: flamesOf(vfx).map(f => [f.x, f.y, f.z].map(n => n.toFixed(3)).join()), small };
     };
-    const alone = frame(0, false).flames, all = frame(24, false).flames, there = new Set(all); expect(alone.length).toBeGreaterThan(600); expect(all).toHaveLength(1500); expect(alone.filter(f => !there.has(f))).toHaveLength(0);
+    const alone = frame(0, false).flames, all = frame(24, false).flames, there = new Set(all); expect(alone.length).toBeGreaterThan(600); expect(all.length).toBeGreaterThan(1500); expect(alone.filter(f => !there.has(f))).toHaveLength(0);
+    for (let i = 0; i < 24; i++) { const x = -12 + 3.5 * (i % 8), z = -30 + 3.5 * Math.floor(i / 8); expect(all.filter(f => { const [a, , b] = f.split(',').map(Number); return Math.hypot(a - x, b - z) < 1.75; }).length, `patch ${i}`).toBeGreaterThan(30); }
     const warned = frame(0, true).small, beads = new Set(frame(24, true).small); expect(warned.length).toBeGreaterThan(300); expect(warned.filter(f => !beads.has(f))).toHaveLength(0);
   });
   describe('fire ring reach', () => {
@@ -3180,6 +3187,7 @@ describe('the heavy’s armour', () => {
       t.bus.emit('throw', { ownerId: 3, projectileId: 900, pos: v3(0, 1.2, -7), vel: v3(0, 0, -22), kind: 'shuriken' });
       t.vfx.update(1 / 60, [heavyView], 1 / 60);
       t.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind } as GameEvents['deflect']);
+      t.vfx.update(0, [heavyView], 1 / 60); // (the frame says whether a shuriken was evaded)
       expect(strokes(t.vfx, 'trail'), `kind ${kind}`).toBe(1);
       // A kind-less or sword clang has no ricochet blade.
       expect(live(t.vfx).some(blade), `kind ${kind}`).toBe(kind === 'shuriken');
@@ -3191,7 +3199,7 @@ describe('the heavy’s armour', () => {
     const guarded = (kind?: string) => {
       const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
       bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind } as GameEvents['deflect']);
-      return live(vfx);
+      vfx.update(0, [heavyView], 0); return live(vfx);
     };
     const embers = (f: ReturnType<typeof guarded>) => f.filter(p => p.color.getHexString() === 'ff8121').length;
     expect(embers(guarded('fire'))).toBe(14);

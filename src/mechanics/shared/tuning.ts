@@ -493,7 +493,7 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 
 /** 'archer': bow from range, keeps its distance, weak up close. Exists to punish running straight in. */
 export const ARCHER = {
-  hp: 20, // two swipes (10 + 10), or three shurikens: reach it and it is yours
+  hp: 28, // one star and two cuts (8 + 10 + 10), or the three-cut combo (34); three stars (24) do not kill it (was 20; docs/mechanics/star-guard.md)
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
   visionRangeAlert: 44, // once ALERT (was 34 for a bow of 30): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
   visionDownDeg: 70, // perches look down
@@ -539,6 +539,16 @@ export const ARCHER = {
   jabTelegraph: 0.6, // 'slash' telegraph
   jabDamage: 1,
   jabRecover: 1.0,
+} as const;
+
+/** STRUCK BY A STAR, HE MOVES (docs/mechanics/star-guard.md, starGuard.ts): the rule for every enemy that is no boss, against the player's shuriken alone. */
+export const STAR = {
+  react: 0.25, // s after a star has struck him within which he begins to move
+  guard: 3, // s from the last star that struck him or that he evaded: every further one that finds him free is evaded
+  near: 4, // m: thrown from within this he answers in place, he does not leave the sword's reach
+  step: 2, // m across the throw's line, at least, where he has the room
+  afterSword: 0.5, // s after a hit of the player's sword in which a star still lands
+  evade: 0.5, // s: the longest evasion
 } as const;
 
 /** 'phantom': vanishes in an ink swipe after spotting the player, re-appears out of view and leaps. Fragile. */
@@ -916,6 +926,10 @@ export const BANDIT = {
   pursuitRunSpeed: 10.5, // the King's henchmen while HE is engaged and the player is beyond BANDIT_KING.pursuit.runBeyond: under the player's sprint (12.5), so a runner opens a gap at 2 m/s but cannot rest
 } as const;
 
+/** m of water over the floor that an enemy on foot still wades; deeper is no footing. THE one number: shared/water.ts hands it on as WADES, and a class
+ *  that differs says so in its own tuning. */
+export const ENEMY_WADE_DEPTH = 0.9;
+
 /** THE BANDIT KING (boss 1; src/mechanics/bandit). Rash: short tells for his size, punishable recklessness. */
 export const BANDIT_KING = {
   radius: 0.8,
@@ -949,7 +963,7 @@ export const BANDIT_KING = {
   pursuit: {
     runBeyond: 15, // m: within this his fight speeds; beyond it he and his henchmen run
     runSpeed: 9, // m/s (player sprint 12.5): a 40 m gap closes in ≈ 4.4 s once the player stops
-    wadeDepth: 0.9, // m of water he walks through (deeper = he cannot follow: `unreachable`)
+    wadeDepth: ENEMY_WADE_DEPTH, // m of water he walks through (deeper = he cannot follow: `unreachable`)
     wadeMul: 0.6, // speed in water; a charge that meets water ends in its ordinary recovery, not a stun
     wallFace: 1.5, // m: a charge ending in a static solid or a terrain face at least this tall is his wall stun, anywhere
     teeterDrop: 2, // m: a charge ending at a drop at least this deep is his teeter, anywhere
@@ -1167,8 +1181,9 @@ export const STROKES = {
 } as const;
 
 /**
- * LAUNCHED light enemies (blade, archer, phantom outside its leap, bandit): thrown up by a `launch` hit while
- * grounded. In the air they cannot act and release tokens / reservations (as for a knockdown); every further hit
+ * LAUNCHED light enemies (blade, archer, phantom outside its leap): thrown up by a `launch` hit while grounded. A bandit,
+ * the bandit lieutenant and a heavy take a `launch` hit as an ordinary heavy hit. In the air the launched cannot act and
+ * release tokens / reservations (as for a knockdown); every further hit
  * juggles them a little less; they land into `getUp`. Launch and knockdown share one immunity clock
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */

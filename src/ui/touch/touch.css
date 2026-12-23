@@ -218,6 +218,13 @@
 .rn-touch [data-action="ability1"] { bottom: 34%; }
 .rn-touch [data-action="ability2"] { bottom: 66%; }
 .rn-touch [data-action="ability3"] { bottom: 98%; }
+/* The well's button: the free slot under the powers, only while a well is open to him. */
+.rn-touch button[data-action="drink"] {
+  right: calc(100% + .2 * var(--unit));
+  bottom: 0;
+  color: #17506b;
+}
+.rn-touch [data-action="drink"] .progress { stroke: #efc477; }
 .rn-touch .ability .mark { fill: #ffe2a0; }
 .rn-touch .ability .progress { stroke: #efc477; }
 .rn-touch .ability[aria-disabled="true"]:not(.active) .mark { opacity: .4; }

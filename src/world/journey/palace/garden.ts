@@ -127,3 +127,13 @@ export function landMoatStair(level: Level): number {
   const M = GARDEN.moat;
   return new PalaceBuilder(level).block(M.x0, M.z1, -22, 870, LADDER.floor - 0.06, 'stone', 'moat-landing').id;
 }
+
+/** THE FLOOR ALONG THE AUDIENCE HALL's EAST WALL: the ground is known every 2 m, 68 at x -30 and 65 at x -28, where the moat behind the wall begins; so the
+ *  last metre before the wall sloped down to 66.5, in the drawbridge's doorway too, and held whoever crept along there and did not jump (the palace bench, 2026-12-23).
+ *  A plain strip to the wall, 6 cm under the floor like the moat's landing: no lip. Along the whole wall, under the gallery too, which goes when the hall moves
+ *  (`hallFirst.ts`). Built with the late pieces (`palace.ts`). */
+export const HALL_EDGE = { tag: 'hall-edge', x0: -30, z0: GARDEN.w5.landing.z1, top: LADDER.floor - 0.06 };
+export function levelHallEdge(level: Level): void {
+  const H = GARDEN.hall, E = HALL_EDGE;
+  new PalaceBuilder(level).block(E.x0, E.z0, H.x1, H.z1, E.top, 'stone', E.tag);
+}

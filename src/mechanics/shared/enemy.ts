@@ -5,6 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { hash01 } from '../../core/math';
 import { CLASS_VARIANCE } from './tuning';
 import { isPlayerActor } from './player';
+import type { StarEvasion, StarGuard, StarThrow } from './starGuard';
 
 export type AlertReason = 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss';
 
@@ -23,6 +24,16 @@ export interface EnemyActor extends Actor {
    * launcher cue only when this exists and returns true.
    */
   launchable?(): boolean;
+  /** Optional, all three together: this class has taken the rule 'struck by a star, he moves' (starGuard.ts says how). The rule's state… */
+  readonly starGuard?: StarGuard;
+  /** …is he busy now, so that a star lands on him ('star': in a stagger or a fall a star caused, no further one lands;
+   *  'rise': in the rise a star woke him into, one more does)… */
+  starBusy?(ctx: SimContext): boolean | 'star' | 'rise';
+  /** …and a star has struck him (`star.landed`: he moves within STAR.react s, the answer is null) or is evaded now (his way of it, begun). */
+  evadeStar?(ctx: SimContext, star: StarThrow): StarEvasion | null;
+  /** …and, for a class that needs it: does he turn this star, whatever he is doing, because it comes from where he has no answer to it? It only
+   *  sparks ('guard'); he has noticed the thrower as by a hit. (The archers of a fort with `shortBows`, from beyond their bow. Absent: never.) */
+  turnsStar?(ctx: SimContext, star: StarThrow): boolean;
 }
 
 export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';
@@ -89,6 +100,10 @@ export interface ShurikenSpec {
   gravity?: number;
   flatTime?: number;
   life?: number;
+  /** Asked as it meets a body it would hit: false = it ends on him without harm (`projectileImpact` with `harmless`, and no hit). Absent = it hits.
+   *  Only asked for a body it meets, before his dodge is: it never makes a hit of a miss. Nobody else sets it.
+   *  (The sorcerer's bolts: nobody is hurt outside the mark on the ground that told him.) */
+  harms?: (target: Actor) => boolean;
 }
 
 /** Creates (does not spawn) a shuriken projectile. Implemented by src/mechanics/combat (CombatKit.shuriken). */
