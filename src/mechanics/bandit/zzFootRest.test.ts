@@ -13,27 +13,27 @@ for (const [NAME, RESTS] of [['Fort shrine', 20], ['Sakura shrine', 10]]) it(`${
   const lv = buildJourney(1), king = lv.spawns.enemies.find((e) => e.boss === 'banditKing'), shrine = lv.checkpoints.find((c) => c.shrine && c.name === NAME);
   const group = lv.spawns.enemies.filter((e) => e.groupId === king.groupId || (e.fortId === king.fortId && e.class === 'archer')), court = lv.forts.find((q) => q.id === king.fortId).courtyard;
   say(`${NAME} at (${f(shrine.pos.x)}, ${f(shrine.pos.y)}, ${f(shrine.pos.z)}), ${f(distXZ(shrine.pos, king.pos))} m from his post`);
-  const worse = [], nearer = [];
+  const worse = [], nearer = [], at = (t) => (t === null ? 'never' : `${f(t)} s`); let hitsA = 0, hitsB = 0;
   for (let n = 1; n <= RESTS; n++) {
     const chased = n > RESTS / 2, rest = (on) => {
       KING_FOOTING.on = on;
       try {
         const rng = new Rng(0x5e57 + n * 977), level = structuredClone(lv); level.spawns.enemies = [];
         const w = setupReal(structuredClone(group), { ...shrine.pos }, level, 0, { henchmen: true, check: false }), k = w.king(), p = w.player, ph = w.sim.physics;
-        let hits = 0; w.sim.events.on('hit', (e) => { if (e.targetId === p.id) hits++; });
+        let hits = 0, byKing = 0, resting = false; w.sim.events.on('hit', (e) => { if (e.targetId === p.id && resting) { hits++; if (e.attackerId === k.id) byKing++; } });
         const place = (x, z, near) => { const y = ph.groundHeight(x, z, near + 1.5).y; return { x, y: y + 0.001, z }; };
-        const hold = (q, s, each) => { for (let i = 0; i < Math.round(s * 60); i++) { Object.assign(p.pos, q); Object.assign(p.vel, { x: 0, y: 0, z: 0 }); p.health.hp = p.health.max; p.health.invuln = 5; w.step(scriptedInput([], [], [], 0)); each?.(); } };
+        const hold = (q, s, each) => { for (let i = 0; i < Math.round(s * 60); i++) { Object.assign(p.pos, q); Object.assign(p.vel, { x: 0, y: 0, z: 0 }); p.health.hp = p.health.max; w.step(scriptedInput([], [], [], 0)); each?.(); } };
         const seat = place(shrine.pos.x + rng.range(-1, 1), shrine.pos.z + rng.range(-1, 1), shrine.pos.y);
         if (chased) { const m = { x: (court.min.x + court.max.x) / 2, z: (court.min.z + court.max.z) / 2 }; hold(place(m.x + rng.range(-5, 5), m.z + rng.range(3, 8), king.pos.y), 3); }
-        const from = distXZ(k.pos, seat), engaged = k.bossInfo().engaged; let near = Infinity, men = Infinity; const tr = [];
-        hold(seat, 60, () => { near = Math.min(near, distXZ(k.pos, seat)); for (const m of k.henchmenList()) if (m.alive()) men = Math.min(men, distXZ(m.pos, seat)); tr.push(k.pos.x, k.pos.z, ...k.henchmenList().flatMap((m) => [m.pos.x, m.pos.z])); });
-        return { near, men, hits, tr, from, engaged, end: k.bossInfo().engaged };
+        const from = distXZ(k.pos, seat), engaged = k.bossInfo().engaged; let near = Infinity, men = Infinity, tKing = null, tMan = null, i = 0; const tr = []; resting = true;
+        hold(seat, 60, () => { i++; if (tKing === null && distXZ(k.pos, seat) < 3.5) tKing = i / 60; if (tMan === null && k.henchmenList().some((m) => m.alive() && distXZ(m.pos, seat) < 3.5)) tMan = i / 60; near = Math.min(near, distXZ(k.pos, seat)); for (const m of k.henchmenList()) if (m.alive()) men = Math.min(men, distXZ(m.pos, seat)); tr.push(k.pos.x, k.pos.z, ...k.henchmenList().flatMap((m) => [m.pos.x, m.pos.z])); });
+        return { near, men, hits, byKing, tKing, tMan, alive: p.alive(), tr, from, engaged, end: k.bossInfo().engaged };
       } finally { KING_FOOTING.on = true; }
     };
     const a = rest(false), b = rest(true), d = a.tr.findIndex((v, i) => v !== b.tr[i]), same = d < 0 && a.tr.length === b.tr.length;
-    say(`${NAME} ${n} ${chased ? 'CHASED' : 'unseen'}: engaged ${a.engaged}/${b.engaged}, King ${f(a.from)} m off at first; nearest King ${f(a.near)} -> ${f(b.near)}, his men ${f(a.men)} -> ${f(b.men)}; hits ${a.hits} -> ${b.hits}; engaged at the end ${a.end}/${b.end}; ${same ? 'identical' : `differs from ${f(d / (a.tr.length / 3600) / 60)} s`}`);
-    if (b.near < a.near - 0.01 || b.men < a.men - 0.01) nearer.push(n); if (b.hits > a.hits) worse.push(n);
+    say(`${NAME} ${n} ${chased ? 'CHASED' : 'unseen'}: engaged ${a.engaged}/${b.engaged}, King ${f(a.from)} m off at first; nearest King ${f(a.near)} -> ${f(b.near)}, his men ${f(a.men)} -> ${f(b.men)}; within 3.5 m: King after ${at(a.tKing)} -> ${at(b.tKing)}, a man after ${at(a.tMan)} -> ${at(b.tMan)}; hits ${a.hits} -> ${b.hits}, of them the King's ${a.byKing} -> ${b.byKing}${a.alive && b.alive ? '' : ' PLAYER DEAD'}; engaged at the end ${a.end}/${b.end}; ${same ? 'identical' : `differs from ${f(d / (a.tr.length / 3600) / 60)} s`}`);
+    if (b.near < a.near - 0.01 || b.men < a.men - 0.01) nearer.push(n); if (b.hits > a.hits) worse.push(n); hitsA += a.hits; hitsB += b.hits;
   }
-  say(`SUM ${NAME}: nearer than today in rests ${nearer.join(' ') || 'none'}; more hits in ${worse.join(' ') || 'none'}`);
+  say(`SUM ${NAME}: nearer than today in rests ${nearer.join(' ') || 'none'}; more hits in ${worse.join(' ') || 'none'}; hits all together ${hitsA} -> ${hitsB}`);
   expect([nearer, worse]).toEqual([[], []]);
 }, 0);
