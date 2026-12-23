@@ -6,10 +6,13 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
 import { HEART_WELL } from './heartWell';
+import { MOURNERS } from './mourners';
+import { GRAVEYARD } from './mournersOn';
 
 /** every clearing with a well: its switch, where its well stands, and the clearing (middle, radius) */
 const CLEARINGS: { name: string; on: { on: boolean }; well: readonly [number, number]; middle: readonly [number, number]; r: number }[] = [
-  // (none yet: the graveyard, the campfire and the den each bring their own line)
+  // (the campfire and the den each bring their own line)
+  { name: "the Mourners' graveyard in the bamboo valley", on: GRAVEYARD, well: [MOURNERS.well.x, MOURNERS.well.z], middle: [MOURNERS.oval.x, MOURNERS.oval.z], r: MOURNERS.oval.rx },
 ];
 
 const T = 900_000;

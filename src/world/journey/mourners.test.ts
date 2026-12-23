@@ -18,6 +18,7 @@ import { TREE_KINDS } from '../metrics';
 import { capDrops, CHAINS, chainStep, realPlayer } from '../realTries.testkit';
 import { STRETCH_OF } from '../stretch';
 import { trunkVariantIndex } from '../trunks';
+import { validateLevel } from '../validate';
 import { FOREST_HUNT, inPolygon } from './forestHunt';
 import { inMourners, MOURNERS, MOURNERS_OF, mournersAfterStretch, mournersOutline, type MournersPlace } from './mourners';
 import { longForm } from './mode';
@@ -723,6 +724,17 @@ for (const seed of SEEDS)
       // (the ring beside the way in: thick, from 1 m behind the strip kept open toward the tree)
       for (const x of [94, 96, 98, 100]) expect(depth(x, 584), `the ring at (${x}, 584)`).toBeGreaterThan(1);
     });
+
+    // (so far a list and no demand: whatever stands in it needs an exception from the check's owner, or a correction here, before the switch
+    // is on in the code. Then it becomes `toEqual([])`)
+    it('14. what the checks of the finished level say about the pieces', () => {
+      const opts = { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain' as const, skipGaps: true };
+      const before = new Set(validateLevel(bare, opts));
+      const news = validateLevel(L, opts).filter((q) => !before.has(q));
+      console.log(`MOURNERS seed ${seed} checks: ${before.size} remarks without the pieces, ${news.length} new ones with them`);
+      for (const q of news) console.log(`MOURNERS seed ${seed} new: ${q.slice(0, 300)}`);
+      expect(news.filter((q) => q.includes('slide-off cap')), 'the well is named in slideTop.ts, the stones are narrow').toEqual([]);
+    }, T);
 
     it('the edge: one closed polygon round the oval and the hollow', () => {
       const P = mournersOutline();
