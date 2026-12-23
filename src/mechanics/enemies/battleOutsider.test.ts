@@ -3,7 +3,7 @@
 // could strike across the edge while the answer is turned: that such a battle cannot be placed is battleProblems' doing (BATTLE_READY), and these rows
 // rely on it. Nobody lifts the one without the other.
 import { describe, expect, it } from 'vitest';
-import type { Actor, HitKind, Level } from '../../core/contract';
+import { BOSS_ORDER, type Actor, type HitKind, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
 import { arena, at, bladeSpawn, flatLevel, ROSTER } from '../archer/testkit';
@@ -117,6 +117,31 @@ describe.each(CLASSES)('a member of a sleeping battle neither notices him nor is
     setBattleAsleep(w.sim.physics, G, true);
     expect(sees(), 'asleep he does not').toBe(false);
     for (const kind of ['swipe', 'shuriken'] as const) expect(hit({ w, player, out: e, member: e }, e, kind, 5, player.pos).applied, `asleep, ${kind}`).toBe(false);
+  });
+});
+
+describe('a class may have its part only if its own looks ask for it', () => {
+  // GUARDS BATTLE_READY against a class that hands canSee a bare place instead of its actor (as king.ts does): nobody knows it there, so it would see across every
+  // edge while a hit on it is turned (Perf cbb0f941, the Lead 8f3684f7). Played with its own AI, not asked of canSee.
+  it.each(READY)('%s, an outsider 8 m off with him in full view just inside: blind to him for 6 s AND untouchable; without the battle he is seen, and hit', (cls) => {
+    for (const battle of [true, false]) {
+      const he = at(0, 0, 0.7), post = at(0, 0, -8), level: Level = { ...flatLevel(), ...(battle ? { battles: [{ groupId: G, gap: 0.4, ground: [box3(-12, 0, 0, 12, 0, 22)] }] } : {}) };
+      const spawns = [bladeSpawn(OUT, post, 0, { groupId: 79, class: cls })];
+      level.spawns.enemies = spawns;
+      const w = arena(spawns, he, { level, player: 'real' }), s: Stage = { w, player: w.player as Player, out: w.enemies[0], member: w.enemies[0] };
+      const noticed = held(s, he, null, 6, () => w.enemies[0].awareness?.() === 'alert');
+      expect(noticed, battle ? 'beside the battle' : 'the control').toBe(!battle);
+      const r = hit(s, s.out, 'shuriken', 5, he);
+      expect(r.applied || r.deflected === true, battle ? 'beside the battle' : 'the control').toBe(!battle);
+    }
+  });
+  it('no boss has one yet', () => {
+    const ready = BOSS_ORDER.filter((boss) => {
+      const l: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4 }] };
+      l.spawns.enemies = [{ id: IN, kind: 'shogun', boss, pos: at(0, 0, 0), yaw: 0, groupId: G }];
+      return !battleProblems(l).some((p) => p.includes('no part of its own'));
+    });
+    expect(ready, 'a boss with a part: stage him in the row above first (the Bandit King hands canSee { pos, yaw }: he has to pass his actor)').toEqual([]);
   });
 });
 
