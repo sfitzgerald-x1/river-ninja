@@ -989,7 +989,18 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // Ochre spalls and fine moss feather the transition to soil.
             float toe=4.*surfaceMix.b*(1.-surfaceMix.b);
             plate+=toe*vec3(.35,.245,.134)*smoothstep(.48,.69,grain+.74*fine.g+.18*seam);
-            paperInk=mix(paperInk,plate,mineralSlope*(1.-.53*cliff));
+            float bedding=mineralSlope*(1.-.53*cliff);
+            #ifdef DUGOUT_BANK
+              // Break up the even bedding in the close bay. Let the broad
+              // clefts above and the snow on their lips carry the face.
+              vec2 bay=abs(p.xz-vec2(-63.,648.));
+              float hollow=1.-smoothstep(9.,12.,max(bay.x,bay.y));
+              bedding*=1.-hollow*smoothstep(.19,.57,cleft.g+.56*vein.r);
+              // Skip the depth outline over the pale cheeks. Let ink
+              // collect in the oblique faults, not the straight grid folds.
+              if(inkPass) nib*=1.-hollow*slope*smoothstep(.17,.49,vein.r+.42*grain);
+            #endif
+            paperInk=mix(paperInk,plate,bedding);
           #else
             // Broken, dipping laminations instead of stacked block courses.
             float layer=p.y*1.27+.18*p.x-.15*p.z+.26*cleft.r+.08*grain;

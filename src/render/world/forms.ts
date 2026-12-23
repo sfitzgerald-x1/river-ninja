@@ -8,6 +8,7 @@ import { markRim } from './architecture';
 import { crestRock } from './crestRock';
 import { masonry } from './collapsedBridge';
 import { snowCrag } from './snowCrag';
+import { dugoutStone, shoulder } from './dugout';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
@@ -731,6 +732,10 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
+        if(dugoutStone(s)) {
+          const g=shoulder(radius,b.y-this.origin.y,s.id);
+          this.add(g,winterBank,0,0,0,1,1,1);g.dispose();return;
+        }
         const snowy=this.winter && s.leg===4 && s.climbable;
         const forest=this.forestBanks.has(s.id) || snowy,height=b.y-this.origin.y;
         const g=forest?forestRock(radius,height,s.id):
@@ -1053,7 +1058,8 @@ export class Forms extends TollKit {
         const reach=(min.x+max.x)*x+(min.z+max.z)*z+Math.min(max.x-min.x,max.z-min.z);
         if(reach>best) {best=reach;rock=s;}
       }
-      if(selected.has(rock)) continue;
+      // D5’s snowy heaps have no flat landing to take moss or a shale skirt.
+      if(selected.has(rock) || dugoutStone(rock)) continue;
       selected.add(rock);
       if(pass!=='bank') this.moss(rock,field);
       this.scree(rock,field,ceiling,pass);

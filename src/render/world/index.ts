@@ -20,6 +20,7 @@ import { forestCanes } from './forestCanes';
 import { trodden } from './trodden';
 import { SnowTracks } from './snowTracks';
 import { forestReeds } from './forestReeds';
+import { driftFoot, dugoutLights, dugoutStone } from './dugout';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
@@ -144,6 +145,8 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    const dugout=level.canePatches?.length && level.solids.some(dugoutStone);
+    if(dugout) wash.defines.DUGOUT_BANK=1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
@@ -246,6 +249,17 @@ export class InkWorldRenderer implements WorldRenderer {
         if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
         else f.litter(patch.leaves,true);
       },true);
+    if(dugout) {
+      const candles=dugoutLights(level.decor,terrain);
+      batch({x:-62,y:0,z:648},f=>{
+        f.litter(driftFoot(terrain),true);
+        if(candles) f.litter(candles.bases,true);
+      },true);
+      if(candles) {
+        this.root.add(candles.lights);
+        this.animated.push(candles.lights.material);
+      }
+    }
     for(const patch of outcrops(walls)) {
       // The skirt is part of the rock silhouette even beyond detail range.
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));

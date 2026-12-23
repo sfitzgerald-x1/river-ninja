@@ -122,13 +122,24 @@ function trailDensity(level:Level,hunt:Hunt) {
   };
 }
 
+/** Append local thickets after *every* ordinary plot, preserving both the
+ * root order used by CaneMotion and the undisturbed maze’s random stream. */
+export function plantFloor(level:Level,hunt:ForestFloor,terrain:Heightfield,paths:WalkingPaths) {
+  const extra:number[]=[];
+  const stand=scatter(level,hunt,terrain,paths,extra);
+  if(!extra.length) return stand;
+  const roots=new Float32Array(stand.roots.length+extra.length);
+  roots.set(stand.roots); roots.set(extra,stand.roots.length);
+  return {area:stand.area,roots};
+}
+
 /** One root per density-weighted square metre in plan. Quadrature and quota use
  * the same cells. A running fractional remainder crosses plot boundaries,
  * so a ragged verge isn't rounded down on every row. The most two adjacent
  * candidates can approach each other is 1 - 2*.33 = .34 m. */
-export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, paths:WalkingPaths):{area:number;roots:Float32Array} {
+function scatter(level:Level, hunt:ForestFloor, terrain:Heightfield, paths:WalkingPaths,extra:number[]):{area:number;roots:Float32Array} {
   if('plots' in hunt) {
-    const stands=hunt.plots.map(h=>plantFloor(level,h,terrain,paths));
+    const stands=hunt.plots.map(h=>scatter(level,h,terrain,paths,extra));
     const roots=new Float32Array(stands.reduce((n,s)=>n+s.roots.length,0));
     let area=0,offset=0;
     for(const stand of stands) {
@@ -168,31 +179,43 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
   const sample={dist:0,halfWidth:0,surfaceY:0,along:0}, normal={x:0,y:0,z:0};
   const minNormal=Math.cos(35*Math.PI/180);
   const densityAt=trailDensity(level,hunt);
-  let quarters=0, omitted=0;
-  for(let pz=z0;pz<z1;pz+=8) for(let px=x0;px<x1;px+=8) {
-    const endX=Math.min(px+8,x1), endZ=Math.min(pz+8,z1);
+  function mask(px:number,pz:number,endX:number,endZ:number,patch=false) {
     const solid=level.solids.filter(({box:{min,max}})=>min.x<=endX+.15 && max.x>=px-.15 && min.z<=endZ+.15 && max.z>=pz-.15);
     const clear=discs.filter(({pos,radius})=>pos.x+radius>=px && pos.x-radius<=endX && pos.z+radius>=pz && pos.z-radius<=endZ);
     const rivers=water.filter(b=>b.right>=px && b.left<=endX && b.north>=pz && b.south<=endZ);
     const density=densityAt(px,pz,endX,endZ);
-    function weight(x:number,z:number) {
+    return (x:number,z:number)=>{
       if(!insideHunt(bounds,x,z) || !terrain.inside(x,z)) return 0;
       let island=false;
       for(const {pos,radius,island:r} of clear) {
         const d=(pos.x-x)**2+(pos.z-z)**2;
         if(d>radius*radius) continue;
-        if(!r || d>r*r) return 0;
+        if(patch || !r || d>r*r) return 0;
         island=true;
       }
       if(!island && trail(x,z)) return 0;
-      for(const {box:{min,max}} of solid) if(x>=min.x-.15 && x<=max.x+.15 && z>=min.z-.15 && z<=max.z+.15) return 0;
+      for(const {box:{min,max},shape} of solid) {
+        if(x<min.x-.15 || x>max.x+.15 || z<min.z-.15 || z>max.z+.15) continue;
+        // In a dense stand the empty corners of a square keep-out would
+        // outline every boulder. Tuck stems around its actual footprint.
+        if(patch && shape==='cylinder' && Math.hypot(x-(min.x+max.x)/2,z-(min.z+max.z)/2)>
+          .5*Math.min(max.x-min.x,max.z-min.z)+.15) continue;
+        return 0;
+      }
       for(const {r} of rivers) {
         const hit=riverSampleInto(r,x,z,sample);
         if(hit && hit.dist<=hit.halfWidth+.15 && terrain.height(x,z)<hit.surfaceY+.08) return 0;
       }
-      if(terrain.normalInto(x,z,normal).y<minNormal) return 0;
+      // The hidden stand climbs a low spur. Its culms are rooted on
+      // both cheeks, not in the sheer wall or on the high shelf above.
+      if(terrain.normalInto(x,z,normal).y<(patch ? .42 : minNormal)) return 0;
       return island?1:density(Math.fround(x),Math.fround(z));
-    }
+    };
+  }
+  let quarters=0, omitted=0;
+  for(let pz=z0;pz<z1;pz+=8) for(let px=x0;px<x1;px+=8) {
+    const endX=Math.min(px+8,x1), endZ=Math.min(pz+8,z1);
+    const weight=mask(px,pz,endX,endZ);
     for(let z=pz;z<endZ;z++) for(let x=px;x<endX;x++) {
       let bestX=0,bestZ=0, count=0;
       for(let j=0;j<4;j++) {
@@ -211,6 +234,37 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
       // neither the fractional remainder nor any later cane moves.
       if(y>ceiling) { omitted++; continue; }
       rows.push(bestX,y,bestZ,upright(bestX,bestZ,seed));
+    }
+  }
+  for(const {box:{min,max},id,perM2} of level.canePatches??[]) {
+    const left=Math.max(min.x,x0), right=Math.min(max.x,x1), low=Math.max(min.z,z0), high=Math.min(max.z,z1);
+    if(perM2<=1 || left>=right || low>=high) continue;
+    const random=new Rng(0x48b15^id), weight=mask(left,low,right,high,true);
+    const occupied:number[]=[];
+    for(let i=0;i<rows.length;i+=4) if(rows[i]>left-.25 && rows[i]<right+.25 && rows[i+2]>low-.25 && rows[i+2]<high+.25)
+      occupied.push(rows[i],rows[i+2]);
+    // One cane/m² already grows here. Scatter the remainder in jittered
+    // cells, feathering both ends more deeply than the front of the stand.
+    const step=1/Math.sqrt(perM2-1);
+    for(let z=low;z<high;z+=step) for(let x=left;x<right;x+=step) {
+      for(let i=0;i<5;i++) {
+        const u=x+random.next()*step,v=z+random.next()*step;
+        if(u>=right || v>=high) break;
+        const edge=Math.min(u-min.x,max.x-u,(v-min.z)*.5,(max.z-v)*.5);
+        if(random.next()>=T.MathUtils.smoothstep(edge,0,1.15)*Math.min(1,weight(u,v)*6)) break;
+        const y=terrain.height(u,v);
+        if(y<min.y || y>max.y || y>ceiling) break;
+        let crowded=false;
+        for(let j=0;j<occupied.length;j+=2) if((occupied[j]-u)**2+(occupied[j+1]-v)**2<.235**2) {crowded=true;break;}
+        if(crowded) continue;
+        occupied.push(u,v);
+        // Mature stems fill the upper screen. Keep varied lean and the
+        // usual snowy sprays; avoid the shader’s shortest ⅓ of shafts.
+        let seed=random.range(.58,1);
+        if((17.3*seed)%1<1/3) seed-=.5/17.3;
+        extra.push(u,y,v,upright(u,v,seed));
+        break;
+      }
     }
   }
   return {area:quarters/4-omitted, roots:new Float32Array(rows)};
