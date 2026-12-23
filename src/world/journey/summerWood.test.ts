@@ -124,6 +124,13 @@ for (const seed of [1, 8])
       expect(run.trail.t / run.left.t).toBeLessThan(1.15);
       for (const k of ['wood', 'the far bank, off its path', 'river', "the search's own"]) if (!run[k].failed) expect(run[k].t, `${k} against the trail's ${run.trail.t.toFixed(1)} s`).toBeGreaterThan(run.trail.t);
       expect(road, 'the road itself is open').not.toBeNull();
-      expect(any!.secs, `a way quicker than the road (${road!.secs.toFixed(1)} s): ${wayText(any)}`).toBeGreaterThan(road!.secs - 0.5); // (the search sprints through water: he wades at 7.5 m/s; the real player's lines above decide)
+      // (the search counts water as firm ground and turns on the spot: a line it finds quicker counts as a short cut only if the real player,
+      //  sprinting that very line, is no slower on it than on the trail)
+      const own = run["the search's own"] as { t: number; failed?: string | null };
+      if (any!.secs <= road!.secs - 0.5) {
+        console.log(`SUMMER WOOD seed ${seed}: the search's line is ${(road!.secs - any!.secs).toFixed(2)} s quicker on paper; the real player needs ${own.t.toFixed(1)} s on it, ${(run.trail as { t: number }).t.toFixed(1)} s on the trail`);
+        expect(own.failed ?? null, 'the real player came through on it: else nothing is proven').toBeNull();
+        expect(own.t, 'the real player on that line').toBeGreaterThan((run.trail as { t: number }).t + 0.5);
+      }
     }, 600_000);
   });

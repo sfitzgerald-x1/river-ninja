@@ -30,7 +30,9 @@ export function fortBenchLevel(extra: Solid[] = []): Level {
     const lv = buildAscent(1);
     const king = lv.spawns.enemies.find((e) => e.boss === 'banditKing')!;
     const fortId = (king as EnemySpawn & { fortId?: number }).fortId;
-    lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.groupId === king.groupId || (e as EnemySpawn & { fortId?: number }).fortId === fortId);
+    // his fight: his own group and his fort's archers. Others may carry the fort's id only to leave when he falls (the two
+    // bandits at the foot of the stairs, group 13, 39 m from his court): never part of the measured fight
+    lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.groupId === king.groupId || ((e as EnemySpawn & { fortId?: number }).fortId === fortId && e.class === 'archer'));
     const rivers = lv.rivers;
     lv.rivers = [];
     const terrain = lv.terrain;

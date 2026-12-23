@@ -42,6 +42,12 @@ export const TOWN_FIGHTS = {
   leap: { was: 'cliff road', at: [-28.5, 153], toward: [-31, 159.5] },
 } as const;
 
+/** THE ALARM AT THE POND CAMP (the user, 2026-12-23: "make sure they are alerted as soon as you enter through the first gate unless you are in
+ *  stealth", then "instead it should be the last gate as you see the island tree"): the last of the three red gates on the pond stairs, at
+ *  (-38, -65.5), the stairs' whole width and 2 m deep, higher than he jumps. It calls leg 2's two reds at their fire (`EnemySpawn.alarm`);
+ *  they stand where they stood. Who comes from anywhere else sets off nothing (the captain) */
+export const CAMP_ALARM = { reds: [2000, 2001], gate: [-38, -65.5], box: [-40.5, 18.5, -66.5, -35.5, 26, -64.5] } as const;
+
 /** the groups of the three houses (590 and 591 are the ring's and its bridge's) */
 export const HOUSE_GROUPS = [592, 593, 594] as const;
 
@@ -97,6 +103,8 @@ export function townRoster(level: Level, height: (x: number, z: number) => numbe
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   const on = (x: number, z: number) => ({ x, y: r3(height(x, z)), z });
   level.spawns.enemies = level.spawns.enemies.map((e) => (e.id === F.bridgeGuard.id ? { ...e, groupId: F.bridgeGuard.group, pos: on(F.bridgeGuard.at[0], F.bridgeGuard.at[1]), yaw: Math.PI } : e));
+  const [ax0, ay0, az0, ax1, ay1, az1] = CAMP_ALARM.box;
+  level.spawns.enemies = level.spawns.enemies.map((e) => ((CAMP_ALARM.reds as readonly number[]).includes(e.id) ? { ...e, alarm: { gates: [box3(ax0, ay0, az0, ax1, ay1, az1)] } } : e));
   const leap = level.checkpoints.find((q) => q.name === F.leap.was);
   if (!leap) throw new Error(`no checkpoint '${F.leap.was}' to move`);
   const [lx, lz] = F.leap.at;

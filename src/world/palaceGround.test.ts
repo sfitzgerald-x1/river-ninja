@@ -84,11 +84,18 @@ describe('the palace fortress ground (post-stretch)', () => {
       // (each build by ITS OWN list: the palace's piece count follows the ground — a step whose tread the ground would bury is
       // left out — so the two builds' palace pieces carry different ids, the world coder's report on 98d78a4c)
       const palaceOwn = (L: Level, kind: string) => new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.by === 'the palace' && q.kind === kind).map((q) => q.id));
+      // (what is built AFTER the palace counts on from its last id, so it carries different ids in the two builds: compared without them)
+      const after = (L: Level) => {
+        const ids = new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && q.by === 'the pond crossing').map((q) => q.id));
+        return { ids, pieces: JSON.stringify(L.solids.filter((s) => ids.has(s.id)).map((s) => ({ ...s, id: 0 }))) };
+      };
+      if (after(on).pieces !== after(off).pieces) note("the pond's stone bridge differs");
       const mine = (L: Level) => {
         const own = (kind: string) => palaceOwn(L, kind);
+        const later = after(L).ids;
         const [so, de, zo, ck, pa] = [own('solid'), own('decor'), own('zone'), own('checkpoint'), own('path')];
         return {
-          solids: L.solids.filter((s) => !so.has(s.id) && !k9.has(s.id) && !isleTree(s)),
+          solids: L.solids.filter((s) => !so.has(s.id) && !later.has(s.id) && !k9.has(s.id) && !isleTree(s)),
           decor: L.decor.filter((d) => !de.has(d.id) && d.tag !== 'snow-sakura'),
           zones: L.zones.filter((q) => !zo.has(q.id)),
           checkpoints: L.checkpoints.filter((q) => !ck.has(q.id)),
