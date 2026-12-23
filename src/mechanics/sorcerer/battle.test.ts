@@ -1,0 +1,277 @@
+// THE SORCERER IN A HEART BATTLE (Level.battles): the shared turn, the edge of the ground, and one who stands by. Real sorcerers, reds and a ronin, and
+// the real player, who is put back on his spot on every step, stays whole and looks at the nearest sorcerer through the game's camera. What anybody
+// begins is read from the published events and from what is still on its way to him.
+import { describe, expect, it, vi } from 'vitest';
+import { FIXED_DT, type Battle, type EnemySpawn, type HitKind, type Level, type NinjaClass } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { box3, distXZ, type Vec3 } from '../../core/math';
+import { NinjaActor, squadFor } from '../enemies';
+import { Battles } from '../enemies/battle';
+import { battleProblems, standsBy } from '../shared/battle';
+import { deliverHit, makeHit } from '../shared/damage';
+import type { EnemyActor } from '../shared/enemy';
+import { SharedTurn } from '../shared/turn';
+import { SorcererActor } from './index';
+import { SORCERER } from './spells';
+import { arena, at, flat, spawn } from './testkit';
+
+const G = 78;
+const GAP = 0.4;
+const GROUND = [box3(-12, 0, -14, 12, 0, 14)];
+type Rules = Partial<Omit<Battle, 'groupId' | 'gap'>>;
+const one = (id: number, x: number, z: number, cls: NinjaClass = 'sorcerer', extra: Partial<EnemySpawn> = {}): EnemySpawn => spawn(id, at(x, 0, z), 0, { groupId: G, ...extra }, cls);
+
+function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = at(0, 0, 8), level: Partial<Level> = {}) {
+  const l = flat({ extra: { ...level, ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) } });
+  l.spawns.enemies = enemies;
+  const w = arena(enemies, he, { level: l, yaw: Math.PI, maxHp: 500 });
+  const thrownBy = new Map<number, number>();
+  w.sim.events.on('throw', (e) => void thrownBy.set(e.projectileId, e.ownerId));
+  const f = {
+    w,
+    s: w.sorcerers,
+    b: new Battles(l),
+    he: { ...he },
+    /** he turns away from them */
+    away: false,
+    turn: () => squadFor(w.sim.physics, G).turn!,
+    casts: () => w.sorcerers.reduce((n, s) => n + s.stats.casts.fan + s.stats.casts.ring, 0),
+    step(): void {
+      const p = w.player.pos;
+      Object.assign(p, f.he);
+      const near = w.sorcerers.filter((s) => s.alive()).sort((a, b) => distXZ(a.pos, p) - distXZ(b.pos, p))[0] ?? w.enemies[0];
+      w.step(scriptedInput([], [], [], Math.atan2(near.pos.x - p.x, near.pos.z - p.z) + (f.away ? Math.PI : 0)));
+      f.b.step(w.ctx());
+    },
+    run(secs: number, each: () => boolean | void = () => {}): boolean {
+      for (let k = 0; k < Math.round(secs / FIXED_DT); k++) {
+        f.step();
+        if (each() === true) return true;
+      }
+      return false;
+    },
+    /** In a warning or a strike, or something thrown of his still on its way. */
+    live: (e: EnemyActor): boolean => {
+      if (e instanceof SorcererActor) return (e.alive() && e.debug().act === 'charge') || (e as unknown as { fire: { inAir(): boolean } }).fire.inAir();
+      if (e.alive() && (e instanceof NinjaActor ? (['windup', 'strike', 'throwWindup'] as string[]).includes(e.debug().action) : (['startup', 'active'] as string[]).includes(e.view().attackPhase ?? ''))) return true;
+      return w.sim.projectiles.some((q) => {
+        const v = q.view();
+        return thrownBy.get(q.id) === e.id && q.alive() && !v.stuck && (w.player.pos.x - v.pos.x) * v.vel.x + (w.player.pos.z - v.pos.z) * v.vel.z > 0;
+      });
+    },
+    hit: (e: EnemyActor, kind: HitKind, damage = 1, extra: object = {}) => deliverHit(w.ctx(), e, { ...makeHit(w.player, e, { kind, damage, knockback: 3 }), ...extra }),
+    whole: () => w.enemies.forEach((e) => {
+      const h = (e as unknown as { health: { hp: number; max: number } }).health;
+      if (e.alive()) h.hp = h.max;
+    }),
+  };
+  f.step();
+  w.alertAll();
+  return f;
+}
+type Fight = ReturnType<typeof build>;
+/** `secs` of fighting: steps with two attacks at once, the longest quiet and the longest wait (after 4 s), and how often each has begun. */
+function watch(f: Fight, secs: number) {
+  const out = { two: 0, quiet: 0, waited: 0, begun: new Map<number, number>() };
+  const was = new Map<number, boolean>();
+  let quiet = 0;
+  let k = 0;
+  f.run(secs, () => {
+    f.whole();
+    const live = f.w.enemies.filter(f.live);
+    if (live.length > 1) out.two++;
+    for (const e of f.w.enemies) {
+      const now = live.includes(e);
+      if (now && !was.get(e.id)) out.begun.set(e.id, (out.begun.get(e.id) ?? 0) + 1);
+      was.set(e.id, now);
+      if (k > 240) out.waited = Math.max(out.waited, f.turn().waited(e.id, f.w.sim.time));
+    }
+    quiet = live.length ? 0 : quiet + FIXED_DT;
+    if (k++ > 240) out.quiet = Math.max(out.quiet, quiet);
+  });
+  return out;
+}
+const said = (name: string, f: Fight, o: ReturnType<typeof watch>, secs: number) =>
+  console.log(`TURN ${name}: ${[...o.begun].map(([id, n]) => `${id} ${((n * 60) / secs).toFixed(1)}/min`).join(', ')}; two at once ${o.two} steps, longest quiet ${o.quiet.toFixed(1)} s, longest wait ${o.waited.toFixed(1)} s, overran ${f.turn().stats.overran}, clashes ${f.turn().stats.clashes}`);
+
+describe('the sorcerer and the shared turn', () => {
+  it('without a battle no function of the turn is ever called; in one they are', () => {
+    const proto = SharedTurn.prototype as unknown as Record<string, () => void>;
+    const spies = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor').map((n) => vi.spyOn(proto, n));
+    const calls = () => spies.reduce((n, s) => n + s.mock.calls.length, 0);
+    const plain = build([one(7801, 0, 0)], null);
+    plain.run(20);
+    expect(plain.casts()).toBeGreaterThan(2);
+    expect(calls()).toBe(0);
+    build([one(7801, 0, 0)], {}).run(10);
+    expect(calls()).toBeGreaterThan(0);
+    for (const s of spies) s.mockRestore();
+  });
+  it('alone in a battle he casts as often as outside one', () => {
+    const n = [null, { ground: GROUND }].map((rules) => {
+      const f = build([one(7801, 0, 0)], rules);
+      f.run(60);
+      return f.casts();
+    });
+    console.log(`TURN sorcerer alone, 60 s: ${n[0]} spells outside a battle, ${n[1]} in one`);
+    expect(n[0]).toBeGreaterThan(8);
+    expect(Math.abs(n[1] - n[0])).toBeLessThanOrEqual(0.1 * n[0]);
+  });
+  const parties: [string, () => EnemySpawn[]][] = [
+    ['sorcerer and a red', () => [one(7801, 0, 0), one(7802, 4, 2, 'blade')]],
+    ['two sorcerers and a red', () => [one(7801, -5, 0), one(7802, 5, 0), one(7803, 0, 2, 'blade')]],
+    ['the den: a ronin, a red and a sorcerer', () => [one(7801, -5, 0), one(7802, 4, 2, 'wanderer'), one(7803, 0, 1, 'blade')]],
+  ];
+  for (const [name, who] of parties)
+    it(`${name}: one attack at a time, a spell to its last bolt, and everybody gets his turn`, { timeout: 120_000 }, () => {
+      for (let k = 0; k < 5; k++) {
+        const f = build(who(), { ground: GROUND }, at(k - 2, 0, 7 + (k % 3)));
+        const o = watch(f, 40);
+        said(`${name}, ${k + 1}`, f, o, 40);
+        expect(o.two).toBe(0);
+        expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+        expect(o.begun.size).toBe(who().length);
+        expect(o.waited).toBeLessThan(12);
+        expect(o.quiet).toBeLessThanOrEqual(3);
+      }
+    });
+  it('killed while his bolts fly, his turn ends when the last of them is gone, not before', () => {
+    const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade')], { ground: GROUND });
+    const s = f.s[0];
+    expect(f.run(30, () => s.stats.casts.fan === 1)).toBe(true);
+    f.hit(s, 'swipe', 999);
+    expect(s.alive()).toBe(false);
+    let flying = 0;
+    let after = 0;
+    f.run(3, () => {
+      const air = (s as unknown as { fire: { inAir(): boolean } }).fire.inAir();
+      if (air) {
+        flying++;
+        expect(f.turn().current()).toBe(7801);
+      } else if (f.turn().current() === 7801) after++;
+    });
+    expect(flying).toBeGreaterThan(30);
+    expect(after).toBeLessThanOrEqual(1); // (what flies is moved after him: he sees it gone on his next step)
+  });
+  it('his warning set back as far as blows can set it, broken by a heavy one, or ended by his death: the turn is his to the end and nobody\'s after it', () => {
+    const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade')], { ground: GROUND });
+    const s = f.s[0];
+    const charges = () => f.run(40, () => (f.whole(), s.debug().act === 'charge' && s.debug().actT > 0.7));
+    for (let k = 0; k < 4; k++) {
+      expect(charges()).toBe(true);
+      for (let n = 0; n < 6; n++) {
+        f.hit(s, 'shuriken');
+        f.run(0.15, () => f.whole());
+        if (s.debug().act === 'charge') expect(f.turn().current()).toBe(7801);
+      }
+      f.run(5, () => f.whole());
+    }
+    expect(charges()).toBe(true);
+    f.hit(s, 'swipe', 1, { heavy: true });
+    f.step();
+    expect(s.debug().act).not.toBe('charge');
+    expect(f.turn().current()).not.toBe(7801);
+    expect(charges()).toBe(true);
+    f.hit(s, 'swipe', 999);
+    f.step();
+    expect(f.turn().current()).not.toBe(7801);
+    expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+});
+
+describe('the edge of the ground', () => {
+  const inside = (p: Vec3) => p.x >= -12 && p.x <= 12 && p.z >= -14 && p.z <= 14;
+  it('struck toward it with a heavy blow again and again he stays over it and goes on casting, 20 runs', { timeout: 120_000 }, () => {
+    for (let k = 0; k < 20; k++) {
+      const f = build([one(7801, 9, 0)], { ground: GROUND }, at(2, 0, (k % 5) - 2));
+      const s = f.s[0];
+      let n = 0;
+      f.run(20, () => {
+        f.whole();
+        if (++n % 90 === 0) f.hit(s, 'swipe', 1, { heavy: true, knockback: { x: 9, y: 0, z: 0 } });
+        expect(inside(s.pos), `run ${k}: ${s.pos.x.toFixed(2)}, ${s.pos.z.toFixed(2)}`).toBe(true);
+      });
+      f.run(12, () => f.whole());
+      expect(f.casts(), `run ${k}`).toBeGreaterThan(0);
+    }
+  });
+  it('the player outside it: he stays inside, begins nothing and hears nothing; back on it, he goes on', () => {
+    const f = build([one(7801, 0, 0)], { ground: GROUND }, at(0, 0, 10));
+    const s = f.s[0];
+    f.run(8, () => f.whole());
+    const n = f.casts();
+    expect(n).toBeGreaterThan(0);
+    f.he = at(0, 0, 17);
+    let begun = 0;
+    let was = s.debug().act === 'charge';
+    f.run(6, () => {
+      const now = s.debug().act === 'charge';
+      if (now && !was) begun++;
+      was = now;
+      expect(inside(s.pos)).toBe(true);
+    });
+    expect(begun).toBe(0);
+    f.he = at(0, 0, 10);
+    expect(f.run(20, () => f.casts() > n + 1)).toBe(true);
+  });
+  it('one from outside the battle neither sees nor hears the player on its ground, casts nothing at him, and never flies in over it', () => {
+    const f = build([one(7801, 0, 0), one(9001, 0, 24, 'sorcerer', { groupId: 90 })], { ground: GROUND }, at(0, 0, 10));
+    const out = f.w.sorcerers.find((s) => s.id === 9001)!;
+    f.run(25, () => {
+      f.whole();
+      expect(inside(out.pos)).toBe(false);
+    });
+    expect(out.stats.casts.fan + out.stats.casts.ring).toBe(0);
+  });
+  it('the ground takes the place of his leash; without a battle he does not cast at one that far from his post', () => {
+    const far = [box3(-12, 0, -14, 12, 0, 60)];
+    const n = [{ ground: far }, null].map((rules) => {
+      const f = build([one(7801, 0, 0)], rules, at(0, 0, 10));
+      f.run(6);
+      const before = f.casts();
+      for (let z = 10; z < 40; z += 0.09) {
+        f.he = at(0, 0, z);
+        f.step();
+      }
+      f.run(25, () => f.w.alertAll());
+      return f.casts() - before;
+    });
+    expect(SORCERER.leash).toBeLessThan(40);
+    expect(n[0]).toBeGreaterThan(1);
+    expect(n[1]).toBeLessThan(n[0]);
+  });
+});
+
+describe('one who stands by', () => {
+  const rules: Rules = { ground: GROUND, standBy: [{ id: 7801, fallen: 1 }] };
+  it('he keeps his post on his feet, looks at the player and starts nothing; a mate down, he rises and casts', () => {
+    const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade')], rules);
+    const s = f.s[0];
+    f.run(15, () => {
+      f.whole();
+      expect(standsBy(f.w.sim.physics, s)).toBe(true);
+      expect(distXZ(s.pos, at(0, 0, 0))).toBeLessThan(0.2);
+      expect(s.debug().lift).toBeLessThan(0.3);
+    });
+    expect(f.casts()).toBe(0);
+    f.hit(f.w.enemies.find((e) => e.id === 7802)!, 'swipe', 999);
+    expect(f.run(20, () => f.casts() > 0)).toBe(true);
+    expect(s.debug().lift).toBeGreaterThan(2);
+  });
+  it('a blow at him costs him nothing and wakes him: then he fights', () => {
+    const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade')], rules);
+    const s = f.s[0];
+    f.run(3, () => f.whole());
+    const hp = s.hp();
+    f.hit(s, 'shuriken', 8);
+    expect(s.hp()).toBe(hp);
+    f.run(1);
+    expect(standsBy(f.w.sim.physics, s)).toBe(false);
+    expect(f.run(20, () => (f.whole(), f.casts() > 0))).toBe(true);
+  });
+  it('the level check lets him into a battle', () => {
+    const l = flat({ extra: { battles: [{ groupId: G, gap: GAP, ground: GROUND }] } });
+    l.spawns.enemies = [one(7801, 0, 0)];
+    expect(battleProblems(l)).toEqual([]);
+  });
+});
