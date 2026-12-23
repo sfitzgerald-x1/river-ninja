@@ -29,8 +29,14 @@ export function returnFromHillside(level: Level): void {
  *  rock, which would take the fall away. Its top ends under the mountain's edge beside it (104.0 and higher). */
 export const SPRING_SHELF = { tag: 'closed shelf', x0: 83, x1: 87, y0: 92, y1: 104, z0: 900, z1: 914 };
 
-export function returnFromShelf(level: Level): void {
-  const S = SPRING_SHELF, id = Math.max(0, ...level.zones.map((z) => z.id)) + 1;
+/** THE CREASE at the map's north edge, over 30 m beyond the upper ward: its low last row (85.1 at (58, 990)), where of 470 bodies let fall on it 240 still
+ *  hung between the rocks after 8 s (World Terrain; the Mechanics Lead, 2026-12-23). Not above 106: the rock's top beside it begins at 106.9. */
+export const NORTH_CREASE = { tag: 'closed crease', x0: 50, x1: 61, y0: 84, y1: 106, z0: 988, z1: 990 };
+
+export const returnFromShelf = (level: Level): void => returnFrom(level, SPRING_SHELF);
+export const returnFromCrease = (level: Level): void => returnFrom(level, NORTH_CREASE);
+function returnFrom(level: Level, S: typeof SPRING_SHELF): void {
+  const id = Math.max(0, ...level.zones.map((z) => z.id)) + 1;
   level.zones.push({ id, kind: 'deepWater', box: box3(S.x0, S.y0, S.z0, S.x1, S.y1, S.z1), tag: S.tag, returnOnly: true });
   const rec = STRETCH_OF.get(level);
   if (rec) (rec.replaced ??= []).push({ kind: 'zone', id, by: PALACE_BY, added: true });
