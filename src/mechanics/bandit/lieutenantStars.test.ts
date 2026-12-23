@@ -316,6 +316,32 @@ describe('stars from afar', () => {
     expect(told(e, () => expect(deliverHit(e.w.ctx(), e.he, makeHit(e.w.player, e.he, { kind: 'swipe', damage: 10, knockback: 3 })).applied).toBe(true))).toBe(0);
   });
 
+  it('by each way a star is wasted, the sixth sparks as the five before it: `swordOnly` is only added (and off his limit it is on them all)', () => {
+    const six = (s: ReturnType<typeof stage>) => {
+      for (let i = 0; i < 6; i++) expect(s.star().deflected).toBe(true);
+      return s.w.events('deflect', (e) => e.targetId === s.he.id).slice(-6).map((e) => { const { pos: _, dir: __, ...rest } = e.p as Record<string, unknown>; return rest; });
+    };
+    const ways: Record<string, () => ReturnType<typeof stage>> = {
+      'his guard of 3 s': () => { const s = stage(at(0, 0, 12), 0); expect(s.star().applied).toBe(true); return s; },
+      'staggered by a star': () => {
+        const s = stage(at(0, 0, 8), 0);
+        deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'shuriken', damage: 8, knockback: 2.5 }), heavy: true, thrownFrom: at(0, 1.4, 8) } as never);
+        s.step();
+        expect((s.he as unknown as { starBusy(c: unknown): unknown }).starBusy(s.w.ctx())).toBe('star');
+        return s;
+      },
+      'his guard against the sword': () => { const s = stage(at(0, 0, 2.2), 0); for (let i = 0; i < 20 * 60 && s.he.view().guard !== 'deflect'; i++) s.step(); expect(s.he.view().guard).toBe('deflect'); return s; },
+      'his limit': () => { const s = stage(at(0, 0, 12), 0); expect(s.star().applied).toBe(true); (s.he as unknown as { starsTaken: number }).starsTaken = LIEUTENANT.stars.most; return s; },
+    };
+    for (const [name, begin] of Object.entries(ways)) {
+      const all = six(begin()), limit = name === 'his limit';
+      expect(all[0].by, name).toBe(name === 'his guard against the sword' ? undefined : 'guard');
+      expect(all[0].swordOnly, name).toBe(limit ? true : undefined);
+      for (const e of all.slice(1, 5)) expect(e, name).toEqual(all[0]);
+      expect(all[5], name).toEqual(limit ? all[0] : { ...all[0], swordOnly: true });
+    }
+  });
+
   it('a heavy star has staggered him: the ones that only spark off him then count too, and the sixth says so', () => {
     const s = stage(at(0, 0, 8), 0), told: number[] = [];
     const first = deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'shuriken', damage: 8, knockback: 2.5 }), heavy: true, thrownFrom: at(0, 1.4, 8) } as never);
