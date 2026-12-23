@@ -169,22 +169,38 @@ export const bodyBox = (b: { pos: Vec3; radius: number; height: number }): Box3 
 function sweptOver(s: Solid, x0: number, z0: number, dx: number, dz: number, r: number): boolean {
   const b = s.box;
   let t0 = 0, t1 = 1;
-  for (const [p, d, lo, hi] of [[x0, dx, b.min.x - r, b.max.x + r], [z0, dz, b.min.z - r, b.max.z + r]]) {
-    if (Math.abs(d) < 1e-12) { if (p <= lo || p >= hi) return false; continue; }
-    const u = (lo - p) / d, v = (hi - p) / d;
+  if (Math.abs(dx) < 1e-12) { if (x0 <= b.min.x - r || x0 >= b.max.x + r) return false; }
+  else {
+    const u = (b.min.x - r - x0) / dx, v = (b.max.x + r - x0) / dx;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+  }
+  if (Math.abs(dz) < 1e-12) { if (z0 <= b.min.z - r || z0 >= b.max.z + r) return false; }
+  else {
+    const u = (b.min.z - r - z0) / dz, v = (b.max.z + r - z0) / dz;
     t0 = Math.max(t0, Math.min(u, v));
     t1 = Math.min(t1, Math.max(u, v));
   }
   if (t0 >= t1) return false;
   if (s.shape !== 'cylinder') return true;
-  const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2, R = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
-  const off = (t: number): number => hypot2(Math.max(0, Math.abs(cx - x0 - dx * t) - r), Math.max(0, Math.abs(cz - z0 - dz * t) - r));
+  const cx = (b.min.x + b.max.x) / 2 - x0, cz = (b.min.z + b.max.z) / 2 - z0, R = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
   let lo = t0, hi = t1;
   for (let k = 0; k < 24; k++) {
     const a = lo + (hi - lo) / 3, c = hi - (hi - lo) / 3;
-    if (off(a) <= off(c)) hi = c; else lo = a;
+    if (squareGap(cx - dx * a, cz - dz * a, r) <= squareGap(cx - dx * c, cz - dz * c, r)) hi = c; else lo = a;
   }
-  return off((lo + hi) / 2) < R;
+  const t = (lo + hi) / 2;
+  return squareGap(cx - dx * t, cz - dz * t, r) < R;
+}
+
+/** From the axis of a round stem to a square footprint of half width `r` at (x, z): the smaller, the deeper it is in the stem. */
+function stemGap(s: Solid, x: number, z: number, r: number): number {
+  return squareGap((s.box.min.x + s.box.max.x) / 2 - x, (s.box.min.z + s.box.max.z) / 2 - z, r);
+}
+
+/** From a point (x, z) off the middle of a square of half width `r` to the square. */
+function squareGap(x: number, z: number, r: number): number {
+  return hypot2(Math.max(0, Math.abs(x) - r), Math.max(0, Math.abs(z) - r));
 }
 
 /** bodyBox into `out` (feet at `y`): the same arithmetic, no allocation. */
@@ -342,6 +358,7 @@ export class PhysicsWorld {
   private readonly qCeil: Solid[] = [];
   private readonly qProbe: Solid[] = [];
   private readonly qRay: Solid[] = [];
+  private readonly qWay: Solid[] = [];
   private readonly faceKeys: number[] = [];
   private readonly bMove = box();
   private readonly bFree = box();
@@ -853,27 +870,69 @@ export class PhysicsWorld {
   /**
    * A push out of a round stem, from where the step began to where the body stands now, however short: is its REAL way clear? The footprint it
    * sweeps on that straight line (not the box round it: a clean slide round a corner stays one) may touch nothing but the stem and what it
-   * was in already, and it crosses the middle of no box it was in. (Sol: out of a thick trunk past a thin ward; then past a ward's free end,
+   * was in already; it crosses the middle of no box it was in, and gets no deeper into another stem. (Sol: out of a thick trunk past a thin ward; then past a ward's free end,
    * on a diagonal shorter than the body is wide, both ends of the way free.)
    */
   private clearRound(body: Body, x0: number, z0: number, stem: Solid): boolean {
     const { x, z } = body.pos;
     body.pos.x = x0;
     body.pos.z = z0;
-    const over = this.around(body).some((s) => this.crosses(body, 'x', x, s) || this.crosses(body, 'z', z, s));
-    const from = fillBodyBox(this.bFree, body, body.pos.y);
+    const from = this.shrunk(fillBodyBox(this.bFree, body, body.pos.y)), way = this.wayOver(from, x - x0, z - z0), q = this.qWay;
+    let clear = true;
+    for (let i = 0, n = this.queryInto(way, q); i < n && clear; i++) {
+      const s = q[i];
+      if (s === stem) continue;
+      if (solidOverlaps(s, from)) clear = s.shape === 'cylinder' ? stemGap(s, x, z, body.radius) >= stemGap(s, x0, z0, body.radius) - 1e-9 : !(this.crosses(body, 'x', x, s) || this.crosses(body, 'z', z, s));
+      else clear = !sweptOver(s, x0, z0, x - x0, z - z0, body.radius - EPS);
+    }
     body.pos.x = x;
     body.pos.z = z;
-    if (over) return false;
-    for (const k of ['x', 'y', 'z'] as const) { from.min[k] += EPS; from.max[k] -= EPS; }
-    const way = this.bPush, dx = x - x0, dz = z - z0;
+    return clear;
+  }
+
+  /** `b` smaller by EPS on every side: what the body only touches is not in its way. */
+  private shrunk(b: Box3): Box3 {
+    b.min.x += EPS;
+    b.min.y += EPS;
+    b.min.z += EPS;
+    b.max.x -= EPS;
+    b.max.y -= EPS;
+    b.max.z -= EPS;
+    return b;
+  }
+
+  /** The box round `from` and round where it is after (dx, dz). A scratch box. */
+  private wayOver(from: Box3, dx: number, dz: number): Box3 {
+    const way = this.bPush;
     way.min.x = from.min.x + Math.min(0, dx);
     way.max.x = from.max.x + Math.max(0, dx);
     way.min.y = from.min.y;
     way.max.y = from.max.y;
     way.min.z = from.min.z + Math.min(0, dz);
     way.max.z = from.max.z + Math.max(0, dz);
-    return this.querySolids(way).every((s) => s === stem || solidOverlaps(s, from) || !sweptOver(s, x0, z0, dx, dz, body.radius - EPS));
+    return way;
+  }
+
+  /**
+   * The push out of a round stem is blocked: may the body keep the step it just made along `ax`? Only as a RETREAT: no deeper into any stem it was
+   * in before the step, away from the middle of any box it was in (the rule for boxes), and into nothing it was not in. So no overlap ever grows
+   * and nothing is crossed. (Sol: deep in a thick trunk with a thin one beside it, every step was taken back, whichever way he went.)
+   */
+  private retreats(body: Body, ax: 'x' | 'z', d: number, stem: Solid): boolean {
+    const to = body.pos[ax];
+    body.pos[ax] = to - d;
+    const from = this.shrunk(fillBodyBox(this.bFree, body, body.pos.y)), at = body.pos[ax];
+    body.pos[ax] = to;
+    const q = this.qWay;
+    for (let i = 0, n = this.queryInto(this.wayOver(from, ax === 'x' ? d : 0, ax === 'z' ? d : 0), q); i < n; i++) {
+      const s = q[i];
+      if (s !== stem && !solidOverlaps(s, from)) return false;
+      if (s.shape === 'cylinder') {
+        const { x, z } = body.pos;
+        if (stemGap(s, x, z, body.radius) < stemGap(s, ax === 'x' ? at : x, ax === 'z' ? at : z, body.radius) - 1e-9) return false;
+      } else if ((at - (s.box.min[ax] + s.box.max[ax]) / 2) * d < 0) return false;
+    }
+    return true;
   }
 
   /** Would the body cross the middle of `s` on its way to `to` along `ax`, or end ON it (from there either side would be its own: Sol)? Not one
@@ -1067,23 +1126,25 @@ export class PhysicsWorld {
             c.walls.push({ normal: { x: nx, y: 0, z: nz }, solid: hit });
           }
         }
-        if (!pushed) {
-          // centre inside the footprint (or the push is blocked): undo this axis' step
+        if (pushed) return;
+        // centre inside the footprint (or the push is blocked): undo this axis' step, but for a retreat
+        if (!this.retreats(body, ax, d, hit)) {
           body.pos[ax] -= d;
           c.walls.push({ normal: radialNormal(hit, body.pos.x, body.pos.z), solid: hit });
           c.impact[ax] = body.vel[ax];
           body.vel[ax] = 0;
+          return;
         }
+      } else {
+        if (d > 0) body.pos[ax] = hit.box.min[ax] - body.radius - EPS;
+        else body.pos[ax] = hit.box.max[ax] + body.radius + EPS;
+        const normal = { x: 0, y: 0, z: 0 };
+        normal[ax] = d > 0 ? -1 : 1;
+        c.walls.push({ normal, solid: hit });
+        c.impact[ax] = body.vel[ax];
+        body.vel[ax] = 0;
         return;
       }
-      if (d > 0) body.pos[ax] = hit.box.min[ax] - body.radius - EPS;
-      else body.pos[ax] = hit.box.max[ax] + body.radius + EPS;
-      const normal = { x: 0, y: 0, z: 0 };
-      normal[ax] = d > 0 ? -1 : 1;
-      c.walls.push({ normal, solid: hit });
-      c.impact[ax] = body.vel[ax];
-      body.vel[ax] = 0;
-      return;
     }
     // terrain: too-steep rise blocks
     bb = fillBodyBox(this.bMove, body, body.pos.y);

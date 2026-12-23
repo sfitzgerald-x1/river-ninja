@@ -452,6 +452,80 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
     expect(long).toBeGreaterThan(500);
     expect(through).toEqual([]);
   });
+  // deep in a thick trunk, a thin one beside it: every push out sweeps through the thin one and is blocked
+  const PAIR = (): Solid[] => [{ ...S(1, -1.05, -1, -1.05, 1.05, 4, 1.05), shape: 'cylinder' }, { ...S(2, 1.025, -1, 0.695, 1.135, 4, 0.805), shape: 'cylinder' }];
+  /** How deep his footprint is in a round stem (m). */
+  const deep = (s: Solid, b: Body): number => {
+    const x = (s.box.min.x + s.box.max.x) / 2 - b.pos.x, z = (s.box.min.z + s.box.max.z) / 2 - b.pos.z;
+    return Math.max(0, (s.box.max.x - s.box.min.x) / 2 - Math.hypot(Math.max(0, Math.abs(x) - b.radius), Math.max(0, Math.abs(z) - b.radius)));
+  };
+  it('deep in a thick trunk with a thin one beside it: he walks out, the overlap never grows, and never through the thin one (Sol)', () => {
+    const out: number[] = [];
+    for (let k = 0; k < 16; k++) {
+      const [big, thin] = PAIR(), w = world(0, [big, thin]), b = body(0.6, 0.75), a = (k * Math.PI) / 8;
+      let was = deep(big, b), n = 0;
+      for (; n < 120 && deep(big, b) > 0.002; n++) {
+        const { x, z } = b.pos;
+        Object.assign(b.vel, { x: 3 * Math.cos(a), y: -1, z: 3 * Math.sin(a) });
+        w.moveAndCollide(b, DT, { wasGrounded: true });
+        const now = deep(big, b);
+        expect(now, `${k * 22.5} degrees, step ${n}: deeper in`).toBeLessThanOrEqual(was + 1e-6);
+        expect(deep(thin, b), `${k * 22.5} degrees, step ${n}: in the thin one`).toBeLessThanOrEqual(0.002);
+        expect(Math.hypot(b.pos.x - x, b.pos.z - z), `${k * 22.5} degrees, step ${n}`).toBeLessThanOrEqual(0.7);
+        was = now;
+      }
+      if (n < 120) out.push(k * 22.5);
+    }
+    console.log(`PAIR of trunks: out walking toward ${out.join(', ')} degrees`);
+    expect(out).toContain(90); // (away from the thick one, past the thin one)
+  });
+  it('at random deep in a trunk with a thin trunk or ward beside it: he can walk out unless the other stands in his only way, and no overlap ever grows', () => {
+    // (1 mm: the distance the sweep keeps to a face, and restores)
+    let seed = 23, tried = 0, held = 0, most = 0;
+    const rnd = (a: number, b: number): number => a + (b - a) * ((seed = (seed * 48271) % 2147483647) / 2147483647), bad: string[] = [], stuck: string[] = [];
+    for (let n = 0; n < 1500; n++) {
+      const R = rnd(0.5, 1.5), a = rnd(0, 2 * Math.PI), d = R + rnd(-0.2, 0.9), cx = Math.cos(a) * d, cz = Math.sin(a) * d, hx = rnd(0.03, 0.5), hz = rnd(0.03, 0.5), round = n % 2 === 0;
+      const big: Solid = { ...S(1, -R, -1, -R, R, 4, R), shape: 'cylinder' }, other: Solid = round ? { ...S(2, cx - hx, -1, cz - hx, cx + hx, 4, cz + hx), shape: 'cylinder' } : { ...S(2, cx - hx, -1, cz - hz, cx + hx, 4, cz + hz), tag: 'ward' };
+      const w = world(0, [big]);
+      w.setDynamicSolids([other]);
+      const g = a + rnd(-0.8, 0.8), e = rnd(0.05, R + 0.3), start = body(Math.cos(g) * e, Math.sin(g) * e);
+      const inOther = (b: Body): boolean => (round ? deep(other, b) > 0.002 : b.pos.x + 0.348 > other.box.min.x && b.pos.x - 0.348 < other.box.max.x && b.pos.z + 0.348 > other.box.min.z && b.pos.z - 0.348 < other.box.max.z);
+      if (deep(big, start) < 0.05 || inOther(start)) continue;
+      tried++;
+      let free = false;
+      for (let k = 0; k < 8; k++) {
+        const b = body(start.pos.x, start.pos.z), h = (k * Math.PI) / 4;
+        let was = deep(big, b);
+        for (let q = 0; q < 80 && was > 0.002; q++) {
+          Object.assign(b.vel, { x: 3 * Math.cos(h), y: -1, z: 3 * Math.sin(h) });
+          w.moveAndCollide(b, DT, { wasGrounded: true });
+          const now = deep(big, b);
+          most = Math.max(most, now - was);
+          if (now > was + 0.0011 || inOther(b)) { bad.push(`trunk ${R.toFixed(2)}, other at ${cx.toFixed(2)}, ${cz.toFixed(2)}, from ${start.pos.x.toFixed(2)}, ${start.pos.z.toFixed(2)} toward ${k * 45}: ${was.toFixed(3)} to ${now.toFixed(3)}${inOther(b) ? ', in the other' : ''}`); break; }
+          was = now;
+        }
+        if (was <= 0.002) free = true;
+      }
+      if (!free) { held++; stuck.push(`trunk ${R.toFixed(2)}, ${round ? 'stem' : 'ward'} ${cx.toFixed(2)}, ${cz.toFixed(2)} (${hx.toFixed(2)}, ${hz.toFixed(2)}), from ${start.pos.x.toFixed(2)}, ${start.pos.z.toFixed(2)}`); }
+    }
+    console.log(`RETREAT: ${tried} starts, ${held} held whichever way he walks${held ? `: ${stuck.slice(0, 5).join(' | ')}` : ''}; at most ${(most * 1000).toFixed(2)} mm deeper in a step; ${bad.length} deeper in or into the other${bad.length ? `: ${bad.slice(0, 4).join(' | ')}` : ''}`);
+    expect(tried).toBeGreaterThan(500);
+    expect(bad).toEqual([]);
+    // (ONE start has the thin trunk exactly where outward is: every other way leads deeper in first. That one is for the player's safe return)
+    expect(held).toBeLessThanOrEqual(1);
+  });
+  it('leaning on a trunk asks for no new list (Sol: one more allocating lookup in every step)', () => {
+    const w = world(0, [{ ...S(1, -1.05, -1, -1.05, 1.05, 4, 1.05), shape: 'cylinder' }]), b = body(-1.5, 0.2), ask = w.querySolids.bind(w);
+    let asked = 0, contacts = 0;
+    w.querySolids = (q) => { asked++; return ask(q); };
+    for (let k = 0; k < 120; k++) {
+      Object.assign(b.vel, { x: 3, y: -1, z: 0 });
+      if (w.moveAndCollide(b, DT, { wasGrounded: true }).walls.length) contacts++;
+      Object.assign(b.pos, { x: -1.41, z: 0.2 });
+    }
+    expect(contacts).toBeGreaterThan(100);
+    expect(asked).toBe(0);
+  });
   it('a thin ward he never touched, just past the near face of the gate he is in: not pushed through it (Sol)', () => {
     const w = world(0, []);
     w.setDynamicSolids([{ ...S(1, -2, -1, -3, 1, 4, 3), tag: 'gate' }, { ...S(2, 0.41, -1, -4, 0.51, 4, 4), tag: 'ward' }]);
