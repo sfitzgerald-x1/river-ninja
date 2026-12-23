@@ -9,6 +9,8 @@ import type { PostStretchJob } from '../ascent/journey';
 
 export const POND_CROSSING_ON = { on: true };
 export const POND_CROSSING = {
+  /** the first slab's id; the others count down from it (-2000 … -2299 belong to other pieces) */
+  firstId: -2300,
   /** the stones' and the landing's group in ascent/build.ts: how they are found */
   group: 2003,
   /** the slabs' own tag, so that no rule for stepping stones or stairs takes them for one */
@@ -85,12 +87,16 @@ export const pondCrossingAfterStretch: PostStretchJob = (level, _parts, stretch)
   // (without the stretch, as the palace does: the game always builds with it, and that level is the one the recorded checksums are of)
   if (!POND_CROSSING_ON.on || !stretch) return;
   const { boxes, gap } = slabs(level);
-  let id = level.solids.reduce((m, s) => Math.max(m, s.id), 0) + 1;
-  const ids: number[] = [];
-  for (const box of boxes) {
-    level.solids.push({ box, material: 'stone', tag: POND_CROSSING.tag, id, leg: 2 });
-    (stretch.replaced ??= []).push({ kind: 'solid', id, by: BY, added: true });
-    ids.push(id++);
+  // (NOT AT THE END OF THE LIST, AND NO NUMBER AFTER THE LAST: ids of their own below 0, beside the stones they lie on. The palace's coping must be the
+  // level's last solid (`palace/lowWall.test.ts`), and builds that differ by a palace piece give everything after it other ids)
+  let id = POND_CROSSING.firstId;
+  const taken = new Set(level.solids.map((s) => s.id));
+  const laid: Solid[] = boxes.map((box) => ({ box, material: 'stone', tag: POND_CROSSING.tag, id: id--, leg: 2 }));
+  for (const s of laid) {
+    if (taken.has(s.id)) throw new Error(`pond crossing: solid id ${s.id} is taken`);
+    (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY, added: true });
   }
+  level.solids.splice(level.solids.indexOf(pondStones(level).landing) + 1, 0, ...laid);
+  const ids = laid.map((s) => s.id);
   POND_CROSSING_OF.set(level, { ids, boxes, gap });
 };
