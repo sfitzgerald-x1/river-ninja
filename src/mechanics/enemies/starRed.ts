@@ -29,6 +29,10 @@ export interface StarRoll {
   dir: Vec3;
   len: number;
   support: number;
+  /** Where he was on the last step, how far it was to take him, and for how many steps he has been held up. */
+  last: Vec3 | null;
+  asked: number;
+  stuck: number;
 }
 
 /** What holds him besides the ground itself. */
