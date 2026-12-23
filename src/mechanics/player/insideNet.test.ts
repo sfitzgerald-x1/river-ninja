@@ -13,6 +13,7 @@ import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { createCombatKit } from '../combat/kit';
+import { createNinja } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { PlayerCombatModule } from '../shared/player';
 import { TrainingDummy } from '../shared/testing/stubs';
@@ -424,6 +425,41 @@ describe('STAGED: between solids that hold him for good', () => {
   });
 });
 
+// (Sol, on 971dd173: the step out beside a solid did not ask about the sealed court. STAGED: an ordinary wedge on a court's edge, no walked ground)
+describe("STAGED: an ordinary wedge on the edge of a sealed boss's court", () => {
+  it('never moved into the court nor out of it; where his own side has room he is out all the same', T, () => {
+    const bad: string[] = [];
+    let cases = 0, fetched = 0;
+    for (const h of heapsThatHold().held.slice(0, 60))
+      for (const [ax, sg] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as [Ax, number][])
+        for (const inCourt of [true, false]) {
+          const r = rig({ x: 9, y: 0, z: 0 }, { level: flat([]) }), { p } = r;
+          if (standAt(r.sim, p, h.x, h.z)) continue;
+          // the court: 50 m on one side of a line 12 cm from his middle; its ward stands at the far end, nowhere near him
+          const edge = p.pos[ax] - sg * (inCourt ? 0.12 : -0.12), lo = { x: -50, y: -5, z: -50 }, hi = { x: 50, y: 30, z: 50 };
+          if (sg > 0) lo[ax] = edge; else hi[ax] = edge;
+          const court = box3(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z), far = { x: 45, z: 45 };
+          far[ax] = sg * 45;
+          (r.sim.level as { forts: unknown[] }).forts = [{ id: 1, name: 'a court', bounds: court, courtyard: court, wards: [], seal: [] }];
+          r.sim.physics.setDynamicSolids([S(9100, box3(far.x - 1, 0, far.z - 1, far.x + 1, 4, far.z + 1), { tag: 'ward', group: 1 })]);
+          hid(p).trail.length = 0;
+          const ph = r.sim.physics as unknown as { insert(o: Solid): void };
+          for (const o of h.boxes) ph.insert(o);
+          cases++;
+          for (let k = 0; k < 40 && !p.unstuckReturns; k++) {
+            r.step({});
+            hid(p).trail.length = 0;
+          }
+          if (!p.unstuckReturns) continue;
+          fetched++;
+          if ((p.pos[ax] - edge) * sg > 0 !== inCourt) bad.push(`${inCourt ? 'out of' : 'into'} the court: ${h.x.toFixed(2)}, ${h.z.toFixed(2)}, its edge at ${ax} ${edge.toFixed(2)}: put to ${at(p.pos)}`);
+        }
+    console.log(`INSIDE court's edge: ${cases} wedges, ${fetched} fetched, ${bad.length} across the edge`);
+    expect(bad).toEqual([]);
+    expect(fetched).toBeGreaterThan(20);
+  });
+});
+
 describe('a blow knocks him up a slope, under a beam', () => {
   it('20 starts through the real hit path: whoever gets over 2 cm deep in the beam is out in time', T, () => {
     // the ground rises 0.3 m per metre toward +z; under the beam's bottom he can stand as far as z 1.0
@@ -553,8 +589,45 @@ describe('it never fires in ordinary play', () => {
       go(r, 0, -1.2);
       for (let k = 0; k < 200; k++) r.step({ down: k < 60 ? ['forward'] : [], pressed: k === 4 ? ['dodge'] : [] });
     } },
+    // (the three Sol missed)
+    { name: 'walking along a beam 0.3 m wide, stopping on it, stepping to its edge', solids: [S(1, box3(-0.15, 0, -8, 0.15, 2, 30))], from: { x: 0, y: 2, z: -7 }, play: (r) => {
+      for (let k = 0; k < 120; k++) r.step({ down: ['forward'] });
+      expect(r.p.pos.y, 'on the beam').toBeGreaterThan(1.9);
+      for (let k = 0; k < 60; k++) r.step({});
+      for (let k = 0; k < 90; k++) r.step({ down: k % 6 === 0 ? ['right'] : [] });
+    } },
+    { name: 'three blades drive him into a corner and strike him there', solids: [S(1, box3(-20, 0, 2, 20, 6, 3)), S(2, box3(2, 0, -20, 3, 6, 2))], from: { x: -4, y: 0, z: -4 }, play: (r) => {
+      const kit = createCombatKit();
+      for (let i = 0; i < 3; i++) r.sim.add(createNinja({ id: 50 + i, kind: 'ninja', class: 'blade', pos: { x: -2 - i, y: 0, z: -2 - ((i * 2) % 3) }, yaw: Math.PI / 4, groupId: 9 } as never, r.sim.level, { shuriken: kit.shuriken } as never));
+      let hits = 0, corner = 0;
+      for (let k = 0; k < 900; k++) {
+        r.step({ yaw: Math.PI / 4, down: ['forward'] });
+        if (r.p.health.hp < r.p.health.max) { hits++; r.p.health.hp = r.p.health.max; }
+        if (r.p.pos.x > 1.4 && r.p.pos.z > 1.4) corner++;
+      }
+      expect(hits, 'hits he took').toBeGreaterThan(2);
+      expect(corner, 'steps in the corner').toBeGreaterThan(300);
+    } },
   ];
-  it('the list is whole', () => expect(PLAYS.length).toBe(12));
+  it('the list is whole', () => expect(PLAYS.length).toBe(14));
+  it('at every well of the level, pressed at from four sides, interacting: 0 returns', T, () => {
+    const wells = journey.solids.filter((q) => q.tag === 'well'), sim = new Sim(journey);
+    let sides = 0;
+    sim.physics.setDynamicSolids([]);
+    for (const w of wells)
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const b = w.box, m = { x: middle(b, 'x'), z: middle(b, 'z') }, d = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2 + 1.5;
+        const v = { x: m.x + dx * d, y: 0, z: m.z + dz * d };
+        v.y = sim.physics.groundHeight(v.x, v.z, b.min.y + 2).y + 0.01;
+        if (!sim.physics.isFree(box3(v.x - 0.35, v.y, v.z - 0.35, v.x + 0.35, v.y + 1.7, v.z + 0.35))) continue;
+        const p = enter(sim, v);
+        for (let k = 0; k < 240; k++) sim.step(inp({ yaw: Math.atan2(m.x - p.pos.x, m.z - p.pos.z), down: ['forward', ...(k % 60 > 30 ? ['interact' as const] : [])], pressed: k % 60 === 31 ? ['interact'] : [] }), FIXED_DT);
+        sides++;
+        expect(p.unstuckReturns, `well at ${at({ ...m, y: b.max.y })} from ${dx}, ${dz}: ended at ${at(p.pos)}`).toBe(0);
+      }
+    console.log(`INSIDE wells: ${wells.length} wells, ${sides} sides`);
+    expect(sides).toBeGreaterThan(4);
+  });
   for (const c of PLAYS)
     it(`${c.name}: 0 returns`, T, () => {
       const r = rig(c.from, { level: flat(c.solids), combat: c.phase ? phaseKit() : undefined });
@@ -563,24 +636,7 @@ describe('it never fires in ordinary play', () => {
     });
 });
 
-describe('STAGED: between solids, beside a shut seal and in a wall run', () => {
-  it('his trail lies beyond a SEAL that has shut behind him: never put back through it', T, () => {
-    const bad: string[] = [];
-    let fetched = 0;
-    for (const h of heapsThatHold().held.slice(0, 40)) {
-      const r = rig({ x: h.x, y: 0, z: h.z - 6 }, { level: flat([]) }), { p } = r, no = standAt(r.sim, p, h.x, h.z);
-      expect(no).toBeNull();
-      const seal = S(9002, box3(-20, 0, h.z - 0.9, 20, 4, h.z - 0.6), { tag: 'seal' }), ph = r.sim.physics as unknown as { insert(q: Solid): void };
-      r.sim.physics.setDynamicSolids([seal]);
-      for (const q of h.boxes) ph.insert(q);
-      for (let n = 0; n < 60; n++) r.step({});
-      if (p.unstuckReturns) fetched++;
-      if (p.unstuckReturns && p.pos.z < h.z - 0.75) bad.push(`at ${h.x.toFixed(2)}, ${h.z.toFixed(2)}: put to ${at(p.pos)}`);
-    }
-    console.log(`INSIDE beside a seal: 40 heaps, ${fetched} fetched, ${bad.length} through the seal`);
-    expect(bad).toEqual([]);
-  });
-
+describe('STAGED: solids appear on him in a wall run', () => {
   it('solids appear on him in the middle of a wall run: the run does not hold the half second up', T, () => {
     let runs = 0, fetched = 0;
     const late: string[] = [];
@@ -609,6 +665,7 @@ describe('STAGED: between solids, beside a shut seal and in a wall run', () => {
     console.log(`INSIDE wall run: ${runs} runs, ${fetched} fetched, ${late.length} too late`);
     expect(runs).toBeGreaterThan(20);
     expect(late).toEqual([]);
+    expect(fetched, 'by the net, not by physics alone').toBe(runs);
   });
 });
 
