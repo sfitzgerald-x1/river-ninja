@@ -9,7 +9,7 @@ import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../..
 import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
 import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
-import { HUNT, HUNT_LULL, HUNT_PAUSE, HUNT_PUNISH, HUNT_TRUCE, HuntGround, hears, huntsOf, inDisk, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+import { HUNT, HUNT_LULL, HUNT_PAUSE, HUNT_PUNISH, HUNT_QUIET, HUNT_TRUCE, HuntGround, hears, huntsOf, inDisk, inQuiet, membershipFor, paceOfPlayer, type Hunt } from './hunt';
 import { BODY_SIZE } from '../../core/contract';
 import { ABILITY, COMBAT } from '../shared/tuning';
 /** (BLOCKER 2) his projectiles released while ANY hunt's truce sheltered him: one registry per sim (keyed by its bus) */
@@ -72,6 +72,12 @@ export interface Hunter extends Actor {
   huntNotices(ctx: SimContext, p: Actor): boolean;
   /** how its last marked strike ended: 'cut' (its cut resolved), 'his' (his applied hit ended it), 'other'; null while open */
   huntStrikeEnd(): 'cut' | 'his' | 'other' | null;
+  /** (QUIET PLACES) where its body is, or null: it has none in the world (gone) */
+  huntStandsAt(): Vec3 | null;
+  /** (QUIET PLACES) he is inside one: its open strike is called off if its cut would land in one */
+  huntQuietStrike(ctx: SimContext): void;
+  /** (QUIET PLACES) it vanishes now, whatever it is doing, and is a shadow; `struck`: his hit from inside sends it away */
+  huntLeave(ctx: SimContext, struck: boolean): void;
 }
 export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>).hunterOf === 'function';
 
@@ -159,12 +165,21 @@ export class HuntController {
   private others = 0;
   private pauseUntil = -Infinity;
   private lastXZ: { x: number; z: number } | null = null;
+  /** QUIET PLACES (HUNT_QUIET), null when the hunt has none: then nothing below is ever written. Is he inside one (this step); no
+   *  strike and no promotion before; those his hits from inside sent away; since when each stands inside one; his throws let go inside */
+  readonly quiet: NonNullable<Hunt['quiet']> | null;
+  private quietIn = false;
+  private quietUntil = -Infinity;
+  private readonly away = new Set<Hunter>();
+  private readonly stoodIn = new Map<Hunter, number>();
+  private readonly quietSources = new Map<number, number>();
   /** direct wakes received between steps (a non-assassination hit), judged at the next step */
   private readonly queued = new Set<Hunter>();
 
   constructor(ctx: SimContext, readonly hunt: Hunt, groups: Set<number>) {
     this.ground = new HuntGround(ctx.level, hunt);
     this.groups = groups;
+    this.quiet = hunt.quiet?.length ? hunt.quiet : null;
     for (const e of ctx.level.spawns.enemies) if (e.ambush?.hunt === undefined && this.ground.inside(e.pos.x, e.pos.z)) this.posted.set(e.id, { ...e.pos });
     // (the reviewer's re-check of 74239e10, blocker 2) SHELTER CARRIES ACROSS HUNTS: one registry of his sheltered releases
     // per sim (its event bus), stamped by whichever hunt's truce sheltered him, refused by every hunt's members
@@ -205,6 +220,7 @@ export class HuntController {
       if (pc && huntsOf(ctx.level).some((hh) => (hh.glades ?? []).some((g) => inDisk(g, pc.x, pc.z)) && !(hh.id === this.hunt.id ? this : existingHuntController(ctx.physics, hh.id))?.truceBroken(now))) {
         this.gladeSources.set(e.projectileId, now); // (the truce rides on the thing thrown: its id, from its release to its end — ONE registry per sim, read by every hunt)
       }
+      if (this.quiet && pc && inQuiet(this.quiet, pc.x, pc.z)) this.quietSources.set(e.projectileId, now); // (QUIET PLACES: judged by its release too)
       const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 1;
       const u = { x: e.vel.x / sp, y: e.vel.y / sp, z: e.vel.z / sp };
       for (const s of this.standers) {
@@ -244,6 +260,57 @@ export class HuntController {
   bySource(hit: { sourceId?: number }): boolean {
     return typeof hit.sourceId === 'number';
   }
+  /** (QUIET PLACES) was this hit of his made from inside one? A throw by where it was let go (the hit's own `thrownFrom` where it has
+   *  one, else the record of its `throw`), a blow of his own by where he stands. */
+  quietHit(hit: { sourceId?: number; thrownFrom?: { x: number; z: number } }, p: Actor): boolean {
+    if (!this.quiet) return false;
+    if (hit.thrownFrom) return inQuiet(this.quiet, hit.thrownFrom.x, hit.thrownFrom.z);
+    if (this.bySource(hit)) return this.quietSources.has(hit.sourceId!);
+    const c = centreOf(p.bounds());
+    return inQuiet(this.quiet, c.x, c.z);
+  }
+  /** (QUIET PLACES) `h` survived such a hit: from this moment nothing of his finds it; it vanishes on the controller's next step (a
+   *  sleeper once that hit has woken it, on the same step). */
+  quietStruck(h: Hunter): void {
+    this.away.add(h);
+  }
+  quietAway(h: Hunter): boolean {
+    return this.away.has(h);
+  }
+  /** (QUIET PLACES) is he inside one (this step)? */
+  heIsInQuiet(): boolean {
+    return this.quietIn;
+  }
+  /** (QUIET PLACES) no strike opens at `t`: he is inside one, or has not been out for HUNT_QUIET.back yet. */
+  private quietHeld(t: number): boolean {
+    return t < this.quietUntil - 1e-9;
+  }
+  /** Places for strikers now: the slots, none while a quiet place holds the hunt (the wave and its clocks do not ask this). */
+  private room(): number {
+    return this.quietHeld(this.clock) ? 0 : this.slots();
+  }
+  /** (QUIET PLACES) the step's rules, after its wakes and before any promotion. */
+  private quietRules(ctx: SimContext, living: readonly Hunter[], quiet: NonNullable<Hunt['quiet']>): void {
+    if (this.quietIn)
+      for (const h of living) {
+        if (h.huntRole() === 'striker') h.huntFallBack(ctx, null); // (its arrival not yet open is called off)
+        if (h.huntTelling()) h.huntQuietStrike(ctx); // (one already a shadow too: its warning may still be open)
+      }
+    for (const h of this.away)
+      if (!h.huntLiving()) this.away.delete(h);
+      else if (h.huntRole() !== 'asleep') h.huntLeave(ctx, true); // (asleep: the hunt ended as he left its bounds; it is home, and still away)
+    if (!this.quietHeld(ctx.time)) this.away.clear(); // (a shadow as any other from now on)
+    for (const h of living) {
+      const q = h.huntRole() === 'asleep' ? null : h.huntStandsAt();
+      if (!q || !inQuiet(quiet, q.x, q.z)) {
+        this.stoodIn.delete(h);
+        continue;
+      }
+      const since = this.stoodIn.get(h) ?? ctx.time;
+      this.stoodIn.set(h, since);
+      if (ctx.time - since >= HUNT_QUIET.leave - 1e-9 && !h.huntTelling()) h.huntLeave(ctx, false);
+    }
+  }
   /** the sim time of the last step it saw, and that step's dt: his swing / throw handlers run in the NEXT step, before it */
   private clock = 0;
   private lastDt = 0;
@@ -262,6 +329,7 @@ export class HuntController {
   /** May hunter `h` open a telegraph at `t`? Starts by DIFFERENT hunters ≥ startGap apart — measured from the START,
    *  whatever became of its hunter since (killed in its tell, it still counts: the reviewer's read of d83693bd). */
   tellGapOk(h: Hunter, t: number): boolean {
+    if (this.quietHeld(t)) return false; // (QUIET PLACES: no strike opens, an owed one neither)
     const answering = !!this.owed && this.owed.by === h && !this.owed.told; // (R3: the owed answer starts despite the lull)
     if (this.phase === 'lull' && !answering) return false; // (no telegraph starts in a lull)
     // (the reviewer's read of cc05be4b, blocker 2) NO TELL OPENS ON HIM WHILE THE GLADE SHELTERS HIM — checked on the step it
@@ -361,7 +429,7 @@ export class HuntController {
     const living = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.hunterOf() === this.hunt.id && a.huntLiving());
     let strikers = living.filter((h) => h.huntRole() === 'striker').length;
     for (const h of back) {
-      h.huntWake(ctx, strikers < this.slots() && this.phase === 'wave' ? 'striker' : 'shadow');
+      h.huntWake(ctx, strikers < this.room() && this.phase === 'wave' ? 'striker' : 'shadow');
       if (h.huntRole() === 'striker') strikers++;
       this.stats.wakes++;
     }
@@ -518,6 +586,11 @@ export class HuntController {
     this.standers = living;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const c = p ? centreOf(p.bounds()) : null;
+    if (this.quiet) {
+      for (const [id, t0] of this.quietSources) if (ctx.time - t0 > HuntController.SOURCE_LIFE) this.quietSources.delete(id);
+      this.quietIn = !!c && inQuiet(this.quiet, c.x, c.z);
+      if (this.quietIn) this.quietUntil = ctx.time + ctx.dt + HUNT_QUIET.back; // (it is still so on this step: from the next on)
+    }
     // (the glade's truce; a sleeper beyond its answer leash of him while he stands outside) what he may not touch now
     for (const h of authored) if (h.huntLiving()) h.huntSetUntouchable(!!p && this.untouchable(h, p));
     if (p && c && !this.ground.inside(c.x, c.z)) this.outsideSince ??= ctx.time;
@@ -528,13 +601,16 @@ export class HuntController {
       const reason = this.died || !p ? 'died' : this.outsideSince !== null && ctx.time - this.outsideSince >= HUNT.endOutside - 1e-9 ? 'left' : living.length === 0 && answering.length === 0 ? 'cleared' : null;
       this.died = false;
       if (reason) {
-        // (FROM OUTSIDE (b)) a LEFT end: a hunter he hurt within the answer window answers him instead of going home
-        for (const h of living) if (h.huntRole() !== 'asleep') reason === 'left' && h.huntHitRecently(ctx.time) && !this.waits(h) ? h.huntBeginAnswer(ctx) : h.huntHome(ctx);
+        // (FROM OUTSIDE (b)) a LEFT end: a hunter he hurt within the answer window answers him instead of going home (not while a quiet
+        // place still holds the strikes)
+        for (const h of living) if (h.huntRole() !== 'asleep') reason === 'left' && h.huntHitRecently(ctx.time) && !this.waits(h) && !this.quietHeld(ctx.time) ? h.huntBeginAnswer(ctx) : h.huntHome(ctx);
         this.active = false;
         this.lastTell = null;
         this.phase = 'wave';
         this.waveStarts = 0;
         this.queued.clear();
+        if (reason !== 'left') this.away.clear(); // (he may stand in a quiet place BEYOND the bounds: those his hits sent away stay out of his reach, at home too)
+        this.stoodIn.clear();
         this.stats.ends++;
         ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'ended', reason, awake: 0 });
         this.clearTruce();
@@ -650,7 +726,7 @@ export class HuntController {
     if (this.active && p && c && !gladeNow && this.phase === 'wave') {
       const strikers = living.filter((h) => h.huntRole() === 'striker').length;
       const waiting = living.some((h) => h.huntRole() === 'shadow');
-      if (living.some((h) => h.huntRole() !== 'asleep') && strikers < this.slots() && !waiting) {
+      if (living.some((h) => h.huntRole() !== 'asleep') && strikers < this.room() && !waiting) {
         const v = { x: p.vel.x, z: p.vel.z };
         const sp = Math.hypot(v.x, v.z);
         const cands = living.filter((h) => h.huntRole() === 'asleep' && !h.huntFound() && dXZ(h.huntPost(), c) <= HUNT.callRadius + 1e-9);
@@ -681,6 +757,7 @@ export class HuntController {
       const keep = Math.min(this.slots(), HUNT_PAUSE.onHim - this.others - Number(answerer?.huntRole() === 'striker'));
       for (const h of on.slice(0, Math.max(0, on.length - Math.max(0, keep)))) h.huntFallBack(ctx, null);
     }
+    if (this.quiet) this.quietRules(ctx, living, this.quiet);
     // (R3) the answerer strikes: a shadow owing it is promoted at once (an ordinary marked arrival), lull or not
     // (HUNT_PAUSE) — but never as one too many on him: it waits for room (that many are alert to him meanwhile: the hunt is never quiet then,
     //  so only its end takes the debt), and while he is in a glade; a warning that has begun runs its course, whoever joins in
@@ -690,7 +767,8 @@ export class HuntController {
     if (answerer && this.owed!.told && on >= HUNT_PAUSE.onHim && answerer.huntRole() === 'striker') answerer.huntFallBack(ctx, null);
     if (answerer && !this.owed!.told && p) {
       const inShelter = !!this.owed!.waited && !!c && this.ground.glade(c.x, c.z) !== null;
-      if (on < HUNT_PAUSE.onHim && !this.resting() && !inShelter) {
+      // (QUIET PLACES: the same wait, until he has been out of them for HUNT_QUIET.back)
+      if (on < HUNT_PAUSE.onHim && !this.resting() && !inShelter && !this.quietHeld(ctx.time)) {
         if (answerer.huntRole() === 'shadow') answerer.huntPromote(ctx);
       } else if (!answerer.huntTelling()) {
         if (answerer.huntRole() === 'striker') answerer.huntFallBack(ctx, null);
@@ -703,7 +781,7 @@ export class HuntController {
       let strikers = living.filter((h) => h.huntRole() === 'striker').length;
       // (never the one whose owed strike waits: an ordinary place is no way round it)
       const shadows = living.filter((h) => h.huntRole() === 'shadow' && !(this.owedWaits && this.owed?.by === h)).sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
-      while (strikers < this.slots() && shadows.length) {
+      while (strikers < this.room() && shadows.length) {
         shadows.shift()!.huntPromote(ctx);
         this.stats.promotions++;
         strikers++;
@@ -734,7 +812,7 @@ export class HuntController {
       }
       ctx.events.emit('ambush', { groupId: g, pos: cen, duration: HUNT.coverTell });
       for (const h of ms) {
-        h.huntWake(ctx, strikers < this.slots() && this.phase === 'wave' ? 'striker' : 'shadow');
+        h.huntWake(ctx, strikers < this.room() && this.phase === 'wave' ? 'striker' : 'shadow');
         if (h.huntRole() === 'striker') strikers++;
         this.stats.wakes++;
       }
@@ -748,7 +826,7 @@ export class HuntController {
   }
 
   /** At most `drawnShadows` phased shadows drawn, paced around him in the band (spread evenly, drifting slowly), each at
-   *  least gladeShadowClear beyond every glade's edge and inside the bounds; the rest undrawn (hidden at their posts). */
+   *  least gladeShadowClear beyond every glade's edge, in no quiet place and inside the bounds; the rest undrawn (hidden at their posts). */
   private drawShadows(ctx: SimContext, living: Hunter[], c: Vec3 | null): void {
     // (phased SHADOWS, and STRIKERS phased out for want of a strike: they too pace in the band while they hold)
     const shadows = living.filter((h) => h.huntPhased()).sort((a, b) => Number(b.huntRole() === 'striker') - Number(a.huntRole() === 'striker') || a.id - b.id);
@@ -756,12 +834,12 @@ export class HuntController {
     const r = (r0 + r1) / 2;
     let drawn = 0;
     shadows.forEach((h, i) => {
-      if (!c || drawn >= HUNT.drawnShadows) return h.huntDraw(null, c);
+      if (!c || drawn >= HUNT.drawnShadows || this.away.has(h)) return h.huntDraw(null, c); // (one sent away from a quiet place: not to be seen)
       let at: Vec3 | null = null;
       for (let k = 0; k < 8 && !at; k++) {
         const a = (i * 2 * Math.PI) / HUNT.drawnShadows + ctx.time * 0.15 + (k * Math.PI) / 4;
         const x = c.x + Math.sin(a) * r, z = c.z + Math.cos(a) * r;
-        if (!this.ground.inside(x, z) || !this.ground.clearOfGlades(x, z, HUNT.gladeShadowClear)) continue;
+        if (!this.ground.inside(x, z) || !this.ground.clearOfGlades(x, z, HUNT.gladeShadowClear) || (this.quiet && inQuiet(this.quiet, x, z))) continue;
         const g = ctx.physics.groundHeight(x, z, c.y + 3);
         if (Number.isFinite(g.y)) at = { x, y: g.y, z };
       }
