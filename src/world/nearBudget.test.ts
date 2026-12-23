@@ -25,7 +25,8 @@ describe('the planting limits near the paths', () => {
     expect(legBudgetProblems(planted(near.decor, 0, 200))).toEqual([]);
     const problems = legBudgetProblems(planted(near.decor + 1, 0, 200));
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/4001 decor within 60 m of \(.*\) on 'road'/);
+    expect(problems[0]).toContain(`${near.decor + 1} decor within ${near.r} m of (`);
+    expect(problems[0]).toContain("on 'road'");
     // 100 m beside the road: outside the near ring, inside the far one
     expect(legBudgetProblems(planted(far.decor, 100, 200))).toEqual([]);
     expect(legBudgetProblems(planted(far.decor + 1, 100, 200))[0]).toMatch(/within 140 m/);
