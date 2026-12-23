@@ -72,9 +72,10 @@ describe("another group's ground, beyond 30 m", () => {
     };
     // (his post stands 60 m off in the level's data: the level the arena is given has no spawns, so no ground of his is there at all)
     const f = (x: number, groupId: number): EnemySpawn => bladeSpawn(80, at(x, 0, 0), 0, { groupId });
-    const row = { 'at him, 12 m': count(f(12, 7)), '20 m off': count(f(20, 7)), 'her own group': count(f(12, 1)) };
+    const row = { 'at him, 12 m': count(f(12, 7)), 'vanished for a leap, 12 m': count(f(12, 7), (e) => void ((e as unknown as { alive(): boolean }).alive = () => false)), '20 m off': count(f(20, 7)), 'her own group': count(f(12, 1)) };
     console.log(`[other-ground] another's fight, draws in 8 s: ${Object.entries(row).map(([k, n]) => `${k}: ${n}`).join(' · ')}`);
     expect(row['at him, 12 m']).toBe(0);
+    expect(row['vanished for a leap, 12 m']).toBe(0);
     expect(row['20 m off']).toBeGreaterThan(0);
     expect(row['her own group']).toBeGreaterThan(0);
   });
@@ -163,16 +164,16 @@ describe('on the journey: archer 2101 and group 233 (the pair that gains most)',
       let awake = 0;
       for (; k < 3600; k++) {
         well(me);
-        for (const e of w.enemies) if (e.id !== 2101 && e.alive()) well(e);
+        for (const e of w.enemies) if (e.id !== 2101 && e.hp() > 0) well(e);
         if (k % 30 === 0) w.alertAll();
         const far2 = (e: Actor) => Math.hypot(e.pos.x - me.pos.x, e.pos.z - me.pos.z);
-        const foe = (w.enemies as Actor[]).filter((e) => e.id !== 2101 && e.alive()).sort((p, q) => far2(p) - far2(q))[0];
+        const foe = (w.enemies as Actor[]).filter((e) => e.id !== 2101 && e.hp() > 0).sort((p, q) => far2(p) - far2(q))[0]; // (by health: vanished for a leap, a phantom is not alive() and yet at him)
         if (!foe) break;
         awake = (foe as unknown as { awareness(): string }).awareness() === 'alert' ? awake + 1 : 0;
         const toFoe = Math.atan2(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z);
         const flees = run % 2 === 1 && k % 300 < 170; // (2.8 s away, 2.2 s back at them)
         const yaw = flees ? toFoe + Math.PI + (run % 4 === 1 ? 0.5 : -0.5) : toFoe;
-        w.step(alongYaw(me, yaw, null, flees || far2(foe) > 1.6 ? ['forward'] : [], !flees && awake > 60 && far2(foe) < 2.4 && k % 18 === 0 ? ['attack'] : []));
+        w.step(alongYaw(me, yaw, null, flees || far2(foe) > 1.6 ? ['forward'] : [], !flees && awake > 60 && foe.alive() && far2(foe) < 2.4 && k % 18 === 0 ? ['attack'] : []));
         steps++;
         widest = Math.max(widest, fromPosts());
         if (range() > G.beyond && range() <= ARCHER.maxRange && a.debug().sinceSeen === 0) onGround(quiet, me.pos) ? onIt++ : offIt++;

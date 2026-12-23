@@ -2053,9 +2053,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
 
   /** Is a living member of another group at him now: alert, and within `otherGround.fight` m? A fight leaves its posts behind (the row of 2101
-   *  and group 233: he had only to stand 10.1 m from them), so the ground alone does not keep her out of it. */
+   *  and group 233: he had only to stand 10.1 m from them), so the ground alone does not keep her out of it. (Living by its health: a phantom
+   *  that has vanished for its leap answers alive() with false, and its fight is not over.) */
   private othersFight(ctx: SimContext, p: Actor): boolean {
-    return ctx.actors.some((a) => isEnemyActor(a) && a.groupId !== this.groupId && a.alive() && a.awareness() === 'alert' && distXZ(a.pos, p.pos) <= ARCHER_AI.otherGround.fight);
+    return ctx.actors.some((a) => isEnemyActor(a) && a.groupId !== this.groupId && a.hp() > 0 && a.awareness() === 'alert' && distXZ(a.pos, p.pos) <= ARCHER_AI.otherGround.fight);
   }
   /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on its ground, without having hit her. */
   private notHerFight(ctx: SimContext, range: number): boolean {
