@@ -40,9 +40,10 @@ describe('the stronger snow assassin', () => {
 
   it('the found-first assassination still kills a snow assassin in one', () => {
     // (ambush.test's discovery placement: outside the road trigger, 1.6 m from the hidden one)
-    const w = setup([ambusher(501, -6, 4)], at(-6, 0, 1.5), flatLevel(), 0);
+    // (behind it: it faces −z, and one in its view it now notices)
+    const w = setup([ambusher(501, -6, 4)], at(-6, 0, 6.5), flatLevel(), 0);
     w.run(0.5);
-    (w.player as B).pos.z = 2.4;
+    (w.player as B).pos.z = 5.6;
     w.run(0.3);
     const ph = w.phantoms[0] as B;
     expect(ph.awareness()).toBe('unaware');

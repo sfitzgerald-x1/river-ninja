@@ -218,8 +218,10 @@ export interface Solid {
   /** Renderer / gameplay tag, e.g. 'cliff', 'fort-wall', 'roof', 'bridge', 'house', 'rock', 'tower', 'gate', 'beam', 'pillar'. */
   tag?: string;
   /** The great tree in the middle of a duel's clearing (the maple by the Empress's castle, the snowy tree in the bamboo valley): the
-   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'. */
-  cameraTag?: 'duel-tree';
+   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'.
+   *  'fades': a free-standing piece one can walk round (a post, a pillar, a piece of cover; at most 1.5 m, a box from corner to corner): the camera looks past it, and the
+   *  renderer fades it while it stands between the lens and the player. Never on a wall, a floor or a roof: he would see through the building. */
+  cameraTag?: 'duel-tree' | 'fades';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
   /**
@@ -442,6 +444,14 @@ export interface EnemySpawn {
    *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
    *  Absent = today's rules exactly. */
   guardBox?: Box3;
+  /** LETS GO of a player who runs away (ordinary bandits and the bandit lieutenant read it; the Mechanics Lead's rule): once he has been more than `post` m
+   *  from his own post AND the player more than `gap` m from him, both for a second, he goes home. Within `gap` he fights
+   *  wherever he is; a hit keeps him after the player for a few seconds (not a throw from beyond his sight that is turned, tuning.ts UNSEEN_THROW).
+   *  EACH MAN BY HIS OWN SPAWN: set it on every member of a lieutenant's group. When the lieutenant lets go, those of his men who have it go home with
+   *  him; as long as he lives, he and they are whole again once they are home and have looked round there for a while. Absent: he follows until he loses him from sight, and keeps his wounds.
+   *  FOR NOW IT ALSO DECIDES two rules that are to become every bandit's: only one who has it wades as slowly as the player and is protected against throws from
+   *  beyond his sight (not a Bandit King's man). */
+  letGo?: { post: number; gap: number };
   /** A RESERVE ('blade' only; other classes ignore it; every blade of the group carries the same value). When the first of the
    *  group goes alert, the `hold` living members farthest from the player at that step hold back: each stands at his post,
    *  facing the player, and starts no attack, cut or throw. At least two always attack: of N living members at most N − 2 hold
@@ -461,6 +471,12 @@ export interface EnemySpawn {
    *  - Discovery: a player whose feet come within 2 m (XZ, same rule vertically) of a still-hidden ambusher has FOUND it:
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
+   *  - A WHITE NINJA ('phantom') is not blind: waiting, it looks and listens, and noticing the player springs its group like the
+   *    trigger. A run or louder is heard at once within its noise's radius (a hop out of a run is as loud as the run); in view its
+   *    meter fills as on patrol, twice as fast for a runner. One it has noticed has not FOUND it. Sneaking out of its view, dense
+   *    growth and a held Phase get by. While another waiting group is awake on the player it stands by: it faces him, begins
+   *    nothing and cannot be assassinated but by a phased player. It notices nobody within 15 m of a shrine or 25 m of a boss's
+   *    exit; its trigger and a hit still wake it there. As above, blind: groups with `leash` or `unseen`, of a hunt, a barred gate or a boss.
    *  - A HEAVY ('heavy') with this field is not hidden: he waits at his post in plain sight, deaf to noise and to other groups'
    *    alarms. He alone rises (there is no cue and no spring) when the player comes within 6 m of him (3 m of height), when he
    *    is hit, when his barred gate's watchdog calls him, or when the player is inside the circle and no group in `armAfter`
