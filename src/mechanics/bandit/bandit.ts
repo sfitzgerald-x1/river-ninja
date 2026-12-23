@@ -2400,6 +2400,14 @@ export class BanditActor implements EnemyActor, HoldMember {
     } else this.stallT = 0;
   }
 
+  /** Is a living squad-mate in a swing it has begun: its warning, or the cut itself? */
+  protected mateStriking(): boolean {
+    const sq = this.squad;
+    if (!sq) return false;
+    for (const id of windupsOf(sq)) if (id !== this.id && sq.members.get(id)?.alive()) return true;
+    return false;
+  }
+
   /** Squad admission (slot clear of every squad-mate's landing, the wind-up cap, a melee token), then the wind-up. */
   protected startSwing(ctx: SimContext, at: Vec3): boolean {
     return this.openStrike(ctx, at, SWING.telegraph, 'slash');
