@@ -66,6 +66,7 @@ const TABLE: Record<string, Row> = {
   'enemies/ninja.ts::constructor': { n: 1, cats: ["constructor"] },
   'enemies/ninja.ts::integrate': { n: 22, cats: ["restore", "physics-copy", "clears-grounded"] },
   'enemies/ninja.ts::keepInBox': { n: 3, cats: ["physics-copy", "restore"], why: "a guard box: the step physics made, held at the box's edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's moveAndCollide decides (guardBox.test.ts)" },
+  'enemies/ninja.ts::keepOnSide': { n: 3, cats: ["physics-copy", "restore"], why: "the edge of a heart battle's ground: the step physics made, held on its side of the edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's physics decides" },
   'enemies/ninja.ts::knockOff': { n: 3, cats: ["gate-B", "clears-grounded"], why: "capArrive2.test.ts › GROUP › blade (put at the climb's foot ungrounded; physics the next tick)" },
   'enemies/ninja.ts::launch': { n: 1, cats: ["clears-grounded"] },
   'enemies/ninja.ts::receiveHit': { n: 1, cats: ["clears-grounded"] },
