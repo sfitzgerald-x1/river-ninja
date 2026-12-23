@@ -297,10 +297,13 @@ async function run(vitest, specs, budget) {
     const ms = setupDuration + collectDuration + duration;
     if (budget && ms > BUDGET_TARGET_MS) {
       const result = `${path}: took ${Math.ceil(ms)} ms`;
-      const status = ms > BUDGET_MS ? `exceeded the ${BUDGET_MS} ms hard limit` : `over the ${BUDGET_TARGET_MS} ms target`;
+      const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
+      const status = ms > BUDGET_MS
+        ? `exceeded the ${BUDGET_MS} ms ${mainPush ? 'pull request hard limit (warning only on main)' : 'hard limit'}`
+        : `over the ${BUDGET_TARGET_MS} ms target`;
       log(`WARNING: FAST BUDGET ${result}, ${status}`);
       overruns.push(`${result}, ${status}`);
-      if (ms > BUDGET_MS) problems.push(`${result}, ${status}`);
+      if (ms > BUDGET_MS && !mainPush) problems.push(`${result}, ${status}`);
     } else if (budget && ms >= 20_000) {
       log(`NEAR BUDGET ${path}: took ${Math.ceil(ms)} ms out of the ${BUDGET_TARGET_MS} ms target`);
     }
