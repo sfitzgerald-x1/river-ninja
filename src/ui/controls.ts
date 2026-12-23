@@ -19,7 +19,7 @@ const labels: Record<ControlCue, Label> = {
   heavy: ['Right click', 'Heavy'], launcher: ['Left, Left, Right', 'Launcher'],
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
-  cutArrow: ['Left click', 'Cut the arrow'],
+  cutArrow: ['Left click', 'Cut it down'],
   sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
   finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Dragon’s Breath'],
   ...powers,
