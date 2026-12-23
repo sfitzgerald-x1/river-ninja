@@ -3162,6 +3162,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
    *  retried after 2 s), about 4 m ahead; null without a route. */
   private planGen = 0;
+  /** What he has asked the planner for and has no answer about yet. A search takes several steps: whoever asks for a RUNNING player's new place on each of them begins a new one
+   *  every time and never gets an answer (three of the King's men stood 11 to 19 s so, their route for a place long left). */
+  private routeAsk: { goal: Vec3; at: number } | null = null;
   private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, this.stand, BANDIT_AI.maxDrop);
     // a gate or seal opened or closed since this route was made: it is void
@@ -3169,15 +3172,19 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (g !== this.planGen) {
       this.planGen = g;
       this.plan = null;
+      this.routeAsk = null;
     }
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
-      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
-      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      const asked = this.routeAsk && ctx.time - this.routeAsk.at <= GRID.staleAfter ? this.routeAsk : { goal: { ...goal }, at: 0 };
+      asked.at = ctx.time;
+      const r = this.planner.path(this.pos, asked.goal, Infinity, ctx.time);
+      this.routeAsk = r === PENDING ? asked : null;
+      // PENDING (the step's sampling budget ran out): keep the old route, ask the same again next step
       if (r === PENDING) {
         if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
-      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+      } else this.plan = { goal: asked.goal, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
     }
     const path = this.plan?.path;
     if (!path || !path.length) return null;
