@@ -95,7 +95,7 @@ describe('the sorcerer\'s fire', () => {
     const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, tile = m.geometry.getAttribute('params'), q = new T.Matrix4();
     let heads = 0;
     for (let i = 0; i < m.count; i++) if (tile.getY(i) === Stamp.Orb) {
-      m.getMatrixAt(i, q); if (q.elements[0] === 0.5) heads++;
+      m.getMatrixAt(i, q); if (Math.abs(Math.hypot(q.elements[0], q.elements[1], q.elements[2]) - 0.5) < 1e-6) heads++;
     }
     expect(heads).toBe(12); expect(low().his).toBeGreaterThan(0);
     const spray = vi.spyOn(vfx as unknown as { scatter(): void }, 'scatter');

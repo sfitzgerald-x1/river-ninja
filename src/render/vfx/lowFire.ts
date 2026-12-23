@@ -26,6 +26,28 @@ const fragmentShader = /* glsl */ `
   float fbm(vec2 p) { float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * n2(p); p *= 2.03; a *= .5; } return s; }
   void main() {
     float y = vAt.y, t = uTime, m = vAt.x * vSize.x * .5, up = y * vSize.y;
+    // The cage's overlapping feet and independent, brush-pointed tips, in the same violet ink.
+    if (vHis > .5) {
+      float room = min(vRoom.y - vOff, vOff + vRoom.x);
+      if (room < 0.) discard;
+      float phase = vSeed * 2.7;
+      float bend = sin(phase + t*3. - y*5.) + .38*sin(phase*1.7 - t*4. + y*7.);
+      float h = y / (.84 + .1*sin(phase+t*3.) + .06*cos(phase*2.-t*5.));
+      float u = vAt.x + .18*y*bend;
+      float side = abs(u);
+      // Neighbouring tongues join at the foot, split into finer, independently curling tips.
+      float split = abs(fract(1.65*u + .5 + .14*sin(phase-6.*y+t*4.)) - .5)*2.;
+      float ink = 1.06*(1.-smoothstep(.0,.98,h)) - side;
+      ink -= smoothstep(.12,.45,h)*(.16+.46*split+.13*sin(phase+9.*u-6.*h));
+      if (ink <= 0. || h >= 1.) discard;
+      float vein = .5 + .5*sin(9.*u + bend + y*9.);
+      vec3 col = mix(uEdge, uBody, smoothstep(.07,.26,ink)*(.68+.28*vein));
+      col = mix(col, uEdge, (.35+.45*vein)*(1.-smoothstep(.02,.38,h)));
+      col = mix(col, uHeart, (1.-smoothstep(.06,.47+.12*sin(phase),h))*(1.-smoothstep(.09,.54,split)));
+      float alpha = smoothstep(0.,.065,ink)*smoothstep(0.,.035,h+.018*vein);
+      gl_FragColor = vec4(col, alpha*(1.-.3*smoothstep(.15,.55,h)));
+      return;
+    }
     // It licks: torn by a field that rises through it, warped sideways the more the higher.
     float warp = fbm(vec2(m * 3. + vSeed, up * 3.4 - t * 1.5));
     float x = vAt.x + (warp - .47) * 1.3 * y;
@@ -39,10 +61,6 @@ const fragmentShader = /* glsl */ `
     vec3 ink = vec3(.06, .05, .05), scarlet = vec3(.86, .12, .05), orange = vec3(1., .4, .13), ember = vec3(1., .78, .3);
     vec3 col = mix(scarlet, orange, smoothstep(.05, .28, fire));
     col = mix(col, ember, smoothstep(.4, .68, fire) * (1. - smoothstep(.3, .75, hgt)));
-    if (vHis > .5) {
-      col = mix(uEdge * (1.15 - .5 * smoothstep(0., .1, fire)), uBody, smoothstep(.13, .3, fire));
-      col = mix(col, uHeart, .75 * smoothstep(.56, .8, fire) * smoothstep(.1, .24, y) * (1. - smoothstep(.3, .55, hgt))); // (in its core, never along its foot)
-    }
     // Dry bristles along the lick; ink where the brush lifts, never at the foot.
     col *= .84 + .2 * n2(vec2((m + .1 * warp) * 46. + vSeed, up * 5. - t * 1.6));
     col = mix(col, ink, (1. - smoothstep(0., .07, fire)) * .85 * smoothstep(.16, .42, y) * (1. - vHis));
