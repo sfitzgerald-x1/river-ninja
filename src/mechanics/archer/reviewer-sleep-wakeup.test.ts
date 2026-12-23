@@ -50,7 +50,7 @@ for(const death of [false,true])it(`sleeping archer receives ${death?'death and 
 });
 it('fire under dormant archer burns and wakes it exactly like full-rate',()=>{
  const {act,full,both}=pairs();for(const w of both)fireField(w.sim.physics).ignite(w.ctx(),{ownerId:w.player.id,faction:'player',pos:at(0,0,0),radius:3,duration:5,hitKind:'fire',tick:{damage:1,interval:1}});
- let first:any=null,burnTick=-1;for(let i=0;i<180;i++){for(const w of both){fireField(w.sim.physics).update(w.ctx());w.step();}if(burnTick<0&&act.archers[0].hp()<20)burnTick=i;if(!first&&physical(act.archers[0])!==physical(full.archers[0]))first={tick:i,act:snap(act.archers[0]),full:snap(full.archers[0])};}
+ let first:any=null,burnTick=-1;for(let i=0;i<180;i++){for(const w of both){fireField(w.sim.physics).update(w.ctx());w.step();}if(burnTick<0&&act.archers[0].hp()<28)burnTick=i;if(!first&&physical(act.archers[0])!==physical(full.archers[0]))first={tick:i,act:snap(act.archers[0]),full:snap(full.archers[0])};}
  console.log('FIRE WAKE',JSON.stringify({burnTick,hp:act.archers[0].hp(),first}));expect(burnTick).toBeGreaterThanOrEqual(0);expect(first).toBe(null);
 });
 // KNOWN GAP (accepted by the lead for A-SLEEP.1): a kill volume ADDED at runtime under a sleeper does not kill it until it

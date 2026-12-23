@@ -2164,7 +2164,7 @@ export class PhantomActor implements EnemyActor {
         if (!takeSearch(ctx, this.id)) return; // a throttled search neither starts nor resets the clock
         this.claimStrikeWindow(ctx);
         this.searches++;
-        const search = searchAppearPoint(ctx, this, ph, target, this.id * 1000 + this.searchCount++, this.appearFilter());
+        const search = searchAppearPoint(ctx, this, ph, target, this.id * 1000 + this.searchCount++, this.appearFilter(), true);
         this.noteSearch(ctx, !!search.chosen);
         this.lastSearch = search;
         if (search.chosen) {
@@ -2238,9 +2238,9 @@ export class PhantomActor implements EnemyActor {
       this.searches++;
       // (pursuit) EVERY arrival at a fast-moving player is led ahead of him along its path (the Lead's ruling)
       const lead = this.pursuingNow ? this.leadPoint(ctx, p) : null;
-      let search = lead ? searchAppearPoint(ctx, this, p, lead, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
+      let search = lead ? searchAppearPoint(ctx, this, p, lead, this.id * 1000 + this.searchCount++, this.appearFilter(), true) : null;
       if (lead && search?.chosen) PURSUE_LED.add(this.squad!);
-      if (!search?.chosen) search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
+      if (!search?.chosen) search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter(), true);
       this.noteSearch(ctx, !!search.chosen);
       this.lastSearch = search;
       if (search.chosen) {
@@ -2321,7 +2321,7 @@ export class PhantomActor implements EnemyActor {
     if (this.approachLeapExists(ctx, him)) return true;
     // a portal: an ordinary appear search around him (a probe: its own counters and seed untouched)
     const p = ctx.player;
-    return !!p && !!searchAppearPoint(ctx, this, p, him, this.id * 1000 + 900_000 + this.probes++, this.appearFilter()).chosen;
+    return !!p && !!searchAppearPoint(ctx, this, p, him, this.id * 1000 + 900_000 + this.probes++, this.appearFilter(), true).chosen;
   }
   private probes = 0;
   /** (no free kills) where its own approach stops — on its line to him, groundLeapMax − 1 m out (it closes there on foot),
@@ -2377,7 +2377,7 @@ export class PhantomActor implements EnemyActor {
     }
     if (ctx.time >= this.placeAskAt - 1e-9 && takeSearch(ctx, this.id)) {
       this.placeAskAt = ctx.time + PHANTOM_AI.placeAsk;
-      if (searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + 900_000 + this.probes++, this.appearFilter()).chosen) this.hasPlace();
+      if (searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + 900_000 + this.probes++, this.appearFilter(), true).chosen) this.hasPlace();
       else this.noPlace++;
     }
     const inLine = this.alive() && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds());
@@ -2467,7 +2467,7 @@ export class PhantomActor implements EnemyActor {
     if (this.nextTry > 0 || !this.lockFree() || !this.startGapOk(ctx) || !takeSearch(ctx, this.id)) return;
     this.claimStrikeWindow(ctx);
     this.searches++;
-    const search = searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + this.searchCount++, this.appearFilter());
+    const search = searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + this.searchCount++, this.appearFilter(), true);
     this.noteSearch(ctx, !!search.chosen);
     this.lastSearch = search;
     if (search.chosen) {
@@ -2778,7 +2778,7 @@ export class PhantomActor implements EnemyActor {
     this.searches++;
     // after two intercepted marks: straight to the non-attack reposition, as FAR from him as the court allows
     const far = this.returnTries >= 2;
-    const r = far ? null : searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, (q) => base(q) && this.inCourt(f, q));
+    const r = far ? null : searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, (q) => base(q) && this.inCourt(f, q), true);
     if (r) this.lastSearch = r;
     let at: Vec3 | null = r?.chosen ? { ...r.chosen.pos } : null;
     this.returnPlain = false;
@@ -3021,7 +3021,7 @@ export class PhantomActor implements EnemyActor {
           // (a court's white: never where a mate has announced its own return, or it would announce one that cannot open)
           const ground = this.appearFilter();
           const taken = this.courtBox ? this.livingMembers(ctx).filter((m) => m !== this && m.appearAt && m.seq !== 'none').map((m) => m.appearAt!) : [];
-          const r = searchAppearPoint(ctx, this, ply, him, this.id * 1000 + this.searchCount++, taken.length ? (q) => ground(q) && taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) : ground);
+          const r = searchAppearPoint(ctx, this, ply, him, this.id * 1000 + this.searchCount++, taken.length ? (q) => ground(q) && taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) : ground, true);
           this.noteSearch(ctx, !!r.chosen); // (a held search IS a completed appear-point search: the pursuit's rule (d))
           this.lastSearch = r;
           // (it holds FOR HIM — searching from where he is): its knowledge of him is where he is, so its return's mark,
@@ -3280,7 +3280,7 @@ export class PhantomActor implements EnemyActor {
         return;
       }
       if (p && target) this.searches++;
-      const again = p && target ? searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
+      const again = p && target ? searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter(), true) : null;
       if (again) {
         this.lastSearch = again;
         this.noteSearch(ctx, !!again.chosen); // (pursuit) a completed re-search counts for the no-ground clock

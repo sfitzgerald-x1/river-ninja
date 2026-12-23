@@ -2,7 +2,7 @@ import type { LowFire } from './lowFire';
 import * as T from 'three';
 import { clamp, type Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
-import { Batch, Stamp } from './ink';
+import { Batch, ROUND, Stamp } from './ink';
 import type { BurstMask, CoverReach } from './cover';
 import type { Flame } from './sorcerer';
 
@@ -148,6 +148,26 @@ export class Encounters {
    *  strip it comes in over, from `b` (else `b` = `a`). World Art bends them (groundCover.ts, `scene.userData.pressed`). The nearest to him, at most
    *  `FLAT`; its records are used again. Empty at once when all is wiped (a respawn, a run's end and start). */
   static readonly FLAT = 24;
+  /** So near the player's feet (m) a mark counts here: where its bolt harms him, and the step that takes him out of it. */
+  static readonly AT_FEET = 2;
+  /** Is the mark at his feet hidden from the camera by something solid? A crate at his back does it, higher than his chest: then neither his feet nor any
+   *  flame about them is seen, and he would be hit without a warning (the Lead's row in the stables' yard). While `on`, whatever stands between the camera
+   *  and `at` (the middle of what is hidden) may open for it: `scene.userData.hiddenMark`, the same object always, anew every frame. */
+  readonly hidden = { on: false, at: { x: 0, y: 0, z: 0 } }; private readonly foot = { x: 0, y: 0, z: 0 };
+  /** `sees`: past everything solid, the crate that has opened too, so that it does not shut again for being open. It goes by the mark's places and not by its
+   *  flames, which come and go. A mark of which enough can be seen anyway opens nothing. */
+  conceal(me: Vec3 | undefined, sees: (at: Vec3) => boolean) {
+    const out = this.hidden, at = out.at; out.on = false; if (!me) return; let most = 0;
+    for (const d of this.discs) {
+      if (d.remaining <= 0 || !d.bolt || !d.tint) continue; let shut = 0, open = 0, x = 0, y = 0, z = 0;
+      for (let k = 0; k < d.count; k++) {
+        const f = this.foot; f.x = d.spots[4 * k]; f.z = d.spots[4 * k + 2]; const floor = d.spots[4 * k + 1]; f.y = floor + 0.12;
+        if (Math.hypot(f.x - me.x, f.z - me.z) > Encounters.AT_FEET || Math.abs(floor - me.y) > 1.5) continue;
+        if (sees(f)) open++; else { shut++; x += f.x; y += floor; z += f.z; }
+      }
+      if (shut > most && (shut > open || open < 8)) { most = shut; out.on = true; at.x = x / shut; at.y = y / shut; at.z = z / shut; }
+    }
+  }
   readonly pressed: { count: number; list: { a: T.Vector3; b: T.Vector3; radius: number; strength: number }[] } = { count: 0, list: [] };
   private readonly flat: (typeof this.zones)[number][] = [];
   /** The patches that were there when all was wiped: handed in once more (a frozen last frame), they must not press the plants down again (Sol). */
@@ -181,8 +201,9 @@ export class Encounters {
     const up = Math.sin(Math.PI * Math.min(1, 0.35 + 0.65 * k)), a = (1 - k) ** 1.5, seed = d.pos.x * 3.7 + d.pos.z * 5.3;
     for (let i = 0; i < d.core; i += 2) {
       const o = 4 * i, f = fixed(i * 5 + seed); this.p.set(d.spots[o], d.spots[o + 1] + 0.1 + (0.25 + 0.5 * f) * k, d.spots[o + 2]);
-      this.brush(this.p, Stamp.Bead, (0.16 + 0.12 * f) * (1 - 0.5 * k), (0.34 + 0.3 * f) * up, 0, i % 4 ? d.tint?.spark ?? orange : d.tint?.small ?? ember, a);
+      if (d.tint) this.tongue(this.p, (0.16 + 0.12 * f) * (1 - 0.5 * k), (0.34 + 0.3 * f) * up, a, d.spots[o + 1]); else this.brush(this.p, Stamp.Bead, (0.16 + 0.12 * f) * (1 - 0.5 * k), (0.34 + 0.3 * f) * up, 0, i % 4 ? orange : ember, a);
     }
+    if (d.tint) this.tongues(d.tint);
     if (d.wet) for (let i = 0; i < 5 && d.core; i++) { const o = 4 * Math.floor(d.core * fixed(seed + i)), f = fixed(seed + i * 3); this.p.set(d.spots[o], d.spots[o + 1] + 0.2 + (0.5 + 0.6 * f) * k, d.spots[o + 2]); this.brush(this.p, Stamp.Mist, 0.5 + 0.7 * k, 0.6 + 0.8 * k, 0, bone, 0.5 * Math.sin(Math.PI * Math.min(1, 0.15 + k))); }
   }
   /** `held`: the seconds until an owner's fire can hurt again (0: it can now). `tintOf`: whose fire a patch is, for one first met in a
@@ -234,14 +255,14 @@ export class Encounters {
     }
   }
   private depth(p: T.Vector3) { return this.eye.dot(this.camera.position) - this.eye.dot(p); }
-  private brush(p: T.Vector3, tile: Stamp, width: number, h: number, angle: number, color: T.Color, opacity = 1) {
+  private brush(p: T.Vector3, tile: Stamp, width: number, h: number, angle: number, color: T.Color, opacity = 1, heel = 0) {
     const d = this.depth(p);
     if (d < 0.36 || opacity <= 0) return;
     const zoom = Math.max(this.camera.projectionMatrix.elements[0], this.camera.projectionMatrix.elements[5]);
     const limit = unit(0.84 * d / (Math.max(width, h) * zoom));
     this.q.copy(this.camera.quaternion).multiply(this.rot.setFromAxisAngle(z, angle));
     this.m.compose(p, this.q, this.scale.set(width * limit, h * limit, 1));
-    this.stamps.add(this.m, color, opacity * unit((d - 0.36) / 1.1), tile);
+    this.stamps.add(this.m, color, opacity * unit((d - 0.36) / 1.1), tile, heel);
   }
   private ring(p: T.Vector3, r: number, normal: T.Vector3, axis: T.Vector3, angle: number, arc: number, width: number, color: T.Color, alpha = 1, lift = 0.04) {
     this.cross.crossVectors(normal, axis).normalize();
@@ -378,7 +399,7 @@ export class Encounters {
   water?: (x: number, z: number) => number;
   /** The most small flames a spot may show this frame (Infinity: all of them), and how many each asks for. */
   private most = Infinity; private readonly asks: number[] = [];
-  private static shows(z: { count: number; spots: Float32Array }) { let n = 0; for (let k = 0; k < z.count; k++) if (z.spots[4 * k + 3] < 0 || k % 2 === 0) n++; return n; }
+  private static shows(z: { count: number; spots: Float32Array; tint?: Flame }) { let n = 0; for (let k = 0; k < z.count; k++) if (z.spots[4 * k + 3] < 0 || k % 2 === 0) n++; return z.tint ? 3 * n : n; }
   /** Changes whenever a gate, a seal or a ward opens or shuts: his fire asks its cover on every step, so its places are found anew then. */
   solids?: () => number;
   /** Where an enemy's patch burns, found once as it is lit: a row of places along its rim and a field of them within, each on its own ground.
@@ -503,9 +524,27 @@ export class Encounters {
       if (edge && this.within(p.x, p.z, zone.pos)) continue; // (only along the rim of them all)
       // (his outer bolts land far off to the side: from 9 m off the camera on, all of it at 16, his small flames stand taller and in a deeper colour, so
       // that they are found as easily as those at the player's feet. On the same feet, and no wider: none leaves its place)
-      const far = zone.tint ? unit((this.depth(p) - 9) / 7) : 0, tall = size * (1.7 + 2 * u); let color = u < 0.45 ? zone.tint?.small ?? ember : zone.tint?.spark ?? orange; if (far > 0) { color = this.deeper.copy(color).lerp(zone.tint!.edge, 0.85 * far); p.y += 0.7 * tall * far; }
-      this.brush(p, Stamp.Bead, size * 1.5, tall * (1 + 1.4 * far), 0, color, Math.min(1, u * 14) * (1 - u) ** (0.8 - 0.3 * far) * fade);
+      const far = zone.tint ? unit((this.depth(p) - 9) / 7) : 0, tall = size * (1.7 + 2 * u), come = Math.min(1, u * 14);
+      if (zone.tint) { p.y += 0.7 * tall * far; this.tongue(p, size * 1.5, tall * (1 + 1.4 * far), come * Math.min(1, 3.2 * (1 - u)) * fade, zone.spots[o + 1]); }
+      else this.brush(p, Stamp.Bead, size * 1.5, tall, 0, u < 0.45 ? ember : orange, come * (1 - u) ** 0.8 * fade);
     }
+    if (zone.tint) this.tongues(zone.tint);
+  }
+  /** One small flame of his, `w` wide and `h` high, to be painted with the others of its place by `tongues`. What of it would lie under the `floor`
+   *  is not cut off by the ground (a straight edge, seen from near): its tip stays where it is, and it ends whole and round on the floor. */
+  private tongue(p: Vec3, w: number, h: number, alpha: number, floor: number) { const tip = p.y + h / 2; if (tip - h < floor) { h = Math.max(0.02, tip - floor); p.y = tip - h / 2; } if (6 * this.lit + 6 > this.lick.length) return; const o = 6 * this.lit++, q = this.lick; q[o] = p.x; q[o + 1] = p.y; q[o + 2] = p.z; q[o + 3] = w; q[o + 4] = h; q[o + 5] = alpha; }
+  private readonly lick = new Float64Array(6 * SPOTS); private lit = 0;
+  /** His small flames look as his bolt does, so that they are found as easily, on snow as on a path (the captain): ink round a deep violet body, a small
+   *  light heart low in it. All the ink first, so that flames which touch stand in one outline and none blackens its neighbour. */
+  private tongues(f: Flame) {
+    const q = this.lick, body = this.deeper.copy(f.spark).lerp(f.edge, 0.85);
+    for (let layer = 0; layer < 3; layer++) for (let i = 0; i < this.lit; i++) {
+      const o = 6 * i, w = q[o + 3], h = q[o + 4], a = q[o + 5], p = this.p.set(q[o], q[o + 1], q[o + 2]);
+      if (layer === 0) this.brush(p, Stamp.Bead, w * 1.06 + 0.012, h * 1.08 + 0.02, 0, fireInk, a, ROUND);
+      else if (layer === 1) this.brush(p, Stamp.Bead, w * 0.82, h * 0.86, 0, body, a, ROUND);
+      else { p.y -= 0.17 * h; this.brush(p, Stamp.Bead, w * 0.34, h * 0.36, 0, f.heart, a, ROUND); }
+    }
+    this.lit = 0;
   }
   /** It has burnt and will again, but nothing here hurts for now (its owner's opening): embers winking in the soot, and smoke. No flame. */
   private smoulder(zone: (typeof this.zones)[number]) {
