@@ -115,6 +115,40 @@ describe("another group's ground, beyond 30 m", () => {
   });
 });
 
+describe('a fight lasts a moment longer than its last step within 15 m', () => {
+  it('his man is at 12 m, then at 20 m: no draw at 36 m for 3 s more, then she shoots; is that man killed as they part, she shoots at once', T, () => {
+    const first = (dies: boolean, phase = 0) => {
+      const w = arena([archerSpawn(10, at(0, 0, 36), PI, { watch: [at(0, 1.2, 0)] }), bladeSpawn(80, at(12, 0, 0), 0, { groupId: 7 })], at(0, 0, 0), { level: flatLevel(), player: 'stub' });
+      const e = w.enemies.find((q) => q.id === 80)!;
+      const run = (s: number, x: number, called: boolean) =>
+        w.run(s, undefined, () => {
+          hold(w, 36);
+          Object.assign(e.pos, { x, z: 0 });
+          (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
+          if (called) w.alertAll();
+        });
+      w.run(0.05);
+      run(5 + phase * 0.23, 12, true);
+      expect(draws(w), 'while he is at 12 m').toBe(0);
+      const t0 = w.sim.time;
+      if (dies) deliverHit(w.ctx(), e, makeHit(w.player, e, { kind: 'swipe', damage: 999, knockback: 0 }));
+      run(12, 20, true);
+      const d = w.events('enemyTelegraph', (p) => p.kind === 'shoot' && p.enemyId === 10).find((q) => q.time >= t0);
+      return d ? d.time - t0 : Infinity;
+    };
+    const parted = first(false), killed = first(true);
+    console.log(`[other-ground] the fight parts at 20 m: her first draw ${parted.toFixed(2)} s later; its man killed: ${killed.toFixed(2)} s`);
+    expect(parted).toBeGreaterThanOrEqual(G.linger - 1e-6);
+    expect(parted).toBeLessThan(G.linger + 4);
+    expect(killed).toBeLessThan(G.linger);
+    // (a player who has really got away is an ordinary target again: 20 fights parted at other moments of her clock)
+    const all = Array.from({ length: 20 }, (_, i) => first(false, i + 1));
+    console.log(`[other-ground] 20 fights parted: first draws after ${Math.min(...all).toFixed(2)} to ${Math.max(...all).toFixed(2)} s`);
+    expect(Math.min(...all)).toBeGreaterThanOrEqual(G.linger - 1e-6);
+    expect(all.filter((t) => t < G.linger + 4).length).toBeGreaterThanOrEqual(18);
+  });
+});
+
 describe('on the journey: archer 2101 and group 233 (the pair that gains most)', () => {
   it('20 fights of a minute on its ground: no draw at him from beyond 30 m; one throw at her, and she answers', { timeout: 1_200_000 }, () => {
     const L = buildJourney(1);
