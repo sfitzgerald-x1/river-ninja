@@ -45,7 +45,8 @@ import { pondBridge, pondStone } from './pondBridge';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
-import { isPortalPost } from './portal';
+import { isPortalPost, matchingPost, portalPosts } from './portal';
+import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
@@ -389,7 +390,20 @@ export class InkWorldRenderer implements WorldRenderer {
     const pondPart=pondBridge(level);
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
+    // Only the thousand gates share this opening. Keep the original solid
+    // shafts (including downhill feet) and the decorative lintels together.
+    const tunnel=level.decor.filter(d=>d.kind==='torii' && d.tag==='tunnel');
+    const shafts=new Set<Solid>();
+    for(const d of tunnel) for(const post of portalPosts(d)) {
+      const shaft=matchingPost(portalSolids,post,d.scale);
+      if(shaft?.tag==='torii-post') shafts.add(shaft);
+    }
+    if(tunnel.length) batches.set('tunnel',[f=>{
+      for(const shaft of shafts) f.solid(shaft,terrain);
+      for(const gate of tunnel) f.decor(gate,terrain,portalSolids);
+    }]);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
+      if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top' || (memorial && isMemorial(s))) continue;
       if(summerFork?.parts.has(s)) continue;
@@ -430,6 +444,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const d of level.decor) {
       if(d===memorial?.tree) continue;
       if(d.kind==='pagoda' && d.tag==='garden-pagoda') continue; // carved in FindStones
+      if(d.kind==='torii' && d.tag==='tunnel') continue;
       if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
       if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {
@@ -628,7 +643,15 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
-      if(mesh.geometry.hasAttribute('loose')) {
+      if(key==='tunnel') {
+        const lacquer=formMaterial!.clone(), {chest,fringe}=this.grove.fade;
+        lacquer.uniforms={...formMaterial!.uniforms,groveChest:chest,groveFringe:fringe};
+        Object.assign(lacquer.defaultAttributeValues,{sightFade:[0]});
+        lacquer.fragmentShader=treeSight+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
+          if(groveChest.w>0. && treeCoverage(p-cameraPosition)<groveThreshold()) discard;`);
+        mesh.name='Thousand gates';
+        mesh.material=lacquer;
+      } else if(mesh.geometry.hasAttribute('loose')) {
         if(!looseWash) {
           looseWash=formMaterial!.clone();
           looseWash.uniforms={...formMaterial!.uniforms};
