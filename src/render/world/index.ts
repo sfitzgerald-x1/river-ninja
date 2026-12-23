@@ -21,6 +21,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
+import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
@@ -265,10 +266,14 @@ export class InkWorldRenderer implements WorldRenderer {
     const gates = gateLayout(level, terrain);
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
-    const rampart = kingWall(walls, terrain);
+    const rampart = kingWall(walls, terrain), pondPart=pondBridge(level);
     if (rampart) this.root.add(rampart.mesh);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       if(s.tag==='find-stone') continue;
+      if(pondPart?.(s)) {
+        batch(s.box.min,f=>f.litter(pondStone(s)));
+        continue;
+      }
       if (rampart?.parts.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       if(s.tag==='forest-palisade') {
