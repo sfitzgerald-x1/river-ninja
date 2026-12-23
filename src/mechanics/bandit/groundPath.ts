@@ -431,8 +431,10 @@ export class GroundPlanner {
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
     if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
-    // (onto and off a place he only has by his real footing: nothing he could not climb again, or it would be a way of no return)
-    return dy <= GRID.maxRise && -dy <= (a.foot || b.foot ? Math.min(this.maxDrop, GRID.maxRise) : this.maxDrop);
+    // (onto and off a place he only has by his real footing: nothing he could not climb again, or it would be a way of no return; and as steep as
+    // maxRise over one cell, however long the step: a place may stand aside of its cell's middle, and a diagonal is longer)
+    if (a.foot || b.foot) return Math.abs(dy) <= GRID.maxRise * Math.max(1, Math.hypot(b.x - a.x, b.z - a.z) / GRID.cell);
+    return dy <= GRID.maxRise && -dy <= this.maxDrop;
   }
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
    *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). */
@@ -532,6 +534,13 @@ export class GroundPlanner {
         if (c.ok && Math.abs(c.y - to.y) <= goalDy) return false;
       }
     return true;
+  }
+  /** The ground under his middle, when it is a slope that carries him higher by his footprint's corners; else where his feet are (on a solid, in the air). */
+  private underMiddle(at: Vec3): number {
+    const t = this.phys.terrainHeight(at.x, at.z);
+    if (at.y < t || at.y - t > this.radius * 0.9 * Math.SQRT2 * STEEPEST + 0.05) return at.y;
+    const g = this.phys.groundHeight(at.x, at.z, at.y + 0.05);
+    return g.solid && g.y > t + 0.05 ? at.y : t;
   }
   /** Searches that ran out of their step's budget, kept to resume (same goal cell and goalDy, a start within 3 m) — at
    *  most GRID.openSlots at once; a further request WAITS its turn in a FIFO (answered PENDING, no work done) — never
@@ -653,6 +662,9 @@ export class GroundPlanner {
       // floor — wading, settling — must not probe its first steps from up there, into a bridge deck it stands under)
       const sc = k === start ? self : null;
       const here = sc ? { x: from.x, z: from.z, y: sc.ok && Math.abs(sc.y - from.y) <= MOVE.stepHeight ? sc.y : from.y, ok: true } : self;
+      // …and onto or off a place he only has by his real footing, from the ground under his middle, as every cell's height is measured: on a slope his
+      // feet stand well over it
+      const low = sc && this.footing ? { ...here, y: this.underMiddle(from), foot: sc.foot } : null;
       for (let di = -1; di <= 1; di++)
         for (let dj = -1; dj <= 1; dj++) {
           if (!di && !dj) continue;
@@ -667,12 +679,13 @@ export class GroundPlanner {
           if (closed.has(nk)) continue;
           const nc = this.paidCell(ni, nj);
           if (!nc) return suspend(k, f);
-          if (!this.step(here, nc)) continue;
+          const at = low && (low.foot || nc.foot) ? low : here;
+          if (!this.step(at, nc)) continue;
           const d = dirOf(di, dj);
           // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
           if (this.isExcluded(i, j, d)) continue;
           if (!this.edgeKnown(k === start ? null : i, j, d) && !this.spend(GRID.edgeWork)) return suspend(k, f);
-          if (!this.passable(here, nc, k === start ? null : i, j, d)) continue;
+          if (!this.passable(at, nc, k === start ? null : i, j, d)) continue;
           // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
           if (di && dj) {
             const a1 = this.paidCell(i + di, j);
@@ -680,7 +693,7 @@ export class GroundPlanner {
             if (!a1 || !a2) return suspend(k, f);
             if (!a1.ok || !a2.ok) continue;
           }
-          const g = gScore.get(k)! + (di && dj ? Math.SQRT2 : 1) + Math.abs(nc.y - here.y) * 0.5;
+          const g = gScore.get(k)! + (di && dj ? Math.SQRT2 : 1) + Math.abs(nc.y - at.y) * 0.5;
           if (g < (gScore.get(nk) ?? Infinity)) {
             gScore.set(nk, g);
             came.set(nk, k);
