@@ -105,7 +105,7 @@ describe('P-ANCHORS: resetHazardReturnAnchors', () => {
     expect(Math.hypot(m.shore.x - 0, m.shore.z - 21)).toBeLessThanOrEqual(3);
     expect(validPose(r, m.shore)).toBe(true);
   });
-  it('called where NOTHING within 3 m validates (above a wide kill-volume pit): the anchors stay; the hazard returns him alive', () => {
+  it('called where NOTHING within 3 m validates (above a wide kill-volume pit): the anchors leave where he was before (the placement, then the level spawn); the hazard returns him alive', () => {
     const r = rig({ x: 0, y: 0, z: 10 }, { settle: 0, level: road('killVolume', { pit: true }) } as never);
     r.run(5, {});
     const m = r.p.body as unknown as M;
@@ -113,7 +113,10 @@ describe('P-ANCHORS: resetHazardReturnAnchors', () => {
     r.p.teleport({ x: 0, y: 6, z: 35 }, r.sim.context(inp({}), 1 / 60));
     r.p.body.grounded = false;
     r.p.resetHazardReturnAnchors();
-    expect({ shore: m.shore, safe: m.lastSafe, cp: r.p.respawnPoint }).toEqual(before);
+    const sp = r.sim.physics.level.spawns.player;
+    expect([m.shore, m.lastSafe].map((q) => [q.x, q.z])).toEqual([[0, 35], [0, 35]]);
+    expect(r.p.respawnPoint).toEqual({ ...sp });
+    expect(before.shore.z, '(it used to stay here)').toBeLessThan(20);
     const n0 = r.p.hazardReturns;
     r.until(() => r.p.hazardReturns > n0, {}, 240);
     expect(r.p.hazardReturns).toBeGreaterThan(n0);
