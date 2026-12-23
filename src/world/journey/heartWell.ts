@@ -46,7 +46,7 @@ export function heartWellPieces([x, z]: readonly [number, number], yaw: number, 
 /** The same into a leg's parts, on the ground there */
 export function heartWell(P: Parts, at: readonly [number, number], yaw: number): void {
   const { solids, mark } = heartWellPieces(at, yaw, P.hf.height(...at));
-  for (const { box, material, ...rest } of solids) Object.assign(P.solid(box, material, { tag: rest.tag, shape: rest.shape }), rest);
+  for (const { box, material, ...rest } of solids) Object.assign(P.solid(box, material, { tag: rest.tag, shape: rest.shape === 'cylinder' ? rest.shape : undefined }), rest);
   const { kind, pos, ...look } = mark;
   P.decor(kind, pos.x, pos.z, { y: pos.y, ...look });
 }

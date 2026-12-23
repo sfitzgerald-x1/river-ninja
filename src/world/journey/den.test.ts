@@ -126,17 +126,21 @@ for (const seed of SEEDS)
       expect(inIt.map((s) => `${s.tag} ${s.id} ${at(mid(s))}`)).toEqual([]);
     }, T);
 
-    it('in the lane to its crown stands no maple and no boulder, old or new; each maple taken has its summer tree within 25 m', () => {
+    it('in the lane to its crown stands no maple and no boulder, old or new; each maple taken has its summer tree within 25 m, or stood in a wood that is thick without it', () => {
       const R = rec();
       const inLane = on.decor.filter((d) => d.kind === 'maple' && d.tag !== 'shrub' && d.scale > DEN.grown && apart(place(d), TREE) > DEN.lane.near && inCrownLane(h, d.pos.x, d.pos.y, d.pos.z, d.scale));
       expect(inLane.map((d) => `#${d.id} ${at(place(d))} ${d.tag ?? ''}`)).toEqual([]);
       const tall = on.solids.filter((s) => s.tag === 'rock' && s.shape === 'cylinder' && s.box.max.y - h(...mid(s)) > DEN.boulder.tall);
       expect(tall.filter((s) => inCrownLane(h, mid(s)[0], s.box.max.y, mid(s)[1], 0)).map((s) => `boulder ${s.id} ${at(mid(s))}`)).toEqual([]);
       expect(tall.filter((s) => along(EMPRESS_WOODS.trail.line, ...mid(s)) - rad(s) < DEN.boulder.trail).map((s) => `boulder ${s.id} ${at(mid(s))} by the trail`)).toEqual([]);
-      expect(R.noPlace).toEqual([]);
-      expect(R.again.map((q) => q.of)).toEqual(R.maples.map((q) => q.id));
-      for (const [i, q] of R.again.entries()) {
-        const old = R.maples[i];
+      expect([...R.again.map((q) => q.of), ...R.noPlace].sort((p, q) => p - q)).toEqual(R.maples.map((q) => q.id).sort((p, q) => p - q));
+      // (the wood fills every place its rules allow: near some of those taken there is none left. There it must not have thinned)
+      const trees = on.decor.filter((d) => d.kind === 'maple' && d.tag !== 'shrub' && d.scale > DEN.grown).map(place);
+      const round = R.noPlace.map((id) => { const m = R.maples.find((q) => q.id === id)!; return { id, near: trees.filter((t) => apart(t, [m.x, m.z]) < 10).length }; });
+      console.log(`DEN seed ${seed}, no new tree for ${round.map((q) => `#${q.id}: ${q.near} trees within 10 m`).join(', ') || 'none'}`);
+      expect(round.filter((q) => q.near < 4)).toEqual([]);
+      for (const q of R.again) {
+        const old = R.maples.find((m) => m.id === q.of)!;
         expect(apart([q.x, q.z], [old.x, old.z]), `for maple ${old.id}`).toBeLessThanOrEqual(DEN.again.far + 0.01);
         expect(plants.filter((d) => d.tag === EMPRESS_WOODS_TAG && apart(place(d), [q.x, q.z]) < 0.002).length, `for maple ${old.id}`).toBe(1);
       }
@@ -161,8 +165,8 @@ for (const seed of SEEDS)
       expect(bad).toEqual([]);
     }, T);
 
-    it('round it the wood is green: within 45 m and below y 40 it is the only maple that is neither summer nor shrub', () => {
-      const red = on.decor.filter((d) => d.kind === 'maple' && apart(place(d), TREE) < DEN.green.r && d.pos.y < DEN.green.top && !d.tag?.includes('summer') && d.tag !== 'shrub');
+    it("round it the wood is green: within 45 m and below y 40 it is the only maple that is neither summer nor shrub, but for the thousand gates' own", () => {
+      const red = on.decor.filter((d) => d.kind === 'maple' && apart(place(d), TREE) < DEN.green.r && d.pos.y < DEN.green.top && !d.tag?.includes('summer') && d.tag !== 'shrub' && d.tag !== 'gates-wood');
       expect(red.map((d) => `${d.tag ?? 'autumn'} ${at(place(d))}`)).toEqual([`${DEN.tree.tag} ${at(TREE)}`]);
       // (each one greened is the same tree on the same trunk)
       for (const g of rec().greened) {

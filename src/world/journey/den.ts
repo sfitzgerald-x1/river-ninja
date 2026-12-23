@@ -37,7 +37,8 @@ export const DEN = {
   boulder: { tall: 2, trail: 2.5 },
   /** half a clear box's side: a tree and its trunk share one middle (to 1 cm), and trees stand metres apart */
   clear: 0.3,
-  /** a new tree for each one taken: rings `step` m apart round the old place, `far` m at most (else the wood thins where it was) */
+  /** a new tree for each one taken: rings `step` m apart round the old place, `far` m at most. Where the wood is too full for
+   *  one there, none comes: it stays thick round the gap all the same (den.test.ts) */
   again: { step: 0.5, far: 25 },
   /** round the great tree nothing else is red, up to the rocks under the thousand gates, whose autumn begins there */
   green: { r: 45, top: 40 },
