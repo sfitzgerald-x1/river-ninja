@@ -5,7 +5,7 @@ import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveK
 import { MAP_EDITIONS, carryOver, currentEdition, editionToSave, editionsOf, unseenEditions, type MapEdition } from './mapEdition';
 import type { RouteFacts } from './resume';
 import { buildJourney } from '../world';
-import { pastUnbeatenBoss, resumePoint, shrinesOf } from './resume';
+import { pastUnbeatenBoss, resumeAt, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
 import { EventBus } from '../core/events';
 import type { GameEvents } from '../core/contract';
@@ -190,6 +190,22 @@ describe('two tabs and the store', () => {
       },
     } as unknown as LockManagerLike;
   };
+  it('“Continue” is saved as it is pressed: a reload before he appears asks nobody again and finds the same run (Sol)', async () => {
+    const mem = memory(), locks = oneLock(), l = level();
+    mem.map.set(saveKey(KEY), serializeSave(save({ killed: [100, 200, 300] })));
+    const page = () => { const store = new RunStore(mem, KEY, false, locks), read = store.load()!; return { store, read, unseen: unseenEditions(read, EDITIONS) }; };
+    const first = page(), other = page();
+    const accepted = carryOver(first.read, first.unseen, l, facts(l));
+    expect(first.store.write(accepted), 'without the lock nothing is written').toBe(false);
+    await first.store.acquire();
+    await other.store.acquire();
+    expect([other.store.write(accepted), first.store.write(accepted)], 'only the tab that holds the save').toEqual([false, true]);
+    const again = page();
+    expect([first.unseen.length, again.unseen]).toEqual([2, []]);
+    const plain = (s: RunSave) => ({ ...s, rev: 0, savedAt: 0 });
+    expect(plain(carryOver(again.read, again.unseen, l, facts(l)))).toEqual(plain(accepted));
+    expect([again.read.killed, resumeAt(l, again.read, facts(l))]).toEqual([[100], resumeAt(l, accepted, facts(l))]);
+  });
   it('the first tab’s answer moves the save on; the second tab’s answer changes nothing stored', async () => {
     const mem = memory();
     mem.map.set(saveKey(KEY), serializeSave(save()));
