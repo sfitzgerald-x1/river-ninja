@@ -56,13 +56,13 @@ describe('the straw-hat ronin turns a blow aside', () => {
 describe('a star he has evaded (`starEvade`): his own move is the sign, a small spark its accent', () => {
   type Stroke = { type: string; life: number; radius: number; pos: T.Vector3 };
   /** One star thrown along his -z at the bandit at `at`, seen by the camera from (0, 3, -6). */
-  const star = (how: NonNullable<CharacterView['starEvade']>['kind'] | undefined, at = v3(2, 0, 4), contact?: T.Vector3) => {
-    const r = rig(0), vfx = r.vfx as unknown as { strokes: Stroke[] }; Object.assign(r.him, { ninjaClass: 'bandit', pos: at }); r.blades.clear(); if (contact) r.blades.set(7, { grip: v3(at.x, 1, at.z), tip: v3(at.x, 1.9, at.z), contact } as never);
-    r.frame(); r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(at.x, 1.1, at.z), dir: v3(0, 0, 1), guard: true, kind: 'shuriken' });
-    r.frame(undefined, 1, how ? { starEvade: { n: 1, kind: how, fromYaw: 0, t: 0 } } : {}); const live = (t: string) => vfx.strokes.filter(q => q.life && q.type === t);
+  const star = (how: NonNullable<CharacterView['starEvade']>['kind'] | undefined, at = v3(2, 0, 4), contact?: T.Vector3, cls: CharacterView['ninjaClass'] = 'bandit', pose = true) => {
+    const r = rig(0), vfx = r.vfx as unknown as { strokes: Stroke[] }; Object.assign(r.him, { ninjaClass: cls, pos: at }); r.blades.clear(); if (contact) r.blades.set(7, { grip: v3(at.x, 1, at.z), tip: v3(at.x, 1.9, at.z), contact } as never);
+    r.frame(); r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(at.x, 1.1, at.z), dir: v3(0, 0, 1), guard: true, kind: 'shuriken', ...(how ? { by: how } : {}) });
+    r.frame(undefined, 1, pose ? { starEvade: { n: 1, kind: how ?? 'roll', fromYaw: 0, t: 0 } } : {}); const live = (t: string) => vfx.strokes.filter(q => q.life && q.type === t);
     return { ...r, flecks: r.flecks(), burst: live('guard').length + live('wave').length, glints: live('flash') };
   };
-  it.each(['roll', 'step', 'duck', 'vanish', 'drift', 'parry'] as const)('%s: one glint and a few flecks, on that very frame; no burst, no ring', how => {
+  it.each(['roll', 'step', 'duck', 'vanish', 'drift', 'parry', 'guard'] as const)('%s: one glint and a few flecks, on that very frame; no burst, no ring', how => {
     const r = star(how); expect(r.burst).toBe(0); expect(r.glints).toHaveLength(1); expect(r.flecks.length).toBeGreaterThan(5); expect(r.flecks.length).toBeLessThan(20);
   });
   it('past one who gave way everything flies on along the star\'s way: the mean speed has it so, and the star itself is the fastest', () => {
@@ -72,7 +72,22 @@ describe('a star he has evaded (`starEvade`): his own move is the sign, a small 
     const c = new T.Vector3(2.4, 1.6, 3.5), r = star('parry', undefined, c); expect(r.glints[0].pos.distanceTo(c)).toBeLessThan(1e-6); for (const f of r.flecks) expect(f.pos.distanceTo(c)).toBeLessThan(0.3);
     expect(r.flecks.reduce((a, f) => a + f.vel.z, 0)).toBeLessThan(0);
   });
-  it('one who only holds his guard (`guard`), or any other who turns a shuriken on his armour, keeps the burst he has', () => { for (const how of ['guard', undefined] as const) { const r = star(how); expect(r.burst).toBeGreaterThan(0); expect(r.flecks.length).toBeGreaterThan(60); } });
+  it('how it was turned away stands in the event (`by`), not in his pose at the end of the frame: a second blow in that frame changes nothing (Sol)', () => {
+    for (const by of ['parry', 'roll', 'guard'] as const) { const r = star(by, undefined, undefined, 'blade', false); expect(r.burst, by).toBe(0); expect(r.glints).toHaveLength(1); expect(r.flecks.length).toBeLessThan(20); }
+    const c = new T.Vector3(2.4, 1.6, 3.5), p = star('parry', undefined, c, 'blade', false); expect(p.glints[0].pos.distanceTo(c)).toBeLessThan(1e-6);
+    const r = rig(0); Object.assign(r.him, { ninjaClass: 'blade', pos: v3(2, 0, 4) }); r.blades.set(7, { grip: v3(3, 1, 4), tip: v3(3.6, 0.4, 4) } as never); r.frame(); r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(2, 1.1, 4), dir: v3(0, 0, 1), guard: true, kind: 'shuriken', by: 'parry' }); r.frame(undefined, 1, {});
+    const glint = (r.vfx as unknown as { strokes: Stroke[] }).strokes.filter(q => q.life && q.type === 'flash'); expect(glint).toHaveLength(1); expect(glint[0].pos.distanceTo(new T.Vector3(2, 1.1, 4)), 'his blade is elsewhere by then').toBeLessThan(1e-6);
+  });
+  it('two in one frame: the one he parried gets the small spark, the one that met an edge its burst, in either order; neither borrows from the other (Sol)', () => {
+    for (const order of [['parry', undefined], [undefined, 'parry']] as const) {
+      const r = rig(0), live = (t: string) => (r.vfx as unknown as { strokes: Stroke[] }).strokes.filter(q => q.life && q.type === t); Object.assign(r.him, { ninjaClass: 'blade', pos: v3(2, 0, 4) }); r.blades.clear(); r.frame();
+      for (const by of order) r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(by ? 1.8 : 2.2, 1.1, 4), dir: v3(0, 0, 1), guard: true, kind: 'shuriken', ...(by ? { by } : {}) });
+      r.frame(undefined, 1, { starEvade: { n: 1, kind: 'parry', fromYaw: 0, t: 0 } }); expect(live('guard')).toHaveLength(1); expect(live('flash')).toHaveLength(1); expect(live('flash')[0].pos.x).toBeCloseTo(1.8, 5);
+    }
+  });
+  it('without `by` it met armour, or a battle\'s edge: the burst, whoever he is and whatever his pose says', () => {
+    for (const cls of ['heavy', 'berserker', 'blade', 'bandit'] as const) for (const pose of [true, false]) { const r = star(undefined, undefined, undefined, cls, pose); expect(r.burst, `${cls} ${pose}`).toBeGreaterThan(0); expect(r.flecks.length).toBeGreaterThan(60); }
+  });
   it('at 33 m the glint still has more than half the size on the screen that it has at 10 m, and nearer than that it grows no further', () => {
     const across = (m: number) => { const r = star('duck', v3(0, 0, -6 + m)), g = r.glints[0]; return { size: g.radius, angle: g.radius / g.pos.distanceTo(new T.Vector3(0, 3, -6)) }; };
     const near = across(5), ten = across(10); expect(near.size).toBeCloseTo(1.15, 5); let was = 1.05; for (const m of [15, 20, 30, 33]) { const part = across(m).angle / ten.angle; expect(part).toBeGreaterThan(0.55); expect(part).toBeLessThan(was); was = part; }
@@ -82,6 +97,6 @@ describe('a star he has evaded (`starEvade`): his own move is the sign, a small 
     expect(near.power).toBe(0); expect(near.color.r - near.color.b).toBeGreaterThan(0.4); expect(far.power).toBe(2); expect(far.color.r - far.color.b).toBeLessThan(0.25); expect(far.life).toBeGreaterThan(1.9 * near.life);
   });
   it('two stars on one frame are two accents; the next frame adds none', () => {
-    const r = rig(0); r.him.ninjaClass = 'bandit'; r.frame(); for (const y of [1, 1.3]) r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(2, y, 4), dir: v3(0, 0, 1), guard: true, kind: 'shuriken' }); const o = { starEvade: { n: 2, kind: 'duck', fromYaw: 0, t: 0 } } as Partial<CharacterView>; r.frame(undefined, 1, o); const n = r.flecks().length; expect(n).toBe(26); r.frame(undefined, 1, o); expect(r.flecks().length).toBe(n);
+    const r = rig(0); r.him.ninjaClass = 'bandit'; r.frame(); for (const y of [1, 1.3]) r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(2, y, 4), dir: v3(0, 0, 1), guard: true, kind: 'shuriken', by: 'duck' }); const o = { starEvade: { n: 2, kind: 'duck', fromYaw: 0, t: 0 } } as Partial<CharacterView>; r.frame(undefined, 1, o); const n = r.flecks().length; expect(n).toBe(26); r.frame(undefined, 1, o); expect(r.flecks().length).toBe(n);
   });
 });

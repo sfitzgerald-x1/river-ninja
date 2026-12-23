@@ -722,8 +722,9 @@ export class InkVfx implements VfxSystem {
       for (; was.n < 3 && time - was.at >= was.n * 0.04 - 1e-6; was.n++) this.parrySparks(v, was.n > 0);
     }
     for (const h of this.held) {
-      const v = h.thrown === 'shuriken' ? views.find(q => q.id === h.e.targetId) : undefined, how = v?.starEvade?.kind;
-      if (v && how && how !== 'guard') this.starSpark(v, h.e, how === 'parry'); else this.guard(h.e, h.thrown);
+      // (`by` says how a star was turned away, as the fight decided it on contact. The pose at the end of the frame does not: a second blow in the same
+      //  frame may have ended it (Sol). Without it, it met armour or a battle's edge: the burst, "hopeless")
+      if (h.thrown === 'shuriken' && h.e.by) this.starSpark(h.e, h.e.by === 'parry'); else this.guard(h.e, h.thrown);
     }
     this.held.length = 0;
   }
@@ -739,9 +740,9 @@ export class InkVfx implements VfxSystem {
    *  they meet (`weaponTips`' `contact`). From afar it is larger, so that it is still seen, yet never so large that it hides his move;
    *  and there (from 12 m on, wholly from 22) it is no gold glint, which a camp fire beside him swallows, but a slanting white stroke edged in ink, that
    *  stays twice as long: no fire of the level has that shape or colour (the Lead). */
-  private starSpark(v: CharacterView, e: GameEvents['deflect'], parry: boolean) {
-    const blade = parry ? (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3; contact?: T.Vector3 }> | undefined)?.get(v.id) : undefined;
-    const at = blade?.contact ? blade.contact.clone() : blade ? new T.Vector3().lerpVectors(blade.grip, blade.tip, 0.72) : new T.Vector3(e.pos.x, e.pos.y, e.pos.z);
+  private starSpark(e: GameEvents['deflect'], parry: boolean) {
+    const blade = parry ? (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3; contact?: T.Vector3 }> | undefined)?.get(e.targetId) : undefined;
+    const at = blade?.contact?.clone() ?? new T.Vector3(e.pos.x, e.pos.y, e.pos.z); // (his pose already over: where the star met him, not wherever his blade is by now)
     const eye = this.camera?.position, m = eye ? at.distanceTo(eye) : 0, k = clamp(m / 10, 1, 3.4) ** 0.6, far = clamp((m - 12) / 10, 0, 1), light = far ? gold.clone().lerp(paper, far) : gold, d = e.dir, on = new T.Vector3(d?.x ?? 0, 0, d?.z ?? 0); if (on.lengthSq() > 1e-6) on.normalize();
     // (off a blade it springs back and to the side, past one who gave way it flies on)
     const side = this.rand.next() < 0.5 ? -1 : 1, way = parry ? new T.Vector3(-0.5 * on.x + side * on.z, 0.7, -0.5 * on.z - side * on.x) : new T.Vector3(on.x, 0.35, on.z);
@@ -1519,7 +1520,7 @@ export class InkVfx implements VfxSystem {
           const kind = (e as { kind?: HitKind }).kind;
           const thrown = kind === 'shuriken' || kind === 'fire' ? kind : undefined;
           // The straw-hat ronin turns blows aside with his blade: whether this was a parry stands in this frame's view (`parries`).
-          // A shuriken may have been evaded (`starEvade`, star-guard.md): that stands in the view too.
+          // A star struck off a red one's blade (`by`, star-guard.md) sparks where this frame's blade is, so it waits for the frame as well.
           if (kind === 'shuriken' || this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
           else this.guard(e, thrown);
           return;
