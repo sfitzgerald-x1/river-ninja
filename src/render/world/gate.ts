@@ -141,6 +141,10 @@ export class SwingGate {
     }
   }
 
+  /** As drawn after this frame's update: at the stop and at rest. Neither
+   * the notification nor the solid says that. */
+  get shut() { return this.amount===1 && this.target===1 && !this.duration; }
+
   private swing(target:number,seconds:number,at=this.time) {
     this.from=this.amount;
     this.target=target;

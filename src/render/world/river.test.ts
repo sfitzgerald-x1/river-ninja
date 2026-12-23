@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { BANDIT_MOAT_STRIPS } from '../../world/banditMoatWater';
 import type { Fall, River } from '../../core/contract';
 import { riverSample } from '../../core/physics';
 import { nibTargets } from '../ink/nib';
@@ -8,7 +9,7 @@ import { buildRiverValley } from '../../world';
 import { buildAscent } from '../../world/ascent/build';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Pond, stillWater } from './pond';
-import { reedBeds } from './confluence';
+import { confluence, reedBeds, riverMouths } from './confluence';
 import { WalkingPaths } from './paths';
 import { riverMeshes, washMaterial } from './pigment';
 import { makeTestLevel } from '../../core/testLevel';
@@ -16,6 +17,45 @@ import { riverGeometry } from './river';
 
 const fall:Fall={lip:{x:-12,y:20,z:-56},foot:{x:-11.4,y:8,z:-57.4},dir:{x:-.486,z:-.874},halfWidth:5,drop:12};
 const course=(pts:number[][],flow=1.4):River=>({points:pts.map(([x,,y])=>({x,y})),widths:pts.map(()=>10),surfaceY:pts.map(p=>p[1]),flow});
+
+it('shares one reflection across the moat but draws neither strip in the dry centre',()=>{
+  const strip=(side:keyof typeof BANDIT_MOAT_STRIPS,y=3.4):River=>{
+    const rows=BANDIT_MOAT_STRIPS[side];
+    return {...course(rows.map(([x,z])=>[x,y,z]),0),widths:rows.map(row=>row[2])};
+  };
+  const field=new T.Texture(), rivers=[strip('east'),strip('ring')];
+  const planes=Pond.planes(rivers,field,rivers);
+  expect(planes).toHaveLength(1);
+  const pond=planes[0], {target}=pond.warmExtra();
+  expect(pond.strips).toHaveLength(2);
+  for(const s of pond.strips) expect(s.mesh.material.uniforms.pool.value).toBe(target.texture);
+  const camera=new T.OrthographicCamera(-2,2,2,-2,.1,100);
+  const render=vi.fn(),setRenderTarget=vi.fn();
+  const renderer={render,setRenderTarget,getRenderTarget:()=>null} as unknown as T.WebGLRenderer;
+  function look(x:number,z:number,span=2) {
+    camera.position.set(x,28,z);camera.up.set(0,0,-1);camera.lookAt(x,0,z);
+    camera.zoom=2/span;camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    pond.update(renderer,camera,1);
+    return pond.strips.map(s=>s.mesh.visible);
+  }
+  expect(look(0,-140)).toEqual([false,false]); // inside the ring's AABB
+  expect(setRenderTarget).not.toHaveBeenCalled();
+  expect(look(13,-114)).toEqual([false,true]);
+  expect(look(-28,-140)).toEqual([true,false]);
+  expect(look(0,-140,40)).toEqual([true,true]);
+  expect(look(0,-140,40)).toEqual([true,true]);
+  expect(render).toHaveBeenCalledTimes(3);
+  expect(look(60,-140)).toEqual([false,false]);
+  expect(look(0,-140,40)).toEqual([true,true]);
+  expect(render).toHaveBeenCalledTimes(4);
+  const split=Pond.planes([strip('ring'),strip('east',4)],field,[]);
+  expect(split).toHaveLength(2);
+  for(const p of [pond,...split]) {
+    for(const s of p.strips) { s.mesh.geometry.dispose();s.mesh.material.dispose(); }
+    p.dispose();
+  }
+  field.dispose();
+});
 
 it('keeps every surface triangle within the wet reach and under 10° even with the original pond spill step',()=>{
   const ring=Array.from({length:33},(_,i)=>[13*Math.cos(i*Math.PI/16),20,13*Math.sin(i*Math.PI/16)]);
@@ -176,6 +216,25 @@ it('turns at the full straight lip and tracks a sloping face even when both reac
     }
   }
   for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
+});
+
+it('shares both pond masks with one stream, in either pond order',()=>{
+  const river=course([[0,3,0],[0,3,25],[0,3,50]]), field=new T.Texture();
+  const terrain=new Heightfield(terrainFromFn(-20,-20,2,21,46,()=>2));
+  const ponds=[0,50].map(z=>({mouth:confluence(course([[-10,3,z],[0,3,z]],0),[river],terrain)!}));
+  for(const order of [ponds,[...ponds].reverse()]) {
+    const mouths=riverMouths(river,order);
+    const [m]=riverMeshes(river,field,makeTestLevel().backdrop,[],[],undefined,mouths);
+    const {wetMap,wetUV}=m.material.uniforms;
+    expect(wetMap.value).toHaveLength(2);
+    ponds.forEach(({mouth},i)=>{
+      expect(wetMap.value[i]).toBe(mouth.uniforms.wetMap.value);
+      expect(wetUV.value[i]).toBe(mouth.uniforms.wetUV.value);
+    });
+    m.geometry.dispose();m.material.dispose();
+  }
+  for(const p of ponds) p.mouth.uniforms.wetMap.value.dispose();
+  field.dispose();
 });
 
 it('shares one wash at the pond mouth and lands every ascent ribbon inside both wet reaches',()=>{

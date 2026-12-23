@@ -5,6 +5,7 @@
 // (`applyLeg`). Arenas 2–4 are not built yet (their conversion is in flight): the Empress's court stands CLOSED — walled,
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
+import { addMoatFronts } from './moatFronts';
 import { copeRoninRoof } from './roninRoof';
 import type { Level } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
@@ -197,6 +198,9 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
+  // THE CULVERT's TWO STONE FRONTS at the road over the Bandit King's moat, only where the moat is dug (`moatFronts.ts`). After everything else that takes free
+  // ids, so with the moat no other piece gets another number
+  addMoatFronts(level);
   return level;
 }
 

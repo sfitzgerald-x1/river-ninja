@@ -162,6 +162,15 @@ export const WANDERER = {
     home: 5, // m/s back to his post; while he still sees the player he goes backwards, his eyes on him:
     homeWatching: 3.6,
   },
+  /** A TRUNK KEPT BETWEEN THEM: a player who strikes him from behind cover and gives him no line for an attack. Only while he is alert and
+   *  fights alone (no shared turn), the player is within draw.maxRange, a blow of the player's has landed on him since his last attack began,
+   *  and that is `after` s ago. The next attack he begins ends it. */
+  trunk: {
+    after: 4,
+    // with something solid between them he keeps this far from the player and works round it (0: off). Above 3, the reach of the
+    // player's walking noise, he holds on to where the player is by himself (`keepClear`)
+    clear: 3.5 as number,
+  },
   /** THE PLAYER IS BERSERK (the user: "he should back off and parry while I'm berserk"): he starts nothing, turns every blow from the
    *  front and the sides aside, heavy ones and Fire too, and gives ground, but keeps to his ground. What still hurts him: an
    *  opening he was already in, a blow from behind, and ONE heavy when he has no free step left. The lead's cap: in one Berserk
