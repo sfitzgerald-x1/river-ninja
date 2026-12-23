@@ -1,6 +1,6 @@
 // THE JOURNEY, LEG 3 — the Ronin's country (the lead's approved plan PLAN-leg3.md + rulings, 2026-12-19): the thousand
 // gates (a torii tunnel), the gate clearing (the first phantom), the side stream's plank bridge and stones, the waystation
-// (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; the village shrine before the torii),
+// (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; its shrine is gone: `WAYSTATION_SHRINE_GONE`),
 // the switchbacks (cues on the two runnable slabs, the landing's ambush, a rail on its downhill edge) and
 // THE SLOT GORGE (the first required wall run: two faces 3.2 m apart over a 36 m dry pit), the resume shrine at the
 // gorge's far deck, the shrine stairs down to A3's gate. Frame: +Y up, −X is EAST.
@@ -37,6 +37,9 @@ export const LEG3_GORGE = {
 
 /** THE POSTS NEAR THE KNIGHT shed him (`LEG3.knight`). Off: every post as it was */
 export const KNIGHT_POSTS_ON = { on: true };
+/** THE WAYSTATION's SHRINE, TAKEN OUT (the captain and the lead, 2026-12-23): its checkpoint and its marker lantern only; the square stays as
+ *  open as it was. Its number, 13, stays unused, and a run saved there comes back at the Empress's exit (ascent/journey.ts). Off: it stands */
+export const WAYSTATION_SHRINE_GONE = { on: true };
 export const LEG3 = {
   groupBase: 230,
   clearing: { x0: 20, z0: 304, x1: 34, z1: 318 },
@@ -77,6 +80,7 @@ export const LEG3 = {
     k1: 12,
   },
   shrines: {
+    /** (where it stood: built only with `WAYSTATION_SHRINE_GONE` off) */
     village: { name: 'Waystation shrine', x: 43.5, z: 361, toward: [46, 364] as XZ },
     /** the leg's resume shrine at the gorge's far deck, beside it off the landing line (the lead's ruling) */
     gorge: { name: 'Gorge shrine', x: 15, z: 478, toward: [30, 477] as XZ },
@@ -254,9 +258,14 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   }
   P.decor('stoneLantern', 51.4, 367.2, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
-  shrine(P, th, LEG3.shrines.village);
+  {
+    const S = LEG3.shrines.village;
+    // (gone, its place is still cleared as `shrine` clears it: no tree, brush or thicket comes up in the square)
+    if (WAYSTATION_SHRINE_GONE.on) P.clear(S.x - 4, S.z - 4, S.x + 4, S.z + 4, { trees: true, undergrowth: true, zones: true });
+    else shrine(P, th, S);
+  }
   // K2: the archer on the storehouse ridge (the roof line's payoff), a patrol at the shelf's north end, one resting by a
-  // fire — all ≥ 30 m from the Waystation shrine
+  // fire — all ≥ 30 m from where the Waystation shrine stood
   {
     const ridge = P.ridge(P.out.checks.buildings.find((b) => b.name === 'storehouse')!);
     fightGround(P, 'K2', LEG3.K2);
