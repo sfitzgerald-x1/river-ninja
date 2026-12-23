@@ -1,4 +1,5 @@
 // Test helpers for the sorcerer's specs and fights (imported by *.test.ts and the bench only).
+import { createWanderer } from '../wanderer';
 import type { EnemySpawn, GameEvents, InputState, Level, NinjaClass, Solid, Zone } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
@@ -52,7 +53,7 @@ export function arena(spawns: EnemySpawn[], playerAt: Vec3 = at(0, 0, 0), o: { l
   const kit = createCombatKit();
   const player = createPlayer({ spawn: playerAt, yaw: o.yaw ?? 0, combat: kit.combat, autoRespawn: false, ...(o.maxHp ? { maxHp: o.maxHp } : {}) });
   sim.add(player);
-  const enemies: EnemyActor[] = spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit, archer: createArcher, sorcerer: createSorcerer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+  const enemies: EnemyActor[] = spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit, archer: createArcher, sorcerer: createSorcerer, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   let cam = o.yaw ?? 0;
   // THE GAME'S CAMERA, at its resting pitch: every step's input carries where it stands and looks, as the game's does
   const rig = new ThirdPersonCamera();
