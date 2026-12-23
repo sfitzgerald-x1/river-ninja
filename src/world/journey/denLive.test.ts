@@ -201,7 +201,7 @@ const blows = (f: Den, n: number) => {
 
 describe('the den, seed 1, all three switches on', () => {
   it('the switches are off again after the build, and the level check finds nothing', () => {
-    expect([DEN_ON.on, EMPRESS_DEN_ON.on, DEN_FIGHT_ON.on]).toEqual([false, false, false]);
+    expect([DEN_ON.on, EMPRESS_DEN_ON.on, DEN_FIGHT_ON.on]).toEqual([true, true, true]);
     expect(battleProblems(BUILT)).toEqual([]);
     const warnings = battleWarnings(BUILT);
     console.log(`DEN LIVE the level check: no problem; to know: ${warnings.length ? warnings.join(' | ') : 'nothing'}`);
@@ -450,6 +450,30 @@ describe('the den, seed 1, all three switches on', () => {
     f.step();
     expect(f.state()).toBe('won');
     expect(f.events('wellOpened').map((e) => e.p.groupId)).toEqual([G]);
+    // drinking from the open well gives its heart once, and a second drink does nothing
+    f.put(at([64.5, 246.5]));
+    let drinks = 0, gains = 0;
+    const holdDrink = () => { const i = f.look(at([66.5, 248])); i.down.drink = true; return i; };
+    const gain = () => ({ maxHp: f.player.maxHp() + 1, kills: 0, nextAt: null, prevAt: 0, gained: ++gains > 0, source: 'well' as const });
+    for (let k = 0; k < 180; k++) {
+      const i = holdDrink();
+      f.step(i);
+      if (f.battles.drink(f.player, i, FIXED_DT, true, gain)) drinks++;
+    }
+    expect(drinks, 'first drink succeeds once').toBe(1);
+    expect(gains, 'heart gained once').toBe(1);
+    expect(f.events('wellDrunk').map((e) => e.p.groupId)).toEqual([G]);
+    // release drink, then hold drink again: cannot drink a second time
+    f.step();
+    f.battles.drink(f.player, f.look(at([66.5, 248])), FIXED_DT, true, gain);
+    for (let k = 0; k < 180; k++) {
+      const i = holdDrink();
+      f.step(i);
+      if (f.battles.drink(f.player, i, FIXED_DT, true, gain)) drinks++;
+    }
+    expect(drinks, 'second drink refused').toBe(1);
+    expect(gains, 'still only one heart').toBe(1);
+    expect(f.events('wellDrunk').map((e) => e.p.groupId)).toEqual([G]);
   }, T);
 
   // ------------------------------------------------------------------------------------------------ river and edge

@@ -38,6 +38,9 @@ import { PALACE_STAGES } from './journey/palace/palace';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
+import { DEN_ON } from './journey/den';
+import { DEN_FIGHT_ON } from './journey/denFight';
+import { EMPRESS_DEN_ON } from './empressDen';
 import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
@@ -67,6 +70,9 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
 const LATER: Record<string, { on: boolean }> = {
   AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,
+  DEN_FIGHT_ON,
+  DEN_ON,
+  EMPRESS_DEN_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,

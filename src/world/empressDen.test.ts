@@ -32,7 +32,7 @@ const stands = (hf: Heightfield, x: number, z: number) => {
 };
 
 describe("the den's clearing", () => {
-  it('is off by default', () => expect(EMPRESS_DEN_ON.on).toBe(false));
+  it('is on by default', () => expect(EMPRESS_DEN_ON.on).toBe(true));
   it.each(SEEDS)('seed %i', (seed) => {
     const [off, on] = [build(seed, false), build(seed, true)];
     const t = on.terrain;
