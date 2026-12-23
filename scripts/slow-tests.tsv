@@ -230,3 +230,30 @@ src/world/valleyEdges.test.ts	38	src/core/physics.ts src/core/terrain.ts src/mec
 src/world/valleyHead.test.ts	31	src/world/relief.ts src/world/stretch.ts	nightly
 src/world/views.test.ts	44	src/world/ascent/layout.ts src/world/relief.ts	nightly
 src/world/waterRun.test.ts	43	src/world/relief.draft.ts src/world/relief.ts src/world/water.ts	nightly
+src/mechanics/phantom/arrivalview.test.ts	43	src/mechanics/phantom/appear.ts src/mechanics/phantom/hunt.ts src/mechanics/phantom/huntkit.ts src/mechanics/phantom/phantom.ts src/mechanics/shared/huntGround.ts src/mechanics/shared/tuning.ts	nightly
+src/mechanics/phantom/courtinview.test.ts	30	src/mechanics/phantom/appear.ts src/mechanics/phantom/huntkit.ts src/mechanics/phantom/testkit.ts	nightly
+src/mechanics/phantom/huntfield.test.ts	42	src/mechanics/phantom/hunt.ts src/mechanics/phantom/huntkit.ts src/mechanics/phantom/phantom.ts	nightly
+src/mechanics/phantom/huntlive.test.ts	121	src/mechanics/phantom/hunt.ts src/mechanics/phantom/huntkit.ts src/mechanics/shared/damage.ts src/mechanics/shared/hitbox.ts src/mechanics/shared/tuning.ts	nightly
+src/mechanics/phantom/huntreread.test.ts	77	src/mechanics/phantom/hunt.ts src/mechanics/phantom/huntkit.ts src/mechanics/phantom/phantom.ts	nightly
+src/mechanics/phantom/huntwaves.test.ts	64	src/mechanics/phantom/hunt.ts src/mechanics/phantom/huntkit.ts src/mechanics/phantom/phantom.ts src/mechanics/shared/tuning.ts	nightly
+src/render/world/audienceHall.test.ts	38	src/game/prebuiltLevel.ts src/render/vfx/snow.ts src/render/world/audienceHall.ts src/render/world/ground.ts src/world/northLift.ts	nightly
+src/render/world/courtCoping.test.ts	25	src/render/world/courtCoping.ts src/render/world/forms.ts src/world/fortressCap.ts src/world/journey/palace/palace.ts	nightly
+src/render/world/forestTrails.test.ts	29	src/render/world/forestFloor.ts src/render/world/paths.ts src/world/index.ts src/world/journey/forestHunt.design.ts	nightly
+src/world/forestGround.test.ts	787	src/world/forestGround.ts src/world/forestRunGap.ts src/world/journey/forestHunt.ts src/world/northLift.ts src/world/relief.ts src/world/stretch.ts	nightly
+src/world/forestHang.test.ts	30	src/world/bodySurvey.ts	nightly
+src/world/journey/forestArrival.test.ts	43	src/mechanics/phantom/appear.ts src/mechanics/phantom/hunt.ts src/mechanics/player/index.ts src/mechanics/shared/tuning.ts src/world/journey/forestHunt.ts	nightly
+src/world/journey/forestBounds.test.ts	116	src/world/journey/forestHunt.design.ts src/world/journey/forestHunt.ts	nightly
+src/world/journey/forestFork.test.ts	40	src/mechanics/player/index.ts src/poc/world/routeDriver.ts src/world/journey/forestHunt.design.ts src/world/journey/smoothWay.ts	nightly
+src/world/journey/forestSides.test.ts	40	src/mechanics/player/index.ts src/poc/world/routeDriver.ts src/world/journey/forestHunt.design.ts src/world/journey/smoothWay.ts	nightly
+src/world/journey/forestWay.test.ts	42	src/mechanics/player/index.ts src/poc/world/routeDriver.ts src/world/journey/forestHunt.design.ts src/world/journey/smoothWay.ts	nightly
+src/world/journey/mourners.fight.test.ts	61	src/mechanics/combat/index.ts src/mechanics/heavy/heavy.ts src/mechanics/heavy/index.ts src/mechanics/phantom/index.ts src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/tuning.ts src/mechanics/wisp/index.ts src/world/journey/mourners.ts src/world/stretch.ts	nightly
+src/world/journey/mourners.test.ts	217	src/mechanics/player/testkit.ts src/mechanics/shared/growth.ts src/world/journey/forestHunt.ts src/world/journey/mourners.ts src/world/metrics.ts src/world/stretch.ts src/world/trunks.ts src/world/valleyRecess.ts	nightly
+src/world/northLift.reach.test.ts	106	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyGorge.ts	nightly
+src/world/stoneBridge.test.ts	125	src/game/crossingHints.ts src/mechanics/player/index.ts src/mechanics/player/jumpkit.ts src/mechanics/player/testkit.ts src/world/stoneBridge.ts src/world/stretch.ts src/world/valleyGorge.ts	nightly
+src/world/valleyCaps.test.ts	169	src/world/slideTop.ts	nightly
+src/world/valleyGorge.test.ts	64	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/stretch.ts src/world/valleyDrops.ts src/world/valleyGorge.ts src/world/valleyHillside.ts src/world/valleyRiver.ts src/world/valleyRock.ts src/world/water.ts	nightly
+src/world/valleyHeights.test.ts	43	src/mechanics/player/index.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyDrops.ts src/world/valleyGorge.ts src/world/valleyHillside.ts src/world/valleyRock.ts	nightly
+src/world/valleyRecess.test.ts	522	src/world/forestGround.ts src/world/journey/mourners.ts src/world/valleyRecess.ts	nightly
+src/world/valleyRiver.test.ts	81	src/world/valleyRiver.ts	nightly
+src/world/valleyRock.test.ts	140	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyDrops.ts src/world/valleyGorge.ts src/world/valleyRock.ts	nightly
+src/world/valleyRockTop.test.ts	387	src/world/forestGround.ts src/world/valleyGorge.ts src/world/valleyRock.ts	nightly
