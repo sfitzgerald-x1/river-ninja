@@ -1167,6 +1167,17 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
+   *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
+   *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
+   *  saved as dead before it is won. Needs `ground` or `companies`. Absent = after the 10 s it is as it was before it began. */
+  keeps?: boolean;
+  /** SEVERAL COMPANIES IN ONE BATTLE, each on a ground of its own (boxes, as `ground`; they never overlap), every member in exactly one. They share the
+   *  one turn. Only the company on whose ground he stands begins anything; the others stand at their posts, guard up, turn his blows and take nothing
+   *  from them, and no blow makes them join. As he crosses over, what is open still lands, the company he leaves walks back, and the other begins after
+   *  it and after `gap`. On no company's ground he is outside for all of them. The ground of a company that has fallen is ordinary ground; the battle is
+   *  won when every company has. Takes the place of `ground`, which is then left out. Absent = one body on one ground. */
+  companies?: { ids: number[]; ground: Box3[] }[];
   /** At most `max` members UP at once; the others wait unseen and come as those fall. A waiting member counts as living. Only a class
    *  that can wait unseen (the white assassins) is held back. A white assassin with `ambush.unseen` waits so; in a battle with `up` its
    *  circle does not call it, a free place does. Absent = all at once. */
