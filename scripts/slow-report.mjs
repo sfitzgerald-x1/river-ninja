@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { caseProblems, palaceCasePolicies } from './mechanic-proofs.mjs';
+import { caseProblems, fileCasePolicies } from './mechanic-proofs.mjs';
 
 export function writeReport(path, report) {
   mkdirSync(dirname(path), { recursive: true });
@@ -96,8 +96,10 @@ function main() {
   }
   let results;
   try {
-    const longCases = fullLong
-      ? palaceCasePolicies(JSON.parse(readFileSync('scripts/proof-cases.json', 'utf8')), { longSearch: true }) : undefined;
+    // Default shards check the whole slow roster. The separate long invocation only runs src/world/journey.
+    const longCases = fullLong ? Object.fromEntries(Object.entries(fileCasePolicies(
+      JSON.parse(readFileSync('scripts/proof-cases.json', 'utf8')), { longSearch: true },
+    )).filter(([file]) => file.startsWith('src/world/journey/'))) : undefined;
     results = summarizeShards({ inputs: SHARD_REPORTS, shardCount: 4, long: fullLong, sha: GITHUB_SHA, roster, jobResult: JOB_RESULT, longCases });
   } catch (error) {
     results = { files: [], failures: [{ suite: 'workflow', reason: String(error.message ?? error) }] };

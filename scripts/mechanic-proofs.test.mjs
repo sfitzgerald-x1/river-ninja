@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { caseProblems, contractPath, contractRuntimeChanged, palaceCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
+import { caseProblems, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
 import { summarizeShards, writeReport } from './slow-report.mjs';
 import { loadManifest, makePrPlan } from './test-suites.mjs';
 
@@ -59,6 +59,14 @@ test('shared movement dependencies trigger the short set, but type-only contract
   assert.deepEqual(makePrPlan(roster, [contractPath], { runtimeContract: false }).sentinels, []);
   assert.equal(contractRuntimeChanged(before, after.replace('32 = 32', '34 = 34')), true);
   assert.deepEqual(makePrPlan(roster, [contractPath]).sentinels, ['movement']);
+});
+
+test('a sim-only change cannot pass without the short movement and door proofs', () => {
+  for (const name of ['sim', 'loop', 'events']) {
+    const plan = makePrPlan(roster, [`src/core/${name}.ts`]);
+    assert.deepEqual(plan.sentinels, ['movement'], name);
+    assert.deepEqual(plan.jobs, [], `${name}: use the short set, not full slow jobs`);
+  }
 });
 
 test('edits to the case policy and to a sentinel test force the corresponding real short proofs', () => {
@@ -143,13 +151,23 @@ test('exact case contracts reject missing, additional, duplicate and wrongly act
   assert.deepEqual(caseProblems([active, skipped, active], contract), ['duplicate case normal > keeper']);
 });
 
+test('the policy pins the same-tick save regression and the full palace gate controls', () => {
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const policy = fileCasePolicies(contract);
+  const rewind = policy['src/game/worldReset.test.ts'].required;
+  assert.ok(rewind.some((name) => name.includes('a boss falls in the very step in which he comes back, and a gate’s lift is due in it')));
+  const gate = policy['src/world/journey/palace/gatePress.test.ts'].required;
+  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 12);
+  assert.ok(gate.some((name) => name.includes('the control: a bar')));
+});
+
 test('Palace long mode replaces only its seven search placeholders and nightly adds the four Shogun diagnostics', () => {
   const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
   const walk = 'src/world/journey/palace/fullWalk.test.ts';
   const shogun = 'src/world/journey/palace/shogunFight.test.ts';
-  const baseline = palaceCasePolicies(contract);
-  const long = palaceCasePolicies(contract, { longSearch: true });
-  const nightly = palaceCasePolicies(contract, { shogunDiagnostics: true });
+  const baseline = fileCasePolicies(contract);
+  const long = fileCasePolicies(contract, { longSearch: true });
+  const nightly = fileCasePolicies(contract, { shogunDiagnostics: true });
   assert.equal(baseline[walk].skipped.length, 7);
   assert.equal(baseline[shogun].skipped.length, 4);
   assert.deepEqual(long[walk].required, [...baseline[walk].required, ...contract.longSearch[walk]]);
@@ -218,7 +236,8 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
   const roster = Array.from({ length: 4 }, (_, i) => `src/gate-${i + 1}.test.ts`);
   mkdirSync(join(dir, 'scripts'));
   writeFileSync(join(dir, 'scripts/slow-tests.tsv'), roster.map((file) => `${file}\t1\t${file}\tpr\tgate`).join('\n'));
-  writeFileSync(join(dir, 'scripts/proof-cases.json'), JSON.stringify({ default: {}, longSearch: {} }));
+  writeFileSync(join(dir, 'scripts/proof-cases.json'), JSON.stringify({ default: {}, longSearch: {},
+    deciding: { 'src/game/worldReset.test.ts': ['same-tick save and gate lift'] } }));
   for (const [i, file] of roster.entries()) {
     writeReport(join(dir, `proof-artifacts/slow-shard-${i + 1}/slow.json`), {
       version: 1, sha, shard: `${i + 1}/4`, files: [{ file }], failures: [],
@@ -237,6 +256,7 @@ test('the verdict CLI reports its scope: a short green cannot clear a long-only 
     assert.equal(report.fullLong, fullLong);
     assert.equal(report.outcome, fullLong ? 'failure' : 'success');
     assert.equal(report.unattributedFailure, fullLong);
+    assert.ok(!report.failures.some(({ file }) => file === 'src/game/worldReset.test.ts'), 'Journey long does not owe a second save run');
   };
   run(false);
   run(true);

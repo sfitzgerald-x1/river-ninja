@@ -17,7 +17,7 @@ import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } fro
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { caseProblems, contractPath, contractRuntimeChanged, movement, palaceCasePolicies, requiredWatches, selectSentinels, validateRequiredWatches } from './mechanic-proofs.mjs';
+import { caseProblems, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, validateRequiredWatches } from './mechanic-proofs.mjs';
 import { mechanicOf, writeReport } from './slow-report.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -37,7 +37,7 @@ const MEASUREMENT_ONLY = new Map([
 ]);
 // The fast save files are proofs, not opt-in diagnostics. The full gate-press run must exercise all 12 gates,
 // the count and the mutation control; the short movement form intentionally executes only named cases.
-const ALWAYS_ACTIVE = new Set(['src/game/runSave.test.ts', 'src/game/resume.test.ts', 'src/game/shrineResume.test.ts']);
+const ALWAYS_ACTIVE = new Set(['runSave', 'resume', 'shrineResume', 'mapEdition', 'mapEditionPalace'].map((name) => `src/game/${name}.test.ts`));
 const GATE_PRESS = 'src/world/journey/palace/gatePress.test.ts';
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // code units: the same order on every machine
@@ -110,6 +110,15 @@ function checkGuards(manifest) {
     if (!stat(path)?.isFile() || manifest.some(({ test }) => test === path)) throw new Error(`required save proof must stay in the fast suite: ${path}`);
   }
   validateRequiredWatches(manifest, Object.keys(requiredWatches));
+  const contract = readCases();
+  const policies = fileCasePolicies(contract);
+  for (const path of new Set([...ALWAYS_ACTIVE, ...Object.values(requiredWatches).flat(), ...Object.keys(policies)])) {
+    const names = policies[path]?.required;
+    if (!stat(path)?.isFile() || !Array.isArray(names) || !names.length || names.some((name) => typeof name !== 'string' || !name.trim())
+      || new Set(names).size !== names.length || (Object.hasOwn(contract.default, path) && Object.hasOwn(contract.deciding ?? {}, path))) {
+      throw new Error(`required proof must have a valid named case policy: ${path}`);
+    }
+  }
   log(`${manifest.filter(({ tier }) => tier !== 'nightly').length} critical proofs have exact watches and the required save/gate floors`);
 }
 
@@ -383,8 +392,7 @@ async function main() {
     if (shogunDiagnostics) process.env.SHOGUN_ROWS = '1';
     else delete process.env.SHOGUN_ROWS;
   }
-  const contract = !fast && (sentinel || roster.some(({ test }) => test === 'src/world/journey/palace/fullWalk.test.ts' || test === 'src/world/journey/palace/shogunFight.test.ts'))
-    ? readCases() : undefined;
+  const contract = readCases();
   const sentinelCases = sentinel ? contract.sentinels[only[0]] : undefined;
   if (sentinel) {
     if (process.env.JOURNEY_LONG || process.env.PALACE_GATE_SEARCH === '1') throw new Error('sentinels require the default form');
@@ -425,9 +433,9 @@ async function main() {
     if (absent.length) throw new Error(`vitest didn't discover selected files: ${absent.join(', ')}`);
     if (values.list) console.log(tests.sort(byName).join('\n'));
     else {
-      const casePolicy = sentinelCases || (contract && palaceCasePolicies(contract, {
-        longSearch: process.env.PALACE_GATE_SEARCH === '1', shogunDiagnostics,
-      }));
+      const casePolicy = sentinelCases ?? fileCasePolicies(contract, {
+        longSearch: !fast && process.env.PALACE_GATE_SEARCH === '1', shogunDiagnostics,
+      });
       const picked = tests.flatMap((test) => specs.get(test));
       if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
       await run(vitest, picked, {

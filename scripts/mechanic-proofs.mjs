@@ -8,7 +8,8 @@ export const contractRuntimeChanged = (before, after) =>
   stripTypeScriptTypes(before, { mode: 'transform' }) !== stripTypeScriptTypes(after, { mode: 'transform' });
 
 export const movement = new Set([
-  ...['contract', 'gates', 'math', 'physics', 'terrain'].map((name) => `src/core/${name}.ts`),
+  // Sim advances actors and gate time; Loop picks live fixed-step cadence; EventBus delivers gate/boss state changes.
+  ...['contract', 'events', 'gates', 'loop', 'math', 'physics', 'sim', 'terrain'].map((name) => `src/core/${name}.ts`),
   ...['kinematics', 'player', 'separation', 'tuning'].map((name) => `src/mechanics/shared/${name}.ts`),
   ...['abilities', 'playerCombat'].map((name) => `src/mechanics/combat/${name}.ts`),
   ...['enclosure', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit'].map((name) => `src/mechanics/player/${name}.ts`),
@@ -79,9 +80,12 @@ export function validateRequiredWatches(roster, changed) {
   }
 }
 
-// Long variants turn on named diagnostics, or replace explicitly skipped placeholder titles with the real search titles.
-export function palaceCasePolicies(contract, { longSearch = false, shogunDiagnostics = false } = {}) {
-  const policies = { ...contract.default };
+// Full-file proofs must pass every deciding case; their unrelated diagnostics may still run or skip.
+// The Palace's exact contracts also check inventory; long variants turn on diagnostics or replace search placeholders.
+export function fileCasePolicies(contract, { longSearch = false, shogunDiagnostics = false } = {}) {
+  const policies = { ...Object.fromEntries(Object.entries(contract.deciding ?? {}).map(([file, required]) => [
+    file, { required, allowOtherCases: true },
+  ])), ...contract.default };
   if (longSearch) for (const [file, searches] of Object.entries(contract.longSearch)) {
     const baseline = policies[file];
     policies[file] = { ...baseline, required: [...baseline.required, ...searches], skipped: [] };
@@ -95,11 +99,12 @@ export function palaceCasePolicies(contract, { longSearch = false, shogunDiagnos
 
 // Selected = expected to execute to completion, not just collected. In exact mode, declaring a new case (even
 // it.todo) also requires a decision. Compare full names, not counts or substrings, and reject duplicate names.
-export function caseProblems(cases, { required, skipped = [], exact = false }) {
+export function caseProblems(cases, { required, skipped = [], exact = false, allowOtherCases = false }) {
   const actual = new Map();
   const problems = [];
+  const expected = new Set([...required, ...skipped]);
   for (const { name, state } of cases) {
-    if (actual.has(name)) problems.push(`duplicate case ${name}`);
+    if (actual.has(name) && (!allowOtherCases || expected.has(name))) problems.push(`duplicate case ${name}`);
     actual.set(name, state);
   }
   for (const name of required) if (actual.get(name) !== 'passed') {
@@ -108,8 +113,7 @@ export function caseProblems(cases, { required, skipped = [], exact = false }) {
   for (const name of skipped) if (actual.get(name) !== 'skipped') {
     problems.push(`long-only case must be skipped here (${actual.get(name) ?? 'missing'}): ${name}`);
   }
-  const expected = new Set([...required, ...skipped]);
-  for (const [name, state] of actual) if (!expected.has(name) && (exact || state !== 'skipped')) {
+  for (const [name, state] of actual) if (!allowOtherCases && !expected.has(name) && (exact || state !== 'skipped')) {
     problems.push(`unexpected case ${state}: ${name}`);
   }
   return problems;

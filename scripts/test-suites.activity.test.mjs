@@ -14,8 +14,12 @@ const measurement = 'src/mechanics/bandit/lieutenant.measure.test.ts';
 const gatePress = 'src/world/journey/palace/gatePress.test.ts';
 const runSave = 'src/game/runSave.test.ts';
 const fastSibling = 'src/a.test.ts';
+const worldReset = 'src/game/worldReset.test.ts';
+const rewindSuite = 'a death takes the world back to the last save point, exactly as a reload does';
+const decidingCase = 'a boss falls in the very step in which he comes back, and a gate’s lift is due in it: it lifts first, as for a reload (Sol)';
+const decidingName = `${rewindSuite} > ${decidingCase}`;
 
-function fixture(t) {
+function fixture(t, { rewind } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -24,8 +28,10 @@ function fixture(t) {
     writeFileSync(file, contents, options);
   };
   const row = (path, tier) => `${path}\t1\t${path}\t${tier}\tfixture\n`;
-  put('scripts/slow-tests.tsv', row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
-    + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly'));
+  const roster = rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
+    + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly');
+  const changed = rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
+  put('scripts/slow-tests.tsv', roster);
   put('vite.config.mjs', 'export default { test: { include: ["src/**/*.test.ts"] } };\n');
   put(runtimeSkip, 'import { it } from "vitest"; it("skips during execution", (ctx) => ctx.skip());\n');
   put(declaredSkip, 'import { it } from "vitest"; it.skip("skipped at declaration", () => {});\n');
@@ -34,11 +40,17 @@ function fixture(t) {
   put(gatePress, 'import { it } from "vitest"; it("has 12 gates", () => {}); for (let i = 0; i < 13; i++) it.skip(`gate ${i}`, () => {});');
   put(runSave, 'import { it } from "vitest"; it.skip("saves", () => {});');
   put(fastSibling, 'import { it } from "vitest"; it("passes", () => {});');
+  if (rewind) put(worldReset, `import { describe, it } from 'vitest';
+    describe(${JSON.stringify(rewindSuite)}, () => {
+      it('ordinary respawn', () => {});
+      ${rewind === 'missing' ? '' : `it${rewind === 'skipped' ? '.skip' : ''}(${JSON.stringify(decidingCase)}, () => {});`}
+    });
+  `);
   // Supply only the merge-parent and changed-path facts used by the planner. Tests execute in real Vitest.
   put('bin/git', `#!${process.execPath}\nconst args = process.argv.slice(2).join(' ');
 if (args === 'rev-list --parents -n 1 HEAD') console.log('merge base head');
-else if (args === 'diff --name-only --no-renames -z HEAD^1 HEAD') process.stdout.write(${JSON.stringify([runtimeSkip, declaredSkip, partial].join('\0') + '\0')});
-else if (args === 'show HEAD^1:scripts/slow-tests.tsv') process.stdout.write(${JSON.stringify(row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long') + row(partial, 'pr') + row(measurement, 'nightly'))});
+else if (args === 'diff --name-only --no-renames -z HEAD^1 HEAD') process.stdout.write(${JSON.stringify(changed.join('\0') + '\0')});
+else if (args === 'show HEAD^1:scripts/slow-tests.tsv') process.stdout.write(${JSON.stringify(roster)});
 else process.exit(2);
 `, { mode: 0o755 });
   symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
@@ -47,7 +59,8 @@ else process.exit(2);
   }
   const sentinel = 'src/short-proof.test.ts';
   put(sentinel, 'import { describe, it } from "vitest"; describe("fort", () => { it("holds", () => {}); it("unselected", () => { throw Error("this must not run"); }); });');
-  put('scripts/proof-cases.json', JSON.stringify({ sentinels: {
+  put('scripts/proof-cases.json', JSON.stringify({ default: {}, longSearch: {}, nightlyDiagnostics: [],
+    deciding: rewind ? { [worldReset]: [decidingName] } : {}, sentinels: {
     movement: { [sentinel]: { required: ['fort > holds'] } },
     'world-geometry': { [sentinel]: { required: ['fort > wrong gate'] } },
   } }));
@@ -92,6 +105,14 @@ test('every selected slow file must run a test, not just every shard', (t) => {
   const save = run(['fast', '--shard=2/2', fastSibling, runSave]);
   assert.equal(save.status, 1, save.log);
   assert.match(save.log, /no test ran in a required save proof/);
+});
+
+test('a passing respawn cannot hide a missing or skipped same-tick save and gate-lift case', (t) => {
+  for (const rewind of ['active', 'skipped', 'missing']) {
+    const result = fixture(t, { rewind })(['pr', '--shard=1/1']);
+    assert.equal(result.status, rewind === 'active' ? 0 : 1, result.log);
+    if (rewind !== 'active') assert.ok(result.log.includes(`required case ${rewind}: ${decidingName}`), result.log);
+  }
 });
 
 test('sentinel executes only the exact named case and fails for a different gate case', (t) => {
