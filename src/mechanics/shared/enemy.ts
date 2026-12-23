@@ -5,6 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { hash01 } from '../../core/math';
 import { CLASS_VARIANCE } from './tuning';
 import { isPlayerActor } from './player';
+import type { StarEvasion, StarGuard, StarThrow } from './starGuard';
 
 export type AlertReason = 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss';
 
@@ -23,6 +24,13 @@ export interface EnemyActor extends Actor {
    * launcher cue only when this exists and returns true.
    */
   launchable?(): boolean;
+  /** Optional, all three together: this class has taken the rule 'struck by a star, he moves' (starGuard.ts says how). The rule's state… */
+  readonly starGuard?: StarGuard;
+  /** …is he busy now, so that a star lands on him ('star': in a stagger or a fall a star caused, no further one lands;
+   *  'rise': in the rise a star woke him into, one more does)… */
+  starBusy?(ctx: SimContext): boolean | 'star' | 'rise';
+  /** …and a star has struck him (`star.landed`: he moves within STAR.react s, the answer is null) or is evaded now (his way of it, begun). */
+  evadeStar?(ctx: SimContext, star: StarThrow): StarEvasion | null;
 }
 
 export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';
@@ -188,5 +196,6 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     ...(p?.abilities ? { abilities: p.abilities } : {}),
     ...(p?.throwTarget !== undefined ? { throwTarget: p.throwTarget } : {}),
     ...(p?.fireTarget ? { fireTarget: p.fireTarget } : {}),
+    ...(p?.lockOutOfReach ? { lockOutOfReach: true } : {}),
   };
 }

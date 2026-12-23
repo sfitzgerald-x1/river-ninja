@@ -11,6 +11,7 @@ import { hitCrossesEdge, turnsStandingBy } from './battle';
 import type { Actor, HitInfo, HitKind, HitResult, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, clamp, norm3 } from '../../core/math';
+import { evadesStar, struckUnderStarRule, underStarRule } from './starGuard';
 import { ABILITY, FEEL } from './tuning';
 
 /**
@@ -246,9 +247,18 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
     ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind });
     return { ...NO_HIT, deflected: true };
   }
+  const ruled = underStarRule(target); // (null: a class that has not taken the star rule; nothing below differs for it)
+  const by = ruled && evadesStar(ctx, ruled, hit);
+  if (by) {
+    // (a star he evades, starGuard.ts: the spark and sound of a guard, and the star is spent on it. `by`: how, as it happens; his pose may be another before the next picture)
+    const d = norm3(hit.knockback);
+    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind, by });
+    return { ...NO_HIT, deflected: true };
+  }
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.withheld) return res; // a conditional hit that would have landed: nothing applied, nothing emitted
   if (res.applied) {
+    if (ruled && !res.killed) struckUnderStarRule(ctx, ruled, hit);
     // a finisher the receiver did not execute landed as an ordinary swipe: the event and the hit-stop say so
     const kind = (hit.kind as string) === 'finisher' && !res.executed ? ('swipe' as typeof hit.kind) : hit.kind;
     const dir = norm3(hit.knockback);
