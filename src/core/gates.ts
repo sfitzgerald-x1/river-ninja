@@ -98,9 +98,10 @@ export class GateController {
     private readonly opts: GateControllerOptions = {},
   ) {
     const ev = sim.events;
+    // (the leaves of fort 1's gate, the Bandit King's, shed the player like its posts and its lintel: world/ascent/build.ts)
     for (const f of sim.level.forts)
       if (f.seal?.length)
-        this.sealed.set(f.id, f.seal.map((box) => ({ id: this.nextSolidId++, box, material: 'stone', tag: 'seal', group: f.id })));
+        this.sealed.set(f.id, f.seal.map((box) => ({ id: this.nextSolidId++, box, material: 'stone', tag: 'seal', group: f.id, ...(f.id === 1 ? { slideTop: true } : {}) })));
     if (this.sealed.size || opts.extraSolids?.().length) this.apply();
     ev.on('bossEngaged', (e) => {
       const f = this.fort(e.fortId);
