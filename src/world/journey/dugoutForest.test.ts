@@ -13,7 +13,7 @@ import { FOREST_DESIGN } from './forestHunt.design';
 
 const T = 900_000;
 /** gap and bay: x, z, radius, written out again */
-const OPEN = [[-53, 648, 3.4], [-58, 648, 6.5], [-63, 648, 6.5], [-69, 648, 3.6]];
+const OPEN = [[-50, 648, 3], [-53, 648, 3.4], [-58, 648, 6.5], [-63, 648, 6.5], [-69, 648, 3.6]];
 /** nobody stands and nobody hides here */
 const KEEP = { x0: -72, x1: -40, z0: 641, z1: 655 };
 const inKeep = (x: number, z: number) => x >= KEEP.x0 && x <= KEEP.x1 && z >= KEEP.z0 && z <= KEEP.z1;
@@ -40,7 +40,7 @@ function cut(L: Level): Level {
 }
 
 describe('the dugout behind D5: the forest leaves its gap and its bay open and hides the way there', () => {
-  it('the design: four discs more with it on, D5 3 m wide instead of 4, and nothing else', () => {
+  it('the design: five discs more with it on, D5 3 m wide instead of 4, and nothing else', () => {
     const [on, off] = [true, false].map((s) => switched(s, () => ({ nodes: FOREST_DESIGN.nodes, opens: FOREST_DESIGN.opens, trails: FOREST_DESIGN.trails })));
     expect(on.opens.filter((q) => !off.opens.includes(q)).map((q) => [q.x, q.z, q.r])).toEqual(OPEN);
     expect(off.opens.every((q) => on.opens.includes(q))).toBe(true);
@@ -84,6 +84,10 @@ describe('the dugout behind D5: the forest leaves its gap and its bay open and h
       // at the dead end he turns round free of the growth: a circle of 2.5 m round its middle, where a body is 0.4 m wide
       const turning = Array.from({ length: 16 }, (_, k) => depth(-37 + 2.9 * Math.cos((k * Math.PI) / 8), 650 + 2.9 * Math.sin((k * Math.PI) / 8)));
       expect(Math.max(...turning, depth(-37, 650)), 'growth in the dead end').toBe(0);
+      // the gap itself, x -54 ... -48, z 646 ... 650, slows him nowhere
+      let inGap = 0;
+      for (let x = -54; x <= -48; x += 0.5) for (let z = 646; z <= 650; z += 0.5) inGap = Math.max(inGap, depth(x, z));
+      expect(inGap, 'growth in the gap').toBe(0);
       const thick = [644, 646, 648, 650, 652].map((z) => ({ z, d: Math.max(...[-47, -46, -45, -44, -43].map((x) => depth(x, z))) }));
       console.log(`DUGOUT seed ${seed}: the curtain ${least.toFixed(2)} m from the nearest trail; the deepest growth before the gap, by row: ${thick.map((q) => `z ${q.z} ${q.d.toFixed(1)} m`).join(', ')}`);
       expect(thick.filter((q) => q.d < 2.5).map((q) => `z ${q.z}: ${q.d.toFixed(2)} m`), 'no gap in the curtain').toEqual([]);

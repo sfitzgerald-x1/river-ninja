@@ -86,6 +86,8 @@ const DRAWN = {
     { x: -9.0, z: 651.0, r: 4.5 },
     // THE DUGOUT behind the dead end D5: its gap in the rock and the bay behind it, open snow. Nothing is open BEFORE the gap, and no trail leads
     // there: the thicket stands as thick as anywhere (the user: "The entrance should be thickly covered in bamboo to hide it")
+    // (the first one the gap's mouth: he has to get through it, past the knight, at full speed)
+    { x: -50.0, z: 648.0, r: 3.0, dugout: true },
     { x: -53.0, z: 648.0, r: 3.4, dugout: true },
     { x: -58.0, z: 648.0, r: 6.5, dugout: true },
     { x: -63.0, z: 648.0, r: 6.5, dugout: true },
