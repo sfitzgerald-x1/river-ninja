@@ -39,7 +39,9 @@ type XZ = { x: number; z: number };
 
 const WHITE = H.white.id, CAMP = S.camps.hollow.ids, ARCHER = CAMP[2];
 const GRADES = [{ name: 'decent', slow: 0, miss: 0.2 }, { name: 'ordinary', slow: 0.12, miss: 0.25 }] as const;
-type Grade = (typeof GRADES)[number];
+/** he who grabs it and sprints out and never rolls: the white must be able to hurt him (rows 2 and 3) */
+const PLAIN = { name: 'never rolls', slow: 0, miss: 1 } as const;
+type Grade = (typeof GRADES)[number] | typeof PLAIN;
 
 const ROW = {
   /** s: the fight's limit; what he may take to reach the find; the whole of a flight */
@@ -58,10 +60,12 @@ const ROW = {
   stand: { slope: 45, wade: 0.8, gap: 0.5 },
   body: { r: 0.35, h: 1.7 },
   screen: { w: 1280, h: 720 },
-  /** the Mechanics Lead (2ae1642c, 367abfb9), of 20: he is a GUARD, so he has a floor of his own. In the open fight he begins a strike before he falls, and it lasts `secs` at the median; of those who grab the
-   *  shuriken and sprint he has begun one strike at `met` before the fire and another before the camp's opening. And the player's side: fights won, flights survived with the camp dead (`out`) and alive (`whole`), hearts lost
+  /** the Mechanics Lead (2ae1642c, 367abfb9, cfbbd7fd), of 20: he is a GUARD, so he has a floor of his own. In the open fight he begins a strike before he falls, and it lasts `secs` at the median; of those who grab the
+   *  shuriken and sprint two of his cuts fall on the way of `met` before the camp's opening, each warned of in full, and of those who never roll `hurt` are hit at least once, with the camp dead and alive. And the player's side: fights won, flights survived with the camp dead (`out`) and alive (`whole`), hearts lost
    *  at the median */
-  bars: { decent: { wins: 18, hearts: 1, out: 18, whole: 16 }, ordinary: { wins: 14, hearts: 2, out: 14, whole: 10 }, taken: 16, begins: 18, secs: 8, met: 18 },
+  bars: { decent: { wins: 18, hearts: 1, out: 18, whole: 16 }, ordinary: { wins: 14, hearts: 2, out: 14, whole: 10 }, taken: 16, begins: 18, secs: 8, met: 18, hurt: 16 },
+  /** s: his warning in full (the cut lands 0.8 s after it opens) */
+  warned: 0.79,
 } as const;
 const PLACES = { bend: [38.4, -69.2], fire: [48.6, -69], opening: [54, -77] } as const satisfies Record<string, P2>;
 type Place = keyof typeof PLACES;
@@ -129,7 +133,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
 
     const o = {
       sim, p, men, white, lost: 0, taken: false, /** sim s of the white's cue */ woke: null as number | null, /** somebody of the camp stirred before that */ early: false,
-      strikes: [] as Tell[], /** warnings of his that began, whatever became of them */ begun: 0, /** cuts of his with no warning at all */ unannounced: 0, gaveUp: null as GaveUp | null, died: null as Vec3 | null, killer: null as number | null,
+      strikes: [] as Tell[], /** warnings of his that began, whatever became of them */ begun: 0, /** blows of the white's own that hurt him */ byHim: 0, /** cuts of his with no warning at all */ unannounced: 0, gaveUp: null as GaveUp | null, died: null as Vec3 | null, killer: null as number | null,
       /** s with so many of them alert at once */ hunted: new Map<number, number>(), /** steps on which the white's warning and another's ran, and on which any two did */ both: 0, pairs: 0,
       /** row 4: s he has been outside without a break, whether that ever came to 3 s, and what broke the rule */ outside: 0, wasOut: false, late: 0, strays: [] as string[],
       /** row 5: steps with the white's body in a solid, and the first */ inside: 0, where: '',
@@ -155,7 +159,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
       tell = null;
     });
     // (the blow is published after the death it brings)
-    sim.events.on('hit', (e) => { if (e.targetId === p.id && e.killed) o.killer = e.attackerId; });
+    sim.events.on('hit', (e) => { if (e.targetId !== p.id) return; if (e.killed) o.killer = e.attackerId; if (e.attackerId === WHITE) o.byHim++; });
     sim.events.on('playerDamaged', (e) => { o.lost += e.amount; });
     sim.events.on('playerDied', () => { o.died = { ...p.pos }; });
 
@@ -271,8 +275,8 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     const inward = follow([...way.slice(from), [H.white.at[0] + side, H.white.at[1]], [H.find.at[0], H.find.at[1]]], p);
     while (sim.time < wait) s.step(null);
     for (const end = sim.time + ROW.grab; sim.time < end && p.alive() && !s.taken;) { const to = inward.next(); s.step(to, whole && s.woke === null && inward.k < bend - from ? 'sneak' : 'run'); }
-    const fled = sim.time, before = s.begun, line = follow(out, p), reached: Partial<Record<Place, number>> = {};
-    let there: number | null = null, met: number | null = null, toFire = 0, toOpening = 0;
+    const fled = sim.time, before = s.begun, struck = s.strikes.length, byHim0 = s.byHim, line = follow(out, p), reached: Partial<Record<Place, number>> = {};
+    let there: number | null = null, met: number | null = null, toFire = 0, toOpening = 0, cuts = 0, hurried = 0;
     while (sim.time - fled < ROW.flight && p.alive()) {
       const to = line.next();
       if (line.k >= outLast) there ??= sim.time;
@@ -282,11 +286,12 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
       if (met === null && s.begun > before && reached.opening === undefined) met = sim.time - fled;
       if (reached.fire === undefined) toFire = s.begun - before;
       if (reached.opening === undefined) toOpening = s.begun - before;
+      if (reached.opening === undefined) { const fell = s.strikes.slice(struck); cuts = fell.length; hurried = fell.filter((k) => k.drawn < ROW.warned).length; }
       if (p.alive()) for (const name of NAMES) if (reached[name] === undefined && off(PLACES[name], p.pos) < ROW.by) reached[name] = s.lost;
     }
     const top = most([...s.hunted.keys()]);
     return {
-      seed, met, barred: toFire >= 1 && toOpening >= 2, toFire, toOpening, taken: s.taken, woke: s.woke !== null, early: s.early,
+      seed, met, barred: cuts >= 2 && !hurried, toFire, toOpening, cuts, hurried, onWay: s.byHim - byHim0, taken: s.taken, woke: s.woke !== null, early: s.early,
       died: s.died && { at: s.died, by: s.killer }, lost: s.lost, reached,
       there: there !== null, secs: sim.time - fled, gaveUp: s.gaveUp, at: { ...p.pos },
       top, topSecs: s.hunted.get(top) ?? 0, both: s.both, pairs: s.pairs, wasOut: s.wasOut, late: s.late, strays: s.strays, inside: s.inside, where: s.where,
@@ -348,13 +353,13 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     });
     const met = r.flatMap((q) => (q.met === null ? [] : [q.met])), alive = r.filter((q) => !q.died).length, limit = ROW.bars[grade.name];
     console.log([
-      `WHITE 2 grab and run, ${grade.name}`, `taken ${taken}/${RUNS}`, `a strike begun at him before the fire in ${counted(r, (q) => q.toFire > 0)}, and another before the opening in ${counted(r, (q) => q.barred)}, the first after ${met.length ? `${med(met).toFixed(1)} s` : 'never'}`, ...places, `came to (${LAST.join(', ')}) ${counted(r, (q) => q.there)}, died ${counted(r, (q) => !!q.died)}`,
+      `WHITE 2 grab and run, ${grade.name}`, `taken ${taken}/${RUNS}`, `two cuts on his way before the opening, warned in full, in ${counted(r, (q) => q.barred)} (cuts ${r.map((q) => q.cuts).join(' ')}; ${sum(r.map((q) => q.hurried))} warned too short), hit by him on the way in ${counted(r, (q) => q.onWay > 0)}, the first strike begun after ${met.length ? `${med(met).toFixed(1)} s` : 'never'}`, ...places, `came to (${LAST.join(', ')}) ${counted(r, (q) => q.there)}, died ${counted(r, (q) => !!q.died)}`,
       `hearts lost in all: median ${med(lost)}, worst ${most(lost)}`, `he gave up in ${gone.length}/${RUNS}, ${med(gone.map((g) => g.secs)).toFixed(1)} s after his cue at the median`,
     ].join(' | '));
     for (const q of r.slice(0, 3)) console.log(`  run ${q.seed}: ${q.taken ? 'taken' : 'not taken'}, ${q.lost} hearts lost, ${ended(q)}; the white ${q.woke ? quit(q.gaveUp) : 'never woke'}`);
     expect(r.some((q) => q.woke), 'he never woke, so this shows nothing').toBe(true);
     expect(taken, 'runs in which the find was taken').toBeGreaterThanOrEqual(bar(ROW.bars.taken));
-    expect(r.filter((q) => q.barred).length, 'runs in which he struck at him before the fire and again before the opening').toBeGreaterThanOrEqual(bar(ROW.bars.met));
+    expect(r.filter((q) => q.barred).length, 'runs in which two of his cuts fell on the way before the opening, each warned in full').toBeGreaterThanOrEqual(bar(ROW.bars.met));
     expect(alive, 'runs he got out of alive').toBeGreaterThanOrEqual(bar(limit.out));
     expect(med(lost), 'hearts lost at the median').toBeLessThanOrEqual(limit.hearts);
   }, LONG);
@@ -374,6 +379,16 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     }
     expect(r.some((q) => q.woke), 'he never woke, so this shows nothing').toBe(true);
     expect(RUNS - dead.length, 'runs he got out of alive').toBeGreaterThanOrEqual(bar(ROW.bars[grade.name].whole));
+  }, LONG);
+
+  for (const whole of [false, true]) it(`${whole ? 3 : 2}: he who never rolls, the camp ${whole ? 'alive' : 'dead'}`, () => {
+    const r = seeds((n) => flee(PLAIN, whole, n), whole ? 301 : 201), hurt = r.filter((q) => q.onWay > 0).length;
+    console.log([
+      `WHITE ${whole ? 3 : 2} he who never rolls, the camp ${whole ? 'alive' : 'dead'}`, `hit by the white on his way out in ${hurt}/${RUNS}`, `two cuts before the opening in ${counted(r, (q) => q.barred)} (cuts ${r.map((q) => q.cuts).join(' ')})`,
+      `hearts lost: median ${med(r.map((q) => q.lost))}, worst ${most(r.map((q) => q.lost))}`, `died ${counted(r, (q) => !!q.died)}`,
+    ].join(' | '));
+    expect(r.some((q) => q.woke), 'he never woke, so this shows nothing').toBe(true);
+    expect(hurt, 'runs in which the white hit him').toBeGreaterThanOrEqual(bar(ROW.bars.hurt));
   }, LONG);
 
   // (his way ends with the boxes of `ambush.pursueArea`: phantom.ts lets go after 3 s outside them)
