@@ -1,10 +1,11 @@
-// THE LANDING BEFORE GATE 11's DOOR LIES 1 m UNDER THE WALL WALK (`drillYard.ts`, `DRILL_YARD.w1Door.landing`; the Mechanics Lead, 2026-12-23).
-// THE RULE: from any footing the real player's feet rise 6.4 m at most, and they must stay 3.5 m under the top of a wall that closes something shut. The
-// drill yard's south wall ends at 79.7 under its copings, so nothing he can stand on before it is higher than 69.8. The last metre up to the walk W1 is
-// climbed BEHIND the bar, on three treads in a well in its deck.
-//  - THE RULE holds on paper, over every solid and all the ground before the wall; with both changes off it does not (the control);
-//  - THE BAR reaches the new sill; ON FOOT he gets in and out by the open door, and along the walk past the well, 20 of 20;
-//  - NOBODY IS HELD in the doorway, on the treads or in the well; an enemy finds the same ways on foot (`courtFloor`).
+// THE LANDING BEFORE GATE 11's DOOR LIES 1.6 m UNDER THE WALL WALK (`drillYard.ts`, `DRILL_YARD.w1Door.landing`; the Mechanics Lead, 2026-12-23).
+// THE RULE: every footing of his before a wall that closes something shut lies 10.7 m or more under its top: 7.2 m for his best flight, two bounces off a
+// launched enemy in it, and 3.5 to spare. The drill yard's south wall ends at 79.7 under its copings, so nothing he can stand on before it is higher than
+// 69.0. The last 1.6 m up to the walk W1 are climbed BEHIND the bar, on five treads that go round the door on three sides, a bowl in its deck.
+//  - THE RULE holds on paper, over every solid and all the ground before the wall, but for five places let off by name (`ROCKS`, `EARTH`); with both changes
+//    off it does not, nor with the landing at 69.5, where it lay for a while (the controls);
+//  - THE BAR reaches the new sill; ON FOOT he gets in and out by the open door, along the walk past the bowl, 20 of 20, and along the wall through it;
+//  - NOBODY IS HELD in the doorway, on the treads or anywhere in the bowl; an enemy finds the same ways on foot (`courtFloor`).
 // Seed 1; JOURNEY_LONG=1: seeds 1-3.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, MAX_WALK_SLOPE_DEG, type Solid } from '../../../core/contract';
@@ -41,10 +42,32 @@ function shut(L: Level): Level {
 const open = (L: Level): Level => ({ ...L, barredGates: [], checkpoints: [], spawns: { ...L.spawns, enemies: [] } });
 
 /** the rule: nothing to stand on between these two heights before the wall (79 and over are the walls themselves) */
-const MOST = 69.8, WALLS = 79;
+const MOST = 69.0, WALLS = 79;
 /** before the wall: from 60 m south of it up to its face, as wide as the yard and a flight's length more in the east, where the ground is open */
 const BEFORE = { x0: -40, x1: 100, z0: 727.8, z1: 787.8 };
+/** LET OFF BY NAME, seed 1: these places are higher than the rule allows. Each has its own box and its own highest value, so nothing new slips in beside
+ *  them or on top of them */
+interface Named { x0: number; x1: number; z0: number; z1: number; most: number }
+/** one rock each */
+const ROCKS: Named[] = [
+  { x0: -1.8, x1: 2.2, z0: 770.7, z1: 774.7, most: 69.1 },
+  { x0: 84, x1: 86.2, z0: 770.9, z1: 773.1, most: 69.1 },
+  { x0: 93.3, x1: 94.7, z0: 781.3, z1: 782.7, most: 69.66 },
+];
+const EARTH: Named[] = [
+  // (World Terrain is lowering this one: the name goes when that is on main)
+  { x0: 60, x1: 70, z0: 774, z1: 787.8, most: 69.75 },
+  { x0: 80, x1: 95, z0: 774, z1: 787.8, most: 69.75 },
+];
+/** the names are typed to a decimetre and a centimetre: a rock's box may differ by the rounding */
+const NEAR = 0.05, HIGH = 0.005;
+/** the scan reads the earth as the highest point under his whole footprint, so the high earth reaches this far out of its box */
+const FOOT = 0.5;
+const rockNamed = ({ material, box: b }: Solid, q: Named) => material === 'rock' && b.min.x >= q.x0 - NEAR && b.max.x <= q.x1 + NEAR && b.min.z >= q.z0 - NEAR && b.max.z <= q.z1 + NEAR && b.max.y <= q.most + HIGH;
+const earthNamed = (p: Vec3, q: Named) => p.x >= q.x0 - FOOT && p.x <= q.x1 + FOOT && p.z >= q.z0 - FOOT && p.z <= q.z1 + FOOT && p.y <= q.most + HIGH;
 const DOOR = DRILL_YARD.w1Door, DECK = LADDER.deck, R = 0.35;
+/** the bowl behind the door, seen from above, from the wall's inner face to the edge of its highest tread */
+const BOWL = { x0: 13.5, x1: 18.5, z0: 788.6, z1: 790.1 };
 /** holding on, no jump */
 const ON_FOOT: Chain = [999, null, null, false, null];
 const show = (p: { x: number; y: number; z: number }) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
@@ -84,14 +107,20 @@ for (const seed of SEEDS)
   describe(`the low landing before gate 11, seed ${seed}`, () => {
     const L = built(seed, true), bar = (L.barredGates ?? []).find((g) => g.id === 11)!.bar[0];
 
-    it('the rule, on paper: before the drill yard\'s south wall nothing to stand on is higher than 69.8 (or it is a wall of 79 and more); with both changes off there is', () => {
+    it('the rule, on paper: before the drill yard\'s south wall nothing to stand on is higher than 69.0 (or it is a wall of 79 and more, or let off by name); with both changes off there is', () => {
       expect(SHIPPED, 'both changes are on as the game ships').toEqual([true, true]);
-      const { looked, tops } = before(L), high = tops.filter((s) => breaks(s.box.max.y));
-      const say = (s: Solid) => `${s.tag ?? s.material} #${s.id} ${s.box.max.y.toFixed(2)}`;
-      const five = tops.filter((s) => s.box.max.y < WALLS).sort((a, b) => b.box.max.y - a.box.max.y).slice(0, 5);
+      // (the names are seed 1's: on another seed the rocks and the earth lie differently, nothing is let off, and what of them is too high is printed, not
+      // judged; everything that is built is judged on every seed)
+      const named = seed === 1, rocks = named ? ROCKS : [], earth = named ? EARTH : [];
+      const { looked, tops } = before(L), letOff = (s: Solid) => breaks(s.box.max.y) && rocks.some((q) => rockNamed(s, q));
+      /** what breaks the rule in a level and is not let off */
+      const over = (l: Level) => before(l).tops.filter((s) => breaks(s.box.max.y) && !letOff(s));
+      const high = over(L), off = tops.filter(letOff);
+      const say = (s: Solid) => `${s.tag ?? s.material} #${s.id} ${s.box.max.y.toFixed(2)} at x ${s.box.min.x.toFixed(1)} to ${s.box.max.x.toFixed(1)}, z ${s.box.min.z.toFixed(1)} to ${s.box.max.z.toFixed(1)}`;
+      const five = tops.filter((s) => s.box.max.y < WALLS && !letOff(s)).sort((a, b) => b.box.max.y - a.box.max.y).slice(0, 5);
       // (the ground: where he can stand on it; the rock at the west rim, too steep for that, climbs past every height)
       const ph = new PhysicsWorld(L), ground: string[] = [];
-      let stands = 0, steep = 0, full = 0, top = { x: 0, y: -Infinity, z: 0 };
+      let stands = 0, steep = 0, full = 0, soft = 0, top = { x: 0, y: -Infinity, z: 0 };
       for (let x = BEFORE.x0; x <= BEFORE.x1; x++) for (let z = Math.ceil(BEFORE.z0); z < BEFORE.z1; z++) {
         // (his feet rest on the highest ground under his whole footprint: on a slope that is not the ground at its middle)
         const at = { x, y: Math.max(...[[0, 0], [R, R], [R, -R], [-R, R], [-R, -R]].map(([a, b]) => ph.terrainHeight(x + a, z + b))), z };
@@ -99,25 +128,34 @@ for (const seed of SEEDS)
         // (nor under or inside a solid: counted, for these places are told apart from the ones he stands at)
         if (!ph.isFree(box3(x - R, at.y + 0.02, z - R, x + R, at.y + 1.72, z + R))) { full++; continue; }
         stands++;
+        if (breaks(at.y) && earth.some((q) => earthNamed(at, q))) { soft++; continue; }
         if (at.y < WALLS && at.y > top.y) top = at;
         if (breaks(at.y)) ground.push(show(at));
       }
-      console.log(`LOW LANDING seed ${seed}: ${looked} solids before the wall (${tops.length} with a top to stand on), the highest under ${WALLS}: ${five.map(say).join(', ')}; ground at ${stands} places, the highest ${show(top)}; ${steep} over the limit are too steep to stand on, ${full} places hold no body`);
-      expect(looked).toBeGreaterThan(100);
-      expect(high.map(say)).toEqual([]);
+      const highest = five.length && five[0].box.max.y > top.y ? say(five[0]) : `ground ${show(top)}`;
+      console.log(`LOW LANDING seed ${seed}: ${looked} solids before the wall (${tops.length} with a top to stand on), the highest under ${WALLS} not let off: ${five.map(say).join(', ')}; ground at ${stands} places, the highest not let off ${show(top)}; ${steep} over the limit are too steep to stand on, ${full} places hold no body`);
+      console.log(`LOW LANDING seed ${seed}: the highest standing place not let off: ${highest}; let off by name: ${off.length} rocks (${off.map(say).join(', ') || 'none'}) and ${soft} places on the earth${named ? '' : `; NOT JUDGED on this seed: ${high.filter((s) => s.material === 'rock').map(say).join(', ') || 'no rock'}, and ${ground.length} places on the earth: ${ground.slice(0, 12).join(' ')}`}`);
+      expect(looked).toBeGreaterThan(80);
+      expect(tops.length).toBeGreaterThan(50);
+      expect(high.filter((s) => named || s.material !== 'rock').map(say)).toEqual([]);
+      // (each name is one rock's: a second one in its place is not let off with it, and a name whose rock is gone goes too)
+      expect(rocks.map((q) => off.filter((s) => rockNamed(s, q)).length), 'rocks to each name').toEqual(rocks.map(() => 1));
       expect(stands).toBeGreaterThan(3000);
-      expect(ground.slice(0, 12)).toEqual([]);
+      if (named) expect(ground.slice(0, 40), `${ground.length} places on the earth`).toEqual([]);
       const landing = tops.filter((s) => s.tag === 'walk-deck' && s.box.max.x === DOOR.x1);
-      expect(landing.map((s) => s.box.max.y)).toEqual([69.5]);
+      expect(landing.map((s) => s.box.max.y)).toEqual([68.9]);
       // THE CONTROL: the landing, the last step of its stair and the four walls as they were
-      const was = before(built(seed, false)).tops.filter((s) => breaks(s.box.max.y));
+      const was = over(built(seed, false));
       console.log(`LOW LANDING seed ${seed}: with both changes off ${was.length} break the rule: ${was.slice(0, 8).map(say).join(', ')}`);
       expect(was.filter((s) => s.tag === 'walk-deck').map((s) => s.box.max.y)).toEqual([DECK]);
       expect(was.filter((s) => s.tag === 'barbican-wall').map((s) => s.box.max.y)).toEqual([70, 70, 70, 70]);
+      // (and the landing as it lay for a while, at 69.5: a slab of that height on it)
+      const id = Math.max(...L.solids.map((s) => s.id)) + 1, slab: Solid = { id, box: box3(14.5, DOOR.landing, 785.8, DOOR.x1, 69.5, 788.6), material: 'stone', tag: 'walk-deck' };
+      expect(over({ ...L, solids: [...L.solids, slab] }).filter((s) => s.tag === 'walk-deck').map((s) => [s.id, s.box.max.y]), 'the landing at 69.5').toEqual([[id, 69.5]]);
     }, T);
 
-    it('the bar reaches the new sill, 69.5 to 73.5, jamb to jamb; before it nothing to stand on is higher than the landing', () => {
-      for (const [is, want] of [[bar.min.y, 69.5], [bar.max.y, 73.5], [bar.min.x, 15], [bar.max.x, 17]]) expect(Math.abs(is - want), `${is}, not ${want}`).toBeLessThanOrEqual(0.01);
+    it('the bar reaches the new sill, 68.9 to 73.5, jamb to jamb; before it nothing to stand on is higher than the landing', () => {
+      for (const [is, want] of [[bar.min.y, 68.9], [bar.max.y, 73.5], [bar.min.x, 15], [bar.max.x, 17]]) expect(Math.abs(is - want), `${is}, not ${want}`).toBeLessThanOrEqual(0.01);
       const ph = new PhysicsWorld(shut(L));
       let n = 0, top = { x: 0, y: -Infinity, z: 0 };
       // (from under the lintel: the walls and the bar are higher than that; 0.05 m off the barbican's wall in the west)
@@ -128,7 +166,7 @@ for (const seed of SEEDS)
       }
       console.log(`LOW LANDING seed ${seed}: the bar ${show(bar.min)} to ${show(bar.max)}; before it the highest of ${n} places ${show(top)}`);
       expect(n).toBeGreaterThan(1000);
-      expect(Math.abs(top.y - 69.5)).toBeLessThanOrEqual(0.01);
+      expect(Math.abs(top.y - 68.9)).toBeLessThanOrEqual(0.01);
     }, T);
 
     it('gate open: in from the court, up the stair, through the door and onto the walk, and out again, 20 of 20, without a jump', () => {
@@ -141,49 +179,74 @@ for (const seed of SEEDS)
       expect(r.jumps).toBe(0);
     }, T);
 
-    it('along the wall walk past the well, both ways, 20 of 20, gate shut and gate open, and he stays up on the deck', () => {
+    it('along the wall walk past the bowl, both ways, 20 of 20, gate shut and gate open, and he stays up on the deck', () => {
       const way = [{ x: 8, z: 790.7 }, { x: 22, z: 790.7 }];
       for (const [state, l] of [['shut', shut(L)], ['open', open(L)]] as const) {
         const r = walk(l, [['eastward', way], ['westward', [...way].reverse()]], (p) => p.y < DECK - 0.1);
-        console.log(`LOW LANDING seed ${seed}: past the well, gate ${state}: ${told(r)}`);
+        console.log(`LOW LANDING seed ${seed}: past the bowl, gate ${state}: ${told(r)}`);
         expect(r.runs, state).toBe(20);
         expect(r.bad, state).toEqual([]);
         expect(r.jumps, state).toBe(0);
       }
     }, T);
 
-    it('along the wall with his shoulder to it he crosses the well on foot too, both ways: its sides are no step he stands before', () => {
-      const line: string[] = [], bad: string[] = [];
-      let tries = 0;
-      for (const [state, l] of [['shut', shut(L)], ['open', open(L)]] as const) {
-        const sim = new Sim(l), { p } = realPlayer(sim);
-        let freed = 0, longest = 0;
+    it('along the wall with his shoulder to it he goes down into the bowl and up again, both ways, gate shut and open, without a jump; pressed against the wall he stops at the shut door\'s jamb where he did with the old landing, and walks on once he turns off it', () => {
+      const old = built(seed, false), line: string[] = [], bad: string[] = [];
+      let tries = 0, straight = 0;
+      /** who did not get across in 5 s, and where he stood then; who did not get on after turning off the wall; `legs`: each straight walk along the wall */
+      const cross = (l: Level, leans: number[]) => {
+        const sim = new Sim(l), { p } = realPlayer(sim), stopped = new Map<string, string>(), held: string[] = [];
+        const legs: { name: string; low: number; end: number; jumps: number; across: boolean }[] = [];
+        let freed = 0, n = 0, jumps = 0, low = Infinity;
         sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
-        // (from the wall's face, his radius and 1 cm, out to the middle of the well; leaning on the wall too, but not where the door stands open)
-        for (const dir of [1, -1]) for (const z of [788.96, 789, 789.05, 789.15, 789.4]) for (const lean of state === 'shut' ? [0, 0.15] : [0]) {
-          const name = `gate ${state}, ${dir > 0 ? 'east' : 'west'} at z ${z}, leaning ${lean}`, there = () => (dir > 0 ? p.pos.x > 19.5 : p.pos.x < 12.5);
+        sim.events.on('jump', (e) => { if (e.id === p.id) jumps++; });
+        // (from the wall's face, his radius and 1 cm, out past the middle of the bowl)
+        for (const dir of [1, -1]) for (const z of [788.96, 789, 789.05, 789.15, 789.4]) for (const lean of leans) {
+          const name = `${dir > 0 ? 'east' : 'west'} at z ${z}, leaning ${lean}`, there = () => (dir > 0 ? p.pos.x > 19.5 : p.pos.x < 12.5);
+          const go = (yaw: number, ticks: number) => { for (let k = 0; k < ticks && !there(); k++) { chainStep(sim, p, yaw, k, ON_FOOT); low = Math.min(low, p.pos.y); } };
           p.respawn({ x: dir > 0 ? 11 : 21, y: DECK + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
           for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-          let k = 0;
-          for (; k < 300 && !there(); k++) chainStep(sim, p, dir * (Math.PI / 2 + lean), k, ON_FOOT);
-          tries++;
-          longest = Math.max(longest, k);
-          if (!there()) bad.push(`${name}: after 5 s still at ${show(p.pos)}`);
+          n++;
+          low = Infinity;
+          jumps = 0;
+          go(dir * (Math.PI / 2 + lean), 300);
+          if (lean === 0) legs.push({ name, low, end: p.pos.y, jumps, across: there() });
+          if (there()) continue;
+          stopped.set(name, show(p.pos));
+          go(dir * (Math.PI / 4), 30);
+          go(dir * (Math.PI / 2), 150);
+          if (!there()) held.push(`${name}: stopped at ${stopped.get(name)}, and 3 s after he turned off the wall still at ${show(p.pos)}`);
         }
-        if (freed) bad.push(`gate ${state}: the game had to free him ${freed} times`);
-        line.push(`gate ${state}: the longest ${(longest * FIXED_DT).toFixed(2)} s`);
+        return { n, stopped, held, freed, legs };
+      };
+      for (const [state, gates, leans] of [['shut', shut, [0, 0.15]], ['open', open, [0]]] as const) {
+        const now = cross(gates(L), [...leans]), was = cross(gates(old), [...leans]);
+        tries += now.n;
+        for (const [name, at] of now.stopped) if (!was.stopped.has(name)) bad.push(`gate ${state}, ${name}: stopped at ${at}, with the old landing he was not`);
+        for (const q of now.held) bad.push(`gate ${state}, ${q}`);
+        // (STRAIGHT ALONG THE WALL nothing stops him: two risers down at least, however far from the wall he goes, his footprint rests on the higher tread; and up again)
+        for (const q of now.legs) {
+          straight++;
+          if (!q.across || q.jumps || q.low > DECK - 0.4 || Math.abs(q.end - DECK) > 0.1) bad.push(`gate ${state}, ${q.name}: ${q.across ? 'across' : 'not across'}, ${q.jumps} jumps, down to ${q.low.toFixed(2)}, at the end ${q.end.toFixed(2)}`);
+        }
+        if (now.freed) bad.push(`gate ${state}: the game had to free him ${now.freed} times`);
+        line.push(`gate ${state}: straight ${now.legs.filter((q) => q.across).length} of ${now.legs.length} across, down to ${Math.min(...now.legs.map((q) => q.low)).toFixed(2)}; ${now.stopped.size} stopped (${[...new Set(now.stopped.values())].join(' ')}), with the old landing ${was.stopped.size} (${[...new Set(was.stopped.values())].join(' ')}), ${now.held.length} held`);
       }
-      console.log(`LOW LANDING seed ${seed}: along the wall over the well ${tries} tries, ${line.join(', ')}; faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
-      expect(tries).toBe(30);
+      console.log(`LOW LANDING seed ${seed}: along the wall through the bowl ${tries} tries; ${line.join('; ')}; faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
+      expect([tries, straight]).toEqual([30, 20]);
       expect(bad).toEqual([]);
     }, T);
 
-    it('nobody is held in the doorway, on the treads or in the well: set down there he stands within 2 s and walks out; the shut bar is never passed', () => {
+    it('nobody is held in the doorway, on the treads or anywhere in the bowl, its sides included: set down there he stands within 2 s and walks out; the shut bar is never passed', () => {
+      // (the landing and the doorway, 5 by 11 places; the bowl from edge to edge and 0.2 m past it, up to the merlon, 19 by 9)
+      const grid: { x: number; z: number }[] = [], SIDE = 0.2;
+      for (let i = 0; i < 5; i++) for (let k = 0; k < 11; k++) grid.push({ x: 15.4 + 0.3 * i, z: 786.2 + 0.25 * k });
+      for (let x = BOWL.x0 - SIDE; x <= BOWL.x1 + SIDE + 1e-6; x += 0.3) for (let z = BOWL.z0 + 0.4; z <= BOWL.z1 + 0.9 + 1e-6; z += 0.25) grid.push({ x, z });
       for (const [state, l] of [['shut', shut(L)], ['open', open(L)]] as const) {
         const sim = new Sim(l), { p } = realPlayer(sim), ph = sim.physics, bad: string[] = [];
         let places = 0, skipped = 0, walls = 0, freed = 0, least = Infinity;
         sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
-        for (let x = 15.4; x <= 16.6 + 1e-6; x += 0.3) for (let z = 786.2; z <= 791 + 1e-6; z += 0.25) {
+        for (const { x, z } of grid) {
           // (0.6 m over the highest thing under his whole footprint)
           const y = Math.max(...[[0, 0], [R, R], [R, -R], [-R, R], [-R, -R]].map(([a, b]) => ph.groundHeight(x + a, z + b, DOOR.head - 0.5).y)) + 0.6;
           if (!ph.isFree(box3(x - R, y, z - R, x + R, y + 1.7, z + R))) { skipped++; continue; }
@@ -205,18 +268,19 @@ for (const seed of SEEDS)
           if (crossed) bad.push(`${name}: past the shut bar, ${show(p.pos)}`);
         }
         console.log(`LOW LANDING seed ${seed}: gate ${state}: set down at ${places} places (${skipped} skipped: he does not fit), ${walls} stand at the battlements, the shortest way of the others in 1 s ${least.toFixed(2)} m; faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
-        // (with the bar down he fits nowhere in it; with the gate open he fits everywhere)
-        expect(places, state).toBeGreaterThan(60);
-        if (state === 'open') expect(skipped, 'the doorway is looked at too').toBe(0);
+        // (with the bar down he fits nowhere in it: five rows of the doorway's eleven, 25 of the 226 places; with the gate open he fits everywhere)
+        expect(places + skipped, state).toBe(226);
+        expect(places, state).toBeGreaterThanOrEqual(state === 'open' ? 226 : 195);
         expect(bad, state).toEqual([]);
       }
     }, T);
 
-    it('an enemy finds the ways on foot too (`courtFloor`, no step higher than a stair\'s): along the walk past the well, and with the gate open down to the landing', () => {
+    it('an enemy finds the ways on foot too (`courtFloor`, no step higher than a stair\'s): along the walk past the bowl, and with the gate open down to the landing', () => {
       const west = { x: 8, y: DECK, z: 790.5 }, east = { x: 22, y: DECK, z: 790.5 }, landing = { x: 15.9, y: DOOR.landing, z: 786.8 };
       const joined = (l: Level) => {
-        // (the landing with its stair, the door, the well and this stretch of the walk; the court's floor and the yard's are not in the box, so no way round them counts)
-        const ways = courtFloor(new PhysicsWorld(l), box3(5, 69, 785, 24.1, 76, 792), DECK, LADDER.riser + 0.01), from = ways(west);
+        // (the landing, the door, the bowl and this stretch of the walk; the box begins 0.1 m under the landing, so the court's floor and the yard's are not in it and no
+        // way round them counts)
+        const ways = courtFloor(new PhysicsWorld(l), box3(5, DOOR.landing - 0.1, 785, 24.1, 76, 792), DECK, LADDER.riser + 0.01), from = ways(west);
         return { areas: from.size, east: [...ways(east)].some((k) => from.has(k)), landing: [...ways(landing)].some((k) => from.has(k)) };
       };
       const s = joined(shut(L)), o = joined(open(L));

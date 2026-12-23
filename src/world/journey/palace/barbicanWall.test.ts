@@ -1,8 +1,9 @@
 // THE BARBICAN's FOUR SIDE WALLS ARE NO PLATFORM (`copings.ts`, `copeBarbicanWalls`; the Mechanics Lead's rule, 2026-12-23): their top, 70, stood 9.7 m
-// under the drill yard's south wall (its body ends at 79.7), 0.1 m too high to stand on. Now their last 0.3 m sheds him, by the same cut as the low yard wall's.
+// under the drill yard's south wall (its body ends at 79.7), 1 m too high to stand on (10.7 m is the rule). Now their last 0.3 m sheds him, by the same cut as
+// the low yard wall's.
 //  - NOTHING LOOKS DIFFERENT, no id moves, the rules for slide-off tops hold, and no top is level with ground or deck beside it (he would shake there);
 //  - NOBODY STANDS ON THEM, let fall on them anywhere (the shared drop test); without the copings he does (the control);
-//  - WHOEVER SLIDES OFF is before gate 1; FROM THE LANDING before gate 11's door, 0.5 m under the first one's top, he is not caught on it;
+//  - WHOEVER SLIDES OFF is before gate 1; FROM THE LANDING before gate 11's door, 1.1 m under the first one's top, he is not caught on it;
 //  - NOBODY BESIDE THEM IS HELD, and he gets round them on foot by the side gates, both ways.
 // How near he comes to the drill yard's walls from what is left to stand on is the Movement Audit's to measure. Seed 1; JOURNEY_LONG=1: seeds 1-3.
 import { describe, expect, it } from 'vitest';
@@ -37,6 +38,9 @@ function shut(L: Level): Level {
 }
 /** the drill yard's south wall begins here: north of it he is past gate 1 */
 const NORTH = 787.8;
+/** the yard wall's inner face: beyond it the wall walk */
+const INNER = 788.6;
+const at3 = (q: { x: number; y: number; z: number }) => `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
 /** the four walls' top, and that of the landing before gate 11's door (`walk-deck`, x 14.5 to 17, z 785.8 to 788.6) */
 const TOP = BARBICAN_WALLS.top, DECK = DRILL_YARD.w1Door.landing;
 const R = 0.35, WEST = -Math.PI / 2, EAST = Math.PI / 2;
@@ -87,16 +91,38 @@ for (const seed of SEEDS)
         if (w === first) expect(landing.n, w.name).toBeGreaterThan(10);
         else expect(landing.n, w.name).toBe(0);
         expect(Math.min(ground.gap, landing.gap), w.name).toBeGreaterThan(0.45);
+        if (w === first) expect(landing.gap, 'from the landing up to the coping beside it').toBeCloseTo(1.1, 2);
       }
     }, T);
 
     it('let go on them anywhere, still and moving, with every air move he has: no foothold, no rest, unhurt (`capDrops`); without the copings he stands there', () => {
-      const run = (l: Level) => {
-        const sim = new Sim(shut(l)), from = { x: 20, y: 0, z: 775 };
+      /** `inner`: the starts beyond the yard's wall, over its wall walk, where nobody is while the gates are shut; `rests`: those of them that ended standing there */
+      const run = (l: Level, tops: ReturnType<typeof box3>[]) => {
+        const sim = new Sim(shut(l)), p = realPlayer(sim).p, from = { x: 20, y: 0, z: 775 }, inner = new Set<string>(), rests = new Map<string, string>();
         from.y = sim.physics.groundHeight(from.x, from.z, TOP).y;
-        return capDrops(sim, realPlayer(sim).p, walls.map((w) => w.cap.box), 17, (q) => q.y > TOP - 0.4, { grid: 1, back: { from, ok: (q) => q.z < NORTH } });
+        const at = (q: { x: number; y: number; z: number }) => `(${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`, step = sim.step.bind(sim);
+        let start = '', was = { ...p.pos };
+        sim.step = (input, dt) => {
+          // (set down since the last step: a new start. Those 12 m up are `capDrops`' own way of taking his jump off the ground from him)
+          if (Math.hypot(p.pos.x - was.x, p.pos.y - was.y, p.pos.z - was.z) > 0.05) {
+            start = p.pos.z > INNER && p.pos.y < TOP + 8 ? at(p.pos) : '';
+            if (start) inner.add(start);
+          }
+          const c = step(input, dt);
+          was = { ...p.pos };
+          if (start && p.body.grounded && p.pos.z > INNER) rests.set(start, at(p.pos));
+          return c;
+        };
+        return { ...capDrops(sim, p, tops, 17, (q) => q.y > TOP - 0.4, { grid: 1, back: { from, ok: (q) => q.z < NORTH } }), inner, rests };
       };
-      const r = run(L), c = run(bare);
+      // (the northern two run on under the yard's wall, 80 high: only what lies before it can be dropped on)
+      const caps = walls.map((w) => w.cap.box), before = caps.map((b) => box3(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, Math.min(b.max.z, NORTH)));
+      // WHY: dropped on over their whole length he also starts over the wall walk, on the inner side, and comes to stand on it: no start a player has
+      const whole = run(L, caps.filter((b) => b.max.z > NORTH).map((b) => box3(b.min.x, b.min.y, NORTH, b.max.x, b.max.y, b.max.z)));
+      console.log(`BARBICAN WALL seed ${seed}: over the 0.8 m under the yard's wall ${whole.drops} drops, ${whole.inner.size} starts on the inner side, ${whole.rests.size} of them end standing: ${[...whole.rests].map(([a, b]) => `${a} -> ${b}`).join(' | ')}; footholds ${whole.footholds.map((f) => at3(f.at)).join(' ')}`);
+      expect(whole.footholds.filter((f) => f.at.z < INNER).map((f) => at3(f.at)), 'before the yard\'s wall').toEqual([]);
+      const r = run(L, before), c = run(bare, before);
+      expect([...r.inner], 'no start on the inner side').toEqual([]);
       console.log(`BARBICAN WALL seed ${seed}: ${r.drops} drops, ${r.touched} touch it, ${r.unplaced} without a clear start, ${r.footholds.length} footholds, ${r.rescued} put back; faults ${r.faults.length}: ${r.faults.slice(0, 3).join(' | ')}; without the copings ${c.footholds.length} footholds in ${c.drops}`);
       for (const q of r.pieces) expect(q.drops, `x ${q.box.min.x}, z ${q.box.min.z}`).toBeGreaterThan(100);
       // (some arrivals over an end meet the higher wall there first)
@@ -128,18 +154,19 @@ for (const seed of SEEDS)
       for (const q of sides) expect(Math.min(q.west, q.east), q.name).toBeGreaterThanOrEqual(10);
     }, T);
 
-    it('from the landing he is not caught: west against the wall, 0.5 m higher, on foot and jumping onto it, he is on his feet under the coping within 3 s', () => {
+    it('from the landing he is not caught: west against the wall, 1.1 m higher, on foot he does not get onto it, and jumping onto it he is on his feet under the coping within 3 s', () => {
       const sim = new Sim(shut(L)), { p } = realPlayer(sim), bad: string[] = [], line: string[] = [];
       const stops = capStops(sim, p), W = first;
       let freed = 0, longest = 0, longestAt = '', touching = 0, tried = 0;
       sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
       // [what, the tick he lets go of the stick, the chain]: on foot he holds on, or lets go; jumping he holds on (that mostly carries him right over the
-      // coping), or lets go soon after the take-off, from the wall's foot and from 0.65 m before it: so he comes down on it
+      // coping), or lets go after the take-off, from the wall's foot and from 0.65 m before it: so he comes down on it. (1.1 m up take him 7 ticks with the key held:
+      // whoever lets go much sooner falls back onto the landing)
       const tries: [what: string, letGo: number, way: Chain][] = [
         ['on foot', Infinity, ON_FOOT],
         ...Array.from({ length: 24 }, (_, n): [string, number, Chain] => [`on foot for ${n + 6} ticks`, n + 6, ON_FOOT]),
         ...Array.from({ length: 24 }, (_, n): [string, number, Chain] => [`jump after ${n} ticks`, Infinity, [n, null, null, false, null]]),
-        ...Array.from({ length: 16 }, (_, n): [string, number, Chain] => [`jump from the wall's foot, let go after ${n + 2} ticks`, 20 + n + 2, [20, null, null, false, null]]),
+        ...Array.from({ length: 24 }, (_, n): [string, number, Chain] => [`jump from the wall's foot, let go after ${n + 2} ticks`, 20 + n + 2, [20, null, null, false, null]]),
         ...Array.from({ length: 16 }, (_, n): [string, number, Chain] => [`jump at once, let go after ${2 * n + 2} ticks`, 2 * n + 2, [0, null, null, false, null]]),
       ];
       for (const z of [786.2, 786.8, 787.3]) {
@@ -170,6 +197,8 @@ for (const seed of SEEDS)
           for (let k = 0; k < 60 && !late && !below(p); k++) sim.step(emptyInput(), FIXED_DT);
           if (rose) higher++;
           if (touched) onto++;
+          // (a step takes him 0.4 m up at most)
+          if (way === ON_FOOT && (rose || touched)) bad.push(`${name}: on foot he gets up the wall, ${show(p.pos)}`);
           if (p.pos.x < W.x0) across++;
           if (beyond) bad.push(`${name}: past the yard's wall, ${show(p.pos)}`);
           if (freed > freed0) bad.push(`${name}: the game had to free him, ${show(p.pos)}`);

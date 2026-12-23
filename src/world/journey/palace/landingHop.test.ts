@@ -1,22 +1,29 @@
 // ON THE LANDING BEFORE GATE 11's DOOR, AND WHAT IT DOES TO THE ENEMIES (the Mechanics Lead's condition for lowering it): the landing (x 14.5 to 17,
-// z 785.8 to 788.6, up a stair from the east) went from 70.5 to 69.5, and so from just above the gate box's court (its top 70.4) to inside it.
+// z 785.8 to 788.6, up a stair from the east) went from 70.5 to 68.9, and so from just above the gate box's court (its top 70.4) to inside it. Behind the
+// door five treads go up to the wall walk round it on three sides, a bowl in the walk's deck (x 13.5 to 18.5, z 788.6 to 790.1).
 // With the real player, the real enemies and the real gates, on the level as it is (NEW) and with the old landing (OLD, `PALACE_STAGES.lowLanding` off):
 //   (1) before a fight he stands on it, walks half down its stair and back, twice: nobody wakes who did not wake with the old one;
 //   (2) the same while he rests on it for 60 s;
 //   (3) in a fight he goes up onto it and down again: none of the four is dragged out of the court, healed or lost, and no gate moves;
 //   (4) he stands on it while the four die: the gates count them right, open after the last, and let him through onto the wall walk;
-//   (5) no white of the drill yard behind the door ever arrives on it.
+//   (5) no white of the drill yard behind the door ever arrives on it;
+//   (6) no white that comes after him along the wall walk, close to the wall, is stopped at the door's jamb or in the bowl behind it;
+//   (7) he gets past the bowl everywhere, both ways: along the wall, through its middle, and beside it on the 1.5 m before the merlon; a heavy beside it.
 import { afterAll, describe, expect, it } from 'vitest';
 import { BarredGates, LIFT_CLEAR_S } from '../../../core/barredGates';
-import type { Actor, EnemySpawn, InputState, Level } from '../../../core/contract';
+import type { Actor, EnemySpawn, InputState, Level, Solid } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
-import type { Vec3 } from '../../../core/math';
+import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
+import { STEER, type SteerResult } from '../../../mechanics/enemies';
+import { isHeavy } from '../../../mechanics/heavy';
+import { isPhantom, type PhantomActor } from '../../../mechanics/phantom';
 import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
+import { HEAVY, NINJA } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { DRILL_YARD } from './drillYard';
@@ -122,7 +129,7 @@ function world(b: Built, at: Vec3, yaw: number, groups: number[], opened: number
 type World = ReturnType<typeof world>;
 
 const landingOf = (b: Built): Vec3 => ({ ...SPOT, y: b.landing });
-/** the court's floor at a place (from under the stair's and the walls' tops) */
+/** the court's floor at a place clear of the stair (from under the walls' tops) */
 const floorAt = (b: Built, p: { x: number; z: number }): Vec3 => ({ ...p, y: new PhysicsWorld(b.level).groundHeight(p.x, p.z, 69).y });
 /** who of these is not `unaware` at any step from here on, with where he first was then */
 function wakes(w: World, foes: Foe[]): Map<number, string> {
@@ -144,7 +151,8 @@ const squad = (w: World, bad: string[], run: string): Foe[] => {
 };
 
 describe('before a fight: on the landing he wakes nobody whom he did not wake on the old one', () => {
-  it('the two levels: the landing at 69.5 inside the court\'s height, the old one at 70.5 above it', () => {
+  it('the two levels: the landing at 68.9 inside the court\'s height, the old one at 70.5 above it', () => {
+    expect([NEW.landing, OLD.landing]).toEqual([68.9, 70.5]);
     for (const b of [NEW, OLD]) expect(new PhysicsWorld(b.level).groundHeight(SPOT.x, SPOT.z, 72).y, b.name).toBeCloseTo(b.landing, 2);
     expect(courtOf(NEW).max.y).toBeGreaterThan(NEW.landing);
     expect(courtOf(OLD).max.y).toBeLessThan(OLD.landing);
@@ -223,7 +231,9 @@ describe('before a fight: on the landing he wakes nobody whom he did not wake on
 describe('in a fight: up onto the landing and down again', () => {
   function fight(b: Built, runs: number) {
     const bad: string[] = [], c = courtOf(b), took: number[] = [];
-    let before = 0, after = 0, followed = 0, there = 0, worst = 0;
+    let before = 0, after = 0, followed = 0, there = 0, worst = 0, beside = 0;
+    /** who of the four stood on the landing itself while he was on it, and in which runs; `beside`: their seconds there, added up */
+    const stood = new Map<number, Set<number>>();
     const out = (p: Vec3) => Math.max(c.min.x - p.x, p.x - c.max.x, c.min.z - p.z, p.z - c.max.z, 0);
     const start = floorAt(b, FLOOR);
     for (let n = 0; n < runs; n++) {
@@ -239,6 +249,11 @@ describe('in a fight: up onto the landing and down again', () => {
           worst = Math.max(worst, out(a.pos));
           // (0.2 m over the ground there: on a tread, on the landing, or in a leap over them)
           if (climbing && onStair(a.pos) && a.pos.y > w.sim.physics.terrainHeight(a.pos.x, a.pos.z) + 0.2) came.add(a.id);
+          // (the landing alone, feet at its height)
+          if (climbing && w.onLanding() && onStair(a.pos) && a.pos.x <= STAIR.edge && Math.abs(a.pos.y - b.landing) < 0.1) {
+            beside += FIXED_DT;
+            stood.set(a.id, (stood.get(a.id) ?? new Set<number>()).add(n));
+          }
         }
         if (climbing && w.onLanding()) there += FIXED_DT;
         for (const g of GATES) if (w.gates.isOpen(g)) bad.push(`${name}: gate ${g} is open`);
@@ -264,6 +279,7 @@ describe('in a fight: up onto the landing and down again', () => {
     console.log([
       `LANDING HOP fight ${b.name}: ${runs} runs, up in ${range(took)} s, ${there.toFixed(0)} s on the landing`,
       `awake ${before} of ${runs * 4} when he goes up, ${after} when he is down again; ${followed} came onto the stair or the landing`,
+      `on the landing itself, while he was on it: ${stood.size} of the four, in ${new Set([...stood.values()].flatMap((r) => [...r])).size} of ${runs} runs, ${beside.toFixed(1)} s in all (${[...stood].sort((p, q) => p[0] - q[0]).map(([id, r]) => `${id} in ${r.size}`).join(', ') || 'nobody'})`,
       `at most ${worst.toFixed(1)} m outside the court at any step; faults ${faults(bad).length} ${faults(bad).slice(0, 3).join(' | ')}`,
     ].join('; '));
     return { bad, before, there };
@@ -392,5 +408,267 @@ describe('the drill yard\'s whites behind the open door', () => {
     expect(now.rose, 'runs in which they rose').toBeGreaterThanOrEqual(10);
     expect(now.arrivals, 'arrivals looked at').toBeGreaterThanOrEqual(20);
     expect(now.awake, 'seconds they were awake').toBeGreaterThan(60);
+  });
+});
+
+describe('the drill yard\'s whites on the wall walk, past the door in the wall beside it', () => {
+  const W1 = DRILL_YARD.w1, DECK = LADDER.deck, BODY = 0.35;
+  /** the door with the bowl behind it, 1.5 m either side: past it is from one end to the other; `NOOK`: where the jamb or the bowl would hold one */
+  const DOOR = { x0: 13.5, x1: 18.5 }, NOOK = { z0: 788.4, z1: 790.1 };
+  /** a fault: less than `STILL` metres in `HELD` seconds */
+  const STILL = 0.1, HELD = 1.5;
+  /** the body driven by itself: a group of its own; its lanes, metres between its side and the wall (below 0 its goal lies in the wall: it leans on it) */
+  const LONE = 990, LANES = [-0.15, 0, 0.15, 0.35, 0.6];
+  type Way = 1 | -1;
+  type Past = 'foot' | 'leap' | 'teleport' | 'round';
+  interface Track { past: Set<Past>; awake: boolean; still: number; at: string }
+  type Stills = Map<string, Track>;
+  const inNook = (p: Vec3) => p.x >= DOOR.x0 && p.x <= DOOR.x1 && p.z >= NOOK.z0 && p.z <= NOOK.z1;
+  /** short of the door, or past it, for one who goes that way */
+  const short = (x: number, way: Way) => (way > 0 ? x < DOOR.x0 : x > DOOR.x1), beyond = (x: number, way: Way) => (way > 0 ? x > DOOR.x1 : x < DOOR.x0);
+  /** set down on the walk, as near the wall as `gap`, looking the way it is to go */
+  const setDown = (a: { pos: Vec3; vel: Vec3; yaw: number }, x: number, gap: number, way: Way, body: number = BODY) => {
+    a.pos = { x, y: DECK + 0.002, z: W1.z0 + body + Math.max(gap, 0) + 0.002 };
+    a.vel = { x: 0, y: 0, z: 0 };
+    a.yaw = (way * Math.PI) / 2;
+  };
+  /** Watches one white; `begin` starts a new track. HOW IT GOT PAST: short of the door, then past it, with no step over `JUMPED` between: on foot (a
+   *  strike's leap told apart); with one: a teleport; off the walk between: round by the yard. IT WANTS TO MOVE: awake, in no sequence (windup, leap, recovery,
+   *  teleport), no reaction, not in its start at being alerted, and its steering's last answer is 'moving' in this step or 'blocked' (that one lasts:
+   *  having given up it stands there), or it has a velocity command without it. `sent`: the body driven by itself, until it is where it was sent */
+  function follow(w: World, a: PhantomActor): (way: Way, sent?: () => boolean) => Track {
+    const steer = a['steer'], seek = steer.seek.bind(steer), answer: { said: SteerResult | null; fresh: boolean } = { said: null, fresh: false };
+    // (only listened to)
+    steer.seek = (...q: Parameters<typeof seek>): SteerResult => {
+      const r = seek(...q);
+      answer.said = r;
+      answer.fresh = true;
+      return r;
+    };
+    let now: { t: Track; way: Way; sent?: () => boolean } | null = null, last: Vec3 = { ...a.pos }, armed = false, jumped = false, leapt = false, left = false, from: Vec3 | null = null, held = 0;
+    w.watch(() => {
+      const d = a.debug(), p = a.pos, idle = d.seq === 'none' && d.react === 'none' && a['flourish'] <= 0;
+      if (!idle || (answer.said === 'moving' && !answer.fresh)) answer.said = null;
+      answer.fresh = false;
+      // (no body anywhere: judged again from where it comes back)
+      if (!now || a.hp() <= 0 || d.seq === 'gone' || d.seq === 'limbo') { from = null; return; }
+      const { t, way, sent } = now, awake = a.awareness() !== 'unaware';
+      if (awake) t.awake = true;
+      if (Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) > JUMPED) jumped = true;
+      if (d.seq === 'leap') leapt = true;
+      if (p.z > W1.z1 || p.y < NEW.landing - 0.1) left = true;
+      last = { ...p };
+      if (short(p.x, way)) { armed = true; jumped = leapt = left = false; }
+      else if (armed && beyond(p.x, way)) { armed = false; t.past.add(jumped ? 'teleport' : left ? 'round' : leapt ? 'leap' : 'foot'); }
+      const wants = awake && idle && (sent ? sent() : answer.said === 'moving' || answer.said === 'blocked' || Math.hypot(a['wish'].x, a['wish'].z) > STEER.stallSpeed);
+      if (!wants || !inNook(p)) { from = null; return; }
+      if (!from || Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) >= STILL) { from = { ...p }; held = 0; return; }
+      held += FIXED_DT;
+      if (held > t.still) { t.still = held; t.at = show(p); }
+    });
+    return (way, sent) => {
+      const t: Track = { past: new Set<Past>(), awake: false, still: 0, at: '' };
+      now = { t, way, sent };
+      last = { ...a.pos };
+      armed = jumped = leapt = left = false;
+      from = null;
+      return t;
+    };
+  }
+  /** a copy of the level with more solids in it */
+  const walled = (b: Built, ...boxes: Box3[]): Built => {
+    const id = Math.max(...b.level.solids.map((s) => s.id));
+    return { ...b, level: { ...b.level, solids: [...b.level.solids, ...boxes.map((box, k): Solid => ({ id: id + 1 + k, box, material: 'stone', tag: 'test' }))] } };
+  };
+  /** shut: the gate box's four live, asleep behind the wall, for with none of them the gates would open by themselves */
+  const crew = (open: boolean, group: number) => (open ? [group] : [group, BOX]);
+
+  /** THE BODY BY ITSELF: a real white with no ambush, sent along the wall by a noise at the far end, the only thing that makes one walk without its teleports:
+   *  its own `investigate`, steering and motor. It would go there at 3.5 m/s: its own speed factor makes that the chase's 7.5 in every other leg. He
+   *  stands on the same walk 36 m off, too far to be seen */
+  function drive(b: Built, open: boolean, lanes: number[], bad: string[], start = (way: Way): number => (way > 0 ? 11 : 21)): Stills {
+    const post: Vec3 = { x: 11, y: DECK, z: 789.2 }, out: Stills = new Map();
+    const lone: EnemySpawn = { id: 9990, kind: 'ninja', class: 'phantom', pos: post, yaw: Math.PI / 2, groupId: LONE };
+    const with1: Built = { ...b, level: { ...b.level, spawns: { ...b.level.spawns, enemies: [...b.level.spawns.enemies, lone] } } };
+    const w = world(with1, { x: -25, y: DECK, z: 790.5 }, -Math.PI / 2, crew(open, LONE), open ? GATES : []), a = w.sim.actors.filter(isPhantom).find((q) => q.id === lone.id);
+    if (!a) { bad.push(`${b.name}: no white to drive`); return out; }
+    const begin = follow(w, a);
+    w.wait(0.5);
+    for (const speed of [NINJA.investigateSpeed, NINJA.chaseSpeed]) for (const gap of lanes) for (const way of [1, -1] as const) {
+      const name = `driven at ${speed} m/s, ${gap} m off, ${way > 0 ? 'east' : 'west'}`, goal: Vec3 = { x: way > 0 ? 21 : 11, y: DECK, z: W1.z0 + BODY + gap };
+      a['variance'].speed = speed / NINJA.investigateSpeed;
+      setDown(a, start(way), gap, way);
+      const t = begin(way, () => Math.abs(goal.x - a.pos.x) > 0.7);
+      a.notice(w.ctx(), goal, 'noise');
+      // (having given up it looks round for 3 s, turns unaware and would walk home: that is no pass)
+      w.wait(5, () => t.past.size > 0 || a.awareness() === 'unaware');
+      if (a.awareness() === 'alert' || a.awareness() === 'searching') bad.push(`${b.name}, ${name}: it has noticed him`);
+      if (GATES.some((g) => w.gates.isOpen(g) !== open)) bad.push(`${b.name}, ${name}: the gates are not ${open ? 'open' : 'shut'}`);
+      out.set(name, t);
+    }
+    return out;
+  }
+
+  /** THE WHITES THEMSELVES: they rise in the yard at their posts and strike at him on the walk; the first to have a strike and its recovery behind it (then it walks for
+   *  2 s or more, before its next teleport) is set down by the wall on the far side of the door, and he runs on along the wall, away from it */
+  function chase(b: Built, open: boolean, way: Way, n: number, bad: string[]): { set: boolean; first: Track; all: Track[] } {
+    const name = `${b.name} run ${n}`, w = world(b, { x: way > 0 ? 20.5 : 11.5, y: DECK, z: 789 }, (way * Math.PI) / 2, crew(open, WHITES), open ? GATES : []);
+    const whites = w.sim.actors.filter(isPhantom).filter((a) => a.groupId === WHITES), begins = whites.map((a) => follow(w, a));
+    const none: Track = { past: new Set<Past>(), awake: false, still: 0, at: '' };
+    if (whites.length !== 2) { bad.push(`${name}: ${whites.length} whites`); return { set: false, first: none, all: [] }; }
+    w.wait(0.3 + share(n) / 2);
+    for (const a of whites) a.notice(w.ctx(), { ...w.player.pos }, 'group');
+    const all = begins.map((begin) => begin(way));
+    const ready = () => whites.findIndex((a) => { const d = a.debug(); return a.awareness() === 'alert' && d.seq === 'none' && d.react === 'none' && !a['rising'] && d.cooldown >= 1.5; });
+    w.wait(8, () => ready() >= 0);
+    const k = ready();
+    if (k >= 0) {
+      // (on the deck, half a metre and more before the bowl's edge: `short` of the door, or no pass would be counted)
+      setDown(whites[k], way > 0 ? 13 - 1.5 * share(n) : 19 + 1.5 * share(n), 0, way);
+      all.push(begins[k](way));
+    }
+    w.go([{ x: way > 0 ? 23.6 : 3, z: 789 }], 0.3);
+    w.wait(2.5);
+    if (GATES.some((g) => w.gates.isOpen(g) !== open)) bad.push(`${name}: the gates are not ${open ? 'open' : 'shut'}`);
+    if (w.warnings.length) bad.push(`${name}: ${w.warnings.join(', ')}`);
+    return { set: k >= 0, first: k >= 0 ? all[all.length - 1] : none, all };
+  }
+  /** held in the first and not in the second, in the same run */
+  const heldOnly = (now: Stills, before: Stills) => [...now].filter(([run, t]) => t.still >= HELD - 1e-6 && !((before.get(run)?.still ?? 0) >= HELD - 1e-6)).map(([run, t]) => `${run}: held ${t.still.toFixed(1)} s at ${t.at}`);
+  /** each once: on foot before the rest, for one that went past twice */
+  const ways = (ts: Track[]) => {
+    const n = { foot: 0, leap: 0, teleport: 0, round: 0, never: 0 };
+    for (const t of ts) n[(['foot', 'leap', 'teleport', 'round'] as const).find((k) => t.past.has(k)) ?? 'never']++;
+    return n;
+  };
+  const told = (n: ReturnType<typeof ways>) => `on foot ${n.foot}, in a strike's leap ${n.leap}, by teleport ${n.teleport}, never ${n.never + n.round} (${n.round} of them round by the yard)`;
+
+  /** A HEAVY's lanes, as a white's `LANES`: three along the wall, one through the middle of the bowl's depth (its own middle 0.75 m off the wall), and one
+   *  beside the bowl, in the middle of the 1.5 m of deck between it and the merlon. It walks at 3.2 m/s: 10 s are generous for 10 m */
+  const HEAVY_LANES = [-0.15, 0, 0.15, 0.25, 1.75], HEAVY_TIME = 10;
+  /** HE AND A HEAVY PAST THE BOWL. The heavy is a real one with no ambush, sent like the white in `drive`: by a noise at the far end, with its own `investigate`,
+   *  steering and motor, at its own speed; he stands 36 m off, more than twice as far as it sees. Then he himself walks the same lanes, with no heavy there.
+   *  A FAULT: not past in the time, or held as in (6), less than `STILL` metres in `HELD` seconds in the nook while it wants to go on.
+   *  A HEAVY IS JUDGED BESIDE THE BOWL ONLY: it takes no step that lies more than 0.45 m under its feet (`supported`, heavy.ts), and as broad as it is, that is every
+   *  flight whose treads are less than its half-width deep: the bowl like the walk's ordinary stairs. None is posted here. `down`: what it does there, printed only */
+  function pastBowl(open: boolean): { legs: number; heavy: number; him: number; still: number; bad: string[]; down: string[] } {
+    const out = { legs: 0, heavy: 0, him: 0, still: 0, bad: [] as string[], down: [] as string[] }, state = `gate ${open ? 'open' : 'shut'}`;
+    const lone: EnemySpawn = { id: 9991, kind: 'ninja', class: 'heavy', pos: { x: 11, y: DECK, z: 789.2 }, yaw: Math.PI / 2, groupId: LONE };
+    const with1: Built = { ...NEW, level: { ...NEW.level, spawns: { ...NEW.level.spawns, enemies: [...NEW.level.spawns.enemies, lone] } } };
+    const w = world(with1, { x: -25, y: DECK, z: 790.5 }, -Math.PI / 2, crew(open, LONE), open ? GATES : []), a = w.sim.actors.filter(isHeavy).find((q) => q.id === lone.id);
+    if (!a) { out.bad.push(`${state}: no heavy to drive`); return out; }
+    let goal: Vec3 = { ...lone.pos }, from: Vec3 | null = null, held = 0, still = 0, at = '';
+    w.watch(() => {
+      const p = a.pos;
+      // (it stops 0.8 m before the place of a noise)
+      const wants = a.awareness() !== 'unaware' && a.debug().action === 'none' && Math.abs(goal.x - p.x) > 0.9;
+      if (!wants || !inNook(p)) { from = null; return; }
+      if (!from || Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) >= STILL) { from = { ...p }; held = 0; return; }
+      held += FIXED_DT;
+      if (held > still) { still = held; at = show(p); }
+    });
+    w.wait(0.5);
+    const shutOrOpen = (v: World) => GATES.every((g) => v.gates.isOpen(g) === open);
+    for (const gap of HEAVY_LANES) for (const way of [1, -1] as const) {
+      const name = `${state}, a heavy ${gap} m off the wall, ${way > 0 ? 'east' : 'west'}`;
+      goal = { x: way > 0 ? 21 : 11, y: DECK, z: W1.z0 + HEAVY.radius + gap };
+      setDown(a, way > 0 ? 11 : 21, gap, way, HEAVY.radius);
+      from = null;
+      held = still = 0;
+      at = '';
+      a.notice(w.ctx(), goal, 'noise');
+      // (past: beyond the bowl and up on the walk again)
+      const there = () => beyond(a.pos.x, way) && Math.abs(a.pos.y - DECK) < 0.1 && a.pos.z < W1.z1;
+      w.wait(HEAVY_TIME, () => there() || a.awareness() === 'unaware');
+      out.legs++;
+      const beside = W1.z0 + gap > W1.z0 + DRILL_YARD.w1Door.treads * DRILL_YARD.w1Door.tread, told = beside ? out.bad : out.down;
+      if (beside) out.still = Math.max(out.still, still);
+      if (there()) out.heavy++;
+      else told.push(`${name}: not past in ${HEAVY_TIME} s, ${show(a.pos)}`);
+      if (still >= HELD - 1e-6) told.push(`${name}: held ${still.toFixed(1)} s at ${at}`);
+      if (a.awareness() === 'alert' || a.awareness() === 'searching') out.bad.push(`${name}: it has noticed him`);
+      if (!shutOrOpen(w)) out.bad.push(`${name}: the gates are not ${open ? 'open' : 'shut'}`);
+    }
+    // (and down the walk's ordinary stair at x 6, 2.5 m wide, from the deck to the yard's floor: printed only)
+    a.pos = { x: 6, y: DECK + 0.002, z: 790.5 };
+    a.vel = { x: 0, y: 0, z: 0 };
+    a.yaw = 0;
+    goal = { x: 6, y: 68, z: 798 };
+    a.notice(w.ctx(), goal, 'noise');
+    w.wait(HEAVY_TIME, () => a.pos.z > 796.5 || a.awareness() === 'unaware');
+    out.down.push(`${state}, a heavy down the walk's stair at x 6: ${a.pos.z > 796.5 ? 'down' : 'NOT down'}, at ${show(a.pos)}`);
+    const h = world(NEW, { x: 11, y: DECK, z: 790.5 }, Math.PI / 2, open ? [] : [BOX], open ? GATES : []);
+    for (const gap of HEAVY_LANES) for (const way of [1, -1] as const) {
+      // (his middle where the heavy's is, but never into the wall: pressed against it he stops at the shut door's jamb, `lowLanding.test.ts`)
+      const z = Math.max(W1.z0 + HEAVY.radius + gap, W1.z0 + BODY + 0.01), name = `${state}, he himself at z ${z.toFixed(2)}, ${way > 0 ? 'east' : 'west'}`;
+      h.player.respawn({ x: way > 0 ? 11 : 21, y: DECK + 0.02, z }, h.ctx());
+      h.wait(0.3);
+      const why = h.go([{ x: way > 0 ? 21 : 11, z }]);
+      if (why === null && beyond(h.player.pos.x, way) && Math.abs(h.player.pos.y - DECK) < 0.1) out.him++;
+      else out.bad.push(`${name}: not past, ${show(h.player.pos)}: ${why}`);
+      if (!shutOrOpen(h)) out.bad.push(`${name}: the gates are not ${open ? 'open' : 'shut'}`);
+    }
+    return out;
+  }
+
+  it('(6) a white that comes after him past the door, close to the wall, gate open and shut, both ways: never held at the jamb or in the bowl where the old walk did not hold it', T, () => {
+    const bad: string[] = [], held: string[] = [];
+    let foot = 0, awake = 0;
+    for (const open of [true, false]) {
+      const look = (b: Built) => {
+        const lanes = drive(b, open, LANES, bad), runs: ReturnType<typeof chase>[] = [], stills: Stills = new Map(lanes);
+        for (let n = open ? 0 : 1; n < RUNS; n += 2) {
+          const r = chase(b, open, n % 4 < 2 ? 1 : -1, n, bad);
+          runs.push(r);
+          r.all.forEach((t, k) => stills.set(`run ${n}, track ${k}`, t));
+        }
+        return { lanes: ways([...lanes.values()]), legs: lanes.size, runs, past: ways(runs.map((r) => r.first)), stills };
+      };
+      const now = look(NEW), before = look(OLD), f = heldOnly(now.stills, before.stills);
+      for (const [b, r] of [[NEW, now], [OLD, before]] as const) {
+        const up = r.runs.filter((q) => q.first.awake).length;
+        if (b === NEW) { foot += r.lanes.foot + r.past.foot; awake += up; held.push(...f.map((s) => `gate ${open ? 'open' : 'shut'}, ${s}`)); }
+        console.log([
+          `LANDING HOP jamb ${b.name}, gate ${open ? 'open' : 'shut'}: ${r.runs.length} runs, a white set down by the wall in ${r.runs.filter((q) => q.set).length}, awake in ${up}`,
+          `past the door ${told(r.past)}`,
+          `the body driven by itself, ${r.legs} legs: ${told(r.lanes)}`,
+          `the longest still at the door ${Math.max(0, ...[...r.stills.values()].map((t) => t.still)).toFixed(1)} s; faults ${b === NEW ? `${f.length} ${f.slice(0, 3).join(' | ')}` : '(compared with)'}`,
+        ].join('; '));
+      }
+    }
+    expect(faults(bad)).toEqual([]);
+    expect(foot, 'times past the door on foot').toBeGreaterThanOrEqual(10);
+    expect(awake, 'runs with the white awake').toBeGreaterThanOrEqual(15);
+    expect(faults(held)).toEqual([]);
+  });
+
+  it('(6) the control: a wall across the walk at the door, and none gets past on foot; shut in at the door, and it is held', T, () => {
+    const bad: string[] = [], top = DECK + 2.5;
+    // (2.5 m over the deck: a white jumps 1.8. As far as the walk is wide, merlon and all)
+    const across = box3(16.8, NEW.landing, W1.z0, 17, top, W1.z1), crossed = walled(NEW, across);
+    // (and with a wall behind it and one beside it: nowhere to go. The gate shut, or the doorway is a way out)
+    const cell = walled(NEW, across, box3(14.6, NEW.landing, W1.z0, 14.8, top, W1.z1), box3(14.6, NEW.landing, NOOK.z1, 17, top, NOOK.z1 + 0.2));
+    const plain = drive(OLD, false, [0], bad), stopped = ways([...drive(crossed, false, [0], bad).values()]), inside = heldOnly(drive(cell, false, [0], bad, () => 15.8), plain);
+    const runs = ([1, -1] as const).map((way, n) => chase(crossed, false, way, n, bad)), past = ways(runs.map((r) => r.first));
+    console.log([
+      `LANDING HOP jamb control: with no wall the driven body gets past ${told(ways([...plain.values()]))}; with one ${told(stopped)}`,
+      `the whites, 2 runs, ${runs.filter((r) => r.set).length} set down: ${told(past)}; shut in: ${inside.length} faults ${inside.slice(0, 2).join(' | ')}`,
+    ].join('; '));
+    expect(faults(bad)).toEqual([]);
+    expect(ways([...plain.values()]).foot, 'past with no wall').toBeGreaterThan(0);
+    expect([stopped.foot, past.foot], 'past the wall on foot').toEqual([0, 0]);
+    expect(runs.some((r) => r.first.awake), 'a white awake before the wall').toBe(true);
+    expect(inside.length, 'faults of one shut in').toBeGreaterThan(0);
+  });
+
+  it('(7) gate shut and open, both ways: he gets past the bowl along the wall, through its middle and beside it; a heavy beside it', T, () => {
+    const bad: string[] = [];
+    for (const open of [false, true]) {
+      const r = pastBowl(open);
+      bad.push(...r.bad);
+      console.log(`LANDING HOP bowl, gate ${open ? 'open' : 'shut'}: a heavy past it in ${r.heavy} of ${r.legs} legs, he himself in ${r.him} of ${r.legs}; the longest a heavy stood still beside it ${r.still.toFixed(1)} s; faults ${r.bad.length} ${r.bad.slice(0, 4).join(' | ')}; NOT JUDGED: ${r.down.join(' | ')}`);
+      expect(r.legs).toBe(HEAVY_LANES.length * 2);
+    }
+    expect(bad).toEqual([]);
   });
 });
