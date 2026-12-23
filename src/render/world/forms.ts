@@ -234,7 +234,8 @@ export class Forms extends TollKit {
     if(this.points.length===start || (decor&&!propKind(decor))) return;
     const box=new T.Box3(),p=new T.Vector3();
     for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
-    if(!decor||ghostProp(decor,walls,box)) this.props.push(new Occluder(box,start/3,this.points.length/3));
+    if(!decor||ghostProp(decor,walls,box))
+      this.props.push(new Occluder(box,start/3,this.points.length/3,decor?.kind==='stoneLantern'));
   }
   protected scale = 1;
 
