@@ -245,7 +245,7 @@ describe('the lieutenant takes only the sword now (`deflect.swordOnly`)', () => 
   const saves = () => { const kept = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }); };
   const says = (r: { words: string[] }) => r.words.join(' ').includes(SWORD_HINT[1]);
   it('says so in these very words, for some seconds, and goes; once in a save, and again in another', () => {
-    expect(text).toBe("Shurikens won't get through his guard. Use your sword."); saves(); const { show, bus } = rig('a'); expect(says(show(null))).toBe(false);
+    expect(text).toBe('His guard turns your shurikens. Use your sword.'); saves(); const { show, bus } = rig('a'); expect(says(show(null))).toBe(false);
     bus.emit('deflect', spark()); let n = 0; for (let t = 0; t < HINT_TIME + 2; t += 0.1) { const r = show(null, view(), 0.1); if (says(r)) { n++; expect(r.words.join(' ')).toContain(text); } } expect(n * 0.1).toBeGreaterThan(HINT_TIME - 0.3); expect(n * 0.1).toBeLessThan(HINT_TIME + 0.5);
     bus.emit('deflect', spark()); expect(says(show(null))).toBe(false); const again = rig('a'); again.show(null); again.bus.emit('deflect', spark()); expect(says(again.show(null)), 'the same save, loaded again').toBe(false);
     const other = rig('b'); other.show(null); other.bus.emit('deflect', spark()); expect(says(other.show(null))).toBe(true); vi.unstubAllGlobals();

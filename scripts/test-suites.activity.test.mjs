@@ -21,7 +21,7 @@ const decidingName = `${rewindSuite} > ${decidingCase}`;
 const newGate = "a keeper's new gate case";
 const newGateName = `${rewindSuite} > ${newGate}`;
 
-function fixture(t, { rewind, extraGate, optional = {} } = {}) {
+function fixture(t, { rewind, extraGate, optional = {}, slowFast } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -34,14 +34,20 @@ function fixture(t, { rewind, extraGate, optional = {} } = {}) {
     + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly');
   const changed = rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
   put('scripts/slow-tests.tsv', roster);
-  put('vite.config.mjs', 'export default { test: { include: ["src/**/*.test.ts"] } };\n');
+  // Inject a measured duration via Vitest's reporter hook; exercise the real runner without spending a minute.
+  put('vite.config.mjs', `export default { test: { include: ["src/**/*.test.ts"]${slowFast ? `,
+    reporters: [{ onTestModuleEnd(module) {
+      const original = module.diagnostic.bind(module);
+      module.diagnostic = () => ({ ...original(), collectDuration: 65_000 });
+    } }]` : ''} } };\n`);
   put(runtimeSkip, 'import { it } from "vitest"; it("skips during execution", (ctx) => ctx.skip());\n');
   put(declaredSkip, 'import { it } from "vitest"; it.skip("skipped at declaration", () => {});\n');
   put(partial, 'import { it, expect } from "vitest"; it.skip("optional", () => {}); it("passes", () => expect(true).toBe(true));\n');
   put(measurement, 'import { it } from "vitest"; it.runIf(process.env.MEASURE === "1")("rows", () => { throw Error("measurement failed"); });\n');
   put(gatePress, 'import { it } from "vitest"; it("has 12 gates", () => {}); for (let i = 0; i < 13; i++) it.skip(`gate ${i}`, () => {});');
   put(runSave, 'import { it } from "vitest"; it.skip("saves", () => {});');
-  put(fastSibling, 'import { it } from "vitest"; it("passes", () => {});');
+  put(fastSibling, `import { it } from "vitest"; it("checks gameplay", () => { ${slowFast === 'fail' ? 'throw Error("gameplay failed");' : ''} });`);
+  if (slowFast) put('src/0.test.ts', 'import { it } from "vitest"; it("runs in the other shard", () => {});');
   if (rewind) put(worldReset, `import { describe, it } from 'vitest';
     describe(${JSON.stringify(rewindSuite)}, () => {
       it('ordinary respawn', () => {});
@@ -77,7 +83,7 @@ else process.exit(2);
       [join(viaAlias, 'test-suites.mjs'), ...args, '--maxWorkers=1'], {
         cwd: root, encoding: 'utf8', timeout: 30_000,
         env: { ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`, MEASURE: measure,
-          GITHUB_STEP_SUMMARY: summaryPath, FORCE_COLOR: '0' },
+          ...(slowFast && { GITHUB_EVENT_NAME: 'pull_request' }), GITHUB_STEP_SUMMARY: summaryPath, FORCE_COLOR: '0' },
       });
     assert.ifError(error);
     return { status, log: stdout + stderr, summary: existsSync(summaryPath) ? readFileSync(summaryPath, 'utf8') : '' };
@@ -112,6 +118,16 @@ test('every selected slow file must run a test, not just every shard', (t) => {
   const save = run(['fast', '--shard=2/2', fastSibling, runSave]);
   assert.equal(save.status, 1, save.log);
   assert.match(save.log, /no test ran in a required save proof/);
+});
+
+test('a fast file over 60 seconds warns without passing a real test failure', (t) => {
+  for (const slowFast of ['pass', 'fail']) {
+    const result = fixture(t, { slowFast })(['fast', '--shard=2/2', '--budget', 'src/0.test.ts', fastSibling]);
+    assert.match(result.log, /WARNING: FAST BUDGET src\/a\.test\.ts: took \d+ ms, exceeded the 60000 ms/);
+    assert.match(result.summary, /src\/a\.test\.ts: took \d+ ms/);
+    assert.equal(result.status, slowFast === 'pass' ? 0 : 1, result.log);
+    if (slowFast === 'fail') assert.match(result.log, /FAILED src\/a\.test\.ts: failed/);
+  }
 });
 
 test('a passing respawn cannot hide a missing or skipped same-tick save and gate-lift case', (t) => {
