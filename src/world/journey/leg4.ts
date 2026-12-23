@@ -24,6 +24,7 @@ import { journeyStreamDeck, STREAM_DECK_ON } from './streamDeck';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import { FORTRESS, journeyFortress } from './fortress';
+import { journeySummerSide, SUMMER_SIDE_ON } from './summerSide';
 import { journeySummerTown, SUMMER_TOWN_ON } from './summerTown';
 import { journeySummerWood, SUMMER_WOOD_ON } from './summerWood';
 import type { JourneyCtx, LegStructures } from './types';
@@ -651,6 +652,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     const town = journeySummerTown(ctx);
     P.out.late = [...(P.out.late ?? []), { structures: town, ninja: 0, group: 205 }];
     if (SUMMER_WOOD_ON.on) P.out.late.push({ structures: journeySummerWood(ctx, town), ninja: 0, group: 210 });
+    // THE VILLAGE's SIDE WOOD (summerSide.ts): planting only, clear of what the two before it build (no squad; 219 is the first group free after the maze's)
+    if (SUMMER_SIDE_ON.on) P.out.late.push({ structures: journeySummerSide(ctx, P.out.late.slice(P.out.late.findIndex((a) => a.structures === town)).map((a) => a.structures)), ninja: 0, group: 219 });
   }
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
