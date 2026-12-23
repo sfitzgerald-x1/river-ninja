@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterView, EnemySpawn, GameEvents, Level } from '../../core/contract';
+import type { Battle, CharacterView, EnemySpawn, GameEvents, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { terrainFromFn } from '../../core/terrain';
@@ -28,7 +28,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { buildAscent } from '../../world';
 import { createStage } from '../../core/three';
 import { createNinja, isNinja, NinjaActor, prepareNav, squadsOf } from '../../mechanics/enemies';
-import { Battles, type BattleGarden } from '../../mechanics/enemies/battle';
+import { Battles } from '../../mechanics/enemies/battle';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { parseSpot, renderableViews } from './views';
 
@@ -44,7 +44,7 @@ const GARDEN_K2 = 9202;
 const GARDEN_K3 = 9203;
 const GARDEN_WALL_H = 11;
 function makeGardenLevel(): Level {
-  const battle: BattleGarden = {
+  const battle: Battle = {
     groupId: GARDEN_GROUP,
     gap: 0.4,
     ground: [box3(-22, 0, -18, 22, 0, 22)],

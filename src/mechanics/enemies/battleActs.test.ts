@@ -8,7 +8,7 @@ import { box3, Rng } from '../../core/math';
 import { standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
-import { Battles, GARDEN, gardenProblems, type BattleGarden, type BattleStep } from './battle';
+import { Battles, GARDEN, gardenProblems, type BattleStep } from './battle';
 import { squadFor } from './squad';
 import { slashReach } from './tactics';
 import { at, flatLevel, setup, setupReal, spawn, type World } from './testkit';
@@ -16,11 +16,11 @@ import { at, flatLevel, setup, setupReal, spawn, type World } from './testkit';
 const PI = Math.PI, G = 90, K2 = 9002, K3 = 9003, K4 = 9004;
 const wave = (k: number): number[] => Array.from({ length: GARDEN.waveSize }, (_, i) => 9000 + k * 10 + i);
 const GROUND = [box3(-20, 0, 0, 20, 0, 40)];
-const garden = (): BattleGarden => ({
+const garden = (): Battle => ({
   groupId: G, gap: 0.4, ground: GROUND, pressing: { max: GARDEN.maxPressing, within: GARDEN.pressWithin },
   acts: [{}, { keeper: K2 }, { keeper: K3 }, { keeper: K4 }], waves: [1, 2, 3, 4].map((k) => ({ ids: wave(k) })),
 });
-const levelOf = (b: BattleGarden, enemies: EnemySpawn[]): Level => {
+const levelOf = (b: Battle, enemies: EnemySpawn[]): Level => {
   const l = flatLevel([]);
   return { ...l, battles: [b as Battle], spawns: { ...l.spawns, enemies } };
 };

@@ -6,7 +6,7 @@ import type { PhysicsWorld } from '../../core/physics';
 import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
 import { isBossActor } from '../shared/enemy';
 import { inPicture } from '../shared/perception';
-import { TURN, type SharedTurn, type TurnLanes } from '../shared/turn';
+import { TURN, type SharedTurn } from '../shared/turn';
 import { isWisp, WispCoven, type Escort } from '../wisp';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the wisps import that)
@@ -52,20 +52,12 @@ export const GARDEN = {
   ring: TURN.ring,
   laneSepSec: TURN.laneSepSec,
 } as const;
-/** What contract.ts is to give `Battle` (the exact diff: ACTS.md). Until then, and after it, this type is both. */
-export type BattleGarden = Battle & {
-  /** In order; `keeper`: a member's id. The first may have none. */
-  acts?: { keeper?: number }[];
-  /** The first comes as act 1 opens, the others in their act (waves[k] in acts[k]). `ids`: its reds. */
-  waves?: { ids: number[] }[];
-  lanes?: TurnLanes;
-};
 /** A wave comes now: the game (wallWave.ts) brings these in. `wave` counts from 1. */
 export interface WaveCall { groupId: number; wave: number; ids: readonly number[] }
 /** What a step hands the game. `waves` and `breakOff` (the reds still up as a garden is won: they fight no more, let them leave) are there only when there are any. */
 export interface BattleStep { reset: number[]; won: number[]; waves?: WaveCall[]; breakOff?: { groupId: number; ids: number[] }[] }
 /** What is wrong with a battle's acts and waves, a plain sentence each (for shared/battle.ts battleProblems); empty: nothing, or it has none. */
-export function gardenProblems(b: BattleGarden): string[] {
+export function gardenProblems(b: Battle): string[] {
   if (!b.acts && !b.waves) return [];
   const out: string[] = [], name = `Battle ${b.groupId}`, acts = b.acts ?? [], waves = b.waves ?? [], reds = waves.flatMap((w) => w.ids);
   const keepers = acts.flatMap((a) => (a.keeper === undefined ? [] : [a.keeper]));
@@ -302,7 +294,7 @@ export class Battles {
   constructor(level: Level) {
     const groups = [...new Set(level.spawns.enemies.map((e) => e.groupId))];
     this.runs = groups.flatMap((groupId) => {
-      const spec: BattleGarden | undefined = battleOf(level, groupId);
+      const spec = battleOf(level, groupId);
       if (!spec) return [];
       const garden = spec.acts?.length && spec.ground && !spec.companies?.length ? new Garden(spec.groupId, spec.ground, spec.acts, spec.waves ?? []) : null;
       const ids = level.spawns.enemies.filter((e) => e.groupId === groupId).map((e) => e.id), report: BattleView = { groupId: spec.groupId, state: 'waiting', outside: 0 };
