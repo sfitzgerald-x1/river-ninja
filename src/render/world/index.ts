@@ -534,7 +534,7 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position,camera.userData.overview);
+    if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
     this.sight.update(camera,dt,actors);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.

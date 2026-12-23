@@ -15,7 +15,7 @@ import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
-import { GroundCover } from './groundCover';
+import { GroundCover, type Pressed } from './groundCover';
 import { BRUSH, COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
@@ -521,7 +521,7 @@ export class Grove {
         if(key==='cover'||key==='frostedCover') {
           if(!this.cover) {
             const cover=this.cover=new GroundCover(terrain);
-            material.addEventListener('dispose',()=>cover.pressure.dispose());
+            material.addEventListener('dispose',()=>cover.dispose());
           }
           this.cover.bind(material);
         }
@@ -595,11 +595,11 @@ export class Grove {
 
   reflect(visitor:Parameters<Forest['reflect']>[0]) { this.forest?.reflect(visitor); }
 
-  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
+  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt, pressed?:Pressed) {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
     const horizonDistance=this.fade.horizon;
-    this.cover?.update(eye,dt,actors);
+    this.cover?.update(eye,dt,actors,pressed);
     const bending = this.springs.update(eye,actors,dt,simDt);
     const survey=surveyView(eye,camera?.userData.overview);
     // Track the runner even on frames which reuse the last visibility list.

@@ -53,6 +53,52 @@ it('preserves a moving ground stamp when a stronger stamp crosses two metres ove
   field.pressure.dispose();
 });
 
+it('presses a distant fire streak through its rim without repeating into the actor field',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3();
+  const a=new T.Vector3(-28,2,-2), b=new T.Vector3(-22,2,2);
+  const mark={a,b,radius:.8,strength:1};
+  const pressed={count:0,list:[mark,{...mark,a:eye,b:eye}]};
+  cover.update(eye,1/60,[],pressed);
+  expect(cover.fireMap.value).toBeNull();
+  pressed.count=1;
+  for(let i=0;i<15;i++) cover.update(eye,1/60,[],pressed);
+  const map=cover.fireMap.value!, {data,width}=map.image;
+  const value=(x:number,z:number)=>T.DataUtils.fromHalfFloat(data![2*((2*x+width)%width+width*((2*z+width)%width))]);
+  for(const [x,z] of [[-28,-2],[-25,0],[-22,2],[-25.5,.5]]) expect(value(x,z)).toBeGreaterThan(.98);
+  expect(value(-25,3)).toBe(0);
+  expect(value(4,-2)).toBe(0);
+  expect(cover.fireBounds.z).toBeLessThan(0);
+  expect(cover.pressure.image.data!.every(n=>!n)).toBe(true);
+  // Stop receiving marks. The old record is reused immediately by VFX.
+  a.x=4;pressed.count=0;
+  for(let i=0;i<30;i++) cover.update(eye,1/60,[],pressed);
+  expect(value(-25,0)).toBeCloseTo(.067,2);
+  for(let i=0;i<30;i++) cover.update(eye,1/60,[]);
+  expect(cover.fireMap.value).toBeNull();
+  const version=map.version;
+  cover.update(eye,1/60,[],pressed);
+  expect(map.version).toBe(version);
+  cover.dispose();
+});
+
+it('respects floor height and strength, including overlapping point warnings and a teleport',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3();
+  const mark=(y:number,strength:number)=>{
+    const a=new T.Vector3(0,y,0);
+    return {a,b:a,radius:.75,strength};
+  };
+  const list=[mark(4,1),mark(2,.5),mark(2,.25)];
+  cover.update(eye,.25,[],{count:1,list});
+  expect(cover.fireMap.value).toBeNull();
+  cover.update(eye,.25,[],{count:3,list});
+  const map=cover.fireMap.value!;
+  expect(T.DataUtils.fromHalfFloat(map.image.data![0])).toBeCloseTo(.5,2);
+  eye.x=map.image.width*.5;
+  cover.update(eye,.016,[],{count:3,list});
+  expect(cover.fireMap.value).toBeNull();
+  cover.dispose();
+});
+
 it('keeps every low species in the near pass across the chest ray, including draped stealth grass',()=>{
   const level=makeTestLevel(); level.solids=[];level.paths=[];
   level.zones=[{kind:'grass',id:1,box:box3(-1,0,-1,1,1.2,1)}];
