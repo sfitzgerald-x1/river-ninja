@@ -13,6 +13,7 @@ import { fortressStructure, splitInnerGate2 } from './fortressKit';
 import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
+import { clearCrowns } from '../journey/sakuraBlend';
 import { finishSakuraMaze, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import type { JourneyCtx, LegStructures } from '../journey/types';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
@@ -194,6 +195,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
+  clearCrowns(level); // (no cane inside a cherry's crown: after the post-stretch jobs, which plant too)
   return level;
 }
 

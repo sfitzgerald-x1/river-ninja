@@ -6,6 +6,7 @@
 import type { BarredGate, Growth, Level } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { plantBlend, SAKURA_BLEND_ON } from './sakuraBlend';
 import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { Parts } from './kit';
 import { smoothWay } from './smoothWay';
@@ -559,6 +560,8 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     rock: (x, z) => rocks.reduce((m, { shape, box: b }) => Math.min(m, shape === 'cylinder' ? Math.hypot((b.min.x + b.max.x) / 2 - x, (b.min.z + b.max.z) / 2 - z) - (b.max.x - b.min.x) / 2 : boxD(b, x, z)), Infinity),
     hidesTower: (x, z) => S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view),
   });
+  // (and where the bamboo gives way to the cherries, in the same manner: sakuraBlend.ts)
+  if (SAKURA_BLEND_ON.on) plantBlend(P, { ctx, slope, wet, edge, trunk: trunkRadius, plantable, inView, crowdsBend, byFace, faces, waiting, cherry: S.cherry });
 
   P.out.checks.road = trail.map(at);
   P.out.checks.roadWidth = S.width;
