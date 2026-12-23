@@ -128,7 +128,8 @@ describe('what the search may not do', () => {
   it('not down a cliff: 5 m is none, 1 m is a way', () => {
     const edge = (drop: number) => river((_x, z) => (Math.abs(z) < 2.99 ? -1.8 : -1.8 - drop), [], [], 5.5);
     expect(nearestDry(edge(5), FROM, BODY)).toBeNull();
-    expect(nearestDry(edge(1), FROM, BODY)).not.toBeNull();
+    const down = nearestDry(edge(1), FROM, BODY)!;
+    expect(down.y).toBeCloseTo(-2.8, 1); // (at the foot of the step, not on its face)
   });
   it('deeper water beside his middle counts too, as wide as he is', () => {
     // (a lane 1.2 m wide between walls, closed behind him; 1.2 m deep, with a hole 1.85 m deep under his one shoulder)
@@ -161,7 +162,11 @@ describe('on the banks of the journey, as built', () => {
       if (!phys.terrain.inside(x, z) || depth(x, z) <= WADES + 0.1 || depth(x, z) > 6) continue;
       deep++;
       const from = at(x, phys.terrainHeight(x, z), z), q = nearestDry(phys, from, BODY);
-      if (!q) { none.push(`(${x.toFixed(1)}, ${from.y.toFixed(1)}, ${z.toFixed(1)}) ${depth(x, z).toFixed(1)} m deep`); continue; }
+      if (!q) { // (how the ground rises round it, metre by metre, w = water)
+        const rise = ([['N', 0, 1], ['E', 1, 0], ['S', 0, -1], ['W', -1, 0]] as const).map(([n, i, j]) => `${n} ${[1, 2, 3, 4, 5, 6].map((m) => `${(phys.terrainHeight(x + i * m, z + j * m) - from.y).toFixed(1)}${depth(x + i * m, z + j * m) > 0 ? 'w' : ''}`).join(' ')}`);
+        none.push(`(${x.toFixed(1)}, ${from.y.toFixed(1)}, ${z.toFixed(1)}) ${depth(x, z).toFixed(1)} m deep [${rise.join(' | ')}]`);
+        continue;
+      }
       out++;
       const d = Math.hypot(q.x - x, q.z - z), n = Math.ceil(d / 0.1);
       far = Math.max(far, d);

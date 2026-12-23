@@ -123,7 +123,7 @@ export interface BodySize {
 }
 
 /**
- * The nearest place where a `body` standing at `from` (feet) is out of deep water, or null: not too deep there (tooDeep), nor
+ * The nearest place where a `body` standing at `from` (feet) is out of deep water, or null: ground it can stand on, not too deep there (tooDeep), nor
  * LOOK.beyond m farther on (no hump in mid-river), clear of every hazard, and reached ON FOOT in a straight line: no ground steeper than it
  * walks, no drop deeper than `body.drop`, room for it all along, no hazard from its soles up, and never through deeper water than it stands in, under its
  * middle or either shoulder.
@@ -175,6 +175,8 @@ export function nearestDry(phys: PhysicsWorld, from: Readonly<Vec3>, body: BodyS
       const bz = z + ray.uz * LOOK.beyond;
       if (!phys.terrain.inside(bx, bz) || tooDeep(phys, bx, y + MOVE.stepHeight + 0.05, bz, wades)) continue;
       if (!here) continue;
+      // (ground he can stand on, not a cliff's face a hand's breadth past the water: he would slide down it)
+      if (!phys.groundHeight(x, z, y + 0.05, FLOOR).solid && phys.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) continue;
       // (its whole body, its feet dipping in included: the steering's own rule for a zone)
       const all = boxAt(x, y - 0.5, y + body.height, z, body.radius);
       if (phys.inZone(all, 'deepWater') || phys.inZone(all, 'killVolume')) continue;
