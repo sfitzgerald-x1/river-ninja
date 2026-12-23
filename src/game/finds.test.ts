@@ -1,10 +1,11 @@
 // The hidden shurikens (finds.ts): his at once, kept through deaths and reloads, never more than the ceiling. The real player,
 // combat, save and rewind, in the game's order (main.ts).
 import { describe, expect, it } from 'vitest';
-import type { Actor, Find, GameEvents, Level, SimContext } from '../core/contract';
-import { FIXED_DT } from '../core/contract';
+import { BarredGates } from '../core/barredGates';
+import type { Actor, BarredGate, Find, GameEvents, Level, SimContext, Solid } from '../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT } from '../core/contract';
 import { emptyInput, scriptedInput } from '../core/input';
-import { box3, type Vec3 } from '../core/math';
+import { box3, type Box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { buildJourney } from '../world';
@@ -45,10 +46,11 @@ function page(stored: string | null = null, level = makeLevel()) {
   const saved = parseSave(stored, KEY);
   if (stored) expect(saved, 'the save loads').not.toBeNull();
   const sim = new Sim(level);
+  const hidden = level.finds?.length ?? 0;
   if (saved) applySaveToLevel(level, saved);
   const player = components.createPlayer(sim, level) as Player;
   const pickups = Pickups.of(level);
-  const finds = Finds.of(level, saved);
+  const finds = Finds.of(level, saved, hidden);
   sim.events.on('maxShurikenUp', (e) => components.setShurikenMax(e.shurikenMax, e.gained));
   const said: Said[] = [];
   sim.events.on('findTaken', (e) => said.push(['findTaken', e.id]));
@@ -62,14 +64,13 @@ function page(stored: string | null = null, level = makeLevel()) {
   /** What is in the storage: written only in a step that says so. */
   let disk = stored;
   const snapshot = (): string => {
-    const taken = finds.takenIds();
     const s = JSON.parse(save()) as RunSave;
-    return serializeSave({ ...s, ...(taken.length ? { finds: taken } : {}), startShurikens: finds.start });
+    return serializeSave({ ...s, ...finds.saved() });
   };
   const step = (input = emptyInput()) => {
     sim.step(input, FIXED_DT);
     pickups.step(player, sim.events);
-    if (finds.step(player, sim.events)) disk = snapshot();
+    if (finds.step(player, sim.physics, sim.events)) disk = snapshot();
   };
   const run = (seconds: number) => { for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) step(); };
   const go = (p: Vec3) => { player.teleport(p, ctx(), 0); step(); };
@@ -91,11 +92,19 @@ function page(stored: string | null = null, level = makeLevel()) {
   return { level, player, finds, said, step, run, go, throwOne, die, hand, snapshot, disk: () => disk };
 }
 
-/** `Finds` alone, with a stand-in for him. */
+/** A stand-in for him: a body with its feet at `pos`. */
+const stand = (pos: Vec3, alive = true, height = BODY_SIZE.player.height) => {
+  const r = BODY_SIZE.player.radius;
+  return { pos, alive: () => alive, bounds: () => box3(pos.x - r, pos.y, pos.z - r, pos.x + r, pos.y + height, pos.z + r) };
+};
+const FREE = { lineOfSight: () => true, groundHeight: () => ({ y: 0 }) };
+const quiet = { emit: () => undefined };
+
+/** `Finds` alone, with a stand-in for him and nothing in the way. */
 function touch(list: Find[], pos: Vec3, alive = true, start = 5) {
   const said: unknown[] = [];
-  const finds = new Finds(list, start);
-  const any = finds.step({ pos, alive: () => alive }, { emit: (type, payload) => void said.push([type, payload]) });
+  const finds = new Finds(list, start, list.length);
+  const any = finds.step(stand(pos, alive), FREE, { emit: (type, payload) => void said.push([type, payload]) });
   return { any, said, finds };
 }
 
@@ -150,6 +159,66 @@ describe('taking a find', () => {
     p.go(PLACES[1]);
     p.run(1);
     expect([p.said, p.finds.takenIds(), p.hand()]).toEqual([[['set', 5]], [], [5, 5]]);
+  });
+});
+
+describe('never through a wall or a floor', () => {
+  const solid = (box: Box3) => ({ id: 1, box, material: 'wood' }) as Solid;
+  /** Does he, with his feet at `feet`, take the one find of a level with this one solid? */
+  const takes = (box: Box3, at: Vec3, feet: Vec3, height?: number): boolean => {
+    const level = makeLevel([find(1, at)], { solids: [solid(box)] });
+    return Finds.of(level, null, 1).step(stand(feet, true, height), new Sim(level).physics, quiet);
+  };
+
+  it('0.8 m from it with a wall between: nothing; round the wall: his', () => {
+    const p = page(null, makeLevel([find(1, PLACES[1])], { solids: [solid(box3(10.3, 0, -2, 10.4, 3, 2))] }));
+    p.go(v(10.8, 0));
+    p.run(0.5);
+    expect([p.said, p.finds.takenIds()]).toEqual([[['set', 5]], []]);
+    p.go(v(9.2, 0));
+    expect(p.said).toEqual([['set', 5], ['findTaken', 1], ['gained', 6]]);
+  });
+
+  it('on a deck over his head: nothing, also crouched under a low one; on the deck: his', () => {
+    const deck = (top: number) => box3(-3, top - 0.08, -3, 3, top, 3);
+    expect(takes(deck(1.8), v(0, 0, 1.8), HOME)).toBe(false);
+    expect(takes(deck(1.8), v(0, 0, 1.8), v(0.8, 0))).toBe(false);
+    expect(takes(deck(1.8), v(0, 0, 1.8), v(0.8, 0, 1.8))).toBe(true);
+    expect(takes(deck(1.2), v(0, 0, 1.2), v(0.8, 0), CROUCH_HEIGHT)).toBe(false);
+  });
+
+  it('its place set 0.3 m too low, under a thin deck, which the level check allows: his on the deck, not from under it', () => {
+    const deck = box3(-3, 1.16, -3, 3, 1.2, 3);
+    const low = v(0, 0, 1.2 - 0.299);
+    expect(findProblems(makeLevel([find(1, low)], { solids: [solid(deck)] }))).toEqual([]);
+    expect([takes(deck, low, v(0.5, 0, 1.2)), takes(deck, low, v(0.5, 0), CROUCH_HEIGHT)]).toEqual([true, false]);
+  });
+
+  it('on a stone: his from the ground beside it, also where only his head is over it', () => {
+    const stone = (top: number) => box3(-0.2, 0, -0.2, 0.2, top, 0.2);
+    expect(takes(stone(0.4), v(0, 0, 0.4), v(0.6, 0))).toBe(true);
+    expect(takes(stone(1.5), v(0, 0, 1.5), v(0.6, 0))).toBe(true);
+  });
+
+  it('a shut barred gate between them: nothing; once it is open: his', () => {
+    const gate: BarredGate = { id: 7, bar: [box3(-2, 0, 0.4, 2, 4, 0.5)], court: box3(-5, -0.5, -5, 5, 3, 0.4), groups: [] };
+    const behind = (opened: number[]): boolean => {
+      const level = makeLevel([find(1, HOME)], { barredGates: [gate] });
+      const sim = new Sim(level);
+      new BarredGates(sim, { opened });
+      return Finds.of(level, null, 1).step(stand(v(0, 0.9)), sim.physics, quiet);
+    };
+    expect([behind([]), behind([7])]).toEqual([false, true]);
+  });
+
+  it('the collision is asked only about a find within his reach, and not about one he has', () => {
+    let asked = 0;
+    const sight = { ...FREE, lineOfSight: () => { asked++; return true; } };
+    const finds = new Finds(FOUR(), 5, 4);
+    finds.step(stand(HOME), sight, quiet);
+    expect(asked).toBe(0);
+    for (let i = 0; i < 3; i++) finds.step(stand(PLACES[1]), sight, quiet);
+    expect(asked).toBe(1);
   });
 });
 
@@ -220,19 +289,23 @@ describe('the save', () => {
     for (const finds of ['x', null, 7, {}, [1, 'a'], [1, null]]) {
       const s = parseSave(save({ finds, startShurikens: 3 }), KEY)!;
       expect([s.time, s.deaths, s.finds, s.startShurikens]).toEqual([90, 2, undefined, 3]);
-      expect(Finds.of({}, s).max).toBe(3);
+      expect(Finds.of({}, s, 0).max).toBe(3);
     }
     for (const startShurikens of ['x', null, {}, [3], -1, 0, 2.5]) {
       const s = parseSave(save({ finds: [1], startShurikens }), KEY)!;
       expect([s.time, s.deaths, s.finds, s.startShurikens]).toEqual([90, 2, [1], undefined]);
-      expect(Finds.of({}, s).max).toBe(OLD_RUN_SHURIKENS + 1);
+      expect(Finds.of({}, s, 1).max).toBe(OLD_RUN_SHURIKENS + 1);
     }
   });
 
+  it('a save that does not say what he began with: the old 5 where the level hides finds, else what every run begins with', () => {
+    expect([Finds.of({}, {}, 1).start, Finds.of({}, {}, 0).start]).toEqual([OLD_RUN_SHURIKENS, COMBAT.shurikenMax]);
+  });
+
   it('whatever it says, never above the ceiling; an id twice counts once', () => {
-    expect(Finds.of({}, { startShurikens: 99 }).max).toBe(COMBAT.shurikenCeiling);
-    const twice = Finds.of({}, { startShurikens: 3, finds: [2, 1, 2] });
-    expect([twice.max, twice.takenIds()]).toEqual([4, [1, 2]]);
+    expect(Finds.of({}, { startShurikens: 99 }, 0).max).toBe(COMBAT.shurikenCeiling);
+    const twice = Finds.of({}, { startShurikens: 3, finds: [2, 1, 2] }, 0);
+    expect([twice.max, twice.takenIds()]).toEqual([3 + 2, [1, 2]]); // (two finds, not three)
   });
 
   it('an id the map does not have: it counts, and it is still in the next save', () => {
@@ -241,6 +314,18 @@ describe('the save', () => {
     p.go(PLACES[2]);
     expect(p.hand()).toEqual([5, 5]);
     expect(JSON.parse(p.disk()!)).toMatchObject({ finds: [2, 900], startShurikens: 3 });
+  });
+
+  it('a level that hides none: neither field in a new run; a run that has finds already keeps both', () => {
+    const fields = (stored: string | null, level: Level) => {
+      const { finds, startShurikens } = JSON.parse(page(stored, level).snapshot()) as RunSave;
+      return [finds, startShurikens];
+    };
+    expect(fields(null, makeLevel([]))).toEqual([undefined, undefined]);
+    expect(fields(save(), makeLevel([]))).toEqual([undefined, undefined]);
+    expect(fields(save({ finds: [2, 1], startShurikens: 3 }), makeLevel([]))).toEqual([[1, 2], 3]);
+    expect(fields(save({ startShurikens: 3 }), makeLevel())).toEqual([undefined, 3]);
+    expect(fields(save({ finds: [1, 2, 3, 4], startShurikens: 3 }), makeLevel())).toEqual([[1, 2, 3, 4], 3]); // (none left in the level)
   });
 
   it('"Continue" on a newer map keeps both', () => {
@@ -269,23 +354,33 @@ describe('the level check', () => {
 });
 
 describe('the pause menu\u2019s count', () => {
-  const quiet = { emit: () => undefined };
-  const at = (pos: Vec3) => ({ pos, alive: () => true });
-
   it('what he has found of the finished journey\u2019s, also where the level does not hold them all yet; nothing where it hides none', () => {
-    const f = Finds.of(makeLevel([find(1, PLACES[1]), find(2, PLACES[2])]), null);
+    const f = Finds.of(makeLevel([find(1, PLACES[1]), find(2, PLACES[2])]), null, 2);
     const before = f.secrets();
     expect(before).toEqual([{ kind: 'shuriken', found: 0, total: 4 }]);
-    f.step(at(HOME), quiet);
+    f.step(stand(HOME), FREE, quiet);
     expect(f.secrets()).toBe(before);
-    f.step(at(PLACES[1]), quiet);
+    f.step(stand(PLACES[1]), FREE, quiet);
     expect(f.secrets()).toEqual([{ kind: 'shuriken', found: 1, total: 4 }]);
-    expect(Finds.of(makeLevel([]), null).secrets()).toEqual([]);
+    expect(Finds.of(makeLevel([]), null, 0).secrets()).toEqual([]);
   });
 
   it('kept by the save, also for one this map no longer has; an old run counts its finds and not its shurikens; never more than the total', () => {
-    const count = (taken: number[]) => Finds.of(makeLevel(), { finds: taken }).secrets()[0].found; // (no `startShurikens`: an old run)
+    const count = (taken: number[]) => Finds.of(makeLevel(), { finds: taken }, 4).secrets()[0].found; // (no `startShurikens`: an old run)
     expect([count([]), count([2]), count([2, 99]), count([1, 2, 3, 4, 99])]).toEqual([0, 1, 2, 4]);
+  });
+
+  it('all four taken: 4 of 4, and still after a reload; a level that hides none has no row, also with finds in the save', () => {
+    const all = [{ kind: 'shuriken', found: 4, total: 4 }];
+    const p = page();
+    for (const id of [1, 2, 3, 4]) p.go(PLACES[id]);
+    expect(p.finds.secrets()).toEqual(all);
+    const q = page(p.disk());
+    const row = q.finds.secrets();
+    expect([ids(q.level), row]).toEqual([[], all]);
+    q.run(0.1);
+    expect(q.finds.secrets()).toBe(row);
+    expect(page(p.disk(), makeLevel([])).finds.secrets()).toEqual([]);
   });
 
   it('the journey never hides more than the count says (once all are placed: exactly as many)', { timeout: 120_000 }, () => {

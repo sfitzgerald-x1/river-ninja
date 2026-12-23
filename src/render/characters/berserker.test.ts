@@ -92,14 +92,29 @@ describe('Berserker', () => {
     rig.dispose();
   });
 
-  it('loads behind the ram, spreads both blades edge-forward, streams the knot and holds on pause', () => {
+  it('rakes both corners out, meets at lock, then spreads edge-forward, streams the knot and holds on pause', () => {
     const { rig, v, play } = fighter();
     const { sword, offhand, bow, hood } = rig.parts;
-    play('windup', 39, 'rush');
-    for (const blade of [sword, offhand]) expect(tip(blade).z).toBeLessThan(0);
+    const standing = pt(hood).y;
+    let width = 0;
+    play('windup', 39, 'rush', i => {
+      if (i < 10 || i > 29) return;
+      for (const blade of [sword, offhand]) expect(Math.abs(tip(blade).y)).toBeLessThan(0.05);
+      if (i === 10) {
+        expect(pt(hood).y).toBeLessThan(standing - 0.2);
+        width = tip(offhand).x - tip(sword).x;
+      }
+      if (i === 29) expect(tip(offhand).x - tip(sword).x).toBeGreaterThan(width + 0.65);
+    });
+    expect(tip(sword).distanceTo(tip(offhand))).toBeGreaterThan(0.08);
     const hair = () => pt(bow, 0, 0.4, -1.6).z - pt(hood).z;
     const rest = hair();
-    play('rush', 40);
+    play('rush', 40, undefined, i => {
+      if (i > 2) return;
+      expect(tip(sword).distanceTo(tip(offhand))).toBeLessThan(1e-5);
+      expect(tip(sword).y).toBeGreaterThan(1.18);
+      expect(tip(sword).z).toBeGreaterThan(0.85);
+    });
     expect(hair()).toBeLessThan(rest);
     for (const blade of [sword, offhand]) {
       expect(new T.Vector3().setFromMatrixColumn(blade.matrixWorld, 1).normalize().z).toBeGreaterThan(0.8);
@@ -212,6 +227,101 @@ describe('Berserker', () => {
       expect(Math.abs(pt(foot).x - before[i].x)).toBeLessThan(0.07);
     }
     rig.dispose();
+  });
+
+  it('publishes both live rush corners in world space only until interrupted, retired or respawned', async () => {
+    const { rig, v } = fighter();
+    rig.dispose();
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer(), events = new EventBus<GameEvents>();
+    renderer.init(scene);
+    renderer.attach(events);
+    await renderer.ready;
+    const tips = scene.userData.cleaverTips;
+    const aim: CharacterView = { ...v, anim: 'windup', telegraph: 'rush', animProgress: 0.6,
+      pos: { x: 21, y: 4, z: 8 }, yaw: 1.2 };
+    try {
+      renderer.sync([aim], 1 / 60, 1);
+      const actor = renderer['actors'].get(v.id)!;
+      const pair = tips.get(v.id);
+      expect(pair.time).toBe(1);
+      const world = (blade: T.Object3D) => tip(blade).applyQuaternion(actor.root.quaternion).add(actor.root.position);
+      expect(pair.left.distanceTo(world(actor.rig.parts.offhand))).toBeLessThan(1e-6);
+      expect(pair.right.distanceTo(world(actor.rig.parts.sword))).toBeLessThan(1e-6);
+      expect(scene.userData.weaponTips.get(v.id).tip.distanceTo(pair.right)).toBeLessThan(1e-6);
+      for (const replacement of [{ telegraph: 'slam' as const }, { hidden: true }, { hp: 0 }]) {
+        renderer.sync([{ ...aim, ...replacement }], 1 / 60, 2);
+        expect(tips.size).toBe(0);
+      }
+      renderer.sync([{ ...aim, anim: 'rush', telegraph: undefined }], 1 / 60, 3);
+      expect(tips.get(v.id).time).toBe(3);
+      renderer.sync([], 1 / 60, 4);
+      expect(tips.size).toBe(0);
+      renderer.sync([aim], 1 / 60, 5);
+      events.emit('playerRespawn', { pos: v.pos });
+      expect(tips.size).toBe(0);
+      renderer.sync([aim], 1 / 60, 6);
+      expect(tips.size).toBe(1);
+    } finally {
+      renderer.dispose();
+    }
+    expect(tips.size).toBe(0);
+    expect(scene.userData.cleaverTips).toBeUndefined();
+  });
+
+  it('distinguishes the King’s wide shoulder lift and overhead lock from the low scrape', async () => {
+    const { rig, v } = fighter(false);
+    rig.dispose();
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const king: CharacterView = { ...v, kind: 'shogun', boss: 'banditKing', ninjaClass: undefined, height: 2.6,
+      anim: 'windup', telegraph: 'rush', telegraphCommitted: true, yaw: -0.9, pos: { x: 5, y: 2, z: -3 } };
+    const tips = scene.userData.cleaverTips;
+    try {
+      for (let i = 0; i < 42; i++) {
+        king.animProgress = i / 42;
+        king.animTime = i / 60;
+        renderer.sync([king], 1 / 60, i / 60);
+        const pair = tips.get(king.id);
+        if (i >= 11 && i <= 31) expect(pair.left.distanceTo(pair.right)).toBeGreaterThan(2.7);
+        if (i === 41) expect(pair.left.distanceTo(pair.right)).toBeGreaterThan(0.08);
+      }
+      king.anim = 'rush';
+      king.telegraph = undefined;
+      king.animProgress = 0; // no duration in the live charge
+      const previous = [new T.Vector3(), new T.Vector3()];
+      king.vel = { x: 17 * Math.sin(king.yaw), y: 0, z: 17 * Math.cos(king.yaw) };
+      for (let i = 0; i <= 15; i++) {
+        if (i) {
+          king.pos.x += king.vel.x / 60;
+          king.pos.z += king.vel.z / 60;
+        }
+        king.animTime = i / 60;
+        renderer.sync([king], 1 / 60, (42 + i) / 60);
+        const pair = tips.get(king.id);
+        const actor = renderer['actors'].get(king.id)!;
+        const world = (blade: T.Object3D) => pt(blade, 0, 0.259, 1.035).applyQuaternion(actor.root.quaternion).add(actor.root.position);
+        expect(pair.left.distanceTo(world(actor.rig.parts.offhand))).toBeLessThan(1e-6);
+        expect(pair.right.distanceTo(world(actor.rig.parts.sword))).toBeLessThan(1e-6);
+        if (i <= 3) {
+          expect(pair.left.distanceTo(pair.right)).toBeLessThan(0.1);
+          expect(pair.left.y - king.pos.y).toBeGreaterThan(2.48);
+        }
+        // Check tip travel relative to the moving body, not the camera.
+        [pair.left, pair.right].forEach((tip, side) => {
+          const local = tip.clone().sub(king.pos);
+          if (i) expect(local.distanceTo(previous[side])).toBeLessThan(1.05);
+          previous[side].copy(local);
+        });
+        // The edges must part before the backswing passes his face.
+        if (i === 8) expect(pair.left.distanceTo(pair.right)).toBeGreaterThan(1.4);
+        if (i === 15) expect(actor.rig.parts.offhand.matrixWorld.elements[10]).toBeLessThan(-0.75);
+      }
+      renderer.sync([{ ...king, anim: 'throw' }], 1 / 60, 1);
+      expect(tips.size).toBe(0);
+    } finally {
+      renderer.dispose();
+    }
   });
 
   it('discards the old fort rig before the same spawn id returns', async () => {
