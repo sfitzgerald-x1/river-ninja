@@ -73,6 +73,7 @@ export function fights(FIGHTS: number, shelter: boolean, silent: boolean) {
           const p = e.p as { kind?: string; attackerId?: number; targetId?: number };
           if (e.type === 'enemyTelegraph' && (e.p as { enemyId?: number }).enemyId !== 960) r.tells++;
           if (e.type === 'throw' && p.kind === 'fireBolt') r.fans += 1 / 3;
+          if (e.type === 'groundTell' && p.kind === 'fireRing') r.fans += 1; // (a player who stands gets the ring once the reds are down: a spell all the same)
           if (e.type === 'hit' && p.targetId === s.me.id && p.attackerId === 960) r.his++;
         }
         return b(s);
@@ -114,7 +115,7 @@ export function fights(FIGHTS: number, shelter: boolean, silent: boolean) {
   lost.sort((a, b) => a - b);
   const median = (lost[Math.floor((FIGHTS - 1) / 2)] + lost[Math.ceil((FIGHTS - 1) / 2)]) / 2;
   const total = lost.reduce((a, b) => a + b, 0);
-  const say = `${total.toFixed(1)} hearts lost in ${FIGHTS} fights (median ${median.toFixed(1)}), both reds felled in ${r.felled}, ${r.won} won within 90 s, ${r.fans.toFixed(0)} fans, ${r.his} hits of his, ${((100 * r.hidden) / r.time).toFixed(0)} % of the time with a red alive the crate stands between them; the reds live ${(r.reds / FIGHTS).toFixed(1)} s and wind up ${((60 * r.tells) / r.reds).toFixed(0)} blows a minute`;
+  const say = `${total.toFixed(1)} hearts lost in ${FIGHTS} fights (median ${median.toFixed(1)}), both reds felled in ${r.felled}, ${r.won} won within 90 s, ${r.fans.toFixed(0)} spells, ${r.his} hits of his, ${((100 * r.hidden) / r.time).toFixed(0)} % of the time with a red alive the crate stands between them; the reds live ${(r.reds / FIGHTS).toFixed(1)} s and wind up ${((60 * r.tells) / r.reds).toFixed(0)} blows a minute`;
   console.log(`[shelter] ${shelter ? 'behind the crate' : 'in the open'}, he ${silent ? 'is silent' : 'casts'}: ${say}`);
   return { ...r, total, median };
 }
