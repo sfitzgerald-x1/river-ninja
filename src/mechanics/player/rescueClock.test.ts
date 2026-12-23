@@ -64,7 +64,8 @@ function pinned(r: Rig, pin: Pin, input: (k: number) => InputSpec = () => ({}), 
 }
 /** Really held for the 2 s in question (off the ground but for `touches` ticks, within 0.5 m of one place), then returned once by `by`, unhurt. */
 function expectFreed(q: ReturnType<typeof pinned>, by: number, touches = 0): void {
-  expect(q.seen.length, 'held for (nearly) 2 s').toBeGreaterThanOrEqual(118);
+  // (touching ground now and then he may do so in 12 steps of the window: the last ones he stood, before he was lifted, count among them)
+  expect(q.seen.length, 'held for (nearly) 2 s').toBeGreaterThanOrEqual(touches ? 118 - (12 - touches) : 118);
   const w = q.seen.slice(0, 120);
   expect(w.filter((s) => s.g).length, 'ticks on the ground while held').toBe(touches);
   expect(Math.max(...w.map((s) => s.off)), 'within 0.5 m of one place').toBeLessThanOrEqual(0.5);

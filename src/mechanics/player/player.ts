@@ -175,6 +175,8 @@ export class Player implements PlayerActor {
   /** The fourth test's own samples (position, dt, grounded; the other fields unused): `ring` is cleared by the other tests'
    *  exemptions — an attack, a stagger — and this window must run on through them. 256 steps hold 2 s at 60 Hz twice over. */
   private heldRing = new NetRing(256);
+  /** The fourth test found him HANGING: off his feet for its whole window (not: trapped, touching ground now and then). */
+  private hung = false;
   /** Scratch: per-quadrant push time, and a start pose for the enclosure probe (reused, never allocated per step). */
   private qtScratch = new Float64Array(4);
   private probeStart: Vec3 = { x: 0, y: 0, z: 0 };
@@ -1023,6 +1025,7 @@ export class Player implements PlayerActor {
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
       mode === 'mantle' || mode === 'ledgeHang' || mode === 'climb' || mode === 'wallRun' || mode === 'swim' || mode === 'dead' ||
       !!d.snapTo || (m.grounded && (d.moveScale < 0.5 || d.gravityScale !== 1));
+    this.hung = false;
     if (exempt) { R.clear(); return false; }
     const { x, y, z } = m.pos;
     R.push(x, y, z, -1, false, ctx.dt, m.grounded, false);
@@ -1037,7 +1040,7 @@ export class Player implements PlayerActor {
       span += R.dt[j];
     }
     if (span < HELD_S - 1e-9) return false; // (the ring does not span the window yet)
-    if (ground < 0) return true;
+    if (ground < 0) return (this.hung = true);
     const j = R.at(ground);
     if (this.openHeadings(ctx, this.startAt(R.x[j], R.y[j], R.z[j]), true) === 0) return true;
     R.n = ground; // (he could leave from there: the window restarts at that touch — not probed again every step, and no later than 2 s after it if he is wedged now)
@@ -1219,10 +1222,11 @@ export class Player implements PlayerActor {
       const pose = m.placedSafe({ x: b0.x, y: ph.groundHeight(b0.x, b0.z, b0.y + 1.5).y, z: b0.z }, ph);
       if (ok(pose)) return pose; // (Sol, #408 round 2: the seal AND closed-barrier rules hold — never through a shut gate or ward)
     }
-    // (5) WHERE HE LAST STOOD (the Lead, 2026-12-23: the net is never without an answer), however near: his own ground, on his own
-    // side. Only a body in the way now, a seal or a gate that has shut since rules it out
+    // (5) A HANG only: WHERE HE LAST STOOD (the Lead, 2026-12-23: the net is never without an answer), however near: his own ground, on
+    // his own side. Only a body in the way now, a seal or a gate that has shut since rules it out. (Boxed in on his feet he stands there
+    // already: put back a hand's breadth away again and again, he would gain nothing)
     const st = this.stood;
-    if (st && st.y > floor && inBox(st) && !this.barrierBetween(ctx, at, st) && ph.isFree(m.bounds(BODY_SIZE.player.height, st))) return { ...st };
+    if (this.hung && st && st.y > floor && inBox(st) && !this.barrierBetween(ctx, at, st) && ph.isFree(m.bounds(BODY_SIZE.player.height, st))) return { ...st };
     return null; // nothing validates: do not fire (tried again after another window)
   }
 
