@@ -575,6 +575,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       // The ring is no perch over 3012: the garden's south wall screens it, both ways, from sight, shuriken and Ink Fire: `garrison.test.ts` ›
       // "the pagoda's ring is no perch over the gallery's archers …" and "the garden's south wall screens the gallery …")
       if (q.tag === 'pagoda' && (e.id === 3012 || e.id === 3014)) continue;
+      // (archer 2122 stands on the wooden guard tower beside the Waystation well and cottages: the Captain's ruling, 2026-12-23)
+      if (e.id === 2122) continue;
       const d = boxD(q.box, e.pos.x, e.pos.z);
       if (d < R.archerPerch && q.box.max.y > e.pos.y - 1) out.push(`${q.tag ?? q.material} ${q.id}: a perch ${f1(d)} m from archer ${e.id}, ${f2(q.box.max.y - e.pos.y)} m relative to its feet (none within ${R.archerPerch} m higher than its feet − 1)`);
     }

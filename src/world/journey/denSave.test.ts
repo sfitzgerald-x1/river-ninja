@@ -23,6 +23,8 @@ import { EMPRESS_DEN_ON } from '../empressDen';
 import { DEN_ON } from './den';
 import { DEN_FIGHT, DEN_FIGHT_ON } from './denFight';
 import { KEEPERS_GATE_ON } from './gatesForkGate';
+import { GATE_TOWER_ON } from './gateTower';
+import { PRE_RONIN_CAMP_ON } from './preRoninCamp';
 
 const T = 1_800_000;
 // (by hand once more: saves use these numbers)
@@ -34,10 +36,11 @@ const EDITIONS = MAP_EDITIONS.filter((e) => e.edition <= 6);
 const NEXT: MapEdition = EDITIONS[EDITIONS.length - 1];
 
 function build(): Level {
-  const switches = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], was = switches.map((s) => s.on), kg = KEEPERS_GATE_ON.on;
+  const switches = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], was = switches.map((s) => s.on);
+  const later = [KEEPERS_GATE_ON, GATE_TOWER_ON, PRE_RONIN_CAMP_ON], lwas = later.map((s) => s.on);
   for (const s of switches) s.on = true;
-  KEEPERS_GATE_ON.on = false;
-  try { return buildJourney(1); } finally { switches.forEach((s, i) => (s.on = was[i])); KEEPERS_GATE_ON.on = kg; }
+  for (const s of later) s.on = false;
+  try { return buildJourney(1); } finally { switches.forEach((s, i) => (s.on = was[i])); later.forEach((s, i) => (s.on = lwas[i])); }
 }
 
 const BOSSES = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];

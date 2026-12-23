@@ -68,6 +68,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the two gatekeepers (239, 240) and the two ninjas who moved out of their clearings (2100 in 230, 2108 in 234)
     changed: { groups: [230, 234, 239, 240] },
   },
+  {
+    edition: 8,
+    news: 'A wooden watchtower with an archer now stands by the last red gate, and a camp of four red ninjas guards the far-bank trail before the ronin.',
+    // the wooden tower's archer (241) and the pre-ronin camp (234: 2108 as sentry + 2123-2125)
+    changed: { groups: [234, 241] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
