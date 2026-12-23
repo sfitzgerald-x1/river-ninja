@@ -107,6 +107,8 @@ export interface HitResultEx extends HitResult {
    * combo advance) and a thrown weapon to ricochet.
    */
   deflected?: true;
+  /** With `deflected`: the target takes no more shurikens until the player's sword has cut it (the bandit lieutenant's limit). Copied into the `deflect` event. */
+  swordOnly?: true;
   /**
    * The hit landed through armour at a reduced multiplier: 'heavy' (× 0.25: his wind-up and active swing from the
    * front) or 'light' (× 0.6: his recovery from the front). Absent on a full hit. Copied into the `hit` event.
@@ -285,6 +287,7 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
       // the blow's direction (as in `hit`), and whether it met a GUARD rather than invulnerability
       dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d,
       ...(res.deflected ? { guard: true } : null),
+      ...(res.swordOnly ? { swordOnly: true as const, by: 'guard' as const } : null),
       kind: hit.kind, // what was deflected: a sword swing bounces, a thrown weapon ricochets
     });
   }

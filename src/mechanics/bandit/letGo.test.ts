@@ -9,6 +9,7 @@ import { createShuriken } from '../combat';
 import { squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
+import { STAR_RULE_OFF, underStarRule } from '../shared/starGuard';
 import { chestOf } from '../shared/targeting';
 import { BANDIT, COMBAT, NINJA, UNSEEN_THROW } from '../shared/tuning';
 import { BANDIT_AI, isBandit, type BanditActor } from './bandit';
@@ -18,6 +19,7 @@ import { alertOn, at, flatLevel, setup, solid, spawn } from './testkit';
 vi.setConfig({ testTimeout: 60_000 });
 
 const DT = FIXED_DT;
+const RUN_IN = LIEUTENANT.runIn as { on: boolean };
 const PI = Math.PI;
 const FIELD = { letGo: { post: 20, gap: 8 } };
 type W = ReturnType<typeof setup>;
@@ -443,11 +445,23 @@ describe('on the way home, and beside it', () => {
   });
 });
 
+describe('the star rule', () => {
+  it('is the lieutenant\'s alone for now: his men and every other bandit have not taken it', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0, {}, 'lieutenant'), spawn(901, at(-2, 0, 0), 0), spawn(902, at(2, 0, 0), 0, FIELD)], at(0, 0, 40), road());
+    expect(w.bandits().map((b) => underStarRule(b) !== null)).toEqual([true, false, false]);
+  });
+});
+
 describe('without the field', () => {
   // (fingerprints of every step, recorded with bandit.ts and lieutenant.ts of main 0624a301, before the border, the wading and the far throws;
   //  numbers to a millimetre: the raw ones differ in the last digits between a Mac and GitHub's machines, for main's own files as well)
   const MAIN: Record<string, string> = { 'bandit, water': 'd8fecb5a', 'bandit, far throws': 'bb0cf140', 'bandit, runaway': '440a2df3', 'lieutenant, water': '8d902c38', 'lieutenant, far throws': 'a13f29f9', 'lieutenant, runaway': '081e5727' };
+  // (the lieutenant: but for his guard against stars and his run-in, both switched off here. The ordinary bandit has not taken the star rule)
   it.each(['bandit', 'lieutenant'] as const)('a %s without it is step for step as on main: in water, under throws from 27 m, after a player who runs away', (kind) => {
+    if (kind === 'lieutenant') {
+      STAR_RULE_OFF.add('lieutenant');
+      RUN_IN.on = false;
+    }
     const got: Record<string, string> = {};
     const scene = (name: string, level: Level, secs: number, player: (t: number, b: BanditActor) => Vec3, each: (i: number, w: W, b: BanditActor) => void) => {
       const w = setup([spawn(900, at(0, name === 'water' ? -0.5 : 0, 0), 0, {}, kind)], player(0, { pos: at(0, 0, 0) } as BanditActor), level, 0, { check: false });
@@ -472,6 +486,8 @@ describe('without the field', () => {
     scene('far throws', road(), 12, () => at(0, 0, -27), (i, w, b) => void ((i === 12 || i === 14 || i === 16 || i === 18 || i === 20 || i === 90 || i === 150 || i === 210) && hurl(w, b)));
     // (a player who runs 9 m/s, 60 s: he loses him, searches, goes home)
     scene('runaway', road(), 60, (t) => at(0, 0, Math.min(190, 8 + Math.max(0, t - 2) * 14)), (i, w, b) => void (i === 2 && b.notice(w.ctx(), { ...w.player.pos }, 'boss')));
+    STAR_RULE_OFF.delete('lieutenant');
+    RUN_IN.on = true;
     for (const [k, v] of Object.entries(got)) console.log(`[as main] ${k}: ${v} (recorded ${MAIN[k]})`);
     for (const [k, v] of Object.entries(got)) expect(v, k).toBe(MAIN[k]);
   });
@@ -501,8 +517,8 @@ describe('without the field', () => {
 
 describe('the lieutenant and his men turn round together', () => {
   const POSTS: Record<number, Vec3> = { 900: at(0, 0, 0), 901: at(-2, 0, 0), 902: at(2, 0, 0) };
-  function three(playerAt: Vec3, yaw: number, solids: Level['solids'] = []) {
-    const w = setup([spawn(900, POSTS[900], yaw, FIELD, 'lieutenant'), spawn(901, POSTS[901], yaw, FIELD), spawn(902, POSTS[902], yaw, FIELD)], playerAt, road(solids));
+  function three(playerAt: Vec3, yaw: number, solids: Level['solids'] = [], field: Parameters<typeof spawn>[3] = FIELD) {
+    const w = setup([spawn(900, POSTS[900], yaw, field, 'lieutenant'), spawn(901, POSTS[901], yaw, field), spawn(902, POSTS[902], yaw, field)], playerAt, road(solids));
     step(w, playerAt);
     const all = w.sim.actors.filter(isBandit) as BanditActor[];
     const he = all.find(isLieutenant) as LieutenantActor;
@@ -766,6 +782,140 @@ describe('the lieutenant and his men turn round together', () => {
     expect(until(w, () => allHome(all), 90, run, undefined, 9)).toBe(true);
     step(w, run());
     for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
+  });
+
+  // A GAP OF 6 m (the Mechanics Lead weighs it against 8): he stands 7 m and more before a perch, so he leaves one beyond his 20 m. That is only safe if it gives the player nothing.
+  const UP = [[6, 2.5], [8, 4]].flatMap(([gap, h]) => (['silent', 'throws as he turns to leave', 'throws every 2.5 s'] as const).map((how) => [gap, h, how] as const));
+  it.each(UP)('gap %s m, a player on a block %s m high beyond their 20 m, 60 s, %s: he is never worn down, and the men do not walk to and fro', (gap, h, how) => {
+    const top = at(0, h, 34);
+    const { w, he, men, all } = three(at(0, 0, 60), 0, [solid(box3(-0.75, 0, 33.25, 0.75, h, 34.75))], { letGo: { post: 20, gap } });
+    wound(all);
+    Object.assign(he.pos, at(0, 0, 26.2));
+    Object.assign(men[0].pos, at(-1.5, 0, 24.5));
+    Object.assign(men[1].pos, at(1.5, 0, 24.5));
+    step(w, top);
+    for (const a of all) alertOn(w, a);
+    const trips = new Map(all.map((a) => [a.id, 0])), was = new Map(all.map((a) => [a.id, false])), back = new Map(all.map((a) => [a.id, 0]));
+    let [lost, hp, next, landed, turned, sieged, home] = [0, he.hp(), 0, 0, 0, 0, Infinity];
+    for (let i = 0; i < 60 * 60; i++) {
+      const t = i * DT, leaves = going(he) && !was.get(900);
+      if (t >= next && (how === 'throws every 2.5 s' || (how === 'throws as he turns to leave' && leaves))) {
+        next = t + COMBAT.shurikenRegen;
+        hurl(w, he).applied ? landed++ : turned++;
+        lost += Math.max(0, hp - he.hp());
+      }
+      hp = he.hp();
+      for (const a of all) {
+        const g = going(a);
+        if (g && !was.get(a.id)) trips.set(a.id, trips.get(a.id)! + 1);
+        // (called back: alert again after he had set out for home)
+        if (!g && was.get(a.id) && a.awareness() === 'alert') back.set(a.id, back.get(a.id)! + 1);
+        was.set(a.id, g);
+      }
+      step(w, top);
+      if (he.besieged()) sieged++;
+      if (home === Infinity && allHome(all)) home = t;
+    }
+    const n = (m: Map<number, number>) => [...m.values()].join(' / ');
+    console.log(`[perch gap ${gap}, ${h} m high] ${how}: besieged ${(sieged * DT).toFixed(0)} s, all home ${home === Infinity ? 'never' : `after ${home.toFixed(1)} s`}; set out for home (he / his men) ${n(trips)}, called back ${n(back)}; ${landed} stars landed, ${turned} glanced off, ${lost} health lost, now ${all.map((a) => `${a.hp()} of ${a.maxHp()}, ${distXZ(a.pos, POSTS[a.id]).toFixed(0)} m from his post, ${a.awareness()}`).join(' | ')}`);
+    expect(he.alive()).toBe(true);
+    expect(lost).toBeLessThanOrEqual(8);
+    for (const m of men) expect(trips.get(m.id), `${m.id} sets out for home`).toBeLessThanOrEqual(1);
+    if (how === 'silent') {
+      expect(home).toBeLessThan(60);
+      for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
+    }
+  });
+
+  it.each([[6, 2.5], [8, 4]] as const)('gap %s m, block %s m high: a throw from up there keeps him only as long as its reason does', (gap, h) => {
+    // (a wall 12 m long that goes on as high ground: the player throws from its near end)
+    const start = () => {
+      const s = three(at(0, 0, 60), 0, [solid(box3(-0.75, 0, 33.25, 12, h, 34.75)), solid(box3(12, 0, 30, 40, h, 60))], { letGo: { post: 20, gap } });
+      wound(s.all);
+      Object.assign(s.he.pos, at(0, 0, 26.2));
+      Object.assign(s.men[0].pos, at(-1.5, 0, 24.5));
+      Object.assign(s.men[1].pos, at(1.5, 0, 24.5));
+      const top = at(0, h, 34);
+      step(s.w, top);
+      for (const a of s.all) alertOn(s.w, a);
+      hurl(s.w, s.he);
+      until(s.w, () => false, 15, () => top);
+      expect(going(s.he), 'thrown at from up there: he stays').toBe(false);
+      expect(s.he.awareness()).toBe('alert');
+      return { ...s, top };
+    };
+    // he climbs down, 2 m before him: he is attacked
+    const a = start();
+    const tells = () => a.w.events('enemyTelegraph', (e) => e.enemyId === 900).length, had = tells();
+    const down = at(a.he.pos.x, 0, a.he.pos.z + 2);
+    let t = 0;
+    for (; t < 6 && tells() === had; t += DT) step(a.w, down);
+    // he walks 5 m along the wall, or away over the high ground, and does nothing more: he is let go
+    const left = [at(5, h, 34), at(30, h, 45)].map((to) => {
+      const s = start();
+      let x = s.top.x, z = s.top.z, home = Infinity;
+      for (let i = 0; i < 60 * 60 && home === Infinity; i++) {
+        const l = Math.hypot(to.x - x, to.z - z), m = Math.min(l, 5 * DT);
+        if (l > 0.01) [x, z] = [x + ((to.x - x) / l) * m, z + ((to.z - z) / l) * m];
+        step(s.w, at(x, h, z));
+        if (allHome(s.all)) home = i * DT;
+      }
+      step(s.w, at(x, h, z));
+      return { home, whole: s.all.every(whole) };
+    });
+    console.log(`[hold ends] gap ${gap}, ${h} m high: down before him, he attacks after ${t.toFixed(1)} s; 5 m along the wall: home after ${left[0].home.toFixed(1)} s; away over high ground: home after ${left[1].home.toFixed(1)} s`);
+    expect(t).toBeLessThan(3);
+    for (const l of left) {
+      expect(l.home).toBeLessThan(60);
+      expect(l.whole).toBe(true);
+    }
+  });
+
+  it.each(['gone before it strikes', 'gone and back within the 4 s'] as const)('a throw from up there, the player %s: it holds nobody, all go home', (how) => {
+    const s = three(at(0, 0, 60), 0, [solid(box3(-0.75, 0, 33.25, 12, 2.5, 34.75))], { letGo: { post: 20, gap: 6 } });
+    Object.assign(s.he.pos, at(0, 0, 26.2));
+    Object.assign(s.men[0].pos, at(-1.5, 0, 24.5));
+    Object.assign(s.men[1].pos, at(1.5, 0, 24.5));
+    const top = at(0, 2.5, 34), away = at(4.2, 2.5, 34);
+    const gone = how === 'gone before it strikes';
+    step(s.w, gone ? away : top);
+    for (const a of s.all) alertOn(s.w, a);
+    deliverHit(s.w.ctx(), s.he, { ...makeHit(s.w.player, s.he, { kind: 'shuriken', damage: COMBAT.shurikenDamage, knockback: 0 }), thrownFrom: at(0, 3.6, 34) } as never);
+    let left = Infinity;
+    for (let i = 0; i < 9 * 60 && left === Infinity; i++) {
+      step(s.w, gone || (i > 30 && i < 90) ? away : top);
+      if (going(s.he)) left = i * DT;
+    }
+    console.log(`[perch] thrown from up there, ${how}: he turns for home after ${left.toFixed(1)} s`);
+    expect(left).toBeLessThan(BANDIT_AI.letGoHit + 2.5);
+  });
+
+  it('gap 6 m, followed home 7 m behind: never unaware with the player in sight, he sees him; 20 of 20', () => {
+    const saw: number[] = [];
+    let unaware = 0;
+    for (let k = 0; k < 20; k++) {
+      const x = (k % 5) - 2, w = setup([spawn(301 + k, at(x, 0, 0), k < 10 ? 0 : PI, { letGo: { post: 20, gap: 6 } })], at(x, 0, 60), road());
+      step(w, at(x, 0, 60));
+      const b = w.bandits()[0];
+      Object.assign(b.pos, at(x, 0, 24 + k * 0.5));
+      step(w, ahead(b, 9)());
+      alertOn(w, b);
+      peek(b).letGoT = BANDIT_AI.letGoAfter;
+      step(w, ahead(b, 9)());
+      expect(going(b)).toBe(true);
+      // (behind him, 7 m off, all the way; then he stays 6.5 m from his post)
+      until(w, () => distXZ(b.pos, at(x, 0, 0)) < 0.5, 60, ahead(b, 7), () => void (b.awareness() === 'unaware' && unaware++));
+      const t0 = w.sim.time;
+      let first = Infinity;
+      until(w, () => false, 10, () => at(x, 0, 6.5), () => {
+        if (b.awareness() === 'unaware') unaware++;
+        if (b.awareness() === 'alert') first = Math.min(first, w.sim.time - t0);
+      });
+      saw.push(first);
+    }
+    console.log(`[followed 6 m] he sees his pursuer after ${saw.map((s) => s.toFixed(1)).join(' ')} s; unaware for ${unaware} steps in all`);
+    expect(unaware).toBe(0);
+    for (const s of saw) expect(s).toBeLessThan(NINJA.searchTime);
   });
 
   it('the player dies in the middle of the fight: they go home and are whole again there; a camp without the field keeps its wounds', () => {
