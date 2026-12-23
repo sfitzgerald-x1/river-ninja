@@ -29,6 +29,7 @@ import { ringGroundEdges } from '../ringGround';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
+import { kingRockEdges } from '../kingRock';
 /** THE LAYOUT BEING BUILT (step S): set by `buildAscent` from `opts.layout` for the duration of one build (builds are
  *  synchronous and never nest), read by every builder below instead of the module constant `ASCENT`. */
 let LY: AscentLayout = ASCENT;
@@ -1323,6 +1324,7 @@ function dropCrowdedTrees(b: LevelBuilder): void {
  * containment line (the relief's `containD` 0) each cardinal neighbour across an arena shelf's step (the lip on a shelf
  * above an arena group, the foot on it or below), LIP FIRST, and only where the lip stands strictly above the foot.
  * (On the journey the list also holds the new face on the summer village's right bank: `ringGroundEdges`.)
+ * (On the journey the list also holds the faces of the rock cut back beside the Bandit King's road: `kingRockEdges`.)
  */
 export function arenaEdgesOf(t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number; heights: number[] }, info: ReliefInfo): number[] {
   const out: number[] = [];
@@ -1990,7 +1992,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   if (info.farTerrain) level.farTerrain = info.farTerrain;
   const lateFrom = b.nextSolidId; // (the late solids take ids from here: a removed solid's id stays unused, never reused)
   const edges = arenaEdgesOf(level.terrain, info);
-  level.terrain.arenaEdges = [...edges, ...ringGroundEdges(level.terrain, edges)];
+  const withRing = [...edges, ...ringGroundEdges(level.terrain, edges)];
+  level.terrain.arenaEdges = [...withRing, ...kingRockEdges(level.terrain, withRing)];
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)
