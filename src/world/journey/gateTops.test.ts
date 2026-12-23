@@ -13,7 +13,10 @@ describe('the run on the gate tops', () => {
   const [on, off] = [build(true), build(false)];
   const row = gateTopsRow();
   const mid = (q: Level['solids'][number]) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
-  const gone = <Q extends { id: number }>(a: readonly Q[], b: readonly Q[]) => { const ids = new Set(b.map((q) => q.id)); return a.filter((q) => !ids.has(q.id)); };
+  /** compared by all but the id: what is built after our pieces (the palace, the pond's bridge) takes the next free numbers, so the same number may be
+   *  another piece in the other level (leg3Parts.only.test.ts holds every id) */
+  const plain = (q: { id: number }) => JSON.stringify({ ...q, id: 0 });
+  const gone = <Q extends { id: number }>(a: readonly Q[], b: readonly Q[]) => { const there = new Set(b.map(plain)); return a.filter((q) => !there.has(plain(q))); };
   const fresh = gone(on.solids, off.solids);
 
   it('every gate of the row stands where the beams are: the five old ones as leg 3 built them, seven new ones', () => {
@@ -31,7 +34,8 @@ describe('the run on the gate tops', () => {
     console.log(`TOPS adds ${fresh.length} solids (${JSON.stringify(fresh.reduce((m, q) => ({ ...m, [q.tag!]: (m[q.tag!] ?? 0) + 1 }), {} as Record<string, number>))}), takes ${lost.length} trunks and ${gone(off.decor, on.decor).length} plants`);
     expect(lost.filter((q) => q.tag !== 'trunk')).toEqual([]);
     const now = new Map(on.solids.map((q) => [q.id, q]));
-    for (const q of off.solids) if (now.has(q.id)) expect(now.get(q.id)).toEqual(q);
+    const first = Math.min(...fresh.map((q) => q.id)); // (what is built before it keeps its number)
+    for (const q of off.solids) if (q.id < first && now.has(q.id)) expect(now.get(q.id)).toEqual(q);
     expect(on.spawns.enemies).toEqual(off.spawns.enemies);
     expect(on.zones).toEqual(off.zones);
   });

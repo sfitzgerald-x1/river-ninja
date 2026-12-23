@@ -92,9 +92,9 @@ const UNDERGROWTH = new Set<string>(['grass', 'reeds', 'rock']);
 const mid = (q: Solid) => ({ x: (q.box.min.x + q.box.max.x) / 2, z: (q.box.min.z + q.box.max.z) / 2 });
 
 /** what of these lists lies in one of the boxes that takes its kind: `trees` the trunks and drawn trees (maple shrubs too), `undergrowth`
- *  grass, reeds and small drawn stones (never the paddies'), `gates` the tunnel's gates, each with its two posts */
+ *  grass, reeds and small drawn stones (never the paddies'), `gates` the tunnel's gates, each with its two posts, `rocks` the loose boulders */
 function takes(clears: readonly Clear[], l: Lists): { solids: Solid[]; decor: Decor[] } {
-  const hit = (what: 'trees' | 'undergrowth' | 'gates', { x, z }: { x: number; z: number }) =>
+  const hit = (what: 'trees' | 'undergrowth' | 'gates' | 'rocks', { x, z }: { x: number; z: number }) =>
     clears.some((c) => c[what] === true && x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z);
   const gates = l.decor.filter((d) => d.kind === 'torii' && d.tag === 'tunnel' && hit('gates', d.pos));
   const post = (q: Solid) => {
@@ -102,7 +102,7 @@ function takes(clears: readonly Clear[], l: Lists): { solids: Solid[]; decor: De
     return gates.some((d) => [-1, 1].some((k) => Math.hypot(p.x - d.pos.x - Math.cos(d.yaw) * k * TORII.postX * d.scale, p.z - d.pos.z + Math.sin(d.yaw) * k * TORII.postX * d.scale) < 0.05));
   };
   return {
-    solids: l.solids.filter((q) => (q.tag === 'trunk' && hit('trees', mid(q))) || (q.tag === 'torii-post' && post(q))),
+    solids: l.solids.filter((q) => (q.tag === 'trunk' && hit('trees', mid(q))) || (q.tag === 'rock' && q.shape === 'cylinder' && hit('rocks', mid(q))) || (q.tag === 'torii-post' && post(q))),
     decor: l.decor.filter((d) => gates.includes(d) || (d.tag !== 'paddy' && ((TREES.has(d.kind) && hit('trees', d.pos)) || (UNDERGROWTH.has(d.kind) && hit('undergrowth', d.pos))))),
   };
 }

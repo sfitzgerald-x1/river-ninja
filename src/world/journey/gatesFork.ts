@@ -36,7 +36,8 @@ export const GATES_FORK = {
   /** the three gates of the tunnel that stand across it (centres in this box) */
   gates: { x0: 21.9, z0: 286.2, x1: 23.8, z1: 290.4 },
   /** no trunk within `trees` m of the line, no undergrowth within `under` m */
-  clear: { trees: 3.4, under: 2 },
+  /** (`rocks`: the terrain's loose boulders by their middles; on seed 2 one stood in the link) */
+  clear: { trees: 3.4, under: 2, rocks: 2.6 },
   /** (as close as the old lines' 1.5 m: at 2.4 m he dropped between two at a sprint and hung against the next) */
   stones: { z: 296, every: 1.5, r: 0.6 },
   /** THE LINK's STONES. The terrain lays old ones there on some seeds only (seed 1: four, about 3 m apart): these fill what is missing, so
@@ -70,6 +71,7 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
     for (const [x, z] of l) {
       clear(x, z, F.clear.trees, { trees: true });
       clear(x, z, F.clear.under, { undergrowth: true });
+      clear(x, z, F.clear.rocks, { rocks: true });
     }
     return l;
   };
