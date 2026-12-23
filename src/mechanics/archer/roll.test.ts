@@ -7,6 +7,7 @@ import { FIXED_DT, type Action, type InputState } from '../../core/contract';
 import { distXZ, Rng, type Vec3 } from '../../core/math';
 import { yawToward } from '../shared/targeting';
 import { ARCHER } from '../shared/tuning';
+import { longForm } from '../../world/journey/mode';
 import { ARCHER_AI, type ArcherActor } from './archer';
 import { solveShot } from './ballistics';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, type Arena } from './testkit';
@@ -188,7 +189,7 @@ interface Loosed {
   window: { from: number; to: number };
 }
 /** `seconds` of a player who runs to and fro before the archers standing at `posts` and rolls on every warning, some way or other. */
-function roller(posts: Vec3[], seconds: number, seed: number, change: boolean) {
+function roller(posts: Vec3[], seconds: number, seed: number, change: boolean, turn = 5) {
   const w = arena(posts.map((p, k) => archerSpawn(6000 + seed * 10 + k, p, PI, { watch: [at(0, 1.2, 0)] })), at(0, 0, 0), { level: LEVEL });
   for (const a of w.archers) a.rollBreaksLead = change;
   w.run(0.1);
@@ -202,16 +203,19 @@ function roller(posts: Vec3[], seconds: number, seed: number, change: boolean) {
   /** (printed) the rolls he made: when, from where, which way (+x), and the way he runs before and after it. */
   const made: { at: number; from: Vec3; way: string; ran: number }[] = [];
   const struckAt: string[] = [];
+  /** How far from where he began his last roll each arrow struck him (m). */
+  const struckFar: number[] = [];
   w.sim.events.on('hit', (e) => {
     if (e.targetId !== w.player.id || e.kind !== 'enemyArrow') return;
     const q = made[made.length - 1], p = w.player.pos;
+    struckFar.push(q ? distXZ(p, q.from) : Infinity);
     struckAt.push(q ? `${q.way} while running ${q.ran > 0 ? '+x' : '-x'}, struck ${(w.sim.time - q.at).toFixed(2)} s after it began, ${distXZ(p, q.from).toFixed(2)} m from where he began it, now running ${dir > 0 ? '+x' : '-x'}` : 'no roll yet');
   });
   const input = (t: number): InputState => {
     w.archers.forEach((a, k) => pin(a, posts[k].x, posts[k].z));
     w.setCamera(0);
     const p = w.player.pos;
-    if (p.x * dir > 5) dir = -dir;
+    if (p.x * dir > turn) dir = -dir;
     const due = presses.find((q) => t >= q.at - 1e-9);
     if (due) {
       presses = presses.filter((q) => q !== due);
@@ -241,7 +245,7 @@ function roller(posts: Vec3[], seconds: number, seed: number, change: boolean) {
   });
   const stats = w.archers.reduce((s, a) => ({ reaimed: s.reaimed + a.rollStats.reaimed, kept: s.kept + a.rollStats.kept, calledOff: s.calledOff + a.rollStats.calledOff }), { reaimed: 0, kept: 0, calledOff: 0 });
   const aborts = w.archers.map((a) => Object.entries(a.aborts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ') || 'none').join(' | ');
-  return { arrows, stats, aborts, warned, rolls: w.events('dodge', (p) => p.id === w.player.id).length, hits: w.arrowHits().length, struckAt };
+  return { arrows, stats, aborts, warned, rolls: w.events('dodge', (p) => p.id === w.player.id).length, hits: w.arrowHits().length, struckAt, struckFar };
 }
 
 describe('it is no switch', () => {
@@ -548,5 +552,29 @@ describe('nobody rolls', () => {
     expect(now.rolls).toBe(0);
     expect(now.arrows).toBeGreaterThan(5);
     expect(differs).toBe(-1);
+  });
+});
+
+describe.runIf(longForm())('how often a roll fails, by distance (the captain, 4379cf48; long form)', () => {
+  it('200 rolls and more at each distance, with the rule and without: he turns round every 10 m, or runs 40 m each way', { timeout: 3_600_000 }, () => {
+    for (const turn of [5, 20])
+      for (const d of [15, 20, 25, 30, 35, 39.5]) {
+        const sum = (change: boolean) => {
+          let rolls = 0, hits = 0, near = 0, arrows = 0, least = 0;
+          for (let seed = 101; seed <= 114; seed++) {
+            const r = roller([at(0, 0, d)], 60, seed, change, turn);
+            rolls += r.rolls;
+            hits += r.hits;
+            arrows += r.arrows.length;
+            near += r.struckFar.filter((f) => f <= 1.5).length;
+            least = Math.max(least, r.hits);
+          }
+          return { rolls, hits, near, arrows, least };
+        };
+        const now = sum(true), before = sum(false);
+        const say = (q: typeof now) => `${q.hits} hits in ${q.rolls} rolls (${((100 * q.hits) / Math.max(1, q.rolls)).toFixed(1)} %), ${q.near} of them within 1.5 m of where he began it, ${q.arrows} arrows, at most ${q.least} in one fight`;
+        console.log(`[roll-far] ${d} m, he turns round every ${2 * turn} m: with the rule ${say(now)} | without ${say(before)}`);
+        expect(now.rolls).toBeGreaterThanOrEqual(200);
+      }
   });
 });
