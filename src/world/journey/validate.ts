@@ -267,6 +267,9 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       // (a shrine off the road: its activateZones each hold a point of the road, and match the checkpoint's)
       const zs = cp.activateZones ?? [];
       if (zs.length !== sh.zones.length) out.push(`shrine ${sh.name}: ${zs.length} activateZones on its checkpoint (${sh.zones.length} declared)`);
+      // (the game reads the checkpoint's: the record's must be the same boxes, in the same places)
+      const same = (p: Box3, q: Box3 | undefined) => !!q && (['x', 'y', 'z'] as const).every((k) => Math.abs(p.min[k] - q.min[k]) < 1e-6 && Math.abs(p.max[k] - q.max[k]) < 1e-6);
+      if (zs.length === sh.zones.length && !zs.every((z, i) => same(z, sh.zones![i]))) out.push(`shrine ${sh.name}: its checkpoint's activateZones are not where the record has them`);
       for (const z of sh.zones) if (!C.road.some((q) => q.x >= z.min.x - 1e-6 && q.x <= z.max.x + 1e-6 && q.z >= z.min.z - 1e-6 && q.z <= z.max.z + 1e-6)) out.push(`shrine ${sh.name}: an activate zone holds no point of the road`);
     } else if (d > R.shrineRoad) out.push(`shrine ${sh.name}: ${f2(d)} m from the road's edge (≤ ${R.shrineRoad})`);
   }
