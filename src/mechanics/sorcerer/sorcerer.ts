@@ -793,7 +793,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (cage) {
         // (its middle is again along with him; where it cannot stand there, it is warned where it was, if that still holds him)
         const P = this.target(ctx);
-        const along = P && this.seen ? this.fire.cageAt(ctx, P, this.going) : cage.centre;
+        const along = P && this.seen ? this.fire.cageAt(ctx, P, this.going, this.seenTurn) : cage.centre;
         const to = this.fire.cageStands(ctx, along, warn) ? along : P && this.holds(cage, P) && this.fire.cageStands(ctx, cage.centre, warn) ? cage.centre : null;
         if (!to) return this.toBolts(ctx, true);
         this.fire.warnCage(ctx, to, warn);
@@ -1055,7 +1055,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       cage.lies = true;
       return;
     }
-    const to = this.fire.cageAt(ctx, P, this.going);
+    const to = this.fire.cageAt(ctx, P, this.going, this.seenTurn);
     if (this.fire.cageStands(ctx, to, left)) {
       this.fire.moveCage(ctx, to);
       this.castAt = { ...to };
@@ -1204,7 +1204,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.fire.cage || [...this.cages.values()].some((until) => until > ctx.time)) return null;
     if (C.alone && this.mateLeft()) return null;
     for (const m of this.squad!.members.values()) if (m.id !== this.id && m.alive() && (this.warnings.get(m.id) ?? 0) > ctx.time) return null;
-    const ground = this.fire.cageAt(ctx, P, this.going);
+    const ground = this.fire.cageAt(ctx, P, this.going, this.seenTurn);
     return this.fire.cageStands(ctx, ground, SORCERER.charge) ? { spell: 'cage', ground } : null;
   }
   /** Start a charge if every rule allows it; else say what he waits for. */

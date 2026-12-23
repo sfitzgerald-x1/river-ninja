@@ -269,8 +269,8 @@ const silent = (level: Level = flat(), player = at(0, 0, 0)): Arena => {
   return w;
 };
 /** A cage round (0, 10): along +Z its fire lies from z 4.1 to 4.9 (`inwards`), and from z 15.1 to 15.9 (`outwards`). */
-const standing = (lit = true): Arena => {
-  const w = silent();
+const standing = (lit = true, level: Level = flat()): Arena => {
+  const w = silent(level);
   fireOf(w).warnCage(w.ctx(), MIDDLE, SORCERER.charge);
   if (lit) expect(fireOf(w).lightCage(w.ctx())).toBe(true);
   return w;
@@ -585,3 +585,111 @@ it('9. a decent player alone wins 18 of 20, loses 1 heart at the median and 3 at
   }
   expect(bad).toEqual([]);
 });
+
+// ---------------------------------------------------------------- 10. who only runs on
+// (the user: "I can essentially run fast and dodge it consistently". Thrown back once and safe for a moment after that hit, a mere runner was out of it for one
+// heart, 20 of 20; and one who sprinted round him was never in it, because the circle led him straight on)
+it('10. who only runs on, round him or straight, is caught and does not get out: it takes a roll, Phase, a double jump or waiting; and it costs him two hearts at most', () => {
+  // (`then`: pressed again and again from the rise on; `hold`: held down from then on)
+  for (const [name, keys, then, hold] of [['runs round him', ['right'], [], []], ['sprints round him', ['right', 'sprint'], [], []], ['sprints round him the other way', ['left', 'sprint'], [], []], ['sprints and slides', ['right', 'sprint'], ['sneak'], ['sneak']], ['sprints and strikes', ['right', 'sprint'], ['attack'], []], ['runs and jumps', ['right'], ['jump'], ['jump']]] as [string, Action[], Action[], Action[]][]) {
+    let [n, held, out, most] = [0, 0, 0, 0];
+    for (let k = 0; k < 20; k++) {
+      const a = k * 0.31;
+      const w = arena([spawn(HIM, at(0, 0, 0), a)], at(Math.sin(a) * 11, 0, Math.cos(a) * 11), { level: flat(), yaw: a + Math.PI, maxHp: 500 });
+      w.step();
+      w.alertAll();
+      const input = () => scriptedInput(keys, [], [], toHim(w));
+      if (!w.run(40, input, () => (fireOf(w).cage?.litAt ?? null) !== null)) continue;
+      n++;
+      const middle = { ...fireOf(w).cage!.centre };
+      if (distXZ(middle, w.player.pos) < C.radius) held++;
+      let burns = 0;
+      let left = false;
+      w.sim.events.on('playerDamaged', () => {
+        if (Math.abs(distXZ(middle, w.player.pos) - C.radius) < CAGE_HALF + 0.2) burns++;
+      });
+      let step = 0;
+      const after = () => {
+        const press = ++step % 24 === 1; // (every 0.4 s, held for half of it)
+        return scriptedInput([...keys, ...(step % 24 < 12 ? hold : [])], press ? then : [], [], toHim(w));
+      };
+      w.run(C.stands - 0.1, after, () => ((left ||= distXZ(middle, w.player.pos) > C.radius + CAGE_HALF), false));
+      if (left) out++;
+      most = Math.max(most, burns);
+    }
+    say(`10. ${name}: in it as it rises ${pct(held, n)}, out of it before it falls ${pct(out, n)}, burned by it at most ${most} times`);
+    expect(n).toBeGreaterThanOrEqual(18);
+    expect(held).toBeGreaterThanOrEqual(0.9 * n);
+    // (STILL OPEN: a sprint attack sets his speed on every step, over the fire's push: one who strikes his way through is out for one heart. Printed until the
+    // player has a push of his own for this, which a lunge obeys: Movement has offered it)
+    if (name !== 'sprints and strikes') expect(out, name).toBe(0);
+    expect(most).toBeLessThanOrEqual(2);
+  }
+});
+
+it('11. held at the fire he does not shake and is not pushed into anything; who rolls or phases is not held; on a wall it does not touch him', () => {
+  // --- held: 200 runs into it, from inside and from outside; on one side a wall 1.6 m behind the fire (as near as one may be), and he runs from the wall
+  const wall = flat({ solids: [solid(box3(-3, 0, MIDDLE.z + RIM + 1.6, 3, 6, MIDDLE.z + RIM + 2.6))] });
+  let [n, shook, stuck, most] = [0, 0, 0, 0];
+  for (let k = 0; k < 200; k++) {
+    const w = standing(true, wall); // (he throws nothing into it: his bolts would shake the player, not the fire)
+    const middle = MIDDLE;
+    const yaw = (k / 200) * 2 * Math.PI + 0.013;
+    const from = k % 2 ? 2 : RIM + 1.1;
+    put(w, at(middle.x + Math.sin(yaw) * from, 0, middle.z + Math.cos(yaw) * from));
+    const go = along(k % 2 ? yaw : yaw + Math.PI, k % 4 < 2);
+    const depths: number[] = [];
+    w.run(3.2, () => go, (() => {
+      const t0 = w.sim.time;
+      return () => {
+        const d = distXZ(middle, w.player.pos);
+        if (w.sim.time - t0 > 1.6 && w.sim.time - t0 < 2.4) depths.push(d);
+        if (w.sim.physics.querySolids(w.player.bounds()).length) stuck++;
+        return false;
+      };
+    })());
+    n++;
+    const swing = Math.max(...depths) - Math.min(...depths);
+    most = Math.max(most, swing);
+    if (swing > 0.05) shook++;
+  }
+  say(`11. held at it: ${n} runners, shaking ${shook}, by ${most.toFixed(3)} m at most, inside a solid ${stuck}`);
+  expect(n).toBeGreaterThanOrEqual(180);
+  expect([shook, stuck]).toEqual([0, 0]);
+  // --- right out of the hold, safe after a burn or not: a roll and a Phase step still go through, unhurt
+  const D = [0.1, 0.3, 0.5, 0.7, 0.9, 1.2, 1.5, 1.8, 2.1, 2.3];
+  for (const key of ['dodge', 'ability3'] as const) {
+    const free = D.filter((wait) => {
+      const w = standing();
+      if (key === 'ability3') w.kit.combat.grantAbility!('phase');
+      put(w, at(0, 0, EDGE.outwards - 1.5));
+      if (!w.run(2, () => along(0), () => hurts(w) > 0)) return false;
+      const from = w.sim.time;
+      let done = false;
+      w.run(wait + 1.2, () => {
+        const now = !done && w.sim.time - from >= wait;
+        done ||= now;
+        return along(0, false, now ? [key] : []);
+      });
+      return hurts(w) === 1 && w.player.pos.z > EDGE.outwards + 2 * CAGE_HALF;
+    }).length;
+    say(`11. out of the hold, ${key === 'dodge' ? 'a roll' : 'a Phase step'} 0.1 to 2.3 s after the burn: through in ${free} of ${D.length}`);
+    expect(free).toBeGreaterThanOrEqual(9);
+  }
+  // --- on a wall he is his own motor's
+  const w = standing();
+  put(w, at(0, 0, EDGE.outwards - 1.5));
+  w.run(2, () => along(0), () => hurts(w) > 0);
+  w.run(0.5, () => along(0));
+  const p = w.player;
+  const view = p.view.bind(p);
+  const speed = () => {
+    Object.assign(p.vel, { x: 0, z: 5 });
+    fireOf(w).update(w.ctx());
+    return p.vel.z;
+  };
+  expect(speed()).toBeLessThanOrEqual(0);
+  (p as { view: typeof view }).view = () => ({ ...view(), wallNormal: { x: 0, y: 0, z: -1 } });
+  expect(speed()).toBe(5);
+});
+

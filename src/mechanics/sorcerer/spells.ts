@@ -14,6 +14,7 @@ import { hazardAt } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
+import { isPhased } from '../shared/perception';
 import { fireReachFrom } from '../shared/firepath';
 import { hostileTo } from '../shared/hitbox';
 import { FIRE, MOVE } from '../shared/tuning';
@@ -77,6 +78,9 @@ export const SORCERER = {
     hurtHeight: 2.8 as number, // m: one ordinary jump (2.2) does not clear it
     damage: 1,
     knockback: 6, // m/s, back to the side he came from: out of the band before he has his legs again
+    every: 2.5, // s from one burn to the next: who keeps running into it is held back all the time, and it costs him two hearts at most (at 2.0 a stubborn sprinter lost 3 of his 4)
+    holds: 12, // m/s for each metre he is in it, and at most …
+    back: 4, // … m/s, away from the fire: so it holds one who neither rolls nor phases, also in the moment he is safe after a hit
     fans: { most: 2, first: 0.5, every: 2.2 }, // how many; s from the rise to the first, and from one to the next
     after: true, // his opening lasts until CLOSE.staff.still after the fire has fallen: behind it nobody can strike him
     turn: 4, // rad/s: the sharpest curve he believes of a player inside (along the fire at a run it is about 2.7)
@@ -242,8 +246,8 @@ export interface Cage {
   fans: number;
   /** on which side of its fire each body was last seen: -1 inside, 1 outside */
   sides: Map<number, 1 | -1>;
-  /** who has been burned by it and is not out of its fire yet */
-  burned: Set<number>;
+  /** whom it has burned, and when last */
+  burned: Map<number, number>;
 }
 export interface Ring {
   centre: Vec3;
@@ -740,10 +744,14 @@ export class Fire {
     return bare ? p.y : null;
   }
   /** Where its middle belongs for a player at `at` who goes `going`: ahead of him, as far as he comes while it lies still. */
-  cageAt(ctx: SimContext, at: Vec3, going: { x: number; z: number }): Vec3 {
+  cageAt(ctx: SimContext, at: Vec3, going: { x: number; z: number }, turn = 0): Vec3 {
     const C = SORCERER.cage;
-    const k = Math.min(C.lies, C.radius / Math.max(Math.hypot(going.x, going.z), 1e-6));
-    const [x, z] = [at.x + going.x * k, at.z + going.z * k];
+    const v = Math.max(Math.hypot(going.x, going.z), 1e-6);
+    const t = Math.min(C.lies, C.radius / v);
+    // (one who runs round him runs a curve: led straight on, a sprinter was outside as it rose, 20 of 20. `going` is smoothed and lags behind his turn)
+    const h = Math.atan2(going.x, going.z) + turn * C.ease;
+    const p = this.ahead(at, { x: Math.sin(h) * v, y: 0, z: Math.cos(h) * v }, turn, t);
+    const [x, z] = [p.x, p.z];
     return { x, y: ctx.physics.terrainHeight(x, z), z };
   }
   /** MAY IT STAND round `c`, to rise in `rises` s? All of it and all its inside bare ground without a step, no other fire, no shrine near it, no glade; and
@@ -786,7 +794,7 @@ export class Fire {
   warnCage(ctx: SimContext, centre: Vec3, warn: number): void {
     const C = SORCERER.cage;
     const tellId = nextTellId(ctx, this.ownerId);
-    this.cage = { centre: { ...centre }, tellId, litAt: null, lies: false, fans: C.fans.most, sides: new Map(), burned: new Set() };
+    this.cage = { centre: { ...centre }, tellId, litAt: null, lies: false, fans: C.fans.most, sides: new Map(), burned: new Map() };
     ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireCage', a: { ...centre }, radius: C.radius, halfWidth: CAGE_HALF, duration: warn + C.stands, dangerStart: warn, hurtHeight: C.hurtHeight, startTime: ctx.time, tellId, litEvent: true });
   }
   /** It goes along with him: told on every step on which its middle has moved. */
@@ -826,10 +834,9 @@ export class Fire {
       const now = d < C.radius ? -1 : 1;
       if (Math.abs(d - C.radius) > CAGE_HALF) {
         c.sides.set(a.id, now);
-        c.burned.delete(a.id); // (out of it: if he goes in again, it burns him again)
         continue;
       }
-      if (c.burned.has(a.id) || a.pos.y - ctx.physics.terrainHeight(a.pos.x, a.pos.z) > C.hurtHeight + 1e-6) continue;
+      if (a.pos.y - ctx.physics.terrainHeight(a.pos.x, a.pos.z) > C.hurtHeight + 1e-6) continue;
       const out = d > 1e-6 ? { x: (a.pos.x - c.centre.x) / d, z: (a.pos.z - c.centre.z) / d } : { x: 0, z: 1 };
       const n = { x: c.centre.x + out.x * C.radius, y: 0, z: c.centre.z + out.z * C.radius };
       n.y = ctx.physics.terrainHeight(n.x, n.z);
@@ -837,10 +844,25 @@ export class Fire {
       if (!ctx.physics.lineOfSight({ x: n.x, y: n.y + 1, z: n.z }, { x: a.pos.x, y: a.pos.y + 1, z: a.pos.z })) continue;
       // (back to the side he came from; whom it caught as it rose, to the side he is on)
       const side = c.sides.get(a.id) ?? now;
-      const res = deliverHit(ctx, a, makeHit({ id: this.ownerId, pos: n }, a, { kind: 'enemyFire', damage: C.damage, knockback: C.knockback, from: { x: a.pos.x - out.x * side, y: a.pos.y, z: a.pos.z - out.z * side } }));
-      // (one who rolls or phases through it has not had it yet: his protection must last until he is out of it)
-      if (!res.evaded) c.burned.add(a.id);
+      const hit = makeHit({ id: this.ownerId, pos: n }, a, { kind: 'enemyFire', damage: C.damage, knockback: C.knockback, from: { x: a.pos.x - out.x * side, y: a.pos.y, z: a.pos.z - out.z * side } });
+      // (between two burns it is only asked whether he would be hit: one who rolls or phases goes through)
+      const burns = ctx.time - (c.burned.get(a.id) ?? -Infinity) >= C.every;
+      const res = deliverHit(ctx, a, burns ? hit : ({ ...hit, conditional: true } as typeof hit));
       if (this.cage !== c) return; // (his death stands everything down)
+      if (res.applied) c.burned.set(a.id, ctx.time);
+      else if ((res.withheld || res.evadedBy === 'mercy') && !isPhased(a)) {
+        // IT HOLDS HIM all the same: thrown back once and safe for a moment after the hit, a player who only ran on was out of it for one heart, 20 of 20
+        // (the deeper he is in it, the harder: at one speed he shook at its edge. On a wall, a ledge or being set back he is his own motor's)
+        const into = -side * (a.vel.x * out.x + a.vel.z * out.z);
+        const deep = side < 0 ? d - (C.radius - CAGE_HALF) : C.radius + CAGE_HALF - d;
+        const back = into + Math.min(C.back, C.holds * deep);
+        const v = a.view();
+        if (into > 0 && v.anim === 'slide') a.vel.x = a.vel.z = 0; // (a slide keeps only how fast he is and points it forward again: pushed back he slid on through. Stopped, it ends)
+        else if (back > 0 && v.wallNormal === null && v.climbDir === null) {
+          a.vel.x += side * out.x * back;
+          a.vel.z += side * out.z * back;
+        }
+      }
     }
     if (ctx.time + 1e-9 >= c.litAt + C.stands) this.dropCage(ctx);
   }
