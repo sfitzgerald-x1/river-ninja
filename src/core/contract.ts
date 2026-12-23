@@ -572,7 +572,7 @@ export interface EnemySpawn {
      *     area (for a throw: where it was let go) and the slot is free;
      *   - a hit by the player from outside the area counts once and wakes nobody: a member that survives it vanishes and stays
      *     away, untargetable, while he is outside;
-     *   - on an end by (c) or (d) the living members go home with full health; on any other end as ever.
+     *   - on every end but his death (e) the living members go home with full health.
      *  `pursuePath` is still required: it places arrivals ahead of a runner. Absent = the 25 m corridor, exactly as today. */
     pursueArea?: Box3[];
     /** HUNTER: belongs to the `Level.hunts` entry with this id (see Hunt, MEMBERSHIP). In a valid hunt group `at`,
