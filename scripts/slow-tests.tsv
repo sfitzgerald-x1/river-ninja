@@ -262,7 +262,7 @@ src/world/relief.legs.test.ts	47	src/world/journey/compose.ts src/world/landform
 src/world/relief.test.ts	71	src/world/bench.ts src/world/builder.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/sites.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/relief1a.test.ts	36	src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/riverValley.test.ts	34	src/world/relief.ts src/world/riverValley.ts src/world/route.ts src/world/terrain.ts src/world/validate.ts src/world/water.ts	pr	river-valley-build
-src/world/roninLedge.test.ts	1240	src/render/world/crestRock.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/reachPins.testkit.ts src/world/ascent/roninRoof.ts src/world/journey/bossExits.ts src/world/realTries.testkit.ts src/world/roninLedge.ts src/world/slideTop.ts src/world/stretch.ts src/world/wallReach.ts	pr-long	ronin-ridge
+src/world/roninLedge.test.ts	1240	src/mechanics/player/player.ts src/render/world/crestRock.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/reachPins.testkit.ts src/world/ascent/roninRoof.ts src/world/journey/bossExits.ts src/world/realTries.testkit.ts src/world/roninLedge.ts src/world/slideTop.ts src/world/stretch.ts src/world/wallReach.ts	pr-long	ronin-ridge
 src/world/runGapCrease.test.ts	25	src/mechanics/player/enclosure.ts src/world/bodySurvey.ts	nightly
 src/world/slideTop.test.ts	27	src/world/journey/palace/copings.ts src/world/slideTop.ts src/world/validate.ts	nightly
 src/world/spawnValley.test.ts	47	src/world/relief.ts	nightly
