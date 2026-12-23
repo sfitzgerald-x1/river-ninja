@@ -59,7 +59,7 @@ export const DEPTH = {
   linkMashGuard: true,
 
   // §11.10a: a sprint / slide attack whose camera (or lock) bearing is more than this many degrees off the run's
-  // velocity is refused — the press is a plain swipe along the camera (Infinity: always turn and strike).
+  // velocity is refused — the press is a plain swipe, at the closest enemy in reach or else along the camera (Infinity: always turn and strike).
   specialRefuseDeg: 100,
 
   // V2.4: the slide cut's wedge follows the body, CLAMPED to ± this many degrees of the body's yaw on the cut's first
