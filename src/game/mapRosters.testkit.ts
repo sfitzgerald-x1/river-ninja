@@ -18,7 +18,9 @@ export interface Roster { edition: number; rows: readonly Row[] }
 /** Everything that stood at z ≥ `fromZ` on editions up to `upTo` has since moved by (x, y, z), in metres. */
 export interface Moved { upTo: number; fromZ: number; by: [number, number, number] }
 /** The parts of the map that were moved as a whole: for enemies and for things alike. */
-export const MOVED: Moved[] = [];
+export const MOVED: Moved[] = [
+  { upTo: 3, fromZ: 658, by: [0, 12, 0] }, // the valley lifts everything north of it, the whole palace included
+];
 /** The same enemy or thing, put a little differently (m). Anything more is a move to be named, or another one. */
 export const NEAR = 3;
 

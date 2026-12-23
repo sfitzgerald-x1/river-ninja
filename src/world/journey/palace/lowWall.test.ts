@@ -2,12 +2,12 @@
 // drill yard's walls (80), and from its end his hands came within 0.3 m of their coping, past the shut gate. Now its last 0.3 m sheds him.
 //  - NOTHING LOOKS DIFFERENT, no id moves, the rules for slide-off tops hold, and the top is nowhere level with ground beside it (he would shake there);
 //  - NOBODY STANDS ON IT, let fall on it anywhere (the shared drop test); without the coping he does (the control);
-//  - WHOEVER SLIDES OFF is before gate 1, on either side; and FROM OUTSIDE HE STILL GETS ACROSS with a jump: out there is no other way back.
+//  - WHOEVER SLIDES OFF is before gate 1, on either side; and FROM OUTSIDE HE GETS BACK OVER IT, whatever the run-up, with a jump and a second one: the bank is no pocket.
 // How near he comes to the drill yard's walls from what is left to stand on is the Movement Audit's to measure. Seed 1; JOURNEY_LONG=1: seeds 1-3.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, type Solid } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
-import { box3 } from '../../../core/math';
+import { box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { courtCourses } from '../../../render/world/courtCoping';
@@ -18,13 +18,14 @@ import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { COPING, COPINGS_OF, LOW_WALL as W, lowWall } from './copings';
 import { PALACE_BY } from './kit';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 3_600_000;
 function built(seed: number, on: boolean): Level {
   Object.assign(PALACE_STAGES, { lowWall: on, barbicanWall: false }); // (the barbican wall's coping is built after it: `barbicanWall.test.ts`)
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { lowWall: true, barbicanWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { lowWall: true, barbicanWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {
@@ -101,27 +102,49 @@ for (const seed of SEEDS)
       expect(Math.min(west, east)).toBeGreaterThan(20);
     }, T);
 
-    it('where he came up to it, (65, 69.6, 779): 20 of 20 across with one plain running jump, whatever the run-up (the lead)', () => {
-      const sim = new Sim(shut(L)), { p } = realPlayer(sim), at = { x: 65, y: sim.physics.groundHeight(65, 779, W.top).y, z: 779 }, bad: string[] = [];
-      for (let run = 4; run < 24; run++) {
+    /** the ground beside it on the outside where he comes to the wall, every 2 m */
+    const outside = (ph: PhysicsWorld): Vec3[] => {
+      const out: Vec3[] = [];
+      for (let z = W.z0 + 2; z < W.z1 - 1; z += 2) {
+        const at = { x: W.x1 + 2.5, y: ph.groundHeight(W.x1 + 2.5, z, W.top + 0.5).y, z };
+        // (elsewhere the ground falls away to the river: he does not come to the wall)
+        if (at.y >= W.top - 2.6 - 0.01 && ph.terrain.slopeDeg(at.x, z) <= 45) out.push(at);
+      }
+      return out;
+    };
+
+    it('THE BANK OUTSIDE IS NO POCKET (the lead): from where he came up to the wall, (65, 779), and from every place beside it he is back over it from a standing start, whatever the run-up, with what he has from the journey\'s start and no ability', () => {
+      /** he stands still, runs up for `run` ticks, jumps, and jumps again `dj` ticks later (null: not at all): is he on the other side, before gate 1? */
+      const over = (sim: Sim, p: ReturnType<typeof realPlayer>['p'], at: Vec3, run: number, dj: number | null): boolean => {
         p.respawn({ ...at, y: at.y + 0.02 }, sim.context(emptyInput(), FIXED_DT));
         for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-        for (let k = 0; k < 150 && p.pos.x > W.x0 - 0.5; k++) chainStep(sim, p, -Math.PI / 2, k, [run, null, null, false, null]);
+        for (let k = 0; k < 150 && p.pos.x > W.x0 - 0.5; k++) chainStep(sim, p, -Math.PI / 2, k, [run, dj, null, false, null]);
         for (let k = 0; k < 240 && !p.body.grounded; k++) sim.step(emptyInput(), FIXED_DT);
-        if (!(p.pos.x < W.x0 && p.body.grounded && p.pos.z < NORTH)) bad.push(`run-up of ${run} ticks: ${show(p.pos)}`);
+        return p.pos.x < W.x0 && p.body.grounded && p.pos.z < NORTH;
+      };
+      // (from the spot, and the twenty run-ups of the lead's first row; the second jump early, at the top and late: he presses when he sees fit)
+      const RUNS = [0, ...Array.from({ length: 20 }, (_, n) => 4 + n)], AGAIN = [14, 20, 26];
+      const sim = new Sim(shut(L)), { p } = realPlayer(sim), here = { x: 65, y: sim.physics.groundHeight(65, 779, W.top).y, z: 779 }, places = [here, ...outside(sim.physics)], bad: string[] = [], line: string[] = [];
+      for (const at of places) {
+        const good = RUNS.map((run) => AGAIN.filter((dj) => over(sim, p, at, run, dj)).length);
+        good.forEach((n, i) => { if (!n) bad.push(`from ${show(at)} with a run-up of ${RUNS[i]} ticks`); });
+        line.push(`${show(at)} ${good.filter((n) => n > 0).length}/${RUNS.length} (every timing ${good.filter((n) => n === AGAIN.length).length})`);
       }
-      console.log(`LOW WALL seed ${seed}: from ${show(at)} with a plain jump ${20 - bad.length} of 20 across${bad.length ? `; not: ${bad.slice(0, 6).join(' | ')}` : ''}`);
+      // (printed, not judged: one plain running jump, the row before the bank went down to 68.9, 20 of 20 then)
+      const plain = RUNS.slice(1).filter((run) => over(sim, p, here, run, null)).length;
+      console.log(`LOW WALL seed ${seed}: back over it from ${places.length} places: ${line.join(', ')}; with one plain running jump from ${show(here)} ${plain} of 20`);
+      expect(places.length).toBeGreaterThan(3);
       expect(bad).toEqual([]);
+      // THE CONTROL: the same wall as high as the yard's: nobody gets over it
+      const high = shut(L), tall = new Sim({ ...high, solids: high.solids.map((s) => (s.id === wall.id ? { ...s, box: { min: s.box.min, max: { ...s.box.max, y: 80 } } } : s)) }), q = realPlayer(tall).p;
+      expect(RUNS.filter((run) => AGAIN.some((dj) => over(tall, q, here, run, dj)))).toEqual([]);
     }, T);
 
     it('from outside he still gets across: with a jump from the ground beside it, along its whole length', () => {
       const sim = new Sim(shut(L)), { p } = realPlayer(sim), ph = sim.physics, lost: string[] = [], line: string[] = [];
       const ways: Chain[] = [8, 14, 20, 26].flatMap((run): Chain[] => [[run, null, null, false, null], [run, 14, null, false, null], [run, 20, 30, false, null]]);
-      let places = 0;
-      for (let z = W.z0 + 2; z < W.z1 - 1; z += 2) {
-        const at = { x: W.x1 + 2.5, y: ph.groundHeight(W.x1 + 2.5, z, W.top + 0.5).y, z };
-        if (at.y < W.top - 2.6 || ph.terrain.slopeDeg(at.x, z) > 45) continue; // (the ground falls away to the river there: he does not come to the wall)
-        places++;
+      const places = outside(ph);
+      for (const at of places) {
         let over = 0;
         for (const way of ways) {
           p.respawn({ ...at, y: at.y + 0.02 }, sim.context(emptyInput(), FIXED_DT));
@@ -133,8 +156,8 @@ for (const seed of SEEDS)
         line.push(`${show(at)} ${over}/${ways.length}`);
         if (!over) lost.push(show(at));
       }
-      console.log(`LOW WALL seed ${seed}: across from ${places} places: ${line.join(', ')}`);
-      expect(places).toBeGreaterThan(2);
+      console.log(`LOW WALL seed ${seed}: across from ${places.length} places: ${line.join(', ')}`);
+      expect(places.length).toBeGreaterThan(2);
       expect(lost).toEqual([]);
     }, T);
   });

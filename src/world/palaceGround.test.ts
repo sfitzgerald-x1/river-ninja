@@ -5,14 +5,17 @@
 //       the items removed, zones, spawns, checkpoints, rivers, paths; south of the fortress (z < 786) the level identical;
 //   (3) the dry moat: its floor flat at 65 from end to end, no water in it.
 // The hillside outside the west walls (`palaceSlope.ts`), the last thing this step does, is off in both levels: what it changes is held piece by
-// piece in `palaceSlope.test.ts`, which also holds that it touches nothing inside the walls.
+// piece in `palaceSlope.test.ts`, which also holds that it touches nothing inside the walls. So are the bank outside the east walls and the brook beside it
+// (`palaceBank.ts`, `palaceBank.test.ts`).
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
+import { asBuilt } from './journey/palace/lift.testkit';
 import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex, palaceRaisedVertex } from './palaceGround';
+import { PALACE_BANK_ON, PALACE_BROOK_ON } from './palaceBank';
 import { PALACE_SLOPE_ON } from './palaceSlope';
 import { LEG4_LAKE } from './relief';
 import { jzRect, STRETCH_OF } from './stretch';
@@ -22,12 +25,12 @@ const T = 2_400_000;
 
 function build(seed: number, ground: boolean): Level {
   PALACE_GROUND_ON.on = ground;
-  PALACE_SLOPE_ON.on = false;
+  PALACE_SLOPE_ON.on = PALACE_BANK_ON.on = PALACE_BROOK_ON.on = false;
   try {
-    return buildJourney(seed);
+    return asBuilt(() => buildJourney(seed)); // (the heights here are the palace's own: that the valley raises its ground as one piece is `lift.test.ts`)
   } finally {
     PALACE_GROUND_ON.on = true;
-    PALACE_SLOPE_ON.on = true;
+    PALACE_SLOPE_ON.on = PALACE_BANK_ON.on = PALACE_BROOK_ON.on = true;
   }
 }
 

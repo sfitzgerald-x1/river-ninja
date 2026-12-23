@@ -16,6 +16,7 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
+import { applyEmpressDen, EMPRESS_DEN_ON } from './empressDen';
 import { type TreeKind } from './forest';
 import { applyBanditMoat, BANDIT_MOAT_FACES, BANDIT_MOAT_ON } from './banditMoat';
 import { applyBanditMoatWater } from './banditMoatWater';
@@ -4474,6 +4475,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
         applyBanditMoatWater(bb);
         return n;
       });
+      // (and the clearing for the den beside the Empress's castle, off until the den is on: see `empressDen.ts`)
+      deferLateTerrain(b, (bb) => applyEmpressDen(bb, !!journeyOf(info.layout), clearEditedCells));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -9485,7 +9488,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, KING_ROCK_ON, BANDIT_MOAT_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay

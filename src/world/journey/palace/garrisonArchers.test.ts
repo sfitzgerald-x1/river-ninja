@@ -9,15 +9,16 @@ import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { ARCHER } from '../../../mechanics/shared/tuning';
 import { buildJourney } from '../../ascent/journey';
 import { placeGarrison } from './garrison';
-import { fortGraph } from './graph';
+import { fortGraph, palaceLift } from './graph';
 
 const T = { timeout: 1_800_000 };
 
 describe("the palace's archers (seed 1)", () => {
   let L: Level, ph: PhysicsWorld;
   beforeAll(() => { L = buildJourney(1); placeGarrison(L); ph = new PhysicsWorld(L); }, T.timeout);
+  /** `from`: a height as the palace is built, before the valley's lift */
   const at = (id: number, x: number, z: number, from: number) => {
-    const w = arena([structuredClone(L.spawns.enemies.find((e) => e.id === id)!)], { x, y: ph.groundHeight(x, z, from).y, z }, { level: L });
+    const w = arena([structuredClone(L.spawns.enemies.find((e) => e.id === id)!)], { x, y: ph.groundHeight(x, z, from + palaceLift(L)).y, z }, { level: L });
     return { w, draws: () => w.events('enemyTelegraph', (p) => p.enemyId === id && p.kind === 'shoot') };
   };
 
@@ -44,7 +45,7 @@ describe("the palace's archers (seed 1)", () => {
     let cells = 0;
     for (const b of [K5, bridge]) for (let x = b.min.x; x <= b.max.x; x += 1) for (let z = b.min.z; z <= b.max.z; z += 1) {
       cells++;
-      if (!a.inNoDrawZone(c, { x, y: ph.groundHeight(x, z, 71).y, z })) open.push(`(${x}, ${z})`);
+      if (!a.inNoDrawZone(c, { x, y: ph.groundHeight(x, z, 71 + palaceLift(L)).y, z })) open.push(`(${x}, ${z})`);
     }
     expect(cells).toBeGreaterThan(3000);
     expect(open).toEqual([]);

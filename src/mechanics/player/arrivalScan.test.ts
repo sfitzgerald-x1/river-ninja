@@ -12,7 +12,7 @@ interface Row { n: number; cats: Cat[]; why?: string }
 /** file::function → its occurrences (land emits + grounded assignments + direct position writes) and categories. */
 const TABLE: Record<string, Row> = {
   'archer/archer.ts::constructor': { n: 1, cats: ["constructor"] },
-  'archer/archer.ts::integrate': { n: 4, cats: ["physics-copy", "restore", "clears-grounded"] },
+  'archer/archer.ts::integrate': { n: 5, cats: ["physics-copy", "restore", "clears-grounded"] }, // (the fifth: shoved by another body while she evades a star, she stays where she was rather than cross a battle's edge or stand in deep water)
   'archer/archer.ts::receiveHit': { n: 1, cats: ["clears-grounded"] },
   'bandit/bandit.ts::constructor': { n: 1, cats: ["constructor"] },
   'bandit/bandit.ts::integrate': { n: 1, cats: ["physics-copy"] },
@@ -45,7 +45,7 @@ const TABLE: Record<string, Row> = {
   'boss/shogun.ts::constructor': { n: 1, cats: ["constructor"] },
   'boss/shogun.ts::move': { n: 1, cats: ["physics-copy"] },
   'combat/shuriken.ts::constructor': { n: 1, cats: ["not-a-body"] },
-  'combat/shuriken.ts::update': { n: 15, cats: ["not-a-body"] },
+  'combat/shuriken.ts::update': { n: 16, cats: ["not-a-body"] },
   'empress/empress.ts::breakCast': { n: 1, cats: ["gate-B"], why: "capArrive2.test.ts › breakCast on the floor over a chip" },
   'empress/empress.ts::castStep': { n: 1, cats: ["never-grounds"], why: "levitating to cast" },
   'empress/empress.ts::constructor': { n: 1, cats: ["constructor"] },
@@ -80,10 +80,13 @@ const TABLE: Record<string, Row> = {
   'phantom/appear.ts::leapSweep': { n: 1, cats: ["not-a-body"], why: "a probe pose inside the sweep" },
   'phantom/phantom.ts::cancelSequence': { n: 1, cats: ["clears-grounded"] },
   'phantom/phantom.ts::constructor': { n: 1, cats: ["constructor"] },
+  'phantom/phantom.ts::huntArrivalExists': { n: 1, cats: ["not-a-body"], why: "a stand-in player in a probe's own simulation; nobody in play is moved" },
+  'phantom/phantom.ts::huntDraw': { n: 2, cats: ["not-a-body"], why: "a drawing only, while phased; it turns solid through materialize (huntcap.test.ts › a drawn shadow that answers turns solid where a body fits)" },
   'phantom/phantom.ts::integrate': { n: 15, cats: ["physics-copy", "restore", "clears-grounded"] },
   'phantom/phantom.ts::leapStep': { n: 2, cats: ["gate-B", "arc-step"], why: "capArrive.test.ts › the phantom's leap (landingPoseFree at the landing)" },
   'phantom/phantom.ts::materialize': { n: 2, cats: ["gate-B", "clears-grounded"], why: "capSites.test.ts › appear standable (findRestSpot → spotOk, same tick); capArrive2.test.ts › GROUP › phantom" },
   'phantom/phantom.ts::receiveHit': { n: 4, cats: ["clears-grounded"] },
+  'phantom/phantom.ts::updateBody': { n: 2, cats: ["gate-A"], why: "the sleeper held at its rest spot (huntRestSpot, picked through placeOnGround: never on a cap): capSites.test.ts › placeOnGround" },
   'phantom/phantom.ts::rehide': { n: 1, cats: ["not-a-body"], why: "hidden (no body) at its post until it materializes" },
   'phantom/phantom.ts::runSequence': { n: 1, cats: ["not-a-body"], why: "withdrawn (no body) at its post until it materializes" },
   'phantom/phantom.ts::startLeap': { n: 1, cats: ["clears-grounded"] },
@@ -194,7 +197,7 @@ export const SUPPORT_HEIGHTS: Record<string, string> = {
 type FS = { readdirSync(p: string, o: { recursive: boolean }): string[]; readFileSync(p: string, e: string): string };
 const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
 const ROOT = decodeURIComponent(new URL('../', import.meta.url).pathname);
-const EXCL = /(\.test\.ts$|testkit|\/testing\/|probekit|botkit\.ts$|kingkit\.ts$|review-sleep-kit\.ts$|reviewer-fair-kit\.ts$|bandit\/bots\.ts$|heavy\/reviewer-slice-court-kit\.ts$|wanderer\/bench\.ts$)/;
+const EXCL = /(\.test\.ts$|testkit|\/testing\/|probekit|botkit\.ts$|kingkit\.ts$|huntkit\.ts$|review-sleep-kit\.ts$|reviewer-fair-kit\.ts$|bandit\/bots\.ts$|heavy\/reviewer-slice-court-kit\.ts$|wanderer\/bench\.ts$)/;
 const MEMBER = /^  (?:(?:private|public|protected|static|async|readonly|override|get|set)\s+)*(\w+)\s*(?:<[^>]*>)?\(/;
 const TOPFN = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)/;
 const CLS = /^(?:export\s+)?(?:abstract\s+)?class\s+(\w+)/;
