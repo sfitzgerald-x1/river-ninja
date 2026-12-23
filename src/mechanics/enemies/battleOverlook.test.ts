@@ -47,9 +47,9 @@ describe('refused: he sees a player on the ground', () => {
   it('from his post, within his reach; not beyond it, not through a wall, not a red, who keeps to the edge', () => {
     const watch = { watch: [at(0, 0, 0)] };
     expect(refused(level('archer', at(0, 0, -40), watch))).toHaveLength(1);
-    expect(refused(level('archer', at(0, 0, -50), watch))).toEqual([]);
-    // (GUARDS BETWEEN: 44.1 m off with 44 m of sight, it errs toward refusing)
-    expect(refused(level('archer', at(0, 0, -44.1 - WATCH_POST), watch))).toHaveLength(1);
+    expect(refused(level('archer', at(0, 0, -70), watch))).toEqual([]);
+    // (GUARDS BETWEEN: 64.1 m off with 64 m of sight, it errs toward refusing)
+    expect(refused(level('archer', at(0, 0, -64.1 - WATCH_POST), watch))).toHaveLength(1);
     expect(refused(level('archer', at(0, 0, -20), watch, WALL))).toEqual([]);
     expect(refused(level('bandit', at(0, 0, -20)))).toHaveLength(1);
     expect(refused(level('blade', at(0, 0, -5)))).toEqual([]);
