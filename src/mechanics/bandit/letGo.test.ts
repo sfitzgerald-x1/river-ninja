@@ -373,6 +373,46 @@ describe('the lieutenant and his men turn round together', () => {
     for (const a of all) expect(whole(a), `${a.id}`).toBe(true);
   });
 
+  it('three rounds of hit from hiding, out of sight, back when they are home: full health at the start of each, wounded until then', () => {
+    // (a closed hut beside the player: in there nobody sees or finds him)
+    const { w, all } = three(at(0, 0, 13), 0, [
+      solid(box3(2.5, -1, 12.5, 6.5, 5, 13)), solid(box3(2.5, -1, 16, 6.5, 5, 16.5)), solid(box3(2.5, -1, 13, 3, 5, 16)), solid(box3(6, -1, 13, 6.5, 5, 16)),
+    ]);
+    const open = at(0, 0, 13), hidden = at(4.5, 0, 14.5);
+    let letGo = false;
+    for (let round = 0; round < 3; round++) {
+      for (const a of all) expect(whole(a), `round ${round}, ${a.id}`).toBe(true);
+      for (const a of all) deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 6, knockback: 0 }));
+      until(w, () => false, 0.5, () => open);
+      const hp = all.map((a) => a.hp());
+      let healed = '';
+      const home = until(w, () => allHome(all), 60, () => hidden, () => all.forEach((a, i) => {
+        letGo ||= going(a);
+        if (!atHome(a, POSTS[a.id]) && a.hp() > hp[i]) healed ||= `${a.id} ${a.awareness()} ${distXZ(a.pos, POSTS[a.id]).toFixed(1)} m from his post`;
+      }));
+      console.log(`[whole] round ${round}: ${hp.join(' / ')} when he hides; home ${home} | ${all.map((a) => `${a.id} ${a.awareness()} (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)}) ${a.hp()}`).join(', ')}`);
+      expect(home).toBe(true);
+      expect(healed).toBe('');
+      until(w, () => false, 0.2, () => hidden);
+    }
+    expect(letGo).toBe(false); // (they lost him from sight: this is not the rule of the two distances)
+  });
+
+  it('one who dies on the walk home stays dead, and without the field nobody heals', () => {
+    const { w, all } = three(at(0, 0, 60), 0);
+    const man = all.find((a) => a.id === 901)!;
+    man.health.damage(1000);
+    (man as unknown as { die(silent: boolean, hit: null): void }).die(true, null);
+    until(w, () => false, 5, () => at(0, 0, 60));
+    expect(man.alive()).toBe(false);
+    const plain = setup([spawn(900, at(0, 0, 0), 0, {}, 'lieutenant'), spawn(901, at(-2, 0, 0), 0)], at(0, 0, 60), road());
+    step(plain, at(0, 0, 60));
+    for (const b of plain.bandits()) b.health.hp -= 20;
+    const hp = plain.bandits().map((b) => b.hp());
+    until(plain, () => false, 5, () => at(0, 0, 60));
+    expect(plain.bandits().map((b) => b.hp())).toEqual(hp);
+  });
+
   it('the runner stops 6 m before him, 30 m from his post: he fights on; runs again: he lets go', () => {
     const { w, he, all } = three(at(0, 0, 7), 0);
     for (const a of all) alertOn(w, a);

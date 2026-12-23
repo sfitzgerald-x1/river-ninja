@@ -1882,6 +1882,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return Math.abs(this.pos.y - g.y) <= MOVE.stepHeight || (!g.solid && this.pos.y - ctx.physics.terrainHeight(this.pos.x, this.pos.z) <= MOVE.stepHeight);
   }
   private idle(ctx: SimContext): void {
+    if (this.letGo && this.health.hp < this.health.max && this.atPost(ctx)) this.mendAtPost(); // (home, and unaware: however the fight has ended)
     if (this.seated) {
       this.wantYaw = this.postYaw;
       return;
@@ -2787,7 +2788,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     else if (this.freeToGo(ctx)) this.startHome(ctx);
     else this.letGoCalled = true;
   }
-  /** Home after letting go: a lieutenant who lives, and his men, are whole again (an ordinary camp keeps the health it has). */
+  /** Home and unaware: a lieutenant who lives, and his men, are whole again, whether they let go of the player or lost him from sight (an
+   *  ordinary camp keeps the health it has). A keeper worn down from round a corner would be a free win. */
   private mendAtPost(): void {
     if (LEADER_OF_SQUAD.get(this.squad!)?.alive()) this.health.reset();
   }
