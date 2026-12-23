@@ -2423,7 +2423,9 @@ export class HeavyActor implements EnemyActor {
     if (!Number.isFinite(g.y)) return false;
     if (from.y - g.y > STEP_DOWN && !this.downSlope(ctx, from, x, z, g.y)) return false;
     if (hazardAt(ctx.physics, { x, y: g.y, z })) return false;
-    if (tooDeep(ctx.physics, x, g.y, z) && !tooDeep(ctx.physics, from.x, from.y, from.z)) return false; // (one who is in it already may walk out)
+    // (one who is in it already may walk out. On a steep bank his box rests uphill: the ground under his centre can be too deep while his feet are not.
+    //  There no step may lead deeper; where he stands and the way up count as footing, or this rule would let go of him just there)
+    if (tooDeep(ctx.physics, x, g.y, z) && !tooDeep(ctx.physics, from.x, from.y, from.z) && g.y < ctx.physics.groundHeight(from.x, from.z, from.y + MOVE.stepHeight + 0.05).y - 1e-6) return false;
     if (onCapAt(ctx.physics, x, g.y, z, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     // its FOOTPRINT, not only its centre: never into a hazard zone its body was not already in
     const next = bodyBox({ pos: { x, y: g.y, z }, radius: R, height: H });
