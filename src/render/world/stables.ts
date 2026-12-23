@@ -3,7 +3,7 @@ import type { Solid } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 
 const buildings = new Set(['stable-long', 'stable-barn', 'stable-shed']);
-const props = new Set(['stable-cart', 'stable-trough', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-lookout']);
+const props = new Set(['stable-crates', 'stable-cart', 'stable-trough', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-lookout']);
 
 /** Groups are local to a leg; ordinary hamlets use the same roof and porch tags. */
 export function stablePieces(walls: readonly Solid[]) {
@@ -313,6 +313,35 @@ class Timber {
         }
         break;
       }
+      case 'stable-crates': {
+        // Two stacked packing chests, with recessed boards, corner straps
+        // and alternating diagonal braces. Keep the entire lid flush.
+        const row = h / 2;
+        for (let i = 0; i < 2; ++i) {
+          const y = b.min.y + (i + .5) * row;
+          this.box(tar, x, y, z, w - .102, row - .04, d - .102);
+          for (const side of [-1, 1]) {
+            for (const axis of [0, 1]) {
+              const length = axis ? d : w, depth = axis ? w : d;
+              const beam = (colour: string, u: number, v: number, inset: number, l: number, height: number, thick: number, tilt = 0) => {
+                const face = side * (depth / 2 - inset);
+                this.box(colour, x + (axis ? face : u), y + v, z + (axis ? -u : face), l, height, thick, 0, axis * Math.PI / 2, tilt);
+              };
+              const inner = row - .26;
+              for (let j = -1; j <= 1; ++j)
+                beam(this.wood(), 0, j * inner / 3, .05, length - .14, inner / 3 - .014, .031);
+              for (const sign of [-1, 1]) {
+                beam('#996b43', 0, sign * (row / 2 - .078), .03, length - .15, .11, .044);
+                beam(iron, sign * (length / 2 - .09), 0, .02, .102, row - .032, .04);
+              }
+              const run = length - .32, rise = inner - .075;
+              beam('#ac7950', 0, 0, .018, Math.hypot(run, rise), .09, .03, (i ? -1 : 1) * Math.atan2(rise, run));
+            }
+          }
+          this.box(cedar, x, y + row / 2 - .011, z, w, .022, d);
+        }
+        break;
+      }
       case 'stable-cart':
         this.cart(s);
         break;
@@ -387,10 +416,10 @@ class Timber {
 
   /** Reuse the rendered snow triangles, including cliff refinements. A depth
    * bias on the paint avoids floating geometry or obscuring warning strokes. */
-  yard(ground: T.BufferGeometry, barn: Box3) {
-    const { x, z } = mid(barn),
-      left = x - 16,
-      start = z - 39;
+  yard(ground: T.BufferGeometry) {
+    // Fixed world projection from stables.bake.mjs: the cart tracks follow
+    // the road, not the barn when a new layout moves it.
+    const left = -6, start = 677, width = 54;
     const pos = ground.attributes.position,
       index = ground.index!,
       seen = new Map<number, number>();
@@ -398,7 +427,7 @@ class Timber {
       const id = index.getX(i),
         dx = pos.getX(id) - left,
         dz = pos.getZ(id) - start;
-      if (dx < 0 || dx > 48 || dz < 0 || dz > 60) continue;
+      if (dx < -2 || dx > width + 2 || dz < -2 || dz > 62) continue;
       for (let j = i; j < i + 3; j++) {
         const k = index.getX(j);
         let n = seen.get(k);
@@ -409,7 +438,7 @@ class Timber {
             Z = pos.getZ(k);
           this.xyz.push(X, pos.getY(k), Z);
           this.rgb.push(1, 1, 1);
-          this.uv.push(T.MathUtils.clamp((X - left) * 32, 2, 1534) / 2048, 1 - T.MathUtils.clamp((Z - start) * 32, 2, 1918) / 2048);
+          this.uv.push(T.MathUtils.clamp((X - left) * 1536 / width, 2, 1534) / 2048, 1 - T.MathUtils.clamp((Z - start) * 32, 2, 1918) / 2048);
         }
         this.decals.push(n);
       }
@@ -435,13 +464,13 @@ export function stableGeometry(pieces: ReadonlySet<Solid>, ground: T.BufferGeome
   let cover = false;
   for (const s of pieces) {
     if (buildings.has(s.tag!)) yard.house(s, pieces);
-    else if (s.slideTop) {
+    else if (s.slideTop && (s.tag === 'stable-hay' || s.tag === 'stable-cart')) {
       trail.prop(s);
       cover = true;
     } else yard.prop(s);
   }
   const barn = Array.from(pieces).find((s) => s.tag === 'stable-barn');
-  if (barn) yard.yard(ground, barn.box);
+  if (barn) yard.yard(ground);
   return cover ? [yard.geometry(), trail.geometry()] : [yard.geometry()];
 }
 

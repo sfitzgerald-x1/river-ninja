@@ -11,7 +11,11 @@ export function setTrueAmbush(on: boolean): void {
   WHITE_AMBUSH.on = on;
 }
 
-/** On in every run. A practice start with ?marks=1 plays the old way (drawn marks), so the two can be compared. */
+/**
+ * OFF until the forest's hunters come: the first half silences every white ninja, the second governs only those without a court of their
+ * own, and on today's level there is none. With it on, the palace's whites and two in leg 3 came unseen AND unannounced. The Mechanics
+ * Lead: the two halves never part. A practice start with ?ambush=1 turns it on, to look at it.
+ */
 export function trueAmbushFor(practice: boolean, params: URLSearchParams): boolean {
-  return !(practice && params.get('marks') === '1');
+  return practice && params.get('ambush') === '1';
 }

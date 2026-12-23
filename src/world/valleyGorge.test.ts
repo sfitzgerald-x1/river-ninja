@@ -7,6 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
+import { capDrops, realPlayer } from './realTries.testkit';
+import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
 import { lipReach, lipReachPhase } from './airReach';
 import { buildJourney } from './ascent/journey';
@@ -77,7 +79,7 @@ describe('the gorge above the cliff', () => {
         if (z >= G.z0 && z < G.z1 && (!mid || Math.abs(mid.surfaceY - R.water) > 0.01)) note(`no water at the middle, z ${z}`);
       }
       // (what is built there is the fortress wall's, no more)
-      for (const s of R.standing) if (!/^(curtain|curtain-tower|water-gate) #/.test(s)) note(`stands in the gorge: ${s}`);
+      for (const s of R.standing) if (!/^(curtain|curtain-tower|fortress-coping|water-gate) #/.test(s)) note(`stands in the gorge: ${s}`);
 
       // THE BRIDGE's BANKS: flat to its ends, at one height, and walked onto from both sides
       for (let z = G.bank.z0; z <= G.bank.z1; z += 0.5)
@@ -107,10 +109,16 @@ describe('the gorge above the cliff', () => {
       const spots: [number, number][] = [];
       for (let z = G.z0 + 1; z <= G.knife.z1; z += 1.5) for (const x of [kc.min.x - 1, kc.min.x - 0.45, (kc.min.x + kc.max.x) / 2, kc.max.x + 0.45, kc.max.x + 1]) spots.push([x, z]);
       for (const h of dropsHeld(level, spots, G.cap.y1 + 1.5, 80, [104, 690])) note(h);
+      // (and with a real touch of the stone, then his double jump and dash, every 1.5 m along it: `capDrops`, the lead's rule for such drops)
+      const slices = Array.from({ length: Math.floor((kc.max.z - kc.min.z) / 1.5) }, (_, k) => ({ min: { ...kc.min, z: kc.min.z + 1.5 * k }, max: { ...kc.max, z: kc.min.z + 1.5 * (k + 1) } }));
+      const onto = new Sim(level);
+      const stones = capDrops(onto, realPlayer(onto).p, slices, seed === 1 ? 5 : 2, (q) => q.y > 80 && q.x > kc.min.x - 3 && q.x < kc.max.x + 3 && q.z < kc.max.z + 2);
+      for (const f of stones.faults) note(f);
+      console.log(`KNIFE STONE seed ${seed}: ${stones.drops} drops, ${stones.touched} touched, ${stones.moves} moves after it; highest ${stones.highest.toFixed(1)}; the highest place he came to rest (${stones.rest.x.toFixed(1)}, ${stones.rest.y.toFixed(1)}, ${stones.rest.z.toFixed(1)}); ${stones.faults.length} faults`);
 
       // NOTHING HANGS OVER IT OR STANDS IN IT but the crossing's own decks (the lead: an old ford's stepping stones were a way across on
       // seeds 9, 11 and 12): any solid reaching in over the cut, rim to rim, from the cliff's line to the fortress wall's face
-      const OWN = /^(bridge-span|bridge-pillar|bridge-crumble|curtain|curtain-tower|water-gate|gorge-rib|gorge-cap)$/;
+      const OWN = /^(bridge-span|bridge-pillar|bridge-crumble|curtain|curtain-tower|fortress-coping|water-gate|gorge-rib|gorge-cap)$/;
       for (const q of level.solids) {
         const { min, max } = q.box;
         if (max.z <= G.z0 + 0.5 || min.z >= G.z1 + 0.9 || OWN.test(q.tag ?? '')) continue;

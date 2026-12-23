@@ -21,18 +21,22 @@ import { KIT_PHASE } from '../relief';
 import { STRETCH_OF } from '../stretch';
 import { longForm } from './mode';
 import { STABLES, STABLES_ARCHER, STABLES_OF, STABLES_ON, groundAt } from './stables';
+import { YARD_GROVE_ON } from './yardGrove';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
 const SHIPPED = STABLES_ARCHER.on;
-const make = (seed: number, on: boolean, archer = true): Level => {
+const make = (seed: number, on: boolean, archer = true, grove = true): Level => {
+  const planted = YARD_GROVE_ON.on;
   STABLES_ON.on = on;
   STABLES_ARCHER.on = archer;
+  YARD_GROVE_ON.on = planted && grove;
   try {
     return buildJourney(seed);
   } finally {
     STABLES_ON.on = true;
     STABLES_ARCHER.on = SHIPPED;
+    YARD_GROVE_ON.on = planted;
   }
 };
 /** the rock face's strip, foot to foot 10 m (World Terrain's): its centre lines */
@@ -50,14 +54,16 @@ const toLine = (b: Box3, [[ax, az], [cx, cz]]: [number, number][]) => {
 
 for (const seed of SEEDS)
   describe(`the stables, seed ${seed}`, () => {
-    let was: Level;
     let now: Level;
+    /** without the stables and with them, both without the grove west of the yard: it keeps clear of the yard's buildings, so it stands
+     *  elsewhere where there are none. Built up here: two levels take longer than a row's own 30 s on GitHub */
+    let bare: { was: Level; now: Level };
     let R: NonNullable<ReturnType<typeof STABLES_OF.get>>;
     let mine: Solid[];
     let h: (x: number, z: number) => number;
     beforeAll(() => {
-      was = make(seed, false);
       now = make(seed, true);
+      bare = { was: make(seed, false, true, false), now: make(seed, true, true, false) };
       R = STABLES_OF.get(now)!;
       const ids = new Set(R.added.map((q) => q.id));
       mine = now.solids.filter((s) => ids.has(s.id));
@@ -67,6 +73,7 @@ for (const seed of SEEDS)
     }, T);
 
     it('only what the step records has changed; removed ids stay unused', () => {
+      const { was, now } = bare, R = STABLES_OF.get(now)!;
       const rec = STRETCH_OF.get(now)!.replaced!.filter((q) => q.by === 'the stables');
       const named = (kind: string) => new Set(rec.filter((q) => q.kind === kind).map((q) => q.id));
       for (const [kind, key] of [['solid', 'solids'], ['decor', 'decor'], ['zone', 'zones'], ['checkpoint', 'checkpoints']] as const) {
@@ -153,7 +160,8 @@ for (const seed of SEEDS)
       }
       return out;
     };
-    it('the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine', () => {
+    // (at rest with him: STABLES_ARCHER)
+    it.skipIf(!SHIPPED)('the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine', () => {
       const e = now.spawns.enemies.find((q) => q.id === STABLES.archer)!;
       const ph = new PhysicsWorld(now);
       expect(e.pos).toEqual(R.archer);
@@ -195,7 +203,8 @@ for (const seed of SEEDS)
       const L = now;
       const ph = new PhysicsWorld(L);
       const g = h;
-      const foes: [number, number][][] = [[[8, 669.9]], [[-35, 677], [-35, 671]]];
+      const foes: [number, number][][] = [[[8, 669.9]]];
+      expect(STABLES.cover.length).toBe(foes.length);
       STABLES.cover.forEach(([tag, x0, z0, x1, z1], i) => {
         const c = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
         const s = L.solids.find((q) => q.tag === tag && q.slideTop && Math.abs((q.box.min.x + q.box.max.x) / 2 - c.x) < 0.01)!;
@@ -220,7 +229,7 @@ for (const seed of SEEDS)
       expect(now.decor.filter((d) => d.kind === 'reeds' && d.tag === 'snow' && d.leg === 4).map((d) => d.id)).toEqual([]);
     });
 
-    it('the archer switched off: he is gone and nothing else has changed', () => {
+    it.skipIf(!SHIPPED)('the archer switched off: he is gone and nothing else has changed', () => {
       const L = make(seed, true, false);
       expect(L.spawns.enemies).toEqual(now.spawns.enemies.filter((e) => e.id !== STABLES.archer));
       for (const k of Object.keys(now) as (keyof Level)[]) if (k !== 'spawns') expect(L[k], `Level.${k}`).toEqual(now[k]);

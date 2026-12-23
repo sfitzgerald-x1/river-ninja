@@ -74,7 +74,7 @@ export function cleaver(b: Brush) {
   }
 }
 
-export function bandit(b: Brush) {
+export function banditClothes(b: Brush) {
   const k = 0.74;
   b.joint = 'hips';
   for (let i = 0; i < 13; i++) {
@@ -111,6 +111,10 @@ export function bandit(b: Brush) {
       10,
     );
   }
+}
+
+export function bandit(b: Brush) {
+  banditClothes(b);
   mantle(b);
   b.joint = 'hood';
   b.oval(ink, 0, 0.031, 0, 0.403, 0.407, 0.41);
@@ -152,6 +156,14 @@ export function bandit(b: Brush) {
       7,
     );
   }
+  banditWraps(b);
+  campProps(b);
+  b.joint = 'sword';
+  cleaver(b);
+}
+
+export function banditWraps(b: Brush) {
+  const k = 0.74;
   for (const side of ['L', 'R'] as const) {
     b.joint = `upper${side}`;
     b.oval(ink, 0, 0.121, 0, 0.135 * k, 0.205, 0.143 * k);
@@ -174,6 +186,9 @@ export function bandit(b: Brush) {
     for (let i = 0; i < 3; i++)
       b.plate(i === 0 ? bronze : ash, 0, 0.108 + 0.065 * i, 0, 0.081, 0.057, 0.085, 0.87, 0.004);
   }
+}
+
+function campProps(b: Brush) {
   // A footed drinking bowl with rolled brass lip, and a pale whetstone.
   b.joint = 'bow';
   b.loft(
@@ -217,8 +232,6 @@ export function bandit(b: Brush) {
     [1, 0, 0],
     true,
   );
-  b.joint = 'sword';
-  cleaver(b);
 }
 
 // The two robes share the same construction, but a different cut: long,

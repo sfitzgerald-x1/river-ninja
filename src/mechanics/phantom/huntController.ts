@@ -8,7 +8,8 @@
 import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
-import { HUNT, HUNT_PUNISH, HUNT_TRUCE, HuntGround, hears, huntsOf, inDisk, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
+import { HUNT, HUNT_LULL, HUNT_PAUSE, HUNT_PUNISH, HUNT_TRUCE, HuntGround, hears, huntsOf, inDisk, membershipFor, paceOfPlayer, type Hunt } from './hunt';
 import { BODY_SIZE } from '../../core/contract';
 import { ABILITY, COMBAT } from '../shared/tuning';
 /** (BLOCKER 2) his projectiles released while ANY hunt's truce sheltered him: one registry per sim (keyed by its bus) */
@@ -65,6 +66,10 @@ export interface Hunter extends Actor {
   huntStandingAt(t: number): boolean;
   /** (R3) its strike on him has not yet resolved (its tell or its leap) */
   huntTelling(): boolean;
+  /** in a strike of its own on him, its recovery included */
+  huntInStrikeAt(t: number): boolean;
+  /** (HUNT_LULL) would it see or hear him now from where it stands, by the ordinary notice rules? It learns nothing by being asked */
+  huntNotices(ctx: SimContext, p: Actor): boolean;
   /** how its last marked strike ended: 'cut' (its cut resolved), 'his' (his applied hit ended it), 'other'; null while open */
   huntStrikeEnd(): 'cut' | 'his' | 'other' | null;
 }
@@ -145,6 +150,14 @@ export class HuntController {
   waveStarts = 0;
   private lullFrom = 0;
   private lullTravel = 0;
+  /** (HUNT_LULL) what this lull's clock has gained or lost by where he stood (s; exactly 0 with both factors 1) */
+  private lullGain = 0;
+  private noticedAt = -Infinity;
+  private litGround: HuntGround | null = null;
+  /** (HUNT_PAUSE) the enemies posted in the bounds that are not the hunt's: their posts, by id; how many are alert now; no wave before */
+  private readonly posted = new Map<number, Vec3>();
+  private others = 0;
+  private pauseUntil = -Infinity;
   private lastXZ: { x: number; z: number } | null = null;
   /** direct wakes received between steps (a non-assassination hit), judged at the next step */
   private readonly queued = new Set<Hunter>();
@@ -152,6 +165,7 @@ export class HuntController {
   constructor(ctx: SimContext, readonly hunt: Hunt, groups: Set<number>) {
     this.ground = new HuntGround(ctx.level, hunt);
     this.groups = groups;
+    for (const e of ctx.level.spawns.enemies) if (e.ambush?.hunt === undefined && this.ground.inside(e.pos.x, e.pos.z)) this.posted.set(e.id, { ...e.pos });
     // (the reviewer's re-check of 74239e10, blocker 2) SHELTER CARRIES ACROSS HUNTS: one registry of his sheltered releases
     // per sim (its event bus), stamped by whichever hunt's truce sheltered him, refused by every hunt's members
     let reg = SHELTERED_RELEASES.get(ctx.events);
@@ -269,8 +283,44 @@ export class HuntController {
       this.phase = 'lull';
       this.lullFrom = t;
       this.lullTravel = 0;
+      this.lullGain = 0;
       this.stats.lulls++;
     }
+  }
+  /** (HUNT_LULL) how fast the lull runs where he stands now: 1 / the factor of that ground. */
+  private lullRate(ctx: SimContext, living: readonly Hunter[], p: Actor, c: { x: number; z: number }): number {
+    const L = HUNT_LULL;
+    if (L.lit !== 1 && this.lit(ctx).onTrail(c.x, c.z)) return 1 / L.lit;
+    if (L.dense === 1) return 1;
+    if (living.some((h) => h.huntRole() !== 'asleep' && h.huntNotices(ctx, p))) this.noticedAt = ctx.time;
+    return ctx.time - this.noticedAt <= L.noticed + 1e-9 && denseDepth(ctx, p.pos) >= DENSE_FULL_DEPTH - 1e-9 ? 1 / L.dense : 1;
+  }
+  /** The hunt's LIT trails (`main` paths) and the clearings they run through. */
+  private lit(ctx: SimContext): HuntGround {
+    if (!this.litGround) {
+      const main = new Set((ctx.level.paths ?? []).filter((q) => q.main).map((q) => q.id));
+      const trails = this.hunt.trails.filter((id) => main.has(id));
+      const way = new HuntGround(ctx.level, { ...this.hunt, trails, clearings: [] });
+      this.litGround = new HuntGround(ctx.level, { ...this.hunt, trails, clearings: (this.hunt.clearings ?? []).filter((k) => way.onTrail(k.pos.x, k.pos.z)) });
+    }
+    return this.litGround;
+  }
+  /** (HUNT_PAUSE) counts the others alert to him; is he fighting them near a post of theirs? */
+  private fightsOthers(ctx: SimContext, p: Actor | null): boolean {
+    this.others = 0;
+    if (!this.posted.size || !p || !HUNT_PAUSE.on) return false;
+    let near = false;
+    for (const a of ctx.actors) {
+      const post = a.kind === 'player' ? undefined : this.posted.get(a.id);
+      if (!post || a.hp() <= 0 || a.awareness() !== 'alert') continue; // (living: one that has only vanished for a moment too)
+      this.others++;
+      near ||= dXZ(p.pos, post) <= HUNT_PAUSE.near + 1e-9;
+    }
+    return near;
+  }
+  /** How many may strike at once. */
+  private slots(): number {
+    return this.others ? Math.max(0, Math.min(HUNT.strikers, HUNT_PAUSE.onHim - this.others)) : HUNT.strikers;
   }
   /** Is he (his bounds' centre) inside the hunt's bounds? */
   isInside(p: Actor): boolean {
@@ -282,6 +332,10 @@ export class HuntController {
     // the glade's truce by WHERE HE STANDS — only for a hit with no source (his own blow); a projectile's hit is judged by
     // where it was released (gladeThrown), never by where he stands when it lands (the reviewer's re-check of fb197e4d)
     if (!bySource && this.sheltered(p, this.clock)) return true;
+    // (HUNT_PAUSE) the one hit that wakes it stands; from then on, while there is no room for its answer, none lands
+    if (this.waits(h) || ((this.others >= HUNT_PAUSE.onHim || this.resting()) && this.queuedByHim.has(h))) return true;
+    // (a sleeper struck from outside the bounds would answer at once, as an ordinary ambusher: not in his rest, nor as a sixth)
+    if ((this.resting() || this.others >= HUNT_PAUSE.onHim) && h.huntRole() === 'asleep' && !this.isInside(p)) return true;
     if (this.isInside(p) || h.huntAnswering() || h.huntRole() !== 'asleep') return false;
     const q = h.huntPosNow();
     return Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > HUNT.answerRange + 1e-9;
@@ -307,15 +361,14 @@ export class HuntController {
     const living = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.hunterOf() === this.hunt.id && a.huntLiving());
     let strikers = living.filter((h) => h.huntRole() === 'striker').length;
     for (const h of back) {
-      h.huntWake(ctx, strikers < HUNT.strikers && this.phase === 'wave' ? 'striker' : 'shadow');
+      h.huntWake(ctx, strikers < this.slots() && this.phase === 'wave' ? 'striker' : 'shadow');
       if (h.huntRole() === 'striker') strikers++;
       this.stats.wakes++;
     }
     if (!this.active) {
       this.active = true;
-      this.phase = 'wave';
       this.waveStarts = 0;
-      this.stats.waves++;
+      if (this.phase === 'wave') this.stats.waves++; // (woken in a pause: shadows, until its first wave opens)
       ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'started', awake: living.filter((h) => h.huntRole() !== 'asleep').length });
     }
   }
@@ -329,12 +382,27 @@ export class HuntController {
   /** Is the truce broken at `t` (a hit of his damaged or woke a member within HUNT_TRUCE.breakFor s)? */
   truceBroken(t: number): boolean {
     // (R4) broken until 4 s after his last qualifying hit AND no owed answer is outstanding
-    return t < this.truceUntil - 1e-9 || this.owed !== null || this.handOff;
+    return t < this.truceUntil - 1e-9 || (this.owed !== null && !this.owed.waited) || (this.handOff && !this.handWaited);
   }
   /** (R3) A WAKE IS ANSWERED: a hit of his that woke a member owes him ONE answer — a strike by `by` (the one he woke, else
    *  the nearest awake member) that may start despite the lull and the wave's count; `told` once its telegraph opened;
    *  resolved when that strike has (its cut played out, landed, dodged, missed or cancelled) or nobody awake is left */
-  private owed: { by: Hunter; told: boolean } | null = null;
+  /** `waited`: it had to wait for room (HUNT_PAUSE): from then on it never breaks the glade's truce and is not collected there */
+  private owed: { by: Hunter; told: boolean; waited?: boolean } | null = null;
+  private handWaited = false;
+  /** (HUNT_PAUSE) the owed answer waits: as many as may be on him are on him already */
+  private owedWaits = false;
+  /** (HUNT_PAUSE.resume) he died; he is back since the last step; until then he is left alone */
+  private fell = false;
+  private cameBack = false;
+  private restUntil = -Infinity;
+  private resting(): boolean {
+    return this.clock < this.restUntil - 1e-9;
+  }
+  /** (HUNT_PAUSE) a hunter that may not join them: it waits as a shadow, can neither hurt nor be hurt, and does not follow him out */
+  private waits(h: Hunter): boolean {
+    return h.huntRole() === 'shadow' && !h.huntInStrikeAt(this.clock) && (this.others >= HUNT_PAUSE.onHim || this.resting() || (this.owedWaits && this.owed?.by === h));
+  }
   /** (R3) the members by id (his hits name their target) */
   private readonly byId = new Map<number, Hunter>();
   /** when his NEXT blow is judged (the next step's time): a member's view (`untargetable`) reads it, so the flag says
@@ -365,6 +433,7 @@ export class HuntController {
    *  hand-off: still outstanding (no 'restored' over it). With no living member at all it is dropped at once. */
   private handOff = false;
   private beginHandOff(living: readonly Hunter[]): void {
+    this.handWaited = !!this.owed?.waited; // (the same debt, whoever holds it)
     this.owed = null;
     this.handOff = living.some((h) => h.huntLiving());
   }
@@ -372,7 +441,7 @@ export class HuntController {
     if (!this.handOff) return;
     this.handOff = false;
     const next = living.filter((h) => h.huntLiving() && h.huntRole() !== 'asleep').sort((a, b) => (c ? dXZ(a.pos, c) - dXZ(b.pos, c) : 0) || a.id - b.id)[0];
-    this.owed = next ? { by: next, told: false } : null;
+    this.owed = next ? { by: next, told: false, waited: this.handWaited } : null;
     // dropped (nobody awake to answer): the interval closes on this very step if its `until` has passed — after the
     // wakes that decided it, still before any strike (the one case 'restored' follows the step's notices)
     if (!this.owed) this.restoreIfDue(ctx);
@@ -389,6 +458,7 @@ export class HuntController {
     this.wakeBreaks.clear();
     this.pendingBroken = [];
     this.owed = null;
+    this.owedWaits = false;
     this.handOff = false;
   }
   /** Is he (his bounds' centre) inside a glade now? */
@@ -408,6 +478,12 @@ export class HuntController {
     this.clock = ctx.time;
     this.lastDt = ctx.dt;
     for (const [id, t0] of this.gladeSources) if (ctx.time - t0 > HuntController.SOURCE_LIFE) this.gladeSources.delete(id);
+    // (stepping out of the ink — a death's respawn, a loaded save, a start — he is not on his feet yet: the rest counts from its end)
+    if (this.cameBack || (ctx.player as { spawning?: boolean } | null)?.spawning) {
+      this.cameBack = false;
+      this.restUntil = ctx.time + ctx.dt + HUNT_PAUSE.resume; // (it is still so on this step: from the next on)
+      this.pauseUntil = Math.max(this.pauseUntil, this.restUntil); // (a camp's rest still running: the longer of the two)
+    }
     this.playerId = ctx.player?.id ?? -1;
     this.pRef = ctx.player ?? null;
     // (the queued 'broken's of last step's hits, in order: after their `hit`, before this step's END checks and wakes)
@@ -416,12 +492,14 @@ export class HuntController {
     if (!this.listening) {
       this.listening = true;
       ctx.events.on('playerDied', () => {
-        this.died = true;
+        this.died = this.fell = true;
         this.clearTruce();
       });
       ctx.events.on('playerRespawn' as never, () => {
         this.owed = null; // (the stricter rule (iii): a respawn clears the debt — NOT the truce: a hazard return that is not a
         this.handOff = false; //  death leaves the broken interval running to its `until`, closed by 'restored' as usual)
+        if (this.fell) this.cameBack = true; // (after a death: the rest, from the next step on; a hazard return is none)
+        this.fell = false;
       });
     }
     if (!this.keeper) {
@@ -451,7 +529,7 @@ export class HuntController {
       this.died = false;
       if (reason) {
         // (FROM OUTSIDE (b)) a LEFT end: a hunter he hurt within the answer window answers him instead of going home
-        for (const h of living) if (h.huntRole() !== 'asleep') reason === 'left' && h.huntHitRecently(ctx.time) ? h.huntBeginAnswer(ctx) : h.huntHome(ctx);
+        for (const h of living) if (h.huntRole() !== 'asleep') reason === 'left' && h.huntHitRecently(ctx.time) && !this.waits(h) ? h.huntBeginAnswer(ctx) : h.huntHome(ctx);
         this.active = false;
         this.lastTell = null;
         this.phase = 'wave';
@@ -491,18 +569,30 @@ export class HuntController {
       return;
     }
 
+    // (THE PAUSE) he fights others here: a lull at once, wherever the wave stood; its ordinary clock runs from the wave's last start (from
+    // none: it is over), and it ends no sooner than `rest` s after the pause
+    const near = this.fightsOthers(ctx, p);
+    if (near) this.pauseUntil = ctx.time + ctx.dt + HUNT_PAUSE.rest; // (it is still so on this step: from the next on)
+    if ((near || !this.slots() || ctx.time < this.pauseUntil - 1e-9) && this.phase === 'wave') {
+      this.phase = 'lull'; // (or so many are on him from farther off that no hunter may join them; or he left the bounds and is back before `rest` is over)
+      this.lullFrom = this.waveStarts > 0 && this.lastTell ? this.lastTell.t : ctx.time - HUNT.waves.lull;
+      this.lullTravel = this.lullGain = 0;
+      if (this.active) this.stats.lulls++;
+    }
     // (WAVES) his XZ travel during a lull; the lull ends on its time or his travel — the next wave fills by marked arrivals
     if (c) {
       // (a jump of more than 1 m in one step — a respawn, a hazard return — is not travel)
       const d = this.lastXZ ? Math.hypot(c.x - this.lastXZ.x, c.z - this.lastXZ.z) : 0;
-      if (this.phase === 'lull' && d <= 1) this.lullTravel += d;
+      const rate = this.phase === 'lull' && p ? this.lullRate(ctx, living, p, c) : 1;
+      if (this.phase === 'lull' && d <= 1) this.lullTravel += HUNT_LULL.travel ? d * rate : d;
+      if (rate !== 1) this.lullGain += ctx.dt * (rate - 1);
       this.lastXZ = { x: c.x, z: c.z };
     }
-    if (this.phase === 'lull' && (ctx.time - this.lullFrom >= HUNT.waves.lull - 1e-9 || this.lullTravel >= HUNT.waves.lullTravel - 1e-9)) {
+    if (this.phase === 'lull' && ctx.time >= this.pauseUntil - 1e-9 && this.slots() > 0 && (ctx.time - this.lullFrom + this.lullGain >= HUNT.waves.lull - 1e-9 || this.lullTravel >= HUNT.waves.lullTravel - 1e-9)) {
       this.stats.longestLull = Math.max(this.stats.longestLull, ctx.time - this.lullFrom);
       this.phase = 'wave';
       this.waveStarts = 0;
-      this.stats.waves++;
+      if (this.active) this.stats.waves++; // (a pause before the hunt has begun: its first wave is counted as it begins)
     }
 
     // 2. FOUND, then NOTICES and hit / touch WAKES
@@ -521,6 +611,7 @@ export class HuntController {
         if (!h.huntFound() && hears(h.huntPost(), h.huntPostYaw(), c, pace, onT)) {
           wakeGroups.add(h.groupId);
           this.stats.notices++;
+          this.noticedAt = ctx.time;
         }
     }
     const direct = (h: Hunter) => (h.huntFound() ? wakeOnly.add(h) : wakeGroups.add(h.groupId));
@@ -559,7 +650,7 @@ export class HuntController {
     if (this.active && p && c && !gladeNow && this.phase === 'wave') {
       const strikers = living.filter((h) => h.huntRole() === 'striker').length;
       const waiting = living.some((h) => h.huntRole() === 'shadow');
-      if (living.some((h) => h.huntRole() !== 'asleep') && strikers < HUNT.strikers && !waiting) {
+      if (living.some((h) => h.huntRole() !== 'asleep') && strikers < this.slots() && !waiting) {
         const v = { x: p.vel.x, z: p.vel.z };
         const sp = Math.hypot(v.x, v.z);
         const cands = living.filter((h) => h.huntRole() === 'asleep' && !h.huntFound() && dXZ(h.huntPost(), c) <= HUNT.callRadius + 1e-9);
@@ -584,14 +675,35 @@ export class HuntController {
     if (gladeNow) for (const h of living) if (h.huntRole() === 'striker' && h !== answerer) h.huntFallBack(ctx, this.ground);
     // (WAVES) a lull: every striker falls back to a shadow — but the one owing him an answer
     if (this.phase === 'lull') for (const h of living) if (h.huntRole() === 'striker' && h !== answerer) h.huntFallBack(ctx, null);
+    // (THE PAUSE) others have joined in from farther off: no more strikers than there is room for; an open warning finishes
+    if (this.phase === 'wave' && this.others) {
+      const on = living.filter((h) => h.huntRole() === 'striker' && h !== answerer).sort((a, b) => Number(a.huntTelling()) - Number(b.huntTelling()) || b.id - a.id);
+      const keep = Math.min(this.slots(), HUNT_PAUSE.onHim - this.others - Number(answerer?.huntRole() === 'striker'));
+      for (const h of on.slice(0, Math.max(0, on.length - Math.max(0, keep)))) h.huntFallBack(ctx, null);
+    }
     // (R3) the answerer strikes: a shadow owing it is promoted at once (an ordinary marked arrival), lull or not
-    if (answerer && !this.owed!.told && answerer.huntRole() === 'shadow' && p) answerer.huntPromote(ctx);
+    // (HUNT_PAUSE) — but never as one too many on him: it waits for room (that many are alert to him meanwhile: the hunt is never quiet then,
+    //  so only its end takes the debt), and while he is in a glade; a warning that has begun runs its course, whoever joins in
+    this.owedWaits = false;
+    const on = this.others && this.others + living.filter((h) => h.huntRole() === 'striker' && h !== answerer).length;
+    // (warned already: it gives up its place as any other does, and its cut comes)
+    if (answerer && this.owed!.told && on >= HUNT_PAUSE.onHim && answerer.huntRole() === 'striker') answerer.huntFallBack(ctx, null);
+    if (answerer && !this.owed!.told && p) {
+      const inShelter = !!this.owed!.waited && !!c && this.ground.glade(c.x, c.z) !== null;
+      if (on < HUNT_PAUSE.onHim && !this.resting() && !inShelter) {
+        if (answerer.huntRole() === 'shadow') answerer.huntPromote(ctx);
+      } else if (!answerer.huntTelling()) {
+        if (answerer.huntRole() === 'striker') answerer.huntFallBack(ctx, null);
+        this.owedWaits = this.owed!.waited = true;
+      }
+    }
 
     // 5. SLOTS (shadows promoted by ordinary marked arrivals) and SHADOWS (drawn in the band around him)
     if (p && c && !gladeNow && this.phase === 'wave') {
       let strikers = living.filter((h) => h.huntRole() === 'striker').length;
-      const shadows = living.filter((h) => h.huntRole() === 'shadow').sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
-      while (strikers < HUNT.strikers && shadows.length) {
+      // (never the one whose owed strike waits: an ordinary place is no way round it)
+      const shadows = living.filter((h) => h.huntRole() === 'shadow' && !(this.owedWaits && this.owed?.by === h)).sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
+      while (strikers < this.slots() && shadows.length) {
         shadows.shift()!.huntPromote(ctx);
         this.stats.promotions++;
         strikers++;
@@ -622,16 +734,15 @@ export class HuntController {
       }
       ctx.events.emit('ambush', { groupId: g, pos: cen, duration: HUNT.coverTell });
       for (const h of ms) {
-        h.huntWake(ctx, strikers < HUNT.strikers && this.phase === 'wave' ? 'striker' : 'shadow');
+        h.huntWake(ctx, strikers < this.slots() && this.phase === 'wave' ? 'striker' : 'shadow');
         if (h.huntRole() === 'striker') strikers++;
         this.stats.wakes++;
       }
     }
     if (!this.active) {
       this.active = true;
-      this.phase = 'wave';
       this.waveStarts = 0;
-      this.stats.waves++;
+      if (this.phase === 'wave') this.stats.waves++; // (woken in a pause: shadows, until its first wave opens)
       ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'started', awake: living.filter((h) => h.huntRole() !== 'asleep').length });
     }
   }

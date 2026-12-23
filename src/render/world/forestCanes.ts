@@ -206,8 +206,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
   scene:T.Scene, group:T.Group, cover:readonly Box3[]) {
   const motion=new CaneMotion(roots);
   const hunters={value:Array.from({length:3},()=>new T.Vector4())},visibleHunters={value:0};
-  const part=new URLSearchParams(globalThis.location?.search).get('partCanes')!=='0';
-  const enabled=!!forestStep(level)?.gorge.length && new URLSearchParams(globalThis.location?.search).get('outlook')!=='0';
+  const enabled=!!forestStep(level)?.gorge.length;
   const shelf=new T.Vector2(0,enabled?1:0);
   const rows=new T.InstancedBufferAttribute(roots,4), chest=new T.Vector3(), silk=new T.Vector4();
   const weather=huntWeather(hunt,cover,level);
@@ -261,8 +260,8 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
         silk.set(mid.x,mid.z,end.x,end.z);
       } else chest.y=0;
       weather.weight=weather.sample(hero?.pos,camera);
-      motion.update(hero,scarf,dt,part?actors:undefined,camera.position);
-      visibleHunters.value=chest.y && part && actors ? hunterSight(hunters.value,camera.position,actors) : 0;
+      motion.update(hero,scarf,dt,actors,camera.position);
+      visibleHunters.value=chest.y && actors ? hunterSight(hunters.value,camera.position,actors) : 0;
     },
     dispose(){ if(forestWeather.get(scene)===weather) forestWeather.delete(scene); },
   };

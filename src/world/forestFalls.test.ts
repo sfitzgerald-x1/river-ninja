@@ -7,7 +7,8 @@
 //    gorge's boundary water sets him back, unhurt, below the cliff. Prints the moves, the tries and the best height;
 //  - HE CAN ALWAYS GET OUT of the lower river: from its middle every 6 m from the old fall's brink to the cliff, by walking or
 //    swimming alone, onto the floor of either bank. (By the old fall, south of z 552, the west side is the closed ridge that
-//    keeps him from getting round the Ronin: there he goes a few metres upstream first.)
+//    keeps him from getting round the Ronin: there he goes a few metres upstream first. At the brook's mouth he
+//    bears to its north bank: straight up the brook he would walk against the plank bridge.)
 import { describe, expect, it } from 'vitest';
 import type { Action } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -119,7 +120,7 @@ describe('the river through the gorge', () => {
             p.respawn({ x: mid, y: sim.physics.terrainHeight(mid, z) + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
             let k = 0;
             const out = () => p.motor.grounded && !sim.physics.waterAt(p.pos.x, p.pos.z) && Math.abs(p.pos.x - mid) > 5;
-            for (; k < 900 && !out(); k++) sim.step(inp({ yaw: p.pos.z < 555 && z < 552 ? 0 : (dir * Math.PI) / 2, down: ['forward'] as Action[] }), FIXED_DT);
+            for (; k < 900 && !out(); k++) sim.step(inp({ yaw: p.pos.z < 555 && z < 552 ? 0 : (dir * Math.PI) / 2 + (dir < 0 && z > 616 && z < 626 ? 0.35 : 0), down: ['forward'] as Action[] }), FIXED_DT);
             n++;
             slowest = Math.max(slowest, k * FIXED_DT);
             if (k >= 900) bad.push(`from the river at z ${z} he does not get out ${dir > 0 ? 'east' : 'west'}: at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);

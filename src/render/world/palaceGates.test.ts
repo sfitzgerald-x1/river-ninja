@@ -1,0 +1,112 @@
+import { expect, it } from 'vitest';
+import { Texture } from 'three';
+import type { BarredGate, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import { box3 } from '../../core/math';
+import { barFrame, CourtBars } from './palaceGates';
+
+const court=box3(-24,67.5,790,33,71,822);
+const grille:BarredGate={id:14,groups:[11],court,bar:[box3(-36,68,822,-32,73,822.4)]};
+const door:BarredGate={...grille,id:19,look:'doors',bar:[box3(-35,73.5,822,-33,76.5,822.4)]};
+const bridge:BarredGate={...grille,id:24,look:'drawbridge',court:box3(-28,67.5,837,20,71,860),bar:[box3(-28.4,68,849,-28,73,853)]};
+const fire:BarredGate={...grille,id:30,look:'barricade',bar:[box3(-40,68,869,-35,73,869.5)]};
+const pos={x:-34,y:70.5,z:822.2};
+
+it('fits the sill of G5 on the moat side, not inside the hall',()=>{
+  const f=barFrame(bridge.bar[0],bridge.court);
+  expect(f).toMatchObject({x:-28.2,y:68,z:851,w:4,h:5,nx:1,nz:0});
+  expect(f.x+f.d/2).toBeCloseTo(-28);
+  expect(barFrame(grille.bar[0],court)).toMatchObject({w:4,h:5,nx:0,nz:-1});
+  expect(barFrame(box3(0,1,0,1,5,3),court).nx).toBe(1);
+  expect(barFrame(box3(0,1,0,3,5,1),court).nz).toBe(1);
+});
+
+it('draws the four looks and both doorways in one opaque batch; a lift changes only the clocks',()=>{
+  const gates=[grille,door,bridge,fire], before=structuredClone(gates);
+  const bus=new EventBus<GameEvents>(), bars=new CourtBars(gates,new Texture(),bus,()=>12.5);
+  const {geometry:g,material:m}=bars.mesh;
+  expect(g.groups).toHaveLength(0);
+  expect(g.isInstancedBufferGeometry).toBe(true);
+  expect(g.instanceCount*g.index!.count/3).toBeLessThan(6000);
+  expect(m.transparent).toBe(false); expect(m.depthWrite).toBe(true);
+  const {clock,part}=g.attributes, last=clock.count-1;
+  expect(clock.count).toBe(g.instanceCount);
+  expect(clock.array.every(n=>n===0)).toBe(true);
+  const types=new Set<number>();
+  for(let i=0;i<part.count;i++) types.add(part.getW(i));
+  expect([...types].sort()).toEqual([1,2,3,4,5,6,7]);
+  bars.update(12.4);
+  bus.emit('barredGate',{gateId:14,pos,liftIn:.85});
+  bars.update(12.9);
+  expect(m.uniforms.now.value).toBe(12.9);
+  expect(clock.getX(0)).toBe(12.5); expect(clock.getY(0)).toBeCloseTo(.85);
+  expect(clock.getY(last)).toBe(0);
+  bus.emit('barredGate',{gateId:14,pos,liftIn:2});
+  bus.emit('barredGate',{gateId:99,pos,liftIn:2});
+  expect(clock.getY(0)).toBeCloseTo(.85);
+  bus.emit('barredGate',{gateId:30,pos,liftIn:1,restored:true});
+  expect(clock.getY(last)).toBe(-1);
+  bus.emit('playerRespawn',{pos});
+  expect(clock.getY(last)).toBe(-1);
+  expect(bars.mesh.material).toBe(m); expect(bars.mesh.geometry).toBe(g);
+  expect(gates).toEqual(before);
+  const frozen=clock.array.slice();
+  bars.dispose();
+  bus.emit('barredGate',{gateId:19,pos,liftIn:1});
+  expect(clock.array).toEqual(frozen);
+});
+
+it('draws the two stable leaves as one barred entrance with one seal per face',()=>{
+  const west=box3(24,74.87,750,26,81.5,750.7), east=box3(26,74.87,750,28,81.5,750.7);
+  const gate={...door,id:20,court:box3(-14,74,694,52,78,748.5),bar:[east,west]};
+  const bus=new EventBus<GameEvents>(), bars=new CourtBars([gate],new Texture(),bus);
+  const {anchor,frame,part,clock}=bars.mesh.geometry.attributes;
+  const modes=new Set<number>();
+  let seals=0;
+  for(let i=0;i<anchor.count;i++) {
+    expect(anchor.getX(i)).toBe(26);
+    expect(frame.getX(i)).toBe(4);
+    expect(frame.getW(i)).toBe(-2);
+    modes.add(part.getW(i));
+    if(part.getW(i)===7) seals++;
+  }
+  expect([...modes]).toEqual([2,3,7]);
+  expect(seals).toBe(2);
+  expect(gate.bar).toEqual([east,west]);
+  bus.emit('barredGate',{gateId:20,pos,liftIn:1.2,restored:true});
+  expect(clock.array.every((n,i)=>n===(i%2?-1:0))).toBe(true);
+  bars.dispose();
+});
+
+it('reserves the split gold crest for the doors guarding a heal',()=>{
+  const bars=new CourtBars([door,{...door,id:21,heal:court}],new Texture());
+  const {anchor,part}=bars.mesh.geometry.attributes;
+  let petals=0;
+  for(let i=0;i<anchor.count;i++) if(anchor.getW(i)===1) {
+    expect([2,3]).toContain(part.getW(i));
+    petals++;
+  }
+  expect(petals).toBe(28); // fourteen on each face
+});
+
+it('opens a zero-duration gate immediately, even before the first frame',()=>{
+  const bus=new EventBus<GameEvents>(), bars=new CourtBars([bridge],new Texture(),bus);
+  bus.emit('barredGate',{gateId:bridge.id,pos,liftIn:0});
+  const {clock}=bars.mesh.geometry.attributes;
+  expect(clock.array.every((n,i)=>n===(i%2?-1:0))).toBe(true);
+  bars.dispose();
+});
+
+it('opens every solid of a gate in sync, with snapshot taking priority over an unfinished lift',()=>{
+  const bus=new EventBus<GameEvents>();
+  const bars=new CourtBars([{...door,bar:[...door.bar,...grille.bar]}],new Texture(),bus);
+  const {part}=bars.mesh.geometry.attributes;
+  expect(Array.from({length:part.count},(_,i)=>part.getW(i)).filter(m=>m===7)).toHaveLength(4);
+  bars.update(4);
+  const {clock}=bars.mesh.geometry.attributes;
+  bus.emit('barredGate',{gateId:19,pos,liftIn:1});
+  expect(clock.array.every((n,i)=>n===(i%2?1:4))).toBe(true);
+  bus.emit('barredGate',{gateId:19,pos,liftIn:1,restored:true});
+  expect(clock.array.every((n,i)=>n===(i%2?-1:0))).toBe(true);
+  bars.dispose();
+});

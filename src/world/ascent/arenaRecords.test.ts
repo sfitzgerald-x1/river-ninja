@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { longForm } from '../journey/mode';
+import { NORTH_LIFT } from '../northLift';
 import { dzOf, JOURNEY_STRETCH, STRETCH_OF } from '../stretch';
 import { type ArenaInfo, arenasOf, keepArenas } from './arenaKit';
 import { beyondSeal, chainOfLevel, keepChain, probesAtSeal } from './closure';
@@ -59,8 +60,11 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       B.forEach((q, i) => {
         const p = A[i], d = dzOf(cuts, p.entry[1]);
         const r = <R extends { z0: number; z1: number }>(x: R) => ({ ...x, z0: x.z0 + d, z1: x.z1 + d });
+        // (the new valley's lift: his floor goes up with the ground north of its line)
+        const up = NORTH_LIFT.on && q.entry[1] >= NORTH_LIFT.z ? NORTH_LIFT.dy : 0;
         expect(q).toEqual({
           ...p,
+          floorY: p.floorY + up,
           entry: [p.entry[0], p.entry[1] + d],
           exit: p.exit ? [p.exit[0], p.exit[1] + d] : null,
           kickPairs: p.kickPairs.map((k) => ({ ...k, lane: r(k.lane) })),
@@ -74,6 +78,12 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
         if (q.seal) expect(f.seal).toContain(q.seal);
       });
       expect(dzOf(cuts, A[3].entry[1])).toBe(100);
+      expect(B[3].floorY - A[3].floorY).toBe(NORTH_LIFT.on ? NORTH_LIFT.dy : 0);
+      // (the boxes the Shogun's fight reads went up with the ground too: his spawn stands on the record's floor, inside his court)
+      const hall = b.forts.find((g) => g.id === B[3].fortId)!, boss = b.spawns.enemies.find((e) => e.id === hall.bossSpawnId)!;
+      expect(Math.abs(boss.pos.y - B[3].floorY)).toBeLessThan(0.1);
+      expect(new PhysicsWorld(b).groundHeight(boss.pos.x, boss.pos.z, boss.pos.y + 0.5).y).toBeCloseTo(boss.pos.y, 1);
+      for (const c of [hall.courtyard, hall.bounds]) expect(boss.pos.y + 0.5 > c.min.y && boss.pos.y + 0.5 < c.max.y).toBe(true);
       // THE ARENA RULES ON THE JOURNEY, stretched and not: the known A3 rows and no other
       for (const [name, l] of [['stretched', b], ['unstretched', a]] as const) {
         keepArenas(l, arenasOf(l));
@@ -117,6 +127,9 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // here gets past the Hollow Ronin's seal. Done once by the real player on main (the gatehouse hop about 1 try in 21,000, using
   // the air spin's lift); not yet done with the air-spin change. Players get seed 1, which passes this check. Fix: the outside
   // ledge (World Terrain) and the gatehouse's top stop being places to stand.
+  // (Since #523 the gatehouse's top is a slide-off coping, and nobody stands there: 0 of 12,000 aimed tries of the real player get from it to the
+  //  ledge or past the seal, seed 100. This search does not know the flag yet and hops on from the coping as from the old roof, over the same ledge.
+  //  Until it does, the way stays pinned here as the search finds it.)
   // (Pinned as far as the hop that passes the seal's line; beyond it the way back round to the seal is not a finding.)
   // `hops`: EVERY place on the near side, reached without leaving it, with a legal hop over the seal's line — not only the first
   // found (Sol on #481: a second way to the same landing hid behind the first). All of them, exactly: how many, a fingerprint of the
@@ -127,7 +140,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       route: [
         [5.5, 35.2, 274.5, null], [13.5, 39.2, 288.5, null], [7.5, 42.6, 311.5, 'rock 1461'], [11.5, 42.5, 337.5, null], [13.5, 43.2, 362.5, null], [15.5, 44.0, 387.5, null],
         [9.5, 46.9, 408.5, null], [0.5, 48.5, 420.5, null], [-2.5, 75.5, 420.5, 'rock 1478'], [17.5, 63.0, 450.5, 'run-rock 1780'], [8.5, 64.5, 472.5, null], [32.5, 65.1, 469.5, null],
-        [44.0, 64.0, 489.1, 'gatehouse 368'], [66.5, 65.5, 497.5, null], [66.5, 65.5, 523.5, null], [70.5, 62.7, 552.5, null],
+        [44.5, 64.6, 489.5, 'gatehouse-coping 16'], [66.5, 65.5, 501.5, null], [68.5, 65.8, 526.5, null], [72.5, 62.7, 555.5, null],
       ],
       hops: {
         n: 1912,
@@ -161,8 +174,8 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     expect(o.problems.length, o.problems.join('\n')).toBe(K ? 1 : 0);
     if (!K) return;
     const st = o.stages.find((s) => s.past === K.past)!;
+    console.log(`HOPS seed ${seed}: ${st.ways.length}, print ${print(st.ways)}; ${JSON.stringify(st.patches)}`);
     expect(wayOver(st)).toEqual(K.route);
-    console.log(`HOPS seed ${seed}: ${st.ways.length}, print ${print(st.ways)}`);
     expect(st.patches).toEqual(K.hops.patches);
     expect({ n: st.ways.length, print: print(st.ways) }).toEqual({ n: K.hops.n, print: K.hops.print });
   };

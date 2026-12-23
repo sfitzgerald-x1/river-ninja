@@ -172,6 +172,8 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const retireDecor = (d: Decor) =>
     (d.kind === 'bamboo' && Math.hypot(d.pos.x - S0.x, d.pos.z - S0.z) <= 11) ||
     (d.kind === 'bamboo' && inHunt(d.pos.x, d.pos.z)) ||
+    // (and the old valley's stems on the walls round the hunt, z 530 to 658: from the lookout each stood alone far above the maze)
+    (d.kind === 'bamboo' && (d.tag === 'slope' || d.tag === 'cane') && d.pos.y > 72 && d.pos.z > 530 && d.pos.z < 658) ||
     (inside(d.pos.x, d.pos.z) && (d.kind === 'torii' || (d.kind === 'stoneLantern' && d.tag === 'snow-road'))) ||
     buried(d);
   for (const d of level.decor.filter(retireDecor)) {

@@ -4,6 +4,7 @@ import { TempleDraw } from './draw';
 import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
 import { BerserkerPose } from './berserkerPose';
+import { LieutenantPose } from './lieutenantPose';
 import { GroundFit } from './ground';
 import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
@@ -294,6 +295,7 @@ export class Rig {
   readonly matrices: T.Matrix4[];
   readonly wisp?: Wisp;
   private berserker?: BerserkerPose;
+  private lieutenant?: LieutenantPose;
   yaw = 0;
   drawn = false;
   constructor(
@@ -330,8 +332,9 @@ export class Rig {
       this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
-    if (variant === 'berserker') {
-      this.berserker = new BerserkerPose();
+    if (variant === 'lieutenant' || variant === 'berserker') {
+      if (variant === 'lieutenant') this.lieutenant = new LieutenantPose();
+      else this.berserker = new BerserkerPose();
       this.scale = 1.012;
       this.nodes.upperarm_l.scale.setScalar(1.075);
       this.nodes.upperarm_r.scale.setScalar(1.075);
@@ -343,7 +346,7 @@ export class Rig {
       this.heavy = new Heavy(this.nodes);
       this.nodes.upperarm_l.scale.setScalar(1.1);
       this.nodes.upperarm_r.scale.setScalar(1.1);
-    } else if (!this.boss && !this.wisp && !this.berserker) this.motion = new Motion(this.nodes);
+    } else if (!this.boss && !this.wisp && !this.berserker && !this.lieutenant) this.motion = new Motion(this.nodes);
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),
@@ -443,7 +446,7 @@ export class Rig {
     )
       return 'Idle_Loop';
     if (this.king && a !== 'dead') return 'Idle_Loop';
-    if (this.berserker?.fighting(a)) return 'Idle_Loop';
+    if (this.berserker?.fighting(a) || this.lieutenant?.fighting(a)) return 'Idle_Loop';
     if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush')) return 'Sword_Dash';
     if (a === 'levitate' || (a === 'cast' && !throwing(v))) return 'Idle_Loop';
     if (a === 'shadowStep') return 'Sword_Aerial_B';
@@ -1101,6 +1104,7 @@ export class Rig {
   releaseFootLocks() {
     this.contacts.releaseFootLocks();
     this.berserker?.releaseFootLocks();
+    this.lieutenant?.releaseFootLocks();
   }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     if (this.wisp) {
@@ -1110,7 +1114,7 @@ export class Rig {
       return;
     }
     const v = this.abilities?.base(view) ?? view;
-    if ((this.variant === 'shogun' || this.king || this.berserker) && this.heldStep(v, dt)) return;
+    if ((this.variant === 'shogun' || this.king || this.berserker || this.lieutenant) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -1198,7 +1202,7 @@ export class Rig {
         armed.has(a) ||
         this.boss ||
         !!this.heavy ||
-        ((this.variant === 'bandit' || this.berserker !== undefined) && !swept) ||
+        ((this.variant === 'bandit' || this.berserker !== undefined || this.lieutenant !== undefined) && !swept) ||
         a === 'sit' ||
         a === 'standUp' ||
         a === 'rush' ||
@@ -1259,15 +1263,17 @@ export class Rig {
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
-    if (this.berserker?.fighting(a)) {
+    const raider = this.berserker ?? this.lieutenant;
+    if (raider?.fighting(a)) {
       // A wounded idle already saved the unmodified spine before its sag.
       if (!this.restoreTorso) {
         this.chestRest.copy(this.nodes.spine_01.quaternion);
         this.headRest.copy(this.nodes.Head.quaternion);
         this.restoreTorso = true;
       }
-      this.berserker.pose(v, this, this.contacts, dt);
-      this.berserker.ties(this, false);
+      raider.pose(v, this, this.contacts, dt);
+      this.berserker?.ties(this, false);
+      if (this.lieutenant) this.fitCord();
       this.ground?.reset();
       return;
     }
@@ -1415,8 +1421,8 @@ export class Rig {
       this.bow ??= new Bow();
       if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
-    if (this.berserker) {
-      if (!fitting) this.berserker.rest(v, this, dt);
+    if (raider) {
+      if (!fitting) raider.rest(v, this, dt);
     } else if (a === 'finisher') (this.disciplines ??= new Disciplines()).finishCut(v, this, this.contacts);
     else if (
       (this.boss && (this.variant || this.guard)) ||
@@ -1518,7 +1524,7 @@ export class Rig {
     if (this.variant === 'bandit' && !this.fall?.active) this.fitCord();
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
-    if (this.berserker && fitting) this.berserker.rest(v, this, dt);
+    if (raider && fitting) raider.rest(v, this, dt);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
 

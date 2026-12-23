@@ -11,7 +11,10 @@ export function crestRock(w:number,h:number,d:number,seed:number) {
   for(let i=0;i<=n;i++) {
     const u=i===0||i===n?i:i+rng.range(-.21,.21);
     const a=length*(u/n-.5), peak=rng.range(-.31,.31)*half;
-    const y=h-(i%2?rng.range(.05,.34):0);
+    // Shear the last exposed shoulder down toward the next stone. The
+    // opposite tooth still touches the true top; the buried foot stays put.
+    const dip=i%2?rng.range(.05,.34):0;
+    const y=h-(i===n ? Math.min(h*.2,.56+.25*Math.sin(seed*3.7)) : dip);
     const ring=[[-half,0],[-half,y-rng.range(.9,1.4)],[-half*rng.range(.73,.96),y-rng.range(.39,.74)],
       [peak,y],[half*rng.range(.7,.95),y-rng.range(.43,.85)],[half,y-rng.range(1,1.58)],[half,0]];
     const b=pts.length/3;

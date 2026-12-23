@@ -723,7 +723,7 @@ export class Forms extends TollKit {
         this.add(g,cut,0,0,0,1,1,1);g.dispose();
       } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
-      if(s.tag==='rock-face-cap' || s.tag==='gorge-cap') {
+      if(s.tag==='rock-face-cap' || s.tag==='gorge-cap' || (s.tag==='ledge-cap' && s.slideTop)) {
         const g=crestRock(w,h,d,s.id);
         this.add(g,scarp,0,0,0,1,1,1);g.dispose();return;
       }
@@ -1390,7 +1390,17 @@ export class Forms extends TollKit {
     if(d.kind==='campfire' && d.tag==='brazier' && posts.some(({tag,box:{min,max}})=>tag==='brazier' &&
       Math.abs((min.x+max.x)/2-d.pos.x)<.005 && Math.abs((min.z+max.z)/2-d.pos.z)<.005 &&
       d.pos.y>=min.y && d.pos.y<=max.y)) return;
-    if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
+    if (toll && this.tollDecor(d)) return;
+    const start = this.colors.length;
+    if (this.ornament(d)) {
+      // Tag just the glass in a lit forest lantern, not its frame, the blue
+      // Ronin lights or other gold details that share the lamp finish.
+      if (d.kind === 'stoneLantern' && d.tag === 'forest-lantern-lit') {
+        for (let i = start + 3; i < this.colors.length; i += 4)
+          if (this.colors[i] === 5) this.colors[i] = 64; // above the bank-stone range (32–36)
+      }
+      return;
+    }
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);

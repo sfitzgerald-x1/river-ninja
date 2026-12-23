@@ -8,6 +8,10 @@ import { KingStep } from './kingStep';
 const up = new T.Vector3(0, 1, 0);
 const size = new T.Vector3().setScalar(0.803);
 const { sin, cos, PI } = Math;
+// From the palm to the outside cutting corner of the chipped blade.
+const reach = size.z * Math.hypot(1.031, 0.312);
+const bevel = Math.atan2(0.312, 1.031);
+const alignCorner = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), bevel);
 
 // A key describes the wrist and an orthogonal cutting frame. Interpolating
 // the whole frame lets the hand change guard without flipping the broad face.
@@ -33,8 +37,8 @@ class Grip {
   }
 }
 
-// The same tells as the King: both hands trail the ram, both rise for the
-// jump, one raised shoulder for a swing. The lighter fighter crosses faster.
+// Both hands down to scrape, both up to jump, one shoulder raised to swing.
+// The lighter fighter opens his guard into the run rather than trailing it.
 export class BerserkerPose {
   private readonly steps = new KingStep(true);
   private readonly hands = [new Grip(), new Grip()];
@@ -71,7 +75,45 @@ export class BerserkerPose {
       x * h, y * h, c, x * c, y * c, -h);
   }
 
-  private place(g: Grip, s: number, ik: Contacts, rig: Rig) {
+  // The tips rake out in opposite arcs. Solve pitch *after* palm IK so a
+  // short arm, a step or a turn cannot leave the sparks floating in space.
+  private scrape(g: Grip, s: number, v: CharacterView, r: Rig, weight: number) {
+    const sweep = smoothstep(0.19, 0.78, v.animProgress);
+    const a = 0.14 + 1.77 * sweep, dx = s * sin(a), dz = cos(a);
+    let height = 0;
+    if (r.groundSampler) {
+      const run = Math.sqrt(Math.max(0, reach * reach - this.point.y ** 2));
+      this.pole.set(dx * run, 0, dz * run).add(this.point).applyAxisAngle(up, r.yaw).add(v.pos);
+      height = T.MathUtils.clamp(r.groundSampler(this.pole.x, this.pole.z, v.pos.y).y - v.pos.y, -0.16, 0.24);
+    }
+    const pitch = Math.asin(T.MathUtils.clamp((this.point.y - height - 0.014) / reach, 0, 1)) - bevel;
+    const c = cos(pitch), h = sin(pitch);
+    this.key.key(0, 0, 0, dx * c, -h, dz * c, -dx * h, -c, -dz * h);
+    g.frame.slerp(this.key.frame, weight);
+  }
+
+  // Find the point both edges can reach. Aiming each independently at x=0
+  // misses in depth as the runner turns his shoulders. The meeting circle
+  // lies in the plane bisecting the two actual, reach-clamped palm sockets.
+  private clash(r: Rig, weight: number) {
+    const { sword, offhand } = r.parts;
+    const left = this.point.setFromMatrixPosition(offhand.matrixWorld);
+    const right = this.pole.setFromMatrixPosition(sword.matrixWorld);
+    const across = this.lift.subVectors(left, right);
+    const radius = Math.sqrt(Math.max(0, reach * reach - 0.25 * across.lengthSq()));
+    const contact = left.lerp(right, 0.5).add(this.key.wrist.set(0, 0.8, 0.6).projectOnPlane(across).setLength(radius));
+    for (let i = 0; i < 2; i++) {
+      const blade = i ? offhand : sword;
+      const delta = this.pole.setFromMatrixPosition(blade.matrixWorld).sub(contact).negate();
+      const target = this.key.key(0, 0, 0, delta.x, delta.y, delta.z, i ? -1 : 1, 0, 0);
+      const frame = this.hands[i].frame.slerp(target.frame.multiply(alignCorner), weight);
+      const palm = delta.setFromMatrixPosition(blade.matrixWorld);
+      blade.matrixWorld.makeRotationFromQuaternion(frame).scale(size).setPosition(palm);
+    }
+  }
+  private readonly lift = new T.Vector3();
+
+  private place(g: Grip, s: number, ik: Contacts, rig: Rig, v: CharacterView, scrape: number) {
     const { handL, handR, sword, offhand } = rig.parts;
     const hand = s < 0 ? handR : handL;
     const blade = s < 0 ? sword : offhand;
@@ -81,6 +123,7 @@ export class BerserkerPose {
     this.palm.setFromUnitVectors(up, this.point.sub(g.wrist).normalize().negate());
     ik.solve(hand, g.wrist, false, this.pole.set(s, -0.86, -0.54), this.palm);
     this.point.set(0, 0.078, 0.009).applyMatrix4(hand.matrixWorld);
+    if (scrape) this.scrape(g, s, v, rig, scrape);
     blade.matrixWorld.makeRotationFromQuaternion(g.frame).scale(size).setPosition(this.point);
   }
 
@@ -91,17 +134,25 @@ export class BerserkerPose {
       this.startLean = this.lean;
       this.startTurn = this.turn;
       for (let i = 0; i < 2; i++) this.from[i].towards(this.hands[i], 1);
-      this.blend = this.armed && a !== 'attack' ? 0 : 1;
+      this.blend = this.armed && a !== 'attack' && a !== 'rush' ? 0 : 1;
       this.previous = a;
       this.armed = true;
     }
     this.clock += dt;
-    this.blend = Math.min(1, this.blend + dt / (a === 'rush' || a === 'hurt' ? 0.089 : 0.135));
+    this.blend = Math.min(1, this.blend + dt / (a === 'hurt' ? 0.089 : 0.135));
     const ease = smoothstep(0, 1, this.blend);
     const breath = sin(this.clock * 4.2);
     const tell = a === 'windup' ? v.telegraph : undefined;
     const wind = smoothstep(0, 0.77, p);
-    const charge = a === 'rush' ? 1 : tell === 'rush' ? wind : 0;
+    // The lock and first rush pose share one tick; damage starts a step
+    // later. Don't fire at telegraphCommitted: he can still turn then.
+    const aim = tell === 'rush';
+    const charge = a === 'rush' ? 1 : aim ? smoothstep(0, 0.25, p) : 0;
+    const rake = aim ? smoothstep(0.01, 0.25, p) * (1 - smoothstep(0.75, 0.99, p)) : 0;
+    const strike = aim ? smoothstep(0.75, 1, p) ** 2 : a === 'rush' ? 1 - smoothstep(0.036, 0.18, v.animTime) : 0;
+    // The wrists lift first; the tips still have a gap on the last aiming tick.
+    const impact = aim ? strike ** 3 : strike;
+    const inhale = aim ? smoothstep(0.18, 0.76, p) : a === 'rush' ? strike : 0;
     const spent = a === 'recover' ? 1 - smoothstep(0.62, 1, p) : 0;
     const crash = a === 'stagger' ? 1 - smoothstep(0.68, 1, p) : 0;
     const open = Math.max(spent, crash);
@@ -116,13 +167,25 @@ export class BerserkerPose {
     const turn = combo ? side * (0.62 - 1.37 * smoothstep(0, 0.7, phase)) : -0.23 + 0.23 * Math.max(overhead, charge);
     const drive = combo ? sin(PI * phase) : 0;
     const lean = 0.35 + 0.19 * drive + 0.37 * charge + 0.17 * this.steps.drive - 0.53 * overhead + 1.04 * chop +
+      rake * (0.46 - 0.18 * inhale) - 0.27 * strike +
       0.54 * open * (1 - chop) + breath * (0.026 + 0.085 * open) - 0.71 * shock;
     this.lean = this.startLean + (lean - this.startLean) * ease;
     this.turn = this.startTurn + (turn - this.startTurn) * ease;
     const spine = r.parts.chest.parent!, head = r.parts.hood.parent!;
     spine.rotateX(this.lean).rotateY(this.turn).rotateZ(-0.14 * open);
-    head.rotateX(-0.64 * this.lean + open * 0.65).rotateY(-0.73 * this.turn);
+    head.rotateX(-0.64 * this.lean + open * 0.65 - 0.32 * rake).rotateY(-0.73 * this.turn);
     this.steps.update(v, r, ik, dt);
+    if (inhale) {
+      // Expand the costume sockets only, never scale the arm chains or boots.
+      r.parts.chest.matrixWorld.scale(this.point.set(1 + 0.18 * inhale, 1 + 0.09 * inhale, 1 + 0.12 * inhale));
+      this.point.setScalar(1 + 0.33 * inhale);
+      r.parts.upperR.matrixWorld.scale(this.point);
+      r.parts.upperL.matrixWorld.scale(this.point);
+    }
+    const heat = aim ? smoothstep(0.12, 0.79, p) : a === 'rush' ? 1 - smoothstep(0.06, 0.3, v.animTime) : 0;
+    r.parts.topString.matrixWorld.copy(r.parts.hood.matrixWorld).scale(this.point.set(
+      0.7 + 0.3 * heat, 0.36 + 0.64 * heat, 0.7 + 0.3 * heat,
+    ));
     for (let i = 0; i < 2; i++) {
       const g = this.hands[i], s = i ? 1 : -1;
       const stride = -s * this.steps.swing, k = this.key;
@@ -131,9 +194,12 @@ export class BerserkerPose {
       if (this.steps.drive) g.towards(k.key(s * 0.52, 0.96 + 0.15 * stride, 0.17 + 0.46 * stride,
         s * 0.51, 0.12 + 0.23 * stride, -0.89, 0, -1, 0.34), this.steps.drive);
       if (charge) {
-        g.towards(k.key(s * 0.57, 1.15, -0.29, s * 0.53, 0.56, -0.91, 0, -0.86, 0.51), charge);
-        if (a === 'rush') g.towards(k.key(s * 0.49, 0.99 + stride * 0.07, 0.63,
-          s * 0.75, 0.53, 0.23, 0, -0.36, 1), 1);
+        if (aim) {
+          const sweep = smoothstep(0.19, 0.78, p);
+          g.towards(k.key(s * (0.43 + 0.22 * sweep), 0.665, 0.73 - 0.29 * sweep,
+            s * 0.85, -0.24, 0.39, 0, -1, 0), charge);
+        } else g.key(s * 0.49, 0.99 + stride * 0.07, 0.63, s * 0.75, 0.53, 0.23, 0, -0.36, 1);
+        if (strike) g.wrist.lerp(this.point.set(s * 0.454, 0.896, 0.704), strike);
       } else if (overhead) {
         const angle = 2.11 - chop * 2.76;
         g.towards(k.key(s * (0.33 + 0.098 * chop), 1.84 - 1.13 * chop, 0.045 + 0.66 * sin(2 * chop),
@@ -146,8 +212,9 @@ export class BerserkerPose {
           s * 0.72, -0.47, 0.61, 0, -1, 0.24), open);
       } else if (shock) g.towards(k.key(s * 0.61, 1.21, 0.19, s, 0.13, 0.49, 0, -1, 0), shock);
       g.towards(this.from[i], 1 - ease);
-      this.place(g, s, ik, r);
+      this.place(g, s, ik, r, v, rake);
     }
+    if (impact) this.clash(r, impact);
   }
 
   rest(v: CharacterView, r: Rig, dt: number) {
@@ -158,6 +225,7 @@ export class BerserkerPose {
     this.previous = v.anim;
     this.clock += dt;
     this.ties(r, !seated);
+    r.parts.topString.matrixWorld.makeScale(0, 0, 0);
     if (!this.armed) {
       r.parts.sword.matrixWorld.makeScale(0, 0, 0);
       r.parts.offhand.matrixWorld.makeScale(0, 0, 0);

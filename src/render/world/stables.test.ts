@@ -29,6 +29,8 @@ it('takes only the stables, not another leg’s roofs or the palace stable posts
   expect(stablePieces([...other, barn, roof])).toEqual(new Set([barn, roof]));
   expect(only('village-roof')).toHaveLength(15);
   expect(only('porch')).toHaveLength(2);
+  expect(only('stable-crates')).toHaveLength(2);
+  expect(only('stable-hay').filter(s => !s.slideTop)).toHaveLength(2);
   const village = new Village({ ...level, solids: [...pieces], decor: [] }, new T.ShaderMaterial(), [], undefined, pieces);
   expect(village.meshes.map((m) => m.name)).toEqual(['village-shadow']);
   expect(village.smoke).toHaveLength(0);
@@ -45,7 +47,7 @@ it('keeps each step flat, with clear air over the archer and the exact lookout, 
     box: { min: a, max: b },
     slideTop,
   } of pieces) {
-    if (slideTop || tag === 'stable-long' || tag === 'stable-shed' || tag === 'stable-barn') continue;
+    if ((slideTop && tag !== 'village-roof') || tag === 'stable-long' || tag === 'stable-shed' || tag === 'stable-barn') continue;
     const x = (a.x + b.x) / 2,
       z = (a.z + b.z) / 2;
     if (tag === 'village-roof') {
@@ -92,7 +94,7 @@ it('matches the yard and trail cover, including round ricks, to the footprint ra
     box: box3(35.25, 73, 670.75, 36.75, 74.6, 672.25),
   };
   for (const s of [...pieces, sample]) {
-    if (!['stable-cart', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-trough'].includes(s.tag!)) continue;
+    if (!['stable-crates', 'stable-cart', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-trough'].includes(s.tag!)) continue;
     const g = stableGeometry(new Set([s]), plain).at(-1)!;
     g.computeBoundingBox();
     const { min, max } = g.boundingBox!;
@@ -112,8 +114,8 @@ it('matches the yard and trail cover, including round ricks, to the footprint ra
 });
 
 it('keeps the trail heaps in a separate draw and rounds off their non-walkable tops', () => {
-  const cover = [...pieces].filter((s) => s.slideTop);
-  expect(cover.map((s) => s.tag)).toEqual(expect.arrayContaining(['stable-cart', 'stable-hay']));
+  const cover = [...pieces].filter((s) => s.slideTop && (s.tag === 'stable-cart' || s.tag === 'stable-hay'));
+  expect(cover.map((s) => s.tag)).toEqual(['stable-cart']);
   const [yard, trail] = stableGeometry(pieces, plain);
   expect(trail.index!.count).toBeGreaterThan(0);
   yard.computeBoundingBox();
@@ -146,9 +148,23 @@ it('copies the existing snow triangles instead of creating a raised slab and fre
   await yard.ready;
   expect(mesh.geometry.drawRange.count).toBe(Infinity);
   expect(mesh.geometry.attributes.position.array.slice(-9)).toEqual(new Float32Array(points));
+  // The road at x=23 still samples the same cart tracks after moving the barn.
+  expect(mesh.geometry.attributes.uv.getX(mesh.geometry.attributes.uv.count - 3)).toBeCloseTo((23 + 6) / 54 * 1536 / 2048);
   expect(yard.meshes.every((m) => m.material === mesh.material)).toBe(true);
   mesh.material.dispose();
   expect(dispose).toHaveBeenCalledOnce();
+});
+
+it('maps both sides of the torii into the straw wash, not its straight western gutter', () => {
+  const floor = new T.BufferGeometry();
+  floor.setAttribute('position', new T.Float32BufferAttribute([-2,76,683, 0,76,685, 2,76,683], 3));
+  floor.setIndex([0,1,2]);
+  const [yard] = stableGeometry(new Set([only('stable-barn')[0]]), floor);
+  const uv = yard.attributes.uv;
+  const row = [0,1,2].map(i => uv.getX(uv.count - 3 + i) * 2048);
+  expect(row[0]).toBeGreaterThan(100);
+  expect(row[1] - row[0]).toBeCloseTo(row[2] - row[1]);
+  floor.dispose(); yard.dispose();
 });
 
 it('does not bind an atlas that arrives after leaving the level', async () => {

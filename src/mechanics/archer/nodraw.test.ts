@@ -54,6 +54,30 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
     expect(draws(s.w)).toBe(0);
     expect(s.a.zoneStats.refused).toBeGreaterThan(0);
   });
+  it("a COURT's group (its ambush carries a `leash`) keeps its ground only from an archer posted inside that box: one outside draws, with the full tell; a road ambush in the same place still holds its fire", () => {
+    const court = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40, leash: { min: at(5, -1, -20), max: at(45, 4, 20) } } }; // (the archer at (0, 0, 0) is outside it, the player at (14, 0, 2) inside)
+    const own = { ...court, ambush: { ...court.ambush, leash: { min: at(-5, -1, -20), max: at(45, 4, 20) } } }; // (the archer inside it too)
+    const road = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40 } };
+    const count = (spawns: Level['spawns']['enemies']) => {
+      const L = zoned();
+      L.spawns.enemies = spawns;
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(14, 0, 2), { level: L });
+      w.run(0.05);
+      w.alertAll();
+      w.run(6);
+      for (const e of w.events('enemyTelegraph', (p) => p.enemyId === 10 && p.kind === 'shoot')) expect(e.p.duration).toBe(ARCHER.drawTelegraph);
+      return { drew: draws(w), refused: (w.archers[0] as unknown as A).zoneStats.refused };
+    };
+    expect(count([court]).drew).toBeGreaterThan(0);
+    const inCourt = count([own]);
+    expect(inCourt.drew).toBe(0);
+    expect(inCourt.refused).toBeGreaterThan(0);
+    const held = count([road]);
+    expect(held.drew).toBe(0);
+    expect(held.refused).toBeGreaterThan(0);
+    // (a road ambush beside a court's keeps its own ground: the court's leash lifts nothing but its own)
+    expect(count([court, { ...ambusher, id: 51, groupId: 8 }]).drew).toBe(0);
+  });
   it("a fort's post is exempt from the ambush rule (its fort's own rules govern it) but keeps the shrine rule", () => {
     const amb = setup(at(14, 0, 2), { fortId: 99 });
     expect(amb.a.inNoDrawZone(amb.w.ctx(), at(14, 0, 2))).toBe(false);
@@ -73,10 +97,12 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
 });
 
 /** THE ORACLE, written by hand (not the production function): is `p` in a shrine disc or another group's ambush ground? */
-function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }): boolean {
+/** (`post`: the archer's own; a court's leashed group counts only for an archer posted inside its leash box) */
+function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }, post = { x: 0, z: 0 }): boolean {
+  const outside = (l: { min: { x: number; z: number }; max: { x: number; z: number } } | undefined) => !!l && !(post.x >= l.min.x && post.x <= l.max.x && post.z >= l.min.z && post.z <= l.max.z);
   for (const c of L.checkpoints) if (c.shrine && Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) return true;
   const hunters = new Set((L.hunts ?? []).map((h) => h.id));
-  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !(e.ambush.hunt !== undefined && hunters.has(e.ambush.hunt)) && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !(e.ambush.hunt !== undefined && hunters.has(e.ambush.hunt)) && !outside(e.ambush.leash) && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
   // a hunt's ground (a closed polygon, edges inside): crossings of a ray to +x, and the edges by distance
   for (const h of L.hunts ?? []) {
     const P = h.bounds;
@@ -256,7 +282,7 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
           const y = w.sim.physics.groundHeight(x, z, sp.pos.y + 20).y;
           total++;
           const mine = a.inNoDrawZone(c, { x, y, z });
-          if (mine !== oracle(L, sp.groupId, sp.fortId !== undefined, { x, y, z })) mismatch++;
+          if (mine !== oracle(L, sp.groupId, sp.fortId !== undefined, { x, y, z }, sp.pos)) mismatch++;
           if (mine) inZone++;
         }
       rows.push(`${sp.id} g${sp.groupId}${sp.fortId !== undefined ? ' fort' : ''}: ${inZone} of ${total} ground points within its range are in a zone`);
@@ -266,10 +292,10 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     console.log(`[nodraw] ${name}: ${rows.join(' · ')}`);
     return changed.sort((p, q) => p - q);
   };
-  it('the journey (seed 1): only 113, 115, 2008 and 2101 have a zone within their range (+ 2209 once the forest hunt exists)', () => {
-    const L = buildJourney(1);
-    // the hunters' forest (rn/journey-forest): its hunt bounds come within the village watchtower archer 2209's range
-    expect(table('journey', L)).toEqual(L.hunts?.length && L.spawns.enemies.some((e) => e.id === 2209) ? [113, 115, 2008, 2101, 2209] : [113, 115, 2008, 2101]);
+  it('the journey (seed 1): only 113, 115, 2008, 2101 and the palace\'s 3012, 3013 and 3014 have a zone within their range', () => {
+    // (3012 and 3013, over the Arrow Walk: the GARDEN GATE shrine's rest circle at the edge of their range; 3014, on the pagoda: the
+    // garden's hidden whites, group 507, whose box he is posted in)
+    expect(table('journey', buildJourney(1))).toEqual([113, 115, 2008, 2101, 3012, 3013, 3014]);
   }, 300_000);
   it("today's layout (seed 1): only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside their range)", () => {
     expect(table('today', buildAscent(1))).toEqual([113, 115, 125, 143]);

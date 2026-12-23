@@ -305,8 +305,7 @@ export class WalkingPaths {
       const z0=Math.max(0,Math.floor((s.minZ-data.originZ-.35)*sz));
       const z1=Math.min(height,Math.ceil((s.maxZ-data.originZ+.35)*sz));
       const channel=surface==='earth'?(trails.has(s.path.id)?2:0):1;
-      // Worn snow follows the cold earth mix; even a side branch of the
-      // maze needs the paired tread marks in pigment.ts (pressure > .86).
+      // Keep one pressure scale through the snow, including side branches.
       const worn=main || channel===2;
       const feather=Math.min(.34,s.radius*.24);
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
@@ -360,12 +359,15 @@ export class WalkingPaths {
     }
     // World’s steps can be wider than the walked band, and authored deck
     // points can be on the first/last plank rather than at their edges.
-    for(const {tag,box:{min,max}} of solids) {
+    for(const {tag,leg,group,box:{min,max}} of solids) {
       if (tag!=='bridge' && tag!=='bridge-span' && tag!=='temple-step') continue;
+      // The narrow brook crossing runs along Z. Let a texel of the trail
+      // continue beneath each dry landing, hiding the tread's closing line.
+      const lap=this.hunt && tag==='bridge' && leg===4 && group===9632 ? Math.max(.5,1/sz) : 0;
       const left=Math.max(0,Math.ceil((min.x-data.originX)*sx-.5));
       const right=Math.min(width,Math.ceil((max.x-data.originX)*sx-.5));
-      const first=Math.max(0,Math.ceil((min.z-data.originZ)*sz-.5));
-      const end=Math.min(height,Math.ceil((max.z-data.originZ)*sz-.5));
+      const first=Math.max(0,Math.ceil((min.z+lap-data.originZ)*sz-.5));
+      const end=Math.min(height,Math.ceil((max.z-lap-data.originZ)*sz-.5));
       if (right<=left) continue;
       for(let j=first;j<end;j++) bytes.fill(0,channels*(j*width+left),channels*(j*width+right));
     }

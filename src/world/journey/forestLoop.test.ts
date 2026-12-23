@@ -67,6 +67,9 @@ const EXEMPT: Record<number, { key: string; trigger: { at: [number, number]; y: 
     2301: { pos: [54.0, -376.0], ys: { 1: 3.657, 2: 3.657, 3: 3.657 }, pins: { 1: [1.71, 0.57], 2: [1.71, 0.57], 3: [1.71, 0.57] } },
   } },
 };
+/** The palace's court groups (`ambush.leash`), by id: not road ambushes, so outside the no-drop rule. */
+const COURT: readonly number[] = [502, 507, 514, 517, 521, 522]; // (521, 522: the two waiting heavies)
+
 /** THE NO-DROP RULE over every ambush on a level (by its marker, grouped by group): the problems, and a log line per group.
  *  THE RULE MEANS GROUND (the lead's ruling (b)): standable ground lower than the fight ground that a body reaches by a walk, a
  *  knock or a fall, with no climb. A wall top someone climbed onto is not a drop (so the measure reads the heightfield).
@@ -92,9 +95,14 @@ function noDropProblems(L: Level, seed: number): { problems: string[]; lines: st
   };
   const drop = (x: number, z: number, r: number, R: number) => dropWithin(hf, x, z, r, R, h(x, z)).drop;
   const groups = new Map<number, typeof L.spawns.enemies>();
-  for (const e of L.spawns.enemies) if (e.ambush) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
+  // (a COURT's group, `ambush.leash`, is no road ambush: its circle covers a walled court, it springs only for a player inside its
+  // box and arrives only inside it — the palace's four)
+  for (const e of L.spawns.enemies) if (e.ambush && !e.ambush.leash) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
   const problems: string[] = [];
   const lines: string[] = [];
+  // (the skipped ones are named: a future road ambush that sets `leash` may not leave the rule silently)
+  const strangers = [...new Set(L.spawns.enemies.filter((e) => e.ambush?.leash).map((e) => e.groupId))].filter((g) => !COURT.includes(g));
+  if (strangers.length) problems.push(`groups ${strangers}: a leash, but not a named court group`);
   for (const [g, all] of [...groups].sort((p, q) => p[0] - q[0])) {
     // (Sol's round 4: a NaN passes every `>` comparison — a coordinate that is not finite is a problem, never sampled; and
     // every pin below FAILS unless its distance is ≤ the tolerance)

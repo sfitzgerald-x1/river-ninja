@@ -48,6 +48,20 @@ function oldValley<T>(build: () => T): T {
   }
 }
 
+/** the level without the hunters' forest, and without the notch in the spur that only its two slit boxes close */
+function withoutHunt<T>(build: () => T): T {
+  const notches = [FOREST_NOTCH, FOREST_GROUND.notch] as { on: boolean }[];
+  const were = [FOREST_HUNT_ON.on, ...notches.map((q) => q.on)];
+  FOREST_HUNT_ON.on = false;
+  for (const q of notches) q.on = false;
+  try {
+    return build();
+  } finally {
+    FOREST_HUNT_ON.on = were[0];
+    notches.forEach((q, k) => (q.on = were[k + 1]));
+  }
+}
+
 // (without the hunters' forest: its trails are laid for the new valley and climb where the old one has a wall; and
 // without the notch in the spur, which stands open only with the hunt's two slit boxes in it)
 function both(seed: number): { off: Level; on: Level } {
@@ -819,14 +833,17 @@ describe("the aprons: every standable point within a hunter's arrival", () => {
 describe('the three edges: no footing beyond the hunt', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
+      // (without the hunters' forest: the hunt ends at the new valley's cliff now, z 658, and there is no cliff in the old valley. Its edges
+      // are then judged by the walker's floor's own outline, `beyondBounds`; the notch is shut with it, as in `both`)
+      const old = () => oldValley(() => withoutHunt(() => buildJourney(seed)));
       FOREST_WEST_FOOT.on = false;
       let off: Level;
       try {
-        off = oldValley(() => buildJourney(seed));
+        off = old();
       } finally {
         FOREST_WEST_FOOT.on = true;
       }
-      const on = oldValley(() => buildJourney(seed));
+      const on = old();
       const r = beyondBounds(on);
       // (the FLAT floor — the walker's floor's vertices ≤ 31°, with the west foot off — and everything on it: identical with it
       // on; the walker's floor's apron west of it (38–51°, the lead's e348aa44) is the face's now, so the walker's floor
