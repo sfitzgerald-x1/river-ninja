@@ -299,10 +299,6 @@ function manoeuvringIn(ctx: SimContext): NinjaActor[] {
 
 /** GUARD BOX helpers: XZ only, edges inside. */
 const insideBox = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
-/** m from which it begins a slash (TACTICS.longWindup: the lunge closes in). */
-const slashStart = (): number => slashReach() - 0.1;
-/** m a blade at the edge of its guard box may stand short of it: it brakes before it. */
-const EDGE_SHORT = 0.1;
 const clampToBox = (p: Vec3, b: Box3): Vec3 => ({ x: clamp(p.x, b.min.x, b.max.x), y: p.y, z: clamp(p.z, b.min.z, b.max.z) });
 
 export class NinjaActor implements EnemyActor {
@@ -1287,19 +1283,19 @@ export class NinjaActor implements EnemyActor {
   private guardOff(): boolean {
     return this.guardBox !== null && !insideBox(this.pos, this.guardBox);
   }
-  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) it can BEGIN a slash at him from the edge or from where it stands, its height limit kept and a
-   *  clear line. His height is the ground under him. (Not as far as a slash lands: between the two it neither slashed nor threw back, however much he threw at it. In the palace's
-   *  audience hall up to 10 s, from its door; the palace bench d7cf74cc.) */
+  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) a slash lands on him from the edge: the blade's own reach, for the edge cuts the lunge short
+   *  (keepInBox), its height limit and a clear line. His height is the ground under him. Beyond that it holds its ground and throws back. (Counted with the lunge, it stood idle or
+   *  slashed at nothing while he threw at it from 2.4 to 3.0 m outside; the palace bench d7cf74cc, Sol on cb1796c3.) */
   private guardReaches(ctx: SimContext, at: Vec3, near: boolean): boolean {
     const box = this.guardBox;
     if (box === null || insideBox(at, box)) return true;
     const e = clampToBox(at, box);
-    if (!near || distXZ(at, e) > slashStart() - EDGE_SHORT) return false;
+    if (!near || distXZ(at, e) > NINJA.slashRadius) return false;
     const phys = ctx.physics;
     const him = { x: at.x, y: phys.groundHeight(at.x, at.z, at.y + 0.1).y, z: at.z };
     const lands = (f: Vec3) => Math.abs(him.y - f.y) <= NINJA_AI.meleeLevel && phys.lineOfSight({ x: f.x, y: f.y + H * 0.6, z: f.z }, { x: him.x, y: him.y + H * 0.6, z: him.z });
     if (lands({ x: e.x, y: phys.groundHeight(e.x, e.z, him.y + NINJA_AI.meleeLevel).y, z: e.z })) return true;
-    return insideBox(this.pos, box) && distXZ(this.pos, at) <= slashStart() && lands(this.pos);
+    return insideBox(this.pos, box) && distXZ(this.pos, at) <= slashReach() && lands(this.pos);
   }
   /** GUARD BOX, every throw start: at a player off its ground (or from off it) only within guardAnswer of being hurt by him. */
   private guardMayThrow(ctx: SimContext, p: Actor): boolean {
@@ -2681,15 +2677,13 @@ export class NinjaActor implements EnemyActor {
       // with TACTICS.longWindup the telegraph starts from the edge of the slash reach (the lunge closes in):
       // slashReach() − 0.1 = NINJA.meleeRange + slashLunge × slashLungeTime − 0.1 ≈ 2.88 m
       // PUNISH RECOVERY: a player seen recovering from a swipe / spin is attacked from anywhere inside the slash reach
-      const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashStart() : NINJA.meleeRange;
+      const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
       if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
         if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, NINJA.slashTelegraph)) this.startWindup(ctx);
       } else {
-        // (at a player outside its guard box right up to the edge: it would stop short of it by the arrival's metre, out of reach)
-        const out = this.guardBox !== null && !insideBox(target, this.guardBox);
-        this.moveTo(ctx, target, NINJA.chaseSpeed, out ? EDGE_SHORT / 2 : NINJA.meleeRange * 0.6);
-        if (dxz <= NINJA.meleeRange || out) this.wantYaw = yawToward(this.pos, target);
+        this.moveTo(ctx, target, NINJA.chaseSpeed, NINJA.meleeRange * 0.6);
+        if (dxz <= NINJA.meleeRange) this.wantYaw = yawToward(this.pos, target);
       }
       return;
     }
