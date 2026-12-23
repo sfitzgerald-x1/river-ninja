@@ -157,6 +157,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** THE OPENING, from the moment a spell leaves him until he is up again. t: s since it left; low: s since he got down (null: not yet) */
   private opening: { t: number; low: number | null; blows: number; still: number } | null = null;
   private trail: Vec3[] = [];
+  /** m a roof over him holds him lower than he would hang */
+  private under = 0;
   /** m his feet are above the ground under him: 0 standing at his post, SORCERER.height in a fight */
   private lift = 0;
   private readonly rests: boolean;
@@ -381,7 +383,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.pos.z = this.post.z;
       this.pos.y = this.post.y + this.lift;
     }
-    this.ground = new Ground(ctx.level, this.fightAt ?? this.post);
+    this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
     if (this.fightAt) this.way = this.wayOver(ctx, this.fightAt);
     const now = () => this.lastCtx ?? ctx;
     this.unlisten = [
@@ -846,7 +848,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (SORCERER.close && distXZ(this.pos, P) < CLOSE.castFrom) return no('too near');
     if (SORCERER.close && ctx.time < this.dashEnd + CLOSE.afterDash) return no('just come out of his dash');
     // (come across, he settles at his fighting height first)
-    if ((this.way || this.perched) && Math.abs(this.pos.y - this.floor(ctx, this.pos.x, this.pos.z) - this.raised + this.dip - SORCERER.height) > 1) return no('height');
+    if ((this.way || this.perched) && Math.abs(this.pos.y - this.floor(ctx, this.pos.x, this.pos.z) - this.raised + this.dip + this.under - SORCERER.height) > 1) return no('height');
     if (distXZ(this.pos, P) > SORCERER.castRange) return no('range');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
     if (inGlade(ctx.level, P)) return no('glade');
@@ -1047,7 +1049,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private openY(ctx: SimContext): number {
     const g = this.floor(ctx, this.pos.x, this.pos.z);
     const lower = Number.isFinite(this.footing) ? Math.min(g, this.footing) : g;
-    return Math.max(g + SORCERER_AI.openFloor, lower + this.raised + CLOSE.open.low);
+    return Math.min(this.ceiling(ctx, g), Math.max(g + SORCERER_AI.openFloor, lower + this.raised + CLOSE.open.low));
+  }
+  /** The highest his feet may be where he is: his head stays clear of a roof over him. `g`: the floor there. */
+  private ceiling(ctx: SimContext, g: number): number {
+    const G = this.ground!;
+    return Math.max(g, G.top(ctx, this.pos.x, this.pos.z) + G.room(ctx, this.pos.x, this.pos.z) - H - 0.1);
   }
   /** The lift that brings him there, a step nearer (what `level` adds and takes away is allowed for). */
   private sunkLift(ctx: SimContext): number {
@@ -1280,6 +1287,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const dt = ctx.dt;
     const G = this.ground!;
     G.afoot = this.lift < AFOOT;
+    const roofed = Number.isFinite(G.room(ctx, this.pos.x, this.pos.z));
+    G.head = roofed ? this.pos.y - G.top(ctx, this.pos.x, this.pos.z) + H + 0.05 : null;
     // (struck, he is carried: the shove dies away by itself. In his opening there is none: he only stops)
     const want = this.struck ? { x: 0, z: 0 } : this.wish;
     const rate = (this.struck && !this.opening ? SORCERER.shove / this.struckFor : SORCERER_AI.accel) * dt;
@@ -1298,6 +1307,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.pos.z += this.vel.z * dt;
         if (this.aware !== 'unaware' && !this.route) this.crumb();
       } else this.vel.x = this.vel.z = 0;
+    }
+    // (out from under the roof his post lies under: he cannot fly in again, so from now on he waits here beside it)
+    if (roofed && !this.way && !this.perched && !Number.isFinite(G.room(ctx, this.pos.x, this.pos.z)) && Number.isFinite(G.room(ctx, this.post.x, this.post.z))) {
+      Object.assign(this.post, { x: this.pos.x, y: this.floor(ctx, this.pos.x, this.pos.z), z: this.pos.z });
+      this.trail.length = 0;
     }
     // up into the air when he is roused, down again only at his post; the ground under him is followed smoothly
     const up = SORCERER.calmAloft || this.perched || this.way !== null || this.aware === 'alert' || this.aware === 'searching' || this.trail.length > 0;
@@ -1335,11 +1349,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const aim = near ? clamp(g + this.lift - this.footing - N.over, 0, this.lift - Math.min(this.lift, N.clear)) : 0;
       const eased = damp(this.dip, aim, 8, dt);
       // (never ahead of him: he sinks and climbs only so fast, and what he still had to go would shift him in the last of a charge)
-      const off = g + this.raised + this.lift - this.pos.y;
+      const off = g + this.raised + this.lift - this.under - this.pos.y;
       if (eased > this.dip) this.dip = Math.max(this.dip, Math.min(eased, off + SORCERER_AI.climb * dt));
       else this.dip = Math.min(this.dip, Math.max(eased, off - SORCERER.takeOff * dt));
     }
-    const y = g + this.raised + this.lift - this.dip;
+    // (never into a roof: under one he hangs as much lower as it takes)
+    const free = g + this.raised + this.lift - this.dip;
+    const y = Math.min(free, this.ceiling(ctx, g));
+    this.under = free - y;
     const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
     this.pos.y += rise;
     this.vel.y = Math.abs(rise) < 1e-9 ? 0 : rise / dt;

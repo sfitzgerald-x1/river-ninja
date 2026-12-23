@@ -195,7 +195,7 @@ interface Spot {
   lands: Vec3;
   /** sim time of its landing */
   due: number;
-  /** its bolt met a body on the way: the ground burns all the same, when it is due */
+  /** its bolt is down before its time (it met a body, or something put in its way right at the place): the ground burns all the same, when it is due */
   met: boolean;
 }
 /** Sim times are sums of steps: two that are this near (s) are the same step. */
@@ -355,7 +355,7 @@ export class Fire {
     ctx.events.emit('groundTellCancel', { ownerId: this.ownerId, tellId: s.tellId });
   }
   /** Bolts that are gone without having come down (cut, or their life spent) light nothing;
-   *  those that met a body light their place when it is due. */
+   *  those that were down before their time light their place when it is due. */
   private stepSpots(ctx: SimContext): void {
     for (const [id, b] of [...this.bolts]) {
       if (b.alive()) continue;
@@ -372,9 +372,9 @@ export class Fire {
     b.cut?.(); // (a flame does not stay stuck in the ground like an arrow)
     const s = this.spots.get(id);
     if (!s) return;
-    if (onEntity && ctx.time < s.due - SAME) s.met = true; // (it would still be in the air: stepSpots lights the place in time)
-    else if (onEntity || dist3(at, s.lands) <= SORCERER.patch.astray) this.lightSpot(ctx, id);
-    else this.callOff(ctx, id);
+    if (!onEntity && dist3(at, s.lands) > SORCERER.patch.astray) this.callOff(ctx, id);
+    else if (ctx.time < s.due - SAME) s.met = true; // (it would still be in the air: stepSpots lights the place in time, never sooner)
+    else this.lightSpot(ctx, id);
   }
 
   // ---- the ring

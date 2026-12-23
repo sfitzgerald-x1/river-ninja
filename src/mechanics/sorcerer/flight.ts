@@ -6,7 +6,7 @@
 //  - crosses water (SORCERER.overWater: he may), a hazard or a cliff's edge;
 //  - hangs in dense growth, where the player could not see him.
 // With EnemySpawn.fightAt his ground lies round THAT point, and `Crossing` is the one way between it and where he waits.
-import type { Level, SimContext } from '../../core/contract';
+import type { Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ, lerp } from '../../core/math';
@@ -35,6 +35,9 @@ export class Ground {
   private readonly shut: Box3[] = [];
   /** He walks (calm, on his feet) and does not hang: then a top nobody can stand on is closed to him, however low it is. (set by its owner) */
   afoot = false;
+  /** Under a roof: m from the ground to just over his head as he hangs now. What lies higher than that is then no wall to him, so that he
+   *  finds the way out from under it; in the open (null) every roof is one, and he never flies in under it. (set by its owner) */
+  head: number | null = null;
   /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
   private readonly far = new Map<number, boolean>();
   private readonly courts: { box: Box3; inside: boolean }[] = [];
@@ -88,6 +91,19 @@ export class Ground {
     const steep = (h: (x: number, z: number) => number) => Math.hypot(h(x + r, z) - h(x - r, z), h(x, z + r) - h(x, z - r)) > 2 * FLIGHT.cliff;
     return steep((a, b) => ph.terrainHeight(a, b)) && steep((a, b) => this.top(ctx, a, b));
   }
+  /** What stands or hangs over x / z, `n` m round it, between a crate's height and the highest he may ever be there. */
+  private above(ctx: SimContext, x: number, z: number, t: number, n: number): Solid[] {
+    const high = SORCERER.height + FLIGHT.follow + BODY_SIZE.ninja.height + 0.3;
+    return ctx.physics.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + high, z: z + n } });
+  }
+  /** m from the ground at x / z up to the lowest roof over his body there; Infinity in the open. */
+  room(ctx: SimContext, x: number, z: number): number {
+    const t = this.top(ctx, x, z);
+    let room = Infinity;
+    for (const q of this.above(ctx, x, z, t, FLIGHT.side))
+      if (q.tag !== 'trunk' && q.tag !== 'cane' && q.box.min.y > t + FLIGHT.low && inXZ(q.box, x, z, FLIGHT.side)) room = Math.min(room, q.box.min.y - t);
+    return room;
+  }
   /** The height of the ground he would hover over at x / z, or null when he may not be there. */
   at(ctx: SimContext, x: number, z: number): number | null {
     if (Math.hypot(x - this.post.x, z - this.post.z) > SORCERER.leash) return null;
@@ -107,8 +123,10 @@ export class Ground {
     }
     if (ph.inZone({ min: { x: x - s, y: t, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'thicket')) return null;
     const n = FLIGHT.tree;
-    for (const q of ph.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + SORCERER.height + FLIGHT.follow + BODY_SIZE.ninja.height + 0.3, z: z + n } }))
-      if (q.tag === 'trunk' || q.tag === 'cane' || inXZ(q.box, x, z, s)) return null;
+    for (const q of this.above(ctx, x, z, t, n)) {
+      if (q.tag === 'trunk' || q.tag === 'cane') return null;
+      if (inXZ(q.box, x, z, s) && (this.head === null || q.box.min.y < t + this.head)) return null;
+    }
     if (this.afoot && supportOnCap(ph, x, ph.groundHeight(x, z, ph.terrainHeight(x, z) + FLIGHT.low).y, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return null;
     return t;
   }

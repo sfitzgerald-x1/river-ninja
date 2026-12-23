@@ -295,6 +295,36 @@ it('a bolt that something moved into its way stops short of its place lights not
   expect(w.events('fireZone', (e) => distXZ(e.pos as Vec3, p as Vec3) < 1.5)).toHaveLength(0);
 });
 
+it('something put in the way right at the place, after the throw: it burns when it was announced, never a step sooner', () => {
+  let [early, lit] = [0, 0];
+  for (const back of [0.12, 0.16, 0.2, 0.24, 0.28, 0.32]) {
+    const { w } = thrown();
+    // (a bolt that goes past the player, not the one that meets him; a thin post in its own path, `back` m short of its place)
+    const [id, tell] = [...bolts(w)].filter(([, t]) => t !== null).sort(([, a], [, b]) => distXZ(centre(b!), w.player.pos) - distXZ(centre(a!), w.player.pos))[0];
+    const a = centre(tell!);
+    const v = flying(w).find((q) => q.id === id)!.vel;
+    const l = Math.hypot(v.x, v.z);
+    const p = { x: a.x - (v.x / l) * back, z: a.z - (v.z / l) * back };
+    w.sim.physics.addSolid(solid(box3(p.x - 0.04, 0, p.z - 0.04, p.x + 0.04, 1, p.z + 0.04)));
+    w.run(2.5, () => facing(w));
+    const hit = w.events('projectileImpact', (e) => e.projectileId === id)[0];
+    const f = fate(w, tell!);
+    const before = due(tell!) - hit.time;
+    console.log(`[disc] a post ${back} m short of the place: the bolt stops ${dist3(hit.p.pos as Vec3, a).toFixed(2)} m from it, ${before.toFixed(3)} s before its time; `
+      + f.map((e) => `${e.type} ${(e.time - due(tell!)).toFixed(3)} s`).join(', '));
+    expect(hit.p.onEntity).toBe(false); // (the post, not the player)
+    if (before > SAME) early++;
+    for (const e of f) if (e.type === 'groundTellLit') {
+      if (before > SAME) lit++;
+      expect(e.time).toBeGreaterThanOrEqual(due(tell!) - SAME);
+      expect(e.time).toBeLessThanOrEqual(due(tell!) + FIXED_DT + SAME);
+    }
+    expect(settled(w).faults).toEqual([]);
+  }
+  expect(early).toBeGreaterThan(0); // (some of them did come down before their time …)
+  expect(lit).toBeGreaterThan(0); // (… and their places burned all the same)
+});
+
 it('no disc near the place where he then hangs, in water, on the top of a solid, or beside a shrine', () => {
   let nearest = Infinity;
   let silent = 0;
