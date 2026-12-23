@@ -265,7 +265,11 @@ for (const seed of [1, 2, 3])
       expect(bad).toEqual([]);
     });
 
-    it('f. what is drawn near any path stays within bounds', () => {
+    // (ONLY WHERE THE GROVE CAN ADD ANYTHING: at the points of a path with a piece of it within 140 m. The journey's densest place is the autumn at the
+    //  stream bridge, 350 m south; the grove draws nothing there, and what stands there is not this row's to judge)
+    it('f. what is drawn near any path the grove can be seen from stays within bounds', () => {
+      const own = pieces(on);
+      let judged = 0;
       const densest = (L: Level) => {
         const best = [60, 140].map((r) => ({ r, n: 0, at: '' }));
         for (const p of L.paths ?? []) {
@@ -274,6 +278,8 @@ for (const seed of [1, 2, 3])
             const a = p.points[i - 1], b = p.points[i], l = Math.hypot(b.x - a.x, b.z - a.z);
             for (; next <= gone + l; next += 10) {
               const t = l ? (next - gone) / l : 0, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+              if (!own.some((d) => (d.pos.x - x) ** 2 + (d.pos.z - z) ** 2 <= 19600)) continue;
+              judged++;
               const n = [0, 0];
               for (const d of L.decor) { const q = (d.pos.x - x) ** 2 + (d.pos.z - z) ** 2; if (q <= 3600) n[0]++; if (q <= 19600) n[1]++; }
               best.forEach((m, k) => { if (n[k] > m.n) (m.n = n[k]), (m.at = `${p.id} (${x.toFixed(0)}, ${z.toFixed(0)})`); });
@@ -285,6 +291,9 @@ for (const seed of [1, 2, 3])
       };
       const [now, was] = [densest(on), densest(off)];
       notes.push(`decor ${off.decor.length} -> ${on.decor.length}; ${now.map((m, k) => `densest within ${m.r} m: ${m.n} at ${m.at} (without the grove ${was[k].n} at ${was[k].at})`).join(', ')}`);
+      // (it judged something, and the grove is in what it counted)
+      expect(judged).toBeGreaterThan(20);
+      expect(now[1].n).toBeGreaterThan(was[1].n);
       expect(now[0].n).toBeLessThanOrEqual(4000);
       expect(now[1].n).toBeLessThanOrEqual(10_000);
     }, T);
