@@ -95,7 +95,7 @@ export function heldGround(world: PhysicsWorld, actor: Actor): readonly Box3[] |
 const OWN_BOX = new WeakMap<Actor, boolean>();
 /** The classes that obey a battle in full: the edge (steps, hearing, springing by place) and the turn. A class joins the list with its own
  *  part, not before: the others obey it only for sight and for the player's hits. */
-const BATTLE_READY: ReadonlySet<string> = new Set(['blade']);
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
 const WISP_ROOM = 3.5;
