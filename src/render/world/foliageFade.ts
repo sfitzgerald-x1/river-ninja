@@ -1,6 +1,7 @@
 import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type BufferGeometry, type Material, type Matrix4, type Object3D, type PerspectiveCamera } from 'three';
 import type { CharacterView } from '../../core/contract';
 import { caneFlex } from './bamboo';
+import { guardRadius } from './looseCover';
 import { forestReach, Range } from './range';
 
 // Metres from the camera, not from the player or the centre of a tile.
@@ -23,23 +24,28 @@ const screenDoor = `
 // a single protected patch would leave a detached section of the shaft.
 export const treeSight = screenDoor + `
   uniform vec4 groveChest;
+  uniform float groveFringe;
   float treeCoverage(vec3 ray) {
-    vec3 toBody=groveChest.xyz-cameraPosition;
-    float reach2=dot(toBody,toBody);
-    float forward=dot(ray,toBody);
-    if (forward>=reach2 || reach2<.001) return 1.;
-    float t=clamp(forward/reach2,0.,1.);
-    vec3 gap=ray-t*toBody;
-    // Open from the lens towards shoulders and a fighter at arm's length.
-    // Stop at the player's ground plane, even looking steeply downhill.
-    float side=length(toBody.xz);
-    float left=(reach2-forward)*inversesqrt(reach2);
-    if (side>.1) left=min(left,side-dot(ray.xz,toBody.xz)/side);
-    float width=mix(.44,1.22,t);
-    gap.y*=.77;
-    float cut=1.-smoothstep(width,width+.48,length(gap));
-    float lens=1.-smoothstep(.72,1.35,length(ray));
-    return 1.-max(lens,cut)*smoothstep(0.,min(.32,.38*sqrt(reach2)),left);
+    float d2=dot(ray,ray);
+    if(d2<4.) return 0.;
+    vec3 target=groveChest.xyz-cameraPosition;
+    float reach2=dot(target,target);
+    if(d2>max(5.76,reach2+4.)) return 1.;
+    float depth=dot(ray,target);
+    if(depth<=0. || reach2<.001) return 1.;
+    float offset2=max(0.,reach2-depth*depth/d2);
+    if(offset2>2.4*2.4) return 1.;
+    // Project the bent leaf onto a capsule around the runner. Unlike a
+    // fixed-width tunnel, it cannot grow wider as the camera approaches it.
+    float along=dot(target.xz,ray.xz)/max(.001,dot(ray.xz,ray.xz));
+    float h=clamp(along*ray.y-target.y,-.74,.46);
+    vec3 aim=target+vec3(0.,h,0.);
+    float k=dot(aim,ray)/d2;
+    float gap=length(aim-k*ray);
+    float stop=1.-smoothstep(0.,.24,(1.-k)*sqrt(d2));
+    float body=1.-smoothstep(.30,.39,gap);
+    float edge=1.-smoothstep(1.55,2.4,sqrt(offset2)+2.4*(1.-groveFringe));
+    return 1.-max(body,edge)*stop;
   }`;
 
 // Blades and heavies publish a tell then the swing pose, but no attackPhase.
@@ -277,6 +283,31 @@ export class FoliageFade {
   readonly survey = { value: false };
   readonly screens = new CaneScreens();
   readonly chest = { value: new Vector4(0,0,0,0) };
+  readonly fringe = { value: 0 };
+  updateFringe(eye:Vector3,actors:readonly CharacterView[]) {
+    // Bound the optional opening by the nearest ray touching a waiting rig,
+    // including scarf and weapon. A sentry behind the lens needn't narrow it.
+    const p=this.chest.value, dx=p.x-eye.x,dy=p.y-eye.y,dz=p.z-eye.z;
+    const reach=Math.hypot(dx,dy,dz);
+    let edge=1;
+    for(let i=0;edge && i<actors.length;i++) {
+      const a=actors[i];
+      if(a.kind==='player' || a.hp<=0 || a.presence===0 || a.awareness==='alert') continue;
+      const range=(a.pos.x-p.x)**2+(a.pos.z-p.z)**2;
+      if(range>=42**2) continue;
+      const x=a.pos.x-eye.x,y=a.pos.y+a.height*.5-eye.y,z=a.pos.z-eye.z;
+      const r=guardRadius(a), d2=x*x+y*y+z*z;
+      const along=(x*dx+y*dy+z*dz)/Math.max(.001,reach);
+      if(along<=-r) continue;
+      // Distance from chest to the tangent ray: reach * sin(angle to
+      // centre minus the sphere's angular radius). Inside it only the
+      // mandatory two metres and projected player silhouette stay open.
+      const side2=Math.max(0,d2-along*along);
+      const gap=d2<=r*r ? 0 : reach*(Math.sqrt(side2*(d2-r*r))-along*r)/d2;
+      edge=Math.min(edge,Math.max(gap/2.4,MathUtils.smoothstep(range,40**2,42**2)));
+    }
+    this.fringe.value=edge;
+  }
   // cameraPosition in the depth pass is the light, not the viewer.
   private readonly brushEye = { value: new Vector3() };
   readonly beforeBrushShadow: Object3D['onBeforeShadow'] = (_renderer, _scene, view) => {
@@ -337,7 +368,10 @@ export class FoliageFade {
         if(depth || !material.defines?.INK_TREE_DOOR) return;
       }
       const tree=material.defines?.INK_TREE_DOOR;
-      if(tree) shader.uniforms.groveChest=this.chest;
+      if(tree) {
+        shader.uniforms.groveChest=this.chest;
+        shader.uniforms.groveFringe=this.fringe;
+      }
       const cane=tree && (material.defines?.WELDED || material.defines?.INK_CANE_TIPS);
       if(cane) {
         shader.uniforms.openCount=this.screens.openCount;

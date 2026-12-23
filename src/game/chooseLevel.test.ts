@@ -10,9 +10,10 @@ describe('chooseLevel', () => {
     expect(d.name).toBe(j.name);
     expect(d.spawns.player).toEqual(j.spawns.player);
     const shrines = d.checkpoints.filter((c) => c.shrine).map((c) => c.name);
-    const order = ['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine'].map((n) => shrines.indexOf(n));
+    const order = ['Hamlet shrine', 'Spur shrine', 'Gorge shrine'].map((n) => shrines.indexOf(n));
     expect(order.every((k) => k >= 0), `journey shrines: ${shrines.join(', ')}`).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
+    expect(shrines, 'taken out').not.toContain('Waystation shrine');
     expect(d.sections?.some((s) => s.id === 'leg-2'), 'the journey\'s leg 2 debug start').toBe(true);
   }, 180_000);
   it('?level=ascent keeps the previous ascent (authored sections, three or more forts); a stale ?level= loads the journey; ?test the greybox', () => {

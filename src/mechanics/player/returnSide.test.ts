@@ -354,8 +354,10 @@ describe('on the real journey, nothing staged but where he stands', () => {
       const sim = new Sim(level), p = createPlayer({ spawn: { ...level.spawns.player }, yaw: 0 }), ph = sim.physics, shut = shutGates(level);
       sim.add(p);
       ph.setDynamicSolids(shut);
-      const same = (u: Box3) => (['min', 'max'] as const).every((e) => (['x', 'y', 'z'] as const).every((k) => Math.abs(u[e][k] - b[e][k]) < 0.11));
-      expect([...level.solids, ...shut].some((q) => same(q.box)), 'the solid stands where the audit read it').toBe(true);
+      const sameXZ = (u: Box3) => (['min', 'max'] as const).every((e) => (['x', 'z'] as const).every((k) => Math.abs(u[e][k] - b[e][k]) < 0.15)) && u.max.y > at.y + 0.5 && u.min.y < at.y + 1.5;
+      const found = [...level.solids, ...shut].find((q) => sameXZ(q.box));
+      expect(found, 'a barrier solid stands at the audit spot').toBeDefined();
+      const sb = found!.box;
       const g = ph.groundHeight(at.x, at.z, at.y + 1);
       expect(Math.abs(g.y - at.y), `the ground there is at ${g.y.toFixed(2)}`).toBeLessThan(0.45); // (the audit's y is where he stood, up to a step over the ground)
       const spot = { x: at.x, y: g.y + 0.002, z: at.z };
@@ -369,8 +371,8 @@ describe('on the real journey, nothing staged but where he stands', () => {
       expect(far, 'not onto the body on the spot').toBeGreaterThan(0.3);
       // does the straight way there, in plan, pass through it?
       let across = false;
-      for (let k = 0; k <= 200 && !across; k++) { const x = spot.x + ((q.x - spot.x) * k) / 200, z = spot.z + ((q.z - spot.z) * k) / 200; across = x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z; }
-      const high = b.max.y > spot.y + 0.5, older = far > 6.5;
+      for (let k = 0; k <= 200 && !across; k++) { const x = spot.x + ((q.x - spot.x) * k) / 200, z = spot.z + ((q.z - spot.z) * k) / 200; across = x > sb.min.x && x < sb.max.x && z > sb.min.z && z < sb.max.z; }
+      const high = sb.max.y > spot.y + 0.5, older = far > 6.5;
       console.log(`PLACE ${name}: from (${spot.x.toFixed(1)}, ${spot.y.toFixed(1)}, ${spot.z.toFixed(1)}) to (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), ${far.toFixed(1)} m: ${older ? 'an older place' : across ? (high ? 'ACROSS IT' : 'over it, no higher than a step') : 'on his side'}`);
       expect(!older && across && high, `back at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), across it`).toBe(false);
     });

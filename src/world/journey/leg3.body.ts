@@ -77,7 +77,7 @@ describe('the journey, leg 3: the real player', () => {
   };
   if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
   for (const seed of loopSeeds())
-    it(`seed ${seed}, the road: from past A2's seal through the gates, over the stream, the waystation (its shrine), up the switchbacks to the gorge deck`, T, () => {
+    it(`seed ${seed}, the road: from past A2's seal through the gates, over the stream, the waystation, up the switchbacks to the gorge deck`, T, () => {
       const C = seed === baseSeed() ? base : composeLeg3(seed);
       const road = C.structures.checks.road;
       // (from the road's first point past A2's seal: the cut bends east round the Empress's annex)
@@ -88,8 +88,6 @@ describe('the journey, leg 3: the real player', () => {
       const r = driveRoute(sim, p, route, { legTimeout: 40 });
       console.log(`JOURNEY leg 3 road seed ${seed}: ${r.legs}/${route.length - 1} legs from (${route[0].x.toFixed(1)}, ${route[0].z.toFixed(1)}), ${(r.steps * FIXED_DT).toFixed(0)} s, shrines ${r.shrines.join(',')}, failure ${r.failure}`);
       expect(r.failure).toBeNull();
-      const village = C.level.checkpoints.find((c) => c.name === 'Waystation shrine')!;
-      expect(r.shrines).toContain(village.id);
     });
 
   heavy('THE GORGE: two kicks cross 5 / 5; without the chain 0 / 30 by long jump and 0 / 30 by one wall + double jump + dash', T, () => {

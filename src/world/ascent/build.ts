@@ -25,6 +25,7 @@ import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as s
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
 import { inCorridor, newComposer, resetCorridorField } from './relief';
+import { ringGroundEdges } from '../ringGround';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
@@ -147,7 +148,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
  *  `radius` (AIR_REACH_MAX + 2 m), the arena's decks counted at floor + `deck` (ruling P), its walkable ground to floor +
  *  `ground`. Parts: posts `post` m at the span's ends and a lintel beam `lintel` m tall, both over the leaves' whole
  *  footprint (no top of the leaves left uncovered). */
-export const SEAL_RULE = { over: 7.5, radius: 30, deck: 4.5, ground: 6, post: 1, lintel: 1 } as const;
+export const SEAL_RULE = { over: 7.5, radius: 30, deck: 4.5, ground: 6, post: 1, lintel: 1, king: 0.5 } as const;
 const SEAL_GROUP = 1400;
 const yawTo = (dx: number, dz: number) => r3(Math.atan2(dx, dz));
 const path = (id: string): AscentPath => LY.paths.find((p) => p.id === id)!;
@@ -1323,6 +1324,7 @@ function dropCrowdedTrees(b: LevelBuilder): void {
  * `TerrainData.arenaEdges` (renderer-only): the grid edges across an arena-exit escarpment — for every vertex on a
  * containment line (the relief's `containD` 0) each cardinal neighbour across an arena shelf's step (the lip on a shelf
  * above an arena group, the foot on it or below), LIP FIRST, and only where the lip stands strictly above the foot.
+ * (On the journey the list also holds the new face on the summer village's right bank: `ringGroundEdges`.)
  * (On the journey the list also holds the faces of the rock cut back beside the Bandit King's road: `kingRockEdges`.)
  */
 export function arenaEdgesOf(t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number; heights: number[] }, info: ReliefInfo): number[] {
@@ -1761,7 +1763,9 @@ function buildOn(seed: number, opts: AscentOptions): Level {
         // (the arena side's shelves, to the floor + SEAL_RULE.ground: higher is a hillside its containment keeps away)
         if (info.shelfIndex(cx + dx, cz + dz) <= g) low = Math.max(low, Math.min(info.shelf(cx + dx, cz + dz), arena.y + SEAL_RULE.ground));
       }
-    const top = r3(Math.ceil(Math.max(rim, low + SEAL_RULE.over) * 2) / 2);
+    // (7.5 m is where the builder starts, not what makes a gate safe: `bossGates.test.ts` measures each built gate against the ground before its door. The King's
+    // needs `king` more: beside a red he has launched the player's feet reach 15.81 there, and 3.6 m have to be left under the edge — the mechanics lead)
+    const top = r3(Math.ceil(Math.max(rim, low + SEAL_RULE.over) * 2) / 2 + (q.arena === 'A1' ? SEAL_RULE.king : 0));
     // the parts: posts 1 m at the span's ends, a 1 m lintel over all, the leaves between the posts — all over the seal's
     // whole footprint (the leaves' top is covered everywhere)
     const L = SEAL_RULE.lintel;
@@ -1775,8 +1779,11 @@ function buildOn(seed: number, opts: AscentOptions): Level {
     let lo = Infinity;
     for (let x = bx.min.x; x <= bx.max.x + 1e-6; x += 0.25) for (let z = bx.min.z; z <= bx.max.z + 1e-6; z += 0.25) lo = Math.min(lo, b.th(x, z));
     const y0 = bx.min.y - lo > 0.5 ? r3(lo - 0.2) : bx.min.y;
-    for (const [u0, u1] of [[a0, a0 + P], [a1 - P, a1]]) b.solid(box(u0, u1, c0, c1, Math.min(bx.min.y, y0) - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp });
-    b.solid(box(a0, a1, c0, c1, top - L, top), 'wood', { tag: 'seal-lintel', group: grp });
+    const gate = [[a0, a0 + P], [a1 - P, a1]].map(([u0, u1]) => b.solid(box(u0, u1, c0, c1, Math.min(bx.min.y, y0) - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp }));
+    gate.push(b.solid(box(a0, a1, c0, c1, top - L, top), 'wood', { tag: 'seal-lintel', group: grp }));
+    // THE KING'S GATE SHEDS HIM, its leaves too (`core/gates.ts`): no run, no kick and no hold on it. The temple stairs lead up to its door, so its edge is lower over
+    // his feet than the other two; plain, its own face carried him up. (Not the others: they stand higher, and their lintels are deeper than a shedding top may be, 1.5 m)
+    if (q.arena === 'A1') for (const s of gate) s.slideTop = true;
     seals[q.arena] = wide ? box3(r3(a0 + P), y0, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, y0, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
   }
   const forts = buildArenas(b, seals, LY, ARENAS_ON, arenaApproach);
@@ -1991,7 +1998,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   if (info.farTerrain) level.farTerrain = info.farTerrain;
   const lateFrom = b.nextSolidId; // (the late solids take ids from here: a removed solid's id stays unused, never reused)
   const edges = arenaEdgesOf(level.terrain, info);
-  level.terrain.arenaEdges = [...edges, ...kingRockEdges(level.terrain, edges)];
+  const withRing = [...edges, ...ringGroundEdges(level.terrain, edges)];
+  level.terrain.arenaEdges = [...withRing, ...kingRockEdges(level.terrain, withRing)];
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)

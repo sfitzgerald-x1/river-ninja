@@ -383,3 +383,13 @@ describe('one who stands by', () => {
     expect(battleProblems(l)).toEqual([]);
   });
 });
+
+it('a player who stands still: bolts alone while a mate of his is alive (a ring is over sooner, and his share of the turns would grow); the ring too once he is the last', () => {
+  const f = build([one(7801, 0, 0), one(7802, 5, 2, 'blade')], { ground: GROUND }, at(0, 0, 9));
+  f.run(30, () => f.whole());
+  expect(f.s[0].stats.casts.fan).toBeGreaterThan(2);
+  expect(f.s[0].stats.casts.ring).toBe(0);
+  f.hit(f.w.enemies.find((e) => e.id === 7802)!, 'swipe', 999);
+  f.run(30, () => f.whole());
+  expect(f.s[0].stats.casts.ring).toBeGreaterThan(2);
+});
