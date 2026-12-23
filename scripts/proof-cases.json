@@ -453,6 +453,11 @@
       "her seal box: every standable place inside it is her floor, a wall top or a plinth top > the journey, seed 1",
       "her seal box: every standable place inside it is her floor, a wall top or a plinth top > the journey: her north-east corner has NO WEDGE (a body placed at the old wedge comes to rest on her floor, her walls down and up)"
     ],
+    "src/world/ascent/firstRails.test.ts": [
+      "the first bridge's rails > seed 1: no rail hangs over open air, and he is not put back from beside the deck",
+      "the first bridge's rails > seed 2: no rail hangs over open air, and he is not put back from beside the deck",
+      "the first bridge's rails > seed 3: no rail hangs over open air, and he is not put back from beside the deck"
+    ],
     "src/world/ascent/gateLeaves.test.ts": [
       "the arena gates' leaves > seed 1: two leaves per gate, shut = Fort.gate, the sweep on the arena side and clear",
       "the arena gates' leaves > the rule bites: a leaf swinging out of the arena, a crate in a sweep, a gate box wider than its leaves, no closing time"

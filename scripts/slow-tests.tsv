@@ -166,6 +166,7 @@ src/world/ascent/buildOrder.test.ts	26	src/world/ascent/build.ts src/world/ascen
 src/world/ascent/coplanar.test.ts	50	src/world/ascent/validate.ts	nightly
 src/world/ascent/curtain.test.ts	38	src/world/ascent/validate.ts src/world/water.ts	nightly
 src/world/ascent/empressSealBox.test.ts	27	src/mechanics/empress/court.ts src/world/ascent/arena2.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/relief.ts	pr	empress-seal-box
+src/world/ascent/firstRails.test.ts	68	src/core/physics.ts src/mechanics/player/enclosure.ts src/mechanics/player/index.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/ascent/layout.ts src/world/builder.ts src/world/realTries.testkit.ts src/world/relief.ts src/world/stretch.ts src/world/structures.ts	pr	first-bridge-rails
 src/world/ascent/fort.test.ts	44	src/world/ascent/arenas.ts src/world/ascent/closure.ts src/world/ascent/validate.ts src/world/shrines.ts	nightly
 src/world/ascent/fortressKit.test.ts	31	src/world/ascent/fortressKit.ts src/world/ascent/journey.ts src/world/journey/fortress.ts src/world/relief.ts	pr	fortress-pieces
 src/world/ascent/gateLeaves.test.ts	52	src/world/ascent/arenaKit.ts src/world/ascent/build.ts src/world/ascent/validate.ts	pr	arena-gate-leaves
