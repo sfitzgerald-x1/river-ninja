@@ -30,6 +30,7 @@ import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF
 import { FORTRESS, journeyFortress } from './fortress';
 import { journeySummerSide, SUMMER_SIDE_ON } from './summerSide';
 import { journeySummerTown, SUMMER_TOWN_ON } from './summerTown';
+import { journeySummerWood, SUMMER_WOOD_ON } from './summerWood';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { bossExitsAfterStretch } from './bossExits';
@@ -668,6 +669,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (SUMMER_TOWN_ON.on) {
     const town = journeySummerTown(ctx);
     P.out.late = [...(P.out.late ?? []), { structures: town, ninja: 0, group: 205 }];
+    // THE MAZE outside its walls (summerWood.ts)
+    if (SUMMER_WOOD_ON.on) P.out.late.push({ structures: journeySummerWood(ctx, town), ninja: 0, group: 210 });
     // THE VILLAGE's SIDE WOOD (summerSide.ts): planting only, always last here, clear of everything built from the village on (it has no squad: its group number is never used)
     if (SUMMER_SIDE_ON.on) P.out.late.push({ structures: journeySummerSide(ctx, P.out.late.slice(P.out.late.findIndex((a) => a.structures === town)).map((a) => a.structures)), ninja: 0, group: 219 });
   }
