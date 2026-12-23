@@ -475,8 +475,8 @@ for (const seed of SEEDS)
         if (s.tag !== 'outcrop' || s.material !== 'rock' || s.shape !== 'cylinder' || !s.climbable || !s.slideTop || s.leg !== 4) bad.push(`boulder ${i + 1}: not as ordered`);
         for (const a of directions(16)) if (ph.terrainHeight((s.box.min.x + s.box.max.x) / 2 + r * Math.sin(a), (s.box.min.z + s.box.max.z) / 2 + r * Math.cos(a)) < s.box.min.y) bad.push(`boulder ${i + 1}: it hangs free at ${deg(a)}`);
       }
-      // PAIRS: they overlap by 0.1 m with tops 0.15 m apart, or are 1.2 m apart; or a third one fills the space between them (southern heap: 5 and 6 are
-      // 0.82 m apart as ordered, with 4 across the line between them)
+      // PAIRS: they overlap by 0.1 m with tops 0.15 m apart, or are 1.2 m apart; or a third one fills the space between them (2 and 3 are
+      // 0.82 m apart as ordered, with 1 across the line between them)
       all.forEach((a, i) => all.slice(i + 1).forEach((b) => {
         const gap = Math.hypot(a.x - b.x, a.z - b.z) - a.r - b.r;
         if (gap <= 0) {
@@ -499,7 +499,7 @@ for (const seed of SEEDS)
         if (d > 0.5 && d < 1.2) bad.push(`boulder ${b.i + 1}: ${d.toFixed(2)} m from the rock`);
       }
       const way = narrowest(on);
-      say(seed, '2b', `${all.length} of 6 stand; the way round the hump ${way.width.toFixed(2)} m at its narrowest, ${way.at}; ${bad.length} faults`);
+      say(seed, '2b', `${all.length} of ${rec.boulders.length} stand; the way round the hump ${way.width.toFixed(2)} m at its narrowest, ${way.at}; ${bad.length} faults`);
       expect(bad).toEqual([]);
       expect(way.width).toBeGreaterThanOrEqual(1.2);
       // (one may be missing for the cap only)
@@ -515,8 +515,8 @@ for (const seed of SEEDS)
       // (the hump's crest runs along x -42 … -44)
       for (const b of all) places.push({ x: (b.x - 43) / 2, z: b.z });
       const t = pushes(on, places, [false, true], 'lead');
-      // CONTROLS: the two highest of the northern heap 0.65 m apart, the second moved away from the first; and the slab before the back wall
-      const [a, b] = all.filter((q) => q.i < DUGOUT_PIECES.boulders.north).sort((p, q) => q.top - p.top);
+      // CONTROLS: the two highest 0.65 m apart, the second moved away from the first; and the slab before the back wall
+      const [a, b] = [...all].sort((p, q) => q.top - p.top);
       const d = Math.hypot(b.x - a.x, b.z - a.z), k = (a.r + b.r + 0.65) / d;
       const [bx, bz] = [a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k];
       const moved = copy(on, { solids: on.solids.map((s) => (s.id === b.id ? { ...s, box: box3(bx - b.r, ph.terrainHeight(bx, bz) - 1.5, bz - b.r, bx + b.r, ph.terrainHeight(bx, bz) + b.top - b.ground, bz + b.r) } : s)) });
@@ -544,11 +544,11 @@ for (const seed of SEEDS)
     it('2c (iii). no boulder is a step up', () => {
       const { on } = levels(seed);
       const all = boulders(on), faults: string[] = [];
-      for (const [name, heap] of [['north', all.filter((b) => b.i < DUGOUT_PIECES.boulders.north)], ['south', all.filter((b) => b.i >= DUGOUT_PIECES.boulders.north)]] as const) {
-        const b = [...heap].sort((p, q) => q.top - p.top)[0];
+      {
+        const b = [...all].sort((p, q) => q.top - p.top)[0];
         const ground = beside(on, b);
         const r = stepUp(on, { name: `the top of boulder ${b.i + 1}`, at: { x: b.x, y: b.top + 0.02, z: b.z }, placed: true }, ground);
-        say(seed, '2c (iii)', `${name}, boulder ${b.i + 1}: ${r.n} tries, ${ground.length} places beside it, ${r.seen} places stood on from its top; ${r.only.length} only from there, ${r.entrance.length} on the rock over the entrance`);
+        say(seed, '2c (iii)', `the tallest, boulder ${b.i + 1}: ${r.n} tries, ${ground.length} places beside it, ${r.seen} places stood on from its top; ${r.only.length} only from there, ${r.entrance.length} on the rock over the entrance`);
         expect(ground.length, 'places beside it').toBeGreaterThan(0);
         faults.push(...r.only.map(({ q, what }) => `${what}: only from the top, ${show(q)}`), ...r.entrance.map(({ q, what }) => `${what}: on the rock over the entrance, ${show(q)}`));
       }

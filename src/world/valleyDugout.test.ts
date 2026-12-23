@@ -57,6 +57,8 @@ const W = { x0: -76, x1: -46, z0: 640, z1: 656 };
 const EDGE = { x0: -47, x1: -36, z0: 656, z1: 664, y: 70, over: 8.8 };
 /** degrees more than the real player stands on (c) */
 const SPARE = 3;
+/** (e) a flat ledge in the mountain SOUTH of the bay, there without the dugout too (y 80.7): whoever falls off the slope over it may land on it */
+const LEDGE = { x0: -67, x1: -50, z0: 624, z1: 637, y0: 80, y1: 83 };
 /** D5, the clearing before the spur: where he stands before every drop */
 const HOME = { x: -37, z: 650 };
 /** half his width */
@@ -454,8 +456,12 @@ describe('the dugout beside the maze', () => {
         for (const b of near) if (x + R > b.min.x && x - R < b.max.x && z + R > b.min.z && z - R < b.max.z) y = Math.max(y, b.max.y);
         return y;
       };
-      /** where he may be on his feet: the floor; the spur, and the clearing beyond it, which a leap over the spur ends on; the old top edge, if he started over it */
+      const oldGround = new Heightfield(levels(seed).off.terrain);
+      const onLedge = (q: At, start: number) =>
+        start > q.y && q.x > LEDGE.x0 && q.x < LEDGE.x1 && q.z > LEDGE.z0 && q.z < LEDGE.z1 && q.y > LEDGE.y0 && q.y < LEDGE.y1 && oldGround.height(q.x, q.z) === hf.height(q.x, q.z);
+      /** where he may be on his feet: the floor; the spur, and the clearing beyond it, which a leap over the spur ends on; the old top edge and the ledge south of the bay, if he started over them */
       const lawful = (q: At, start: number) =>
+        onLedge(q, start) ||
         q.y <= LOW || (q.y <= HUMP.y + FEET && (onHump(q) || (q.x > HUMP.x1 && q.z < FOOT))) || (q.y > TOP && start > TOP);
       // (what the motor and the combat kit count his height from: private to both, so it is made sure that they are there)
       const motor = p.body as unknown as { kickBaseY: number };
@@ -465,7 +471,7 @@ describe('the dugout beside the maze', () => {
       const plain = collector();
       const struck = collector();
       const rng = new Rng(19013 * seed);
-      let [places, drops, attacks, unplaced, touches, onFloor, onSpur, onTop, clear] = [0, 0, 0, 0, 0, 0, 0, 0, Infinity];
+      let [places, drops, attacks, unplaced, touches, onFloor, onSpur, onTop, onOldLedge, clear] = [0, 0, 0, 0, 0, 0, 0, 0, 0, Infinity];
       const drop = (x: number, z: number, way: (typeof WAYS)[number]): void => {
         const yaw = (rng.int(0, 7) * Math.PI) / 4;
         const wait = rng.int(0, 12);
@@ -507,7 +513,8 @@ describe('the dugout beside the maze', () => {
           if ((grounded || hangs) && !lawful(q, g)) return bad.note(`${what}: ${hangs ? 'hanging' : 'on his feet'} at ${show(q)}, ${(q.y - FLOOR).toFixed(2)} m over the floor, after ${k + 1} ticks`);
           rest = grounded ? rest + 1 : 0;
           if (rest >= 20 && (!moves || a > 90) && (way !== 'attack' || s > long)) {
-            if (q.y > TOP) onTop++;
+            if (onLedge(q, g)) onOldLedge++;
+            else if (q.y > TOP) onTop++;
             else if (q.y <= LOW) onFloor++;
             else onSpur++;
             return;
@@ -525,7 +532,7 @@ describe('the dugout beside the maze', () => {
           places++;
           for (const w of WAYS) drop(x, z, w);
         }
-      console.log(`DUGOUT seed ${seed} e: ${places} places, ${drops} drops from at least ${clear.toFixed(2)} m (${unplaced} without a stand before it), ${touches} touches, ${ev.doubles} double jumps, ${ev.dashes} dashes; at rest on the floor or the clearing ${onFloor}, on the spur ${onSpur}, on the old top edge ${onTop}; ${plain.n} faults without an attack`);
+      console.log(`DUGOUT seed ${seed} e: ${places} places, ${drops} drops from at least ${clear.toFixed(2)} m (${unplaced} without a stand before it), ${touches} touches, ${ev.doubles} double jumps, ${ev.dashes} dashes; at rest on the floor or the clearing ${onFloor}, on the spur ${onSpur}, on the old top edge ${onTop}, on the ledge south of the bay ${onOldLedge}; ${plain.n} faults without an attack`);
       console.log(`DUGOUT seed ${seed} e: with ATTACK: ${attacks} drops, ${ev.strokes} strokes in the air, ${airSpins()} spins, ${ev.dives} dives; ${struck.n} faults${ATTACKS_COUNT ? '' : ' (not counted yet)'}: ${struck.texts.slice(0, 5).join(' | ') || 'none'}`);
       expect(plain.texts).toEqual([]);
       if (ATTACKS_COUNT) expect(struck.texts).toEqual([]);
