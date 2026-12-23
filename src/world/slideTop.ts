@@ -127,6 +127,11 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
         && near((min.x + max.x) / 2, 58.622, 0.05) && near((min.z + max.z) / 2, -156.21, 0.05) && near(max.x - min.x, 1.706, 0.01) && near(max.z - min.z, 1.707, 0.01);
     },
   },
+  {
+    name: "the walled village's three houses by the stone bridge: their tiled roofs",
+    why: 'a sloping roof in five steps: from any place he can come down on a course it is at most 0.83 m to its own edge (summerHouses.test.ts)',
+    is: (s) => s.tag === 'village-roof' && s.leg === 2 && s.group !== undefined && s.group >= 592 && s.group <= 594,
+  },
   ...([['stable-barn', 'hay barn'], ['stable-long', 'long stable'], ['stable-shed', "smith's shed"]] as const).map(([tag, what]) => ({
     name: `the stables' ${what}: its roof's courses (journey/stables.ts)`,
     why: 'a stepped roof with no flat of its own: a course shows a tread of under 1 m at the sides and 0.28 m at the ends, its ridge is under 1.2 m wide',
