@@ -1,7 +1,6 @@
-// BERSERK RESPECT FOR THE BLUE KNIGHT (test-only, never merged; Boss coder + Mechanics Lead, docs/mechanics/berserk-respect.md, 2026-12-23):
-// seed 1 on cc42a200 (rn/boss-heavy-berserk), blue knight 2055 alone on his summer ground, frozen decent player v3 (3ac3e762), 5 hearts, 3 shurikens,
-// 20 fights per cell: (1) before ('heavy' not in BERSERK_RESPECT.classes, Berserk on), (2) after ('heavy' in BERSERK_RESPECT.classes, Berserk on),
-// (3) without Berserk (comparison for bar 2). Checks all bars in berserk-respect.md. HBERSERK=1 switches it on.
+// BERSERK RESPECT FOR THE BLUE KNIGHT / HEAVY (test-only, never merged; Boss coder + Mechanics Lead, berserk-respect.md, 2026-12-23):
+// seed 1 on cc42a200 (rn/boss-heavy-berserk, base main 185ee5d9), leg 2 summer heavy (J3, (-8, 144.5)) alone on his ground (summerWood/2055 is not on
+// 185ee5d9), frozen decent player v3 (3ac3e762), 5 hearts, 3 shurikens, 20 fights per cell: before ('heavy' off), after ('heavy' on), noBerserk.
 import { expect, it } from 'vitest';
 import * as CAMERA from '../../core/camera';
 import { FIXED_DT, type Actor, type InputState, type Level } from '../../core/contract';
@@ -10,8 +9,6 @@ import { rightFromYaw, Rng, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { buildJourney } from '../../world/ascent/journey';
-import { SUMMER_KEEPERS as K } from '../../world/journey/summerFights';
-import { SUMMER_WOOD, summerSwitches } from '../../world/journey/summerWood';
 import type { BenchEvent } from '../combat/bench';
 import { GameEye, senseFor, viewOf, type EyeView } from '../combat/fighter';
 import { HEALTH_RULES } from '../player/player';
@@ -22,7 +19,8 @@ import { stretchPlayerV2, unknown, VERSION } from './stretchPlayersV2.testkit';
 
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const FIGHTS = Number(env.HBERSERK_N ?? 20), LIMIT = 180, HEARTS = 5, SHURIKENS = 3, START = K.find[0]!, NEAR = 26;
+const FIGHTS = Number(env.HBERSERK_N ?? 20), LIMIT = 180, HEARTS = 5, SHURIKENS = 3, NEAR = 26;
+const J3_AT = [-8, 144.5] as const, START = [4, 144.5] as const;
 const say = (m: string) => console.log(`[hberserk] ${m}`);
 
 function offScreen(v: EyeView, p: Vec3): boolean {
@@ -40,25 +38,25 @@ interface Fight {
   hash: number;
 }
 
-function one(base: Level, mode: 'before' | 'after' | 'noBerserk', seed: number): Fight {
+function one(base: Level, heavyId: number, post: readonly [number, number], mode: 'before' | 'after' | 'noBerserk', seed: number): Fight {
   const classes = BERSERK_RESPECT.classes as Set<string>;
   const had = classes.has('heavy');
   if (mode === 'after') classes.add('heavy'); else classes.delete('heavy');
   try {
     const L = structuredClone(base), rng = new Rng(seed * 4001 + 17);
-    const kSpawn = L.spawns.enemies.find((e) => e.id === K.knight.id);
-    if (!kSpawn) throw new Error(`knight ${K.knight.id} missing`);
+    const kSpawn = L.spawns.enemies.find((e) => e.id === heavyId);
+    if (!kSpawn) throw new Error(`heavy ${heavyId} missing`);
     L.spawns.enemies = [kSpawn];
     (COMBAT as B).shurikenMax = SHURIKENS;
     const sim = new Sim(L);
-    const x = START[0] + rng.range(-0.5, 0.5), z = START[1] + rng.range(-0.5, 0.5), yaw = Math.atan2(K.knight.at[0] - x, K.knight.at[1] - z);
+    const x = START[0] + rng.range(-0.5, 0.5), z = START[1] + rng.range(-0.5, 0.5), yaw = Math.atan2(post[0] - x, post[1] - z);
     L.spawns.player = { x, y: sim.physics.groundHeight(x, z).y + 0.02, z };
     L.spawns.playerYaw = yaw;
     const player = components.createPlayer(sim, L) as B;
     if (mode !== 'noBerserk') player.grantAbility('berserk');
     components.spawnEnemies(sim, L);
     const foes = (sim.actors as Actor[]).filter((a) => a !== player), knight = foes[0] as B;
-    if (foes.length !== 1 || knight.id !== K.knight.id || knight.view().ninjaClass !== 'heavy') throw new Error('knight must be alone');
+    if (foes.length !== 1 || knight.id !== heavyId || knight.view().ninjaClass !== 'heavy') throw new Error('heavy must be alone');
     player.health.max = player.health.hp = HEARTS;
     const fullHp = knight.maxHp() as number, box = kSpawn.guardBox ?? null;
     const eye = new GameEye(sim.physics, player, yaw), lag = lagFrames(seed), queue: (InputState | null)[] = [];
@@ -102,7 +100,7 @@ function one(base: Level, mode: 'before' | 'after' | 'noBerserk', seed: number):
         outRunB = nowB && off ? outRunB + FIXED_DT : 0;
         o.maxOutOfPicBerserk = Math.max(o.maxOutOfPicBerserk, +outRunB.toFixed(2));
       }
-      const distPost = Math.hypot(knight.pos.x - K.knight.at[0], knight.pos.z - K.knight.at[1]);
+      const distPost = Math.hypot(knight.pos.x - post[0], knight.pos.z - post[1]);
       o.maxFromPost = Math.max(o.maxFromPost, +distPost.toFixed(1));
       if (box && (knight.pos.x < box.min.x || knight.pos.x > box.max.x || knight.pos.z < box.min.z || knight.pos.z > box.max.z)) o.offGroundSteps++;
       const w = sim.physics.waterAt(knight.pos.x, knight.pos.z);
@@ -126,14 +124,14 @@ it.runIf(env.HBERSERK === '1')('blue knight Berserk Respect count', () => {
   const rules = HEALTH_RULES as unknown as Record<string, unknown>;
   if (!('regenByWaiting' in rules)) throw new Error('hearts by waiting cannot be switched off');
   rules.regenByWaiting = false;
-  summerSwitches(true);
-  (K as { on: boolean }).on = true;
-  (SUMMER_WOOD.quiet as { on: boolean }).on = true;
   const L = buildJourney(1);
-  say(`base ${env.HBERSERK_BASE ?? 'cc42a200'} | ${VERSION}, decent player | blue knight ${K.knight.id} alone on summer ground (${K.knight.at.join(', ')}) | ${HEARTS} hearts, ${SHURIKENS} shurikens | ${FIGHTS} fights per mode, seeds 1 to ${FIGHTS}`);
+  const hSpawn = L.spawns.enemies.filter((e) => e.class === 'heavy').sort((a, b) => Math.hypot(a.pos.x - J3_AT[0], a.pos.z - J3_AT[1]) - Math.hypot(b.pos.x - J3_AT[0], b.pos.z - J3_AT[1]))[0];
+  if (!hSpawn) throw new Error('no heavy spawn on level');
+  const post: readonly [number, number] = [hSpawn.pos.x, hSpawn.pos.z];
+  say(`base ${env.HBERSERK_BASE ?? 'cc42a200'} | ${VERSION}, decent player | summer heavy #${hSpawn.id} alone on J3 (${post[0].toFixed(1)}, ${post[1].toFixed(1)}) | ${HEARTS} hearts, ${SHURIKENS} shurikens | ${FIGHTS} fights per mode, seeds 1 to ${FIGHTS}`);
   for (const mode of ['before', 'after', 'noBerserk'] as const) {
     const all: Fight[] = [];
-    for (let seed = 1; seed <= FIGHTS; seed++) { const f = one(L, mode, seed); all.push(f); console.log(`[hberserk fight] ${JSON.stringify(f)}`); }
+    for (let seed = 1; seed <= FIGHTS; seed++) { const f = one(L, hSpawn.id, post, mode, seed); all.push(f); console.log(`[hberserk fight] ${JSON.stringify(f)}`); }
     const won = all.filter((f) => f.end === 'won');
     const uses = all.flatMap((f) => f.berserks), killed = uses.filter((u) => u.killedFromFull).length;
     const pcts = uses.map((u) => u.pct);
