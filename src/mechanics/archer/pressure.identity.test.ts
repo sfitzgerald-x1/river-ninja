@@ -59,7 +59,7 @@ it.runIf(ENV.IDENT === '1' && ENV.ONLY !== 'king')('every archer encounter of bo
         const arch = all.filter((a) => archerIds.has(a.id));
         const mine = arch.filter((a) => a.groupId === g);
         const c = { x: mine.reduce((s, a) => s + a.pos.x, 0) / mine.length, y: mine.reduce((s, a) => s + a.pos.y, 0) / mine.length, z: mine.reduce((s, a) => s + a.pos.z, 0) / mine.length };
-        const cps = L.checkpoints.map((k) => k.pos).filter((p) => Math.hypot(p.x - c.x, p.z - c.z) > 15).sort((p, q) => Math.hypot(p.x - c.x, p.z - c.z) - Math.hypot(q.x - c.x, q.z - c.z));
+        const cps = L.checkpoints.filter((k) => k.bossExit === undefined).map((k) => k.pos).filter((p) => Math.hypot(p.x - c.x, p.z - c.z) > 15).sort((p, q) => Math.hypot(p.x - c.x, p.z - c.z) - Math.hypot(q.x - c.x, q.z - c.z));
         const cp = cps[0];
         const d = Math.hypot(cp.x - c.x, cp.z - c.z);
         const sx = c.x + ((cp.x - c.x) / d) * 18, sz = c.z + ((cp.z - c.z) / d) * 18;
