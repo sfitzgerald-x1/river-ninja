@@ -21,7 +21,9 @@ function rig(aspect = 16 / 9, sees: (to: { y: number }) => boolean = () => true)
   const see = (v: CharacterView) => { t += 1 / 60; vfx.update(1 / 60, [player, v], t, []); const q = (vfx as unknown as { farSigns: { x: number; y: number; z: number; share: number }[] }).farSigns; return { share: q[0]?.share ?? 0, at: q[0], n: q.length }; };
   /** How often that layer is painted at the place the projector gives. */
   const painted = (visible: boolean) => { let n = 0; const paper = new Proxy({ canvas: {}, createRadialGradient: () => ({ addColorStop() {} }), translate: (x: number, y: number) => { if (x > 123 && x < 150 && y < 45 && y > 20) n++; /* (beside it) */ } } as Record<string, unknown>, { get: (o, k) => Reflect.get(o, k) ?? (() => {}), set: () => true }) as unknown as CanvasRenderingContext2D; vfx.drawScreen(paper, 1280, 720, t, () => ({ x: 123, y: 45, visible })); return n; };
-  return { see, bus, painted, world: (physics: PhysicsWorld) => { (vfx as unknown as { physics: unknown }).physics = physics; } };
+  /** Paints the layer over the picture (1280 x 720, as wide as the camera sees) and gives a place's pixel there. */
+  const screen = (p: { x: number; y: number; z: number }) => { const project = (o: { x: number; y: number; z: number }) => { const q = new T.Vector3(o.x, o.y, o.z).project(camera); return { x: (q.x + 1) * 640, y: (1 - q.y) * 360, visible: q.z < 1 }; }; vfx.drawScreen(ctx as unknown as CanvasRenderingContext2D, 1280, 720, t, project as never); return project(p); };
+  return { see, bus, vfx, screen, painted, world: (physics: PhysicsWorld) => { (vfx as unknown as { physics: unknown }).physics = physics; } };
 }
 
 describe('the glint on a drawn bow', () => {
@@ -71,5 +73,15 @@ describe('the glint on a drawn bow', () => {
     const v = her(-34, { animProgress: 0.5 }), bow = bowOf(v, new T.Vector3()), chest = { x: 1, y: 1.02, z: -34 }, he = { x: 0, y: 1.19, z: 0 }, camera = { x: 0, y: 2, z: 6 }, low = behind(1.65);
     expect([low.lineOfSight(he, bow), low.lineOfSight(he, chest), low.lineOfSight(camera, chest), low.lineOfSight(camera, bow)], 'he: bow, chest; the camera: chest, bow').toEqual([false, false, false, true]);
     const a = rig(); a.world(low); expect(a.see(v).share).toBeGreaterThan(0.9 * OPEN); const b = rig(); b.world(behind(1.8)); expect(b.see(v).share).toBe(0);
+  });
+  it('a beam hides her from him and from the camera: no glint, but the mark hangs at her place in the picture, from the first frame until she lets go (Sol, 36 m)', () => {
+    for (const d of [10, 16, 24, 36, 44]) {
+      const { see, bus, vfx, screen } = rig(16 / 9, () => false); bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, 6 - d), kind: 'shoot', duration: 0.9 });
+      for (let i = 0; i <= 54; i++) { const v = her(6 - d, { animProgress: i / 54 }); expect(see(v).share).toBe(0); const at = screen(v3(v.pos.x, v.pos.y + 2.1, v.pos.z)), o = vfx.offscreen, m = o.marks[0]; expect(o.shown, `${d} m, step ${i}`).toBe(1); expect(m.over).toBe(true); expect(m.alpha).toBeGreaterThan(i > 5 ? 0.99 : 0); expect(Math.abs(m.x - at.x)).toBeLessThan(2 * m.reach); expect(Math.abs(m.y - at.y)).toBeLessThan(2 * m.reach); }
+      for (let i = 0; i < 14; i++) { see(her(6 - d, { anim: 'bowRelease', telegraph: undefined })); screen(v3()); } expect(vfx.offscreen.shown, 'the arrow has left').toBe(0);
+    }
+  });
+  it('where he sees the glint, or her near by, there is no mark in the picture', () => {
+    for (const d of [10, 16, 24, 36]) { const { see, bus, vfx, screen } = rig(); bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, 6 - d), kind: 'shoot', duration: 0.9 }); for (let i = 0; i <= 54; i++) { see(her(6 - d, { animProgress: i / 54 })); screen(v3()); expect(vfx.offscreen.shown, `${d} m`).toBe(0); } }
   });
 });
