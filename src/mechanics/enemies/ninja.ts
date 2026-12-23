@@ -18,6 +18,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { Answer, type AnswerHost } from './answer';
 import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
@@ -517,6 +518,8 @@ export class NinjaActor implements EnemyActor {
   private unreachableT = 0;
 
   // death / anim
+  /** ANSWERS (EnemySpawn.answersUnreachable, answer.ts): null without the field, and then nothing of it runs. */
+  private readonly answer: Answer | null;
   private dead = false;
   private assassinated = false;
   private deadTime = 0;
@@ -535,6 +538,7 @@ export class NinjaActor implements EnemyActor {
     this.spawnPos = { ...spawn.pos };
     this.guardBox = spawn.guardBox ?? null;
     this.reserve = spawn.reserve ?? null;
+    this.answer = spawn.answersUnreachable ? new Answer(this.answerHost()) : null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
@@ -724,6 +728,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private becomeUnaware(ctx: SimContext): void {
+    this.answer?.forget();
     this.endFootTry();
     if (this.guardBox !== null && (this.aware === 'alert' || this.aware === 'searching')) {
       this.guardLetGo = true;
@@ -864,10 +869,12 @@ export class NinjaActor implements EnemyActor {
       return { applied: true, damage: r.damage, killed: true, executed: true };
     }
     const silent = hit.kind === 'assassination';
+    if (this.answer !== null && !silent && this.answer.turns(ctx, hit) && !this.lurking) return this.turnHit(ctx, hit);
     // LAUNCHABLE is decided BEFORE anything about this hit changes its state (the same predicate the cue reads)
     const canLaunch = launchOf(hit) > 0 && this.launchable();
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const fromPlayer = !!ctx.player && hit.attackerId === ctx.player.id;
+    if (fromPlayer) this.answer?.took(r.damage);
     if (fromPlayer && r.damage > 0 && this.guardBox !== null) {
       this.guardHurtAt = ctx.time;
       this.guardOut = 0;
@@ -974,6 +981,65 @@ export class NinjaActor implements EnemyActor {
     return { applied: true, damage: r.damage, killed: false, staggered: this.action === 'stagger' };
   }
 
+  /** ANSWERS, the backstop: the hit is turned as by a guard (no damage, no stagger); it alerts and tells him what any hit tells. */
+  private turnHit(ctx: SimContext, hit: HitInfo): HitResultEx {
+    if (this.guardBox !== null) {
+      // (a guard may throw at a player off its ground only while it has been hurt by him: a turned hit counts)
+      this.guardHurtAt = ctx.time;
+      this.guardOut = 0;
+      this.guardIgnores = this.guardLetGo = false;
+    }
+    this.struckInReserve();
+    const o = this.blowOrigin(hit, ctx);
+    this.becomeAlert(ctx, 'hit', o.pos, null, o.seen ? KNOW.sight : KNOW.hit);
+    return { applied: false, damage: 0, killed: false, deflected: true };
+  }
+  /** ANSWERS: what answer.ts may see and do of this body. */
+  private answerHost(): AnswerHost {
+    return {
+      self: this,
+      box: this.guardBox,
+      squad: () => this.squad!,
+      felt: () => this.seen || this.heard,
+      sees: () => this.seen,
+      told: (now) => !!this.squad?.center && this.squad.centerRank === KNOW.sight && now - this.squad.centerTime <= FIXED_DT * 1.5,
+      grounded: () => this.grounded,
+      surface: (ctx) => this.mySurface(ctx),
+      routed: (surf) => this.route !== null && this.routeTo === surf,
+      mayThrow: (ctx, p) => this.grounded && this.footingT <= 0 && this.throwCooldown <= 0 && ctx.time >= this.ambushStrikeAt && this.guardMayThrow(ctx, p),
+      throwAt: (ctx, p) => {
+        this.role = 'throw';
+        this.startThrow(ctx, p);
+      },
+      stuck: () => this.unreachable,
+      hold: () => {
+        this.coverBelow();
+        this.unreachableT = 0;
+      },
+      unstick: () => {
+        this.unreachable = false;
+        this.resetProgress();
+      },
+      retry: (ctx) => {
+        this.unreachableT += ctx.dt;
+        if (this.unreachableT < NINJA_AI.unreachableRetry) return;
+        this.unreachable = false;
+        this.resetProgress();
+      },
+      quit: () => {
+        if (this.squad!.melee.has(this.id)) this.squad!.releaseMelee(this.id);
+        this.squad!.leaveRing(this.id);
+        this.clearRoute();
+        this.throwHold = 0;
+        this.role = 'hold'; // (a defensive role: integrate never lets it step over an edge)
+      },
+      go: (ctx, to) => this.moveTo(ctx, to, NINJA.chaseSpeed, 0.25),
+      face: (yaw) => {
+        this.wantYaw = yaw;
+      },
+    };
+  }
+
   /**
    * What a hit reveals about the attacker. A close attacker (≤ NINJA_AI.hitRevealRange) the ninja can see right now —
    * ignoring the facing cone: it was just cut — gives away its position. Anything else (projectiles, unseen attackers)
@@ -998,6 +1064,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private die(hit: HitInfo, silent: boolean, time: number): void {
+    this.answer?.forget();
     this.squad?.setStirred(this.id, false); // (a dead member no longer keeps its squad awake)
     this.interruptAction();
     this.squad?.releaseClimb(this.id);
@@ -1188,6 +1255,7 @@ export class NinjaActor implements EnemyActor {
         if (im.seq <= this.heardSeq) continue;
         if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact)
           this.hearImpact(ctx, im);
+        if (this.answer !== null && !this.lurking && (this.aware === 'alert' || this.aware === 'searching')) this.answer.heard(ctx, im);
       }
       this.heardSeq = ears.lastSeq;
     }
@@ -1280,14 +1348,15 @@ export class NinjaActor implements EnemyActor {
           break;
         case 'alert':
           if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
-          else this.combat(ctx);
+          else if (this.answer === null || !this.answer.act(ctx)) this.combat(ctx);
           break;
         case 'searching':
           if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
-          else this.search(ctx);
+          else if (this.answer === null || !this.answer.act(ctx)) this.search(ctx);
           break;
       }
     }
+    if (this.answer !== null && (this.aware === 'alert' || this.aware === 'searching')) this.answer.think(ctx);
     if (this.glanceT > 0) {
       this.glanceT -= ctx.dt;
       if (this.aware === 'unaware' || this.aware === 'suspicious') this.wantYaw = this.glanceYaw;
@@ -1812,6 +1881,7 @@ export class NinjaActor implements EnemyActor {
     // old blade never strips a fresh same-id blade that has taken its place
     const owns = !!this.squad && this.squad.members.get(this.id) === this;
     if (!owns) this.squad = null;
+    this.answer?.forget();
     this.interruptAction();
     this.releaseTokens();
     this.clearRoute();
@@ -2547,6 +2617,7 @@ export class NinjaActor implements EnemyActor {
     // taken only at a validated take-off, right before the commitment; while both tokens are in use by committed
     // squad-mates the others cover from below (throwers)
     if (!home && up && squad.pursuersFull(this.id)) {
+      this.answer?.waits(ctx.time);
       this.coverBelow();
       return false;
     }
@@ -2561,6 +2632,7 @@ export class NinjaActor implements EnemyActor {
       this.upD = d;
       this.upAt = ctx.time;
       if (!allowed) {
+        this.answer?.waits(ctx.time);
         this.coverBelow();
         return false;
       }
@@ -2619,6 +2691,7 @@ export class NinjaActor implements EnemyActor {
     }
     // validated take-off: NOW the token (a ready squad-mate may have taken the last one: cover from below)
     if (!home && up && !squad.requestClimb(this.id)) {
+      this.answer?.waits(ctx.time);
       this.coverBelow();
       return false;
     }
@@ -3420,6 +3493,7 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- actions
   private startWindup(ctx: SimContext): void {
+    this.answer?.answered();
     this.action = 'windup';
     this.actionT = 0;
     this.pincerWait = 0;
@@ -3566,6 +3640,7 @@ export class NinjaActor implements EnemyActor {
             vel: { x: dir.x * NINJA.shurikenSpeed, y: dir.y * NINJA.shurikenSpeed, z: dir.z * NINJA.shurikenSpeed },
             gravity: NINJA.shurikenGravity,
           });
+          this.answer?.answered();
           this.action = 'throwRelease';
           this.actionT = 0;
           this.throwCooldown = this.rng.range(NINJA.throwCooldownMin, NINJA.throwCooldownMax);
@@ -4163,6 +4238,7 @@ export class NinjaActor implements EnemyActor {
     // knocked out of the world: the ninja is lost (no shout)
     if (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {
       this.health.damage(this.health.hp);
+      this.answer?.forget();
       this.dead = true;
       this.stopListening();
       this.shoutIn = null;
