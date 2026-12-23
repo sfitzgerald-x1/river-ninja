@@ -12,7 +12,10 @@ import { chestOf } from '../shared/targeting';
 import { BANDIT, COMBAT } from '../shared/tuning';
 import { BANDIT_AI, type BanditActor } from './bandit';
 import { KING_OF_SQUAD, type SquadKing } from './common';
-import { at, setup, setupReal, spawn, type World } from './testkit';
+import { at, setup, setupReal, spawn as plainSpawn, type World } from './testkit';
+
+/** Everybody here has a border, one that is never passed: only then are these rules for him (bandit.ts `bordered`). */
+const spawn: typeof plainSpawn = (id, pos, yaw, extra, kind) => plainSpawn(id, pos, yaw, { letGo: { post: 1000, gap: 1000 }, ...extra }, kind);
 
 const CAP = 24;
 const THROW = COMBAT.shurikenDamage;

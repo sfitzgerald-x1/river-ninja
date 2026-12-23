@@ -7,7 +7,10 @@ import { terrainFromFn } from '../../core/terrain';
 import { squadFor } from '../enemies';
 import { BANDIT, MOVE } from '../shared/tuning';
 import { KING_OF_SQUAD, type SquadKing } from './common';
-import { at, flatLevel, setup, solid, spawn } from './testkit';
+import { at, flatLevel, setup, solid, spawn as plainSpawn } from './testkit';
+
+/** Everybody here has a border, one that is never passed: only then does he wade (bandit.ts `bordered`). */
+const spawn: typeof plainSpawn = (id, pos, yaw, extra, kind) => plainSpawn(id, pos, yaw, { letGo: { post: 1000, gap: 1000 }, ...extra }, kind);
 
 type Held = Actor & { health: { hp: number; max: number; invuln: number } };
 type Kind = 'bandit' | 'lieutenant';
