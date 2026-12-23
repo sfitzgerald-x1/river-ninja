@@ -146,6 +146,32 @@ for (const seed of SEEDS)
       }
     }, T);
 
+    it('along the wall with his shoulder to it he crosses the well on foot too, both ways: its sides are no step he stands before', () => {
+      const line: string[] = [], bad: string[] = [];
+      let tries = 0;
+      for (const [state, l] of [['shut', shut(L)], ['open', open(L)]] as const) {
+        const sim = new Sim(l), { p } = realPlayer(sim);
+        let freed = 0, longest = 0;
+        sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
+        // (from the wall's face, his radius and 1 cm, out to the middle of the well; leaning on the wall too, but not where the door stands open)
+        for (const dir of [1, -1]) for (const z of [788.96, 789, 789.05, 789.15, 789.4]) for (const lean of state === 'shut' ? [0, 0.15] : [0]) {
+          const name = `gate ${state}, ${dir > 0 ? 'east' : 'west'} at z ${z}, leaning ${lean}`, there = () => (dir > 0 ? p.pos.x > 19.5 : p.pos.x < 12.5);
+          p.respawn({ x: dir > 0 ? 11 : 21, y: DECK + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
+          for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+          let k = 0;
+          for (; k < 300 && !there(); k++) chainStep(sim, p, dir * (Math.PI / 2 + lean), k, ON_FOOT);
+          tries++;
+          longest = Math.max(longest, k);
+          if (!there()) bad.push(`${name}: after 5 s still at ${show(p.pos)}`);
+        }
+        if (freed) bad.push(`gate ${state}: the game had to free him ${freed} times`);
+        line.push(`gate ${state}: the longest ${(longest * FIXED_DT).toFixed(2)} s`);
+      }
+      console.log(`LOW LANDING seed ${seed}: along the wall over the well ${tries} tries, ${line.join(', ')}; faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
+      expect(tries).toBe(30);
+      expect(bad).toEqual([]);
+    }, T);
+
     it('nobody is held in the doorway, on the treads or in the well: set down there he stands within 2 s and walks out; the shut bar is never passed', () => {
       for (const [state, l] of [['shut', shut(L)], ['open', open(L)]] as const) {
         const sim = new Sim(l), { p } = realPlayer(sim), ph = sim.physics, bad: string[] = [];

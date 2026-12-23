@@ -17,8 +17,9 @@ export const DRILL_YARD = {
   sanmon: { x0: 24.13, x1: 31.88, z0: 787.8, z1: 790.6, lintel: 72.9 },
   /** `landing`: the landing before it and its sill, 1 m under W1's deck (the Mechanics Lead, 2026-12-23): from any footing the real player's feet rise 6.4 m at most,
    *  so from a landing at the deck's height they came within 2.9 m of the yard wall's top, all along it, past the shut gate. The last metre is
-   *  climbed BEHIND the bar, on treads `tread` deep in a well in W1's deck; the deck past the well stays 2.2 m wide */
-  w1Door: { x0: 15, x1: 17, head: 73.5, stairFoot: 22, landing: 69.5, tread: 0.4 },
+   *  climbed BEHIND the bar, on `treads` steps in a well in W1's deck, each `tread` deep: no deeper than 0.3, or whoever walks along the wall with his
+   *  shoulder to it does not reach the last one and stands before the well's side, 0.5 m high. The deck past the well: 2.5 m, 2.1 before its merlon */
+  w1Door: { x0: 15, x1: 17, head: 73.5, stairFoot: 22, landing: 69.5, treads: 3, tread: 0.3 },
   westWall: { x0: -40.5, x1: -39.5, over: 1 },
   eastWall: { x0: 61.5, x1: 62.5, z1: 833, spineFrom: 812, postern: { z0: 805.5, z1: 808.5, head: 71.5 } },
   lane: { z0: 822, z1: 823.5, x0: -62, spineFrom: 29 },
@@ -37,7 +38,7 @@ export const DRILL_YARD = {
 /** the rim's ground stands over the wall's top here (a run ends there: nothing buried in the rock) */
 const ends = (b: PalaceBuilder, x: number, z0: number, z1: number, top: number) => b.low(x, z0, x + 1, z1) >= top - 0.5;
 
-/** W1's DECK ROUND THE WELL behind its door: the strip past the well and the run on to the sanmon. Laid after the palace's other pieces: no id of theirs moves. */
+/** W1's DECK ROUND THE WELL behind its door: the strip past the well and the run on to the sanmon. Laid after the palace's gates and garrison, which stand on none of it. */
 export function closeW1Well(level: Level): void {
   const D = DRILL_YARD, w1 = D.w1, b = new PalaceBuilder(level), deck = LADDER.deck;
   b.block(D.w1Door.x0, wellEnd(), D.w1Door.x1, w1.z1, deck, 'stone', 'walk-deck');
@@ -45,7 +46,7 @@ export function closeW1Well(level: Level): void {
 }
 
 /** the well behind W1's door: from the wall's inner face to the head of its treads */
-const wellEnd = () => DRILL_YARD.w1.z0 + 3 * DRILL_YARD.w1Door.tread;
+const wellEnd = () => DRILL_YARD.w1.z0 + DRILL_YARD.w1Door.treads * DRILL_YARD.w1Door.tread;
 /** `lowLanding` false: the landing before W1's door at the deck's own height (a comparison build) */
 export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   const D = DRILL_YARD;
@@ -69,7 +70,7 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
     const land = lowLanding ? D.w1Door.landing : deck;
     b.stair('-x', D.w1Door.x1, D.w1Door.stairFoot, ob.min.z - 2, ob.min.z, land, 'walk-stair');
     b.block(14.5, ob.min.z - 2, D.w1Door.x1, ob.max.z, land, 'stone', 'walk-deck');
-    if (lowLanding) b.stair('+z', D.w1.z0, wellEnd(), D.w1Door.x0, D.w1Door.x1, deck - (deck - land) / 4, 'walk-stair', land);
+    if (lowLanding) b.stair('+z', D.w1.z0, wellEnd(), D.w1Door.x0, D.w1Door.x1, deck - (deck - land) / (D.w1Door.treads + 1), 'walk-stair', land);
   }
   // THE SANMON: its four posts boxed into a closed gatehouse (two sides of two halves each) under a new lintel, to 80
   const posts = level.solids.filter((s) => s.tag === 'temple-gate-post' && s.box.min.z >= D.sanmon.z0 - 0.05 && s.box.max.z <= D.sanmon.z1 + 0.05).sort((a, c) => a.box.min.x - c.box.min.x || a.box.min.z - c.box.min.z);
