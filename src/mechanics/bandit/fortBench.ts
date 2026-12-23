@@ -3,7 +3,8 @@
 // court-relative coordinates then apply unchanged. Only the King's group and the fort's allies (EnemySpawn.fortId) are
 // kept. fight(kind, seed, { camp: 'fort' }). World coordinates = bench coordinates − FORT_BENCH_SHIFT.
 import type { EnemySpawn, Level, Solid } from '../../core/contract';
-import { buildAscent } from '../../world/ascent';
+import { buildJourney } from '../../world/ascent/journey';
+import { KING_ROCK } from '../../world/kingRock';
 /** The shift applied to the world's fort (bench = world + shift). */
 export const FORT_BENCH_SHIFT = { x: 0, y: -6, z: 140 };
 const D = FORT_BENCH_SHIFT;
@@ -23,11 +24,13 @@ function shift(o: unknown): void {
   }
   for (const [k, v] of Object.entries(r)) if (v && typeof v === 'object' && !SKIP.has(k)) shift(v);
 }
-let cached: Level | null = null;
+const kept = new Map<string, Level>(); // PROOF ONLY: the JOURNEY's fort, one for each shape of the ridge
 /** The fort bench level (a fresh copy each call; `extra` solids added). */
 export function fortBenchLevel(extra: Solid[] = []): Level {
+  const ridge = JSON.stringify([KING_ROCK.crest, KING_ROCK.trim]);
+  let cached = kept.get(ridge);
   if (!cached) {
-    const lv = buildAscent(1);
+    const lv = buildJourney(1);
     const king = lv.spawns.enemies.find((e) => e.boss === 'banditKing')!;
     const fortId = (king as EnemySpawn & { fortId?: number }).fortId;
     // his fight: his own group and his fort's archers. Others may carry the fort's id only to leave when he falls (the two
@@ -50,7 +53,7 @@ export function fortBenchLevel(extra: Solid[] = []): Level {
       r.surfaceY = r.surfaceY.map((y) => y + D.y);
     }
     lv.rivers = rivers;
-    cached = lv;
+    kept.set(ridge, (cached = lv));
   }
   const lv = structuredClone(cached);
   lv.solids.push(...extra);

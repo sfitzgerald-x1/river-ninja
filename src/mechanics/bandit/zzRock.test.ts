@@ -1,6 +1,6 @@
 // @ts-nocheck
 // PROOF ONLY, never to be merged: the rock north of the Bandit King's road, cut (KING_ROCK_ON) against as it was, on the JOURNEY (the ordinary
-// bench builds a level without the cut). His 120 average + 40 skilled fights in his real fort, compared step by step; and his two men on the road.
+// bench builds a level without the cut; here fortBench.ts builds the JOURNEY fort). His 120 average + 40 skilled fights, step by step; and his two men on the road.
 import { expect, it } from 'vitest';
 import { distXZ } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
@@ -16,14 +16,17 @@ const ridge = (on: boolean): void => { const r = on ? NEW : OLD; KING_ROCK.crest
 const side = (on, f) => { ridge(on); try { return f(); } finally { ridge(true); } };
 const mix = (h, v) => Math.imul(h ^ (Math.round(v * 1e6) | 0), 16777619) >>> 0;
 const hashOf = (as) => { let h = 2166136261; for (const a of as) for (const v of [a.id, a.pos.x, a.pos.y, a.pos.z, a.yaw, a.hp?.() ?? 0]) h = mix(h, v); return h; };
-it('the cut is in the bench, and nothing but the cut', () => {
-  const [a, b] = [false, true].map((on) => side(on, () => fortBenchLevel()));
-  let n = 0, box = [1e9, -1e9, 1e9, -1e9]; const t = a.terrain;
-  t.heights.forEach((h, i) => { if (h === b.terrain.heights[i]) return; n++; const x = t.originX + (i % t.cols) * t.cellSize, z = t.originZ + Math.floor(i / t.cols) * t.cellSize - 140; box = [Math.min(box[0], x), Math.max(box[1], x), Math.min(box[2], z), Math.max(box[3], z)]; });
-  console.log(`[rock] ground points that differ: ${n}, x ${box[0]} to ${box[1]}, z ${box[2]} to ${box[3]} | solids ${a.solids.length} / ${b.solids.length} | enemies ${a.spawns.enemies.map((e) => e.id).join(' ')} / ${b.spawns.enemies.map((e) => e.id).join(' ')}`);
-  expect(n).toBeGreaterThan(0);
+const POINTS = ['(-30, -98)', '(-30, -96)', '(-28, -96)', '(-26, -96)'];
+let sound = false; // (no fight is played on two grounds that do not differ as they should)
+it('CONTROL: the two grounds differ at the four points of the ridge and nowhere else, in the bench of his fights and on the journey', () => {
+  const differ = (build, dz) => { const [a, b] = [false, true].map((on) => side(on, build)), t = a.terrain, out = []; t.heights.forEach((h, i) => { if (h !== b.terrain.heights[i]) out.push([`(${t.originX + (i % t.cols) * t.cellSize}, ${t.originZ + Math.floor(i / t.cols) * t.cellSize - dz})`, h, b.terrain.heights[i]]); }); return { out, a, b }; };
+  const bench = differ(() => fortBenchLevel(), 140), world = differ(() => buildJourney(1), 0);
+  for (const [n, d] of [['bench', bench], ['journey', world]]) console.log(`[rock] CONTROL ${n}: ${d.out.length} points differ: ${d.out.map(([q, x, y]) => `${q} ${x.toFixed(2)} -> ${y.toFixed(2)}`).join(', ')} | solids ${d.a.solids.length} / ${d.b.solids.length} | decor ${d.a.decor?.length} / ${d.b.decor?.length}`);
+  for (const d of [bench, world]) expect(d.out.map(([q]) => q).sort()).toEqual([...POINTS].sort());
+  sound = true;
 }, 0);
 it('fights', () => {
+  if (!sound) throw new Error('the control is red: nothing is played');
   let same = 0; const diff = [];
   for (const [kind, n] of [['decent', 120], ['skilled', 40]]) for (let s = 1; s <= n; s++) {
     const [a, b] = [false, true].map((on) => side(on, () => {
@@ -38,6 +41,7 @@ it('fights', () => {
   console.log(`[rock] FIGHTS identical ${same} of 160; differing: ${diff.join(' ') || 'none'}`);
 }, 0);
 it('his two men on the road', () => {
+  if (!sound) throw new Error('the control is red: nothing is played');
   const run = (on) => side(on, () => {
     const lv = buildJourney(1); const men = lv.spawns.enemies.filter((e) => e.id === 119 || e.id === 120); lv.spawns.enemies = [];
     const out = [`men ${men.map((m) => `${m.id} (${m.pos.x}, ${m.pos.y.toFixed(2)}, ${m.pos.z})`).join(' ')}`];
