@@ -1,11 +1,11 @@
 // THE RONIN IN A BATTLE (Level.battles): the shared turn, his place near the player, the ground in place of his leash, and the ronin who stands
 // by. Real ronin, reds and player, who is put back on his spot every step, stays whole, and looks at the ronin through the game's kind of
-// camera. What anybody begins is read from the published events, where he stands from his position.
+// camera (4 m behind him, before a wall if there is one). What anybody begins is read from the published events, where he stands from his position.
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Battle, type EnemySpawn, type HitKind, type InputState, type Level } from '../../core/contract';
+import { FIXED_DT, type Action, type Battle, type EnemySpawn, type HitKind, type InputState, type Level, type Solid } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { angleDiff, box3, distXZ, type Vec3 } from '../../core/math';
-import { arena, flatLevel } from '../archer/testkit';
+import { angleDiff, box3, dirFromYawPitch, distXZ, rightFromYaw, type Vec3 } from '../../core/math';
+import { arena, flatLevel, solid } from '../archer/testkit';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
 import { battleProblems, standsBy } from '../shared/battle';
@@ -24,8 +24,8 @@ type Rules = Partial<Omit<Battle, 'groupId' | 'gap'>>;
 const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 const sp = (id: number, x: number, z: number, cls: 'wanderer' | 'blade', extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: P(x, z), yaw: PI, groupId: G, ...extra });
 
-function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0)) {
-  const level: Level = { ...flatLevel(), ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) };
+function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), solids: Solid[] = []) {
+  const level: Level = { ...flatLevel(solids), ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) };
   level.spawns = { ...level.spawns, enemies };
   const w = arena(enemies, he, { level });
   const r = w.enemies.filter((e): e is WandererActor => e instanceof WandererActor);
@@ -35,6 +35,12 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0)) {
   const f = {
     w, r, reds: w.blades, b: new Battles(level),
     he: { ...he }, swing: false, look: (): Vec3 => r[0].pos, seen: scriptedInput(),
+    /** The camera's tilt, radians up. */
+    pitch: 0,
+    /** He runs by himself on these keys: nobody puts him back on `he`. */
+    free: false, keys: [] as Action[],
+    /** The groups whose battle the runner has reported as won. */
+    won: [] as number[],
     /** Every warning: whose, when, and whether his whole figure was in the player's picture. */
     begun: [] as { id: number; t: number; shown: boolean }[],
     turn: () => squadFor(w.sim.physics, G).turn!,
@@ -42,14 +48,17 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0)) {
     step(): void {
       health.hp = health.max;
       for (const n of w.blades) if (n.alive()) n.health.hp = n.health.max; // (his swings kill none of them: the row says who falls)
-      Object.assign(w.player.pos, f.he);
-      const p = w.player.pos, yaw = yawToward(p, f.look()), i: InputState = scriptedInput([], f.swing ? ['attack'] : [], [], yaw);
-      i.cameraPos = P(p.x - Math.sin(yaw) * 4, p.z - Math.cos(yaw) * 4, p.y + 2.2);
+      if (!f.free) Object.assign(w.player.pos, f.he);
+      const p = w.player.pos, yaw = yawToward(p, f.look()), i: InputState = scriptedInput(f.keys, f.swing ? ['attack'] : [], [], yaw);
+      const aim = dirFromYawPitch(yaw, f.pitch), back = (m: number) => P(p.x - aim.x * m, p.z - aim.z * m, p.y + 2.2 - aim.y * m), wall = w.sim.physics.raycast(back(0), back(4));
+      i.cameraPos = back(wall ? Math.max(0, wall.t * 4 - 0.2) : 4);
+      i.aimDir = aim;
+      i.cameraPitch = f.pitch;
       i.fovY = PI / 3;
       i.aspect = 16 / 9;
       f.seen = i;
       w.sim.step(i, FIXED_DT);
-      f.b.step(w.ctx());
+      f.won.push(...f.b.step(w.ctx()).won);
     },
     run(secs: number, each: () => boolean | void = () => {}): boolean {
       for (let k = 0; k < Math.round(secs * 60); k++) {
@@ -67,7 +76,12 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0)) {
       }),
     hit: (e: EnemyActor, kind: HitKind, extra: Partial<MechanicsHitInfo> = {}) => deliverHit(w.ctx(), e, { ...makeHit(w.player, e, { kind, damage: 10, knockback: 3 }), ...extra }),
   };
-  w.sim.events.on('enemyTelegraph', (e) => void f.begun.push({ id: e.enemyId, t: w.sim.time, shown: [0.15, 1.8].every((y) => inPicture(w.sim.context(f.seen, FIXED_DT), { ...e.pos, y: e.pos.y + y })) }));
+  // (his feet, his head and both shoulders)
+  w.sim.events.on('enemyTelegraph', (e) => {
+    const c = w.sim.context(f.seen, FIXED_DT), right = rightFromYaw(f.seen.cameraYaw);
+    const shown = [[0, 0.15], [0, 1.8], [0.35, 1.35], [-0.35, 1.35]].every(([side, y]) => inPicture(c, P(e.pos.x + right.x * side, e.pos.z + right.z * side, e.pos.y + y)));
+    f.begun.push({ id: e.enemyId, t: w.sim.time, shown });
+  });
   f.step(); // (everybody is placed)
   return f;
 }
@@ -170,7 +184,8 @@ describe('the ronin and the shared turn', () => {
     ['taken back, because the player looked away as it began', 'tell', (f) => void (f.look = () => P(f.r[0].pos.x * -9, f.r[0].pos.z * -9))],
   ];
   it.each(ways)("%s: his turn is over, and the red's warning begins after the gap", (name, when, act) => {
-    // (fails without settleTurn: the turn stands until `latest`, and `overran` counts it)
+    // (fails without settleTurn: the turn stands until `latest`, and `overran` counts it. Not so 'taken out of the game': there Squad.leave gives
+    // the turn back)
     const f = build([sp(7801, 0, 6, 'wanderer'), sp(7802, 4, 9, 'blade')], {}), r = f.r[0], red = 7802;
     f.w.alertAll();
     const there = () => (when === 'tell' ? ['drawTell', 'cutTell'] : ['lunge', 'cut']).includes(r.debug().action);
@@ -214,12 +229,38 @@ describe('the ronin and the shared turn', () => {
     expect(f.tells()[0]).toBeGreaterThanOrEqual(t0 + 1.5 - 1e-6);
     expect(f.tells()[0]).toBe(f.tells(7801)[0]);
   });
+  it('the player runs away, on a battle without a ground: he sprints after him, throws as he gets away, and the turn is his until the shuriken is past', () => {
+    // (the camera looks ahead: his arrow warns. He throws where his 30 m end, as in wanderer.test.ts. Without turnShot in settleTurn the turn
+    // ends as the shuriken leaves his hand; without settleTurn it outlasts it)
+    let threw = 0;
+    const h = PI / 4, from = P(-70, -70);
+    for (let k = 0; k < 5; k++) {
+      const gap = 4 + k, f = build([sp(7801 + k * 10, from.x - Math.sin(h) * gap, from.z - Math.cos(h) * gap, 'wanderer', { yaw: h })], {}, from), r = f.r[0];
+      f.free = true;
+      f.keys = ['forward', 'sprint'];
+      f.look = () => P(f.w.player.pos.x + Math.sin(h) * 10, f.w.player.pos.z + Math.cos(h) * 10);
+      f.w.alertAll();
+      let over = 0, lost = 0, kept = 0;
+      f.run(12, () => {
+        const live = f.live(r), his = f.turn().current() === r.id;
+        over = live ? 0 : over + 1;
+        if (live && !his) lost++;
+        if (his && over > 6) kept++; // (his turn ends 0.5 m behind the player: some 3 steps at 22 m/s after one who sprints)
+      });
+      expect(distXZ(f.w.player.pos, from), `gap ${gap}: he did run`).toBeGreaterThan(60);
+      expect(r.stats.chases, `gap ${gap}`).toBeGreaterThan(0);
+      expect({ lost, kept }, `gap ${gap}: steps`).toEqual({ lost: 0, kept: 0 });
+      expect(f.turn().stats, `gap ${gap}`).toMatchObject({ overran: 0, clashes: 0 });
+      if (r.stats.throws) threw++;
+    }
+    expect(threw, 'runs with a shuriken').toBeGreaterThanOrEqual(3);
+  });
 });
 
 describe('the edge of the ground', () => {
   const ground = [box3(-14, 0, 0, 14, 0, 40)];
   it('struck toward it with a heavy blow again and again he stays on it and goes on fighting, 20 runs', () => {
-    // (fails without the edge: the first blow from 0.5 m carries him over it)
+    // (two hold him, `offGround` in `integrate` and keepOnSide after it: it fails only without both, then the first blow from 0.5 m carries him over)
     for (let k = 0; k < 20; k++) {
       const x = (k % 5) * 2 - 4, f = build([sp(7801 + k, x, 0.5 + (k % 4) * 0.4, 'wanderer', { yaw: 0 })], { ground }, P(x, 3)), r = f.r[0];
       const beside = () => {
@@ -237,33 +278,92 @@ describe('the edge of the ground', () => {
       expect(f.run(10, () => (beside(), f.tells().length > n)), `run ${k}: he attacks again`).toBe(true);
     }
   });
-  it('the player steps out: he follows to the edge, not over it, and begins nothing across it', () => {
-    // (fails without the ground in offGround: he runs on after him, 3 m beyond it)
+  it('the player steps out: he follows to the edge, not over it, and begins nothing from the first step on which the player is over it', () => {
+    /** Warnings begun on steps on which the player stood across the edge. */
+    const across = (f: Fight) => {
+      const o = { n: 0, was: f.begun.length, look: (): void => {
+        if (f.w.player.pos.z < 0) o.n += f.begun.length - o.was;
+        o.was = f.begun.length;
+      } };
+      return o;
+    };
+    // (that he stays on it: `offGround` and keepOnSide, each alone would do)
     for (let k = 0; k < 10; k++) {
-      const f = build([sp(7801 + k, k - 5, 9, 'wanderer')], { ground }, P(0, 4)), r = f.r[0];
+      const f = build([sp(7801 + k, k - 5, 9, 'wanderer')], { ground }, P(0, 4)), r = f.r[0], o = across(f);
       f.w.alertAll();
       f.run(1 + k * 0.1);
       let low = Infinity;
-      f.run(1.5, () => void (f.he.z = Math.max(-4, f.he.z - 8 / 60))); // (what was begun may still land)
-      const n = f.tells().length;
-      f.run(5, () => void (low = Math.min(low, r.pos.z)));
-      expect(f.tells().length, `run ${k}`).toBe(n);
+      f.run(1.5, () => (o.look(), void (f.he.z = Math.max(-4, f.he.z - 8 / 60))));
+      f.run(5, () => (o.look(), void (low = Math.min(low, r.pos.z))));
+      expect(o.n, `run ${k}`).toBe(0);
       expect(low, `run ${k}: on it`).toBeGreaterThanOrEqual(-1e-9);
       expect(low, `run ${k}: he came to the edge`).toBeLessThan(4);
     }
+    // (THE GUARD OF edgeBetween IN `combat`: he owes the answer to two blocked cuts and knows where the player just stood, in his cut's reach.
+    // Without it he cuts at that place, across the edge)
+    for (let k = 0; k < 6; k++) {
+      const x = k - 2.5, f = build([sp(7801 + k * 10, x, 2.1, 'wanderer')], { ground }, P(x, 0.2)), r = f.r[0], o = across(f);
+      f.look = () => P(x, -20); // (nothing of his begins before)
+      f.w.alertAll();
+      expect(f.run(1, () => r.guard() === 'deflect'), `answer ${k}: on guard`).toBe(true);
+      for (let b = 0; b < 2; b++) expect(f.hit(r, 'swipe').deflected, `answer ${k}: blocked`).toBe(true);
+      f.look = () => r.pos;
+      f.he.z = -0.4;
+      f.run(3, o.look);
+      expect(o.n, `answer ${k}`).toBe(0);
+      expect(f.begun, `answer ${k}`).toEqual([]);
+    }
   });
-  it('put outside it he comes straight back in, and begins nothing out there', () => {
-    // (fails without comeIn: his ring round the player may lie out there, and he stays)
+  it('put outside it he comes straight back in, begins nothing out there, and is neither blind nor untouchable: a shuriken hurts him', () => {
+    // (fails without comeIn: his ring round the player may lie out there, and he stays. The hit fails if hitCrossesEdge asked where HE stands)
     for (let k = 0; k < 10; k++) {
       const f = build([sp(7801 + k, k - 5, 9, 'wanderer')], { ground }, P(0, 4)), r = f.r[0];
       f.w.alertAll();
       f.run(0.6 + k * 0.2);
       f.run(6, () => r.debug().action === 'none');
       Object.assign(r.pos, { x: k - 5, y: 0, z: -3 });
+      r.yaw = PI; // (his back to the player: from the front his guard would stop it)
       const n = f.tells().length;
-      expect(f.run(1.5, () => r.pos.z >= 0), `run ${k}`).toBe(true);
+      expect(f.hit(r, 'shuriken').applied, `run ${k}: hit out there`).toBe(true);
+      expect(f.run(1.5, () => (expect(r.awareness(), `run ${k}`).toBe('alert'), r.pos.z >= 0)), `run ${k}`).toBe(true);
       expect(f.tells().length, `run ${k}`).toBe(n);
     }
+  });
+  it("his own box only partly on the battle's ground: he never leaves the ground, and put into the rest of his box he comes back", () => {
+    // (the way back fails if comeIn looked for it in his own box alone: he is in that already, and fights on from out there. That he stays on it: `offGround` and keepOnSide)
+    for (let k = 0; k < 3; k++) {
+      const f = build([sp(7801 + k * 10, k * 2 - 2, 4, 'wanderer', { ground: [box3(-14, 0, -6, 14, 0, 6)] })], { ground }, P(0, 1.5)), r = f.r[0];
+      f.w.alertAll();
+      let low = Infinity;
+      f.run(15, () => void (low = Math.min(low, r.pos.z)));
+      expect(low, `run ${k}: on it`).toBeGreaterThanOrEqual(-1e-9);
+      expect(f.tells().length, `run ${k}: he fights`).toBeGreaterThan(0);
+      f.run(6, () => r.debug().action === 'none');
+      Object.assign(r.pos, { x: k * 2 - 2, y: 0, z: -3 });
+      const n = f.tells().length;
+      expect(f.run(1.5, () => r.pos.z >= 0), `run ${k}: back`).toBe(true);
+      expect(f.tells().length, `run ${k}: nothing begun out there`).toBe(n);
+    }
+  });
+  it('on a top nobody may stand on, right at the edge, he comes down on his own side; with every way off blocked he is at his post within 3 s', () => {
+    // (without `shut` in his call of offTrunkTop he is sent off across the edge, keepOnSide holds him there, and he stays up. The far player leaves
+    // him unaware: nothing but the top moves him)
+    const post = P(0, 6);
+    for (const [z0, z1] of [[-0.3, 0.5], [-0.1, 0.7], [0, 0.6], [-1, 0.2]]) for (const x of [0, 1.4]) {
+      const f = build([sp(7801, post.x, post.z, 'wanderer')], { ground }, P(0, 38), [{ ...solid(box3(-1.5, 0, z0, 1.5, 1.5, z1)), slideTop: true }]), r = f.r[0];
+      Object.assign(r.pos, P(x, Math.max(0.05, (z0 + z1) / 2), 1.51));
+      let up = 0;
+      f.run(3, () => void (up += r.pos.y > 1.4 ? 1 / 60 : 0));
+      const why = `a wall z ${z0} to ${z1}, x ${x}`;
+      expect(r.pos.y, `${why}: down from it`).toBeLessThan(0.1);
+      expect(r.pos.z, `${why}: on his ground`).toBeGreaterThanOrEqual(-1e-6);
+      expect(up, `${why}: s up there`).toBeLessThan(1.5);
+    }
+    const f = build([sp(7801, post.x, post.z, 'wanderer')], { ground }, P(0, 38), [solid(box3(-0.3, 0, 0, 0.3, 2, 0.6), 'wood', { tag: 'trunk' }), solid(box3(-1, 0, -0.5, -0.4, 4, 1.6)), solid(box3(0.4, 0, -0.5, 1, 4, 1.6)), solid(box3(-1, 0, 1, 1, 4, 1.6))]), r = f.r[0];
+    Object.assign(r.pos, P(0, 0.5, 2.01));
+    f.run(3);
+    expect(r.pos.y, 'the trunk').toBeLessThan(0.1);
+    expect(distXZ(r.pos, post), 'm from his post').toBeLessThan(1);
   });
   it('it takes the place of his 30 m; without a battle he turns back there; a box of his own wins', () => {
     // (fails if offGround still reads the limit, or if the ground replaced his own box too)
@@ -304,8 +404,8 @@ describe('THE WAITING RONIN', () => {
     return his()!.t;
   };
   it('never attacked he keeps his post, guard up, his eyes on the player, and starts nothing; one of the others down, he joins after 0.5 s, 20 of 20', () => {
-    // (fails without keepPost: light feet take him off the well at once, and he draws within a second; the player's swings at the air beside
-    // the fight are near misses, and leave him waiting)
+    // (fails without keepPost: light feet take him off the well at once. That he starts nothing the held turn sees to as well. The player's
+    // swings at the air beside the fight are near misses, and leave him waiting)
     for (let k = 0; k < 20; k++) {
       const a0 = PI + k * 0.7, place = (t: number) => P(post.x + Math.sin(a0 + t * 0.3) * 9, post.z + Math.cos(a0 + t * 0.3) * 9);
       const f = den(k, place(0)), r = f.r[0], t0 = f.w.sim.time;
@@ -335,10 +435,11 @@ describe('THE WAITING RONIN', () => {
     ['a shockwave', 'drop', { heavy: true }],
     ['burning ground', 'fire', {}],
   ];
-  it.each(blows)('%s wakes him, 20 runs, five from each of four sides: turned once, nothing lost, the parry shown; then three fight, one at a time, two near', (name, kind, extra) => {
-    // (fails if his own receiveHit turned it again: a second `deflect`, a block counted; without standWatch: no parry; if he began at once: under 0.5 s)
+  it.each(blows)('%s wakes him, 20 runs, five from each of four sides: turned once, nothing lost, the parry shown; then one attack at a time, two near (after the sword blow, in 2 runs: all three begin)', (name, kind, extra) => {
+    // (fails if his own receiveHit turned it again: a second `deflect`, a block counted; without standWatch: no parry; if he began at once: under 0.5 s.
+    // Of burning ground only the first touch is free: he stands in it and burns on, so his health is not looked at again after the 5 s)
     for (let k = 0; k < 20; k++) {
-      const side = k % 4, off = (k >> 2) - 2; // (the player in five places, 5.7 to 8.9 m from the well)
+      const side = k % 4, off = (k >> 2) - 2; // (the player in five places, 6.5 to 8.9 m from the well)
       const f = den(k, P(off * 2, 0.6 * (k >> 2)), { pressing: { max: 2, within: 6 } }), r = f.r[0], hp = r.hp(), why = `run ${k}, side ${side}`;
       const turned = () => f.w.events('deflect', (p) => p.targetId === S);
       r.yaw += (side * PI) / 2;
@@ -360,23 +461,93 @@ describe('THE WAITING RONIN', () => {
       expect(r.view().parry, why).toBeDefined();
       expect(r.view().anim, why).toBe('recoil');
       const o = watch(f, 5, 2);
+      if (name !== 'burning ground') expect(r.hp(), `${why}: after 5 s in which the player strikes nothing`).toBe(hp);
       expect(o.two, why).toBe(0);
       expect(o.crowd, why).toBeLessThanOrEqual(4);
       expect(first(f, 15), why).toBeGreaterThanOrEqual(struck + 0.5 - 1e-6);
       expect(f.hit(r, 'heavy', { heavy: true, pierce: true }).applied, 'the next blow hurts him').toBe(true);
+      if (name !== 'a sword blow' || k > 1) continue;
+      const all = () => f.w.enemies.every((e) => f.begun.some((q) => q.id === e.id && q.t >= struck));
+      expect(f.run(25 - (f.w.sim.time - struck), all), `${why}: all three fight`).toBe(true);
     }
   });
-  it('the player is berserk: at the well it moves him not at all; once woken he gives ground and starts nothing', () => {
-    // (fails if watchFury ran while he waits: he would back away from his post)
-    const f = den(0, P(0, 2)), r = f.r[0], v = f.w.player.view.bind(f.w.player);
+  it('woken while the player looks away: no warning of his for 6 s; looked at, he begins, his whole figure in the picture: 8 sides', () => {
+    // (`choose` and, for his first warning, `myTurn` ask for his whole figure: it fails without both. The camera keeps turning away from him as he
+    // works round)
+    for (let k = 0; k < 8; k++) {
+      const a = (k * PI) / 4, f = den(k, P(post.x + Math.sin(a) * 6.5, post.z + Math.cos(a) * 6.5)), r = f.r[0];
+      expect(f.hit(r, 'swipe').deflected, `side ${k}`).toBe(true);
+      f.look = () => P(2 * f.he.x - r.pos.x, 2 * f.he.z - r.pos.z);
+      f.run(6);
+      expect(f.tells(S), `side ${k}: unseen`).toEqual([]);
+      f.look = () => r.pos;
+      first(f, 15);
+    }
+  });
+  it('woken, the player with his back to a wall and the camera tilted up, so that close by his feet are not in the picture: he does not stand there for good, 8 runs', () => {
+    // (fails if `unseen` in `combat` asked without his feet while `choose` asks for them, before his first warning: he walks up and stands)
+    for (let k = 0; k < 8; k++) {
+      const id = 7801 + k * 20, a = (k - 3.5) * 0.17, why = `run ${k}`;
+      const f = build([sp(id, Math.sin(a) * 1.7, Math.cos(a) * 1.7, 'wanderer'), sp(id + 1, 0, 14, 'blade')], { standBy: [{ id, fallen: 1 }] }, P(0, 0), [solid(box3(-20, 0, -1.6, 20, 5, -1.2))]), r = f.r[0];
+      f.pitch = 0.2;
+      f.w.alertAll();
+      f.run(0.5);
+      const sees = (y: number) => inPicture(f.w.sim.context(f.seen, FIXED_DT), { ...r.pos, y: r.pos.y + y });
+      expect([0.15, 1.2, 1.8].map(sees), `${why}: feet, chest, head at 1.7 m`).toEqual([false, true, true]);
+      expect(f.hit(r, 'swipe').deflected, why).toBe(true);
+      expect(f.hit(f.reds[0], 'heavy', { damage: 999, heavy: true }).killed, `${why}: only he is left`).toBe(true);
+      let near = 0, longest = 0, n = 0;
+      f.run(15, () => {
+        near = f.begun.length === n && distXZ(r.pos, f.w.player.pos) <= 2.4 ? near + 1 / 60 : 0;
+        n = f.begun.length;
+        longest = Math.max(longest, near);
+      });
+      expect(f.begun.find((q) => q.id === id), `${why}: he begins, and in view`).toMatchObject({ shown: true });
+      expect(longest, `${why}: s within 2.4 m without beginning anything`).toBeLessThanOrEqual(3);
+    }
+  });
+  it('the player is berserk: at the well it moves him not at all; woken 3.5 m from him he gives ground and starts nothing', () => {
+    // (at the well: keepPost comes before `combat` in `step`. Woken: fails without giveGround in `combat`, he fights as ever)
+    const f = den(0, P(0, 4.5)), r = f.r[0], v = f.w.player.view.bind(f.w.player);
     f.w.player.view = () => ({ ...v(), berserk: true });
     f.run(3, () => expect(distXZ(r.pos, post)).toBeLessThanOrEqual(0.3));
     expect(standsBy(f.w.sim.physics, r)).toBe(true);
     f.hit(r, 'swipe');
-    let moved = 0;
-    f.run(4, () => void (moved = Math.max(moved, distXZ(r.pos, post))));
-    expect(moved).toBeGreaterThan(0.3);
+    const start = distXZ(r.pos, f.he);
+    let far = 0;
+    f.run(3, () => void (far = Math.max(far, distXZ(r.pos, f.he))));
+    expect(far - start, 'm farther from the player').toBeGreaterThanOrEqual(0.8);
+    f.run(1);
     expect(f.tells(S)).toEqual([]);
+  });
+  it('the battle can be won: the two reds fall one after the other, he joins, and with him it is over', () => {
+    // (fails if one who stood by were never counted as fallen, or if the mark of standing by still turned blows after he has joined)
+    const f = den(0, P(0, 2)), r = f.r[0], kill = (e: EnemyActor) => expect(f.hit(e, 'heavy', { damage: 999, heavy: true, pierce: true }).killed).toBe(true);
+    kill(f.reds[0]);
+    expect(f.run(1, () => !standsBy(f.w.sim.physics, r)), 'he joins').toBe(true);
+    f.run(1);
+    kill(f.reds[1]);
+    f.run(1);
+    expect(f.won, 'not without him').toEqual([]);
+    kill(r);
+    f.run(0.1);
+    expect(f.won).toEqual([G]);
+    expect(f.b.reports()[0].state).toBe('won');
+  });
+  it('assassinated before it begins: he dies of it, his fall begins the battle, and the reds come', () => {
+    // (fails if he turned blows before the battle has begun, or if Battles.step did not take a fall for its beginning. The reds face him and
+    // the player behind him: what makes them alert is their own sight)
+    const f = build([sp(S, post.x, post.z, 'wanderer'), sp(7810, -3, 0, 'blade', { yaw: 0 }), sp(7811, 3, 0, 'blade', { yaw: 0 })], { standBy: [{ id: S, fallen: 1 }] }, P(0, 9.3)), r = f.r[0];
+    expect(f.b.reports()[0].state).toBe('waiting');
+    expect(f.hit(r, 'assassination', { damage: 999 }).killed).toBe(true);
+    const fell = f.w.sim.time;
+    f.step();
+    expect(f.reds.map((e) => e.awareness()), 'nobody has noticed the player yet').not.toContain('alert');
+    expect(f.b.reports()[0].state).toBe('fighting');
+    expect(f.run(3, () => f.reds.every((e) => e.awareness() === 'alert')), 'both reds are alert').toBe(true);
+    expect(f.run(20, () => f.begun.length > 0), 'they fight').toBe(true);
+    expect(f.begun[0].t).toBeGreaterThanOrEqual(fell + 0.5 - 1e-6);
+    expect(f.b.reports()[0].state).toBe('fighting');
   });
   it('before the battle has begun a blow hurts him as ever, and he does not stand by in it', () => {
     // (fails if anything here read Battle.standBy itself instead of asking standsBy)
@@ -388,43 +559,93 @@ describe('THE WAITING RONIN', () => {
     expect(f.b.reports()[0].state).toBe('fighting');
     expect(standsBy(f.w.sim.physics, r)).toBe(false);
   });
-  it('THE STEP ASIDE as an opening wakes him, on the Mourners\' measures: to his floor, clear of the player, not round behind him in 3 s, nothing begun on the way: 24 openings', () => {
-    // (why: a stealth strike must not open the fight with five enemies inside the sword's reach. Fails without goAside: he stays by the
-    // grave; going straight he passes a player at (-2.3, 7.5) at 4.7 m.) All from his post, x and z as in the level (109.3, 562.5):
-    const floor = P(-12.3, 9), own = [box3(-4.8, 0, -1.5, 1.2, 0, 4.5), box3(-21.3, 0, 3, -3.3, 0, 15)];
+  // THE STEP ASIDE, on the Mourners' measures. All from his post, x and z as in the level (109.3, 562.5):
+  const floor = P(-12.3, 9), own = [box3(-4.8, 0, -1.5, 1.2, 0, 4.5), box3(-21.3, 0, 3, -3.3, 0, 15)], yard = [box3(-40, 0, -40, 40, 0, 40)];
+  const mourners = (he: Vec3, red: Vec3, rules: Rules = {}) => build([sp(S, 0, 0, 'wanderer', { ground: own, yaw: 2.2 }), sp(7802, red.x, red.z, 'blade')], { ground: yard, opening: { quiet: 1.5, first: 7802, alone: 5 }, ...rules }, he);
+  const aside = (r: WandererActor) => (r as unknown as { aside: unknown }).aside;
+  /** rad between his face and the player. */
+  const off = (f: Fight) => Math.abs(angleDiff(f.r[0].yaw, yawToward(f.r[0].pos, f.w.player.pos)));
+  it('THE STEP ASIDE as an opening wakes him: to his floor, guard up and his eyes on the player, clear of him, not round behind him in 3 s, nothing begun on the way: 24 openings', () => {
+    // (why: the fight must not open with him inside the sword's reach. Fails without goAside: he stays by the grave; going straight he passes
+    // a player at (-2.3, 7.5) at 4.7 m; without `flourish = 0` in planAside he stands with his guard down for 0.4 s)
     const comes = [P(-3.8, 15.5), P(-3.1, 11.5), P(-2.3, 7.5), P(-1.5, 5)]; // his way in, from the north
     let there = 0, slowest = 0, backs = 0;
     const why: string[] = [];
     for (let k = 0; k < 24; k++) {
-      // every other one opens with a stealth strike: the player right behind one of them, 1.3 to 3.5 m from the ronin
+      // every other one opens with the player 1.3 to 3.5 m from the ronin, on any side of him; the one red is 3.2 m from the player
       const a = k * 1.9, he = k % 2 ? P(Math.sin(a) * (1.3 + (k % 5) * 0.55), Math.cos(a) * (1.3 + (k % 5) * 0.55)) : comes[(k / 2) % 4];
-      const f = build([sp(S, 0, 0, 'wanderer', { ground: own, yaw: 2.2 }), sp(7802, he.x + 2.5, he.z - 2, 'blade')],
-        { ground: [box3(-40, 0, -40, 40, 0, 40)], opening: { quiet: 1.5, first: 7802, alone: 5 } }, he), r = f.r[0];
-      const start = distXZ(r.pos, he), n = P((r.pos.x - he.x) / start, (r.pos.z - he.z) / start);
+      const f = mourners(he, P(he.x + 2.5, he.z - 2)), r = f.r[0], from = { ...r.pos };
+      const start = distXZ(r.pos, he), n = P((r.pos.x - he.x) / start, (r.pos.z - he.z) / start), least = Math.min(6, start) - 0.15;
       f.w.alertAll();
-      const t0 = f.w.sim.time, busy = () => (r as unknown as { aside: unknown }).aside !== null;
-      let near = Infinity, behind = Infinity, blind = 0;
+      const t0 = f.w.sim.time, end = { over: false, t: NaN, d: NaN, there: false, told: 0 };
+      let near = Infinity, behind = Infinity, blind = 0, row = 0, longest = 0, open = 0, moved = 0, place = false;
       f.step();
       f.run(6, () => {
-        const t = f.w.sim.time - t0;
-        near = Math.min(near, distXZ(r.pos, he));
-        if (t < 3) behind = Math.min(behind, n.x * (r.pos.x - he.x) + n.z * (r.pos.z - he.z));
-        if (t > 0.6 && Math.abs(angleDiff(r.yaw, yawToward(r.pos, he))) > 0.6) blind++;
-        return !busy();
+        const t = f.w.sim.time - t0, d = distXZ(r.pos, he), away = t > 0.6 && off(f) > 0.6; // (0.6 s to turn to him)
+        if (t <= 0.1 + 1e-6) moved = Math.max(moved, distXZ(r.pos, from));
+        if (t <= 5 + 1e-6) {
+          if (d < near && d < least) place ||= !end.over ? false : (r as unknown as { mayClose: boolean }).mayClose;
+          near = Math.min(near, d);
+          longest = Math.max(longest, (row = away ? row + 1 : 0));
+          if (r.debug().action === 'none' && r.guard() !== 'deflect') open++;
+        }
+        if (!end.over) {
+          if (t < 3) behind = Math.min(behind, n.x * (r.pos.x - he.x) + n.z * (r.pos.z - he.z));
+          if (away) blind++;
+          if (aside(r) === null) Object.assign(end, { over: true, t, d, there: distXZ(r.pos, floor) <= 0.7, told: f.tells(S).length });
+        }
+        return end.over && t >= 5 - 1e-6;
       });
-      const t = f.w.sim.time - t0, end = distXZ(r.pos, he);
       backs += r.stats.startBacks;
-      if (distXZ(r.pos, floor) <= 0.7) {
+      if (end.there) {
         there++;
-        slowest = Math.max(slowest, t);
+        slowest = Math.max(slowest, end.t);
       }
-      const bad = [near < Math.min(6, start) - 0.15 && `passed him at ${near.toFixed(1)} m`, behind <= 0 && 'round behind him', blind > 6 && `${blind} steps without his eyes on him`, !(end > 6 || end >= start + 3) && `ended ${end.toFixed(1)} m from him`, f.tells(S).length > 0 && 'began something', t > 5.1 && 'never ended'].filter(Boolean);
+      const bad = [near < least && `${near.toFixed(1)} m from him within 5 s${place ? ' (with the one place near him)' : ''}`, behind <= 0 && 'round behind him', blind > 6 && `${blind} steps without his eyes on him on the way`, longest > 6 && `${longest} such steps in a row within 5 s`,
+        open > 0 && `${open} steps with his guard down`, moved < 0.05 && 'stood still for 0.1 s', !(end.d > 6 || end.d >= start + 3) && `ended ${end.d.toFixed(1)} m from him`, end.told > 0 && 'began something', !(end.t <= 5.1) && 'never ended'].filter(Boolean);
       if (bad.length) why.push(`run ${k}, from ${start.toFixed(1)} m: ${bad.join(', ')}`);
       expect(f.run(20, () => f.tells(S).length > 0), `run ${k}: then he fights`).toBe(true);
     }
     console.log(`STEP ASIDE: on his floor in ${there} of 24, the slowest after ${slowest.toFixed(1)} s; the 3 m start back needed as well in ${backs} of 24`);
     expect(why).toEqual([]);
     expect(there).toBeGreaterThanOrEqual(12);
+  });
+  it('the player stands between him and his floor and walks after him: he never shows him his back, and then he fights: 6 openings', () => {
+    // (fails if goAside left his face to `go`, which turns it the way he walks. Until his first warning: after a draw his back IS the opening)
+    for (let k = 0; k < 6; k++) {
+      const a = Math.atan2(floor.x, floor.z) + (k - 2.5) * 0.15, q = 2 + k * 0.5, he = P(Math.sin(a) * q, Math.cos(a) * q);
+      const f = mourners(he, P(he.x + Math.cos(a) * 3, he.z - Math.sin(a) * 3)), r = f.r[0], t0 = f.w.sim.time;
+      f.w.alertAll();
+      f.step();
+      expect(aside(r), `run ${k}: he steps aside`).not.toBeNull();
+      let row = 0, longest = 0;
+      const fights = f.run(20, () => {
+        if (f.tells(S).length) return true;
+        longest = Math.max(longest, (row = f.w.sim.time - t0 > 0.6 && off(f) > PI / 2 ? row + 1 : 0)); // (he stood with his back to him: 0.6 s to turn)
+        const d = distXZ(f.he, r.pos), m = Math.min(5 / 60, Math.max(0, d - 1.2));
+        f.he.x += ((r.pos.x - f.he.x) / d) * m;
+        f.he.z += ((r.pos.z - f.he.z) / d) * m;
+        return false;
+      });
+      expect(longest, `run ${k}: steps in a row with his back to him`).toBeLessThanOrEqual(6);
+      expect(fights, `run ${k}: he fights`).toBe(true);
+    }
+  });
+  it('one who stands by does not step aside, struck in the first second either: he joins where he is', () => {
+    // (fails without `this.keeps` in planAside. The red notices the player first, as in the game: the battle has begun before the ronin is alert)
+    const f = mourners(P(-2, 3), P(0.5, 1), { standBy: [{ id: S, fallen: 1 }] }), r = f.r[0], still = () => expect(aside(r)).toBeNull();
+    f.reds[0].notice(f.w.ctx(), { ...f.w.player.pos }, 'group');
+    f.run(0.5, still);
+    expect(standsBy(f.w.sim.physics, r)).toBe(true);
+    expect(f.hit(r, 'swipe').deflected).toBe(true);
+    expect(f.run(20, () => (still(), f.tells(S).length > 0)), 'he fights').toBe(true);
+  });
+  it('the one who has the first turn does not step aside: he attacks first', () => {
+    // (fails without `opening.first === this.id` in planAside: all the others would wait for one who walks away)
+    const f = mourners(P(-2, 3), P(0.5, 1), { opening: { quiet: 1.5, first: S, alone: 5 } }), r = f.r[0];
+    f.w.alertAll();
+    expect(f.run(10, () => (expect(aside(r)).toBeNull(), f.begun.length > 0)), 'somebody begins').toBe(true);
+    expect(f.begun[0].id).toBe(S);
   });
   it('the level check lets him into a battle', () => {
     // (fails without his entry in BATTLE_READY)

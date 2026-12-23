@@ -196,7 +196,8 @@ export const WANDERER = {
 /** Behaviour values that are not balance. */
 export const WANDERER_AI = {
   // THE STEP ASIDE as a battle with an `opening` wakes him (the Mourners): to the middle of his own largest box, if that is `from` m from his
-  // post or more; round the player at `clear` m at least (one member within 6 m), not round behind him for `behind` s; for `most` s at the most
+  // post or more; round the player at `clear` m (or at the distance he began at, if that was less: one member within 6 m), not round
+  // behind him for `behind` s; for `most` s at the most, and 1 s more for the start back, if it is needed
   aside: { from: 3, clear: 6.3, behind: 3, most: 4 },
   alertFlourish: 0.4,
   suspiciousPause: 0.6,
