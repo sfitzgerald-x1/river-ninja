@@ -35,10 +35,10 @@ const RUN_UP = MOVE.runSpeed ** 2 / (2 * MOVE.groundAccel) + (MOVE.sprintSpeed *
  *  (The failure prints the table as it was run, ready to paste.) */
 const ROAD_RUNS: Record<string, { reach: string[]; zone: string[] }> = {
   'Sakura shrine': { reach: ['grove as drawn', 'grove reversed'], zone: [] },
-  'Fort shrine': { reach: ['toll-road as drawn', 'toll-road reversed'], zone: [] },
+  // (behind the sakura maze's gate: on the maze's own road he takes it by its zone, either way)
+  'Fort shrine': { reach: ['toll-road as drawn', 'toll-road reversed'], zone: ['sakura-maze as drawn', 'sakura-maze reversed'] },
   'Hamlet shrine': { reach: ['forest-flight-2 as drawn', 'forest-flight-2 reversed', 'village-road as drawn', 'village-road reversed'], zone: [] },
   'Spur shrine': { reach: ['spur-top as drawn', 'spur-top reversed'], zone: [] },
-  'Waystation shrine': { reach: ['waystation-road as drawn', 'waystation-road reversed'], zone: [] },
   'Gorge shrine': { reach: ['far-deck reversed'], zone: [] },
   // (the bamboo valley: the Stables shrine stands on the village's road now, with the village's number)
   'Stables shrine': { reach: [], zone: ['village-road as drawn', 'village-road reversed'] },

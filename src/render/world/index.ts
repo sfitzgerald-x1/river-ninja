@@ -2,7 +2,7 @@ import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
-import { reedBeds } from './confluence';
+import { reedBeds, riverMouths } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { drinkingWells } from './drinkingWell';
@@ -27,7 +27,10 @@ import { SnowTracks } from './snowTracks';
 import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
+import { moatCulvert } from './moatCulvert';
 import { escarpments } from './escarpment';
+import { moatBanks } from './moatBanks';
+import { moatShingle } from './moatShingle';
 import { scarpShade } from './scarpShade';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
@@ -40,6 +43,7 @@ import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
+import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { VillageGates } from './villageGates';
 import { drawSakuraGates, gateLayout } from './sakuraGates';
@@ -100,6 +104,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
+  private sealed?: SealedRooms;
   private wells?: ReturnType<typeof drinkingWells>;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
@@ -151,7 +156,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.animated.push(this.clouds.material);
     }
     const plots=paddies(level);
-    this.ponds=level.rivers.filter(r=>stillWater(r)&&!plots.has(r)).map(r=>new Pond(r,field,level.rivers,terrain,level.falls));
+    this.ponds=Pond.planes(level.rivers.filter(r=>stillWater(r)&&!plots.has(r)),field,level.rivers,terrain,level.falls);
+    const surfaces=this.ponds.flatMap(p=>p.strips);
     if(plots.size) {
       const surface=terraceWash(plots,field,b);
       if(surface) {
@@ -159,9 +165,9 @@ export class InkWorldRenderer implements WorldRenderer {
         this.root.add(surface);this.animated.push(surface.material);
       }
     }
-    for(const pond of this.ponds) this.root.add(pond.mesh);
+    for(const pond of surfaces) this.root.add(pond.mesh);
     const camp = sakuraCamp(level.decor);
-    const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
+    const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
@@ -240,8 +246,10 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
     }
     const scarps = escarpments(level, paths);
+    const moat=moatBanks(level.terrain,scarps.mask);
+    if(moat) wash.defines.MOAT_BANKS=1;
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, moat??scarps.mask,
       mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
@@ -272,9 +280,16 @@ export class InkWorldRenderer implements WorldRenderer {
       const gate=level.forts.find(f=>f.id===1)?.gate;
       if(gate) batch(toll.bridge.box.min,f=>f.tollJambs(gate));
     }
-    for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
+    for(const pond of surfaces) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
+    if(moat && surfaces.some(p=>p.mouth?.fan)) batch({x:20,y:0,z:-165},f=>{
+      const {stones,blades}=moatShingle(terrain,paths);
+      f.litter(stones,true);
+      f.litter(blades,true);
+    },true);
+    const culvert=moatCulvert(level);
+    if(culvert) batch(new T.Box3().setFromObject(culvert).min,f=>f.litter(culvert.geometry,true));
     // Keep the straight deck in the terrain contact pass above. Only its
     // timber model and rail proxies give way to the lacquered crossing.
     const fork=gateBridge({paths:level.paths,solids},'fork-footbridge');
@@ -623,7 +638,7 @@ export class InkWorldRenderer implements WorldRenderer {
       s===gorge?.west || s===gorge?.east);
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
-      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));
+      riverMouths(r,surfaces), joins.get(r)));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
@@ -632,7 +647,11 @@ export class InkWorldRenderer implements WorldRenderer {
     scene.add(this.root);
     const grove = this.grove;
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
-    if (!grove.trees.length) return;
+    const sealed = this.sealed = new SealedRooms(level, this.gates);
+    // Also after a failed load: the fallback forest is final then. Once
+    // disposed the rooms are gone and a late call lists nothing.
+    const list = () => sealed.list(this.root, { sky: this.sky, grove, stems: this.stems, village: this.village });
+    if (!grove.trees.length) { void this.ready.then(list, list); return; }
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
     const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
@@ -656,6 +675,7 @@ export class InkWorldRenderer implements WorldRenderer {
       clearTimeout(deadline);
       if (this.forestLoad === load) this.forestLoad = undefined;
     });
+    void this.ready.then(list, list);
     // Keep fallback-only callers safe without swallowing errors for warm-up.
     void this.ready.catch(err => {
       if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
@@ -712,6 +732,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
+    // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
+    this.sealed?.update(camera);
     if(camera.userData.overview) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
@@ -729,6 +751,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.sealed?.dispose(); this.sealed = undefined;
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
     this.loose.reset();

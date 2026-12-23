@@ -49,6 +49,7 @@ it('keeps one low, fading crown on each fork, clear on the trail side and cheap 
       material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
       expect(shader.uniforms.groveChest.value).toBe(fade.chest.value);
       expect(shader.uniforms.openCherry).toBe(fade.cherries.forks);
+      expect(shader.uniforms.cherryScreen).toBe(fade.cherryScreen);
       expect(shader.vertexShader).toContain('cherryCoverage(instanceMatrix[3].xyz)');
       expect(shader.vertexShader).not.toContain('distance(cameraPosition,fork)');
       expect(material.defines?.INK_SAKURA).toBe(1);
@@ -120,6 +121,7 @@ it('opens both halves of the lane cherry, but never widens the player hole over 
   const shader={vertexShader:wood.vertexShader,fragmentShader:wood.fragmentShader,uniforms:wood.uniforms};
   wood.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
   expect(shader.uniforms.openCherry).toBe(roots);
+  expect(shader.uniforms.cherryScreen).toBe(fade.cherryScreen);
   expect(shader.uniforms.cherryCount).toBe(count);
   expect(shader.fragmentShader).toContain('treeCoverage(p-cameraPosition)');
 

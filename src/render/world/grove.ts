@@ -521,13 +521,10 @@ export class Grove {
     let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
-      // A tall maple shrub is a low crown. Keep the pressure bend and
-      // shared brush shadow, but don't charge every fern for its sight fade.
-      const scrub=stand.kind==='scrub';
-      // Maze hedges need a sight opening in both colour tiers, not on
-      // the ferns sharing their ground pressure and shadow material.
-      const hedge=!!this.hiddenClearing && stand.kind==='bush';
-      const materialKey = `${hedge?'hedge':scrub?'scrub':key}:${stand.farRadius}`;
+      // Both tiers of a bush use the same opening as a low maple crown.
+      // Keep the pressure bend and shared shadow, not the cut, on ferns.
+      const scrub=stand.kind==='scrub' || stand.kind==='bush';
+      const materialKey = `${scrub?'scrub':key}:${stand.farRadius}`;
       if (!materials.has(materialKey)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(key==='bamboo') {
@@ -551,8 +548,7 @@ export class Grove {
         }
         material.alphaTest = .15;
         material.shadowSide = T.DoubleSide;
-        if(hedge) this.fade.bindHedge(material);
-        else if(scrub||key==='green'||key==='blossom'||key==='needles'||key==='bamboo') this.fade.bindTree(material,stand.farRadius,scrub);
+        if(scrub||key==='green'||key==='blossom'||key==='needles'||key==='bamboo') this.fade.bindTree(material,stand.farRadius,scrub);
         else this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }
@@ -654,7 +650,7 @@ export class Grove {
         const clearing=this.hiddenClearing;
         const visible=clearing && this.frustum.intersectsSphere(clearing) ? clearing : undefined;
         this.fade.cherries.update(eye,chest,this.fade.screens,visible);
-        if(clearing) this.fade.updateHedge(actors,visible);
+        this.fade.updateFringe(eye,actors,visible);
       }
       if(reuse) return false;
     } else if (!moved && !bending) return false;

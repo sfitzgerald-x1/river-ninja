@@ -16,6 +16,7 @@ import { roninPostProblems } from '../../mechanics/wanderer/placement';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { journeyProblems } from '../journey/validate';
 import { duplicateIds } from '../validate';
+import { CLOSURE_OPTS } from './closure';
 import { buildJourney, JOURNEY_CUT, JOURNEY_NAME, JOURNEY_PARTS } from './journey';
 import { ASCENT_ROUTE } from './route';
 import { throughSakura } from '../journey/sakuraRoute.testkit';
@@ -53,7 +54,13 @@ describe('the thin journey (preview)', () => {
       expect(roninPostProblems(l, phys)).toEqual([]);
       expect(duplicateIds(l)).toEqual([]); // (the barred gates' numbers too: a saved run knows its open gates by them)
       // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's exit): nothing past one without passing it
-      const o = ascentOrder(l);
+      // (judged without the tops that shed him, with the sakura maze: by default this search stands on them and hops past the King's shut seal, where nobody can stand.
+      //  The full proof is arenaRecords.test.ts', on the same seeds: seals 2 and 3 by the stricter default, seal 1 with touches counted. `[]`: past the cache, so this
+      //  milder answer never stands in for a strict one. It comes out with `slideTops`, when the newer search is on main: World Construction, df484038)
+      const was = CLOSURE_OPTS.slideTops;
+      let o: ReturnType<typeof ascentOrder>;
+      CLOSURE_OPTS.slideTops = 'none';
+      try { o = ascentOrder(l, []); } finally { CLOSURE_OPTS.slideTops = was; }
       expect(o.problems).toEqual([]);
       expect(o.stages.every((q) => q.reached === null)).toBe(true);
       const P = JOURNEY_PARTS.get(l)!;
@@ -66,18 +73,19 @@ describe('the thin journey (preview)', () => {
       expect(f4.gate).toBeTruthy();
       expect(f4.seal ?? []).toEqual([]);
       expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
-      // the checkpoints in route order: ids 1 … n, mine first (south of the cut); the palace's four shrines stand in route order
+      // the checkpoints in route order: ids 1 … n without 13 (the Waystation shrine's, gone: `Level.retiredShrines`), mine first (south of the cut); the palace's four shrines stand in route order
       // with fresh ids past the last (saves store shrine ids); the three exits (`Checkpoint.bossExit`) stand among them with fixed
       // ids of their own: journey/bossExits.ts
       const fresh = new Set(PALACE_SHRINES.map((s) => s.name));
       const walked = l.checkpoints.filter((c) => c.bossExit === undefined);
       const old = walked.filter((c) => !fresh.has(c.name ?? ''));
-      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => i + 1));
-      expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 1 + i));
+      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 < 13 ? i + 1 : i + 2)));
+      expect(l.retiredShrines).toEqual([{ id: 13, to: 92 }]);
+      expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 2 + i));
       expect(l.checkpoints.filter((c) => c.bossExit !== undefined).map((c) => [c.id, c.bossExit])).toEqual([[91, 1], [92, 2], [93, 3]]);
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
-      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', ...PALACE_SHRINES.map((s) => s.name), 'Temple walk shrine']);
+      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', ...PALACE_SHRINES.map((s) => s.name), 'Temple walk shrine']);
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 

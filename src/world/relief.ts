@@ -16,10 +16,12 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
-import { applyEmpressDen, EMPRESS_DEN_ON } from './empressDen';
+import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
 import { type TreeKind } from './forest';
 import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
 import { applyCampfireGround, CAMPFIRE_GROUND_ON } from './campfireGround';
+import { applyBanditMoat, BANDIT_MOAT_FACES, BANDIT_MOAT_ON } from './banditMoat';
+import { applyBanditMoatWater } from './banditMoatWater';
 import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
@@ -4471,8 +4473,20 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
         if (n) (info.declared ??= []).push(KING_ROCK_FACES); // (for the validators: every pass that shapes the ground has run)
         return n;
       });
+      // (and the moat round the Bandit King's fort, where that fort stands: see `banditMoat.ts`; switched off: nothing)
+      deferLateTerrain(b, (bb) => {
+        // (on the journey only: the older one-stage level gets no stone fronts, and stays as it is)
+        const n = applyBanditMoat(bb, !!journeyOf(info.layout) && info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells);
+        if (n) (info.declared ??= []).push(...BANDIT_MOAT_FACES); // (for the validators, as above)
+        applyBanditMoatWater(bb);
+        return n;
+      });
       // (and the clearing for the den beside the Empress's castle, off until the den is on: see `empressDen.ts`)
-      deferLateTerrain(b, (bb) => applyEmpressDen(bb, !!journeyOf(info.layout), clearEditedCells));
+      deferLateTerrain(b, (bb) => {
+        const n = applyEmpressDen(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(EMPRESS_DEN_FACES, ...EMPRESS_DEN_LAST.corners);
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -7757,7 +7771,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges|^the clearing for the den: solid cliff corner/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   // (on a stretched journey the query is in the stretched coordinates: the shapes are read at the old z; a post-stretch edit's
   // own faces are declared by it)
@@ -9484,12 +9498,12 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, KING_ROCK_ON, EMPRESS_DEN_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
  *  used; nothing is re-placed. */
-export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
+export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>, withTrees = false): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
   const t = b.terrain;
   const cs = t.cellSize;
   const onCell = (x: number, z: number) => {
@@ -9517,12 +9531,23 @@ export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: 
   const isRock = (so: Solid) => so.material === 'rock' && (so.tag === undefined || so.tag === 'rock');
   const offRocks = b.solids.filter((so) => isRock(so) && !touches(so.box));
   const hf = new Heightfield(t);
+  // (`withTrees`, the moat: a trunk's body stays where its tree stays, by the same rule as the decor below, and moves with the ground under its
+  // middle. Without it a tree beside the digging keeps its drawing and loses its body: he walks through it)
+  const hWas = withTrees && before ? new Heightfield({ ...t, heights: Array.from(before) }) : null;
   for (let i = b.solids.length - 1; i >= 0; i--) {
     const so = b.solids[i];
     if (!touches(so.box)) continue;
     if (!natural(so)) {
       structures.push(so.id);
       continue;
+    }
+    if (hWas && so.tag === 'trunk') {
+      const x = (so.box.min.x + so.box.max.x) / 2, z = (so.box.min.z + so.box.max.z) / 2, dy = hf.height(x, z) - hWas.height(x, z);
+      if (!onCell(x, z) || Math.abs(dy) <= 0.3) {
+        so.box.min.y += dy;
+        so.box.max.y += dy;
+        continue;
+      }
     }
     if (isRock(so) && offRocks.some((q) => gap(q.box, so.box) < 0.1)) {
       let lo = Infinity;

@@ -1,6 +1,6 @@
-import type { CharacterView } from '../../core/contract';
 import * as T from 'three';
 import { expect, it } from 'vitest';
+import type { CharacterView } from '../../core/contract';
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
@@ -234,14 +234,14 @@ it('tracks a moving player without re-packing trees and clears survey / absent a
   release(grove);
 });
 
-it('opens both tiers of low maple crowns, not their shared caster or the nearby ferns',()=>{
+it.each(['scrub','bush','shrub'])('opens both tiers of %s, not their shared caster or the nearby ferns',tag=>{
   const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
   level.decor=[
     {kind:'grass',tag:'fern',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:1},seed:1},
-    {kind:'maple',tag:'shrub',id:2,yaw:0,scale:1.7,pos:{x:0,y:0,z:2},seed:2},
+    {kind:tag==='scrub'?'maple':'grass',tag:tag==='bush'?'bush':'shrub',id:2,yaw:0,scale:1.7,pos:{x:0,y:0,z:2},seed:2},
   ];
   const grove=new Grove(level);
-  const [leaf,root]=grove.meshes.filter(m=>m.name.startsWith('scrub-'));
+  const [leaf,root]=grove.meshes.filter(m=>m.name.startsWith(tag==='scrub'?'scrub-':'bush-'));
   const fern=grove.meshes.find(m=>m.name.startsWith('fern-')&&m.castShadow)!;
   expect(leaf.material).toBe(root.material);
   expect(root.customDepthMaterial).toBe(fern.customDepthMaterial);
@@ -251,53 +251,93 @@ it('opens both tiers of low maple crowns, not their shared caster or the nearby 
   (leaf.material as T.Material).onBeforeCompile(shader,{} as T.WebGLRenderer);
   expect(shader.uniforms.coverPressure).toBeDefined();
   expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
+  expect(shader.uniforms.groveFringe).toBe(grove.fade.fringe);
+  expect(shader.uniforms.cherryScreen).toBeUndefined();
   expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition*mat3(viewMatrix))');
   release(grove);
 });
 
-it('opens both hedge tiers in the maze only, keeping bent leaves, ferns and shadows separate',()=>{
+it('keeps the shared fringe closed looking into the hidden clearing, even with no guard',()=>{
   const level=makeTestLevel();
   level.terrain=terrainFromFn(-24,-24,1,49,49,()=>0);
   level.zones=[];level.paths=[];
   level.solids=[{id:2,leg:1,tag:'find-stone',material:'rock',box:box3(-.25,-.6,-5.25,.25,.5,-4.75)}];
-  level.decor=['shrub','fern'].map((tag,id)=>({kind:'grass',tag,id,pos:{x:0,y:0,z:2},seed:id,scale:2,yaw:0}));
-  const plain=new Grove(level);
-  expect(plain.meshes.every(m=>!(m.material as T.Material).defines?.INK_HEDGE)).toBe(true);
-  release(plain);
+  level.decor=[{kind:'grass',tag:'shrub',id:1,pos:{x:0,y:0,z:2},seed:1,scale:2,yaw:0}];
   level.growths=[{id:1,trails:['sakura-hidden'],bounds:[],clearings:[{pos:{x:0,y:0,z:0},radius:7.5}]}];
-  const grove=new Grove(level);
-  const [near,base]=grove.meshes.filter(m=>m.name.startsWith('bush-'));
-  const fern=grove.meshes.find(m=>m.name.startsWith('fern-')&&m.castShadow)!;
-  expect(near.material).toBe(base.material);
-  expect(fern.material).not.toBe(base.material);
-  expect((fern.material as T.Material).defines?.INK_HEDGE).toBeUndefined();
-  expect(base.customDepthMaterial).toBe(fern.customDepthMaterial);
-  expect(base.customDepthMaterial!.defines?.INK_HEDGE).toBeUndefined();
-  const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
-  (base.material as T.Material).onBeforeCompile(shader,{} as T.WebGLRenderer);
-  expect(shader.uniforms.coverPressure).toBeDefined();
-  expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
-  expect(shader.uniforms.hedgeFeather).toBe(grove.fade.hedgeFeather);
-  expect(shader.fragmentShader).toContain('hedgeCoverage(');
   const camera=new T.PerspectiveCamera(60,16/9);
-  camera.position.set(0,1.1,6.5);camera.lookAt(0,1,0);
-  const player={id:1,kind:'player',height:1.7,hp:1,pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:0}} as CharacterView;
-  const guard:CharacterView={...player,id:2,kind:'ninja',awareness:'unaware',pos:{x:2.8,y:0,z:-10}};
-  const {chest,hedgeFeather}=grove.fade;
+  const player={id:1,kind:'player',height:1.7,hp:1,pos:{x:0,y:0,z:9},vel:{x:0,y:0,z:0}} as CharacterView;
+  const grove=new Grove(level), {chest,fringe,cherryScreen}=grove.fade;
+  // The palisade can push the eye inside the two-metre lens opening.
+  camera.position.set(0,1.8,10);camera.lookAt(0,1,0);
   grove.update(camera,1/60,[player]);
-  expect(hedgeFeather.value).toBe(1);
-  // A trailing scarf can cross the cut even when the torso misses.
+  expect(chest.value.w).toBe(1);
+  expect(fringe.value).toBe(0);
+  expect(cherryScreen.value).toEqual(new T.Vector4(0,-10,8.5,1));
+  // Same camera: the player has entered the authored disk.
+  player.pos.z=6;
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
+  player.pos.z=9;
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(0);
+  expect(cherryScreen.value).toEqual(new T.Vector4(0,-10,8.5,1));
+  camera.lookAt(0,1,16);
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
+  player.pos.z=60;camera.position.z=66.5;camera.lookAt(0,1,0);
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
+  release(grove);
+});
+
+it('withdraws the fringe, not the player opening, for a waiting rig even on a stationary camera',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[{kind:'grass',tag:'shrub',id:1,yaw:0,scale:2,pos:{x:0,y:0,z:2},seed:1}];
+  const grove=new Grove(level), camera=new T.PerspectiveCamera(60,16/9);
+  camera.position.set(0,1,6.5);camera.lookAt(0,1,0);
+  const player={id:1,kind:'player',height:1.7,hp:1,pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:0}} as CharacterView;
+  // The scarf or blade can reach in even when the torso is clear of the ray.
+  const waiting:CharacterView={...player,id:2,kind:'ninja',awareness:'unaware',pos:{x:2.8,y:0,z:-10}};
+  const {chest,fringe}=grove.fade;
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(1);
   for(const awareness of ['unaware','suspicious','searching'] as const) {
-    grove.update(camera,1/60,[player,{...guard,awareness}]);
-    expect(hedgeFeather.value).toBe(0);
+    grove.update(camera,1/60,[player,{...waiting,awareness}]);
+    expect(fringe.value).toBe(0);
+    expect(grove.fade.cherryScreen.value.w).toBe(0);
     expect(chest.value.w).toBe(1);
   }
-  grove.update(camera,1/60,[player,{...guard,awareness:'alert'}]);
-  expect(hedgeFeather.value).toBe(1);
-  player.pos.z=9;camera.position.z=15.5;
+  for(const gone of [{...waiting,hp:0},{...waiting,presence:0},{...waiting,awareness:'alert' as const}]) {
+    grove.update(camera,1/60,[player,gone]);
+    expect(fringe.value).toBe(1);
+  }
+  // Same centre: a red scarf leaves a partial opening; the longer white
+  // scarf can reach the centre ray. Keep the tightest of multiple bounds.
+  waiting.pos={x:4,y:.17,z:0};
+  const white:CharacterView={...waiting,id:3,ninjaClass:'phantom'};
+  grove.update(camera,1/60,[player,waiting]);
+  expect(fringe.value).toBeGreaterThan(0);
+  expect(fringe.value).toBeLessThan(1);
+  grove.update(camera,1/60,[player,waiting,white]);
+  expect(fringe.value).toBe(0);
+  waiting.pos={x:0,y:0,z:12}; // behind the lens
+  grove.update(camera,1/60,[player,waiting]);
+  expect(fringe.value).toBe(1);
+  waiting.pos={x:10,y:0,z:0}; // entirely beside the opening
+  grove.update(camera,1/60,[player,waiting]);
+  expect(fringe.value).toBe(1);
+  waiting.pos={x:0,y:0,z:-40};
+  grove.update(camera,1/60,[player,waiting]);
+  expect(fringe.value).toBe(0);
+  waiting.pos.z=-41;
+  grove.update(camera,1/60,[player,waiting]);
+  expect(fringe.value).toBeGreaterThan(0);
+  expect(fringe.value).toBeLessThan(1);
+  camera.userData.overview=true;
   grove.update(camera,1/60,[player]);
-  expect(hedgeFeather.value).toBe(0);
-  camera.userData.overview=true;grove.update(camera,1/60,[player]);
   expect(chest.value.w).toBe(0);
   release(grove);
 });
