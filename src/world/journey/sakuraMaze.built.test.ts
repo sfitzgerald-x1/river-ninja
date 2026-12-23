@@ -298,8 +298,8 @@ for (const seed of SEEDS)
       for (const s of watch('palisade')) expect(Math.min(...path.map(([x, z]) => boxD(s.box, x, z))), `piece ${s.id} at ${text([middle(s.box)])}`).toBeGreaterThanOrEqual(1.9);
     });
 
-    it('nobody rests on its palisade, carts, posts or roof, and no trunk or plant crowds it', () => {
-      const shed = ['palisade', 'cart', 'post', 'roof'].flatMap(watch), all = [...shed, ...watch('floor'), ...watch('stair')];
+    it('nobody rests on its palisade, carts or posts, and no trunk or plant crowds it', () => {
+      const shed = ['palisade', 'cart', 'post'].flatMap(watch), all = [...shed, ...watch('roof'), ...watch('floor'), ...watch('stair')];
       expect(watch('cart')).toHaveLength(2);
       for (const s of shed) expect(s.slideTop === true && s.climbable === false, `${s.tag} ${s.id}`).toBe(true);
       const close: string[] = [];
