@@ -462,9 +462,11 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         expect(wasOut.all).toBeGreaterThan(5);
         expect(left(odd)).toBeGreaterThan(0);
         expect(left(oddOut)).toBeGreaterThan(0);
-        // (and a way that opens is seen: the plain fort against the one with the pillar)
-        expect(fresh(was, odd).length).toBeGreaterThan(0);
-        expect(fresh(wasOut, oddOut).length).toBeGreaterThan(0);
+        // (and a place that becomes reachable is seen: a step 1 m high, put where he already stands. The pillar cannot show that: what is missed there is its own top)
+        const step = (q: typeof was) => { const [x, z, y] = [...q.reached][0].split(',').map(Number); return plus(bare, box3(x - 0.6, y, z - 0.6, x + 0.6, y + 1, z + 0.6)); };
+        const seen = [fresh(fromAnywhere(step(was)), was).length, fresh(fromTheRoad(step(wasOut)), wasOut).length];
+        say('e', seed, `control, a step on a place he reaches: ${seen.join(' and ')} new places`);
+        expect(Math.min(...seen)).toBeGreaterThan(0);
       }, T);
     });
 });
