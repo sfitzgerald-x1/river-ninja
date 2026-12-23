@@ -145,7 +145,7 @@ export function closeHallRoof(level: Level): void {
   if (!roof || !fill) throw new Error("the hall's roof: no roof or no corner fill");
   const b = new PalaceBuilder(level), rec = STRETCH_OF.get(level);
   b.flag(roof);
-  Object.assign(b.flag(fill), { runSide: true });
+  b.flag(fill);
   const known = new Set((rec?.replaced ?? []).filter((q) => q.kind === 'solid' && q.by === PALACE_BY).map((q) => q.id));
   const of = new Map<number, number>();
   for (const p of posts) {

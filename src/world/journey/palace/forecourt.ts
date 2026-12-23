@@ -110,9 +110,8 @@ export function buildForecourt(level: Level): Solid[] {
   const y0 = F.floor - 0.6;
   const tall = (x0: number, z0: number, x1: number, z1: number, top: number, tag: string, extra: Partial<Solid> = {}) => b.solid(box3(x0, y0, z0, x1, top, z1), 'stone', tag, { slideTop: true, ...extra });
   const low = (x0: number, z0: number, x1: number, z1: number, top: number, tag: string) => b.solid(box3(x0, y0, z0, x1, top, z1), 'stone', tag);
-  // West screen and gate piers allow wall-running; east screen (#4356) stays closed so a wall-run + kick + DJ cannot clear the 3.0 m east forecourt perimeter wall
-  for (const s of F.screens) Object.assign(tall(s.x0, s.z0, s.x1, s.z1, s.top, s.tag), s.x1 < 0 ? { runSide: true } : {});
-  for (const p of F.piers) Object.assign(tall(p.x0, p.z0, p.x1, p.z1, p.top, p.tag), { runSide: true });
+  for (const s of F.screens) tall(s.x0, s.z0, s.x1, s.z1, s.top, s.tag);
+  for (const p of F.piers) tall(p.x0, p.z0, p.x1, p.z1, p.top, p.tag);
   low(F.lintel.x0, F.lintel.z0, F.lintel.x1, F.lintel.z1, F.lintel.top, 'forecourt-lintel');
   const B = F.bell;
   b.solid(box3(B.x - B.r, y0, B.z - B.r, B.x + B.r, B.top, B.z + B.r), 'wood', BELL_TAG, { shape: 'cylinder', slideTop: true });
