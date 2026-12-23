@@ -1269,17 +1269,17 @@ export class Player implements PlayerActor {
   }
 
   /** Just outside a GATE or WARD that has shut on him, on the side of its middle plane he is on already, a few places along it: he stood on that
-   *  side a moment ago. Out of no other solid: with no ground he walked on his side, nothing says what a wall he is in keeps him from (the Lead:
-   *  from a coping's corner before the drill yard's wall he came out on the wall walk behind it, past the shut gate 1). On his side of everything he is
+   *  side a moment ago. Only while nothing but gates and wards holds him: with no ground he walked on his side, nothing says what a wall he is in keeps
+   *  him from (the Lead: from a coping's corner before the drill yard's wall he came out on the wall walk behind it, past the shut gate 1; Sol: in his
+   *  own ward and in stone at once, he came through the stone into the court). On his side of everything he is
    *  in, through nothing he is not in, past no barrier, no higher than he could have walked. He gains nothing by it, so neither the least distance nor the sight rule of
    *  the fallbacks holds here. The sealed box does (never into or out of a fight), but for the one edge guarded by the very gate or ward he
    *  steps out of (itsOwnEdge): in its own doorway his side of it decides. */
   private stepOut(ctx: SimContext, at: Vec3, floor: number, inBox: (v: Vec3) => boolean): Vec3 | null {
     const ph = ctx.physics, inside = this.innerBox(), S = ph.querySolids(inside);
-    if (!S.length) return null;
+    if (!S.length || S.some((q) => q.tag !== 'gate' && q.tag !== 'ward')) return null;
     const r = (inside.max.x - inside.min.x) / 2 + UNSTUCK_IN_D + 0.05, planes = S.map((q) => planeOf(q.box));
     for (let i = 0; i < S.length; i++) {
-      if (S[i].tag !== 'gate' && S[i].tag !== 'ward') continue;
       const b = S[i].box, { ax, at: mid } = planes[i], l = ax === 'x' ? 'z' : 'x', d = at[ax] - mid;
       if (Math.abs(d) <= 1e-6) continue; // (exactly in the middle he is on neither side: only ground he walked)
       // (straight out first, then a little along it; each way every 5 cm up to 1.5 m off)
