@@ -83,11 +83,12 @@ export function deadKeepers(courts: readonly Court[], rosters: readonly Roster[]
   });
 }
 
-/** A save keeps its open gates. An edition that makes the court of an older gate stand again can so leave it standing behind an open gate. */
+/** A save keeps its open gates. An edition that makes the court of an older gate stand again can so leave it standing behind an open gate.
+ *  (Not a gate with keepers: at a load that one is open exactly when none of them lives, whatever the save says.) */
 export function openCourts(courts: readonly Court[], editions: readonly MapEdition[], may: Record<number, string>): string[] {
   return editions.filter((e) => !may[e.edition]).flatMap((e) =>
     courts
-      .filter((c) => c.since < e.edition && c.members.some((m) => names(e.changed, m.id, m.group)))
+      .filter((c) => !c.keepers && c.since < e.edition && c.members.some((m) => names(e.changed, m.id, m.group)))
       .map((c) => `edition ${e.edition} makes the court of gate ${c.gate} stand again, but the gate is from edition ${c.since} and can be open in a save: give the new court a gate with its own number, or name the edition in GATE_MAY_BE_OPEN with the reason`));
 }
 
@@ -171,5 +172,6 @@ describe('the numbers of the journey’s things across its updates', () => {
     expect(faults(2, { groups: [70] })).toEqual([]); // the edition that brought the gate
     expect(faults(3, { groups: [71] })).toEqual([]);
     expect(faults(3, { groups: [70] }, { 3: 'the old gate stands open on purpose' })).toEqual([]);
+    expect(openCourts([{ ...court, keepers: true }], [{ edition: 3, news: '', changed: { groups: [70] } }], {})).toEqual([]); // (shut again with them)
   });
 });
