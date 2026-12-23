@@ -1264,15 +1264,16 @@ export class Player implements PlayerActor {
     let n = 0;
     const sp = m.speedXZ();
     if (m.skimming) n = STEALTH.noiseSprint;
-    else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
+    else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || (m.wading && landImpact > 0))) {
+      // (sneaking through water is quiet; a landing in it splashes)
       if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // crouch-braking out of a slide
-      else if (m.crouched) n = STEALTH.noiseWalk; // (a wading sneak)
+      else if (m.crouched) n = STEALTH.noiseWalk; // (crouched but not sneaking: the key is up under a low roof; or a landing in water)
       else {
         // shared bands (plan §9.1): a held sprint counts as sprinting from just under run speed; thickets rustle louder
         const band = m.sprinting && sp > MOVE.runSpeed * 0.95 ? Math.max(sp, MOVE.runSpeed + 0.3) : sp;
         n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed, this.inDense);
       }
-      if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
+      if (m.wading) n *= MOVE.waterNoiseMul; // wading is loud (a sneaker gets here only on a landing)
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = (m.mode === 'dodge' && this.rollDense) || (m.mode === 'slide' && this.inDense) ? STEALTH.dense.noiseRun : STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
     else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // sliding scree is audible

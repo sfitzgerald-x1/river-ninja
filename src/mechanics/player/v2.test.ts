@@ -384,11 +384,11 @@ describe('water', () => {
     expect(r.events('footstep').some((e) => e.surface === 'water')).toBe(true);
     expect(r.events('jump')).toHaveLength(0);
   });
-  it('sneaking in shallow water is loud (noise × 2) and there is no slide in water', () => {
+  it('sneaking in shallow water is as quiet as on land and there is no slide in water', () => {
     const r = rig({ x: 35, y: 0, z: 46 });
     r.run(30, { down: ['forward', 'sneak'] });
     expect(r.p.body.wading).toBe(true);
-    expect(r.p.stealth().noiseRadius).toBe(STEALTH.noiseWalk * MOVE.waterNoiseMul);
+    expect(r.p.stealth().noiseRadius).toBe(STEALTH.noiseSneak);
     r.run(30, { down: ['forward', 'sprint'] });
     r.step({ down: ['forward', 'sneak'], pressed: ['sneak'] });
     expect(r.p.motor.mode).not.toBe('slide');
