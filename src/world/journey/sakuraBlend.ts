@@ -9,7 +9,7 @@ import { CAMP_WOODS, CAMP_WOODS_ON } from './campWoods';
 import type { Parts } from './kit';
 import type { JourneyCtx } from './types';
 
-/** it works only while the maze is on; `clearCrowns` runs whatever this says */
+/** it works only while the maze is on; `clearCrowns` has a switch of its own */
 export const SAKURA_BLEND_ON = { on: true };
 
 /** The woods artist's figures, in metres. A drawn crown reaches `radius` times the tree's scale round its foot; a cane's own leaves need `cane` more from its edge to the cane's
@@ -256,6 +256,8 @@ export function plantBlend(P: Parts, g: BlendGround): void {
   }
 }
 
+/** No cane inside a cherry's crown, on the whole level, with the maze or without: off only where the level from before it is compared (palaceOff.test.ts) */
+export const CLEAR_CROWNS_ON = { on: true };
 /** The canes `clearCrowns` dropped from a level, as they stood (for the tests and the report) */
 export const CROWNS_CLEARED = new WeakMap<Level, Decor[]>();
 
@@ -264,6 +266,7 @@ export const spared = (x: number, z: number): boolean => { const { x0, z0, x1, z
 
 /** No cane inside a cherry's crown: where the two collide the cane goes, never the tree. Call it LAST, when everything is planted. Every other piece keeps its number */
 export function clearCrowns(level: Level): void {
+  if (!CLEAR_CROWNS_ON.on) return;
   const CELL = 8, crowns = new Map<string, Decor[]>(), key = (a: number, b: number) => `${a},${b}`;
   for (const d of level.decor) {
     if (d.kind !== 'blossom') continue;
