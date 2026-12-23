@@ -220,7 +220,7 @@ describe('appear-point search: every chosen point is valid (independent checker)
       const sim = new Sim(s.level), player = new StubPlayer({ spawn: s.at, yaw: s.yaw }), seed = 1000 + k, accept = k % 2 ? blocked : undefined;
       sim.add(player);
       player.pos = { ...s.at };
-      const ctx = sim.context(emptyInput(), FIXED_DT), got = searchAppearPoint(ctx, null, player, s.at, seed, accept);
+      const ctx = sim.context(emptyInput(), FIXED_DT), got = searchAppearPoint(ctx, null, player, s.at, seed, accept, true), full = searchAppearPoint(ctx, null, player, s.at, seed, accept);
       const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
       let want = -1, best = Infinity;
       for (const [i, c] of got.candidates.entries()) {
@@ -228,6 +228,8 @@ describe('appear-point search: every chosen point is valid (independent checker)
         if (checkAppear(ctx, null, player, s.at, c.pos, undefined, accept) === null && score < best) (best = score), (want = i);
       }
       expect([k, got.chosen ? got.candidates.indexOf(got.chosen) : -1]).toEqual([k, want]);
+      // (asked for all of them it says of every one why not, and chooses the same)
+      expect([k, full.chosen ? full.candidates.indexOf(full.chosen) : -1, full.candidates.every((c) => c.ok || c.reason !== null)]).toEqual([k, want, true]);
       same++;
       if (want < 0) none++;
       looked += got.candidates.filter((c) => c.ok || c.reason !== null).length;

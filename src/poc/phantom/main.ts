@@ -183,8 +183,9 @@ pocOverlay('Phantom Ninja', [
 // ---------------------------------------------------------------- debug layer (scene)
 const fx = new THREE.Group();
 stage.scene.add(fx);
-const REASON_COLOR: Record<AppearReject | 'ok', number> = {
+const REASON_COLOR: Record<AppearReject | 'ok' | 'unseen', number> = {
   ok: 0x2e9e3e,
+  unseen: 0xe4e0d6, // not looked at: a better one was good
   view: 0xc8231c,
   los: 0xe08a1e,
   leap: 0x8a3fc4,
@@ -236,7 +237,7 @@ function drawFx(): void {
     const c = new THREE.Color();
     for (const k of d.search.candidates) {
       pos.push(k.pos.x, k.pos.y + 0.15, k.pos.z);
-      c.setHex(REASON_COLOR[k.ok ? 'ok' : (k.reason ?? 'dist')]);
+      c.setHex(REASON_COLOR[k.ok ? 'ok' : (k.reason ?? 'unseen')]);
       col.push(c.r, c.g, c.b);
     }
     const g = new THREE.BufferGeometry();

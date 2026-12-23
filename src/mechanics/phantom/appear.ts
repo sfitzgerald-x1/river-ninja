@@ -54,7 +54,7 @@ export type AppearReject = 'dist' | 'leash' | 'shrine' | 'bounds' | 'floor' | 'e
 export type AppearFilter = (p: Vec3) => boolean;
 export interface AppearCandidate {
   pos: Vec3;
-  /** Not ok and without a reason: never looked at, for one the search likes better was good. */
+  /** Not ok and without a reason: never looked at (only with `bestOnly`: one the search likes better was good). */
   ok: boolean;
   reason: AppearReject | null;
   /** 0 above-behind, 1 behind, 2 flank, 3 other out of view (only meaningful when ok). */
@@ -557,9 +557,10 @@ export function bestFirst(scores: readonly number[]): number[] {
 
 /**
  * Search the appear point for `self` against `player` perceived at `perceived` (never the live position). `seed`
- * (actor id + a counter) orders equally good candidates. Deterministic.
+ * (actor id + a counter) orders equally good candidates. Deterministic. Every candidate gets its verdict; with `bestOnly` (the game) the search
+ * stops at the one it chooses, the same one, and leaves the rest unlooked at.
  */
-export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter): AppearSearch {
+export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter, bestOnly = false): AppearSearch {
   const view = playerView(player);
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };
@@ -586,14 +587,13 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
   }
   let chosen: AppearCandidate | null = null;
   // (which place it likes best is known before the dear part, the checks: so the best one is checked first, and the first good one is it. All
-  // of them checked, as it was, cost 10 to 20 ms in one step in the forest)
+  // of them checked cost 8 to 18 ms in one step in the forest)
   for (const i of bestFirst(scores)) {
     const c = candidates[i];
     c.reason = checkAppear(ctx, self, player, perceived, c.pos, count, accept);
     c.ok = c.reason === null;
-    if (!c.ok) continue;
-    chosen = c;
-    break;
+    if (c.ok) chosen ??= c;
+    if (chosen && bestOnly) break;
   }
   return { perceived: { ...perceived }, view, candidates, chosen, checks: count.n };
 }
