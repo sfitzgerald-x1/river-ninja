@@ -96,6 +96,40 @@ describe('a. without a battle of his own', () => {
     expect(off.deflects).toBeGreaterThan(0);
     expect(far).toEqual(off);
   }, 60_000);
+
+  // (the reviewer) Close to that other battle, not far away. Its edge is between him and the player, and he is nobody's member: the player's hits reach
+  // him over it, so nothing of this class's part may make him deaf there. The hash again is for the owner: the old heavy.ts must print it too.
+  it("beside another group's battle of reds, the player just inside its edge: he rises, warns and strikes as ever, and is hurt", () => {
+    const beside = (waits: boolean) => {
+      const f = build([heavy(8001, 0, -2, { groupId: 1, yaw: 0, ...(waits ? { ambush: { at: at(0, 0, 1), radius: 1.5 } } : {}) }), blade(7901, 0, 23, { groupId: 79, yaw: 0 })], at(0, 0, 10), [{ groupId: 79, gap: 0.4, ground: [GROUND] }]), h = f.h[0];
+      let v = 2166136261 >>> 0, read = 0, woke = NaN, warned = NaN;
+      const mix = (s: string) => {
+        for (let i = 0; i < s.length; i++) v = Math.imul(v ^ s.charCodeAt(i), 16777619) >>> 0;
+      };
+      f.he = at(0, 0, 1);
+      for (let k = 0; k < 1200; k++) {
+        const t = k / 60;
+        // (he runs to and fro on the ground's first metres; now and then he throws, and once he steps out and in again)
+        f.he.x = Math.sin(t * 2) * 1.2;
+        f.he.z = t > 10 && t < 12 ? -0.6 : 1;
+        f.step(scriptedInput(['forward'], [], [], Math.cos(t * 2) > 0 ? PI / 2 : -PI / 2));
+        if (k === 300) deliverHit(f.w.ctx(), h, makeHit(f.w.player, h, { kind: 'shuriken', damage: 6, knockback: 0 }));
+        if (Number.isNaN(woke) && h.awareness() === 'alert') woke = t;
+        if (Number.isNaN(warned) && f.tells(8001).length) warned = t;
+        mix(`${h.pos.x},${h.pos.y},${h.pos.z},${h.yaw},${h.hp()},${h.awareness()};`);
+        for (; read < f.w.log.length; read++) if (![f.w.log[read].p?.enemyId, f.w.log[read].p?.actorId].includes(7901)) mix(`${f.w.log[read].type}@${f.w.log[read].time}${JSON.stringify(f.w.log[read].p)}`);
+      }
+      return { hash: v.toString(16), woke, warned, tells: f.tells(8001).length, hurt: h.hp() < h.health.max };
+    };
+    const waiting = beside(true), guard = beside(false);
+    line('a2', `beside another's edge: lying in wait ${waiting.hash}, on guard ${guard.hash}; alert after ${waiting.woke.toFixed(2)} / ${guard.woke.toFixed(2)} s, first warning after ${waiting.warned.toFixed(2)} / ${guard.warned.toFixed(2)} s, ${waiting.tells} / ${guard.tells} attacks`);
+    expect(waiting.woke, 'he rises as the player stands in his circle').toBeLessThanOrEqual(0.1);
+    for (const r of [waiting, guard]) {
+      expect(r.warned).toBeLessThan(3);
+      expect(r.tells).toBeGreaterThan(1);
+      expect(r.hurt).toBe(true);
+    }
+  }, 60_000);
 });
 
 // ------------------------------------------------------------------------------------------------------------------ b

@@ -14,7 +14,8 @@
 //   poise ≤ 0 → 'stagger' (open, damage × staggerDamageMul) → poise refilled.  Leash: never further than guardLeash
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
 //   IN A BATTLE (Level.battles names his group) he takes the shared turn (shared/turn.ts) and a place near the player, and the battle's
-//   ground takes the place of his leash; nobody of this class sees, hears, steps or begins an attack across an unwon battle's edge.
+//   ground takes the place of his leash; he sees, hears, steps and begins no attack across its edge. Beside another group's battle he is the
+//   ordinary enemy he always was, until his class has its part (keepsToEdge): never one who is deaf over an edge the player's hits cross.
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
@@ -25,7 +26,7 @@ import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle }
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
-import { battleOf, closedGround, edgeBetween, heldGround, onGround, standsBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
@@ -1129,7 +1130,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
-    if (!ctx.level.battles || this.retired || this.inert) return this.step(ctx);
+    if (!ctx.level.battles || this.retired || this.inert || !keepsToEdge(ctx.physics, this)) return this.step(ctx);
     const from = { ...this.pos };
     this.held = heldGround(ctx.physics, this);
     this.keeps = !this.dead && standsBy(ctx.physics, this);
@@ -1139,6 +1140,11 @@ export class HeavyActor implements EnemyActor {
     // (the edge stops whatever moved him, as a wall does; a lunge it stops is over, and he plants for its cut)
     if (keepOnSide(ctx, this.steer.closed, from, this, R, H) && this.action === 'active' && this.lungeTime > 0) this.lungeStopped = true;
     this.settleTurn(ctx);
+  }
+
+  /** Does an edge HE KEEPS TO lie between him and the player? */
+  private edge(ctx: SimContext, him: Actor | null): boolean {
+    return !!ctx.level.battles && keepsToEdge(ctx.physics, this) && edgeBetween(ctx, this, him);
   }
 
   // ---------------------------------------------------------------- in a battle: the shared turn (shared/turn.ts), its ground, standing by
@@ -1216,7 +1222,7 @@ export class HeavyActor implements EnemyActor {
   /** While he stands by: at his post, facing the player, guard up (neutral: his front is closed); he starts and answers nothing. The blow
    *  that wakes him is turned by the shared code (turnsStandingBy), so receiveHit never sees it. */
   private keepPost(ctx: SimContext, p: Actor): void {
-    const known = !edgeBetween(ctx, this, p);
+    const known = !this.edge(ctx, p);
     if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', known ? p.pos : null);
     if (known) this.know(p.pos, ctx.time);
     this.sinceSeen = this.flourish = this.leashOut = 0; // (he does not give him up by his own clock)
@@ -1263,7 +1269,7 @@ export class HeavyActor implements EnemyActor {
     this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
-      this.steer.closed = closedGround(ctx.physics, this);
+      this.steer.closed = ctx.level.battles && keepsToEdge(ctx.physics, this) ? closedGround(ctx.physics, this) : undefined;
       // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
       // inherits none of its tokens, slot, slash reservation or intervals
       const prev = this.squad.members.get(this.id);
@@ -1376,7 +1382,7 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.keeps && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
-    else if (ctx.level.battles && this.comeIn(ctx)) this.evadeTo = null;
+    else if (ctx.level.battles && keepsToEdge(ctx.physics, this) && this.comeIn(ctx)) this.evadeTo = null;
     else if (this.evadeTo && ctx.time <= this.evadeUntil) {
       if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.endEvade(ctx);
     } else if (this.evadeTo) {
@@ -1440,7 +1446,7 @@ export class HeavyActor implements EnemyActor {
       downDeg: NINJA.visionDownDeg,
       eyeHeight: H - 0.15,
     });
-    this.heard = canHear(this.pos, p) && !edgeBetween(ctx, this, p); // (canSee asks it itself)
+    this.heard = canHear(this.pos, p) && !this.edge(ctx, p); // (canSee asks it itself)
     if (!s.seen && !this.heard) this.footworkPerception(); // (every tick: a footwork on a target he lost is cancelled)
     if (s.seen) {
       this.seen = true;
@@ -1477,7 +1483,7 @@ export class HeavyActor implements EnemyActor {
   /** Lying in wait: does the player raise him now? Within HEAVY_AI.waitFound of him; or inside his trigger with every member of the
    *  groups he waits for (`armAfter`) dead or gone from the level (judged afresh each step: nothing is kept over a resume). */
   private rises(ctx: SimContext, p: Actor): boolean {
-    if (edgeBetween(ctx, this, p)) return false;
+    if (this.edge(ctx, p)) return false;
     const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= HEAVY_AI.waitBand;
     if (near(this.pos, HEAVY_AI.waitFound)) return true;
     const w = this.wait!;
@@ -2328,7 +2334,7 @@ export class HeavyActor implements EnemyActor {
    * and only in his turn (`owed`: an answer to the player's blows goes first; refused, he stays as he is, guard up, and asks again).
    */
   private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor, owed = id === 'shove'): boolean {
-    if (ctx.level.battles && (this.keeps || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
+    if (ctx.level.battles && keepsToEdge(ctx.physics, this) && (this.keeps || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
     // NOTHING of his STARTS while he slides off a trunk / ward top (an attack or a queued riposte waits for real ground;
     // a riposte whose window has passed by then is simply dropped)
     if (this.topExit) return false;
@@ -2811,7 +2817,7 @@ export class HeavyActor implements EnemyActor {
     if (key === this.lastDive) return; // one reaction per dive
     // only a living hostile it can perceive: the dive's origin in a clear line from its chest, or the player it sees
     const owner = ctx.actors.find((a) => a.id === e.ownerId);
-    if (!owner || !owner.alive() || owner.faction === this.faction || edgeBetween(ctx, this, owner)) return;
+    if (!owner || !owner.alive() || owner.faction === this.faction || this.edge(ctx, owner)) return;
     const seesOwner = (owner === ctx.player && this.seen) || ctx.physics.lineOfSight(this.chest(), e.from);
     if (!seesOwner) return;
     if (distXZ(this.pos, e.to) >= e.radius + R) return; // a dive whose ring misses it is not this dive's reaction
