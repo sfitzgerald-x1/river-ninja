@@ -40,7 +40,11 @@ function hook(src, id) {
     patched.add(file.slice(file.lastIndexOf('/src/')));
   };
   try {
-    if (file.endsWith('/src/world/journey/sakuraMaze.ts')) replace('export const SAKURA_MAZE_ON = { on: false };', 'export const SAKURA_MAZE_ON = { on: true };');
+    if (file.endsWith('/src/world/journey/sakuraMaze.ts')) {
+      replace('export const SAKURA_MAZE_ON = { on: false };', 'export const SAKURA_MAZE_ON = { on: true };');
+      // (the steps to the tower's roof too: the maze ships with them, and his second strike often falls beside them)
+      replace('export const SAKURA_STEPS_ON = { on: false };', 'export const SAKURA_STEPS_ON = { on: true };');
+    }
     else if (file.endsWith('/src/world/sakuraGround.ts')) replace('export const SAKURA_GROUND_ON = { on: false };', 'export const SAKURA_GROUND_ON = { on: true };');
     else if (file.endsWith('/src/world/journey/sakuraHidden.ts')) replace('export const SAKURA_HIDDEN_ON = { on: false };', 'export const SAKURA_HIDDEN_ON = { on: true };');
     else if (file.endsWith('/src/game/main.ts')) {
@@ -70,7 +74,7 @@ import * as sightGround from '../world/sakuraGround';
 function setUp({ plan, run, plain, bare, board }) {
   const { sim, level, player, cam, loop, stage, chars, vfx, world, post, THREE: T, Rng, hiddenWay, sakuraTrail, on } = window.sightGame;
   const { renderer, camera, scene } = stage, DT = 1 / 60;
-  if (!on.maze || !on.ground || !on.hidden || on.steps) throw Error(`The switches of the maze are wrong: ${JSON.stringify(on)}`);
+  if (!on.maze || !on.ground || !on.hidden || !on.steps) throw Error(`The switches of the maze are wrong: ${JSON.stringify(on)}`);
   const white = sim.actors.find((a) => a.id === plan.white);
   if (!white || !level.finds?.some((f) => f.id === plan.find)) throw Error('The white or his shuriken is not on this level');
   // These are private to their classes. A rename must stop the script, not turn into a reading of nothing.
