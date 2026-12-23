@@ -287,7 +287,7 @@ export const COMBAT = {
   lockFaceHold: 0.35, // s after an attack action ends that the body still faces the lock target
   strikeDistance: 1.3, // the swipe step stops this far (surface to surface) from the soft / locked target
   // --- lock-on (Q / middle mouse toggles) ---
-  lockRange: 40, // Q acquires within this 3D distance — covers the archers' 40 m band (ARCHER.maxRange)
+  lockRange: 40, // Q acquires within this 3D distance: the player's shuriken reach. An archer (ARCHER.maxRange) outreaches it
   lockBreakRange: 46, // an acquired lock is kept out to here (hysteresis)
   lockMaxAngle: 30 * D, // candidate must be within this angle of the camera's view direction
   lockLoseSight: 2, // s without line of sight before the lock drops
@@ -495,13 +495,13 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 export const ARCHER = {
   hp: 28, // one star and two cuts (8 + 10 + 10), or the three-cut combo (34); three stars (24) do not kill it (was 20; docs/mechanics/star-guard.md)
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
-  visionRangeAlert: 44, // once ALERT (was 34 for a bow of 30): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
+  visionRangeAlert: 64, // once ALERT (was 34 for a bow of 30, 44 for one of 40): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
   visionDownDeg: 70, // perches look down
   chaseSpeed: 6.5, // slower than the player's run (8.5): a runner catches it
   // --- positioning ---
   preferMin: 12, // shoots from inside [preferMin, preferMax]; closer → backs away, further → closes in
   preferMax: 26,
-  maxRange: 40, // never draws beyond this. USER: "Reduce to 40 m and increase archer range equally" (the player's shuriken reaches 40 m too; was 30). She still walks in to her band [preferMin, preferMax]
+  maxRange: 60, // never draws beyond this. USER: 40 → 60 m (the player's shuriken and lock stay at 40; some archers keep less: archer.ts reachNow). She still walks in to her band [preferMin, preferMax]
   retreatWithin: 7, // a perceived player this close → break off and reposition (back into the band, or to another perch)
   perchHeight: 2, // standing this far above the player's feet it HOLDS its perch instead of retreating…
   perchBreak: 3.5, // …until the player is on its surface within this distance
@@ -531,7 +531,7 @@ export const ARCHER = {
   arrowSpeed: 34,
   arrowFlatTime: 0.25, // then arrowGravity: ≈ 0.7 m drop at 20 m (the archer compensates)
   arrowGravity: 12,
-  arrowLife: 1.6,
+  arrowLife: 2.2, // s: 60 m takes ≈ 1.83 s (at 1.6 it died at 54 m)
   arrowRadius: 0.12,
   arrowDamage: 1, // pip; dodgeable (i-frames) and cut by a sword swipe like a shuriken
   // --- cornered (cannot retreat, player within jabRange) ---

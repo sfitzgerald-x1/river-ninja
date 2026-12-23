@@ -17,7 +17,7 @@ export const OUTSIDERS: Readonly<Record<string, { readonly reach: number; readon
   heavy: { reach: 22, leash: 14, eye: HEAVY.height - 0.15 },
   phantom: { reach: 24, leash: 30 },
   sorcerer: { reach: 24, leash: 22, up: 3 },
-  archer: { reach: 44 },
+  archer: { reach: 64 },
   berserker: { reach: 26, eye: 1.7 },
   bandit: { reach: 24 },
   lieutenant: { reach: 24 },
