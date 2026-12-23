@@ -218,6 +218,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #endif
       uniform sampler2D field;
       uniform vec3 sun;
+      #ifdef YARD_LAMPS
+        uniform vec4 yardLamps; // midpoint on the gallery face, half-spacing
+      #endif
       ${shadowFragment}
       ${inkWash}
       ${hallWash}
@@ -1213,6 +1216,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         ${sightAlpha}
+        #ifdef YARD_LAMPS
+          // Static pools on the actual snow and wall, not billboards over
+          // actors. Fold the pair together; no extra scene lights or passes.
+          vec3 delta=p-yardLamps.xyz;
+          if(yardLamps.w>0. && delta.z>=-.01 && delta.z<5.4 && delta.y<.95) {
+            delta.x=abs(delta.x)-yardLamps.w;
+            // The hood directs light out across the snow, less onto the masonry.
+            float spill=mix(.46,1.14,smoothstep(.0,.75,delta.z));
+            delta.z*=.83;
+            float d2=dot(delta,delta);
+            float falloff=max(0.,1.-d2/20.);
+            float amber=falloff*falloff*(1.-smoothstep(.1,.95,delta.y))/(1.+.19*d2);
+            gl_FragColor.rgb+=vec3(1.22,.54,.075)*amber*spill*(.95+.35*grain);
+          }
+        #endif
         #if NUM_POINT_LIGHTS > 0
           for(int j=0;j<NUM_POINT_LIGHTS;j++) {
             vec3 flame=pointLights[j].position-(viewMatrix*vec4(p,1.)).xyz;
