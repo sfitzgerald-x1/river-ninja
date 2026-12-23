@@ -405,6 +405,66 @@ for (const [name, level, o, answers] of [
     }
   });
 
+// ---- the slant (the lead's bar): a bolt touches who stands under its last metres, so its mark reaches back along them (b, halfWidth)
+/** m outside its own mark, disc and streak, that he stood when that bolt hit him; Infinity: it had none. */
+const outside = (t: Logged | null, p: Vec3): number => {
+  if (!t) return Infinity;
+  const [a, b] = [centre(t), t.p.b as Vec3 | undefined];
+  const disc = distXZ(a, p) - (t.p.radius as number);
+  if (!b) return disc;
+  const [dx, dz] = [a.x - b.x, a.z - b.z];
+  const k = Math.min(1, Math.max(0, ((p.x - b.x) * dx + (p.z - b.z) * dz) / (dx * dx + dz * dz)));
+  return Math.min(disc, Math.hypot(p.x - b.x - k * dx, p.z - b.z - k * dz) - (t.p.halfWidth as number));
+};
+/** A wall 6 m high, 5 m behind him (nearer, it pushes his camera in, and he who is not whole in the picture casts no fan); and a terrace whose edge is 2 m behind him, 4 m over the ground below, a wall 5 m beyond it. */
+const BEFORE_A_WALL = (): Level => flat({ solids: [solid(box3(-40, 0, -18, 40, 6, -16))] });
+const ON_A_TERRACE = (): Level => flat({ height: (_x, z) => (z < -13 ? -4 : 0), solids: [solid(box3(-40, -4, -20, 40, 8, -18))] });
+it('no bolt goes without a mark, and each that hits who has his feet on the ground hits him inside its disc or its streak: on open ground, before a wall, on a terrace', () => {
+  for (const [name, level] of [['open ground', () => flat()], ['a wall behind him', BEFORE_A_WALL], ['a terrace, a wall beyond it', ON_A_TERRACE]] as [string, () => Level][])
+    for (const way of ['stands', 'goes round him', 'runs straight away'] as const) {
+      let [fans, thrown, bare, hits, disc, streak, longest, air] = [0, 0, 0, 0, 0, 0, 0, 0];
+      for (let k = 0; fans < 20 && k < 40; k++) {
+        const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at((k % 5) - 2, 0, -11), { level: level(), yaw: 0, maxHp: 500 });
+        w.step();
+        w.alertAll();
+        const s = w.sorcerers[0];
+        w.sim.events.on('projectileImpact', (e) => {
+          const his = bolts(w);
+          if (!e.onEntity || !his.has(e.projectileId)) return;
+          const t = his.get(e.projectileId) ?? null;
+          // (in the air, over an edge or in a jump, a bolt meets him higher than it can meet who stands: no mark on the ground says that)
+          // (how high he is, not `grounded`: the hit itself has just lifted him)
+          const q = w.player.pos;
+          if (q.y - w.sim.physics.groundHeight(q.x, q.z, q.y + 0.3).y > 0.5) return void air++;
+          hits++;
+          if (t && distXZ(centre(t), w.player.pos) - (t.p.radius as number) > 0.6) disc++;
+          if (outside(t, w.player.pos) > 0.6) streak++;
+        });
+        const n = () => s.stats.casts.fan;
+        // (away from the moment his warning is half over until the bolts are down; one fan a fight, or he would be over the edge)
+        w.run(20, () => {
+          const d = s.debug();
+          const off = (d.act === 'charge' && d.actT > 0.6) || n() > 0;
+          const [x, z] = [w.player.pos.x - s.pos.x, w.player.pos.z - s.pos.z];
+          if (way === 'runs straight away' && off) return scriptedInput(['forward'], [], [], Math.atan2(x, z));
+          return facing(w, way === 'goes round him' && off ? ['left'] : []);
+        }, () => n() > 0 && discs(w).length > 0 && discs(w).every((t) => fate(w, t).length > 0) && flying(w).length === 0);
+        fans += n();
+        const all = [...bolts(w).values()];
+        thrown += all.length;
+        bare += all.filter((t) => t === null).length;
+        for (const t of all) if (t?.p.b) longest = Math.max(longest, distXZ(centre(t), t.p.b as Vec3));
+      }
+      console.log(`[slant] ${name}, ${way}: ${fans} fans, ${thrown} bolts, ${bare} without a mark; ${hits} hits, ${disc} of them outside the disc, ${streak} outside disc and streak (and ${air} in the air); the longest streak ${longest.toFixed(1)} m`);
+      expect(fans).toBeGreaterThanOrEqual(20);
+      expect(bare).toBe(0);
+      expect(streak).toBe(0);
+      // (a runner is behind the wall's foot or over the edge before a bolt is there; everywhere else the row must have seen hits)
+      if (way !== 'runs straight away' || name === 'open ground') expect(hits).toBeGreaterThan(0.6 * fans);
+      if (way === 'runs straight away' && name === 'open ground') expect(disc).toBeGreaterThan(0.6 * hits); // (what the disc alone does not say)
+    }
+});
+
 it('no burning ground near the place where he then hangs, or beside a shrine: his bolts are marked there too, and nothing burns', () => {
   let nearest = Infinity;
   let under = 0;

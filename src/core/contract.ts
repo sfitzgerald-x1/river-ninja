@@ -1978,6 +1978,10 @@ export interface GameEvents {
      *  beside a shrine, right under the caster). Marked like any other; on water `a` lies on the surface. On the tick it lands emit
      *  `groundTellLit`, then `groundTellEnd`, and no `fireZone`. Absent = the ground burns afterwards, as before. */
     burns?: false;
+    /** 'fireDisc' with `b` and `halfWidth`: THE STREAK. A thrown fire comes in at a slant and hits who stands under its last metres before it is
+     *  down: from `b`, on the ground (or the surface) under the place from which on it flies no higher than a standing body, to `a`, `halfWidth`
+     *  metres to each side. Shown with the disc, by the same small flames, from the throw on, and gone when the tell is settled: only the disc
+     *  itself burns afterwards, if `burns` allows it. Both absent = it comes down steeply enough for the disc to cover it. */
     /** ANNOUNCED lighting. Set `litEvent: true` only on a tell that includes both `tellId` and `dangerStart`. The owner
      *  must emit exactly one settlement event for the same (`ownerId`, `tellId`): on the simulation tick it admits the
      *  attack and the shape can first hurt, it marks the tell settled and emits `groundTellLit` BEFORE applying any
