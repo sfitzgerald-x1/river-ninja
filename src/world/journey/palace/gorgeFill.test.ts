@@ -21,9 +21,9 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
 const STEP = longForm() ? 1 : 2;
 function built(seed: number, on: boolean, up = GORGE_FILL.up): Level {
   const was = GORGE_FILL.up;
-  Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false, lowWall: false });
+  Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false, lowWall: false, barbicanWall: false });
   GORGE_FILL.up = up;
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true, lowWall: true }); GORGE_FILL.up = was; }
+  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true, lowWall: true, barbicanWall: true }); GORGE_FILL.up = was; }
 }
 const alone = (L: Level): Level => ({ ...L, spawns: { ...L.spawns, enemies: [] }, checkpoints: [], barredGates: [] });
 type P3 = { x: number; y: number; z: number };

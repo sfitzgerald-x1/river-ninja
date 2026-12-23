@@ -1,7 +1,7 @@
 import type { CharacterView, HudView } from '../../core/contract';
 
 export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run' |
-  'shuriken' | 'boss' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget'> & { touchControls?: boolean };
+  'shuriken' | 'boss' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget' | 'keepers'> & { touchControls?: boolean };
 
 /** The touch layer updates the same view before InkHud. Neither viewport size nor pointer lock
  *  identifies a touchscreen on a hybrid device; test the actual controls active this frame. */
