@@ -29,6 +29,7 @@ import { buildAscent, buildJourney } from '../world';
 import { FALLS_HILL_ON } from '../world/fallsHill';
 import { SUMMER_TOWN, SUMMER_TOWN_ON } from '../world/journey/summerTown';
 import { SUMMER_KEEPERS } from '../world/journey/summerFights';
+import { SUMMER_SIDE_ON } from '../world/journey/summerSide';
 import { SUMMER_WOOD, SUMMER_WOOD_ON } from '../world/journey/summerWood';
 import { RING_GROUND_ON } from '../world/ringGround';
 import { makeTestLevel } from '../core/testLevel';
@@ -62,9 +63,9 @@ export function chooseLevel(q: URLSearchParams): Level {
   FALLS_HILL_ON.on = SUMMER_TOWN_ON.on; // (the real cliff by the falls camp; the plain slab stays off)
   RING_GROUND_ON.on = SUMMER_TOWN_ON.on; // (the ground round the ring: the wall's rule, and the trail's floor)
   SUMMER_WOOD_ON.on = SUMMER_TOWN_ON.on && q.get('wood') === '1'; // (`&wood=1`: the summer maze outside, its camps with it)
-  // (with the wood come the gate keepers and the left path's four, the user 2026-12-23; `&keepers=0` leaves both out)
+  // (with the wood come the gate keepers, the left path's four and the wood inside the village, the user 2026-12-23; `&keepers=0` leaves all three out)
   const guarded = SUMMER_WOOD_ON.on && q.get('keepers') !== '0';
-  for (const sw of [SUMMER_KEEPERS, SUMMER_WOOD.quiet] as { on: boolean }[]) sw.on = guarded;
+  for (const sw of [SUMMER_KEEPERS, SUMMER_WOOD.quiet, SUMMER_SIDE_ON] as { on: boolean }[]) sw.on = guarded;
   return levelOf(q) === 'journey' ? buildJourney(s) : buildAscent(s);
 }
 
