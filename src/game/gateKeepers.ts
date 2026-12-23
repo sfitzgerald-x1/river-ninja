@@ -99,8 +99,9 @@ export class GateKeepers {
   /** Per court (gate id): its last one, in hiding, and his seconds of calm with the player over the court. HIDDEN_S = he is
    *  marked, and the clock stands there until he is out of hiding or holds the gate no longer. */
   private readonly alone = new Map<number, { id: number; for: number }>();
-  /** Per court (gate id): those marked because they hold it from outside. */
-  private readonly strays = new Map<number, ReadonlySet<number>>();
+  /** Per court (gate id): those marked because they hold it from outside, and why: seen out there in plain sight, or, in hiding, by the
+   *  wait for the last one. Touched only when one of them changes. */
+  private readonly strays = new Map<number, Map<number, 'seen' | 'waited'>>();
 
   /** `reached`: the saved gate ids (RunSave.reached); ids this map has no gate for stay in the save. `seals`: with `shut`, whether
    *  one still bars the way and no boss is in his fight. */
@@ -180,17 +181,26 @@ export class GateKeepers {
   /** Who holds the gate from outside its court. It begins only with the player over the court, so nobody is marked because a fight
    *  spills out with him; once marked he stays so, wherever the player goes, until he is back in the court, hides or holds it no longer.
    *  Having reached any gate of the court will do: else the mark would go at a second one that he comes to from outside, looking for him.
-   *  The last one, in hiding out there, is marked by the wait for him alone, no gate reached. */
+   *  The last one, in hiding out there, is marked by the wait for him alone, no gate reached; that mark ends when he comes out of hiding,
+   *  unless he is marked in plain sight from then on. */
   private watch(g: GateFacts, p: Fact): void {
-    const was = this.strays.get(g.def.id);
+    let was = this.strays.get(g.def.id);
     if (!g.shut || !g.outsiders.size) {
       if (was) this.strays.delete(g.def.id);
       return;
     }
     const inside = p.alive && inCourt(p.pos, g);
     const begins = inside && this.gates.some((q) => this.reached.has(q.def.id) && sameCourt(q.def, g.def));
-    const now = (g.holders ?? []).filter((a) => g.outsiders.has(a.id) && (hiding(a) ? this.overdue(g, a) && (inside || was?.has(a.id)) : begins || was?.has(a.id)));
-    this.strays.set(g.def.id, new Set(now.map((a) => a.id)));
+    for (const a of g.holders ?? NOBODY) {
+      if (!g.outsiders.has(a.id)) continue;
+      const why = was?.get(a.id);
+      const now = hiding(a) ? (this.overdue(g, a) && (inside || why) ? 'waited' : undefined) : begins || why === 'seen' ? 'seen' : undefined;
+      if (now === why) continue;
+      if (!was) this.strays.set(g.def.id, (was = new Map()));
+      if (now) was.set(a.id, now);
+      else was.delete(a.id);
+    }
+    if (was?.size) for (const id of was.keys()) if (!g.outsiders.has(id)) was.delete(id); // (he fell, came in, or was given up)
   }
 
   /** Is he marked as one who holds the gate from outside? */

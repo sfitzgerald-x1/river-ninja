@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AWAY_S, BarredGates, LIFT_CLEAR_S, memberIds, OUT_S, SHUT_TIME_S } from '../core/barredGates';
 import type { Actor, BarredGate, CharacterView, EnemySpawn, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -769,6 +769,46 @@ describe('the mark over one who holds the gate from outside its court', () => {
     r.kill(102);
     r.run();
     expect(r.line()).toBeNull();
+  });
+
+  it('marked by the wait alone, he comes out of hiding with the player away: the mark ends there, no gate ever reached (Sol)', () => {
+    const r = start();
+    r.him.inAmbush = () => true;
+    r.kill(101);
+    r.kill(103);
+    r.at(0, 0);
+    r.run(HIDDEN_S + 0.2);
+    r.far();
+    expect([r.line(), r.keepers.reachedIds()]).toEqual([[7, 1, [102]], []]);
+    r.him.inAmbush = () => false;
+    r.run();
+    expect(r.line()).toBeNull();
+    r.run(2);
+    expect(r.line()).toBeNull();
+    r.at(0, 40); // (at the gate now: marked in plain sight, and that mark stays)
+    expect(r.line()).toEqual([7, 1, [102]]);
+    r.far();
+    r.run(2);
+    expect(r.line()).toEqual([7, 1, [102]]);
+  });
+
+  it('nothing is built anew per step while nobody falls, comes in or leaves (Sol)', () => {
+    const r = start();
+    let built = 0;
+    const holders = [r.him] as Man[];
+    for (const f of ['filter', 'map', 'slice', 'concat'] as const) Object.assign(holders, { [f]: (...a: unknown[]) => { built++; return (Array.prototype[f] as unknown as (...q: unknown[]) => unknown).apply(holders, a); } });
+    const g = { ...r.barred.facts()[0], open: false, shut: true, holders, outsiders: new Set([102]) };
+    const k = new GateKeepers([g], () => r.sim.actors, { lineOfSight: () => true });
+    const step = (n: number) => { for (let i = 0; i < n; i++) k.step({ pos: { x: 0, y: 0, z: 40 }, alive: true }, FIXED_DT); };
+    step(1);
+    const Real = Set;
+    vi.stubGlobal('Set', class<T> extends Real<T> { constructor(q?: Iterable<T> | null) { super(q); built++; } });
+    try {
+      step(60);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect([built, r.line(k)]).toEqual([0, [7, 1, [102]]]);
   });
 
   it('marked in plain sight, he goes into hiding out there: the mark is gone, and with it the line', () => {
