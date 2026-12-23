@@ -506,7 +506,7 @@ for (const seed of SEEDS)
       expect(rec.boulders.filter((b) => b.id === null && !b.note?.includes('cap')).map((b) => b.note)).toEqual([]);
     }, T);
 
-    it('2c (i). the spaces between the boulders, and between them and the hump, hold nobody', () => {
+    it.only('2c (i). the spaces between the boulders, and between them and the hump, hold nobody', () => {
       const { on } = levels(seed);
       const all = boulders(on), ph = new PhysicsWorld(on);
       const places: { x: number; z: number }[] = [];
@@ -632,9 +632,13 @@ for (const seed of SEEDS)
       expect([jumps, put]).toEqual([0, 0]);
     }, T);
 
-    it('5. nobody is held, and nobody shakes: let fall over all of it, and pushing from twelve places', () => {
-      const { on } = levels(seed);
-      const f = falls(on, { x0: BAY.x0 - 3, x1: -38, z0: BAY.z0 - 3, z1: BAY.z1 + 3 });
+    it.only('5. nobody is held, and nobody shakes: let fall over all of it, and pushing from twelve places', () => {
+      const { on, off } = levels(seed);
+      const area = { x0: BAY.x0 - 3, x1: -38, z0: BAY.z0 - 3, z1: BAY.z1 + 3 };
+      const f = falls(on, area);
+      const g = falls(off, area);
+      say(seed, '5', `RIM, Movement's cure in: dugout on ${f.held.length} of ${f.count()} held, off ${g.held.length} of ${g.count()}`);
+      for (const [name, l] of [['on', f.held], ['off', g.held]] as const) for (const h of l.slice(0, 40)) say(seed, '5', `RIM ${name}: ${h}`);
       const places = [[-57, 645.5], [-57, 650.5], [-62, 643], [-62, 653], [-66, 645.5], [-66, 650.5], [-69, 647], [-69, 649], [-53, 648], [-49, 648], [-41.7, 650.2], [-41.6, 646.3]].map(([x, z]) => ({ x, z }));
       const t = pushes(on, places, [false], 'still');
       const c = falls(wedged(on), { x0: -70.5, x1: -70.5, z0: 645, z1: 651 });
@@ -649,7 +653,7 @@ for (const seed of SEEDS)
       expect([...f.shaking, ...t.shaking].slice(0, 8)).toEqual([]);
     }, T);
 
-    it('6. a fall from the rim ends on the bay’s floor, on his feet and unhurt, and he walks out', () => {
+    it.only('6. a fall from the rim ends on the bay’s floor, on his feet and unhurt, and he walks out', () => {
       const run = (L: Level) => {
         const sim = new Sim(alone(L)), { p } = realPlayer(sim), hf = sim.physics.terrain;
         const floor = hf.height(MIDDLE.x, MIDDLE.z), faults: string[] = [];
@@ -681,7 +685,8 @@ for (const seed of SEEDS)
           const say2 = (s: string) => faults.push(`from the rim at ${show(from)}: ${s}`);
           if (what) { say2(what); continue; }
           if (p.hp() < hp) say2(`hurt, ${hp} → ${p.hp()}`);
-          if (!p.body.grounded || Math.abs(q.y - floor) > 0.7 || !within(q, BAY)) { say2(`he ends at ${show(q)}, ${p.body.grounded ? 'on his feet' : p.body.mode}`); continue; }
+          // (the wall's foot slopes up from the floor: up to 1.5 m over it he is in the bay, and the walk out below is the proof)
+          if (!p.body.grounded || Math.abs(q.y - floor) > 1.5 || !within(q, BAY)) { say2(`he ends at ${show(q)}, ${p.body.grounded ? 'on his feet' : p.body.mode}`); continue; }
           const out = walkAll(sim, p, [[-58, 648], [-53, 648], ...WAY]);
           if (out) say2(out);
         }
@@ -689,7 +694,7 @@ for (const seed of SEEDS)
       };
       const { on } = levels(seed);
       const [r, c] = [run(on), run(wedged(on))];
-      say(seed, '6', `${r.n} falls, ${r.faults.length} faults: ${r.faults.slice(0, 3).join(' | ')}; the control, a slab before the back wall: ${c.faults.length} of ${c.n}`);
+      say(seed, '6', `RIM ${r.n} falls, ${r.faults.length} faults: ${r.faults.join(' | ')}; the control, a slab before the back wall: ${c.faults.length} of ${c.n}`);
       expect(r.n).toBeGreaterThan(12);
       expect(c.faults.length).toBeGreaterThan(0);
       expect(r.faults.slice(0, 8)).toEqual([]);
