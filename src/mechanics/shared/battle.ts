@@ -160,6 +160,61 @@ const outsiders = (level: Level, b: Battle) => (b.ground ? overlooking(level, b.
 export const battleWarnings = (level: Level): string[] =>
   (level.battles ?? []).flatMap((b) => outsiders(level, b).filter((o) => o.how !== 'sees').map((o) => `Battle ${b.groupId}: ${o.spawn.id} (${classOf(o.spawn)}), posted at ${p1(o.from)}, ${o.how === 'free' ? `${o.far.toFixed(0)} m off, has no leash: can follow him onto this ground.` : `sees its ground at ${p1(o)}, ${o.far.toFixed(0)} m off: his fight would put this battle to sleep.`}`));
 
+/** Where the straight way from `a` to `b`, seen from above, first lies on none of these boxes; null: nowhere. (Reckoned from box to box, so that no gap is
+ *  too narrow for it.) */
+function leavesGround(ground: readonly Box3[], a: Vec3, b: Vec3): { x: number; z: number } | null {
+  const spans = ground.map((q) => {
+    let [from, to] = [0, 1];
+    for (const k of ['x', 'z'] as const) {
+      const d = b[k] - a[k];
+      if (Math.abs(d) < 1e-9) {
+        if (a[k] < q.min[k] || a[k] > q.max[k]) return null;
+        continue;
+      }
+      const [s, t] = [(q.min[k] - a[k]) / d, (q.max[k] - a[k]) / d];
+      [from, to] = [Math.max(from, Math.min(s, t)), Math.min(to, Math.max(s, t))];
+    }
+    return from <= to ? { from, to } : null;
+  });
+  for (let at = 0; ; ) {
+    const next = Math.max(at, ...spans.map((q) => (q && q.from <= at + 1e-9 ? q.to : 0)));
+    if (next >= 1) return null;
+    if (next <= at) return { x: a.x + (b.x - a.x) * at, z: a.z + (b.z - a.z) * at };
+    at = next;
+  }
+}
+/** m: two pieces of one ground nearer to each other than this were meant to meet. A body and a margin: whose middle is in a narrower gap stands on both as far as anyone can see, and
+ *  counts as outside (the Mechanics Lead 73810bed). A wider one is a hole, which everybody sees. */
+const SEAM = 1;
+/** What lies between two boxes along one axis: the stretch they share (`gap` 0), or the gap. */
+const between = (k: 'x' | 'z', a: Box3, b: Box3) => {
+  const lo = Math.max(a.min[k], b.min[k]), hi = Math.min(a.max[k], b.max[k]);
+  return { from: Math.min(lo, hi), to: Math.max(lo, hi), gap: Math.max(0, lo - hi) };
+};
+/** ONE FIGHT ON ONE GROUND: a box that is joined to the first one neither directly nor through others; null: all are. (Touching at a corner alone joins nothing: nobody gets through a point.) */
+function apart(ground: readonly Box3[]): Box3 | null {
+  const joined = new Set(ground.slice(0, 1));
+  for (const a of joined) for (const b of ground) {
+    const X = between('x', a, b), Z = between('z', a, b);
+    if (Math.max(X.gap, Z.gap) <= 1e-9 && Math.max(X.to - X.from, Z.to - Z.from) > 1e-9) joined.add(b); // (a Set grows while it is walked)
+  }
+  return ground.find((b) => !joined.has(b)) ?? null;
+}
+/** A seam between two pieces of a ground that do not quite meet, and what is left bare of it; null: none. Who crosses it is outside for a step, or not even that: a step may jump over a
+ *  few millimetres, and what asks only where he stands never sees it (Sol f73a3334). So no level may have one. (Reckoned from the boxes' edges, no spacing.) */
+function seamIn(ground: readonly Box3[]): { x: number; z: number; wide: number } | null {
+  const cuts = (k: 'x' | 'z', from: number, to: number) => [from, ...ground.flatMap((q) => [q.min[k], q.max[k]]).filter((v) => v > from && v < to), to].sort((a, b) => a - b);
+  for (const [i, a] of ground.entries()) for (const b of ground.slice(i + 1)) {
+    const X = between('x', a, b), Z = between('z', a, b), wide = Math.max(X.gap, Z.gap);
+    if (wide <= 1e-9 || wide >= SEAM) continue;
+    const xs = cuts('x', X.from, X.to), zs = cuts('z', Z.from, Z.to);
+    for (let n = 1; n < xs.length; n++) for (let m = 1; m < zs.length; m++) {
+      const x = (xs[n - 1] + xs[n]) / 2, z = (zs[m - 1] + zs[m]) / 2;
+      if (xs[n] - xs[n - 1] > 1e-9 && zs[m] - zs[m - 1] > 1e-9 && !onGround(ground, x, z)) return { x, z, wide };
+    }
+  }
+  return null;
+}
 /** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
 export function battleProblems(level: Level): string[] {
   const out: string[] = [], seen = new Set<number>();
@@ -192,8 +247,17 @@ export function battleProblems(level: Level): string[] {
       out.push(`${name}: ${e.id} (${classOf(e)}) keeps to no edge and sees its ground at ${p1({ x, z })} from ${p1(from)}, ${far.toFixed(0)} m off; he would attack into it outside its turn.`);
     for (const { hunt, x, z } of b.ground ? huntsOver(level, b.ground, classOf, (cls) => BATTLE_READY.has(cls)) : [])
       out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${!QUIET_PLACES.read ? 'no hunter reads quiet places yet: such a battle waits until one does' : `at ${p1({ x, z })} in none of that hunt's quiet places`}; its hunters would strike into it outside its turn.`);
+    const seam = b.ground && seamIn(b.ground);
+    if (seam) out.push(`${name}: two pieces of its ground lie ${(seam.wide * 1000).toFixed(0)} mm apart at ${p1(seam)}; let them meet or overlap.`);
+    const alone = b.ground && apart(b.ground);
+    if (alone) out.push(`${name}: its ground is not one piece; the part from ${p1(alone.min)} to ${p1(alone.max)} is joined to the rest nowhere.`);
     if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
     if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
+      else {
+        // (he flies straight from where he waits to where he fights, and stops at the edge: there he would hang for good and attack nobody)
+        const off = e.fightAt && classOf(e) === 'sorcerer' ? leavesGround(b.ground, e.pos, e.fightAt) : null;
+        if (off) out.push(`${name}: ${e.id} would leave its ground at ${p1(off)}, on the straight way from his post to where he fights.`);
+      }
   }
   return out;
 }

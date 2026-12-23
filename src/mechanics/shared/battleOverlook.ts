@@ -86,22 +86,17 @@ function stands(phys: PhysicsWorld, e: EnemySpawn, cls: string): { at: Vec3[]; h
 
 /** The player as canSee looks at him (perception.ts sightPoints): head, middle, shins, m over the floor. */
 const HIM = [BODY_SIZE.player.height - 0.15, BODY_SIZE.player.height / 2, 0.35] as const;
-/** Everywhere he may stand on this ground (feet). Its boxes say nothing about height, so the floors are those its members stand on: probed from every post's height, not from the
- *  terrain, which lies under a court, a deck or a bridge. Where one lies over another within 2 m of a post's height, a deck and the floor beneath it, both are his if his SMALLEST body has room there, crouched or rolling. */
-function floors(phys: PhysicsWorld, ground: readonly Box3[], members: readonly EnemySpawn[]): Vec3[] {
-  const out: Vec3[] = [], from = [...new Set(members.map((e) => Math.round(e.pos.y * 2) / 2))];
+/** Everywhere he may stand on this ground (feet). The ground is its boxes SEEN FROM ABOVE, height ignored (contract: Battle.ground), so EVERY surface in the column counts on which he
+ *  has room crouched, from the highest solid down to the earth: the landing over the court his enemies stand on, and the bed under their bridge (the Mechanics Lead 460ea053). Room is
+ *  asked over the spot itself, not over his whole width: it errs toward refusing. A floor nobody is meant to reach is taken out by the shape of the ground's boxes. */
+function floors(phys: PhysicsWorld, ground: readonly Box3[]): Vec3[] {
+  const out: Vec3[] = [];
   for (const b of ground) for (const x of across(b.min.x, b.max.x, STEP.player)) for (const z of across(b.min.z, b.max.z, STEP.player)) {
-    const earth = phys.terrainHeight(x, z), ys = new Set<number>();
-    for (const post of from.length ? from : [earth]) {
-      let y = phys.groundHeight(x, z, post + 2).y;
-      ys.add(Math.round(y * 100) / 100);
-      while (y > earth + 0.05) {
-        y = phys.groundHeight(x, z, y - 0.05).y;
-        if (y < post - 2) break;
-        if (phys.isFree(box3(x - 0.3, y + 0.05, z - 0.3, x + 0.3, y + CROUCH_HEIGHT, z + 0.3))) ys.add(Math.round(y * 100) / 100);
-      }
+    const earth = phys.terrainHeight(x, z);
+    for (let y = phys.groundHeight(x, z).y; ; y = phys.groundHeight(x, z, y - 0.05).y) {
+      if (phys.isFree(box3(x - 0.05, y + 0.1, z - 0.05, x + 0.05, y + CROUCH_HEIGHT, z + 0.05))) out.push({ x, y, z });
+      if (y <= earth + 0.05) break;
     }
-    for (const y of ys) out.push({ x, y, z });
   }
   return out;
 }
@@ -117,7 +112,7 @@ export function overlooking(level: Level, groupId: number, ground: readonly Box3
     .map((q) => Math.hypot(q.x - e.pos.x, q.z - e.pos.z))) + (e.watch?.length ? WATCH_POST : 0);
   const near = others.filter((e) => ground.some((b) => toBox(b, e.pos) <= Math.max(named(e), reachOf(e) + (OUTSIDERS[classOf(e)]?.leash ?? 0) + spread(e))));
   if (!near.length) return [];
-  const phys = new PhysicsWorld(level), spots = floors(phys, ground, level.spawns.enemies.filter((e) => e.groupId === groupId)), out: Overlook[] = [];
+  const phys = new PhysicsWorld(level), spots = floors(phys, ground), out: Overlook[] = [];
   for (const e of near) {
     const boss = isBoss(e), reach = reachOf(e), { at, held } = boss ? { at: [{ ...e.pos }], held: true } : stands(phys, e, classOf(e));
     const eyeUp = boss ? BODY_SIZE[e.kind].height - 0.3 : (OUTSIDERS[classOf(e)]?.eye ?? NINJA.eyeHeight);

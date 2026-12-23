@@ -73,6 +73,11 @@ describe('nothing is missed by the spacing (Sol on a971bea5; the Lead ad9d617f)'
     const walls = [solid(box3(-60, 0, -16.5, -0.38, 8, -3)), solid(box3(0.38, 0, -16.5, 60, 8, -3))];
     expect(refused(level('bandit', at(1, 0, -17), { guardBox: box3(-1, 0, -17, 1, 4, -16.9) }, walls))).toHaveLength(1);
   });
+  it('the rim of his leash, between two far places on it', () => {
+    // GUARDS stands(): the rim at the step. With 32 points they lie 5.9 m apart on a phantom's 30 m; here he sees only from 3 m beside its nearest point, through a gap, with a wall behind him
+    const walls = [solid(box3(-60, 0, -12.1, 60, 8, -10.5)), solid(box3(-60, 0, -9.8, 2.6, 8, -8.3)), solid(box3(3.36, 0, -9.8, 60, 8, -8.3))];
+    expect(refused(level('phantom', at(0, 0, -40), {}, walls))).toHaveLength(1);
+  });
   it('an archer who watches from a far anchor, 2.5 m nearer than it', () => {
     // GUARDS spread(): WATCH_POST
     expect(refused(level('archer', at(0, 0, -75), { watch: [at(0, 0, 0)], patrol: [at(0, 0, -45.5)] }))).toHaveLength(1);
@@ -98,18 +103,26 @@ describe('nothing is missed by the spacing (Sol on a971bea5; the Lead ad9d617f)'
 
 describe('where the player stands, and how much of him shows', () => {
   const watch = { watch: [at(0, 0, 0)] };
-  /** The same battle 5 m over the earth, its member up there: on a court, stone down to the earth (as at the palace); or, with `rail`, on an open deck with a parapet along its south edge. */
-  const deck = (archer: Vec3, rail: boolean) => {
-    const l = level('archer', archer, watch, [solid(box3(-13, rail ? 4 : 0, -3, 13, 5, 23)), ...(rail ? [solid(box3(-13, 5, -3.5, 13, 8, -3))] : []), solid(box3(-2, 0, -22, 2, archer.y, -18))].filter((q) => q.box.max.y > q.box.min.y));
+  /** The same battle 5 m over the earth, its member up there: on a court, stone down to the earth (as at the palace), or on an open deck; `rail`: a parapet along its south edge. */
+  const deck = (archer: Vec3, open: boolean, rail: boolean) => {
+    const l = level('archer', archer, watch, [solid(box3(-13, open ? 4 : 0, -3, 13, 5, 23)), ...(rail ? [solid(box3(-13, 5, -3.5, 13, 8, -3))] : []), solid(box3(-2, 0, -22, 2, archer.y, -18))].filter((q) => q.box.max.y > q.box.min.y));
     l.spawns.enemies[0].pos = at(0, 5, 10);
     return l;
   };
-  // GUARDS floors(): probed from the members' posts (the Lead ac91bbc8). From the terrain he would stand inside the stone, and nobody would see him
-  it('on the floor its members stand on: a court an archer looks onto is refused', () => {
-    expect(refused(deck(at(0, 7, -20), false)), 'a clear line to the court').toHaveLength(1);
+  // GUARDS floors(): every surface in the column (the Lead ac91bbc8, 460ea053). From the terrain alone he would stand inside the stone, and nobody would see him
+  it('on a court of stone an archer looks onto: refused', () => {
+    expect(refused(deck(at(0, 7, -20), false, false))).toHaveLength(1);
   });
-  it('not on the earth beneath it: a deck she only sees under is not', () => {
-    expect(refused(deck(at(0, 0, -20), true)), 'only the earth under the deck in view').toEqual([]);
+  it('inside the stone under a court he does not stand: not refused', () => {
+    expect(refused(deck(at(0, 0, -20), false, true)), 'only the stone in view').toEqual([]);
+  });
+  it('on the earth 5 m under the open deck his enemies stand on: refused, though the deck is hidden from her', () => {
+    expect(refused(deck(at(0, 0, -20), true, true))).toHaveLength(1);
+  });
+  it('on a landing 2.5 m over the floor his enemies stand on: refused, though the floor is hidden from her', () => {
+    const wall = solid(box3(-60, 0, -3, 60, 2.4, -2)), landing = solid(box3(-4, 0, 12, 4, 2.5, 16));
+    expect(refused(level('archer', at(0, 0, -20), watch, [wall, landing]))).toHaveLength(1);
+    expect(refused(level('archer', at(0, 0, -20), watch, [wall])), 'the control: the floor alone').toEqual([]);
   });
   it('his head over a low wall is enough', () => {
     // GUARDS HIM: canSee's three points, not his middle alone
