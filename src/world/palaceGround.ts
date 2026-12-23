@@ -51,7 +51,7 @@ export const PALACE_GROUND = {
 } as const;
 
 /** THE TEMPLE'S COURT (the user said yes to it, 2026-12-23): the ground of the court that takes the lake garden's place. OFF: the palace as it is. */
-export const TEMPLE_COURT_GROUND_ON = { on: false };
+export const TEMPLE_COURT_GROUND_ON = { on: true };
 export const TEMPLE_COURT_GROUND = {
   /** level: the lake, its island and the dry moat filled; the terrace strip's edge cut back to x -28 (its slope lies under the west wall, x -30 … -28); the
    *  rock's foot in the east cut back to x 42 */

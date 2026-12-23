@@ -3,7 +3,7 @@
 import type { Level } from '../../../core/contract';
 
 /** THE SWITCH, off for now. Not one of `PALACE_STAGES`: tests that compare builds turn every stage on again when they are done. */
-export const HALL_FIRST_ON = { on: false };
+export const HALL_FIRST_ON = { on: true };
 
 export type Span = readonly [number, number];
 /** a built piece, found by its tag and its plan (and its top, where one is given) */

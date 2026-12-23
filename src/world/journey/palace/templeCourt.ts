@@ -26,7 +26,7 @@ import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
 import { WEST } from './westWing';
 
 /** THE COURT's SWITCH (not one of `PALACE_STAGES`: two tests turn every one of those on when they restore). */
-export const TEMPLE_COURT_ON = { on: false };
+export const TEMPLE_COURT_ON = { on: true };
 /** The three pieces of cover on the archers' stand: OFF until the camera looks past them and the renderer fades them (`cameraTag: 'fades'`). Standing
  *  before one, the lens jumped to his back (9.5 % of a fight up there; 0 % once it looks past them). */
 export const COURT_COVER_ON = { on: false };
