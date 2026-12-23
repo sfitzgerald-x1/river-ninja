@@ -23,14 +23,14 @@
 //
 // On GitHub (on-demand.yml passes no settings) a row is a small file in stretchrows/ that sets these and loads this one.
 // Run: STRETCH=empress|opening|king1|king2|row [ST_PLAYER=own|weak|decent|sdecent|sordinary (version 2)|sdecent1|sordinary1] [ST_KIT=half|nothing|all] [ST_N=40] [ST_FROM=1] [ST_MID=1 the shrine on the way heals and saves, 0 it is
-//      not there] [ST_TRACE=1] npx vitest run --maxWorkers=1 --testTimeout=0 src/mechanics/phantom/stretches.bench.test.ts
+//      not there] [ST_HABIT=0 the decent player throws at an archer as before the star rule] [ST_TRACE=1] npx vitest run --maxWorkers=1 --testTimeout=0 src/mechanics/phantom/stretches.bench.test.ts
 import { describe, expect, it } from 'vitest';
-import type { Actor, InputState, Level } from '../../core/contract';
+import type { Actor, InputState, Level, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import * as CAMERA from '../../core/camera';
 import { GateController } from '../../core/gates';
 import { scriptedInput } from '../../core/input';
-import { rightFromYaw, type Vec3 } from '../../core/math';
+import { rightFromYaw, Rng, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { Pickups } from '../../game/pickups';
@@ -49,6 +49,7 @@ import { stretchPlayer } from './stretchPlayers.testkit';
 import { stretchPlayerV2, unknown as unknownWarnings, VERSION, type WarningLog } from './stretchPlayersV2.testkit';
 import { longJump, slotChain } from '../player/jumpkit';
 import { HEALTH_RULES } from '../player/player';
+import { underStarRule } from '../shared/starGuard';
 import { COMBAT } from '../shared/tuning';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -132,6 +133,26 @@ const WHO_NAME = env.ST_PLAYER ?? 'own';
 const WHO = PLAYERS[WHO_NAME];
 if (!WHO) throw new Error(`no player '${WHO_NAME}'`);
 if (WHO.make && !env.ST_FROZEN && env.ST_TRACE !== '1') throw new Error(`'${WHO_NAME}' is not frozen yet: ST_FROZEN=<commit>`);
+
+// STAR RULE, the Mechanics Lead 2026-12-23 10:53: struck by a star of his, an archer evades the next ones unless she is busy (shared/starGuard.ts).
+/** THE HABIT, the decent player's (version 2) alone: once his first star has hit her he throws at her only into a warning of hers. */
+const HABIT = WHO_NAME === 'sdecent' && env.ST_HABIT !== '0';
+/** s after the first step of her warning before he throws into it, and the share of her warnings he misses (one roll each) */
+const HABIT_AFTER = 0.25, HABIT_MISS = 0.2;
+/** s after which a star that has neither hit her nor been evaded is lost */
+const STAR_LOST = 2;
+const STAR_BANDS = ['0 to 8', '8 to 16', '16 to 24'] as const; // m, as the bench measures its 24 m: in plan
+interface StarCount { thrown: number; landed: number; evaded: number; lost: number; broken: number }
+/** by STAR_BANDS: the throws he began while she was busy, and the others */
+interface Stars { busy: StarCount[]; other: StarCount[] }
+const noStars = (): StarCount[] => STAR_BANDS.map(() => ({ thrown: 0, landed: 0, evaded: 0, lost: 0, broken: 0 }));
+/** One throw of the bench's at her. `left`: the shuriken has left his hand. */
+interface StarThrown { at: number; count: StarCount; left: boolean }
+/** An archer under the rule. `busy`: after the last step; `struck`: his first star has hit her; `n`, `aborts`: her own counts of stars evaded and of
+ *  draws a hit has broken, as last read. */
+interface Watched { her: NonNullable<ReturnType<typeof underStarRule>>; busy: boolean; struck: boolean; warning: { at: number; missed: boolean } | null; n: number; aborts: number; thrown: StarThrown[] }
+/** for the header line, from the archers that are there */
+let starRule = 'no archer there to tell by';
 
 let base: { L: Level; ch: ChainPt[]; gap: B } | null = null;
 function journey(): { L: Level; ch: ChainPt[]; gap: B } {
@@ -251,6 +272,8 @@ interface Try {
   falls: number;
   /** at those he had given up on, walking on: his throws, how many hit, and how many of these enemies fell (to anything of his) */
   past: { throws: number; hits: number; fell: number };
+  /** STAR RULE, the Mechanics Lead 2026-12-23 10:53: what became of the bench's throws at archers under the rule (not those at one he must win) */
+  stars: Stars;
   /** s he was held up on the road, the longest time without a break, and how often he had to find the road again */
   held: number;
   rejoined: number;
@@ -327,7 +350,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
     if (e.kind === 'shuriken') o.past.hits++;
     if (e.killed) o.past.fell++;
   });
-  const o: Try = { end: 'timeout', secs: 0, left: 0, max: 0, fights: {}, killer: null, gaveUp: [], by: {}, other: 0, killed: [], spent: [], midAt: null, midHealed: 0, healed: 0, healedBy: {}, falls: 0, past: { throws: 0, hits: 0, fell: 0 }, held: 0, rejoined: 0, powers: 0, throws: 0, finishers: 0, s: s0, where: '', farthest: 0 };
+  const o: Try = { end: 'timeout', secs: 0, left: 0, max: 0, fights: {}, killer: null, gaveUp: [], by: {}, other: 0, killed: [], spent: [], midAt: null, midHealed: 0, healed: 0, healedBy: {}, falls: 0, past: { throws: 0, hits: 0, fell: 0 }, stars: { busy: noStars(), other: noStars() }, held: 0, rejoined: 0, powers: 0, throws: 0, finishers: 0, s: s0, where: '', farthest: 0 };
   let events: BenchEvent[] = [];
   let lastBy: string | null = null, hitNow = false;
   const nameOf = (id: number) => (groupOf.has(id) ? String(groupOf.get(id)) : '?');
@@ -352,6 +375,63 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   const chest = (p: Vec3) => ({ x: p.x, y: p.y + 1.1, z: p.z });
   const sees = (a: Actor) => sim.physics.lineOfSight(chest(player.pos), chest(a.pos));
   let hp = 0, arrived = false;
+  // STAR RULE, the Mechanics Lead 2026-12-23 10:53: the archers under the rule, whether he throws at one now, and what became of each throw
+  const archers = new Map<number, Watched>();
+  for (const a of all) {
+    const her = underStarRule(a);
+    if (her?.starGuard.cls === 'archer') archers.set(a.id, { her, busy: false, struck: false, warning: null, n: her.starGuard.n, aborts: (her as B).aborts.hit, thrown: [] });
+  }
+  if (L.spawns.enemies.some((e) => e.class === 'archer')) starRule = archers.size ? 'ON' : 'OFF';
+  const habitDice = new Rng(seed * 5381 + 211); // (its own: one number a warning, whether he throws into it or not)
+  let lastThrown: StarThrown | null = null;
+  /** `rolling`: he is rolling on this step, and under the habit that goes first */
+  const mayThrow = (a: Actor, rolling: boolean): boolean => {
+    const w = HABIT ? archers.get(a.id) : undefined;
+    if (!w || !w.struck) return true;
+    return !rolling && w.busy && !!w.warning && !w.warning.missed && sim.time - w.warning.at >= HABIT_AFTER - 1e-9;
+  };
+  const noteThrow = (a: Actor) => {
+    const w = archers.get(a.id);
+    lastThrown = null;
+    if (!w) return;
+    const count = o.stars[w.busy ? 'busy' : 'other'][Math.min(STAR_BANDS.length - 1, Math.floor(dist(a.pos) / 8))];
+    count.thrown++;
+    w.thrown.push((lastThrown = { at: sim.time, count, left: false }));
+  };
+  /** the oldest of those that have left his hand */
+  const settle = (w: Watched, fate: 'landed' | 'evaded', broken = false) => {
+    const k = w.thrown.findIndex((q) => q.left);
+    if (k < 0) return; // (not one of these throws)
+    const [q] = w.thrown.splice(k, 1);
+    q.count[fate]++;
+    if (broken) q.count.broken++;
+  };
+  sim.events.on('enemyTelegraph', (e: B) => {
+    const w = archers.get(e.enemyId);
+    if (w && e.duration > 0) w.warning = { at: sim.time, missed: habitDice.next() < HABIT_MISS };
+  });
+  sim.events.on('throw', (e: B) => {
+    // (a press leaves his hand some 0.1 to 0.2 s later, and the next one comes 0.45 s after it: a later throw is not this one)
+    if (e.ownerId === player.id && e.kind === 'shuriken' && lastThrown && sim.time - lastThrown.at < 0.44) (lastThrown.left = true), (lastThrown = null);
+  });
+  sim.events.on('hit', (e: B) => {
+    const w = archers.get(e.targetId);
+    if (!w) return;
+    // (her own count goes up only if this hit found her in a draw: it is over, and no arrow of it can leave any more)
+    const aborts = (w.her as B).aborts.hit as number, broken = aborts > w.aborts;
+    w.aborts = aborts;
+    if (e.attackerId !== player.id || e.kind !== 'shuriken') return;
+    w.struck = true;
+    settle(w, 'landed', broken);
+  });
+  const watchArchers = (c: SimContext) => {
+    for (const w of archers.values()) {
+      for (; w.n < w.her.starGuard.n; w.n++) settle(w, 'evaded');
+      while (w.thrown.length && sim.time - w.thrown[0].at >= STAR_LOST) w.thrown.shift()!.count.lost++;
+      w.busy = !!w.her.starBusy(c);
+      if (!w.busy) w.warning = null;
+    }
+  };
   /** version 2: who was outside the picture, one set a step (step k begins at k * FIXED_DT) */
   const pictures: Set<number>[] = [];
   const raw = sim.step.bind(sim);
@@ -360,6 +440,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
     events = [];
     hitNow = false;
     const c = raw(eye.see(i), dt);
+    watchArchers(c);
     if (WHO.version) {
       const v = eye.view();
       pictures.push(new Set(all.filter((a) => offScreen(v, a.pos)).map((a) => a.id)));
@@ -530,7 +611,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
       const blocked = sim.time - chases.get(near.id)!.t;
       if (blocked > 3) {
         // he cannot get to him (up on something, across something): he throws, and after 10 s leaves him and walks on; the second time for good
-        if (sees(near) && d < 24 && sim.time - throwAt > 0.45 && player.hud().shuriken > 0) (throwAt = sim.time), o.throws++, chases.get(near.id)!.thrown++, (input = s.aim(chest(near.pos), [], ['throw']));
+        if (sees(near) && d < 24 && sim.time - throwAt > 0.45 && player.hud().shuriken > 0 && mayThrow(near, rolls)) (throwAt = sim.time), o.throws++, noteThrow(near), chases.get(near.id)!.thrown++, (input = s.aim(chest(near.pos), [], ['throw']));
         // (cure of 2026-12-23: under a roof or a wall he may see her for moments, and its edge still catches what he throws. Two throws at one who
         //  stands above him that have not hit - a hit starts the clock and the count again - or nothing to throw: he does not stand there, he walks on)
         const above = near.pos.y - player.pos.y > 2, c2 = chases.get(near.id)!;
@@ -622,8 +703,8 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
     }
     // WALKING ON, HE THROWS AT ONE HE HAS GIVEN UP ON (the Lead, 2026-12-23 09:57): seen, within 24 m, a shuriken in hand; he neither stops nor goes back
     if (!foes.length && !rolls && fight === null && input && givenUp.size && player.hud().shuriken > 0 && sim.time - throwAt > 0.45) {
-      const at = all.filter((a) => givenUp.has(a.id) && awake(a) && dist(a.pos) < 24 && !a.view().untargetable && sees(a)).sort((a, b) => dist(a.pos) - dist(b.pos))[0];
-      if (at) (throwAt = sim.time), o.throws++, o.past.throws++, (input = s.aim(chest(at.pos), [], ['throw']));
+      const at = all.filter((a) => givenUp.has(a.id) && awake(a) && dist(a.pos) < 24 && !a.view().untargetable && sees(a) && mayThrow(a, rolls)).sort((a, b) => dist(a.pos) - dist(b.pos))[0];
+      if (at) (throwAt = sim.time), o.throws++, o.past.throws++, noteThrow(at), (input = s.aim(chest(at.pos), [], ['throw']));
     }
     // held up by something low: he hops, then tries to one side and the other
     if (Math.hypot(player.pos.x - still.x, player.pos.z - still.z) > 0.8 || foes.length) still = { x: player.pos.x, z: player.pos.z, t: sim.time };
@@ -680,13 +761,13 @@ describe('stretches between shrines, measured', () => {
     for (let seed = from; seed < from + n; seed++) {
       const r = attempt(st, plan, seed);
       first.push(r);
-      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, gaveUp: r.gaveUp, past: r.past, held: r.held, rejoined: r.rejoined, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
+      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, gaveUp: r.gaveUp, past: r.past, stars: r.stars, held: r.held, rejoined: r.rejoined, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
       if (env.ST_LOG) fs.appendFileSync(env.ST_LOG, JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, ...r }) + '\n');
     }
     const won = first.filter((r) => r.end === 'arrived'), times = won.map((r) => r.secs).sort((a, b) => a - b);
     const midName = st.mid === undefined ? '' : MID ? ` | shrine ${st.mid} on the way heals him once` : ` | WITHOUT shrine ${st.mid}`;
     const lineName = st.road ? ' on a road of its own' : '', odd = unknownWarnings.size ? ' | UNKNOWN WARNINGS' : '';
-    console.log(`[stretch] ${NAME}: ${st.title}, ${(plan.s1 - plan.s0).toFixed(0)} m${lineName}${midName} | commit ${env.ST_COMMIT ?? env.SHA ?? '?'} (main ${env.ST_BASE ?? '?'} + this bench) | camera: the game's${(CAMERA as B).cameraPasses ? ' with #521' : ' before #521'}, farthest ${Math.max(...first.map((r) => r.farthest)).toFixed(1)} m | hearts by waiting: ${NO_WAIT} | every attempt from a fresh level | kit '${KIT} found': ${st.kits[KIT][0]} hearts, ${st.kits[KIT][1]} shurikens (set here), none by kill count | charged circle ${CIRCLE.damageMin}-${CIRCLE.damageMax} | powers ${WHO.powers && st.powers.length ? st.powers.join(', ') : 'none'} | player '${WHO_NAME}'${WHO.version ? ` (${WHO.version})` : ''}${WHO.make ? `, frozen at ${env.ST_FROZEN ?? 'NOTHING YET'}` : ''}${odd}`);
+    console.log(`[stretch] ${NAME}: ${st.title}, ${(plan.s1 - plan.s0).toFixed(0)} m${lineName}${midName} | commit ${env.ST_COMMIT ?? env.SHA ?? '?'} (main ${env.ST_BASE ?? '?'} + this bench) | camera: the game's${(CAMERA as B).cameraPasses ? ' with #521' : ' before #521'}, farthest ${Math.max(...first.map((r) => r.farthest)).toFixed(1)} m | hearts by waiting: ${NO_WAIT} | every attempt from a fresh level | kit '${KIT} found': ${st.kits[KIT][0]} hearts, ${st.kits[KIT][1]} shurikens (set here), none by kill count | charged circle ${CIRCLE.damageMin}-${CIRCLE.damageMax} | powers ${WHO.powers && st.powers.length ? st.powers.join(', ') : 'none'} | player '${WHO_NAME}'${WHO.version ? ` (${WHO.version})` : ''}${WHO.make ? `, frozen at ${env.ST_FROZEN ?? 'NOTHING YET'}` : ''} | star rule for archers in this build: ${starRule} | ${HABIT ? 'with' : 'WITHOUT'} the habit of throwing at an archer he has struck only into her warning${odd}`);
     const gave = first.flatMap((r) => r.gaveUp);
     if (gave.length) console.log(`[stretch]   GAVE UP on enemies out of his reach (the bench's rule: after 10 s, or at once after two throws that miss one who stands above him; the second time, or once he is past, for good): ${[...new Set(gave.map((g) => g.id))].map((id) => { const q = gave.filter((g) => g.id === id); return `${id} of ${q[0].group}: in ${first.filter((r) => r.gaveUp.some((g) => g.id === id)).length} of ${n} attempts, ${(q.reduce((a, g) => a + g.secs, 0) / n).toFixed(1)} s an attempt within her fire, ${q.reduce((a, g) => a + g.lost, 0)} hearts lost meanwhile in all`; }).join('; ')}`);
     if (odd) console.log(`[stretch]   UNKNOWN WARNINGS, answered like a bandit's swing: ${[...unknownWarnings].join(', ')}`);
@@ -712,6 +793,15 @@ describe('stretches between shrines, measured', () => {
     }
     const others = first.flatMap((r) => Object.keys(r.fights).filter((g) => !st.groups.includes(+g)));
     console.log(`[stretch]   THROWN AT those he had given up on, walking on (within 24 m): throws ${first.reduce((a, r) => a + r.past.throws, 0)}, hits ${first.reduce((a, r) => a + r.past.hits, 0)}, of these enemies fell ${first.reduce((a, r) => a + r.past.fell, 0)}`);
+    // STAR RULE, the Mechanics Lead 2026-12-23 10:53
+    for (const [b, band] of STAR_BANDS.entries()) {
+      const tell = (k: keyof Stars) => {
+        const sum = (f: keyof StarCount) => first.reduce((a, r) => a + r.stars[k][b][f], 0);
+        const open = sum('thrown') - sum('landed') - sum('evaded') - sum('lost'); // (the attempt ended before the star did)
+        return `${sum('thrown')} thrown, ${sum('landed')} landed, ${sum('evaded')} evaded, ${sum('lost')} lost${open ? `, ${open} still open as the attempt ended` : ''}, ${sum('broken')} draws broken`;
+      };
+      console.log(`[stretch]   STARS AT ARCHERS ${band} m: while she was busy ${tell('busy')} | otherwise ${tell('other')}`);
+    }
     console.log(`[stretch]   HELD UP on the road for more than 5 s: in ${first.filter((r) => r.held > 5).length} of ${first.length} attempts (longest ${Math.max(0, ...first.map((r) => r.held))} s; seeds ${first.flatMap((r, i) => (r.held > 5 ? [from + i] : [])).join(' ') || 'none'}) | found the road again: ${first.reduce((a, r) => a + r.rejoined, 0)} times | bench repaired 2026-12-23`);
     console.log(`[stretch]   others woken: ${others.length ? [...new Set(others)].map((g) => `${g} (${others.filter((q) => q === g).length})`).join(', ') : 'nobody'}; hearts lost to no blow ${first.reduce((a, r) => a + r.other, 0)}, deaths to it ${first.filter((r) => r.killer === 'the ground').length}; healed on the way ${first.reduce((a, r) => a + r.healed, 0)} (${['finisher', 'assassination', 'ink cache'].map((k) => `${k} ${first.reduce((a, r) => a + (r.healedBy[k] ?? 0), 0)}`).join(', ')}), at the shrine ${first.reduce((a, r) => a + r.midHealed, 0)}; falls ${first.reduce((a, r) => a + r.falls, 0)}`);
     for (const [k, r] of first.entries()) if (r.end === 'stuck' || r.end === 'timeout') console.log(`[stretch]   #${from + k} ${r.end.toUpperCase()} after ${r.secs} s, ${r.s} m on, at ${r.where}`);
