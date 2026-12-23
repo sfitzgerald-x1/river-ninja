@@ -33,6 +33,8 @@
 //  - never with an archer who has a clear shot at the same ground, nor with a heavy; with a ronin, a berserker or a second
 //    sorcerer only where the user has put them together, and only by a squad's own measured row;
 //  - 20 m of clear ground beside water, or 40 m dry (anything over 1.2 m high is a wall to him).
+//  - patrol points: he walks straight from one to the next. At a parapet or another top nobody can stand on, low as it is, he turns
+//    back and does not go round it: lay the way so that none stands across it.
 // (Measured 2026-12-22 and set aside: noticing an open walker from 26 m. Alone he still got a spell off in only 35 fights of 60,
 // for any hit breaks a charge; the noticing up close must then stay a red's, or a throw from thick growth no longer counts double.)
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
