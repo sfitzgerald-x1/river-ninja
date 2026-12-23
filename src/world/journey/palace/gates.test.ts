@@ -386,6 +386,10 @@ describe('the barred gates (I-2)', () => {
     expect(own.map((g) => g.id), 'only the forecourt\'s gate without the stage').toEqual([8]);
     A.barredGates = [...own, foreign(1)];
     expect(() => placeGates(A)).toThrow(/gate 1: the palace's G-SANMON .* doors gate of groups 77 at \(10\.0, 0\.0, 20\.0\)/);
+    // (the palace's own number AND groups, at another opening: still not its gate)
+    const roster = (id: number) => [...L.barredGates!.find((g) => g.id === id)!.groups];
+    A.barredGates = [...own, { ...foreign(1), groups: roster(1) }];
+    expect(() => placeGates(A)).toThrow(/gate 1: the palace's G-SANMON .* at \(10\.0, 0\.0, 20\.0\)/);
     A.barredGates = [...own];
     placeGates(A);
     expect(idsOf(A)).toEqual(idsOf(L));
@@ -394,6 +398,9 @@ describe('the barred gates (I-2)', () => {
     const B = without('forecourt');
     B.barredGates = [...(B.barredGates ?? []), foreign(8)];
     expect(() => buildForecourt(B)).toThrow(/gate 8: the palace's G8, .* doors gate of groups 77/);
+    const C = without('forecourt');
+    C.barredGates = [...(C.barredGates ?? []), { ...foreign(8), groups: roster(8) }];
+    expect(() => buildForecourt(C)).toThrow(/gate 8: the palace's G8, .* at \(10\.0, 0\.0, 20\.0\)/);
   });
 
   it('(5) opened one at a time, the main way walks to each next gate', T, () => {

@@ -352,6 +352,23 @@ describe("the palace's shrines", () => {
     expect([L.checkpoints.length, L.decor.length], 'nothing half placed').toEqual([built.length + 1, n]);
   });
 
+  it('another shrine with the name of one of them keeps none of the four away', T, () => {
+    const was = PALACE_STAGES.shrines;
+    PALACE_STAGES.shrines = false;
+    let L: Level;
+    try { L = buildJourney(1); } finally { PALACE_STAGES.shrines = was; }
+    for (const name of NEW) {
+      const built = [...L.checkpoints];
+      L.checkpoints.push({ ...built[0], id: 40, name });
+      placeShrines(L);
+      expect(L.checkpoints.filter((c) => c.id >= 22 && c.id <= 25).map((c) => [c.id, c.name]), `another "${name}"`).toEqual(NEW.map((n, i) => [22 + i, n]));
+      const n = L.checkpoints.length;
+      placeShrines(L); // (all four stand: nothing more)
+      expect(L.checkpoints.length).toBe(n);
+      L.checkpoints.splice(0, n, ...built);
+    }
+  });
+
   it('nothing is placed where the palace is not built', T, () => {
     const was = PALACE_STAGES.drillYard;
     PALACE_STAGES.drillYard = false;
