@@ -15,6 +15,7 @@ import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON } from '../../palaceGround'
 import { pagodaRoofs, SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { LEG4 } from '../leg4';
 import { COPING } from './copings';
+import { WEST } from './westWing';
 import { COURT, COURT_COVER_ON, COURT_GATE, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, courtStands, ENTRANCE_SHRINE, MAINS, TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
 
 const T = 3_600_000;
@@ -193,13 +194,14 @@ describe("the temple's court (seed 1)", () => {
 
   describe('the pagoda', () => {
     const pieces = (l: Level) => l.solids.filter((s) => s.tag === 'pagoda').sort((p, q) => p.box.min.y - q.box.min.y);
-    it("is main's, moved as one piece to its own ground: ids, sizes and heights as they were", () => {
+    it("is main's, moved as one piece to its own ground: ids, sizes and heights as they were, but for the second storey's collar", () => {
       const now = pieces(L), was = pieces(off), R = pagodaRoofs(L)[0].box, O = pagodaRoofs(off)[0].box, bad: string[] = [];
       expect(now.map((s) => [s.id, s.material])).toEqual(was.map((s) => [s.id, s.material]));
       expect((R.min.x + R.max.x) / 2).toBeCloseTo(COURT.pagoda.x, 2);
       expect((R.min.z + R.max.z) / 2).toBeCloseTo(COURT.pagoda.z, 2);
       const d = { x: R.min.x - O.min.x, y: 0, z: R.min.z - O.min.z };
-      now.forEach((s, i) => { for (const e of ['min', 'max'] as const) for (const k of ['x', 'y', 'z'] as const) if (Math.abs(s.box[e][k] - was[i].box[e][k] - d[k]) > 0.002) bad.push(`${show(s)}: its ${e}.${k}`); });
+      const collar = (i: number, e: 'min' | 'max', k: 'x' | 'y' | 'z') => (i === 2 && k !== 'y' ? (e === 'min' ? -1 : 1) * COURT.pagoda.collar : 0);
+      now.forEach((s, i) => { for (const e of ['min', 'max'] as const) for (const k of ['x', 'y', 'z'] as const) if (Math.abs(s.box[e][k] - was[i].box[e][k] - d[k] - collar(i, e, k)) > 0.002) bad.push(`${show(s)}: its ${e}.${k}`); });
       expect(bad).toEqual([]);
     });
     it('is one closed body: storey on roof on storey without an opening, closed at its foot, and every roof sheds', () => {
@@ -334,12 +336,114 @@ describe("the temple's court (seed 1)", () => {
     });
   });
 
+  it('the last stairwell, which comes up behind the gate, no longer opens into the forecourt', () => {
+    const G = WEST.gap, open: string[] = [], was: string[] = [], shut = (l: Level, x: number, y: number, z: number) => l.solids.some((s) => holds(s, x, y, z));
+    for (let y = 78.2; y < 81; y += 0.2) for (let z = G.z0 + 0.1; z < G.z1; z += 0.2) { if (!shut(L, -21.7, y, z)) open.push(`(${y.toFixed(1)}, ${z.toFixed(1)})`); if (!shut(off, -21.7, y, z)) was.push('open'); }
+    expect(open).toEqual([]);
+    expect(was.length, 'the control: with the court off the gap is a way').toBeGreaterThan(100);
+    const [gap] = L.solids.filter((s) => C.partOf.get(s.id) === 'west gap'), beside = L.solids.filter((s) => s !== gap && s.tag === 'temple-wall' && Math.abs(s.box.min.x + 22) < 1e-6 && (Math.abs(s.box.max.z - G.z0) < 1e-6 || Math.abs(s.box.min.z - G.z1) < 1e-6));
+    expect(beside.length).toBe(2);
+    // (and at its foot, from the alleys: across the whole of gate 6's old opening)
+    const { x0, wall: t, g6 } = WEST.s4, foot: string[] = [];
+    for (let y = WEST.terrace + 0.1; y < g6.head; y += 0.2) for (let z = g6.z0 + 0.1; z < g6.z1; z += 0.2) if (!shut(L, x0 + t / 2, y, z)) foot.push(`(${y.toFixed(1)}, ${z.toFixed(1)})`);
+    expect(foot).toEqual([]);
+    // (and between them the well is stone up to its walls' tops, 16.7 m over the strip outside: the wall at the gap ends 3 m over the old landing)
+    const well: string[] = [];
+    for (let x = x0 + t + 0.2; x < WEST.s4.x1; x += 0.7) for (let z = WEST.s4.z0 + 0.8; z < WEST.s4.z1 - 0.6; z += 0.7) for (let y = WEST.terrace + 0.1; y < WEST.top; y += 0.9) if (!shut(L, x, y, z)) well.push(`(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`);
+    expect(well.slice(0, 5)).toEqual([]);
+    for (const s of beside) expect([gap.box.max.y, gap.slideTop, gap.material], show(s)).toEqual([s.box.max.y, s.slideTop, s.material]);
+  });
+
+  // THE CEILING OF HIS JUMPS BESIDE A PLAIN WALL: 6.33 m over where he last stood, 7.16 beside a blade he launches (highest found, no proven limit): the
+  // Movement Audit's rows, commit 252299ed on rn/movement-audit-ceiling (ceiling.test.ts WORLD=wall, bounceWall.test.ts ROW=flat FOE=launch); the Lead plans with 7.2
+  // and asks 3.5 m of air beside something shut. ONLY FROM A FLOOR HE STANDS ON: what a glide along a shedding roof adds is the audit's to measure
+  it('no floor within 10 m of the inner wall is high enough to bring him near its top', () => {
+    let high = -Infinity, at = '';
+    for (let x = COURT.inner.west[0] + 0.5; x < COURT.east.x0; x += 0.5) for (let z = COURT.inner.z0 - 10; z < COURT.gatehouse.z0 - 0.4; z += 0.5) {
+      const g = ph.groundHeight(x, z, 78);
+      if (g.solid?.slideTop || g.y > 78 || g.y <= high) continue;
+      if (!ph.isFree(box3(x - 0.35, g.y + 0.02, z - 0.35, x + 0.35, g.y + 1.8, z + 0.35))) continue;
+      high = g.y;
+      at = `(${x}, ${g.y.toFixed(2)}, ${z})`;
+    }
+    expect(Math.min(COURT.inner.top, COURT.gatehouse.top) - (high + 7.2), `from ${at}`).toBeGreaterThanOrEqual(3.5);
+  });
+
   it('no ground in the court over 68.3, and the gatehouse’s passage is level', () => {
     const bad: string[] = [];
     for (let x = COURT_SPACE.x0; x <= COURT_SPACE.x1; x += 0.5) for (let z = COURT_SPACE.z0; z <= COURT_SPACE.z1; z += 0.5) { const y = ph.terrainHeight(x, z); if (y > 68.3) bad.push(`(${x}, ${z}) at ${y.toFixed(2)}`); }
     const G = COURT.gatehouse;
     for (let x = G.open[0]; x <= G.open[1]; x += 0.5) for (let z: number = G.z0; z <= G.z1; z += 0.5) { const y = ph.terrainHeight(x, z); if (Math.abs(y - 68) > 0.02) bad.push(`the passage (${x}, ${z}) at ${y.toFixed(2)}`); }
     expect(bad.slice(0, 20)).toEqual([]);
+  });
+
+  describe('the wide roofs step down, so that nobody who lands on one is put back by the game', () => {
+    const roofs = () => near.filter((s) => s.tag === 'court-roof');
+    const topAt = (x: number, z: number) => Math.max(...roofs().filter((s) => holds(s, x, s.box.max.y, z)).map((s) => s.box.max.y));
+    // (the drum tower is out of his reach: its roof is level)
+    const ON: Record<string, { x0: number; z0: number; x1: number; z1: number }> = { barracks: COURT.barracks, storehouse: COURT.storehouse, 'covered way': { ...COURT.way, x0: COURT.way.stair[0] }, 'its crossing': { x0: COURT.way.x0, z0: COURT.corridor.z0, x1: COURT.way.stair[0], z1: COURT.way.z1 }, 'its corridor': { ...COURT.corridor, z1: COURT.corridor.z1 + COURT.way.wall } };
+    it('no course is wider than was tried, and each is at least 0.3 m from the next', () => {
+      const bad: string[] = [];
+      for (const [name, r] of Object.entries(ON)) {
+        const across = name === 'barracks' || name === 'storehouse' ? 'x' : 'z', [a, b] = across === 'x' ? [r.x0, r.x1] : [r.z0, r.z1], mid = across === 'x' ? (r.z0 + r.z1) / 2 : (r.x0 + r.x1) / 2;
+        const runs: { top: number; wide: number }[] = [];
+        for (let u = a + 0.005; u < b; u += 0.01) { const top = across === 'x' ? topAt(u, mid) : topAt(mid, u), last = runs[runs.length - 1]; if (last && Math.abs(last.top - top) < EPS) last.wide += 0.01; else runs.push({ top, wide: 0.01 }); }
+        expect(runs.length, name).toBeGreaterThan(2);
+        runs.forEach((q, i) => {
+          // (beside a wall, or the roof's highest course: 2 m; the others 1.55)
+          if (q.wide > (q.top === Math.max(...runs.map((o) => o.top)) ? 2.02 : 1.52)) bad.push(`${name}: a course of ${q.wide.toFixed(2)} m at ${q.top.toFixed(2)}`);
+          if (i && Math.abs(q.top - runs[i - 1].top) < 0.3) bad.push(`${name}: ${runs[i - 1].top.toFixed(2)} beside ${q.top.toFixed(2)}`);
+        });
+      }
+      expect(bad).toEqual([]);
+    });
+    /** the real player let go 2 m over the roof, a direction held for 6 s: put back by the game, or still up there? (Not from just over it: whoever is SET DOWN
+     *  on a slide-off top is moved off it by the motor's reset, and that try would never see the roof.) */
+    const drops = (l: Level, starts: readonly { x: number; y: number; z: number }[]) => {
+      const M: Level = { ...l, spawns: { ...l.spawns, enemies: [] } }, sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M), out = { tries: 0, back: 0, stays: 0, moved: 0, first: '' };
+      let back = 0, closed = 0;
+      sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') back++; else closed++; });
+      for (const q of starts) for (let d = 0; d <= 8; d++) {
+        const yaw = (d * Math.PI) / 4, was = back, shut = closed;
+        p.respawn(q, sim.context(emptyInput(), FIXED_DT));
+        if (Math.hypot(p.pos.x - q.x, p.pos.y - q.y, p.pos.z - q.z) > 0.05) out.moved++;
+        let down = false, last = { ...q }, ticks = 0;
+        for (let k = 0; k < 360 && !down && back === was && closed === shut; k++) {
+          const i = emptyInput();
+          if (d < 8) { i.cameraYaw = yaw; i.move = { x: 0, y: 1 }; i.down.forward = i.down.sprint = true; }
+          sim.step(i, FIXED_DT);
+          if (back === was) (last = { ...p.pos }), (ticks = k);
+          down = p.pos.y < q.y - 4;
+        }
+        out.tries++;
+        const stays = !down && back === was && closed === shut;
+        if (back > was) out.back++; else if (stays) out.stays++;
+        if ((back > was || stays) && !out.first) out.first = `from (${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)}) toward ${d < 8 ? d * 45 : 'nothing'}: ${stays ? `still at (${p.pos.x.toFixed(2)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(2)})` : `put back from (${last.x.toFixed(2)}, ${last.y.toFixed(2)}, ${last.z.toFixed(2)}) after ${(ticks / 60).toFixed(1)} s`}`;
+      }
+      return out;
+    };
+    for (const name of Object.keys(ON)) it(`dropped on the ${name}`, () => {
+      const r = ON[name], starts: { x: number; y: number; z: number }[] = [];
+      for (let x = r.x0 + 0.4; x < r.x1; x += Math.max(0.8, (r.x1 - r.x0) / 10)) for (let z = r.z0 + 0.4; z < r.z1; z += Math.max(0.8, (r.z1 - r.z0) / 10)) starts.push({ x, y: topAt(x, z) + 2, z });
+      const got = drops(L, starts);
+      expect(got.tries).toBeGreaterThan(150);
+      expect(got).toMatchObject({ back: 0, stays: 0, moved: 0, first: '' });
+    }, T);
+    it("dropped on the pagoda's lowest eave", () => {
+      const R = pagodaRoofs(L)[0].box, starts: { x: number; y: number; z: number }[] = [], y = R.max.y + 2;
+      for (let x = R.min.x + 0.4; x < R.max.x; x += 1.2) for (let z = R.min.z + 0.4; z < R.max.z; z += 1.2) if (ph.isFree(box3(x - 0.45, y, z - 0.45, x + 0.45, y + 1.9, z + 0.45))) starts.push({ x, y, z });
+      const got = drops(L, starts);
+      expect(got.tries).toBeGreaterThan(150);
+      expect(got).toMatchObject({ back: 0, stays: 0, moved: 0, first: '' });
+    }, T);
+    it('THE CONTROL: on a level roof as wide as the barracks the same drops are put back', () => {
+      const B = COURT.barracks, ids = new Set(roofs().filter((s) => s.box.min.x >= B.x0 - EPS && s.box.max.x <= B.x1 + EPS && s.box.min.z >= B.z0 - EPS && s.box.max.z <= B.z1 + EPS).map((s) => s.id));
+      expect(ids.size).toBe(6);
+      const level: Level = { ...L, solids: L.solids.map((s) => (ids.has(s.id) ? { ...s, box: box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, B.top, s.box.max.z) } : s)) };
+      const starts = [-25, -23, -21].flatMap((x) => [866, 870, 874, 878, 882].map((z) => ({ x, y: B.top + 2, z }))), got = drops(level, starts);
+      expect(got.moved).toBe(0);
+      expect(got.back).toBeGreaterThan(20);
+    }, T);
   });
 
   // THE REAL PLAYER ON FOOT, no enemies: the stick toward the next point, never a jump

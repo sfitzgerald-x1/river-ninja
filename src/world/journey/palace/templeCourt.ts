@@ -23,6 +23,7 @@ import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import type { GarrisonPost } from './garrison';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
 import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
+import { WEST } from './westWing';
 
 /** THE COURT's SWITCH (not one of `PALACE_STAGES`: two tests turn every one of those on when they restore). */
 export const TEMPLE_COURT_ON = { on: false };
@@ -38,8 +39,11 @@ export const COURT = {
   floor: LADDER.floor,
   /** a closing wall's foot is never higher */
   foot: 67.4,
-  /** a shedding roof's thickness */
+  /** a shedding roof's thickness at its eave */
   eave: 0.3,
+  /** A WIDE ROOF STEPS DOWN toward its eave, course by course (World Construction's tries with the real player: a level one 9 m wide put him back in half
+   *  of them, a stepped one in none of 23,275; Movement: no course under 0.3 m from the next, none over 3.2 m wide in the open or 1.9 m at a wall) */
+  roofStep: 0.35,
 
   // what goes
   /** what the garden built goes inside this rect; the south wall walk's own flight (x −21 … −18) stays */
@@ -53,7 +57,7 @@ export const COURT = {
   // the way in
   /** up from gate 3 along z 836.5 … 841, then (level, from x 20 on) over to the south wall and out along it by the `corridor`: so he comes onto the
    *  platform at its back and turns to the gate 6 m before the stair (the captain: the way itself points at the gate) */
-  way: { x0: 14, z0: 836.5, x1: 36, z1: 841, wall: 0.25, stair: [20, 28] as Span, ceiling: 77, top: 77.3 },
+  way: { x0: 14, z0: 836.5, x1: 36, z1: 841, wall: 0.25, stair: [20, 28] as Span, ceiling: 77, /** its roof's lowest course: it falls from the south wall to the court */ top: 77.3 },
   corridor: { x0: 4.5, z0: 833, x1: 14, z1: 837.5 },
   platform: { x0: -4.5, z0: 833, x1: 4.5, z1: 841, top: 73, /** north of it it stands on the ground, south of it on the wall walk's deck */ deckTo: 836.5 },
   entrance: { x0: -4, z0: 841, x1: 4, z1: 849 },
@@ -81,13 +85,15 @@ export const COURT = {
 
   // the closed blocks
   /** its door in the east face, toward the court; exactly 1 m clear of the west wall */
-  barracks: { x0: -27, z0: 862, x1: -19, z1: 886, top: 73.5, door: { z0: 872, z1: 876, head: 71, deep: 0.3 } },
-  storehouse: { x0: 37, z0: 856, x1: 42, z1: 868, top: 73.5 },
+  barracks: { x0: -27, z0: 862, x1: -19, z1: 886, /** its ridge */ top: 73.5, door: { z0: 872, z1: 876, head: 71, deep: 0.3 } },
+  /** `top`: at the east wall, from where its roof falls to the court */
+  storehouse: { x0: 37.1, z0: 856, x1: 42, z1: 868, top: 73.5 },
   /** `inset`: its body stands this far inside its eave, but for the east side, flush against the east wall (x 42) */
   drum: { x0: 34, z0: 845, x1: 42, z1: 853, top: 76, inset: 1 },
 
   /** the pagoda's middle (its size and heights are main's own) */
-  pagoda: { x: 31.4, z: 885 },
+  pagoda: { x: 31.4, z: 885, /** its second storey stops him this far before its drawn wall: 2 m of its lowest eave are left to him, not 2.34, from where
+   *  the slide-off always finds the edge (World Construction: 0 of 10,584 put back, against 64 of 11,858) */ collar: 0.34 },
   /** the snow cherry's trunk */
   cherry: { x: 32.5, z: 872.5 },
 
@@ -203,6 +209,23 @@ function strips(S: Site, r: Rect, y0: number, top: number, along: 'x' | 'z', mat
 }
 const roof = (S: Site, r: Rect & { top: number }, along: 'x' | 'z') => strips(S, r, r3(r.top - COURT.eave), r.top, along, 'roof', 'court-roof');
 
+/** A roof in courses side by side across its width, from its low x or z on: [how wide, how many steps over the lowest]. All stand on one level, so that no
+ *  slot opens between them; two of one height side by side are one course (the fence is 1.5 m a piece). Returns that level: where the body under it ends */
+type Course = [wide: number, up: number];
+function stepped(S: Site, r: Rect, along: 'x' | 'z', low: number, courses: readonly Course[]): number {
+  const [a, w] = along === 'x' ? [r.z0, r.z1 - r.z0] : [r.x0, r.x1 - r.x0], y0 = r3(low - COURT.eave), sum = courses.reduce((n, [c]) => n + c, 0);
+  if (Math.abs(sum - w) > 1e-6) throw new Error(`the temple's court: a roof's courses are ${sum} m wide together, its building ${w}`);
+  let at = a;
+  for (const [c, up] of courses) {
+    const s0 = r3(at), s1 = r3(at + c), top = r3(low + up * COURT.roofStep);
+    S.b.solid(along === 'x' ? box3(r.x0, y0, s0, r.x1, top, s1) : box3(s0, y0, r.z0, s1, top, r.z1), 'roof', 'court-roof', { slideTop: true });
+    at += c;
+  }
+  return y0;
+}
+/** the lowest course of a roof whose highest is `top`, `n` steps over it */
+const eaveOf = (top: number, n: number) => r3(top - n * COURT.roofStep);
+
 /** a flight of exactly `n` even steps, one solid mass from `y0` (the kit's own chooses its number itself) */
 function flight(S: Site, r: Rect, rises: '+x' | '-z', n: number, foot: number, top: number, y0: number, material: Solid['material']): Solid[] {
   const run = (rises === '+x' ? r.x1 - r.x0 : r.z1 - r.z0) / n;
@@ -269,9 +292,10 @@ function coveredWay(S: Site): void {
   w(W.x1 - t, W.z0, W.x1, in1);
   w(W.x0, K.z1, r3(W.x0 + t), in1);
   w(K.x0, K.z1, W.x0, r3(K.z1 + t));
-  roof(S, W, 'x');
-  roof(S, { x0: W.x0, z0: K.z0, x1: x, z1: W.z0, top: W.top }, 'x');
-  roof(S, { x0: K.x0, z0: K.z0, x1: W.x0, z1: r3(K.z1 + t), top: W.top }, 'x');
+  // (one slope everywhere, from the south wall to the court: a ridge over the way would leave a valley at the crossing)
+  stepped(S, { x0: x, z0: W.z0, x1: W.x1, z1: W.z1 }, 'x', W.top, [[1.5, 2], [1.5, 1], [1.5, 0]]);
+  stepped(S, { x0: W.x0, z0: K.z0, x1: x, z1: W.z1 }, 'x', W.top, [[0.95, 5], [0.95, 5], [1.22, 4], [1.22, 3], [1.22, 2], [1.22, 1], [1.22, 0]]);
+  stepped(S, { x0: K.x0, z0: K.z0, x1: W.x0, z1: r3(K.z1 + t) }, 'x', W.top, [[0.95, 2], [0.95, 2], [1.425, 1], [1.425, 0]]);
 }
 
 function entranceStair(S: Site): void {
@@ -341,7 +365,8 @@ function westWall(S: Site): void {
 
 // ---------------------------------------------------------------------------------------------- the closed blocks
 function barracks(S: Site): void {
-  const { b } = S, B = COURT.barracks, d = B.door, cut = r3(B.top - COURT.eave), x = r3(B.x1 - d.deep), m = (d.z0 + d.z1) / 2, tag = 'court-barracks';
+  const { b } = S, B = COURT.barracks, d = B.door, x = r3(B.x1 - d.deep), m = (d.z0 + d.z1) / 2, tag = 'court-barracks';
+  const cut = stepped(S, B, 'z', eaveOf(B.top, 2), [[1.5, 0], [1.5, 1], [1, 2], [1, 2], [1.5, 1], [1.5, 0]]);
   b.block(B.x0, B.z0, x, B.z1, cut, 'plaster', tag);
   b.block(x, B.z0, B.x1, d.z0, cut, 'plaster', tag);
   b.block(x, d.z1, B.x1, B.z1, cut, 'plaster', tag);
@@ -349,7 +374,6 @@ function barracks(S: Site): void {
   // (the double door's two shut leaves, flush with the face: no ledge)
   b.block(x, d.z0, B.x1, m, d.head, 'wood', 'court-door');
   b.block(x, m, B.x1, d.z1, d.head, 'wood', 'court-door');
-  roof(S, B, 'z');
 }
 function drumTower(S: Site): void {
   const D = COURT.drum, i = D.inset;
@@ -358,8 +382,31 @@ function drumTower(S: Site): void {
 }
 function storehouse(S: Site): void {
   const r = COURT.storehouse;
-  S.b.block(r.x0, r.z0, r.x1, r.z1, r3(r.top - COURT.eave), 'plaster', 'court-storehouse');
-  roof(S, r, 'z');
+  const cut = stepped(S, r, 'z', eaveOf(r.top, 2), [[1.5, 0], [1.5, 1], [0.95, 2], [0.95, 2]]);
+  S.b.block(r.x0, r.z0, r.x1, r.z1, cut, 'plaster', 'court-storehouse');
+}
+
+/** THE LAST STAIRWELL, FILLED: from its landing (78.1) the forecourt's west wall is 3 m high, so shutting the gap alone would not hold. Its stairs, landings
+ *  and partition go, and one block as high as its own walls stands in their place, over the floor on the terrace's level. */
+const WELL = { x0: WEST.s4.x0 + WEST.s4.wall, z0: WEST.s4.z0 + 0.6, x1: WEST.s4.x1, z1: WEST.s4.z1 - 0.6 };
+function stairwellFilling(S: Site): void {
+  const Q = WELL, gone = new Set(['walk-stair', 'stair-landing', 'stair-partition', 'door-sill']);
+  removeSolids(S, (s) => gone.has(s.tag ?? '') && s.box.min.x >= Q.x0 - 0.5 && s.box.max.x <= WEST.s4.x1 + 1.3 && s.box.min.z >= Q.z0 && s.box.max.z <= Q.z1 + 1e-6 && s.box.max.y > WEST.terrace);
+  S.b.solid(box3(r3(Q.x0), WEST.terrace, r3(Q.z0), Q.x1, WEST.top, r3(Q.z1)), 'stone', 'court-wall');
+}
+/** ... and its foot, where gate 6's portcullis hung (that gate goes with the court): under a lintel that is stone up to the walls' tops, so it holds alone */
+function stairwellFoot(S: Site): void {
+  const { x0, wall: t, g6 } = WEST.s4;
+  S.b.solid(box3(x0, WEST.terrace, g6.z0, r3(x0 + t), g6.head, g6.z1), 'stone', 'court-wall');
+}
+
+/** THE LAST STAIRWELL's WAY INTO THE FORECOURT, SHUT: it came up behind the gate, and the terrace strip outside the west wall still leads to its foot
+ *  through the alleys. One piece like the wall on either side of it, their height and their shedding top. */
+function westGap(S: Site): void {
+  const G = WEST.gap, on = S.level.solids.filter((s) => s.tag === 'temple-wall' && near(s.box.min.x, -22) && near(s.box.max.x, -21.4) && (near(s.box.max.z, G.z0) || near(s.box.min.z, G.z1)));
+  if (on.length !== 2 || !near(on[0].box.max.y, on[1].box.max.y)) throw new Error(`the temple's court: ${on.length} pieces of wall beside the west gap, not two of one height`);
+  const w = on[0].box, y0 = Math.min(on[0].box.min.y, on[1].box.min.y, 78);
+  S.b.solid(box3(w.min.x, y0, G.z0, w.max.x, w.max.y, G.z1), on[0].material, 'temple-wall', on[0].slideTop ? { slideTop: true } : undefined);
 }
 
 // ---------------------------------------------------------------------------------------------- the pagoda, the cherry, the archers' stand
@@ -384,6 +431,10 @@ function pagoda(S: Site): void {
   removeSolids(S, (s) => s.tag === 'pagoda-foot');
   for (const s of pieces) reshape(S, s, { min: to(s.box.min), max: to(s.box.max) });
   b.flag(roofs[0]);
+  const second = pieces.filter((s) => Math.abs(s.box.min.y - roofs[0].box.max.y) < 0.002), c = COURT.pagoda.collar;
+  if (second.length !== 1) throw new Error(`the temple's court: ${second.length} storeys stand on the pagoda's lowest roof`);
+  const W = second[0].box;
+  reshape(S, second[0], box3(r3(W.min.x - c), W.min.y, r3(W.min.z - c), r3(W.max.x + c), W.max.y, r3(W.max.z + c)));
 
   // (its foot stands 0.6 m under the level court; were the ground lower anywhere, stone closes it, flush under the walls)
   const F = pieces.reduce((p, q) => (q.box.min.y < p.box.min.y ? q : p)).box, low = b.low(F.min.x, F.min.z, F.max.x, F.max.z);
@@ -455,6 +506,9 @@ const PARTS: [string, (S: Site) => void][] = [
   ['inner wall', innerWall],
   ['west wall', westWall],
   ['east wall', eastWall],
+  ['west gap', westGap],
+  ["the last stairwell's foot", stairwellFoot],
+  ["the last stairwell's filling", stairwellFilling],
   ['barracks', barracks],
   ['drum tower', drumTower],
   ['storehouse', storehouse],
