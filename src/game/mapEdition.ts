@@ -37,7 +37,7 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   },
   {
     edition: 3,
-    news: 'The autumn woods across the river have grown thick, and more ninjas guard the thousand gates.',
+    news: 'The autumn woods across the river have grown thick, and more ninjas wait at the thousand gates.',
     changed: { groups: [234, 236, 237, 238] },
   },
 ];
