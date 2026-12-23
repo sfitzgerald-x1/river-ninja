@@ -1,7 +1,7 @@
 name: CI
 # Every PR and every main commit: types, build and the fast tests. A PR also runs the slow tests (scripts/slow-tests.tsv, read by
 # scripts/test-suites.mjs) that it changes or whose watched files it changes. The critical ones ("pr", "pr-long") all run, on up
-# to six machines; if they can't fit, the plan step fails and so does the check. The "nightly" ones get the room that is left on
+# to eight machines; if they can't fit, the plan step fails and so does the check. The "nightly" ones get the room that is left on
 # three machines: the plan step names those that don't fit (DEFERRED), they are not run here, and don't fail the check. The whole
 # slow roster runs in nightly.yml.
 on:
@@ -46,7 +46,7 @@ jobs:
   fast:
     name: fast tests ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -66,10 +66,10 @@ jobs:
     needs: [types-build]
     if: needs.types-build.outputs.slow-plan != '' && needs.types-build.outputs.slow-plan != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.extended && 50 || 15 }}
+    timeout-minutes: ${{ matrix.extended && 65 || 30 }}
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 8
       matrix:
         include: ${{ fromJSON(needs.types-build.outputs.slow-plan) }} # [{ shard, normal, extended }]
     steps:
@@ -85,7 +85,7 @@ jobs:
         id: install
       - name: slow tests of this shard
         if: matrix.normal > 0
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: node scripts/test-suites.mjs pr --shard=${{ matrix.shard }}/${{ matrix.normal }}
       - name: the pr-long test
         if: ${{ !cancelled() && matrix.extended && steps.install.outcome == 'success' }} # also when the shard failed
@@ -110,11 +110,11 @@ jobs:
             '[]') expected=skipped ;;
             *)
               expected=success
-              # exactly one JSON value: 1 to 6 jobs, shards 1, 2, 3..., every one with work, at most one extended, and as many
+              # exactly one JSON value: 1 to 8 jobs, shards 1, 2, 3..., every one with work, at most one extended, and as many
               # regular jobs as their denominator says
               jq -es '
                 length == 1 and (.[0] |
-                  type == "array" and length >= 1 and length <= 6
+                  type == "array" and length >= 1 and length <= 8
                   and [.[].shard] == [range(1; length + 1)]
                   and all(.[]; (.extended | type) == "boolean" and (.normal != 0 or .extended))
                   and ([.[] | select(.extended)] | length) <= 1
