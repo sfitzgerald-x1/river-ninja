@@ -212,8 +212,11 @@ export class FindStones {
       const phase=(time+id*.37)%5.7, d2=camera.position.distanceToSquared(glint.position);
       glint.visible=d2<38*38 && phase<.32;
       if(!glint.visible) continue;
-      const s=phase/.32;
-      glint.scale.setScalar((.104+.006*Math.sqrt(d2))*4*s*(1-s));
+      const s=phase/.32, distance=Math.sqrt(d2);
+      // Only the woodland shrine is meant to catch the eye from a long
+      // straight path. Find IDs are permanent, even in a prebuilt level.
+      const reach=id===702?1+T.MathUtils.smoothstep(distance,15,35):1;
+      glint.scale.setScalar((.104+.006*distance)*4*s*(1-s)*reach);
       glint.quaternion.copy(camera.quaternion);
     }
   }

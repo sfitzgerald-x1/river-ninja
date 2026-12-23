@@ -51,6 +51,26 @@ describe('hidden blades',()=>{
     expect(index).toEqual(after);
   });
 
+  it('enlarges only the summer glint from 15 to 35 m without extending its flash or range',()=>{
+    const {root,art}=build(finds), camera=new T.PerspectiveCamera();
+    for(const [i,{id}] of finds.entries()) {
+      const tip=root.children[i], peak=5.7-(id*.37)%5.7+.16;
+      for(const d of [2,15,25,35,37]) {
+        camera.position.copy(tip.position).x+=d;
+        art.update(camera,peak);
+        expect(tip.visible).toBe(true);
+        const factor=id!==702||d<=15?1:d===25?1.5:2;
+        expect(tip.scale.x).toBeCloseTo((.104+.006*d)*factor,6);
+        art.update(camera,peak+.17);
+        expect(tip.visible).toBe(false);
+      }
+      camera.position.copy(tip.position).x+=39;
+      art.update(camera,peak);
+      expect(tip.visible).toBe(false);
+    }
+    art.dispose();
+  });
+
   it('leaves the red knot on each support after reload, including the exposed end of the winter shelf',()=>{
     const {g,root}=build([]), {position:p,color:c}=g.attributes;
     expect(root.children).toHaveLength(0);
