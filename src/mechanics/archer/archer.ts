@@ -506,6 +506,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   readonly starGuard = makeStarGuard('archer');
   /** Was she sent reeling by a star of his (a heavy one, out of Phase), and has no other hit reached her since? */
   private starReel = false;
+  /** Has he had his opening from beyond her short bow (turnsStar)? */
+  private farOpened = false;
   private evasion: Evasion | null = null;
   private starMove: { from: Vec3; fromYaw: number; near: boolean; by: number } | null = null;
   pos: Vec3;
@@ -1312,10 +1314,15 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return !this.grounded && Math.abs(this.pos.y - this.supportY) > MOVE.stepHeight; // (nor the few steps off the ground as she steps down on uneven ground)
   }
   /** AT A FORT WITH `shortBows` a star thrown from beyond her bow only sparks on her (the lead): his flies 40 m, hers 30, and what she cannot answer he
-   *  may not kill her with, one patient star after another, from a shrine too. The opening from hiding still lands, with its double. It goes when the
+   *  may not kill her with, one patient star after another, from a shrine too. The opening from hiding still lands, with its double, but ONCE: she
+   *  forgets him after 8 s, and a second opening for a little patience would kill her (until he has died or she is reset: clearStars). It goes when the
    *  fort gets its long bows. */
   turnsStar(ctx: SimContext, star: StarThrow): boolean {
-    if (this.aware === 'unaware' || !this.shortBow(ctx) || dist3(this.bowAt(this.pos, yawToward(this.pos, star.from)), star.from) <= ARCHER_AI.fortFight.maxRange) return false;
+    if (!this.shortBow(ctx) || dist3(this.bowAt(this.pos, yawToward(this.pos, star.from)), star.from) <= ARCHER_AI.fortFight.maxRange) return false;
+    if (this.aware === 'unaware' && !this.farOpened) {
+      this.farOpened = true;
+      return false;
+    }
     this.learnFromHit(ctx, star.hit);
     return true;
   }
@@ -1463,6 +1470,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Her death, `retire`, a reset, his respawn: nothing of it is left. */
   private clearStars(): void {
     clearStarGuard(this.starGuard);
+    this.farOpened = false;
     this.evasion = null;
     this.starMove = null;
   }

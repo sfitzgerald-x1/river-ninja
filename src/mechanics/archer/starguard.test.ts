@@ -614,11 +614,31 @@ describe('her other rules', () => {
           return a.awareness() === 'unaware' ? s / 60 : Infinity;
         });
         say(`short bows, ${id}, from hiding, 31 to 40 m, one every 3.2 s: lives ${r.filter((q) => q.lives).length} of 20, lost ${[...new Set(r.map((q) => q.lost))].join(' / ')}; without the field dies in ${c.filter((q) => !q.lives).length} of 5, by star ${c.map((q) => q.stars).join(' ')}; struck once and he gone, she is unaware again after ${loses.map((t) => t.toFixed(1)).join(' ')} s`);
-        // (printed, for the lead: he waits until she has forgotten him, and opens again)
-        const patient = Array.from({ length: 20 }, (_, k) => minute(L, id, k, { seen: false, where: id === 115 ? 'ring' : 'shrine', every: 9 }));
-        say(`short bows, ${id}, a star every 9 s from hiding, from ${id === 115 ? '31 to 40 m' : 'the Fort shrine'}: she dies in ${patient.filter((q) => !q.lives).length} of 20, by star ${[...new Set(patient.filter((q) => !q.lives).map((q) => q.stars))].join(' / ') || '-'}`);
         for (const q of r) expect(q).toMatchObject({ lives: true, lost: 2 * ONE, landed: 1 });
         expect(c.every((q) => !q.lives)).toBe(true);
+      }
+    });
+
+    it('his opening from beyond her bow counts once: a star every 9 s, she unaware again each time, takes 16 and no more; after his death it lands once again', T, () => {
+      for (const id of [113, 114, 115]) {
+        for (const where of ['shrine', 'ring'] as const) {
+          if (where === 'shrine' && id === 115) continue; // (within her bow)
+          const r = Array.from({ length: 20 }, (_, k) => minute(L, id, k, { seen: false, where, every: 9 }));
+          say(`short bows, ${id}, a star every 9 s from hiding, from ${where === 'ring' ? '31 to 40 m' : 'the Fort shrine'}: lives ${r.filter((q) => q.lives).length} of 20, lost ${[...new Set(r.map((q) => q.lost))].join(' / ')}`);
+          for (const q of r) expect(q).toMatchObject({ lives: true, lost: 2 * ONE, landed: 1 });
+        }
+        const { w, a } = post(L, id);
+        const far = () => from(a, 35, 0.4);
+        const lands = [star(w, a, far()).applied];
+        pass(w, 9);
+        lands.push(star(w, a, far()).applied);
+        w.sim.events.emit('playerRespawn', { pos: { ...shrine } });
+        pass(w, 1);
+        const again = a.awareness();
+        lands.push(star(w, a, far()).applied);
+        pass(w, 9);
+        lands.push(star(w, a, far()).applied);
+        expect({ lands, again }, `${id}`).toEqual({ lands: [true, false, true, false], again: 'unaware' });
       }
     });
 
