@@ -17,7 +17,7 @@ const world=new InkWorldRenderer(), scene=new T.Scene(), camera=new T.Perspectiv
 afterEach(()=>{world.dispose();vi.restoreAllMocks();});
 const pos={x:-6,y:0,z:3};
 const won:BattleView={groupId:71,state:'won',outside:0};
-function init(events?:EventBus<GameEvents>, clock=()=>12) {
+function init(events?:EventBus<GameEvents>) {
   const level=makeTestLevel();
   level.terrain=terrainFromFn(-24,-24,1,49,49,()=>0);
   level.zones=[]; level.forts=[]; level.rivers=[]; level.paths=[]; level.pickups=[];
@@ -30,7 +30,7 @@ function init(events?:EventBus<GameEvents>, clock=()=>12) {
   ];
   level.battles=[{groupId:28,gap:.4,well:{...pos,x:0}},{groupId:32,gap:.4},
     {groupId:71,gap:.4,well:{...pos,z:3.0004}}];
-  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer,events,clock);
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer,events);
   return scene.getObjectsByProperty('name','Drinking well');
 }
 function part(w:T.Object3D,name:string) {return w.getObjectByName(name) as T.Mesh;}
@@ -56,35 +56,40 @@ it('places one per marker, sharing geometry but not poses; a saved win and a sav
   expect(part(spent,'Well water').visible).toBe(false);
 });
 
-it('drops the lock and slides the lid on the victory clock; no restart on repeated views or pause',()=>{
+it('poses the lid and chains from battle progress alone, including a pause and an immediate finish',()=>{
   const events=new EventBus<GameEvents>(), [a,b]=init(events);
   for(const state of ['waiting','asleep','fighting'] as const) {
     world.setBattles([{...won,state}]);expectLock(a,true);
   }
   events.emit('wellOpened',{groupId:71,pos});
-  const frame=(t:number)=>{world.setBattles([won]);world.update(camera,t,0);};
-  frame(12.5);
-  const lid=part(a,'Well lid'), z=lid.position.z;
-  expect(z).toBeLessThan(0);
+  world.setBattles([{...won,opening:0}]);
+  world.update(camera,12,0);
+  const lid=part(a,'Well lid');
+  expect(lid.position.z).toBeCloseTo(0);
+  world.setBattles([{...won,opening:.5}]);
+  const z=lid.position.z;
+  expect(z).toBeCloseTo(-1.32*T.MathUtils.smoothstep(.6,.32,1.04));
   expect(part(a,'Well seal').position.y).toBeLessThan(1);
   for(const chain of a.getObjectsByProperty('name','Well chain')) expect(chain.position.y).toBeLessThan(1);
-  frame(12.5);expect(lid.position.z).toBe(z);
-  frame(12.95);expect(part(a,'Well seal').visible).toBe(false);expect(lid.visible).toBe(true);
+  world.update(camera,60,0);expect(lid.position.z).toBe(z);
+  world.setBattles([{...won,opening:.8}]);
+  expect(part(a,'Well seal').visible).toBe(false);expect(lid.visible).toBe(true);
   expect(lid.position.z).toBeLessThan(-1);
-  frame(13.2);expectLock(a,false);expectLock(b,true);
+  world.setBattles([won]);expectLock(a,false);expectLock(b,true);
   world.setBattles([{...won,drunk:true}]);expectLock(a,false);expect(part(a,'Well water').visible).toBe(false);
   world.setBattles([{...won,state:'waiting'}]);expectLock(a,true);expect(lid.position.z).toBeCloseTo(0);
   expect(part(a,'Well water').visible).toBe(true);
 });
 
-it('plays a view-only win without an event bus and releases shared assets and the event hook on reinit',()=>{
-  const events=new EventBus<GameEvents>(), clock=vi.fn(()=>12), [old]=init(events,clock);
+it('releases shared assets and shows a loaded win open on the first frame without an event bus',()=>{
+  const [old]=init();
+  world.setBattles([{...won,opening:.5}]);
   const geometry=vi.spyOn(part(old,'Ring and roof').geometry,'dispose');
   const shader=vi.spyOn(part(old,'Well seal').material as T.Material,'dispose');
   const [a]=init();
-  clock.mockClear();events.emit('wellOpened',{groupId:71,pos});expect(clock).not.toHaveBeenCalled();
   expect(geometry).toHaveBeenCalledTimes(1);expect(shader).toHaveBeenCalledTimes(1);
   expect(scene.getObjectsByProperty('name','Drinking well')).toHaveLength(3);
-  world.setBattles([{...won,state:'fighting'}]);world.setBattles([won]);world.update(camera,3,0);
-  expectLock(a,true);world.update(camera,4.2,0);expectLock(a,false);
+  world.setBattles([won]);expectLock(a,false);
+  world.update(camera,0,0);expectLock(a,false);
+  expect(part(a,'Well water').visible).toBe(true);
 });

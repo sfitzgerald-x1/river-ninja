@@ -1,10 +1,9 @@
 import * as T from 'three';
-import type { BattleView, Decor, GameEvents, Level } from '../../core/contract';
-import type { EventBus } from '../../core/events';
+import type { BattleView, Decor, Level } from '../../core/contract';
 import { Forms } from './forms';
 import seal from './gateSeal.glsl?raw';
 
-// Same event clock and hand-off as VFX's WellLights. No light in this renderer.
+// Scale the rule's normalized progress into the original pose curves.
 const UNCOVER=1.2;
 const oak='#764533', pine='#9b623e', ink='#30282a', iron='#34363d', copper='#b17a41';
 const stone=['#9c9a91','#83847e','#a8a494','#767779','#96988d','#8a8983','#9a958b'];
@@ -150,60 +149,30 @@ function place(marker:Decor,kit:ReturnType<typeof wellKit>) {
   return {root,pose};
 }
 
-interface Well {
-  pose:ReturnType<typeof place>['pose'];
-  state?: 'locked'|'opening'|'open'|'drunk';
-  start?:number;
-}
-
 /** The marker carries the face yaw; Battle.well identifies its own marker
  * even if the list is reordered or the ground was rounded to millimetres. */
-export function drinkingWells(root:T.Group, markers:Decor[], battles:Level['battles'], material:T.Material,
-                              events?:EventBus<GameEvents>, eventTime?:()=>number) {
-  const kit=wellKit(material), byGroup=new Map<number,Well>();
+export function drinkingWells(root:T.Group, markers:Decor[], battles:Level['battles'], material:T.Material) {
+  const kit=wellKit(material), byGroup=new Map<number,ReturnType<typeof place>['pose']>();
   for(const marker of markers) {
     const well=place(marker,kit);
     root.add(well.root);
     const battle=battles?.find(b=>b.well && Math.hypot(b.well.x-marker.pos.x,b.well.z-marker.pos.z)<.5);
-    if(battle) byGroup.set(battle.groupId,{pose:well.pose});
+    if(battle) byGroup.set(battle.groupId,well.pose);
   }
   for(const b of battles??[]) if(b.well && !byGroup.has(b.groupId))
     console.warn(`Missing heart-well marker for battle ${b.groupId}`);
-  const off=events?.on('wellOpened',({groupId})=>{
-    const w=byGroup.get(groupId);
-    if(!w || w.state==='opening')return;
-    w.state='opening'; w.start=eventTime?.();
-  });
   return {
     setBattles(list:readonly BattleView[]) {
       for(const b of list) {
-        const w=byGroup.get(b.groupId);
-        if(!w)continue;
-        if(b.state!=='won') {
-          if(w.state!=='locked') w.pose(0);
-          w.state='locked'; w.start=undefined;
-        } else if(b.drunk) {
-          if(w.state!=='drunk') w.pose(UNCOVER,true);
-          w.state='drunk';
-        } else if(w.state==='locked' && !events) {
-          // A POC without an event bus can still play a live transition.
-          w.state='opening';
-        } else if(w.state!=='opening' && w.state!=='open') {
-          // A save already won: no falling pieces, even on the first frame.
-          w.pose(UNCOVER); w.state='open';
-        }
-      }
-    },
-    update(time:number) {
-      for(const w of byGroup.values()) if(w.state==='opening') {
-        w.start??=time;
-        const done=time>=w.start+UNCOVER;
-        w.pose(done?UNCOVER:time-w.start);
-        if(done) w.state='open';
+        const pose=byGroup.get(b.groupId);
+        if(!pose) continue;
+        if(b.state!=='won') pose(0);
+        else if(b.drunk) pose(UNCOVER,true);
+        // No progress on a completed or loaded win: open before the first draw.
+        else pose((b.opening??1)*UNCOVER);
       }
     },
     dispose() {
-      off?.();
       for(const m of [kit.body,kit.water,kit.lid,...kit.chains,kit.mark]) m.geometry.dispose();
       kit.mark.material.dispose(); // body wash is owned by InkWorldRenderer
     },
