@@ -720,15 +720,17 @@ export class InkVfx implements VfxSystem {
   }
   /** A star he has evaded: his own move says so, this is its accent. A short glint and a few fine sparks along the star's way, and the star itself
    *  tumbling on past him; no ring, no shards, no ink, so it is neither armour struck nor a hit. The red one's parry strikes it off his blade where
-   *  they meet (`weaponTips`' `contact`). From afar it is larger, so that it is still seen, yet never so large that it hides his move. */
+   *  they meet (`weaponTips`' `contact`). From afar it is larger, so that it is still seen, yet never so large that it hides his move;
+   *  and there (from 12 m on, wholly from 22) it is no gold glint, which a camp fire beside him swallows, but a slanting white stroke edged in ink, that
+   *  stays twice as long: no fire of the level has that shape or colour (the Lead). */
   private starSpark(v: CharacterView, e: GameEvents['deflect'], parry: boolean) {
     const blade = parry ? (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3; contact?: T.Vector3 }> | undefined)?.get(v.id) : undefined;
     const at = blade?.contact ? blade.contact.clone() : blade ? new T.Vector3().lerpVectors(blade.grip, blade.tip, 0.72) : new T.Vector3(e.pos.x, e.pos.y, e.pos.z);
-    const eye = this.camera?.position, k = clamp((eye ? at.distanceTo(eye) : 0) / 10, 1, 3.4) ** 0.6, d = e.dir, on = new T.Vector3(d?.x ?? 0, 0, d?.z ?? 0); if (on.lengthSq() > 1e-6) on.normalize();
+    const eye = this.camera?.position, m = eye ? at.distanceTo(eye) : 0, k = clamp(m / 10, 1, 3.4) ** 0.6, far = clamp((m - 12) / 10, 0, 1), light = far ? gold.clone().lerp(paper, far) : gold, d = e.dir, on = new T.Vector3(d?.x ?? 0, 0, d?.z ?? 0); if (on.lengthSq() > 1e-6) on.normalize();
     // (off a blade it springs back and to the side, past one who gave way it flies on)
     const side = this.rand.next() < 0.5 ? -1 : 1, way = parry ? new T.Vector3(-0.5 * on.x + side * on.z, 0.7, -0.5 * on.z - side * on.x) : new T.Vector3(on.x, 0.35, on.z);
-    const glint = this.stroke('flash', at, 0.22); glint.color = gold; glint.radius = (parry ? 1.3 : 1.15) * k;
-    this.glowing(at, way, parry ? 16 : 12, 4.6 * Math.sqrt(k), 0.09 * k, gold, 0.8);
+    const glint = this.stroke('flash', at, 0.22 + 0.22 * far); glint.color = light; glint.radius = (parry ? 1.3 : 1.15) * k; if (far) { glint.power = 2; glint.arc = far; }
+    this.glowing(at, way, parry ? 16 : 12, 4.6 * Math.sqrt(k), 0.09 * k, light, 0.8);
     const star = this.particle(at, Stamp.Shard, ink, 0.13 * Math.sqrt(k), 0.5); star.vel.copy(way).multiplyScalar(parry ? 4 : 6.5); star.vel.y += 1.6; star.gravity = 13; star.stretch = 2.2;
   }
   /** Whoever winds up to charge with two cleavers (the berserker, the Bandit King), by actor: the last pose seen, and sparks owed. */
@@ -2255,7 +2257,10 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'flash':
-        if (s.power) {
+        if (s.power === 2) { // (an evaded star, from afar)
+          const long = 1.12 * s.radius, wide = s.arc * Math.min(1, 1.6 * fade);
+          this.billboard(s.pos, Stamp.Brush, 1.12 * long, 0.19 * long * wide, 0.42, ink, 0.9 * wide); this.billboard(s.pos, Stamp.Brush, long, 0.085 * long * wide, 0.42, paper, wide);
+        } else if (s.power) {
           this.billboard(s.pos, Stamp.Brush, 1.84 - fade, 0.26 * fade, 0.91, ink, fade);
           this.billboard(s.pos, Stamp.Brush, 1.62 - fade, 0.08 * fade, 0.78, paper, fade);
         }
