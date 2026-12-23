@@ -1099,7 +1099,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // the combo's third step is pending against a light enemy
     if (free && motor.grounded) {
       const launcherNext = this.heavyPressBecomes(a) === 'launcher';
-      const armouredOf = (t: Actor) => isMajorEnemy(t) || t.view().ninjaClass === 'heavy';
+      const armouredOf = (t: Actor) => isMajorEnemy(t) || t.view().ninjaClass === 'heavy' || t.view().guard === 'deflect';
       if (launcherNext) {
         // (only against a LAUNCHABLE light enemy the launcher itself would reach: see launchable())
         if (this.launchable(ctx, self, motor)) out.push(CUE_LAUNCHER);
