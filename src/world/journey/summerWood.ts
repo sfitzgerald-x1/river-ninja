@@ -153,7 +153,7 @@ export const SUMMER_WOOD = {
   /** the open bank before the bridge */
   view: { x0: -63, x1: -46, z0: 121 },
   /** the way to the falls camp, off the first bend: open ground, a narrower path */
-  falls: [[-34, 1], [-46, -3], [-58, -10], [-66, -20]],
+  falls: [[-34, 1], [-46, -3], [-58, -10], [-66, -20], [-67.6, -23.2]], // (almost to the water: from there he must see where it begins)
   /** THE REED BEDS [z0, z1] across the river, from the wood to the town's wall: without them, wading up the middle passed every camp */
   reeds: { beds: [[101, 108], [111, 120]], cell: 1.1 },
   /** the slow shallows, shown (World Art 2): waist-high tufts, staggered from the bank out to where the slow growth ends, the water in

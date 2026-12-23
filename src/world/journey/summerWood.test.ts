@@ -115,6 +115,29 @@ for (const seed of [1, 8])
       expect(low.map((z) => z.id)).toEqual([]);
       console.log(`SUMMER WOOD checkpoints, seed ${seed}: ` + l.checkpoints.filter((c) => c.pos.z > -140 && c.pos.z < 330).map((c) => `${c.shrine ? 'SHRINE' : 'checkpoint'} ${c.id} '${c.name}' (${c.pos.x.toFixed(1)}, ${c.pos.z.toFixed(1)})`).join('; '));
       expect(shrines.map((c) => c.name)).toEqual([]);
+      // NO TREE ON A PATH, nor in the mouth of one (the user, 2026-12-23), whoever planted it: every trunk and every drawn tree against all the maze's paths
+      const paths = l.paths!.filter((p) => ['town-road', 'left-path', 'left-find', 'falls-trail'].includes(p.id));
+      expect(paths.length).toBe(4);
+      const line = paths.flatMap((p) => p.points.slice(1).flatMap((b, i) => {
+        const a = p.points[i];
+        const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.2);
+        return Array.from({ length: n + 1 }, (_, k) => ({ id: p.id, half: p.width / 2, x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n }));
+      }));
+      // (where the way to the falls comes out on the bank: 2.5 m on, toward the water)
+      const [e0, e1] = paths.find((p) => p.id === 'falls-trail')!.points.slice(-2);
+      const el = Math.hypot(e1.x - e0.x, e1.z - e0.z);
+      for (let k = 0; k <= 12; k++) line.push({ id: 'the mouth of falls-trail', half: 1.2, x: e1.x + ((e1.x - e0.x) / el) * k * 0.2, z: e1.z + ((e1.z - e0.z) / el) * k * 0.2 });
+      const wayOff = (x: number, z: number) => line.reduce((m, q) => { const d = Math.hypot(q.x - x, q.z - z) - q.half; return d < m.d ? { d, id: q.id } : m; }, { d: Infinity, id: '' });
+      const stand = l.solids.filter((s) => s.tag === 'trunk').map((s) => { const [x, z, r] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2, (s.box.max.x - s.box.min.x) / 2]; const o = wayOff(x, z); return { x, z, d: o.d - r, id: o.id }; })
+        .sort((a, b) => a.d - b.d);
+      const word = (q: { x: number; z: number; d: number; id: string }) => `(${q.x.toFixed(1)}, ${q.z.toFixed(1)}) ${q.d.toFixed(2)} m from ${q.id}`;
+      const drawn = l.decor.filter((d) => ['blossom', 'maple', 'pine'].includes(d.kind)).map((d) => ({ x: d.pos.x, z: d.pos.z, ...wayOff(d.pos.x, d.pos.z) })).filter((q) => q.d < 0.3);
+      console.log(`SUMMER WOOD seed ${seed}, trunks nearest to a path's edge: ${stand.slice(0, 5).map(word).join('; ')}`);
+      expect(stand.filter((q) => q.d < 0.2).map(word), 'trunks on a path').toEqual([]);
+      expect(drawn.map(word), 'drawn trees on a path').toEqual([]);
+      // (and none stands there without its trunk, or a trunk without its tree)
+      expect(l.decor.some((d) => d.kind === 'blossom' && Math.hypot(d.pos.x + 65, d.pos.z + 19.6) < 1), "the cherry of the user's picture").toBe(false);
+
       // the camps: nobody within 16 m of a shrine, on open level ground, off the slow growth, and no camp in another's sight
       const foes = l.spawns.enemies.filter((e) => e.id >= 2040 && e.id <= 2049);
       const bad: string[] = [];
