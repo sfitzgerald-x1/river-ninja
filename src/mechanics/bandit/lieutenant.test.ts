@@ -1,0 +1,334 @@
+// THE BANDIT LIEUTENANT: his guard, his reaping swing and his men's turns (the bars are measured in lieutenant.measure.test.ts).
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT, type HitInfo } from '../../core/contract';
+import { box3, distXZ, type Vec3 } from '../../core/math';
+import { isBandit } from './bandit';
+import { breaksGuard, isLieutenant, LIEUTENANT, type LieutenantActor } from './lieutenant';
+import { at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
+
+type W = ReturnType<typeof setup>;
+type Peek = { guardUp: boolean; reaping: boolean; action: string; actionT: number; swings: number; rng: { chance(p: number): boolean } };
+const him = (w: W) => w.sim.actors.find((a) => a.id === 900) as unknown as LieutenantActor & { pos: Vec3 };
+const peek = (w: W) => him(w) as unknown as Peek;
+/** Him alone (or with his two), alerted, the player held at `d` m in front of him. */
+function stage(d = 2, men = 0, solids: Parameters<typeof flatLevel>[0] = []) {
+  const w = setup([spawn(900, at(0, 0, 0), 0, {}, 'lieutenant'), ...[1, 2].slice(0, men).map((k) => spawn(900 + k, at(k === 1 ? -4 : 4, 0, -1), 0))], at(0, 0, d), flatLevel(solids), Math.PI);
+  const hold = (p: Vec3 = at(0, 0, d)) => {
+    Object.assign(w.player.pos, p);
+    Object.assign(w.player.vel, at(0, 0, 0)); // (held: he does not fall either)
+    (w.player as unknown as { health: { hp: number; max: number } }).health.hp = (w.player as unknown as { health: { max: number } }).health.max;
+  };
+  const step = (p?: Vec3) => {
+    hold(p);
+    w.step();
+  };
+  step();
+  for (const a of w.sim.actors) (a as unknown as { notice?(c: unknown, at: Vec3, r: string): void }).notice?.(w.ctx(), { ...w.player.pos }, 'group');
+  const until = (f: () => boolean, s = 12, p?: Vec3) => {
+    for (let i = 0; i < s / FIXED_DT; i++) {
+      if (f()) return true;
+      step(p);
+    }
+    return f();
+  };
+  return { w, step, until };
+}
+const hit = (w: W, kind: HitInfo['kind'], damage: number, extra: object = {}): HitInfo =>
+  ({ attackerId: w.player.id, damage, kind, pos: { ...him(w).pos }, knockback: at(0, 0, -3), heavy: false, ...extra }) as never;
+
+describe('his kind', () => {
+  it('a lieutenant spawn makes a lieutenant, a bandit spawn never does', () => {
+    const { w } = stage(8, 2);
+    expect(w.sim.actors.filter(isLieutenant).map((a) => a.id)).toEqual([900]);
+    const men = w.sim.actors.filter((a) => isBandit(a) && !isLieutenant(a));
+    expect(men.map((a) => a.id).sort()).toEqual([901, 902]);
+    for (const m of men) {
+      expect(m.view().ninjaClass).toBe('bandit');
+      expect(m.view().guard).toBeUndefined();
+      expect(m.view().maxHp).toBe(50);
+    }
+  });
+});
+
+describe('his body', () => {
+  it('stands 1.9 m tall, drawn and hit alike', () => {
+    const { w } = stage();
+    const b = him(w).bounds();
+    expect(b.max.y - b.min.y).toBeCloseTo(1.9, 6);
+    expect(him(w).view().height).toBe(1.9);
+  });
+});
+
+describe('his height', () => {
+  /** A beam 1.80 m up across the straight way to the player; where its box and his body ever meet, and how near he comes. */
+  const underBeam = (cls: 'lieutenant' | 'bandit') => {
+    const beam = solid(box3(-3, 1.8, 4, 3, 2.6, 4.4));
+    const w = setup([spawn(900, at(0, 0, 0), 0, {}, cls)], at(0, 0, 9), flatLevel([beam]), Math.PI, { check: false });
+    w.step();
+    const a = w.sim.actors.find((x) => x.id === 900)!;
+    (a as unknown as { notice(c: unknown, p: Vec3, r: string): void }).notice(w.ctx(), { ...w.player.pos }, 'group');
+    let inside = 0;
+    let under = false;
+    let near = Infinity;
+    for (let i = 0; i < 25 * 60; i++) {
+      Object.assign(w.player.pos, at(0, 0, 9));
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
+      w.step();
+      const b = a.bounds();
+      const over = b.min.x < beam.box.max.x && b.max.x > beam.box.min.x && b.min.z < beam.box.max.z && b.max.z > beam.box.min.z;
+      if (over && b.max.y > beam.box.min.y + 1e-6 && b.min.y < beam.box.max.y) inside++;
+      if (over) under = true;
+      near = Math.min(near, distXZ(a.pos, w.player.pos));
+    }
+    return { inside, under, near };
+  };
+  it('a beam at 1.80 m: he goes round it to the player and is never inside it; his man walks under it', () => {
+    const he = underBeam('lieutenant');
+    expect(he.inside).toBe(0);
+    expect(he.near).toBeLessThan(3);
+    expect(underBeam('bandit')).toMatchObject({ inside: 0, under: true });
+  });
+});
+
+describe('his guard', () => {
+  it('goes up at a player near him, comes down within 2 s, and is published as the heavy samurai publishes his', () => {
+    const { w, step, until } = stage();
+    expect(until(() => him(w).view().guard === 'deflect', 3)).toBe(true);
+    expect(him(w).view()).toMatchObject({ ninjaClass: 'lieutenant', guardArcDeg: 55, guardBroken: false });
+    let up = 0;
+    let longest = 0;
+    for (let i = 0; i < 30 * 60; i++) {
+      step();
+      up = him(w).view().guard === 'deflect' ? up + FIXED_DT : 0;
+      longest = Math.max(longest, up);
+      if (up > 0) expect(peek(w).action).toBe('none');
+    }
+    expect(him(w).stats.guards).toBeGreaterThan(3);
+    expect(longest).toBeGreaterThan(0.5);
+    expect(longest).toBeLessThanOrEqual(LIEUTENANT.guard.max + 0.02);
+  });
+  it('light swings and shurikens bounce off his front for nothing; two bounces draw his ordinary swing', () => {
+    const { w, until, step } = stage(1.8);
+    until(() => him(w).view().guard === 'deflect', 3);
+    for (const k of ['shuriken', 'swipe'] as const) expect(him(w).receiveHit(hit(w, k, 10), w.ctx())).toMatchObject({ applied: false, deflected: true });
+    expect(him(w).receiveHit(hit(w, 'swipe', 14), w.ctx())).toMatchObject({ applied: false, deflected: true });
+    expect(him(w).hp()).toBe(LIEUTENANT.hp);
+    step();
+    step();
+    expect(him(w).view()).toMatchObject({ telegraph: 'slash' });
+  });
+  it('from the flank or behind there is no guard', () => {
+    const { w, until } = stage(1.8);
+    until(() => him(w).view().guard === 'deflect', 3);
+    Object.assign(w.player.pos, at(0, 0, -1.8));
+    expect(him(w).receiveHit(hit(w, 'swipe', 10), w.ctx())).toMatchObject({ applied: true, damage: 10 });
+  });
+  for (const [kind, damage, extra] of [['heavy', 22, { heavy: true, pierce: true }], ['launcher', 8, { heavy: true, pierce: true }], ['sprintSlash', 12, {}], ['spin', 40, { poiseDamage: 55 }], ['drop', 30, { heavy: true }], ['swipe', 14, { heavy: true }]] as const)
+    it(`ONE ${kind === 'swipe' ? 'counter after a perfect dodge (a swipe marked heavy)' : kind} breaks it: the damage, and ${LIEUTENANT.guard.stagger} s of stagger`, () => {
+      const { w, until, step } = stage(1.8);
+      until(() => him(w).view().guard === 'deflect', 3);
+      const h = hit(w, kind, damage, extra);
+      expect(breaksGuard(h)).toBe(true);
+      expect(him(w).receiveHit(h, w.ctx())).toMatchObject({ applied: true, damage });
+      expect(him(w).view()).toMatchObject({ guard: 'open', guardBroken: true });
+      let t = 0;
+      while (peek(w).action === 'stagger' && t < 3) {
+        step(at(0, 0, 12));
+        t += FIXED_DT;
+      }
+      expect(t).toBeCloseTo(LIEUTENANT.guard.stagger, 1);
+    });
+});
+
+describe('his reaping swing', () => {
+  it('0.8 s of warning, never twice running, never first; light and heavy hits do not stop it; then an opening of 1.3 s', () => {
+    const { w, until, step } = stage(2.2);
+    const order: string[] = [];
+    let n = 0;
+    until(() => {
+      const e = w.events('enemyTelegraph', (p) => p.enemyId === 900);
+      for (; n < e.length; n++) order.push(`${e[n].p.kind}:${e[n].p.duration}`);
+      return order.length >= 10;
+    }, 60);
+    expect(order[0]).toBe('slash:0.55');
+    expect(order.filter((k) => k.startsWith('sweep')).length).toBeGreaterThan(2);
+    order.forEach((k, i) => k.startsWith('sweep') && expect(order[i - 1]).toMatch(/^slash/));
+    until(() => peek(w).reaping && peek(w).action === 'windup' && peek(w).actionT > 0.2, 30);
+    expect(him(w).receiveHit(hit(w, 'heavy', 22, { heavy: true }), w.ctx())).toMatchObject({ applied: true, damage: 22 });
+    expect(peek(w).action).toBe('windup');
+    until(() => peek(w).action === 'recover', 2);
+    let t = 0;
+    while (peek(w).action === 'recover') {
+      step();
+      t += FIXED_DT;
+    }
+    expect(t).toBeCloseTo(1.3, 1);
+  });
+  it('a broken guard is answered at once, with the reaping swing first', () => {
+    {
+      const { w, until } = stage(1.8);
+      until(() => him(w).view().guard === 'deflect', 3);
+      him(w).receiveHit(hit(w, 'heavy', 22, { heavy: true, pierce: true }), w.ctx());
+      const guards = him(w).stats.guards;
+      expect(until(() => peek(w).action === 'windup', LIEUTENANT.guard.stagger + 0.7)).toBe(true);
+      expect(him(w).view().telegraph).toBe('sweep');
+      expect(him(w).stats.guards).toBe(guards);
+    }
+  });
+  it('the answer runs out 0.6 s after his stagger, whatever the player does: come back later, he meets the guard first', () => {
+    const { w, until, step } = stage(1.8);
+    until(() => him(w).view().guard === 'deflect', 3);
+    him(w).receiveHit(hit(w, 'heavy', 22, { heavy: true, pierce: true }), w.ctx());
+    const up = at(0, 1.4, 1.8); // out of his fight's level, as on a ledge (held there)
+    until(() => peek(w).action !== 'stagger', 3, up);
+    const guards = him(w).stats.guards;
+    const tells = w.events('enemyTelegraph').length;
+    for (let i = 0; i < 90; i++) step(up);
+    expect(w.events('enemyTelegraph')).toHaveLength(tells);
+    until(() => him(w).stats.guards > guards || w.events('enemyTelegraph').length > tells, 4);
+    expect(him(w).stats.guards).toBe(guards + 1);
+    expect(w.events('enemyTelegraph')).toHaveLength(tells);
+  });
+  it('neither swing is begun with a wall between them, however near he stands', () => {
+    // (the player walled in on all four sides: there is no way round to him)
+    const { w, step } = stage(2.6, 0, [solid(box3(-1.5, 0, 1.2, 1.5, 3, 1.5)), solid(box3(-1.5, 0, 4, 1.5, 3, 4.3)), solid(box3(-1.8, 0, 1.2, -1.5, 3, 4.3)), solid(box3(1.5, 0, 1.2, 1.8, 3, 4.3))]);
+    for (let i = 0; i < 15 * 60; i++) step();
+    expect(him(w).stats.guards).toBeGreaterThan(0); // he stood at the wall, near enough
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === 900)).toHaveLength(0);
+  });
+});
+
+describe('a player on a perch out of their reach', () => {
+  /** The three alert round a block 3 m high, the real player on it; `aim` = where he throws, as fast as his hand refills. */
+  const perched = (extra: Parameters<typeof flatLevel>[0] = [], half = 1.5, hill?: (x: number, z: number) => number) => {
+    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant'), spawn(901, at(-3, 0, 6), Math.PI), spawn(902, at(3, 0, 6), Math.PI)], at(0, 3, 0), flatLevel([...(hill ? [] : [solid(box3(-half, 0, -half, half, 3, half))]), ...(extra ?? [])], [], hill), 0, { check: false, autoRespawn: false });
+    w.step();
+    for (const a of w.sim.actors) (a as unknown as { notice?(c: unknown, p: Vec3, r: string): void }).notice?.(w.ctx(), { ...w.player.pos }, 'group');
+    return w;
+  };
+  const L = (w: ReturnType<typeof perched>) => w.sim.actors.find((a) => a.id === 900) as unknown as LieutenantActor & { pos: Vec3 };
+  it('his guard stays up toward him, longer than 2 s; shurikens and Fire bounce, a drop attack breaks it', () => {
+    const w = perched();
+    w.run(3);
+    expect(L(w).besieged()).not.toBeNull();
+    for (let i = 0; i < 8 * 60; i++) {
+      w.step();
+      expect(L(w).view().guard).toBe('deflect');
+    }
+    const h = (kind: HitInfo['kind'], extra: object = {}): HitInfo => ({ attackerId: w.player.id, damage: 8, kind, pos: { ...L(w).pos }, knockback: at(0, 0, 3), heavy: false, ...extra }) as never;
+    for (const k of [h('shuriken'), h('fire', { thrown: true })]) expect(L(w).receiveHit(k, w.ctx())).toMatchObject({ applied: false, deflected: true });
+    expect(L(w).hp()).toBe(LIEUTENANT.hp);
+    expect(L(w).receiveHit(h('drop', { heavy: true, damage: 30 }), w.ctx())).toMatchObject({ applied: true });
+    expect(L(w).guardBroken()).toBe(true);
+  });
+  it('his men stand behind him in the open, and behind a wall where there is one', () => {
+    const open = perched();
+    open.run(6);
+    const l = L(open).pos;
+    for (const id of [901, 902]) {
+      const m = open.sim.actors.find((a) => a.id === id)!.pos;
+      expect(Math.hypot(m.x, m.z)).toBeGreaterThan(Math.hypot(l.x, l.z) + 0.5); // farther from the perch than he is…
+      expect(Math.abs(Math.atan2(m.x, m.z) - Math.atan2(l.x, l.z))).toBeLessThan(0.12); // …on the same line
+    }
+    // (two posts beside them: one step sideways and they stand behind steel or stone, not behind him)
+    const walled = perched([solid(box3(-5.2, 0, 5, -3.9, 2.8, 5.6)), solid(box3(3.9, 0, 5, 5.2, 2.8, 5.6))]);
+    walled.run(6);
+    for (const id of [901, 902]) {
+      const m = walled.sim.actors.find((a) => a.id === id)!;
+      expect(Math.abs(m.pos.x), `${id}`).toBeGreaterThan(3.5);
+      expect(walled.sim.physics.lineOfSight(at(0, 4.2, 0), { x: m.pos.x, y: m.pos.y + 1, z: m.pos.z }), `${id}`).toBe(false);
+    }
+  });
+  it('nothing begins until he has landed; then the fight goes on', () => {
+    const w = perched();
+    w.run(5);
+    const tells = () => w.events('enemyTelegraph').length;
+    expect(tells()).toBe(0);
+    Object.assign(w.player.pos, at(0, 2.6, 3.2)); // he steps off
+    let landed = -1;
+    for (let i = 0; i < 10 * 60 && tells() === 0; i++) {
+      w.step();
+      if (landed < 0 && w.player.view().grounded && w.player.pos.y < 0.1) landed = i;
+      if (landed < 0) expect(tells()).toBe(0);
+    }
+    expect(landed).toBeGreaterThan(0);
+    expect(tells()).toBeGreaterThan(0);
+    expect(L(w).besieged()).toBeNull();
+  });
+  it('a height he can walk up to is no perch: stairs, a hill', () => {
+    const stairs = perched([0, 1, 2, 3, 4, 5].map((k) => solid(box3(2.25 + k * 1.5, 0, -1.5, 3.75 + k * 1.5, 2.55 - k * 0.45, 1.5))), 2.25);
+    stairs.run(4);
+    expect(L(stairs).stats.sieges).toBe(0);
+    const hill = perched([], 1.5, (x, z) => Math.max(0, 3 - 0.466 * Math.max(0, Math.hypot(x, z) - 1)));
+    hill.run(4);
+    expect(L(hill).stats.sieges).toBe(0);
+  });
+  it('a player at the rim right above him is out of reach all the same, and stays so while he walks about up there', () => {
+    const w = perched([], 3);
+    let off = 0;
+    for (let i = 0; i < 12 * 60; i++) {
+      Object.assign(w.player.pos, at(2.5 * Math.sin(i / 90), 3, 2.5));
+      w.step();
+      if (i > 90 && L(w).view().guard !== 'deflect') off++;
+    }
+    expect(L(w).stats.sieges).toBe(1);
+    expect(off).toBe(0);
+  });
+});
+
+describe('his men', () => {
+  for (const first of ['he', 'his men'] as const)
+    it(`behind his raised guard nobody strikes: no man is in a swing while it is up (${first} updated first), not even one begun in the step it goes up`, () => {
+      let struck = 0;
+      for (let seed = 0; seed < 12; seed++) {
+        const he = spawn(900, at(0, 0, 0), 0, {}, 'lieutenant');
+        const men = [spawn(901 + seed * 10, at(-1.2 - seed * 0.1, 0, 0.4), 0), spawn(902 + seed * 10, at(1.2 + seed * 0.1, 0, 0.4), 0)];
+        const w = setup(first === 'he' ? [he, ...men] : [...men, he], at(0, 0, 1.6), flatLevel(), Math.PI);
+        w.step();
+        for (const a of w.sim.actors) (a as unknown as { notice?(c: unknown, p: Vec3, r: string): void }).notice?.(w.ctx(), { ...w.player.pos }, 'group');
+        const l = him(w);
+        for (let i = 0; i < 20 * 60; i++) {
+          Object.assign(w.player.pos, at(0, 0, 1.6));
+          Object.assign(w.player.vel, at(0, 0, 0));
+          (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 5;
+          w.step();
+          for (const a of w.sim.actors) {
+            const p = a as unknown as { id: number; action?: string };
+            if (a.faction !== 'enemy' || p.id === 900 || (p.action !== 'windup' && p.action !== 'active')) continue;
+            struck++;
+            expect(l.view().guard, `seed ${seed}, t ${w.sim.time.toFixed(2)}, man ${p.id} ${p.action}`).toBe('open');
+          }
+        }
+      }
+      expect(struck).toBeGreaterThan(100); // (they do take their turns)
+    });
+  it('open the fight: he hangs back for its first 4 s, and a player who comes close meets the guard at once', () => {
+    const far = stage(4.5, 2);
+    let n = 0;
+    while (n++ < 3.5 * 60) {
+      far.step();
+      expect(him(far.w).stats.guards).toBe(0);
+    }
+    expect(far.w.events('enemyTelegraph', (p) => p.enemyId === 900)).toHaveLength(0);
+    const near = stage(1.8, 2);
+    expect(near.until(() => him(near.w).view().guard === 'deflect', 1.5)).toBe(true);
+  });
+  it('no warning beside another among the three, none from them while he guards or reaps, and both get their turn', () => {
+    const { w, step } = stage(1.6, 2);
+    let two = 0;
+    let broke = 0;
+    let n = 0;
+    const holds: boolean[] = [];
+    for (let i = 0; i < 40 * 60; i++) {
+      holds.push(him(w).holds());
+      step();
+      if (w.sim.actors.filter((a) => a.faction === 'enemy' && a.view().anim === 'windup').length > 1) two++;
+      const e = w.events('enemyTelegraph');
+      for (; n < e.length; n++) if (e[n].p.enemyId !== 900 && holds[holds.length - 1] && him(w).holds()) broke++;
+    }
+    expect(two).toBe(0);
+    expect(broke).toBe(0);
+    for (const id of [901, 902]) expect(w.events('enemyTelegraph', (p) => p.enemyId === id).length, `${id}`).toBeGreaterThan(1);
+    expect(distXZ(him(w).pos, w.player.pos)).toBeLessThan(8);
+  });
+});
