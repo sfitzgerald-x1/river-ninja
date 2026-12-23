@@ -305,7 +305,7 @@ export function shrineBarrierProblems(level: Level): string[] {
 const LEAF_CLEAR = 0.6;
 /** m: nobody with a clear line this near an exit; this near when he sees farther than FAR_SIGHT (the Mechanics Lead's). */
 const EXIT_QUIET = 24;
-const EXIT_QUIET_FAR = 36;
+const EXIT_QUIET_FAR = 44; // (an alerted archer's sight, ARCHER.visionRangeAlert: 36 while that was 34)
 const FAR_SIGHT = 16;
 
 /** THE EXITS' RULE (Checkpoint.bossExit): each belongs to a fort whose boss is a mini-boss, one per fort; it lies inside that

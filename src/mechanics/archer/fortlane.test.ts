@@ -81,7 +81,7 @@ it('the King in a post\'s lane: the other two keep alternating every 4.9 s; when
 });
 
 it('the preferred post goes blind on the very tick the gap expires: the other post draws on that tick (no extra tick)', () => {
-  const rangePosts = [...defaults.slice(0, 2), at(0, 3, -33.1)];
+  const rangePosts = [...defaults.slice(0, 2), at(0, 3, -43.1)];
   const { w, king, step } = prep({ posts: rangePosts, bossAt: at(0, 0, 12), narrowThird: true });
   w.alertAll();
   let i = 0;
