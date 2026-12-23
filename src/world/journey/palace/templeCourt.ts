@@ -198,7 +198,7 @@ function clearSite(S: Site): void {
   // THE WALL WALK's PARAPET: the merlons under the platform, the steps down from it and the end wall
   removeSolids(S, (s) => s.tag === 'merlon' && s.box.max.z > C.stepDown.z0 && s.box.min.z < C.stepDown.z1 && s.box.max.x > C.stepDown.x0 && s.box.min.x < C.endWall.x1);
   // THE SLOT GORGE south of z 912: its stair, its run-walls and their fill, the entry deck's planks; what runs on north of it is cut there
-  const rocks = gorgeRocks(level) ?? [];
+  const rocks: readonly Solid[] = gorgeRocks(level) ?? [];
   for (const s of level.solids)
     if ((rocks.includes(s) || s.tag === GORGE_FILL.tag) && s.box.min.z < G.z1 && s.box.max.z > G.z1)
       reshape(S, s, box3(s.box.min.x, s.box.min.y, G.z1, s.box.max.x, s.box.max.y, s.box.max.z));
