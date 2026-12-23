@@ -38,6 +38,10 @@ export function removeLesson(level: Level, legs: readonly LegStructures[]): Less
   const out: LessonRemoved = { solids: [], decor: [], routes: [], raised: new Map(), lifted: 0 };
   level.solids = level.solids.filter((s) => !(boxes.has(s.box) && out.solids.push(s.id)));
   level.decor = level.decor.filter((d) => !(spots.has(d.pos) && out.decor.push(d.id)));
+  // (if a build step ever COPIED a leg's boxes or positions instead of sharing them, nothing would match, and the two walls would stand on level ground
+  // without a word: so it says so, before anything else is changed)
+  if (out.solids.length !== gone.solids.length || out.decor.length !== gone.decor.length)
+    throw new Error(`leg 3's lesson: found ${out.solids.length} of ${gone.solids.length} solids and ${out.decor.length} of ${gone.decor.length} plants and flags to take out`);
   leg3.solids = leg3.solids.filter((s) => !boxes.has(s.box));
   leg3.decor = leg3.decor.filter((d) => !spots.has(d.pos));
   // (a route is copied when it is applied, its `start` is not)

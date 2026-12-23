@@ -14,9 +14,9 @@ import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
 import { createPlayer } from '../../mechanics/player';
-import { buildJourney } from '../ascent/journey';
+import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { composeLeg3 } from './compose';
-import { LESSON_GONE, LESSON_PLACE } from './lesson';
+import { LESSON_GONE, LESSON_PLACE, removeLesson } from './lesson';
 
 const B = LESSON_PLACE.bench;
 const build = (on: boolean, seed: number, make: (seed: number) => Level = buildJourney): Level => {
@@ -56,6 +56,12 @@ describe("leg 3's lesson is gone, its dip level, and nothing else moved", () => 
       const wasDecor = was.decor.filter((d) => dids.has(d.id));
       const lifted = wasDecor.filter((d) => lift(d.pos.x, d.pos.z) > 1e-6);
       expect(lifted.length, 'brush stood in the dip').toBeGreaterThan(0);
+      // (only plants are lifted: a tree there would stand on the new ground with its trunk's solid buried under it)
+      const mid = (s: Level['solids'][number], k: 'x' | 'z') => (s.box.min[k] + s.box.max[k]) / 2;
+      expect(now.solids.filter((s) => s.tag === 'trunk' && lift(mid(s, 'x'), mid(s, 'z')) > 1e-6).map((s) => s.id), 'trunks on raised ground').toEqual([]);
+      // (THE REMOVAL CHECKS ITSELF: it knows its pieces by identity, so on a level whose boxes are copies it must fail, not pass them by)
+      const copies = { ...was, solids: was.solids.map((s) => ({ ...s, box: structuredClone(s.box) })) };
+      expect(() => removeLesson(copies, JOURNEY_PARTS.get(was)!.legs)).toThrow(/found 0 of 2 solids/);
       expect(now.decor.filter((d, i) => d.pos.y !== wasDecor[i].pos.y && !lifted.includes(wasDecor[i])).map((d) => d.id), 'a height changed off the fill').toEqual([]);
       now.decor.forEach((d, i) => {
         const w = wasDecor[i];
