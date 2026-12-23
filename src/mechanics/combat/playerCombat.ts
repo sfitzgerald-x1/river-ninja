@@ -713,13 +713,18 @@ export class PlayerCombat implements PlayerCombatModule {
   /** Chest of who a throw would hit now (lock in sight → auto pick), null when none or no throw is possible. */
   private throwTargetNow: Vec3 | null = null;
   hud(): CombatHud & { affordances: ControlCue[]; fireTarget?: Vec3 | null } {
+    const lockOn = this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null;
+    const lockR = this.lock.target ? (this.lock.target.bounds().max.x - this.lock.target.bounds().min.x) / 2 : 0;
+    const throwReach = COMBAT.shurikenSpeed * COMBAT.throwLife + COMBAT.shurikenRadius + lockR;
     return {
       affordances: this.cues,
       shuriken: this.ammo,
       shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
       prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
-      lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
+      lockOn,
+      // (the throw flies at the lock all the same and drops short: it never goes at somebody he did not lock)
+      ...(lockOn && this.motorNow && dist3(this.motorNow.center(), lockOn) > throwReach ? { lockOutOfReach: true } : {}),
       throwTarget: this.throwTargetNow,
       ...(this.fireTargetNow ? { fireTarget: this.fireTargetNow } : {}), // (T1.5: HudView.fireTarget, #210 — absent unless Fire is ready and its target differs)
       abilities: this.ab.views(),
@@ -1866,7 +1871,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
     const radius = bolt ? ABILITY.fire.boltRadius : COMBAT.shurikenRadius;
     // (one step short of the projectile's life: a contact on its very last step is not promised)
-    const life = (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.shurikenLife) - FIXED_DT;
+    const life = (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.throwLife) - FIXED_DT;
     // the body updates between this step's press and the release: the throw releases when its clock (0 on the press
     // step, + dt per step after) reaches throwStartup; the cast's clock already counts the press step
     // (A9 Berserk: the attack clocks run attackRate × faster)
@@ -2932,6 +2937,8 @@ export class PlayerCombat implements PlayerCombatModule {
       damage: COMBAT.shurikenDamage * (th.shadow ? ABILITY.phase.strikeDamageMul : 1),
       hitKind: 'shuriken',
       poiseDamage: COMBAT.shurikenPoise,
+      life: COMBAT.throwLife,
+      drops: true, // (its end is seen: it falls and sticks in the ground)
       ...(th.shadow && ABILITY.phase.strikeHeavy ? { heavy: true } : {}),
     } as never);
   }

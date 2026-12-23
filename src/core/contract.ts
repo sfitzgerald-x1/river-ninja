@@ -1468,6 +1468,9 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** The lock-on target is farther than a thrown shuriken (E) can hit: the throw still flies at it and drops short.
+   *  The HUD draws the lock's mark differently (dimmer or broken). Absent/false = within reach, or no lock. */
+  lockOutOfReach?: boolean;
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
