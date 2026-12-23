@@ -1,7 +1,9 @@
-// WHAT STANDS IN AND BEFORE THE HIDDEN DUGOUT beside the bamboo maze's dead end D5 (-37, 650): six boulders in two loose heaps on the spur before
+// WHAT STANDS IN AND BEFORE THE HIDDEN DUGOUT beside the bamboo maze's dead end D5 (-37, 650): three boulders in a loose heap at the spur's southern end, before
 // the gap, the blue knight in the bay, and behind him the find on its stone between two candles. The ground is World Terrain's
 // (`valleyDugout.ts`), which has also cleared what stood there: this step takes nothing away.
 //
+// (There were three more at its northern end. The two heaps flanked the way in like gateposts, and with the bamboo over the spur the northern one was what still
+// showed: World Art 2's pictures and the water coder's measurement. Without it the way round the spur is wider too.)
 // THE BOULDERS are hunters' ground: every one is a slide-off top, so nobody rests where no white assassin reaches him. Tag 'outcrop', drawn exactly
 // like 'rock': the hunters' forest is built after this step and takes every loose solid tagged 'rock' off its ground (`huntRock`).
 // None is higher than `cap`: the north cliff's edge must stay 8.5 m over every top. One that would be is LOWER there, never moved.
@@ -24,15 +26,10 @@ export const DUGOUT_PIECES = {
     tag: 'outcrop',
     /** x, z, radius, height over the ground under its middle */
     at: [
-      [-41.3, 651.9, 0.75, 0.9],
-      [-42.2, 651.0, 0.7, 1.35],
-      [-41.1, 650.8, 0.55, 0.45],
       [-40.4, 646.0, 0.75, 0.6],
       [-41.3, 645.2, 0.6, 1.15],
       [-40.8, 647.0, 0.45, 0.35],
     ] as readonly (readonly [x: number, z: number, r: number, h: number])[],
-    /** how many of them, from the first, are the northern heap; the rest are the southern one */
-    north: 3,
     /** m under the LOWEST ground it stands on: on the spur's slope it would hang free on the lower side otherwise */
     sunk: 0.7,
     /** no top over this (y) */

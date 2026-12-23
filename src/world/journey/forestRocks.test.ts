@@ -3,7 +3,7 @@
 //  - no solid tagged 'rock' has its box's centre inside `Level.hunts[0].bounds` (the rule written out here, not the build's);
 //  - the small decor stones stay (they are no physics), and so do the scatter's rocks outside the bounds;
 //  - every rock the forest left out is in the stretch's record as removed, and none of those ids is on the level.
-// THE ONE EXCEPTION, BY NAME (the lead, 23 Dec): the six boulders before the hidden dugout behind D5, only with it on. They are tagged 'outcrop',
+// THE ONE EXCEPTION, BY NAME (the lead, 23 Dec): the boulders before the hidden dugout behind D5, only with it on. They are tagged 'outcrop',
 // which the forest does not clear, so with the dugout on the row asks for exactly those of its record and for tops that shed whoever lands there.
 import { describe, expect, it } from 'vitest';
 import type { Solid } from '../../core/contract';
