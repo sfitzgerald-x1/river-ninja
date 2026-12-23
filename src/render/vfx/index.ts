@@ -170,6 +170,7 @@ class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
   color = ink; tile = Stamp.Bead; depthGuard = false; glow = false;
+  litter = false; // Rise and Bead share an atlas index; only leaves and petals turn as flat stamps.
   /** The actor whose effect spawned it, when it must go when that actor's fight ends; else -1. */
   owner = -1;
 }
@@ -564,7 +565,7 @@ export class InkVfx implements VfxSystem {
   private particle(pos: Vec3, tile: Stamp, color: T.Color, size: number, life: number) {
     const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
     f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
-    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.owner = this.tagOwner;
+    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.litter = false; f.owner = this.tagOwner;
     return f;
   }
   /** `open`: the spray stays on the open side of the surface `dir` is the normal of (it never flies into, or
@@ -908,7 +909,7 @@ export class InkVfx implements VfxSystem {
         snow ? .44 : season === 1 ? .18 : .125, snow ? .32 : .54);
       f.pos.y += .06;
       f.vel.set(r.range(-1.4, 1.4), r.range(1.2, 2), r.range(-1.4, 1.4));
-      f.gravity = 6; f.depthGuard = true;
+      f.gravity = 6; f.depthGuard = true; f.litter = !snow;
     }
   }
 
@@ -3163,7 +3164,7 @@ export class InkVfx implements VfxSystem {
       if (depth <= 0.65) continue;
       const visibility = f.depthGuard ? T.MathUtils.smoothstep(depth, 0.65, 3.5) : 1;
       const limit = f.depthGuard ? 0.12 * depth / (this.portalZoom * f.stretch) : Infinity;
-      if (f.tile === Stamp.Rise) {
+      if (f.litter) {
         const a = f.rotation + f.age * 8;
         this.billboard(f.pos, f.tile, f.size * (.3 + .65 * Math.abs(Math.cos(a))), f.size, a, f.color, fade * visibility);
         continue;

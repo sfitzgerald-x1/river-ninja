@@ -70,17 +70,18 @@ describe('garden weather', () => {
     const { bus, vfx } = harness(), p = runner('run', 6), data = new Uint8Array(16);
     vfx.setGardenSeasons({ texture: new T.DataTexture(data, 2, 2), bounds: new T.Vector4(-20, -20, .025, .025) });
     vfx.update(.01, [p], .01);
-    const pool = vfx as unknown as { head: number; flecks: { tile: Stamp }[] };
+    const pool = vfx as unknown as { head: number; flecks: { tile: Stamp; litter: boolean }[] };
     const step = (channel: number, snow = false) => {
       vfx.setWeatherCover([], () => snow);
       data.fill(0); for (let i = channel; i < 16; i += 4) data[i] = 255;
       const head = pool.head;
       bus.emit('footstep', { id: p.id, pos: p.pos, surface: 'terrain', run: true });
-      return pool.flecks.slice(head, pool.head).map(f => f.tile);
+      return pool.flecks.slice(head, pool.head).map(f => f.litter ? 'litter' : f.tile);
     };
     const grass = step(0);
-    expect(step(1).filter(t => t === Stamp.Rise)).toHaveLength(2);
-    expect(step(2).filter(t => t === Stamp.Rise)).toHaveLength(2);
+    expect(grass).not.toContain('litter');
+    expect(step(1)).toEqual(['litter', 'litter', ...grass]);
+    expect(step(2)).toEqual(['litter', 'litter', ...grass]);
     expect(step(3)).toEqual(grass);
     expect(step(3, true)).toEqual([Stamp.Mist, Stamp.Mist, ...grass]);
   });
