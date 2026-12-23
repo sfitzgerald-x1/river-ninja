@@ -15,7 +15,11 @@ import { fortressStructure, splitInnerGate2 } from './fortressKit';
 import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3, WAYSTATION_SHRINE_GONE } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
+import { clearCrowns } from '../journey/sakuraBlend';
+import { finishSakuraMaze, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import type { JourneyCtx, LegStructures } from '../journey/types';
+import { townRoad } from '../journey/summerRoad';
+import { SUMMER_TOWN_ON } from '../journey/summerTown';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
@@ -185,7 +189,11 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
+  // THE WALLED VILLAGE's road, and what it takes away (summerRoad.ts; off by default: nothing runs)
+  if (SUMMER_TOWN_ON.on) townRoad(level, P?.legs.find((s) => s.leg === 2));
   if (P) removeLesson(level, P.legs); // (leg 3's lesson taken off after them, its dip filled: no other record moves, its ids stay unused. South of every cut)
+  // (the sakura maze's last step: the old road, the Fort shrine and the toll bridge's gate, before the stretch: it is built with everything else)
+  if (SAKURA_MAZE_ON.on) finishSakuraMaze(level);
   // THE STRETCH (the user's + 100 m; the terrain coder's `stretch.ts`): the finished level, moved north of three cuts
   stretchJourney(level, P ?? undefined);
   // (the arenas' side records and the walked chain moved with it, by their own block: Sol on #481)
@@ -198,6 +206,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
+  clearCrowns(level); // (no cane inside a cherry's crown: after the post-stretch jobs, which plant too)
   // THE CULVERT's TWO STONE FRONTS at the road over the Bandit King's moat, only where the moat is dug (`moatFronts.ts`). After everything else that takes free
   // ids, so with the moat no other piece gets another number
   addMoatFronts(level);

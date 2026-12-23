@@ -12,6 +12,7 @@ import { buildJourney } from '../ascent/journey';
 import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { FAR_BANK, FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
 import { GATES_FORK_ON } from './gatesFork';
+import { AUTUMN_PATH_MAPLES_ON } from './autumnPathMaples';
 import { GATE_TOPS_ON } from './gateTops';
 import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
 import { longForm } from './mode';
@@ -76,13 +77,13 @@ const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefi
  *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts),
  *  and without the two patches of wood that keep clear of it (autumnPatches.test.ts) */
 function both(seed: number): [Level, Level] {
-  AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
+  AUTUMN_PATH_MAPLES_ON.on = AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
   try {
     const off = buildJourney(seed);
     FAR_BANK_ON.on = true;
     return [off, buildJourney(seed)];
   } finally {
-    AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
+    AUTUMN_PATH_MAPLES_ON.on = AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
   }
 }
 
@@ -298,7 +299,9 @@ describe('the reach round forts 1–3 only shrinks, each lost cell at a new trun
         const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
         const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
         const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-        return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+        // (what he stands on is known by its box, not by its number: whatever is built after the far bank, as the sakura maze by fort 1, gets another number with it)
+        const under = (s: { box: Level['solids'][number]['box'] } | null | undefined) => (s ? [s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, s.box.max.z].map((v) => v.toFixed(3)).join(' ') : 'ground');
+        return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${under(n.solid)}`));
       };
       const ids = farBankOwn(on).solids;
       const trunks = on.solids.filter((q) => within(q, ids));

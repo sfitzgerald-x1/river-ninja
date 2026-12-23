@@ -8,7 +8,7 @@
 # Fast game save/map-edition/roster/boss-exit unit proofs stay in fast; the live mapShrines journey proof is selected below.
 # The live companion is optional on PRs and always runs in scheduled integration.
 # The forest loop hit its 30 s per-test timeout on #560; 30 is a lower bound, not an uncensored finishing time.
-# fallsHill, lateHooks and ringGround: seconds estimated from a Mac run (62, 98 and 86 s, times 1.6 as for lateEdits), until a GitHub run has timed them.
+# fallsHill, lateHooks, ringGround and the six summer files of the village: seconds estimated from a Mac run (times 1.6, as for lateEdits), until a GitHub run has timed them.
 src/core/barredGates.test.ts	55	src/core/barredGates.ts src/core/gates.ts src/core/walkAreas.ts	pr	barred-gates
 src/game/bossCourt.test.ts	93	src/core/gates.ts src/game/bossPowers.ts src/game/resume.ts src/game/runSave.ts src/game/worldReset.ts	pr	boss-court-resume
 src/game/bossPowersFights.test.ts	45	src/game/bossPowers.ts	pr	boss-power-awards
@@ -103,6 +103,7 @@ src/mechanics/player/v9.test.ts	32	src/mechanics/player/ src/mechanics/player/fi
 src/mechanics/player/vineMap.test.ts	63	src/core/physics.ts src/mechanics/player/index.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/ascent/lines.ts src/world/stretch.ts src/world/structures.ts	pr	vine-climb-map
 src/mechanics/ronin/deckstall.test.ts	75	src/core/gates.ts src/mechanics/ronin/ src/mechanics/ronin/ronin.ts	nightly
 src/mechanics/ronin/leash.test.ts	39	src/core/gates.ts src/mechanics/ronin/ronin.ts src/world/ascent/arena3.ts	pr	ronin-leash
+src/mechanics/sorcerer/cage.test.ts	147	src/mechanics/sorcerer/bots.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer
 src/mechanics/sorcerer/disc.test.ts	64	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-marks
 src/mechanics/sorcerer/fan.test.ts	265	src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-fan
 src/mechanics/sorcerer/marks.test.ts	32	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-marks
@@ -213,6 +214,7 @@ src/world/forestRunGap.test.ts	24	src/mechanics/player/index.ts src/world/forest
 src/world/fortressCap.test.ts	201	src/world/fortressCap.ts src/world/slideTop.ts	nightly
 src/world/journey/archerFields.test.ts	24	src/mechanics/archer/archer.ts src/mechanics/shared/tuning.ts	nightly
 src/world/journey/autumnPatches.test.ts	88	src/world/journey/autumnPatches.ts src/world/journey/leg4.ts src/world/journey/den.ts src/world/journey/empressWoods.ts src/world/journey/gatesFork.ts	pr	autumn-patches
+src/world/journey/autumnPathMaples.test.ts	58	src/world/journey/autumnPathMaples.ts src/world/journey/leg4.ts src/world/journey/den.ts	pr	autumn-path-maples
 src/world/journey/bossExits.only.test.ts	48	src/world/ascent/journey.ts src/world/journey/bossExits.ts	pr	boss-exit-isolation
 src/world/journey/bossExits.test.ts	52	src/game/shrineBarriers.ts src/world/ascent/arena1.ts src/world/ascent/journey.ts src/world/journey/bossExits.ts	pr	boss-exit-checkpoints
 src/world/journey/bridgePosts.test.ts	110	src/world/forestBridges.ts src/world/journey/bridgePosts.ts src/world/journey/forestHunt.design.ts src/world/newValley.ts src/world/realTries.testkit.ts	nightly
@@ -297,6 +299,12 @@ src/world/journey/pondCrossing.test.ts	215	src/world/ascent/build.ts src/world/a
 src/world/journey/stables.test.ts	148	src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	pr	stables-gate
 src/world/journey/stablesWallEnds.test.ts	80	src/core/terrain.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/fortressCap.ts src/world/journey/fortress.ts src/world/journey/gatekeepers.ts src/world/journey/mode.ts src/world/journey/stables.ts src/world/newValley.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyRock.ts src/world/valleyShelf.ts src/world/wallReach.ts	pr	stables-gate
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
+src/world/journey/summerCaches.test.ts	45	src/world/journey/apply.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/ringGround.ts	nightly
+src/world/journey/summerHouses.test.ts	227	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerTown.ts src/world/slideTop.ts	nightly
+src/world/journey/summerRing.test.ts	88	src/world/ascent/build.ts src/world/journey/summerTown.ts src/world/relief.ts src/world/ringGround.ts	nightly
+src/world/journey/summerRoofRows.test.ts	1115	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerTown.ts src/world/slideTop.ts	nightly
+src/world/journey/summerSide.test.ts	78	src/world/journey/leg4.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerSide.ts src/world/journey/summerTown.ts	nightly
+src/world/journey/summerTown.test.ts	430	src/world/ascent/journey.ts src/world/fallsHill.ts src/world/journey/apply.ts src/world/journey/leg4.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/ringGround.ts	nightly
 src/world/journey/validate.test.ts	36	src/world/journey/leg2.ts src/world/journey/validate.ts	pr	journey-validation
 src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	nightly
 src/world/kingRock.test.ts	180	src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/kingRock.ts src/world/relief.ts	pr	king-north-rock
@@ -342,3 +350,13 @@ src/world/valleyRockTop.test.ts	387	src/world/forestGround.ts src/world/valleyGo
 src/world/valleyShelf.test.ts	525	src/world/forestGround.ts src/world/newValley.ts src/world/northLift.ts src/world/realTries.testkit.ts src/world/valleyShelf.ts	nightly
 src/world/views.test.ts	44	src/world/ascent/layout.ts src/world/relief.ts	nightly
 src/world/waterRun.test.ts	43	src/world/relief.draft.ts src/world/relief.ts src/world/water.ts	nightly
+src/game/sakuraHiddenWall.test.ts	301	src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-hidden-wall
+src/game/sakuraKeepers.test.ts	96	src/core/barredGates.ts src/game/registry.ts src/game/runSave.ts src/game/worldReset.ts src/mechanics/bandit/lieutenant.ts src/mechanics/berserker/index.ts src/mechanics/heavy/heavy.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-gate-keepers
+src/game/sakuraSave.test.ts	375	src/core/barredGates.ts src/game/mapEdition.ts src/game/mapRosters/edition5.json src/game/mapRosters/shrines.json src/game/resume.ts src/game/runSave.ts src/game/shrineBarriers.ts src/game/worldReset.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-save-migration
+src/game/sakuraShrine.test.ts	264	src/core/barredGates.ts src/core/gates.ts src/game/resume.ts src/mechanics/archer/archer.ts src/mechanics/berserker/index.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts src/world/shrines.ts	pr	sakura-shrine-safety
+src/game/sakuraWallTop.test.ts	318	src/world/ascent/arena1.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts src/world/kingRock.ts src/world/slideTop.ts	pr	sakura-king-wall-top
+src/world/journey/campfire.test.ts	152	src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/campWoods.ts src/mechanics/shared/growth.ts	nightly	campfire-clearing
+src/world/journey/sakuraBlend.test.ts	432	src/world/journey/sakuraBlend.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	nightly	sakura-bamboo-transition
+src/world/journey/sakuraMaze.built.test.ts	147	src/core/barredGates.ts src/world/growthRules.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-built-route
+src/world/journey/sakuraMaze.reach.test.ts	368	src/world/ascent/closure.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	nightly	sakura-reach-attribution
+src/world/journey/sakuraOff.test.ts	188	src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/campWoods.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	nightly	sakura-off-equivalence

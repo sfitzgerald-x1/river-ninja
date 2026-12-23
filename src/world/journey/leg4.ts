@@ -6,6 +6,7 @@
 // SLOT GORGE (x 50: two faces 4.0 m apart over a 46 m dry pit; Phase in the kit), the far deck and the resume shrine on its
 // walk. Frame: +Y up, −X is EAST. Everything from the terrain coder's `LEG4_JOURNEY` (relief.ts) and `LEG4_ROAD`.
 import type { Level } from '../../core/contract';
+import { journeySakuraMaze, SAKURA_MAZE, SAKURA_MAZE_ON } from './sakuraMaze';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
@@ -26,11 +27,15 @@ import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { EMPRESS_WOODS_ON, journeyEmpressWoods } from './empressWoods';
 import { journeyStreamDeck, STREAM_DECK_ON } from './streamDeck';
+import { CAMPFIRE_ON, journeyCampfire } from './campfire';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import { FORTRESS, journeyFortress } from './fortress';
+import { journeySummerSide, SUMMER_SIDE_ON } from './summerSide';
+import { journeySummerTown, SUMMER_TOWN_ON } from './summerTown';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
+import { AUTUMN_PATH_MAPLES_ON, autumnPathMaplesAfterStretch } from './autumnPathMaples';
 import { bossExitsAfterStretch } from './bossExits';
 import { forestHuntAfterStretch } from './forestHunt';
 import { mournersAfterStretch } from './mourners';
@@ -646,24 +651,38 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   const gatesWood = journeyGatesWood(ctx);
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: gatesWood, ninja: 0, group: 0 }];
   // THE WOODS BEHIND THE BANDIT CAMP (leg 1's; campWoods.ts): planting only, after the gates' wood, so nothing already built renumbers
-  if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
+  // (or, in their place, the wood round the hidden clearing: campfire.ts)
+  if (CAMPFIRE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampfire(ctx), ninja: 0, group: 0 }];
+  else if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
   // THE WOODS ROUND THE DRAGON EMPRESS's CASTLE (leg 2's; empressWoods.ts): planting only, after both
   // (laid out also when it is switched off, as the gates' wood: the den keeps clear of its trunks either way)
   const empressWoods = journeyEmpressWoods(ctx, gatesWood.solids);
   if (EMPRESS_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: empressWoods, ninja: 0, group: 0 }];
   // THE STREAM DECK's other slices (leg 3's oriented deck: the user's "keep with the path"), after the wood: no id moves
   if (STREAM_DECK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyStreamDeck(ctx), ninja: 0, group: 0 }];
-  // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), LAST of all: no id moves (farBank.ts)
+  // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), last of what is on by default: no id moves (farBank.ts)
   // (its trees keep off the wood's whether the wood is switched on or not: neither planting depends on the other's switch)
   if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), gatesWood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
   // THE FORK IN THE THOUSAND GATES (leg 3's; gatesFork.ts): it leads into the far bank's trail, so it follows it
   if (GATES_FORK_ON.on && FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesFork(ctx), ninja: 0, group: 0 }];
   // THE RUN ON THE GATE TOPS between the red bridge and the waystation (gateTops.ts)
   if (GATE_TOPS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTops(ctx), ninja: 0, group: 0 }];
-  if (AUTUMN_PATCHES_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyAutumnPatches(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)]), ninja: 0, group: 0 }];
   // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];
+  // THE SAKURA MAZE (leg 1's: the user's "sakura tree maze that then switches back to the bandit arena"), after the den: what
+  // stands before it keeps its number; what the build adds after the legs gets another one, with the same shape (601 solids on ground 1; no save names
+  // a solid). Its last step is `finishSakuraMaze` (sakuraMaze.ts)
+  if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.lieutenant.ids[0], group: SAKURA_MAZE.camps.lieutenant.group }];
+  // THE TWO AUTUMN PATCHES (hairpin slope & gates meadow) + footbridge lantern (autumnPatches.ts), after the sakura maze so nothing built before it renumbers
+  if (AUTUMN_PATCHES_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyAutumnPatches(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)]), ninja: 0, group: 0 }];
+  // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all, after the den and the sakura maze too: no id moves (summerTown.ts)
+  if (SUMMER_TOWN_ON.on) {
+    const town = journeySummerTown(ctx);
+    P.out.late = [...(P.out.late ?? []), { structures: town, ninja: 0, group: 205 }];
+    // THE VILLAGE's SIDE WOOD (summerSide.ts): planting only, always last here, clear of everything built from the village on (it has no squad: its group number is never used)
+    if (SUMMER_SIDE_ON.on) P.out.late.push({ structures: journeySummerSide(ctx, P.out.late.slice(P.out.late.findIndex((a) => a.structures === town)).map((a) => a.structures)), ninja: 0, group: 219 });
+  }
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
@@ -690,6 +709,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, bossExitsAfterStretch);
   // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
   if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
+  // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
+  // It takes no id
+  if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);
   return P.out;
 }
 

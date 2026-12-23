@@ -120,7 +120,8 @@ describe('the Waystation shrine is gone', () => {
       const L = journey(seed);
       expect(L.checkpoints.filter((c) => c.id === GONE || c.name === 'Waystation shrine')).toEqual([]);
       expect(L.checkpoints.filter((c) => c.pos.z > 246 && c.pos.z < 480).map((c) => [c.id, c.name])).toEqual([[11, 'the gates'], [12, 'the crossing'], [14, 'the gorge deck'], [15, 'Gorge shrine']]);
-      expect(L.retiredShrines).toEqual([{ id: GONE, to: EXIT }]);
+      // (the sakura maze retires one of its own, the Fort shrine's old number)
+      expect((L.retiredShrines ?? []).filter((r) => r.id === GONE)).toEqual([{ id: GONE, to: EXIT }]);
       expect(retiredTo(L, GONE)).toBe(EXIT);
       expect(retiredShrineProblems(L, FORMER)).toEqual([]);
       expect(bossExitProblems(L)).toEqual([]);

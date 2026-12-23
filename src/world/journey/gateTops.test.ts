@@ -93,8 +93,10 @@ describe('the run on the gate tops', () => {
   it('THE HIDDEN SHURIKEN lies on the last beam: he takes it up there, and never out of the air from the road under it', () => {
     const marks = L.decor.filter((d) => d.kind === 'routeMarker' && d.tag === GATE_TOPS.find.marker);
     expect(marks.length).toBe(1);
-    expect(L.finds).toEqual([{ id: 703, kind: 'shuriken', pos: marks[0].pos }]);
-    expect(off.finds).toBeUndefined();
+    // (each season hides one: this is the thousand gates')
+    const here = (l: typeof L) => (l.finds ?? []).filter((f) => f.id === 703);
+    expect(here(L)).toEqual([{ id: 703, kind: 'shuriken', pos: marks[0].pos }]);
+    expect(here(off)).toEqual([]);
     expect(findProblems(L)).toEqual([]);
     const [last, before] = [beams.at(-1)!, beams.at(-2)!];
     /** he runs from (x, z) at height `y` along `yaw` for 1.5 s: does he take it, and had he got up onto a beam or a post by then (`up`: then he has
@@ -102,7 +104,7 @@ describe('the run on the gate tops', () => {
     const takes = (x: number, y: number, z: number, yaw: number, press: () => boolean): { up: boolean; below: number } | null => {
       let up = false;
       const { sim, p } = start(x, y, z, yaw);
-      const finds = new Finds(L.finds!, 3, 1);
+      const finds = new Finds(here(L), 3, 1);
       for (let t = 0; t < 90; t++) {
         sim.step(inp({ yaw, down: ['forward', 'jump'], pressed: press() ? ['jump'] : [] }), FIXED_DT);
         up ||= (p.motor.grounded || p.body.mode === 'ledgeHang' || p.body.mode === 'mantle') && p.pos.y > last.y - 2.5;

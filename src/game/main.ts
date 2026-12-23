@@ -303,7 +303,7 @@ const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
 vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
-vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
+vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(world));
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
@@ -628,7 +628,7 @@ function resumeAfterDeath(si: SimContext['input']): void {
   // respawn() emits `playerRespawn` with the resume pose on sim.events (enemies stand down on it; our handler above
   // starts the ink-swipe spawn facing spawnYaw); restore() refills HP, shurikens and ability charges; the hazard-return
   // anchors (shore, last safe ground, checkpoint) move to the resume pose
-  resumePlayer(player, pose.pos, ctx);
+  resumePlayer(player, pose.pos, ctx, pt.pos);
   cam.snap(player.pos, pt.yaw);
   if (pt.name) toast(pt.name);
   saveDue = true;
@@ -639,7 +639,7 @@ function freeFromStone(si: SimContext['input']): void {
   const hp = player.hp();
   comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
   player.keepHearts?.(hp); // (the way back fills them: he gains none by it)
-  toast(shrineTracker.last !== null ? 'Freed. Back at the shrine.' : 'Freed. Back at the start.');
+  toast(shrineTracker.last !== null ? 'You were stuck · back at the last shrine' : 'You were stuck · back at the start');
 }
 
 // dev / ?debug only: drive a death and read the save from a headless check (window.__rnRun.kill() / .save())

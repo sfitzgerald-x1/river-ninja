@@ -110,6 +110,12 @@ export function resumeAt(
     const own = retiredTo(level, save.shrine);
     if (own === null) return null;
     at = good(own) ? own : ([...save.shrines].reverse().map((id) => retiredTo(level, id)).find(good) ?? null);
+    // (A RETIRED POINT THAT LEADS BACK to an ordinary one: who has beaten a boss beyond it does not walk that way a second time. The first exit he has earned past it,
+    //  though he has reached it already: he had come back to the old point from there. Sol, on the Fort shrine and the sakura maze)
+    if (at !== null && at === own && own !== save.shrine) {
+      const i = points.findIndex((c) => c.id === own);
+      if (points[i].bossExit === undefined) at = points.find((c, k) => k > i && c.bossExit !== undefined && save.shrines.includes(c.id) && good(c.id))?.id ?? at;
+    }
   }
   const from = points.findIndex((c) => c.id === at);
   return points.filter((c, i) => i > from && c.bossExit !== undefined && !save.shrines.includes(c.id) && good(c.id)).pop()?.id ?? at;
@@ -493,10 +499,11 @@ export function groupActorIds(actors: readonly { id: number; faction: string; gr
  * Put the player back at a resume pose: `respawn` (places him, emits playerRespawn with the pose, and resets every
  * hazard-return anchor — shore, last safe ground, checkpoint — to it, PlayerActor contract), then `restore` (full HP +
  * refill). Typed through PlayerActor: no private field is touched, so a rename upstream fails to compile instead of
- * silently skipping the reset.
+ * silently skipping the reset. `shrine`: where water or a pit sends him if no safe ground lies near `pos` (the last shrine; without it, the
+ * level's start).
  */
-export function resumePlayer(p: Pick<PlayerActor, 'respawn' | 'restore'>, pos: Vec3, ctx: SimContext): void {
-  p.respawn(pos, ctx);
+export function resumePlayer(p: Pick<PlayerActor, 'respawn' | 'restore'>, pos: Vec3, ctx: SimContext, shrine?: Vec3): void {
+  p.respawn(pos, ctx, shrine);
   p.restore?.(ctx);
 }
 

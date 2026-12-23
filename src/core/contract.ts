@@ -552,6 +552,11 @@ export interface EnemySpawn {
      *  nearest valid point (inside `leash` when set). Its strikes follow with their ordinary tells. Let go or re-armed after a
      *  respawn, it is absent again. Absent field = visible while it waits, as for any ambush. */
     unseen?: boolean;
+    /** HE GUARDS, HE DOES NOT WATCH. If set, every ambush-marked spawn of this `groupId` must set it. While the group lies
+     *  in wait it notices nobody by itself, however near or loud: only its circle, a hit or its other authored cues wake
+     *  it. For the white who guards the sakura maze's hidden shuriken (the user knows and likes him so). Absent: it looks
+     *  and listens as every waiting white does. */
+    guardOnly?: boolean;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
@@ -609,6 +614,19 @@ export interface EnemySpawn {
      *  `Level.paths` entry with at least 2 points. Pursuit validation reports any violation, and at run time a
      *  violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
     pursuePath?: string | string[];
+    /** THE PURSUIT'S AREA: closed boxes, judged in XZ (their union; Y is ignored). If present, every ambush-marked spawn of the
+     *  `groupId` must set `pursue: true` and name the same boxes; any other use is reported by pursuit validation and ignored.
+     *  It changes a pursuit in these points and in nothing else:
+     *   - it replaces end (c), the 25 m corridor: the pursuit ends when the player's feet have been outside every box for at
+     *     least 3 sim seconds within the trailing 10 s of this pursuit;
+     *   - no member appears, lands or walks outside it;
+     *   - a hit by the player on a waiting member starts the PURSUIT too, not a leashed ambush, if his feet are inside the
+     *     area (for a throw: where it was let go) and the slot is free;
+     *   - a hit by the player from outside the area counts once and wakes nobody: a member that survives it vanishes and stays
+     *     away, untargetable, while he is outside;
+     *   - on every end but his death (e) the living members go home with full health.
+     *  `pursuePath` is still required: it places arrivals ahead of a runner. Absent = the 25 m corridor, exactly as today. */
+    pursueArea?: Box3[];
     /** HUNTER: belongs to the `Level.hunts` entry with this id (see Hunt, MEMBERSHIP). In a valid hunt group `at`,
      *  `radius`, `pursue` and `pursuePath` are ignored: only the hunt's controller springs it. Absent = not a hunter. */
     hunt?: number;
@@ -1149,6 +1167,17 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
+   *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
+   *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
+   *  saved as dead before it is won. Needs `ground` or `companies`. Absent = after the 10 s it is as it was before it began. */
+  keeps?: boolean;
+  /** SEVERAL COMPANIES IN ONE BATTLE, each on a ground of its own (boxes, as `ground`; they never overlap), every member in exactly one. They share the
+   *  one turn. Only the company on whose ground he stands begins anything; the others stand at their posts, guard up, turn his blows and take nothing
+   *  from them, and no blow makes them join. As he crosses over, what is open still lands, the company he leaves walks back, and the other begins after
+   *  it and after `gap`. On no company's ground he is outside for all of them. The ground of a company that has fallen is ordinary ground; the battle is
+   *  won when every company has. Takes the place of `ground`, which is then left out. Absent = one body on one ground. */
+  companies?: { ids: number[]; ground: Box3[] }[];
   /** At most `max` members UP at once; the others wait unseen and come as those fall. A waiting member counts as living. Only a class
    *  that can wait unseen (the white assassins) is held back. A white assassin with `ambush.unseen` waits so; in a battle with `up` its
    *  circle does not call it, a free place does. Absent = all at once. */
@@ -1465,7 +1494,7 @@ export interface CharacterView {
    *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
    *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
    *  the warning itself is `telegraph`, the last 1.2 s of it. */
-  castPattern?: 'bolts' | 'line' | 'fan' | 'ring';
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring' | 'cage';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
@@ -1993,7 +2022,7 @@ export interface GameEvents {
    *  up to 0.25 m from one of the published `places` (his body still stands in its flame), once they have been shown for
    *  0.5 s, with no wall between by then. Anybody else it
    *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc' | 'fireCage'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -2093,6 +2122,10 @@ export interface GameEvents {
    *  matching tell as a harmless warning with no further lit or flash rendering of it, even if a clock-driven renderer
    *  had already started lighting it. `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
+  /** The middle of an announced 'fireCage' has moved: it goes along with the player for the first part of its warning, then lies still. Never after `groundTellLit`.
+   *  'fireCage' (the sorcerer's): a closed ring of STANDING fire of `radius` round `a`, `hurtHeight` high, `halfWidth` to each side of the circle. Until it is lit it is a warning
+   *  along the circle alone; what lies inside it never burns, neither before nor after. */
+  groundTellMove: { ownerId: number; tellId: number; a: Vec3 };
   /** The places of an announced 'fireDisc' (`groundTell.places`) have become fewer while it stands: a gate has shut. The whole list as it is now, never
    *  with a place that was not in the first one; empty = none is left. The renderer's small flames go from every other place at once. */
   groundTellPlaces: { ownerId: number; tellId: number; places: readonly number[] };
@@ -2482,6 +2515,8 @@ export interface WorldRenderer {
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
+  /** Snow lying on the drawn surface at a ground contact, not falling snow at that altitude. */
+  snowOnSurface?(x: number, y: number, z: number): boolean;
   dispose(): void;
   /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
   setBattles?(list: readonly BattleView[]): void;
@@ -2542,7 +2577,7 @@ export interface VfxSystem {
   setPhysics?(physics: PhysicsWorld): void;
   /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
    *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
-  setWeatherCover?(cover: readonly Box3[]): void;
+  setWeatherCover?(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
