@@ -40,6 +40,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { chestOf, yawToward } from '../shared/targeting';
+import { tooDeep, WADES } from '../shared/water';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
@@ -347,7 +348,7 @@ export const ARCHER_AI = {
    *  room than this in every direction she ducks; `stepMin`: s, the shortest step; `duck`: s; `goesOn`: s, a step with at least this much
    *  left answers the next star too; `sample`: m between the places judged along the way; `bearingDeg`: between the directions tried;
    *  `wade`: m of water she may stand in. */
-  star: { reach: STAR.step + 0.1, min: 0.6, stepMin: 0.3, duck: 0.35, goesOn: 0.25, sample: 0.15, wetSample: 0.03, bearingDeg: 15, wade: 0.9 },
+  star: { reach: STAR.step + 0.1, min: 0.6, stepMin: 0.3, duck: 0.35, goesOn: 0.25, sample: 0.15, wetSample: 0.03, bearingDeg: 15 },
   // --- the cornered jab ---
   jabRadius: 1.9,
   jabArcDeg: 70,
@@ -1405,8 +1406,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     for (let i = 1; i <= n; i++) {
       const px = a.x + ((x - a.x) * i) / n;
       const pz = a.z + ((z - a.z) * i) / n;
-      const w = phys.waterAt(px, pz);
-      if (w && w.surfaceY - groundTopY(phys, px, pz, a.y + MOVE.stepHeight + 0.05) > ARCHER_AI.star.wade) return true;
+      if (tooDeep(phys, px, a.y, pz, WADES)) return true;
     }
     return false;
   }
