@@ -9,7 +9,7 @@ const slats = ['#865033','#995d3c',cedar,'#8e583c'];
 const midX = ({box:b}: Solid) => (b.min.x+b.max.x)/2;
 
 // Separate vertices at the folds, so the ink outline picks up the cut edges.
-class Faces {
+export class Faces {
   private p:number[]=[];
   private rgb:number[]=[];
   private indices:number[]=[];
