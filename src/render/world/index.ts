@@ -33,6 +33,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
+import { winterBridges } from './winterBridges';
 import { Pond, stillWater } from './pond';
 import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
@@ -201,7 +202,6 @@ export class InkWorldRenderer implements WorldRenderer {
           const lips=new T.Mesh(this.snowBanks.geometry,snowLip(field,b));
           lips.name='Snow furrows';
           lips.receiveShadow=true;
-          lips.frustumCulled=false; // the index list already follows the camera
           this.root.add(lips);
         }
       }
@@ -291,6 +291,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const crossingArt=firstBridge(walls);
     if(crossingArt) this.root.add(...crossingArt.meshes);
+    const winter=winterBridges(walls,terrain,level.rivers);
+    if(winter) this.root.add(...winter.meshes);
     const fitted=rockJoints(walls);
     const memorials=cemeterySolids(walls);
     if(memorials) {
@@ -330,7 +332,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
       }
-      if(crossingArt?.parts.has(s)) continue;
+      if(crossingArt?.parts.has(s) || winter?.parts.has(s)) continue;
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
@@ -644,7 +646,6 @@ export class InkWorldRenderer implements WorldRenderer {
     this.village?.update(camera,time);
     for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
     const simDt=this.rustle?.update(time);
-    this.snowBanks?.select(camera.position.x,camera.position.z);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // prevents oscillating foliage when standing on the transition radius.

@@ -18,7 +18,7 @@ import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, writ
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, requiredWatches, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, movement, nightlyRoster, requiredWatches, seedRepeatPolicies, selectSentinels, unlistedCaseSummary, validatePlayerMovementCoverage, validateRequiredWatches } from './mechanic-proofs.mjs';
 import { mechanicOf, writeReport } from './slow-report.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -113,7 +113,7 @@ function checkGuards(manifest) {
   }
   validateRequiredWatches(manifest, Object.keys(requiredWatches));
   const contract = readCases();
-  const policies = fileCasePolicies(contract);
+  const policies = fileCasePolicies(contract, { nightlySeedRepeats: true });
   const caseName = (name) => typeof name === 'string' && name.trim() && !/[\r\n]/.test(name);
   for (const path of new Set([...ALWAYS_ACTIVE, ...Object.values(requiredWatches).flat(), ...Object.keys(policies)])) {
     const names = policies[path]?.required;
@@ -249,8 +249,17 @@ function reportIdle(idle) {
   summarize('Test files in which nothing ran', title, idle.map((path) => `\`${path}\``));
 }
 
-/** Fast files: sorted, dealt out in turn. */
+/** Unweighted deal for the short sentinel sets and ad hoc shard counts. */
 const dealShard = (tests, { index, count }) => [...tests].sort(byName).filter((_, i) => i % count === index - 1);
+
+/** The three CI fast jobs use the same deterministic load estimate; new or untimed files still run. */
+export function fastShard(tests, part, { defaultSeconds, secondsByFile }) {
+  if (!Number.isFinite(defaultSeconds) || defaultSeconds <= 0 || !secondsByFile || Array.isArray(secondsByFile)
+    || typeof secondsByFile !== 'object' || Object.values(secondsByFile).some((v) => !Number.isFinite(v) || v <= 0)) {
+    throw new Error('invalid fast timing weights');
+  }
+  return balanceShard(tests.map((test) => ({ test, seconds: secondsByFile[test] ?? defaultSeconds })), part);
+}
 
 function addToLightest(shards, { test, seconds }) {
   const lightest = shards.reduce((best, shard) => (shard.seconds < best.seconds ? shard : best));
@@ -433,6 +442,13 @@ async function main() {
     else delete process.env.SHOGUN_ROWS;
   }
   const contract = readCases();
+  const repeats = seedRepeatPolicies(contract);
+  const prSeedRepeats = command === 'pr' || command === 'pr-long' || (fast && process.env.GITHUB_EVENT_NAME === 'pull_request');
+  // Fast repeat files still run as fast files on every PR. Include their full forms in the existing Nightly shards.
+  const nightlySeedRepeats = command === 'slow' && process.env.RN_NIGHTLY_SEED_REPEATS === '1';
+  if (nightlySeedRepeats) {
+    roster = nightlyRoster(roster, contract);
+  }
   const sentinelCases = sentinel ? contract.sentinels[only[0]] : undefined;
   if (sentinel) {
     if (process.env.JOURNEY_LONG || process.env.PALACE_GATE_SEARCH === '1') throw new Error('sentinels require the default form');
@@ -464,7 +480,10 @@ async function main() {
 
     const part = shard ?? { index: 1, count: 1 };
     let tests;
-    if (fast || sentinel) tests = dealShard(tier.map(({ test }) => test), part);
+    if (fast && part.count === 3) {
+      const weights = JSON.parse(readFileSync(resolve(ROOT, 'scripts/fast-test-weights.json'), 'utf8'));
+      tests = fastShard(tier.map(({ test }) => test), part, weights);
+    } else if (fast || sentinel) tests = dealShard(tier.map(({ test }) => test), part);
     else if (planned) tests = shard ? planned[shard.index - 1] : planned.flat();
     else tests = balanceShard(tier, part);
     log(`${command} ${part.index}/${part.count}: ${tests.length} of ${tier.length} test files`);
@@ -476,11 +495,23 @@ async function main() {
       const longSearch = !fast && process.env.PALACE_GATE_SEARCH === '1';
       const casePolicy = sentinel ? Object.fromEntries(Object.entries(sentinelCases).map(([file, policy]) => [
         file, { ...policy, filtered: true },
-      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics });
+      ])) : fileCasePolicies(contract, { longSearch, shogunDiagnostics, prSeedRepeats, nightlySeedRepeats });
       const picked = tests.flatMap((test) => specs.get(test));
       if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
+      if (prSeedRepeats) {
+        const omitted = [];
+        for (const spec of picked) {
+          const file = pathOf(vitest, spec);
+          if (!repeats[file]) continue;
+          const names = repeats[file].defer;
+          const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+          spec.testNamePattern = new RegExp(`^(?!(?:${escaped.join('|')})$)`);
+          omitted.push(`${file}: ${names.length} case(s)`);
+        }
+        if (omitted.length) summarize('Repeated seed cases deferred to Nightly', 'Seed 1 and unlisted cases still run', omitted);
+      }
       await run(vitest, picked, {
-        budget: values.budget, casePolicy, manifest, part, longSearch,
+        budget: values.budget, casePolicy, manifest: command === 'slow' ? roster : manifest, part, longSearch,
         slowTiers: fast || sentinel ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
         report: command === 'slow' ? process.env.RN_SLOW_REPORT : undefined,
       });

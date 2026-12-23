@@ -1,7 +1,9 @@
 // THE FIRST BRIDGE'S SIDES. Its rails stand outside the deck. With open air under them the player got in there from the stream bed: he walked on along the
 // deck, the bank rose under him and pushed his head up into the rail, and after half a second inside it the game put him back (traced 2026-12-23, seven of
 // seven starts on seed 1). Now the rails reach down to the deck's underside. Rows: no rail in the level hangs out past its deck over open air; and the real
-// player from those seven places, forward held as then. The control raises the two rails again: there all seven must be put back.
+// player from those seven places, forward held as then. The control raises the two rails again. Until #677 all
+// seven were put back there; since then rising ground no longer pushes a head into something low (`lowRoom` in src/core/physics.ts): he stops before
+// his head is in the wood. So with the old rails too he gets beside the deck seven times, is in nothing, and is not put back.
 import { describe, expect, it } from 'vitest';
 import { BODY_SIZE, FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
@@ -73,10 +75,11 @@ describe("the first bridge's rails", () => {
       console.log(`FIRST RAILS seed ${seed}: now ${JSON.stringify(now)}, with the rails from the deck's top up ${JSON.stringify(was)}`);
       expect(now.back).toBe(0);
       expect(now.deep).toBeLessThan(0.03);
-      // (the starts lead beside the deck, and the old rails catch him there)
+      // (the starts lead beside the deck, under the old rails too; there he is stopped before his head is in the wood: #677)
       expect(now.beside).toBe(STARTS.length);
       expect(hanging(before).length).toBe(2);
-      if (seed === 1) expect(was.back).toBe(STARTS.length);
-      else expect(was.back).toBeGreaterThan(0);
+      expect(was.beside).toBe(STARTS.length);
+      expect(was.deep).toBeLessThan(0.03);
+      expect(was.back).toBe(0);
     });
 });

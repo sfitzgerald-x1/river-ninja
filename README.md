@@ -38,6 +38,8 @@ The split deletes and skips nothing: each test file is in exactly one of the two
 their exact paths: `npm run test:fast -- src/core/loop.test.ts --maxWorkers=1`. `--list` prints the paths without running
 them. Both commands need Node 22.18 or newer.
 
+**Fast groups.** Three-way fast runs assign the largest measured file first to the group with the least estimated work, using the median GitHub file times in `scripts/fast-test-weights.json`. Fast files without a weight use the small-file default; every discovered fast file still runs exactly once. When the mix changes substantially, refresh weights from full runs, not single-shard or filtered runs.
+
 - **Every PR ready for review**: typecheck, build and fast tests on each push, plus any short movement or world-geometry proofs. If the critical slow plan is nonempty, the required
   check stays red: `slow tests not run yet: waiting for ready`. A successful **Slow tests waiting for ready** job means
   fast checks and selected short proofs passed and only the label is missing. Add the `ready` label to rerun CI with the selected critical slow tests
@@ -71,6 +73,8 @@ src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TA
 `node scripts/test-suites.mjs guards` checks exact critical watches and independently requires the named save and gate proofs; fast shard 1 also runs it. A PR that adds or promotes a critical row, changes its watches, or demotes it must run the proof once; use an optional row rather than deleting the proof from the roster. CI names omitted files in the final summary and distinguishes short-case runs from full-file runs. When an enemy class starts holding a gate, add its implementation to the affected keeper rows in the same PR. The save wiring in `src/game/main.ts` keeps the targeted `worldReset` proof; that proof exercises the save functions and order, not the browser's startup wiring.
 
 **Which commit CI tests.** At the start of a PR run, CI fetches `main` and pins it with the event's PR head. Every build and test job verifies the same local merge commit, with `main` as its first parent for proof selection. None uses GitHub's cached PR merge tree. The closing check publishes `PR_CI_INPUTS head=<sha> main=<sha>` in its log and summary. For merge readiness, read only the closing job and require a successful check whose reported head matches the live PR head and whose pinned `main` is at least as recent as the last merge in the same rule area. Main pushes and manual workflows keep their normal checkout.
+
+**Repeated seeds.** `nightlySeedRepeats` in `scripts/proof-cases.json` lists exact seed-1 cases and the alternate seeds that only repeat them. PRs run seed 1 and every unlisted case; the same Nightly shards require the entire listed inventory, including repeats from otherwise fast files. Full manual runs are unchanged. Don't list seed-specific controls or save, boss-gate, stuck/recovery, or hit-warning checks.
 
 **Which slow tests a PR runs.** A PR that changes a slow test or one of its watched paths makes that test a *candidate*,
 whatever its tier. The planner targets **9 minutes** per regular shard (1,458 s of roster weights at observed parallel
