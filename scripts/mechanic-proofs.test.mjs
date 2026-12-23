@@ -69,6 +69,67 @@ test('a sim-only change cannot pass without the short movement and door proofs',
   }
 });
 
+test('growth-only changes run the short no-sprint proof but not the full dense-growth file', () => {
+  const growth = 'src/mechanics/shared/growth.ts';
+  const file = 'src/mechanics/player/denseGrowth.test.ts';
+  const plan = makePrPlan(roster, [growth]);
+  assert.deepEqual(plan.sentinels, ['movement']);
+  assert.ok(plan.partial.includes(file));
+  assert.ok(!tests(plan).includes(file));
+  const { sentinels } = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.deepEqual(sentinels.movement[file]?.required, [
+    'dense growth slows him > a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more',
+  ]);
+});
+
+test('changing the live player factory selects the movement sentinel', () => {
+  assert.deepEqual(makePrPlan(roster, ['src/mechanics/player/index.ts']).sentinels, ['movement']);
+});
+
+test('new TypeScript under player fixtures still needs classification', () => {
+  const path = 'src/mechanics/player/fixtures/standing.ts';
+  assert.throws(() => makePrPlan(roster, [path]), {
+    message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.`,
+  });
+});
+
+test('an unclassified player source fails selection, but declared models, tests and fixtures do not trigger movement', () => {
+  for (const path of ['src/mechanics/player/standing.ts', 'src/mechanics/player/runtime/newClock.ts']) {
+    assert.throws(() => makePrPlan(roster, [path]), { message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.` });
+  }
+  const plan = makePrPlan(roster, ['src/mechanics/player/reach.ts', 'src/mechanics/player/testkit.ts',
+    'src/mechanics/player/player.test.ts', 'src/mechanics/player/debug.spec.ts', 'src/mechanics/player/fixtures/valleyCliffBand.ts']);
+  assert.deepEqual(plan.sentinels, []);
+});
+
+test('every shrine sight source independently selects the full palace shrine-rest proof', () => {
+  for (const source of ['src/mechanics/archer/archer.ts', 'src/mechanics/heavy/heavy.ts', 'src/mechanics/shared/perception.ts']) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes('src/world/journey/palace/shrineRest.test.ts'), source);
+  }
+});
+
+test('fire-wall also watches live VFX wiring, boss casts and fire tuning without selecting the courts proof', () => {
+  const file = 'src/poc/vfx/fireWall.test.ts';
+  const courts = roster.find(({ test }) => test === 'src/poc/vfx/courts.test.ts');
+  const walls = roster.find(({ test }) => test === file);
+  assert.equal(walls.tier, 'pr');
+  assert.equal(walls.mechanic, 'fire-flames');
+  const livePaths = ['src/render/vfx/index.ts', 'src/mechanics/empress/empress.ts', 'src/mechanics/boss/master/master.ts',
+    'src/mechanics/shared/tuning.ts']; // The Empress's ring and line dimensions are shared tuning.
+  assert.deepEqual(walls.guards.toSorted(), [...courts.guards, ...livePaths].toSorted());
+  for (const source of livePaths) {
+    const required = tests(makePrPlan(roster, [source]));
+    assert.ok(required.includes(file), source);
+    assert.ok(!required.includes(courts.test), source);
+  }
+  for (const source of [file, ...courts.guards]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+  }
+  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(fileCasePolicies(contract)[file].required.length, 9);
+});
+
 test('edits to the case policy and to a sentinel test force the corresponding real short proofs', () => {
   assert.deepEqual(makePrPlan(roster, ['scripts/proof-cases.json']).sentinels, ['movement', 'world-geometry']);
   const caseFile = 'src/world/ascent/reachTable.test.ts';
@@ -90,10 +151,26 @@ test('the short sets retain the four boss proofs and the palace gates', () => {
   assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
 });
 
+test('new and promoted required rows run on the roster-only PR that makes them required', () => {
+  const file = 'src/poc/vfx/fireWall.test.ts';
+  const walls = roster.find(({ test }) => test === file);
+  const changed = ['scripts/slow-tests.tsv'];
+  for (const previous of [[], [{ ...walls, tier: 'nightly' }]]) {
+    const plan = makePrPlan([walls], changed, { previous });
+    assert.deepEqual(tests(plan), [file]);
+    assert.deepEqual(plan.shards.flatMap(({ tests }) => tests), [file]);
+    assert.ok(!plan.notSelected.includes(file));
+  }
+  const long = makePrPlan([{ ...walls, tier: 'pr-long' }], changed, { previous: [] });
+  assert.deepEqual(long.long.map(({ test }) => test), [file]);
+  assert.deepEqual(tests(makePrPlan([{ ...walls, tier: 'nightly' }], changed, { previous: [] })), []);
+  assert.deepEqual(tests(makePrPlan([walls], changed, { previous: [walls] })), []);
+});
+
 test('a watch change or demotion exercises the old critical proof on this PR; deletion fails by name', () => {
   const original = roster.find(({ test }) => test === 'src/world/roninLedge.test.ts');
   const other = roster.filter(({ test }) => test !== original.test);
-  const opts = { previous: [original] };
+  const opts = { previous: roster };
   assert.throws(() => makePrPlan(other, [], opts), /required proof src\/world\/roninLedge\.test\.ts was removed/);
   for (const changed of [[], ['scripts/slow-tests.tsv'], ['src/world/journey/bossExits.ts']]) {
     const fewer = { ...original, tier: 'nightly', guards: original.guards.filter((path) => path !== 'src/world/journey/bossExits.ts') };
