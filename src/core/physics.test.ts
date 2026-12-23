@@ -369,6 +369,11 @@ describe('zone broad-phase', () => {
     level.zones = level.zones.map((zn) => (zn.id === 99_999 ? { ...zn, box: moved } : zn));
     expect(physics.inZone(late, 'killVolume')).toBe(false);
     expect(physics.inZone(moved, 'killVolume')).toBe(true);
+    // (`ahead` passes over `returnOnly` on deep water only: a kill volume marked by mistake stays one)
+    const deep = box3(-20, 50, 60, -16, 55, 64), kill = box3(-20, 50, 70, -16, 55, 74); // (over all the others)
+    level.zones.push({ id: 99_997, kind: 'deepWater', box: deep, returnOnly: true }, { id: 99_998, kind: 'killVolume', box: kill, returnOnly: true });
+    expect([physics.inZone(deep, 'deepWater'), physics.inZone(deep, 'deepWater', true)]).toEqual([true, false]);
+    expect([physics.inZone(kill, 'killVolume'), physics.inZone(kill, 'killVolume', true)]).toEqual([true, true]);
   });
 
   it('the dedupe stamp wraps at 2^32 without returning a multi-cell zone more than once (review #47)', async () => {
