@@ -10,7 +10,7 @@ import { PICKUP_HEIGHT, PICKUP_RADIUS } from './pickups';
 import type { RunSave } from './runSave';
 
 /** What a run began with when its save does not say: such a save is from before the finds, when every run began with 5. It stays
- *  5 whatever COMBAT.shurikenStart becomes. A run on a level that hides none has them too: it could never find more. */
+ *  5 whatever COMBAT.shurikenMax becomes. */
 export const OLD_RUN_SHURIKENS = 5;
 /** A find lies on a surface at most this far (m) above or below its `pos.y`. */
 const SURFACE_BAND = 0.3;
@@ -91,7 +91,8 @@ export class Finds {
   /** `save`: the run that goes on; null = a new run or a practice start. `hidden`: the level's finds, counted BEFORE
    *  `applySaveToLevel` takes out those he has. */
   static of(level: Pick<Level, 'finds'>, save: Pick<RunSave, 'finds' | 'startShurikens'> | null, hidden: number): Finds {
-    const start = save?.startShurikens ?? (!save && hidden > 0 ? COMBAT.shurikenStart : OLD_RUN_SHURIKENS);
+    // (a save that does not say: from before the finds, or from a level that hides none, where every run begins with today's number)
+    const start = save?.startShurikens ?? (save && hidden > 0 ? OLD_RUN_SHURIKENS : COMBAT.shurikenMax);
     return new Finds(level.finds ?? [], start, hidden, save?.finds);
   }
 
