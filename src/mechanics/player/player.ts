@@ -1134,11 +1134,13 @@ export class Player implements PlayerActor {
       if (ok(pose, t.y + 0.6)) return pose;
     }
     // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
-    // (from here on: nothing farther from where he is stuck than the point a death would put him at. The net never costs more than dying: hours
-    // into a run, with no trail, it used to send him back to the start of the journey)
+    // (from here on THE LIMIT: no anchor farther from where he is stuck than the point a death would put him at. The net never costs more than
+    // dying: hours into a run, with no trail, it used to send him back to the start of the journey. Three things are meant that way: the trail
+    // above is exempt, it is ground he walked himself; the rings round an anchor may end up to 6 m beyond it; and SEALED IN there is no
+    // limit: every place there is in the same court, the death point is mostly outside it, and the limit would take his only way out)
     const sp = ctx.level.spawns.player;
     const dp = this.deathPoint ? this.deathPoint() ?? sp : null;
-    const most = dp ? Math.hypot(dp.x - at.x, dp.y - at.y, dp.z - at.z) : Infinity;
+    const most = dp && !box ? Math.hypot(dp.x - at.x, dp.y - at.y, dp.z - at.z) : Infinity;
     const within = (v: Readonly<Vec3>) => Math.hypot(v.x - at.x, v.y - at.y, v.z - at.z) <= most + 1e-9;
     {
       const sh = m.shore;

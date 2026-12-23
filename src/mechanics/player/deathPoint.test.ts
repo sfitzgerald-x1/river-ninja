@@ -2,13 +2,14 @@
 // the start of the journey, up to 1.1 km, with a shrine reached: the net did not know the shrine, only the game shell does. The shell
 // hands it over now (PlayerActor.deathPoint), and nothing the net picks lies farther from where he is stuck than that point.
 import { describe, expect, it } from 'vitest';
-import type { Level } from '../../core/contract';
+import type { Fort, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import { box3, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
+import { terrainFromFn } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { createPlayer } from './index';
-import { inp } from './testkit';
+import { inp, rig } from './testkit';
 
 const level = structuredClone(buildJourney(1)) as Level;
 level.spawns.enemies = [];
@@ -73,6 +74,32 @@ describe('the net never puts him farther back than a death would', () => {
     r.pose();
     expect(asked).toBe(2);
   });
+  // (Sol's figures: a flat court x 0 … 24, z ±15; its gate shut at x 0; a wall across it at x 6 … 7 hides its centre; he is stuck at x 1)
+  for (const [name, death] of [['just outside the gate', { x: -1, y: 0.001, z: 0 }], ['far outside', { x: -300, y: 0.001, z: 0 }]] as [string, Vec3][])
+    it(`SEALED IN a court, the shrine ${name}: his old shore in the court is still his way out, never the shrine`, () => {
+      const solid = (id: number, x0: number, z0: number, x1: number, z1: number, tag?: string, group?: number): Solid => ({ id, box: box3(x0, -1, z0, x1, 4, z1), material: 'stone', tag, group }) as Solid;
+      const court = box3(0, -1, -15, 24, 10, 15), r = rig({ x: 4.5, y: 0, z: 0 }, { level: (l: Level) => {
+        l.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => 0);
+        l.bounds = box3(-60, -20, -60, 60, 40, 60);
+        l.rivers = [];
+        l.zones = [];
+        l.checkpoints = [];
+        l.decor = [];
+        l.spawns.enemies = [];
+        l.solids = [solid(1, 6, -15, 7, 15)];
+        l.forts = [{ id: 1, courtyard: court, bounds: court }] as unknown as Fort[];
+      } });
+      r.sim.physics.setDynamicSolids([solid(9000, -0.2, -14, 0, 14, 'gate', 1)]);
+      const net = r.p as unknown as Net, shore = { x: 4.5, y: 0.001, z: 0 };
+      net.trail.length = 0;
+      Object.assign(net.body.pos, { x: 1, y: 0.001, z: 0 });
+      net.body.shore = { ...shore };
+      r.p.respawnPoint = { ...shore };
+      r.p.deathPoint = () => death;
+      const back = net.unstuckPose(r.sim.context(inp({}), FIXED_DT));
+      expect(back, 'he is not left there').not.toBeNull();
+      expect(dist(back!, shore)).toBeLessThan(0.1);
+    });
   it('nobody set it (no game shell): the search as it was, the level’s start included', () => {
     const back = hang(HANGS[2][1], 'no shell').pose();
     expect(back).not.toBeNull();
