@@ -1,5 +1,5 @@
 // THE FLAT ROCK NORTH OF THE BANDIT KING's ROAD (`kingRock.ts`), cut back from his fort: whoever stood on it was one step from past his shut seal.
-//  - THE GROUND (seeds 1 to 3; the long form 1 to 12): only its own points, by name: lower at the front and behind it, higher on the ridge beside the pillar; the road and the pillar keep their heights;
+//  - THE GROUND (seeds 1 to 3; the long form 1 to 12): only its own points, by name: lower at the front and behind it, higher on the ridge beside the pillar, which is no blade; the road and the pillar, but for its named corner, keep their heights;
 //    the nearest place to stand is 20 m and more from the fort's parapet, and no ground of the cut lies at the walk limit;
 //  - THE SEARCH, the King's seal shut, from before the toll bridge, from behind the fort AND from the freshly cut ground: nobody on the rock or past the seal;
 //  - THE REAL PLAYER (seed 1; long 1 to 3), without powers, from the parapet, the walls and every standing place round it: never on the rock, his feet at
@@ -16,6 +16,7 @@ import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { KING_ROCK, KING_ROCK_LAST, KING_ROCK_ON } from './kingRock';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
+import { terrainRibs } from './relief';
 
 type At = { x: number; y: number; z: number };
 const show = (q: At) => `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
@@ -162,10 +163,17 @@ describe('the rock north of the Bandit King’s road', () => {
         const [x, z] = [t.originX + (i % t.cols) * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize];
         const inBox = x >= BOX.x0 && x <= BOX.x1 && z >= BOX.z0 && z <= BOX.z1;
         // (dug: the front and the three points behind it; raised: only the ridge beside the pillar, and no higher than named)
-        const right = d < 0 ? inBox || [...KING_ROCK.back, KING_ROCK.corner].some(([a, b]) => a === x && b === z) : KING_ROCK.crest.some(([a, b, y]) => a === x && b === z && h <= y + 1e-6);
+        const right = d < 0 ? inBox || [...KING_ROCK.back, KING_ROCK.corner].some(([a, b]) => a === x && b === z) || KING_ROCK.trim.some(([a, b, y]) => a === x && b === z && h >= y - 1e-6) : KING_ROCK.crest.some(([a, b, y]) => a === x && b === z && h <= y + 1e-6);
         if (!right) note(`(${x}, ${z}) changed by ${d.toFixed(2)}`);
       });
       if (cut < 10) note(`only ${cut} points cut`);
+      // THE RIDGE IS NO BLADE (relief.journey.test.ts asks it of the whole ground, but at night only). The control: the heights of #615, three blades
+      const ridge = [...KING_ROCK.crest, ...KING_ROCK.trim];
+      const blades = (l: Level) => terrainRibs(l, (x, z) => !ridge.some(([a, b]) => a === x && b === z)).map((q) => `(${q.x}, ${q.z}) ${q.drop.toFixed(1)} m`);
+      const old = Array.from(t.heights);
+      for (const [x, z, y] of [[-30, -98, 23.3], [-30, -96, 20.6], [-28, -96, 20.2], [-26, -96, 19.8]]) old[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)] = y;
+      for (const q of blades(on)) note(`a blade at ${q}`);
+      if (blades({ ...on, terrain: { ...t, heights: old } }).length < 2) note('the control: the old ridge is no blade either');
       // THE FACES: every step of 5.5 m and more beside a point it moved is in the renderer's list, lip first, once: only there does it set the stones
       const edges = t.arenaEdges ?? [], pairs = new Map<string, number>();
       for (let k = 0; k < edges.length; k += 2) pairs.set(`${edges[k]} ${edges[k + 1]}`, (pairs.get(`${edges[k]} ${edges[k + 1]}`) ?? 0) + 1);
