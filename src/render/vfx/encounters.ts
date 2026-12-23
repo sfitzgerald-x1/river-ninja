@@ -1,6 +1,6 @@
 import type { LowFire } from './lowFire';
 import * as T from 'three';
-import type { Vec3 } from '../../core/math';
+import { clamp, type Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
 import type { BurstMask, CoverReach } from './cover';
@@ -69,8 +69,10 @@ const REKINDLE = 0.5;
 /** A thrown fire that will not burn after all: its small flames go out within this (s). Without word of its landing they do so this long
  *  after it was due. */
 const PUT_OUT = 0.2, LOST = 0.25;
-/** So far above the ground (m) a bolt still touches who stands on it (sorcerer/spells.ts: at `b` of its streak it flies just there). */
-const REACH = 1.95;
+/** Of the small flames of a bolt's mark one stands within this (m) of every place on it: a body is 0.7 m wide. */
+const CLOSE = 0.3;
+/** The flames it adds stand so far inside a mark's edge, and so far from where a streak begins, for there the bolt still flies its highest (m). */
+const RIM = 0.06, HEAD = 0.2;
 /** One that hits and sets nothing alight (`burns: false`): its flames leap up once and are gone within this (s), over water in a breath of steam. */
 const FLARE = 0.32;
 
@@ -108,7 +110,7 @@ export class Encounters {
    *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
   private zones = Array.from({ length: 24 }, () => Encounters.zone());
   private static zone() {
-    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, tint: undefined as Flame | undefined, bolt: false, bare: false, struck: false, wet: false, laid: 0, from: new T.Vector3(), side: 0, core: 0, spots: new Float32Array(4 * SPOTS), count: 0 };
+    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, tint: undefined as Flame | undefined, bolt: false, places: undefined as readonly number[] | undefined, bare: false, struck: false, wet: false, laid: 0, from: new T.Vector3(), side: 0, core: 0, spots: new Float32Array(4 * SPOTS), count: 0 };
   }
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
 
@@ -157,12 +159,12 @@ export class Encounters {
     for (let i = 0; i < out.count; i++) { const z = flat[i], o = out.list[i] ??= { a: new T.Vector3(), b: new T.Vector3(), radius: 0, strength: 0 }; o.a.copy(z.pos); o.b.copy(z.side > 0 ? z.from : z.pos); o.radius = Math.max(z.radius, z.side); o.strength = 1; }
   }
   /** Where a thrown fire will land and burn (`fireDisc`), each in its own slot until it does. The BOLT hits whoever it touches there, on water
-   *  too, whether its place takes fire afterwards or not: so its flames stand wherever it does (`touched`). The patch it leaves is a fire, and lies as one. */
+   *  too, whether its place takes fire afterwards or not: so its flames stand wherever its thrower says it does (`places`). The patch it leaves is a fire, and lies as one. */
   private discs: (typeof this.zones)[number][] = [];
-  announce(owner: number, tellId: number, pos: Vec3, radius: number, left: number, sample?: GroundSampler, tint?: Flame, burns = true, from?: Vec3, side = 0) {
+  announce(owner: number, tellId: number, pos: Vec3, radius: number, left: number, sample?: GroundSampler, tint?: Flame, burns = true, from?: Vec3, side = 0, places?: readonly number[]) {
     if (!(radius > 0) || !(left > 0)) return;
     let d = this.discs.find(q => q.remaining <= 0 && q.cool <= 0); if (!d) this.discs.push(d = Encounters.zone());
-    d.id = tellId; d.owner = owner; d.pos.copy(pos); d.normal.copy(sample?.(pos.x, pos.z, pos.y)?.normal ?? y); d.radius = radius; d.catching = left; d.remaining = left + LOST; d.cool = 0; d.friendly = false; d.tint = tint; d.bare = !burns; d.bolt = true; d.struck = false; d.side = from && side > 0 ? side : 0; if (from) d.from.copy(from); this.lay(d, sample);
+    d.id = tellId; d.owner = owner; d.pos.copy(pos); d.normal.copy(sample?.(pos.x, pos.z, pos.y)?.normal ?? y); d.radius = radius; d.catching = left; d.remaining = left + LOST; d.cool = 0; d.friendly = false; d.tint = tint; d.bare = !burns; d.bolt = true; d.places = places; d.struck = false; d.side = from && side > 0 ? side : 0; if (from) d.from.copy(from); this.lay(d, sample);
   }
   /** It has landed (its patch goes on from here), or it will not burn (`off`: its flames go out). */
   settle(owner: number, tellId: number, off = false) { for (const d of this.discs) if (d.remaining > 0 && d.owner === owner && d.id === tellId) { d.remaining = 0; if (off) d.cool = PUT_OUT; else if (d.bare) { d.struck = true; d.cool = FLARE; } } }
@@ -388,27 +390,39 @@ export class Encounters {
     const top = 0.5 + Math.min(zone.hurt, 1.8), way = (x: number, z: number, from: number, to: number) => this.clearTo!({ x: c.x, y: c.y + from, z: c.z }, { x, y: c.y + to, z });
     if (zone.bolt) rays.fill(r); else for (let q = 0; q < n; q++) { const th = tau * q / n, x = c.x + r * Math.cos(th), z = c.z + r * Math.sin(th); let t = 1; if (this.clearTo && (t = way(x, z, 0.5, 0.5)) < 1) t = Math.max(t, way(x, z, 0.5, top), way(x, z, top, top)); rays[q] = r * t; }
     // (one that lies on something burns whoever jumps up beside it, too: its flames stand on the ground there. Her low fire lies on the ground itself)
-    const under = zone.hurt < 1.8 ? 0.6 : 1.9; // (a bolt is no fire: `touched` says where that hits)
+    const under = zone.hurt < 1.8 ? 0.6 : 1.9;
     for (let i = 0; i < rim + field && zone.count < SPOTS; i++) {
       const s = i * 13 + seed, edge = i < rim, th = (edge ? tau * (i + 0.15 + 0.7 * fixed(s)) / rim : i * 2.39996 + fixed(s)) % tau, d = edge ? r : Math.max(0, r - 0.25) * Math.sqrt((i - rim + 0.5) / field), q = Math.floor(th / tau * n) % n;
       if (d > Math.max(rays[q], rays[(q + 1) % n]) + 1e-6) continue;
-      const px = c.x + d * Math.cos(th), pz = c.z + d * Math.sin(th); let py: number;
-      if (zone.bolt) { py = this.touched(zone, px, pz, sample); if (Number.isNaN(py)) continue; }
+      let px = c.x + d * Math.cos(th), pz = c.z + d * Math.sin(th), py: number;
+      if (zone.bolt) { py = this.stands(zone, px, pz, sample); if (Number.isNaN(py)) continue; px = this.spot.x; pz = this.spot.z; }
       else { py = sample?.(px, pz, c.y)?.y ?? c.y; if ((this.water?.(px, pz) ?? NaN) > py + 0.05 || py < c.y - under || py > c.y + 1.8) continue; }
       const k = 4 * zone.count++; zone.spots[k] = px; zone.spots[k + 1] = py; zone.spots[k + 2] = pz; zone.spots[k + 3] = edge ? i : -1 - i;
     }
-    zone.core = zone.count; if (zone.side > 0) this.slant(zone, sample);
+    zone.core = zone.count; if (zone.side > 0) this.slant(zone, sample); if (zone.bolt) this.close(zone, sample);
   }
-  /** Does a thrown bolt harm whoever stands at (`px`, `pz`) of its mark? Then the height at which he stands there, else NaN. The very rule by which it
-   *  hits (sorcerer/spells.ts): over the nearest point of its way it flies at most `REACH` m above the ground under him, and no wall stands between that
-   *  way and him, on the level. On water, on a ledge that it still clears and on lower ground alike; whether its place takes fire is no matter. */
-  private touched(zone: (typeof this.zones)[number], px: number, pz: number, sample?: GroundSampler) {
-    const c = zone.pos, a = zone.from; let nx = c.x, nz = c.z, bolt = c.y;
-    if (zone.side > 0) { const dx = c.x - a.x, dz = c.z - a.z, k = unit(((px - a.x) * dx + (pz - a.z) * dz) / Math.max(1e-6, dx * dx + dz * dz)); nx = a.x + dx * k; nz = a.z + dz * k; bolt = a.y + REACH + (c.y - a.y - REACH) * k; }
-    let py = sample?.(px, pz, bolt)?.y ?? (zone.side > 0 ? Math.min(bolt, c.y) : c.y); const w = this.water?.(px, pz) ?? NaN, wet = w > py + 0.05; if (wet) py = w;
-    if (bolt - py > REACH + 0.1 || py > bolt + 0.5) return NaN;
-    if (this.clearTo && (px - nx) ** 2 + (pz - nz) ** 2 > 1e-6) { const y = Math.max(bolt, Math.max(sample?.(nx, nz, bolt)?.y ?? py, py) + 0.5); if (this.clearTo({ x: nx, y, z: nz }, { x: px, y, z: pz }) < 1) return NaN; }
-    if (wet) zone.wet = true; return py;
+  /** What he stands on at (`px`, `pz`) of a bolt's mark, NaN where it does not harm him. That is decided once, by the rule of the hit itself, and comes as
+   *  `places` (contract.ts); nothing of it is worked out here. Without them the whole mark counts, on the ground or on the water over it.
+   *  `spot` = where its flame stands: there, if places lie all round it; else, at any edge of them, on the nearest place itself. So none ever stands past
+   *  what harms, behind a gate's thin leaf for one (Sol), and none on a place that has one. */
+  private readonly spot = { x: 0, z: 0 };
+  private stands(zone: (typeof this.zones)[number], px: number, pz: number, sample?: GroundSampler) {
+    const at = zone.places, w = this.water?.(px, pz) ?? NaN; let y = NaN;
+    this.spot.x = px; this.spot.z = pz;
+    if (at) {
+      let best = 0.15 ** 2, near = -1, round = 0;
+      for (let k = 0; k + 2 < at.length; k += 3) {
+        const dx = at[k] - px, dz = at[k + 2] - pz, d = dx * dx + dz * dz; if (d > 0.3 ** 2) continue;
+        round |= 1 << ((dx > 0 ? 1 : 0) + (dz > 0 ? 2 : 0)); if (d <= best) { best = d; near = k; }
+      }
+      if (near < 0) return NaN; y = at[near + 1];
+      if (round !== 15) {
+        const x = this.spot.x = at[near], z = this.spot.z = at[near + 2];
+        for (let q = 0; q < zone.count; q++) if ((zone.spots[4 * q] - x) ** 2 + (zone.spots[4 * q + 2] - z) ** 2 < 0.03 ** 2) return NaN;
+      }
+      if (Math.abs(w - y) < 0.05) zone.wet = true; return y;
+    }
+    y = sample?.(px, pz, zone.pos.y)?.y ?? zone.pos.y; if (w > y + 0.05) { zone.wet = true; y = w; } return y;
   }
   /** A bolt comes in at a slant and hits whoever stands under its last metres: the same small flames, from under the place where it is down to his
    *  head (`from`) to where it lands, strewn over the whole width that it hits. Fewer there and more toward the landing, which says where it comes
@@ -419,11 +433,32 @@ export class Encounters {
     for (let i = 0; i < n && zone.count < SPOTS; i++) {
       const q = (i + 0.15 + 0.7 * fixed(i * 7 + seed)) / n, k = Math.sqrt(1 + 3 * q) - 1, off = zone.side * 0.94 * (2 * ((i * 0.61803 + fixed(seed)) % 1) - 1), px = a.x + dx * k - uz * off, pz = a.z + dz * k + ux * off;
       if ((px - c.x) ** 2 + (pz - c.z) ** 2 < (0.9 * zone.radius) ** 2) continue; // (the disc's own are there)
-      const py = this.touched(zone, px, pz, sample); if (Number.isNaN(py)) continue;
-      const o = 4 * zone.count++; zone.spots[o] = px; zone.spots[o + 1] = py; zone.spots[o + 2] = pz; zone.spots[o + 3] = -1 - i;
+      const py = this.stands(zone, px, pz, sample); if (Number.isNaN(py)) continue;
+      const o = 4 * zone.count++; zone.spots[o] = this.spot.x; zone.spots[o + 1] = py; zone.spots[o + 2] = this.spot.z; zone.spots[o + 3] = -1 - i;
     }
   }
-  private rays = new Float64Array(48);
+  /** Nobody on it stands beside the flames: wherever a body could stand on the mark of a bolt without touching one (none within `CLOSE`, at the landing a
+   *  third less), another is added, a little off its place so that they never stand in rows (the Lead: no gap wider than his body). */
+  private close(zone: (typeof this.zones)[number], sample?: GroundSampler) {
+    const c = zone.pos, a = zone.from, span = zone.side > 0 ? Math.hypot(c.x - a.x, c.z - a.z) : 0, long = span > 0.3 ? span : 0, ux = long > 0 ? (c.x - a.x) / long : 0, uz = long > 0 ? (c.z - a.z) / long : 1, r = zone.radius, side = Math.max(r, zone.side), seed = c.x * 2.3 + c.z * 4.1, at = zone.places; let n = 0;
+    // (none on its very edge or past it: the bolt only just grazes whoever stands there. The places keep clear of it themselves)
+    const inside = (x: number, z: number): [number, number] => {
+      if (at) return [x, z];
+      const d = Math.hypot(x - c.x, z - c.z), u = (x - a.x) * ux + (z - a.z) * uz, v = (z - a.z) * ux - (x - a.x) * uz, w = zone.side - RIM;
+      if (d <= r - RIM || (long > 0 && u >= HEAD && u <= long && Math.abs(v) <= w)) return [x, z];
+      if (long === 0 || d < r + RIM) return [c.x + (x - c.x) * (r - RIM) / d, c.z + (z - c.z) * (r - RIM) / d];
+      const on = clamp(u, HEAD, long), to = clamp(v, -w, w); return [a.x + ux * on - uz * to, a.z + uz * on + ux * to];
+    };
+    const place = (px: number, pz: number) => {
+      const k = long > 0 ? unit(1 - Math.hypot(px - c.x, pz - c.z) / long) : 1, lim = (CLOSE * (1 - k / 3)) ** 2; n++;
+      for (let q = 0; q < zone.count; q++) if ((zone.spots[4 * q + 3] < 0 || q % 2 === 0) && (zone.spots[4 * q] - px) ** 2 + (zone.spots[4 * q + 2] - pz) ** 2 < lim) return; // (of those on the rim every other one is shown)
+      const off = 0.1 * (fixed(n * 3 + seed) - 0.5); let [x, z] = inside(px + off * ux, pz + off * uz), py = this.stands(zone, x, z, sample); if (Number.isNaN(py)) { [x, z] = inside(px, pz); py = this.stands(zone, x, z, sample); } if (Number.isNaN(py) || zone.count >= SPOTS) return;
+      const o = 4 * zone.count++; zone.spots[o] = this.spot.x; zone.spots[o + 1] = py; zone.spots[o + 2] = this.spot.z; zone.spots[o + 3] = -500 - n;
+    };
+    if (at) { for (let k = at.length - 3; k >= 0; k -= 3) place(at[k], at[k + 2]); return; }
+    for (let u = long + 0.94 * r; u > -0.01; u -= 0.1) for (let v = -0.94 * side; v <= 0.95 * side; v += 0.94 * side / 6) { const over = u - long; if (over * over + v * v < (0.94 * r) ** 2 || (over <= 0 && Math.abs(v) <= 0.95 * zone.side)) place((long > 0 ? a.x + ux * u : c.x + ux * u) - uz * v, (long > 0 ? a.z + uz * u : c.z + uz * u) + ux * v); }
+  }
+  private rays = new Float64Array(48); private readonly deeper = new T.Color();
   /** The stone under an enemy's patch: scorched, and `hot` (0..1) with what burns on it. */
   private scorched(zone: (typeof this.zones)[number], hot: number) {
     const n = this.axis.copy(zone.normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize(), b = this.cross.crossVectors(n, a), r = zone.radius, center = this.center.copy(zone.pos).addScaledVector(n, 0.067);
@@ -464,7 +499,10 @@ export class Encounters {
       const life = t * (0.9 + 0.7 * fixed(k + seed)) + fixed(k * 3 + seed), c = Math.floor(life), u = life - c, h = k * 5 + (c % 53) * 0.61 + seed, size = (zone.tint ? 1.35 : 1) * (0.1 + 0.07 * fixed(h + 3)) * (1 - 0.5 * u) * (0.85 + 0.35 * near), pull = edge ? 1 - (0.1 + 0.12 * fixed(h + 1)) / r : 1;
       const p = this.p.set(zone.pos.x + (zone.spots[o] - zone.pos.x) * pull, zone.spots[o + 1] + 0.06 + 0.3 * u ** 1.5, zone.pos.z + (zone.spots[o + 2] - zone.pos.z) * pull);
       if (edge && this.within(p.x, p.z, zone.pos)) continue; // (only along the rim of them all)
-      this.brush(p, Stamp.Bead, size * 1.5, size * (1.7 + 2 * u), 0, u < 0.45 ? zone.tint?.small ?? ember : zone.tint?.spark ?? orange, Math.min(1, u * 14) * (1 - u) ** 0.8 * fade);
+      // (his outer bolts land far off to the side: from 9 m off the camera on, all of it at 16, his small flames stand taller and in a deeper colour, so
+      // that they are found as easily as those at the player's feet. On the same feet, and no wider: none leaves its place)
+      const far = zone.tint ? unit((this.depth(p) - 9) / 7) : 0, tall = size * (1.7 + 2 * u); let color = u < 0.45 ? zone.tint?.small ?? ember : zone.tint?.spark ?? orange; if (far > 0) { color = this.deeper.copy(color).lerp(zone.tint!.edge, 0.85 * far); p.y += 0.7 * tall * far; }
+      this.brush(p, Stamp.Bead, size * 1.5, tall * (1 + 1.4 * far), 0, color, Math.min(1, u * 14) * (1 - u) ** (0.8 - 0.3 * far) * fade);
     }
   }
   /** It has burnt and will again, but nothing here hurts for now (its owner's opening): embers winking in the soot, and smoke. No flame. */
