@@ -709,6 +709,22 @@ describe('the line', () => {
     expect(r.line()).toBeNull();
   });
 
+  it('open, but somebody alert within 30 m: it says that he cannot drink, for just as long as that is so', () => {
+    const r = rig(), OPEN = { kind: 'wellOpen', drinking: 0 };
+    expect(r.line()?.says).toEqual(OPEN);
+    r.near(DRINK_ALERT_M - 1);
+    expect([r.line()?.says, r.drink(FULL)]).toEqual([{ kind: 'wellHunted' }, 0]);
+    r.sim.actors.length = 0;
+    r.near(DRINK_ALERT_M + 1);
+    expect(r.line()?.says, 'too far off').toEqual(OPEN);
+    r.sim.actors.length = 0;
+    r.near(5, 1, 'suspicious');
+    expect(r.line()?.says, 'he only wonders').toEqual(OPEN);
+    r.sim.actors.length = 0;
+    r.near(5, 0);
+    expect([r.line()?.says, r.drink(FULL)], 'he is dead').toEqual([OPEN, 1]);
+  });
+
   it('all members down and wisps still there or to come: it counts those, never "0 left" at a locked well', { timeout: 60_000 }, () => {
     const p = page(null, makeLevel({ wisps: { from: v(0, 20) } }));
     p.go(IN);

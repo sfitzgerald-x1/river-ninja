@@ -201,7 +201,7 @@ export class HeartBattles {
     const { groupId } = well;
     const ids = this.held.groups.get(groupId)!;
     const members = this.won.has(groupId) ? 0 : this.host.sim.actors.filter((a) => ids.has(a.id) && a.hp() > 0).length;
-    return { gateId: groupId, says: this.says(groupId, members || this.wispsLeft(groupId)), total: ids.size, fallen: ids.size - members, living: [], open: false };
+    return { gateId: groupId, says: this.says(groupId, members || this.wispsLeft(groupId), p), total: ids.size, fallen: ids.size - members, living: [], open: false };
   }
   /** Its wisps still to fall, those yet to rise included: with all members down they are what keeps the well locked. */
   private wispsLeft(groupId: number): number {
@@ -209,7 +209,8 @@ export class HeartBattles {
     if (!w || this.won.has(groupId)) return 0;
     return w.of - w.risen + this.host.sim.actors.filter((a) => a.id >= 10_000 && (a as Actor & { groupId?: number }).groupId === groupId && a.hp() > 0).length;
   }
-  private says(groupId: number, left: number): NonNullable<Line['says']> {
+  private says(groupId: number, left: number, p: Body): NonNullable<Line['says']> {
+    if (this.won.has(groupId) && this.hunted(p)) return { kind: 'wellHunted' };
     if (this.won.has(groupId)) return { kind: 'wellOpen', drinking: this.sip?.groupId === groupId ? Math.min(1, this.sip.t / DRINK_S) : 0 };
     // (asleep for 3 s more after the boss has let him go: nobody to name then)
     const name = this.runner!.reports().find((r) => r.groupId === groupId)?.state === 'asleep' ? this.boss() : null;
