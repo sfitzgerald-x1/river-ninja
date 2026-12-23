@@ -17,11 +17,18 @@
 // pins that stood here before.)
 // (And on main 55da4db8, 2026-12-22: the ledge outside the Hollow Ronin's fort is closed, #503; the ascent is unchanged. The same build of b7a0fd4a
 // gave the pins that stood here before.)
+// THE NEW VALLEY (the forest's ground, the lift, the hunters, the graveyard, the stables' grove) is off with the palace, so the pins stay those of main without
+// either: they hold only if the valley's own switches take all of it with them too.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
+import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
+import { FOREST_HUNT_ON } from './journey/forestHunt';
+import { GRAVEYARD } from './journey/mournersOn';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { YARD_GROVE_ON } from './journey/yardGrove';
+import { NORTH_LIFT } from './northLift';
 import { PALACE_GROUND_ON } from './relief';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
@@ -62,7 +69,10 @@ function rest(l: Level): Promise<string> {
 const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
-function set(stretch: boolean, palace: boolean): void {
+/** the valley's switches, each with what it is as played */
+const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD].map((q: { on: boolean }) => ({ q, played: q.on }));
+function set(stretch: boolean, palace: boolean, valley = palace): void {
+  for (const { q, played } of VALLEY) q.on = valley && played;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
   for (const k of Object.keys(stages)) stages[k] = palace;
@@ -86,7 +96,7 @@ describe('with every palace switch off, nothing of the palace is left', () => {
   it('seed 1: the switches are read at build time — off and on again in one process gives the palace back unchanged', T, async () => {
     set(true, true);
     const first = await both(buildJourney(1));
-    set(true, false);
+    set(true, false, true); // (the palace alone: the valley stays)
     expect(await both(buildJourney(1))).not.toBe(first);
     set(true, true);
     expect(await both(buildJourney(1))).toBe(first);
