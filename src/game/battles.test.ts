@@ -53,6 +53,7 @@ const holdV = (...more: Action[]) => scriptedInput(['drink', ...more]);
 
 type Foe = Actor & { groupId?: number; notice(ctx: SimContext, at: Vec3, reason: 'group'): void };
 const HEARD = ['wellOpened', 'wellDrunk', 'heal', 'maxHealthUp'] as const;
+const AGAIN = ['battleReset', { groupId: G, posts: THREE.map((id) => POSTS[id]) }];
 
 /** One page of the game: from the stored save on. (The registry has one combat kit: use a page only until the next is made.) */
 function page(from: string | null = null, level = makeLevel(), killsGive = true) {
@@ -84,7 +85,7 @@ function page(from: string | null = null, level = makeLevel(), killsGive = true)
     if (up) sim.events.emit('maxHealthUp', up);
   });
   const said: [string, unknown][] = [];
-  for (const type of HEARD) sim.events.on(type, (e: unknown) => said.push([type, e]));
+  for (const type of [...HEARD, 'battleReset'] as const) sim.events.on(type, (e: unknown) => said.push([type, e]));
   let spawnT = 0, disk = from;
   const spawn = (reason: GameEvents['playerSpawn']['reason']) => {
     if (reason === 'start') {
@@ -260,10 +261,11 @@ describe('not won', () => {
     expect(healed()).toBe(1);
     p.go(OUT);
     p.wait(10.2);
-    expect([p.living(), p.whole(), p.state()]).toEqual([[201, ...THREE], [true, true, true], 'waiting']);
+    expect([p.living(), p.whole(), p.state(), p.said('battleReset')]).toEqual([[201, ...THREE], [true, true, true], 'waiting', [AGAIN]]);
     stealthKill();
     expect([healed(), p.run.uniqueKills]).toEqual([1, 1]);
     p.die();
+    expect(p.said('battleReset'), 'not after his death').toEqual([AGAIN]);
     stealthKill();
     expect([healed(), p.run.uniqueKills]).toEqual([2, 1]);
   });
@@ -276,7 +278,7 @@ describe('not won', () => {
     p.wait(0.2);
     p.king.on = true;
     p.step();
-    expect([p.state(), p.living().filter((id) => id !== 201)]).toEqual(['asleep', THREE]);
+    expect([p.state(), p.living().filter((id) => id !== 201), p.said('battleReset')]).toEqual(['asleep', THREE, [AGAIN]]);
     p.king.on = false;
     p.wait(3.2);
     expect(p.state()).not.toBe('asleep');

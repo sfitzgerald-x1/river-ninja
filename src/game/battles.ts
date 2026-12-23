@@ -114,6 +114,7 @@ export class HeartBattles {
       },
     });
     for (const s of members) this.host.placed?.(s.id);
+    sim.events.emit('battleReset', { groupId, posts: members.map((s) => ({ ...s.pos })) });
   }
 
   /** The world goes back after his death (worldReset.ts puts the members back, as `held` says): every battle not won starts anew.
