@@ -32,7 +32,7 @@ function rig() {
     const v = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player: { id: 1, kind: 'player', pos: eye.me, vel: v3(), anim: 'idle', hp: 4, grounded: true }, ...(k === undefined ? {} : { keepers: k }), ...o } as unknown as HudView;
     hud.update(dt, v); hud.draw(c, w, h, 0, eye.project);
     // (each pointed seal: its tip, then its own disc)
-    return { rows: rows.filter(q => /gate|Defeat/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
+    return { rows: rows.filter(q => /gate|Defeat|^\d+ left/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
   };
   return { show, bus, hud };
 }
@@ -79,7 +79,7 @@ describe('the gatekeepers', () => {
       }
     } finally { vi.unstubAllGlobals(); }
   });
-  it('frame by frame, as the card comes and as it goes (Sol, 390 × 844): the line lies under it for as long as any of it shows, then glides back', () => {
+  it('frame by frame, as the card comes and as it goes (Sol, 390 × 844): the line lies under it for as long as any of it shows, then glides back; on a phone on its side it stands above it throughout', () => {
     const el = (left: number, top: number, q = 48) => ({ getBoundingClientRect: () => ({ left, top, width: q, height: q, right: left + q, bottom: top + q }) });
     try {
       for (const [w, h] of [[390, 844], [360, 640], [844, 390]] as const) {
@@ -88,7 +88,8 @@ describe('the gatekeepers', () => {
         const alone = show(k, view(), 0.5, o, w, h).rows.map(q => q.y); card.force('phase'); let drawn = 0, full = false;
         for (let f = 0; f < 90; f++) {
           if (f === 40) card.out = 0; const rows = show(k, view(), 1 / 60, o, w, h).rows, { there, foot } = card.standing(w, h); if (there <= 0) continue;
-          drawn++; full ||= there === 1; for (const q of rows) expect(q.y - q.size, `${w}x${h}, frame ${f}, ${there.toFixed(2)} of the card there`).toBeGreaterThanOrEqual(foot - 1);
+          // (on its side the card's top is at 70, and it comes in from 14 above that: src/ui/powercard.ts)
+          drawn++; full ||= there === 1; for (const q of rows) { const at = `${w}x${h}, frame ${f}, ${there.toFixed(2)} of the card there`; if (up) expect(q.y - q.size, at).toBeGreaterThanOrEqual(foot - 1); else expect(q.y + 0.4 * q.size, at).toBeLessThan(70 - 14); }
         }
         expect(full).toBe(true); expect(drawn).toBeGreaterThan(50); expect(card.standing(w, h).there).toBe(0); expect(show(k, view(), 1 / 60, o, w, h).rows.map(q => q.y)).toEqual(alone);
       }

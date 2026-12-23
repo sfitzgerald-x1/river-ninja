@@ -109,7 +109,7 @@ describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of
     const inside = { ...home };
     Object.assign(home, BUILT.spawns.player); // (far from the garden and out of sight of its gate)
     run(1, true);
-    expect([over(player.pos), marks()]).toEqual([false, [4, { kind: 'all', left: 1, court: 'the garden' }, [m]]]);
+    expect([over(player.pos), marks()]).toEqual([false, [14, { kind: 'all', left: 1, court: 'the garden' }, [m]]]); // (14, the garden's other gate, is the nearer one from there)
     Object.assign(home, inside);
     a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
     expect(a.hp()).toBe(0);

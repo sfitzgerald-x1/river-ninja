@@ -150,9 +150,10 @@ describe('the garden (gate 4): its three in sight killed, its two whites still i
       r.run(FIXED_DT, r.at);
     }
     const v = r.keepers.view([]);
-    expect(v).toMatchObject({ gateId: 4, says: { kind: 'all', left: 2 }, living: [], open: false });
+    // (14, the garden's other gate, is the nearer one from the stair)
+    expect(v).toMatchObject({ gateId: 14, says: { kind: 'all', left: 2, court: 'the garden' }, living: [], open: false });
     r.run(3, r.at);
-    expect([r.keepers.view([])?.gateId, r.whites.map(hides), r.keepers.reachedIds()]).toEqual([4, [true, true], []]);
+    expect([r.keepers.view([])?.gateId, r.whites.map(hides), r.keepers.reachedIds()]).toEqual([14, [true, true], []]);
     const c = garden.court, mid = { x: (c.min.x + c.max.x) / 2, y: 0, z: (c.min.z + c.max.z) / 2 };
     const inside = least(standing(r.sim.physics, c), (p) => flat(p, mid)), t0 = r.sim.time;
     r.run(FIXED_DT, inside);
