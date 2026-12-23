@@ -2,6 +2,7 @@ import * as T from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
+import { NORTH_LIFT } from '../../world/northLift';
 import { drillYard } from './drillYard';
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -50,7 +51,7 @@ it('leaves the Journey solids and garrison untouched and adds just one opaque dr
     const corners = new Set<string>();
     for (let i = 0; i < p.count; ++i) {
       v.fromBufferAttribute(p, i);
-      if (!region.containsPoint(v) || v.y < 68.025) continue; // ignore the snow print
+      if (!region.containsPoint(v) || v.y < 68.025 + (NORTH_LIFT.on ? NORTH_LIFT.dy : 0)) continue; // ignore the snow print
       reach = Math.max(reach, solid.distanceToPoint(v));
       if (tag === 'dais' && (v.x === min.x || v.x === max.x) && (v.z === min.z || v.z === max.z)) {
         expect(v.y - max.y).toBeCloseTo(.012, 4);
