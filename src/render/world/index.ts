@@ -729,7 +729,10 @@ export class InkWorldRenderer implements WorldRenderer {
     if (gate) gate.closed = closed;
   }
 
-  setBattles(list:readonly BattleView[]) { this.wells?.setBattles(list); }
+  setBattles(list:readonly BattleView[]) {
+    this.wells?.setBattles(list);
+    this.memorial?.setBattles(list);
+  }
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 

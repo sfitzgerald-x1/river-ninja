@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { expect,it } from 'vitest';
+import { expect,it,vi } from 'vitest';
+import { InkWorldRenderer } from './index';
 import { makeTestLevel } from '../../core/testLevel';
 import { terrainFromFn,Heightfield } from '../../core/terrain';
 import type { GameEvents } from '../../core/contract';
@@ -145,4 +146,68 @@ it('keeps the winter wash after the old court was skipped, with a clear window f
   fog.update({...eye,y:83},11);expect(fog.mesh.visible).toBe(false);
   fog.update({x:12,y:53,z:496},12);expect(fog.mesh.visible).toBe(false);
   fog.off();fog.mesh.geometry.dispose();fog.mesh.material.dispose();field.dispose();
+});
+
+// Only the canvas textures are absent in Node. Use the real placement job,
+// well, battle dispatcher and cemetery, including the first frame after a load.
+vi.mock('./contact',()=>({contact:()=>({})}));
+vi.mock('./pigment',async original=>({
+  ...await original<typeof import('./pigment')>(),inkField:()=>new T.Texture(),
+}));
+
+it('pairs the six offerings with just their well and preserves the other votives',()=>{
+  const level=makeTestLevel(),world=new InkWorldRenderer(),scene=new T.Scene();
+  level.terrain=terrainFromFn(65,518,1,90,100,()=>63);
+  level.zones=[];level.forts=[];level.rivers=[];level.paths=[];level.pickups=[];level.solids=[];level.decor=[];
+  const was=MOURNERS.on;
+  try {
+    MOURNERS.on=true;
+    mournersAfterStretch(level,{} as Parameters<typeof mournersAfterStretch>[1],
+      {cuts:[{}]} as Parameters<typeof mournersAfterStretch>[2]);
+    level.hunts=[];
+    const well=level.decor.find(d=>d.tag==='heart-well')!;
+    const other={...well,id:700,pos:{...well.pos,x:74}};
+    level.decor.unshift(other);
+    // Drawn order is by the authored wick number, not the current array order.
+    const candles=level.decor.filter(d=>d.tag==='mourners-candle');
+    candles.forEach((d,i)=>{d.id=800-i;});
+    level.battles=[{groupId:32,gap:.4,well:other.pos},{groupId:71,gap:.4,well:well.pos,wisps:{from:tree}}];
+    const renderer={shadowMap:{}} as T.WebGLRenderer;
+    world.init(level,scene,renderer);
+    const wells=scene.getObjectsByProperty('name','Drinking well');
+    expect(wells).toHaveLength(2);
+    const lid=wells[1].getObjectByName('Well lid')!,water=wells[1].getObjectByName('Well water')!;
+    expect(scene.getObjectsByProperty('name','Snow elder')).toHaveLength(1);
+    const lights=scene.getObjectByName('Six offerings') as T.InstancedMesh;
+    const pools=scene.getObjectByName('Amber on snow') as T.InstancedMesh;
+    const count=MOURNERS.votives.at.length,mat=new T.Matrix4();
+    const won={groupId:71,state:'won' as const,outside:0};
+    world.setBattles([won]);
+    expect(lights.count).toBe(count);expect(lid.visible).toBe(false);expect(water.visible).toBe(true);
+    expect(wells[0].getObjectByName('Well lid')!.visible).toBe(true);
+    world.setBattles([{...won,drunk:true}]);expect(water.visible).toBe(false);
+    for(const state of ['waiting','asleep'] as const) {
+      world.setBattles([{...won,groupId:32},{...won,state}]);
+      expect(lights.count).toBe(count+6);expect(lid.visible).toBe(true);
+    }
+    for(const risen of [0,1,1,2,4,5,6,0]) {
+      world.setBattles([{...won,state:'fighting',wisps:{risen,of:6}}]);
+      expect([lights.count,pools.count]).toEqual([count+6-risen,count+6-risen]);
+      if(risen<6) {
+        lights.getMatrixAt(lights.count-1,mat);
+        expect(mat.elements[14]).toBeCloseTo(candles[risen].pos.z,3);
+      }
+    }
+    world.setBattles([{...won,opening:.5}]);
+    expect(pools.count).toBe(count);expect(pools.visible).toBe(true);expect(lid.visible).toBe(true);
+    world.setBattles([won]);expect(lid.visible).toBe(false);
+    const released=vi.spyOn(lights,'dispose');
+    world.dispose();expect(released).toHaveBeenCalledTimes(1);
+    MOURNERS.on=false;
+    // A stale prebuilt marker must not enable the new scene by itself.
+    level.decor.find(d=>d.tag==='mourners-tree')!.kind='routeMarker';
+    world.init(level,scene,renderer);
+    expect(scene.getObjectByName('Mourners')).toBeUndefined();
+    expect(scene.getObjectsByProperty('name','Drinking well')).toHaveLength(2);
+  } finally {MOURNERS.on=was;world.dispose();vi.restoreAllMocks();}
 });
