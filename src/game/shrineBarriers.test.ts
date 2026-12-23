@@ -132,6 +132,39 @@ describe('activation zones lie on the shrine\u2019s side of every barrier', () =
     expect(shrineZoneProblems(pit(2.9))).toEqual([expect.stringMatching(/activation zone 0 arms it from the far side/)]);
     expect(shrineZoneProblems(pit(1))).toEqual([]);
   });
+  it('a place narrower than the samples are apart, in a closed cell: reported; open at one end: fine', () => {
+    // Two walls 74 cm apart (x 13.68 to 14.42): the centre of the body (0.7 m wide) has 4 cm there, x 14.03 to 14.07. The samples
+    // stand at x 14.0 and 14.1, the grid at 14.0 and 14.25: none falls in. The walls run from z -0.6 to 0.6, with a lid at each end.
+    const cell = (closed: boolean) => [
+      stone(1, box3(13.6, -1, -0.6, 13.68, 5, 0.6)), stone(2, box3(14.42, -1, -0.6, 14.5, 5, 0.6)), stone(3, box3(13.6, -1, 0.6, 14.5, 5, 0.68)),
+      ...(closed ? [stone(4, box3(13.6, -1, -0.68, 14.5, 5, -0.6))] : []),
+    ];
+    expect(shrineZoneProblems(world(cell(true), [zone]))).toEqual([expect.stringMatching(/activation zone 0 arms it from the far side of a wall \(wall\), at \(14\.[01], 0\.0, /)]);
+    // (without the near lid he walks out at z -0.95, where his back is clear of the walls, and round them)
+    expect(shrineZoneProblems(world(cell(false), [zone]))).toEqual([]);
+  });
+  it('a place narrower than that both ways, 4 cm by 4 cm: only the crossing of two solids\u2019 lines falls in it', () => {
+    // The cell above, short as well: inside 74 cm by 74 cm, his centre x 14.03 to 14.07 and z 0.03 to 0.07. No sample's x or z falls in.
+    const cell = (closed: boolean) => [
+      stone(1, box3(13.6, -1, -0.32, 13.68, 5, 0.42)), stone(2, box3(14.42, -1, -0.32, 14.5, 5, 0.42)), stone(3, box3(13.6, -1, 0.42, 14.5, 5, 0.5)),
+      ...(closed ? [stone(4, box3(13.6, -1, -0.4, 14.5, 5, -0.32))] : []),
+    ];
+    expect(shrineZoneProblems(world(cell(true), [zone]))).toEqual([expect.stringMatching(/activation zone 0 arms it from the far side of a wall/)]);
+    expect(shrineZoneProblems(world(cell(false), [zone]))).toEqual([]);
+  });
+  it('a winding corridor inside the zone whose way out is over 15 m longer than the straight line: reported; opened, fine', () => {
+    // Six lanes along z side by side, their middles at x 12.4, 13.2 … 16.4. Walls 2 cm thick, lanes 78 cm wide: his centre has 8 cm,
+    // about a multiple of 10 cm, so the samples see every lane. Inside, z runs from -2.39 to 2.39: his centre from -2.04 to 2.04.
+    // The walls between the lanes stop 78 cm short of an end, the north and the south by turns, and he turns there at z 2 or -2.
+    // Lane 1 is open to the south. From there to the south end of lane 6: 6 lanes of 4 m and 5 turns of 0.8 m = 28 m, and
+    // 12.6 m from (12.4, -2) to the shrine = 40.6 m. Straight, from (16.4, -2): 16.5 m. That is 24 m longer (at most 15).
+    const between = Array.from({ length: 5 }, (_, i) => { const x = 12.79 + 0.8 * i; return stone(10 + i, i % 2 ? box3(x, -1, -1.61, x + 0.02, 5, 2.39) : box3(x, -1, -2.39, x + 0.02, 5, 1.61)); });
+    const shell = [stone(1, box3(11.99, -1, -2.39, 12.01, 5, 2.41)), stone(2, box3(16.79, -1, -2.39, 16.81, 5, 2.41)), stone(3, box3(12.01, -1, 2.39, 16.79, 5, 2.41))];
+    const south = stone(4, box3(12.79, -1, -2.41, 16.81, 5, -2.39)), wide = box3(12, -1, -2.5, 17, 3, 2.5);
+    expect(shrineZoneProblems(world([...shell, ...between, south], [wide]))).toEqual([expect.stringMatching(/activation zone 0 arms it from where the way to it is too long \(\d+\.\d m, 1[5-9]\.\d m more than the straight line; at most 15\), at \(/)]);
+    // without the south wall every lane opens to the south: 4.5 m down his own lane, then straight
+    expect(shrineZoneProblems(world([...shell, ...between], [wide]))).toEqual([]);
+  });
   it('the second zone is checked as well as the first; a zone nobody can stand in is reported', () => {
     expect(shrineZoneProblems(world([across(8, 8.4)], [box3(-3, -1, -1, -1, 3, 1), zone]))).toEqual([expect.stringMatching(/activation zone 1 arms/)]);
     expect(shrineZoneProblems(world([], [box3(12, 5, -2, 16, 8, 2)]))).toEqual([expect.stringMatching(/zone 0 holds no place to stand/)]);

@@ -2,8 +2,8 @@
 // cliff from it. Owned by the captain. Pure (a level in, records out); the game never runs it: the level tests do.
 //
 // WHY: a shrine is a resume point. Taken from the wrong side of a barrier, a death puts the player past that barrier. The
-// reach rule (`shrineInReach`) refuses such a place while the barrier stands; the level rule here (`shrineBarrierProblems`)
-// keeps shrines away from barriers in the first place, so nothing hangs on one sight line.
+// reach rule (`shrineInReach`) is a cheap look along a few lanes and may favour him (a look passes a slot his body does not);
+// the level rule here (`shrineBarrierProblems`) keeps shrines away from barriers in the first place, so nothing hangs on it.
 //
 // THE FAR SIDE is judged by walking, not by sight: a flood of the places a body can stand, run backwards from the shrine.
 // Each link is a step, an easy hop up (HOP), any drop, or a slide down a steep bank; THE WHOLE BODY fits all
@@ -38,6 +38,8 @@ const DETOUR = 15;
 const ZONE_ROUND = 10;
 /** How far apart the places looked at in a zone are (m). */
 const ZONE_FINE = 0.1;
+/** How far beside a solid's critical line a place is looked at (m), so the body is free there: the physics' own skin. */
+const EDGE = 0.001;
 
 export type BarrierKind = 'gate' | 'wall' | 'floor' | 'cliff';
 export interface FarPatch {
@@ -145,8 +147,9 @@ function around(cells: Cells, p: Place, reach: number, beyond = 0): Place[] {
 }
 
 /** The flood, backwards from the shrine at `c` (the grid's origin), shortest walks first: every place with a LOCAL way to it, no
- *  more than DETOUR longer than the straight line. (A longer way round, up the last staircase say, is a stretch he would skip.) */
-function homeSide(ph: PhysicsWorld, cells: Cells, c: Vec3): Set<Place> {
+ *  more than DETOUR longer than the straight line, is `home`. (A longer way round, up the last staircase say, is a stretch he would
+ *  skip.) `walk`: the walked distance (m, in plan) of every place with any way at all, the home ones, the slides and those too far. */
+function homeSide(ph: PhysicsWorld, cells: Cells, c: Vec3): { home: Set<Place>; walk: Map<Place, number> } {
   const walk = new Map<Place, number>(), done = new Set<Place>(), home = new Set<Place>();
   const straight = (p: Place) => Math.hypot(p.x - c.x, p.z - c.z);
   // (where is there anything to fall from? the highest place by blocks of FALL cells, so level ground never looks for one)
@@ -177,7 +180,7 @@ function homeSide(ph: PhysicsWorld, cells: Cells, c: Vec3): Set<Place> {
         if (!done.has(a) && to < (walk.get(a) ?? Infinity) - 1e-9 && links(ph, a, b)) reach(a, to);
       }
     }
-  return home;
+  return { home, walk };
 }
 
 /** The WHOLE connected patches off the home side that hold one of `seeds` (two neighbours at about one height are connected).
@@ -245,7 +248,7 @@ export function farPatches(level: Level, radius = BARRIER_CLEAR): FarPatch[] {
   const ph = shut(level);
   return shrinesOf(level).flatMap((s) => {
     const c = s.pos, cells = places(ph, c, { x0: c.x - FLOOD_R, x1: c.x + FLOOD_R, z0: c.z - FLOOD_R, z1: c.z + FLOOD_R }, c.y, c.y);
-    const home = homeSide(ph, cells, c), d = (p: Vec3) => Math.hypot(p.x - c.x, p.z - c.z);
+    const { home } = homeSide(ph, cells, c), d = (p: Vec3) => Math.hypot(p.x - c.x, p.z - c.z);
     const out: FarPatch[] = [];
     for (const patch of wholePatches(cells, home, [...cells.values()].flat().filter((p) => d(p) <= radius + 2 * CELL))) {
       const near = nearest(ph, patch, d);
@@ -261,36 +264,104 @@ export function farPatches(level: Level, radius = BARRIER_CLEAR): FarPatch[] {
 export const farPatchProblem = (p: FarPatch): string =>
   `shrine ${p.shrineId} '${p.shrine}': the far side of a ${p.kind} (${p.by}) is ${p.dist.toFixed(1)} m away at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}), ${p.dy >= 0 ? '+' : ''}${p.dy.toFixed(1)} m (≥ ${BARRIER_CLEAR})`;
 
+/** Where to look for standing places in a zone, in plan: every ZONE_FINE and on its very edges, and, so that no place between those
+ *  is missed however narrow, at the CRITICAL COORDINATES of the solids near it. The room the body's centre has among boxes is
+ *  bounded by their faces moved out by its half-width, by their own edges (standing on top) and by the zone's edges, so each
+ *  separate room has a corner where two of those cross, and its sides run along them. Looked at are both: the crossings of each solid's
+ *  lines with those of the solids that can bound one room with it (their moved-out faces touch), and each line every ZONE_FINE
+ *  along its solid, so that the places of a narrow room chain to each other. (By neighbourhood, not every line with every other:
+ *  the count grows with the solids in the zone, not with their square.)
+ *  UNPROVED still: a room under EDGE wide; one bounded by a cylinder's curve (its box's lines are used), by the ground's own slope or steps
+ *  (terrain has no lines), or by the edges of kerbs lower than a step, seen from the ground between them. Those are found only
+ *  where a regular place, or another solid's line, falls into them. */
+function zonePlan(ph: PhysicsWorld, z: Box3): { x: number; z: number }[] {
+  const steps = (a: number, b: number): number[] => { const n = Math.max(1, Math.ceil((b - a) / ZONE_FINE)); return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n); };
+  const xs = steps(z.min.x, z.max.x), zs = steps(z.min.z, z.max.z), out: { x: number; z: number }[] = [], seen = new Set<string>();
+  const look = (x: number, zz: number) => {
+    const k = `${Math.round(x * 1e4)},${Math.round(zz * 1e4)}`;
+    if (!seen.has(k)) { seen.add(k); out.push({ x, z: zz }); }
+  };
+  for (const x of xs) for (const zz of zs) look(x, zz);
+  const lines = (a: number, b: number, lo: number, hi: number): number[] => [a - BODY.r - EDGE, a + EDGE, b - EDGE, b + BODY.r + EDGE].filter((v) => v >= lo && v <= hi);
+  // the solids within `by` of the box in plan, at the heights a body in the zone can have (never beyond the zone's own neighbourhood)
+  const near = (b: Box3, by: number): Solid[] => ph.querySolids({
+    min: { x: Math.max(b.min.x - by, z.min.x - BODY.r - EDGE), y: z.min.y - EDGE, z: Math.max(b.min.z - by, z.min.z - BODY.r - EDGE) },
+    max: { x: Math.min(b.max.x + by, z.max.x + BODY.r + EDGE), y: z.max.y + BODY.h, z: Math.min(b.max.z + by, z.max.z + BODY.r + EDGE) },
+  });
+  const along = BODY.r + 2 * ZONE_FINE;
+  for (const { box: b } of near(z, BODY.r + EDGE)) {
+    const lx = lines(b.min.x, b.max.x, z.min.x, z.max.x), lz = lines(b.min.z, b.max.z, z.min.z, z.max.z);
+    if (lx.length) for (const zz of zs) if (zz >= b.min.z - along && zz <= b.max.z + along) for (const x of lx) look(x, zz);
+    if (lz.length) for (const x of xs) if (x >= b.min.x - along && x <= b.max.x + along) for (const zz of lz) look(x, zz);
+    // (each pair is met from both its solids, so one's x with the other's z is enough)
+    if (lx.length) for (const { box: q } of near(b, 2 * (BODY.r + EDGE))) for (const zz of lines(q.min.z, q.max.z, z.min.z, z.max.z)) for (const x of lx) look(x, zz);
+  }
+  return out;
+}
+
+/** The walk (m) from each of the zone's places to the shrine, where it has one: straight onto a place of the flood (`walk`,
+ *  `homeSide`'s), the shortest such way, or by way of other places of the zone, followed shortest first; every link adds its own
+ *  length. `enough`: is that walk short enough for that place? (If all are by their first links, the chains are not looked at.) */
+function zoneWalks(ph: PhysicsWorld, cells: Cells, walk: ReadonlyMap<Place, number>, all: Place[], enough: (p: Place, d: number) => boolean): Map<Place, number> {
+  const total = new Map<Place, number>(), apart = (p: Place, q: Place) => Math.hypot(p.x - q.x, p.z - q.z);
+  // (by ZONE_FINE of walk; a link can be shorter than that, so a place may be opened again within its bucket, never in an earlier one)
+  const buckets: Place[][] = [], bucket = (d: number) => Math.floor(d / ZONE_FINE);
+  const reach = (p: Place, d: number) => { total.set(p, d); (buckets[bucket(d)] ??= []).push(p); };
+  for (const p of all) {
+    const onto: { q: Place; d: number }[] = [];
+    for (const q of [...(cells.get(`${p.ix},${p.iz}`) ?? []), ...around(cells, p, STRIDE)]) { const w = walk.get(q); if (w !== undefined && !q.slide) onto.push({ q, d: w + apart(p, q) }); }
+    const first = onto.sort((a, b) => a.d - b.d).find(({ q }) => links(ph, p, q));
+    if (first) reach(p, first.d);
+  }
+  if (all.every((p) => enough(p, total.get(p) ?? Infinity))) return total;
+  const side = 2 * ZONE_FINE, blocks = new Map<string, Place[]>(), block = (v: number) => Math.floor(v / side);
+  for (const p of all) { const k = `${block(p.x)},${block(p.z)}`, b = blocks.get(k); if (b) b.push(p); else blocks.set(k, [p]); }
+  for (let k = 0; k < buckets.length; k++)
+    for (const q of buckets[k] ?? []) {
+      const d = total.get(q)!;
+      if (bucket(d) !== k) continue; // (a shorter way was found since: done already)
+      for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++)
+          for (const p of blocks.get(`${block(q.x) + i},${block(q.z) + j}`) ?? []) {
+            const l = apart(p, q);
+            if (l <= side + 1e-9 && d + l < (total.get(p) ?? Infinity) - 1e-9 && links(ph, p, q)) reach(p, d + l);
+          }
+    }
+  return total;
+}
+
 /** THE ZONES' RULE: a zone arms its shrine with no line of sight, so EVERY place in it a body can stand at, however small, has a
- *  local way to the shrine (gates shut; at most DETOUR longer than the straight line), and it holds at least one. */
+ *  local way to the shrine (gates shut; at most DETOUR longer than the straight line, the last steps inside the zone counted), and
+ *  it holds at least one. (What "every" leaves out: `zonePlan`.) */
 export function shrineZoneProblems(level: Level): string[] {
   const ph = shut(level), out: string[] = [];
   for (const s of shrinesOf(level))
     for (const [k, z] of (s.activateZones ?? []).entries()) {
       const c = s.pos, name = `shrine ${s.id} '${s.name ?? ''}': activation zone ${k}`;
       const area = { x0: Math.min(c.x, z.min.x) - ZONE_ROUND, x1: Math.max(c.x, z.max.x) + ZONE_ROUND, z0: Math.min(c.z, z.min.z) - ZONE_ROUND, z1: Math.max(c.z, z.max.z) + ZONE_ROUND };
-      const cells = places(ph, c, area, Math.min(c.y, z.min.y), Math.max(c.y, z.max.y)), home = homeSide(ph, cells, c);
-      // every place in the zone, ZONE_FINE apart and on its very edges, whether or not the grid has one there
-      const steps = (a: number, b: number): number[] => { const n = Math.max(1, Math.ceil((b - a) / ZONE_FINE)); return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n); };
+      const cells = places(ph, c, area, Math.min(c.y, z.min.y), Math.max(c.y, z.max.y)), { walk } = homeSide(ph, cells, c);
+      // every place in the zone, whether or not the grid has one there
       const all: Place[] = [];
-      for (const x of steps(z.min.x, z.max.x))
-        for (const zz of steps(z.min.z, z.max.z))
-          for (const g of surfaces(ph, x, zz, z.min.y, z.max.y)) {
-            const h = stands(ph, x, zz, g);
-            if (h) all.push({ x, y: g.y, z: zz, ix: Math.round((x - c.x) / CELL), iz: Math.round((zz - c.z) / CELL), ...(h === BODY.low ? { low: true as const } : {}) });
-          }
+      for (const { x, z: zz } of zonePlan(ph, z))
+        for (const g of surfaces(ph, x, zz, z.min.y, z.max.y)) {
+          const h = stands(ph, x, zz, g);
+          if (h) all.push({ x, y: g.y, z: zz, ix: Math.round((x - c.x) / CELL), iz: Math.round((zz - c.z) / CELL), ...(h === BODY.low ? { low: true as const } : {}) });
+        }
       if (!all.length) out.push(`${name} holds no place to stand`);
-      // at home: one that goes straight to a place of the home side, or by way of others in the zone
-      let far = all.filter((p) => ![...(cells.get(`${p.ix},${p.iz}`) ?? []), ...around(cells, p, STRIDE)].some((q) => home.has(q) && links(ph, p, q)));
-      let fresh = far.length ? all.filter((p) => !far.includes(p)) : [];
-      while (far.length && fresh.length) {
-        const by = fresh;
-        fresh = far.filter((p) => by.some((q) => Math.hypot(p.x - q.x, p.z - q.z) <= 2 * ZONE_FINE && links(ph, p, q)));
-        far = far.filter((p) => !fresh.includes(p));
+      const straight = (p: Vec3) => Math.hypot(p.x - c.x, p.z - c.z), enough = (p: Vec3, d: number) => d <= straight(p) + DETOUR;
+      const total = zoneWalks(ph, cells, walk, all, enough);
+      // (each kind by its place nearest to the shrine)
+      const nearestOf = (ps: Place[]) => ps.reduce((a, b) => (straight(b) < straight(a) ? b : a));
+      const where = (p: Vec3, n: number) => `at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}): ${n} of its ${all.length} places, ${ZONE_FINE} m apart and along the solids' edges`;
+      const none = all.filter((p) => !total.has(p)), long = all.filter((p) => total.has(p) && !enough(p, total.get(p)!));
+      if (none.length) {
+        const p = nearestOf(none), b = barrier(ph, p, c);
+        out.push(`${name} arms it from the far side of a ${b.kind} (${b.by}), ${where(p, none.length)}`);
       }
-      if (!far.length) continue;
-      const d = (p: Vec3) => Math.hypot(p.x - c.x, p.z - c.z), near = far.reduce((a, b) => (d(b) < d(a) ? b : a)), b = barrier(ph, near, c);
-      out.push(`${name} arms it from the far side of a ${b.kind} (${b.by}), at (${near.x.toFixed(1)}, ${near.y.toFixed(1)}, ${near.z.toFixed(1)}): ${far.length} of its ${all.length} places, ${ZONE_FINE} m apart`);
+      if (long.length) {
+        const p = nearestOf(long), d = total.get(p)!;
+        out.push(`${name} arms it from where the way to it is too long (${d.toFixed(1)} m, ${(d - straight(p)).toFixed(1)} m more than the straight line; at most ${DETOUR}), ${where(p, long.length)}`);
+      }
     }
   return out;
 }
