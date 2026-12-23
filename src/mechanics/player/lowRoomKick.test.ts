@@ -14,9 +14,9 @@ type Over = 'beam' | 'none' | 'wall';
 type LowRoom = { lowRoom: (...a: unknown[]) => void };
 
 /** `plain`: a beam that can neither be kicked nor grabbed itself (a slide-off cap), so that whatever holds or lifts him is the slope's. */
-function slope(deg: number, over: Over, headroom: number, plain: boolean): { r: Rig; ground: (z: number) => number; stops: () => number } {
+function slope(deg: number, over: Over, headroom: number, plain: boolean, depth = 0.6): { r: Rig; ground: (z: number) => number; stops: () => number } {
   const grade = Math.tan((deg * Math.PI) / 180), ground = (z: number): number => Math.max(0, Math.min(40, z * grade)), y = ground(NEAR);
-  const solids: Solid[] = over === 'none' ? [] : [{ id: 1, box: over === 'wall' ? box3(-20, y - 5, NEAR, 20, y + 8, NEAR + 1) : box3(-20, y + headroom, NEAR, 20, y + headroom + 0.5, NEAR + 0.6), material: 'wood', ...(plain ? { slideTop: true } : {}) }];
+  const solids: Solid[] = over === 'none' ? [] : [{ id: 1, box: over === 'wall' ? box3(-20, y - 5, NEAR, 20, y + 8, NEAR + 1) : box3(-20, y + headroom, NEAR, 20, y + headroom + 0.5, NEAR + depth), material: 'wood', ...(plain ? { slideTop: true } : {}) }];
   const r = rig({ x: 0, y: 0, z: -3 }, { settle: 3, level: (l) => { flatLevel(solids)(l); l.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => ground(z)); l.bounds = { min: { x: -60, y: -20, z: -60 }, max: { x: 60, y: 80, z: 60 } }; } });
   const ph = r.sim.physics as unknown as LowRoom, real = ph.lowRoom.bind(r.sim.physics);
   let n = 0;
@@ -88,6 +88,22 @@ describe('low room under a beam on a slope is no wall to jump from', () => {
       expect(stops, 'the low room did stop him').toBeGreaterThan(20);
       expect(bad).toEqual([]);
     }, 60_000);
+
+  // (40°: steep enough that the slope stops him before his chest meets the beam; the motor took that for a slope too steep to climb, and
+  //  remembered it whatever his height)
+  for (const [name, keys, pressed] of [['crouches', ['forward', 'sneak'], 'sneak'], ['rolls', ['forward'], 'dodge']] as [string, Action[], Action][])
+    it(`where a crouched body fits he goes under without letting go of W: the low room stops him, then he ${name}`, () => {
+      const depth = 0.1, s = slope(40, 'beam', 1.72, true, depth), { r } = s;
+      r.run(120, { down: ['forward'] });
+      const z = r.p.pos.z;
+      expect(s.stops(), 'the low room stopped him, not the face of the beam').toBeGreaterThan(0);
+      r.run(60, { down: ['forward'] });
+      expect(Math.abs(r.p.pos.z - z), 'he rests there').toBeLessThan(0.05);
+      expect(z).toBeLessThan(NEAR);
+      r.step({ down: keys, pressed: [pressed] });
+      r.run(150, { down: keys });
+      expect(r.p.pos.z, 'past the beam').toBeGreaterThan(NEAR + depth + 0.35);
+    });
 
   it('CONTROL: at a wall in the same place the same keys do kick', () => {
     const wall = slope(20, 'wall', 0, false);
