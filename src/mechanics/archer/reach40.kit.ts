@@ -2,7 +2,7 @@
 // Used by reach40.replay.test.ts (does a fight change?) and reach40.seeds.test.ts (does it get harder?). Tests only.
 import { expect } from 'vitest';
 import type { Actor, HitInfo, SimContext } from '../../core/contract';
-import { BODY_SIZE, FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, moveDirWorld } from '../../core/contract';
 import { GateController } from '../../core/gates';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, Rng, yawOf } from '../../core/math';
@@ -15,7 +15,8 @@ import { fight } from '../bandit/bots';
 import { decentBot, hintFor, skilledBot, type BenchEvent, type BotSense } from '../combat/bench';
 import { chestOf } from '../shared/targeting';
 import { ARCHER } from '../shared/tuning';
-import { ArcherActor } from './archer';
+import { ARCHER_AI, ArcherActor, onGround, otherGrounds } from './archer';
+import { flightClear, solveShot } from './ballistics';
 
 export type Variant = 'old' | 'reach' | 'both';
 const VARIANTS: Variant[] = ['old', 'reach', 'both'];
@@ -50,6 +51,12 @@ export interface Run {
   arrowHits: number;
   /** Arrows loosed from beyond 30 m that hit him, one line each: who, from where, how long her draw was to be seen coming, whom he was fighting. */
   farHits: string[];
+  /** How often he took the way out (STUCK), and the hits he took while he had moved less than STUCK.within in STUCK.for (arrows among them). */
+  wayOut: number;
+  stuckHits: number;
+  stuckArrows: number;
+  /** Called on every step, once somebody listens. */
+  each?: () => void;
   /** Hearts lost, and how far from the archers he began (m). */
   lost: number;
   began: number;
@@ -60,9 +67,12 @@ export interface Run {
   refused: number;
   died: boolean;
 }
-const empty = (): Run => ({ steps: [], note: [], hits: 0, arrowHits: 0, farHits: [], lost: 0, began: 0, draws: 0, far: 0, refused: 0, died: false });
+const empty = (): Run => ({ steps: [], note: [], hits: 0, arrowHits: 0, farHits: [], wayOut: 0, stuckHits: 0, stuckArrows: 0, lost: 0, began: 0, draws: 0, far: 0, refused: 0, died: false });
 type Shot = { shot: string; seen: boolean };
+/** The widest he strayed (m): the diagonal of the box round his places. */
+const span = (l: { x: number; z: number }[]) => (l.length ? Math.hypot(Math.max(...l.map((p) => p.x)) - Math.min(...l.map((p) => p.x)), Math.max(...l.map((p) => p.z)) - Math.min(...l.map((p) => p.z))) : 0);
 function record(run: Run, actors: readonly Actor[], player: Actor): void {
+  run.each?.();
   run.refused = actors.reduce((n, a) => n + (a instanceof ArcherActor ? a.otherGroundRefused : 0), 0);
   let h = 2166136261;
   for (const a of actors) {
@@ -87,6 +97,8 @@ function record(run: Run, actors: readonly Actor[], player: Actor): void {
 function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[] }, player: Actor): void {
   const time = () => run.steps.length * FIXED_DT;
   const drawn = new Map<number, number>(); // (by archer: when her last draw began)
+  const trail: { x: number; z: number }[] = []; // (where he was at each hit's five seconds before: a bench player can be stuck)
+  run.each = () => void trail.push({ x: player.pos.x, z: player.pos.z });
   const loosed = new Map<number, { d: number; warned: number }>(); // (…and her last arrow; she has one in the air at a time)
   sim.events.on('throw', (e) => {
     const a = e.kind === 'arrow' ? sim.actors.find((q) => q.id === e.ownerId) : undefined;
@@ -97,6 +109,9 @@ function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[]
   sim.events.on('hit', (e) => {
     if (e.targetId !== player.id || !(e.damage > 0)) return;
     run.hits++;
+    const still = trail.length >= STUCK.for / FIXED_DT && span(trail.slice(-Math.round(STUCK.for / FIXED_DT))) < STUCK.within;
+    if (still) run.stuckHits++;
+    if (still && e.kind === 'enemyArrow') run.stuckArrows++;
     run.lost += e.damage;
     if (e.kind !== 'enemyArrow') return;
     run.arrowHits++;
@@ -107,7 +122,7 @@ function listen(run: Run, sim: { events: Sim['events']; actors: readonly Actor[]
       .map((q) => ({ q, d: Math.hypot(q.pos.x - player.pos.x, q.pos.y - player.pos.y, q.pos.z - player.pos.z) }))
       .filter((x) => x.d < 6)
       .sort((x, y) => x.d - y.d);
-    run.farHits.push(`${time().toFixed(1)} s: archer ${e.attackerId} from ${l.d.toFixed(1)} m, drawn for ${l.warned.toFixed(2)} s, he at (${player.pos.x.toFixed(1)}, ${player.pos.z.toFixed(1)}), at him ${near.length ? near.map((x) => `${x.q.view().ninjaClass ?? x.q.view().kind} ${x.q.id} ${x.d.toFixed(1)} m`).join(', ') : 'nobody'}`);
+    run.farHits.push(`${time().toFixed(1)} s: archer ${e.attackerId} from ${l.d.toFixed(1)} m, drawn for ${l.warned.toFixed(2)} s, he at (${player.pos.x.toFixed(1)}, ${player.pos.z.toFixed(1)}), moved within ${span(trail.slice(-300)).toFixed(1)} m in the last 5 s, at him ${near.length ? near.map((x) => `${x.q.view().ninjaClass ?? x.q.view().kind} ${x.q.id} ${x.d.toFixed(1)} m`).join(', ') : 'nobody'}`);
   });
   sim.events.on('enemyTelegraph', (e) => {
     if (e.kind !== 'shoot') return;
@@ -140,6 +155,15 @@ export function compare(name: string, runs: Record<Variant, Run>): void {
   }
 }
 
+/** `decent`: the combat bench's average player, who also answers an archer's draw, by the same hand as the Hunt Bench's and the palace bench's: a
+ *  roll across her line 0.75 s after it began (± 0.04; her aim froze at 0.65), the way he is going if he is; one draw in five he leaves unanswered.
+ *  `replay`: the same without that. He answers no archer at all; so were the recorded fights played. `skilled`: rolls as an arrow reaches him. */
+export type Player = 'decent' | 'replay' | 'skilled';
+const ANSWER = { at: 0.75, spread: 0.04, miss: 0.2 };
+/** THE WAY OUT (the lead, e2f41d9e, fixed before the 20 fights): this player runs straight at whom he has noticed, and stands at a wall for as long as
+ *  it takes. If he has moved less than `within` m in `for` s while he wanted to go somewhere, he goes along the wall for `along` s, one way, and the
+ *  next time the other. The same for both reaches; it knows nothing of archers, arrows or distance. Not for `replay`, who stays as recorded. */
+const STUCK = { within: 1, for: 1.5, along: 1 };
 type Vec = { x: number; y: number; z: number };
 /** A place on foot 35 to 45 m from them, in the line of one of them: the `play`th of the five nearest to the way he would come (`way`, a yaw). */
 function afar(sim: Sim, mine: readonly Actor[], c: Vec, way: number, play: number): Vec | null {
@@ -158,8 +182,30 @@ function afar(sim: Sim, mine: readonly Actor[], c: Vec, way: number, play: numbe
   return out.length ? out[(play - 1) % Math.min(5, out.length)].p : null;
 }
 
-/** `play`: the bot's own seed; `far`: he sets out 35 to 45 m from them, on foot and in the line of one of them, not from 18 m. */
-export function encounter(seed: number, g: number, play = seed, far = false, who: 'decent' | 'skilled' = 'decent'): Run {
+/** ALARMED STARTS: the places on foot from which one of them has a legal shot at him from beyond 30 m: her arrow gets there, he is on no quiet ground
+ *  and on no other group's (the conditions of src/poc/vfx/archerSign.test.ts). The `play`th of 20 spread over all of them. */
+function shotAt(sim: Sim, L: ReturnType<typeof buildJourney>, mine: readonly Actor[], play: number): Vec | null {
+  const ph = sim.physics, ctx = sim.context(emptyInput(), FIXED_DT), out: Vec[] = [];
+  for (const m of mine) {
+    const her = m as unknown as ArcherActor, others = otherGrounds(L, her.groupId);
+    for (let k = 0; k < 72; k++)
+      for (const d of [32, 35, 38]) {
+        const yaw = (k * Math.PI) / 36, u = { x: Math.sin(yaw), z: Math.cos(yaw) }, x = her.pos.x + d * u.x, z = her.pos.z + d * u.z;
+        if (ph.terrain.normal(x, z).y < 0.8) continue;
+        const y = ph.terrainHeight(x, z), water = ph.waterAt(x, z), p = { x, y, z };
+        if ((water && water.surfaceY > y) || her.inNoDrawZone(ctx, p) || onGround(others, p)) continue;
+        if (!ph.isFree(bodyBox({ pos: { x, y: y + 0.05, z }, radius: BODY_SIZE.ninja.radius, height: BODY_SIZE.ninja.height }))) continue;
+        const bow = { x: her.pos.x + u.x * ARCHER_AI.bowForward, y: her.pos.y + ARCHER_AI.bowHeight, z: her.pos.z + u.z * ARCHER_AI.bowForward }, chest = { x, y: y + 1.02, z };
+        const range = Math.hypot(chest.x - bow.x, chest.y - bow.y, chest.z - bow.z), shot = solveShot(bow, chest);
+        if (range > 30.5 && range < 39.5 && shot.reachable && ph.lineOfSight(bow, chest) && flightClear(ph, bow, shot.vel, shot.flight, 0)) out.push({ x, y: y + 0.3, z });
+      }
+  }
+  return out.length ? out[Math.floor((((play - 1) % 20) * out.length) / 20)] : null;
+}
+
+/** `play`: the bot's own seed; `far`: he sets out 35 to 45 m from them, on foot and in the line of one of them, not from 18 m. `alarmed`: these
+ *  archers know of him as he sets out (from afar nobody notices him before he is much nearer, and the long bow would have nothing to do). */
+export function encounter(seed: number, g: number, play = seed, far = false, who: Player = 'replay', alarmed = false): Run {
   const run = empty();
   const L = buildJourney(seed);
   const sim = new Sim(L);
@@ -183,22 +229,49 @@ export function encounter(seed: number, g: number, play = seed, far = false, who
   const cp = L.checkpoints.map((k) => k.pos).filter((p) => off(p) > 15).sort((p, q) => off(p) - off(q))[0];
   // (18 m from her toward the nearest checkpoint, as the identity bench has always begun)
   const near = { x: c.x + ((cp.x - c.x) / off(cp)) * 18, y: Math.max(cp.y, c.y) + 4, z: c.z + ((cp.z - c.z) / off(cp)) * 18 };
-  const from = (far ? afar(sim, mine, c, yawOf({ x: cp.x - c.x, y: 0, z: cp.z - c.z }), play) : null) ?? near;
+  const from = (alarmed ? shotAt(sim, L, mine, play) : far ? afar(sim, mine, c, yawOf({ x: cp.x - c.x, y: 0, z: cp.z - c.z }), play) : null) ?? near;
   run.began = off(from);
   // (the skilled player has no dice of his own: he sets out a little later in every run, or 20 runs would be three)
   for (let k = 0; k < 10 + (who === 'skilled' ? (play - 1) * 11 : 0); k++) step(emptyInput());
   player.respawn({ x: from.x, y: sim.physics.groundHeight(from.x, from.z, from.y).y, z: from.z }, sim.context(emptyInput(), FIXED_DT));
   player.health.max = player.health.hp = 6;
+  if (alarmed) for (const a of mine) (a as unknown as ArcherActor).notice(sim.context(emptyInput(), FIXED_DT), player.pos, 'group');
   const log: BenchEvent[] = [];
   sim.events.onAny((type, p) => log.push({ type: type as never, p: p as Record<string, unknown>, time: sim.time }));
   listen(run, sim, player);
   const bot = (who === 'skilled' ? skilledBot : decentBot)(hintFor())(new Rng(play * 101 + g));
+  // (his answers to her draws: dice of their own, so that the rest of him plays as in `replay` until he first uses one)
+  const dice = new Rng(play * 7919 + g);
+  const rolls: { t: number; id: number }[] = [];
   let seen = log.length;
+  const trail: { x: number; z: number }[] = [];
+  let wanted = 0, aside = 0, side = play % 2 ? 1 : -1, wall = 0;
+  /** What he does on this step: his own wish, or the way out. */
+  const go = (i: ReturnType<typeof emptyInput>, rolling = false): void => {
+    trail.push({ x: player.pos.x, z: player.pos.z });
+    const d = moveDirWorld(i), n = Math.round(STUCK.for / FIXED_DT);
+    wanted = Math.hypot(d.x, d.z) > 0.1 ? wanted + 1 : 0;
+    if (who !== 'replay' && aside <= 0 && wanted >= n && trail.length >= n && span(trail.slice(-n)) < STUCK.within) {
+      aside = Math.round(STUCK.along / FIXED_DT);
+      wall = yawOf(d) + (side * Math.PI) / 2;
+      side = -side;
+      run.wayOut++;
+    }
+    if (aside > 0) {
+      aside--;
+      wanted = 0;
+      if (!rolling) return step(alongYaw(player, wall, null, ['forward']));
+    }
+    step(i);
+  };
   for (let k = 0; k < 75 / FIXED_DT && player.alive(); k++) {
     const events = log.slice(seen);
     seen = log.length;
+    if (who === 'decent')
+      for (const e of events)
+        if (e.type === 'enemyTelegraph' && e.p.kind === 'shoot' && dice.next() >= ANSWER.miss) rolls.push({ t: e.time + ANSWER.at + (dice.next() * 2 - 1) * ANSWER.spread, id: e.p.enemyId as number });
     const foes = all.filter((a) => a.alive() && (a.view().awareness ?? 'unaware') !== 'unaware' && Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < 45);
-    if (!foes.length) step(alongYaw(player, Math.atan2(c.x - player.pos.x, c.z - player.pos.z), null, ['forward', 'sprint']));
+    if (!foes.length) go(alongYaw(player, Math.atan2(c.x - player.pos.x, c.z - player.pos.z), null, ['forward', 'sprint']));
     else {
       const hud = player.hud();
       const sense = {
@@ -220,7 +293,20 @@ export function encounter(seed: number, g: number, play = seed, far = false, who
           return i;
         },
       };
-      step(bot(sense as unknown as BotSense));
+      // (always asked, so that he keeps count of what he sees; the roll takes the place of what he would have done on this step)
+      let input = bot(sense as unknown as BotSense), rolling = false;
+      while (rolls.length && rolls[0].t < sim.time - 0.1) rolls.shift();
+      if (rolls.length && rolls[0].t <= sim.time + 1e-9) {
+        const her = all.find((a) => a.id === rolls[0].id);
+        rolls.shift();
+        if (her?.alive() && (her.view() as { telegraph?: string }).telegraph === 'shoot') {
+          const l = Math.hypot(her.pos.x - player.pos.x, her.pos.z - player.pos.z) || 1;
+          const right = -((her.pos.z - player.pos.z) / l) * player.vel.x + ((her.pos.x - player.pos.x) / l) * player.vel.z; // (his speed to the right as he faces her)
+          input = sense.aim({ x: her.pos.x, y: her.pos.y + 1, z: her.pos.z }, [(Math.abs(right) > 1 ? right > 0 : dice.chance(0.5)) ? 'right' : 'left'] as never, ['dodge'] as never);
+          rolling = true;
+        }
+      }
+      go(input, rolling);
     }
     record(run, sim.actors, player);
   }
@@ -261,18 +347,21 @@ const sum = (l: Run[], k: 'draws' | 'far' | 'arrowHits' | 'lost') => l.reduce((n
 
 /** The same encounters with the old reach and with the new one (and its turn), printed run by run. THE LEAD's BAR (2d3edaaa, set before the first
  *  run) for the King's fort archers, group 2, 20 runs: at most 2 more deaths, at most half a heart more lost at the median. */
-export function pair(g: number, runs: number, far: boolean, who: 'decent' | 'skilled'): void {
+export function pair(g: number, runs: number, far: boolean, who: Player, alarmed = false): void {
   const n = Math.min(runs, LIMIT), old: Run[] = [], now: Run[] = [];
   for (let k = 1; k <= n; k++) {
     const seed = ((k - 1) % 3) + 1; // (the journey's three seeds in turn; the player's own differs in every run)
     use('old');
-    old.push(encounter(seed, g, k, far, who));
+    old.push(encounter(seed, g, k, far, who, alarmed));
     use('both');
-    now.push(encounter(seed, g, k, far, who));
+    now.push(encounter(seed, g, k, far, who, alarmed));
   }
   const at = old.map((r) => r.began);
-  const name = `${who}, group ${g}, begun ${Math.min(...at).toFixed(0)}-${Math.max(...at).toFixed(0)} m from them`;
-  const say = (l: Run[]) => `died ${l.filter((r) => r.died).length} of ${n}, hearts lost ${sum(l, 'lost')} (median ${median(l.map((r) => r.lost))}), arrow hits ${sum(l, 'arrowHits')} (${l.reduce((q, r) => q + r.farHits.length, 0)} loosed from beyond 30 m), draws ${sum(l, 'draws')} (${sum(l, 'far')} from beyond 30 m)`;
+  const name = `${who}, group ${g}, begun ${Math.min(...at).toFixed(0)}-${Math.max(...at).toFixed(0)} m from them${alarmed ? ', the archers alarmed' : ''}`;
+  // (THE LEAD: this first. Fewer than 10 of 20 fights with a draw from beyond 30 m, and the row says nothing about the long bow)
+  if (g === 2) console.log(`[seeds] FAR DRAWS ${name}: in ${now.filter((r) => r.far > 0).length} of ${n} fights with the new reach`);
+  const count = (l: Run[], k: 'wayOut' | 'stuckHits' | 'stuckArrows') => l.reduce((q, r) => q + r[k], 0);
+  const say = (l: Run[]) => `died ${l.filter((r) => r.died).length} of ${n}, hearts lost ${sum(l, 'lost')} (median ${median(l.map((r) => r.lost))}), arrow hits ${sum(l, 'arrowHits')} (${l.reduce((q, r) => q + r.farHits.length, 0)} loosed from beyond 30 m), draws ${sum(l, 'draws')} (${sum(l, 'far')} from beyond 30 m); the way out ${count(l, 'wayOut')} times, hits while he had moved less than 1 m in 1.5 s ${count(l, 'stuckHits')} (arrows ${count(l, 'stuckArrows')})`;
   old.forEach((a, i) => {
     const b = now[i], one = (r: Run) => `${r.died ? `dies at ${(r.steps.length / 60).toFixed(0)} s` : 'lives'}, lost ${r.lost}, arrows ${r.arrowHits}, draws ${r.draws} (${r.far} far)`;
     console.log(`[seeds] ${name}, run ${i + 1}: old ${one(a)} | new ${one(b)}`);
@@ -280,7 +369,8 @@ export function pair(g: number, runs: number, far: boolean, who: 'decent' | 'ski
   });
   console.log(`[seeds] SUM ${name}: old ${say(old)} | new ${say(now)}`);
   expect(sum(old, 'far'), 'the old bow never shoots from beyond 30 m').toBe(0);
-  if (g === 2 && n === 20) {
+  if (g === 2 && n === 20 && alarmed) expect(now.filter((r) => r.far > 0).length, 'an empty row is no pass').toBeGreaterThanOrEqual(10);
+  if (g === 2 && n === 20 && who !== 'replay') { // (who answers no archer is no measure of a warning)
     expect(now.filter((r) => r.died).length - old.filter((r) => r.died).length, 'more deaths').toBeLessThanOrEqual(2);
     expect(median(now.map((r) => r.lost)) - median(old.map((r) => r.lost)), 'more hearts at the median').toBeLessThanOrEqual(0.5);
   }
