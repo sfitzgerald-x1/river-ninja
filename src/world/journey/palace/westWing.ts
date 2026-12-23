@@ -93,6 +93,6 @@ export function buildWestWing(level: Level): Solid[] {
 export const STAIR_PARTITION = { thick: 0.3, top: 82.3 };
 export function partitionStair(level: Level): void {
   const b = new PalaceBuilder(level), S4 = WEST.s4, x = S4.f2.x0, z = S4.top.z0, P = STAIR_PARTITION;
-  b.block(x - P.thick, z - P.thick, x, S4.f2.z1, P.top, 'stone', 'stair-partition').slideTop = true;
-  b.block(x, z - P.thick, S4.x1, z, P.top, 'stone', 'stair-partition').slideTop = true;
+  Object.assign(b.block(x - P.thick, z - P.thick, x, S4.f2.z1, P.top, 'stone', 'stair-partition'), { slideTop: true, runSide: true });
+  Object.assign(b.block(x, z - P.thick, S4.x1, z, P.top, 'stone', 'stair-partition'), { slideTop: true, runSide: true });
 }
