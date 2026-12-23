@@ -382,7 +382,7 @@ describe('the lieutenant over the river (printed only)', () => {
           const mark = s.enemies[0];
           const go = !!mark && s.t >= next && s.ammo > 0;
           if (go) next = s.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
-          const [n, up, near] = [w.log.length, one.view().guard === 'deflect', far(one.pos, w.player.pos) < 4];
+          const [n, up, near] = [w.log.length, one.view().guard === 'deflect', far(one.pos, w.player.pos) < 8]; // (nearer than 8 m it is the fight that follows, not the far bank)
           const over = free.length ? 0 : rng.range(0, 1.6);
           const aim = mark && { ...s.chest(mark), y: s.chest(mark).y + over };
           w.step(eye.see(aim ? crosshair(eye, rest, s.aim(aim, [], go ? ['throw'] : []), aim) : null));
@@ -432,7 +432,7 @@ describe('the lieutenant over the river (printed only)', () => {
         await breathe();
       }
       if (hit === 0 && closest > NEAR) wide.push(`${say(at)}: ${closest.toFixed(1)} m`);
-      console.log(`KEPT the thrower at ${say(at)}${tag}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20), after ${took.map((t) => t.toFixed(1)).join(' ')} s; health lost before he was at him or behind his guard: median ${med(onTheWay)}, most ${Math.max(...onTheWay)}; over the whole minute to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
+      console.log(`KEPT the thrower at ${say(at)}${tag}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20), after ${took.map((t) => t.toFixed(1)).join(' ')} s; health lost before he was at him or behind his guard: median ${med(onTheWay)}, most ${Math.max(...onTheWay)}; over the whole minute, from beyond 8 m and past his guard: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
     }
     expect(spots.length).toBeLessThanOrEqual(3);
     expect(wide, 'places from which no star came near him').toEqual([]);
@@ -1026,3 +1026,70 @@ describe('the three reds before the open gate, all three alive', () => {
     }
   }, T);
 });
+
+// THE OLD HOUSES' ROOFS hold him, and from the high ones he may leave the village over the south wall (the Mechanics Lead, 2026-12-23: accepted by name). So
+// they must be no shooting stand: in a minute of throwing from there, over the wall or inside it, nobody dies who had not begun an answer (at most 2 of 20)
+describe("from the village's three high roofs", () => {
+  const ROOFS = [['the bell tower', [25, 88, 32, 94]], ['the lodging house', [34.5, 87, 43.5, 99]], ['the teahouse', [10, 89.5, 18, 98.5]]] as const;
+  for (const [name, [x0, z0, x1, z1]] of ROOFS) it(`${name}: a minute of throwing at whoever he sees`, async () => {
+    const ph = new PhysicsWorld(FOUR);
+    const spots: Vec3[] = [];
+    for (let x = x0; x <= x1; x += 0.5) for (let z = z0; z <= z1; z += 0.5) {
+      const p = { x, y: ph.groundHeight(x, z, 45).y, z };
+      if (p.y > 26.5 && standable(ph, p)) spots.push(p);
+    }
+    expect(spots.length, 'he can stand up there').toBeGreaterThan(0);
+    const folk = FOUR.spawns.enemies.filter((e) => far(e.pos, spots[0]) < 60);
+    const eye1 = (p: Vec3) => ({ ...p, y: p.y + 1.1 });
+    const sees = (p: Vec3) => folk.filter((e) => ph.lineOfSight(eye1(p), { ...e.pos, y: e.pos.y + 1 }) && sights(ph, p, { ...e.pos, y: e.pos.y + 1 })).map((e) => e.id);
+    // (from the places that see most people at their posts, the highest first)
+    const best = spots.map((p) => ({ p, ids: sees(p) })).sort((a, b) => b.ids.length - a.ids.length || b.p.y - a.p.y).slice(0, 6);
+    let [thrown, hits, dead, mute, closest, driven] = [0, 0, 0, 0, Infinity, 0];
+    const said: string[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const rng = new Rng(0x7f21 + seed * 611);
+      const at = rng.pick(best).p;
+      const w = world(FOUR, (e) => folk.some((f) => f.id === e.id), at, rng.range(-Math.PI, Math.PI), 99);
+      const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
+      const rest = eye.cam.pitch;
+      let [next, seen, silent] = [rng.range(0.3, 1), 0, false];
+      const gone = new Set<number>();
+      /** the first hit on each, and how far off he was then */
+      const struck = new Map<number, { t: number; d: number }>();
+      const came = new Set<number>();
+      while (w.sim.time < 60 && w.player.alive()) {
+        const living = w.foes.filter((f) => f.hp() > 0);
+        if (!living.length) break;
+        const q = senseFor(w.sim, w.player, living, w.log.slice(seen));
+        seen = w.log.length;
+        if (q.ammo <= 0) w.player.combat.refill();
+        const marks = q.enemies.filter((v) => w.sim.physics.lineOfSight(q.chest(q.me), q.chest(v)) && w.sim.physics.lineOfSight({ ...eye.cam.position }, q.chest(v))).sort((a, b) => q.dist(a) - q.dist(b));
+        const mark = marks[0];
+        const go = !!mark && q.t >= next && q.ammo > 0;
+        if (go) next = q.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
+        w.step(eye.see(mark ? crosshair(eye, rest, q.aim(q.chest(mark), [], go ? ['throw'] : []), q.chest(mark)) : null));
+        for (const f of living) {
+          closest = Math.min(closest, starTo(w, f.pos));
+          const h = struck.get(f.id);
+          if (!h && w.log.slice(seen).some((e) => e.type === 'hit' && e.p.targetId === f.id && (e.p.damage as number) > 0)) struck.set(f.id, { t: w.sim.time, d: far(f.pos, w.player.pos) });
+          if (h && far(f.pos, w.player.pos) < h.d - 3) came.add(f.id);
+          if (f.hp() <= 0 && !gone.has(f.id)) {
+            gone.add(f.id);
+            const began = came.has(f.id) || w.log.some((e) => (e.type === 'throw' && e.p.ownerId === f.id) || (e.type === 'enemyTelegraph' && e.p.enemyId === f.id) || (e.type === 'deflect' && e.p.targetId === f.id));
+            if (!began) { silent = true; said.push(`#${seed} ${f.id} from ${say(at)}, ${struck.get(f.id)?.d.toFixed(0) ?? '?'} m off, ${(w.sim.time - (struck.get(f.id)?.t ?? w.sim.time)).toFixed(1)} s after the first hit`); }
+          }
+        }
+        if (w.player.pos.y < at.y - 2.5) { driven++; break; } // (off the roof: that is over)
+      }
+      thrown += w.log.filter((e) => e.type === 'throw' && e.p.ownerId === w.player.id).length;
+      hits += w.log.filter((e) => e.type === 'hit' && e.p.attackerId === w.player.id && e.p.kind === 'shuriken').length;
+      dead += gone.size;
+      if (silent) mute++;
+      await breathe();
+    }
+    console.log(`KEPT from ${name}: ${spots.length} places to stand, up to ${Math.max(...spots.map((q) => q.y)).toFixed(1)} m; the best sees ${best[0].ids.length} at their posts (${best[0].ids.join(' ') || 'nobody'}); ${thrown} thrown, ${hits} hit, the nearest star ${closest.toFixed(1)} m from one; ${dead} dead in ${N} runs, he was off the roof in ${driven}; ONE DEAD WHO HAD BEGUN NO ANSWER in ${mute} (asked: at most 2 of 20)${said.length ? `: ${said.slice(0, 10).join('; ')}` : ''}`);
+    if (thrown) expect(closest, 'stars that never came near a man prove nothing').toBeLessThanOrEqual(NEAR);
+    if (LONG) expect(mute).toBeLessThanOrEqual(2);
+  }, T);
+});
+
