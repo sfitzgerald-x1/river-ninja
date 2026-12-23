@@ -276,6 +276,13 @@ const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
   return v;
 };
 
+/** A no-progress count carried over a charge that gained him nothing (BanditKing.kept). */
+interface KeptCount {
+  d: number;
+  camp: { d: number; t: number; walked: number } | null;
+  detouring: boolean;
+}
+
 export class BanditKing implements BossActor {
   readonly id: number;
   readonly kind = 'shogun' as const;
@@ -375,6 +382,13 @@ export class BanditKing implements BossActor {
   private chargeSecond = false;
   private chainCharge = false;
   private chainSince: number | null = null;
+  /** The running charge was launched with a solid between him and the player (read once, as its heading locks). */
+  private chargeBlind = false;
+  /** His no-progress count as it stood when the charge began: his distance then, the camp's count and its detour (the
+   *  pursuit's count needs no copy: no attack clears it). */
+  private countBefore: KeptCount | null = null;
+  /** A blind charge ended in a solid: the count his next step of the fight takes up again instead of a fresh one. */
+  private kept: KeptCount | null = null;
   private leapFrom: Vec3 | null = null;
   private leapTo: Vec3 | null = null;
   private stepLeft = 0;
@@ -764,6 +778,7 @@ export class BanditKing implements BossActor {
     this.lastKnown = null;
     this.lostAt = null;
     this.searchGoal = null;
+    this.kept = null;
     this.clearReach();
     this.holdSpot = null;
     this.clearChip();
@@ -1127,6 +1142,7 @@ export class BanditKing implements BossActor {
     const p = ctx.player!;
     // a PHASED player: finish nothing new except ONE flurry at the last known position, then hold the centre
     if (this.lostAt !== null) {
+      this.kept = null; // a search in between is no part of the chase: a fresh count after it, as after any gap
       const lk = this.lastKnown ?? this.pos;
       if (!this.lostFlurryDone && ctx.time - this.lostAt <= KING_AI.lostFlurryWithin) {
         const d = distXZ(this.pos, lk);
@@ -1157,6 +1173,7 @@ export class BanditKing implements BossActor {
     // or near him; a target far off on rising or falling ground (the open camp's pursuit) is simply walked to
     const dy = this.campTarget || d <= KING_AI.heightRulesWithin ? at.y - this.pos.y : 0;
     if (this.unreachable) {
+      this.kept = null;
       this.holdAndThrow(ctx, at, d);
       return;
     }
@@ -1237,10 +1254,19 @@ export class BanditKing implements BossActor {
   /** The in-camp no-progress count: true while he has started nothing and closed less than campStallGain m on the
    *  player in campStallTime s of his camp fight (an attack, a stun, a leap in between: a fresh count). */
   private campStalled(ctx: SimContext, d: number): boolean {
+    const kept = this.takeKept(); // (outside his court pursuitStalled, which runs first, has taken it)
     if (!this.campTarget || KING_TEST.legacyCamp || !ctx.player?.alive()) {
       this.campProg = null;
       this.campDetouring = false;
       return false;
+    }
+    if (kept?.camp) {
+      // back from a charge into a solid that never had a way to the player: the count goes on where it stood — the time
+      // the charge took is not counted, and the ground it covered is not distance won (the same margin to the last gain)
+      this.campProg = { d: kept.camp.d + d - kept.d, t: kept.camp.t + (ctx.time - this.campSeen - ctx.dt), walked: kept.camp.walked };
+      this.campDetouring = kept.detouring;
+      if (kept.detouring) this.plan = null; // a detour goes on by a fresh route from where the charge left him
+      this.campSeen = ctx.time - ctx.dt;
     }
     const resumed = ctx.time - this.campSeen > 2.5 * ctx.dt;
     this.campSeen = ctx.time;
@@ -1265,6 +1291,12 @@ export class BanditKing implements BossActor {
       this.plan = null; // a fresh route from where he stands
     }
     return this.campDetouring;
+  }
+  /** The kept count, once: whichever count runs next takes it, and it is gone. */
+  private takeKept(): KeptCount | null {
+    const k = this.kept;
+    this.kept = null;
+    return k;
   }
   /** The chase's fallback, in his camp: the ground planner's route round what is in the way; no route (yet): the cleaver
    *  from where he stands if he has a lane, with its normal tell. False: neither (his ordinary steering this step). */
@@ -1610,6 +1642,14 @@ export class BanditKing implements BossActor {
       this.pursuitProg = null;
       this.stallTurn = false;
       return false;
+    }
+    const kept = this.takeKept();
+    if (kept && this.pursuitProg) {
+      // (as in campStalled: a blind charge into a solid leaves the count as it was)
+      this.pursuitProg.d += d - kept.d;
+      this.pursuitProg.t += ctx.time - this.pursuitSeen - ctx.dt;
+      this.pursuitSeen = ctx.time - ctx.dt;
+      this.wpFrom = null; // nor is the charge's run ground covered along his route (planWaypoint measures from here)
     }
     const full = !!(this.planFull && this.plan?.path);
     const resumed = ctx.time - this.pursuitSeen > 2.5 * ctx.dt; // back from an attack, a stun, a leap: a fresh count
@@ -1963,6 +2003,7 @@ export class BanditKing implements BossActor {
     this.echoes.reserve(sq, times);
     // the strike is admitted: the detour is over (it runs until a strike starts from it) — not only once he is back in
     // approach; a strike the squad's spacing refuses starts nothing and leaves the detour (and its count) as they were
+    this.countBefore = a === 'charge' ? { d: distXZ(this.pos, at), camp: this.campProg, detouring: this.campDetouring } : null;
     this.campDetouring = false;
     this.campProg = null;
     this.attack = a;
@@ -2022,6 +2063,10 @@ export class BanditKing implements BossActor {
         this.attackYaw = this.yaw;
         this.chargeLeft = K.charge.maxDistance;
         this.planLane(ctx);
+        // the charge runs whatever this says (a player who drew him onto a wall during the warning has earned the stun);
+        // it only tells afterwards whether he ran at a player he had a way to. Asked of the straight way to the player,
+        // not of the locked heading: a player who dodged beside him is still one he could get at
+        this.chargeBlind = !!at && this.laneShut(ctx, at);
         this.chargeFrom = { ...this.pos };
         this.setState('charge', 0);
         break;
@@ -2090,16 +2135,33 @@ export class BanditKing implements BossActor {
     if (this.state !== 'charge') this.chargeFrom = from;
   }
 
-  /** Is the lane toward `at` clear for at least chargeMinLaneClear m? */
+  /**
+   * THE ONE TEST FOR EVERY CHARGE HE CHOOSES (the ordinary choice and the enraged second one): the lane toward `at` is
+   * clear for at least chargeMinLaneClear m, and no solid ends it before the player — a wall stun is what a player wins
+   * by luring him, never something he walks into by his own choice.
+   */
   private chargeLaneOk(ctx: SimContext, at: Vec3): boolean {
     const f = forwardFromYaw(yawToward(this.pos, at));
-    return this.travelLimit(ctx, this.pos, f, KING_AI.chargeMinLaneClear, KING_AI.chargeMaxDrop).dist >= KING_AI.chargeMinLaneClear - 1e-6;
+    if (this.travelLimit(ctx, this.pos, f, KING_AI.chargeMinLaneClear, KING_AI.chargeMaxDrop).dist < KING_AI.chargeMinLaneClear - 1e-6) return false;
+    return KING_TEST.legacyCamp || !this.laneShut(ctx, at); // (the bench's old King keeps his old charges)
+  }
+  /**
+   * Would a charge straight at `at` end in a solid before it reached him? Measured with the charge's own sweep (his full
+   * body, what it steps onto and what stops it), over the charge's reach. "Reached" is the charge's contact distance: a
+   * player with his back to a wall is hit before the wall is, so that lane is open. Water, a drop, the court's line and
+   * a bank's slope are no solids: they end a charge as they did.
+   */
+  private laneShut(ctx: SimContext, at: Vec3): boolean {
+    const d = distXZ(this.pos, at);
+    const lim = this.travelLimit(ctx, this.pos, forwardFromYaw(yawToward(this.pos, at)), Math.min(d, K.charge.maxDistance), KING_AI.chargeMaxDrop);
+    return !!lim.solid && d - lim.dist > KING_R + K.charge.contactMargin + BODY_SIZE.player.radius;
   }
 
   /**
    * How far his body can travel from `from` along `f` (≤ len) in sub-steps: a solid (wall, crate, closed gate) →
    * 'wall'; unsupported ground (a drop deeper than maxDrop, a hazard) → 'edge'; his footprint leaving the courtyard
-   * through an opening → 'line'.
+   * through an opening → 'line'. `solid`: a solid (or a face that stuns like one) stopped him — also a low one, which in
+   * the open camp only ends the run ('stop').
    */
   /**
    * The ground under his whole footprint at x / z (searching down from `fromY`): the highest of the terrain at the centre
@@ -2144,7 +2206,7 @@ export class BanditKing implements BossActor {
       }
     this.wallPoint = best ?? { x: lead.x, y: Math.max(riseY, at.y + 0.2), z: lead.z };
   }
-  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line' | 'stop'; y: number } {
+  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line' | 'stop'; y: number; solid?: boolean } {
     this.wallPoint = null;
     let at = { ...from };
     let dist = 0;
@@ -2159,7 +2221,7 @@ export class BanditKing implements BossActor {
       // a wall — he never runs up it
       if (open && this.steepAhead(ctx, at, f) && this.terrainFace(ctx, at, f) >= K.pursuit.wallFace) {
         this.noteWallPoint(ctx, at, f, null, at.y + K.pursuit.wallFace);
-        return { dist, why: 'wall', y: at.y };
+        return { dist, why: 'wall', y: at.y, solid: true };
       }
       // support over his FULL FOOTPRINT (K8b.4): the terrain where the physics' clearance test samples it and any solid
       // top under his body — never the centre's lower floor while the footprint stands on a kerb or an upslope
@@ -2171,9 +2233,10 @@ export class BanditKing implements BossActor {
         // OPEN CAMP: a riser is a wall only as a face at least pursuit.wallFace tall — a SOLID (a crate, a low wall) by
         // its top over his feet, the TERRAIN by its face — a lower one (a kerb, a bank's slope, a hummock) just ends the
         // run (his ordinary recovery)
-        if (open && (this.solidRise(ctx, nx, nz, at.y) ? g.y - at.y : this.terrainFace(ctx, at, f)) < K.pursuit.wallFace) return { dist, why: 'stop', y: at.y };
+        const riser = open && this.solidRise(ctx, nx, nz, at.y);
+        if (open && (riser ? g.y - at.y : this.terrainFace(ctx, at, f)) < K.pursuit.wallFace) return { dist, why: 'stop', y: at.y, solid: riser };
         this.noteWallPoint(ctx, at, f, null, g.y);
-        return { dist, why: 'wall', y: at.y };
+        return { dist, why: 'wall', y: at.y, solid: true };
       }
       const ny = g.y >= at.y - maxDrop ? g.y : gy;
       const box = this.clearanceBox(nx, Math.max(ny, g.y), nz);
@@ -2181,9 +2244,9 @@ export class BanditKing implements BossActor {
         // OPEN CAMP: an obstacle he would clear standing pursuit.wallFace higher (a crate, a low wall: shorter than the
         // face a wall stun needs) just ends the run — his ordinary recovery
         // (the raised box's floor sits 1 mm under the face height: a face of exactly wallFace still stuns)
-        if (open && ctx.physics.isFree(this.clearanceBox(nx, at.y + K.pursuit.wallFace - 0.021 - GROUND_SKIN, nz))) return { dist, why: 'stop', y: at.y };
+        if (open && ctx.physics.isFree(this.clearanceBox(nx, at.y + K.pursuit.wallFace - 0.021 - GROUND_SKIN, nz))) return { dist, why: 'stop', y: at.y, solid: true };
         this.noteWallPoint(ctx, at, f, box, g.y);
-        return { dist, why: 'wall', y: at.y };
+        return { dist, why: 'wall', y: at.y, solid: true };
       }
       if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: open ? this.dropKind(ctx, at, f) : 'edge', y: at.y };
       // and half his footprint ahead (a bank's lip: never his centre onto its slope)
@@ -2298,6 +2361,8 @@ export class BanditKing implements BossActor {
       };
       deliverHit(ctx, t, hit);
     }
+    // a solid ended a charge that never had a way to the player: no progress — his count goes on as it stood before it
+    if (lim.solid) this.kept = this.chargeBlind ? this.countBefore : null;
     if (lim.why === 'wall') {
       // WALL STUN (a SOLID only): the intended punish
       this.vel = { x: 0, y: 0, z: 0 };
