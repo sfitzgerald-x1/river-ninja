@@ -133,6 +133,7 @@ it.each(['attack', 'charge', 'cutArrow', 'dropAttack', 'plunge', 'assassinate', 
     view.mouseLocked = locked; tick(20); text.length = 0; drawCues(c, 1280, 720, q, view);
     if (cue === 'wallRun' || cue === 'waterRun') expect(text.slice(0, 2)).toEqual(['Shift', expect.stringContaining('Hold')]);
     else expect(text[0]).toBe('Left click');
+    if (cue === 'cutArrow') expect(text[1], 'a bolt of fire is cut as well as an arrow').toBe('Cut it down');
   }
 });
 
