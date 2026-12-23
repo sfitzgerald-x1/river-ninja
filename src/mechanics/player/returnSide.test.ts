@@ -82,6 +82,19 @@ describe('a return never crosses a barrier', () => {
     const p = back([block(9000, 3.6, -20, 4.6, 20)], { taken: false, zones: [water(-2.4, 2.75, 1)] });
     expect(p.x, `returned to ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`).toBeLessThan(3.6);
   });
+  // (Sol: the bank goes on under a low roof and up a ramp of 0.8 m. He can walk it, but no straight line at one height fits: under the roof only the low one,
+  //  over the ramp only the high one. The places before the ramp are taken; behind him the bank is walled off.
+  //  The gate stands at the ramp's foot, so the only free ground lies past it)
+  for (const shut of [false, true])
+    it(`the free ground lies under a low roof and up a ramp${shut ? ', a shut gate across the ramp: not past it' : ': he goes there, not back to his checkpoint'}`, () => {
+      const roof = { id: 9010, box: box3(2, 2.1, -0.9, 4.3, 2.4, 1), material: 'wood' } as Solid;
+      const p = back([block(9000, 4, -30, 4.3, 30), block(9002, 2, -1.4, 4, -0.9), roof], {
+        terrain: (_x, z) => 0.8 * Math.min(1, Math.max(0, (z - 1.2) / 1.6)), crowd: 1.8, ...(shut ? { dynamic: [block(9011, 2, 1.4, 4, 1.7, 'gate')] } : {}),
+      });
+      const say = `returned to ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`;
+      if (shut) expect(atShrine(p), say).toBe(true);
+      else expect(p.x > 2 && p.x < 4 && p.z > 1.2 && p.y > 0.1, say).toBe(true);
+    });
   it('with room on his own side he goes there: beside the body on the spot, and further along when the first 3 m are taken', () => {
     const near = back([block(9000, 4, -30, 4.3, 30)]);
     expect(near.x).toBeGreaterThan(2);

@@ -4327,10 +4327,13 @@ export class Motor implements MotorView {
    * and a boss seal are solids) and no terrain — at the higher of the two heights, or lifted by a step, or by as much as a
    * return may rise (a kerb; a bank's edge under the base). The base itself may be a spot his body no longer fits (half in a
    * wall): the sweep may begin up to 1 m along, where three lines of sight from the base's centre are clear to there.
+   * OR HE CAN WALK IT, step by step, up a ramp under a low roof (Sol: no straight line at one height fits there): his standing body, from a step's height
+   * up, is in no solid anywhere on the way, looked at every 0.25 m; it is 0.7 m wide, so nothing is too thin to be met.
    */
   private sameSide(ph: SimContext['physics'], a: Vec3, b: Vec3): boolean {
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
     let y = a.y;
+    let walks = true;
     let wet = ph.inZone(this.bounds(STAND_HEIGHT, { x: a.x, y: a.y + LOCAL.restEps, z: a.z }), 'deepWater'); // (an authored spot at the water's edge)
     for (let i = 1; i <= n; i++) {
       const x = a.x + ((b.x - a.x) * i) / n;
@@ -4339,12 +4342,14 @@ export class Motor implements MotorView {
       if (!Number.isFinite(g) || g < y - LOCAL.returnMaxRise) {
         // (he stood at an EDGE, his middle past it and only the rim of his footprint on the ground: as far as that reaches, no
         //  ground under the line is no gap. The sweep below still meets every wall on it)
+        walks = false;
         if (Math.hypot(x - a.x, z - a.z) <= BODY_R + 0.05) continue;
         return false;
       }
       if (g > y + MOVE.stepHeight + 0.01) return false;
       y = g;
       const body = this.bounds(STAND_HEIGHT, { x, y: y + LOCAL.restEps, z });
+      if (walks && ph.querySolids({ min: { x: body.min.x, y: y + MOVE.stepHeight + 0.01, z: body.min.z }, max: body.max }).length) walks = false;
       if (i < n && ph.inZone(body, 'killVolume')) return false;
       if (i < n && ph.inZone(body, 'deepWater')) { if (!wet) return false; } else wet = false; // (out of the water at once, never into it)
       // (nor through a river he would have to swim: from a rock in it the way does not lead to a bank. On a bridge over one he is dry)
@@ -4352,6 +4357,7 @@ export class Motor implements MotorView {
       if (w && w.surfaceY - y >= MOVE.shallowDepth) return false;
     }
     if (Math.abs(b.y - y) > MOVE.stepHeight + 0.01) return false;
+    if (walks) return true;
     const top = Math.max(a.y, b.y) + 0.01;
     const len = Math.hypot(b.x - a.x, b.z - a.z);
     for (const s of [0, 0.25, 0.5, 0.75, 1]) {
