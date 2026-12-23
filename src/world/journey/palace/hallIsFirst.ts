@@ -46,8 +46,11 @@ export const HALL_FIRST = {
   galleryFrom: -29,
   /** the main way's points between G-D's passage and the lane: in by the door, up the landing's flight, out, down the new flight */
   way: [[-37.5, 828.5], [-37.5, 834.75], [-30, 834.75], [-30, 825.8]] as readonly (readonly [number, number])[],
-  /** the hall's heavy: his old post stood beside the new way in; he looks at that door */
-  heavy: { id: 3020, at: [-31.5, 68, 849.5] as [number, number, number], yaw: -2.807 },
+  /** the hall's heavy: his old post stood beside the new way in. From here the whole floor lies within his 14 m, 13.4 at most, so there is no corner he
+   *  can't reach (no box holds a heavy); he looks at the new door. `to`: where the ground he waits on ends, at the wall across the hall */
+  heavy: { id: 3020, at: [-31, 68, 843] as [number, number, number], yaw: -2.565, to: 852 },
+  /** its red (the lead): side-on to the door, so that whoever sneaks in can still get to him; he keeps to the hall's floor and is not lured out */
+  red: { group: 508, id: 3021, yaw: Math.PI / 2 },
 
   removed: [
     // the gallery's west flight, the hall's north gallery and its flight

@@ -12,6 +12,7 @@ import { box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { driveRoute } from '../../../poc/world/routeDriver';
+import { HEAVY } from '../../../mechanics/shared/tuning';
 import { buildJourney } from '../../ascent/journey';
 import { realPlayer } from '../../realTries.testkit';
 import { slideTopProblems } from '../../slideTop';
@@ -136,6 +137,19 @@ describe('the audience hall before the lane, seed 1', () => {
     for (const [id, g] of now) if (id !== 5) expect(g.bar, `gate ${id}`).toEqual(was.get(id)!.bar);
     // (the control: gate 5 itself did move)
     expect(five.bar).not.toEqual(was.get(5)!.bar);
+  }, T);
+
+  it('its two: the heavy reaches all of the floor from his post, his ground ends at the wall across it; the red looks across it and keeps to it; everybody else is as before', () => {
+    const of = (l: Level) => new Map(l.spawns.enemies.map((e) => [e.id, e])), was = of(off), now = of(L), heavy = now.get(H.heavy.id)!, red = now.get(H.red.id)!, [x0, z0, x1, z1] = H.hall;
+    const far = Math.max(...[x0 + 0.5, x1 - 0.5].flatMap((x) => [z0 + 0.5, z1 - 0.5].map((z) => Math.hypot(x - heavy.pos.x, z - heavy.pos.z))));
+    console.log(`HALL FIRST: the heavy at ${show(heavy.pos)}, the farthest corner ${far.toFixed(2)} m off, the red ${Math.hypot(red.pos.x - heavy.pos.x, red.pos.z - heavy.pos.z).toFixed(2)} m`);
+    expect(far).toBeLessThanOrEqual(HEAVY.guardLeash);
+    // (he wakes when the player is within 6 m of him: the red's fight begins outside that)
+    expect(Math.hypot(red.pos.x - heavy.pos.x, red.pos.z - heavy.pos.z)).toBeGreaterThan(7);
+    expect([heavy.ambush!.leash!.max.z, was.get(heavy.id)!.ambush!.leash!.max.z]).toEqual([z1, 869]);
+    expect([red.guardBox, was.get(red.id)!.guardBox]).toEqual([box3(x0, 60, z0, x1, 90, z1), undefined]);
+    expect([...now.keys()]).toEqual([...was.keys()]);
+    for (const [id, e] of now) if (id !== heavy.id && id !== red.id) expect(e, `enemy ${id}`).toEqual(was.get(id));
   }, T);
 
   // (from the drill yard before G-D to 18 m down the lane)

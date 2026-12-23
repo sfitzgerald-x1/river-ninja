@@ -111,11 +111,11 @@ export const GARRISON: readonly GarrisonPost[] = [
   { id: 3049, space: 'EW', group: 520, class: 'blade', at: [90, 69.4, 829], yaw: S, rest: 'sit' },
 ];
 
-/** The posts of THIS level: with the hall before the lane its heavy stands at the far end, away from the new way in. */
+/** The posts of THIS level: with the hall before the lane its heavy stands where he reaches all of it, and its red looks across it. */
 export function garrisonOf(level: Level): readonly GarrisonPost[] {
   if (!hallIsFirst(level)) return GARRISON;
-  const { id, at, yaw } = HALL_FIRST.heavy;
-  return GARRISON.map((p) => (p.id === id ? { ...p, at, yaw } : p));
+  const { heavy, red } = HALL_FIRST;
+  return GARRISON.map((p) => (p.id === heavy.id ? { ...p, at: heavy.at, yaw: heavy.yaw } : p.id === red.id ? { ...p, yaw: red.yaw } : p));
 }
 
 /** The white assassins' four groups: each rises the step its court's first squad is dead (`armAfter`), wherever he stands on the
@@ -167,15 +167,18 @@ export const RESERVES: Readonly<Record<number, { hold: number; joinAfter: number
   516: { hold: 2, joinAfter: 25 },
 };
 
-function spawnOf(ph: PhysicsWorld, p: GarrisonPost): EnemySpawn {
-  const a: { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3; unseen?: true } | undefined = WAITERS[p.id] ?? RISERS[p.group], g = p.class === 'blade' ? GUARD_BOXES[p.group] : undefined;
+/** `first`: the hall before the lane (`hallIsFirst`): its red keeps to its floor, and the heavy's own ground ends at the wall across it */
+function spawnOf(ph: PhysicsWorld, p: GarrisonPost, first = false): EnemySpawn {
+  const a: { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3; unseen?: true } | undefined = WAITERS[p.id] ?? RISERS[p.group];
+  const [x0, z0, x1, z1] = HALL_FIRST.hall, g = p.class !== 'blade' ? undefined : first && p.group === HALL_FIRST.red.group ? box3(x0, 60, z0, x1, 90, z1) : GUARD_BOXES[p.group];
+  const endZ = first && p.id === HALL_FIRST.heavy.id ? HALL_FIRST.heavy.to : a?.leash.max.z;
   return {
     id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
     ...(p.rest ? { rest: p.rest } : {}),
     ...(p.class === 'blade' && RESERVES[p.group] ? { reserve: { ...RESERVES[p.group] } } : {}),
     ...(g ? { guardBox: { min: { ...g.min }, max: { ...g.max } } } : {}),
     // (a fresh copy for every member: no two spawns share a record)
-    ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, ...(a.armAfter ? { armAfter: [...a.armAfter] } : {}), leash: { min: { ...a.leash.min }, max: { ...a.leash.max } }, ...(a.unseen ? { unseen: true } : {}) } } : {}),
+    ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, ...(a.armAfter ? { armAfter: [...a.armAfter] } : {}), leash: { min: { ...a.leash.min }, max: { ...a.leash.max, z: endZ! } }, ...(a.unseen ? { unseen: true } : {}) } } : {}),
   };
 }
 
@@ -192,7 +195,8 @@ export function placeGarrison(level: Level): void {
   // (in place in the list; its old patrol on the landing goes with its old post)
   const blade = spawnOf(ph, REPOSTED), i = es.findIndex((e) => e.id === REPOSTED.id);
   if (i >= 0) { es[i] = blade; record(blade.id); } else { es.push(blade); record(blade.id, { added: true }); }
-  for (const p of garrisonOf(level)) { es.push(spawnOf(ph, p)); record(p.id, { added: true }); }
+  const first = hallIsFirst(level);
+  for (const p of garrisonOf(level)) { es.push(spawnOf(ph, p, first)); record(p.id, { added: true }); }
   // THE SHOGUN: a tenth more health in his armoured first stage, on the palace's level only (the user's); nothing else of his moves
   const boss = es.find((e) => e.kind === 'shogun' && (e.boss ?? 'shogun') === 'shogun' && level.forts.some((f) => f.bossSpawnId === e.id));
   if (boss) { boss.stage1HpMul = STAGE1_HP_MUL; record(boss.id); }
