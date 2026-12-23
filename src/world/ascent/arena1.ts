@@ -233,7 +233,7 @@ export function buildArena1(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     roofed: false,
     open: true,
   });
-  return fortRecord(
+  const fort = fortRecord(
     b,
     1,
     "The Bandit King's ruined fort",
@@ -246,4 +246,6 @@ export function buildArena1(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     seal ? [seal] : [],
     { x: -6, z: -133 },
   );
+  // (its three posts keep the old bow, 30 m and 34 m: with 40 m they shot across the court at whoever took another's post. Off with the fort's own 40 m)
+  return Object.assign(fort, { shortBows: true });
 }
