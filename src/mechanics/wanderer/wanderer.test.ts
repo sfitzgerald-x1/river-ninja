@@ -2238,6 +2238,53 @@ describe('the basics', () => {
         }
       }
     });
+    it('attacks given up because his WAY was blocked are no hidden ones: two of them, then the arrow for 0.8 s and a wall: still no slash with nothing to see', () => {
+      // (Sol on 52bc8c78: his feet out of the picture for 3 steps, a low barrier behind the player as the line is fixed. Every attack taken back counted
+      // as hidden, and the third struck though neither he nor his arrow was to be seen)
+      for (const id of [50, 57, 64]) {
+        const w = mk([ronin(id, P(0, 6.5))], P(0, 0), undefined, false);
+        manyHearts(w);
+        const r = w.r[0];
+        const his = r as unknown as { hiddenRow: number; coverT: number };
+        w.alertAll();
+        let blocked = 0; // draws given up at the barrier, one after the other
+        let t = -1; // s into this draw
+        let was = act(r);
+        let last = w.input();
+        let ended = false;
+        const look = () => {
+          const p = w.player.pos;
+          const a = yawToward(p, r.pos);
+          const back = (m: number) => P(p.x - Math.sin(a) * m, p.z - Math.cos(a) * m);
+          const block = (at: Vec3, half: number, top: number) => solid(box3(at.x - half, 0, at.z - half, at.x + half, top, at.z + half));
+          const solids: Solid[] = [];
+          if (blocked < 2) {
+            if (t >= 0.2 && t < 0.24) solids.push(block(back(6), 0.3, 1.43)); // before the camera: over his feet alone
+            if (t >= 0.3) solids.push(block(back(1.6), 0.8, 0.8));
+          } else if (t >= 0.8) solids.push(block(back(6), 0.8, 6));
+          w.sim.physics.setDynamicSolids(solids);
+          w.setCamera(blocked === 2 && t < 0.8 ? a + Math.PI : a);
+          last = Object.assign(w.input(), { cameraPos: { ...back(8), y: 1.6 } });
+          return last;
+        };
+        w.run(40, look, () => {
+          const a = act(r);
+          if (was === 'drawTell' && a !== 'drawTell') {
+            if (blocked === 2) {
+              if (a === 'lunge') expect(offScreen(w, r.pos, last) || onScreen(w, r.pos, last).upper, `${id}: launched ${t.toFixed(2)} s in, and to be seen`).toBe(true);
+              return (ended = true);
+            }
+            blocked = a === 'lunge' ? 0 : blocked + 1;
+            if (a !== 'lunge') expect(his.hiddenRow, `${id}: nothing was hidden`).toBe(0);
+          }
+          if (a === 'cut') blocked = 0;
+          t = a === 'drawTell' ? (was === 'drawTell' ? t + 1 / 60 : 0) : -1;
+          was = a;
+          return false;
+        });
+        expect(ended, `${id}: two given up at the barrier, and a third draw`).toBe(true);
+      }
+    });
     /** HIDING HIM AT EVERY LAUNCH: a pillar stands 1.2 m beside the player, and before each launch he turns the camera to where it covers the ronin,
      *  though he would be in the picture. The MACHINE does it at once, 0.1 s before the launch, on every step anew. The HUMAN needs 0.25 s from the
      *  beginning of the warning, is up to 0.1 s early or late, aims up to 10 degrees beside it and stays there. EARLY: he hides him as soon as he can react, 0.25 s into the

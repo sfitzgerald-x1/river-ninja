@@ -2156,7 +2156,8 @@ export class WandererActor implements EnemyActor {
   /** In this tell: s his figure and his sword were in the picture; s, up to this step, that nothing of the warning was to be seen. */
   private figureT = 0;
   private coverT = 0;
-  /** Warnings he took back one after the other because they were hidden (only while WARY: a strike ends that). */
+  /** LAUNCHES he gave up one after the other because nothing of the warning was to be seen (only while WARY: a strike ends that). One given up
+   *  for another reason, the player having it in view, ends the row. */
   private hiddenRow = 0;
   /** May he strike on this step, by what the player has had of the warning? */
   private wasTold(a: 'draw' | 'cut'): boolean {
@@ -2201,15 +2202,17 @@ export class WandererActor implements EnemyActor {
       this.wary = false;
       return true;
     }
-    if (this.actionT >= this.actionLen + W.view.hold - 1e-9) this.takeBack(ctx);
+    if (this.actionT >= this.actionLen + W.view.hold - 1e-9) this.takeBack(ctx, true);
     return false;
   }
   /** A WARNING TAKEN BACK IS NEVER A FREE OPENING (the lead's rule): his guard is up from this step, he leaps to another place before he
    *  tries again (where he cannot he waits a moment on light feet), and he is WARY. */
-  private takeBack(ctx: SimContext): void {
+  private takeBack(ctx: SimContext, launch = false): void {
+    const hidden = this.coverT > 0;
     this.dropAttack();
     this.decideIn = 0.3;
-    this.hiddenRow = this.wary ? this.hiddenRow + 1 : 1;
+    if (!this.wary || !hidden) this.hiddenRow = 0;
+    if (launch && hidden) this.hiddenRow++;
     this.wary = true;
     this.braced = W.guard.bracedMax; // (until he strikes again: see `update`. The same moment is never his twice, for a heavy either)
     if (ctx.player?.alive()) this.startLeap(ctx, ctx.player.pos);
