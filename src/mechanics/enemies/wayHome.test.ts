@@ -2,7 +2,8 @@
 // has one open door at x 0; the posts lie 25 m beyond it, far to one side, so the straight way home meets the wall beside the door.
 // GUARDS: each row names the code that makes it green.
 import { describe, expect, it } from 'vitest';
-import type { Solid } from '../../core/contract';
+import { FIXED_DT, type Solid } from '../../core/contract';
+import { emptyInput } from '../../core/input';
 import { box3, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import type { NinjaActor } from './index';
@@ -108,6 +109,50 @@ describe('a red who has lost the player gets home', () => {
       expect(t, `x ${x}`).toBeLessThan(2.1);
       expect(asksAfter(x, true), `x ${x}, going back to his hide`).toBe(Infinity);
     }
+  });
+
+  // GUARDS: standsHeld, the pause measured from the end of the step before. From its beginning, against the present step's dt, the first short step looks like a pause.
+  it('a hit-stop while he stands held: he asks after 2 s all the same', () => {
+    const w = setup([spawn(963, POST, 0)], FAR, flatLevel(room()));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    leaveAt(w, n, at(6, 0, -1));
+    expect(until(w, 10, () => of(n).returning && n.awareness() === 'unaware')).toBeLessThan(Infinity);
+    const p = { ...n.pos }, t0 = w.sim.time;
+    for (let i = 0; i < 400 && !of(n).wayHome; i++) {
+      n.pos.x = p.x;
+      n.pos.z = p.z;
+      w.sim.step(emptyInput(), i >= 90 && i < 100 ? FIXED_DT * 0.05 : FIXED_DT);
+    }
+    expect(w.sim.time - t0).toBeGreaterThan(1.9);
+    expect(w.sim.time - t0).toBeLessThan(2.1);
+  });
+
+  // GUARDS: `yielded`. Making way for a mate who cannot be pushed is no wall: what he had stood before does not count on, nor does the waiting itself.
+  it('held up for 1.8 s, then a mate in a manoeuvre before him for 3 s: he waits, asks nothing, and goes home', () => {
+    const w = setup([spawn(964, at(0, 0, 0), 0), spawn(965, at(30, 0, 30), 0)], FAR, flatLevel([]));
+    const [n, mate] = w.ninjas;
+    n.wayPlanner = () => {
+      throw new Error('he asked, though he was only making way');
+    };
+    w.run(0.05);
+    leaveAt(w, n, at(0, 0, 18));
+    expect(until(w, 10, () => of(n).returning && n.pos.z < 14)).toBeLessThan(Infinity);
+    const p = { ...n.pos };
+    w.run(1.8, undefined, () => {
+      n.pos.x = p.x;
+      n.pos.z = p.z;
+    });
+    mate.inManoeuvre = () => true;
+    let waited = 0;
+    w.run(3, undefined, () => {
+      Object.assign(mate.pos, { x: p.x, y: n.pos.y, z: p.z - 0.9 });
+      if (Math.hypot(n.pos.x - p.x, n.pos.z - p.z) < 0.1) waited++;
+    });
+    expect(waited, 'he does make way: else this row guards nothing').toBeGreaterThan(150);
+    mate.inManoeuvre = () => false;
+    Object.assign(mate.pos, { x: 30, z: 30 });
+    expect(until(w, 20, () => isHome(n, at(0, 0, 0)))).toBeLessThan(Infinity);
   });
 
   // GUARDS: WAY.asksAfter and the clock's fresh start. Red with a shorter time, or if the standing were added up over two stops.
