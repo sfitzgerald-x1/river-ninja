@@ -21,8 +21,9 @@ function fanMap(river:River) {
   for(let k=1;k<river.points.length;k++) {
     const a=river.points[k-1],b=river.points[k],dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz),steps=Math.ceil(len);
     for(let i=0;i<steps;i++) {
-      const t=(i+.5)/steps;
-      way.push([a.x+t*dx,a.y+t*dz,dx/steps,dz/steps,.5*T.MathUtils.lerp(river.widths[k-1],river.widths[k],t)]);
+      const t=(i+.5)/steps,x=a.x+t*dx,z=a.y+t*dz;
+      if(x<FAN.x0-25 || x>FAN.x1+25 || z<FAN.z0-25 || z>FAN.z1+25) continue; // (its share there is under 2e-7)
+      way.push([x,z,dx/steps,dz/steps,.5*T.MathUtils.lerp(river.widths[k-1],river.widths[k],t)]);
     }
   }
   for(let j=0;j<n;j++) for(let i=0;i<n;i++) {
