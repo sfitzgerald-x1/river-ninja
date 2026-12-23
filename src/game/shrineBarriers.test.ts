@@ -1,9 +1,15 @@
 // The level rule for resume shrines on small worlds: far sides near a shrine, and activation zones that reach to one.
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { emptyInput, scriptedInput } from '../core/input';
 import { box3, type Box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
+import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
+import { makeTestLevel } from '../core/testLevel';
+import { createPlayer } from '../mechanics/player';
+import { driveRoute } from '../poc/world/routeDriver';
 import { shrineInReach } from './resume';
 import { farPatches, shrineBarrierProblems, shrineZoneProblems } from './shrineBarriers';
 
@@ -132,11 +138,116 @@ describe('activation zones lie on the shrine\u2019s side of every barrier', () =
     expect(shrineZoneProblems(pit(2.9))).toEqual([expect.stringMatching(/activation zone 0 arms it from the far side/)]);
     expect(shrineZoneProblems(pit(1))).toEqual([]);
   });
+  it('a place narrower than the samples are apart, in a closed cell: reported; open at one end: fine', () => {
+    // Two walls 74 cm apart (x 13.68 to 14.42): the centre of the body (0.7 m wide) has 4 cm there, x 14.03 to 14.07. The samples
+    // stand at x 14.0 and 14.1, the grid at 14.0 and 14.25: none falls in. The walls run from z -0.6 to 0.6, with a lid at each end.
+    const cell = (closed: boolean) => [
+      stone(1, box3(13.6, -1, -0.6, 13.68, 5, 0.6)), stone(2, box3(14.42, -1, -0.6, 14.5, 5, 0.6)), stone(3, box3(13.6, -1, 0.6, 14.5, 5, 0.68)),
+      ...(closed ? [stone(4, box3(13.6, -1, -0.68, 14.5, 5, -0.6))] : []),
+    ];
+    expect(shrineZoneProblems(world(cell(true), [zone]))).toEqual([expect.stringMatching(/activation zone 0 arms it from the far side of a wall \(wall\), at \(14\.[01], 0\.0, /)]);
+    // (without the near lid he walks out at z -0.95, where his back is clear of the walls, and round them)
+    expect(shrineZoneProblems(world(cell(false), [zone]))).toEqual([]);
+  });
+  it('a place narrower than that both ways, 4 cm by 4 cm: only the crossing of two solids\u2019 lines falls in it', () => {
+    // The cell above, short as well: inside 74 cm by 74 cm, his centre x 14.03 to 14.07 and z 0.03 to 0.07. No sample's x or z falls in.
+    const cell = (closed: boolean) => [
+      stone(1, box3(13.6, -1, -0.32, 13.68, 5, 0.42)), stone(2, box3(14.42, -1, -0.32, 14.5, 5, 0.42)), stone(3, box3(13.6, -1, 0.42, 14.5, 5, 0.5)),
+      ...(closed ? [stone(4, box3(13.6, -1, -0.4, 14.5, 5, -0.32))] : []),
+    ];
+    expect(shrineZoneProblems(world(cell(true), [zone]))).toEqual([expect.stringMatching(/activation zone 0 arms it from the far side of a wall/)]);
+    expect(shrineZoneProblems(world(cell(false), [zone]))).toEqual([]);
+  });
+  it('a winding corridor inside the zone whose way out is over 15 m longer than the straight line: reported; opened, fine', () => {
+    // Six lanes along z side by side, their middles at x 12.4, 13.2 … 16.4. Walls 2 cm thick, lanes 78 cm wide: his centre has 8 cm,
+    // about a multiple of 10 cm, so the samples see every lane. Inside, z runs from -2.39 to 2.39: his centre from -2.04 to 2.04.
+    // The walls between the lanes stop 78 cm short of an end, the north and the south by turns, and he turns there at z 2 or -2.
+    // Lane 1 is open to the south. From there to the south end of lane 6: 6 lanes of 4 m and 5 turns of 0.8 m = 28 m, and
+    // 12.6 m from (12.4, -2) to the shrine = 40.6 m. Straight, from (16.4, -2): 16.5 m. That is 24 m longer (at most 15).
+    const between = Array.from({ length: 5 }, (_, i) => { const x = 12.79 + 0.8 * i; return stone(10 + i, i % 2 ? box3(x, -1, -1.61, x + 0.02, 5, 2.39) : box3(x, -1, -2.39, x + 0.02, 5, 1.61)); });
+    const shell = [stone(1, box3(11.99, -1, -2.39, 12.01, 5, 2.41)), stone(2, box3(16.79, -1, -2.39, 16.81, 5, 2.41)), stone(3, box3(12.01, -1, 2.39, 16.79, 5, 2.41))];
+    const south = stone(4, box3(12.79, -1, -2.41, 16.81, 5, -2.39)), wide = box3(12, -1, -2.5, 17, 3, 2.5);
+    expect(shrineZoneProblems(world([...shell, ...between, south], [wide]))).toEqual([expect.stringMatching(/activation zone 0 arms it from where the way to it is too long \(\d+\.\d m, 1[5-9]\.\d m more than the straight line; at most 15\), at \(/)]);
+    // without the south wall every lane opens to the south: 4.5 m down his own lane, then straight
+    expect(shrineZoneProblems(world([...shell, ...between], [wide]))).toEqual([]);
+  });
+  // A CORRIDOR ONLY THE SECOND PASS SEES: the whole ground between the zone (x 12 to 16) and the shrine is blocked from x 6 to 12.5 by two
+  // blocks 5 m high, out to z ±40 (the ground looked at ends at ±12), with one straight corridor between them, 6.5 m long, 6 m of it
+  // beyond the zone's edge. Its walls stand at z -0.22 and 0.52, 74 cm apart: his centre (he is 70 cm wide) has 4 cm, z 0.13 to 0.17. The
+  // grid's points stand at z 0 and 0.25, so none is in the corridor, and none of its links spans it (1 m at most; 2.5 m down a fall, and
+  // there is none: the blocks' tops are out of his reach). So the grid's flood ends at the west mouth, over 5 m from the zone, no place of
+  // the zone has a first link onto it, and whatever is found is the second pass's.
+  const corridor = (z0 = -0.22, z1 = 0.52) => [stone(1, box3(6, -1, -40, 12.5, 5, z0)), stone(2, box3(6, -1, z1, 12.5, 5, 40))];
+  it('a corridor 74 cm wide from the zone to the shrine, the only way, between the grid\u2019s points: fine, and the REAL player walks it', () => {
+    const L = world(corridor(), [zone]);
+    expect(shrineZoneProblems(L)).toEqual([]);
+    // (`world` has all that the simulation and the player read of a level: its other lists are optional)
+    const sim = new Sim(L), p = createPlayer({ spawn: { x: 14, y: 0, z: 0.15 }, yaw: -Math.PI / 2 });
+    sim.add(p);
+    for (let i = 0; i < 10; i++) sim.step(emptyInput(), FIXED_DT);
+    // straight along its middle, out at the west mouth (all of him is past it at x 5.65), and to the shrine
+    const drive = driveRoute(sim, p, [{ x: 14, z: 0.15 }, { x: 4, z: 0.15 }, { x: 0, z: 0 }], { legTimeout: 6, arrive: 0.4 });
+    expect(drive.failure).toBeNull();
+    expect(Math.hypot(p.pos.x, p.pos.z)).toBeLessThan(0.5);
+    expect(Math.abs(p.pos.y)).toBeLessThan(0.1);
+  });
+  it('the same corridor with a wall across its middle, or 68 cm wide: reported', () => {
+    // (the grid's flood misses the open corridor just as it misses these two: it is the second pass that tells them apart)
+    const far = [expect.stringMatching(/activation zone 0 arms it from the far side of a wall \(wall\)/)];
+    expect(shrineZoneProblems(world([...corridor(), stone(3, box3(9, -1, -0.22, 9.4, 5, 0.52))], [zone]))).toEqual(far);
+    // walls at z -0.19 and 0.49, about the same middle: he is 2 cm too wide
+    expect(shrineZoneProblems(world(corridor(-0.19, 0.49), [zone]))).toEqual(far);
+  });
+  it('a corridor 74 cm wide that winds, most of it outside the zone, over 15 m longer than the straight line: reported as too long', () => {
+    // Six lanes along z, 74 cm wide, with walls 2 cm thick between them: their middles at x 8.10, 8.86 … 11.90 (0.76 apart), his centre
+    // within 2 cm of them: x 8.08 to 8.12, 8.84 to 8.88, 9.60 to 9.64, 10.36 to 10.40, 11.12 to 11.16, 11.88 to 11.92. Inside, z runs from
+    // -2.49 to 2.49, and the walls stop 74 cm short of an end, at z 1.75 or -1.75, by turns: he turns at z 2.10 to 2.14 or -2.14 to -2.10.
+    // No multiple of 0.25 is in any of these, so no point of the grid is in there, and by the grid alone the zone has NO way at all: that it
+    // is reported as too long, not as a far side, is the second pass's. Blocks close the ground north and south of the lanes.
+    // The zone begins at x 11.5: only the last lane is in it. That lane opens to the east at its south end, the first one to the west.
+    // From that lane's middle, (11.9, 0), its turn to the next one is at the north end: 2.1 m to it, five turns of 0.76 m and the other
+    // five lanes of 4.24 m, down to the first one's mouth: 2.1 + 3.8 + 21.2 = 27.1 m, and 8.4 m from
+    // (8.1, -2.12) to the shrine = 35.5 m. Straight: 11.9 m. That is about 23.6 m longer (at most 15), less a little at the corners.
+    const lanes = Array.from({ length: 5 }, (_, i) => { const x = 8.47 + 0.76 * i; return stone(10 + i, i % 2 ? box3(x, -1, -1.75, x + 0.02, 5, 2.49) : box3(x, -1, -2.49, x + 0.02, 5, 1.75)); });
+    const shell = [stone(1, box3(7.71, -1, 2.49, 12.29, 5, 40)), stone(2, box3(7.71, -1, -40, 12.29, 5, -2.49)), stone(3, box3(7.71, -1, -1.75, 7.73, 5, 2.49)), stone(4, box3(12.27, -1, -1.75, 12.29, 5, 2.49))];
+    expect(shrineZoneProblems(world([...shell, ...lanes], [box3(11.5, -1, -2, 16, 3, 2)]))).toEqual([expect.stringMatching(/activation zone 0 arms it from where the way to it is too long \(3\d\.\d m, 2\d\.\d m more than the straight line; at most 15\), at \(11\.9, /)]);
+  });
   it('the second zone is checked as well as the first; a zone nobody can stand in is reported', () => {
     expect(shrineZoneProblems(world([across(8, 8.4)], [box3(-3, -1, -1, -1, 3, 1), zone]))).toEqual([expect.stringMatching(/activation zone 1 arms/)]);
     expect(shrineZoneProblems(world([], [box3(12, 5, -2, 16, 8, 2)]))).toEqual([expect.stringMatching(/zone 0 holds no place to stand/)]);
   });
   it('the level rule reports them', () => {
     expect(shrineBarrierProblems(world([across(8, 8.4)], [zone]))).toHaveLength(1);
+  });
+});
+
+// THE REVIEWER'S POSITIVE CONTROL for the 74 cm corridor (#570), as he wrote it: before the solids' lines were followed all the way to the
+// shrine, 22 of the zone's 55 standing places were reported, though the real player walks out of it to the shrine in 61 ticks.
+describe('a walkable corridor 74 cm wide, two bare walls that go on well past the zone', () => {
+  function corridor(): Level {
+    const level = makeTestLevel();
+    level.terrain = terrainFromFn(-24, -24, 1, 65, 65, () => 0);
+    level.forts = [];
+    level.barredGates = [];
+    level.zones = [];
+    level.rivers = [];
+    level.solids = [
+      { id: 1, box: box3(2, -1, -0.40, 10, 5, -0.32), material: 'stone', tag: 'wall' },
+      { id: 2, box: box3(2, -1, 0.42, 10, 5, 0.50), material: 'stone', tag: 'wall' },
+    ];
+    // Clear width 0.74 m. The 0.70 m body can center at z=0.05.
+    // The walls continue to x=2, well beyond the zone's south/west end at x=8.
+    level.checkpoints = [{ id: 1, name: 'Control', pos: { x: 0, y: 0, z: 0 }, shrine: true, activateZones: [box3(8, -1, -0.2, 9, 3, 1)] }];
+    return level;
+  }
+  it('the real player walks it from the zone to the shrine', () => {
+    const sim = new Sim(corridor()), yaw = -Math.PI / 2, player = createPlayer({ spawn: { x: 8.25, y: 0, z: 0.05 }, yaw });
+    sim.add(player);
+    for (let tick = 0; tick < 180 && player.pos.x > 0.25; tick++) sim.step(scriptedInput(['forward'], [], [], yaw), FIXED_DT);
+    expect(Math.hypot(player.pos.x, player.pos.z)).toBeLessThan(0.25);
+    expect(player.view().grounded).toBe(true);
+  });
+  it('the level check accepts the zone', () => {
+    expect(shrineZoneProblems(corridor())).toEqual([]);
   });
 });
