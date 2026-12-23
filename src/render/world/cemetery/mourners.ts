@@ -174,26 +174,31 @@ export function mourners(level:Level,ground:Heightfield,field:T.Texture,material
     }
     previous=section;
   }
-  // Weathered beds run diagonally around the recess. Warp the grid itself
-  // so no long joint follows a heightfield row. Fold the outer edge back
-  // under the snow, keeping the bottom within half a metre of the cut.
+  // Trace each bed against the collision surface at its own elevation. A
+  // vertical extrusion of the foot projects through the lens on sloped rock.
+  // Fan the samples diagonally into both shoulders: a single Z row there
+  // can cross several metres of cliff nearly parallel to the wall.
   const section=[-.66,-.43,-.18,-.035,.046,.12,.26];
   const offset=[0,.08,.25,.36,.27,.02,-.05];
-  const foot=Array.from({length:93},(_,i)=>wallX(551+i*.25));
-  p.skin(93,7*section.length,(i,j)=>{
+  p.skin(173,7*section.length,(i,j)=>{
     const bed=Math.floor(j/section.length), k=j%section.length;
-    const u=i*.25, v=bed+section[k];
+    const u=i*23/172, v=bed+section[k];
     const h=.36+1.92*v+.43*Math.sin(.54*u+.86*v)+.17*Math.cos(1.32*u-1.54*v);
-    const z=551+u+.29*Math.sin(1.3*h+.29*u)*Math.sin(Math.PI*i/92);
-    const a=4*(z-551), n=Math.min(91,Math.floor(a));
-    const x=foot[n]+(foot[n+1]-foot[n])*(a-n);
+    const row=541+i*.25, slope=T.MathUtils.clamp((562-row)/4,-1,1);
+    const zAt=(x:number)=>T.MathUtils.clamp(row+slope*(122-x),551,574);
+    let lo=108,hi=127;
+    for(let step=0;step<13;step++) {
+      const x=(lo+hi)*.5;
+      if(ground.height(x,zAt(x))<y0+Math.max(.04,h))lo=x;else hi=x;
+    }
     const crease=Math.sin(1.54*u+.92*h)+.52*Math.sin(3.6*u-.65*h);
     const weather=.5+.5*Math.cos(.91*u+3.54*bed+.36*Math.sin(2.6*u));
     const depth=.66+.17*crease+offset[k]*(.32+weather)+.095*Math.cos(.53*u-1.25*h);
-    const reach=T.MathUtils.smoothstep(h,.6,4.7);
+    // Shallow relief at camera height. Keep the heavy folds up at the soffit.
+    const relief=T.MathUtils.lerp(.002+.001*depth,depth,T.MathUtils.smoothstep(h,5,8));
     const snow=bed>0 && (k===4 && weather>.38 || k===5 && weather>.72);
     const tint=snow?silver:k===2?'#353b44':k===5?'#737b83':'#535963';
-    return [x-(.29+.08*crease)*(1-reach)-depth*reach,y0+h,z,tint,.95+.16*crease+.08*weather];
+    return [lo-relief,y0+h,zAt(lo-relief),tint,.95+.16*crease+.08*weather];
   });
   const mound=level.decor.find(d=>d.tag==='mourners-mound');
   if(mound) {
