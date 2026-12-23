@@ -57,6 +57,9 @@ export const STABLES = {
     ['stable-crates', 20, 709, 21.8, 710.8, 1.6],
     ['stable-crates', 18, 727, 19.8, 728.8, 1.6],
     ['stable-hay', 30, 729.5, 32.5, 731, 1.6],
+    // (the stack that stood out by the cliff, among the bamboo; the user: "move the hay back towards the stables and out of the bamboo": in the
+    //  paddock, flush with its eastern rail, before the barn)
+    ['stable-hay', 0.28, 715, 1.88, 718, 1.6],
   ] as [string, number, number, number, number, number][],
   /** COVER beside the trail south of the rock face, as if left on the way here (the forest owner: an enemy on the open ground
    *  must be approachable from behind, through cover; the trail coder's spots, map v9): a crouching player close behind one is
@@ -198,9 +201,10 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
     if (round) s.shape = 'cylinder';
   }
   const barn = houseAt('farmhouse', barnAt);
-  // NO ROOF OF THE YARD IS A PLACE TO STAND while the gatekeepers hold it (the captain, the lead): barn, long stable and shed slide him
-  // off, course by course, down to the ground (allowed wider than the fence by name: src/world/slideTop.ts)
-  if (GATEKEEPERS_ON.on && !STABLES_ARCHER.on) {
+  // NO ROOF OF THE YARD IS A PLACE TO STAND, with or without the gatekeepers (the captain, the lead): barn, long stable and shed slide him off,
+  // course by course, down to the ground (allowed wider than the fence by name: src/world/slideTop.ts). From the barn's ridge the rock's
+  // crest would stand only 8.7 m over him, and the lead asks for 9.5 (gatekeepers.test.ts)
+  if (!STABLES_ARCHER.on) {
     for (const s of [...barn, ...houseAt('teahouse', S.kept.teahouse.at)]) if (s.tag === 'village-roof') (s.slideTop = true), replaced.push({ kind: 'solid', id: s.id, by: BY });
     for (const s of P.out.solids) if (s.tag === 'village-roof') s.slideTop = true;
   }

@@ -21,12 +21,14 @@ import { Sim } from '../core/sim';
 import type { Vec3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { roninFight, shrineArena } from '../mechanics/ronin/bots';
-import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
+import { CLOSURE_OPTS } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
+import { reachFrom } from './ascent/reachPins.testkit';
 import { longForm } from './journey/mode';
 import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
 import { crestRock } from '../render/world/crestRock';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
+import { VALLEY_GORGE } from './valleyGorge';
 
 const PICK = ((globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}).JOURNEY_SEEDS;
 const ASKED = (PICK ?? '').split(',').map(Number).filter((q) => q > 0);
@@ -75,10 +77,10 @@ const reached = (L: Level) => {
   const f = L.forts.find((q) => q.id === 3)!;
   const b = f.bounds;
   const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
-  const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((q) => q.x >= dom.x0 && q.x <= dom.x1 && q.z >= dom.z0 && q.z <= dom.z1).map((q) => ({ x: q.x, y: q.y, z: q.z }));
   CLOSURE_OPTS.phase = 'never';
   try {
-    const c = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+    // (never from the Ronin's own exit: it lies behind the seal this proves nobody gets round; and red if the search began nowhere)
+    const c = reachFrom(L, dom, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
     return new Map(c.nodes.flatMap((n, i) => (c.reached[i] ? [[`${n.x},${n.z},${n.y.toFixed(2)},${n.solid?.id ?? -1}`, { x: n.x, y: n.y, z: n.z }] as const] : [])));
   } finally {
     CLOSURE_OPTS.phase = 'auto';
@@ -159,11 +161,14 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       const gone = { solids: new Set(rec.removed.solids), decor: new Set(rec.removed.decor) };
       for (const s of off.solids) if (gone.solids.has(s.id) && !beside((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)) note(`solid #${s.id} cleared outside`);
       for (const d of off.decor) if (gone.decor.has(d.id) && !beside(d.pos.x, d.pos.z)) note(`decor #${d.id} cleared outside`);
-      const strip = (l: Level) => ({ ...l, terrain: 0, solids: l.solids.filter((s) => !(l === on && mine.has(s.id)) && !gone.solids.has(s.id)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
+      // (ONE EXCEPTION, by name and for its id alone: the new valley's rib beside the fortress tower takes the lowest id nobody has, after the stones took theirs
+      //  (`valleyGorge.ts`). Its shape, place and flags are compared like every other solid's; that no two solids share an id is its own check below)
+      const rib = (s: Level['solids'][number]) => s.tag === VALLEY_GORGE.rib.tag;
+      const strip = (l: Level) => ({ ...l, terrain: 0, solids: l.solids.filter((s) => !(l === on && mine.has(s.id)) && !gone.solids.has(s.id) || rib(s)).map((s) => (rib(s) ? { ...s, id: 0 } : s)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
       const [a, b] = [strip(off), strip(on)];
       for (const k of Object.keys(a) as (keyof Level)[]) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) note(`the level's ${String(k)} changed`);
       if (new Set(on.solids.map((s) => s.id)).size !== on.solids.length) note('two solids with one id');
-      const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id));
+      const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id) && !rib(s));
       if (taken.length) note(`stones on ids in use: ${taken.map((s) => s.id).join(', ')}`);
 
       if (REMOVED[seed]) expect([gone.solids.size, gone.decor.size], 'rocks and trees, plants taken away').toEqual(REMOVED[seed]);
@@ -254,14 +259,19 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       // (6) FROM BELOW, at that corner (the lead: 8.5 m by the rule for earth): the rock's west end, and what is left of the hill beside it, over the highest
       // foothold the model reaches within 40 m of each
       const under = (x: number, z: number) => got.reduce((m, q) => (Math.hypot(q.x - x, q.z - z) <= 40 && q.y > m.y ? q : m), { x: 0, y: -Infinity, z: 0 });
-      const low = { rock: { d: Infinity, at: '' }, hill: { d: Infinity, at: '' } };
+      const low = { rock: { d: Infinity, at: '', far: Infinity }, hill: { d: Infinity, at: '', far: Infinity } };
       const above = (k: 'rock' | 'hill', x: number, y: number, z: number) => {
         const u = under(x, z);
-        if (y - u.y < low[k].d) low[k] = { d: y - u.y, at: `(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) over (${u.x.toFixed(1)}, ${u.y.toFixed(1)}, ${u.z.toFixed(1)})` };
+        if (y - u.y < low[k].d) low[k] = { d: y - u.y, far: Math.hypot(u.x - x, u.z - z), at: `(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) over (${u.x.toFixed(1)}, ${u.y.toFixed(1)}, ${u.z.toFixed(1)})` };
       };
       for (const c of caps) if (c.min.z > 538 && c.min.x < 62) above('rock', (c.min.x + c.max.x) / 2, c.max.y, 540);
       for (let z = 529; z <= 539; z += 0.5) for (let x = 40; x <= 62; x += 0.5) if (hf.height(x, z) > 58 && stands(hf, x, z)) above('hill', x, hf.height(x, z), z);
       console.log(`RONIN CORNER BELOW seed ${seed}: the ground at (54, 536) ${hf.height(54, 536).toFixed(1)}; the rock's west end ${low.rock.d.toFixed(1)} m: ${low.rock.at}; the hill beside it ${low.hill.d.toFixed(1)} m: ${low.hill.at || 'nothing to stand on'}`);
+      // (THE NATURAL SPUR beside his court, x 47 … 49, z 534 … 539, rests on distance and not on the height rule: accepted by name for seed 1, the only one the
+      // game builds, on 20,000 aimed tries of the real player (0 on it, his feet 4.3 m under it at the most): 7.1 m over a foothold 34 m off. No less, no nearer)
+      if (seed === 1 && !(low.hill.d >= 7 && low.hill.far >= 30)) note(`the spur beside his court: ${low.hill.d.toFixed(1)} m over a foothold ${low.hill.far.toFixed(1)} m off (at least 7 and 30): ${low.hill.at}`);
+      // (a level as the game builds it has unused ids enough for every stone)
+      if (rec.caps.some((id) => id <= 0)) note(`${rec.caps.filter((id) => id <= 0).length} stones found no unused id`);
       if (low.rock.d < 8.5) note(`the rock's west end stands only ${low.rock.d.toFixed(1)} m over a foothold: ${low.rock.at}`);
       if (hf.height(54, 536) > R.foot.y + 0.01) note(`the corner stands at ${hf.height(54, 536).toFixed(1)}`);
       console.log(`RONIN LEDGE seed ${seed}: ${rec.edited.length} vertices, ${gone.solids.size} trunks and rocks and ${gone.decor.size} decor gone; ${caps.length} stones, tops ${Math.min(...caps.map((c) => c.max.y)).toFixed(1)} … ${top.toFixed(1)}, ids ${Math.min(...rec.caps)} … ${Math.max(...rec.caps)}; ${n} places to stand; ${tries} drops and runs, ${swept} let fall over all of it (${moved} moved by the game, not counted); ${bad.length} faults`);

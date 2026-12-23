@@ -9,7 +9,7 @@ import { box3, yawOf, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { StretchRecord } from '../stretch';
 
-/** THE FOUR AND THEIR GATE are on the level, and with them what the yard is for them (stables.ts): roofs nobody stands on, and the ink cache.
+/** THE FOUR AND THEIR GATE are on the level, and with them the yard's ink cache (stables.ts).
  *  OFF until the ronin, the sorcerer and the return of all four after a death are on main: then this switch turns, and nothing else */
 export const GATEKEEPERS_ON = { on: false };
 const BY = 'the gatekeepers';

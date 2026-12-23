@@ -30,7 +30,7 @@ it('takes only the stables, not another leg’s roofs or the palace stable posts
   expect(only('village-roof')).toHaveLength(15);
   expect(only('porch')).toHaveLength(2);
   expect(only('stable-crates')).toHaveLength(2);
-  expect(only('stable-hay').filter(s => !s.slideTop)).toHaveLength(2);
+  expect(only('stable-hay').filter(s => !s.slideTop)).toHaveLength(3);
   const village = new Village({ ...level, solids: [...pieces], decor: [] }, new T.ShaderMaterial(), [], undefined, pieces);
   expect(village.meshes.map((m) => m.name)).toEqual(['village-shadow']);
   expect(village.smoke).toHaveLength(0);

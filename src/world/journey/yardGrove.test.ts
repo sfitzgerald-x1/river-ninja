@@ -240,6 +240,31 @@ for (const seed of [1, 2, 3])
       notes.push(`the nearest stem ${least.toFixed(1)} m off the sight from the road`);
     });
 
+    it("e2. from the user's spot west of the paddock no hay stands in the bamboo or before it, and three stacks stand at the stables", () => {
+      // (the user: "move the hay back towards the stables and out of the bamboo")
+      const eye = { x: -21.5, z: 662 };
+      const hay = on.solids.filter((s) => s.tag === 'stable-hay').map((s) => ({ x0: s.box.min.x, x1: s.box.max.x, z0: s.box.min.z, z1: s.box.max.z }));
+      const yard = { x0: Math.min(STABLES.paddock.x0, STABLES.yard.x0), x1: STABLES.yard.x1, z0: STABLES.yard.z0, z1: STABLES.yard.z1 };
+      expect(hay).toHaveLength(3);
+      const bearing = (p: P2) => (Math.atan2(p.x - eye.x, p.z - eye.z) * 180) / Math.PI;
+      const bad: string[] = [];
+      let near = Infinity, beside = Infinity;
+      for (const h of hay) {
+        const name = `the hay at (${h.x0}, ${h.z0})`, turns = [h.x0, h.x1].flatMap((x) => [h.z0, h.z1].map((z) => bearing({ x, z })));
+        if (h.x0 < yard.x0 || h.x1 > yard.x1 || h.z0 < yard.z0 || h.z1 > yard.z1) bad.push(`${name} is not at the stables`);
+        for (const c of canes) {
+          const d = toRect(c.pos, h), turn = bearing(c.pos), gap = Math.max(Math.min(...turns) - turn, turn - Math.max(...turns));
+          near = Math.min(near, d);
+          beside = Math.min(beside, gap);
+          if (d < 8) bad.push(`${name}: ${spot(c)} stands ${d.toFixed(1)} m from it`);
+          if (gap < 1) bad.push(`${name}: ${spot(c)} is in line with it`);
+        }
+      }
+      console.log(`GROVE seed ${seed}: hay ${hay.length} stacks, the nearest cane ${near.toFixed(1)} m from one; from his spot the nearest in line is ${beside.toFixed(1)} degrees beside one`);
+      expect(canes.length).toBeGreaterThan(0);
+      expect(bad).toEqual([]);
+    });
+
     it('f. what is drawn near any path stays within bounds', () => {
       const densest = (L: Level) => {
         const best = [60, 140].map((r) => ({ r, n: 0, at: '' }));

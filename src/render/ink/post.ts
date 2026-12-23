@@ -115,7 +115,9 @@ const composite = `
           vec4 f=texture2D(foreground,st);
           ink=f.rgb+(1.-f.a)*ink;
         }
-        color=mix(color,ink,mix(wash.a,1.,.18*contour));
+        // Only vanishing lanterns pass below the usual 18% floor. Take
+        // their contour with them instead of leaving a line until cutoff.
+        color=mix(color,ink,mix(wash.a,1.,.18*contour*smoothstep(0.,.18,wash.a)));
         // Reject flakes behind the nearest ghost as well as solid ink.
         z=planes.x*planes.y/(planes.y*(1.-g)+planes.x*g);
       }

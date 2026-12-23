@@ -112,7 +112,15 @@ describe('the rock face by the landing', () => {
           wide: "the rock's southern corner, named by the lead: a small stone there may give back more than one drop in ten",
         },
       });
-      for (const f of stones.faults) note(f);
+      // (THE LONG STONE along the gorge sheds him at its far end only: one who lands on its middle line slides 40 m north and falls into the gorge, whose water
+      // brings him back to the landing after 8 s; a drop is watched for 7. In the open air over the gorge, far under the crest: printed, no fault)
+      const gliding = stones.faults.filter((f) => {
+        const q = /still not at rest after 7 s: \(([-\d.]+), ([-\d.]+), ([-\d.]+)\), air$/.exec(f);
+        return !!q && +q[1] > rim + 0.3 && +q[2] < R.cap.y0 + 2;
+      });
+      for (const f of gliding) console.log(`ROCK GLIDE seed ${seed}: ${f}`);
+      expect(gliding.length).toBeLessThan(5);
+      for (const f of stones.faults) if (!gliding.includes(f)) note(f);
       console.log(`ROCK STONES seed ${seed}: put back ${stones.rescued} times, to ${[...stones.backAt].map(([k, n]) => `${k} ×${n}`).join(' ') || 'nowhere'}; at most ${Math.max(...stones.pieces.map((q) => q.returns / Math.max(1, q.drops))).toFixed(3)} of one stone's drops`);
       console.log(`ROCK STONES seed ${seed}: ${stones.drops} drops, ${stones.touched} touched, ${stones.moves} moves after it; highest ${stones.highest.toFixed(1)}; the highest place he came to rest (${stones.rest.x.toFixed(1)}, ${stones.rest.y.toFixed(1)}, ${stones.rest.z.toFixed(1)}); ${stones.faults.length} faults`);
 

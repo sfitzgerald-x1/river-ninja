@@ -445,7 +445,7 @@ export class InkHud implements Hud {
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
     if (v.dead && !v.run) return defeated(c, width, height, this.run.touch);
-    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch);
+    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch, v.secrets);
     c.save();
     this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {
@@ -503,7 +503,7 @@ export class InkHud implements Hud {
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
     this.card.draw(c, width, height);
-    this.keepers.draw(c, width, height, time, project, v.keepers, v.player?.pos, scale, this.run.touch);
+    this.keepers.draw(c, width, height, time, project, v.keepers, v.player?.pos, scale, this.run.touch, this.card.standing(width, height));
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
