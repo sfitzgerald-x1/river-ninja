@@ -19,6 +19,8 @@ export const WAY = {
   askMax: 40, // s one question may stay open before it counts as 'unproven' (15 new cells a step, shared by all who can wait; he stands meanwhile)
   looks: 40, // places along a finished route looked at in one step
   leg: 3, // m: the longest leg between two of the planner's cells
+  lookAgain: 0.5, // s until he looks again whether the next point of his path is open
+  shoved: 0.5, // m from where he asked: the answer is none for where he is now
   arrive: 0.35, // m: a point on the way is reached (his post by its own, narrower, measure)
   wade: 0.9, // m of water on the way at most (battle.ts calls deeper water deep)
   crumbs: 24, // points of his path kept at most
@@ -106,7 +108,7 @@ export interface Limits {
  * planner knows these two at its cells' points only, the first two not at all), river water over WAY.wade. And solids on the first and
  * the last leg: the planner ends a cell BESIDE its goal and never looks at what stands between that cell and the goal.
  */
-export const mayWalk = (phys: PhysicsWorld, from: Vec3, route: readonly Vec3[], lim: Limits): boolean => new RouteLook(phys, from, route, lim).run(Infinity) === true;
+export const mayWalk = (phys: PhysicsWorld, from: Vec3, route: readonly Vec3[], lim: Limits, solids = true): boolean => new RouteLook(phys, from, route, lim, solids).run(Infinity) === true;
 
 /** mayWalk in slices: a long route is some hundred looks, too many for one step. */
 export class RouteLook {
@@ -119,6 +121,8 @@ export class RouteLook {
     from: Vec3,
     private readonly route: readonly Vec3[],
     private readonly lim: Limits,
+    /** False: only what he may not cross counts, not walls and floors (a point of his own path, round a corner he has come round himself). */
+    private readonly solids = true,
   ) {
     this.a = this.was = from;
   }
@@ -139,9 +143,9 @@ export class RouteLook {
         const w = phys.waterAt(q.x, q.z);
         if (w && w.surfaceY - q.y > WAY.wade) return false;
         // a cut narrower than a cell: the planner knows the floor at its cells' points only (a leg longer than that says nothing about the ground between)
-        if (len <= WAY.leg && q.y - groundTopY(phys, q.x, q.z, q.y + MOVE.stepHeight + 0.05) > GRID.maxRise) return false;
+        if (this.solids && len <= WAY.leg && q.y - groundTopY(phys, q.x, q.z, q.y + MOVE.stepHeight + 0.05) > GRID.maxRise) return false;
         // (the planner's own thin probe: half his radius, from a step above the higher end)
-        if (ends && i < n) {
+        if (this.solids && ends && i < n) {
           const y = Math.max(a.y, b.y, phys.terrainHeight(q.x, q.z)) + MOVE.stepHeight + 0.001;
           if (!phys.isFree(bodyBox({ pos: { x: q.x, y, z: q.z }, radius: R * 0.5, height: H - MOVE.stepHeight - 0.03 }))) return false;
         }
@@ -171,8 +175,9 @@ export class WayHome {
   private asks = 0;
   /** A route the planner gave, while it is being looked at. */
   private look: { route: Vec3[]; at: Look } | null = null;
-  /** The trail's length when he last looked whether its last point can be reached. */
+  /** The trail's length when he last looked whether its last point can be reached, and when that was. */
   private looked = -1;
+  private lookedAt = -Infinity;
 
   constructor(
     private readonly planner: WayPlanner,
@@ -196,17 +201,21 @@ export class WayHome {
       this.phase = 'ask';
       this.asks = 0;
     }
+    // (moved since he asked, by a shove or a mate: the question, or the look at its route, is begun anew from here)
+    const f = this.held?.from;
+    if (f && Math.hypot(pos.x - f.x, pos.y - f.y, pos.z - f.z) > WAY.shoved) this.drop();
     if (this.phase === 'ask') this.ask(now, pos, to, may, sees);
-    if (this.phase === 'back' && !this.open(open)) this.wait(now);
+    if (this.phase === 'back' && !this.open(now, open)) this.wait(now);
     return this.goal();
   }
-  /** Is the way to the next point of his path still open? Looked at once for each. He has walked it himself, so its corners are no question; but a gate that
+  /** Is the way to the next point of his path still open? Looked at for each, and again every WAY.lookAgain s: a gate may shut while he walks. He has walked it himself, so its corners are no question; but a gate that
    *  has closed, or a wall that was not there, would have him run round it. */
-  private open(still: (p: Vec3) => boolean): boolean {
+  private open(now: number, still: (p: Vec3) => boolean): boolean {
     const p = this.trail!.last();
     if (!p) return false;
-    if (this.looked === this.trail!.n) return true;
+    if (this.looked === this.trail!.n && now - this.lookedAt < WAY.lookAgain) return true;
     this.looked = this.trail!.n;
+    this.lookedAt = now;
     return still(p);
   }
   private goal(): Vec3 | null {

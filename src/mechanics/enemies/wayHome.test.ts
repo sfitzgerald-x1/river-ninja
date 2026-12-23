@@ -151,6 +151,47 @@ describe('a red who has lost the player gets home', () => {
     }
   });
 
+  // GUARDS: WAY.lookAgain in `open` (the captain, 5c66a9fb): looked at once for each point, he runs against the leaf for 6 s
+  it('a gate that shuts while he is on his way to the point behind it: within a second he stands', () => {
+    const w = setup([spawn(956, POST, 0)], FAR, flatLevel(room(2))), n = w.ninjas[0];
+    n.wayPlanner = (): WayPlanner => ({ path: () => 'unproven' });
+    w.run(0.05);
+    lead(w, n, [at(0.6, 0, 3), at(0.6, 0, -0.45), at(8, 0, -0.45)]);
+    expect(until(w, 100, () => phase(n) === 'back' && (of(n).trail!.last()?.z ?? -9) > 0 && n.pos.z < -0.36), 'before the door, on his way to a point in it or behind it').toBeLessThan(Infinity);
+    w.step();
+    w.sim.physics.setDynamicSolids([solid(box3(-1, 0, 0, 1, 5, 1))]);
+    expect(until(w, 1, () => phase(n) === 'wait'), 'he stands').toBeLessThan(Infinity);
+  });
+
+  // GUARDS: the limits in findHome's `open` (Sol on 26307621: he waded 1.2 m deep, his limit is 0.9)
+  it('his own path through water deeper than he wades is no way back; through shallower it is', () => {
+    for (const deep of [1.2, 0.6]) {
+      const level = flatLevel();
+      level.rivers.push({ points: [{ x: -40, y: 18 }, { x: 40, y: 18 }], widths: [1.6, 1.6], surfaceY: [deep, deep], flow: 0 });
+      const w = setup([spawn(955, POST, 0)], FAR, level), n = w.ninjas[0];
+      n.wayPlanner = (): WayPlanner => ({ path: () => 'unproven' });
+      w.run(0.05);
+      n.pos.z = 14;
+      n.notice(w.ctx(), at(17, 0, 13), 'noise');
+      expect(until(w, 30, () => n.awareness() === 'unaware' && of(n).returning)).toBeLessThan(Infinity);
+      // (he came through the brook in a fight: his path, set by hand)
+      const t = (of(n).trail = new Trail());
+      t.solids = w.sim.physics.level.solids.length;
+      for (const z of [26, 24, 22, 20, 18.2, 16.1, 14.5]) t.add(17, 0, z);
+      n.pos.z = 14.5;
+      of(n).startWayHome(w.ctx());
+      let most = 0;
+      const t1 = until(w, 25, () => {
+        const q = w.sim.physics.waterAt(n.pos.x, n.pos.z);
+        if (q) most = Math.max(most, q.surfaceY - n.pos.y);
+        return isHome(n, POST);
+      });
+      expect(most, `${deep} m deep: how deep he stood`).toBeLessThanOrEqual(deep > WAY.wade ? 0 : deep + 0.05);
+      if (deep > WAY.wade) expect([t1, phase(n)]).toEqual([Infinity, 'wait']);
+      else expect(t1, 'home').toBeLessThan(25);
+    }
+  });
+
   // GUARDS: findHome's `grounded` (without it he asks from 1.5 m up in the air)
   it('in the air he does not ask: only once he stands', () => {
     const w = setup([spawn(952, POST, 0)], FAR, flatLevel()), n = w.ninjas[0], heights: number[] = [];
@@ -354,6 +395,23 @@ describe('the way he came', () => {
     const over = [at(0, 2, 0.2), at(0, 2, 2), at(0, 2, 4)];
     expect(mayWalk(decks(0), at(0, 2, -1.3), over, free)).toBe(true);
     expect(mayWalk(decks(1.4), at(0, 2, -1.3), over, free)).toBe(false);
+  });
+
+  // GUARDS: WAY.shoved in step (Sol on 26307621: shoved 2 m, he walked the old spot's answer into the brook)
+  it('moved while he asks, or while the route is looked at: he asks anew from where he is, and walks that answer', () => {
+    for (const when of ['asking', 'looking'] as const) {
+      const asked: Vec3[] = [], from = at(0, 0, 0), to = at(0, 0, 20);
+      let calls = 0;
+      const h = new WayHome({ path: (f) => (asked.push({ ...f }), when === 'asking' && ++calls < 5 ? 'unknown' : [at(f.x, 0, 10), { ...to }]) }, null);
+      let looks = 0;
+      const step = (i: number, pos: Vec3) => h.step(i / 60, pos, to, () => ({ run: () => (when === 'looking' && ++looks < 5 ? 'more' : true) }), () => false, () => false);
+      for (let i = 0; i < 3; i++) expect(step(i, from), when).toBe(null);
+      const now = at(2, 0, 0);
+      let goal: Vec3 | null = null;
+      for (let i = 3; i < 20 && !goal; i++) goal = step(i, now);
+      expect(asked.at(-1), `${when}: asked from`).toEqual(now);
+      expect(goal, `${when}: walks`).toEqual(at(2, 0, 10));
+    }
   });
 
   // GUARDS: Trail.add / thin: never more than WAY.crumbs, the ends and the corner kept, a loop forgotten.

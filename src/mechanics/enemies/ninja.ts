@@ -2172,8 +2172,9 @@ export class NinjaActor implements EnemyActor {
     const limits = { closed: this.steer.closed, inBox: box && ((x: number, z: number) => insideBox({ x, y: 0, z }, box)) };
     // (in the air his height is no place to ask from: the planner would call every step from it too deep)
     if (!this.grounded && w.asking(ctx.time)) return null;
+    // (his own path he trusts as to walls and corners, not as to what he may not cross: fighting he may have come through deeper water than he wades)
     const sees = (p: Vec3) => canWalk(phys, this.pos, p) && mayWalk(phys, this.pos, [p], limits);
-    const goal = w.step(ctx.time, this.pos, to, (from, route) => new RouteLook(phys, from, route, limits), sees, (p) => !this.newOnTrail(phys, p) || sees(p));
+    const goal = w.step(ctx.time, this.pos, to, (from, route) => new RouteLook(phys, from, route, limits), sees, (p) => mayWalk(phys, this.pos, [p], limits, false) && (!this.newOnTrail(phys, p) || sees(p)));
     if (!goal) {
       this.role = w.phase === 'wait' ? 'guard' : 'return';
       if (w.phase === 'wait' && !this.patrolRoute) this.wantYaw = this.postYaw;
