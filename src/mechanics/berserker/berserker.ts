@@ -655,16 +655,22 @@ export class BerserkerActor implements EnemyActor {
     // THE EDGE stops whatever moved him; a rush or a leap it stops is over (he drops from where he is, no strike)
     if (!keepOnSide(ctx, this.steer.closed, from, this, R, this.bodyHeight())) return;
     if (this.action === 'rush') this.rushStopped(ctx, true);
-    else if (this.action === 'leap' || this.action === 'hop') this.callOff();
+    else if (this.action === 'leap' || this.action === 'hop') this.cancelStrike();
   }
   /** The edge (or one who stands by) leaves his strike no room to happen: called off like any broken warning, with no opening after it. */
-  private callOff(): void {
+  private cancelStrike(): void {
     this.vel = { x: 0, y: 0, z: 0 };
     this.dropAttack();
   }
+  /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning is over at once, and the turn free. A strike under way still finishes. */
+  callOff(ctx: SimContext): void {
+    this.clock = ctx.time;
+    if (this.action === 'tell' || this.action === 'retell') this.dropAttack();
+    this.settleTurn();
+  }
   /** His run ends here. One that ran has its opening; one the edge (`atEdge`) stopped before its first step never happened. */
   private rushStopped(ctx: SimContext, atEdge: boolean): void {
-    if (atEdge && !this.groundWarning?.lit) this.callOff();
+    if (atEdge && !this.groundWarning?.lit) this.cancelStrike();
     else this.endStrike(ctx, 'recover', B.rush.recover);
   }
   /** Does the edge cross the straight way from him to `to`? */
@@ -1230,7 +1236,7 @@ export class BerserkerActor implements EnemyActor {
       case 'retell':
         if (ctx.level.battles) {
           if (wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) {
-            this.callOff(); // (the edge has closed behind him: from out there he strikes nobody)
+            this.cancelStrike(); // (the edge has closed behind him: from out there he strikes nobody)
             break;
           }
           // the player across the edge: this one strike goes on, at where he last had him
@@ -1509,7 +1515,7 @@ export class BerserkerActor implements EnemyActor {
     const k = d > B.chop.maxRange ? B.chop.maxRange / d : 1; // he ran out of range during the tell: as far as he leaps
     const land = this.chopLanding(ctx, { x: this.pos.x + (at.x - this.pos.x) * k, y: at.y, z: this.pos.z + (at.z - this.pos.z) * k });
     if (!land) {
-      if (edgeBetween(ctx, this, ctx.player) || this.edgeOnWay(at)) this.callOff(); // the edge leaves him no landing
+      if (edgeBetween(ctx, this, ctx.player) || this.edgeOnWay(at)) this.cancelStrike(); // the edge leaves him no landing
       else this.endStrike(ctx, 'recover', B.combo.recover); // nowhere to land: he stumbles, open
       return;
     }
@@ -1552,7 +1558,7 @@ export class BerserkerActor implements EnemyActor {
     const next = this.arc(clamp(this.actionT / this.actionLen, 0, 1), chop ? B.chop.apex : AI.hopApex);
     this.grounded = false;
     if (this.steer.closed?.(prev, next.x, next.z) || this.onWaiter(ctx, next.x, next.z)) {
-      this.callOff(); // the edge closed in mid-flight: he drops here, no landing, no strike
+      this.cancelStrike(); // the edge closed in mid-flight: he drops here, no landing, no strike
       return;
     }
     if (!ctx.physics.isFree(bodyBox({ pos: { x: next.x, y: next.y + 0.05, z: next.z }, radius: R, height: H - 0.05 }))) {
