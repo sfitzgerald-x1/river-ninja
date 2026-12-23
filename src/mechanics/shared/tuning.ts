@@ -630,7 +630,7 @@ export const HEAVY = {
   attackCooldown: 0.9, // s between the end of one recovery and the next wind-up
   // --- the SHOVE, a pommel strike ('slash' tell): his answer to two hits off his closed front inside HEAVY_GUARD.riposteWindow.
   // 1 pip, a light hit (no stagger). These ARE its numbers: heavy.ts reads them from here (radius from his centre, + the target's; stepIn m during the tell)
-  shove: { telegraph: 0.4, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
+  shove: { telegraph: 0.6, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
   assassinable: true, // unaware, from behind while sneaking or by a plunge: dies like any ninja
 } as const;
 
