@@ -52,9 +52,14 @@ describe('the camera in a dense wood', () => {
 
   it("looks past a free-standing piece tagged 'fades', whatever it is made of, but not past a wide one", () => {
     const cover = (half: number, extra: Partial<Solid> = {}) => trunk(-3, half, { tag: 'pillar', material: 'stone', shape: undefined, ...extra });
-    expect(lens(cover(0.6))).toBeLessThan(4);
-    expect(lens(cover(0.6, { cameraTag: 'fades' }))).toBeCloseTo(6.5, 6);
-    expect(lens(cover(0.6, { cameraTag: 'fades', material: 'wood' }))).toBeCloseTo(6.5, 6);
+    expect(lens(cover(0.5))).toBeLessThan(4);
+    expect(lens(cover(0.5, { cameraTag: 'fades' }))).toBeCloseTo(6.5, 6);
+    expect(lens(cover(0.5, { cameraTag: 'fades', material: 'wood' }))).toBeCloseTo(6.5, 6);
+    // A cover of 1.8 x 0.2 m turned by 45 degrees has a box of 1.414 x 1.414 m: narrow along both axes, and still too wide.
+    expect(lens(cover(0.707, { cameraTag: 'fades' }))).toBeLessThan(4);
+    // A round pillar has no corners: its diameter counts.
+    expect(lens(cover(0.7, { cameraTag: 'fades', shape: 'cylinder' }))).toBeCloseTo(6.5, 6);
+    expect(lens(cover(0.8, { cameraTag: 'fades', shape: 'cylinder' }))).toBeLessThan(4);
     // Tagged by mistake, a wall or anything else wider than 1.5 m still stops the camera.
     expect(lens(cover(0.8, { cameraTag: 'fades' }))).toBeLessThan(4);
     expect(lens(at(-4, 0.25, { material: 'stone', cameraTag: 'fades' }))).toBeLessThan(4.2);

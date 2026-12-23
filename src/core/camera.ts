@@ -60,7 +60,8 @@ export interface Headroom {
   covers(s: Solid): boolean;
 }
 
-/** Widest free-standing piece tagged 'fades' (m, across) the camera looks past; a wider one stops it like any solid. */
+/** Widest free-standing piece tagged 'fades' (m) the camera looks past; a wider one stops it like any solid. A box counts corner to corner, because a piece
+ *  drawn at an angle has a box of the map's axes that is narrower than the piece itself; a cylinder counts by its diameter. */
 export const FADES_M = 1.5;
 
 /** Widest tree trunk (m, across) the camera looks past; a duel's tree (`Solid.cameraTag`) at any width. */
@@ -75,7 +76,10 @@ export const SLIM_TRUNK_M = 2;
  */
 export function cameraPasses(s: Solid): boolean {
   const { min, max } = s.box;
-  if (s.cameraTag === 'fades') return max.x - min.x <= FADES_M && max.z - min.z <= FADES_M;
+  if (s.cameraTag === 'fades') {
+    const w = max.x - min.x, d = max.z - min.z;
+    return (s.shape === 'cylinder' ? Math.max(w, d) : Math.hypot(w, d)) <= FADES_M;
+  }
   if (s.tag !== 'trunk' || s.material !== 'wood') return false;
   if (s.cameraTag === 'duel-tree') return true;
   return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
