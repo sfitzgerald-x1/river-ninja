@@ -37,6 +37,9 @@ interface Run {
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
    *  fall out of the world. All of them leave a body, and the sim keeps the dead. Never concluded from a member's not being there. */
   fallen: Set<number>;
+  /** Who has STOOD ALIVE in this attempt: only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
+   *  brought him back yet, is no fallen of this one: Sol, e441bd46. So this runner needs nothing done between two of its steps.) */
+  stood: Set<number>;
   /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
   gone: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
@@ -70,7 +73,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<number>(), gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -105,9 +108,15 @@ export class Battles {
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
-      for (const a of here) if (!left.includes(a)) run.fallen.add(a.id);
-      for (const a of left) run.fallen.delete(a.id); // (brought back)
-      for (const a of here) run.away.delete(a.id); // (there again, alive or dead)
+      for (const a of left) {
+        run.stood.add(a.id);
+        run.fallen.delete(a.id); // (brought back)
+        run.away.delete(a.id);
+      }
+      for (const a of here) if (!left.includes(a) && run.stood.has(a.id)) {
+        run.fallen.add(a.id);
+        run.away.delete(a.id);
+      }
       // ONE IS GONE WITHOUT HAVING FALLEN (or not in the sim yet): the battle neither begins nor is won for it; it starts over after a while, and
       // the game brings him back with the others. So the well neither opens for nothing nor stays shut for good.
       if ([...ids].every((id) => run.fallen.has(id) || left.some((a) => a.id === id))) run.gone = 0;
@@ -220,6 +229,7 @@ export class Battles {
       if (this.physics) setBattleAsleep(this.physics, groupId, false); // (a boss still in his fight puts it to sleep again on the next step)
       r.lost = false;
       r.fallen.clear();
+      r.stood.clear();
       r.gone = 0;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;

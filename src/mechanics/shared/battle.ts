@@ -5,7 +5,8 @@
 // Everything here is about the PLAYER and one enemy; in a level without battles the first check returns.
 import type { Actor, Battle, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import type { PhysicsWorld } from '../../core/physics';
+import { riverSample, type PhysicsWorld } from '../../core/physics';
+import { Heightfield } from '../../core/terrain';
 
 /** The battle of this group, if the level has one. */
 export function battleOf(level: Level, groupId: number | undefined): Battle | undefined {
@@ -108,6 +109,21 @@ function cramped(ground: readonly Box3[]): boolean {
   });
 }
 
+/** m of water nobody of a battle may be knocked into, and how near its ground such water may not lie. */
+const DEEP = 0.9, BESIDE = 2;
+/** The first place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. */
+function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: number } | null {
+  const land = new Heightfield(level.terrain), zones = level.zones.filter((q) => q.kind === 'deepWater').map((q) => q.box);
+  for (const b of ground) for (let x = b.min.x - BESIDE; x <= b.max.x + BESIDE; x += 0.5) for (let z = b.min.z - BESIDE; z <= b.max.z + BESIDE; z += 0.5) {
+    if (zones.some((q) => x >= q.min.x && x <= q.max.x && z >= q.min.z && z <= q.max.z)) return { x, z };
+    for (const r of level.rivers) {
+      const s = riverSample(r, x, z);
+      if (s && s.dist <= s.halfWidth && s.surfaceY - land.height(x, z) > DEEP) return { x, z };
+    }
+  }
+  return null;
+}
+
 /** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
 export function battleProblems(level: Level): string[] {
   const out: string[] = [], seen = new Set<number>();
@@ -132,6 +148,10 @@ export function battleProblems(level: Level): string[] {
     if (b.wisps && !b.ground) out.push(`${name} has wisps but no ground.`);
     if (b.wisps && b.ground && !onGround(b.ground, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
     if (b.wisps && b.ground && cramped(b.ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);
+    // (one who stood in deep water for good would keep the well shut. Until the one shared water rule is in, shared/water.ts: whoever is in water deeper
+    // than he wades goes to the nearest dry place first. Then this does not go: it becomes "every member's class uses that rule", the Lead 97f15e8d)
+    const wet = b.ground && deepWater(level, b.ground);
+    if (wet) out.push(`${name}: water deeper than ${DEEP} m lies on its ground or within ${BESIDE} m of it, at (${wet.x.toFixed(1)}, ${wet.z.toFixed(1)}); no battle may stand there until the shared water rule is in.`);
     if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
     if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
   }
