@@ -106,7 +106,7 @@ export class Sorcerer {
       const w = this.point;
       if (!loose) {
         if (i)
-          w.set(0.52, 1.12 + 0.021 * pulse + 0.47 * ring - 0.27 * release * ring - 0.27 * reel, 0.24 + 0.18 * release);
+          w.set(0.52, 1.12 + 0.021 * pulse + 0.47 * ring - 0.21 * release * ring - 0.27 * reel, 0.24 + 0.18 * release);
         else
           w.set(
             -0.53 + 0.25 * release,
