@@ -95,6 +95,19 @@ describe('a return never crosses a barrier', () => {
       if (shut) expect(atShrine(p), say).toBe(true);
       else expect(p.x > 2 && p.x < 4 && p.z > 1.2 && p.y > 0.1, say).toBe(true);
     });
+  // (Sol on ce99ec7f: two ways that looked walkable every 25 cm and are not. A sill he would have to step onto under a roof too low for that, and a rut
+  //  narrower than his shoulders; both wherever they lie between two looks)
+  it('past a sill under a roof too low to step onto it, or through a rut narrower than he is: he is not put there', () => {
+    const over: string[] = [], bank = [block(9000, 4, -30, 4.3, 30), block(9002, 2, -1.4, 4, -0.9)];
+    const low = { id: 9010, box: box3(2, 1.82, -0.9, 4.3, 2.4, 2.6), material: 'wood' } as Solid;
+    for (let z = 1.4; z < 1.66; z += 0.03) {
+      const p = back([...bank, low, { id: 9012, box: box3(2, -1, z, 4, 0.36, z + 0.085), material: 'stone' } as Solid], { crowd: 1.8 });
+      if (!atShrine(p)) over.push(`sill at ${z.toFixed(2)}: ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`);
+    }
+    const p = back(bank, { terrain: (x, z) => (z > 1.2 && z < 2 ? 1.5 * Math.min(1, Math.abs(x - 3.25) / 0.25) : 0), crowd: 1.8 });
+    if (!atShrine(p)) over.push(`rut: ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`);
+    expect(over).toEqual([]);
+  });
   it('with room on his own side he goes there: beside the body on the spot, and further along when the first 3 m are taken', () => {
     const near = back([block(9000, 4, -30, 4.3, 30)]);
     expect(near.x).toBeGreaterThan(2);

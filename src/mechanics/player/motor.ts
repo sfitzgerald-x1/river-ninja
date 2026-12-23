@@ -4327,13 +4327,14 @@ export class Motor implements MotorView {
    * and a boss seal are solids) and no terrain — at the higher of the two heights, or lifted by a step, or by as much as a
    * return may rise (a kerb; a bank's edge under the base). The base itself may be a spot his body no longer fits (half in a
    * wall): the sweep may begin up to 1 m along, where three lines of sight from the base's centre are clear to there.
-   * OR HE CAN WALK IT, step by step, up a ramp under a low roof (Sol: no straight line at one height fits there): his standing body, from a step's height
-   * up, is in no solid anywhere on the way, looked at every 0.25 m; it is 0.7 m wide, so nothing is too thin to be met.
+   * OR HE CAN WALK IT, step by step, up a ramp under a low roof (Sol: no straight line at one height fits there): every 0.25 m of it his whole
+   * standing body, at the height it would stand at there (`footing`), is swept on to the next: no solid, no terrain, and no more than a step up.
    */
   private sameSide(ph: SimContext['physics'], a: Vec3, b: Vec3): boolean {
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
     let y = a.y;
     let walks = true;
+    let foot = { x: a.x, y: this.footing(ph, a.x, a.z, a.y), z: a.z };
     let wet = ph.inZone(this.bounds(STAND_HEIGHT, { x: a.x, y: a.y + LOCAL.restEps, z: a.z }), 'deepWater'); // (an authored spot at the water's edge)
     for (let i = 1; i <= n; i++) {
       const x = a.x + ((b.x - a.x) * i) / n;
@@ -4349,7 +4350,11 @@ export class Motor implements MotorView {
       if (g > y + MOVE.stepHeight + 0.01) return false;
       y = g;
       const body = this.bounds(STAND_HEIGHT, { x, y: y + LOCAL.restEps, z });
-      if (walks && ph.querySolids({ min: { x: body.min.x, y: y + MOVE.stepHeight + 0.01, z: body.min.z }, max: body.max }).length) walks = false;
+      if (walks) {
+        const next = { x, y: this.footing(ph, x, z, y), z };
+        walks = next.y - foot.y <= MOVE.stepHeight + 0.01 && this.sweepClear(foot.x, foot.z, x, z, Math.max(foot.y, next.y) + 0.01, STAND_HEIGHT, ph);
+        foot = next;
+      }
       if (i < n && ph.inZone(body, 'killVolume')) return false;
       if (i < n && ph.inZone(body, 'deepWater')) { if (!wet) return false; } else wet = false; // (out of the water at once, never into it)
       // (nor through a river he would have to swim: from a rock in it the way does not lead to a bank. On a bridge over one he is dry)
@@ -4370,6 +4375,17 @@ export class Motor implements MotorView {
       }
     }
     return false;
+  }
+
+  /** How high his feet are where he stands with his middle over (x, z), the ground there at `y`: on the highest ground under his footprint, and on
+   *  whatever he would step onto there. */
+  private footing(ph: SimContext['physics'], x: number, z: number, y: number): number {
+    const r = BODY_R * 0.9;
+    let h = y;
+    for (const dx of [-r, r]) for (const dz of [-r, r]) h = Math.max(h, ph.terrainHeight(x + dx, z + dz));
+    const b = this.bounds(STAND_HEIGHT, { x, y: h, z });
+    for (const s of ph.querySolids(b)) if (!s.slideTop && s.box.max.y <= y + MOVE.stepHeight + 0.01) h = Math.max(h, s.box.max.y);
+    return h;
   }
 
   /** Could he go straight over the edge of the top at `a` and come down at `b`? His whole body swept level between them, over
