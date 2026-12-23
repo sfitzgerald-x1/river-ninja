@@ -364,6 +364,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
         this.squad?.wake();
         this.becomeAlert(ctx, 'hit', { ...p.pos });
+        this.keepAfter(ctx); // LETS GO: a hit he turns keeps him after the player as one that lands does
         this.stats.bounces++;
         if (hit.kind !== 'shuriken') {
           this.bounced = this.bounced.filter((t) => ctx.time - t <= LIEUTENANT.guard.bounceWindow);
