@@ -18,6 +18,7 @@ import { HuntKeeper } from '../phantom/huntController';
 import { createPlayer } from '../player';
 import { createHollowRonin } from '../ronin';
 import { createSorcerer } from '../sorcerer';
+import { createSorceress } from '../sorceress';
 import { createWanderer } from '../wanderer';
 import { WispActor } from '../wisp';
 import type { EnemyFactory } from './enemy';
@@ -392,6 +393,7 @@ const NINJAS: Record<NinjaClass, () => Actor> = {
   wanderer: made(createWanderer, { class: 'wanderer' }),
   lieutenant: made(createLieutenant, { class: 'lieutenant' }),
   sorcerer: made(createSorcerer, { class: 'sorcerer' }),
+  sorceress: made(createSorceress, { class: 'sorceress' }),
   // (raised in the Hollow Ronin's fight, never by a factory; its host and coven are not asked for its box)
   wisp: () => new WispActor(50, { battleGroup: 1 } as never, at(0, 0, 0), {} as never, null, at(0, 0, 1)),
 };

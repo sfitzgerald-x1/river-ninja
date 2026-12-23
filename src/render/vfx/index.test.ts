@@ -78,6 +78,20 @@ describe('sorcerer fire cage', () => {
 });
 
 describe('combat variety', () => {
+  it('gives only a casting balcony keeper the pink and pale glow', () => {
+    const { vfx, stamps } = harness();
+    const keeper: CharacterView = { ...windup(), ninjaClass: 'sorceress', castPattern: 'lights', stage: 'perch' };
+    let t = 0;
+    function colors(v: CharacterView) {
+      vfx.update(.016, [v], t += .016);
+      const c = new T.Color(), result: number[] = [];
+      for (let i = 0; i < stamps.count; i++) { stamps.getColorAt(i, c); result.push(c.getHex()); }
+      return result.filter(k => k === 0xff79d4 || k === 0xfff2fb);
+    }
+    expect(colors(keeper)).toEqual([0xff79d4, 0xfff2fb]);
+    for (const v of [{ ...keeper, stage: 'duel' as const }, { ...keeper, stage: 'descent' as const }, { ...keeper, castPattern: undefined },
+      { ...keeper, ninjaClass: 'archer' as const }, { ...keeper, hp: 0 }, { ...keeper, presence: 0 }]) expect(colors(v)).toEqual([]);
+  });
   it('falls with the level snow line at the player’s height, and costs nothing below it', () => {
     const { vfx, scene } = harness(), flakes = () => (scene.getObjectByName('Ink snow') as T.Mesh<T.InstancedBufferGeometry>);
     const at = (y: number) => ({ ...runner('idle', 0), pos: v3(0, y, -6) } as CharacterView);
