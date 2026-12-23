@@ -132,8 +132,14 @@ export const SUMMER_WOOD = {
      *  that while she looks at one end the other is out of her eyes' corner: he slips round the pile then.
      *  `screen`: a second pile, between her and the first sentry's ground. It stands by HIS ground: her eyes are 3.55 m up, over a 2.6 m
      *  pile near her she would see all of it. 2.6 m at least, higher where the ground makes her look over it. `lean`: how far from the
-     *  middle of her stand she may be for that */
-    archer: { id: 2051, at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7, air: 2 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]] },
+     *  middle of her stand she may be for that.
+     *  `strip` [x0, z0, x1, z1]: SLOW GROWTH FOR THE QUIET PLAYER. North of the long pile the path lies open to her, and from the west her stand is in
+     *  the second sentry's sight. So he leaves the path behind the long pile, where she cannot see him, goes round its west end, along to
+     *  the short pile and on to the SOUTH side of her stand, which hides him from the sentry; up from there at its south-east corner, the one side
+     *  she never looks to. Crouching in it he is seen from 2.5 m, running he is slow, and heard from 12 m. The boxes overlap, so that no seam is
+     *  bare; each keeps 1.2 m off the path and out of both sentries' boxes, and ends at the foot of her stand: it hides no enemy */
+    archer: { id: 2051, at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7, air: 2 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]],
+      strip: [[4.7, 27.5, 8, 29.6], [4.45, 27.9, 6, 29.6], [4.05, 28.6, 7.4, 33.4], [5, 32.6, 8.4, 36.4], [6.9, 34.9, 11.6, 38.7], [9.2, 36.6, 13.2, 39.5]] },
     /** on the path, stopping on the way north as the first does. He turns 5 m short of the white one's trigger: who takes him, or fights
      *  him there, does not wake the next. `box`: up to where the path turns to the river, far short of the stones */
     second: { id: 2052, round: [[8.6, 54], [7.57, 55.5], [6.53, 57], [5.5, 58.5]], box: [2.5, 50.5, 11.5, 60] },
@@ -155,6 +161,9 @@ export const SUMMER_WOOD = {
   fringe: { out: 3.4, cell: 1.25, scale: [0.65, 0.95] },
   tree: { space: 2.4, gap: 1.6, road: 2.8, water: 1.6, slope: 45, scale: [1.25, 1.65] },
   under: { cell: 1.5, road: 2.2, low: 4.6 },
+  /** the quiet player's strip (`quiet.archer.strip`), drawn: bushes a metre high, `cell` m apart, `road` m off the path's middle, `off` m off the piles and
+   *  her stand, and two more (`at`) in the narrow turn round the long pile's west end, where chance might leave a gap; no trunk stands nearer to it than `trunk` */
+  strip: { cell: 0.9, road: 1.4, off: 0.1, at: [[4.3, 28.7], [4.3, 29.7]], trunk: 0.4, scale: [1, 1.35] },
   /** a slow box's top over the highest ground under it, and over any rock in it */
   top: { ground: 8, rock: 4.4 },
 } as const;
@@ -342,6 +351,11 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const { at: [ax, az], stand: { half, air } } = W.quiet.archer;
     bare.push({ box: [ax - half, az - half, ax + half, az + half], gap: air });
     P.clear(ax - half - 0.5, az - half - 0.5, ax + half + 0.5, az + half + 0.5, { trees: true, undergrowth: true, zones: false, rocks: true });
+    // (and none in the quiet player's strip: he must get through. Its bushes are planted below, on their own)
+    for (const [a, b, c, d] of W.quiet.archer.strip) {
+      bare.push({ box: [a, b, c, d], gap: W.strip.trunk });
+      P.clear(a - 0.8, b - 0.8, c + 0.8, d + 0.8, { trees: true, undergrowth: false, zones: false, rocks: true });
+    }
   }
   // (the ink cache where the two paths meet lies in the open, and so does its place when it is switched off: the cache alone comes and goes)
   if (keepers) {
@@ -435,6 +449,24 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
       const k = d < W.under.low ? 1 : q.next();
       P.decor('grass', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(k < 0.5 ? q.range(0.8, 1.25) : q.range(0.7, 1.1)), tag: k < 0.5 ? 'bush' : 'fern' });
     }
+
+  // ---- the quiet player's strip, drawn as what it is: thick growth. The loop above plants nothing there: the clearing beside the short pile (`clear`),
+  // the open ground round her stand and the strip's own ground without trunks (`bare`) all keep it out. So it has bushes of its own, closer together
+  if (W.quiet.on) {
+    const { strip, screen, cover, at: [ax, az], stand: { half } } = W.quiet.archer;
+    const S = W.strip;
+    const solid: Rect[] = [[screen[0], screen[1], screen[2], screen[3]], [cover[0], cover[1], cover[2], cover[3]], [ax - half, az - half, ax + half, az + half]];
+    const [x0, z0, x1, z1] = [Math.min(...strip.map((b) => b[0])), Math.min(...strip.map((b) => b[1])), Math.max(...strip.map((b) => b[2])), Math.max(...strip.map((b) => b[3]))];
+    for (const [x, z] of S.at) P.decor('grass', x, z, { scale: S.scale[0], tag: 'bush' });
+    for (let j = Math.floor(z0 / S.cell); j * S.cell < z1; j++)
+      for (let i = Math.floor(x0 / S.cell); i * S.cell < x1; i++) {
+        const q = new Rng((Math.imul(ctx.seed, 73856093) ^ Math.imul(i * 7 + 611953, 19349663) ^ Math.imul(j, 83492791)) >>> 0 || 1);
+        const x = r3((i + q.next()) * S.cell);
+        const z = r3((j + q.next()) * S.cell);
+        if (!strip.some((b) => inside(x, z, b)) || off(x, z) < S.road || solid.some(([a, b, c, d]) => inside(x, z, [a - S.off, b - S.off, c + S.off, d + S.off]))) continue;
+        P.decor('grass', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(q.range(S.scale[0], S.scale[1])), tag: 'bush' });
+      }
+  }
 
   // ---- the cherries round the fisherman's hut: full crowns to the ground's edge, turned to the fire; shrubs and ferns under them
   if (W.grove.on) {
@@ -574,7 +606,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     if (keepers || z0 >= sz + 3.5 || z1 <= sz - 3.5 || x0 >= sx + 3.5 || x1 <= sx - 3.5) return [x0, z0, x1, z1];
     return ([[sx + 3.5, z0, x1, z1], [x0, z0, sx - 3.5, z1], [x0, sz + 3.5, x1, z1], [x0, z0, x1, sz - 3.5]] as Rect[]).reduce((a, b) => (area(b) > area(a) ? b : a));
   });
-  for (const [x0, z0, x1, z1] of W.quiet.on ? slow.flatMap((b) => around(b, W.quiet.first.open)) : slow) {
+  for (const [x0, z0, x1, z1] of W.quiet.on ? [...slow.flatMap((b) => around(b, W.quiet.first.open)), ...W.quiet.archer.strip] : slow) {
     const g = P.range(x0, z0, x1, z1);
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + W.top.rock) : m), g.max + W.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(g.min - 1), z0, x1, r3(top), z1), tag: 'summer-wood', dense: true });
