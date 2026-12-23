@@ -81,7 +81,10 @@ export const TOWN_FIGHTS = {
   group: 205,
   /** on the brook's south bank, at the foot of the stone bridge (7 m further north than at first: the Mechanics Lead, 2026-12-22, so that the
    *  sorcerer on the bridge house's roof has its ground in reach). `archer` holds his place in the group until his class is on main */
-  camp: { fire: [-19.6, 109.8], bandits: [{ id: 2020, at: [-18.3, 111.6], sit: true }, { id: 2021, at: [-18.3, 108], sit: true }, { id: 2022, at: [-22.8, 106.4], sit: false }], archer: { id: 2023, at: [-16, 103.6] }, stand: { half: 1.1, h: 2 } },
+  // `rules`: NO BORDER. The bandits' `letGo` with a distance they never reach (their camp to the maze's first is 103 m), for the two rules that hang on the field
+  // today: the cap on throws from beyond their sight, and wading. They never let go of anyone. Never put a lieutenant into this group: his men
+  // go home with him, however far that is. It comes out when both rules are every bandit's (the Mechanics Lead and the bandits' coder, 2026-12-23)
+  camp: { rules: { post: 200, gap: 8 }, fire: [-19.6, 109.8], bandits: [{ id: 2020, at: [-18.3, 111.6], sit: true }, { id: 2021, at: [-18.3, 108], sit: true }, { id: 2022, at: [-22.8, 106.4], sit: false }], archer: { id: 2023, at: [-16, 103.6] }, stand: { half: 1.1, h: 2 } },
   /** THE SORCERER's PLACE (the user: "Put a sorceror on the roof closest to the path"): in the air over the bridge house's south slope */
   /** (`yaw`: 28° off south toward the bridge: both its ends and the camp lie within his 50° either way, the lane behind him does not;
    *  `ground`: the point on the camp his fighting ground is measured from) */
@@ -139,7 +142,7 @@ export function townFights(P: Parts): void {
   P.out.squads.push({
     key: 'rice camp',
     members: [
-      ...F.camp.bandits.map((b) => ({ id: b.id, kind: 'ninja' as const, class: 'bandit' as const, pos: feet(th, b.at[0], b.at[1]), yaw: b.sit ? yawOf({ x: fx - b.at[0], y: 0, z: fz - b.at[1] }) : 0, ...(b.sit ? { rest: 'sit' as const } : {}) })),
+      ...F.camp.bandits.map((b) => ({ id: b.id, kind: 'ninja' as const, class: 'bandit' as const, pos: feet(th, b.at[0], b.at[1]), yaw: b.sit ? yawOf({ x: fx - b.at[0], y: 0, z: fz - b.at[1] }) : 0, ...(b.sit ? { rest: 'sit' as const } : {}), letGo: { ...F.camp.rules } })),
       { id: F.camp.archer.id, kind: 'ninja' as const, class: 'archer' as const, pos: { x: ax, y: g.max + s.h, z: az }, yaw: yawOf({ x: fx - ax, y: 0, z: fz - az }) },
     ],
   });

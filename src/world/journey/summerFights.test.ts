@@ -39,6 +39,10 @@ describe("the walled village's fights, as placed", () => {
     for (const id of F.out) expect(by.has(id), `${id} left`).toBe(false);
     for (const id of [2020, 2021, 2022, 2023, 2024, ...WOOD]) expect(was.spawns.enemies.some((e) => e.id === id), `${id} is new`).toBe(false);
     expect(CAMP.map((id) => [by.get(id)!.class, by.get(id)!.groupId])).toEqual([['bandit', 205], ['bandit', 205], ['bandit', 205], ['archer', 205]]);
+    // (their `letGo` is no border: two rules hang on the field, and its distance is out of reach. A lieutenant in this group would take them home with him)
+    for (const id of [2020, 2021, 2022]) expect(by.get(id)!.letGo, `${id} keeps the two rules`).toEqual(F.camp.rules);
+    expect(F.camp.rules.post).toBeGreaterThanOrEqual(200);
+    expect(l.spawns.enemies.filter((e) => e.groupId === 205).map((e) => e.id).sort((a, b) => a - b)).toEqual(CAMP);
     expect([by.get(F.duel.id)!.class, by.get(F.duel.id)!.groupId]).toEqual(['berserker', 206]);
     expect(l.spawns.enemies.filter((e) => e.groupId === 206)).toHaveLength(1); // (alone: his own group, and nobody shouts to him)
     expect(SQUAD.map((id) => by.get(id)!.groupId)).toEqual([202, 202, 202, 202]);
