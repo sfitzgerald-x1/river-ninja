@@ -290,14 +290,6 @@ for (const seed of SEEDS)
       for (const s of watch('palisade')) expect(Math.min(...path.map(([x, z]) => boxD(s.box, x, z))), `piece ${s.id} at ${text([middle(s.box)])}`).toBeGreaterThanOrEqual(1.9);
     });
 
-    it('every fight with ground of its own stands inside it, with room for a body', () => {
-      for (const { ids, box: [x0, z0, x1, z1] } of S.grounds) for (const id of ids) {
-        const e = posts().get(id)!, b = e.guardBox!;
-        expect([b.min.x, b.min.z, b.max.x, b.max.z], `${id}`).toEqual([x0, z0, x1, z1]);
-        expect(Math.min(e.pos.x - x0, x1 - e.pos.x, e.pos.z - z0, z1 - e.pos.z), `${id}`).toBeGreaterThan(1);
-      }
-    });
-
     it('nobody rests on its palisade, carts, posts or roof, and no trunk or plant crowds it', () => {
       const shed = ['palisade', 'cart', 'post', 'roof'].flatMap(watch), all = [...shed, ...watch('floor'), ...watch('stair')];
       expect(watch('cart')).toHaveLength(2);

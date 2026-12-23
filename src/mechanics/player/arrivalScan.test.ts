@@ -28,7 +28,6 @@ const TABLE: Record<string, Row> = {
   'bandit/king.ts::walkHome': { n: 1, cats: ["gate-B"], why: "capSites.test.ts › the bandits and the King: standable (the home spot is chosen and placed on the same tick)" },
   'berserker/berserker.ts::constructor': { n: 1, cats: ["constructor"] },
   'berserker/berserker.ts::integrate': { n: 4, cats: ["physics-copy", "restore"] },
-  'berserker/berserker.ts::keepInBox': { n: 3, cats: ["physics-copy", "restore"], why: "a guard box: the step physics made, held at the box's edge where the body is free, or the pose the step began from" },
   'berserker/berserker.ts::runLeap': { n: 5, cats: ["gate-B", "arc-step", "clears-grounded"], why: "berserker/landing.test.ts › the chop leap and the hop onto a slide-off top" },
   'berserker/berserker.ts::runRush': { n: 2, cats: ["gate-A", "physics-copy", "restore"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'boss/master/echo.ts::constructor': { n: 1, cats: ["not-a-body"] },

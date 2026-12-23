@@ -109,9 +109,8 @@ export const SAKURA_MAZE = {
   /** THE GATE'S THREE KEEPERS (the user: "the 3 required fights are the blue knight, the bandit lieutenant, and the berserker"): the first of each
    *  camp marked `keeper`, and the toll-road's heavy, who has stood in his yard since before the maze (layout.ts) */
   heavy: { group: 18, id: 112 },
-  /** OWN GROUND (`EnemySpawn.guardBox`), x0, z0, x1, z1: the berserker, who would else keep only to the gate's box, the whole maze. The bandits have none
-   *  (the Mechanics Lead, 2026-12-23: a player who steps back and forth over its edge beat them 20 times of 20): their fights are kept apart by where they stand */
-  grounds: [{ ids: [2506], box: [34.5, -153, 51.5, -136.5] }] as { ids: number[]; box: readonly [number, number, number, number] }[],
+  // (nobody here has ground of his own, `EnemySpawn.guardBox`: a melee enemy who may not cross a line is beaten by whoever dances on it, the bandits 20 times
+  // of 20, the berserker up to 5 of 20 where he else never loses. The Mechanics Lead, 2026-12-23. Fights are kept apart by where they stand)
   /** the trunks that bait the berserker's rush (with his coder: the rush ends where the growth begins, so the one at (49, -152) has a small clearing
    *  of its own in front of it, `growth.clear`) */
   bait: [[44, -138], [49, -152], [40.6, -151], [39.4, -138.6]] as P2[],
@@ -628,7 +627,6 @@ export function finishSakuraMaze(level: Level): void {
   }
   if (lantern) lantern.pos = at([S.shrines.fort[0] + 0.6, S.shrines.fort[1] - 1.9]);
   const t = S.toll, c = S.court, mid = (t.x0 + t.x1) / 2, floor = phys.terrainHeight((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2);
-  for (const { ids, box: [x0, z0, x1, z1] } of S.grounds) for (const e of level.spawns.enemies) if (ids.includes(e.id)) e.guardBox = box3(x0, e.pos.y - 20, z0, x1, e.pos.y + 20, z1);
   const keepers = Object.values(S.camps).filter((q) => q.keeper);
   const gate: BarredGate = { id: S.gateId, bar: [box3(mid - 0.2, t.y0, t.open[0], mid + 0.2, t.arch, t.open[1])], court: box3(c.x0, floor - 8, c.z0, c.x1, floor + 14, c.z1), groups: [S.heavy.group, ...keepers.map((q) => q.group)], keepers: true, only: [S.heavy.id, ...keepers.map((q) => q.ids[0])] };
   level.barredGates = [...(level.barredGates ?? []), gate];
