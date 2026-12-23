@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, BarredGate, EnemySpawn, InputState, Level, Zone } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { boxCenter, box3, distXZ, Rng, wrapAngle, yawOf } from '../../core/math';
+import { boxCenter, box3, distXZ, Rng, wrapAngle, yawOf, type Vec3 } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { assassinationGeometry, canSee, findAssassinationTarget, stealthOf } from '../shared/perception';
 import { NINJA, STEALTH } from '../shared/tuning';
@@ -772,13 +772,18 @@ describe('a white ninja who lies in wait looks and listens', () => {
   // u. Row t's other side (the Mechanics Lead): whoever notices nobody there could be walked up to and killed. A group moved this near to
   //    a shrine or a boss's exit turns this red: then it must stand by there instead (row p), not be blind.
   it('u. on the built journey no waiting white has its post within reach of a shrine\'s or a boss\'s exit\'s ground', () => {
+    // (a hunter is none of them: it notices nobody by itself, its hunt does. A level may have no waiting white at all, as the valley's while its
+    //  hunters are off: so the reckoning is also asked about a post 1 m beyond a shrine's ground, which it must report)
     const l = buildJourney(1), rest = l.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
-    const posts = l.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush && !e.ambush.leash && !e.ambush.unseen).map((e) => ({ id: e.id, beyond: Math.min(...rest.map((c) => distXZ(c.pos, e.pos) - (c.shrine ? PHANTOM_AI.noticeShrine : PHANTOM_AI.noticeBossExit))) }));
-    const nearest = posts.reduce((x, y) => (y.beyond < x.beyond ? y : x));
-    console.log(`[notice] u. ${posts.length} waiting whites, ${rest.length} places to rest or come out; the nearest post, #${nearest.id}, lies ${nearest.beyond.toFixed(1)} m beyond their ground`);
-    expect(posts.length).toBeGreaterThanOrEqual(12);
+    const beyond = (pos: Vec3) => Math.min(...rest.map((c) => distXZ(c.pos, pos) - (c.shrine ? PHANTOM_AI.noticeShrine : PHANTOM_AI.noticeBossExit)));
+    const tooNear = (x: { beyond: number }) => x.beyond < PHANTOM_AI.ambushFound + 0.5;
+    const posts = l.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush && e.ambush.hunt === undefined && !e.ambush.leash && !e.ambush.unseen).map((e) => ({ id: e.id, beyond: beyond(e.pos) }));
+    const nearest = [...posts].sort((x, y) => x.beyond - y.beyond)[0], shrine = rest.find((c) => c.shrine)!;
+    const wrong = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => at(shrine.pos.x + Math.sin((i * Math.PI) / 4) * (PHANTOM_AI.noticeShrine + 1), shrine.pos.y, shrine.pos.z + Math.cos((i * Math.PI) / 4) * (PHANTOM_AI.noticeShrine + 1)));
+    console.log(`[notice] u. ${posts.length} waiting whites, ${rest.length} places to rest or come out${nearest ? `; the nearest post, #${nearest.id}, lies ${nearest.beyond.toFixed(1)} m beyond their ground` : ': NOBODY WAITS ON THIS LEVEL, only the made-up post is measured'}`);
     expect(rest.some((c) => c.shrine) && rest.some((c) => c.bossExit !== undefined)).toBe(true);
-    expect(posts.filter((x) => x.beyond < PHANTOM_AI.ambushFound + 0.5)).toEqual([]);
+    expect(wrong.every((pos) => tooNear({ beyond: beyond(pos) }))).toBe(true);
+    expect(posts.filter(tooNear)).toEqual([]);
   }, T);
 
   // v. A hop out of a run is as loud as the run. Without it he makes no noise but on the one step he lands on: whoever hops past behind it is
